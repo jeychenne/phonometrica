@@ -15,9 +15,8 @@
  *                                                                                                                     *
  * Created: 17/04/2026                                                                                                 *
  *                                                                                                                     *
- * Purpose: Background worker that runs Transcriber::transcribe() off the GUI thread. Intended to be moved to a        *
- * QThread. Progress is reported via a signal; the result Layer is held in the worker and read by the owner only       *
- * after the thread has been joined (wait()).                                                                          *
+ * Purpose: runs Transcriber::transcribe() on a thread of its own while the interface stays usable. The object lives on*
+ * the GUI thread, which starts it, may cancel it, and reads the results once finished() has been emitted.             *
  *                                                                                                                     *
  ***********************************************************************************************************************/
 
@@ -25,68 +24,78 @@
 #define PHONOMETRICA_TRANSCRIPTION_WORKER_HPP
 
 #include <atomic>
+#include <memory>
+#include <vector>
 #include <QObject>
 #include <QString>
+#include <QThread>
 #include <phon/application/sound.hpp>
 #include <phon/application/annotation_data.hpp>
 #include <phon/application/transcriber.hpp>
 
 namespace phonometrica {
 
+// The user keeps working while the transcription runs, so its thread must not share anything that the GUI thread may
+// change:
+//   - the sound is loaded by the constructor, on the GUI thread. The worker thread only reads its samples, which do not
+//     change once loaded;
+//   - Handle<Sound> has a non-atomic reference count: the handle is copied and released on the GUI thread only, and run()
+//     only dereferences it;
+//   - strings have non-atomic reference counts too: the worker has its own copy of the options (Options::detached());
+//   - the settings and the project belong to the GUI thread: nothing called from run() may read them.
 class TranscriptionWorker final : public QObject
 {
 	Q_OBJECT
 
 public:
 
-	// The worker captures the sound handle and options; it will run on whichever thread
-	// it has been moved to when run() is invoked.
-	TranscriptionWorker(Handle<Sound> sound, Transcriber::Options opts, QObject *parent = nullptr);
+	// Loads the sound if needed: throws if it cannot be read.
+	TranscriptionWorker(const Handle<Sound> &sound, const Transcriber::Options &opts, QObject *parent = nullptr);
 
-	// Safe to call from any thread. Causes the whisper callback to return cancellation,
-	// after which run() will exit with an error message.
+	// Cancels the transcription if it is running, and waits for it to stop.
+	~TranscriptionWorker() override;
+
+	void start();
+
+	// Ask the transcription to stop. finished() is emitted once it has, which can take a few seconds with a large model.
 	void cancel();
 
-	// Accessors — valid only after the worker's owning thread has finished (wait()).
+	const Handle<Sound> &sound() const { return m_sound; }
+
+	// The rest is only valid after finished().
+
+	// cancel() was called: whatever the outcome, the user does not want it.
+	bool cancelled() const { return m_cancel.load(std::memory_order_relaxed); }
 	bool succeeded() const { return m_succeeded; }
+	const QString &errorMessage() const { return m_error; }
+
+	const Transcriber::Options &options() const { return m_opts; }
 	const Layer &result() const { return m_layer; }
 	const Transcriber::Stats &stats() const { return m_stats; }
 	bool hasPauseLayer() const { return m_has_pause_layer; }
 	const Layer &pauseLayer() const { return m_pause_layer; }
 	// With several speakers: one transcription layer per speaker, speaker 1 first (empty otherwise).
 	const std::vector<Layer> &speakerLayers() const { return m_speaker_layers; }
-	const QString &errorMessage() const { return m_error; }
-
-public slots:
-
-	// Performs the transcription. Emits progress() during inference, then finished() exactly once.
-	void run();
 
 signals:
 
-	// Emitted from the worker thread. 0..100 percent.
+	// 0 to 100 percent.
 	void progress(int percent);
 
-	// Emitted exactly once, from the worker thread, when run() returns.
+	// Emitted once, on the GUI thread, when the thread has ended.
 	void finished();
 
 private:
 
-	// Concurrency note on m_sound:
-	//   Handle<T> uses a non-atomic int32_t refcount (see Object::ref_count). This is safe here
-	//   because every refcount mutation happens on the GUI thread:
-	//     - The Handle is copied into the worker at construction (GUI thread: +1).
-	//     - run() only dereferences m_sound (*m_sound, m_sound->...); no refcount touches.
-	//     - The worker is destroyed after QThread::wait() returns, back on the GUI thread (-1).
-	//   If a future refactor captures m_sound into a callable that runs on the worker thread, or
-	//   releases the handle from run(), the refcount becomes racy. Keep Sound access read-only
-	//   from the worker thread.
+	// Runs on the worker thread.
+	void run();
 
 	Handle<Sound>        m_sound;
 	Transcriber::Options m_opts;
 	std::atomic<bool>    m_cancel{false};
+	std::unique_ptr<QThread> m_thread;
 
-	// Results (written only from run(), read only after join).
+	// Results: written by run(), read once the thread has ended.
 	Layer   m_layer;
 	Transcriber::Stats m_stats;
 	Layer   m_pause_layer;

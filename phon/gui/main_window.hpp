@@ -23,6 +23,7 @@
 #define PHONOMETRICA_MAIN_WINDOW_HPP
 
 #include <functional>
+#include <memory>
 #include <unordered_map>
 #include <phon/gui/console.hpp>
 #include <phon/gui/output_panel.hpp>
@@ -34,6 +35,7 @@
 #include <phon/application/plugin_manager.hpp>
 #include <phon/gui/plugin_updater.hpp>
 #include <phon/application/analysis.hpp>
+#include <phon/application/transcriber.hpp>
 #include <phon/gui/conc/protocol_query_editor.hpp>
 #include <QMainWindow>
 #include <QTabWidget>
@@ -42,6 +44,7 @@
 #include <QProgressDialog>
 #include <QAction>
 #include <QMenu>
+#include <QPointer>
 #include <QStringList>
 
 class QDragEnterEvent;
@@ -56,6 +59,8 @@ namespace phonometrica {
 class InspectorPanel;
 class CommandPalette;
 class RecoveryManager;
+class TranscriptionStatus;
+class TranscriptionWorker;
 struct RecoveredSession;
 
 class Runtime;
@@ -82,7 +87,7 @@ public:
 
 	explicit MainWindow(Runtime &rt, QWidget *parent = nullptr);
 
-	~MainWindow() override = default;
+	~MainWindow() override;
 
 	// Called after show() — loads plugins and startup scripts.
 	void postInitialize();
@@ -320,7 +325,26 @@ private:
 	void setLastDirectory(const QString &path);
 
 	// Add a view wrapped in a ViewPanel to the tab widget.
-	ViewPanel *addViewTab(View *view);
+	// Without `activate`, the current tab remains the current one.
+	ViewPanel *addViewTab(View *view, bool activate = true);
+
+	// The transcription that runs in the background (see transcribe()). Its annotation is opened by
+	// openTranscription(), as soon as the user is not in the middle of something else.
+	void startTranscription(const Handle<Sound> &sound, const Transcriber::Options &opts);
+	void cancelTranscription();
+	void onTranscriptionFinished();
+	void openTranscription();
+	// The button of the status bar, once the transcription has ended: go to its annotation, or tell what went wrong.
+	void showTranscription();
+	// Before the project or the application is closed: true if no transcription is running, or if the user agrees to
+	// cancel it. It is not stopped yet: the user may still change their mind.
+	bool confirmStopTranscription(const QString &title);
+	// Cancel the transcription and wait until it has stopped.
+	void stopTranscription();
+	// The status bar has nothing more to tell about the last transcription.
+	void forgetTranscription();
+	// Read the "whisper_log" setting (see s_whisper_log).
+	static void updateWhisperLog();
 
 	// Show `annot` in place of `old_view` (after "Save as"), in the same tab or split.
 	void replaceAnnotationView(AnnotationView *old_view, const Handle<Annotation> &annot);
@@ -480,6 +504,14 @@ private:
 	QProgressBar *m_progress_bar = nullptr;
 
 	QLabel *m_status_details = nullptr;
+
+	// Transcription in the background: the worker, from the start until its result is opened (there is only one at a
+	// time), and what the status bar tells about it. Once it has ended: the view that shows the result, and the
+	// warning or error to show on demand.
+	std::unique_ptr<TranscriptionWorker> m_transcription;
+	TranscriptionStatus *m_transcription_status = nullptr;
+	QPointer<View> m_transcription_view;
+	QString m_transcription_message;
 
 	InspectorPanel *m_inspector = nullptr;
 

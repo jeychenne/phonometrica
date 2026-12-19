@@ -500,8 +500,16 @@ Tips and caveats
   processing to take a fraction of the duration of the recording with the ``base``
   model on a modern computer, and up to about the duration of the recording or more with
   ``large`` models.
-- **Cancellation**: the progress dialog has a **Cancel** button. Cancelling leaves the
-  project untouched; no annotation is created.
+- **Background**: the transcription runs in the background, and its progress is shown in the
+  status bar: you can keep working in the meantime, including in the sound that is being
+  transcribed. Other heavy tasks, such as a formant query on many files, can run at the same
+  time, but each slows the other down. When the transcription is complete, the annotation opens
+  in a new tab, without leaving the current one; **Show** in the status bar takes you to it. If a
+  dialog is open, or a script or a query is running, the annotation opens once they are done.
+- **One at a time**: only one sound can be transcribed at a time.
+- **Cancellation**: click the cross next to the progress bar. It can take a few seconds with a
+  large model. Cancelling leaves the project untouched; no annotation is created. Phonometrica asks
+  before it cancels a transcription because you quit or close the project.
 - **Logs**: Whisper's diagnostic messages can be shown in the output panel by turning on
   the corresponding option in the preferences.
 - **Numbers**: a number is written in words from the digits Whisper wrote, so Whisper's

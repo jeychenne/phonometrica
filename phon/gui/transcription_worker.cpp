@@ -19,15 +19,35 @@
  *                                                                                                                     *
  ***********************************************************************************************************************/
 
+#include <new>
 #include <phon/gui/transcription_worker.hpp>
 
 namespace phonometrica {
 
-TranscriptionWorker::TranscriptionWorker(Handle<Sound> sound, Transcriber::Options opts, QObject *parent) :
-	QObject(parent),
-	m_sound(std::move(sound)),
-	m_opts(std::move(opts))
+TranscriptionWorker::TranscriptionWorker(const Handle<Sound> &sound, const Transcriber::Options &opts, QObject *parent) :
+	QObject(parent), m_sound(sound), m_opts(opts.detached())
 {
+	m_sound->open();
+}
+
+TranscriptionWorker::~TranscriptionWorker()
+{
+	cancel();
+	if (m_thread)
+		m_thread->wait();
+}
+
+void TranscriptionWorker::start()
+{
+	if (m_thread)
+		return;
+	m_thread.reset(QThread::create([this]() { run(); }));
+	// Queued: QThread emits it from the thread that ends.
+	connect(m_thread.get(), &QThread::finished, this, [this]() {
+		m_thread->wait();
+		emit finished();
+	}, Qt::QueuedConnection);
+	m_thread->start();
 }
 
 void TranscriptionWorker::cancel()
@@ -40,10 +60,10 @@ void TranscriptionWorker::run()
 	try
 	{
 		Transcriber transcriber;
+		transcriber.set_cancel_flag(&m_cancel);
 
 		m_layer = transcriber.transcribe(*m_sound, m_opts,
 			[this](int percent, const String &) -> bool {
-				// Report progress to the GUI thread via queued signal.
 				emit progress(percent);
 				return !m_cancel.load(std::memory_order_relaxed);
 			});
@@ -56,13 +76,14 @@ void TranscriptionWorker::run()
 			m_speaker_layers = transcriber.speaker_layers();
 		m_succeeded = true;
 	}
+	catch (std::bad_alloc &)
+	{
+		m_error = tr("There is not enough memory. Try a smaller model, or close other programs.");
+	}
 	catch (std::exception &e)
 	{
-		m_succeeded = false;
 		m_error = QString::fromUtf8(e.what());
 	}
-
-	emit finished();
 }
 
 } // namespace phonometrica

@@ -23,6 +23,7 @@
 #ifndef PHONOMETRICA_TRANSCRIBER_HPP
 #define PHONOMETRICA_TRANSCRIBER_HPP
 
+#include <atomic>
 #include <functional>
 #include <memory>
 #include <vector>
@@ -124,6 +125,19 @@ public:
 		// Name of speaker i (from 1) in layer labels: "<layer_label> - <speaker_prefix><i>", e.g.
 		// "transcription - Speaker 1".
 		String speaker_prefix = "Speaker ";
+
+		// A copy that shares no string with this one, for a transcription on another thread: strings are reference
+		// counted without synchronization, so two threads must not hold copies of the same one. Every string above
+		// must be listed here.
+		Options detached() const
+		{
+			Options copy = *this;
+			for (auto *s : { &copy.model_path, &copy.language, &copy.layer_label, &copy.pause_layer_label,
+			                 &copy.speaker_model_path, &copy.speaker_prefix, &copy.pauses.vad_model_path,
+			                 &copy.pauses.speech_label, &copy.pauses.silence_label })
+				s->unshare();
+			return copy;
+		}
 	};
 
 	// Information about the last call to transcribe().
@@ -173,6 +187,11 @@ public:
 	// if not already in memory — hence the non-const reference.
 	Layer transcribe(Sound &sound, const Options &opts, ProgressCallback progress = {});
 
+	// Cancel transcribe() from another thread by setting `flag`, which must outlive the call (null: none). It is checked
+	// each time the encoder or the decoder has run (about once per word), more often than the progress callback is called.
+	// transcribe() then throws.
+	void set_cancel_flag(const std::atomic<bool> *flag) { m_cancel = flag; }
+
 	// Statistics for the last transcribe() call.
 	const Stats &last_stats() const { return m_stats; }
 
@@ -216,6 +235,8 @@ public:
 	static Array<float> prepare_samples(Sound &sound);
 
 private:
+
+	const std::atomic<bool> *m_cancel = nullptr;
 
 	Stats m_stats;
 	Layer m_pause_layer;

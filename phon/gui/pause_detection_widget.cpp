@@ -337,21 +337,27 @@ QString PauseDetectionWidget::findVadModel()
 void PauseDetectionWidget::warnIfLittleSpeech(QWidget *parent, const QString &title, SpeechDetector::Method method,
                                               double speech_duration, double duration)
 {
+	const QString warning = littleSpeechWarning(method, speech_duration, duration);
+	if (!warning.isEmpty())
+		QMessageBox::warning(parent, title, warning);
+}
+
+QString PauseDetectionWidget::littleSpeechWarning(SpeechDetector::Method method, double speech_duration, double duration)
+{
 	if (method != SpeechDetector::Method::Silero || duration <= 0)
-		return;
+		return {};
 
 	const double ratio = speech_duration / duration;
 	if (ratio >= 0.2)
-		return;
+		return {};
 
-	QMessageBox::warning(parent, title,
-		tr("Speech detection found speech in only %1% of the recording (%2 s out of %3 s).\n\n"
-		   "If the recording contains more speech than that, try again with a lower speech "
-		   "threshold, or with the intensity threshold method, which copes better with heavily "
-		   "processed (e.g. denoised) recordings.")
-			.arg(int(ratio * 100 + 0.5))
-			.arg(speech_duration, 0, 'f', 1)
-			.arg(duration, 0, 'f', 1));
+	return tr("Speech detection found speech in only %1% of the recording (%2 s out of %3 s).\n\n"
+	          "If the recording contains more speech than that, try again with a lower speech "
+	          "threshold, or with the intensity threshold method, which copes better with heavily "
+	          "processed (e.g. denoised) recordings.")
+		.arg(int(ratio * 100 + 0.5))
+		.arg(speech_duration, 0, 'f', 1)
+		.arg(duration, 0, 'f', 1);
 }
 
 } // namespace phonometrica

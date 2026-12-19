@@ -100,6 +100,7 @@ struct ProgressState
 	Transcriber::ProgressCallback *cb;
 	bool cancelled;
 	double scale = 1.0;   // whisper's share of the progress bar
+	const std::atomic<bool> *cancel_flag = nullptr;   // see Transcriber::set_cancel_flag()
 	// Called before whisper encodes a window: the previous window's results are complete, and the encoder's output
 	// for it is still in the state.
 	std::function<void(whisper_state *)> on_window = {};
@@ -156,12 +157,21 @@ static void on_logits(struct whisper_context *ctx, struct whisper_state *state, 
 		logits[id] += hooks->bonus;
 }
 
+// Called by whisper each time the encoder or the decoder has run: returns true to abort.
+static bool cancel_requested(void *flag)
+{
+	auto *cancel = static_cast<const std::atomic<bool> *>(flag);
+	return cancel && cancel->load(std::memory_order_relaxed);
+}
+
 static bool on_encoder_abort(struct whisper_context *, struct whisper_state *wstate, void *user_data)
 {
 	// whisper's contract: return FALSE to abort. So we return true to continue, and only
 	// flip to false if the user has requested cancellation.
 	auto *state = static_cast<ProgressState *>(user_data);
 	if (!state) return true;                  // no state — always continue
+	if (cancel_requested(const_cast<std::atomic<bool> *>(state->cancel_flag)))
+		state->cancelled = true;
 	if (!state->cancelled && state->on_window)
 		state->on_window(wstate);
 	return !state->cancelled;                 // continue unless cancelled
@@ -981,7 +991,14 @@ Layer Transcriber::transcribe(Sound &sound, const Options &opts, ProgressCallbac
 	if (speakers && opts.speaker_model_path.empty())
 		throw error(speaker_model_error());
 
+	auto *cancel_flag = const_cast<std::atomic<bool> *>(m_cancel);
+	auto stop_if_cancelled = [cancel_flag]() {
+		if (cancel_requested(cancel_flag))
+			throw error("Transcription cancelled by user");
+	};
+
 	load_model(opts.model_path);
+	stop_if_cancelled();
 	if (speakers && (!m_embedder || m_embedder_path != opts.speaker_model_path))
 	{
 		m_embedder.reset();
@@ -990,6 +1007,7 @@ Layer Transcriber::transcribe(Sound &sound, const Options &opts, ProgressCallbac
 	}
 
 	auto samples = prepare_samples(sound);
+	stop_if_cancelled();
 
 	// Flatten to a raw float* that whisper can read.
 	const int n_samples = int(samples.size());
@@ -1014,6 +1032,9 @@ Layer Transcriber::transcribe(Sound &sound, const Options &opts, ProgressCallbac
 	wparams.single_segment   = false;
 	wparams.no_context       = true;
 	wparams.suppress_blank   = true;
+
+	wparams.abort_callback           = cancel_requested;
+	wparams.abort_callback_user_data = cancel_flag;
 
 	if (!opts.language.empty() && opts.language != "auto")
 	{
@@ -1062,6 +1083,7 @@ Layer Transcriber::transcribe(Sound &sound, const Options &opts, ProgressCallbac
 		detect.detect_language = true;
 		if (whisper_full(ctx, detect, sample_ptr, n_samples) == 0 && whisper_full_lang_id(ctx) >= 0)
 			wparams.language = whisper_lang_str(whisper_full_lang_id(ctx));
+		stop_if_cancelled();
 	}
 
 	// The prompt is given before every window (see SpokenStyle), in the model's own tokenization, and the readings of
@@ -1092,7 +1114,7 @@ Layer Transcriber::transcribe(Sound &sound, const Options &opts, ProgressCallbac
 	}
 
 	// With speaker separation, whisper reports 0-90 % and the separation 90-100 %.
-	ProgressState pstate{ progress ? &progress : nullptr, false, speakers ? 0.9 : 1.0 };
+	ProgressState pstate{ progress ? &progress : nullptr, false, speakers ? 0.9 : 1.0, cancel_flag };
 	wparams.progress_callback           = on_progress;
 	wparams.progress_callback_user_data = &pstate;
 	wparams.new_segment_callback        = on_new_segment;
@@ -1105,6 +1127,7 @@ Layer Transcriber::transcribe(Sound &sound, const Options &opts, ProgressCallbac
 
 	int rc = whisper_full(ctx, wparams, sample_ptr, n_samples);
 
+	stop_if_cancelled();
 	if (pstate.cancelled)
 		throw error("Transcription cancelled by user");
 

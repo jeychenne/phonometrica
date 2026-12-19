@@ -57,6 +57,9 @@ public:
 	// cannot be found. Searched in the same places as the bundled documentation.
 	static QString findVadModel();
 
+	// The warning of warnIfLittleSpeech(), or an empty string if there is nothing to warn about.
+	static QString littleSpeechWarning(SpeechDetector::Method method, double speech_duration, double duration);
+
 	// If `regions` cover little of a sound of `duration` seconds, warn the user (Silero only:
 	// it can miss most of the speech in heavily processed recordings).
 	static void warnIfLittleSpeech(QWidget *parent, const QString &title, SpeechDetector::Method method,

@@ -2587,7 +2587,7 @@ void AnalysisView::onFit()
 	// ── Set up progress bar ──────────────────────────────────────
 	auto *main_win = qobject_cast<QMainWindow *>(window());
 	QStatusBar *status = main_win ? main_win->statusBar() : nullptr;
-	QProgressBar *progress = main_win ? main_win->findChild<QProgressBar *>() : nullptr;
+	QProgressBar *progress = main_win ? main_win->findChild<QProgressBar *>(QStringLiteral("taskProgress")) : nullptr;
 
 	if (status) status->showMessage(tr("Fitting model..."));
 	QApplication::setOverrideCursor(Qt::WaitCursor);
@@ -2719,7 +2719,7 @@ void AnalysisView::onRefitModel(int row)
 	// ── Set up progress bar (mirrors onFit) ─────────────────────
 	auto *main_win = qobject_cast<QMainWindow *>(window());
 	QStatusBar *status = main_win ? main_win->statusBar() : nullptr;
-	QProgressBar *progress = main_win ? main_win->findChild<QProgressBar *>() : nullptr;
+	QProgressBar *progress = main_win ? main_win->findChild<QProgressBar *>(QStringLiteral("taskProgress")) : nullptr;
 
 	if (status) status->showMessage(tr("Refitting model..."));
 	QApplication::setOverrideCursor(Qt::WaitCursor);

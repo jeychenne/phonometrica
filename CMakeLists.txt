@@ -1234,6 +1234,16 @@ if(WITH_APPLICATION)
                              TIMEOUT 120)
     endif()
 
+    # Transcription in the background: the worker thread and what the status bar shows (see
+    # tools/test_transcription_background.cpp).
+    if(WITH_GUI)
+        add_executable(test_transcription_background tools/test_transcription_background.cpp)
+        target_link_libraries(test_transcription_background PRIVATE phon-gui phon-app phon_engine Qt6::Widgets)
+        add_test(NAME transcription_background
+                 COMMAND test_transcription_background ${CMAKE_CURRENT_SOURCE_DIR}/test/data/voiced_stretch.wav)
+        set_tests_properties(transcription_background PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
+    endif()
+
     # Query editor of coding protocols: Edit last query opens the protocol's form again as the user left it (see
     # tools/test_protocol_query.cpp).
     if(WITH_GUI)

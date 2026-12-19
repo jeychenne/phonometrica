@@ -20,8 +20,12 @@
  ***********************************************************************************************************************/
 
 #include <algorithm>
+#include <atomic>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <thread>
+#include <utility>
 #include <vector>
 #include <QApplication>
 #include <QHBoxLayout>
@@ -108,6 +112,7 @@
 #include <phon/gui/process_sound_dialog.hpp>
 #include <phon/gui/anonymize_dialog.hpp>
 #include <phon/gui/record_sound_dialog.hpp>
+#include <phon/gui/transcription_status.hpp>
 #include <phon/gui/transcription_worker.hpp>
 #include <phon/application/bookmark.hpp>
 #include <phon/application/project.hpp>
@@ -132,6 +137,9 @@ namespace phonometrica {
 static constexpr int MAX_RECENT = 10;
 
 MainWindow *MainWindow::s_instance = nullptr;
+
+// The "whisper_log" setting, for the thread of a transcription: the settings can only be read on the GUI thread.
+static std::atomic<bool> s_whisper_log{false};
 
 
 MainWindow::MainWindow(Runtime &rt, QWidget *parent) :
@@ -1015,11 +1023,18 @@ void MainWindow::createPanelToggles()
 void MainWindow::createStatusBar()
 {
 	m_progress_bar = new QProgressBar(this);
+	m_progress_bar->setObjectName(QStringLiteral("taskProgress")); // found by this name in AnalysisView
 	m_progress_bar->setMaximumWidth(200);
 	m_progress_bar->setMaximumHeight(16);
 	m_progress_bar->setTextVisible(false);
 	m_progress_bar->setVisible(false);
 	statusBar()->addPermanentWidget(m_progress_bar);
+
+	m_transcription_status = new TranscriptionStatus(this);
+	statusBar()->addPermanentWidget(m_transcription_status);
+	m_transcription_status->dismiss(); // addPermanentWidget() shows it
+	connect(m_transcription_status, &TranscriptionStatus::cancelRequested, this, &MainWindow::cancelTranscription);
+	connect(m_transcription_status, &TranscriptionStatus::detailsRequested, this, &MainWindow::showTranscription);
 
 	m_status_details = new QLabel(this);
 	Theme::setTone(m_status_details, TextTone::Hint);
@@ -1886,6 +1901,7 @@ void MainWindow::onEditPreferences()
 	try {
 		m_runtime.set_debug(Settings::get_boolean("script_debug"));
 	} catch (...) { }
+	updateWhisperLog();
 
 	if (dlg.praatPathChanged())
 		setupPraat();
@@ -2029,9 +2045,15 @@ void MainWindow::destroyTab(int index)
 
 bool MainWindow::clearForProjectSwitch()
 {
+	// The result of a transcription would end up in the other project.
+	if (!confirmStopTranscription(tr("Close project")))
+		return false;
+
 	// Handle all unsaved tabs in one batch dialog (or single prompt).
 	if (!promptSaveUnsavedTabs())
 		return false; // user cancelled
+
+	stopTranscription();
 
 	// Close all tabs from last to first (changes already saved/discarded above).
 	for (int i = m_viewer->count() - 1; i >= 0; i--)
@@ -2239,6 +2261,9 @@ bool MainWindow::eventFilter(QObject *watched, QEvent *event)
 	}
 	return QMainWindow::eventFilter(watched, event);
 }
+
+// Defined here, where TranscriptionWorker is complete: a transcription that is still running is cancelled, and waited for.
+MainWindow::~MainWindow() = default;
 
 void MainWindow::setPendingArgvPaths(const QStringList &paths)
 {
@@ -2647,6 +2672,12 @@ int MainWindow::restoreSession(const RecoveredSession &session, QStringList &fai
 
 void MainWindow::closeEvent(QCloseEvent *event)
 {
+	if (!confirmStopTranscription(tr("Quit")))
+	{
+		event->ignore();
+		return;
+	}
+
 	bool autosave = Settings::get_boolean("autosave");
 
 	// ── Save open view paths for "Restore views" ──
@@ -2744,6 +2775,7 @@ void MainWindow::closeEvent(QCloseEvent *event)
 		}
 	}
 
+	stopTranscription();
 	saveWindowState();
 	event->accept();
 
@@ -2894,6 +2926,11 @@ void MainWindow::onActiveTabChanged(int /*index*/)
 	updateStatusDetails();
 	if (m_inspector)
 		m_inspector->setView(currentView());
+
+	// The user has come to the annotation by themselves: no need to point to it any longer, unless there is a warning.
+	if (m_transcription_view && m_transcription_message.isEmpty() && currentPanel()
+		&& currentPanel()->views().contains(m_transcription_view.data()))
+		m_transcription_status->dismiss();
 
 	showCurrentDocumentInfo();
 	showViewProperties();
@@ -3372,6 +3409,14 @@ void MainWindow::onTranscribe()
 
 void MainWindow::transcribe(const Handle<Sound> &preset)
 {
+	if (m_transcription)
+	{
+		QMessageBox::information(this, tr("Transcribe audio"),
+			tr("\"%1\" is being transcribed, and only one sound can be transcribed at a time. Wait until the "
+			   "transcription is complete, or cancel it in the status bar.").arg(QString(m_transcription->sound()->label())));
+		return;
+	}
+
 	if (!preset && Project::get()->get_sounds().empty())
 	{
 		QMessageBox::warning(this, tr("Transcribe audio"),
@@ -3384,95 +3429,239 @@ void MainWindow::transcribe(const Handle<Sound> &preset)
 	if (dlg.exec() != QDialog::Accepted)
 		return;
 
-	auto sound = dlg.sound();
-	auto opts  = dlg.options();
-	if (!sound)
+	if (auto sound = dlg.sound())
+		startTranscription(sound, dlg.options());
+}
+
+void MainWindow::startTranscription(const Handle<Sound> &sound, const Transcriber::Options &options)
+{
+	auto opts = options;
+	if (opts.n_threads <= 0)
+	{
+		// The default (all processors, 8 at most), but leave one to the interface: the user keeps working.
+		opts.n_threads = std::clamp(int(std::thread::hardware_concurrency()) - 1, 1, 8);
+	}
+	updateWhisperLog();
+
+	// The worker loads the sound here, on the GUI thread, if no view has done so yet. User input waits meanwhile.
+	{
+		struct LoadingGuard
+		{
+			QProgressBar *bar;
+			LoadingGuard(QProgressBar *b) : bar(b) { QApplication::setOverrideCursor(Qt::WaitCursor); }
+			~LoadingGuard() { bar->setVisible(false); QApplication::restoreOverrideCursor(); }
+		} guard(m_progress_bar);
+
+		ScopedConnection conn1 = Sound::start_loading.connect([this](const String &, const String &, int max) {
+			m_progress_bar->setMaximum(max);
+			m_progress_bar->setValue(0);
+			m_progress_bar->setVisible(true);
+			QApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
+		});
+		ScopedConnection conn2 = Sound::update_loading.connect([this](int value) {
+			m_progress_bar->setValue(value);
+			QApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
+		});
+
+		try
+		{
+			m_transcription = std::make_unique<TranscriptionWorker>(sound, opts);
+		}
+		catch (std::exception &e)
+		{
+			QApplication::restoreOverrideCursor();
+			QMessageBox::warning(this, tr("Transcribe audio"), QString::fromUtf8(e.what()));
+			QApplication::setOverrideCursor(Qt::WaitCursor); // restored by the guard
+			return;
+		}
+	}
+
+	connect(m_transcription.get(), &TranscriptionWorker::progress,
+	        m_transcription_status, &TranscriptionStatus::setProgress);
+	connect(m_transcription.get(), &TranscriptionWorker::finished, this, &MainWindow::onTranscriptionFinished);
+
+	forgetTranscription();
+	m_transcription_status->showRunning(QString(sound->label()));
+	m_transcription->start();
+}
+
+void MainWindow::cancelTranscription()
+{
+	if (!m_transcription)
+		return;
+	m_transcription->cancel();
+	m_transcription_status->showCancelling();
+}
+
+void MainWindow::onTranscriptionFinished()
+{
+	if (!m_transcription)
 		return;
 
-	// Run whisper on a background thread. Both `thread` and `worker` live on the stack of this
-	// slot; we join the thread via wait() before reading results, so lifetime is simple and
-	// there is no need for deleteLater() dances.
-	QThread thread;
-	TranscriptionWorker worker(sound, opts);
-	worker.moveToThread(&thread);
-
-	QProgressDialog progress(tr("Transcribing audio..."), QString(), 0, 100, this);
-	progress.setWindowTitle(tr("Transcribe"));
-	progress.setWindowModality(Qt::ApplicationModal);
-	progress.setMinimumDuration(0);
-	progress.setAutoClose(false);
-	progress.setAutoReset(false);
-	progress.setValue(0);
-
-	// Custom cancel button: the default QProgressDialog behavior on cancel hides the dialog
-	// synchronously before we get a chance to keep it visible during the "canceling..."
-	// window. We bypass that by owning the button and disconnecting QProgressDialog's default
-	// clicked -> cancel() wiring.
-	auto *cancelBtn = new QPushButton(tr("Cancel"));
-	progress.setCancelButton(cancelBtn);
-	disconnect(cancelBtn, &QPushButton::clicked, &progress, &QProgressDialog::cancel);
-	connect(cancelBtn, &QPushButton::clicked, this, [&worker, &progress, cancelBtn]() {
-		// Runs on the GUI thread (context = this). worker.cancel() touches only an atomic
-		// and is safe to call from either thread; the UI updates here must stay on the GUI
-		// thread, which is why we use `this` rather than `&worker` as the context object.
-		worker.cancel();
-		cancelBtn->setEnabled(false);
-		progress.setLabelText(tr("Canceling..."));
-	});
-
-	// Drive the worker: start on thread-started; progress/finished are queued across threads.
-	connect(&thread, &QThread::started,        &worker, &TranscriptionWorker::run);
-	connect(&worker, &TranscriptionWorker::progress, &progress, &QProgressDialog::setValue);
-	connect(&worker, &TranscriptionWorker::finished,
-	        &progress, &QProgressDialog::accept, Qt::QueuedConnection);
-
-	thread.start();
-	progress.exec();
-
-	// Ensure the worker has finished before we touch its fields.
-	thread.quit();
-	thread.wait();
-
-	if (worker.succeeded())
+	if (m_transcription->cancelled())
 	{
-		// One transcription layer, or one per speaker (speaker 1 first), then the speech/silence layer: built by the
-		// application, as transcribe() in scripts.
-		int n_segments = 0;
-		auto annot = Transcriber::make_annotation(sound, worker.result(), worker.speakerLayers(),
-		                                          worker.hasPauseLayer() ? &worker.pauseLayer() : nullptr, opts,
-		                                          &n_segments);
-
-		auto *view = createAnnotationView(annot);
-		if (view)
-			addViewTab(view);
-
-		QString message = tr("Transcription complete: %1 interval(s)").arg(n_segments);
-		const auto &speech = worker.stats().speaker_durations;
-		if (!speech.empty())
-		{
-			// Speech time of each speaker, so that the user can tell who is who (speaker 1 speaks most).
-			QStringList parts;
-			for (size_t i = 0; i < speech.size(); i++)
-			{
-				const int seconds = int(std::lround(speech[i]));
-				parts.append(tr("speaker %1: %2:%3").arg(i + 1).arg(seconds / 60).arg(seconds % 60, 2, 10, QChar('0')));
-			}
-			message += QStringLiteral("; ") + tr("speech time of %1").arg(parts.join(QStringLiteral(", ")));
-		}
-		statusBar()->showMessage(message, speech.empty() ? 5000 : 15000);
-
-		// Silero can miss most of the speech on some recordings (e.g. heavily denoised ones).
-		if (opts.detect_pauses)
-		{
-			PauseDetectionWidget::warnIfLittleSpeech(this, tr("Transcribe"), opts.pauses.method,
-			                                         worker.stats().speech_duration, sound->duration());
-		}
+		// Not deleted on the spot: it is the one that emitted the signal.
+		m_transcription.release()->deleteLater();
+		m_transcription_status->dismiss();
+		statusBar()->showMessage(tr("Transcription canceled"), 5000);
+	}
+	else if (m_transcription->succeeded())
+	{
+		// Queued, also because openTranscription() deletes the worker, which emitted the signal.
+		QTimer::singleShot(0, this, &MainWindow::openTranscription);
 	}
 	else
 	{
-		QMessageBox::warning(this, tr("Transcribe"),
-			tr("Transcription failed:\n%1").arg(worker.errorMessage()));
+		m_transcription_message = tr("Transcription failed:\n%1").arg(m_transcription->errorMessage());
+		m_transcription_status->showFailed(QString(m_transcription->sound()->label()));
+		m_transcription.release()->deleteLater();
 	}
+}
+
+void MainWindow::openTranscription()
+{
+	if (!m_transcription) // the project was closed meanwhile
+		return;
+
+	// This can run in the middle of something else, whatever processes events: a script, a query, a model that is
+	// fitted (they all show a busy cursor or a modal dialog), or a drag. The annotation would be added to the project,
+	// and a tab opened, under their feet: wait until they are done.
+	if (QApplication::activeModalWidget() || QApplication::activePopupWidget() || QApplication::overrideCursor()
+		|| QApplication::mouseButtons() != Qt::NoButton)
+	{
+		QTimer::singleShot(200, this, &MainWindow::openTranscription);
+		return;
+	}
+
+	const auto worker = std::move(m_transcription);
+	const QString sound = QString(worker->sound()->label());
+
+	// The user may have pressed Cancel while the result was waiting.
+	if (worker->cancelled())
+	{
+		m_transcription_status->dismiss();
+		return;
+	}
+
+	// One transcription layer, or one per speaker (speaker 1 first), then the speech/silence layer: built by the
+	// application, as transcribe() in scripts.
+	int n_segments = 0;
+	AnnotationView *view = nullptr;
+	try
+	{
+		auto annot = Transcriber::make_annotation(worker->sound(), worker->result(), worker->speakerLayers(),
+		                                          worker->hasPauseLayer() ? &worker->pauseLayer() : nullptr,
+		                                          worker->options(), &n_segments);
+		view = createAnnotationView(annot);
+	}
+	catch (std::exception &e)
+	{
+		m_transcription_message = tr("Transcription failed:\n%1").arg(QString::fromUtf8(e.what()));
+		m_transcription_status->showFailed(sound);
+		return;
+	}
+	if (!view) // reported by createAnnotationView()
+	{
+		m_transcription_status->dismiss();
+		return;
+	}
+
+	// The current tab remains the current one: the user is working there. The status bar leads to the new one.
+	addViewTab(view, false);
+
+	QString message = tr("Transcription complete: %1 interval(s)").arg(n_segments);
+	const auto &speech = worker->stats().speaker_durations;
+	if (!speech.empty())
+	{
+		// Speech time of each speaker, so that the user can tell who is who (speaker 1 speaks most).
+		QStringList parts;
+		for (size_t i = 0; i < speech.size(); i++)
+		{
+			const int seconds = int(std::lround(speech[i]));
+			parts.append(tr("speaker %1: %2:%3").arg(i + 1).arg(seconds / 60).arg(seconds % 60, 2, 10, QChar('0')));
+		}
+		message += QStringLiteral("; ") + tr("speech time of %1").arg(parts.join(QStringLiteral(", ")));
+	}
+	statusBar()->showMessage(message, speech.empty() ? 5000 : 15000);
+
+	// Silero can miss most of the speech on some recordings (e.g. heavily denoised ones). Told in full when the user
+	// asks to see the annotation.
+	if (worker->options().detect_pauses)
+	{
+		m_transcription_message = PauseDetectionWidget::littleSpeechWarning(worker->options().pauses.method,
+			worker->stats().speech_duration, worker->sound()->duration());
+	}
+
+	m_transcription_view = view;
+	m_transcription_status->showDone(sound, message, !m_transcription_message.isEmpty());
+	// Closed without using the button: there is nothing to show any longer. The status widget is the receiver, so that
+	// this does not run while the main window is being destroyed.
+	connect(view, &QObject::destroyed, m_transcription_status, &TranscriptionStatus::dismiss);
+}
+
+void MainWindow::showTranscription()
+{
+	const bool failed = m_transcription_status->state() == TranscriptionStatus::State::Failed;
+	const QString message = std::exchange(m_transcription_message, QString());
+	m_transcription_status->dismiss();
+
+	if (m_transcription_view)
+	{
+		for (int i = 0; i < m_viewer->count(); i++)
+		{
+			auto *panel = qobject_cast<ViewPanel *>(m_viewer->widget(i));
+			if (panel && panel->views().contains(m_transcription_view.data()))
+			{
+				m_viewer->setCurrentIndex(i);
+				break;
+			}
+		}
+	}
+
+	if (!message.isEmpty())
+		QMessageBox::warning(this, failed ? tr("Transcription failed") : tr("Transcribe audio"), message);
+}
+
+bool MainWindow::confirmStopTranscription(const QString &title)
+{
+	if (!m_transcription || m_transcription->cancelled())
+		return true;
+
+	auto answer = QMessageBox::question(this, title,
+		tr("\"%1\" is still being transcribed. Cancel the transcription?")
+			.arg(QString(m_transcription->sound()->label())),
+		QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+	return answer == QMessageBox::Yes;
+}
+
+void MainWindow::stopTranscription()
+{
+	if (m_transcription)
+	{
+		QApplication::setOverrideCursor(Qt::WaitCursor);
+		statusBar()->showMessage(tr("Canceling transcription..."));
+		statusBar()->repaint();
+		m_transcription.reset(); // waits for the thread
+		statusBar()->clearMessage();
+		QApplication::restoreOverrideCursor();
+	}
+	forgetTranscription();
+}
+
+void MainWindow::forgetTranscription()
+{
+	if (m_transcription_view)
+		disconnect(m_transcription_view, &QObject::destroyed, m_transcription_status, nullptr);
+	m_transcription_view.clear();
+	m_transcription_message.clear();
+	m_transcription_status->dismiss();
+}
+
+void MainWindow::updateWhisperLog()
+{
+	bool enabled = false;
+	try { enabled = Settings::get_boolean("whisper_log"); } catch (...) { }
+	s_whisper_log.store(enabled, std::memory_order_relaxed);
 }
 
 void MainWindow::onPhonetizeTranscriptions()
@@ -4675,7 +4864,7 @@ void MainWindow::connectSoundView(SoundView *view)
 	connect(view, &SoundView::transcribeRequested, this, &MainWindow::transcribe);
 }
 
-ViewPanel *MainWindow::addViewTab(View *view)
+ViewPanel *MainWindow::addViewTab(View *view, bool activate)
 {
 	auto *panel = new ViewPanel(view, m_viewer);
 
@@ -4714,7 +4903,8 @@ ViewPanel *MainWindow::addViewTab(View *view)
 	});
 
 	int tabIndex = m_viewer->addTab(panel, panel->label());
-	m_viewer->setCurrentIndex(tabIndex);
+	if (activate)
+		m_viewer->setCurrentIndex(tabIndex);
 	refreshTabIcons();
 
 	return panel;
@@ -5782,12 +5972,9 @@ void MainWindow::postInitialize()
 	// without a startup window where logs could leak to stderr. The sink lambda runs on
 	// the worker thread when whisper is in flight, so the QWidget update is marshaled to
 	// the GUI thread via a queued invokeMethod.
+	updateWhisperLog();
 	Transcriber::set_log_sink([](const String &msg) {
-		bool enabled = false;
-		try {
-			enabled = Settings::get_boolean("whisper_log");
-		} catch (...) { return; }
-		if (!enabled) return;
+		if (!s_whisper_log.load(std::memory_order_relaxed)) return;
 
 		auto *panel = OutputPanel::instance();
 		if (!panel) return;
