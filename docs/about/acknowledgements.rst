@@ -271,7 +271,7 @@ Notes
 Adapted code and reimplemented methods
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Several of Phonometrica's acoustic analyses are C++ adaptations of Praat's source code, by Paul Boersma, distributed
+Several of Phonometrica's acoustic analyses are C++ adaptations of Praat's source code, by Paul Boersma and David Weenink, distributed
 under the GNU General Public License version 3 or later (Boersma, Paul & David Weenink, *Praat: doing phonetics by
 computer*, https://www.praat.org):
 
@@ -299,63 +299,7 @@ procedure of Fast Track (Barreda 2021, *Linguistics Vanguard* 7(1), https://doi.
 Phonometrica's generalized additive models are a C++ reimplementation of parts of mgcv, by Simon N. Wood, distributed
 under the GNU General Public License version 2 or later. They were written from Wood's publications, mgcv's
 documentation and its source code (version 1.9-3); some routines are translated or adapted from that source (see
-below). The parts reimplemented are:
-
-- the cubic regression spline basis of ``s(x, bs = "cr")`` (``smooth.construct.cr.smooth.spec``), with its default
-  knots at quantiles of the unique covariate values (the same knots as ``place.knots``) and linear extrapolation
-  beyond the outer knots (as mgcv's C routine ``crspl``), its sum-to-zero identifiability constraint and the penalty
-  scaling of ``smoothCon`` (``scale.penalty``), so that smoothing parameters are on mgcv's scale (Wood 2017, §5.3);
-- ``by`` variables as ``smoothCon`` builds them: one centred smooth per level of a factor; no smooth for the first
-  level of an ordered factor, which Phonometrica's difference smooths reproduce; an uncentred smooth for a numeric
-  variable (the varying-coefficient term);
-- tensor product smooths ``te()`` and tensor product interactions ``ti()`` (``smooth.construct.tensor.smooth.spec``,
-  ``tensor.prod.model.matrix``; Wood 2006; Wood 2017, §5.6);
-- random-effect smooths ``s(g, bs = "re")`` and ``s(g, by = x, bs = "re")`` (``smooth.construct.re.smooth.spec``);
-- random smooths, the factor-smooth interaction ``s(x, g, bs = "fs", xt = "cr")`` and ``s(x, g, bs = "fs", m = 1)``
-  (``smooth.construct.fs.smooth.spec`` with ``nat.param``, and ``Predict.matrix.fs.interaction``): a curve per level
-  of a factor, in the parameterisation where its penalties are diagonal;
-- the one-dimensional thin plate regression spline basis of ``s(x, bs = "tp", m = 1)`` (Wood 2003;
-  ``smooth.construct.tp.smooth.spec``), on which ``s(x, g, bs = "fs", m = 1)`` is built: the same shift of the
-  covariate by its mean, knots at its distinct values (at most 2,000; with more, Phonometrica chooses them by a rule
-  of its own, where mgcv draws them at random, and Export to R passes them to mgcv as knots), the same truncated
-  eigen-decomposition and null space. mgcv's C routines for this basis (``construct_tprs``, ``predict_tprs``) were not
-  read: the construction follows the publication and was checked on mgcv's model matrices;
-- a penalized iteratively re-weighted least squares fit with step halving as in ``gam.fit3`` (with Phonometrica's own
-  weights, convergence rule and thresholds), and smoothing-parameter selection by GCV or UBRE (``method =
-  "GCV.Cp"``), by REML (``method = "REML"``) and by ML (``method = "ML"``: the criterion of REML with the unpenalized
-  coefficients left out of the integral, the score of ``gam.fit3`` with ``remlInd = 0``), Laplace-approximate for
-  non-Gaussian families (Wood 2011), scored on the converged fit as mgcv's outer iteration. The ML criterion is
-  computed from the factor of the REML criterion through the block of the inverse Hessian on the null space of the
-  penalties, a form of Phonometrica's own, checked against mgcv's scores;
-- for the negative binomial, beta and Student *t* GAMs, the joint estimation of the family's extra parameter with the
-  smoothing parameters by Laplace REML, and the covariance matrix and effective degrees of freedom computed from the
-  expected weights at convergence, as mgcv's extended families ``nb()``, ``betar()`` and ``scat()`` do (Wood, Pya &
-  Säfken 2016); the search itself is Phonometrica's own (see the next item), validated against mgcv;
-- the selection of the smoothing parameters by Newton's method on the derivatives of the criterion with respect to
-  the log smoothing parameters, as mgcv's outer iteration does: for the Gaussian family the exact gradient and
-  Hessian of the REML and GCV criteria from one QR factorisation, with the stable derivatives of
-  :math:`\log|S_\lambda|_+` (Wood 2004; Wood 2011, §3 and Appendix B), and for the other families the exact gradient
-  of the Laplace REML and UBRE criteria with an approximate Hessian. Phonometrica's Newton iteration (the step
-  control, the bounds, the treatment of directions where the criterion is flat), the global search around it
-  (coordinate sweeps over the whole range of each smoothing parameter, moves within a term), the factorisation by
-  the block structure of random smooths, and the fallback, the earlier grid and coordinate search refined by
-  Nelder–Mead, are its own; no code of mgcv's ``gam.outer``, ``newton``, ``gam.fit3`` or ``bam`` was translated;
-- the significance tests of smooth terms of ``summary.gam``: the test of a spline smooth of ``testStat`` (Wood 2013a)
-  and the test of a random-effect smooth of ``reTest`` with ``recov`` (Wood 2013b), and the reference distribution of
-  ``psum.chisq``, which Phonometrica evaluates by Imhof's method where mgcv uses Davies' algorithm;
-- the AR(1) residual model of ``bam()``: the transform of ``bam.fit`` with ``AR.start``, the log-determinant correction
-  of the REML and ML scores and of the AIC, and the normalized residuals of ``AR.resid``;
-- the evaluation of the smooths at new data of ``predict.gam`` (``Predict.matrix``), and mgcv's labels of the terms.
-
-How the code relates to mgcv's source: the test of a spline smooth (``wood_test_stat``) is a line-by-line C++
-translation of mgcv's ``testStat``; the test of a random-effect smooth (``reTest``, ``recov``), the loop of smooth
-tests (``summary.gam``), the tensor-product constructor (``smooth.construct.tensor.smooth.spec``) and the AR(1)
-transform (``bam.fit``, ``AR.resid``) and the random-smooth constructor (``smooth.construct.fs.smooth.spec``,
-``nat.param``, ``Predict.matrix.fs.interaction``, for both bases) are adapted from mgcv's source; the thin plate
-regression spline basis reimplements the method of ``smooth.construct.tp.smooth.spec`` (its R code was read, its C
-code was not); the penalty scaling (``scale.penalty``) and the
-test of a constant numeric by-variable are taken from ``smoothCon``; the other routines were written with the source
-as the reference. These parts are included under the terms of the GNU GPL version 3 or later, which mgcv's licence
+below). These parts are included under the terms of the GNU GPL version 3 or later, which mgcv's licence
 (GPL-2 or later) allows, and the source files concerned carry mgcv's copyright notice (Copyright (C) Simon N. Wood).
 The results are validated against mgcv 1.9-3 in Phonometrica's test suite. If you report a GAM fitted with
 Phonometrica, please cite Wood (2017) or Wood (2011) alongside Phonometrica:
@@ -448,14 +392,8 @@ log-gamma function of the samplers are adapted from NumPy's ``random_poisson_ptr
 distributed under the 3-Clause BSD License. NumPy's notices are in ``phon/analysis/BSD-NumPy.txt`` and in
 :doc:`notices`.
 
-The code translated or adapted from mgcv, itsadug, lmerTest and R (GPL-2 or later, or GPL-2 or GPL-3) and from DHARMa and loo
-(GPL-3 or later) is included under the terms of the GNU GPL version 3 or later, which their licences allow; NumPy's 3-Clause
-BSD License allows its inclusion provided that its notice is kept.
-
 Gaussian mixed models reimplement the method of lme4 (Douglas Bates, Martin Mächler, Ben Bolker and Steven Walker;
-GPL-2 or later): the likelihood is evaluated in the form of Bates, Mächler, Bolker & Walker (2015), with the absolute
-Cholesky factor of each covariance matrix and the residual variance not profiled out. Phonometrica also follows lme4's
-formula syntax for random effects, its convention for boundary (singular) fits and the two-stage strategy of
+GPL-2 or later). Phonometrica follows lme4's formula syntax for random effects, its convention for boundary (singular) fits and the two-stage strategy of
 ``glmer`` for the other families, and is validated against lme4 1.1-38; the code is Phonometrica's own. Estimated
 marginal means and their contrasts reimplement the method and conventions of emmeans (Russell V. Lenth; GPL-2 or
 GPL-3), validated against emmeans 1.10.7. The pseudo-R² of mixed models implements the formulas of Nakagawa &
@@ -465,18 +403,12 @@ Milliken (1980) or Lenth (2016) for marginal means, and Nakagawa & Schielzeth (2
 
 Bayesian estimation reimplements, from the publications, the integrated nested Laplace approximation of Rue, Martino &
 Chopin (2009), with the simplified Laplace correction of Tierney & Kadane (1986): this is the method of R-INLA (Håvard
-Rue, Finn Lindgren and Elias Teixeira Krainski; MIT), against which it is validated, but no R-INLA code is used. The
-integration over the hyperparameters of mixed models takes INLA's "grid" strategy, with a finer lattice, for one or two
-hyperparameters and, for three or more, importance sampling with truncated weights (Ionides 2008). The
-default priors on standard deviations are penalized complexity priors (Simpson et al. 2017); the prior on correlation
-matrices is the LKJ distribution (Lewandowski, Kurowicka & Joe 2009), computed on the Cholesky factor with the
-stick-breaking transform as the Stan Reference Manual documents them (Stan Development Team); the Gamma(2, 0.1) prior
-on the degrees of freedom of the Student *t* is the documented default of brms (Juárez & Steel 2010). Phonometrica's
-other default priors are its own, not those of brms. If you report a Bayesian model fitted with Phonometrica, please
+Rue, Finn Lindgren and Elias Teixeira Krainski; MIT), against which it is validated, but no R-INLA code is used. Phonometrica's
+other default priors are its own, not those of R-INLA or brms. If you report a Bayesian model fitted with Phonometrica, please
 cite Rue, Martino & Chopin (2009) and, for the default priors, Simpson et al. (2017).
 
 WAIC follows Gelman, Hwang & Vehtari (2014) and is validated against the R package loo; the code is Phonometrica's own.
-PSIS-LOO is adapted from loo, see above.
+PSIS-LOO is adapted from loo.
 
 The posterior predictive check reimplements the method of Gelman, Meng & Stern (1996). Its three plots follow
 ``ppc_dens_overlay``, ``ppc_bars`` and ``ppc_rootogram`` of the R package bayesplot (Jonah Gabry, Tristan Mahr and
@@ -509,10 +441,3 @@ We are grateful to JetBrains for providing us with a non-commercial license of t
 Phonometrica uses `GitHub <https://github.com>`_ to host its source code. The source code is available
 `here <https://github.com/jeychenne/phonometrica>`_.
 
-Support
-~~~~~~~
-
-Coding protocols were originally developed as part of the following research project: *A corpus-based longitudinal
-study of the interphonological features of Japanese learners of French*. PI: Sylvain DETEY (Waseda University). This
-project was supported by the Japanese Society for the Promotion of Science (JSPS), Grant-in-Aid for Scientific
-Research (B) n°23320121 (2011-2014).
