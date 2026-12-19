@@ -22,6 +22,13 @@ Phonometrica offers a user-friendly interface to manage, annotate, analyze and q
 
 Pre-built binaries are available from the [releases page](https://github.com/jeychenne/phonometrica/releases) and from the [project website](https://www.phonometrica-ling.org).
 
+## Project history
+
+Phonometrica has been under development since 2019. Earlier versions of the software are preserved in the 
+[original repository](https://github.com/phonometrica/phonometrica/), which is now archived. This repository is the continuation of the project and is the home of all ongoing development.
+
+Phonometrica is the evolution of [Dolmen](https://github.com/jeychenne/dolmen-qt), a concordancer for time-aligned speech corpora. 
+
 ## Building from source
 
 Phonometrica is written in C++ (C++20) and uses Qt 6 for its graphical interface. You need:
