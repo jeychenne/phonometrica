@@ -2,18 +2,21 @@
 
 **An open-source software platform for the annotation and analysis of speech corpora.**
 
-Phonometrica provides an integrated environment for managing, annotating, querying, and statistically analyzing spoken language data. It is designed for phoneticians, phonologists, and anyone working with time-aligned speech corpora.
+Phonometrica offers a user-friendly interface to manage, annotate, analyze and query language corpora. It is particularly well suited for dealing with time-aligned data, and integrates corpus management, acoustic analysis, and statistical modeling into a single workflow.
 
 ## Features
 
-- **Project management**: organize files into projects with extensible metadata (typed properties).
-- **Sound visualization**: waveforms, spectrograms, pitch tracks, formant tracks, intensity curves, and spectral slices.
-- **Annotation**: create and edit multi-layer annotations based on annotation graphs; seamless import/export of Praat TextGrids.
-- **Queries**: search for text patterns across annotation layers using simple or complex multi-constraint queries (alignment, dominance, precedence, and more); extract formant, pitch, and intensity measurements.
-- **Concordance and dataset views**: browse, filter, recode, transform, and merge query results; toggle wide/long formats; perform set operations.
-- **Statistical modeling**: fit linear, logistic, Poisson, negative binomial, beta and robust Student *t* regression models with fixed and random effects (LMM/GLMM); post-hoc testing (estimated marginal means); model comparison with LRT and information criteria; diagnostic plots and exploratory visualizations. The frequentist models are validated continuously against reference implementations in R, and any analysis's frequentist models can be exported as a ready-to-run R script that compares both sets of estimates. Generalized additive models (GAMs), including AR(1) residuals for trajectory data, are validated against R's mgcv and can be exported to R as well. Bayesian estimation uses fast deterministic approximations (Laplace/INLA) rather than MCMC sampling; please report any discrepancy.
-- **Scripting**: extend Phonometrica with a built-in scripting language and JSON-based plugins.
-- **Cross-platform**: runs on Windows, macOS, and Linux.
+- **Everything in one project**: keep sounds, annotations, queries, data tables, statistical analyses, scripts and research notes together, and describe your files with metadata (speaker, task, session...) that you can use to filter queries.
+- **Sound visualization and analysis**: waveforms, spectrograms, pitch, formant and intensity tracks, glottal pulses and spectral slices, with live measurements of the current selection and a voice report. Recordings can be resampled, filtered and converted, one at a time or in batches.
+- **Annotation**: multi-layer, time-aligned annotation, with import and export of Praat TextGrids and ELAN files.
+- **Speech tools**: go from a recording to an aligned annotation with automatic tools. Detect pauses, transcribe speech (with a layer for each speaker in conversations), convert transcriptions to IPA, align words and phones with the signal, tag parts of speech (French), and anonymize recordings before sharing them. All processing runs on your own computer.
+- **Queries and measurements**: search your annotations with simple or multi-constraint queries, and extract durations, formants, pitch, intensity, voice quality and spectral shape for every match.
+- **Data tables**: browse, filter, recode and transform your results, normalize vowels, and combine datasets, with units carried through to your analyses.
+- **Statistics built in**: linear, logistic, count, beta and robust regression, mixed-effects models and generalized additive models (GAMs), estimated by maximum likelihood (or REML) or by approximate Bayesian inference (INLA-style, without MCMC), with exploratory plots, post-hoc tests, model comparison, diagnostics and effect plots. Models are validated against R and Stan, and frequentist analyses can be exported to R.
+- **Publication-quality figures**: export waveforms, spectrograms, pitch and intensity tracks with their annotations, at print size, as PDF, SVG, PNG or TIFF, along with the plots of your analyses.
+- **A modern interface**: light and dark themes, an inspector that shows the details and measurements of what you select, a command palette (`Ctrl+K`) to reach any command or file in a few keystrokes, and keyboard shortcuts throughout.
+- **Extensibility**: automate your work and add your own tools with an easy-to-learn scripting language, plugins and coding protocols.
+- **Cross-platform**: runs on Windows, macOS and GNU/Linux.
 
 ## Download
 

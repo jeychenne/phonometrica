@@ -22,16 +22,21 @@ acoustic analysis, and statistical modeling into a single workflow. The main fea
      research notes together, and describe your files with metadata (speaker, task, session...) that you can use to
      filter queries.
    * **Sound visualization and analysis**: waveforms, spectrograms, pitch, formant and intensity tracks, glottal pulses
-     and spectral slices, with live measurements of the current selection.
-   * **Annotation**: multi-layer, time-aligned annotation, with import and export of Praat TextGrids and ELAN files. Recordings can be
-     pre-segmented at pauses and transcribed automatically to get you started.
+     and spectral slices, with live measurements of the current selection and a voice report. Recordings can be
+     resampled, filtered and converted, one at a time or in batches.
+   * **Annotation**: multi-layer, time-aligned annotation, with import and export of Praat TextGrids and ELAN files.
+   * **Speech tools**: go from a recording to an aligned annotation with automatic tools. Detect pauses, transcribe
+     speech (with a layer for each speaker in conversations), convert transcriptions to IPA, align words and phones
+     with the signal, tag parts of speech (French), and anonymize recordings before sharing them. All processing runs
+     on your own computer.
    * **Queries and measurements**: search your annotations with simple or multi-constraint queries, and extract
      durations, formants, pitch, intensity, voice quality and spectral shape for every match.
    * **Data tables**: browse, filter, recode and transform your results, normalize vowels, and combine datasets, with
      units carried through to your analyses.
    * **Statistics built in**: linear, logistic, count, beta and robust regression, mixed-effects models and generalized
-     additive models (GAMs), estimated by maximum likelihood or by approximate Bayesian inference (INLA-style, without
-     MCMC), with post-hoc tests, diagnostics and effect plots. Models are validated against R, and frequentist analyses can be exported to R. See :ref:`analysis-view`.
+     additive models (GAMs), estimated by maximum likelihood (or REML) or by approximate Bayesian inference (INLA-style,
+     without MCMC), with exploratory plots, post-hoc tests, model comparison, diagnostics and effect plots. Models are
+     validated against R and Stan, and frequentist analyses can be exported to R. See :ref:`analysis-view`.
    * **Publication-quality figures**: export waveforms, spectrograms, pitch and intensity tracks with their annotations,
      at print size, as PDF, SVG, PNG or TIFF, along with the plots of your analyses.
    * **A modern interface**: light and dark themes, an inspector that shows the details and measurements of what you
@@ -71,7 +76,7 @@ Phonometrica |release|
 Documentation
 -------------
 
-Phonometrica's documentation is available from its `website <https://www.phonometrica-ling.org>`_ file.
+Phonometrica's documentation is available from its `website <https://www.phonometrica-ling.org>`_.
 It is also accessible from within the application via the **Help** menu and help buttons available in each view.
 
 
