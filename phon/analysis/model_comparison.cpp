@@ -1510,4 +1510,16 @@ String format_comparison_text(const Model &m1, const Model &m2)
 	return String(m1.is_bayesian() ? format_bayesian_comparison(models) : format_frequentist_comparison(models));
 }
 
+String format_comparison_text(const std::vector<const Model *> &models)
+{
+	if (models.size() < 2) throw error("At least two models are needed for a comparison.");
+	for (auto *m : models)
+	{
+		if (m->estimation != models[0]->estimation)
+			throw error("Cannot compare a % model with a % model. All models must use the same estimation method.",
+			            estimation_name(models[0]->estimation), estimation_name(m->estimation));
+	}
+	return String(models[0]->is_bayesian() ? format_bayesian_comparison(models) : format_frequentist_comparison(models));
+}
+
 } // namespace phonometrica::stats

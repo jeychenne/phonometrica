@@ -1444,6 +1444,22 @@ void DataTable::initialize(Runtime &rt)
 
 	// ── filter() ────────────────────────────────────────────────────────
 
+	// Options of the functions whose only option is the label of the new table (filter, create_dataset, subset, unite,
+	// intersect, subtract): {"label": ...}, or label = ... as a named argument.
+	auto label_option = [](Isolate &iso, const Table &options, const char *fn, const String &def) -> String {
+		String label = def;
+		List keys = options.keys();
+		for (intptr_t n = 1; n <= keys.size(); n++)
+		{
+			auto k = keys.get(n);
+			auto v = options.get(k);
+			if (!k.is<String>() || k.to<String>() != "label")
+				iso.raise(String::format("[Value error] %s options: the only key is \"label\"", fn), 0);
+			if (!v.is<String>()) iso.raise(String::format("[Type error] %s: \"label\" must be a string", fn), 0);
+			label = v.to<String>();
+		}
+		return label;
+	};
 	rt.add_function("filter", [](Isolate &iso, DataTable &table, const String &expr) -> Variant {
 		return guarded(iso, [&] {
 			String label("filter: ");
@@ -1452,7 +1468,10 @@ void DataTable::initialize(Runtime &rt)
 		});
 	});
 	rt.add_function("filter",
-	                [](Isolate &iso, DataTable &table, const String &expr, const String &label) -> Variant {
+	                [label_option](Isolate &iso, DataTable &table, const String &expr, const Table &options) -> Variant {
+		String label("filter: ");
+		label.append(expr);
+		label = label_option(iso, options, "filter", label);
 		return guarded(iso, [&] { return filter_rows(table, expr, label); });
 	});
 
@@ -1465,11 +1484,131 @@ void DataTable::initialize(Runtime &rt)
 		return to_numarray(m.beta);
 	});
 
-	rt.add_function("compare", [&rt](Isolate &iso, const Model &m1, const Model &m2) {
-		guarded(iso, [&] {
-			rt.print(std::string(stats::format_comparison_text(m1, m2).data()));
-			return 0;
-		});
+	// compare(m1, m2 [, options]) and compare(models [, options]) return the comparison as a Table and print it only
+	// with print = true (H2 of PLAN-script-api-gaps.md). Frequentist fits: "models" (a Dataset, one row per model:
+	// Model, npar, logLik, AIC, BIC, deviance, and ML score and ML df for GAMs compared by their ML scores) and
+	// "tests" (Larger, Smaller, df, Chisq, p: the likelihood-ratio tests that apply). Bayesian fits: "models" (Model,
+	// npar, logLik, log marginal, WAIC, p_WAIC, LOO-IC, p_LOO) and "pairs" (Model A, Model B, dWAIC, SE dWAIC, dLOO-IC,
+	// SE dLOO-IC, log BF, SE log BF; a difference is A - B). Both have "notes" and "warnings" (Lists of strings). Model
+	// numbers are the positions in the call.
+	auto print_option = [](Isolate &iso, const Table &options, const char *fn) -> bool {
+		bool print = false;
+		List keys = options.keys();
+		for (intptr_t n = 1; n <= keys.size(); n++)
+		{
+			auto k = keys.get(n);
+			auto v = options.get(k);
+			if (!k.is<String>() || k.to<String>() != "print")
+				iso.raise(String::format("[Value error] %s options: the only key is \"print\"", fn), 0);
+			if (!v.is_bool()) iso.raise(String::format("[Type error] %s: \"print\" must be true or false", fn), 0);
+			print = v.to<bool>();
+		}
+		return print;
+	};
+	auto string_list_of = [](const std::vector<String> &v) {
+		List out;
+		for (auto &s : v) out.append(Variant::make(s));
+		return out;
+	};
+	auto compare_models = [&rt, key, string_list_of](const std::vector<const Model *> &models, bool print) -> Table {
+		auto text = stats::format_comparison_text(models); // checks the estimation methods and the data
+		if (print) rt.print(std::string(text.data()));
+		Table out;
+		if (models[0]->is_bayesian())
+		{
+			auto r = stats::bayesian_compare(models);
+			auto n = intptr_t(r.rows.size());
+			auto ds = Dataset::create_empty(n);
+			std::vector<double> c[8];
+			for (auto &row : r.rows)
+			{
+				c[0].push_back(row.original_index + 1); c[1].push_back(row.npar); c[2].push_back(row.loglik);
+				c[3].push_back(row.log_marginal); c[4].push_back(row.waic); c[5].push_back(row.p_waic);
+				c[6].push_back(row.loo_ic); c[7].push_back(row.p_loo);
+			}
+			const char *names[8] = { "Model", "npar", "logLik", "log marginal", "WAIC", "p_WAIC", "LOO-IC", "p_LOO" };
+			for (int j = 0; j < 8; j++) ds->add_numeric_column(String(names[j]), c[j]);
+			ds->set_label(String("compare: models"), false);
+			auto np = intptr_t(r.pairs.size());
+			auto pairs = Dataset::create_empty(np);
+			std::vector<double> p[8];
+			for (auto &pr : r.pairs)
+			{
+				p[0].push_back(r.rows[size_t(pr.index_a)].original_index + 1);
+				p[1].push_back(r.rows[size_t(pr.index_b)].original_index + 1);
+				p[2].push_back(pr.delta_waic); p[3].push_back(pr.se_diff); p[4].push_back(pr.delta_loo);
+				p[5].push_back(pr.se_loo_diff); p[6].push_back(pr.log_bf); p[7].push_back(pr.se_log_bf);
+			}
+			const char *pnames[8] = { "Model A", "Model B", "dWAIC", "SE dWAIC", "dLOO-IC", "SE dLOO-IC", "log BF", "SE log BF" };
+			for (int j = 0; j < 8; j++) pairs->add_numeric_column(String(pnames[j]), p[j]);
+			pairs->set_label(String("compare: pairs"), false);
+			out.set(key("models"), Variant::make(ds));
+			out.set(key("pairs"), Variant::make(pairs));
+			out.set(key("notes"), Variant::make(string_list_of(r.notes)));
+			out.set(key("warnings"), Variant::make(string_list_of(r.warnings)));
+		}
+		else
+		{
+			auto r = stats::anova_compare(models);
+			auto n = intptr_t(r.rows.size());
+			auto ds = Dataset::create_empty(n);
+			bool scores = std::any_of(r.rows.begin(), r.rows.end(), [](const stats::AnovaRow &row) { return std::isfinite(row.ml_score); });
+			std::vector<double> c[8];
+			for (auto &row : r.rows)
+			{
+				c[0].push_back(row.original_index + 1); c[1].push_back(row.npar); c[2].push_back(row.loglik);
+				c[3].push_back(row.aic); c[4].push_back(row.bic); c[5].push_back(row.deviance);
+				c[6].push_back(row.ml_score); c[7].push_back(row.ml_df);
+			}
+			const char *names[8] = { "Model", "npar", "logLik", "AIC", "BIC", "deviance", "ML score", "ML df" };
+			for (int j = 0; j < (scores ? 8 : 6); j++) ds->add_numeric_column(String(names[j]), c[j]);
+			ds->set_label(String("compare: models"), false);
+			std::vector<double> t[5];
+			for (auto &pr : r.pairs)
+			{
+				if (pr.status != stats::LrtStatus::Tested) continue;
+				t[0].push_back(r.rows[size_t(pr.index_b)].original_index + 1);
+				t[1].push_back(r.rows[size_t(pr.index_a)].original_index + 1);
+				t[2].push_back(pr.df_diff); t[3].push_back(pr.chisq); t[4].push_back(pr.p_value);
+			}
+			auto tests = Dataset::create_empty(intptr_t(t[0].size()));
+			const char *tnames[5] = { "Larger", "Smaller", "df", "Chisq", "p" };
+			for (int j = 0; j < 5; j++) tests->add_numeric_column(String(tnames[j]), t[j]);
+			tests->set_label(String("compare: tests"), false);
+			out.set(key("models"), Variant::make(ds));
+			out.set(key("tests"), Variant::make(tests));
+			out.set(key("notes"), Variant::make(string_list_of(r.notes)));
+			out.set(key("warnings"), Variant::make(string_list_of(r.warnings)));
+		}
+		return out;
+	};
+	auto models_of = [](Isolate &iso, const List &items) -> std::vector<const Model *> {
+		std::vector<const Model *> models;
+		for (intptr_t n = 1; n <= items.size(); n++)
+		{
+			try { models.push_back(items.get(n).to<Handle<Model>>().get()); }
+			catch (std::exception &) { iso.raise(String::format("[Type error] compare: item %ld of the list is not a model", (long) n), 0); }
+		}
+		if (models.size() < 2) iso.raise(String("[Value error] compare: at least two models are needed"), 0);
+		return models;
+	};
+	rt.add_function("compare", [compare_models](Isolate &iso, const Model &m1, const Model &m2) -> Table {
+		return guarded(iso, [&] { return compare_models({ &m1, &m2 }, false); });
+	});
+	rt.add_function("compare", [compare_models, print_option](Isolate &iso, const Model &m1, const Model &m2,
+	                                                          const Table &options) -> Table {
+		bool print = print_option(iso, options, "compare");
+		return guarded(iso, [&] { return compare_models({ &m1, &m2 }, print); });
+	});
+	rt.add_function("compare", [compare_models, models_of](Isolate &iso, const List &items) -> Table {
+		auto models = models_of(iso, items);
+		return guarded(iso, [&] { return compare_models(models, false); });
+	});
+	rt.add_function("compare", [compare_models, models_of, print_option](Isolate &iso, const List &items,
+	                                                                     const Table &options) -> Table {
+		auto models = models_of(iso, items);
+		bool print = print_option(iso, options, "compare");
+		return guarded(iso, [&] { return compare_models(models, print); });
 	});
 
 	// ── Diagnostic Laplace-NLL evaluation ───────────────────────────
@@ -2286,9 +2425,9 @@ void DataTable::initialize(Runtime &rt)
 	rt.add_function("create_dataset", [create_dataset](Isolate &iso, const List &names, const List &columns) -> Handle<Dataset> {
 		return create_dataset(iso, names, columns, String("create_dataset"));
 	});
-	rt.add_function("create_dataset", [create_dataset](Isolate &iso, const List &names, const List &columns,
-	                                                   const String &label) -> Handle<Dataset> {
-		return create_dataset(iso, names, columns, label);
+	rt.add_function("create_dataset", [create_dataset, label_option](Isolate &iso, const List &names, const List &columns,
+	                                                                 const Table &options) -> Handle<Dataset> {
+		return create_dataset(iso, names, columns, label_option(iso, options, "create_dataset", String("create_dataset")));
 	});
 
 	// ── Table operations of the dataset and concordance views ───
@@ -2467,7 +2606,9 @@ void DataTable::initialize(Runtime &rt)
 	rt.add_function("subset", [subset_rows](Isolate &iso, DataTable &table, const List &rows) -> Variant {
 		return guarded(iso, [&] { return subset_rows(table, rows, String("subset: ") + table.label()); });
 	});
-	rt.add_function("subset", [subset_rows](Isolate &iso, DataTable &table, const List &rows, const String &label) -> Variant {
+	rt.add_function("subset", [subset_rows, label_option](Isolate &iso, DataTable &table, const List &rows,
+	                                                      const Table &options) -> Variant {
+		auto label = label_option(iso, options, "subset", String("subset: ") + table.label());
 		return guarded(iso, [&] { return subset_rows(table, rows, label); });
 	});
 
@@ -2512,7 +2653,9 @@ void DataTable::initialize(Runtime &rt)
 				return set_operation(a, b, String(name) + ": " + a.label() + ", " + b.label(), op, name);
 			});
 		});
-		rt.add_function(name, [set_operation, op, name](Isolate &iso, DataTable &a, DataTable &b, const String &label) -> Variant {
+		rt.add_function(name, [set_operation, label_option, op, name](Isolate &iso, DataTable &a, DataTable &b,
+		                                                              const Table &options) -> Variant {
+			auto label = label_option(iso, options, name, String(name) + ": " + a.label() + ", " + b.label());
 			return guarded(iso, [&] { return set_operation(a, b, label, op, name); });
 		});
 	}
@@ -2789,65 +2932,227 @@ void DataTable::initialize(Runtime &rt)
 			return 0;
 		});
 	});
-	rt.add_function("to_csv", [](Isolate &iso, DataTable &table, const String &path, const String &sep) {
+	// Options: "separator" (",") and "units" (true: a column's unit is written in its header, as "F1 [Hz]").
+	rt.add_function("to_csv", [](Isolate &iso, DataTable &table, const String &path, const Table &options) {
+		String sep(",");
+		bool units = true;
+		List keys = options.keys();
+		for (intptr_t n = 1; n <= keys.size(); n++)
+		{
+			auto k = keys.get(n);
+			String key = k.is<String>() ? k.to<String>() : String("?");
+			auto v = options.get(k);
+			if (key == "separator") {
+				if (!v.is<String>() || v.to<String>().empty()) iso.raise(String("[Type error] to_csv: \"separator\" must be a non-empty string"), 0);
+				sep = v.to<String>();
+			}
+			else if (key == "units") {
+				if (!v.is_bool()) iso.raise(String("[Type error] to_csv: \"units\" must be true or false"), 0);
+				units = v.to<bool>();
+			}
+			else iso.raise(String::format("[Value error] to_csv options: unknown key \"%s\". Supported keys: "
+			                              "\"separator\", \"units\".", key.data()), 0);
+		}
 		guarded(iso, [&] {
 			table.open();
-			table.to_csv(path, sep);
+			table.to_csv(path, sep, units);
 			return 0;
 		});
 	});
 
 	// ── Estimated marginal means ────────────────────────────────
 
-	// The tables are formatted by posthoc_text.cpp, which the statistics host
-	// shares (so that its validation suites test the printed headings).
-	auto print_emm = [&rt](const Model &model, const stats::EMMResult &emm, const String *adjustment) {
-		auto text = stats::format_emm_text(model, emm);
-		rt.printf("%s", text.data());
-		if (adjustment)
+	// emmeans(model, factor [, options]) and emtrends(model, factor, variable [, options]) return a Table (H2 of
+	// PLAN-script-api-gaps.md): "means" (a Dataset, one row per level: Level, then on the link scale Estimate, SE,
+	// Lower, Upper, then Response and df: the columns of the statistics host, see stats_host/bindings.cpp), with
+	// "contrasts" when an adjustment is given (Contrast, Estimate, SE, df, Stat, p, or pd with Lower and Upper for a
+	// Bayesian fit), and "warning" (the fit's warning about its standard errors, empty if none). Options: "adjust"
+	// ("holm", "bonferroni", "none"), "by" (a conditioning factor: the rows of both datasets then start with By, and
+	// the adjustment applies within each level), "level" (0.95) and "print" (false). The tables are printed by
+	// posthoc_text.cpp, which the statistics host shares.
+	struct PosthocOptions
+	{
+		String adjust;   // empty: no contrasts
+		String by;
+		double level = 0.95;
+		bool print = false;
+	};
+	auto parse_posthoc_options = [](Isolate &iso, const Table &options, const char *fn) -> PosthocOptions {
+		PosthocOptions o;
+		List keys = options.keys();
+		for (intptr_t n = 1; n <= keys.size(); n++)
 		{
-			auto contrasts = stats::pairwise_contrasts(emm, model, *adjustment);
-			auto ctext = stats::format_contrast_text(model, emm, contrasts);
-			rt.printf("%s", ctext.data());
+			auto k = keys.get(n);
+			String name = k.is<String>() ? k.to<String>() : String("?");
+			auto v = options.get(k);
+			auto str = [&]() {
+				if (!v.is<String>()) iso.raise(String::format("[Type error] %s: \"%s\" must be a string", fn, name.data()), 0);
+				return v.to<String>();
+			};
+			if (name == "adjust") o.adjust = str();
+			else if (name == "by") o.by = str();
+			else if (name == "level") {
+				double x = v.is_number() ? v.to<double>() : -1;
+				if (!(x > 0 && x < 1)) iso.raise(String::format("[Value error] %s: \"level\" must be between 0 and 1", fn), 0);
+				o.level = x;
+			}
+			else if (name == "print") {
+				if (!v.is_bool()) iso.raise(String::format("[Type error] %s: \"print\" must be true or false", fn), 0);
+				o.print = v.to<bool>();
+			}
+			else iso.raise(String::format("[Value error] %s options: unknown key \"%s\". Supported keys: \"adjust\", "
+			                              "\"by\", \"level\", \"print\".", fn, name.data()), 0);
 		}
+		return o;
 	};
 
-	rt.add_function("emmeans", [print_emm](Isolate &iso, const Model &model, const String &factor) {
-		guarded(iso, [&] {
-			print_emm(model, stats::emmeans(model, factor), nullptr);
-			return 0;
-		});
+	auto emm_columns = [](Dataset &ds, const Array<String> &by, const Array<String> &level,
+	                      const std::vector<double> *cols) {
+		if (!by.empty()) ds.add_text_column(String("By"), std::vector<String>(by.begin(), by.end()));
+		ds.add_text_column(String("Level"), std::vector<String>(level.begin(), level.end()));
+		const char *names[6] = { "Estimate", "SE", "Lower", "Upper", "Response", "df" };
+		for (int c = 0; c < 6; c++) ds.add_numeric_column(String(names[c]), cols[c]);
+	};
+	auto emm_dataset = [emm_columns](const Array<const stats::EMMResult *> &emms, const Array<String> &by_levels) {
+		Array<String> by, level;
+		std::vector<double> cols[6];
+		for (intptr_t b = 0; b < emms.size(); b++)
+		{
+			auto &e = *emms[b];
+			for (intptr_t i = 0; i < e.levels.size(); i++)
+			{
+				if (!by_levels.empty()) by.append(by_levels[b]);
+				level.append(e.levels[i]);
+				cols[0].push_back(e.emmean_link[i]); cols[1].push_back(e.se_link[i]);
+				cols[2].push_back(e.lower_link[i]); cols[3].push_back(e.upper_link[i]);
+				cols[4].push_back(e.emmean[i]); cols[5].push_back(i < e.dfs.size() ? e.dfs[i] : e.df);
+			}
+		}
+		auto ds = Dataset::create_empty(level.size());
+		emm_columns(*ds, by, level, cols);
+		ds->set_label(String("means"), false);
+		return ds;
+	};
+	auto contrast_dataset = [](const Array<const stats::ContrastResult *> &cons, const Array<String> &by_levels) {
+		Array<String> by, label;
+		std::vector<double> cols[8];
+		bool bayes = false;
+		for (intptr_t b = 0; b < cons.size(); b++)
+		{
+			auto &c = *cons[b];
+			bayes = bayes || c.is_bayesian;
+			for (intptr_t i = 0; i < c.label.size(); i++)
+			{
+				if (!by_levels.empty()) by.append(by_levels[b]);
+				label.append(c.label[i]);
+				cols[0].push_back(c.estimate[i]); cols[1].push_back(c.se[i]);
+				cols[2].push_back(i < c.dfs.size() ? c.dfs[i] : c.df); cols[3].push_back(c.stat[i]);
+				cols[4].push_back(c.p_value[i]);
+				cols[5].push_back(i < c.lower.size() ? c.lower[i] : std::nan(""));
+				cols[6].push_back(i < c.upper.size() ? c.upper[i] : std::nan(""));
+			}
+		}
+		auto ds = Dataset::create_empty(label.size());
+		if (!by.empty()) ds->add_text_column(String("By"), std::vector<String>(by.begin(), by.end()));
+		ds->add_text_column(String("Contrast"), std::vector<String>(label.begin(), label.end()));
+		const char *names[5] = { "Estimate", "SE", "df", "Stat", bayes ? "pd" : "p" };
+		for (int c = 0; c < 5; c++) ds->add_numeric_column(String(names[c]), cols[c]);
+		if (bayes)
+		{
+			ds->add_numeric_column(String("Lower"), cols[5]);
+			ds->add_numeric_column(String("Upper"), cols[6]);
+		}
+		ds->set_label(String("contrasts"), false);
+		return ds;
+	};
+
+	// `trend` empty: emmeans; otherwise emtrends of that variable.
+	auto posthoc = [&rt, key, emm_dataset, contrast_dataset](const Model &model, const String &factor,
+	                                                       const String &trend, const PosthocOptions &o) -> Table {
+		Table out;
+		out.set(key("warning"), Variant::make(stats::posthoc_fit_warning(model)));
+		if (o.by.empty())
+		{
+			auto emm = trend.empty() ? stats::emmeans(model, factor, o.level)
+			                         : stats::emtrends(model, factor, trend, o.level);
+			out.set(key("means"), Variant::make(emm_dataset({ &emm }, {})));
+			if (o.print) rt.printf("%s", stats::format_emm_text(model, emm).data());
+			if (!o.adjust.empty())
+			{
+				auto con = stats::pairwise_contrasts(emm, model, o.adjust);
+				out.set(key("contrasts"), Variant::make(contrast_dataset({ &con }, {})));
+				if (o.print) rt.printf("%s", stats::format_contrast_text(model, emm, con, o.level).data());
+			}
+		}
+		else
+		{
+			String adjust = o.adjust.empty() ? String("holm") : o.adjust;
+			auto by = trend.empty() ? stats::emmeans_by(model, factor, o.by, adjust, o.level)
+			                        : stats::emtrends_by(model, factor, trend, o.by, adjust, o.level);
+			Array<const stats::EMMResult *> emms;
+			Array<const stats::ContrastResult *> cons;
+			for (intptr_t b = 0; b < by.emms.size(); b++) emms.append(&by.emms[b]);
+			for (intptr_t b = 0; b < by.contrasts.size(); b++) cons.append(&by.contrasts[b]);
+			out.set(key("means"), Variant::make(emm_dataset(emms, by.by_levels)));
+			if (!o.adjust.empty()) out.set(key("contrasts"), Variant::make(contrast_dataset(cons, by.by_levels)));
+			if (o.print)
+			{
+				for (intptr_t b = 0; b < by.emms.size(); b++)
+				{
+					rt.printf("\n%s = %s:\n", o.by.data(), by.by_levels[b].data());
+					rt.printf("%s", stats::format_emm_text(model, by.emms[b]).data());
+					if (!o.adjust.empty())
+						rt.printf("%s", stats::format_contrast_text(model, by.emms[b], by.contrasts[b], o.level).data());
+				}
+			}
+		}
+		return out;
+	};
+
+	rt.add_function("emmeans", [posthoc](Isolate &iso, const Model &model, const String &factor) -> Table {
+		return guarded(iso, [&] { return posthoc(model, factor, String(), PosthocOptions()); });
 	});
-	rt.add_function("emmeans",
-	                [print_emm](Isolate &iso, const Model &model, const String &factor, const String &adjustment) {
-		guarded(iso, [&] {
-			print_emm(model, stats::emmeans(model, factor), &adjustment);
-			return 0;
-		});
+	rt.add_function("emmeans", [posthoc, parse_posthoc_options](Isolate &iso, const Model &model, const String &factor,
+	                                                            const Table &options) -> Table {
+		auto o = parse_posthoc_options(iso, options, "emmeans");
+		return guarded(iso, [&] { return posthoc(model, factor, String(), o); });
 	});
-	rt.add_function("emtrends",
-	                [print_emm](Isolate &iso, const Model &model, const String &factor, const String &var) {
-		guarded(iso, [&] {
-			print_emm(model, stats::emtrends(model, factor, var), nullptr);
-			return 0;
-		});
+	rt.add_function("emtrends", [posthoc](Isolate &iso, const Model &model, const String &factor,
+	                                      const String &var) -> Table {
+		return guarded(iso, [&] { return posthoc(model, factor, var, PosthocOptions()); });
 	});
-	rt.add_function("emtrends",
-	                [print_emm](Isolate &iso, const Model &model, const String &factor, const String &var,
-	                            const String &adjustment) {
-		guarded(iso, [&] {
-			print_emm(model, stats::emtrends(model, factor, var), &adjustment);
-			return 0;
-		});
+	rt.add_function("emtrends", [posthoc, parse_posthoc_options](Isolate &iso, const Model &model, const String &factor,
+	                                                             const String &var, const Table &options) -> Table {
+		auto o = parse_posthoc_options(iso, options, "emtrends");
+		return guarded(iso, [&] { return posthoc(model, factor, var, o); });
 	});
 
 	// ── DHARMa-style diagnostics ────────────────────────────────
 
 	// dharma(model [, options]): the simulation-based scaled residuals and their tests (scaled_residuals.hpp), as
 	// the Diagnostics tab shows them. Options: "nsim" (2 to 5000, default 1000), "seed" (0 to 4294967295, default 42).
-	auto dharma = [&rt, format_p](Isolate &iso, const Model &model, const stats::ScaledResidualOptions &options) {
-		guarded(iso, [&] {
+	// Returns a Table (H2): nsim, seed, ks_statistic, ks_p, ks_reliable, dispersion_ratio, dispersion_p,
+	// dispersion_ratio_raw, dispersion_informative, dispersion_reliable, outliers, outliers_expected, outlier_p,
+	// outlier_direction (+1 more, -1 fewer than expected), outliers_reliable, scaled_residuals (an Array, one per
+	// observation, as the Diagnostics tab's "Add to data"). Printed only with print = true.
+	auto dharma = [&rt, format_p, key](Isolate &iso, const Model &model, const stats::ScaledResidualOptions &options,
+	                                   bool print) -> Table {
+		return guarded(iso, [&] {
 			auto result = stats::compute_scaled_residuals(model, options);
+			Table out;
+			auto num = [&](const char *k, double x) { out.set(key(k), Variant::make(x)); };
+			auto flag = [&](const char *k, bool b) { out.set(key(k), Variant::make(b)); };
+			num("nsim", result.nsim); num("seed", double(result.seed));
+			num("ks_statistic", result.ks_statistic); num("ks_p", result.ks_pvalue); flag("ks_reliable", result.ks_reliable);
+			num("dispersion_ratio", result.dispersion_ratio); num("dispersion_p", result.dispersion_pvalue);
+			num("dispersion_ratio_raw", result.dispersion_ratio_raw);
+			flag("dispersion_informative", result.dispersion_informative);
+			flag("dispersion_reliable", result.dispersion_reliable);
+			num("outliers", result.n_outliers); num("outliers_expected", result.outliers_expected);
+			num("outlier_p", result.outlier_pvalue); num("outlier_direction", result.outlier_direction);
+			flag("outliers_reliable", result.outliers_reliable);
+			out.set(key("scaled_residuals"), Variant::make(to_numarray(result.residuals)));
+			if (!print) return out;
 
 			rt.printf("\nSimulation-based scaled residuals (residuals and dispersion test after DHARMa 0.4.7)\n");
 			rt.printf("====================================================================================\n");
@@ -2887,14 +3192,15 @@ void DataTable::initialize(Runtime &rt)
 			          result.n_outliers, result.outliers_expected, format_p(result.outlier_pvalue).c_str(), verdict);
 			if (!result.outliers_reliable) rt.printf("  %s No verdict.\n", too_few.c_str());
 			rt.printf("\n");
-			return 0;
+			return out;
 		});
 	};
-	rt.add_function("dharma", [dharma](Isolate &iso, const Model &model) {
-		dharma(iso, model, stats::ScaledResidualOptions());
+	rt.add_function("dharma", [dharma](Isolate &iso, const Model &model) -> Table {
+		return dharma(iso, model, stats::ScaledResidualOptions(), false);
 	});
-	rt.add_function("dharma", [dharma](Isolate &iso, const Model &model, const Table &options) {
+	rt.add_function("dharma", [dharma](Isolate &iso, const Model &model, const Table &options) -> Table {
 		stats::ScaledResidualOptions opt;
+		bool print = false;
 		List keys = options.keys();
 		for (intptr_t n = 1; n <= keys.size(); n++)
 		{
@@ -2906,7 +3212,12 @@ void DataTable::initialize(Runtime &rt)
 			{
 				try { x = v.to<double>(); } catch (std::exception &) { }   // not a number: x stays NaN, refused below
 			}
-			if (key == "nsim")
+			if (key == "print")
+			{
+				if (!v.is_bool()) iso.raise(String("[Type error] dharma(): \"print\" must be true or false"), 0);
+				print = v.to<bool>();
+			}
+			else if (key == "nsim")
 			{
 				if (!(x >= 2 && x <= 5000) || x != std::floor(x))
 					iso.raise(String("[Value error] dharma() options: \"nsim\" must be an integer between 2 and 5000."), 0);
@@ -2922,10 +3233,10 @@ void DataTable::initialize(Runtime &rt)
 			else
 			{
 				iso.raise(String::format("[Value error] dharma() options: unknown key \"%s\". Supported keys: "
-				                         "\"nsim\", \"seed\".", key.data()), 0);
+				                         "\"nsim\", \"seed\", \"print\".", key.data()), 0);
 			}
 		}
-		dharma(iso, model, opt);
+		return dharma(iso, model, opt, print);
 	});
 
 	// ── Array statistics ────────────────────────────────────────

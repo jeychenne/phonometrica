@@ -274,6 +274,9 @@ BayesianCompareResult bayesian_compare(const std::vector<const Model *> &models,
 // estimation methods or were not fitted to the same observations.
 String format_comparison_text(const Model &m1, const Model &m2);
 
+// The same for two or more models (the script function compare(models)). Throws as above.
+String format_comparison_text(const std::vector<const Model *> &models);
+
 // The log marginal likelihood of a Bayesian fit as the summaries print it:
 // "-315.07", with " (Monte Carlo SE 0.03)" when it was computed by sampling
 // and its error reaches the last digit printed, or " (Monte Carlo error

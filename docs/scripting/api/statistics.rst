@@ -328,9 +328,11 @@ Example::
 
 ------------
 
-.. function:: compare(model1, model2)
+.. function:: compare(model1, model2 [, options as Table])
+              compare(models as List [, options as Table])
 
-Compares two fitted models. The comparison method depends on the estimation type:
+Compares two or more fitted models and returns the comparison as a ``Table``; with the option ``print = true``, it is
+also printed as a table. The comparison method depends on the estimation type:
 
 **Frequentist models**: a table of information criteria (AIC, BIC, log-likelihood, deviance) and the
 likelihood-ratio test (LRT), with its chi-squared statistic and *p*-value. The test is given when one
@@ -376,31 +378,42 @@ The number of parameters (``npar``) is the one used in the AIC and BIC: AIC − 
 counts the fixed effects under REML as under ML (lme4's convention), and the total effective degrees
 of freedom of a GAM.
 
+The returned table has these keys (models are numbered by their position in the call):
+
+* frequentist models: ``"models"``, a ``Dataset`` with one row per model (columns ``Model``, ``npar``, ``logLik``,
+  ``AIC``, ``BIC``, ``deviance``, and ``ML score`` and ``ML df`` when the models are compared by their ML scores), and
+  ``"tests"``, a ``Dataset`` with one row per test (``Larger``, ``Smaller``, ``df``, ``Chisq``, ``p``);
+* Bayesian models: ``"models"`` (``Model``, ``npar``, ``logLik``, ``log marginal``, ``WAIC``, ``p_WAIC``, ``LOO-IC``,
+  ``p_LOO``) and ``"pairs"``, one row per pair (``Model A``, ``Model B``, ``dWAIC``, ``SE dWAIC``, ``dLOO-IC``,
+  ``SE dLOO-IC``, ``log BF``, ``SE log BF``; the differences are A minus B, and a positive log Bayes factor favours A);
+* both: ``"notes"`` and ``"warnings"``, lists of sentences (the notes and warnings printed above the table).
+
 Example (GAMs, as in the tutorials of Wieling 2018 and Sóskuthy 2021)::
 
    var opts = { "fit_method": "ML", "rho": 0.6, "ar_start": "start" }
    var m0 = fit("f2 ~ s(time) + s(time, speaker, bs=fs, m=1)", ds, "gaussian", opts)
    var m1 = fit("f2 ~ vowel + s(time) + s(time, by=vowel) + s(time, speaker, bs=fs, m=1)", ds, "gaussian", opts)
-   compare(m0, m1)   # chi-square on the ML scores, 3 df (vowel, and the smoothing parameter and the
-                     # straight line of the difference smooth)
+   compare(m0, m1, print = true)   # chi-square on the ML scores, 3 df (vowel, and the smoothing parameter
+                                   # and the straight line of the difference smooth)
 
 Example::
 
    var m1 = fit("f1 ~ vowel + (1|speaker)", ds)
    var m2 = fit("f1 ~ vowel + gender + (1|speaker)", ds)
-   compare(m1, m2)   # REML fits with different fixed effects: refitted by ML
+   var c = compare(m1, m2)   # REML fits with different fixed effects: refitted by ML
+   print(get_column(c["tests"], "p")[1])
 
    # Same fixed effects, different random effects: compared by REML
    var m3 = fit("f1 ~ vowel + (1|speaker)", ds)
    var m4 = fit("f1 ~ vowel + (1|speaker) + (1|word)", ds)
-   compare(m3, m4)
+   compare([m3, m4], print = true)
 
 ------------
 
-.. function:: filter(table as DataTable, expression as String [, label as String])
+.. function:: filter(table as DataTable, expression as String [, options as Table])
 
 Returns a new dataset containing only the rows that match the filter expression.
-If ``label`` is provided, the resulting dataset will have the given label.
+The option ``label`` gives the resulting dataset its name (by default, ``filter:`` and the expression).
 
 Example::
 
@@ -415,24 +428,34 @@ the column ``f0``, and ``"f0 == nan"`` those that do not, however the missing va
 Post-hoc analysis
 -----------------
 
-.. function:: emmeans(model, factor [, adjustment])
+.. function:: emmeans(model, factor [, options as Table])
 
-Computes and prints estimated marginal means (EMMs) for the given categorical factor.
+Computes estimated marginal means (EMMs) for the given categorical factor and returns them in a ``Table``:
+
+* ``"means"``: a ``Dataset`` with one row per level: ``Level``, then on the link scale ``Estimate``, ``SE``,
+  ``Lower`` and ``Upper`` (the interval), then ``Response`` (the estimate on the response scale) and ``df``;
+* ``"contrasts"``, when an adjustment is given: a ``Dataset`` with one row per pair of levels: ``Contrast``,
+  ``Estimate``, ``SE``, ``df``, ``Stat`` and ``p`` (for a Bayesian fit, ``pd`` followed by ``Lower`` and ``Upper``);
+* ``"warning"``: the fit's warning when it makes the standard errors doubtful (see below), or an empty string.
+
+Options: ``adjust`` (``"holm"``, ``"bonferroni"`` or ``"none"``: also compute the pairwise contrasts), ``by`` (a
+conditioning factor, the Post-hoc tab's "within": the means and contrasts within each of its levels, the rows of both
+datasets starting with a column ``By``, and the adjustment within each level), ``level`` (of the intervals, 0.95 by
+default) and ``print`` (``true`` to print the tables, ``false`` by default).
 EMMs are the model's predictions at each level of the factor, with other categorical
 factors balanced, numeric covariates held at their means over the rows used in the fit and the offset, if the model
 has one, at its mean (as emmeans does by default; a line under the title gives its value). See the Post-hoc tab in
 the manual for the conventions that differ from emmeans' (numeric predictors with two values, nesting, polynomials).
 
-If ``adjustment`` is provided (``"holm"``, ``"bonferroni"``, or ``"none"``, in any case: ``"Holm"`` is ``"holm"``),
-pairwise contrasts between all levels of the factor are computed and printed as well.
+The adjustment can be written in any case: ``"Holm"`` is ``"holm"``.
 
 For a model with a non-identity link (logistic, Poisson...), the means are printed on the response scale, with
 intervals back-transformed from the link scale, and the contrasts are differences on the link scale (log odds, or
 logarithms of ratios of means); lines above the tables say so.
 
 If the fit carries a warning that makes its standard errors doubtful (a model not well identified by the data,
-separated data, a fit that did not converge, a standard error that could not be computed), the warning is printed
-above the tables.
+separated data, a fit that did not converge, a standard error that could not be computed), the warning is in
+``"warning"`` and printed above the tables.
 
 Each row has its own degrees of freedom (``df`` column): for a Gaussian mixed model,
 Satterthwaite's for that marginal mean or contrast (as ``emmeans`` with
@@ -445,7 +468,7 @@ For **Bayesian models**, the EMM table reports posterior SDs and credible interv
 ``upper.CrI``) instead of confidence intervals, and the contrast table reports the credible interval of each contrast
 and its probability of direction (column ``pd``) instead of adjusted *p*-values. pd is the posterior probability that
 the contrast has the sign of its estimate, between 0.5 and 1; it is not a *p*-value. Multiplicity adjustment does not
-apply to pd values, and the table says so; the ``adjustment`` argument only asks for the contrasts. Intervals and pd
+apply to pd values, and the table says so; the ``adjust`` option only asks for the contrasts. Intervals and pd
 come from the posterior the coefficient table summarises (a mixture over the hyperparameters for mixed models and
 models with smooth terms): the contrast of a level with the reference level has exactly the credible interval and pd
 of that level's coefficient. For a model saved by an earlier version, whose posterior was not saved, they are a normal
@@ -459,18 +482,24 @@ as emmeans does on a ``gam``: the mean of a level equals ``predict()`` at that l
 Example::
 
    var m = fit("f1 ~ vowel + gender + (1|speaker)", ds)
-   emmeans(m, "vowel", "holm")
+   var r = emmeans(m, "vowel", adjust = "holm")
+   var contrasts = r["contrasts"]
+   for i = 1 to contrasts.nrow do
+       print(get_cell(contrasts, i, 1) & ": p = " & get_column(contrasts, "p")[i])
+   end
+   emmeans(m, "vowel", adjust = "holm", by = "gender", print = true)
 
 ------------
 
-.. function:: emtrends(model, factor, variable [, adjustment])
+.. function:: emtrends(model, factor, variable [, options as Table])
 
-Estimates the slope (trend) of a continuous variable at each level of a categorical factor. This is
+Estimates the slope (trend) of a continuous variable at each level of a categorical factor, and returns the same
+``Table`` as :func:`emmeans`, with the same options: the slopes in ``"means"``, their contrasts in ``"contrasts"``. This is
 useful when the model includes an interaction between a numeric covariate and a factor (e.g.
 ``f2 ~ frequency * group``).
 
-Results are reported on the link scale (a line says which for a model with a non-identity link). If
-``adjustment`` is provided, pairwise contrasts of the slopes across factor levels are computed and printed. If the
+Results are reported on the link scale (a line says which for a model with a non-identity link). With an
+adjustment, pairwise contrasts of the slopes across factor levels are computed. If the
 model has no interaction of the factor with the variable, the slopes are equal by construction: the contrasts are 0,
 their statistic and *p*-value are ``NA``, and a note says why.
 
@@ -481,7 +510,7 @@ linear term if the formula also has one.
 Example::
 
    var m = fit("f2 ~ frequency * group + (1|speaker)", ds)
-   emtrends(m, "group", "frequency", "holm")
+   emtrends(m, "group", "frequency", adjust = "holm", print = true)
 
 
 Prediction
@@ -720,10 +749,12 @@ Diagnostics
               dharma(model, options as Table)
 
 Computes the simulation-based scaled residuals of ``model`` and their three tests, as the **Diagnostics** tab shows
-them (see "Scaled residuals" in :ref:`analysis-view`), and prints the results. The residuals are derived from the
+them (see "Scaled residuals" in :ref:`analysis-view`), and returns them in a ``Table`` (printed with
+``print = true``). The residuals are derived from the
 R package DHARMa, version 0.4.7 [HAR2024]_. (This function was named ``test_residuals`` in the old engine.) The
 function belongs to the application: it is not available in the statistics host used by the validation suites.
-When the fit carries a warning (it did not converge, or it is not well identified), the warning is printed first.
+When the fit carries a warning (it did not converge, or it is not well identified), the printed results start
+with it.
 Three tests are performed:
 
 * **Uniformity test** (Kolmogorov-Smirnov distance): tests whether the scaled residuals follow a uniform
@@ -762,7 +793,15 @@ frequentist fits.
 ``options`` may contain:
 
 * ``"nsim"``: the number of simulated data sets, an integer from 2 to 5000 (default 1000);
-* ``"seed"``: the seed of the simulations, an integer from 0 to 4294967295 (default 42).
+* ``"seed"``: the seed of the simulations, an integer from 0 to 4294967295 (default 42);
+* ``"print"``: ``true`` to print the results (``false`` by default).
+
+The returned table has the keys ``nsim``, ``seed``, ``ks_statistic`` and ``ks_p`` (uniformity test),
+``dispersion_ratio``, ``dispersion_p`` and ``dispersion_ratio_raw`` (the ratio before the correction for the
+estimated coefficients), ``outliers``, ``outliers_expected``, ``outlier_p`` and ``outlier_direction`` (1 for more
+outliers than expected, -1 for fewer), the booleans ``ks_reliable``, ``dispersion_informative``,
+``dispersion_reliable`` and ``outliers_reliable`` (false where the printed results give no verdict), and
+``scaled_residuals``, an ``Array`` with one residual per observation.
 
 With the same seed and number of simulations, the same model always gives the same residuals and tests. Running the
 function with a few other seeds shows how much a borderline *p*-value owes to the simulations.
@@ -770,8 +809,11 @@ function with a few other seeds shows how much a borderline *p*-value owes to th
 Example::
 
    var m = fit("count ~ condition + (1|subject)", ds, "poisson")
-   dharma(m)
-   dharma(m, {"seed": 7, "nsim": 2000})
+   dharma(m, print = true)
+   var d = dharma(m, seed = 7, nsim = 2000)
+   if d["dispersion_reliable"] and d["dispersion_p"] < 0.05 then
+       print("dispersion ratio: " & d["dispersion_ratio"])
+   end
 
 
 Advanced diagnostics

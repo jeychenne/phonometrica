@@ -2110,7 +2110,7 @@ plot and the cards.
   test rejected 8.9 %, mostly as underdispersion. For a mixed model or a GAM with random-effect smooths the
   factor is :math:`(n - 1)/(n - p)`, where :math:`p` is the number of estimated coefficients that the
   simulations do not redraw (see below). The card says that the ratio is corrected; ``dharma()``
-  also prints the uncorrected one, which is DHARMa's. Without the correction, a correct Poisson
+  also gives the uncorrected one, which is DHARMa's. Without the correction, a correct Poisson
   model with a factor of 200 levels and 1,000 observations was reported as underdispersed in
   96 % of simulated data sets.
 - **Outliers**: counts how many residuals fall in the extreme tails (below 1/1001 or
@@ -3896,7 +3896,8 @@ pairwise contrasts using posterior-based inference:
   family-wise error rate framework does not apply in the Bayesian context. The Adjustment
   dropdown is grayed out.
 
-The script functions ``emmeans()`` and ``emtrends()`` print the same quantities: their tables of a Bayesian model
+The script functions ``emmeans()`` and ``emtrends()`` return the same quantities (the contrasts of a Bayesian model
+have a column ``pd`` with ``Lower`` and ``Upper``); printed with ``print = true``, their tables of a Bayesian model
 have the columns ``SD``, ``lower.CrI``, ``upper.CrI`` and ``pd``, and say that no adjustment applies to pd.
 
 

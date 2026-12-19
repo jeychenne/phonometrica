@@ -304,15 +304,15 @@ static std::vector<std::pair<const char*, std::vector<QString>>> function_declar
 	}},
 	{ "intersect",  {
 		"intersect(list1 as List, list2 as List)\nReturns a new list which contains all the elements that are in both lists.\002",
-		"intersect(table1 as DataTable, table2 as DataTable [, label as String])\nReturns a new table with the rows that are in both tables.\001"
+		"intersect(table1 as DataTable, table2 as DataTable [, options as Table])\nReturns a new table with the rows that are in both tables.\001"
 	}},
 	{ "unite",  {
 		"unite(list1 as List, list2 as List)\nReturns a new list which contains all the elements that are in either list.\002",
-		"unite(table1 as DataTable, table2 as DataTable [, label as String])\nReturns a new table with the rows that are in either table (both datasets or both concordances).\001"
+		"unite(table1 as DataTable, table2 as DataTable [, options as Table])\nReturns a new table with the rows that are in either table (both datasets or both concordances).\001"
 	}},
 	{ "subtract",  {
 		"subtract(list1 as List, list2 as List)\nReturns a new list which contains all the elements that are in `list1` but not in `list2`.\002",
-		"subtract(table1 as DataTable, table2 as DataTable [, label as String])\nReturns a new table with the rows of table1 that are not in table2.\001"
+		"subtract(table1 as DataTable, table2 as DataTable [, options as Table])\nReturns a new table with the rows of table1 that are not in table2.\001"
 	}},
 
 	// ── Table functions ─────────────────────────────────────────
@@ -414,14 +414,14 @@ static std::vector<std::pair<const char*, std::vector<QString>>> function_declar
 	}},
 	{ "list_directory",  {
 		"list_directory(path as String)\nReturn a list containing the names of the files in `path`.\002",
-		"list_directory(path as String, include_hidden as Boolean)\nReturn a list containing the names of the files in `path`, optionally including hidden files.\001"
+		"list_directory(path as String, options as Table)\nThe same; option \"include_hidden\".\001"
 	}},
 	{ "create_directory",  {
 		"create_directory(path as String)\nCreate a new directory at the specified path."
 	}},
 	{ "remove_directory",  {
 		"remove_directory(path as String)\nRemoves an empty directory.\002",
-		"remove_directory(path as String, recursive as Boolean)\nRemoves a directory; if `recursive` is true, removes all contents.\001"
+		"remove_directory(path as String, options as Table)\nThe same; option \"recursive\" (true: removes all contents).\001"
 	}},
 	{ "remove_file",  {
 		"remove_file(path as String)\nRemoves a file."
@@ -434,7 +434,7 @@ static std::vector<std::pair<const char*, std::vector<QString>>> function_declar
 	}},
 	{ "get_extension",  {
 		"get_extension(path as String)\nGet the file's extension, starting with a dot.\002",
-		"get_extension(path as String, lower as Boolean)\nGet the file's extension; if `lower` is true, it is converted to lower case.\001"
+		"get_extension(path as String, options as Table)\nThe same; option \"lower\" (true: in lower case).\001"
 	}},
 	{ "strip_extension",  {
 		"strip_extension(path as String)\nReturn `path` without extension."
@@ -551,7 +551,7 @@ static std::vector<std::pair<const char*, std::vector<QString>>> function_declar
 	}},
 	{ "subset",  {
 		"subset(table as DataTable, rows as List)\nReturns a new table with the rows given, added to the project.\002",
-		"subset(table as DataTable, rows as List, label as String)\nAs above, with a label.\001"
+		"subset(table as DataTable, rows as List, options as Table)\nThe same; option \"label\".\001"
 	}},
 	{ "add_metric_column",  {
 		"add_metric_column(table as DataTable, columns as Object, metric as String, name as String)\nAdds a metric column: zscore, modified_zscore, abs_zscore, abs_modified_zscore, percentile (one column), euclidean, mahalanobis (several).\002",
@@ -670,31 +670,31 @@ static std::vector<std::pair<const char*, std::vector<QString>>> function_declar
 		"write_as_textgrid(annot as Annotation)\nExports the annotation as a Praat TextGrid file.\002",
 		"write_as_textgrid(annot as Annotation, path as String)\nExports the annotation as a TextGrid at the specified `path`.\001"
 	}},
-	{ "new_annotation",  {
-		"new_annotation()\nCreates and returns a new, empty Annotation."
+	{ "Annotation",  {
+		"Annotation()\nCreates and returns a new, empty Annotation."
 	}},
-	{ "duplicate_annotation",  {
-		"duplicate_annotation(annot as Annotation, path as String)\nDuplicates the annotation and saves the copy at `path`; returns the new Annotation."
+	{ "duplicate",  {
+		"duplicate(annot as Annotation, path as String)\nDuplicates the annotation and saves the copy at `path`; returns the new Annotation."
 	}},
 	{ "extract_layers",  {
 		"extract_layers(annot as Annotation, layers as List, path as String)\nCreates a new annotation at `path` containing only the given layers (a list of indices)."
 	}},
 	{ "merge_layers",  {
 		"merge_layers(annot as Annotation, layer1 as Integer, layer2 as Integer, name as String)\nAppends a layer called `name` that merges the labelled events of two layers.\002",
-		"merge_layers(annot as Annotation, layer1 as Integer, layer2 as Integer, name as String, separator as String)\nMerges two layers, joining the labels of overlapping events with `separator`.\001\002",
-		"merge_layers(annot as Annotation, layer1 as Integer, layer2 as Integer, name as String, separator as String, fuse_overlaps as Boolean)\nMerges two layers; if `fuse_overlaps` is true, overlapping intervals are fused into one instead of being cut at every boundary.\001"
+		"merge_layers(annot as Annotation, layer1 as Integer, layer2 as Integer, name as String, options as Table)\nAs above. Options: \"separator\" (\" \"), \"fuse_overlaps\" (false).\001"
 	}},
-	{ "merge_annotations",  {
-		"merge_annotations(base as Annotation, others as List, path as String)\nMerges the layers of `base` and of the annotations in `others` into a new annotation saved at `path`.\002",
-		"merge_annotations(base as Annotation, others as List, layers as List, path as String)\nMerges some layers of `base` and of the annotations in `others`: `layers` has one list of layer indices per annotation, base first.\001"
+	{ "merge",  {
+		"merge(base as Annotation, others as List, path as String)\nMerges the layers of `base` and of the annotations in `others` into a new annotation saved at `path`.\002",
+		"merge(base as Annotation, others as List, path as String, options as Table)\nAs above; option \"layers\": one list of layer indices per annotation, base first.\001"
 	}},
-	{ "extract_annotation_slice",  {
-		"extract_annotation_slice(annot as Annotation, t1 as Number, t2 as Number, path as String)\nExtracts the portion of the annotation between `t1` and `t2` into a new annotation saved at `path`.\002",
-		"extract_annotation_slice(annot as Annotation, t1 as Number, t2 as Number, clip as Boolean, path as String)\nExtracts a slice of the annotation; if `clip` is true, events straddling the boundaries are clipped.\001"
+	{ "extract",  {
+		"extract(annot as Annotation, t1 as Number, t2 as Number, path as String)\nExtracts the portion of the annotation between `t1` and `t2` into a new annotation saved at `path`.\002",
+		"extract(annot as Annotation, t1 as Number, t2 as Number, path as String, options as Table)\nAs above; option \"clip_partial\" (true: events straddling the boundaries are clipped).\001\002",
+		"extract(sound as Sound, t1 as Number, t2 as Number, path as String)\nExtracts the portion of the sound between `t1` and `t2` into a new sound file saved at `path`.\001"
 	}},
-	{ "concatenate_annotations",  {
-		"concatenate_annotations(items as List, path as String)\nConcatenates the annotations in `items` (in order) into a new annotation saved at `path`.\002",
-		"concatenate_annotations(items as List, durations as List, path as String)\nConcatenates the annotations, using `durations` for the duration of each source.\001"
+	{ "concatenate",  {
+		"concatenate(items as List, path as String)\nConcatenates the annotations, or the sounds, in `items` (in order) into a new file saved at `path`.\002",
+		"concatenate(items as List, path as String, options as Table)\nAs above; option \"durations\" (annotations: the duration of each source).\001"
 	}},
 
 	// ── Sound & acoustic measurement ────────────────────────────
@@ -759,12 +759,6 @@ static std::vector<std::pair<const char*, std::vector<QString>>> function_declar
 	{ "get_mean_harmonic_amplitudes",  {
 		"get_mean_harmonic_amplitudes(sound as Sound, channel as Integer, t1 as Number, t2 as Number)\nReturns a Table with the same keys as get_harmonic_amplitudes, each averaged over the voiced frames between `t1` and `t2`, using the pitch and formant settings.\002",
 		"get_mean_harmonic_amplitudes(sound as Sound, channel as Integer, t1 as Number, t2 as Number, options as Table)\nReturns a Table with the same keys as get_harmonic_amplitudes, each averaged over the voiced frames between `t1` and `t2`. Options keys (any subset, named-argument syntax supported): \"method\", \"min_pitch\", \"max_pitch\", \"threshold\" (pitch tracker), \"nyquist\", \"window_size\", \"lpc_order\" (formant tracker), \"periods\" (window length in pitch periods, default 4), \"time_step\". Unspecified keys fall back to the pitch and formant settings.\001"
-	}},
-	{ "extract_sound_slice",  {
-		"extract_sound_slice(sound as Sound, t1 as Number, t2 as Number, path as String)\nExtracts the portion of the sound between `t1` and `t2` into a new sound file saved at `path`."
-	}},
-	{ "concatenate_sounds",  {
-		"concatenate_sounds(items as List, path as String)\nConcatenates the sounds in `items` (in order) into a new sound file saved at `path`."
 	}},
 	{ "convert",  {
 		"convert(sound as Sound, path as String, format as String)\nConverts the sound to the given format (e.g. \"wav\", \"flac\") and saves it at `path`.\002",
@@ -863,15 +857,15 @@ static std::vector<std::pair<const char*, std::vector<QString>>> function_declar
 	}},
 	{ "to_csv",  {
 		"to_csv(table as DataTable, path as String)\nExports the table to a CSV file at `path`.\002",
-		"to_csv(table as DataTable, path as String, separator as String)\nExports the table to a delimited file with the specified separator.\001"
+		"to_csv(table as DataTable, path as String, options as Table)\nThe same. Options: \"separator\" (\",\"), \"units\" (true).\001"
 	}},
 	{ "filter",  {
 		"filter(table as DataTable, expression as String)\nReturns a new dataset containing only the rows that match the filter expression.\002",
-		"filter(table as DataTable, expression as String, label as String)\nReturns a filtered dataset with the given label.\001"
+		"filter(table as DataTable, expression as String, options as Table)\nThe same; option \"label\".\001"
 	}},
 	{ "create_dataset",  {
 		"create_dataset(names as List, columns as List)\nReturns a new dataset whose columns are named `names` and hold `columns` (Arrays, or Lists\nof numbers or text, all of the same length). It is added to the project in memory only.\002",
-		"create_dataset(names as List, columns as List, label as String)\nThe same, shown with the label `label`.\001"
+		"create_dataset(names as List, columns as List, options as Table)\nThe same; option \"label\".\001"
 	}},
 
 	// ── Statistical modeling ────────────────────────────────────
@@ -904,18 +898,22 @@ static std::vector<std::pair<const char*, std::vector<QString>>> function_declar
 		"get_coef(model as Model)\nReturns the coefficient table of the fitted model as an Array."
 	}},
 	{ "compare",  {
-		"compare(model1 as Model, model2 as Model)\nCompares two models. Frequentist models are compared using a likelihood\nratio test; Bayesian models are compared using WAIC, LOO-IC and Bayes factors.\nBoth models must use the same estimation method."
+		"compare(model1 as Model, model2 as Model)\nCompares two models and returns a Table: \"models\" and \"tests\" (frequentist) or \"pairs\" (Bayesian), \"notes\", \"warnings\".\002",
+		"compare(model1 as Model, model2 as Model, options as Table)\nAs above; option \"print\".\001\002",
+		"compare(models as List)\nCompares two or more models.\001\002",
+		"compare(models as List, options as Table)\nAs above; option \"print\".\001"
 	}},
 	{ "emmeans",  {
-		"emmeans(model as Model, factor as String)\nComputes and prints estimated marginal means for the given factor.\002",
-		"emmeans(model as Model, factor as String, adjustment as String)\nComputes EMMs and pairwise contrasts with p-value adjustment\n(\"holm\", \"bonferroni\", or \"none\").\001"
+		"emmeans(model as Model, factor as String)\nReturns a Table with the estimated marginal means of `factor` (\"means\", a Dataset) and \"warning\".\002",
+		"emmeans(model as Model, factor as String, options as Table)\nAs above. Options: \"adjust\" (holm, bonferroni, none: adds \"contrasts\"), \"by\", \"level\", \"print\".\001"
 	}},
 	{ "emtrends",  {
-		"emtrends(model as Model, factor as String, variable as String)\nEstimates the slope of `variable` at each level of `factor`.\002",
-		"emtrends(model as Model, factor as String, variable as String, adjustment as String)\nEstimates slopes and computes pairwise contrasts of trends.\001"
+		"emtrends(model as Model, factor as String, variable as String)\nReturns a Table with the slopes of `variable` at each level of `factor` (\"means\") and \"warning\".\002",
+		"emtrends(model as Model, factor as String, variable as String, options as Table)\nAs above. Options: \"adjust\" (adds \"contrasts\"), \"by\", \"level\", \"print\".\001"
 	}},
 	{ "dharma",  {
-		"dharma(model as Model)\nComputes DHARMa-style simulation-based residual diagnostics (KS test,\ndispersion test, outlier test) and prints the results."
+		"dharma(model as Model)\nReturns a Table with the simulation-based residual tests (KS, dispersion, outliers) and the scaled residuals.\002",
+		"dharma(model as Model, options as Table)\nAs above. Options: \"nsim\", \"seed\", \"print\".\001"
 	}},
 	{ "evaluate",  {
 		"evaluate(model as Model)\nEvaluates the model's Laplace objective at its converged parameters and returns\na Table with diagnostic quantities (log-likelihood components, random effects, ...).\002",
