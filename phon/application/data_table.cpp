@@ -2078,167 +2078,146 @@ void DataTable::initialize(Runtime &rt)
 	});
 
 	// ── Cell and column access ──────────────────────────────────
+	//
+	// A column is given by its number (1-based, negative from the end) or its name, in every function (I2 of
+	// PLAN-script-api-gaps.md). A cell has the type of its column (I3): a number (null when missing) in a numeric
+	// column, true or false in a boolean column, a string otherwise.
 
-	rt.add_function("get_cell", [](Isolate &iso, DataTable &table, intptr_t i, intptr_t j) -> String {
-		return guarded(iso, [&] {
+	auto column_arg = [](DataTable &table, const Variant &col, const char *fn) -> intptr_t {
+		table.open();
+		auto n = table.column_count();
+		if (col.is<String>())
+		{
+			auto name = col.to<String>();
+			intptr_t j = table.find_column(name);
+			if (j < 0) throw error("%: no column named \"%\"", fn, name);
+			return j;
+		}
+		if (col.is_number())
+		{
+			double x = col.to<double>();
+			auto i = (intptr_t) x;
+			if (x != double(i) || i == 0 || i > n || i < -n) {
+				throw error("%: column % is out of range (the table has % columns)", fn, col.to<double>(), n);
+			}
+			return i > 0 ? i - 1 : n + i;
+		}
+		throw error("%: a column is given by its number or its name", fn);
+	};
+
+	// The type of column j: from the dataset's column types; in a concordance, numeric columns are those whose cells
+	// hold numbers (times, durations, measurements, numeric aux columns).
+	enum class ColumnKind { Numeric, Boolean, Text };
+	auto column_kind = [](DataTable &table, intptr_t j) -> ColumnKind {
+		if (table.is<Dataset>())
+		{
+			auto &ds = static_cast<Dataset &>(table);
+			if (ds.is_numeric(j)) return ColumnKind::Numeric;
+			if (ds.is_boolean(j)) return ColumnKind::Boolean;
+			return ColumnKind::Text;
+		}
+		if (table.is<Concordance>() && table.row_count() > 0)
+		{
+			double x;
+			if (static_cast<Concordance &>(table).numeric_cell(0, j, x)) return ColumnKind::Numeric;
+		}
+		return ColumnKind::Text;
+	};
+	auto row_arg = [](DataTable &table, intptr_t i, const char *fn) -> intptr_t {
+		auto n = table.row_count();
+		if (i == 0 || i > n || i < -n) throw error("%: row % is out of range (the table has % rows)", fn, i, n);
+		return i > 0 ? i - 1 : n + i;
+	};
+
+	rt.add_function("get_cell", [column_arg, column_kind, row_arg](Isolate &iso, DataTable &table, intptr_t i,
+	                                                               const Variant &col) -> Variant {
+		return guarded(iso, [&]() -> Variant {
 			table.open();
-			i = dim_index_from_script(i, table.row_count());
-			j = dim_index_from_script(j, table.column_count());
-			return table.get_cell(i, j);
+			auto j = column_arg(table, col, "get_cell");
+			i = row_arg(table, i, "get_cell");
+			switch (column_kind(table, j))
+			{
+				case ColumnKind::Numeric:
+				{
+					double x = table.get_number(i, j);
+					return std::isnan(x) ? Variant() : Variant::make(x);
+				}
+				case ColumnKind::Boolean:
+					return Variant::make(table.get_cell(i, j) == "true");
+				default:
+					return Variant::make(table.get_cell(i, j));
+			}
 		});
 	});
-	rt.add_function("set_cell",
-	                [](Isolate &iso, DataTable &table, intptr_t i, intptr_t j, const String &value) {
+	// The value may be a string (read as the column's type), a number, a boolean, or null (a missing value).
+	rt.add_function("set_cell", [column_arg, row_arg](Isolate &iso, DataTable &table, intptr_t i, const Variant &col,
+	                                                  const Variant &value) {
 		guarded(iso, [&] {
 			table.open();
-			i = dim_index_from_script(i, table.row_count());
-			j = dim_index_from_script(j, table.column_count());
-			table.set_cell(i, j, value);
+			auto j = column_arg(table, col, "set_cell");
+			i = row_arg(table, i, "set_cell");
+			String text;
+			if (value.is_null()) text = String("nan");
+			else if (value.is_bool()) text = String(value.to<bool>() ? "true" : "false");
+			else if (value.is_int()) text = String::convert(intptr_t(value.to<int64_t>()));
+			else if (value.is_number()) text = String::format("%.17g", value.to<double>());
+			else if (value.is<String>()) text = value.to<String>();
+			else throw error("set_cell: the value must be a string, a number, a boolean or null");
+			table.set_cell(i, j, text);
 			return 0;
 		});
 	});
-	rt.add_function("get_header", [](Isolate &iso, DataTable &table, intptr_t j) -> String {
+	rt.add_function("get_header", [column_arg](Isolate &iso, DataTable &table, const Variant &col) -> String {
 		return guarded(iso, [&] {
 			table.open();
-			j = dim_index_from_script(j, table.column_count());
-			return table.get_header(j);
+			return table.get_header(column_arg(table, col, "get_header"));
 		});
 	});
 
-	// Units: by column number or name. An empty unit removes it.
-	auto column_of = [](DataTable &table, const String &name) {
-		intptr_t j = table.find_column(name);
-		if (j < 0) throw error("No column named \"%\"", name);
-		return j;
-	};
-	rt.add_function("get_unit", [](Isolate &iso, DataTable &table, intptr_t j) -> String {
+	// Units: an empty unit removes it.
+	rt.add_function("get_unit", [column_arg](Isolate &iso, DataTable &table, const Variant &col) -> String {
 		return guarded(iso, [&] {
 			table.open();
-			return table.get_unit(dim_index_from_script(j, table.column_count()));
+			return table.get_unit(column_arg(table, col, "get_unit"));
 		});
 	});
-	rt.add_function("get_unit", [column_of](Isolate &iso, DataTable &table, const String &name) -> String {
-		return guarded(iso, [&] {
-			table.open();
-			return table.get_unit(column_of(table, name));
-		});
-	});
-	rt.add_function("set_unit", [](Isolate &iso, DataTable &table, intptr_t j, const String &unit) {
+	rt.add_function("set_unit", [column_arg](Isolate &iso, DataTable &table, const Variant &col, const String &unit) {
 		guarded(iso, [&] {
 			table.open();
-			table.set_unit(dim_index_from_script(j, table.column_count()), unit);
-		});
-	});
-	rt.add_function("set_unit", [column_of](Isolate &iso, DataTable &table, const String &name, const String &unit) {
-		guarded(iso, [&] {
-			table.open();
-			table.set_unit(column_of(table, name), unit);
+			table.set_unit(column_arg(table, col, "set_unit"), unit);
+			return 0;
 		});
 	});
 
-	rt.add_function("get_column", [](Isolate &iso, Dataset &ds, intptr_t j) -> Variant {
+	// "numeric", "boolean" or "text".
+	rt.add_function("get_column_type", [column_arg, column_kind](Isolate &iso, DataTable &table, const Variant &col) -> String {
+		return guarded(iso, [&] {
+			table.open();
+			switch (column_kind(table, column_arg(table, col, "get_column_type")))
+			{
+				case ColumnKind::Numeric: return String("numeric");
+				case ColumnKind::Boolean: return String("boolean");
+				default: return String("text");
+			}
+		});
+	});
+
+	// A numeric column is an Array (NaN where a value is missing); any other column a List of its cells as strings.
+	rt.add_function("get_column", [column_arg, column_kind](Isolate &iso, DataTable &table, const Variant &col) -> Variant {
 		return guarded(iso, [&]() -> Variant {
-			ds.open();
-			j = dim_index_from_script(j, ds.column_count());
-			if (ds.is_numeric(j)) {
-				auto span = ds.numeric_column(j);
-				NumArray result = NumArray::make_1d(static_cast<intptr_t>(span.size()));
+			table.open();
+			auto j = column_arg(table, col, "get_column");
+			auto nrow = table.row_count();
+			if (column_kind(table, j) == ColumnKind::Numeric)
+			{
+				NumArray result = NumArray::make_1d(nrow);
 				double *d = result.detach();
-				for (intptr_t i = 0; i < static_cast<intptr_t>(span.size()); i++) {
-					d[i] = span[i];
-				}
+				for (intptr_t i = 0; i < nrow; i++) d[i] = table.get_number(i, j);
 				return Variant::make(result);
 			}
-			// Text or boolean: return as List of strings.
 			List items;
-			for (intptr_t i = 0; i < ds.row_count(); i++) {
-				items.append(Variant::make(ds.get_cell(i, j)));
-			}
+			for (intptr_t i = 0; i < nrow; i++) items.append(Variant::make(table.get_cell(i, j)));
 			return Variant::make(items);
-		});
-	});
-
-	rt.add_function("get_column_type", [](Isolate &iso, Dataset &ds, intptr_t j) -> String {
-		return guarded(iso, [&] {
-			ds.open();
-			j = dim_index_from_script(j, ds.column_count());
-			auto ct = ds.column_type(j);
-			switch (ct) {
-				case Dataset::ColumnType::Numeric: return String("numeric");
-				case Dataset::ColumnType::Text:    return String("text");
-				case Dataset::ColumnType::Boolean: return String("boolean");
-			}
-			return String("unknown");
-		});
-	});
-
-	// Auto-detecting column extraction shared by the by-name and Concordance
-	// paths: numeric if every cell parses (or is a missing-value sentinel).
-	auto generic_column = [](DataTable &table, intptr_t j) -> Variant {
-		auto nrow = table.row_count();
-		Array<double> nums(nrow, 0.0);
-		bool all_numeric = true;
-		for (intptr_t i = 0; i < nrow && all_numeric; i++) {
-			auto cell = table.get_cell(i, j);
-			auto sv   = std::string_view(cell.data(), (size_t)cell.size());
-			if (DataTable::is_missing_value_token(sv)) {
-				nums[i] = std::nan("");
-			} else {
-				// The text decides whether the column is numeric; the values are read as stored (a concordance
-				// rounds its cells for display).
-				bool ok;
-				cell.to_float(&ok);
-				if (ok)  nums[i] = table.get_number(i, j);
-				else     all_numeric = false;
-			}
-		}
-		if (all_numeric)
-			return Variant::make(to_numarray(nums));
-		List items;
-		for (intptr_t i = 0; i < nrow; i++)
-			items.append(Variant::make(table.get_cell(i, j)));
-		return Variant::make(items);
-	};
-
-	// get_column(table, name): typed metadata for Dataset, auto-detection for
-	// Concordance and any other DataTable subtype.
-	rt.add_function("get_column",
-	                [generic_column](Isolate &iso, DataTable &table, const String &name) -> Variant {
-		return guarded(iso, [&]() -> Variant {
-			table.open();
-			auto j = table.find_column(name);
-			if (j < 0)
-				throw error("[Index error] Table has no column named \"%\"", name);
-
-			// Dataset: use typed column metadata.
-			if (table.is<Dataset>()) {
-				auto &ds = static_cast<Dataset &>(table);
-				if (ds.is_numeric(j)) {
-					auto span = ds.numeric_column(j);
-					NumArray result = NumArray::make_1d(static_cast<intptr_t>(span.size()));
-					double *d = result.detach();
-					for (intptr_t i = 0; i < static_cast<intptr_t>(span.size()); i++)
-						d[i] = span[i];
-					return Variant::make(result);
-				}
-				List items;
-				for (intptr_t i = 0; i < ds.row_count(); i++)
-					items.append(Variant::make(ds.get_cell(i, j)));
-				return Variant::make(items);
-			}
-
-			// Generic path: Concordance and future subtypes.
-			return generic_column(table, j);
-		});
-	});
-
-	// get_column(concordance, index): the index space includes system columns
-	// (file, match, context, metadata) as well as auxiliary measurement columns.
-	rt.add_function("get_column", [generic_column](Isolate &iso, Concordance &conc, intptr_t j) -> Variant {
-		return guarded(iso, [&] {
-			conc.open();
-			j = dim_index_from_script(j, conc.column_count());
-			return generic_column(conc, j);
 		});
 	});
 
@@ -2257,7 +2236,28 @@ void DataTable::initialize(Runtime &rt)
 				throw error("add_column: list has % elements but table has % rows",
 				            list.size(), nrow);
 
-			// Convert List items to String the way `print`/interpolation do.
+			// A List of numbers (null for a missing value) gives a numeric column, as in create_dataset; any other List
+			// a text column, its items converted the way `print` and interpolation do.
+			bool numeric = nrow > 0;
+			for (intptr_t i = 1; i <= nrow && numeric; i++) {
+				auto v = list.get(i);
+				numeric = v.is_null() || (v.is_number() && !v.is_bool());
+			}
+			if (numeric)
+			{
+				std::vector<double> nums;
+				nums.reserve((size_t)nrow);
+				for (intptr_t i = 1; i <= nrow; i++) {
+					auto v = list.get(i);
+					nums.push_back(v.is_null() ? std::nan("") : v.to<double>());
+				}
+				if (table.is<Dataset>()) static_cast<Dataset &>(table).add_numeric_column(name, nums);
+				else if (table.is<Concordance>()) static_cast<Concordance &>(table).add_numeric_column(name, nums);
+				else throw error("add_column: unsupported table type");
+				Project::updated();
+				return 0;
+			}
+
 			std::vector<String> values;
 			values.reserve((size_t)nrow);
 			for (intptr_t i = 1; i <= nrow; i++)
@@ -2436,27 +2436,6 @@ void DataTable::initialize(Runtime &rt)
 	// negative from the end) or its name. In a concordance, rows are matches: in the long layout, where a match spans
 	// several rows, a row operation acts on the match of each row given, as the view's "Remove match" does.
 
-	auto column_arg = [](DataTable &table, const Variant &col, const char *fn) -> intptr_t {
-		table.open();
-		auto n = table.column_count();
-		if (col.is<String>())
-		{
-			auto name = col.to<String>();
-			intptr_t j = table.find_column(name);
-			if (j < 0) throw error("%: no column named \"%\"", fn, name);
-			return j;
-		}
-		if (col.is_number())
-		{
-			double x = col.to<double>();
-			auto i = (intptr_t) x;
-			if (x != double(i) || i == 0 || i > n || i < -n) {
-				throw error("%: column % is out of range (the table has % columns)", fn, col.to<double>(), n);
-			}
-			return i > 0 ? i - 1 : n + i;
-		}
-		throw error("%: a column is given by its number or its name", fn);
-	};
 
 	// Rows as 0-based indices, sorted, without duplicates; in a concordance, the matches of those rows.
 	auto rows_arg = [](DataTable &table, const List &rows, const char *fn) -> std::vector<int> {

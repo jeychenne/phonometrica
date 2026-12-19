@@ -23,6 +23,7 @@
 #include <phon/regex.hpp>
 #include <phon/runtime.hpp>
 #include <set>
+#include <phon/application/transcriber.hpp>
 #include <phon/application/project.hpp>
 #include <phon/application/settings.hpp>
 #include <phon/application/property.hpp>
@@ -1671,6 +1672,7 @@ void Project::initialize(Runtime &rt)
 	ForcedAligner::initialize(rt);
 	Phonetizer::initialize(rt);
 	Tagger::initialize(rt);
+	Transcriber::initialize(rt); // transcribe(), find_silences()
 	Sound::initialize(rt);
 	Spectrum::initialize(rt);
 	DataTable::initialize(rt);

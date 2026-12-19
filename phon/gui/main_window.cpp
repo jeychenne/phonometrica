@@ -3291,14 +3291,9 @@ void MainWindow::findSilences(const Handle<Sound> &preset)
 	// intervals (Praat's "To TextGrid (silences)" model). When no speech is detected, the
 	// whole timeline becomes a single silence interval.
 	const double duration = sound->duration();
-	auto layer = SpeechDetector::make_layer(regions, duration, String(layer_name.toUtf8().constData()),
-	                                        det_opts.speech_label, det_opts.silence_label);
-
-	auto annot = Handle<Annotation>::make();
-	annot->set_sound(sound);
-	annot->create_empty_layer(0, layer.label, false);
-	for (const auto &ev : layer.events)
-		annot->add_interval(0, ev.start, ev.end, ev.text);
+	// Built by the application, as find_silences() in scripts.
+	auto annot = SpeechDetector::make_annotation(sound, regions, det_opts, String(layer_name.toUtf8().constData()));
+	const Layer &layer = annot->layers()[0];
 
 	auto *view = createAnnotationView(annot);
 	if (view)
@@ -3437,30 +3432,12 @@ void MainWindow::transcribe(const Handle<Sound> &preset)
 
 	if (worker.succeeded())
 	{
-		// One transcription layer, or one per speaker (speaker 1 first), then the speech/silence layer.
-		std::vector<Layer> layers = worker.speakerLayers();
-		if (layers.empty())
-			layers.push_back(worker.result());
-		if (worker.hasPauseLayer())
-			layers.push_back(worker.pauseLayer());
-		const size_t n_transcription = worker.speakerLayers().empty() ? 1 : worker.speakerLayers().size();
-
-		auto annot = Handle<Annotation>::make();
-		annot->set_sound(sound);
-
-		// When splitting at pauses, silent intervals carry the silence label.
-		const String silence_label = (opts.detect_pauses && opts.split_at_pauses) ? opts.pauses.silence_label : String();
+		// One transcription layer, or one per speaker (speaker 1 first), then the speech/silence layer: built by the
+		// application, as transcribe() in scripts.
 		int n_segments = 0;
-		for (size_t li = 0; li < layers.size(); li++)
-		{
-			const auto index = intptr_t(li);
-			annot->create_empty_layer(index, layers[li].label, false);
-			for (const auto &ev : layers[li].events)
-			{
-				annot->add_interval(index, ev.start, ev.end, ev.text);
-				if (li < n_transcription && !ev.text.empty() && ev.text != silence_label) n_segments++;
-			}
-		}
+		auto annot = Transcriber::make_annotation(sound, worker.result(), worker.speakerLayers(),
+		                                          worker.hasPauseLayer() ? &worker.pauseLayer() : nullptr, opts,
+		                                          &n_segments);
 
 		auto *view = createAnnotationView(annot);
 		if (view)

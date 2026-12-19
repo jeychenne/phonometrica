@@ -108,6 +108,10 @@ public:
 	/// returned as stored, not rounded to the display precision of get_cell().
 	double get_number(intptr_t i, intptr_t j) const override;
 
+	/// True if cell (i, j) holds a number, which is then in `value` (NaN when missing). Whether a column holds
+	/// numbers depends on the column, not on its cells: times, durations, measurements, numeric aux columns.
+	bool numeric_cell(intptr_t i, intptr_t j, double &value) const;
+
 	/// Numbers are written in full, like a dataset's ("%.15g", integers without decimals), not rounded to the
 	/// display precision.
 	String csv_cell(intptr_t i, intptr_t j) const override;

@@ -3,6 +3,12 @@ Annotations
 
 This page documents the ``Annotation`` type, which corresponds to a time-aligned annotation of a sound file, on one or more layers. ``Annotation`` is :ref:`non-clonable <clonability>`.
 
+In every function of this page, a layer (``layer_index``, ``layer``, ``index``) is given by its number (1-based,
+negative from the end) or by its label, for instance ``get_event_count(annot, "phones")``. A label must name exactly
+one layer: if several layers have the same label, give the layer's number. The positions of :func:`create_layer`,
+:func:`duplicate_layer` and :func:`move_layer` (where the layer goes) are numbers. Events are numbered from 1, and
+negative numbers count from the end.
+
 
 Functions
 ---------
@@ -403,6 +409,61 @@ sounds separately with :func:`concatenate` and call ``bind_to_sound`` on the res
 
 ------------
 
+
+.. function:: find_silences(sound as Sound [, options as Table])
+
+Finds the speech and the silences in ``sound``, as **Speech > Find silences** does (see :ref:`find-silences`), and returns
+a new ``Annotation`` bound to the sound, with one layer of speech and silence intervals covering the whole sound. The
+annotation has no file yet: write it with :func:`write_as_native` or :func:`write_as_textgrid`.
+
+Without ``options``, the settings of the last use of the dialog are used. ``options`` may contain:
+
+- ``layer``: the name of the layer (``"silences"`` by default).
+- ``detector``: ``"silero"`` (a neural speech detector, which needs a build with whisper and its model) or
+  ``"intensity"`` (an intensity threshold, as Praat's *To TextGrid (silences)*).
+- ``vad_model``: the path of the Silero model (by default, the one installed with Phonometrica).
+- ``vad_threshold``: Silero's speech probability threshold, between 0 and 1.
+- ``silence_threshold``: the intensity method's threshold, in dB below the peak (-25 by default).
+- ``min_speech``, ``min_silence``, ``padding``: the shortest speech region and the shortest silence that are kept, and
+  the padding added on each side of the speech regions, in seconds, for the detector in use.
+- ``speech_label``, ``silence_label``: the labels of the intervals (``"speech"`` and an empty label by default).
+
+Example::
+
+   var snd = load("/data/interview.wav")
+   var annot = find_silences(snd, detector = "intensity", silence_label = "#")
+   write_as_textgrid(annot, "/data/interview.TextGrid")
+
+------------
+
+.. function:: transcribe(sound as Sound [, options as Table])
+
+Transcribes ``sound`` with whisper, as **Speech > Transcribe** does (see :ref:`transcribe-audio`), and returns a new
+``Annotation`` bound to the sound: a transcription layer (one per speaker with several speakers), and a layer of
+speech and silence intervals if asked for. The annotation has no file yet. This needs a build of Phonometrica with
+whisper and a whisper model. A transcription that lasts more than two seconds prints its progress in the console.
+
+Without ``options``, the settings of the last use of the dialog are used (with one speaker). ``options`` may contain:
+
+- ``model``: the path of the whisper model (ggml).
+- ``language``: an ISO 639-1 code such as ``"fr"``, or ``"auto"``.
+- ``keep_hesitations``: whether whisper writes hesitations such as *euh* (``true`` by default).
+- ``layer``: the name of the transcription layer.
+- ``pauses``: detect pauses (``true`` or ``false``); with them, ``split_at_pauses`` gives one interval per speech
+  region, and ``pause_layer`` (``true``, ``false``, or the name of the layer) adds the speech and silence layer.
+- ``speakers``: the number of speakers (with 2 or more, pauses are detected and each speaker gets a layer);
+  ``speaker_model``: the path of the speaker model, if it was not downloaded in the dialog.
+- ``threads``: the number of threads (0, the default, for as many as the processor has).
+- the options of :func:`find_silences` that set pause detection (``detector``, ``vad_threshold``, ``min_speech``...).
+
+Example (a whole pipeline: transcription, then forced alignment)::
+
+   var snd = load("/data/interview.wav")
+   var annot = transcribe(snd, model = "/models/ggml-large-v3-turbo-q5_0.bin", language = "fr")
+   align(annot, "transcription", language = "fr")
+   write_as_native(annot, "/data/interview.phon-annot")
+
+------------
 
 .. function:: align(annot as Annotation, layer_index as Integer [, options as Table])
 

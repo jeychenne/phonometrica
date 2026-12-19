@@ -31,6 +31,7 @@
 #include <phon/string.hpp>
 #include <phon/application/sound.hpp>
 #include <phon/application/annotation_data.hpp>
+#include <phon/application/annotation.hpp>
 #include <phon/application/silence_detector.hpp>
 
 namespace phonometrica {
@@ -99,6 +100,22 @@ public:
 	static Layer make_layer(const std::vector<Region> &regions, double duration, const String &layer_label,
 	                        const String &speech_label, const String &silence_label,
 	                        const Array<String> *region_texts = nullptr);
+
+	// The rest is defined in speech_tools.cpp, shared by Speech > Find silences and the script function find_silences.
+
+	// The Silero model of the installation (ggml-silero-v6.2.0.bin), or an empty string if it cannot be found.
+	static String default_vad_model();
+
+	// The settings the pause detection widget last saved ("pause_detection/..."), with its defaults, and the Silero
+	// model of the installation.
+	static Options saved_options();
+
+	// The layer name Find silences last used ("silences" by default).
+	static String saved_layer_name();
+
+	// A new annotation bound to `sound`, with one layer of speech and silence intervals (make_layer).
+	static Handle<Annotation> make_annotation(const Handle<Sound> &sound, const std::vector<Region> &regions,
+	                                          const Options &opts, const String &layer_name);
 };
 
 } // namespace phonometrica

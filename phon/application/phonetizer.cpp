@@ -24,6 +24,7 @@
 #include <fstream>
 #include <sstream>
 #include <phon/error.hpp>
+#include <phon/application/script_layers.hpp>
 #include <phon/application/annotation.hpp>
 #include <phon/application/bindings.hpp>
 #include <phon/application/forced_aligner.hpp>
@@ -260,12 +261,10 @@ void Phonetizer::initialize(Runtime &rt)
 		return o;
 	};
 
-	auto run = [](Isolate &iso, Annotation &annot, intptr_t layer, const Options &opts) -> Table {
+	auto run = [](Isolate &iso, Annotation &annot, const Variant &layer, const Options &opts) -> Table {
 		return guarded(iso, [&]() -> Table {
 			annot.open();
-			intptr_t index;
-			try { index = index_from_script(layer, annot.layer_count()); }
-			catch (...) { throw error("Couldn't find layer %", layer); }
+			intptr_t index = script_layer_index(iso, annot, layer); // by number or label
 
 			Phonetizer phonetizer;
 			auto result = phonetizer.convert(annot.layers()[index], opts);
@@ -281,10 +280,10 @@ void Phonetizer::initialize(Runtime &rt)
 		});
 	};
 
-	rt.add_function("phonetize", [run](Isolate &iso, Annotation &annot, intptr_t layer) -> Table {
+	rt.add_function("phonetize", [run](Isolate &iso, Annotation &annot, const Variant &layer) -> Table {
 		return run(iso, annot, layer, saved_options());
 	});
-	rt.add_function("phonetize", [run, parse](Isolate &iso, Annotation &annot, intptr_t layer, const Table &options) -> Table {
+	rt.add_function("phonetize", [run, parse](Isolate &iso, Annotation &annot, const Variant &layer, const Table &options) -> Table {
 		return run(iso, annot, layer, parse(iso, options));
 	});
 }

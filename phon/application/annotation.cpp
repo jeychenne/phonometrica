@@ -25,6 +25,7 @@
 #include <phon/application/annotation.hpp>
 #include <phon/regex.hpp>
 #include <phon/application/annotation_ops.hpp>
+#include <phon/application/script_layers.hpp>
 #include <phon/application/constants.hpp>
 #include <phon/runtime.hpp>
 
@@ -160,6 +161,45 @@ void Annotation::set_path(String path, bool mutate)
 	m_type = guess_type();
 }
 
+String script_layer_name(const Variant &layer)
+{
+	if (layer.is<String>()) return String::format("\"%s\"", layer.to<String>().data());
+	if (layer.is_number()) return String::convert(intptr_t(layer.to<double>()));
+	return String("?");
+}
+
+intptr_t script_layer_index(Isolate &iso, Annotation &annot, const Variant &layer, bool allow_end)
+{
+	annot.open();
+	auto n = annot.layer_count();
+	if (layer.is<String>())
+	{
+		auto label = layer.to<String>();
+		intptr_t found = -1;
+		for (intptr_t i = 0; i < n; i++)
+		{
+			if (annot.get_layer_label(i) != label) continue;
+			if (found >= 0) {
+				iso.raise(String::format("[Index error] several layers are named \"%s\": give the layer's number",
+				                         label.data()), 0);
+			}
+			found = i;
+		}
+		if (found < 0) iso.raise(String::format("[Index error] no layer is named \"%s\"", label.data()), 0);
+		return found;
+	}
+	if (layer.is_number() && !layer.is_bool())
+	{
+		double x = layer.to<double>();
+		auto i = intptr_t(x);
+		intptr_t top = allow_end ? n + 1 : n;
+		if (x == double(i) && i != 0 && i <= top && i >= -n) return i > 0 ? i - 1 : n + i;
+		iso.raise(String::format("[Index error] layer %s does not exist (the annotation has %ld layers)",
+		                         script_layer_name(layer).data(), (long) n), 0);
+	}
+	iso.raise(String("[Type error] a layer is given by its number or its label"), 0);
+}
+
 void Annotation::initialize(Runtime &rt)
 {
 	using namespace bindings;
@@ -194,82 +234,72 @@ void Annotation::initialize(Runtime &rt)
 
 	// ── Events ──────────────────────────────────────────────────
 
-	auto layer_index = [](Isolate &iso, Annotation &annot, intptr_t layer, bool allow_end = false) {
-		annot.open();
-		try
-		{
-			return index_from_script(layer, annot.layer_count(), allow_end);
-		}
-		catch (...)
-		{
-			iso.raise(String::format("[Index error] Couldn't find layer %ld", (long) layer), 0);
-		}
+	// A layer is given by its number or its label, in every function (script_layers.hpp).
+	auto layer_index = [](Isolate &iso, Annotation &annot, const Variant &layer, bool allow_end = false) {
+		return script_layer_index(iso, annot, layer, allow_end);
 	};
-	auto event_index = [layer_index](Isolate &iso, Annotation &annot, intptr_t layer, intptr_t event)
+	auto event_index = [layer_index](Isolate &iso, Annotation &annot, const Variant &layer, intptr_t event)
 	    -> std::pair<intptr_t, intptr_t> {
 		auto i = layer_index(iso, annot, layer);
-		try
-		{
-			return { i, index_from_script(event, annot.layers()[i].count()) };
+		auto n = annot.layers()[i].count();
+		if (event == 0 || event > n || event < -n) {
+			iso.raise(String::format("[Index error] event %ld does not exist on layer %s (it has %ld events)",
+			                         (long) event, script_layer_name(layer).data(), (long) n), 0);
 		}
-		catch (...)
-		{
-			iso.raise(String::format("[Index error] Couldn't find event %ld on layer %ld",
-			                         (long) event, (long) layer), 0);
-		}
+		return { i, event > 0 ? event - 1 : n + event };
 	};
 
-	rt.add_function("get_event_count", [layer_index](Isolate &iso, Annotation &annot, intptr_t layer) -> intptr_t {
+	rt.add_function("get_event_count", [layer_index](Isolate &iso, Annotation &annot, const Variant &layer) -> intptr_t {
 		return annot.layers()[layer_index(iso, annot, layer)].count();
 	});
 	rt.add_function("get_layer_count", [](Annotation &annot) -> intptr_t {
 		annot.open();
 		return annot.layer_count();
 	});
-	rt.add_function("get_event_start", [event_index](Isolate &iso, Annotation &annot, intptr_t layer, intptr_t event) -> double {
+	rt.add_function("get_event_start", [event_index](Isolate &iso, Annotation &annot, const Variant &layer, intptr_t event) -> double {
 		auto [i, j] = event_index(iso, annot, layer, event);
 		return annot.get_event(i, j).start;
 	});
-	rt.add_function("get_event_end", [event_index](Isolate &iso, Annotation &annot, intptr_t layer, intptr_t event) -> double {
+	rt.add_function("get_event_end", [event_index](Isolate &iso, Annotation &annot, const Variant &layer, intptr_t event) -> double {
 		auto [i, j] = event_index(iso, annot, layer, event);
 		return annot.get_event(i, j).end;
 	});
-	rt.add_function("get_event_text", [event_index](Isolate &iso, Annotation &annot, intptr_t layer, intptr_t event) -> String {
+	rt.add_function("get_event_text", [event_index](Isolate &iso, Annotation &annot, const Variant &layer, intptr_t event) -> String {
 		auto [i, j] = event_index(iso, annot, layer, event);
 		return annot.get_event(i, j).text;
 	});
-	rt.add_function("get_event_index", [layer_index](Isolate &iso, Annotation &annot, intptr_t layer, double time) -> intptr_t {
+	rt.add_function("get_event_index", [layer_index](Isolate &iso, Annotation &annot, const Variant &layer, double time) -> intptr_t {
 		auto i = layer_index(iso, annot, layer);
 		return guarded(iso, [&] { return index_to_script(annot.get_event_at_time(i, time)); });
 	});
 	rt.add_function("set_event_text",
-	                [event_index](Isolate &iso, Annotation &annot, intptr_t layer, intptr_t event, const String &text) {
+	                [event_index](Isolate &iso, Annotation &annot, const Variant &layer, intptr_t event, const String &text) {
 		auto [i, j] = event_index(iso, annot, layer, event);
 		annot.set_event_text(i, j, text);
 	});
-	rt.add_function("get_layer_label", [layer_index](Isolate &iso, Annotation &annot, intptr_t layer) -> String {
+	rt.add_function("get_layer_label", [layer_index](Isolate &iso, Annotation &annot, const Variant &layer) -> String {
 		return annot.get_layer_label(layer_index(iso, annot, layer));
 	});
 	rt.add_function("set_layer_label",
-	                [layer_index](Isolate &iso, Annotation &annot, intptr_t layer, const String &value) {
+	                [layer_index](Isolate &iso, Annotation &annot, const Variant &layer, const String &value) {
 		annot.set_layer_label(layer_index(iso, annot, layer), value);
 	});
 	rt.add_function("add_interval",
-	                [layer_index](Isolate &iso, Annotation &annot, intptr_t layer, double start, double end, const String &text) {
+	                [layer_index](Isolate &iso, Annotation &annot, const Variant &layer, double start, double end, const String &text) {
 		auto i = layer_index(iso, annot, layer);
 		guarded(iso, [&] { annot.add_interval(i, start, end, text); return 0; });
 	});
 	rt.add_function("add_instant",
-	                [layer_index](Isolate &iso, Annotation &annot, intptr_t layer, double time, const String &text) {
+	                [layer_index](Isolate &iso, Annotation &annot, const Variant &layer, double time, const String &text) {
 		auto i = layer_index(iso, annot, layer);
 		guarded(iso, [&] { annot.add_instant(i, time, text); return 0; });
 	});
 	rt.add_function("remove_interval",
-	                [layer_index](Isolate &iso, Annotation &annot, intptr_t layer, double start, double end) {
+	                [layer_index](Isolate &iso, Annotation &annot, const Variant &layer, double start, double end) {
 		auto i = layer_index(iso, annot, layer);
 		guarded(iso, [&] { annot.remove_interval(i, start, end); return 0; });
 	});
-	rt.add_function("remove_events", [layer_index](Isolate &iso, Annotation &annot, intptr_t layer) {
+	rt.add_function("remove_events", [layer_index](Isolate &iso, Annotation &annot, const Variant &layer) {
 		auto i = layer_index(iso, annot, layer);
 		guarded(iso, [&] { annot.remove_events(i); return 0; });
 	});
@@ -281,31 +311,31 @@ void Annotation::initialize(Runtime &rt)
 	// underneath the intervals they add. A script that wants that interval adds it with `add_interval`.
 	rt.add_function("create_layer",
 	                [layer_index](Isolate &iso, Annotation &annot, intptr_t index, const String &name, bool has_instants) {
-		auto i = layer_index(iso, annot, index, /*allow_end=*/true);
+		auto i = layer_index(iso, annot, Variant::make(index), /*allow_end=*/true);
 		guarded(iso, [&] { annot.create_empty_layer(i, name, has_instants); return 0; });
 	});
-	rt.add_function("remove_layer", [layer_index](Isolate &iso, Annotation &annot, intptr_t index) {
+	rt.add_function("remove_layer", [layer_index](Isolate &iso, Annotation &annot, const Variant &index) {
 		auto i = layer_index(iso, annot, index);
 		guarded(iso, [&] { annot.remove_layer(i); return 0; });
 	});
-	rt.add_function("clear_layer", [layer_index](Isolate &iso, Annotation &annot, intptr_t index) {
+	rt.add_function("clear_layer", [layer_index](Isolate &iso, Annotation &annot, const Variant &index) {
 		auto i = layer_index(iso, annot, index);
 		guarded(iso, [&] { annot.clear_layer(i); return 0; });
 	});
 	rt.add_function("duplicate_layer",
-	                [layer_index](Isolate &iso, Annotation &annot, intptr_t index, intptr_t new_index) {
+	                [layer_index](Isolate &iso, Annotation &annot, const Variant &index, intptr_t new_index) {
 		auto i = layer_index(iso, annot, index);
-		auto k = layer_index(iso, annot, new_index, /*allow_end=*/true);
+		auto k = layer_index(iso, annot, Variant::make(new_index), /*allow_end=*/true);
 		guarded(iso, [&] { annot.duplicate_layer(i, k); return 0; });
 	});
 	rt.add_function("move_layer",
-	                [layer_index](Isolate &iso, Annotation &annot, intptr_t index, intptr_t new_index) {
+	                [layer_index](Isolate &iso, Annotation &annot, const Variant &index, intptr_t new_index) {
 		auto i = layer_index(iso, annot, index);
-		auto k = layer_index(iso, annot, new_index);
+		auto k = layer_index(iso, annot, Variant::make(new_index));
 		guarded(iso, [&] { annot.move_layer(i, k); return 0; });
 	});
 	// merge_layers(annot, layer1, layer2, name [, separator [, fuse_overlaps]]): the merged layer is appended.
-	auto merge = [layer_index](Isolate &iso, Annotation &annot, intptr_t layer1, intptr_t layer2, const String &name,
+	auto merge = [layer_index](Isolate &iso, Annotation &annot, const Variant &layer1, const Variant &layer2, const String &name,
 	                           const String &separator, bool fuse) {
 		annot.open();
 		auto i = layer_index(iso, annot, layer1);
@@ -317,12 +347,12 @@ void Annotation::initialize(Runtime &rt)
 		});
 	};
 	rt.add_function("merge_layers",
-	                [merge](Isolate &iso, Annotation &annot, intptr_t layer1, intptr_t layer2, const String &name) {
+	                [merge](Isolate &iso, Annotation &annot, const Variant &layer1, const Variant &layer2, const String &name) {
 		merge(iso, annot, layer1, layer2, name, String(" "), false);
 	});
 	// Options: "separator" (" ") and "fuse_overlaps" (false).
 	rt.add_function("merge_layers",
-	                [merge](Isolate &iso, Annotation &annot, intptr_t layer1, intptr_t layer2, const String &name,
+	                [merge](Isolate &iso, Annotation &annot, const Variant &layer1, const Variant &layer2, const String &name,
 	                        const Table &options) {
 		String separator(" ");
 		bool fuse_overlaps = false;
@@ -348,14 +378,14 @@ void Annotation::initialize(Runtime &rt)
 	// The editing operations of the annotation view: an anchor (a boundary between intervals, or an instant) is
 	// added, removed or moved; the layer's events stay in order.
 
-	rt.add_function("add_anchor", [layer_index](Isolate &iso, Annotation &annot, intptr_t layer, double time) {
+	rt.add_function("add_anchor", [layer_index](Isolate &iso, Annotation &annot, const Variant &layer, double time) {
 		auto i = layer_index(iso, annot, layer);
 		guarded(iso, [&] { annot.add_anchor(i, time); return 0; });
 	});
 
 	// On an interval layer, the two intervals around the anchor are merged; their texts are joined with a space (as
 	// in the view), or the left or the right one is kept (option "text": "join", "left" or "right").
-	auto remove_anchor = [layer_index](Isolate &iso, Annotation &annot, intptr_t layer, double time, const String &mode) {
+	auto remove_anchor = [layer_index](Isolate &iso, Annotation &annot, const Variant &layer, double time, const String &mode) {
 		auto i = layer_index(iso, annot, layer);
 		if (mode != "join" && mode != "left" && mode != "right") {
 			iso.raise(String::format("remove_anchor: option \"text\" must be \"join\", \"left\" or \"right\", not \"%s\"",
@@ -372,7 +402,7 @@ void Annotation::initialize(Runtime &rt)
 			}
 			if (!annot.remove_anchor(i, time)) {
 				throw error("remove_anchor: no anchor at time % on layer % (an interval layer's first and last "
-				            "boundaries cannot be removed)", time, layer);
+				            "boundaries cannot be removed)", time, script_layer_name(layer));
 			}
 			if (interval && mode != "join")
 			{
@@ -382,10 +412,10 @@ void Annotation::initialize(Runtime &rt)
 			return 0;
 		});
 	};
-	rt.add_function("remove_anchor", [remove_anchor](Isolate &iso, Annotation &annot, intptr_t layer, double time) {
+	rt.add_function("remove_anchor", [remove_anchor](Isolate &iso, Annotation &annot, const Variant &layer, double time) {
 		remove_anchor(iso, annot, layer, time, String("join"));
 	});
-	rt.add_function("remove_anchor", [remove_anchor](Isolate &iso, Annotation &annot, intptr_t layer, double time,
+	rt.add_function("remove_anchor", [remove_anchor](Isolate &iso, Annotation &annot, const Variant &layer, double time,
 	                                                 const Table &options) {
 		String mode("join");
 		List keys = options.keys();
@@ -402,13 +432,13 @@ void Annotation::initialize(Runtime &rt)
 		remove_anchor(iso, annot, layer, time, mode);
 	});
 
-	rt.add_function("move_anchor", [layer_index](Isolate &iso, Annotation &annot, intptr_t layer, double from, double to) {
+	rt.add_function("move_anchor", [layer_index](Isolate &iso, Annotation &annot, const Variant &layer, double from, double to) {
 		auto i = layer_index(iso, annot, layer);
 		guarded(iso, [&] { annot.move_anchor(i, from, to); return 0; });
 	});
 
 	// Removes one event; on an interval layer this leaves a gap, as remove_interval does.
-	rt.add_function("remove_event", [event_index](Isolate &iso, Annotation &annot, intptr_t layer, intptr_t event) {
+	rt.add_function("remove_event", [event_index](Isolate &iso, Annotation &annot, const Variant &layer, intptr_t event) {
 		auto [i, k] = event_index(iso, annot, layer, event);
 		annot.mutable_layer(i).remove_event(k);
 		annot.set_graph_modified(true);
@@ -418,11 +448,12 @@ void Annotation::initialize(Runtime &rt)
 	// layer (0). The pattern is a Regex (replacement with $1...$9, ${n}, $0, $$, in one pass as replace() does) or a
 	// string (every occurrence, case-sensitive; a Regex with the "caseless" flag ignores case). Returns the number of
 	// events whose text changed, as the view reports it.
-	auto replace_in_layers = [layer_index](Isolate &iso, Annotation &annot, intptr_t layer,
+	auto replace_in_layers = [layer_index](Isolate &iso, Annotation &annot, const Variant &layer,
 	                                       const std::function<String(const String &)> &transform) -> intptr_t {
 		annot.open();
 		intptr_t first = 0, last = annot.layer_count() - 1;
-		if (layer != 0) first = last = layer_index(iso, annot, layer);
+		bool all = layer.is_number() && !layer.is_bool() && layer.to<double>() == 0;
+		if (!all) first = last = layer_index(iso, annot, layer);
 		intptr_t count = 0;
 		for (intptr_t l = first; l <= last; l++)
 		{
@@ -440,13 +471,13 @@ void Annotation::initialize(Runtime &rt)
 		}
 		return count;
 	};
-	rt.add_function("replace_in_layer", [replace_in_layers](Isolate &iso, Annotation &annot, intptr_t layer,
+	rt.add_function("replace_in_layer", [replace_in_layers](Isolate &iso, Annotation &annot, const Variant &layer,
 	                                                        const Regex &re, const String &replacement) -> intptr_t {
 		return guarded(iso, [&] {
 			return replace_in_layers(iso, annot, layer, [&](const String &text) { return re.substitute(text, replacement); });
 		});
 	});
-	rt.add_function("replace_in_layer", [replace_in_layers](Isolate &iso, Annotation &annot, intptr_t layer,
+	rt.add_function("replace_in_layer", [replace_in_layers](Isolate &iso, Annotation &annot, const Variant &layer,
 	                                                        const String &text, const String &replacement) -> intptr_t {
 		if (text.empty()) iso.raise(String("replace_in_layer: the text to replace is empty"), 0);
 		return guarded(iso, [&] {
@@ -469,7 +500,7 @@ void Annotation::initialize(Runtime &rt)
 		});
 	});
 
-	rt.add_function("layer_has_instants", [layer_index](Isolate &iso, Annotation &annot, intptr_t index) -> bool {
+	rt.add_function("layer_has_instants", [layer_index](Isolate &iso, Annotation &annot, const Variant &index) -> bool {
 		return annot.layer_has_instants(layer_index(iso, annot, index));
 	});
 
@@ -526,10 +557,7 @@ void Annotation::initialize(Runtime &rt)
 		std::vector<intptr_t> indices;
 		indices.reserve(items.size());
 		for (intptr_t n = 1; n <= items.size(); n++) {
-			guarded(iso, [&] {
-				indices.push_back(index_from_script(items.get(n).to<intptr_t>(), annot.layer_count()));
-				return 0;
-			});
+			indices.push_back(script_layer_index(iso, annot, items.get(n)));
 		}
 		return guarded(iso, [&] {
 			return extract_layers(annot, std::span<const intptr_t>(indices.data(), indices.size()), path);
@@ -579,10 +607,7 @@ void Annotation::initialize(Runtime &rt)
 			auto &annot = *inputs[size_t(n - 1)];
 			auto indices = guarded(iso, [&] { return selection.get(n).to<List>(); });
 			for (intptr_t m = 1; m <= indices.size(); m++) {
-				guarded(iso, [&] {
-					layers[size_t(n - 1)].push_back(index_from_script(indices.get(m).to<intptr_t>(), annot.layer_count()));
-					return 0;
-				});
+				layers[size_t(n - 1)].push_back(script_layer_index(iso, annot, indices.get(m)));
 			}
 		}
 		return guarded(iso, [&] {

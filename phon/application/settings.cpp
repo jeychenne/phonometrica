@@ -25,6 +25,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstring>
+#include <filesystem>
 #include <phon/application/constants.hpp>
 #include <phon/application/settings.hpp>
 #include <phon/definitions.hpp>
@@ -37,6 +38,7 @@ namespace phonometrica {
 
 Runtime *Settings::runtime = nullptr;
 String Settings::std_resource_path;
+static String program_dir; // see Settings::program_directory()
 std::function<String(const String &)> Settings::load_script;
 
 static String settings_key("settings");
@@ -79,6 +81,11 @@ void Settings::initialize(Runtime *rt, const String &program_path)
 {
 	runtime = rt;
 	using namespace filesystem;
+
+	try {
+		program_dir = String(std::filesystem::absolute(std::filesystem::path(program_path.data())).parent_path().string());
+	}
+	catch (...) { }
 
 #if PHON_WINDOWS
 	// The executable sits next to the resources it ships with.
@@ -477,6 +484,11 @@ String Settings::get_documentation_page(String page)
 String Settings::resources_directory()
 {
 	return std_resource_path;
+}
+
+String Settings::program_directory()
+{
+	return program_dir;
 }
 
 void Settings::post_initialize()

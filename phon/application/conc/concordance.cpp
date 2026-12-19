@@ -1193,6 +1193,14 @@ String Concordance::get_cell(intptr_t i, intptr_t j) const
 	return cell_value(i, j, nullptr);
 }
 
+bool Concordance::numeric_cell(intptr_t i, intptr_t j, double &value) const
+{
+	NumericCell num;
+	cell_value(i, j, &num);
+	value = num.value;
+	return num.numeric;
+}
+
 double Concordance::get_number(intptr_t i, intptr_t j) const
 {
 	NumericCell num;

@@ -1,0 +1,50 @@
+# =====================================================================
+# test_speech.phon — find_silences() and transcribe() in scripts: what
+# runs without any model (the intensity method of find_silences, and
+# the errors of transcribe when whisper or its model is missing).
+# =====================================================================
+# Run by the ctest target "speech" as
+#
+#   phonometrica -r test/sound/test_speech.phon
+#
+# from the source directory. test/data/voiced_stretch.wav is synthetic:
+# one voiced stretch from 0.3 to 1.7 s in a 2 s file.
+#
+# One statement per line, as everywhere in the script test suites.
+# =====================================================================
+
+local function error_of(f)
+	var msg = ""
+	try
+		f()
+	catch e
+		msg = e.message
+	end
+	return msg
+end
+
+var snd = load("test/data/voiced_stretch.wav")
+
+# T1: a new annotation, bound to the sound, with one layer of speech and silence intervals.
+var a = find_silences(snd, detector = "intensity", layer = "speech", silence_label = "#")
+assert(a.nlayer == 1 and get_layer_label(a, 1) == "speech", "T1: one layer, named as asked")
+assert(a.sound != null and abs(a.duration - 2) < 0.001, "T1: bound to the sound")
+assert(get_event_count(a, 1) == 3, "T1: silence, speech, silence; got " & get_event_count(a, 1) & " intervals")
+assert(get_event_text(a, 1, 1) == "#" and get_event_text(a, 1, 2) == "speech" and get_event_text(a, 1, 3) == "#", "T1: labels")
+assert(abs(get_event_start(a, 1, 2) - 0.2) < 0.06 and abs(get_event_end(a, 1, 2) - 1.8) < 0.06, "T1: the speech interval covers the voiced stretch with 0.1 s of padding")
+assert(a.path == "", "T1: the annotation has no file yet")
+
+# T2: the options in seconds apply to the intensity method.
+var b = find_silences(snd, detector = "intensity", padding = 0, speech_label = "S")
+assert(abs(get_event_start(b, 1, 2) - 0.3) < 0.06 and get_event_text(b, 1, 2) == "S", "T2: no padding, another speech label")
+
+# T3: errors.
+assert(contains(error_of(function() find_silences(snd, colour = 1) end), "unknown key \"colour\""), "T3: unknown option")
+assert(contains(error_of(function() find_silences(snd, detector = "energy") end), "\"silero\" or \"intensity\""), "T3: unknown detector")
+var silero = error_of(function() find_silences(snd, detector = "silero", vad_model = "/nonexistent.bin") end)
+assert(contains(silero, "Silero") or contains(silero, "speech detection model"), "T3: Silero without its model, got: " & silero)
+assert(contains(error_of(function() transcribe(snd, model = "/nonexistent.bin") end), "whisper"), "T3: transcribe without whisper or its model")
+assert(contains(error_of(function() transcribe(snd, speakers = 0) end), "\"speakers\""), "T3: speakers out of range")
+assert(contains(error_of(function() transcribe(snd, colour = 1) end), "unknown key \"colour\""), "T3: transcribe, unknown option")
+
+print("speech: all tests passed")

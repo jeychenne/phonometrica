@@ -330,28 +330,8 @@ bool PauseDetectionWidget::validate(QWidget *parent) const
 
 QString PauseDetectionWidget::findVadModel()
 {
-	const QString appDir = QCoreApplication::applicationDirPath();
-	const QString file = QString::fromUtf8(VAD_MODEL_FILE);
-	QStringList candidates;
-
-#if defined(Q_OS_MAC)
-	// Phonometrica.app/Contents/MacOS -> Contents/Resources/models
-	candidates << appDir + QStringLiteral("/../Resources/models/") + file;
-#elif !defined(Q_OS_WIN)
-	// Linux install: <prefix>/bin/phonometrica -> <prefix>/share/phonometrica/models
-	candidates << appDir + QStringLiteral("/../share/phonometrica/models/") + file;
-#endif
-	// Windows install and build tree on every platform: <binary dir>/models
-	candidates << appDir + QStringLiteral("/models/") + file;
-
-	for (const QString &path : std::as_const(candidates))
-	{
-		QFileInfo fi(path);
-		if (fi.exists() && fi.isFile())
-			return fi.canonicalFilePath();
-	}
-
-	return {};
+	// The installation's model, found by the application (also used by find_silences() and transcribe() in scripts).
+	return QString(SpeechDetector::default_vad_model());
 }
 
 void PauseDetectionWidget::warnIfLittleSpeech(QWidget *parent, const QString &title, SpeechDetector::Method method,

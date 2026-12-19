@@ -187,6 +187,30 @@ public:
 	bool has_speaker_layers() const { return !m_speaker_layers.empty(); }
 	const std::vector<Layer> &speaker_layers() const { return m_speaker_layers; }
 
+	// The rest of this block is defined in speech_tools.cpp, shared by Speech > Transcribe and the script function
+	// transcribe.
+
+	// Folder of the downloaded models (speaker embedding...), and the path of a model in it ("" if missing).
+	static String model_directory();
+	static String installed_model(const String &file_name);
+
+	// File of the speaker embedding model in the model folder.
+	static const char *speaker_model_file() { return "speaker-resnet34-f32.gguf"; }
+
+	// The settings the Transcribe dialog last saved ("transcribe/..." and the pause detection widget's), with its
+	// defaults; one speaker.
+	static Options saved_options();
+
+	// A new annotation bound to `sound` with the layers of a transcription: one transcription layer, or one per
+	// speaker (speaker 1 first), then the speech/silence layer if there is one. `segments`, if given, receives the
+	// number of labelled transcription intervals.
+	static Handle<Annotation> make_annotation(const Handle<Sound> &sound, const Layer &result,
+	                                          const std::vector<Layer> &speaker_layers, const Layer *pause_layer,
+	                                          const Options &opts, int *segments = nullptr);
+
+	// The script functions transcribe() and find_silences().
+	static void initialize(Runtime &rt);
+
 	// Produce a 16 kHz mono float buffer from an arbitrary Sound (downmix + resample), as
 	// whisper and the Silero speech detector expect. The sound is loaded if needed.
 	static Array<float> prepare_samples(Sound &sound);

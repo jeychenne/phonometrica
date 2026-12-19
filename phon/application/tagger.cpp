@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <stdexcept>
 #include <phon/error.hpp>
+#include <phon/application/script_layers.hpp>
 #include <phon/application/annotation.hpp>
 #include <phon/application/bindings.hpp>
 #include <phon/application/pronunciation.hpp>
@@ -527,12 +528,10 @@ void Tagger::initialize(Runtime &rt)
 		return o;
 	};
 
-	auto run = [](Isolate &iso, Annotation &annot, intptr_t layer, const Options &opts) -> Table {
+	auto run = [](Isolate &iso, Annotation &annot, const Variant &layer, const Options &opts) -> Table {
 		return guarded(iso, [&]() -> Table {
 			annot.open();
-			intptr_t index;
-			try { index = index_from_script(layer, annot.layer_count()); }
-			catch (...) { throw error("Couldn't find layer %", layer); }
+			intptr_t index = script_layer_index(iso, annot, layer); // by number or label
 
 			Tagger tagger;
 			auto result = tagger.tag(annot.layers()[index], opts);
@@ -545,10 +544,10 @@ void Tagger::initialize(Runtime &rt)
 		});
 	};
 
-	rt.add_function("tag_layer", [run](Isolate &iso, Annotation &annot, intptr_t layer) -> Table {
+	rt.add_function("tag_layer", [run](Isolate &iso, Annotation &annot, const Variant &layer) -> Table {
 		return run(iso, annot, layer, saved_options());
 	});
-	rt.add_function("tag_layer", [run, parse](Isolate &iso, Annotation &annot, intptr_t layer, const Table &options) -> Table {
+	rt.add_function("tag_layer", [run, parse](Isolate &iso, Annotation &annot, const Variant &layer, const Table &options) -> Table {
 		return run(iso, annot, layer, parse(iso, options));
 	});
 }

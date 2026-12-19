@@ -131,7 +131,7 @@ DownloadableModel TranscribeDialog::speakerModel()
 {
 	DownloadableModel m;
 	m.name = QStringLiteral("WeSpeaker ResNet34 (GGUF, f32)");
-	m.file_name = QStringLiteral("speaker-resnet34-f32.gguf");
+	m.file_name = QString::fromUtf8(Transcriber::speaker_model_file());
 	auto url = qEnvironmentVariable("PHON_SPEAKER_MODEL_URL");
 	m.url = QUrl(url.isEmpty() ? QString::fromUtf8(SPEAKER_MODEL_URL) : url);
 	m.size = SPEAKER_MODEL_SIZE;

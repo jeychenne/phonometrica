@@ -648,6 +648,14 @@ static std::vector<std::pair<const char*, std::vector<QString>>> function_declar
 		"replace_in_layer(annot as Annotation, layer as Integer, pattern as Regex, replacement as String)\nReplaces every match in the labels of a layer (0: every layer); returns the number of events changed.\002",
 		"replace_in_layer(annot as Annotation, layer as Integer, text as String, replacement as String)\nReplaces every occurrence of `text` (case-sensitive).\001"
 	}},
+	{ "find_silences",  {
+		"find_silences(sound as Sound)\nReturns a new annotation bound to the sound, with a layer of speech and silence intervals (the dialog's last settings).\002",
+		"find_silences(sound as Sound, options as Table)\nAs above. Options: \"layer\", \"detector\" (silero, intensity), \"vad_model\", \"vad_threshold\", \"silence_threshold\", \"min_speech\", \"min_silence\", \"padding\", \"speech_label\", \"silence_label\".\001"
+	}},
+	{ "transcribe",  {
+		"transcribe(sound as Sound)\nTranscribes the sound with whisper and returns a new annotation bound to it (the dialog's last settings).\002",
+		"transcribe(sound as Sound, options as Table)\nAs above. Options: \"model\", \"language\", \"keep_hesitations\", \"layer\", \"pauses\", \"split_at_pauses\", \"pause_layer\", \"speakers\", \"speaker_model\", \"threads\", and those of find_silences.\001"
+	}},
 	{ "add_anchor",  {
 		"add_anchor(annot as Annotation, layer as Integer, time as Number)\nSplits the interval at `time`, or adds an empty instant."
 	}},
@@ -868,21 +876,25 @@ static std::vector<std::pair<const char*, std::vector<QString>>> function_declar
 
 	// ── Data table access ───────────────────────────────────────
 	{ "get_cell",  {
-		"get_cell(table as DataTable, row as Integer, col as Integer)\nReturns the value of the cell at row `row` and column `col` as a string."
+		"get_cell(table as DataTable, row as Integer, col as Object)\nReturns a cell with its column's type: a number (null if missing), true/false, or a string. Column by number or name."
 	}},
 	{ "set_cell",  {
-		"set_cell(table as DataTable, row as Integer, col as Integer, value as String)\nSets the value of the cell at row `row` and column `col`."
+		"set_cell(table as DataTable, row as Integer, col as Object, value as Object)\nSets a cell: a number, a boolean, a string, or null (missing). Column by number or name."
 	}},
 	{ "get_header",  {
-		"get_header(table as DataTable, col as Integer)\nReturns the header (column name) of column `col`."
+		"get_header(table as DataTable, col as Object)\nReturns the header (column name) of a column, given by number or name."
+	}},
+	{ "get_unit",  {
+		"get_unit(table as DataTable, col as Object)\nReturns the unit of a column, given by number or name (empty if none)."
+	}},
+	{ "set_unit",  {
+		"set_unit(table as DataTable, col as Object, unit as String)\nSets the unit of a column, given by number or name (empty: no unit)."
 	}},
 	{ "get_column",  {
-		"get_column(dataset as Dataset, col as Integer)\nReturns the values in column `col` as an Array (numeric) or a List (text).\002",
-		"get_column(table as DataTable, name as String)\nReturns the values in the column named `name` as an Array (numeric) or a List (text).\001\002",
-		"get_column(conc as Concordance, col as Integer)\nReturns the values in column `col` of the concordance.\001"
+		"get_column(table as DataTable, col as Object)\nReturns the values of a column (by number or name): an Array if numeric, a List of strings otherwise."
 	}},
 	{ "get_column_type",  {
-		"get_column_type(dataset as Dataset, col as Integer)\nReturns the type of column `col`: \"numeric\", \"text\", or \"boolean\"."
+		"get_column_type(table as DataTable, col as Object)\nReturns the type of a column (by number or name): \"numeric\", \"text\", or \"boolean\"."
 	}},
 	{ "add_column",  {
 		"add_column(table as DataTable, values as List, name as String)\nAppends a new column named `name` with the given values to the table.\002",

@@ -95,4 +95,43 @@ assert(replace_in_layer(a, 1, Regex('a'), "ba") == 1 and get_event_text(a, 1, 2)
 assert(contains(error_of(function() replace_in_layer(a, 3, "a", "b") end), "layer 3"), "T6: missing layer")
 assert(contains(error_of(function() replace_in_layer(a, 1, "", "b") end), "empty"), "T6: empty text refused")
 
+# T7: every layer parameter takes a number or a label (a label must name exactly one layer).
+a = make()
+assert(get_event_count(a, "words") == 2 and get_event_count(a, "tones") == 2, "T7: get_event_count by label")
+assert(get_event_text(a, "words", -1) == "chat", "T7: get_event_text by label")
+add_interval(a, "words", 2, 3, "dort")
+assert(get_event_count(a, 1) == 3, "T7: add_interval by label")
+set_layer_label(a, "tones", "tons")
+assert(get_layer_label(a, 2) == "tons", "T7: set_layer_label by label")
+add_anchor(a, "words", 0.5)
+assert(get_event_count(a, "words") == 4, "T7: add_anchor by label")
+assert(replace_in_layer(a, "words", "le", "la") == 1, "T7: replace_in_layer by label")
+merge_layers(a, "words", "words", "copy")
+assert(get_layer_label(a, -1) == "copy", "T7: merge_layers by label")
+duplicate_layer(a, "copy", 4)
+assert(contains(error_of(function() get_event_count(a, "copy") end), "several layers are named \"copy\""), "T7: an ambiguous label is refused")
+assert(contains(error_of(function() get_event_count(a, "phones") end), "no layer is named \"phones\""), "T7: a missing label is refused")
+assert(contains(error_of(function() get_event_count(a, 9) end), "layer 9 does not exist"), "T7: a missing layer number is refused")
+assert(contains(error_of(function() get_event_text(a, "words", 9) end), "event 9 does not exist"), "T7: a missing event is refused")
+remove_layer(a, "tons")
+assert(a.nlayer == 3 and get_layer_index(a, "tons") == 0, "T7: remove_layer by label")
+var dir = join_path(get_temp_directory(), "phon_test_layers_by_label")
+if exists(dir) then
+	remove_directory(dir, recursive = true)
+end
+create_directory(dir)
+var small = extract_layers(a, ["words", 3], join_path(dir, "small.phon-annot"))
+assert(small.nlayer == 2 and get_layer_label(small, 1) == "words", "T7: extract_layers by label and number")
+remove_directory(dir, recursive = true)
+
+# T8: the speech tools take a layer label too: a wrong label fails on the layer, a right one goes on to the next check
+# (no model, dictionary or sound is needed for that).
+a = make()
+assert(contains(error_of(function() tag_layer(a, "nope") end), "no layer is named \"nope\""), "T8: tag_layer, wrong label")
+assert(not contains(error_of(function() tag_layer(a, "words") end), "layer"), "T8: tag_layer by label")
+assert(contains(error_of(function() phonetize(a, "nope") end), "no layer is named"), "T8: phonetize, wrong label")
+assert(contains(error_of(function() phonetize(a, "words") end), "dictionary"), "T8: phonetize by label")
+assert(contains(error_of(function() align(a, "nope") end), "no layer is named"), "T8: align, wrong label")
+assert(contains(error_of(function() align(a, "words") end), "sound"), "T8: align by label")
+
 print("anchors: all tests passed")

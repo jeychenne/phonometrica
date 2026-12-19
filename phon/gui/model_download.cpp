@@ -38,6 +38,7 @@
 #include <QThread>
 #include <QTimer>
 #include <QVBoxLayout>
+#include <phon/application/transcriber.hpp>
 #include <phon/gui/model_download.hpp>
 #include <phon/gui/theme/theme.hpp>
 
@@ -88,14 +89,9 @@ static bool ensureLicence(const DownloadableModel &model, QString &error)
 
 QString ModelDownloadDialog::modelDirectory()
 {
-	// Models are large: keep them out of the settings folder (~/.config on Linux, the roaming profile on Windows).
-	auto base = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation);
-#ifdef Q_OS_LINUX
-	auto name = QStringLiteral("phonometrica");
-#else
-	auto name = QStringLiteral("Phonometrica");
-#endif
-	return QDir(base).filePath(name + QStringLiteral("/Models"));
+	// Models are large: they are kept out of the settings folder. The application knows where (Transcriber), so that
+	// scripts find the same models.
+	return QString(Transcriber::model_directory());
 }
 
 QString ModelDownloadDialog::installedPath(const DownloadableModel &model)

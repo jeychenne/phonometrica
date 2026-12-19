@@ -230,5 +230,10 @@ save(two, cpath)
 assert(exists(cpath & ".phon-conc"), "T14: concordance written with its extension")
 assert(get_concordance(cpath & ".phon-conc") != null, "T14: get_concordance finds the saved concordance")
 
+# T15: concordance cells have the type of their column.
+assert(get_column_type(vowels, "Start time") == "numeric" and get_column_type(vowels, "Target") == "text", "T15: concordance column types")
+assert(get_cell(vowels, 1, "Start time") + 0 == get_column(vowels, "Start time")[1], "T15: a time is a number")
+assert(get_cell(vowels, 1, "Target") == "ə" or get_cell(vowels, 1, "Target") == "a", "T15: a target is a string")
+
 remove_directory(dir, recursive = true)
 print("queries: all tests passed")

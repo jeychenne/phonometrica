@@ -53,6 +53,11 @@ public:
 
     static String resources_directory();
 
+	// Folder of the executable, from the program path given to initialize() (made absolute): where the models built
+	// with the program are found in a build tree or a Windows installation. Usable in text mode, where there is no
+	// QCoreApplication to ask.
+	static String program_directory();
+
     static String config_path();
 
 	static String get_string(const String &name);

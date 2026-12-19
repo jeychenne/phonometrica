@@ -41,47 +41,47 @@ concordance.
 Cell and column access
 ----------------------
 
-.. function:: get_cell(table as DataTable, row as Integer, col as Integer)
+In every function of this page, a column is given by its number (1-based, negative from the end) or by its name, and a
+row by its number (1-based, negative from the end).
 
-Returns the value of the cell at row ``row`` and column ``col`` as a string. Both indices are 1-based
-and can be negative (negative indices start from the end).
+.. function:: get_cell(table as DataTable, row as Integer, col as Object)
+
+Returns the value of a cell, with the type of its column: a number in a numeric column (``null`` when the value is
+missing), ``true`` or ``false`` in a boolean column, and a string otherwise. In a concordance, the numeric columns are
+the times, durations and measurements, and the numeric columns that were added.
 
 Example::
 
    var ds = load("data.csv")
-   print(get_cell(ds, 1, 1))         # first cell
-   print(get_cell(ds, ds.nrow, 1))   # last row, first column
+   print(get_cell(ds, 1, 1))          # first cell
+   print(get_cell(ds, -1, "F1") + 1)  # last row, column F1: a number
 
 ------------
 
-.. function:: set_cell(table as DataTable, row as Integer, col as Integer, value as String)
+.. function:: set_cell(table as DataTable, row as Integer, col as Object, value as Object)
 
-Sets the value of the cell at row ``row`` and column ``col``. The string ``value`` is automatically
-converted to the appropriate type (numeric, boolean, or text) based on the column's type.
-
-------------
-
-.. function:: get_header(table as DataTable, col as Integer)
-
-Returns the header (column name) of column ``col`` (1-based).
+Sets the value of a cell. ``value`` may be a number, a boolean, a string, which is read as the column's type, or
+``null``, which makes the value missing.
 
 ------------
 
-.. function:: get_unit(table as DataTable, col as Integer)
-.. function:: get_unit(table as DataTable, name as String)
+.. function:: get_header(table as DataTable, col as Object)
 
-Returns the :ref:`unit <units>` of a column, given by its number (1-based) or its name, as a string (for instance
-``"Hz"`` or ``"log(ms)"``). Returns an empty string if the column has no unit. Raises an error if the table has no
-column of that name.
+Returns the header (column name) of a column.
 
 ------------
 
-.. function:: set_unit(table as DataTable, col as Integer, unit as String)
-.. function:: set_unit(table as DataTable, name as String, unit as String)
+.. function:: get_unit(table as DataTable, col as Object)
 
-Sets the :ref:`unit <units>` of a column, given by its number (1-based) or its name. An empty string removes the unit.
-The unit is only a label: the values are not converted. It is saved with the dataset (in its CSV header, e.g.
-``F1 [Hz]``) or the concordance.
+Returns the :ref:`unit <units>` of a column as a string (for instance ``"Hz"`` or ``"log(ms)"``). Returns an empty
+string if the column has no unit.
+
+------------
+
+.. function:: set_unit(table as DataTable, col as Object, unit as String)
+
+Sets the :ref:`unit <units>` of a column. An empty string removes the unit. The unit is only a label: the values are
+not converted. It is saved with the dataset (in its CSV header, e.g. ``F1 [Hz]``) or the concordance.
 
 Example::
 
@@ -91,46 +91,24 @@ Example::
 
 ------------
 
-.. function:: get_column(dataset as Dataset, col as Integer)
+.. function:: get_column(table as DataTable, col as Object)
 
-Returns all the values in column ``col`` (1-based). For numeric columns, returns an ``Array``; for text
-or boolean columns, returns a ``List``.
-
-Example::
-
-   var ds = load("vowels.csv")
-   var f1_values = get_column(ds, 2)   # assuming F1 is column 2
-   print(mean(f1_values))
-
-------------
-
-.. function:: get_column(table as DataTable, name as String)
-
-Returns all the values in the column named ``name``. Raises an error if the table has no such
-column. For a ``Dataset``, the column's declared type decides the result type (``Array`` for
-numeric columns, ``List`` otherwise), as in the previous overload. For a ``Concordance``, the
-column type is auto-detected: if every cell parses as a number (or is a missing-value marker),
-an ``Array`` is returned, otherwise a ``List`` of strings.
+Returns all the values of a column: an ``Array`` for a numeric column (NaN where a value is missing), a ``List`` of
+strings otherwise. The type of a column is the one :func:`get_column_type` gives.
 
 Example::
 
    var ds = load("vowels.csv")
-   var f1_values = get_column(ds, "f1")
+   var f1_values = get_column(ds, "F1")
    print(mean(f1_values))
 
 ------------
 
-.. function:: get_column(concordance as Concordance, col as Integer)
+.. function:: get_column_type(table as DataTable, col as Object)
 
-Returns all the values in column ``col`` (1-based) of a concordance. The index space includes the
-system columns (file, match, context, metadata) as well as auxiliary measurement columns. The
-column type is auto-detected as described above.
-
-------------
-
-.. function:: get_column_type(dataset as Dataset, col as Integer)
-
-Returns the type of column ``col`` as a string: ``"numeric"``, ``"text"``, or ``"boolean"``.
+Returns the type of a column as a string: ``"numeric"``, ``"text"``, or ``"boolean"``. A dataset's columns have the
+types found when it was read, or given when they were made (:func:`add_column` makes a numeric column from a list of
+numbers); in a concordance, the times, durations and measurements are numeric.
 
 
 Adding columns
@@ -138,9 +116,10 @@ Adding columns
 
 .. function:: add_column(table as DataTable, values as List, name as String)
 
-Appends a new text column named ``name`` to the table (a ``Dataset`` or a ``Concordance``).
-``values`` must have exactly one item per row; each item is converted to a string the same
-way ``print`` and string interpolation do. (This function was named ``append`` in the old
+Appends a new column named ``name`` to the table (a ``Dataset`` or a ``Concordance``). ``values`` must have exactly
+one item per row. If every item is a number (or ``null``, a missing value), the column is numeric, as in
+:func:`create_dataset`; otherwise it is a text column, and each item is converted to a string the same way ``print``
+and string interpolation do. (This function was named ``append`` in the old
 engine.)
 
 Example::

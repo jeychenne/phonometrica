@@ -1038,6 +1038,15 @@ if(WITH_APPLICATION)
                              PASS_REGULAR_EXPRESSION "results: all tests passed")
     endif()
 
+    # find_silences() and transcribe() without models (see test/sound/test_speech.phon).
+    if(WITH_GUI)
+        add_test(NAME speech COMMAND phonometrica -r test/sound/test_speech.phon
+                 WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+        set_tests_properties(speech PROPERTIES
+                             ENVIRONMENT "HOME=${CMAKE_BINARY_DIR}/script_mode_home;XDG_CONFIG_HOME=${CMAKE_BINARY_DIR}/script_mode_home/.config"
+                             PASS_REGULAR_EXPRESSION "speech: all tests passed")
+    endif()
+
     # transform(): columns computed from a formula over several columns (see test/sound/test_transform.phon).
     if(WITH_GUI)
         add_test(NAME transform COMMAND phonometrica -r test/sound/test_transform.phon

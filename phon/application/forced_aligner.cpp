@@ -27,6 +27,7 @@
 #include <fstream>
 #include <sstream>
 #include <phon/error.hpp>
+#include <phon/application/script_layers.hpp>
 #include <phon/application/annotation.hpp>
 #include <phon/application/bindings.hpp>
 #include <phon/application/forced_aligner.hpp>
@@ -784,12 +785,10 @@ void ForcedAligner::initialize(Runtime &rt)
 		return o;
 	};
 
-	auto run = [](Isolate &iso, Annotation &annot, intptr_t layer, const Options &opts, const Labels &labels) -> Table {
+	auto run = [](Isolate &iso, Annotation &annot, const Variant &layer, const Options &opts, const Labels &labels) -> Table {
 		return guarded(iso, [&]() -> Table {
 			annot.open();
-			intptr_t index;
-			try { index = index_from_script(layer, annot.layer_count()); }
-			catch (...) { throw error("Couldn't find layer %", layer); }
+			intptr_t index = script_layer_index(iso, annot, layer); // by number or label
 			if (!annot.has_sound())
 				throw error("The annotation is not bound to a sound file");
 
@@ -858,10 +857,10 @@ void ForcedAligner::initialize(Runtime &rt)
 		});
 	};
 
-	rt.add_function("align", [run](Isolate &iso, Annotation &annot, intptr_t layer) -> Table {
+	rt.add_function("align", [run](Isolate &iso, Annotation &annot, const Variant &layer) -> Table {
 		return run(iso, annot, layer, saved_options(), Labels{});
 	});
-	rt.add_function("align", [run, parse](Isolate &iso, Annotation &annot, intptr_t layer, const Table &options) -> Table {
+	rt.add_function("align", [run, parse](Isolate &iso, Annotation &annot, const Variant &layer, const Table &options) -> Table {
 		Labels labels;
 		auto opts = parse(iso, options, labels);
 		return run(iso, annot, layer, opts, labels);
