@@ -283,6 +283,13 @@ end
 assert(rep2["matched"] == 4 and ok_ipa, "T19: lookup by target, the separator guessed")
 assert(contains(table_error(function() import_columns(vowels, csv2, mode = "id") end), "needs a \"key\""), "T19: id mode needs a key")
 
+# T23: reset_unit gives a measurement column its unit from the query again.
+var cu = run(Query({"measure": "formants", "layer": "phones", "op": "equals", "text": "a"}))
+var f1_unit = get_unit(cu, "F1")
+set_unit(cu, "F1", "kHz")
+reset_unit(cu, "F1")
+assert(get_unit(cu, "F1") == f1_unit and f1_unit != "", "T23: reset_unit")
+
 # T21: coding protocols: validate_layer on a layer, apply_protocol on a concordance column.
 var proto_path = join_path(dir, "schwa.phon-protocol")
 var fp = File(proto_path, "w")

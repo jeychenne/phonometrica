@@ -195,4 +195,17 @@ assert(ma.ncol == 2, "T12: the first table is not changed")
 assert(contains(error_of(function() merge(ma, create_dataset(["x"], [[1, 2]])) end), "different numbers of rows"), "T12: rows must match")
 assert(contains(error_of(function() merge(ma, mb, columns = ["id", "F2"], overwrite = "id") end), "\"id\""), "T12: overwrite a column that does not conflict")
 
+# T13: recode and format_column make new text columns.
+var rc = create_dataset(["vowel", "F1", "F2"], [["i", "a", "u", "a"], [280, 750, 300, 700], [2250, 1300, 750, 1350]])
+recode(rc, "vowel", {"i": "front", "u": "back"}, "place")
+var place = get_column(rc, "place")
+assert(place[1] == "front" and place[2] == "a" and place[3] == "back" and get_column_type(rc, "place") == "text", "T13: recode; unlisted values kept")
+format_column(rc, "F1 = % Hz", "F1", "label")
+assert(get_column(rc, "label")[2] == "F1 = 750 Hz", "T13: format_column with one column")
+format_column(rc, "%1/%2 (100%%)", ["F1", 3], "pair")
+assert(get_column(rc, "pair")[1] == "280/2250 (100%)", "T13: format_column with two columns and a percent sign; got " & get_column(rc, "pair")[1])
+assert(contains(error_of(function() format_column(rc, "%3", ["F1", "F2"], "x") end), "uses %3 but there are 2 columns"), "T13: a missing column")
+assert(contains(error_of(function() recode(rc, "vowel", {"i": 1}, "y") end), "must be a string"), "T13: new values are strings")
+assert(contains(error_of(function() recode(rc, "vowel", {"i": "x"}, "place") end), "already has a column"), "T13: name clash")
+
 print("tables: all tests passed")

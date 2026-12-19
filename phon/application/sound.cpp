@@ -1671,6 +1671,17 @@ void Sound::initialize(Runtime &rt)
 		});
 	});
 
+	// get_zero_crossing(snd, ch, time): the time of the zero crossing nearest to `time` (interpolated between the two
+	// samples, as in Praat), or NaN if the signal never crosses zero. Channel 0 is the average of the channels.
+	rt.add_function("get_zero_crossing", [check_time](Isolate &iso, Sound &sound, intptr_t channel, double time) -> double {
+		return guarded(iso, [&] {
+			check_time(sound, time);
+			if (channel < 0 || channel > sound.nchannel())
+				throw error("get_zero_crossing: channel % does not exist (the sound has % channels)", channel, sound.nchannel());
+			return sound.nearest_zero_crossing((int) channel, time);
+		});
+	});
+
 	// ── Voice report ────────────────────────────────────────────────────
 
 	rt.add_function("get_voice_report",

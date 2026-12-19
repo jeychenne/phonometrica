@@ -2290,6 +2290,107 @@ void DataTable::initialize(Runtime &rt)
 		});
 	});
 
+	// reset_unit(conc, col): the unit a concordance column has unless it was changed (from the query for measurement
+	// columns), as "Reset unit" in the view.
+	rt.add_function("reset_unit", [column_arg](Isolate &iso, Concordance &conc, const Variant &col) {
+		guarded(iso, [&] {
+			conc.open();
+			auto j = column_arg(conc, col, "reset_unit");
+			conc.set_unit(j, conc.default_unit(j));
+			return 0;
+		});
+	});
+
+	// A new text column, for recode() and format_column().
+	auto add_text = [](DataTable &table, const String &name, const std::vector<String> &values, const char *fn) {
+		if (name.empty()) throw error("%: the name of the new column is empty", fn);
+		if (table.find_column(name) >= 0) throw error("%: the table already has a column named \"%\"", fn, name);
+		if (table.is<Dataset>()) static_cast<Dataset &>(table).add_text_column(name, values);
+		else if (table.is<Concordance>()) static_cast<Concordance &>(table).add_text_column(name, values);
+		else throw error("%: unsupported table type", fn);
+		Project::updated();
+	};
+
+	// recode(table, col, mapping, name): a new text column in which each value of `col` is replaced by its value in
+	// `mapping` (a Table from old to new values, as strings); values the mapping does not list are kept. As "Recode
+	// values" in the views.
+	rt.add_function("recode", [column_arg, add_text](Isolate &iso, DataTable &table, const Variant &col, const Table &mapping,
+	                                                 const String &name) {
+		guarded(iso, [&] {
+			table.open();
+			auto j = column_arg(table, col, "recode");
+			std::map<String, String> map;
+			List keys = mapping.keys();
+			for (intptr_t n = 1; n <= keys.size(); n++)
+			{
+				auto k = keys.get(n);
+				auto v = mapping.get(k);
+				if (!k.is<String>()) throw error("recode: the keys of the mapping must be strings (the values as shown in the table)");
+				if (!v.is<String>()) throw error("recode: the new value of \"%\" must be a string", k.to<String>());
+				map[k.to<String>()] = v.to<String>();
+			}
+			std::vector<String> values;
+			values.reserve(size_t(table.row_count()));
+			for (intptr_t i = 0; i < table.row_count(); i++)
+			{
+				auto cell = table.get_cell(i, j);
+				auto it = map.find(cell);
+				values.push_back(it == map.end() ? cell : it->second);
+			}
+			add_text(table, name, values, "recode");
+			return 0;
+		});
+	});
+
+	// format_column(table, template, columns, name): a new text column built from a template, as "Convert to text"
+	// in the views: "%" is the value of the column (of the first one if there are several), "%1" to "%9" the value of
+	// each column, "%%" a percent sign. `columns` is a column (number or name) or a List of them.
+	rt.add_function("format_column", [column_arg, add_text](Isolate &iso, DataTable &table, const String &templ,
+	                                                        const Variant &columns, const String &name) {
+		guarded(iso, [&] {
+			table.open();
+			std::vector<intptr_t> cols;
+			if (columns.is<List>())
+			{
+				auto list = columns.to<List>();
+				for (intptr_t n = 1; n <= list.size(); n++) cols.push_back(column_arg(table, list.get(n), "format_column"));
+			}
+			else cols.push_back(column_arg(table, columns, "format_column"));
+			if (cols.empty()) throw error("format_column: no column");
+			if (cols.size() > 9) throw error("format_column: at most 9 columns");
+			// Check the template once.
+			std::string_view t = templ.view();
+			for (size_t p = 0; p < t.size(); p++)
+			{
+				if (t[p] != '%' || p + 1 >= t.size()) continue;
+				char c = t[p + 1];
+				if (c >= '1' && c <= '9' && size_t(c - '0') > cols.size())
+				{
+					std::string placeholder{'%', c};
+					throw error("format_column: the template uses % but there are % columns", String(placeholder), intptr_t(cols.size()));
+				}
+				if (c == '%' || (c >= '1' && c <= '9')) p++;
+			}
+			std::vector<String> values;
+			values.reserve(size_t(table.row_count()));
+			for (intptr_t i = 0; i < table.row_count(); i++)
+			{
+				std::string out;
+				for (size_t p = 0; p < t.size(); p++)
+				{
+					if (t[p] != '%') { out += t[p]; continue; }
+					char c = p + 1 < t.size() ? t[p + 1] : '\0';
+					if (c == '%') { out += '%'; p++; }
+					else if (c >= '1' && c <= '9') { auto v = table.get_cell(i, cols[size_t(c - '1')]); out.append(v.data(), size_t(v.size())); p++; }
+					else { auto v = table.get_cell(i, cols[0]); out.append(v.data(), size_t(v.size())); }
+				}
+				values.push_back(String(out));
+			}
+			add_text(table, name, values, "format_column");
+			return 0;
+		});
+	});
+
 	// "numeric", "boolean" or "text".
 	rt.add_function("get_column_type", [column_arg, column_kind](Isolate &iso, DataTable &table, const Variant &col) -> String {
 		return guarded(iso, [&] {

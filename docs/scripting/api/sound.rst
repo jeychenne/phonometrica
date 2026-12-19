@@ -86,6 +86,14 @@ Return the event selected in the focused layer of the current annotation view, a
 
 ------------
 
+.. function:: play(sound as Sound [, t1 as Number, t2 as Number] [, options as Table])
+
+Plays a sound, or the stretch from ``t1`` to ``t2``. A new call stops the sound that is playing. The function returns
+at once, unless the option ``wait`` is ``true``: it then returns when the sound ends, which suits listening tests.
+Only available in the application.
+
+------------
+
 .. function:: view(doc as Document [, options as Table])
 
 Open a document of the project in a view, as a double click in the file manager does (``open`` is a keyword; with a
@@ -336,6 +344,14 @@ Example::
 Returns the times of the glottal pulses between ``t1`` and ``t2``, in an ``Array``: the pulses that
 :func:`get_voice_report` uses (Praat's "To PointProcess (periodic, cc)"). The options ``f0_min`` and ``f0_max`` set the
 pitch range (75 and 600 Hz by default), as for :func:`get_voice_report`.
+
+------------
+
+.. function:: get_zero_crossing(sound as Sound, channel as Integer, time as Number)
+
+Returns the time of the zero crossing nearest to ``time`` in a channel (0 for the average of the channels), as the
+views do when they move a boundary to a zero crossing. The time is interpolated between the two samples of opposite
+sign, as in Praat. NaN if the signal never crosses zero (digital silence).
 
 ------------
 

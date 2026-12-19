@@ -254,4 +254,14 @@ Example::
    print(phon.settings["formants"]["number_of_formants"])
    phon.settings["formants"]["number_of_formants"] = 4   # used by get_formants() from now on
 
+A value of the wrong kind (a string where a number is expected...) is reported when it is used, with the name of the
+setting: ``phon.settings["formants"]["number_of_formants"] must be a number, not a string``.
+
+.. function:: reset_settings(category as String)
+
+Gives a category of ``phon.settings`` its default values, as the **Reset** button of the preferences does. The
+categories: ``"formants"``, ``"pitch_tracking"``, ``"intensity"``, ``"spectrogram"``, ``"waveform"``,
+``"sound_plots"``, ``"concordance"``, ``"query"``, ``"statistics"``, ``"display"``, ``"appearance"``, ``"font"`` and
+``"recording"``.
+
 To set an option for one call only, give it to the function instead (``get_formants(snd, 1, 0.5, nformant = 4)``).

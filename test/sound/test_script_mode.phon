@@ -228,4 +228,59 @@ catch e
 	sg_msg = e.message
 end
 assert(contains(sg_msg, "unknown key \"colour\""), "get_spectrogram: unknown option")
+# get_zero_crossing: a crossing near the time, between two samples of opposite sign.
+var zc = get_zero_crossing(snd, 1, 0.5)
+assert(abs(zc - 0.5) < 0.002, "get_zero_crossing: near the time, got " & zc)
+var around = get_samples(snd, 1, zc - 0.0002, zc + 0.0002)
+var crosses = false
+for i = 1 to len(around) - 1 do
+	if (around[i] < 0) != (around[i + 1] < 0) then
+		crosses = true
+	end
+end
+assert(crosses, "get_zero_crossing: the signal changes sign there")
+var zc_msg = ""
+try
+	get_zero_crossing(snd, 3, 0.5)
+catch e
+	zc_msg = e.message
+end
+assert(contains(zc_msg, "channel 3 does not exist"), "get_zero_crossing: channel check")
+
+# phonetize(text) with a small dictionary; unknown words between asterisks.
+var dict = join_path(get_temp_directory(), "phon_test_dict.txt")
+var fd = File(dict, "w")
+write(fd, "le\tl ə\nchat\tʃ a\n")
+close(fd)
+var ph = phonetize("Le chat dort", dictionary = dict, user_dictionary = "")
+assert(ph == "lə ʃa *dort*", "phonetize(text): got " & ph)
+var ph_msg = ""
+try
+	phonetize("le chat", dictionary = dict, layer = "x")
+catch e
+	ph_msg = e.message
+end
+assert(contains(ph_msg, "applies to an annotation"), "phonetize(text): no layer option")
+remove_file(dict)
+
+# Settings: a wrong type is reported with the name of the setting; reset_settings restores the defaults.
+var nf = phon.settings["formants"]["number_of_formants"]
+phon.settings["formants"]["number_of_formants"] = "five"
+var st_msg = ""
+try
+	get_formants(snd, 1, 0.5)
+catch e
+	st_msg = e.message
+end
+assert(contains(st_msg, "phon.settings[\"formants\"][\"number_of_formants\"] must be a number, not a string"), "settings: type check, got " & st_msg)
+reset_settings("formants")
+assert(phon.settings["formants"]["number_of_formants"] == nf, "reset_settings: the default comes back")
+var rs_msg = ""
+try
+	reset_settings("colours")
+catch e
+	rs_msg = e.message
+end
+assert(contains(rs_msg, "unknown category \"colours\""), "reset_settings: unknown category")
+
 print("script mode: all tests passed")

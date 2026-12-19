@@ -116,6 +116,23 @@ void Settings::initialize(Runtime *rt, const String &program_path)
 	rt->add_function("get_config_path", []() -> String {
 		return Settings::config_path();
 	});
+	// reset_settings(category): the default values of a category of phon.settings, as "Reset" in the preferences.
+	rt->add_function("reset_settings", [](Isolate &iso, const String &category) {
+		static const std::pair<const char *, void (*)()> resets[] = {
+			{ "formants", reset_formants }, { "pitch_tracking", reset_pitch_tracking }, { "intensity", reset_intensity },
+			{ "spectrogram", reset_spectrogram }, { "waveform", reset_waveform }, { "sound_plots", reset_sound_plots },
+			{ "concordance", reset_concordance }, { "query", reset_query }, { "statistics", reset_statistics },
+			{ "display", reset_display }, { "appearance", reset_appearance }, { "font", reset_mono_font },
+			{ "recording", reset_recording },
+		};
+		for (auto &[name, reset] : resets)
+		{
+			if (category == name) { reset(); return; }
+		}
+		String names;
+		for (auto &[name, reset] : resets) { if (!names.empty()) names.append(", "); names.append("\""); names.append(name); names.append("\""); }
+		iso.raise(String::format("[Value error] reset_settings: unknown category \"%s\". Categories: %s.", category.data(), names.data()), 0);
+	});
 }
 
 String Settings::settings_directory()
@@ -255,33 +272,52 @@ int Settings::get_int(const String &name)
 	return int(get_number(name));
 }
 
+// The value of phon.settings[category][name]. Scripts can write anything into phon.settings, which is a plain Table:
+// the typed getters below check what they read, so that a wrong value gives an error that names the setting rather
+// than a bare conversion error in a measurement function.
+static Variant setting_value(Runtime *rt, const String &category, const String &name, const char *expected)
+{
+	auto cat = fetch_settings(rt).get(str_key(category));
+	if (!cat.is<Table>())
+		throw error("[Type error] phon.settings[\"%\"] must be a table of settings (see reset_settings)", category);
+	auto v = cat.to<Table>().get(str_key(name));
+	auto what = [&]() -> const char * {
+		if (v.is_null()) return "missing";
+		if (v.is_bool()) return "a Boolean";
+		if (v.is_number()) return "a number";
+		if (v.is<String>()) return "a string";
+		return "another kind of value";
+	};
+	bool ok = false;
+	std::string_view e(expected);
+	if (e == "an integer") ok = v.is_number() && !v.is_bool() && std::floor(v.to<double>()) == v.to<double>();
+	else if (e == "a number") ok = v.is_number() && !v.is_bool();
+	else if (e == "true or false") ok = v.is_bool();
+	else ok = v.is<String>();
+	if (!ok)
+		throw error("[Type error] phon.settings[\"%\"][\"%\"] must be %, not %", category, name, expected, what());
+	return v;
+}
+
 int Settings::get_int(const String &category, const String &name)
 {
 	// Get "phon.settings.category.name"
-	auto mod = fetch_settings(runtime).get(str_key(category)).to<Table>();
-
-	return (int) mod.get(str_key(name)).to<int64_t>();
+	return (int) std::llround(setting_value(runtime, category, name, "an integer").to<double>());
 }
 
 bool Settings::get_boolean(const String &category, const String &name)
 {
-	auto mod = fetch_settings(runtime).get(str_key(category)).to<Table>();
-
-	return mod.get(str_key(name)).to<bool>();
+	return setting_value(runtime, category, name, "true or false").to<bool>();
 }
 
 double Settings::get_number(const String &category, const String &name)
 {
-	auto mod = fetch_settings(runtime).get(str_key(category)).to<Table>();
-
-	return mod.get(str_key(name)).to<double>();
+	return setting_value(runtime, category, name, "a number").to<double>();
 }
 
 String Settings::get_string(const String &category, const String &name)
 {
-	auto mod = fetch_settings(runtime).get(str_key(category)).to<Table>();
-
-	return mod.get(str_key(name)).to<String>();
+	return setting_value(runtime, category, name, "a string").to<String>();
 }
 
 Variant Settings::get_value(const String &category, const String &name)

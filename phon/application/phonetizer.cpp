@@ -280,6 +280,25 @@ void Phonetizer::initialize(Runtime &rt)
 		});
 	};
 
+	// phonetize(text [, options]): the phonemic transcription of a text, as a string, with the same options except
+	// "layer". Words that cannot be converted are written between asterisks (*word*).
+	auto run_text = [](Isolate &iso, const String &text, const Options &opts) -> String {
+		return guarded(iso, [&]() -> String {
+			Phonetizer phonetizer;
+			phonetizer.prepare(opts);
+			String t = text;
+			t.trim();
+			return t.empty() ? String() : phonetizer.convert(t);
+		});
+	};
+	rt.add_function("phonetize", [run_text](Isolate &iso, const String &text) -> String {
+		return run_text(iso, text, saved_options());
+	});
+	rt.add_function("phonetize", [run_text, parse](Isolate &iso, const String &text, const Table &options) -> String {
+		if (options.contains(Variant::make(String("layer"))))
+			iso.raise(String("[Value error] phonetize: \"layer\" applies to an annotation, not to a text"), 0);
+		return run_text(iso, text, parse(iso, options));
+	});
 	rt.add_function("phonetize", [run](Isolate &iso, Annotation &annot, const Variant &layer) -> Table {
 		return run(iso, annot, layer, saved_options());
 	});

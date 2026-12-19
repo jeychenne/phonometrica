@@ -658,6 +658,28 @@ static std::vector<std::pair<const char*, std::vector<QString>>> function_declar
 	{ "get_selected_event",  {
 		"get_selected_event()\nReturns the selected event (layer, event, start, end, text), or null (GUI only)."
 	}},
+	{ "get_zero_crossing",  {
+		"get_zero_crossing(sound as Sound, channel as Integer, time as Number)\nReturns the time of the nearest zero crossing (NaN if none)."
+	}},
+	{ "reset_unit",  {
+		"reset_unit(conc as Concordance, column)\nGives a concordance column its default unit again."
+	}},
+	{ "recode",  {
+		"recode(table, column, mapping as Table, name as String)\nAdds a text column with each value replaced by its value in the mapping."
+	}},
+	{ "format_column",  {
+		"format_column(table, template as String, columns, name as String)\nAdds a text column from a template (% or %1-%9 for the values, %% for %)."
+	}},
+	{ "reset_settings",  {
+		"reset_settings(category as String)\nGives a category of phon.settings its default values."
+	}},
+	{ "play",  {
+		"play(sound as Sound [, t1 as Number, t2 as Number] [, options as Table])\nPlays a sound or a stretch of it. Option: wait (GUI only)."
+	}},
+	{ "phonetize",  {
+		"phonetize(annot as Annotation, layer [, options as Table])\nAppends a phonemic transcription of a layer. Options: input, dictionary, user_dictionary, language, layer.\002",
+		"phonetize(text as String [, options as Table])\nReturns the phonemic transcription of a text.\001"
+	}},
 	{ "get_properties",  {
 		"get_properties(doc as Document)\nReturns every property of the document, as a Table from category to value."
 	}},

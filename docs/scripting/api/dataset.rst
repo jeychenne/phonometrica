@@ -91,6 +91,37 @@ Example::
 
 ------------
 
+.. function:: reset_unit(concordance as Concordance, col as Object)
+
+Gives a column of a concordance its unit again: the query's unit for a measurement column (Hz for ``F1``), none for
+the others. It undoes :func:`set_unit`, as **Reset unit** does in the view.
+
+------------
+
+.. function:: recode(table as DataTable, col as Object, mapping as Table, name as String)
+
+Adds a text column ``name`` in which each value of the column ``col`` is replaced by its value in ``mapping``, a
+``Table`` from old to new values (both strings, the old ones as the table shows them), as **Recode values** does in
+the views. Values that the mapping does not list are kept.
+
+Example::
+
+   recode(ds, "vowel", {"i": "front", "e": "front", "u": "back", "o": "back"}, "place")
+
+------------
+
+.. function:: format_column(table as DataTable, template as String, columns as Object, name as String)
+
+Adds a text column ``name`` built from a template, as **Convert to text** does in the views. ``columns`` is a column
+(by number or name) or a list of up to 9 columns. In the template, ``%`` stands for the value of the column (of the
+first one if there are several), ``%1`` to ``%9`` for the value of each column, and ``%%`` for a percent sign.
+
+Example::
+
+   format_column(ds, "%1-%2", ["speaker", "task"], "session")
+
+------------
+
 .. function:: get_column(table as DataTable, col as Object)
 
 Returns all the values of a column: an ``Array`` for a numeric column (NaN where a value is missing), a ``List`` of

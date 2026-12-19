@@ -58,6 +58,8 @@
 #include <phon/gui/properties_card.hpp>
 #include <phon/gui/main_window.hpp>
 #include <phon/application/bindings.hpp>
+#include <QCoreApplication>
+#include <phon/application/audio_player.hpp>
 #include <phon/application/script_layers.hpp>
 #include <phon/gui/signal_figure.hpp>
 #include <phon/gui/start_view.hpp>
@@ -5376,6 +5378,53 @@ void MainWindow::setShellFunctions()
 			}
 		}
 		return 0.0;
+	});
+
+	// play(snd [, t1, t2] [, options]): play a sound, or the stretch from t1 to t2. A new call stops the sound that is
+	// playing. It returns at once, unless the option "wait" is true: it then returns when the sound ends (the window
+	// stays responsive).
+	auto script_player = std::make_shared<std::unique_ptr<AudioPlayer>>();
+	auto play = [script_player](Isolate &iso, Sound &sound, double t1, double t2, const Table *options) {
+		bool wait = false;
+		if (options)
+		{
+			List keys = options->keys();
+			for (intptr_t n = 1; n <= keys.size(); n++)
+			{
+				auto k = keys.get(n);
+				String name = k.is<String>() ? k.to<String>() : String("?");
+				auto v = options->get(k);
+				if (name == "wait")
+				{
+					if (!v.is_bool()) iso.raise(String("[Type error] play: \"wait\" must be true or false"), 0);
+					wait = v.to<bool>();
+				}
+				else iso.raise(String::format("[Value error] play options: unknown key \"%s\". Supported key: \"wait\".", name.data()), 0);
+			}
+		}
+		bindings::guarded(iso, [&] {
+			sound.open();
+			if (t2 < 0) t2 = sound.duration();
+			if (!(t1 >= 0 && t2 >= t1 && t2 <= sound.duration()))
+				throw error("play: the times must satisfy 0 <= t1 <= t2 <= % (the duration)", sound.duration());
+			auto &player = *script_player;
+			if (player) player->stop();
+			player = std::make_unique<AudioPlayer>(Handle<Sound>(&sound));
+			player->play(t1, t2);
+			if (player->has_error()) player->raise_error();
+			while (wait && player->running())
+			{
+				QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+				QThread::msleep(10);
+			}
+			return 0;
+		});
+	};
+	rt.add_function("play", [play](Isolate &iso, Sound &sound) { play(iso, sound, 0, -1, nullptr); });
+	rt.add_function("play", [play](Isolate &iso, Sound &sound, const Table &options) { play(iso, sound, 0, -1, &options); });
+	rt.add_function("play", [play](Isolate &iso, Sound &sound, double t1, double t2) { play(iso, sound, t1, t2, nullptr); });
+	rt.add_function("play", [play](Isolate &iso, Sound &sound, double t1, double t2, const Table &options) {
+		play(iso, sound, t1, t2, &options);
 	});
 
 	// get_selection(): the selection of the current sound or annotation view, as [start, end] (the same time twice

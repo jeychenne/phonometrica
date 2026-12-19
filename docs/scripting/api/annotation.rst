@@ -651,6 +651,17 @@ Example::
 
 ------------
 
+.. function:: phonetize(text as String [, options as Table])
+
+Returns the phonemic transcription of a text, as a string, with the same rules and options as above (except
+``layer``): words separated by spaces, words that cannot be converted between asterisks.
+
+Example::
+
+    print(phonetize("le petit chat", dictionary = "/data/french_mfa.dict"))
+
+------------
+
 
 .. function:: tag_layer(annot as Annotation, layer_index as Integer [, options as Table])
 
