@@ -40,6 +40,7 @@
 namespace phonometrica {
 
 class SegmentedControl;
+class DataTable;
 
 // Callback to test whether a column is numeric.
 // Signature: bool(int column_0based) → true if numeric.
@@ -58,16 +59,31 @@ public:
 
 	explicit FilterBar(DataFilterProxyModel *proxy, QWidget *parent = nullptr);
 
-	// Set column information. Call whenever the source model's columns change.
+	// Set column information. Call whenever the source model's columns change, once the model is up to date: the rules
+	// stay on their columns, which are found by name. A rule whose column is gone is set aside: it is not applied, the
+	// bar names its column, and it comes back with the column.
 	void setColumns(const QStringList &headers, ColumnTypeCallback isNumeric,
 	                ColumnLevelsCallback getLevels);
 
+	// The same columns, under new names: the rules stay on them.
+	void renameColumns(const QStringList &headers);
+
+	// The current columns, as given to setColumns() or renameColumns().
+	const QStringList &columns() const { return m_headers; }
+
+	// Restore the rules saved in a table, and store the current ones in it for the project file (those set aside
+	// included, in their place). Call setColumns() first.
+	void restoreRules(const DataTable &table);
+	void saveRules(DataTable &table) const;
+
+	// Whether there are rules, applied or set aside.
+	bool hasRules() const { return m_proxy->ruleCount() > 0 || !m_set_aside.isEmpty(); }
+
+	// Remove all the rules, those set aside included.
+	void clearRules();
+
 	// Rebuild the UI strips from the proxy's current rules (e.g. after clearRules).
 	void rebuild();
-
-	// Name the columns of the rules that are not applied because the table does not have these columns at the moment
-	// (for instance a column of the long layout of a concordance, shown in wide layout). Empty: no such rule.
-	void setMissingColumns(const QStringList &columns);
 
 	// Add a new empty filter rule strip.
 	void appendStrip();
@@ -94,6 +110,16 @@ signals:
 
 private:
 
+	// A rule that is not applied because the table does not have its column at the moment, for instance a column of the
+	// long layout of a concordance, shown in wide layout.
+	struct SetAsideRule
+	{
+		int position;      // among all the rules, so that it comes back to the same place
+		QString column;
+		int occurrence;    // 0 for the first column of that name
+		FilterRule rule;   // its column number is meaningless
+	};
+
 	struct RuleStrip
 	{
 		QWidget *container = nullptr;
@@ -116,6 +142,14 @@ private:
 	void updateStripValueWidget(RuleStrip &strip);
 	void onLogicChanged(int index);
 
+	void updateColumnCombos();
+
+	// Put the rules on the current columns. The proxy's rules hold numbers of the columns `before`.
+	void syncRules(const QStringList &before);
+
+	// Name the columns of the rules set aside.
+	void updateMissingColumns();
+
 	// The words before the rules, the logic switch (with two rules or more) and the hint shown without rules.
 	void updateDecorations();
 
@@ -123,11 +157,12 @@ private:
 	QVBoxLayout *m_strips_layout = nullptr;
 	QPushButton *m_add_button = nullptr;
 	QLabel *m_empty = nullptr;
-	QLabel *m_missing = nullptr;      // the rules that are not applied (setMissingColumns())
+	QLabel *m_missing = nullptr;      // names the columns of the rules set aside
 	QWidget *m_logic_box = nullptr;
 	SegmentedControl *m_logic = nullptr;
 	QPushButton *m_bool_column_button = nullptr;
 	QVector<RuleStrip> m_strips;
+	QVector<SetAsideRule> m_set_aside;   // by position
 
 	QStringList m_headers;
 	ColumnTypeCallback m_isNumeric;

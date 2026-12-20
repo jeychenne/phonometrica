@@ -61,7 +61,6 @@ bool DeleteDatasetColumnsCommand::execute()
 	for (int i = (int) m_removed.size() - 1; i >= 0; i--)
 	{
 		m_removed[i].data = model->extractColumn(m_removed[i].col);
-		m_view->adjustFiltersAfterColumnRemove(m_removed[i].col);
 	}
 
 	m_view->refreshAfterChange();
@@ -75,7 +74,6 @@ void DeleteDatasetColumnsCommand::undo()
 	for (auto &rc : m_removed)
 	{
 		model->insertColumn(rc.col, std::move(rc.data));
-		m_view->adjustFiltersAfterColumnInsert(rc.col);
 	}
 
 	m_view->refreshAfterChange();
@@ -95,7 +93,6 @@ bool AddDatasetColumnCommand::execute()
 		int col = model->columnCount(); // insert at end (0-based = current count)
 		model->insertColumn(col, std::move(m_saved));
 		m_has_saved = false;
-		m_view->adjustFiltersAfterColumnInsert(col);
 		m_view->refreshAfterChange();
 	}
 	// On first call (via record()), the column was already added.
@@ -108,7 +105,6 @@ void AddDatasetColumnCommand::undo()
 	int last = model->columnCount() - 1;
 	m_saved = model->extractColumn(last);
 	m_has_saved = true;
-	m_view->adjustFiltersAfterColumnRemove(last);
 	m_view->refreshAfterChange();
 }
 
@@ -143,7 +139,6 @@ bool DuplicateDatasetColumnCommand::execute()
 		auto *model = m_view->dsModel();
 		model->insertColumn(m_dest_col, std::move(m_saved));
 		m_has_saved = false;
-		m_view->adjustFiltersAfterColumnInsert(m_dest_col);
 		m_view->refreshAfterChange();
 	}
 	// On first call (via record()), the column was already duplicated.
@@ -155,7 +150,6 @@ void DuplicateDatasetColumnCommand::undo()
 	auto *model = m_view->dsModel();
 	m_saved = model->extractColumn(m_dest_col);
 	m_has_saved = true;
-	m_view->adjustFiltersAfterColumnRemove(m_dest_col);
 	m_view->refreshAfterChange();
 }
 
@@ -170,7 +164,6 @@ bool MoveDatasetColumnCommand::execute()
 	auto ds = m_view->dsModel()->dataset();
 	ds->move_column(m_src, m_dest);
 	ds->set_content_modified(true);
-	m_view->adjustFiltersAfterColumnMove(m_src, m_dest);
 	m_view->dsModel()->refreshAll();
 	m_view->refreshAfterChange();
 	return true;
@@ -181,7 +174,6 @@ void MoveDatasetColumnCommand::undo()
 	auto ds = m_view->dsModel()->dataset();
 	ds->move_column(m_dest, m_src);
 	ds->set_content_modified(true);
-	m_view->adjustFiltersAfterColumnMove(m_dest, m_src);
 	m_view->dsModel()->refreshAll();
 	m_view->refreshAfterChange();
 }

@@ -45,6 +45,9 @@ public:
 	QStringList checkedItems() const;
 	void setCheckedItems(const QStringList &items);
 
+	// The text shown when nothing is checked. By default "(all)", for lists where no choice means no restriction.
+	void setEmptyText(const QString &text);
+
 	// Check or uncheck all items.
 	void checkAll(bool checked);
 
@@ -67,6 +70,7 @@ private:
 
 	QStandardItemModel *m_model = nullptr;
 	QString m_display_text;
+	QString m_empty_text = tr("(all)");
 	bool m_toggling = false;  // suppress hidePopup during checkbox toggle
 	bool m_batch = false;     // suppress per-item signals during bulk updates
 };

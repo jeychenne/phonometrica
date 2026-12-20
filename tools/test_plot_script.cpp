@@ -22,13 +22,17 @@
  * run: the plot it draws must be the tab's, i.e. have the same summary table, and copy as the same script. Each       *
  * plot is also set in a tab from a spec (what view() does in scripts), and read back from the tab unchanged.          *
  * The charts pooled with Pool by, in one panel or faceted, are compared with those of a table of the means.           *
+ * In a faceted plot, a group has the colour of the legend, and a style its shape, in every panel.                     *
  *                                                                                                                     *
  ***********************************************************************************************************************/
 
+#include <algorithm>
 #include <clocale>
+#include <cmath>
 #include <cstdio>
 #include <map>
 #include <random>
+#include <set>
 #include <string>
 #include <vector>
 #include <QApplication>
@@ -232,6 +236,152 @@ static void checkPooled(ExploreSpec spec, const DataTable *tokens, const DataTab
 		if (!summary.rows.empty()) summary.rows[0].removeLast();
 	}
 	check(same(summary, expected.summary) && !summary.isEmpty(), what + ": the summary of the means");
+}
+
+// ── Facets ───────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+struct Row { std::string panel, vowel, gender, word; double x = 0, y = 0; int binary = 0, time = 0; };
+
+static void writeRows(const QString &path, const std::vector<Row> &rows)
+{
+	QFile file(path);
+	if (!file.open(QIODevice::WriteOnly)) { std::fprintf(stderr, "cannot write the facet table\n"); std::exit(2); }
+	file.write("panel\tvowel\tgender\tword\tx\ty\tbinary\ttime\ttrack\n");
+	for (auto &r : rows)
+		file.write(QByteArray::fromStdString(r.panel + "\t" + r.vowel + "\t" + r.gender + "\t" + r.word) + "\t"
+		           + QByteArray::number(r.x, 'g', 17) + "\t" + QByteArray::number(r.y, 'g', 17) + "\t"
+		           + QByteArray::number(r.binary) + "\t" + QByteArray::number(r.time) + "\t"
+		           + QByteArray::fromStdString(r.panel + r.vowel + r.gender) + "\n");
+}
+
+// The tokens of one panel: six points per vowel and gender, far enough from one another not to overlap.
+static std::vector<Row> panelRows(const std::string &panel, const std::vector<std::string> &vowels,
+                                  const std::vector<std::string> &genders)
+{
+	const std::map<std::string, std::pair<double, double>> centre = {
+		{ "i", { 2200, 300 } }, { "a", { 1450, 700 } }, { "u", { 700, 350 } } };
+	std::vector<Row> rows;
+	for (auto &v : vowels)
+		for (auto &g : genders)
+			for (int k = 0; k < 6; k++)
+			{
+				Row r;
+				r.panel = panel;
+				r.vowel = v;
+				r.gender = g;
+				r.word = k % 2 ? "w2" : "w1";
+				r.x = centre.at(v).first + 90 * std::cos(k * M_PI / 3);
+				r.y = centre.at(v).second + (g == "m" ? 150 : 0) + 35 * std::sin(k * M_PI / 3 + 0.3);
+				r.binary = k < 3;
+				r.time = k;
+				rows.push_back(r);
+			}
+	return rows;
+}
+
+// Hue of a pixel drawn in a group's colour, or -1 (background, text, axes).
+static int hueOf(QRgb pixel)
+{
+	QColor c(pixel);
+	return c.hsvSaturation() > 45 ? c.hsvHue() : -1;
+}
+
+static bool sameHue(int a, int b)
+{
+	int d = std::abs(a - b);
+	return std::min(d, 360 - d) <= 12;
+}
+
+// The hue at the point of each row that a click opens.
+static std::map<intptr_t, int> rowHues(const ExploreSpec &spec, const DataTable *data)
+{
+	PlotWidget plot;
+	plot.resize(900, 500);
+	ExplorePlotter(spec, data).render(&plot);
+	QImage image = plot.grab().toImage();
+	struct Sum { double x = 0, y = 0; int n = 0; };
+	std::map<intptr_t, Sum> sums;
+	int cx = 0, cy = 0;
+	QObject::connect(&plot, &PlotWidget::pointClicked, [&](intptr_t row) {
+		auto &s = sums[row];
+		s.x += cx; s.y += cy; s.n++;
+	});
+	for (cx = 0; cx < plot.width(); cx += 2)
+		for (cy = 0; cy < plot.height(); cy += 2)
+			for (auto type : { QEvent::MouseButtonPress, QEvent::MouseButtonRelease })
+			{
+				QMouseEvent e(type, QPointF(cx, cy), plot.mapToGlobal(QPointF(cx, cy)), Qt::LeftButton,
+				              type == QEvent::MouseButtonPress ? Qt::LeftButton : Qt::NoButton, Qt::NoModifier);
+				QApplication::sendEvent(&plot, &e);
+			}
+	std::map<intptr_t, int> hues;
+	for (auto &[row, s] : sums)
+		hues[row] = hueOf(image.pixel(int(std::lround(s.x / s.n)), int(std::lround(s.y / s.n))));
+	return hues;
+}
+
+// A faceted plot of two panels side by side: the hues of its legend from top to bottom, and of each panel.
+struct FacetHues
+{
+	std::vector<int> legend;
+	std::set<int> panel[2];   // indices into the legend
+	int leftmost = -1;        // that of the first group from the left in the second panel
+};
+
+static FacetHues facetHues(const QImage &image)
+{
+	FacetHues out;
+	auto coloured = [&](int x) {
+		for (int y = 0; y < image.height(); y++)
+			if (hueOf(image.pixel(x, y)) >= 0) return true;
+		return false;
+	};
+	// The legend's swatches are the rightmost coloured pixels.
+	int right = image.width() - 1;
+	while (right > 0 && !coloured(right)) right--;
+	int left = right;
+	while (left > 0 && coloured(left - 1)) left--;
+	for (int y = 1; y < image.height(); y++)
+	{
+		int hue = hueOf(image.pixel((left + right) / 2, y));
+		if (hue >= 0 && hueOf(image.pixel((left + right) / 2, y - 1)) < 0) out.legend.push_back(hue);
+	}
+	// The panels start at the same distance from the left edge whatever the plot, and end just before the legend.
+	// Where two groups overlap, their colours blend: hues that the legend does not have are left out.
+	const int middle = (85 + left - 16) / 2;
+	std::map<std::pair<int, int>, int> counts;
+	for (int x = 0; x < left - 1; x++)
+		for (int y = 0; y < image.height(); y++)
+		{
+			int hue = hueOf(image.pixel(x, y));
+			if (hue < 0) continue;
+			int index = -1;
+			for (size_t i = 0; i < out.legend.size(); i++)
+				if (sameHue(hue, out.legend[i])) index = int(i);
+			if (index >= 0 && ++counts[{ x < middle ? 0 : 1, index }] == 12) out.panel[x < middle ? 0 : 1].insert(index);
+			if (index >= 0 && x >= middle && out.leftmost < 0) out.leftmost = index;
+		}
+	return out;
+}
+
+// Whether the two panels of a faceted plot have the same drawing, down to the pixels.
+static bool samePanels(const QImage &image)
+{
+	const int top = 70, bottom = image.height() - 70, width = 330;
+	for (int x0 = 70; x0 < 90; x0 += 19)
+		for (int shift = width + 10; x0 + shift + width < image.width(); shift++)
+		{
+			bool same = true;
+			for (int y = top; y < bottom && same; y++)
+				for (int x = x0; x < x0 + width && same; x++)
+				{
+					QRgb a = image.pixel(x, y), b = image.pixel(x + shift, y);
+					same = std::abs(qRed(a) - qRed(b)) <= 6 && std::abs(qGreen(a) - qGreen(b)) <= 6
+					       && std::abs(qBlue(a) - qBlue(b)) <= 6;
+				}
+			if (same) return true;
+		}
+	return false;
 }
 
 int main(int argc, char **argv)
@@ -449,6 +599,160 @@ int main(int argc, char **argv)
 		f.facet = "task";
 		f.pool = "speaker";
 		roundTrip(rt, view, f, "faceted formant chart pooled by speaker");
+	}
+
+	// ── Colours and shapes of the groups in the panels of a faceted plot ─────────────────────────────────────────────
+
+	{
+		QTemporaryDir dir;
+		auto table = [&](const QString &name, const std::vector<Row> &rows) {
+			QString path = dir.filePath(name);
+			writeRows(path, rows);
+			return open_path(String(path.toUtf8().constData()));
+		};
+		const std::string image_dir = argc > 2 ? argv[2] : "";
+		auto keep = [&](const QImage &image, const char *name) {
+			if (!image_dir.empty()) image.save(QString::fromStdString(image_dir + "/" + name + ".png"));
+		};
+
+		// The second panel has no /i/, and its vowels come in another order. The first rows of the two panels alternate:
+		// the order of the vowels in the table is i, u, a.
+		auto rows = panelRows("p1", { "i", "a", "u" }, { "f", "m" });
+		auto second = panelRows("p2", { "u", "a" }, { "m", "f" });
+		rows.insert(rows.begin() + 1, second.begin(), second.end());
+		auto uneven = table("uneven.csv", rows);
+
+		ExploreSpec s;
+		s.type = ExplorePlotType::Scatter;
+		s.x = "x";
+		s.y = "y";
+		s.group = "vowel";
+
+		ExploreSpec f = s;
+		f.type = ExplorePlotType::FormantChart;
+		f.means = true;
+		f.ellipses = true;
+
+		ExploreSpec box;
+		box.type = ExplorePlotType::BoxPlot;
+		box.x = "word";
+		box.y = "y";
+		box.group = "vowel";
+		box.points = true;
+
+		// Every token has the colour that its group has without Facet.
+		for (auto &[spec, what] : { std::make_pair(s, "scatter"), std::make_pair(f, "formant chart"), std::make_pair(box, "boxplot") })
+		{
+			ExploreSpec faceted = spec;
+			faceted.facet = "panel";
+			auto single = rowHues(spec, uneven.get()), panels = rowHues(faceted, uneven.get());
+			size_t compared = 0;
+			bool same_colours = true;
+			for (auto &[row, hue] : panels)
+			{
+				auto it = single.find(row);
+				if (it == single.end() || hue < 0 || it->second < 0) continue;
+				compared++;
+				if (!sameHue(hue, it->second)) same_colours = false;
+			}
+			check(compared >= 12 && same_colours, std::string("faceted ") + what + ": the groups have the same colours as without Facet");
+		}
+
+		// Every kind of plot with a Group: the second panel has the colours of /u/ and /a/ in the legend, not that of /i/.
+		ExploreSpec h;
+		h.type = ExplorePlotType::Histogram;
+		h.x = "x";
+		h.group = "vowel";
+		h.hist_show = "both";
+		ExploreSpec d = h;
+		d.hist_show = "density";
+		ExploreSpec bars;
+		bars.type = ExplorePlotType::BarChart;
+		bars.x = "word";
+		bars.group = "vowel";
+		ExploreSpec stacked = bars;
+		stacked.bar_layout = PlotWidget::BarLayout::Stack;
+		ExploreSpec mean_bars = bars;
+		mean_bars.y = "y";
+		ExploreSpec means = mean_bars;
+		means.type = ExplorePlotType::Means;
+		ExploreSpec prop = mean_bars;
+		prop.type = ExplorePlotType::Proportion;
+		prop.y = "binary";
+		ExploreSpec tracks_spec;
+		tracks_spec.type = ExplorePlotType::Trajectory;
+		tracks_spec.x = "time";
+		tracks_spec.y = "y";
+		tracks_spec.series = "track";
+		tracks_spec.group = "vowel";
+		ExploreSpec violins = box;
+		violins.points = false;
+		violins.violins = true;
+		const std::vector<std::pair<ExploreSpec, const char *>> kinds = {
+			{ s, "scatter" }, { f, "formant" }, { box, "boxplot" }, { violins, "violins" }, { h, "histogram" }, { d, "density" },
+			{ bars, "bars" }, { stacked, "stacked_bars" }, { mean_bars, "mean_bars" }, { means, "means" },
+			{ prop, "proportion" }, { tracks_spec, "trajectory" } };
+		for (auto [spec, what] : kinds)
+		{
+			spec.facet = "panel";
+			auto drawing = draw(spec, uneven.get());
+			keep(drawing.image, what);
+			auto hues = facetHues(drawing.image);
+			// The legend has the vowels in the order of the table.
+			bool ok = hues.legend.size() == 3 && hues.panel[0] == std::set<int>{ 0, 1, 2 } && hues.panel[1] == std::set<int>{ 1, 2 };
+			check(ok, std::string("faceted ") + what + ": a group missing from a panel leaves the colours of the others alone");
+			if (spec.type == ExplorePlotType::Histogram)
+				check(hues.leftmost == 1, std::string("faceted ") + what + ": /u/, the lowest values, is the second vowel of the legend");
+		}
+
+		// ── Style ──
+		// The same tokens in the two panels, in the reverse order: the two panels must look the same.
+		auto first = panelRows("p1", { "i", "a", "u" }, { "f", "m" });
+		auto reversed = panelRows("p2", { "i", "a", "u" }, { "f", "m" });
+		std::reverse(reversed.begin(), reversed.end());
+		auto same_rows = first;
+		same_rows.insert(same_rows.end(), reversed.begin(), reversed.end());
+		auto mirrored = table("mirrored.csv", same_rows);
+		// The same table with the genders swapped in the second panel.
+		for (auto &r : same_rows)
+			if (r.panel == "p2") r.gender = (r.gender == "f") ? "m" : "f";
+		auto swapped = table("swapped.csv", same_rows);
+
+		for (auto [spec, what] : { std::make_pair(s, "scatter"), std::make_pair(f, "formant") })
+		{
+			spec.facet = "panel";
+			const std::string name = std::string("faceted ") + what;
+			spec.regression = (spec.type == ExplorePlotType::Scatter);
+			auto plain = draw(spec, mirrored.get());
+			check(samePanels(plain.image), name + ": the same tokens look the same in the two panels");
+			spec.style = "gender";
+			auto styled = draw(spec, mirrored.get());
+			keep(styled.image, (std::string("style_") + what).c_str());
+			check(styled.image != plain.image, name + " with Style: not the chart without Style");
+			check(samePanels(styled.image), name + " with Style: a level has the same shape in the two panels");
+			check(!samePanels(draw(spec, swapped.get()).image), name + " with Style: the two levels have different shapes");
+			check(styled.title.contains("gender"), name + " with Style: the title names it");
+			check(facetHues(styled.image).legend.size() == 3, name + " with Style: the legend has the groups");
+		}
+
+		// Without a value for Style, a row is not drawn, in facets as in one panel.
+		auto partial_rows = first;
+		partial_rows.insert(partial_rows.end(), reversed.begin(), reversed.end());
+		partial_rows.front().gender = "";
+		auto partial = table("partial.csv", partial_rows);
+		ExploreSpec st = s;
+		st.style = "gender";
+		st.facet = "panel";
+		auto summary = draw(st, partial.get()).summary;
+		check(!summary.isEmpty() && summary.headers.last() == "Missing" && summary.rows[0].last() == "1",
+		      "faceted scatter with Style: the summary counts the row without a Style value");
+		auto hues = rowHues(st, partial.get());
+		check(hues.size() == partial_rows.size() - 1 && !hues.count(0), "faceted scatter with Style: that row is not drawn");
+
+		AnalysisView view(Handle<Analysis>::make(nullptr, mirrored));
+		f.facet = "panel";
+		f.style = "gender";
+		roundTrip(rt, view, f, "faceted formant chart with Style");
 	}
 
 	// ── Effects and Diagnostics ──────────────────────────────────────────────────────────────────────────────────────

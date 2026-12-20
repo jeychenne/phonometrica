@@ -1,6 +1,6 @@
 # Phonometrica
 
-**An open-source software platform for the annotation and analysis of speech corpora.**
+**An open platform for annotating and analyzing speech corpora.**
 
 Phonometrica offers a user-friendly interface to manage, annotate, analyze and query language corpora. It is particularly well suited for dealing with time-aligned data, and integrates corpus management, acoustic analysis, and statistical modeling into a single workflow.
 

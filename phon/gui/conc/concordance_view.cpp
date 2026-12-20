@@ -538,7 +538,7 @@ void ConcordanceView::setupUi()
 		m_project_update_conn = project->notify_update.connect([this]() {
 			m_model->refreshAll();
 			fitColumns();
-			if (columnHeaders() != m_filter_columns) {
+			if (columnHeaders() != m_filter_bar->columns()) {
 				updateColumnVisibility();
 				setupFilterBar();
 			}
@@ -558,40 +558,13 @@ void ConcordanceView::setupUi()
 
 	m_filter_bar = new FilterBar(m_proxy, this);
 	m_filter_bar->hide();
-	m_filter_columns = columnHeaders();
 	setupFilterBar();
 	layout->addWidget(m_filter_bar);
 
 	// Restore saved filter rules from the document.
 	if (!m_conc->filter_rules().empty())
 	{
-		auto &saved = m_conc->filter_rules();
-		// Apply logic BEFORE adding rules so any re-evaluation uses the right one.
-		m_proxy->setLogic(string_to_filter_logic(m_conc->filter_logic().data()));
-		for (intptr_t r = 0; r < saved.size(); r++)
-		{
-			auto &rd = saved[r];
-			FilterRule rule;
-			intptr_t col = m_conc->find_column(rd.column);
-			rule.column = static_cast<int>(col);
-			rule.op = string_to_filter_op(rd.op.data());
-			if (rule.op == FilterOp::InSet) {
-				for (intptr_t k = 0; k < rd.set_values.size(); k++)
-					rule.set_values << QString::fromUtf8(rd.set_values[k].data(), (int)rd.set_values[k].size());
-			} else {
-				rule.value = QString::fromUtf8(rd.value.data(), (int)rd.value.size());
-			}
-			if (col >= 0) {
-				m_proxy->addRule(rule);
-			}
-			else {
-				// The column is not there now, for instance because the layout has changed.
-				m_set_aside_rules.append({int(r), QString::fromUtf8(rd.column.data(), (int) rd.column.size()), 0, rule});
-			}
-		}
-		m_proxy->setFilterEnabled(m_conc->filter_enabled());
-		m_filter_bar->rebuild();  // rebuild() also syncs the radio buttons to the proxy's logic
-		updateMissingFilterColumns();
+		m_filter_bar->restoreRules(*m_conc);
 		m_filter_bar->show();
 		m_filter_action->setChecked(true);
 	}
@@ -965,18 +938,17 @@ void ConcordanceView::setupUi()
 
 	connect(m_proxy, &DataFilterProxyModel::filterChanged, this, [this]() {
 		updateCountLabel();
-		bool has_rules = m_proxy->ruleCount() > 0 || !m_set_aside_rules.isEmpty();
+		bool has_rules = m_filter_bar->hasRules();
 		bool is_filtered = has_rules && m_proxy->visibleRowCount() < m_model->rowCount();
 		m_filter_actions.update(has_rules, is_filtered);
 
-		saveFilterRules();
+		m_filter_bar->saveRules(*m_conc);
 	});
 
 	// A renamed column keeps its filter rules.
 	connect(m_model, &QAbstractItemModel::headerDataChanged, this, [this]() {
-		m_filter_columns = columnHeaders();
-		setupFilterBar();
-		saveFilterRules();
+		m_filter_bar->renameColumns(columnHeaders());
+		m_filter_bar->saveRules(*m_conc);
 	});
 
 	// When a cell edit causes a row to fall out of (or back into) the current
@@ -2454,86 +2426,6 @@ QStringList ConcordanceView::columnHeaders() const
 	return headers;
 }
 
-void ConcordanceView::syncFilterRules()
-{
-	auto before = std::exchange(m_filter_columns, columnHeaders());
-	if (m_filter_columns == before) return;
-	if (m_proxy->ruleCount() == 0 && m_set_aside_rules.isEmpty()) return;
-
-	// All the rules in their order, each with the name of its column.
-	QVector<SetAsideRule> rules;
-	for (auto &rule : m_proxy->rules())
-	{
-		auto name = before.value(rule.column);
-		rules.append({0, name, int(before.mid(0, rule.column).count(name)), rule});
-	}
-	for (auto &aside : m_set_aside_rules) {
-		rules.insert(std::min<int>(aside.position, int(rules.size())), aside);
-	}
-
-	QVector<FilterRule> found;
-	m_set_aside_rules.clear();
-	for (int i = 0; i < rules.size(); i++)
-	{
-		auto &r = rules[i];
-		int col = int(m_filter_columns.indexOf(r.column));
-		for (int k = 0; k < r.occurrence && col >= 0; k++) {
-			col = int(m_filter_columns.indexOf(r.column, col + 1));
-		}
-		if (col >= 0)
-		{
-			r.rule.column = col;
-			found.append(r.rule);
-		}
-		else
-		{
-			r.position = i;
-			m_set_aside_rules.append(r);
-		}
-	}
-
-	m_proxy->setRules(found);
-	m_filter_bar->rebuild();
-	updateMissingFilterColumns();
-}
-
-void ConcordanceView::updateMissingFilterColumns()
-{
-	QStringList columns;
-	for (auto &r : m_set_aside_rules) {
-		if (!columns.contains(r.column)) columns << r.column;
-	}
-	m_filter_bar->setMissingColumns(columns);
-}
-
-void ConcordanceView::saveFilterRules()
-{
-	QVector<FilterRuleData> rules;
-	auto to_data = [](const QString &column, const FilterRule &r) {
-		FilterRuleData rd;
-		rd.column = String(column.toUtf8().constData());
-		rd.op = filter_op_to_string(r.op);
-		if (r.op == FilterOp::InSet) {
-			for (auto &v : r.set_values) rd.set_values.append(String(v.toUtf8().constData()));
-		}
-		else {
-			rd.value = String(r.value.toUtf8().constData());
-		}
-		return rd;
-	};
-	for (auto &r : m_proxy->rules()) {
-		rules.append(to_data(m_filter_columns.value(r.column), r));
-	}
-	for (auto &r : m_set_aside_rules) {
-		rules.insert(std::min<int>(r.position, int(rules.size())), to_data(r.column, r.rule));
-	}
-
-	Array<FilterRuleData> saved;
-	for (auto &r : rules) saved.append(r);
-	m_conc->set_filter_rules(std::move(saved), m_proxy->isFilterEnabled(),
-	                         String(filter_logic_to_string(m_proxy->logic())));
-}
-
 void ConcordanceView::setupFilterBar()
 {
 	auto headers = columnHeaders();
@@ -2565,7 +2457,6 @@ void ConcordanceView::setupFilterBar()
 			return levels;
 		}
 	);
-	syncFilterRules();
 }
 
 void ConcordanceView::onToggleFilter()
@@ -2575,17 +2466,14 @@ void ConcordanceView::onToggleFilter()
 	m_proxy->setFilterEnabled(show);
 
 	// Auto-add a first rule so the user can start filtering immediately.
-	if (show && m_proxy->ruleCount() == 0 && m_set_aside_rules.isEmpty()) {
+	if (show && !m_filter_bar->hasRules()) {
 		m_filter_bar->appendStrip();
 	}
 }
 
 void ConcordanceView::onClearFilters()
 {
-	m_set_aside_rules.clear();
-	m_proxy->setRules({});
-	m_filter_bar->rebuild();
-	updateMissingFilterColumns();
+	m_filter_bar->clearRules();
 }
 
 void ConcordanceView::onCreateSubset()
@@ -3040,7 +2928,7 @@ void ConcordanceView::refreshAfterRowChange()
 
 void ConcordanceView::syncColumns()
 {
-	if (columnHeaders() == m_filter_columns) {
+	if (columnHeaders() == m_filter_bar->columns()) {
 		m_table->viewport()->update();
 	}
 	else {

@@ -31,6 +31,7 @@
 
 class QWidget;
 class QGroupBox;
+class QPushButton;
 
 namespace phonometrica {
 
@@ -83,6 +84,7 @@ private:
 
 	QLineEdit *m_suffix_edit = nullptr;
 	QLineEdit *m_preview_edit = nullptr;
+	QPushButton *m_ok_button = nullptr;
 
 	QStringList m_numeric_names;
 	QVector<int> m_numeric_indices;

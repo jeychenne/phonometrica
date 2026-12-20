@@ -278,7 +278,7 @@ measurement.
 Recoding columns
 ~~~~~~~~~~~~~~~~
 
-Right-click on a text column header and choose **Recode...** to open the recode dialog. This creates a new column
+Right-click on a text column header and choose **Recode values...** to open the recode dialog. This creates a new column
 where values have been remapped according to a mapping table. For example, you could recode detailed phonetic
 transcriptions into broader phonological categories.
 

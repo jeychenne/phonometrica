@@ -69,11 +69,6 @@ public:
 	// Out-of-range row indices are silently ignored (returns false).
 	bool selectSourceRow(int source_row);
 
-	// Filter adjustment after column structural changes (0-based column indices).
-	void adjustFiltersAfterColumnRemove(int col);
-	void adjustFiltersAfterColumnInsert(int col);
-	void adjustFiltersAfterColumnMove(int from, int to);
-
 signals:
 
 	void requestAnalysis(Handle<DataTable> source);
@@ -112,7 +107,11 @@ private:
 
 	void setupUi();
 	void updateCountLabel();
+	// Give the filter bar the current columns: its rules stay on theirs. Call it after any change of the columns, once
+	// the model is up to date.
 	void setupFilterBar();
+	QStringList columnHeaders() const;
+	void deleteColumns(const QList<int> &cols);   // sorted
 	int selectedRow() const;
 	int selectedColumn() const;
 	QList<int> selectedRows() const;

@@ -71,7 +71,9 @@ The dataset view provides the same filtering capabilities as the concordance vie
 - |sigma| **Metric column**: compute a distance metric (z-score, modified z-score, etc.) on a numeric column for outlier detection.
 - |normvowel| **Normalize vowels**: apply vowel normalization to formant columns (see :ref:`vowel-normalization`).
 
-For details on filter rules, see :ref:`concordance-view`.
+For details on filter rules, see :ref:`concordance-view`. A rule stays on its column when columns are added, deleted,
+moved or renamed. If its column is deleted, the rule is not applied: the filter bar names the column, and the rule applies
+again if the column comes back, for instance when you undo the deletion.
 
 Analyze
 ~~~~~~~
@@ -98,11 +100,11 @@ Right-click on a column header to access column-level operations:
 - **Sort ascending** / **Sort descending**: sort the dataset by this column.
 - **Rename**: give the column a new name.
 - **Set unit...**: give the column a :ref:`unit <units>` (Hz, ms, syll/s...), or remove it.
-- **Recode...** (text columns): create a new column with remapped category labels.
+- **Recode values...** (text columns): create a new column with remapped category labels.
 - **Transform...** (numeric columns): create a new column by applying a mathematical formula (see :ref:`transform`).
 - **Duplicate**: create a copy of the column. A dialog asks for the name of the copy (``<name> (copy)`` by
   default) and where to insert it.
-- **Move left** / **Move right**: change the column's position.
+- **Move column...**: choose the column's new position.
 - **Delete**: remove the column.
 
 Column names must be **unique**: renaming a column, duplicating it, adding a column (recoding, transforming,

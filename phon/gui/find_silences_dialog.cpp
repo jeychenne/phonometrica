@@ -32,6 +32,7 @@
 #include <QFileInfo>
 #include <phon/gui/find_silences_dialog.hpp>
 #include <phon/gui/file_dialog.hpp>
+#include <phon/gui/dialog_scroll.hpp>
 #include <phon/gui/help_browser.hpp>
 #include <phon/application/project.hpp>
 #include <phon/gui/theme/theme.hpp>
@@ -42,9 +43,10 @@ FindSilencesDialog::FindSilencesDialog(QWidget *parent) :
 	QDialog(parent)
 {
 	setWindowTitle(tr("Find silences"));
-	setMinimumWidth(500);
 
-	auto *layout = new QVBoxLayout(this);
+	// The content scrolls when the dialog is too small for it; the buttons stay visible below it.
+	auto *dialog_layout = new QVBoxLayout(this);
+	auto *layout = addScrollingContent(this, dialog_layout);
 	auto *top_form = new QFormLayout;
 
 	// --- Sound selection ---
@@ -141,13 +143,15 @@ FindSilencesDialog::FindSilencesDialog(QWidget *parent) :
 		accept();
 	});
 	connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
-	layout->addWidget(buttons);
+	dialog_layout->addWidget(buttons);
 
 	// Restore previous choices from QSettings.
 	QSettings settings;
 	auto saved_layer = settings.value("find_silences/layer_name").toString();
 	if (!saved_layer.isEmpty())
 		m_layer_edit->setText(saved_layer);
+
+	fitDialogToContent(this, 500);
 }
 
 void FindSilencesDialog::setSound(const Handle<Sound> &sound)
@@ -166,6 +170,8 @@ void FindSilencesDialog::setSound(const Handle<Sound> &sound)
 	m_sounds.append(sound);
 	m_sound_combo->addItem(QString::fromUtf8(lbl.data(), (int) lbl.size()));
 	m_sound_combo->setCurrentIndex(m_sound_combo->count() - 1);
+	// Its name may be longer than the others.
+	fitDialogToContent(this, 500);
 }
 
 Handle<Sound> FindSilencesDialog::sound() const

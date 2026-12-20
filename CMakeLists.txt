@@ -1283,6 +1283,22 @@ if(WITH_APPLICATION)
         set_tests_properties(concordance_view PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
     endif()
 
+    # Filter rules of the dataset view when its columns change (see tools/test_dataset_view.cpp).
+    if(WITH_GUI)
+        add_executable(test_dataset_view tools/test_dataset_view.cpp)
+        target_link_libraries(test_dataset_view PRIVATE phon-gui phon-app phon_engine Qt6::Widgets)
+        add_test(NAME dataset_view COMMAND test_dataset_view)
+        set_tests_properties(dataset_view PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
+    endif()
+
+    # Size of the Find silences dialog (see tools/test_find_silences_dialog.cpp).
+    if(WITH_GUI)
+        add_executable(test_find_silences_dialog tools/test_find_silences_dialog.cpp)
+        target_link_libraries(test_find_silences_dialog PRIVATE phon-gui phon-app phon_engine Qt6::Widgets)
+        add_test(NAME find_silences_dialog COMMAND test_find_silences_dialog)
+        set_tests_properties(find_silences_dialog PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
+    endif()
+
     # Missing values (NaN, empty cells) in the filter and sort model of concordances and datasets (see
     # tools/test_data_filter.cpp).
     if(WITH_GUI)

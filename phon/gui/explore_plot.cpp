@@ -935,6 +935,31 @@ void ExplorePlotter::render(PlotWidget *plot)
 		return facets;
 	};
 
+	// ── Helper: the levels of a variable over the panels of a faceted plot ──
+	// In the order of the table's rows, as without Facet, so that a level keeps its colour (or its shape) in every
+	// panel, and when Facet is set or removed.
+	struct LevelOrder
+	{
+		std::map<QString, intptr_t> first_row;
+		void add(const std::vector<QString> &levels, const std::vector<intptr_t> &rows)
+		{
+			for (size_t i = 0; i < levels.size(); i++)
+			{
+				auto [it, added] = first_row.emplace(levels[i], rows[i]);
+				if (!added) it->second = std::min(it->second, rows[i]);
+			}
+		}
+		std::vector<QString> levels() const
+		{
+			std::vector<std::pair<intptr_t, QString>> order;
+			for (auto &[level, row] : first_row) order.emplace_back(row, level);
+			std::sort(order.begin(), order.end());
+			std::vector<QString> result;
+			for (auto &item : order) result.push_back(item.second);
+			return result;
+		}
+	};
+
 	// ── Helper: the points of a scatter plot or formant chart ──────
 	// Of one panel (the rows of a facet level) or of the whole plot. Rows without a number for X and Y, or without a
 	// value for a variable in use (Group, Label, Pool by, Style), are left out. With Pool by, there is one point per
@@ -945,10 +970,11 @@ void ExplorePlotter::render(PlotWidget *plot)
 		std::vector<double> x, y;
 		std::vector<QString> groups, labels, styles;   // empty if the variable is not in use
 		std::vector<intptr_t> rows;
+		std::vector<intptr_t> first_rows;              // the row of each point, or the first of those it stands for
 	};
 	auto collectScatterPoints = [&](const std::vector<intptr_t> &from, intptr_t l_col, intptr_t p_col,
 	                                intptr_t s_col) -> ScatterPoints {
-		struct PoolCell { double sx = 0, sy = 0; int n = 0; std::map<QString, int> label_freq; };
+		struct PoolCell { double sx = 0, sy = 0; int n = 0; intptr_t first_row = 0; std::map<QString, int> label_freq; };
 		using CellKey = std::tuple<QString, QString, QString>;
 		std::map<CellKey, PoolCell> cells;
 		std::vector<CellKey> cell_order;
@@ -978,11 +1004,15 @@ void ExplorePlotter::render(PlotWidget *plot)
 			{
 				add(dx, dy, text(r, g_col), text(r, l_col), text(r, s_col));
 				pts.rows.push_back(r);
+				pts.first_rows.push_back(r);
 				continue;
 			}
 			CellKey key{ text(r, p_col), text(r, g_col), text(r, s_col) };
 			auto &c = cells[key];
-			if (c.n == 0) cell_order.push_back(key);
+			if (c.n == 0) {
+				cell_order.push_back(key);
+				c.first_row = r;
+			}
 			c.sx += dx;
 			c.sy += dy;
 			c.n++;
@@ -992,6 +1022,7 @@ void ExplorePlotter::render(PlotWidget *plot)
 		{
 			auto &c = cells[key];
 			add(c.sx / c.n, c.sy / c.n, std::get<1>(key), mostFrequentLabel(c.label_freq), std::get<2>(key));
+			pts.first_rows.push_back(c.first_row);
 		}
 		return pts;
 	};
@@ -1509,6 +1540,12 @@ void ExplorePlotter::render(PlotWidget *plot)
 		auto facets = partitionByFacet();
 		if (facets.empty()) { m_plot->clear(); return; }
 
+		// The rows of all the panels, in the order of the table: levels found in this order are those of the plot
+		// without Facet, so that a group keeps its colour when Facet is set or removed.
+		std::vector<intptr_t> panel_rows;
+		for (auto &fp : facets) panel_rows.insert(panel_rows.end(), fp.second.begin(), fp.second.end());
+		std::sort(panel_rows.begin(), panel_rows.end());
+
 		// ── Faceted Heatmap ─────────────────────────────────────────
 		// Every panel must share the same X/Y level ordering so cells line
 		// up column-by-column and row-by-row; we also share max_count so
@@ -1643,18 +1680,16 @@ void ExplorePlotter::render(PlotWidget *plot)
 			if (g_col < 0) ensure_g(QString());
 
 			// First pass: discover all X / Group levels for shared axes.
-			for (auto &fp : facets) {
-				for (intptr_t r : fp.second) {
-					auto vx = xc(r); auto vy = yc(r);
-					if (vx.empty() || vy.empty()) continue;
-					double d = yn(r); bool ok = !std::isnan(d);
-					if (!ok || !std::isfinite(d)) continue;
-					if (g_col >= 0 && dt->get_cell(r, g_col).empty()) continue;
-					ensure_x(QString::fromUtf8(vx.data(), (int)vx.size()));
-					if (g_col >= 0) {
-						auto vg = dt->get_cell(r, g_col);
-						ensure_g(QString::fromUtf8(vg.data(), (int)vg.size()));
-					}
+			for (intptr_t r : panel_rows) {
+				auto vx = xc(r); auto vy = yc(r);
+				if (vx.empty() || vy.empty()) continue;
+				double d = yn(r); bool ok = !std::isnan(d);
+				if (!ok || !std::isfinite(d)) continue;
+				if (g_col >= 0 && dt->get_cell(r, g_col).empty()) continue;
+				ensure_x(QString::fromUtf8(vx.data(), (int)vx.size()));
+				if (g_col >= 0) {
+					auto vg = dt->get_cell(r, g_col);
+					ensure_g(QString::fromUtf8(vg.data(), (int)vg.size()));
 				}
 			}
 			if (x_levels.empty()) { m_plot->clear(); return; }
@@ -1779,6 +1814,7 @@ void ExplorePlotter::render(PlotWidget *plot)
 		double conf = m_spec.ellipse_level / 100.0;
 		double chi2_scale = -2.0 * std::log(1.0 - conf);
 		bool pooled = false;   // scatter: the points are means (Pool by)
+		bool styled = false;   // scatter: the shapes vary with Style
 
 		if (kind == KHistogram)
 		{
@@ -1787,18 +1823,16 @@ void ExplorePlotter::render(PlotWidget *plot)
 			// Pooled values & groups → shared bin edges, stable group order.
 			std::vector<double> all_vals;
 			std::vector<QString> all_groups;
-			for (auto &fp : facets) {
-				for (intptr_t r : fp.second) {
-					auto v = xc(r);
-					if (v.empty()) continue;
-					if (g_col >= 0 && dt->get_cell(r, g_col).empty()) continue;
-					double d = xn(r); bool ok = !std::isnan(d);
-					if (!ok || !std::isfinite(d)) continue;
-					all_vals.push_back(d);
-					if (g_col >= 0) {
-						auto vg = dt->get_cell(r, g_col);
-						all_groups.push_back(QString::fromUtf8(vg.data(), (int)vg.size()));
-					}
+			for (intptr_t r : panel_rows) {
+				auto v = xc(r);
+				if (v.empty()) continue;
+				if (g_col >= 0 && dt->get_cell(r, g_col).empty()) continue;
+				double d = xn(r); bool ok = !std::isnan(d);
+				if (!ok || !std::isfinite(d)) continue;
+				all_vals.push_back(d);
+				if (g_col >= 0) {
+					auto vg = dt->get_cell(r, g_col);
+					all_groups.push_back(QString::fromUtf8(vg.data(), (int)vg.size()));
 				}
 			}
 			if (all_vals.empty()) { m_plot->clear(); return; }
@@ -1915,11 +1949,12 @@ void ExplorePlotter::render(PlotWidget *plot)
 
 			double ylo_pool = std::numeric_limits<double>::infinity();
 			double yhi_pool = -std::numeric_limits<double>::infinity();
-			for (auto &fp : facets) {
-				std::vector<QString> groups, style_groups;
-				std::vector<double> vals;
-				std::vector<intptr_t> rows;
-				for (intptr_t r : fp.second) {
+			struct PanelValues { std::vector<QString> groups, style_groups; std::vector<double> vals; std::vector<intptr_t> rows; };
+			std::vector<PanelValues> panels(facets.size());
+			LevelOrder group_order;
+			for (size_t f = 0; f < facets.size(); f++) {
+				auto &[groups, style_groups, vals, rows] = panels[f];
+				for (intptr_t r : facets[f].second) {
 					// Single-variable boxplot: X holds the values and every
 					// row falls in one box labelled with X's name.
 					auto vx = box_single ? String() : xc(r);
@@ -1938,26 +1973,19 @@ void ExplorePlotter::render(PlotWidget *plot)
 					ylo_pool = std::min(ylo_pool, dy);
 					yhi_pool = std::max(yhi_pool, dy);
 				}
+				group_order.add(style_groups, rows);
+			}
+			box_secondary_labels = group_order.levels();
+			for (size_t f = 0; f < facets.size(); f++) {
 				PlotWidget::FacetCell cell;
-				cell.label = fp.first;
-				cell.boxes = PlotWidget::computeBoxStats(groups, vals, rows, style_groups);
+				cell.label = facets[f].first;
+				cell.boxes = PlotWidget::computeBoxStats(panels[f].groups, panels[f].vals, panels[f].rows,
+				                                         panels[f].style_groups, box_secondary_labels);
 				cells.push_back(std::move(cell));
 			}
 			if (std::isfinite(ylo_pool) && std::isfinite(yhi_pool) && yhi_pool > ylo_pool) {
 				double pad = (yhi_pool - ylo_pool) * 0.06;
 				y_range = {ylo_pool - pad, yhi_pool + pad};
-			}
-			if (g_col >= 0) {
-				std::map<QString, int> seen;
-				for (auto &cell : cells) {
-					for (auto &b : cell.boxes) {
-						if (!b.secondary_label.isEmpty()
-						    && seen.find(b.secondary_label) == seen.end()) {
-							seen[b.secondary_label] = (int)box_secondary_labels.size();
-							box_secondary_labels.push_back(b.secondary_label);
-						}
-					}
-				}
 			}
 		}
 		else if (kind == KScatter)
@@ -1967,24 +1995,21 @@ void ExplorePlotter::render(PlotWidget *plot)
 
 			intptr_t l_col = resolveCombo(m_spec.label);
 			intptr_t p_col = resolveCombo(m_spec.pool);
+			intptr_t s_col = (g_col >= 0) ? resolveCombo(m_spec.style) : -1;
 			pooled = (p_col >= 0);
+			styled = (s_col >= 0);
 
-			// Discover the color labels of all panels first so colors stay consistent
-			// across facets (same group always gets the same palette slot).
-			if (g_col >= 0) {
-				std::map<QString, int> seen;
-				for (auto &fp : facets) {
-					for (intptr_t r : fp.second) {
-						auto vg = dt->get_cell(r, g_col);
-						if (vg.empty()) continue;
-						auto qg = QString::fromUtf8(vg.data(), (int)vg.size());
-						if (seen.find(qg) == seen.end()) {
-							seen[qg] = (int)color_labels.size();
-							color_labels.push_back(qg);
-						}
-					}
-				}
+			// The points of all the panels first: the levels of Group and Style that they have are numbered once, so
+			// that a group has the same colour, and a style the same shape, in every panel and in the legend.
+			std::vector<ScatterPoints> panels;
+			LevelOrder group_order, style_order;
+			for (auto &fp : facets) {
+				panels.push_back(collectScatterPoints(fp.second, l_col, p_col, s_col));
+				group_order.add(panels.back().groups, panels.back().first_rows);
+				style_order.add(panels.back().styles, panels.back().first_rows);
 			}
+			color_labels = group_order.levels();
+			style_labels = style_order.levels();
 
 			// Shared ranges: those of the points as drawn (the means, with Pool by), and of their ellipses.
 			double xlo = std::numeric_limits<double>::infinity(), xhi = -xlo;
@@ -1994,10 +2019,10 @@ void ExplorePlotter::render(PlotWidget *plot)
 				ylo = std::min(ylo, y - dy); yhi = std::max(yhi, y + dy);
 			};
 
-			for (auto &fp : facets) {
+			for (size_t f = 0; f < facets.size(); f++) {
 				PlotWidget::FacetCell cell;
-				cell.label = fp.first;
-				auto pts = collectScatterPoints(fp.second, l_col, p_col, -1);
+				cell.label = facets[f].first;
+				auto &pts = panels[f];
 				for (size_t i = 0; i < pts.x.size(); i++) extend(pts.x[i], pts.y[i], 0, 0);
 				if (g_col < 0) {
 					if (m_spec.regression) {
@@ -2012,7 +2037,8 @@ void ExplorePlotter::render(PlotWidget *plot)
 					cell.point_labels = std::move(pts.labels);
 					cell.source_rows = std::move(pts.rows);
 				} else {
-					cell.group_data = PlotWidget::buildGroups(pts.groups, pts.x, pts.y, chi2_scale, pts.labels, {}, pts.rows);
+					cell.group_data = PlotWidget::buildGroups(pts.groups, pts.x, pts.y, chi2_scale, pts.labels, pts.styles,
+					                                          pts.rows, color_labels, style_labels);
 					for (auto &gd : cell.group_data) {
 						if (!show_ellipses || !gd.ellipse_valid) continue;
 						double c = std::cos(gd.ellipse_angle), s = std::sin(gd.ellipse_angle);
@@ -2044,6 +2070,7 @@ void ExplorePlotter::render(PlotWidget *plot)
 		else
 			global_title = x_name_q;
 		if (g_col >= 0) global_title += QStringLiteral(" by ") + group_name_q;
+		if (styled) global_title += QStringLiteral(" \u00D7 ") + m_spec.style;
 		global_title += QStringLiteral(" | facet: ") + facet_name_q;
 		if (pooled) global_title += pooled_suffix;
 
@@ -2664,7 +2691,7 @@ void ExplorePlotter::computeSummary(ExploreSummary &result) const
 	// coloured scatter groups and proportion curves; heatmaps have no Group). The statistics are computed for each
 	// panel and group, which appear as the leading columns of the table. Like the plot, rows with no value for the
 	// Facet or Group variable are left out. The plot also drops rows without a Label or a Pool level (scatter) and
-	// without a Style (grouped scatter, when it is not faceted).
+	// without a Style (grouped scatter).
 	intptr_t f_col = combo_col(m_spec.facet);
 	intptr_t g_col = (mode == Mode::Contingency) ? -1 : combo_col(m_spec.group);
 	intptr_t l_col = -1, s_col = -1, p_col = -1;
@@ -2672,7 +2699,7 @@ void ExplorePlotter::computeSummary(ExploreSummary &result) const
 	{
 		l_col = combo_col(m_spec.label);
 		p_col = combo_col(m_spec.pool);
-		if (f_col < 0 && g_col >= 0) s_col = combo_col(m_spec.style);
+		if (g_col >= 0) s_col = combo_col(m_spec.style);
 	}
 	QString facet_name_q = (f_col >= 0) ? m_spec.facet : QString();
 	QString group_name_q = (g_col >= 0) ? m_spec.group : QString();

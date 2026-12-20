@@ -552,6 +552,8 @@ void TranscribeDialog::setSound(const Handle<Sound> &sound)
 	m_sounds.append(sound);
 	m_sound_combo->addItem(QString::fromUtf8(lbl.data(), (int) lbl.size()));
 	m_sound_combo->setCurrentIndex(m_sound_combo->count() - 1);
+	// Its name may be longer than the others.
+	fitDialogToContent(this, 560);
 }
 
 Handle<Sound> TranscribeDialog::sound() const

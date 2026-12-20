@@ -216,21 +216,7 @@ private:
 	// Refresh the view after a change of layout, or after showing or hiding columns of derived values.
 	void refreshAfterDisplayChange();
 
-	// The proxy's rules hold column numbers, which change with the layout, the scales shown and the added columns.
-	// m_filter_columns has the headers these numbers refer to. A rule whose column is gone is set aside, instead of
-	// being applied to another column, and comes back with the column.
-	struct SetAsideRule
-	{
-		int position;      // among all the rules, so that it comes back to the same place
-		QString column;
-		int occurrence;    // 0 for the first column of that name
-		FilterRule rule;   // its column number is meaningless
-	};
 	QStringList columnHeaders() const;
-	void syncFilterRules();
-	void updateMissingFilterColumns();
-	// Store the rules (set aside or not) in the concordance, for the project file.
-	void saveFilterRules();
 	// Size the columns to their contents, without letting one column take the whole width.
 	void fitColumns();
 	static constexpr int MAX_COLUMN_WIDTH = 320;
@@ -263,8 +249,6 @@ private:
 	// Property columns only exist for categories that some match's file has a value for, so editing a file's
 	// properties can add or remove columns. This connection schedules syncColumns() when that happens.
 	sigslot::scoped_connection m_property_conn;
-	QStringList m_filter_columns;
-	QVector<SetAsideRule> m_set_aside_rules;   // by position
 	std::atomic<bool> m_property_sync_pending{false};
 	DataFilterProxyModel *m_proxy = nullptr;
 	FilterBar *m_filter_bar = nullptr;

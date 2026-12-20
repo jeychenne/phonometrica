@@ -56,9 +56,6 @@ public:
 	// Remove a row and notify the view.
 	void removeRow(int row);
 
-	// Remove a column and notify the view.
-	void removeColumn(int col);
-
 	// Remove a row and return saved state for undo.
 	Dataset::SavedRow extractRow(int row);
 

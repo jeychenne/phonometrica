@@ -14,7 +14,7 @@
 {% block main %}
 <section class="hero">
   <div>
-    <h1>Explore speech corpora</h1>
+    <h1>Corpus-based phonetics &amp; phonology</h1>
     <p class="lead">Phonometrica brings corpus management, annotation, acoustic analysis and statistics together in one
       application.</p>
     <div class="actions">
@@ -38,12 +38,12 @@
 <p class="small credit">{{ credit() }}</p>
 
 <section class="section">
-  <div class="section-heading"><h2>An open platform for the analysis of speech corpora</h2><a href="features.html">All features</a></div>
+  <div class="section-heading"><h2>An open platform for annotating and analyzing speech corpora.</h2><a href="features.html">All features</a></div>
   <div class="feature-grid">
     {% for name, heading, text, link in [
       ('folder', 'Manage a corpus', 'Keep recordings, annotations, metadata and research notes together in a project.', 'intro/start'),
-      ('waveform', 'Annotate speech', 'Edit time-aligned annotations, and exchange files with Praat and ELAN.', 'annotation'),
       ('mic', 'Transcribe and align', 'Transcribe recordings and align words and phones, on your own computer.', 'speech/index'),
+      ('waveform', 'Annotate speech', 'Edit time-aligned annotations, and exchange files with Praat and ELAN.', 'annotation'),
       ('search', 'Search and measure', 'Find linguistic patterns and extract acoustic measurements across a corpus.', 'query'),
       ('statistics', 'Analyze the results', 'Explore your data and fit regressions, mixed models and GAMs.', 'statistics/index'),
       ('code', 'Automate and extend', 'Write scripts for recurring tasks, and add your own tools as plugins.', 'scripting/index'),

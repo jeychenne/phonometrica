@@ -187,13 +187,6 @@ void DatasetModel::removeRow(int row)
 	endRemoveRows();
 }
 
-void DatasetModel::removeColumn(int col)
-{
-	beginRemoveColumns(QModelIndex(), col, col);
-	m_ds->remove_column(col);
-	endRemoveColumns();
-}
-
 Dataset::SavedRow DatasetModel::extractRow(int row)
 {
 	beginRemoveRows(QModelIndex(), row, row);

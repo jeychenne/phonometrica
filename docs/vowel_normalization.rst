@@ -16,7 +16,7 @@ To normalize formant data, click the |normvowel| **Normalize vowels** button in 
 concordance view. This opens a dialog where you can configure the normalization:
 
 - **Method**: select one of the four available methods (see below).
-- **Formant column(s)**: select one or more numeric columns containing formant measurements (e.g. F1, F2, F3). Most methods accept any number of formant columns; Watt & Fabricius requires exactly two (F1 and F2).
+- **Formant column(s)**: select one or more numeric columns containing formant measurements (e.g. F1, F2, F3). The columns whose name looks like a formant are ticked when the dialog opens; **OK** is only available when at least one column is ticked. Most methods accept any number of formant columns; Watt & Fabricius requires exactly two (F1 and F2).
 - **Speaker column**: select a text column that identifies the speaker for each observation. All methods compute per-speaker statistics.
 - **Suffix**: the suffix appended to each formant column name to form the output column name (e.g. ``F1_lob``, ``F2_lob``). This is set automatically based on the selected method, but can be edited.
 

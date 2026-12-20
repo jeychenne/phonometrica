@@ -66,9 +66,10 @@ The options are named arguments, or a ``Table`` (see :ref:`named arguments <name
 
 **Variables** (column names):
 
-* ``group``: one colour per level (not for heatmaps). With a bar chart or a boxplot, side-by-side bars or boxes; with a
+* ``group``: one color per level (not for heatmaps). With a bar chart or a boxplot, side-by-side bars or boxes; with a
   histogram, overlaid histograms.
-* ``facet``: one panel per level (not for the 3D formant chart).
+* ``facet``: one panel per level (not for the 3D formant chart). The colors of ``group`` and the shapes of ``style`` are
+  the same in all the panels.
 * ``pool`` (scatter, formant): one point per group and level of this column, at the mean of its rows
   (in each panel, with ``facet``).
 * ``style`` (scatter, formant, with ``group``): the marker shape varies with this column.

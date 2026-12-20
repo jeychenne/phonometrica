@@ -76,7 +76,7 @@ view(get_sound("{base}/Corpus/s11m25f1.flac"), t1 = 73.03, t2 = 74.16)
     'process-sound': dialog('Resample...', 'type File:=Corpus/s03m15m1_16k.wav'),
 
     # Speech tools
-    'find-silences': dialog('Find silences...', 'size 540x540'),
+    'find-silences': dialog('Find silences...', 'size 564x500'),
     'transcribe': dialog('Transcribe audio...', 'size 620x700'),
     'phonetize': dialog('Phonetize transcriptions...', 'type Your entries:=~/.config/phonometrica/pronunciations.dict', 'size 560x910'),
     'align': dialog('Align transcriptions...', 'type Your entries:=~/.config/phonometrica/pronunciations.dict', 'size 640x1200'),

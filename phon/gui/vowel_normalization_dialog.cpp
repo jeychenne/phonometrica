@@ -19,6 +19,10 @@
  *                                                                                                                     *
  ***********************************************************************************************************************/
 
+#include <algorithm>
+#include <iterator>
+#include <QPushButton>
+#include <QRegularExpression>
 #include <QVBoxLayout>
 #include <QFormLayout>
 #include <QGroupBox>
@@ -28,6 +32,15 @@
 #include <phon/gui/theme/theme.hpp>
 
 namespace phonometrica {
+
+// Whether a column looks like a formant measurement, from its name: F1, F1(50%), F1(avg), F1 [Hz], F1_hz, F2_50...
+// F0, bandwidths (B1) and normalized values (F1_lob) do not.
+static bool looksLikeFormant(const QString &name)
+{
+	static const QRegularExpression re(QStringLiteral("^F[1-9](\\s*[(\\[].*[)\\]]|[\\s_.]*(hz|avg|mean|median|mid)|[\\s_.]+\\d+%?)?$"),
+	                                   QRegularExpression::CaseInsensitiveOption);
+	return re.match(name.trimmed()).hasMatch();
+}
 
 VowelNormalizationDialog::VowelNormalizationDialog(
 	const QStringList &numericColumns, const QVector<int> &numericIndices,
@@ -66,7 +79,11 @@ void VowelNormalizationDialog::setupUi(const QStringList &numericColumns,
 	// Formant columns (multi-select).
 	m_formant_combo = new CheckableComboBox;
 	m_formant_combo->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+	m_formant_combo->setEmptyText(tr("(choose columns)"));
 	m_formant_combo->setItems(numericColumns);
+	QStringList formants;
+	std::copy_if(numericColumns.begin(), numericColumns.end(), std::back_inserter(formants), looksLikeFormant);
+	m_formant_combo->setCheckedItems(formants);
 	form->addRow(tr("Formant column(s):"), m_formant_combo);
 
 	// Speaker column.
@@ -120,16 +137,9 @@ void VowelNormalizationDialog::setupUi(const QStringList &numericColumns,
 	// ── Buttons ──
 	layout->addSpacing(8);
 	auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+	m_ok_button = buttons->button(QDialogButtonBox::Ok);   // disabled while no formant column is ticked
 	connect(buttons, &QDialogButtonBox::accepted, this, [this]() {
-		// Validate.
-		auto checked = m_formant_combo->checkedItems();
-		if (checked.isEmpty()) {
-			QMessageBox::information(this, tr("Information"),
-				tr("Please select at least one formant column."));
-			return;
-		}
-		auto method = selectedMethod();
-		if (method == VowelNormMethod::WattFabricius && checked.size() != 2) {
+		if (selectedMethod() == VowelNormMethod::WattFabricius && m_formant_combo->checkedItems().size() != 2) {
 			QMessageBox::information(this, tr("Information"),
 				tr("Watt & Fabricius normalization requires exactly 2 formant columns (F1 and F2)."));
 			return;
@@ -195,6 +205,7 @@ void VowelNormalizationDialog::updateOutputNames()
 		names << col + QStringLiteral("_") + suffix;
 	}
 	m_preview_edit->setText(names.join(QStringLiteral(", ")));
+	m_ok_button->setEnabled(!checked.isEmpty());
 }
 
 VowelNormMethod VowelNormalizationDialog::selectedMethod() const

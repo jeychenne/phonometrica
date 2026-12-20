@@ -634,7 +634,10 @@ public:
 	/// hist_group_labels (non-empty only when the inner mode is Histogram and
 	/// each cell's bins have group_counts populated) drives the per-grid
 	/// legend.  box_secondary_labels / bar_group_labels / color_labels /
-	/// style_labels play the analogous role for the other inner modes.
+	/// style_labels play the analogous role for the other inner modes. The
+	/// cells must number their groups by these lists (pass the lists to
+	/// buildGroups and computeBoxStats), so that a group has the color and the
+	/// shape of the legend in every panel, whichever groups the panel has.
 	///
 	/// show_means marks group means in grouped scatter panels and box means
 	/// (red diamonds) in box-plot panels.
@@ -742,10 +745,13 @@ public:
 	// Public so callers building FacetCell instances can pre-compute the
 	// bins / boxes / group_data they need to populate each panel.
 
+	/// secondary_levels, when given, fixes the secondary_index (hence the color) of these levels of style_groups;
+	/// otherwise, and for other levels, they are numbered in first-seen order.
 	static std::vector<BoxStats> computeBoxStats(const std::vector<QString> &groups,
 	                                              const std::vector<double> &values,
 	                                              const std::vector<intptr_t> &source_rows = {},
-	                                              const std::vector<QString> &style_groups = {});
+	                                              const std::vector<QString> &style_groups = {},
+	                                              const std::vector<QString> &secondary_levels = {});
 	static std::vector<HistBin> computeBins(const std::vector<double> &values, int nbins = 0);
 	/// Compute shared bin edges from pooled values then partition by group,
 	/// returning bins whose HistBin::group_counts is populated for the grouped
@@ -757,13 +763,17 @@ public:
 	                                                std::vector<QString> &group_labels_out,
 	                                                int nbins = 0);
 	static double quantile_sorted(const std::vector<double> &sorted, double p);
+	/// color_levels and style_levels, when given, fix the color_index of these labels and the style_index of these
+	/// levels of style_groups; otherwise, and for other levels, they are numbered in first-seen order.
 	static std::vector<GroupData> buildGroups(const std::vector<QString> &labels,
 	                                          const std::vector<double> &x,
 	                                          const std::vector<double> &y,
 	                                          double chi2_scale,
 	                                          const std::vector<QString> &point_labels = {},
 	                                          const std::vector<QString> &style_groups = {},
-	                                          const std::vector<intptr_t> &source_rows = {});
+	                                          const std::vector<intptr_t> &source_rows = {},
+	                                          const std::vector<QString> &color_levels = {},
+	                                          const std::vector<QString> &style_levels = {});
 
 	/// Draw a marker shape at (px, py) based on style_index.
 	/// 0 = circle, 1 = triangle-up, 2 = diamond, 3 = square.

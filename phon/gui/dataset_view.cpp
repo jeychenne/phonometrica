@@ -160,6 +160,10 @@ void DatasetView::setupUi()
 		m_project_update_conn = project->notify_update.connect([this]() {
 			m_model->refreshAll();
 			m_table->resizeColumnsToContents();
+			if (columnHeaders() != m_filter_bar->columns()) {
+				setupFilterBar();
+				updateCountLabel();
+			}
 		});
 	}
 
@@ -171,27 +175,7 @@ void DatasetView::setupUi()
 	// Restore saved filter rules from the document.
 	if (!m_ds->filter_rules().empty())
 	{
-		auto &saved = m_ds->filter_rules();
-		// Apply logic BEFORE adding rules so any re-evaluation uses the right one.
-		m_proxy->setLogic(string_to_filter_logic(m_ds->filter_logic().data()));
-		for (intptr_t r = 0; r < saved.size(); r++)
-		{
-			auto &rd = saved[r];
-			FilterRule rule;
-			// Resolve column name to 0-based index.
-			intptr_t col = m_ds->find_column(rd.column);
-			rule.column = (col >= 0) ? static_cast<int>(col) : 0;
-			rule.op = string_to_filter_op(rd.op.data());
-			if (rule.op == FilterOp::InSet) {
-				for (intptr_t k = 0; k < rd.set_values.size(); k++)
-					rule.set_values << QString::fromUtf8(rd.set_values[k].data(), (int)rd.set_values[k].size());
-			} else {
-				rule.value = QString::fromUtf8(rd.value.data(), (int)rd.value.size());
-			}
-			m_proxy->addRule(rule);
-		}
-		m_proxy->setFilterEnabled(m_ds->filter_enabled());
-		m_filter_bar->rebuild();  // rebuild() also syncs the radios to the proxy's logic
+		m_filter_bar->restoreRules(*m_ds);
 		m_filter_bar->show();
 		m_filter_action->setChecked(true);
 	}
@@ -295,13 +279,7 @@ void DatasetView::setupUi()
 					QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
 				if (answer != QMessageBox::Yes) return;
 
-				m_model->removeColumn(section);
-				m_ds->set_content_modified(true);
-				Document::file_modified();
-				updateCountLabel();
-				m_table->resizeColumnsToContents();
-				setupFilterBar();
-				emit titleChanged(label());
+				deleteColumns({section});
 			});
 		}
 
@@ -340,29 +318,18 @@ void DatasetView::setupUi()
 
 	connect(m_proxy, &DataFilterProxyModel::filterChanged, this, [this]() {
 		updateCountLabel();
-		bool has_rules = m_proxy->ruleCount() > 0;
+		bool has_rules = m_filter_bar->hasRules();
 		bool is_filtered = has_rules && m_proxy->visibleRowCount() < m_model->rowCount();
 		m_filter_actions.update(has_rules, is_filtered);
 
-		// Sync filter rules to the document for project serialization.
-		Array<FilterRuleData> saved;
-		for (auto &r : m_proxy->rules()) {
-			FilterRuleData rd;
-			if (r.column >= 0 && r.column < m_model->columnCount()) {
-				auto h = m_ds->get_header(r.column);
-				rd.column = h;
-			}
-			rd.op = filter_op_to_string(r.op);
-			if (r.op == FilterOp::InSet) {
-				for (auto &v : r.set_values)
-					rd.set_values.append(String(v.toUtf8().constData()));
-			} else {
-				rd.value = String(r.value.toUtf8().constData());
-			}
-			saved.append(std::move(rd));
-		}
-		m_ds->set_filter_rules(std::move(saved), m_proxy->isFilterEnabled(),
-		                      String(filter_logic_to_string(m_proxy->logic())));
+		// Store the rules in the dataset, for the project file.
+		m_filter_bar->saveRules(*m_ds);
+	});
+
+	// A renamed column keeps its filter rules.
+	connect(m_model, &QAbstractItemModel::headerDataChanged, this, [this]() {
+		m_filter_bar->renameColumns(columnHeaders());
+		m_filter_bar->saveRules(*m_ds);
 	});
 
 	// The filter bar's radio buttons push logic changes to the proxy;
@@ -509,6 +476,11 @@ void DatasetView::onDeleteColumns()
 		return;
 	}
 
+	deleteColumns(cols);
+}
+
+void DatasetView::deleteColumns(const QList<int> &cols)
+{
 	// Remove from right to left, collecting saved data for undo.
 	std::vector<DeleteDatasetColumnsCommand::RemovedColumn> removed;
 	removed.reserve(cols.size());
@@ -517,17 +489,12 @@ void DatasetView::onDeleteColumns()
 		int col = cols[i];
 		auto saved = m_model->extractColumn(col);
 		removed.push_back({col, std::move(saved)});
-		m_proxy->adjustAfterColumnRemove(col);
 	}
 
 	// Reverse so they're sorted ascending by column index.
 	std::reverse(removed.begin(), removed.end());
 
-	m_ds->set_content_modified(true);
-	Document::file_modified();
-	updateCountLabel();
-	m_table->resizeColumnsToContents();
-	emit titleChanged(label());
+	refreshAfterChange();
 
 	auto cmd = std::make_unique<DeleteDatasetColumnsCommand>(this, std::move(removed));
 	record(std::move(cmd));
@@ -872,15 +839,19 @@ void DatasetView::onMerge()
 
 // ── Filter / Subset ────────────────────────────────────────
 
-void DatasetView::setupFilterBar()
+QStringList DatasetView::columnHeaders() const
 {
 	QStringList headers;
 	for (intptr_t j = 0; j < m_ds->column_count(); j++) {
 		auto h = m_ds->get_header(j);
 		headers << QString::fromUtf8(h.data(), (int) h.size());
 	}
+	return headers;
+}
 
-	m_filter_bar->setColumns(headers,
+void DatasetView::setupFilterBar()
+{
+	m_filter_bar->setColumns(columnHeaders(),
 		// isNumeric callback
 		[this](int col) -> bool {
 			return m_ds->is_numeric(col);
@@ -904,15 +875,14 @@ void DatasetView::onToggleFilter()
 	m_proxy->setFilterEnabled(show);
 
 	// Auto-add a first rule so the user can start filtering immediately.
-	if (show && m_proxy->ruleCount() == 0) {
+	if (show && !m_filter_bar->hasRules()) {
 		m_filter_bar->appendStrip();
 	}
 }
 
 void DatasetView::onClearFilters()
 {
-	m_proxy->clearRules();
-	m_filter_bar->rebuild();
+	m_filter_bar->clearRules();
 }
 
 void DatasetView::onCreateSubset()
@@ -1552,7 +1522,6 @@ void DatasetView::onDuplicateColumn(int section)
 	try
 	{
 		m_ds->duplicate_column(col, dest, new_name);
-		m_proxy->adjustAfterColumnInsert(dest);
 		m_model->refreshAll();
 		m_table->resizeColumnsToContents();
 		setupFilterBar();
@@ -1705,24 +1674,6 @@ void DatasetView::refreshAfterChange()
 	setupFilterBar();
 	updateCountLabel();
 	emit titleChanged(label());
-}
-
-void DatasetView::adjustFiltersAfterColumnRemove(int col)
-{
-	m_proxy->adjustAfterColumnRemove(col);
-	m_filter_bar->rebuild();
-}
-
-void DatasetView::adjustFiltersAfterColumnInsert(int col)
-{
-	m_proxy->adjustAfterColumnInsert(col);
-	m_filter_bar->rebuild();
-}
-
-void DatasetView::adjustFiltersAfterColumnMove(int from, int to)
-{
-	m_proxy->adjustAfterColumnMove(from, to);
-	m_filter_bar->rebuild();
 }
 
 bool DatasetView::selectSourceRow(int source_row)

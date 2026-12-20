@@ -87,11 +87,6 @@ PauseDetectionWidget::PauseDetectionWidget(QWidget *parent) :
 	auto *layout = new QVBoxLayout(this);
 	layout->setContentsMargins(0, 0, 0, 0);
 
-	// Dialogs embedding this panel contain word-wrapped text, for which Qt computes the height at
-	// the narrowest width, leaving a gap once shown at the real width. A realistic minimum width
-	// keeps the two in line.
-	setMinimumWidth(440);
-
 	// --- Method ---
 	auto *method_form = new QFormLayout;
 	auto *method_row = new QHBoxLayout;

@@ -98,6 +98,12 @@ void CheckableComboBox::setCheckedItems(const QStringList &items)
 	emit checkedItemsChanged(checkedItems());
 }
 
+void CheckableComboBox::setEmptyText(const QString &text)
+{
+	m_empty_text = text;
+	updateDisplayText();
+}
+
 void CheckableComboBox::checkAll(bool checked)
 {
 	m_batch = true;
@@ -178,7 +184,7 @@ void CheckableComboBox::updateDisplayText()
 	int total = m_model->rowCount() - ACTION_ROWS;
 
 	if (items.isEmpty()) {
-		m_display_text = tr("(all)");
+		m_display_text = m_empty_text;
 	}
 	else if (items.size() == total) {
 		m_display_text = tr("(all)");

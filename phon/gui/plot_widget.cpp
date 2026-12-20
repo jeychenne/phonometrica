@@ -1522,7 +1522,8 @@ double PlotWidget::quantile_sorted(const std::vector<double> &sorted, double p)
 std::vector<PlotWidget::BoxStats> PlotWidget::computeBoxStats(
 	const std::vector<QString> &groups, const std::vector<double> &values,
 	const std::vector<intptr_t> &source_rows,
-	const std::vector<QString> &style_groups)
+	const std::vector<QString> &style_groups,
+	const std::vector<QString> &secondary_levels)
 {
 	bool has_rows = !source_rows.empty();
 	bool has_secondary = !style_groups.empty();
@@ -1547,8 +1548,11 @@ std::vector<PlotWidget::BoxStats> PlotWidget::computeBoxStats(
 	std::map<QString, std::vector<Pair>> grouped;
 
 	// Track secondary-level → palette index in first-seen order. The same
-	// secondary level always gets the same color across all primaries.
+	// secondary level always gets the same color across all primaries, and
+	// across the panels of a faceted plot (secondary_levels).
 	std::map<QString, int> secondary_idx;
+	for (auto &level : secondary_levels)
+		secondary_idx.emplace(level, (int)secondary_idx.size());
 
 	size_t n = std::min(groups.size(), values.size());
 	if (has_secondary) n = std::min(n, style_groups.size());
@@ -1743,7 +1747,9 @@ std::vector<PlotWidget::GroupData> PlotWidget::buildGroups(
 	double chi2_scale,
 	const std::vector<QString> &point_labels,
 	const std::vector<QString> &style_groups,
-	const std::vector<intptr_t> &source_rows)
+	const std::vector<intptr_t> &source_rows,
+	const std::vector<QString> &color_levels,
+	const std::vector<QString> &style_levels)
 {
 	bool has_source_rows = !source_rows.empty();
 
@@ -1751,12 +1757,15 @@ std::vector<PlotWidget::GroupData> PlotWidget::buildGroups(
 	std::vector<QString> order;
 	std::map<QString, size_t> index_map;
 
-	// Track unique base groups and style groups for index assignment.
+	// Palette slots of the base groups and marker shapes of the style levels: those of the given levels, then
+	// first-seen order.
 	bool has_style = !style_groups.empty();
-	std::vector<QString> base_order;
-	std::map<QString, int> base_index_map;
-	std::vector<QString> style_order;
-	std::map<QString, int> style_index_map;
+	auto index_of = [](std::map<QString, int> &indices, const QString &level) {
+		return indices.emplace(level, (int)indices.size()).first->second;
+	};
+	std::map<QString, int> base_index_map, style_index_map;
+	for (auto &level : color_levels) index_of(base_index_map, level);
+	for (auto &level : style_levels) index_of(style_index_map, level);
 
 	std::vector<GroupData> groups;
 
@@ -1780,33 +1789,9 @@ std::vector<PlotWidget::GroupData> PlotWidget::buildGroups(
 			groups.emplace_back();
 			groups.back().label = key;
 
-			// Assign color_index and style_index.
-			if (has_style && i < style_groups.size()) {
-				auto &base = labels[i];
-				auto bit = base_index_map.find(base);
-				if (bit == base_index_map.end()) {
-					int ci = (int)base_order.size();
-					base_order.push_back(base);
-					base_index_map[base] = ci;
-					groups.back().color_index = ci;
-				} else {
-					groups.back().color_index = bit->second;
-				}
-
-				auto &sty = style_groups[i];
-				auto sit = style_index_map.find(sty);
-				if (sit == style_index_map.end()) {
-					int si = (int)style_order.size();
-					style_order.push_back(sty);
-					style_index_map[sty] = si;
-					groups.back().style_index = si;
-				} else {
-					groups.back().style_index = sit->second;
-				}
-			} else {
-				groups.back().color_index = (int)gi;
-				groups.back().style_index = 0;
-			}
+			groups.back().color_index = index_of(base_index_map, labels[i]);
+			if (has_style && i < style_groups.size())
+				groups.back().style_index = index_of(style_index_map, style_groups[i]);
 		} else {
 			gi = it->second;
 		}
@@ -2535,6 +2520,20 @@ void PlotWidget::renderGroupedScatter(QPainter &p, int left, int top, int pw, in
 
 // ── Legend ───────────────────────────────────────────────────────────
 
+// Width of the sample of a style in a legend.
+static constexpr int STYLE_SAMPLE_WIDTH = 24;
+
+// Sample of a style level in a legend: a line in the pen of its ellipses with its marker in the middle.
+static void drawStyleSample(QPainter &p, int x, int cy, int width, int style_index)
+{
+	p.setPen(QPen(pal().axis, 1.5, STYLE_PENS[style_index % NUM_STYLE_PENS]));
+	p.setBrush(Qt::NoBrush);
+	p.drawLine(x, cy, x + width, cy);
+	p.setPen(Qt::NoPen);
+	p.setBrush(pal().axis);
+	PlotWidget::drawMarker(p, x + width / 2.0, cy, 3.0, style_index);
+}
+
 void PlotWidget::renderLegend(QPainter &p, int left, int top, int pw, int ph)
 {
 	if (m_group_data.empty()) return;
@@ -2602,7 +2601,7 @@ void PlotWidget::renderLegend(QPainter &p, int left, int top, int pw, int ph)
 		for (auto &lbl : m_style_labels)
 			max_style_w = std::max(max_style_w, fm.horizontalAdvance(lbl));
 
-		int line_sample_w = 24; // width of the line-style sample
+		int line_sample_w = STYLE_SAMPLE_WIDTH;
 		int content_w = std::max(swatch + spacing + max_color_w,
 		                         line_sample_w + spacing + max_style_w);
 		int legend_w = padding + content_w + padding;
@@ -2648,15 +2647,7 @@ void PlotWidget::renderLegend(QPainter &p, int left, int top, int pw, int ph)
 			int ey = ly + padding + ncolors * line_h + sep_h + i * line_h;
 			int cy = ey + line_h / 2;
 
-			// Draw a short line segment with the appropriate pen style.
-			p.setPen(QPen(pal().axis, 1.5, STYLE_PENS[i % NUM_STYLE_PENS]));
-			p.setBrush(Qt::NoBrush);
-			p.drawLine(lx + padding, cy, lx + padding + line_sample_w, cy);
-
-			// Draw a small marker in the middle of the line segment.
-			p.setPen(Qt::NoPen);
-			p.setBrush(pal().axis);
-			drawMarker(p, lx + padding + line_sample_w / 2.0, cy, 3.0, i);
+			drawStyleSample(p, lx + padding, cy, line_sample_w, i);
 
 			// Label
 			p.setPen(pal().axis);
@@ -4901,8 +4892,12 @@ void PlotWidget::renderFacetGrid(QPainter &p, int left, int top, int pw, int ph)
 		int max_lbl = 0;
 		for (auto &lbl : *legend_label_list)
 			max_lbl = std::max(max_lbl, fm.horizontalAdvance(lbl));
-		LEGEND_STRIP_W = legend_outer_margin + legend_padding + legend_swatch
-		               + legend_spacing + max_lbl + legend_padding;
+		int content_w = legend_swatch + legend_spacing + max_lbl;
+		// The levels of Style, in a second section under the groups.
+		if (m_facet_inner_mode == FacetInnerMode::GroupedScatter)
+			for (auto &lbl : m_facet_style_labels)
+				content_w = std::max(content_w, STYLE_SAMPLE_WIDTH + legend_spacing + fm.horizontalAdvance(lbl));
+		LEGEND_STRIP_W = legend_outer_margin + legend_padding + content_w + legend_padding;
 	}
 	// Heatmap: reserve a strip for a single shared gradient legend (a
 	// vertical bar with "0" at the bottom and the global max count at the
@@ -5212,8 +5207,9 @@ void PlotWidget::renderFacetGrid(QPainter &p, int left, int top, int pw, int ph)
 
 	// Grid-level legend (drawn once after all panels). Picks the legend
 	// labels matching the inner mode; pure single-series modes have no
-	// legend.
-	auto draw_legend = [&](const std::vector<QString> &labels, bool filled_rect) {
+	// legend. The levels of Style, if any, follow the groups under a line.
+	auto draw_legend = [&](const std::vector<QString> &labels, bool filled_rect,
+	                       const std::vector<QString> &styles = {}) {
 		if (labels.empty()) return;
 		int swatch = legend_swatch;
 		int spacing = legend_spacing;
@@ -5246,6 +5242,21 @@ void PlotWidget::renderFacetGrid(QPainter &p, int left, int top, int pw, int ph)
 			           ey + (line_h + fm.ascent() - fm.descent()) / 2,
 			           labels[i]);
 		}
+
+		if (styles.empty()) return;
+		const int sep_h = 8;
+		int sy = ly + padding + nlevels * line_h;
+		p.setPen(QPen(pal().grid, 1));
+		p.drawLine(lx + padding, sy + sep_h / 2, left + pw - padding, sy + sep_h / 2);
+		for (int i = 0; i < (int)styles.size(); i++)
+		{
+			int ey = sy + sep_h + i * line_h;
+			drawStyleSample(p, lx + padding, ey + line_h / 2, STYLE_SAMPLE_WIDTH, i);
+			p.setPen(pal().axis);
+			p.drawText(lx + padding + STYLE_SAMPLE_WIDTH + spacing,
+			           ey + (line_h + fm.ascent() - fm.descent()) / 2,
+			           styles[i]);
+		}
 	};
 
 	switch (m_facet_inner_mode)
@@ -5260,7 +5271,7 @@ void PlotWidget::renderFacetGrid(QPainter &p, int left, int top, int pw, int ph)
 		draw_legend(m_facet_bar_group_labels, false);
 		break;
 	case FacetInnerMode::GroupedScatter:
-		draw_legend(m_facet_color_labels, false);
+		draw_legend(m_facet_color_labels, false, m_facet_style_labels);
 		break;
 	case FacetInnerMode::EffectsPlot:
 		draw_legend(m_facet_eff_curve_labels, false);

@@ -112,7 +112,8 @@ Variable slots adapt to the active plot type:
 
 - **Facet**: split the plot into one panel per level of a categorical variable (small
   multiples). All four chart types support it. Group and Facet combine: facet by speaker,
-  group by condition → overlaid histograms per speaker. By default panels are laid out
+  group by condition → overlaid histograms per speaker. A group has the same color in every
+  panel, and a level of Style the same shape, even if a panel lacks some of them. By default panels are laid out
   near-square with a cap of four columns per row so each panel stays readable; you can
   override the column count via Customize.
 - **Pool by** *(Scatter / Formant chart)*: average the X and Y values of each level of a
@@ -121,7 +122,8 @@ Variable slots adapt to the active plot type:
   the averages are computed within each panel. Fit lines, ellipses, axis ranges and the
   summary table are then those of the averaged points.
 - **Style** *(Scatter / Formant chart with Group set)*: differentiate marker shape (and
-  ellipse line style) by a second categorical variable. Color continues to encode Group.
+  ellipse line style) by a second categorical variable. Color continues to encode Group. The
+  legend shows both, and the rows without a value for Style are left out.
 - **Label** *(Scatter)*: render the value of a variable as text at each data point.
 - **Series** *(Trajectory)*: the column that identifies each track, such as a token id: the
   rows that share a value form one track. With a concordance in long layout, the default,

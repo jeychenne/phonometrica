@@ -1,0 +1,318 @@
+/***********************************************************************************************************************
+ *                                                                                                                     *
+ * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
+ *                                                                                                                     *
+ * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
+ * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
+ * later version.                                                                                                      *
+ *                                                                                                                     *
+ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
+ * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
+ * details.                                                                                                            *
+ *                                                                                                                     *
+ * You should have received a copy of the GNU General Public License along with this program. If not, see              *
+ * <http://www.gnu.org/licenses/>.                                                                                     *
+ *                                                                                                                     *
+ * Created: 20/12/2026                                                                                                 *
+ *                                                                                                                     *
+ * Purpose: offscreen test of the filter rules of the dataset view: they stay on their columns when columns are added, *
+ * deleted, moved, duplicated or renamed, by the view, its undo commands or a script, and a rule whose column is gone  *
+ * is set aside. The dialogs are answered by the test. Also the choice of columns in the Vowel normalization dialog.    *
+ * See also tools/test_concordance_view.cpp.                                                                           *
+ *                                                                                                                     *
+ * Usage: QT_QPA_PLATFORM=offscreen test_dataset_view [images of the filter bar and of the dialog to write]            *
+ *                                                                                                                     *
+ ***********************************************************************************************************************/
+
+#include <cstdio>
+#include <fstream>
+#include <string>
+
+#include <QAction>
+#include <QApplication>
+#include <QComboBox>
+#include <QDialogButtonBox>
+#include <QHeaderView>
+#include <QInputDialog>
+#include <QLabel>
+#include <QMenu>
+#include <QMessageBox>
+#include <QPushButton>
+#include <QTableView>
+#include <QTemporaryDir>
+#include <QTimer>
+
+#include <phon/runtime.hpp>
+#include <phon/application/dataset.hpp>
+#include <phon/application/project.hpp>
+#include <phon/application/settings.hpp>
+#include <phon/gui/dataset_view.hpp>
+#include <phon/gui/vowel_normalization_dialog.hpp>
+
+using namespace phonometrica;
+
+static int g_failures = 0;
+
+static void check(bool condition, const std::string &what)
+{
+	std::printf("%-100s %s\n", what.c_str(), condition ? "ok" : "FAILED");
+	if (!condition) g_failures++;
+}
+
+// Call `answer` on the next dialog or menu of type T.
+template<typename T, typename F>
+static void whenOpen(F answer)
+{
+	QTimer::singleShot(0, [answer]() {
+		QWidget *front = QApplication::activePopupWidget();
+		if (!front) front = QApplication::activeModalWidget();
+		auto *widget = qobject_cast<T *>(front);
+		if (!widget) {
+			std::printf("the expected dialog did not open\n");
+			std::exit(1);
+		}
+		answer(widget);
+	});
+}
+
+// Accept the next input dialog with `text`.
+static void answerText(const QString &text)
+{
+	whenOpen<QInputDialog>([text](QInputDialog *dlg) {
+		dlg->setTextValue(text);
+		dlg->accept();
+	});
+}
+
+// Trigger the action of the view whose text (without mnemonics) starts with `text`.
+static void trigger(QWidget &view, const QString &text)
+{
+	for (auto *action : view.findChildren<QAction *>())
+	{
+		if (!action->text().remove(QLatin1Char('&')).startsWith(text)) continue;
+		if (action->isCheckable()) action->toggle();
+		else action->trigger();
+		return;
+	}
+	std::printf("no action \"%s\"\n", text.toUtf8().constData());
+	std::exit(1);
+}
+
+static FilterRuleData savedRule(const char *column, const char *op, const char *value)
+{
+	FilterRuleData r;
+	r.column = String(column);
+	r.op = String(op);
+	r.value = String(value);
+	return r;
+}
+
+int main(int argc, char **argv)
+{
+	QApplication app(argc, argv);
+
+	Runtime rt;
+	Project::preinitialize(rt);
+	Project::create(rt);
+	{
+		Table phon_namespace;
+		phon_namespace.set(Variant::make(String("settings")), Variant::make(Table()));
+		rt.add_global("phon", Variant::make(phon_namespace));
+	}
+	Settings::initialize(&rt, String(argv[0]));
+
+	QTemporaryDir dir;
+	const QString path = dir.filePath("tokens.csv");
+	{
+		std::ofstream f(path.toUtf8().constData());
+		f << "word,vowel,F1,F2,speaker\n";
+		for (int i = 1; i <= 6; i++)
+			f << "w" << i << "," << (i % 2 ? "a" : "i") << "," << i * 100 << "," << i * 1000 << ",s" << (i + 1) / 2 << "\n";
+	}
+	auto ds = Handle<Dataset>::make(nullptr, String(path.toUtf8().constData()));
+	ds->open();
+
+	auto column = [&](const char *name) { return int(ds->find_column(String(name))); };
+	auto saved_on = [&](std::initializer_list<const char *> names) {
+		auto &rules = ds->filter_rules();
+		if (rules.size() != intptr_t(names.size())) return false;
+		intptr_t i = 0;
+		for (auto *name : names) {
+			if (rules[i++].column != String(name)) return false;
+		}
+		return true;
+	};
+
+	// ── A saved rule on a column that the dataset does not have ──────────────────────
+
+	{
+		// "w1" is in the first column: applied to it, the first rule would show one row.
+		Array<FilterRuleData> rules;
+		rules.append(savedRule("note", "==", "w1"));
+		rules.append(savedRule("F1", ">=", "300"));
+		ds->set_filter_rules(std::move(rules), true);
+	}
+	DatasetView view(ds);
+	view.resize(1000, 500);
+	view.show();
+	auto *table = view.dataTableView();
+	auto *proxy = qobject_cast<DataFilterProxyModel *>(table->model());
+	auto *missing = view.findChild<QLabel *>("missingFilterColumns");
+	if (!proxy || !missing) return 1;
+	auto rule_on = [&](int i, const char *name) {
+		return i < proxy->ruleCount() && proxy->rules()[i].column == column(name);
+	};
+
+	check(proxy->ruleCount() == 1 && rule_on(0, "F1") && proxy->rowCount() == 4, "the rule on an unknown column is not applied");
+	check(!missing->isHidden() && missing->text().endsWith("note"), "the filter bar names the column");
+	check(saved_on({ "note", "F1" }), "the dataset keeps the two rules");
+	if (argc > 1)
+	{
+		app.processEvents();
+		view.grab().save(QString::fromUtf8(argv[1]));
+	}
+
+	// Any change of the filter stores the rules again.
+	view.findChild<FilterBar *>()->appendStrip();
+	proxy->removeRule(1);
+	check(saved_on({ "note", "F1" }), "they are kept when the filter changes");
+
+	// A script adds the column.
+	std::vector<String> notes;
+	for (int i = 0; i < 6; i++) notes.push_back(String(i == 2 ? "w1" : "other"));
+	ds->add_text_column(String("note"), notes);
+	Project::updated();
+	check(proxy->ruleCount() == 2 && rule_on(0, "note") && rule_on(1, "F1") && proxy->rowCount() == 1 && missing->isHidden(),
+	      "the rule applies again once the column is there");
+	proxy->removeRule(0);
+	check(proxy->rowCount() == 4 && saved_on({ "F1" }), "one rule on F1: 4 rows");
+
+	// ── Deleting columns ─────────────────────────────────────────────────────────────
+
+	auto select_column = [&](const char *name) {
+		table->clearSelection();
+		for (int i = 0; i < table->model()->rowCount(); i++)
+			table->selectionModel()->select(table->model()->index(i, column(name)), QItemSelectionModel::Select);
+	};
+	select_column("word");
+	QMetaObject::invokeMethod(&view, "onDeleteColumns");
+	check(column("word") < 0 && rule_on(0, "F1") && proxy->rowCount() == 4, "Delete columns, before the column of a rule");
+	view.undo();
+	check(column("word") == 0 && rule_on(0, "F1") && proxy->rowCount() == 4, "undo");
+	view.redo();
+	check(column("word") < 0 && rule_on(0, "F1") && proxy->rowCount() == 4, "redo");
+	view.undo();
+
+	select_column("F1");
+	QMetaObject::invokeMethod(&view, "onDeleteColumns");
+	check(column("F1") < 0 && proxy->ruleCount() == 0 && proxy->rowCount() == 6 && missing->text().endsWith("F1")
+	      && !missing->isHidden() && saved_on({ "F1" }), "Delete columns on the column of a rule sets it aside");
+	view.undo();
+	check(rule_on(0, "F1") && proxy->rowCount() == 4 && missing->isHidden(), "undo puts it back");
+
+	// The menu of a column header.
+	auto delete_from_header = [&](const char *name) {
+		auto *header = table->horizontalHeader();
+		table->scrollTo(table->model()->index(0, column(name)));
+		QPoint pos(header->sectionViewportPosition(column(name)) + 5, 5);
+		whenOpen<QMenu>([](QMenu *menu) {
+			for (auto *action : menu->actions())
+			{
+				if (!action->text().startsWith("Delete column")) continue;
+				whenOpen<QMessageBox>([](QMessageBox *box) { box->button(QMessageBox::Yes)->click(); });
+				action->trigger();
+				menu->close();
+				return;
+			}
+			std::printf("no Delete column in the menu\n");
+			std::exit(1);
+		});
+		emit header->customContextMenuRequested(pos);
+		app.processEvents();
+	};
+	delete_from_header("vowel");
+	check(column("vowel") < 0 && rule_on(0, "F1") && proxy->rowCount() == 4, "Delete column in the header's menu, before the column of a rule");
+	view.undo();
+	check(column("vowel") == 1 && rule_on(0, "F1") && proxy->rowCount() == 4, "undo restores that column");
+	delete_from_header("F1");
+	check(column("F1") < 0 && proxy->ruleCount() == 0 && proxy->rowCount() == 6 && missing->text().endsWith("F1"),
+	      "Delete column in the header's menu on the column of a rule sets it aside");
+	view.undo();
+	check(column("F1") == 2 && rule_on(0, "F1") && proxy->rowCount() == 4, "undo puts it back");
+
+	// ── Moving, duplicating, renaming ────────────────────────────────────────────────
+
+	answerText(QString::fromUtf8("1 — Before \"word\""));
+	QMetaObject::invokeMethod(&view, "onMoveColumn", Q_ARG(int, column("F1")));
+	check(column("F1") == 0 && rule_on(0, "F1") && proxy->rowCount() == 4, "the column of a rule moved to the left");
+	answerText(QString::fromUtf8("5 — Before \"note\""));
+	QMetaObject::invokeMethod(&view, "onMoveColumn", Q_ARG(int, column("word")));
+	check(column("word") == 4 && column("F1") == 0 && rule_on(0, "F1") && proxy->rowCount() == 4, "another column moved");
+	view.undo();
+	view.undo();
+	check(column("F1") == 2 && rule_on(0, "F1") && proxy->rowCount() == 4, "undo of the two moves");
+
+	whenOpen<QDialog>([](QDialog *dlg) {
+		dlg->findChild<QComboBox *>()->setCurrentIndex(0);
+		dlg->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();
+	});
+	QMetaObject::invokeMethod(&view, "onDuplicateColumn", Q_ARG(int, column("vowel")));
+	check(column("F1") == 3 && rule_on(0, "F1") && proxy->rowCount() == 4, "a copy of a column inserted first");
+	view.undo();
+	check(column("F1") == 2 && rule_on(0, "F1") && proxy->rowCount() == 4, "undo of the copy");
+
+	answerText("height");
+	QMetaObject::invokeMethod(&view, "onRenameColumn", Q_ARG(int, column("F1")));
+	check(rule_on(0, "height") && proxy->rowCount() == 4 && saved_on({ "height" }) && missing->isHidden(),
+	      "a renamed column keeps its rule");
+	view.undo();
+	check(rule_on(0, "F1") && proxy->rowCount() == 4 && saved_on({ "F1" }), "undo of the new name");
+
+	// ── An added column ──────────────────────────────────────────────────────────────
+
+	answerText("shown");
+	QMetaObject::invokeMethod(view.findChild<FilterBar *>(), "addBooleanColumnRequested");
+	FilterRule shown;
+	shown.column = column("shown");
+	shown.op = FilterOp::Eq;
+	shown.value = "0";
+	proxy->addRule(shown);
+	check(shown.column == 6 && proxy->rowCount() == 0, "a rule on an added column");
+	view.undo();
+	check(column("shown") < 0 && proxy->ruleCount() == 1 && proxy->rowCount() == 4 && saved_on({ "F1", "shown" }),
+	      "undo of the new column sets its rule aside");
+	view.redo();
+	check(rule_on(1, "shown") && proxy->rowCount() == 0, "redo puts it back");
+	view.undo();
+
+	// ── Clear ────────────────────────────────────────────────────────────────────────
+
+	check(!missing->isHidden(), "a rule is set aside");
+	trigger(view, "Clear");
+	check(proxy->ruleCount() == 0 && missing->isHidden() && ds->filter_rules().empty() && proxy->rowCount() == 6,
+	      "Clear removes all the rules, those set aside included");
+
+	// ── Vowel normalization dialog ───────────────────────────────────────────────────
+
+	{
+		QStringList names { "duration", "F0", "F1(50%)", "F2(50%)", "B1(50%)", "F1_lob", "F3", "F2 [Hz]", "F10" };
+		VowelNormalizationDialog dlg(names, { 3, 4, 5, 6, 7, 8, 9, 10, 11 }, { "speaker" }, { 1 }, { { "s1", "s2" } });
+		auto *columns = dlg.findChild<CheckableComboBox *>();
+		auto *ok = dlg.findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok);
+		check(columns->checkedItems() == QStringList { "F1(50%)", "F2(50%)", "F3", "F2 [Hz]" } && ok->isEnabled()
+		      && dlg.selectedFormantColumns() == QVector<int> { 5, 6, 9, 10 } && dlg.outputColumnNames().size() == 4,
+		      "the formant columns are ticked at first");
+		columns->checkAll(false);
+		check(!ok->isEnabled() && dlg.outputColumnNames().isEmpty(), "no OK without a column");
+		if (argc > 2) dlg.grab().save(QString::fromLocal8Bit(argv[2]));
+		columns->setCheckedItems({ "duration" });
+		check(ok->isEnabled() && dlg.selectedFormantColumns() == QVector<int> { 3 }, "OK with any column");
+	}
+
+	if (g_failures > 0) {
+		std::printf("\n%d check(s) FAILED\n", g_failures);
+		return 1;
+	}
+	std::printf("\nall checks passed\n");
+	return 0;
+}

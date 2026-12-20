@@ -19,8 +19,11 @@
  *                                                                                                                     *
  ***********************************************************************************************************************/
 
+#include <algorithm>
+#include <utility>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <phon/application/data_table.hpp>
 #include <phon/gui/filter_bar.hpp>
 #include <phon/gui/theme/segmented_control.hpp>
 #include <phon/gui/theme/theme.hpp>
@@ -114,11 +117,22 @@ void FilterBar::updateDecorations()
 void FilterBar::setColumns(const QStringList &headers, ColumnTypeCallback isNumeric,
                            ColumnLevelsCallback getLevels)
 {
-	m_headers = headers;
+	const QStringList before = std::exchange(m_headers, headers);
 	m_isNumeric = std::move(isNumeric);
 	m_getLevels = std::move(getLevels);
+	updateColumnCombos();
+	syncRules(before);
+}
 
-	// Update existing strips' column combos.
+void FilterBar::renameColumns(const QStringList &headers)
+{
+	m_headers = headers;
+	updateColumnCombos();
+	syncRules(headers);
+}
+
+void FilterBar::updateColumnCombos()
+{
 	for (auto &strip : m_strips) {
 		int current = strip.column_combo->currentIndex();
 		strip.column_combo->blockSignals(true);
@@ -130,12 +144,131 @@ void FilterBar::setColumns(const QStringList &headers, ColumnTypeCallback isNume
 	}
 }
 
-void FilterBar::setMissingColumns(const QStringList &columns)
+void FilterBar::syncRules(const QStringList &before)
 {
+	if (!hasRules()) return;
+	if (m_headers == before)
+	{
+		auto is_back = [this](const SetAsideRule &r) { return m_headers.contains(r.column); };
+		if (std::none_of(m_set_aside.begin(), m_set_aside.end(), is_back)) return;
+	}
+
+	// All the rules in their order, each with the name of its column.
+	QVector<SetAsideRule> rules;
+	for (auto &rule : m_proxy->rules())
+	{
+		auto name = before.value(rule.column);
+		rules.append({0, name, int(before.mid(0, rule.column).count(name)), rule});
+	}
+	for (auto &aside : m_set_aside) {
+		rules.insert(std::min<int>(aside.position, int(rules.size())), aside);
+	}
+
+	QVector<FilterRule> found;
+	m_set_aside.clear();
+	for (int i = 0; i < rules.size(); i++)
+	{
+		auto &r = rules[i];
+		int col = int(m_headers.indexOf(r.column));
+		for (int k = 0; k < r.occurrence && col >= 0; k++) {
+			col = int(m_headers.indexOf(r.column, col + 1));
+		}
+		if (col >= 0)
+		{
+			r.rule.column = col;
+			found.append(r.rule);
+		}
+		else
+		{
+			r.position = i;
+			m_set_aside.append(r);
+		}
+	}
+
+	m_proxy->setRules(found);
+	rebuild();
+	updateMissingColumns();
+}
+
+void FilterBar::updateMissingColumns()
+{
+	QStringList columns;
+	for (auto &r : m_set_aside) {
+		if (!columns.contains(r.column)) columns << r.column;
+	}
 	m_missing->setText(columns.isEmpty() ? QString()
 		: tr("Rules set aside because their column is not in the table now: %1").arg(columns.join(QStringLiteral(", "))));
 	m_missing->setVisible(!columns.isEmpty());
 	updateDecorations();
+}
+
+void FilterBar::clearRules()
+{
+	m_set_aside.clear();
+	m_proxy->setRules({});
+	rebuild();
+	updateMissingColumns();
+}
+
+void FilterBar::restoreRules(const DataTable &table)
+{
+	// Read everything first: what follows emits filterChanged(), which may save the rules again.
+	const auto saved = table.filter_rules();
+	const auto logic = string_to_filter_logic(table.filter_logic().data());
+	const bool enabled = table.filter_enabled();
+	QVector<FilterRule> found;
+	m_set_aside.clear();
+	for (intptr_t i = 0; i < saved.size(); i++)
+	{
+		auto &data = saved[i];
+		FilterRule rule;
+		rule.column = int(table.find_column(data.column));
+		rule.op = string_to_filter_op(data.op.data());
+		if (rule.op == FilterOp::InSet) {
+			for (intptr_t k = 0; k < data.set_values.size(); k++)
+				rule.set_values << QString::fromUtf8(data.set_values[k].data(), (int) data.set_values[k].size());
+		}
+		else {
+			rule.value = QString::fromUtf8(data.value.data(), (int) data.value.size());
+		}
+		if (rule.column >= 0)
+			found.append(rule);
+		else
+			m_set_aside.append({int(i), QString::fromUtf8(data.column.data(), (int) data.column.size()), 0, rule});
+	}
+
+	m_proxy->setLogic(logic);
+	m_proxy->setRules(found);
+	m_proxy->setFilterEnabled(enabled);
+	rebuild();   // also syncs the switch to the proxy's logic
+	updateMissingColumns();
+}
+
+void FilterBar::saveRules(DataTable &table) const
+{
+	QVector<FilterRuleData> rules;
+	auto to_data = [](const QString &column, const FilterRule &r) {
+		FilterRuleData data;
+		data.column = String(column.toUtf8().constData());
+		data.op = filter_op_to_string(r.op);
+		if (r.op == FilterOp::InSet) {
+			for (auto &v : r.set_values) data.set_values.append(String(v.toUtf8().constData()));
+		}
+		else {
+			data.value = String(r.value.toUtf8().constData());
+		}
+		return data;
+	};
+	for (auto &r : m_proxy->rules()) {
+		rules.append(to_data(m_headers.value(r.column), r));
+	}
+	for (auto &r : m_set_aside) {
+		rules.insert(std::min<int>(r.position, int(rules.size())), to_data(r.column, r.rule));
+	}
+
+	Array<FilterRuleData> saved;
+	for (auto &r : rules) saved.append(r);
+	table.set_filter_rules(std::move(saved), m_proxy->isFilterEnabled(), String(filter_logic_to_string(m_proxy->logic())));
 }
 
 void FilterBar::rebuild()
