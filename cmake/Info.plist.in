@@ -12,6 +12,146 @@
     <string>@MACOSX_BUNDLE_GUI_IDENTIFIER@</string>
     <key>CFBundleIconFile</key>
     <string>@MACOSX_BUNDLE_ICON_FILE@</string>
+    <!-- The files that can be dropped on the icon or opened from the Finder: the Dock refuses any type not listed here.
+         Keep in sync with Project::add_file(). "Owner" makes Phonometrica the default application for its own files;
+         "Alternate" leaves the default application of the other files unchanged. -->
+    <key>CFBundleDocumentTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleTypeName</key>
+            <string>Phonometrica project</string>
+            <key>CFBundleTypeExtensions</key>
+            <array>
+                <string>phon-project</string>
+            </array>
+            <key>CFBundleTypeRole</key>
+            <string>Editor</string>
+            <key>LSHandlerRank</key>
+            <string>Owner</string>
+        </dict>
+        <dict>
+            <key>CFBundleTypeName</key>
+            <string>Phonometrica annotation</string>
+            <key>CFBundleTypeExtensions</key>
+            <array>
+                <string>phon-annot</string>
+            </array>
+            <key>CFBundleTypeRole</key>
+            <string>Editor</string>
+            <key>LSHandlerRank</key>
+            <string>Owner</string>
+        </dict>
+        <dict>
+            <key>CFBundleTypeName</key>
+            <string>Phonometrica script</string>
+            <key>CFBundleTypeExtensions</key>
+            <array>
+                <string>phon</string>
+                <string>phon-script</string>
+            </array>
+            <key>CFBundleTypeRole</key>
+            <string>Editor</string>
+            <key>LSHandlerRank</key>
+            <string>Owner</string>
+        </dict>
+        <dict>
+            <key>CFBundleTypeName</key>
+            <string>Phonometrica document</string>
+            <key>CFBundleTypeExtensions</key>
+            <array>
+                <string>phon-query</string>
+                <string>phon-protocol</string>
+                <string>phon-conc</string>
+                <string>phon-analysis</string>
+                <string>phon-note</string>
+            </array>
+            <key>CFBundleTypeRole</key>
+            <string>Editor</string>
+            <key>LSHandlerRank</key>
+            <string>Owner</string>
+        </dict>
+        <dict>
+            <key>CFBundleTypeName</key>
+            <string>Praat TextGrid</string>
+            <key>CFBundleTypeExtensions</key>
+            <array>
+                <string>TextGrid</string>
+            </array>
+            <key>CFBundleTypeRole</key>
+            <string>Editor</string>
+            <key>LSHandlerRank</key>
+            <string>Alternate</string>
+        </dict>
+        <dict>
+            <key>CFBundleTypeName</key>
+            <string>ELAN annotation</string>
+            <key>CFBundleTypeExtensions</key>
+            <array>
+                <string>eaf</string>
+            </array>
+            <key>CFBundleTypeRole</key>
+            <string>Viewer</string>
+            <key>LSHandlerRank</key>
+            <string>Alternate</string>
+        </dict>
+        <dict>
+            <key>CFBundleTypeName</key>
+            <string>Sound file</string>
+            <key>CFBundleTypeExtensions</key>
+            <array>
+                <string>wav</string>
+                <string>aiff</string>
+                <string>aifc</string>
+                <string>flac</string>
+                <string>ogg</string>
+                <string>opus</string>
+                <string>mp3</string>
+                <string>caf</string>
+                <string>au</string>
+            </array>
+            <key>CFBundleTypeRole</key>
+            <string>Viewer</string>
+            <key>LSHandlerRank</key>
+            <string>Alternate</string>
+        </dict>
+        <dict>
+            <key>CFBundleTypeName</key>
+            <string>Data table</string>
+            <key>CFBundleTypeExtensions</key>
+            <array>
+                <string>csv</string>
+                <string>tsv</string>
+            </array>
+            <key>CFBundleTypeRole</key>
+            <string>Viewer</string>
+            <key>LSHandlerRank</key>
+            <string>Alternate</string>
+        </dict>
+        <dict>
+            <key>CFBundleTypeName</key>
+            <string>Markdown note</string>
+            <key>CFBundleTypeExtensions</key>
+            <array>
+                <string>md</string>
+            </array>
+            <key>CFBundleTypeRole</key>
+            <string>Editor</string>
+            <key>LSHandlerRank</key>
+            <string>Alternate</string>
+        </dict>
+        <dict>
+            <key>CFBundleTypeName</key>
+            <string>Folder</string>
+            <key>LSItemContentTypes</key>
+            <array>
+                <string>public.folder</string>
+            </array>
+            <key>CFBundleTypeRole</key>
+            <string>Viewer</string>
+            <key>LSHandlerRank</key>
+            <string>Alternate</string>
+        </dict>
+    </array>
     <key>NSPrincipalClass</key>
     <string>NSApplication</string>
     <key>NSHighResolutionCapable</key>

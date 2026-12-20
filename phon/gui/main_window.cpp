@@ -2271,15 +2271,14 @@ bool MainWindow::eventFilter(QObject *watched, QEvent *event)
 		// macOS-only in practice. Fired on Dock-icon drop, "Open With ->
 		// Phonometrica", or double-click on a file with a registered association
 		// (CFBundleDocumentTypes in Info.plist). Delivered to qApp, hence the
-		// app-level filter. Defer to the event loop for the same reason as
-		// dropEvent: avoids reentrancy issues with modal dialogs.
+		// app-level filter. There is one event per file: queuePaths() groups them,
+		// so that files dropped together are opened together. It also defers the
+		// work, for the same reason as dropEvent.
 		auto *fe = static_cast<QFileOpenEvent *>(event);
 		QString path = fe->file();
 		if (!path.isEmpty())
 		{
-			QTimer::singleShot(0, this, [this, path]() {
-				openPaths(QStringList{path});
-			});
+			queuePaths({path});
 			return true;
 		}
 	}
@@ -2289,21 +2288,23 @@ bool MainWindow::eventFilter(QObject *watched, QEvent *event)
 // Defined here, where TranscriptionWorker is complete: a transcription that is still running is cancelled, and waited for.
 MainWindow::~MainWindow() = default;
 
-void MainWindow::setPendingArgvPaths(const QStringList &paths)
+void MainWindow::queuePaths(const QStringList &paths)
 {
-	m_pending_argv_paths = paths;
-	if (m_pending_argv_paths.isEmpty())
+	if (paths.isEmpty())
 		return;
 
-	// Drain on the next event-loop turn. By that time the constructor has
-	// returned, show() has been called, and postInitialize() has run — meaning
-	// plugins are loaded and the autoload-recent-project logic (now also
-	// deferred, see postInitialize) has had a chance to either skip itself
-	// (because m_pending_argv_paths was non-empty) or run before us.
+	m_paths_queued = true;
+	const bool scheduled = !m_pending_paths.isEmpty();
+	m_pending_paths.append(paths);
+	if (scheduled)
+		return;
+
+	// Wait for the next turn of the event loop: at startup, the window is then
+	// initialized and the plugins are loaded.
 	QTimer::singleShot(0, this, [this]() {
-		auto paths = std::move(m_pending_argv_paths);
-		m_pending_argv_paths.clear();
-		openPaths(paths);
+		auto pending = std::move(m_pending_paths);
+		m_pending_paths.clear();
+		openPaths(pending);
 	});
 }
 
@@ -6034,59 +6035,19 @@ void MainWindow::postInitialize()
 	runStartupScripts(resources_dir);
 	runStartupScripts(user_dir);
 
-	// Autoload the most recent project if the preference is enabled — but
-	// skip it entirely when argv supplied files. Cold-start "open file with
-	// Phonometrica" should land in that file, not in the previous session's
-	// project. setPendingArgvPaths() ran before postInitialize(), so at this
-	// point the queued openPaths() lambda has not fired yet (that needs the
-	// event loop) and m_pending_argv_paths is still populated.
-	if (Settings::get_boolean("autoload") && m_pending_argv_paths.isEmpty())
-	{
-		try
-		{
-			auto lst = Settings::get_list("recent_projects");
-			if (!lst.empty())
-			{
-				auto path = lst.get(1).to<String>();
-				Project::get()->open(path);
-				m_file_manager->refresh();
-				updateRecentProjects(path);
-				updateWindowTitle();
-				statusBar()->showMessage(tr("Loaded recent project"), 3000);
-			}
-		}
-		catch (std::exception &e)
-		{
-			QMessageBox::warning(this, tr("Error"),
-				tr("Could not open most recent project: %1").arg(e.what()));
-		}
-
-		// Restore views that were open in the previous session.
-		if (Settings::get_boolean("restore_views"))
-		{
-			try
-			{
-				auto views = Settings::get_list("recent_views");
-				for (intptr_t vi = 1; vi <= views.size(); vi++)
-				{
-					auto path = views.get(vi).to<String>();
-					auto vfile = Project::get()->get(path);
-					if (vfile)
-						onDocumentRequested(vfile.get());
-				}
-				auto sel = Settings::get_int("selected_view");
-				if (sel >= 0 && sel < m_viewer->count())
-					m_viewer->setCurrentIndex(sel);
-			}
-			catch (...)
-			{
-				// No saved views or stale paths — silently ignore.
-			}
-		}
-	}
-
-	// Unsaved changes kept by a session that crashed, once the window is shown.
+	// Open the most recent project, then offer the unsaved changes kept by a session that crashed, once the window is
+	// shown.
+#if PHON_MACOS
+	// The files dropped on the icon to start the application arrive as events shortly after the event loop starts: wait
+	// for them, so that they are not added to the project of the previous session.
+	QTimer::singleShot(200, this, [this]() {
+		autoloadRecentProject();
+		offerRecovery();
+	});
+#else
+	autoloadRecentProject();
 	QTimer::singleShot(0, this, &MainWindow::offerRecovery);
+#endif
 
 	// New versions of the installed plugins, at most once a day per plugin, in the background. Never in the offscreen
 	// smoke tests, which must not reach the network.
@@ -6099,6 +6060,56 @@ void MainWindow::postInitialize()
 	if (Settings::get_boolean("check_for_updates")) {
 		// Delay the check so the window finishes painting before the network request starts.
 		QTimer::singleShot(3000, this, [this]() { checkForUpdates(true); });
+	}
+}
+
+void MainWindow::autoloadRecentProject()
+{
+	// Files given at startup (command line, "Open with", drop on the icon) should not land in the project of the
+	// previous session.
+	if (m_paths_queued || !Settings::get_boolean("autoload"))
+		return;
+
+	try
+	{
+		auto lst = Settings::get_list("recent_projects");
+		if (!lst.empty())
+		{
+			auto path = lst.get(1).to<String>();
+			Project::get()->open(path);
+			m_file_manager->refresh();
+			updateRecentProjects(path);
+			updateWindowTitle();
+			statusBar()->showMessage(tr("Loaded recent project"), 3000);
+		}
+	}
+	catch (std::exception &e)
+	{
+		QMessageBox::warning(this, tr("Error"),
+			tr("Could not open most recent project: %1").arg(e.what()));
+	}
+
+	// Restore views that were open in the previous session.
+	if (Settings::get_boolean("restore_views"))
+	{
+		try
+		{
+			auto views = Settings::get_list("recent_views");
+			for (intptr_t vi = 1; vi <= views.size(); vi++)
+			{
+				auto path = views.get(vi).to<String>();
+				auto vfile = Project::get()->get(path);
+				if (vfile)
+					onDocumentRequested(vfile.get());
+			}
+			auto sel = Settings::get_int("selected_view");
+			if (sel >= 0 && sel < m_viewer->count())
+				m_viewer->setCurrentIndex(sel);
+		}
+		catch (...)
+		{
+			// No saved views or stale paths — silently ignore.
+		}
 	}
 }
 

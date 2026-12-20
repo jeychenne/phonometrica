@@ -101,7 +101,7 @@ public:
 	// imported via Project::import_directory(). Errors per-path are surfaced
 	// via QMessageBox; the file manager refresh is batched at the end. Safe to
 	// call from drag-drop handlers, the macOS file-open event filter, or
-	// (indirectly, via setPendingArgvPaths) from cold-start argv.
+	// (indirectly, via queuePaths) from cold-start argv.
 	void openPaths(const QStringList &paths);
 
 	// Import ELAN files: each .eaf file is converted to a Phonometrica annotation saved next to it (same name, with
@@ -109,11 +109,11 @@ public:
 	// if given, otherwise to the corpus). The ELAN files are not modified.
 	void importElanFiles(const QStringList &paths, Directory *dir = nullptr);
 
-	// Stash file paths from the command line so they get processed once the
-	// event loop is running. Schedules a queued openPaths() call. Posting this
-	// before postInitialize() ensures the cold-start paths run before the
-	// "autoload most recent project" logic, which itself is now deferred.
-	void setPendingArgvPaths(const QStringList &paths);
+	// Queue file paths that come from outside the window (command line, macOS
+	// file-open events): they are opened by a single openPaths() call on the next
+	// turn of the event loop. Once paths have been queued, the most recent project
+	// is not autoloaded any more.
+	void queuePaths(const QStringList &paths);
 
 	// Open the view of a file that is already in the project (used by the screenshot hook in main()). For an
 	// annotation, a 0-based layer and a time span select and show that part of it.
@@ -571,10 +571,17 @@ private:
 	QAction *m_maximize_action = nullptr;
 	QList<QDockWidget *> m_docks_before_maximize;
 
-	// File paths from cold-start argv waiting to be opened once the event loop
-	// is running. Drained by a queued openPaths() invocation scheduled in
-	// setPendingArgvPaths().
-	QStringList m_pending_argv_paths;
+	// File paths waiting to be opened on the next turn of the event loop (see
+	// queuePaths()).
+	QStringList m_pending_paths;
+
+	// Set once queuePaths() has received paths: the application was started to
+	// open these files, not the project of the previous session.
+	bool m_paths_queued = false;
+
+	// Open the most recent project and its views, if the preferences say so and no
+	// file was queued at startup.
+	void autoloadRecentProject();
 
 	// Single-instance pointer used by MainWindow::instance(). Set in the constructor body,
 	// cleared in the destructor. Phonometrica is not designed to run multiple MainWindows.

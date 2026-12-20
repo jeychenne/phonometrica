@@ -17,7 +17,8 @@ There are three ways to add files to a project:
 
 - ``File > Add files to project...`` adds the files that you select;
 - ``File > Add content of directory to project...`` adds all the files of a folder and of its subfolders;
-- you can also drag files to the main window.
+- you can also drag files to the main window. On macOS, you can drop them on the application's icon as well, in the Dock or in the
+  Finder. If Phonometrica is not running, it starts with a new project that contains these files.
 
 Phonometrica opens its own annotations (``.phon-annot``) and Praat TextGrids directly. ELAN files are converted when you add them, and only the labels and their times are kept (see
 :ref:`elan-files`). As for sounds, the most common formats are supported, including WAV, AIFF, FLAC, OGG and MP3.
