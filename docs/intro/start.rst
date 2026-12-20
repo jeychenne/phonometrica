@@ -75,5 +75,5 @@ few sounds and their Praat TextGrids.
 
 .. seealso::
 
-   If your recordings are not annotated yet, Phonometrica can transcribe them, convert the transcription to phonetic symbols and align it
+   If your recordings are not annotated yet, Phonometrica can help you transcribe them, convert the transcription to phonetic symbols and align it
    with the signal: see :doc:`../speech/index`.

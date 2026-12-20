@@ -1,148 +1,104 @@
 .. _figure-export:
 
-Publication figures
-===================
+Figures
+=======
 
-Sound and annotation views can be exported as figures for articles, theses and slides: waveforms, spectrograms, pitch
-and intensity tracks, together with annotation layers whose anchors can be drawn across the signal. Figures are drawn
-specially for print, at the size you choose, with labelled axes in black and white or in colour, and saved as PDF, SVG,
-PNG or TIFF files. They do not depend on the colours of the interface.
+Sound and annotation views can be exported as figures for articles, presentations and theses. A figure can contain the waveform, the
+spectrogram, the pitch, the intensity and the layers of the annotation. It is drawn specially for publication, at the size that you choose, and does
+not depend on the appearance of the interface.
 
 .. figure:: img/figure_example.png
    :alt: A figure in black and white, with the signals above and the labels of three layers below
    :width: 100%
 
-   A figure with a waveform, a spectrogram, pitch and intensity tracks and three annotation layers. The anchors of the
-   first two layers are projected onto the signal panels.
+   A figure with four plots and three annotation layers. The anchors of the first two layers are drawn across the plots.
 
+Creation of a figure
+--------------------
 
-Making a figure
----------------
-
-In a sound or annotation view, choose ``Export figure...`` in the ``⋯`` menu of the toolbar (shortcut ``Ctrl+Shift+E``,
-``Cmd+Shift+E`` on macOS), or find it in the :ref:`command palette <command-palette>`. A window opens with the settings
-on the left and a preview of the figure on the right. The preview is the figure itself, scaled to fit the window: what
-you see is what will be saved.
-
-The figure starts with what the view shows: the same plots, channels and annotation layers, over the selection if
-there is one, otherwise over the visible window. Formants and glottal pulses are included if they are visible in the
-view. The window does not block the view: you can keep scrolling, zooming or selecting, and the figure follows (see
-`Time range`_ below).
-
-When the figure is ready, click ``Save as...`` and choose a file name: the extension decides the format. ``Copy`` puts
-the figure on the clipboard, both as an image and as SVG, to paste it into a word processor, a slide or a graphics
-editor.
+1. Display the part of the signal that you want to show, or select it.
+2. Press ``Ctrl+Shift+E``, or choose **Export figure...** in the ``⋯`` menu of the toolbar.
+3. Choose the size of the figure in the list **Preset**: for instance, a single column for a journal article.
+4. Adjust the other settings on the left, if necessary. The preview on the right is the figure itself.
+5. Click **Save as...** and choose the format, or **Copy** to paste the figure into another program.
 
 .. screenshot:: figure-dialog
    :alt: The settings on the left and the figure on the right
 
-   The Export figure window. The settings column on the left scrolls.
+   The Export figure window.
 
+The figure initially contains the plots and the layers that are visible in the view. You can still use the view while the window is open: if you move or
+change the selection, the figure is updated.
+
+Settings
+--------
 
 Time range
 ~~~~~~~~~~
 
-``Show`` chooses the part of the file in the figure: the ``Visible window`` or the ``Selection`` of the view (which the
-figure follows as they change), the ``Whole file``, or a ``Custom`` range typed in the ``From`` and ``To`` fields.
-
-``Time labels`` chooses how the time axis is labelled: ``Regular ticks`` at round values, or ``Start and end only``, which
-labels the first and last time of the range, to the millisecond. ``Start the time axis at 0`` shows times relative to the
-start of the range instead of times in the file.
-
+The figure can show the visible part of the signal, the selection, the whole file or a range that you enter. **Start the time axis at 0** displays the
+times relative to the start of the figure. With **Start and end only**, the time axis only has two labels.
 
 Signal panels
 ~~~~~~~~~~~~~
 
-The list shows every plot that can be drawn: waveform, spectrogram, pitch and intensity (for each channel and for their
-average when the sound has several channels). Tick the panels to show, and drag them to change their order.
+Tick the panels that you want to include, and drag them to change their order. The settings below the list apply to the selected panel:
 
-``Y-axis labels`` applies to all the panels: ``Regular ticks`` at round values, or ``Ends of the axis only`` (as in
-Praat's figures), which labels the bottom and top of each axis, and zero for waveforms. A panel too short for two round
-ticks gets its ends labelled anyway.
+- **Relative height** makes a panel higher or lower than the others.
+- **Automatic range** determines the range of the vertical axis. Untick it to enter your own values, for example to use the same pitch range in
+  several figures.
+- **Glottal pulses** adds the pulses to the waveform.
+- **Formants** and **Pitch contour** add the corresponding curves to the spectrogram. The pitch axis is on the right.
+- **Pitch scale** displays the pitch in Hz, on a linear or logarithmic scale, or in semitones. Semitones are preferable to compare the intonation of
+  speakers whose voices have different registers.
 
-The settings under ``Selected panel`` apply to the panel highlighted in the list:
-
-* ``Relative height``: the height of the panel compared to the others. Spectrograms start at 1.5, the other panels at 1.
-* ``Automatic range``: the y axis spans the peak amplitude of the waveform in the range, 0 Hz to the spectrogram's
-  maximum frequency, or the pitch and intensity ranges of the analysis settings. Untick it to type a ``Minimum`` and a
-  ``Maximum``. For a spectrogram, the maximum also sets the highest frequency analysed.
-* ``Glottal pulses`` (waveform): the pulses that the voice report uses (see :ref:`voice-report`), as thin vertical
-  lines.
-* ``Formants`` (spectrogram): the formant tracks, as dots.
-* ``Pitch contour (axis on the right)`` (spectrogram): the pitch curve over the spectrogram, with its own axis on the
-  right of the panel, as is common in prosodic studies.
-* ``Pitch scale`` (pitch panels and pitch contours): ``Linear (Hz)``, ``Logarithmic (Hz)``, or ``Semitones re 100 Hz``.
-* ``Draw pitch as dots``: one dot per analysis frame instead of a line.
-
-Curves and dots drawn over a spectrogram have a thin white outline, so that they remain visible on its dark areas.
-
-Pitch, intensity, spectrogram and formants are computed with your current analysis settings (see :ref:`inspector`),
-at the resolution of the figure rather than that of the screen. When you change the settings, the figure is updated.
-
+The signal is analyzed with the settings of the **Signal** tab of the :ref:`inspector <inspector>`.
 
 Annotation layers
 ~~~~~~~~~~~~~~~~~
 
-In an annotation view, the layer list shows every layer of the annotation, ticked if it is visible in the view. Tick the
-layers to show and drag them to change their order; ``Show all`` and ``Hide all`` tick or untick them all at once.
-Interval layers are drawn as boxes with their labels centred in each interval; labels that do not fit are shortened with
-an ellipsis (…). Instant layers are drawn with a short tick at each instant and the label centred on it.
+Tick the layers that you want to include, and drag them to change their order. The column **Project** determines the layers whose anchors are drawn across the
+plots, which shows the correspondence between the labels and the signal. You can choose the style of these lines.
 
-``Project anchors onto the signal panels`` draws the anchors of the layers ticked in the ``Project`` column across the
-waveform, spectrogram and other panels, so that the events can be seen in the signal. The ``Project`` box of a hidden
-layer is greyed out. ``Anchor lines`` and ``Line width`` set the style of these lines (dashed, dotted or solid). With
-``Continuous lines down to the layer``, each anchor is one line running from the top of the figure down to its layer,
-across the layers in between, instead of one line in each signal panel.
-
-``Layer height`` is the height of a layer compared to a signal panel of relative height 1, and ``Show layer names``
-writes the name of each layer in the margin on its left.
-
-When there are many layers, the signal panels keep at least half of the height of the figure; the layers share the rest,
-and their labels are set in a smaller font if they need to be. If the figure gets crowded, make it taller.
-
+Labels that are too long for their interval are shortened. If this happens, show a shorter part of the signal or choose a larger figure.
 
 Size and style
 ~~~~~~~~~~~~~~
 
-* ``Preset`` sets common sizes: a single journal column (8.5 cm wide), one and a half columns (12 cm), a double column
-  (17.5 cm), or a 16:9 slide.
-* ``Size`` is the width and height of the figure, in centimetres or inches. Fonts and lines keep their size in points,
-  so a figure made at the size it will be printed needs no scaling, and its text matches the size of the text around it.
-* ``Font`` and ``Font size``: the default is Noto Sans, which comes with Phonometrica and covers the IPA. For a journal
-  that requires a particular typeface, choose it here; make sure that it has the characters your labels use.
-* ``Resolution`` is that of PNG and TIFF files (300 dpi by default, which most journals accept for photographs; 600 dpi
-  or more for line art), and of the spectrogram in PDF and SVG files.
-* ``Colour``: figures are in greyscale by default, which prints well everywhere. In colour, the spectrogram uses a
-  perceptually uniform colour map, and pitch, intensity, formants and anchors are drawn in distinct colours.
-* ``Title`` adds a title above the figure.
+The size of the text is given in points and does not depend on the size of the figure. We therefore recommend that you export the figure at the size at which
+it will be printed, so that the text has the expected size.
 
-The size, font, resolution, colour, layer and anchor settings are remembered for the next figure when you save or copy
-one.
+The default font, Noto Sans, contains the symbols of the IPA. If you choose another font, make sure that it does too. Figures are in black and white by
+default.
 
+When you save or copy a figure, the settings of the size, the style and the layers are kept for the next one.
 
 File formats
 ------------
 
-==========  ===========================================================================================================
-Format      Use
-==========  ===========================================================================================================
-PDF         Vector graphics, for LaTeX and most journals. Text stays text and the font is embedded.
-SVG         Vector graphics, to edit the figure in Inkscape, Illustrator or another editor: labels remain editable text.
-PNG         Raster image at the chosen resolution, for word processors, slides and the web.
-TIFF        Raster image at the chosen resolution, compressed without loss, for journals that ask for TIFF files. It is
-            only offered if your installation of Qt can write TIFF files.
-==========  ===========================================================================================================
+.. list-table::
+   :header-rows: 1
+   :widths: 15 85
 
-In PDF and SVG files, lines, curves and text are vectors, so they stay sharp at any zoom level. The spectrogram is an
-image embedded in the file, computed at the chosen resolution.
+   * - Format
+     - Use
+   * - PDF
+     - Journals and LaTeX documents. Lines and text remain sharp at any size.
+   * - SVG
+     - Figures that you want to modify in a program such as Inkscape or Illustrator.
+   * - PNG
+     - Word processors, slides and websites.
+   * - TIFF
+     - Journals that require this format. It is not available on all systems.
 
+The **resolution** applies to PNG and TIFF files, and to the spectrogram in the other formats. The default value (300 dpi) is suitable for most purposes, but some
+journals require 600 dpi.
 
-Figures from scripts
---------------------
+Figures from a script
+---------------------
 
-The :func:`export_figure` function makes the same figures from a script, which is convenient to produce the figures of
-a whole corpus with the same settings. For example, the following script saves a figure of every annotation in the
-project:
+To create many figures with the same settings, use the function :func:`export_figure` in a script. The following example saves a figure of
+every annotation in the project:
 
 .. code:: phon
 
@@ -150,5 +106,3 @@ project:
         var name = strip_extension(get_base_name(a.path))
         export_figure(a, "/home/me/figures/" & name & ".pdf", { "panels": ["waveform", "spectrogram"], "formants": true })
     end
-
-See :func:`export_figure` for all the options.

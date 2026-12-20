@@ -11,8 +11,9 @@ It is also installed with the application: open it from the **Help** menu, or wi
 - :doc:`Installation <intro/install>` Windows, macOS and Linux.
 - :doc:`Getting started <intro/start>` The main window and a first analysis.
 - :doc:`Projects and metadata <intro/projects>` Files, properties and missing files.
-- :doc:`Sound views <sound>` Waveforms, spectrograms, pitch, formants and voice reports.
-- :doc:`Annotation <annotation>` Layers, events, TextGrids and ELAN files.
+- :doc:`Sound views <sound>` Playback, spectrograms, pitch, formants and intensity.
+- :doc:`Acoustic measurements <measurements>` Formants, pitch, spectral shape and voice reports.
+- :doc:`Annotation <annotation>` Layers, intervals, instants and labels.
 - :doc:`Speech tools <speech/index>` Transcribe, phonetize, align and anonymize recordings.
 - :doc:`Queries <query>` Search annotations and take acoustic measurements.
 - :doc:`Statistics <statistics/index>` Regression, mixed models and GAMs, with plots and diagnostics.
@@ -39,7 +40,9 @@ please :ref:`cite it <how-to-cite>`.
    :hidden:
 
    sound
+   measurements
    annotation
+   file_operations
    figures
    intro/praat
 

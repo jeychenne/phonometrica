@@ -1,72 +1,69 @@
 .. _praat-integration:
 
-Praat integration
-=================
+Praat and ELAN
+==============
 
-Phonometrica can interact with `Praat <http://www.praat.org>`_ in several ways: importing and
-exporting TextGrid annotations, and opening files directly in Praat for further inspection or editing.
-This page describes how to set up and use these features.
+Phonometrica can read and write the annotations of `Praat <https://www.praat.org>`_ and `ELAN <https://archive.mpi.nl/tla/elan>`_. You can therefore use it
+along with these programs, or continue in Phonometrica the work that you started in another one.
 
+Praat TextGrids
+---------------
 
-Setting up Praat
-----------------
+TextGrids are opened and saved directly, without any conversion. Tiers are displayed as layers (see :ref:`annotation-terms` for the corresponding terms).
 
-To use the "Open in Praat" features, Phonometrica needs to know where Praat is installed on your
-computer. On macOS, Phonometrica automatically detects Praat if it is in the ``/Applications``
-folder. On Windows, it checks the default installation directory. If Praat is installed elsewhere,
-or if auto-detection fails, you need to set the path manually in
-``Edit > Preferences... > General > Path to Praat`` (see :ref:`preferences`).
+A TextGrid only contains the labels and their times. Its properties, its description and its sound are stored in the project instead. If you want
+to keep this information in the file itself, for example to share it, right-click the TextGrid in the file manager and choose **Export to
+Phonometrica annotation...**. Conversely, **Export to Praat TextGrid...** converts a Phonometrica annotation to a TextGrid. In both cases, the new file can be added to
+the project, with the same properties.
 
-Phonometrica communicates with Praat using the ``--send`` command-line interface: Praat will be
-launched automatically if it is not already running.
+.. note::
 
+   Phonometrica reads TextGrids in the long and short text formats, encoded in UTF-8, UTF-16 or ISO Latin-1. It does not read the binary format. TextGrids are
+   always saved in the long text format, in UTF-8.
 
 Opening files in Praat
 ----------------------
 
-You can open files directly in Praat from several places in Phonometrica:
+If Praat is installed, you can open sounds and TextGrids in it from Phonometrica:
 
-**From the file manager**
+- in the file manager, right-click a sound or a TextGrid and choose **Open in Praat**. The sound of the TextGrid is opened as well;
+- in a concordance whose annotations are TextGrids, right-click a match and choose **Open in Praat** to display it in the editor of Praat.
 
-Right-click on a sound file, an annotation (TextGrid or native format), or a pair of bound files
-in the file manager and choose **Open in Praat** from the context menu. If you select an annotation
-that is bound to a sound file, both files are sent to Praat together so that you can view the
-annotation overlaid on the sound.
+Phonometrica finds Praat automatically if it is in its usual location. Otherwise, indicate its location in ``Edit > Preferences...`` (**Path to Praat**).
 
-**From annotation views**
+The command is not available for Phonometrica annotations, since Praat cannot read them: export them to TextGrids first.
 
-While viewing an annotation, you can send the current sound and annotation to Praat using the
-context menu or the toolbar. This is useful when you want to use Praat's acoustic analysis features
-on a specific stretch of the recording.
+.. _elan-files:
 
-**From concordance views**
+ELAN files
+----------
 
-When browsing query results in a concordance, right-click on a row and choose **Open in Praat**
-to send the sound file and annotation to Praat, positioned at the location of the selected match.
-This is particularly convenient during manual validation: you can inspect a suspicious measurement
-in Praat and then return to the concordance to correct or delete it.
+Import
+~~~~~~
 
+Choose ``File > Import > Import ELAN files (.eaf)...``, or drag the files to the window. Each file is converted to a Phonometrica annotation with the same
+name, in the same folder, and added to the project along with its sound. The original file is not modified.
 
-Importing and exporting TextGrids
-----------------------------------
+ELAN tiers become layers of intervals, and the gaps between annotations become empty intervals. Some information has no equivalent and is not kept: the
+hierarchy of the tiers, linguistic types, participants, controlled vocabularies, comments and video files.
 
-Phonometrica can read and write TextGrid files (Praat's native annotation format). TextGrid files
-can be imported into a project and used alongside Phonometrica's own XML-based annotations without
-any conversion. Phonometrica reads TextGrids saved in Praat's long ("Save as text file") and short ("Save as short
-text file") formats, encoded in UTF-8, UTF-16 or ISO Latin-1, and writes them in the long format, in UTF-8. Times are
-written with as many digits as Praat uses (up to 17 significant digits), so that opening and saving a TextGrid keeps
-every time exactly. Praat's binary format is not supported: save the TextGrid as a text file in Praat.
+.. note::
 
-To convert between formats, right-click on an annotation in the file manager:
+   Some ELAN annotations have no time of their own, because they depend on another annotation. They are placed where ELAN displays them, for example at equal
+   distances within the annotation that contains them. Phonometrica indicates the number of these annotations.
 
-- **Save as Praat TextGrid...**: converts a native Phonometrica annotation (``.phon-annot``) to a
-  TextGrid. After saving, Phonometrica offers to import the new TextGrid file into the current project.
-  Properties, description, and the sound file binding are copied to the new file.
-- **Save as Phonometrica annotation...**: converts a TextGrid to a native annotation. After saving,
-  Phonometrica offers to import the new file into the project. Properties, description, and the sound
-  file binding are copied over.
+Export
+~~~~~~
 
-Note that Praat's TextGrid format does not support metadata (properties or descriptions). When you
-work with TextGrids in Phonometrica, metadata are stored inside the project file. This is entirely
-transparent: TextGrid files and native annotations can be freely mixed within a project, and
-metadata are handled identically regardless of the file format.
+Right-click an annotation in the file manager and choose **Export to ELAN...**. If the annotation is open, you can also choose ``File > Export > Export annotation to
+ELAN...``.
+
+Each layer becomes an independent tier. Empty intervals are omitted, and times are rounded to the millisecond, which is the precision of ELAN. Since ELAN has
+no points, instants are converted to very short annotations (40 ms at most). They become instants again if you import the file into
+Phonometrica.
+
+Plain text
+----------
+
+``File > Export > Export annotation(s) to plain text...`` exports the labels without their times, for example to process a transcription in another
+program.

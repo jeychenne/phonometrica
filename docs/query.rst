@@ -541,7 +541,7 @@ conversion. Column headers in the concordance mirror Praat's naming: ``Pulses``,
 References
 ----------
 
-The works on pitch are in the :ref:`references of the Sound page <sound-references>`.
+The works on pitch are in the :ref:`references of the page on acoustic measurements <sound-references>`.
 
 .. [BAR2021] Barreda, Santiago. 2021. Fast Track: fast (nearly) automatic formant-tracking using Praat. *Linguistics Vanguard* 7(1). https://doi.org/10.1515/lingvan-2020-0051. Software: https://github.com/santiagobarreda/FastTrack.
 

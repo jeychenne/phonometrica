@@ -110,6 +110,12 @@ Sound and annotation views
      - Get pitch at the cursor / mean pitch over the selection
    * - ``F8`` / ``Shift+F8``
      - Get intensity at the cursor / mean intensity over the selection
+   * - ``F9``
+     - Get the voice report of the selection
+   * - ``Left`` / ``Right``
+     - Move backward / forward (when no layer is selected)
+   * - ``+`` / ``-``
+     - Zoom in / out
 
 
 Annotation editing
@@ -123,6 +129,16 @@ Annotation editing
      - Action
    * - ``Enter``
      - Open the label editor for the focused event; press again to validate
+   * - ``Tab`` (in the label editor)
+     - Validate the label and edit the next event
+   * - ``Shift+Enter`` (in the label editor)
+     - Start a new line
+   * - ``Delete``
+     - Remove the selected anchor, or the label of the selected event
+   * - ``Ctrl+Click`` (on a plot)
+     - Add an anchor to the current layer
+   * - ``Ctrl+F`` / ``Ctrl+H``
+     - Find / replace in the labels
    * - ``Escape``
      - Cancel label editing
    * - ``Left`` / ``Right``
