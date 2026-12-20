@@ -30,6 +30,7 @@
 #include <phon/application/script_layers.hpp>
 #include <phon/application/annotation.hpp>
 #include <phon/application/bindings.hpp>
+#include <phon/application/plugin_resources.hpp>
 #include <phon/application/forced_aligner.hpp>
 #include <phon/application/settings.hpp>
 #include <phon/application/g2p.hpp>
@@ -723,7 +724,7 @@ void ForcedAligner::initialize(Runtime &rt)
 	// tags_given: the tag layers were named in the options (rather than taken from the dialog's settings).
 	struct Labels { intptr_t index = 0; bool given = false; bool tags_given = false; };
 
-	auto parse = [](Isolate &iso, const Table &tab, Labels &labels) -> Options {
+	auto parse = [&rt](Isolate &iso, const Table &tab, Labels &labels) -> Options {
 		Options o = saved_options();
 		bool input_given = false, language_given = false, dictionary_given = false, phone_map_given = false;
 		List keys = tab.keys();
@@ -735,7 +736,7 @@ void ForcedAligner::initialize(Runtime &rt)
 			catch (std::exception &) { iso.raise(String("[Type error] align options: keys must be strings"), 0); }
 			Variant v = tab.get(k);
 			if      (key == "model")           o.model_path = v.to<String>();
-			else if (key == "dictionary")      { o.dictionary_path = v.to<String>(); o.input = Input::Dictionary; input_given = true; dictionary_given = true; }
+			else if (key == "dictionary")      { o.dictionary_path = guarded(iso, [&] { return find_dictionary(rt, v.to<String>()); }); o.input = Input::Dictionary; input_given = true; dictionary_given = true; }
 			else if (key == "phone_map")       { o.phone_map_path = v.to<String>(); phone_map_given = true; }
 			else if (key == "user_dictionary") o.user_dictionary_path = v.to<String>();
 			else if (key == "language")        { o.language = v.to<String>(); o.espeak_fallback = true; language_given = true; }

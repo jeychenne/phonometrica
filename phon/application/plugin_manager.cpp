@@ -42,21 +42,16 @@ PluginManager::~PluginManager()
 	}
 }
 
-void PluginManager::load_all()
+std::vector<PluginManager::Candidate> PluginManager::find_candidates(Runtime &rt, const std::vector<String> &dirs,
+	const std::function<void(const String &, const String &, const String &)> &failed)
 {
-	// A candidate plugin: a folder with a readable manifest. Later directories (the user's) replace earlier ones
-	// (the system's) when ids match; within one directory a duplicate id is an error.
-	struct Candidate
-	{
-		String path;
-		Plugin::Manifest manifest;
-		size_t dir_index;
-	};
 	std::vector<Candidate> candidates;
 
-	for (size_t d = 0; d < m_dirs.size(); d++)
+	// Later directories (the user's) replace earlier ones (the system's) when ids match; within one directory, a duplicate
+	// id is an error.
+	for (size_t d = 0; d < dirs.size(); d++)
 	{
-		auto &plugin_dir = m_dirs[d];
+		auto &plugin_dir = dirs[d];
 		if (!filesystem::exists(plugin_dir))
 			continue;
 
@@ -75,7 +70,7 @@ void PluginManager::load_all()
 			String label = name;
 			try
 			{
-				auto manifest = Plugin::read_manifest(runtime, path);
+				auto manifest = Plugin::read_manifest(rt, path);
 				label = manifest.name;
 				auto it = std::find_if(candidates.begin(), candidates.end(), [&](const Candidate &c) {
 					return Plugin::same_id(c.manifest.id, manifest.id);
@@ -97,10 +92,17 @@ void PluginManager::load_all()
 			}
 			catch (std::exception &e)
 			{
-				if (m_callbacks.failed) m_callbacks.failed(path, label, String(e.what()));
+				if (failed) failed(path, label, String(e.what()));
 			}
 		}
 	}
+
+	return candidates;
+}
+
+void PluginManager::load_all()
+{
+	auto candidates = find_candidates(runtime, m_dirs, m_callbacks.failed);
 
 	for (auto &c : candidates)
 	{

@@ -28,10 +28,12 @@
 #include <iterator>
 #include <string>
 #include <phon/runtime.hpp>
+#include <phon/application/plugin_resources.hpp>
 #include <phon/application/plugin_builder.hpp>
 #include <phon/application/plugin_installer.hpp>
 #include <phon/application/plugin_manager.hpp>
 #include <phon/application/plugin_sources.hpp>
+#include <phon/application/project.hpp>
 #include <phon/application/settings.hpp>
 #include <phon/utils/file_system.hpp>
 #include <phon/utils/zip.hpp>
@@ -98,6 +100,12 @@ int main(int, char **argv)
 	auto root = fs::temp_directory_path() / "phon_test_plugin_builder";
 	fs::remove_all(root);
 	fs::create_directories(root);
+#ifndef _WIN32
+	// The user's folder, where plugins are installed.
+	setenv("HOME", (root / "home").string().c_str(), 1);
+	setenv("XDG_CONFIG_HOME", (root / "home/.config").string().c_str(), 1);
+	fs::create_directories(root / "home/.config");
+#endif
 
 	Runtime rt;
 	// The settings, which the application reads from the user's profile: an empty table here.
@@ -106,6 +114,9 @@ int main(int, char **argv)
 		phon_namespace.set(Variant::make(String("settings")), Variant::make(Table()));
 		rt.add_global("phon", Variant::make(phon_namespace));
 	}
+	Project::preinitialize(rt);
+	Project::create(rt);
+	Project::initialize(rt); // the script functions
 	Settings::initialize(&rt, String(argv[0]));
 	PluginBuilder builder(rt);
 
@@ -236,6 +247,134 @@ int main(int, char **argv)
 
 	write(root / "damaged.zip", before.substr(0, before.size() / 2));
 	check(contains(error_of([&] { installer.stage(S(root / "damaged.zip")); }), "Cannot unpack"), "a damaged archive is reported as such");
+
+	// ── Dictionaries ────────────────────────────────────────────────────────────────────────────────────────────────
+	{
+		auto p = root / "dicts/lexicons";
+		auto describe = [&](const std::string &dictionaries) {
+			write(p / "description.phon", "{ \"name\": \"Lexicons\", \"version\": \"1.2\", \"dictionaries\": " + dictionaries + " }");
+		};
+		const std::string one = R"({ "id": "lex-one", "name": "One", "file": "one/one.dict", "language": "fr-fr", "license": "CC BY-SA 4.0", "citation": "Ref A" })";
+		const std::string two = R"({ "id": "lex-two", "file": "two.dict", "license": "CC0", "citation": ["Ref B", "Ref C"] })";
+		write(p / "Dictionaries/one/one.dict", "chat\tʃ a\n");
+		write(p / "Dictionaries/one/one.phonemap", "a\ta\n");
+		write(p / "Dictionaries/two.dict", "chien\tʃ j ɛ̃\n");
+		describe("[" + one + ", " + two + "]");
+		auto m = Plugin::read_manifest(rt, S(p));
+		check(m.dictionaries.size() == 2, "a plugin with two dictionaries");
+		check(str(m.dictionaries[0].name) == "One" && str(m.dictionaries[1].name) == "lex-two", "the name of a dictionary is its id by default");
+		check(str(m.dictionaries[0].license) == "CC BY-SA 4.0" && str(m.dictionaries[1].license) == "CC0", "each dictionary has its license");
+		check(m.dictionaries[0].citation.size() == 1 && m.dictionaries[1].citation.size() == 2, "each dictionary has its references");
+		check(builder.check(S(p)).empty(), "a plugin with only dictionaries has no problem");
+		{
+			PluginManager manager(rt, {});
+			auto *plugin = manager.load(S(p));
+			check(plugin && !plugin->has_entries(), "it loads, and has no menu");
+		}
+
+#ifndef _WIN32 // elsewhere, the folder of the user's plugins cannot be redirected
+		// Installed in the user's folder, they are found by id.
+		PluginInstaller user(rt, Settings::plugin_directory());
+		auto lexicons = root / "lexicons.zip";
+		check(builder.build(S(p), S(lexicons)) == 4, "the archive holds the dictionaries and the phone map");
+		auto at = fs::path(str(user.commit(user.stage(S(lexicons)))));
+		auto found = installed_dictionaries(rt);
+		check(found.size() == 2 && str(found[0].info.name) == "One" && str(found[0].plugin_version) == "1.2", "the installed dictionaries are listed");
+		check(fs::path(str(find_dictionary(rt, "LEX-ONE"))) == at / "Dictionaries/one/one.dict", "a dictionary is found by its id");
+		check(str(find_dictionary(rt, "/some/where/x.dict")) == "/some/where/x.dict", "a path is left alone");
+		check(contains(error_of([&] { find_dictionary(rt, "nope"); }), "installed: lex-one, lex-two"), "an unknown name is an error");
+		check(contains(error_of([&] { rt.do_string("phonetize(\"chat\", { \"dictionary\": \"nope\" })"); }), "No dictionary named"), "a script gets this error");
+		check(str(rt.do_string("phonetize(\"chat\", { \"dictionary\": \"lex-one\" })").to<String>()) == "ʃa", "a script names a dictionary");
+		check(rt.do_string("len(get_dictionaries())").to<intptr_t>() == 2, "get_dictionaries()");
+		check(str(rt.do_string("get_dictionaries()[2][\"citation\"][2]").to<String>()) == "Ref C", "get_dictionaries() gives the references");
+		write(at.parent_path() / "other/description.phon", R"({ "name": "Other", "dictionaries": [ { "id": "lex-one", "file": "x.dict" } ] })");
+		write(at.parent_path() / "other/Dictionaries/x.dict", "a\ta\n");
+		check(contains(error_of([&] { find_dictionary(rt, "lex-one"); }), "both have a dictionary"), "the same name in two plugins is ambiguous");
+		write(at.parent_path() / "other/ignore.txt", "");
+		check(error_of([&] { find_dictionary(rt, "lex-one"); }).empty(), "a disabled plugin does not count");
+
+#endif
+
+		// Problems.
+		describe(R"([ { "id": "a", "file": "no.dict" } ])");
+		auto found_problems = builder.check(S(p));
+		check(has_problem(found_problems, "description.phon", "no \"license\" key"), "a dictionary without a license");
+		check(has_problem(found_problems, "description.phon", "Dictionaries/no.dict"), "a missing dictionary");
+		check(contains(error_of([&] { PluginManager manager(rt, {}); manager.load(S(p)); }), "cannot find dictionary"), "a plugin without its dictionary does not load");
+		write(p / "Dictionaries/empty.dict", "# nothing\n");
+		describe(R"([ { "id": "a", "file": "empty.dict", "license": "CC0" } ])");
+		check(has_problem(builder.check(S(p)), "Dictionaries/empty.dict", "no entries"), "an empty dictionary");
+		for (auto &[text, message] : std::vector<std::pair<std::string, std::string>>{
+			{ "[" + one + ", " + one + "]", "two dictionaries" }, { R"([ { "file": "x" } ])", "has the id" },
+			{ R"([ { "id": "a" } ])", "no \"file\" key" }, { R"([ { "id": "a", "file": "../x" } ])", "in the folder Dictionaries" },
+			{ R"([ { "id": "a", "file": "x", "citation": 1 } ])", "must be a string or a list" }, { "1", "must be a list" } })
+		{
+			describe(text);
+			check(contains(error_of([&] { Plugin::read_manifest(rt, S(p)); }), message), "refused: " + message);
+		}
+	}
+
+	// ── Models ──────────────────────────────────────────────────────────────────────────────────────────────────────
+	{
+		auto p = root / "models/tagger";
+		auto describe = [&](const std::string &models) {
+			write(p / "description.phon", "{ \"name\": \"Tagger\", \"version\": \"2.0\", \"models\": " + models + " }");
+		};
+		const std::string sha(64, 'A');
+		// A model with one key replaced.
+		auto model = [&](const std::string &key = "", const std::string &value = "") {
+			std::string text = "[ {";
+			for (auto &[k, v] : std::vector<std::pair<std::string, std::string>>{ { "id", "\"tag-one\"" }, { "type", "\"tagging\"" },
+				{ "url", "\"https://example.org/v1/tag-one.gguf\"" }, { "size", "4" }, { "sha256", "\"" + sha + "\"" }, { "license", "\"CC0\"" } })
+				if (auto &text_value = k == key ? value : v; !text_value.empty())
+					text += (text.back() == '{' ? " \"" : ", \"") + k + "\": " + text_value;
+			return text + " } ]";
+		};
+		describe(model());
+		auto m = Plugin::read_manifest(rt, S(p));
+		check(m.models.size() == 1 && str(m.models[0].file_name) == "tag-one.gguf" && m.models[0].size == 4, "a plugin with a model");
+		check(str(m.models[0].sha256) == std::string(64, 'a'), "the checksum is in lower case");
+		check(builder.check(S(p)).empty(), "a plugin with only a model has no problem");
+
+#ifndef _WIN32
+		setenv("XDG_DATA_HOME", (root / "home/.local/share").string().c_str(), 1);
+		PluginInstaller user(rt, Settings::plugin_directory());
+		auto zip = root / "tagger.zip";
+		builder.build(S(p), S(zip));
+		user.commit(user.stage(S(zip)));
+		auto found = installed_tagging_models(rt);
+		check(found.size() == 1 && !is_downloaded(found[0]), "the model is listed before its file is downloaded");
+		check(contains(error_of([&] { find_tagging_model(rt, "tag-one"); }), "has not been downloaded"), "its name is an error until then");
+		check(rt.do_string("get_tagging_models()[1][\"path\"]").to<String>().empty(), "get_tagging_models(): no path until then");
+		write(str(found[0].path), "123");
+		check(!is_downloaded(found[0]), "an incomplete file does not count");
+		write(str(found[0].path), "1234");
+		check(str(find_tagging_model(rt, "Tag-One")) == str(found[0].path), "a model is found by its id");
+		check(!rt.do_string("get_tagging_models()[1][\"path\"]").to<String>().empty(), "get_tagging_models(): the path");
+		check(contains(error_of([&] { find_tagging_model(rt, "nope"); }), "installed: tag-one"), "an unknown model is an error");
+		check(str(find_tagging_model(rt, "/a/b.gguf")) == "/a/b.gguf", "the path of a model is left alone");
+#endif
+
+		// Problems.
+		describe(model("license"));
+		check(has_problem(builder.check(S(p)), "description.phon", "The model \"tag-one\" has no \"license\""), "a model without a license");
+		describe(model("type", "\"dancing\""));
+		check(has_problem(builder.check(S(p)), "description.phon", "has the type"), "a model of an unknown type");
+		{
+			PluginManager manager(rt, {});
+			check(manager.load(S(p)) != nullptr, "a plugin with a model of an unknown type loads");
+		}
+		for (auto &[key, value, message] : std::vector<std::tuple<std::string, std::string, std::string>>{
+			{ "type", "", "no \"type\" key" }, { "url", "", "must be the https address" },
+			{ "url", "\"http://example.org/a.gguf\"", "must be the https address" }, { "url", "\"https://example.org/a.gguf?x=1\"", "must be the https address" },
+			{ "url", "\"https://example.org/a%2Fb.gguf\"", "must be the https address" }, { "url", "\"https://example.org/..\\\\a.gguf\"", "must be the https address" },
+			{ "size", "", "number of bytes" }, { "size", "\"4\"", "number of bytes" }, { "size", "0", "number of bytes" },
+			{ "sha256", "", "checksum" }, { "sha256", "\"12\"", "checksum" } })
+		{
+			describe(model(key, value));
+			check(contains(error_of([&] { Plugin::read_manifest(rt, S(p)); }), message), "refused model: " + key + " = " + value);
+		}
+	}
 
 	// ── Running the text of an editor with the plugin's module ──────────────────────────────────────────────────────
 	{

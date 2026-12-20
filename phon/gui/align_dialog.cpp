@@ -39,6 +39,7 @@
 #include <phon/application/settings.hpp>
 #include <phon/gui/align_dialog.hpp>
 #include <phon/gui/dialog_scroll.hpp>
+#include <phon/gui/dictionary_field.hpp>
 #include <phon/gui/help_browser.hpp>
 #include <phon/application/tagger.hpp>
 #include <phon/gui/model_download.hpp>
@@ -194,26 +195,9 @@ AlignDialog::AlignDialog(QWidget *parent, Handle<Annotation> annot, intptr_t lay
 	connect(m_espeak_radio, &QRadioButton::toggled, this, &AlignDialog::onInputChanged);
 	connect(m_phones_radio, &QRadioButton::toggled, this, &AlignDialog::onInputChanged);
 
-	auto *dict_row = new QHBoxLayout;
-	m_dict_edit = new QLineEdit(settings.value("align/dictionary").toString(), this);
-	m_dict_edit->setPlaceholderText(tr("Pronunciation dictionary in MFA format (e.g. french_mfa.dict)"));
-	m_dict_button = new QPushButton(tr("Browse..."), this);
-	dict_row->addWidget(m_dict_edit);
-	dict_row->addWidget(m_dict_button);
+	m_dict_field = new DictionaryField(settings.value("align/dictionary").toString(), this);
 	auto *dict_field = new QVBoxLayout;
-	dict_field->addLayout(dict_row);
-	connect(m_dict_button, &QPushButton::clicked, this, &AlignDialog::onBrowseDictionary);
-
-	auto *dict_hint = new QLabel(
-		tr("<small>Dictionaries for many languages: "
-		   "<a href=\"https://mfa-models.readthedocs.io/en/latest/dictionary/index.html\">MFA dictionaries</a> "
-		   "(CC BY 4.0). Phone symbols must be IPA.</small>"), this);
-	dict_hint->setTextFormat(Qt::RichText);
-	dict_hint->setOpenExternalLinks(true);
-	dict_hint->setWordWrap(true);
-	// In the same field as the dictionary: QFormLayout measures word-wrapped text in a row without a label at the wrong
-	// width, which leaves blank space around it.
-	dict_field->addWidget(dict_hint);
+	dict_field->addWidget(m_dict_field);
 
 	// With a dictionary, espeak-ng is optional for the words missing from it: it can suggest their pronunciation in
 	// the unknown-words dialog, or pronounce them without asking.
@@ -380,12 +364,11 @@ AlignDialog::AlignDialog(QWidget *parent, Handle<Annotation> annot, intptr_t lay
 	connect(map_button, &QPushButton::clicked, this, &AlignDialog::onBrowsePhoneMap);
 	model_form->addRow(tr("Phone map:"), map_row);
 	{
-		auto dict = m_dict_edit->text().trimmed();
-		m_auto_phone_map = qstr(ForcedAligner::default_phone_map(pstr(dict)));
+		m_auto_phone_map = qstr(ForcedAligner::default_phone_map(pstr(m_dict_field->path())));
 		if (settings.value("align/phone_map").isNull() && !m_auto_phone_map.isEmpty())
 			m_phone_map_edit->setText(m_auto_phone_map);
 	}
-	connect(m_dict_edit, &QLineEdit::textChanged, this, &AlignDialog::onDictionaryChanged);
+	connect(m_dict_field, &DictionaryField::changed, this, &AlignDialog::onDictionaryChanged);
 	layout->addWidget(model_box);
 
 	// --- Output ---
@@ -526,8 +509,7 @@ void AlignDialog::onInputChanged()
 	const bool dict = m_ortho_radio->isChecked();
 	const bool espeak = m_espeak_radio->isChecked();
 	const bool language = usesLanguage();
-	m_dict_edit->setEnabled(dict);
-	m_dict_button->setEnabled(dict);
+	m_dict_field->setEnabled(dict);
 	m_missing_combo->setEnabled(dict);
 	m_user_dict_edit->setEnabled(dict || espeak);
 	m_language_combo->setEnabled(language);
@@ -555,18 +537,10 @@ void AlignDialog::onDownloadModel()
 	QSettings().setValue("align/model_path", m_model_edit->text());
 }
 
-void AlignDialog::onBrowseDictionary()
-{
-	auto start = QFileInfo(m_dict_edit->text()).absolutePath();
-	auto path = QFileDialog::getOpenFileName(this, tr("Select pronunciation dictionary"), start,
-	                                         tr("Dictionary (*.dict *.txt);;All files (*)"));
-	if (!path.isEmpty()) m_dict_edit->setText(path);
-}
-
 void AlignDialog::onBrowsePhoneMap()
 {
 	auto current = m_phone_map_edit->text().trimmed();
-	auto start = QFileInfo(current.isEmpty() ? m_dict_edit->text().trimmed() : current).absolutePath();
+	auto start = QFileInfo(current.isEmpty() ? m_dict_field->path() : current).absolutePath();
 	auto path = QFileDialog::getOpenFileName(this, tr("Select phone map"), start,
 	                                         tr("Phone map (*.phonemap *.txt);;All files (*)"));
 	if (!path.isEmpty()) m_phone_map_edit->setText(path);
@@ -576,10 +550,13 @@ void AlignDialog::onDictionaryChanged()
 {
 	// Follow the dictionary unless the user chose another phone map.
 	auto current = m_phone_map_edit->text().trimmed();
-	auto suggested = qstr(ForcedAligner::default_phone_map(pstr(m_dict_edit->text().trimmed())));
+	auto suggested = qstr(ForcedAligner::default_phone_map(pstr(m_dict_field->path())));
 	if (current.isEmpty() || current == m_auto_phone_map)
 		m_phone_map_edit->setText(suggested);
 	m_auto_phone_map = suggested;
+	// Missing words are pronounced in the language of the dictionary, if it is known.
+	if (int index = m_language_combo->findData(m_dict_field->language()); index >= 0)
+		m_language_combo->setCurrentIndex(index);
 }
 
 void AlignDialog::accept()
@@ -596,7 +573,7 @@ void AlignDialog::accept()
 		                                             "Click Download... to get it again, or select another file.").arg(model));
 		return;
 	}
-	if (m_ortho_radio->isChecked() && !QFileInfo::exists(m_dict_edit->text().trimmed()))
+	if (m_ortho_radio->isChecked() && !QFileInfo(m_dict_field->path()).isFile())
 	{
 		QMessageBox::warning(this, windowTitle(), tr("Please select a pronunciation dictionary."));
 		return;
@@ -657,7 +634,8 @@ void AlignDialog::saveSettings() const
 	QSettings s;
 	s.setValue("align/model_path", m_model_edit->text().trimmed());
 	s.setValue("align/input", m_phones_radio->isChecked() ? "phones" : m_espeak_radio->isChecked() ? "espeak" : "dictionary");
-	s.setValue("align/dictionary", m_dict_edit->text().trimmed());
+	s.setValue("align/dictionary", m_dict_field->path());
+	m_dict_field->saveSettings();
 	if (ForcedAligner::espeak_available())
 	{
 		s.setValue("align/language", m_language_combo->currentData().toString());
@@ -685,7 +663,7 @@ ForcedAligner::Options AlignDialog::options() const
 	o.model_path = pstr(m_model_edit->text().trimmed());
 	o.input = m_phones_radio->isChecked() ? ForcedAligner::Input::Phones
 	        : m_espeak_radio->isChecked() ? ForcedAligner::Input::Espeak : ForcedAligner::Input::Dictionary;
-	o.dictionary_path = pstr(m_dict_edit->text().trimmed());
+	o.dictionary_path = pstr(m_dict_field->path());
 	// The language is only used without a dictionary, or with one if espeak-ng suggests or pronounces missing words.
 	if (usesLanguage() && ForcedAligner::espeak_available())
 		o.language = pstr(m_language_combo->currentData().toString());

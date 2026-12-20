@@ -20,9 +20,6 @@
  ***********************************************************************************************************************/
 
 #include <QDialogButtonBox>
-#include <QDir>
-#include <QFileDialog>
-#include <QFileInfo>
 #include <QFormLayout>
 #include <QGroupBox>
 #include <QGridLayout>
@@ -30,62 +27,17 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include <QSettings>
-#include <QToolButton>
 #include <QVBoxLayout>
 #include <phon/application/project.hpp>
 #include <phon/gui/dialog_scroll.hpp>
-#include <phon/gui/help_browser.hpp>
 #include <phon/gui/tag_dialog.hpp>
+#include <phon/gui/tagging_model_field.hpp>
 #include <phon/gui/theme/theme.hpp>
 
 namespace phonometrica {
 
-// Where "Download..." fetches the French model from: the release run of tools/train_tagger.py (CamemBERTv2 fine-tuned
-// on UD_French-Rhapsodie and UD_French-ParisStories, train and dev, with a lexicon of lemmas from these and a
-// fallback one from UD_French-GSD) converted with tools/convert_tagger.py --type f16,
-// as an asset of a release of github.com/jeychenne/models. If the file is replaced, update TAGGER_MODEL_SIZE and
-// TAGGER_MODEL_SHA256 too (sha256sum), and preferably publish it under a new tag so that older versions of
-// Phonometrica still find the file they expect. Empty: no download location, the button is disabled. The environment
-// variable PHON_TAGGER_MODEL_URL overrides it (a mirror, or a local copy for testing); the file must be the same. A
-// file of the right size already in the models folder is used without downloading anything.
-static const char *TAGGER_MODEL_URL =
-	"https://github.com/jeychenne/models/releases/download/tagger-v1/tagger-fr-camembertv2-v1-f16.gguf";
-static constexpr qint64 TAGGER_MODEL_SIZE = 225033760;
-static const char *TAGGER_MODEL_SHA256 = "04b354b317f7a8d7fad6f22f38c8f9d4bb947ae34f813b554c85ed413e43b485";
-
 static QString qstr(const String &s) { return QString::fromUtf8(s.data(), int(s.size())); }
 static String pstr(const QString &s) { return String(s.toUtf8().constData()); }
-
-static QString taggerModelUrl()
-{
-	auto url = qEnvironmentVariable("PHON_TAGGER_MODEL_URL");
-	return url.isEmpty() ? QString::fromUtf8(TAGGER_MODEL_URL) : url;
-}
-
-DownloadableModel TagDialog::frenchModel()
-{
-	DownloadableModel m;
-	m.name = QStringLiteral("tagger-fr-camembertv2-v1 (GGUF, f16)");
-	m.file_name = QStringLiteral("tagger-fr-camembertv2-v1-f16.gguf");
-	m.url = QUrl(taggerModelUrl());
-	m.size = TAGGER_MODEL_SIZE;
-	m.sha256 = TAGGER_MODEL_SHA256;
-	m.source_url = QStringLiteral("https://huggingface.co/almanach/camembertv2-base");
-	m.notice = QStringLiteral(
-		"Part-of-speech tagger for spoken French, distributed under the Creative Commons Attribution-ShareAlike 4.0\n"
-		"International licence (CC BY-SA 4.0), whose text follows.\n\n"
-		"It is the CamemBERTv2 language model (almanach/camembertv2-base, Antoun et al. 2024, released under the MIT\n"
-		"licence, https://huggingface.co/almanach/camembertv2-base) fine-tuned by the Phonometrica project\n"
-		"(https://github.com/jeychenne/phonometrica) on the spoken French treebanks UD_French-Rhapsodie and\n"
-		"UD_French-ParisStories of Universal Dependencies (CC BY-SA 4.0), to predict the part of speech, the lemma\n"
-		"and the morphological features of words. For lemmas, it includes a list of the words of these treebanks and\n"
-		"of the written French treebank UD_French-GSD of Universal Dependencies (CC BY-SA 4.0; McDonald et al. 2013,\n"
-		"\"Universal Dependency Annotation for Multilingual Parsing\", ACL 2013) with their lemmas. Its weights were\n"
-		"converted to the GGUF format, stored as 16-bit floating-point numbers, by tools/convert_tagger.py from\n"
-		"Phonometrica's source code.");
-	m.licence_resource = QStringLiteral(":/licenses/CC-BY-SA-4.0.txt");
-	return m;
-}
 
 TagDialog::TagDialog(QWidget *parent, Handle<Annotation> annot, intptr_t layer) :
 	QDialog(parent), m_annot(std::move(annot))
@@ -179,73 +131,8 @@ TagDialog::TagDialog(QWidget *parent, Handle<Annotation> annot, intptr_t layer) 
 	// --- Model ---
 	auto *model_box = new QGroupBox(tr("Model"), this);
 	auto *model_form = new QFormLayout(model_box);
-	auto *model_row = new QHBoxLayout;
-	auto model_path = settings.value("tag/model_path").toString();
-	if (model_path.isEmpty() || !QFileInfo::exists(model_path))
-	{
-		// Nothing chosen yet, or the file was removed: use the downloaded model if there is one.
-		auto installed = ModelDownloadDialog::installedPath(frenchModel());
-		if (!installed.isEmpty()) model_path = QDir::toNativeSeparators(installed);
-	}
-	m_model_edit = new QLineEdit(model_path, this);
-	m_model_edit->setPlaceholderText(tr("Part-of-speech tagging model in GGUF format"));
-	auto *model_button = new QPushButton(tr("Browse..."), this);
-	QPushButton *download_button = nullptr;
-	if (Tagger::available())
-	{
-		download_button = new QPushButton(tr("Download..."), this);
-		if (taggerModelUrl().isEmpty())
-		{
-			download_button->setEnabled(false);
-			download_button->setToolTip(tr("No download location is set in this version of Phonometrica"));
-		}
-		connect(download_button, &QPushButton::clicked, this, &TagDialog::onDownloadModel);
-	}
-	auto *help = new QToolButton(this);
-	help->setIcon(Theme::icon(":/icons/circle-help.svg"));
-	help->setToolTip(tr("Help on part-of-speech tagging"));
-	help->setAutoRaise(true);
-	connect(help, &QToolButton::clicked, this, [this]() { HelpBrowser::showPage(QStringLiteral("speech/tagging"), this); });
-	model_row->addWidget(m_model_edit);
-	model_row->addWidget(model_button);
-	if (download_button) model_row->addWidget(download_button);
-	model_row->addWidget(help);
-	auto *model_field = new QVBoxLayout;
-	model_field->addLayout(model_row);
-	connect(model_button, &QPushButton::clicked, this, &TagDialog::onBrowseModel);
-	if (download_button)
-	{
-		auto size = TAGGER_MODEL_SIZE > 0 ? ModelDownloadDialog::formatSize(TAGGER_MODEL_SIZE) + QStringLiteral(", ") : QString();
-		auto *model_hint = new QLabel(
-			tr("<small>Download... fetches the French model: "
-			   "<a href=\"https://huggingface.co/almanach/camembertv2-base\">CamemBERTv2</a> fine-tuned on the spoken "
-			   "French treebanks Rhapsodie and ParisStories, with lemmas from these and the written treebank GSD "
-			   "(%1CC BY-SA 4.0 license, saved next to the model). "
-			   "It is stored in your user data folder and only needs to be downloaded once.</small>").arg(size), this);
-		model_hint->setTextFormat(Qt::RichText);
-		model_hint->setOpenExternalLinks(true);
-		model_hint->setWordWrap(true);
-		// In the same field as the model: QFormLayout measures word-wrapped text in a row without a label at the wrong
-		// width, which leaves blank space around it.
-		model_field->addWidget(model_hint);
-	}
-	// Shown when the path does not lead to a file (e.g. the model was deleted).
-	auto *model_status = new QLabel(this);
-	model_status->setWordWrap(true);
-	Theme::setTone(model_status, TextTone::Error);
-	model_field->insertWidget(1, model_status); // right under the field, above the hint
-	auto update_status = [this, model_status, download_button]() {
-		auto path = m_model_edit->text().trimmed();
-		bool missing = !path.isEmpty() && !QFileInfo(path).isFile();
-		model_status->setVisible(missing);
-		if (missing)
-			model_status->setText(download_button && download_button->isEnabled()
-				? tr("This file does not exist. Click Download... to get the model again, or select another file.")
-				: tr("This file does not exist. Please select another file."));
-	};
-	connect(m_model_edit, &QLineEdit::textChanged, this, update_status);
-	update_status();
-	model_form->addRow(tr("Model:"), model_field);
+	m_model_field = new TaggingModelField(this);
+	model_form->addRow(tr("Model:"), m_model_field);
 	layout->addWidget(model_box);
 
 	// --- Result ---
@@ -293,37 +180,8 @@ void TagDialog::updateOutputs()
 	m_features_edit->setEnabled(m_features_check->isChecked());
 }
 
-void TagDialog::onBrowseModel()
-{
-	auto start = QFileInfo(m_model_edit->text()).absolutePath();
-	auto path = QFileDialog::getOpenFileName(this, tr("Select tagging model"), start,
-	                                         tr("GGUF model (*.gguf);;All files (*)"));
-	if (!path.isEmpty()) m_model_edit->setText(path);
-}
-
-void TagDialog::onDownloadModel()
-{
-	auto path = ModelDownloadDialog::download(this, frenchModel());
-	if (path.isEmpty()) return;
-	m_model_edit->setText(QDir::toNativeSeparators(path));
-	// Remember it even if this dialog is cancelled.
-	QSettings().setValue("tag/model_path", m_model_edit->text());
-}
-
 void TagDialog::accept()
 {
-	auto model = m_model_edit->text().trimmed();
-	if (model.isEmpty())
-	{
-		QMessageBox::warning(this, windowTitle(), tr("Please select a tagging model file, or click Download... to get one."));
-		return;
-	}
-	if (!QFileInfo(model).isFile())
-	{
-		QMessageBox::warning(this, windowTitle(), tr("The model file does not exist:\n%1\n\n"
-		                                             "Click Download... to get it again, or select another file.").arg(model));
-		return;
-	}
 	if (m_layer_combo && m_layer_combo->count() == 0)
 	{
 		QMessageBox::warning(this, windowTitle(), tr("This annotation has no interval layer."));
@@ -348,6 +206,9 @@ void TagDialog::accept()
 			return;
 		}
 	}
+	// Last, since it may download the file.
+	if (!m_model_field->ensureFile())
+		return;
 	saveSettings();
 	QDialog::accept();
 }
@@ -355,7 +216,7 @@ void TagDialog::accept()
 void TagDialog::saveSettings() const
 {
 	QSettings s;
-	s.setValue("tag/model_path", m_model_edit->text().trimmed());
+	m_model_field->saveSettings();
 	s.setValue("tag/pos", m_pos_check->isChecked());
 	s.setValue("tag/lemma", m_lemma_check->isChecked());
 	s.setValue("tag/features", m_features_check->isChecked());
@@ -369,7 +230,7 @@ void TagDialog::saveSettings() const
 Tagger::Options TagDialog::options() const
 {
 	Tagger::Options o;
-	o.model_path = pstr(m_model_edit->text().trimmed());
+	o.model_path = pstr(m_model_field->path());
 	o.pos = m_pos_check->isChecked();
 	o.lemma = m_lemma_check->isChecked();
 	o.features = m_features_check->isChecked();

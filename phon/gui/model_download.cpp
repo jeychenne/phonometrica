@@ -56,12 +56,12 @@ static QString licencePath(const DownloadableModel &model)
 // Write the licence notice next to the model if it is not there yet.
 static bool ensureLicence(const DownloadableModel &model, QString &error)
 {
-	if (model.licence_resource.isEmpty()) return true;
+	if (model.licence_resource.isEmpty() && model.notice.isEmpty()) return true;
 	auto path = licencePath(model);
 	if (QFileInfo::exists(path)) return true;
 
 	QFile res(model.licence_resource);
-	if (!res.open(QIODevice::ReadOnly))
+	if (!model.licence_resource.isEmpty() && !res.open(QIODevice::ReadOnly))
 	{
 		error = QObject::tr("Cannot read the licence text %1").arg(model.licence_resource);
 		return false;
@@ -76,9 +76,9 @@ static bool ensureLicence(const DownloadableModel &model, QString &error)
 	text += model.name.toUtf8() + "\n\n";
 	if (!model.notice.isEmpty()) text += model.notice.toUtf8() + "\n\n";
 	if (!model.source_url.isEmpty()) text += "Source: " + model.source_url.toUtf8() + "\n";
-	text += "Downloaded from: " + model.url.toString().toUtf8() + "\n\n";
-	text += QByteArray(80, '-') + "\n\n";
-	text += res.readAll();
+	text += "Downloaded from: " + model.url.toString().toUtf8() + "\n";
+	if (res.isOpen())
+		text += "\n" + QByteArray(80, '-') + "\n\n" + res.readAll();
 	if (out.write(text) != text.size())
 	{
 		error = QObject::tr("Cannot write %1: %2").arg(path, out.errorString());

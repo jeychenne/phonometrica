@@ -22,7 +22,7 @@ Sources of pronunciations
 -------------------------
 
 **Pronunciation dictionary**
-   Words are looked up in a :ref:`dictionary <pronunciation-dictionaries>`. If a word has several pronunciations, the most likely one is used. You can tick **Pronounce words missing from the dictionary
+   Words are looked up in a :ref:`dictionary <pronunciation-dictionaries>`, which you can download or select on your computer. If a word has several pronunciations, the most likely one is used. You can tick **Pronounce words missing from the dictionary
    with espeak-ng** and choose the **language**.
 
 **espeak-ng (no dictionary)**

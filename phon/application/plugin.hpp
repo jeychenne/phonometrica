@@ -40,6 +40,36 @@ public:
 		String shortcut; // optional key sequence, e.g. "Ctrl+Shift+M"
 	};
 
+	// Data that comes with the plugin and that users choose by name. Each resource has its own license and references,
+	// since a plugin may gather resources from several sources.
+	struct Resource
+	{
+		String id;           // name used in scripts, e.g. "lexicon-french"
+		String name;         // name shown in the dialogs; defaults to the id
+		String description;  // may be empty
+		String language;     // may be empty
+		String license;      // may be empty
+		std::vector<String> citation; // the references to cite; may be empty
+	};
+
+	// A pronunciation dictionary, in the folder Dictionaries. A phone map with the same name (.phonemap) next to it is
+	// used with it. Its language is that of espeak-ng for the words it lacks, e.g. "fr-fr".
+	struct Dictionary : Resource
+	{
+		String file;         // path in the folder Dictionaries, e.g. "lexicon-french/french.dict"
+	};
+
+	// A model. The file is too large for the plugin: it is downloaded from `url` into the folder of the models, when the
+	// user chooses it.
+	struct Model : Resource
+	{
+		String type;         // purpose of the model: "tagging" is the only one so far; others are ignored
+		String url;          // https address of the file
+		String file_name;    // name of the file in the folder of the models: the last part of the address
+		String sha256;       // its checksum, in lower-case hexadecimal
+		int64_t size = 0;    // its size in bytes
+	};
+
 	// The contents of description.phon. The file must hold a literal table: it is read as data, never run.
 	struct Manifest
 	{
@@ -50,6 +80,8 @@ public:
 		String repository;  // https://github.com/<owner>/<repo>; may be empty
 		String description;
 		std::vector<Action> actions;
+		std::vector<Dictionary> dictionaries;
+		std::vector<Model> models;
 	};
 
 	// Read and check the manifest of the plugin in folder `path`, without running any of its code. Throws a
@@ -97,6 +129,11 @@ public:
 	// Whether an action opens a page of the documentation (otherwise it runs a script).
 	static bool is_page(const Action &action);
 
+	const std::vector<Dictionary> &dictionaries() const { return m_manifest.dictionaries; }
+
+	// Path of a dictionary of the plugin in folder `plugin_path`.
+	static String dictionary_path(const String &plugin_path, const Dictionary &dictionary);
+
 	const Array<AutoProtocol> &protocols() const { return m_protocols; }
 
 	bool has_entries() const;
@@ -125,6 +162,9 @@ private:
 
 	// Check the manifest table; `folder` is the id to use if it has no "id" key.
 	static Manifest parse_manifest(const Variant &table, const String &folder);
+
+	static std::vector<Dictionary> parse_dictionaries(const Table &manifest, const String &plugin);
+	static std::vector<Model> parse_models(const Table &manifest, const String &plugin);
 
 	void parse_protocols();
 

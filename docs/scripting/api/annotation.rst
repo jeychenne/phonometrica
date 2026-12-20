@@ -464,7 +464,7 @@ The following script transcribes a recording and aligns the result with the soun
    * - ``language``
      - Language of espeak-ng, such as ``"fr-fr"`` or ``"en-us"``. With a dictionary, espeak-ng pronounces the missing words; with ``""``, the intervals that contain such words are not aligned.
    * - ``dictionary``, ``user_dictionary``
-     - Paths of the pronunciation dictionary and of your additions, which have priority
+     - Pronunciation dictionary, which is either the name of an installed :ref:`dictionary <pronunciation-dictionaries>` (``"lexicon-french"``) or the path of a file, and path of your additions, which have priority
    * - ``model``
      - Path of the acoustic model
    * - ``phone_map``
@@ -499,6 +499,18 @@ that received orthographic words, and ``label_mismatches`` lists the others. Wit
    print("{result["aligned"]} intervals aligned")
    for problem in result["problems"] do
        print(problem)
+   end
+
+------------
+
+.. function:: get_dictionaries()
+
+Returns the pronunciation dictionaries of the installed plugins, as a list of tables whose keys are ``id`` (the name to use in the option ``dictionary``), ``name``, ``description``, ``path``, ``language``, ``license``, ``citation`` (a list of references), ``plugin`` and ``version`` (those of the plugin).
+
+.. code:: phon
+
+   for d in get_dictionaries() do
+       print("{d["id"]}: {d["license"]}")
    end
 
 ------------
@@ -557,7 +569,13 @@ The options ``input`` (``"dictionary"`` or ``"espeak"``), ``dictionary``, ``user
    * - ``pos_layer``, ``lemma_layer``, ``features_layer``
      - Names of the layers (``"pos"``, ``"lemma"`` and ``"morph"`` by default)
    * - ``model``
-     - Path of the model
+     - Name of an installed :ref:`model <tagging-models>` (``"tagger-french"``) or path of a file
+
+------------
+
+.. function:: get_tagging_models()
+
+Returns the tagging models of the installed plugins, as a list of tables with the same keys as :func:`get_dictionaries`. The ``path`` is empty if the file of the model has not been downloaded yet.
 
 ------------
 

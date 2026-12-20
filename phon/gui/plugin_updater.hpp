@@ -82,6 +82,11 @@ public:
 	// if the plugin was installed.
 	bool installFromZip(const QString &path, bool confirmed = false);
 
+	// Install the plugin in repository `address`, or update it if it is installed, without asking for confirmation: the user
+	// has just chosen it in `parent`, a dialog, which also shows the messages, with the title `title`. Returns true if the
+	// plugin is installed and up to date afterwards.
+	bool installPublished(const QString &address, const QString &title, QWidget *parent);
+
 	// Look for new versions of the installed plugins that have a GitHub repository. In the background (startup), each
 	// plugin is checked at most once a day, and updatesAvailable() is emitted if there are any. Interactively
 	// (Tools > Plugins > Check for plugin updates), every plugin is checked and the result is shown.
@@ -96,6 +101,8 @@ public:
 	void forget(const String &id);
 
 	PluginInstaller &installer() { return m_installer; }
+
+	Runtime &session() const { return runtime; }
 
 signals:
 

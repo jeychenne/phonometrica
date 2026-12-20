@@ -33,6 +33,7 @@
 #include <phon/application/project.hpp>
 #include <phon/gui/align_dialog.hpp>
 #include <phon/gui/dialog_scroll.hpp>
+#include <phon/gui/dictionary_field.hpp>
 #include <phon/gui/help_browser.hpp>
 #include <phon/gui/phonetize_dialog.hpp>
 #include <phon/gui/theme/theme.hpp>
@@ -146,25 +147,19 @@ PhonetizeDialog::PhonetizeDialog(QWidget *parent, Handle<Annotation> annot, intp
 	((settings.value("phonetize/input", "dictionary").toString() == "espeak" && espeak) ? m_espeak_radio : m_dict_radio)->setChecked(true);
 	connect(m_dict_radio, &QRadioButton::toggled, this, &PhonetizeDialog::updateInput);
 
-	auto *dict_row = new QHBoxLayout;
-	m_dict_edit = new QLineEdit(settings.value("align/dictionary").toString(), this);
-	m_dict_edit->setPlaceholderText(tr("Pronunciation dictionary in MFA format (e.g. french_mfa.dict)"));
-	m_dict_button = new QPushButton(tr("Browse..."), this);
-	dict_row->addWidget(m_dict_edit);
-	dict_row->addWidget(m_dict_button);
+	m_dict_field = new DictionaryField(settings.value("align/dictionary").toString(), this);
 	auto *dict_field = new QVBoxLayout;
-	dict_field->addLayout(dict_row);
+	dict_field->addWidget(m_dict_field);
 	m_espeak_missing_check = new QCheckBox(tr("Pronounce words missing from the dictionary with espeak-ng"), this);
 	m_espeak_missing_check->setChecked(settings.value("phonetize/espeak_missing", false).toBool());
 	m_espeak_missing_check->setVisible(espeak);
 	dict_field->addWidget(m_espeak_missing_check);
 	connect(m_espeak_missing_check, &QCheckBox::toggled, this, &PhonetizeDialog::updateInput);
 	pron_form->addRow(tr("Dictionary:"), dict_field);
-	connect(m_dict_button, &QPushButton::clicked, this, [this]() {
-		auto start = QFileInfo(m_dict_edit->text()).absolutePath();
-		auto path = QFileDialog::getOpenFileName(this, tr("Select pronunciation dictionary"), start,
-		                                         tr("Dictionary (*.dict *.txt);;All files (*)"));
-		if (!path.isEmpty()) m_dict_edit->setText(path);
+	connect(m_dict_field, &DictionaryField::changed, this, [this]() {
+		// Missing words are pronounced in the language of the dictionary, if it is known.
+		if (int index = m_language_combo->findData(m_dict_field->language()); index >= 0)
+			m_language_combo->setCurrentIndex(index);
 	});
 
 	m_language_combo = new QComboBox(this);
@@ -217,8 +212,7 @@ PhonetizeDialog::PhonetizeDialog(QWidget *parent, Handle<Annotation> annot, intp
 void PhonetizeDialog::updateInput()
 {
 	const bool dict = m_dict_radio->isChecked();
-	m_dict_edit->setEnabled(dict);
-	m_dict_button->setEnabled(dict);
+	m_dict_field->setEnabled(dict);
 	m_espeak_missing_check->setEnabled(dict);
 	m_language_combo->setEnabled(usesLanguage());
 }
@@ -230,7 +224,7 @@ bool PhonetizeDialog::usesLanguage() const
 
 void PhonetizeDialog::accept()
 {
-	if (m_dict_radio->isChecked() && !QFileInfo::exists(m_dict_edit->text().trimmed()))
+	if (m_dict_radio->isChecked() && !QFileInfo(m_dict_field->path()).isFile())
 	{
 		QMessageBox::warning(this, windowTitle(), tr("Please select a pronunciation dictionary."));
 		return;
@@ -264,7 +258,11 @@ void PhonetizeDialog::saveSettings() const
 	QSettings s;
 	s.setValue("phonetize/input", m_espeak_radio->isChecked() ? "espeak" : "dictionary");
 	s.setValue("phonetize/layer", m_output_edit->text().trimmed());
-	s.setValue("align/dictionary", m_dict_edit->text().trimmed());
+	// The alignment shares the dictionary: the phone map of the previous one must not be used with this one.
+	if (s.value("align/dictionary").toString() != m_dict_field->path())
+		s.setValue("align/phone_map", qstr(ForcedAligner::default_phone_map(pstr(m_dict_field->path()))));
+	s.setValue("align/dictionary", m_dict_field->path());
+	m_dict_field->saveSettings();
 	s.setValue("align/user_dictionary", m_user_dict_edit->text().trimmed());
 	if (ForcedAligner::espeak_available())
 	{
@@ -279,7 +277,7 @@ Phonetizer::Options PhonetizeDialog::options() const
 {
 	Phonetizer::Options o;
 	o.input = m_espeak_radio->isChecked() ? Phonetizer::Input::Espeak : Phonetizer::Input::Dictionary;
-	o.dictionary_path = pstr(m_dict_edit->text().trimmed());
+	o.dictionary_path = pstr(m_dict_field->path());
 	o.user_dictionary_path = pstr(m_user_dict_edit->text().trimmed());
 	if (usesLanguage() && ForcedAligner::espeak_available())
 		o.language = pstr(m_language_combo->currentData().toString());

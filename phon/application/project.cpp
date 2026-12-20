@@ -47,6 +47,7 @@
 #include <phon/application/conc/concordance.hpp>
 #include <phon/application/script_layers.hpp>
 #include <phon/application/protocol_apply.hpp>
+#include <phon/application/plugin_resources.hpp>
 #include <phon/application/forced_aligner.hpp>
 #include <phon/application/phonetizer.hpp>
 #include <phon/application/tagger.hpp>
@@ -1679,6 +1680,7 @@ void Project::initialize(Runtime &rt)
 	Annotation::initialize(rt);
 	ForcedAligner::initialize(rt);
 	Phonetizer::initialize(rt);
+	initialize_plugin_resource_natives(rt); // get_dictionaries(), get_tagging_models()
 	Tagger::initialize(rt);
 	Transcriber::initialize(rt); // transcribe(), find_silences()
 	initialize_process_natives(rt); // run_process()

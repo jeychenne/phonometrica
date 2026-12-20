@@ -27,6 +27,7 @@
 #include <phon/application/constants.hpp>
 #include <phon/application/plugin_builder.hpp>
 #include <phon/application/plugin_installer.hpp>
+#include <phon/application/pronunciation.hpp>
 #include <phon/engine/compile/parser.hpp>
 #include <phon/engine/compile/source.hpp>
 #include <phon/error.hpp>
@@ -167,6 +168,32 @@ R"(# This script is executed when the plugin is loaded. Its public variables and
 #
 # var count = 0
 )";
+
+void check_license(const Plugin::Resource &resource, const char *what, std::vector<PluginBuilder::Problem> &problems)
+{
+	if (resource.license.empty())
+	{
+		problems.push_back({"description.phon", 0, utils::format("The % \"%\" has no \"license\" key: users must "
+		                    "know under which conditions they can use and share it", what, resource.id)});
+	}
+}
+
+// What would make a dictionary unusable, or impossible to redistribute.
+void check_dictionary(const Plugin::Dictionary &dictionary, const String &path, std::vector<PluginBuilder::Problem> &problems)
+{
+	check_license(dictionary, "dictionary", problems);
+	String name = utils::format("Dictionaries/%", dictionary.file);
+	if (!fs::is_regular_file(to_path(path)))
+	{
+		problems.push_back({"description.phon", 0, utils::format("The file of the dictionary \"%\" does not exist: %",
+		                    dictionary.id, name)});
+		return;
+	}
+	alignment::PronunciationDictionary entries;
+	entries.load_text(read_bytes(to_path(path)));
+	if (entries.empty())
+		problems.push_back({name, 0, String("This dictionary has no entries")});
+}
 
 } // namespace
 
@@ -318,6 +345,17 @@ std::vector<PluginBuilder::Problem> PluginBuilder::check(const String &folder) c
 				{
 					problems.push_back({"description.phon", 0, utils::format("The file of the action \"%\" does not exist: %",
 					                    action.name, to_string(to_path(relative).generic_u8string()))});
+				}
+			}
+			for (auto &dictionary : manifest.dictionaries)
+				check_dictionary(dictionary, Plugin::dictionary_path(folder, dictionary), problems);
+			for (auto &model : manifest.models)
+			{
+				check_license(model, "model", problems);
+				if (model.type != "tagging")
+				{
+					problems.push_back({"description.phon", 0, utils::format("The model \"%\" has the type \"%\", which this "
+					                    "version of Phonometrica does not know (use \"tagging\")", model.id, model.type)});
 				}
 			}
 		}

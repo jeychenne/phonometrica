@@ -692,6 +692,12 @@ static std::vector<std::pair<const char*, std::vector<QString>>> function_declar
 	{ "run_process",  {
 		"run_process(program as String, args as List [, options as Table])\nRuns a program (no shell) and returns status, output and error. Options: input, directory, timeout."
 	}},
+	{ "get_dictionaries",  {
+		"get_dictionaries()\nReturns the pronunciation dictionaries that come with the installed plugins, as a list of tables: id, name, description, path, language, license, citation, plugin, version."
+	}},
+	{ "get_tagging_models",  {
+		"get_tagging_models()\nReturns the part-of-speech tagging models of the installed plugins, as a list of tables: id, name, description, path (empty if not downloaded), language, license, citation, plugin, version."
+	}},
 	{ "get_missing_words",  {
 		"get_missing_words(annot as Annotation, layer [, options as Table])\nWords (with suggestions) and symbols align() cannot align with these options."
 	}},

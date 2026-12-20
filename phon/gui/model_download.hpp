@@ -48,7 +48,7 @@ struct DownloadableModel
 	qint64 size = 0;           // expected size in bytes; 0 if unknown
 
 	// Licence notice, written to "<file_name without extension>-LICENSE.txt" next to the model. Nothing is written if
-	// licence_resource is empty.
+	// both notice and licence_resource are empty.
 	QString source_url;        // where the original model comes from
 	QString notice;            // attribution and description of the changes, written before the licence text
 	QString licence_resource;  // Qt resource with the full licence text, e.g. ":/licenses/Apache-2.0.txt"

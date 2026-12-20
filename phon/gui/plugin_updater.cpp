@@ -395,6 +395,55 @@ void PluginUpdater::installFromGitHub(const QString &address)
 		inform(title, tr("%1 %2 has been installed.").arg(qstr(plugin->label()), qstr(plugin->version())));
 }
 
+bool PluginUpdater::installPublished(const QString &address, const QString &title, QWidget *parent)
+{
+	// The busy dialogs and the messages belong to the dialog that asks, not to the main window behind it.
+	struct Guard
+	{
+		QWidget *&window;
+		QWidget *previous;
+		~Guard() { window = previous; }
+	} guard{m_window, m_window};
+	m_window = parent;
+
+	auto repo = parseRepository(address);
+	if (!repo)
+	{
+		fail(title, tr("\"%1\" is not the address of a GitHub repository.").arg(address));
+		return false;
+	}
+
+	Update base;
+	base.repo = *repo;
+	for (auto &p : m_manager.plugins())
+	{
+		auto other = repositoryOf(*p);
+		if (other && other->url().compare(repo->url(), Qt::CaseInsensitive) == 0)
+		{
+			base.id = p->id();
+			base.name = p->label();
+			base.installed = p->version();
+		}
+	}
+	QString error;
+	auto update = findUpdateAndWait(base, error);
+	if (!update)
+	{
+		if (!error.isEmpty())
+		{
+			fail(title, error);
+			return false;
+		}
+		if (base.installed.empty())
+		{
+			fail(title, tr("No version of %1/%2 works with this version of Phonometrica.").arg(repo->owner, repo->name));
+			return false;
+		}
+		return true; // installed already, and there is nothing newer
+	}
+	return apply(*update);
+}
+
 bool PluginUpdater::installFromZip(const QString &path, bool confirmed)
 {
 	auto title = tr("Install plugin");

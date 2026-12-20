@@ -38,6 +38,8 @@
 
 namespace phonometrica {
 
+class DictionaryField;
+
 class PhonetizeDialog final : public QDialog
 {
 	Q_OBJECT
@@ -82,8 +84,7 @@ private:
 	QRadioButton *m_espeak_radio;
 	QCheckBox *m_espeak_missing_check;
 	QComboBox *m_language_combo;
-	QLineEdit *m_dict_edit;
-	QPushButton *m_dict_button;
+	DictionaryField *m_dict_field;
 	QLineEdit *m_user_dict_edit;
 	QLineEdit *m_output_edit;
 };

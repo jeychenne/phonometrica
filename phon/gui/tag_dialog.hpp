@@ -18,8 +18,8 @@
  * Purpose: settings for "Tag parts of speech": tag the words of an orthographic transcription with their part of     *
  * speech, lemma and morphological features (Tagger), in new layers. With an annotation, the user picks one of its     *
  * interval layers; without one (batch mode, from the Speech menu), the user picks annotations of the project and the  *
- * name of the layer to tag in each. The model is chosen as in "Align transcription": a file, or the one that          *
- * Download... fetches into the models folder. Settings are remembered between sessions (tag/...).                     *
+ * name of the layer to tag in each. The model is that of a plugin or a file (see TaggingModelField).                  *
+ * Settings are remembered between sessions (tag/...).                     *
  *                                                                                                                     *
  ***********************************************************************************************************************/
 
@@ -34,9 +34,10 @@
 #include <QListWidget>
 #include <phon/application/annotation.hpp>
 #include <phon/application/tagger.hpp>
-#include <phon/gui/model_download.hpp>
 
 namespace phonometrica {
+
+class TaggingModelField;
 
 class TagDialog final : public QDialog
 {
@@ -63,13 +64,8 @@ public:
 
 	void accept() override;
 
-	// The French model that Download... fetches.
-	static DownloadableModel frenchModel();
-
 private:
 
-	void onBrowseModel();
-	void onDownloadModel();
 	void updateOutputs();
 	void saveSettings() const;
 
@@ -82,7 +78,7 @@ private:
 	QComboBox *m_layer_name_combo = nullptr;   // batch mode
 	QCheckBox *m_save_check = nullptr;         // batch mode
 
-	QLineEdit *m_model_edit;
+	TaggingModelField *m_model_field;
 	QCheckBox *m_pos_check;
 	QCheckBox *m_lemma_check;
 	QCheckBox *m_features_check;

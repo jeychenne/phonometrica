@@ -9,7 +9,7 @@ all the forms of a verb. The model was trained on spontaneous speech, so it can 
 1. In an annotation, choose ``Manage layers > Tag parts of speech...``. To process several annotations, choose ``Speech > Tag transcriptions...``, or select them in the file manager and use their context
    menu.
 2. Select the **layer to tag**, which must contain an orthographic transcription.
-3. The first time, click **Download...** to obtain the model (225 MB).
+3. The first time, click **Download...** next to the :ref:`model <tagging-models>`, and select **French (spoken)**.
 4. Choose the information that you need, and click **Tag**.
 
 .. screenshot:: tag
@@ -132,13 +132,30 @@ The model was evaluated on recordings that were not used for its training:
 The results may be less accurate in other varieties or with other transcription conventions. The most frequent errors are confusions between ``VERB`` and ``AUX``, and between ``NOUN`` and ``PROPN`` or ``ADJ``. Lemmas are less
 reliable for words that do not occur in the training data: *paraissent* may for example become *paraisser*. Finally, codes such as *xxx* are tagged as if they were words, so remove them first.
 
-Model
------
+.. _tagging-models:
 
-The model is based on `CamemBERTv2 <https://huggingface.co/almanach/camembertv2-base>`_ (Antoun et al. 2024). We trained it on two corpora of spoken French from Universal Dependencies, `Rhapsodie
+Models
+------
+
+The list **Model** contains the models that are installed. One model is currently available:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 25 25 50
+
+   * - Model
+     - Name in scripts
+     - Content
+   * - French (spoken)
+     - ``tagger-french``
+     - Parts of speech, lemmas and morphological features for spontaneous speech (225 MB)
+
+The link **License and citation** displays the license of the selected model and the references that you should cite if you use it in a publication. The models are described by :ref:`plugins <page-plugins>`, which are updated and uninstalled in the same way as the others, and you
+can :ref:`distribute your own <plugin-models>`. Uninstalling such a plugin does not delete the file of the model, which is stored in the :ref:`folder Models <alignment-model>`. To use another file in the same format, click **Browse...**.
+
+The French model is based on `CamemBERTv2 <https://huggingface.co/almanach/camembertv2-base>`_ (Antoun et al. 2024). We trained it on two corpora of spoken French from Universal Dependencies, `Rhapsodie
 <https://universaldependencies.org/treebanks/fr_rhapsodie/>`_ and `ParisStories <https://universaldependencies.org/treebanks/fr_parisstories/>`_ (about 51,000 words). The words of the written corpus `GSD
-<https://universaldependencies.org/treebanks/fr_gsd/>`_ are also used to find the lemmas. The model is distributed under the Creative Commons Attribution-ShareAlike 4.0 license, and is stored in the
-:ref:`folder Models <alignment-model>`.
+<https://universaldependencies.org/treebanks/fr_gsd/>`_ are also used to find the lemmas. The model is distributed under the Creative Commons Attribution-ShareAlike 4.0 license.
 
 .. seealso::
 

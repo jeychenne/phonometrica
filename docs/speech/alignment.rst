@@ -24,7 +24,7 @@ Procedure
    context menu.
 2. Select the **layer to align**. If there are several annotations, the layer must have the same name in all of them.
 3. Indicate the type of the **transcription** (see below).
-4. The first time, click **Download...** to obtain the :ref:`model <alignment-model>` (660 MB).
+4. The first time, click **Download...** in the section **Acoustic model** to obtain the :ref:`model <alignment-model>` (660 MB).
 5. Click **Align**.
 
 .. screenshot:: align
@@ -59,7 +59,26 @@ words instead of phonemic ones in the new layer, select the orthographic layer i
 Dictionaries
 ~~~~~~~~~~~~
 
-A dictionary is a text file in the format of the Montreal Forced Aligner (MFA). Each line contains a word and its phonemes in IPA, separated by spaces. A word with several pronunciations has several lines:
+The list **Dictionary** contains the dictionaries that are installed. To add some, click **Download...** and select one of them. The following dictionaries are currently available:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 25 30 45
+
+   * - Dictionary
+     - Name in scripts
+     - Content
+   * - French (standard)
+     - ``lexicon-french``
+     - 170,000 words, with a single /a/ and four nasal vowels
+   * - French (Southern)
+     - ``lexicon-southern-french``
+     - The same words with the *loi de position*, final schwas and nasal appendices
+
+When you select one of them, its language and its :ref:`phone map <alignment-phone-map>` are selected as well. The link **License and citation** displays its license and the references that you should cite if you use it in a publication.
+These dictionaries are contained in :ref:`plugins <page-plugins>`: they are updated and uninstalled in the same way, and you can :ref:`distribute your own <plugin-dictionaries>`.
+
+To use a file instead, click **Browse...**. A dictionary is a text file in the format of the Montreal Forced Aligner (MFA). Each line contains a word and its phonemes in IPA, separated by spaces. A word with several pronunciations has several lines:
 
 .. code-block:: text
 
@@ -68,6 +87,8 @@ A dictionary is a text file in the format of the Montreal Forced Aligner (MFA). 
    petit    p (ə) t i (t)
 
 Dictionaries for many languages can be downloaded from the `website of the MFA <https://mfa-models.readthedocs.io/en/latest/dictionary/index.html>`_. Choose one whose symbols are in IPA.
+
+A number between the word and its pronunciation is the weight of this pronunciation relative to the others.
 
 Capital letters are ignored, and words that are not in the dictionary are divided at apostrophes and hyphens: *l'homme* can be found as *l'* and *homme*.
 

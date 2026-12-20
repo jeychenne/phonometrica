@@ -1,0 +1,198 @@
+/***********************************************************************************************************************
+ *                                                                                                                     *
+ * Copyright (C) 2026 Julien Eychenne                                                                                  *
+ *                                                                                                                     *
+ * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
+ * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
+ * later version.                                                                                                      *
+ *                                                                                                                     *
+ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
+ * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more        *
+ * details.                                                                                                            *
+ *                                                                                                                     *
+ * You should have received a copy of the GNU General Public License along with this program. If not, see              *
+ * <http://www.gnu.org/licenses/>.                                                                                     *
+ *                                                                                                                     *
+ * Created: 20/12/2026                                                                                                 *
+ *                                                                                                                     *
+ * Purpose: see header.                                                                                                *
+ *                                                                                                                     *
+ **********************************************************************************************************************/
+
+#include <filesystem>
+#include <phon/application/bindings.hpp>
+#include <phon/application/plugin_resources.hpp>
+#include <phon/application/plugin_manager.hpp>
+#include <phon/application/settings.hpp>
+#include <phon/application/transcriber.hpp>
+#include <phon/error.hpp>
+#include <phon/list.hpp>
+#include <phon/runtime.hpp>
+#include <phon/table.hpp>
+#include <phon/utils/file_system.hpp>
+#include <phon/utils/print.hpp>
+
+namespace phonometrica {
+
+// Plugins that can be used, in the folders that the main window loads plugins from.
+static std::vector<PluginManager::Candidate> usable_plugins(Runtime &rt)
+{
+	std::vector<String> dirs = { filesystem::join(Settings::resources_directory(), "Plugins"), Settings::plugin_directory() };
+	auto plugins = PluginManager::find_candidates(rt, dirs, nullptr);
+	std::erase_if(plugins, [](auto &plugin) { return !Plugin::check_requirement(plugin.manifest).empty(); });
+	return plugins;
+}
+
+std::vector<InstalledDictionary> installed_dictionaries(Runtime &rt)
+{
+	std::vector<InstalledDictionary> result;
+	for (auto &plugin : usable_plugins(rt))
+	{
+		auto &m = plugin.manifest;
+		for (auto &d : m.dictionaries)
+		{
+			auto path = Plugin::dictionary_path(plugin.path, d);
+			if (filesystem::is_file(path))
+				result.push_back({d, path, m.name, m.version, plugin.path, m.repository});
+		}
+	}
+	return result;
+}
+
+std::vector<InstalledModel> installed_tagging_models(Runtime &rt)
+{
+	std::vector<InstalledModel> result;
+	for (auto &plugin : usable_plugins(rt))
+	{
+		auto &m = plugin.manifest;
+		for (auto &model : m.models)
+		{
+			if (model.type == "tagging")
+			{
+				auto path = filesystem::nativize(filesystem::join(Transcriber::model_directory(), model.file_name));
+				result.push_back({model, path, m.name, m.version, plugin.path, m.repository});
+			}
+		}
+	}
+	return result;
+}
+
+bool is_downloaded(const InstalledModel &model)
+{
+	std::error_code ec;
+	auto *path = reinterpret_cast<const char8_t *>(model.path.data());
+	auto size = std::filesystem::file_size(std::filesystem::path(path, path + model.path.size()), ec);
+	return !ec && int64_t(size) == model.info.size;
+}
+
+// The resource with the id `name_or_path`, or null if `name_or_path` is the path of a file. `what` names the kind of
+// resource in messages.
+template<class T>
+static const T *find_resource(const std::vector<T> &resources, const String &name_or_path, const char *what)
+{
+	const T *found = nullptr;
+	for (auto &r : resources)
+	{
+		if (!Plugin::same_id(r.info.id, name_or_path))
+			continue;
+		if (found)
+		{
+			throw error("The plugins \"%\" and \"%\" both have a % named \"%\": give the path of the file instead",
+			            found->plugin, r.plugin, what, name_or_path);
+		}
+		found = &r;
+	}
+	if (found || filesystem::is_file(name_or_path))
+		return found;
+
+	String names;
+	for (auto &r : resources)
+	{
+		if (!names.empty()) names.append(", ");
+		names.append(r.info.id);
+	}
+	throw error("No % named \"%\" is installed (%)", what, name_or_path,
+	            names.empty() ? String("there is none") : utils::format("installed: %", names));
+}
+
+String find_dictionary(Runtime &rt, const String &name_or_path)
+{
+	// A path never looks like an id, unless it is a file without an extension in the current folder.
+	if (!Plugin::is_valid_id(name_or_path))
+		return name_or_path;
+
+	auto dictionaries = installed_dictionaries(rt);
+	auto *d = find_resource(dictionaries, name_or_path, "dictionary");
+	return d ? d->path : name_or_path;
+}
+
+String find_tagging_model(Runtime &rt, const String &name_or_path)
+{
+	if (!Plugin::is_valid_id(name_or_path))
+		return name_or_path;
+
+	auto models = installed_tagging_models(rt);
+	auto *m = find_resource(models, name_or_path, "tagging model");
+	if (!m)
+		return name_or_path;
+	if (!is_downloaded(*m))
+	{
+		throw error("The file of the tagging model \"%\" has not been downloaded yet: select this model in Speech > Tag "
+		            "transcriptions, and click Download", m->info.id);
+	}
+	return m->path;
+}
+
+static void set(Table &table, const char *key, const String &value)
+{
+	table.set(Variant::make(String(key)), Variant::make(value));
+}
+
+// What scripts see of a resource.
+template<class T>
+static Table to_table(const InstalledResource<T> &r)
+{
+	Table t;
+	set(t, "id", r.info.id);
+	set(t, "name", r.info.name);
+	set(t, "description", r.info.description);
+	set(t, "path", r.path);
+	set(t, "language", r.info.language);
+	set(t, "license", r.info.license);
+	List citation;
+	for (auto &reference : r.info.citation) citation.append(Variant::make(reference));
+	t.set(Variant::make(String("citation")), Variant::make(citation));
+	set(t, "plugin", r.plugin);
+	set(t, "version", r.plugin_version);
+	return t;
+}
+
+void initialize_plugin_resource_natives(Runtime &rt)
+{
+	using namespace bindings;
+
+	// get_dictionaries(): the installed dictionaries, as a list of tables.
+	rt.add_function("get_dictionaries", [&rt](Isolate &iso) -> List {
+		return guarded(iso, [&]() -> List {
+			List result;
+			for (auto &d : installed_dictionaries(rt)) result.append(Variant::make(to_table(d)));
+			return result;
+		});
+	});
+
+	// get_tagging_models(): likewise; the path is empty if the file has not been downloaded.
+	rt.add_function("get_tagging_models", [&rt](Isolate &iso) -> List {
+		return guarded(iso, [&]() -> List {
+			List result;
+			for (auto &m : installed_tagging_models(rt))
+			{
+				auto t = to_table(m);
+				if (!is_downloaded(m)) set(t, "path", String());
+				result.append(Variant::make(t));
+			}
+			return result;
+		});
+	});
+}
+
+} // namespace phonometrica

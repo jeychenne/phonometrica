@@ -37,6 +37,8 @@
 
 namespace phonometrica {
 
+class DictionaryField;
+
 class AlignDialog final : public QDialog
 {
 	Q_OBJECT
@@ -76,7 +78,6 @@ private slots:
 
 	void onBrowseModel();
 	void onDownloadModel();
-	void onBrowseDictionary();
 	void onBrowsePhoneMap();
 	void onDictionaryChanged();
 	void onInputChanged();
@@ -108,8 +109,7 @@ private:
 	QComboBox *m_language_combo;               // espeak-ng language (data: code)
 	QLabel *m_language_hint;
 	QComboBox *m_word_labels_combo;            // phonemic input: orthographic layer for word labels
-	QLineEdit *m_dict_edit;
-	QPushButton *m_dict_button;
+	DictionaryField *m_dict_field;
 	QLineEdit *m_user_dict_edit;
 	QLineEdit *m_phone_map_edit;
 	QString m_auto_phone_map;                  // the phone map filled in for the current dictionary, if any

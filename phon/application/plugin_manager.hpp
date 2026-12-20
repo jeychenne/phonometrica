@@ -49,6 +49,20 @@ public:
 		std::function<void(const String &path, const String &name, const String &msg)> failed;
 	};
 
+	// A plugin found in a plugin folder, whose manifest could be read.
+	struct Candidate
+	{
+		String path;
+		Plugin::Manifest manifest;
+		size_t dir_index; // index of its folder in `dirs`
+	};
+
+	// The plugins in `dirs`, without loading them: folders starting with '.' and folders that hold an ignore.txt file are
+	// skipped, and a plugin replaces the one with the same id in an earlier folder. `failed` (may be null) receives the
+	// plugins whose manifest is invalid, or whose id is already taken in the same folder (see Callbacks::failed).
+	static std::vector<Candidate> find_candidates(Runtime &rt, const std::vector<String> &dirs,
+		const std::function<void(const String &path, const String &name, const String &msg)> &failed);
+
 	PluginManager(Runtime &rt, Callbacks callbacks);
 
 	// Unloads every plugin (running their finalize.phon).

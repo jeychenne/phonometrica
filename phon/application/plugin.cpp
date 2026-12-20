@@ -30,6 +30,9 @@
 #include <phon/utils/helpers.hpp>
 #include <phon/utils/version.hpp>
 #include <algorithm>
+#include <cctype>
+#include <string>
+#include <string_view>
 
 namespace phonometrica {
 
@@ -235,7 +238,136 @@ Plugin::Manifest Plugin::parse_manifest(const Variant &value, const String &fold
 		}
 	}
 
+	m.dictionaries = parse_dictionaries(table, m.name);
+	m.models = parse_models(table, m.name);
+
 	return m;
+}
+
+// The resources listed under `list_key` in description.phon ("dictionaries", "models"), with the keys that they share.
+// `what` names one of them in messages, and `parse` reads the keys that are specific to this kind of resource.
+template<class T, class Parse>
+static std::vector<T> parse_resources(const Table &manifest, const String &plugin, const char *list_key, const char *what, Parse parse)
+{
+	std::vector<T> result;
+	auto value = manifest.get(key(list_key));
+	if (value.is_null()) {
+		return result;
+	}
+	if (!value.is<List>()) {
+		throw error("Error in plugin %: \"%\" must be a list", plugin, list_key);
+	}
+	auto list = value.to<List>();
+	for (intptr_t i = 1; i <= list.size(); i++)
+	{
+		auto item = list.get(i);
+		if (!item.is<Table>()) {
+			throw error("Error in plugin %: the % in description.phon must be tables", plugin, list_key);
+		}
+		auto table = item.to<Table>();
+		T r;
+		r.id = string_field(table, "id", plugin);
+		if (!Plugin::is_valid_id(r.id)) {
+			throw error("Error in plugin %: a % in description.phon has the id \"%\" (use letters, digits, '-' "
+			            "and '_', starting with a letter)", plugin, what, r.id);
+		}
+		for (auto &other : result)
+		{
+			if (Plugin::same_id(other.id, r.id)) {
+				throw error("Error in plugin %: two % in description.phon have the id \"%\"", plugin, list_key, r.id);
+			}
+		}
+		r.name = string_field(table, "name", plugin);
+		if (r.name.empty()) r.name = r.id;
+		r.description = string_field(table, "description", plugin);
+		r.language = string_field(table, "language", plugin);
+		r.license = string_field(table, "license", plugin);
+
+		// One reference, or a list of them.
+		auto citation = table.get(key("citation"));
+		if (citation.is<String>())
+		{
+			r.citation.push_back(citation.to<String>());
+		}
+		else if (citation.is<List>())
+		{
+			auto references = citation.to<List>();
+			for (intptr_t j = 1; j <= references.size(); j++)
+			{
+				auto reference = references.get(j);
+				if (!reference.is<String>()) {
+					throw error("Error in plugin %: the \"citation\" list of % \"%\" must contain strings", plugin, what, r.id);
+				}
+				r.citation.push_back(reference.to<String>());
+			}
+		}
+		else if (!citation.is_null())
+		{
+			throw error("Error in plugin %: the \"citation\" of % \"%\" must be a string or a list of strings",
+			            plugin, what, r.id);
+		}
+		parse(table, r);
+		result.push_back(std::move(r));
+	}
+
+	return result;
+}
+
+std::vector<Plugin::Dictionary> Plugin::parse_dictionaries(const Table &manifest, const String &plugin)
+{
+	return parse_resources<Dictionary>(manifest, plugin, "dictionaries", "dictionary", [&](const Table &table, Dictionary &d) {
+		d.file = string_field(table, "file", plugin);
+		if (d.file.empty()) {
+			throw error("Error in plugin %: dictionary \"%\" in description.phon has no \"file\" key", plugin, d.id);
+		}
+		if (d.file.starts_with("/") || d.file.contains("..") || d.file.contains("\\") || d.file.contains(":")) {
+			throw error("Error in plugin %: the file of dictionary \"%\" must be a path in the folder Dictionaries, with "
+			            "forward slashes", plugin, d.id);
+		}
+	});
+}
+
+std::vector<Plugin::Model> Plugin::parse_models(const Table &manifest, const String &plugin)
+{
+	return parse_resources<Model>(manifest, plugin, "models", "model", [&](const Table &table, Model &m) {
+		m.type = string_field(table, "type", plugin);
+		if (m.type.empty()) {
+			throw error("Error in plugin %: model \"%\" in description.phon has no \"type\" key", plugin, m.id);
+		}
+
+		// The address gives the name of the file, which must be a plain one: the file is written to the folder of the
+		// models.
+		m.url = string_field(table, "url", plugin);
+		std::string url(m.url.data(), size_t(m.url.size()));
+		auto name = url.substr(url.rfind('/') + 1);
+		bool plain = !name.empty() && name[0] != '.' && std::all_of(name.begin(), name.end(), [](unsigned char c) {
+			return c < 128 && (std::isalnum(c) || c == '-' || c == '_' || c == '.');
+		});
+		if (!url.starts_with("https://") || !plain || !name.ends_with(".gguf")) {
+			throw error("Error in plugin %: the \"url\" of model \"%\" must be the https address of a .gguf file", plugin, m.id);
+		}
+		m.file_name = String(name.c_str());
+
+		// Without them, an incomplete or altered file could not be recognized.
+		auto size = table.get(key("size"));
+		if (!size.is<intptr_t>() || size.to<intptr_t>() <= 0) {
+			throw error("Error in plugin %: the \"size\" of model \"%\" must be the number of bytes of the file", plugin, m.id);
+		}
+		m.size = int64_t(size.to<intptr_t>());
+		auto digest = string_field(table, "sha256", plugin).to_lower();
+		std::string_view hex(digest.data(), size_t(digest.size()));
+		if (hex.size() != 64 || hex.find_first_not_of("0123456789abcdef") != std::string_view::npos) {
+			throw error("Error in plugin %: the \"sha256\" of model \"%\" must be the checksum of the file (64 hexadecimal "
+			            "digits)", plugin, m.id);
+		}
+		m.sha256 = digest;
+	});
+}
+
+String Plugin::dictionary_path(const String &plugin_path, const Dictionary &dictionary)
+{
+	// `file` is written with forward slashes on every system.
+	return filesystem::nativize(filesystem::join(filesystem::join(plugin_path, "Dictionaries"), dictionary.file));
 }
 
 String Plugin::check_requirement(const Manifest &manifest)
@@ -280,6 +412,14 @@ Plugin::Plugin(Runtime &rt, String path, Manifest manifest) :
 		auto file = target_path(action);
 		if (!filesystem::is_file(file)) {
 			throw error("Error in plugin %: cannot find file \"%\"", label(), file);
+		}
+	}
+
+	for (auto &dictionary : m_manifest.dictionaries)
+	{
+		auto file = dictionary_path(m_path, dictionary);
+		if (!filesystem::is_file(file)) {
+			throw error("Error in plugin %: cannot find dictionary \"%\"", label(), file);
 		}
 	}
 

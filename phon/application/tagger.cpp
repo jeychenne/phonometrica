@@ -25,6 +25,7 @@
 #include <phon/error.hpp>
 #include <phon/application/script_layers.hpp>
 #include <phon/application/annotation.hpp>
+#include <phon/application/plugin_resources.hpp>
 #include <phon/application/bindings.hpp>
 #include <phon/application/pronunciation.hpp>
 #include <phon/application/tagger.hpp>
@@ -503,7 +504,7 @@ void Tagger::initialize(Runtime &rt)
 {
 	using namespace bindings;
 
-	auto parse = [](Isolate &iso, const Table &tab) -> Options {
+	auto parse = [&rt](Isolate &iso, const Table &tab) -> Options {
 		Options o = saved_options();
 		List keys = tab.keys();
 		for (intptr_t n = 1; n <= keys.size(); n++)
@@ -513,7 +514,7 @@ void Tagger::initialize(Runtime &rt)
 			try { key = k.to<String>(); }
 			catch (std::exception &) { iso.raise(String("[Type error] tag_layer options: keys must be strings"), 0); }
 			Variant v = tab.get(k);
-			if      (key == "model")          o.model_path = v.to<String>();
+			if      (key == "model")          o.model_path = guarded(iso, [&] { return find_tagging_model(rt, v.to<String>()); });
 			else if (key == "pos")            o.pos = v.to<bool>();
 			else if (key == "lemma")          o.lemma = v.to<bool>();
 			else if (key == "features")       o.features = v.to<bool>();
