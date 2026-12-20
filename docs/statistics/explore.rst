@@ -176,6 +176,6 @@ Customization and export
 **Customize…** allows you to change the title, the labels and the range of the axes, and the number of panels per row. These
 settings are kept when you change the variables, but not when you choose another type of plot.
 
-**Save as** exports the plot as a PNG, PDF or SVG file. PDF and SVG are recommended for publications. **Copy as script**, in the
+**Save as** exports the plot as a PDF, SVG, PNG or TIFF file (see :ref:`figure-formats`). **Copy as script**, in the
 same menu, copies a script that draws the same plot, which you can adapt, for example to create one figure per speaker (see
 :ref:`plotting`). **Detach** displays the plot in a separate window.

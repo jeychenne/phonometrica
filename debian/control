@@ -20,7 +20,7 @@ Rules-Requires-Root: no
 
 Package: phonometrica
 Architecture: amd64
-Depends: ${shlibs:Depends}, ${misc:Depends}
+Depends: ${shlibs:Depends}, ${misc:Depends}, qt6-image-formats-plugins
 Recommends: qt6-wayland, qt6-gtk-platformtheme
 Description: Phonetic corpus annotation and analysis
  Phonometrica is an open-source tool for the annotation and analysis

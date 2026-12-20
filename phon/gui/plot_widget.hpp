@@ -32,6 +32,7 @@
 #include <QPolygonF>
 #include <functional>
 #include <phon/gui/eda_loess.hpp>
+#include <phon/gui/figure_export.hpp>
 
 namespace phonometrica {
 
@@ -686,13 +687,9 @@ public:
 	void showMessage(const QString &text);
 	QString message() const { return m_message; }
 
-	void savePNG(const QString &path);
-	void savePDF(const QString &path);
-	void saveSVG(const QString &path);
-
-	/// Draw the plot on `painter` over a w × h area (in the painter's logical units), with the white background
-	/// of exported figures whatever the interface theme. For figures written by scripts.
-	void renderForExport(QPainter &painter, int w, int h);
+	/// The plot as a figure that can be saved (see figure_export.hpp), in the size of the widget or in the given size,
+	/// with a white background whatever the interface theme. Empty if there is no plot. It must not outlive the widget.
+	Figure figure(QSizeF size = QSizeF());
 
 	QSize sizeHint() const override { return {500, 400}; }
 
@@ -1009,7 +1006,7 @@ private:
 
 	// Click-to-source hit cache. Populated during rebuildCache (which sets
 	// m_collect_hits true around the renderPlot call); never populated by
-	// export paths (savePNG/PDF/SVG) since they render at different scales.
+	// export path (figure()) since they render at different scales.
 	// Mouse handlers gate on m_cache_valid before consulting the cache.
 	std::vector<HitTarget> m_hit_targets;
 	bool m_collect_hits = false;

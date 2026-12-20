@@ -375,7 +375,7 @@ static std::vector<PlotText> plotTexts(const ExploreSpec &spec, const DataTable 
 	plot.resize(size);
 	ExplorePlotter(spec, data).render(&plot);
 	QTemporaryDir dir;
-	plot.saveSVG(dir.filePath("plot.svg"));
+	saveFigure(dir.filePath("plot.svg"), plot.figure());
 	QFile file(dir.filePath("plot.svg"));
 	if (!file.open(QIODevice::ReadOnly)) return {};
 	QXmlStreamReader xml(&file);

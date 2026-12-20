@@ -21,19 +21,14 @@
 
 #include <cmath>
 #include <memory>
-#include <QImage>
-#include <QImageWriter>
-#include <QPainter>
-#include <QPdfWriter>
 #include <QSet>
-#include <QSvgGenerator>
 #include <phon/application/analysis.hpp>
 #include <phon/application/bindings.hpp>
 #include <phon/analysis/formula.hpp>
 #include <phon/engine/types/table.hpp>
 #include <phon/gui/analysis_view.hpp>
 #include <phon/gui/plot_script.hpp>
-#include <phon/gui/signal_figure.hpp>
+#include <phon/gui/figure_export.hpp>
 #include <phon/gui/theme/plot_palette.hpp>
 
 namespace phonometrica {
@@ -871,8 +866,9 @@ void exportPlot(Isolate &iso, const ScriptPlot &plot, const String &path, const 
 	};
 	FigureFormat format;
 	const QString qpath = qstr(path);
-	if (!figureFormatFromPath(qpath, format) || !availableFigureFormats().contains(format))
-		efail(QStringLiteral("unsupported file type for \"%1\" (use .pdf, .svg, .png or .tiff)").arg(qpath));
+	QString error;
+	if (!figureFormatFromPath(qpath, format, &error))
+		efail(error);
 
 	double width_cm = 16, height_cm = 10;
 	int dpi = 300;
@@ -907,7 +903,6 @@ void exportPlot(Isolate &iso, const ScriptPlot &plot, const String &path, const 
 		}
 	}
 
-	QString error;
 	auto drawn = DrawnPlot::draw(plot, error);
 	if (!error.isEmpty())
 		iso.raise(pstr(QStringLiteral("[Runtime error] export_figure: ") + error), 0);
@@ -915,67 +910,10 @@ void exportPlot(Isolate &iso, const ScriptPlot &plot, const String &path, const 
 	if (title_given) w->setTitle(title);
 
 	// The plot is laid out in points: a 16 cm wide figure is 454 units wide, and the plot's text (11 units) is 11 pt.
-	const int wpt = int(std::lround(width_cm / 2.54 * 72));
-	const int hpt = int(std::lround(height_cm / 2.54 * 72));
-	bool ok = false;
-	switch (format)
-	{
-	case FigureFormat::Pdf:
-	{
-		QPdfWriter writer(qpath);
-		writer.setCreator(QStringLiteral("Phonometrica"));
-		writer.setTitle(w->title());
-		writer.setResolution(1200);
-		writer.setPageSize(QPageSize(QSizeF(wpt, hpt), QPageSize::Point, QString(), QPageSize::ExactMatch));
-		writer.setPageMargins(QMarginsF(0, 0, 0, 0));
-		QPainter p;
-		if (p.begin(&writer))
-		{
-			p.scale(writer.resolution() / 72.0, writer.resolution() / 72.0);
-			w->renderForExport(p, wpt, hpt);
-			ok = p.end();
-		}
-		break;
-	}
-	case FigureFormat::Svg:
-	{
-		QSvgGenerator svg;
-		svg.setFileName(qpath);
-		svg.setSize(QSize(wpt, hpt));
-		svg.setViewBox(QRect(0, 0, wpt, hpt));
-		svg.setTitle(w->title());
-		QPainter p;
-		if (p.begin(&svg))
-		{
-			w->renderForExport(p, wpt, hpt);
-			ok = p.end();
-		}
-		break;
-	}
-	case FigureFormat::Png:
-	case FigureFormat::Tiff:
-	{
-		const double scale = dpi / 72.0;
-		QImage image(QSize(int(std::lround(wpt * scale)), int(std::lround(hpt * scale))), QImage::Format_ARGB32);
-		image.setDevicePixelRatio(scale);
-		image.setDotsPerMeterX(int(std::lround(dpi / 0.0254)));
-		image.setDotsPerMeterY(int(std::lround(dpi / 0.0254)));
-		image.fill(plotPalette(false).background);   // exported figures are on white, whatever the theme
-		{
-			QPainter p(&image);
-			p.setRenderHint(QPainter::Antialiasing);
-			w->renderForExport(p, wpt, hpt);
-		}
-		QImageWriter writer(qpath, format == FigureFormat::Png ? "png" : "tiff");
-		if (format == FigureFormat::Tiff) writer.setCompression(1);   // LZW
-		ok = writer.write(image);
-		if (!ok) error = writer.errorString();
-		break;
-	}
-	}
-	if (!ok)
-		iso.raise(pstr(QStringLiteral("[Runtime error] export_figure: could not write %1%2")
-		                   .arg(qpath, error.isEmpty() ? QString() : QStringLiteral(": ") + error)), 0);
+	auto figure = w->figure(QSizeF(std::round(width_cm / 2.54 * 72), std::round(height_cm / 2.54 * 72)));
+	figure.dpi = dpi;
+	if (!saveFigure(qpath, figure, &error))
+		iso.raise(pstr(QStringLiteral("[Runtime error] export_figure: ") + error), 0);
 }
 
 

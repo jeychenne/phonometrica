@@ -28,10 +28,6 @@
 #include <QFontMetrics>
 #include <QMenu>
 #include <QToolButton>
-#include <phon/gui/file_dialog.hpp>
-#include <QMessageBox>
-#include <QSvgGenerator>
-#include <QPrinter>
 #include <phon/gui/spectrum_view.hpp>
 #include <phon/gui/theme/theme.hpp>
 #include <phon/gui/theme/toolbar_kit.hpp>
@@ -83,9 +79,7 @@ SpectrumView::SpectrumView(const Handle<Spectrum> &spectrum, SpectrumDisplayMode
 	ToolbarKit::setupViewToolbar(m_toolbar);
 
 	auto *save_menu = new QMenu(this);
-	save_menu->addAction(tr("Save as PNG..."), this, &SpectrumView::onSavePNG);
-	save_menu->addAction(tr("Save as PDF..."), this, &SpectrumView::onSavePDF);
-	save_menu->addAction(tr("Save as SVG..."), this, &SpectrumView::onSaveSVG);
+	addSaveFigureActions(save_menu, this, tr("Save spectrum"), QStringLiteral("spectrum"), [this]() { return figure(); });
 
 	auto *save_action = new QAction(Theme::icon(":/icons/save.svg"), tr("Save as..."), this);
 	save_action->setMenu(save_menu);
@@ -501,95 +495,16 @@ void SpectrumView::leaveEvent(QEvent *)
 //  Export
 // ─────────────────────────────────────────────────
 
-void SpectrumView::onSavePNG()
+Figure SpectrumView::figure()
 {
-	QString path = getSaveFileName(this,
-		tr("Save spectrum as PNG"), tr("PNG image (*.png)"));
-	if (path.isEmpty()) return;
-
-	// Export at 2× resolution using the device-pixel-ratio pattern:
-	// the pixmap has twice as many physical pixels, but the painter
-	// operates in logical coordinates so text and margins scale correctly.
-	const int scale = 2;
-	int w = width();
-	int h = height() - m_toolbar->height() - m_status->height();
-
-	QPixmap pixmap(QSize(w, h) * scale);
-	pixmap.setDevicePixelRatio(scale);
-	pixmap.fill(BG_COLOR);
-	QPainter painter(&pixmap);
-	renderPlot(painter, w, h);
-	painter.end();
-
-	if (!pixmap.save(path, "PNG"))
-		QMessageBox::critical(this, tr("Export error"), tr("Could not save PNG file."));
-}
-
-void SpectrumView::onSavePDF()
-{
-	QString path = getSaveFileName(this,
-		tr("Save spectrum as PDF"), tr("PDF document (*.pdf)"));
-	if (path.isEmpty()) return;
-
-	int w = width();
-	int h = height() - m_toolbar->height() - m_status->height();
-
-	QPrinter printer(QPrinter::HighResolution);
-	printer.setOutputFormat(QPrinter::PdfFormat);
-	printer.setOutputFileName(path);
-
-	// Set page size to match the plot aspect ratio.
-	QPageSize pageSize(QSizeF(w, h), QPageSize::Point);
-	printer.setPageSize(pageSize);
-	printer.setPageMargins(QMarginsF(0, 0, 0, 0));
-
-	QPainter painter(&printer);
-
-	// Scale from printer resolution to our logical coordinates.
-	double sx = printer.width() / double(w);
-	double sy = printer.height() / double(h);
-	double scale = std::min(sx, sy);
-	painter.scale(scale, scale);
-
-	renderPlot(painter, w, h);
-	painter.end();
-}
-
-void SpectrumView::onSaveSVG()
-{
-	QString path = getSaveFileName(this,
-		tr("Save spectrum as SVG"), tr("SVG image (*.svg)"));
-	if (path.isEmpty()) return;
-
-	int w = width();
-	int h = height() - m_toolbar->height() - m_status->height();
-
-	QSvgGenerator svg;
-	svg.setFileName(path);
-	svg.setSize(QSize(w, h));
-	svg.setViewBox(QRect(0, 0, w, h));
-	svg.setTitle(tr("Spectral slice"));
-
-	// Build a description that reflects the display mode.
-	QString desc;
-	switch (m_mode) {
-		case SpectrumDisplayMode::FFT:
-			desc = tr("FFT spectrum (%1 – %2 s)");
-			break;
-		case SpectrumDisplayMode::LPC:
-			desc = tr("LPC spectrum (%1 – %2 s)");
-			break;
-		case SpectrumDisplayMode::Both:
-			desc = tr("FFT + LPC spectrum (%1 – %2 s)");
-			break;
-	}
-	svg.setDescription(desc
-		.arg(m_spectrum->start_time(), 0, 'f', 4)
-		.arg(m_spectrum->end_time(), 0, 'f', 4));
-
-	QPainter painter(&svg);
-	renderPlot(painter, w, h);
-	painter.end();
+	Figure figure;
+	const int w = width();
+	const int h = height() - m_toolbar->height() - m_status->height();
+	figure.size = QSizeF(w, h);
+	figure.title = windowTitle();
+	figure.background = BG_COLOR;
+	figure.paint = [this, w, h](QPainter &painter) { renderPlot(painter, w, h); };
+	return figure;
 }
 
 } // namespace phonometrica

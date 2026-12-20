@@ -157,19 +157,10 @@ private slots:
 	void onEdaPlotTypeChanged();
 	void onCustomizeEda();
 	void onRefreshEdaPlot();
-	void onExportEdaPNG();
-	void onExportEdaPDF();
-	void onExportEdaSVG();
 	void onDetachEdaPlot();
 	void onReattachEdaPlot();
-	void onExportDiagPNG();
-	void onExportDiagPDF();
-	void onExportDiagSVG();
 	void onDetachDiagPlot();
 	void onReattachDiagPlot();
-	void onExportEffectsPNG();
-	void onExportEffectsPDF();
-	void onExportEffectsSVG();
 	void onDetachEffectsPlot();
 	void onReattachEffectsPlot();
 	void onPostHocChanged();
@@ -362,13 +353,8 @@ private:
 		QWidget     *float_window  = nullptr;  // populated when detached
 		QLabel      *placeholder   = nullptr;  // shown in home tab while detached
 		QString      placeholder_text;         // localised placeholder message
-		// Save callbacks for the floating window's Save… menu. Each
-		// bound to the corresponding per-format slot (PNG / PDF / SVG)
-		// of the parent panel so the float window's exports go through
-		// exactly the same paths as the home toolbar.
-		std::function<void()> save_png;
-		std::function<void()> save_pdf;
-		std::function<void()> save_svg;
+		// Adds the actions that save the plot to a menu: that of the home toolbar and that of the floating window.
+		std::function<void(QMenu *)> add_save_actions;
 	};
 
 	void detachPlot(DetachablePlot &dp);

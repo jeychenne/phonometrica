@@ -31,8 +31,6 @@
 #include <phon/analysis/prior.hpp>
 #include <phon/analysis/predict.hpp>
 #include <phon/gui/model_report.hpp>
-#include <phon/gui/theme/plot_palette.hpp>
-#include <phon/gui/theme/theme.hpp>
 
 namespace phonometrica {
 
@@ -292,11 +290,6 @@ std::vector<double> niceTicks(double lo, double hi)
 	return ticks;
 }
 
-QColor groupColor(int i)
-{
-	return plotPalette(Theme::isDark()).groups[size_t(i) % 10];
-}
-
 // ── Formulas ───────────────────────────────────────────────────────────────────
 
 struct SplitFormula
@@ -495,7 +488,7 @@ std::vector<ReportBlockPtr> buildModelReport(const stats::Model &m, const QStrin
 	// ── Headline numbers ──
 	std::vector<TilesBlock::Tile> tiles;
 	const QString resp = response(m);
-	const QColor accent = Theme::color(ThemeRole::Accent), pitch = Theme::color(ThemeRole::Pitch);
+	const ReportColor accent = ThemeRole::Accent, pitch = ThemeRole::Pitch;
 	if (m.has_random_effects())
 	{
 		if (std::isfinite(options.r2_marginal))
@@ -830,7 +823,7 @@ std::vector<ReportBlockPtr> buildModelReport(const stats::Model &m, const QStrin
 				QString term = qs(re.term_names[t]);
 				item.name = re.term_names.size() > 1 ? group + QStringLiteral(" · ") + (term == QLatin1String("Intercept") ? tr("intercept") : term) : group;
 				item.detail = t == 0 ? tr("%1 levels").arg(integer(re.nlevels)) : QString();
-				item.color = groupColor(colour++);
+				item.color = ReportColor::group(colour++);
 				if (shares && total > 0)
 				{
 					item.share = var / total;
@@ -865,7 +858,7 @@ std::vector<ReportBlockPtr> buildModelReport(const stats::Model &m, const QStrin
 			ShareBlock::Item item;
 			item.name = tr("Residual");
 			item.detail = tr("within groups");
-			item.color = Theme::color(ThemeRole::Raised2);
+			item.color = ThemeRole::Raised2;
 			if (shares && total > 0)
 			{
 				item.share = m.rse * m.rse / total;
@@ -1201,7 +1194,7 @@ std::vector<ReportBlockPtr> buildComparisonReport(const std::vector<const stats:
 		double maxd = 0;
 		for (int i : by_aic) maxd = std::max(maxd, aic[i] - aic[best]);
 		const double bic_best = bic[best_bic];
-		const QColor accent = Theme::color(ThemeRole::Accent), ok = Theme::color(ThemeRole::Ok);
+		const ReportColor accent = ThemeRole::Accent, ok = ThemeRole::Ok;
 		std::vector<TableBlock::Row> rows;
 		for (int i : by_aic)
 		{
@@ -1330,7 +1323,7 @@ std::vector<ReportBlockPtr> buildBayesianComparisonReport(const std::vector<cons
 			                tr("Log Bayes factor of the best model against this one. It depends on the priors of the terms that differ.")});
 		double maxd = 0;
 		for (int i : order) maxd = std::max(maxd, delta[i]);
-		const QColor accent = Theme::color(ThemeRole::Accent);
+		const ReportColor accent = ThemeRole::Accent;
 		std::vector<TableBlock::Row> rows;
 		for (int i : order)
 		{

@@ -31,6 +31,7 @@
 #include <phon/application/sound.hpp>
 #include <phon/application/annotation.hpp>
 #include <phon/application/signal_analysis.hpp>
+#include <phon/gui/figure_export.hpp>
 
 class QPainter;
 class QMimeData;
@@ -86,14 +87,6 @@ struct FigureLayer
 	intptr_t index = 0;  // 0-based index of the annotation layer
 	bool visible = true;
 	bool project = true; // draw its anchors across the signal panels
-};
-
-enum class FigureFormat
-{
-	Pdf,
-	Svg,
-	Png,
-	Tiff
 };
 
 struct SignalFigureSpec
@@ -237,13 +230,8 @@ bool sameFigureData(const SignalFigureSpec &a, const SignalFigureSpec &b, bool r
 // which is spec.widthPt() × spec.heightPt().
 void renderSignalFigure(QPainter &painter, const SignalFigureSpec &spec, const SignalFigureData &data);
 
-// Formats this Qt build can write, and the one an extension stands for.
-QList<FigureFormat> availableFigureFormats();
-QString figureFormatFilter(FigureFormat format); // e.g. "PDF document (*.pdf)"
-bool figureFormatFromPath(const QString &path, FigureFormat &format);
-
-bool saveSignalFigure(const QString &path, FigureFormat format, const SignalFigureSpec &spec,
-                      const SignalFigureData &data, QString *error);
+// The figure as something that can be saved (see figure_export.hpp). It refers to `spec` and `data`.
+Figure signalFigure(const SignalFigureSpec &spec, const SignalFigureData &data);
 
 // The figure as a raster image (at spec.dpi) and as SVG, for the clipboard.
 QMimeData *signalFigureMimeData(const SignalFigureSpec &spec, const SignalFigureData &data);

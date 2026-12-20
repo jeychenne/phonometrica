@@ -115,6 +115,15 @@ static bool saveTextFile(QWidget *parent, const QString &title, const QString &p
 }
 
 // "Name (unit)", or the name alone when there is no unit.
+// Copy a report as it would be saved (in light colours), at the resolution of the screen.
+static void copyReportImage(const ReportView *report)
+{
+	auto figure = report->figure();
+	if (figure.isEmpty()) return;
+	figure.dpi = int(std::lround(96 * report->devicePixelRatioF()));
+	QApplication::clipboard()->setImage(figureImage(figure));
+}
+
 static QString withUnit(const QString &name, const QString &unit)
 {
 	return unit.isEmpty() ? name : QStringLiteral("%1 (%2)").arg(name, unit);
@@ -458,9 +467,7 @@ void AnalysisView::setupUi()
 			if (!t.isEmpty()) QApplication::clipboard()->setText(t);
 		});
 		connect(copy_image, &QAction::triggered, this, [this, report]() {
-			auto *r = report();
-			QImage image = r->render(r->viewport()->width(), devicePixelRatioF());
-			if (!image.isNull()) QApplication::clipboard()->setImage(image);
+			copyReportImage(report());
 		});
 		ToolbarKit::addMenuButton(bar, QStringLiteral(":/icons/clipboard-copy.svg"), tr("Copy"),
 		                          summary ? tr("Copy the summary of the selected model") : tr("Copy the comparison"), copy_menu);
@@ -468,7 +475,10 @@ void AnalysisView::setupUi()
 		auto *save_menu = new QMenu(this);
 		auto *save_text = save_menu->addAction(Theme::icon(QStringLiteral(":/icons/file-text.svg")), tr("As text…"));
 		QAction *save_latex = summary ? save_menu->addAction(Theme::icon(QStringLiteral(":/icons/tex.svg")), tr("As LaTeX table…")) : nullptr;
-		auto *save_image = save_menu->addAction(Theme::icon(QStringLiteral(":/icons/layers.svg")), tr("As image (PNG)…"));
+		save_menu->addSeparator();
+		addSaveFigureActions(save_menu, this, summary ? tr("Save summary") : tr("Save comparison"),
+		                     summary ? QStringLiteral("summary") : QStringLiteral("comparison"),
+		                     [report]() { return report()->figure(); });
 		if (summary)
 		{
 			connect(save_text, &QAction::triggered, this, &AnalysisView::onSaveSummaryText);
@@ -484,13 +494,6 @@ void AnalysisView::setupUi()
 				saveTextFile(this, tr("Save comparison"), path, t.toUtf8());
 			});
 		}
-		connect(save_image, &QAction::triggered, this, [this, report, summary]() {
-			QString path = getSaveFileName(this, summary ? tr("Save summary as image") : tr("Save comparison as image"),
-			                               tr("PNG image (*.png)"), summary ? QStringLiteral("summary.png") : QStringLiteral("comparison.png"));
-			if (path.isEmpty()) return;
-			auto *r = report();
-			r->render(r->viewport()->width(), 2.0).save(path, "PNG");
-		});
 		ToolbarKit::addMenuButton(bar, QStringLiteral(":/icons/save.svg"), tr("Save as"),
 		                          summary ? tr("Save the summary of the selected model to a file") : tr("Save the comparison to a file"),
 		                          save_menu);
@@ -1277,8 +1280,7 @@ void AnalysisView::setupUi()
 		connect(copy_text, &QAction::triggered, this, &AnalysisView::onExportPostHoc);
 		connect(copy_latex, &QAction::triggered, this, &AnalysisView::onExportPostHocLatex);
 		connect(copy_image, &QAction::triggered, this, [this]() {
-			QImage image = m_posthoc_report->render(m_posthoc_report->viewport()->width(), devicePixelRatioF());
-			if (!image.isNull()) QApplication::clipboard()->setImage(image);
+			copyReportImage(m_posthoc_report);
 		});
 		ToolbarKit::addMenuButton(posthoc_toolbar, QStringLiteral(":/icons/clipboard-copy.svg"), tr("Copy"),
 		                          tr("Copy the post-hoc results"), copy_menu);
@@ -1286,7 +1288,9 @@ void AnalysisView::setupUi()
 		auto *save_menu = new QMenu(this);
 		auto *save_text = save_menu->addAction(Theme::icon(QStringLiteral(":/icons/file-text.svg")), tr("As text…"));
 		auto *save_latex = save_menu->addAction(Theme::icon(QStringLiteral(":/icons/tex.svg")), tr("As LaTeX tables…"));
-		auto *save_image = save_menu->addAction(Theme::icon(QStringLiteral(":/icons/layers.svg")), tr("As image (PNG)…"));
+		save_menu->addSeparator();
+		addSaveFigureActions(save_menu, this, tr("Save post-hoc results"), QStringLiteral("posthoc"),
+		                     [this]() { return m_posthoc_report->figure(); });
 		auto save = [this](const QString &title, const QString &filter, const QString &name, const QString &content) {
 			if (content.isEmpty()) return;
 			QString path = getSaveFileName(this, title, filter, name);
@@ -1298,13 +1302,6 @@ void AnalysisView::setupUi()
 		});
 		connect(save_latex, &QAction::triggered, this, [this, save]() {
 			save(tr("Save post-hoc results as LaTeX"), tr("LaTeX file (*.tex)"), QStringLiteral("posthoc.tex"), postHocLatex());
-		});
-		connect(save_image, &QAction::triggered, this, [this]() {
-			if (m_posthoc_emm_table->rowCount() == 0) return;
-			QString path = getSaveFileName(this, tr("Save post-hoc results as image"), tr("PNG image (*.png)"),
-			                               QStringLiteral("posthoc.png"));
-			if (path.isEmpty()) return;
-			m_posthoc_report->render(m_posthoc_report->viewport()->width(), 2.0).save(path, "PNG");
 		});
 		ToolbarKit::addMenuButton(posthoc_toolbar, QStringLiteral(":/icons/save.svg"), tr("Save as"),
 		                          tr("Save the post-hoc results to a file"), save_menu);
@@ -1431,15 +1428,16 @@ void AnalysisView::setupUi()
 	ToolbarKit::addSpacer(diag_toolbar);
 
 	// Save as ▾ and Detach, on the right.
+	m_diag_detach.add_save_actions = [this](QMenu *menu) {
+		addSaveFigureActions(menu, this, tr("Save plot"), QStringLiteral("diagnostics"), [this]() { return m_plot->figure(); });
+	};
 	auto *diag_save_menu = new QMenu(this);
-	diag_save_menu->addAction(Theme::icon(QStringLiteral(":/icons/layers.svg")), tr("As PNG image…"), this, &AnalysisView::onExportDiagPNG);
-	diag_save_menu->addAction(Theme::icon(QStringLiteral(":/icons/file-text.svg")), tr("As PDF…"), this, &AnalysisView::onExportDiagPDF);
-	diag_save_menu->addAction(Theme::icon(QStringLiteral(":/icons/layers.svg")), tr("As SVG…"), this, &AnalysisView::onExportDiagSVG);
+	m_diag_detach.add_save_actions(diag_save_menu);
 	diag_save_menu->addSeparator();
 	diag_save_menu->addAction(Theme::icon(QStringLiteral(":/icons/code.svg")), tr("Copy as script"), this,
 	                          [this]() { copyPlotScript(Page::Diagnostics); });
 	ToolbarKit::addMenuButton(diag_toolbar, QStringLiteral(":/icons/save.svg"), tr("Save as"),
-	                          tr("Save the plot as PNG, PDF, or SVG, or copy the script that draws it"), diag_save_menu);
+	                          tr("Save the plot as PDF, SVG, PNG or TIFF, or copy the script that draws it"), diag_save_menu);
 	auto *diag_detach_action = new QAction(Theme::icon(":/icons/maximize.svg"), tr("Detach"), this);
 	diag_detach_action->setToolTip(tr("Open the plot in a resizable window"));
 	ToolbarKit::addTextToggle(diag_toolbar, diag_detach_action);
@@ -1529,9 +1527,6 @@ void AnalysisView::setupUi()
 	m_diag_detach.detach_action = diag_detach_action;
 	m_diag_detach.placeholder_text = tr(
 	    "Plot detached — close the floating window or click Reattach to return it here.");
-	m_diag_detach.save_png = [this]() { onExportDiagPNG(); };
-	m_diag_detach.save_pdf = [this]() { onExportDiagPDF(); };
-	m_diag_detach.save_svg = [this]() { onExportDiagSVG(); };
 
 	m_diag_tab = diag_widget;
 	m_right_tabs->addTab(diag_widget, tr("Diagnostics"));
@@ -1573,15 +1568,16 @@ void AnalysisView::setupUi()
 	}
 	ToolbarKit::addSpacer(effects_toolbar);
 
+	m_effects_detach.add_save_actions = [this](QMenu *menu) {
+		addSaveFigureActions(menu, this, tr("Save plot"), QStringLiteral("effects"), [this]() { return m_effects_plot->figure(); });
+	};
 	auto *effects_save_menu = new QMenu(this);
-	effects_save_menu->addAction(Theme::icon(QStringLiteral(":/icons/layers.svg")), tr("As PNG image…"), this, &AnalysisView::onExportEffectsPNG);
-	effects_save_menu->addAction(Theme::icon(QStringLiteral(":/icons/file-text.svg")), tr("As PDF…"), this, &AnalysisView::onExportEffectsPDF);
-	effects_save_menu->addAction(Theme::icon(QStringLiteral(":/icons/layers.svg")), tr("As SVG…"), this, &AnalysisView::onExportEffectsSVG);
+	m_effects_detach.add_save_actions(effects_save_menu);
 	effects_save_menu->addSeparator();
 	effects_save_menu->addAction(Theme::icon(QStringLiteral(":/icons/code.svg")), tr("Copy as script"), this,
 	                             [this]() { copyPlotScript(Page::Effects); });
 	ToolbarKit::addMenuButton(effects_toolbar, QStringLiteral(":/icons/save.svg"), tr("Save as"),
-	                          tr("Save the plot as PNG, PDF, or SVG, or copy the script that draws it"), effects_save_menu);
+	                          tr("Save the plot as PDF, SVG, PNG or TIFF, or copy the script that draws it"), effects_save_menu);
 	auto *effects_detach_action = new QAction(Theme::icon(":/icons/maximize.svg"), tr("Detach"), this);
 	effects_detach_action->setToolTip(tr("Open the plot in a resizable window"));
 	ToolbarKit::addTextToggle(effects_toolbar, effects_detach_action);
@@ -1704,9 +1700,6 @@ void AnalysisView::setupUi()
 	m_effects_detach.detach_action = effects_detach_action;
 	m_effects_detach.placeholder_text = tr(
 	    "Plot detached — close the floating window or click Reattach to return it here.");
-	m_effects_detach.save_png = [this]() { onExportEffectsPNG(); };
-	m_effects_detach.save_pdf = [this]() { onExportEffectsPDF(); };
-	m_effects_detach.save_svg = [this]() { onExportEffectsSVG(); };
 
 	m_effects_tab = effects_widget;
 	m_right_tabs->addTab(effects_widget, tr("Effects"));
@@ -1752,17 +1745,19 @@ void AnalysisView::setupUi()
 
 	ToolbarKit::addSpacer(eda_toolbar);
 
+	m_eda_detach.add_save_actions = [this](QMenu *menu) {
+		addSaveFigureActions(menu, this, tr("Save plot"), QStringLiteral("plot"), [this]() { return m_eda_plot->figure(); },
+		                     tr("Plot as %1…"));
+	};
 	auto *eda_save_menu = new QMenu(this);
-	eda_save_menu->addAction(Theme::icon(QStringLiteral(":/icons/layers.svg")), tr("Plot as PNG image…"), this, &AnalysisView::onExportEdaPNG);
-	eda_save_menu->addAction(Theme::icon(QStringLiteral(":/icons/file-text.svg")), tr("Plot as PDF…"), this, &AnalysisView::onExportEdaPDF);
-	eda_save_menu->addAction(Theme::icon(QStringLiteral(":/icons/layers.svg")), tr("Plot as SVG…"), this, &AnalysisView::onExportEdaSVG);
+	m_eda_detach.add_save_actions(eda_save_menu);
 	eda_save_menu->addSeparator();
 	eda_save_menu->addAction(Theme::icon(QStringLiteral(":/icons/sheet.svg")), tr("Summary as CSV…"), this, &AnalysisView::onSaveEdaSummary);
 	eda_save_menu->addSeparator();
 	eda_save_menu->addAction(Theme::icon(QStringLiteral(":/icons/code.svg")), tr("Copy as script"), this,
 	                         [this]() { copyPlotScript(Page::Exploration); });
 	ToolbarKit::addMenuButton(eda_toolbar, QStringLiteral(":/icons/save.svg"), tr("Save as"),
-	                          tr("Save the plot as PNG, PDF, or SVG, or the summary as CSV, or copy the script that "
+	                          tr("Save the plot as PDF, SVG, PNG or TIFF, or the summary as CSV, or copy the script that "
 	                             "draws the plot"), eda_save_menu);
 
 	auto *eda_detach_action = new QAction(Theme::icon(":/icons/maximize.svg"), tr("Detach"), this);
@@ -2203,9 +2198,6 @@ void AnalysisView::setupUi()
 	m_eda_detach.detach_action = eda_detach_action;
 	m_eda_detach.placeholder_text = tr(
 	    "Plot detached — close the floating window or click Reattach to return it here.");
-	m_eda_detach.save_png = [this]() { onExportEdaPNG(); };
-	m_eda_detach.save_pdf = [this]() { onExportEdaPDF(); };
-	m_eda_detach.save_svg = [this]() { onExportEdaSVG(); };
 
 	auto *eda_splitter = new QSplitter(Qt::Vertical);
 	eda_splitter->addWidget(eda_top);
@@ -6038,48 +6030,6 @@ void AnalysisView::onRefreshEdaPlot()
 	updateEdaPlot();
 }
 
-void AnalysisView::onExportEdaPNG()
-{
-	if (!m_eda_plot->hasData()) {
-		QMessageBox::information(this, tr("Export"), tr("No plot to export."));
-		return;
-	}
-	QString path = getSaveFileName(this,
-		tr("Export plot as PNG"), tr("PNG image (*.png)"));
-	if (path.isEmpty()) return;
-	if (!path.endsWith(QStringLiteral(".png"), Qt::CaseInsensitive))
-		path += QStringLiteral(".png");
-	m_eda_plot->savePNG(path);
-}
-
-void AnalysisView::onExportEdaPDF()
-{
-	if (!m_eda_plot->hasData()) {
-		QMessageBox::information(this, tr("Export"), tr("No plot to export."));
-		return;
-	}
-	QString path = getSaveFileName(this,
-		tr("Export plot as PDF"), tr("PDF document (*.pdf)"));
-	if (path.isEmpty()) return;
-	if (!path.endsWith(QStringLiteral(".pdf"), Qt::CaseInsensitive))
-		path += QStringLiteral(".pdf");
-	m_eda_plot->savePDF(path);
-}
-
-void AnalysisView::onExportEdaSVG()
-{
-	if (!m_eda_plot->hasData()) {
-		QMessageBox::information(this, tr("Export"), tr("No plot to export."));
-		return;
-	}
-	QString path = getSaveFileName(this,
-		tr("Export plot as SVG"), tr("SVG image (*.svg)"));
-	if (path.isEmpty()) return;
-	if (!path.endsWith(QStringLiteral(".svg"), Qt::CaseInsensitive))
-		path += QStringLiteral(".svg");
-	m_eda_plot->saveSVG(path);
-}
-
 QString AnalysisView::edaSummaryToText(QChar sep, bool csv_quote) const
 {
 	int nrows = m_eda_summary->rowCount();
@@ -6197,12 +6147,7 @@ void AnalysisView::detachPlot(DetachablePlot &dp)
 	ToolbarKit::setupViewToolbar(toolbar);
 
 	auto *save_menu = new QMenu(dp.float_window);
-	if (dp.save_png)
-		save_menu->addAction(tr("Save as PNG..."), this, [&dp]() { if (dp.save_png) dp.save_png(); });
-	if (dp.save_pdf)
-		save_menu->addAction(tr("Save as PDF..."), this, [&dp]() { if (dp.save_pdf) dp.save_pdf(); });
-	if (dp.save_svg)
-		save_menu->addAction(tr("Save as SVG..."), this, [&dp]() { if (dp.save_svg) dp.save_svg(); });
+	dp.add_save_actions(save_menu);
 
 	auto *save_action = new QAction(Theme::icon(":/icons/save.svg"), tr("Save as..."), dp.float_window);
 	save_action->setMenu(save_menu);
@@ -7403,57 +7348,6 @@ QString AnalysisView::formatLatex(const stats::Model &m) const
 
 
 // =====================================================================
-// Export diagnostic plot (Save... menu actions: PNG / PDF / SVG)
-// =====================================================================
-//
-// Mirrors the EDA panel: each format has its own slot, both wired into
-// the home toolbar's Save... popup menu and into the floating window's
-// toolbar (via the DetachablePlot save_* callbacks).
-
-void AnalysisView::onExportDiagPNG()
-{
-	if (!m_plot->hasData()) {
-		QMessageBox::information(this, tr("Export"), tr("No plot to export."));
-		return;
-	}
-	QString path = getSaveFileName(this,
-		tr("Export plot as PNG"), tr("PNG image (*.png)"));
-	if (path.isEmpty()) return;
-	if (!path.endsWith(QStringLiteral(".png"), Qt::CaseInsensitive))
-		path += QStringLiteral(".png");
-	m_plot->savePNG(path);
-}
-
-void AnalysisView::onExportDiagPDF()
-{
-	if (!m_plot->hasData()) {
-		QMessageBox::information(this, tr("Export"), tr("No plot to export."));
-		return;
-	}
-	QString path = getSaveFileName(this,
-		tr("Export plot as PDF"), tr("PDF document (*.pdf)"));
-	if (path.isEmpty()) return;
-	if (!path.endsWith(QStringLiteral(".pdf"), Qt::CaseInsensitive))
-		path += QStringLiteral(".pdf");
-	m_plot->savePDF(path);
-}
-
-void AnalysisView::onExportDiagSVG()
-{
-	if (!m_plot->hasData()) {
-		QMessageBox::information(this, tr("Export"), tr("No plot to export."));
-		return;
-	}
-	QString path = getSaveFileName(this,
-		tr("Export plot as SVG"), tr("SVG image (*.svg)"));
-	if (path.isEmpty()) return;
-	if (!path.endsWith(QStringLiteral(".svg"), Qt::CaseInsensitive))
-		path += QStringLiteral(".svg");
-	m_plot->saveSVG(path);
-}
-
-
-// =====================================================================
 // Effects tab
 // =====================================================================
 //
@@ -8629,48 +8523,6 @@ void AnalysisView::updateEffectsPlot()
 	show_plot();
 }
 
-
-void AnalysisView::onExportEffectsPNG()
-{
-	if (!m_effects_plot->hasData()) {
-		QMessageBox::information(this, tr("Export"), tr("No plot to export."));
-		return;
-	}
-	QString path = getSaveFileName(this,
-		tr("Export plot as PNG"), tr("PNG image (*.png)"));
-	if (path.isEmpty()) return;
-	if (!path.endsWith(QStringLiteral(".png"), Qt::CaseInsensitive))
-		path += QStringLiteral(".png");
-	m_effects_plot->savePNG(path);
-}
-
-void AnalysisView::onExportEffectsPDF()
-{
-	if (!m_effects_plot->hasData()) {
-		QMessageBox::information(this, tr("Export"), tr("No plot to export."));
-		return;
-	}
-	QString path = getSaveFileName(this,
-		tr("Export plot as PDF"), tr("PDF document (*.pdf)"));
-	if (path.isEmpty()) return;
-	if (!path.endsWith(QStringLiteral(".pdf"), Qt::CaseInsensitive))
-		path += QStringLiteral(".pdf");
-	m_effects_plot->savePDF(path);
-}
-
-void AnalysisView::onExportEffectsSVG()
-{
-	if (!m_effects_plot->hasData()) {
-		QMessageBox::information(this, tr("Export"), tr("No plot to export."));
-		return;
-	}
-	QString path = getSaveFileName(this,
-		tr("Export plot as SVG"), tr("SVG image (*.svg)"));
-	if (path.isEmpty()) return;
-	if (!path.endsWith(QStringLiteral(".svg"), Qt::CaseInsensitive))
-		path += QStringLiteral(".svg");
-	m_effects_plot->saveSVG(path);
-}
 
 
 // =====================================================================

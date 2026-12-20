@@ -28,13 +28,10 @@
 #include <QBuffer>
 #include <QCoreApplication>
 #include <QFontMetricsF>
-#include <QImageWriter>
 #include <QMimeData>
 #include <QPainter>
 #include <QPainterPath>
-#include <QPdfWriter>
 #include <QRawFont>
-#include <QSvgGenerator>
 #include <phon/gui/signal_figure.hpp>
 #include <phon/gui/theme/figure_palette.hpp>
 #include <phon/application/settings.hpp>
@@ -1491,132 +1488,27 @@ void renderSignalFigure(QPainter &p, const SignalFigureSpec &spec, const SignalF
 //  Export
 // ─────────────────────────────────────────────────
 
-QList<FigureFormat> availableFigureFormats()
+Figure signalFigure(const SignalFigureSpec &spec, const SignalFigureData &data)
 {
-	QList<FigureFormat> formats{FigureFormat::Pdf, FigureFormat::Svg, FigureFormat::Png};
-	if (QImageWriter::supportedImageFormats().contains("tiff"))
-		formats.append(FigureFormat::Tiff);
-	return formats;
-}
-
-QString figureFormatFilter(FigureFormat format)
-{
-	switch (format)
-	{
-		case FigureFormat::Pdf: return ftr("PDF document (*.pdf)");
-		case FigureFormat::Svg: return ftr("SVG image (*.svg)");
-		case FigureFormat::Png: return ftr("PNG image (*.png)");
-		case FigureFormat::Tiff: return ftr("TIFF image (*.tif *.tiff)");
-	}
-	return QString();
-}
-
-bool figureFormatFromPath(const QString &path, FigureFormat &format)
-{
-	auto lower = path.toLower();
-	if (lower.endsWith(QLatin1String(".pdf"))) format = FigureFormat::Pdf;
-	else if (lower.endsWith(QLatin1String(".svg"))) format = FigureFormat::Svg;
-	else if (lower.endsWith(QLatin1String(".png"))) format = FigureFormat::Png;
-	else if (lower.endsWith(QLatin1String(".tif")) || lower.endsWith(QLatin1String(".tiff"))) format = FigureFormat::Tiff;
-	else return false;
-	return true;
-}
-
-static QImage renderFigureImage(const SignalFigureSpec &spec, const SignalFigureData &data)
-{
-	const double scale = spec.dpi / 72.0;
-	QImage image(qMax(1, int(std::ceil(spec.widthPt() * scale))), qMax(1, int(std::ceil(spec.heightPt() * scale))),
-	             QImage::Format_RGB32);
-	const int dpm = int(std::round(spec.dpi / 0.0254));
-	image.setDotsPerMeterX(dpm);
-	image.setDotsPerMeterY(dpm);
-	image.fill(figurePalette(spec.colour).background);
-	QPainter p(&image);
-	p.scale(scale, scale);
-	renderSignalFigure(p, spec, data);
-	p.end();
-	return image;
-}
-
-static bool renderFigureSvg(QIODevice *device, const QString &path, const SignalFigureSpec &spec,
-                            const SignalFigureData &data)
-{
-	QSvgGenerator svg;
-	if (device)
-		svg.setOutputDevice(device);
-	else
-		svg.setFileName(path);
-	// The painter draws in points (the view box); the size is given at 720 dpi, so that its rounding to whole units
-	// does not change the physical size of the figure noticeably.
-	svg.setResolution(720);
-	svg.setSize(QSize(int(std::round(spec.widthPt() * 10)), int(std::round(spec.heightPt() * 10))));
-	svg.setViewBox(QRectF(0, 0, spec.widthPt(), spec.heightPt()));
-	svg.setTitle(spec.title);
-	svg.setDescription(QStringLiteral("Phonometrica"));
-	QPainter p;
-	if (!p.begin(&svg))
-		return false;
-	renderSignalFigure(p, spec, data);
-	return p.end();
-}
-
-bool saveSignalFigure(const QString &path, FigureFormat format, const SignalFigureSpec &spec,
-                      const SignalFigureData &data, QString *error)
-{
-	auto fail = [&](const QString &message) {
-		if (error) *error = message;
-		return false;
-	};
-
-	switch (format)
-	{
-		case FigureFormat::Pdf:
-		{
-			QPdfWriter writer(path);
-			writer.setCreator(QStringLiteral("Phonometrica"));
-			writer.setTitle(spec.title);
-			// High enough that coordinates are exact; images keep their own resolution.
-			writer.setResolution(1200);
-			QPageSize page(QSizeF(spec.widthPt(), spec.heightPt()), QPageSize::Point, QString(), QPageSize::ExactMatch);
-			writer.setPageSize(page);
-			writer.setPageMargins(QMarginsF(0, 0, 0, 0));
-			QPainter p;
-			if (!p.begin(&writer))
-				return fail(ftr("Could not write %1").arg(path));
-			p.scale(writer.resolution() / 72.0, writer.resolution() / 72.0);
-			renderSignalFigure(p, spec, data);
-			if (!p.end())
-				return fail(ftr("Could not write %1").arg(path));
-			return true;
-		}
-		case FigureFormat::Svg:
-			if (!renderFigureSvg(nullptr, path, spec, data))
-				return fail(ftr("Could not write %1").arg(path));
-			return true;
-		case FigureFormat::Png:
-		case FigureFormat::Tiff:
-		{
-			QImage image = renderFigureImage(spec, data);
-			QImageWriter writer(path, format == FigureFormat::Png ? "png" : "tiff");
-			if (format == FigureFormat::Tiff)
-				writer.setCompression(1); // LZW
-			if (!writer.write(image))
-				return fail(ftr("Could not write %1: %2").arg(path, writer.errorString()));
-			return true;
-		}
-	}
-	return fail(ftr("Unknown format"));
+	Figure figure;
+	figure.size = QSizeF(spec.widthPt(), spec.heightPt());
+	figure.dpi = spec.dpi;
+	figure.background = figurePalette(spec.colour).background;
+	figure.title = spec.title;
+	figure.paint = [&spec, &data](QPainter &p) { renderSignalFigure(p, spec, data); };
+	return figure;
 }
 
 QMimeData *signalFigureMimeData(const SignalFigureSpec &spec, const SignalFigureData &data)
 {
+	const auto figure = signalFigure(spec, data);
 	auto *mime = new QMimeData;
-	mime->setImageData(renderFigureImage(spec, data));
+	mime->setImageData(figureImage(figure));
 
 	QByteArray bytes;
 	QBuffer buffer(&bytes);
 	buffer.open(QIODevice::WriteOnly);
-	if (renderFigureSvg(&buffer, QString(), spec, data))
+	if (writeFigureSvg(&buffer, figure))
 		mime->setData(QStringLiteral("image/svg+xml"), bytes);
 
 	return mime;

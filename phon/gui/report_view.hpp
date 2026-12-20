@@ -30,14 +30,39 @@
 #include <QColor>
 #include <QFont>
 #include <QString>
+#include <phon/gui/figure_export.hpp>
+#include <phon/gui/theme/theme_tokens.hpp>
 
 class QPainter;
 
 namespace phonometrica {
 
 // Fonts and colours shared by the blocks, taken from the current theme.
+// A colour chosen by the content of a report: a colour of the theme, or that of a group in plots. It is looked up when
+// the report is drawn, so that it follows the theme, and the light colours of saved figures.
+class ReportColor
+{
+public:
+
+	ReportColor() = default;
+	ReportColor(ThemeRole role) : m_kind(Kind::Role), m_role(role) { }
+	static ReportColor group(int index) { ReportColor c; c.m_kind = Kind::Group; c.m_group = index; return c; }
+
+	bool isValid() const { return m_kind != Kind::None; }
+	QColor resolve(const ThemeTokens &tokens) const;
+
+private:
+
+	enum class Kind { None, Role, Group };
+	Kind m_kind = Kind::None;
+	ThemeRole m_role = ThemeRole::Text;
+	int m_group = 0;
+};
+
 struct ReportStyle
 {
+	ThemeTokens tokens;
+
 	QFont text;       // body text, 13 px
 	QFont small;      // secondary text, 12 px
 	QFont tiny;       // notes, 11 px
@@ -56,6 +81,11 @@ struct ReportStyle
 	QColor error, errorSoft;
 
 	static ReportStyle current();
+	static ReportStyle light();    // for figures, whatever the interface theme
+
+private:
+
+	static ReportStyle fromTokens(const ThemeTokens &tokens);
 };
 
 // How a value or a chip is shown.
@@ -151,7 +181,7 @@ public:
 	{
 		QString label, value, unit, note, tip;
 		double bar = -1;     // 0..1 shows a bar under the value; < 0: none
-		QColor bar_color = QColor();
+		ReportColor bar_color = ReportColor();
 	};
 
 	explicit TilesBlock(std::vector<Tile> tiles);
@@ -217,7 +247,7 @@ public:
 		bool filled = true;              // filled dot (significant) or hollow
 		// Bar cells (0..1)
 		double bar = -1;
-		QColor bar_color;
+		ReportColor bar_color;
 	};
 
 	using Row = std::vector<Cell>;
@@ -254,7 +284,7 @@ public:
 	{
 		QString name, detail, value, note;
 		double share = 0;    // 0..1 (segments are drawn only when the shares are meaningful)
-		QColor color;
+		ReportColor color;
 	};
 
 	ShareBlock(std::vector<Item> items, bool show_bar);
@@ -346,8 +376,9 @@ public:
 	// Remove the blocks and show `text` in the middle of the view.
 	void setPlaceholder(const QString &text);
 
-	// Render the whole report (not only the visible part) for a view of the given width, for export.
-	QImage render(int width, qreal dpr) const;
+	// The whole report (not only the visible part) as a figure that can be saved (see figure_export.hpp), in light
+	// colours. Empty if there is no report. It must not outlive the view.
+	Figure figure() const;
 
 protected:
 
@@ -360,7 +391,8 @@ private:
 
 	void relayout();
 	int contentWidth(int viewport_width) const;
-	void paintContent(QPainter &p, int width) const;
+	void paintContent(QPainter &p, int width, const ReportStyle &style) const;
+	int contentHeight(int width, const ReportStyle &style) const;
 
 	std::vector<ReportBlockPtr> m_blocks;
 	std::vector<QRect> m_rects;      // block rectangles in content coordinates

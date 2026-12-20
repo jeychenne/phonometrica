@@ -73,7 +73,8 @@ the differences cannot be tested. In a GAM, the slope is that of the curve at th
 Export
 ------
 
-**Copy** and **Save as** export the results as text, as LaTeX tables or as an image. The text can be pasted into a spreadsheet.
+**Copy** and **Save as** export the results as text, as LaTeX tables or as an image. The text can be pasted into a spreadsheet. An
+image can be saved as a PDF, SVG, PNG or TIFF file (see :ref:`figure-formats`).
 
 .. seealso::
 

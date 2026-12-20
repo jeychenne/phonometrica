@@ -75,4 +75,5 @@ have selected a model, it is therefore advisable to examine its smooth terms and
 Export
 ------
 
-**Copy** and **Save as** export the comparison as text or as an image.
+**Copy** and **Save as** export the comparison as text or as an image. An image can be saved as a PDF, SVG, PNG or TIFF file (see
+:ref:`figure-formats`).

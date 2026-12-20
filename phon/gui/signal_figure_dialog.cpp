@@ -35,7 +35,6 @@
 #include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
-#include <QMessageBox>
 #include <QPainter>
 #include <QPushButton>
 #include <QScrollArea>
@@ -48,9 +47,9 @@
 #include <QToolButton>
 #include <QTreeWidget>
 #include <QVBoxLayout>
+#include <phon/application/settings.hpp>
 #include <phon/gui/signal_figure_dialog.hpp>
 #include <phon/gui/background_task.hpp>
-#include <phon/gui/file_dialog.hpp>
 #include <phon/gui/help_browser.hpp>
 #include <phon/gui/time_model.hpp>
 #include <phon/gui/theme/theme.hpp>
@@ -985,42 +984,22 @@ void SignalFigureDialog::updateButtons()
 void SignalFigureDialog::onSave()
 {
 	// The format used last time is offered first.
-	QString last;
-	try { auto s = Settings::get_string("figure", "format"); last = QString::fromUtf8(s.data(), (int) s.size()); }
+	auto formats = availableFigureFormats();
+	try
+	{
+		FigureFormat last;
+		auto extension = Settings::get_string("figure", "format");
+		if (figureFormatFromPath(QStringLiteral("x.") + QString::fromUtf8(extension.data(), (int) extension.size()), last))
+		{
+			formats.removeOne(last);
+			formats.prepend(last);
+		}
+	}
 	catch (...) {}
 
-	auto formats = availableFigureFormats();
-	FigureFormat first = FigureFormat::Pdf;
-	if (!last.isEmpty())
-		figureFormatFromPath(QStringLiteral("x.") + last, first);
-	QStringList filters{figureFormatFilter(first)};
-	for (auto f : formats)
-		if (f != first) filters << figureFormatFilter(f);
-
-	QString ext = last.isEmpty() ? QStringLiteral("pdf") : last;
-	QString path = getSaveFileName(this, tr("Save figure"), filters.join(QStringLiteral(";;")),
-	                               m_base_name + QLatin1Char('.') + ext);
+	const QString path = saveFigureAs(this, tr("Save figure"), m_base_name, formats, signalFigure(m_spec, m_data));
 	if (path.isEmpty())
 		return;
-
-	FigureFormat format;
-	if (!figureFormatFromPath(path, format))
-	{
-		format = first;
-		path += QLatin1Char('.') + ext;
-	}
-	if (!formats.contains(format))
-	{
-		QMessageBox::critical(this, tr("Save figure"), tr("This format is not supported on this system."));
-		return;
-	}
-
-	QString error;
-	if (!saveSignalFigure(path, format, m_spec, m_data, &error))
-	{
-		QMessageBox::critical(this, tr("Save figure"), error);
-		return;
-	}
 
 	m_spec.saveStyle();
 	auto suffix = QFileInfo(path).suffix().toLower();

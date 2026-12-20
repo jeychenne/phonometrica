@@ -29,8 +29,6 @@
 #include <QPainter>
 #include <QImage>
 #include <QPainterPath>
-#include <QPrinter>
-#include <QSvgGenerator>
 #include <Eigen/Dense>
 #include <phon/gui/plot_widget.hpp>
 #include <phon/gui/theme/plot_palette.hpp>
@@ -6030,72 +6028,19 @@ void PlotWidget::leaveEvent(QEvent *event)
 
 // ── Export ───────────────────────────────────────────────────────────
 
-void PlotWidget::savePNG(const QString &path)
+Figure PlotWidget::figure(QSizeF size)
 {
-	// Exported figures keep a white background whatever the interface theme.
-	PaletteScope palette(plotPalette(false));
-
-	const int scale = 2;
-	int w = width();
-	int h = height();
-
-	QPixmap pixmap(QSize(w, h) * scale);
-	pixmap.setDevicePixelRatio(scale);
-	pixmap.fill(pal().background);
-	QPainter painter(&pixmap);
-	renderPlot(painter, w, h);
-	painter.end();
-	pixmap.save(path, "PNG");
-}
-
-void PlotWidget::savePDF(const QString &path)
-{
-	// Exported figures keep a white background whatever the interface theme.
-	PaletteScope palette(plotPalette(false));
-
-	int w = width();
-	int h = height();
-
-	QPrinter printer(QPrinter::HighResolution);
-	printer.setOutputFormat(QPrinter::PdfFormat);
-	printer.setOutputFileName(path);
-
-	QPageSize pageSize(QSizeF(w, h), QPageSize::Point);
-	printer.setPageSize(pageSize);
-	printer.setPageMargins(QMarginsF(0, 0, 0, 0));
-
-	QPainter painter(&printer);
-	double sx = printer.width() / double(w);
-	double sy = printer.height() / double(h);
-	double s = std::min(sx, sy);
-	painter.scale(s, s);
-	renderPlot(painter, w, h);
-	painter.end();
-}
-
-void PlotWidget::renderForExport(QPainter &painter, int w, int h)
-{
-	PaletteScope palette(plotPalette(false));
-	renderPlot(painter, w, h);
-}
-
-void PlotWidget::saveSVG(const QString &path)
-{
-	// Exported figures keep a white background whatever the interface theme.
-	PaletteScope palette(plotPalette(false));
-
-	int w = width();
-	int h = height();
-
-	QSvgGenerator svg;
-	svg.setFileName(path);
-	svg.setSize(QSize(w, h));
-	svg.setViewBox(QRect(0, 0, w, h));
-	svg.setTitle(m_title);
-
-	QPainter painter(&svg);
-	renderPlot(painter, w, h);
-	painter.end();
+	Figure figure;
+	if (!hasData()) return figure;
+	figure.size = size.isEmpty() ? QSizeF(this->size()) : size;
+	figure.title = m_title;
+	figure.background = plotPalette(false).background;
+	figure.paint = [this, size = figure.size](QPainter &painter) {
+		// Figures have a white background whatever the interface theme.
+		PaletteScope palette(plotPalette(false));
+		renderPlot(painter, int(std::lround(size.width())), int(std::lround(size.height())));
+	};
+	return figure;
 }
 
 } // namespace phonometrica

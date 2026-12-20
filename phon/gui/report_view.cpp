@@ -23,13 +23,13 @@
 #include <cmath>
 #include <QApplication>
 #include <QHelpEvent>
-#include <QImage>
 #include <QPainter>
 #include <QPainterPath>
 #include <QScrollBar>
 #include <QTextLayout>
 #include <QToolTip>
 #include <phon/gui/report_view.hpp>
+#include <phon/gui/theme/plot_palette.hpp>
 #include <phon/gui/theme/signal_painter.hpp>
 #include <phon/gui/theme/theme.hpp>
 
@@ -187,7 +187,18 @@ QString tickLabel(double v)
 
 ReportStyle ReportStyle::current()
 {
+	return fromTokens(Theme::instance().tokens());
+}
+
+ReportStyle ReportStyle::light()
+{
+	return Theme::isDark() ? fromTokens(lightTokens()) : current();
+}
+
+ReportStyle ReportStyle::fromTokens(const ThemeTokens &tokens)
+{
 	ReportStyle s;
+	s.tokens = tokens;
 	s.text = pixelFont(13);
 	s.small = pixelFont(12);
 	s.tiny = pixelFont(11);
@@ -198,27 +209,38 @@ ReportStyle ReportStyle::current()
 	s.monoSmall = SignalPainter::monoFont(10.5);
 	s.monoBig = SignalPainter::monoFont(20);
 
-	s.surface = Theme::color(ThemeRole::Surface);
-	s.raised = Theme::color(ThemeRole::Raised);
-	s.raised2 = Theme::color(ThemeRole::Raised2);
-	s.border = Theme::color(ThemeRole::Border);
-	s.borderStrong = Theme::color(ThemeRole::BorderStrong);
-	s.text1 = Theme::color(ThemeRole::Text);
-	s.text2 = Theme::color(ThemeRole::Text2);
-	s.text3 = Theme::color(ThemeRole::Text3);
-	s.accent = Theme::color(ThemeRole::Accent);
-	s.accentInk = Theme::color(ThemeRole::AccentInk);
-	s.accentSoft = Theme::color(ThemeRole::AccentSoft);
-	s.onAccent = Theme::color(ThemeRole::OnAccent);
-	s.ok = Theme::color(ThemeRole::Ok);
-	s.okSoft = withAlpha(s.ok, Theme::isDark() ? 0.13 : 0.10);
+	s.surface = tokens[ThemeRole::Surface];
+	s.raised = tokens[ThemeRole::Raised];
+	s.raised2 = tokens[ThemeRole::Raised2];
+	s.border = tokens[ThemeRole::Border];
+	s.borderStrong = tokens[ThemeRole::BorderStrong];
+	s.text1 = tokens[ThemeRole::Text];
+	s.text2 = tokens[ThemeRole::Text2];
+	s.text3 = tokens[ThemeRole::Text3];
+	s.accent = tokens[ThemeRole::Accent];
+	s.accentInk = tokens[ThemeRole::AccentInk];
+	s.accentSoft = tokens[ThemeRole::AccentSoft];
+	s.onAccent = tokens[ThemeRole::OnAccent];
+	s.ok = tokens[ThemeRole::Ok];
+	s.okSoft = withAlpha(s.ok, tokens.dark ? 0.13 : 0.10);
 	s.okLine = withAlpha(s.ok, 0.38);
-	s.warning = Theme::color(ThemeRole::Warning);
-	s.warningSoft = withAlpha(s.warning, Theme::isDark() ? 0.13 : 0.10);
+	s.warning = tokens[ThemeRole::Warning];
+	s.warningSoft = withAlpha(s.warning, tokens.dark ? 0.13 : 0.10);
 	s.warningLine = withAlpha(s.warning, 0.40);
-	s.error = Theme::color(ThemeRole::Error);
+	s.error = tokens[ThemeRole::Error];
 	s.errorSoft = withAlpha(s.error, 0.12);
 	return s;
+}
+
+QColor ReportColor::resolve(const ThemeTokens &tokens) const
+{
+	switch (m_kind)
+	{
+		case Kind::None: break;
+		case Kind::Role: return tokens[m_role];
+		case Kind::Group: return plotPalette(tokens.dark).groups[size_t(m_group) % 10];
+	}
+	return {};
 }
 
 QString ReportBlock::toolTip(const QPoint &, const QRect &, const ReportStyle &) const
@@ -507,7 +529,7 @@ void TilesBlock::paint(QPainter &p, const QRect &rect, const ReportStyle &s) con
 			fillRounded(p, track, 2, s.raised2);
 			QRectF fill(x, y + 2, w * std::clamp(t.bar, 0.0, 1.0), 4);
 			if (fill.width() > 0)
-				fillRounded(p, fill, 2, t.bar_color.isValid() ? t.bar_color : s.accent);
+				fillRounded(p, fill, 2, t.bar_color.isValid() ? t.bar_color.resolve(s.tokens) : s.accent);
 			y += 12;
 		}
 		p.setFont(s.tiny);
@@ -660,14 +682,16 @@ void TableBlock::paint(QPainter &p, const QRect &rect, const ReportStyle &s) con
 		return r.adjusted(l, 0, -rr, 0);
 	};
 
-	// Header: small capitals, except for statistics symbols (t, z, p, pd...), which keep their case.
+	// Header: small capitals, except for statistics symbols (t, z, p, pd...), which keep their case. The text itself is
+	// put in capitals, since SVG files do not keep the capitalization of a font.
 	QFont symbol_font = s.label;
 	symbol_font.setCapitalization(QFont::MixedCase);
 	p.setPen(s.text3);
 	for (int c = 0; c < ncol; c++)
 	{
-		const QString &title = m_columns[c].title;
+		QString title = m_columns[c].title;
 		const bool symbol = title.size() <= 3 && title == title.toLower();
+		if (!symbol) title = title.toUpper();
 		p.setFont(symbol ? symbol_font : s.label);
 		QFontMetrics lfm(p.font());
 		QRect r = padded(c, QRect(cols[c].left(), rect.top(), cols[c].width(), HEADER_ROW - 8));
@@ -777,7 +801,7 @@ void TableBlock::paint(QPainter &p, const QRect &rect, const ReportStyle &s) con
 						if (frac > 0)
 						{
 							QRectF fill(track_r.left(), track_r.top(), std::max(3.0, track_r.width() * frac), 6);
-							fillRounded(p, fill, 3, cell.bar_color.isValid() ? cell.bar_color : s.accent);
+							fillRounded(p, fill, 3, cell.bar_color.isValid() ? cell.bar_color.resolve(s.tokens) : s.accent);
 						}
 					}
 					else if (!cell.sub.isEmpty())
@@ -890,7 +914,7 @@ void ShareBlock::paint(QPainter &p, const QRect &rect, const ReportStyle &s) con
 		{
 			double w = total_w * std::clamp(m_items[i].share, 0.0, 1.0);
 			if (i + 1 == m_items.size()) w = rect.right() + 1 - x;
-			p.fillRect(QRectF(x, y, std::max(0.0, w), SHARE_BAR), m_items[i].color);
+			p.fillRect(QRectF(x, y, std::max(0.0, w), SHARE_BAR), m_items[i].color.resolve(s.tokens));
 			x += w + 2;
 		}
 		p.restore();
@@ -909,7 +933,7 @@ void ShareBlock::paint(QPainter &p, const QRect &rect, const ReportStyle &s) con
 		int x = rect.left() + int(i % cols) * cw;
 		int top = y + int(i / cols) * (LEGEND_ITEM + 6);
 		int w = cw - 16;
-		fillRounded(p, QRectF(x, top + 4, 10, 10), 3, it.color);
+		fillRounded(p, QRectF(x, top + 4, 10, 10), 3, it.color.resolve(s.tokens));
 		int tx = x + 18;
 		p.setFont(name_font);
 		p.setPen(s.text1);
@@ -1229,19 +1253,30 @@ void ReportView::relayout()
 	bar->setPageStep(viewport()->height());
 }
 
-void ReportView::paintContent(QPainter &p, int width) const
+void ReportView::paintContent(QPainter &p, int width, const ReportStyle &style) const
 {
 	const int w = width;  // the content width
 	int y = PAD_TOP;
 	for (auto &block : m_blocks)
 	{
-		int h = block->height(w, m_style);
+		int h = block->height(w, style);
 		if (h > 0)
 		{
-			block->paint(p, QRect(PAD_X, y, w, h), m_style);
+			block->paint(p, QRect(PAD_X, y, w, h), style);
 			y += h + BLOCK_GAP;
 		}
 	}
+}
+
+int ReportView::contentHeight(int width, const ReportStyle &style) const
+{
+	int y = PAD_TOP;
+	for (auto &block : m_blocks)
+	{
+		const int h = block->height(width, style);
+		y += h + (h > 0 ? BLOCK_GAP : 0);
+	}
+	return y - BLOCK_GAP + PAD_BOTTOM;
 }
 
 void ReportView::paintEvent(QPaintEvent *)
@@ -1309,23 +1344,17 @@ void ReportView::changeEvent(QEvent *event)
 	}
 }
 
-QImage ReportView::render(int width, qreal dpr) const
+Figure ReportView::figure() const
 {
-	const int w = contentWidth(width);
-	int h = PAD_TOP;
-	for (auto &block : m_blocks)
-	{
-		int bh = block->height(w, m_style);
-		h += bh + (bh > 0 ? BLOCK_GAP : 0);
-	}
-	h += PAD_BOTTOM - BLOCK_GAP;
-	QImage image(QSize(w + 2 * PAD_X, std::max(h, 1)) * dpr, QImage::Format_ARGB32_Premultiplied);
-	image.setDevicePixelRatio(dpr);
-	image.fill(m_style.surface);
-	QPainter p(&image);
-	p.setRenderHint(QPainter::TextAntialiasing);
-	paintContent(p, w);
-	return image;
+	Figure figure;
+	if (m_blocks.empty()) return figure;
+	const auto style = ReportStyle::light();
+	const int w = contentWidth(viewport()->width());
+	figure.size = QSizeF(w + 2 * PAD_X, contentHeight(w, style));
+	figure.unit = 0.75;    // the sizes of the report are in pixels of a 96 dpi screen
+	figure.background = style.surface;
+	figure.paint = [this, w, style](QPainter &p) { paintContent(p, w, style); };
+	return figure;
 }
 
 } // namespace phonometrica

@@ -1179,6 +1179,14 @@ if(WITH_APPLICATION)
         set_tests_properties(plot_script PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 300)
     endif()
 
+    # Every figure of the interface can be saved as PDF, SVG, PNG and TIFF (see tools/test_figure_export.cpp).
+    if(WITH_GUI)
+        add_executable(test_figure_export tools/test_figure_export.cpp)
+        target_link_libraries(test_figure_export PRIVATE phon-gui phon-app phon_engine Qt6::Widgets)
+        add_test(NAME figure_export COMMAND test_figure_export ${CMAKE_CURRENT_SOURCE_DIR}/test/data)
+        set_tests_properties(figure_export PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 300 SKIP_RETURN_CODE 77)
+    endif()
+
     # Scaled residuals of the Diagnostics tab computed in the background: stale results discarded, no crash when the
     # model is refitted or removed or the view closed; the warning of a flagged fit (audit A8-F8, F9; see
     # tools/test_scaled_residuals_view.cpp).

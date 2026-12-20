@@ -107,7 +107,7 @@ For a GAM, the plot initially displays the first smooth term.
 Export
 ------
 
-**Save as** exports the plot as a PNG, PDF or SVG file, and **Copy as script** copies a script that fits the model and draws the
+**Save as** exports the plot as a PDF, SVG, PNG or TIFF file (see :ref:`figure-formats`), and **Copy as script** copies a script that fits the model and draws the
 same plot (see :ref:`plotting`). **Detach** displays the plot in a separate window.
 
 .. _stat-when-the-tab-is-unavailable:

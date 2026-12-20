@@ -164,7 +164,7 @@ model did not converge, the warning is displayed above the cards and should be d
 Export
 ------
 
-The **Save as** menu saves the plot as a PNG image, a PDF document or an SVG file. It can also copy a script that
+The **Save as** menu saves the plot as a PDF, SVG, PNG or TIFF file (see :ref:`figure-formats`). It can also copy a script that
 reproduces the plot with the function :func:`plot`. The **Detach** button opens the plot in a separate window, which can be
 resized.
 

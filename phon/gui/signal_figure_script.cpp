@@ -173,9 +173,9 @@ void exportFigure(Isolate &iso, Sound &sound, Annotation *annot, const String &p
 {
 	FigureFormat format;
 	const QString qpath = toQString(path);
-	if (!figureFormatFromPath(qpath, format) || !availableFigureFormats().contains(format))
-		iso.raise(String::format("[Value error] export_figure: unsupported file type for \"%s\" "
-		                         "(use .pdf, .svg, .png or .tiff)", path.data()), 0);
+	QString error;
+	if (!figureFormatFromPath(qpath, format, &error))
+		iso.raise(String::format("[Value error] export_figure: %s", error.toUtf8().constData()), 0);
 
 	bindings::guarded(iso, [&] { sound.open(); if (annot) annot->open(); return 0; });
 
@@ -241,8 +241,7 @@ void exportFigure(Isolate &iso, Sound &sound, Annotation *annot, const String &p
 			iso.raise(String::format("[Runtime error] export_figure: %s", panel.error.toUtf8().constData()), 0);
 	}
 
-	QString error;
-	if (!saveSignalFigure(qpath, format, spec, data, &error))
+	if (!saveFigure(qpath, signalFigure(spec, data), &error))
 		iso.raise(String::format("[Runtime error] export_figure: %s", error.toUtf8().constData()), 0);
 }
 

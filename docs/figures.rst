@@ -74,8 +74,12 @@ default.
 
 When you save or copy a figure, the settings of the size, the style and the layers are kept for the next one.
 
+.. _figure-formats:
+
 File formats
 ------------
+
+The figures of a signal, the plots, the spectra and the tables of results can all be saved in these formats:
 
 .. list-table::
    :header-rows: 1
@@ -90,10 +94,12 @@ File formats
    * - PNG
      - Word processors, slides and websites.
    * - TIFF
-     - Journals that require this format. It is not available on all systems.
+     - Journals that require this format.
 
 The **resolution** applies to PNG and TIFF files, and to the spectrogram in the other formats. The default value (300 dpi) is suitable for most purposes, but some
-journals require 600 dpi.
+journals require 600 dpi. You can choose it for figures of a signal and for the figures created by a script; plots, spectra and tables are saved at 300 dpi.
+
+Saved figures have a light background, even if you use the dark theme.
 
 Figures from a script
 ---------------------

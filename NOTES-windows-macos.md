@@ -96,6 +96,8 @@ Every save now writes a temporary file next to the target and then replaces the 
 - **HTTPS:** downloads need Qt's TLS plugin in the deployed app. `windeployqt` and `macdeployqt` normally include it; check one real download from the packaged app, not only the build tree.
 - **espeak-ng data:** a post-build step copies it next to the binary on Windows, and into `Phonometrica.app/Contents/Resources/espeak-ng-data` on macOS. **The Windows installer must ship the `espeak-ng-data` folder next to `phonometrica.exe`**, like the VAD model. The macOS bundle gets it from the build. The lookup order is in `espeak_data_directory()` in `phon/application/forced_aligner.cpp`.
 
+- **TIFF export:** it needs Qt's `qtiff` plugin, which belongs to the separate "Qt Image Formats" module of the Qt installer. Install the module before running `windeployqt` or `macdeployqt`. Without it, the **Save as** menus don't offer TIFF; the `figure_export` test is then reported as skipped.
+
 ## 9. Other changes worth a quick look
 
 - **Threads in queries.** Acoustic queries now load sound files in parallel through the query pool (`Query::load_sounds_in_parallel`, `Sound::open_quietly`), and the search and measurements were already parallel. Run a first acoustic query on a real corpus of FLAC files. It should be several times faster than with the `parallel` setting of the `query` category turned off, and give the same results. That setting is not in the Preferences dialog: change it in the settings file, or with `Settings::set_value` in a test. On Windows, paths reach libsndfile as wide strings.

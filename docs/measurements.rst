@@ -47,7 +47,7 @@ Place the cursor, or select a portion of the signal, then choose one of the foll
 - **View LPC spectrum** displays the spectral envelope, whose peaks correspond to the formants;
 - **View FFT & LPC spectrum** (``Shift+F5``) displays both.
 
-The frequency and the power under the pointer are displayed at the bottom of the window. The spectrum can be saved as a PNG, PDF or SVG
+The frequency and the power under the pointer are displayed at the bottom of the window. The spectrum can be saved as a PDF, SVG, PNG or TIFF
 file. The type of the window and the pre-emphasis are those of the spectrogram.
 
 .. _spectral-level:

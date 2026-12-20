@@ -33,6 +33,7 @@
 #include <QPixmap>
 #include <QToolBar>
 #include <phon/application/spectrum.hpp>
+#include <phon/gui/figure_export.hpp>
 
 namespace phonometrica {
 
@@ -62,18 +63,15 @@ public:
 
 	QSize sizeHint() const override { return {700, 400}; }
 
+	/// The spectrum as a figure that can be saved (see figure_export.hpp). It must not outlive the view.
+	Figure figure();
+
 protected:
 
 	void paintEvent(QPaintEvent *event) override;
 	void resizeEvent(QResizeEvent *event) override;
 	void mouseMoveEvent(QMouseEvent *event) override;
 	void leaveEvent(QEvent *event) override;
-
-private slots:
-
-	void onSavePNG();
-	void onSavePDF();
-	void onSaveSVG();
 
 private:
 

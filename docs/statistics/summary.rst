@@ -67,4 +67,4 @@ Export
 ------
 
 **Copy** copies the summary as text, or the report as an image. **Save as** saves the summary as text, the coefficients as a
-LaTeX table, or the report as a PNG image.
+LaTeX table, or the report as a PDF, SVG, PNG or TIFF file (see :ref:`figure-formats`).

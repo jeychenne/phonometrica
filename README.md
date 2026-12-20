@@ -35,7 +35,7 @@ Phonometrica is written in C++ (C++20) and uses Qt 6 for its graphical interface
 
 - A C++20-compliant compiler (GCC 11+, Clang 14+, or MSVC 2022+)
 - CMake 3.20 or later
-- Qt 6.5 or later on Windows and Linux; Qt 6.11 or later on macOS (Widgets, Svg, PrintSupport and Network modules)
+- Qt 6.5 or later on Windows and Linux; Qt 6.11 or later on macOS (Widgets, Svg, PrintSupport and Network modules; the Qt Image Formats plugins are needed to write TIFF files)
 - QScintilla for Qt 6
 - [Boost](https://www.boost.org/) (for Boost.Math)
 - [libsndfile](https://libsndfile.github.io/libsndfile/)
