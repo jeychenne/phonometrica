@@ -59,7 +59,18 @@ struct PaletteScope
 
 } // namespace
 
-static constexpr int NUM_PALETTE_COLORS = 10;
+// The colour of a group, by its index in the legend.
+static QColor group_color(int index)
+{
+	const auto &groups = pal().groups;
+	return groups[size_t(std::max(index, 0)) % groups.size()];
+}
+
+// A colour given by the caller, in gray if the other ones are.
+static QColor fixed_color(const QColor &color)
+{
+	return pal().gray ? QColor::fromRgb(qGray(color.rgb()), qGray(color.rgb()), qGray(color.rgb())) : color;
+}
 
 // Pen styles for the style dimension (condition).
 static const Qt::PenStyle STYLE_PENS[] = {
@@ -589,7 +600,7 @@ void PlotWidget::renderScatter3D(QPainter &p, int left, int top, int pw, int ph)
 			Eigen::Vector3d lambda = es.eigenvalues().cwiseMax(0.0);
 			Eigen::Matrix3d A = es.eigenvectors() * (lambda.cwiseSqrt() * m_s3_ellipsoid_scale).asDiagonal();
 
-			QColor c = pal().groups[gr.color_index % NUM_PALETTE_COLORS];
+			QColor c = group_color(gr.color_index);
 			Proj centre3 = project(mu[0], mu[1], mu[2]);
 			auto screen = [&](const Eigen::Vector2d &v) {
 				return QPointF(centre3.pt.x() + v[0] * S, centre3.pt.y() - v[1] * S);
@@ -657,7 +668,7 @@ void PlotWidget::renderScatter3D(QPainter &p, int left, int top, int pw, int ph)
 	{
 		auto &gr = m_s3_groups[(size_t) it.g];
 		double near = std::clamp((it.depth + dmax) / (2 * dmax), 0.0, 1.0);   // 0 = far, 1 = near
-		QColor c = pal().groups[gr.color_index % NUM_PALETTE_COLORS];
+		QColor c = group_color(gr.color_index);
 		c.setAlpha(int(110 + 120 * near));
 		if (it.i < gr.symbols.size() && !gr.symbols[it.i].isEmpty())
 		{
@@ -704,7 +715,7 @@ void PlotWidget::renderScatter3D(QPainter &p, int left, int top, int pw, int ph)
 			}
 			if (n == 0) continue;
 			Proj q = project(norm(0, sum[0] / n), norm(1, sum[1] / n), norm(2, sum[2] / n));
-			QColor c = pal().groups[gr.color_index % NUM_PALETTE_COLORS];
+			QColor c = group_color(gr.color_index);
 			p.setPen(QPen(pal().background, 1.5));
 			p.setBrush(c);
 			p.drawEllipse(q.pt, 6.5, 6.5);
@@ -745,7 +756,7 @@ void PlotWidget::renderScatter3D(QPainter &p, int left, int top, int pw, int ph)
 		p.drawRoundedRect(QRectF(lx, ly, legend_w, legend_h), 3, 3);
 		for (size_t i = 0; i < m_s3_groups.size(); i++)
 		{
-			QColor c = pal().groups[m_s3_groups[i].color_index % NUM_PALETTE_COLORS];
+			QColor c = group_color(m_s3_groups[i].color_index);
 			int ey = ly + padding + int(i) * line_h;
 			p.setPen(Qt::NoPen);
 			p.setBrush(c);
@@ -2376,7 +2387,7 @@ void PlotWidget::renderGroupedScatter(QPainter &p, int left, int top, int pw, in
 			auto &gd = m_group_data[g];
 			if (!gd.ellipse_valid) continue;
 
-			QColor ec = pal().groups[gd.color_index % NUM_PALETTE_COLORS];
+			QColor ec = group_color(gd.color_index);
 			Qt::PenStyle ps = styled ? STYLE_PENS[gd.style_index % NUM_STYLE_PENS] : Qt::SolidLine;
 			int alpha = styled ? FILL_ALPHAS[gd.style_index % NUM_STYLE_PENS] : 30;
 
@@ -2417,7 +2428,7 @@ void PlotWidget::renderGroupedScatter(QPainter &p, int left, int top, int pw, in
 	for (int g = 0; g < ngroups; g++)
 	{
 		auto &gd = m_group_data[g];
-		QColor pc = pal().groups[gd.color_index % NUM_PALETTE_COLORS];
+		QColor pc = group_color(gd.color_index);
 		pc.setAlpha(180);
 
 		size_t gn = std::min(gd.x.size(), gd.y.size());
@@ -2502,7 +2513,7 @@ void PlotWidget::renderGroupedScatter(QPainter &p, int left, int top, int pw, in
 			double y0 = gd.reg_intercept + gd.reg_slope * xmin;
 			double y1 = gd.reg_intercept + gd.reg_slope * xmax;
 
-			QColor lc = pal().groups[gd.color_index % NUM_PALETTE_COLORS].darker(110);
+			QColor lc = group_color(gd.color_index).darker(110);
 			Qt::PenStyle ps = styled ? STYLE_PENS[gd.style_index % NUM_STYLE_PENS] : Qt::SolidLine;
 			p.setPen(QPen(lc, 2.0, ps));
 			p.drawLine(QPointF(dataToX(xmin), dataToY(y0)),
@@ -2516,7 +2527,7 @@ void PlotWidget::renderGroupedScatter(QPainter &p, int left, int top, int pw, in
 		for (int g = 0; g < ngroups; g++)
 		{
 			auto &gd = m_group_data[g];
-			QColor lc = pal().groups[gd.color_index % NUM_PALETTE_COLORS].darker(110);
+			QColor lc = group_color(gd.color_index).darker(110);
 			drawLoess(p, loessOf(gd.x, gd.y, gd.loess, gd.loess_done), lc, dataToX, dataToY);
 		}
 	}
@@ -2527,7 +2538,7 @@ void PlotWidget::renderGroupedScatter(QPainter &p, int left, int top, int pw, in
 		for (int g = 0; g < ngroups; g++)
 		{
 			auto &gd = m_group_data[g];
-			QColor mc = pal().groups[gd.color_index % NUM_PALETTE_COLORS];
+			QColor mc = group_color(gd.color_index);
 
 			double px = dataToX(gd.mean_x);
 			double py = dataToY(gd.mean_y);
@@ -2647,7 +2658,7 @@ void PlotWidget::renderLegend(QPainter &p, int left, int top, int pw, int ph)
 
 		for (int g = 0; g < ngroups; g++)
 		{
-			QColor c = pal().groups[g % NUM_PALETTE_COLORS];
+			QColor c = group_color(g);
 			int ey = ly + padding + g * line_h;
 
 			p.setPen(Qt::NoPen);
@@ -2696,7 +2707,7 @@ void PlotWidget::renderLegend(QPainter &p, int left, int top, int pw, int ph)
 		// Color entries.
 		for (int i = 0; i < ncolors; i++)
 		{
-			QColor c = pal().groups[i % NUM_PALETTE_COLORS];
+			QColor c = group_color(i);
 			int ey = ly + padding + i * line_h;
 
 			p.setPen(Qt::NoPen);
@@ -2939,7 +2950,7 @@ void PlotWidget::renderBoxPlot(QPainter &p, int left, int top, int pw, int ph)
 			QColor border = pal().box_border;
 			if (has_secondary && b.secondary_index >= 0)
 			{
-				QColor c0 = pal().groups[b.secondary_index % NUM_PALETTE_COLORS];
+				QColor c0 = group_color(b.secondary_index);
 				fill = c0;
 				fill.setAlpha(110);
 				border = c0;
@@ -3073,7 +3084,7 @@ void PlotWidget::renderBoxPlot(QPainter &p, int left, int top, int pw, int ph)
 
 		for (int i = 0; i < nlevels; i++)
 		{
-			QColor c0 = pal().groups[i % NUM_PALETTE_COLORS];
+			QColor c0 = group_color(i);
 			int ey = ly + padding + i * line_h;
 			p.setPen(Qt::NoPen);
 			p.setBrush(c0);
@@ -3259,7 +3270,7 @@ void PlotWidget::renderHistogram(QPainter &p, int left, int top, int pw, int ph)
 					? m_bins[i].group_counts[g] : 0;
 				if (cnt <= 0) continue;
 				double y1 = dataToY(cnt);
-				QColor c0 = pal().groups[g % NUM_PALETTE_COLORS];
+				QColor c0 = group_color(g);
 				QColor fill = c0; fill.setAlpha(100);
 				p.setPen(QPen(c0, 1));
 				p.setBrush(fill);
@@ -3288,7 +3299,7 @@ void PlotWidget::renderHistogram(QPainter &p, int left, int top, int pw, int ph)
 				else          { path.lineTo(px, py); }
 			}
 			QColor pen_color = (c.color_index >= 0)
-				? pal().groups[c.color_index % NUM_PALETTE_COLORS].darker(115)
+				? group_color(c.color_index).darker(115)
 				: pal().density;
 			if (!bars)
 			{
@@ -3297,7 +3308,7 @@ void PlotWidget::renderHistogram(QPainter &p, int left, int top, int pw, int ph)
 				area.lineTo(dataToX(c.x.back()), dataToY(0));
 				area.lineTo(dataToX(c.x.front()), dataToY(0));
 				area.closeSubpath();
-				QColor fill = (c.color_index >= 0) ? pal().groups[c.color_index % NUM_PALETTE_COLORS] : pal().density;
+				QColor fill = (c.color_index >= 0) ? group_color(c.color_index) : pal().density;
 				fill.setAlpha(grouped ? 60 : 80);
 				p.setPen(Qt::NoPen);
 				p.setBrush(fill);
@@ -3332,7 +3343,7 @@ void PlotWidget::renderHistogram(QPainter &p, int left, int top, int pw, int ph)
 
 		for (int i = 0; i < nlevels; i++)
 		{
-			QColor c0 = pal().groups[i % NUM_PALETTE_COLORS];
+			QColor c0 = group_color(i);
 			QColor fill = c0; fill.setAlpha(100);
 			int ey = ly + padding + i * line_h;
 			p.setPen(QPen(c0, 1));
@@ -3521,7 +3532,7 @@ void PlotWidget::renderBarChart(QPainter &p, int left, int top, int pw, int ph)
 	double bar_area = (double)pw / nbars;
 	auto bar_colors = [&](int g) -> std::pair<QColor, QColor> {
 		if (!grouped) return { pal().bar_fill, pal().bar_border };
-		QColor c0 = pal().groups[g % NUM_PALETTE_COLORS];
+		QColor c0 = group_color(g);
 		return { c0, c0.darker(120) };
 	};
 	auto draw_error_bar = [&](double cx, double half_w, int g, int c) {
@@ -3591,7 +3602,7 @@ void PlotWidget::renderBarChart(QPainter &p, int left, int top, int pw, int ph)
 					if (r.height() >= fm.height() + 2 && r.width() >= fm.horizontalAdvance(text) + 4)
 					{
 						// As on the strongest cells of a heat map: the fills are the saturated group colours.
-						p.setPen(pal().heat_text_high);
+						p.setPen(pal().customized ? textOver(fill, pal()) : pal().heat_text_high);
 						p.drawText(r, Qt::AlignCenter, text);
 					}
 				}
@@ -3744,7 +3755,8 @@ void PlotWidget::renderHeatmap(QPainter &p, int left, int top, int pw, int ph)
 			{
 				// Pick label colour for contrast against the cell fill.
 				double t = (max_count > 0) ? (double)count / (double)max_count : 0.0;
-				QColor text_color = (t > 0.55) ? pal().heat_text_high : pal().axis;
+				QColor text_color = pal().customized ? textOver(cell_color(count), pal())
+				                  : (t > 0.55) ? pal().heat_text_high : pal().axis;
 				p.setPen(text_color);
 				QString text = QString::number(count);
 				int tw = fm.horizontalAdvance(text);
@@ -4008,9 +4020,9 @@ void PlotWidget::renderLinePlot(QPainter &p, int left, int top, int pw, int ph)
 		// per-curve palette colours so the user can distinguish coefficients.
 		// When highlights coexist with backgrounds (PPC), just use blue so
 		// the focal "y" curve reads as the salient one.
-		QColor color = curve.color.isValid() ? curve.color
+		QColor color = curve.color.isValid() ? fixed_color(curve.color)
 		             : bg_idx.empty()
-		             ? pal().groups[(int)hi % NUM_PALETTE_COLORS]
+		             ? group_color((int) hi)
 		             : pal().emphasis;
 
 		// Translucent fill under the curve.
@@ -4088,9 +4100,9 @@ void PlotWidget::renderLinePlot(QPainter &p, int left, int top, int pw, int ph)
 		{
 			auto &curve = m_line_curves[(size_t)hl_idx[hi]];
 			if (curve.name.isEmpty()) continue;
-			QColor color = curve.color.isValid() ? curve.color
+			QColor color = curve.color.isValid() ? fixed_color(curve.color)
 			             : bg_idx.empty()
-			             ? pal().groups[(int)hi % NUM_PALETTE_COLORS]
+			             ? group_color((int) hi)
 			             : pal().emphasis;
 			int ey = ly + padding + row * line_h;
 			int cy = ey + line_h / 2;
@@ -4256,7 +4268,7 @@ void PlotWidget::renderPpcDiscrete(QPainter &p, int left, int top, int pw, int p
 	// ── Draw posterior-predictive intervals ─────────────────────────
 	// I-bar at each x: vertical line from exp_lo to exp_hi with short
 	// horizontal caps, plus a filled circle marker at exp_mean.
-	QColor exp_color(180, 50, 70);          // darker red, distinct from pal().bar_border
+	QColor exp_color = pal().expected;      // distinct from pal().bar_border
 	QColor exp_marker = exp_color;
 	double cap_half_w_px = 4.0;
 	double marker_radius = 3.0;
@@ -4641,7 +4653,7 @@ void PlotWidget::renderEffectsPlot(QPainter &p, int left, int top, int pw, int p
 		for (int c = 0; c < ncurves; c++)
 		{
 			auto &cv = m_eff_curves[(size_t) c];
-			QColor color = pal().groups[c % NUM_PALETTE_COLORS];
+			QColor color = group_color(c);
 
 			// Connector line: through (x, fit), skipping NaN entries.
 			if (draw_connectors)
@@ -4710,7 +4722,7 @@ void PlotWidget::renderEffectsPlot(QPainter &p, int left, int top, int pw, int p
 			for (int c = 0; c < ncurves; c++)
 			{
 				auto &cv = m_eff_curves[(size_t) c];
-				QColor full = pal().groups[c % NUM_PALETTE_COLORS];
+				QColor full = group_color(c);
 				QColor color = full;
 				color.setAlpha(alpha);
 				p.setPen(QPen(color, 1.0));
@@ -4762,7 +4774,7 @@ void PlotWidget::renderEffectsPlot(QPainter &p, int left, int top, int pw, int p
 			for (int c = 0; c < ncurves; c++)
 			{
 				auto &cv = m_eff_curves[(size_t) c];
-				QColor color = pal().groups[c % NUM_PALETTE_COLORS];
+				QColor color = group_color(c);
 				QColor ribbon_color = color;
 				ribbon_color.setAlpha(ntraces > 0 ? 2 * ribbon_alpha : ribbon_alpha);
 				QColor edge_color = color;
@@ -4813,7 +4825,7 @@ void PlotWidget::renderEffectsPlot(QPainter &p, int left, int top, int pw, int p
 		for (int c = 0; c < ncurves; c++)
 		{
 			auto &cv = m_eff_curves[(size_t) c];
-			QColor color = pal().groups[c % NUM_PALETTE_COLORS];
+			QColor color = group_color(c);
 
 			std::vector<bool> ok(cv.x.size());
 			for (size_t i = 0; i < cv.x.size(); i++)
@@ -4888,7 +4900,7 @@ void PlotWidget::renderEffectsPlot(QPainter &p, int left, int top, int pw, int p
 
 		for (int c = 0; c < ncurves; c++)
 		{
-			QColor color = pal().groups[c % NUM_PALETTE_COLORS];
+			QColor color = group_color(c);
 			int ey = ly + padding + c * line_h;
 			// Short coloured line as the swatch (matches "line + ribbon"
 			// rendering for numeric, "connected markers" for categorical).
@@ -4962,18 +4974,7 @@ void PlotWidget::renderFacetGrid(QPainter &p, int left, int top, int pw, int ph)
 	// Compute the legend strip width upfront so the panel grid can be shrunk
 	// to make room — otherwise the legend overlaps the rightmost panels.
 	// The legend is right-anchored in its own column with a small gap.
-	auto legend_label_list = [&]() -> const std::vector<QString>* {
-		switch (m_facet_inner_mode) {
-		case FacetInnerMode::Histogram:      return &m_facet_hist_group_labels;
-		case FacetInnerMode::BoxPlot:        return &m_facet_box_secondary_labels;
-		case FacetInnerMode::BarChart:       return &m_facet_bar_group_labels;
-		case FacetInnerMode::GroupedScatter: return &m_facet_color_labels;
-		case FacetInnerMode::Scatter:        return (const std::vector<QString>*)nullptr;
-		case FacetInnerMode::EffectsPlot:    return &m_facet_eff_curve_labels;
-		case FacetInnerMode::Heatmap:        return (const std::vector<QString>*)nullptr;
-		}
-		return nullptr;
-	}();
+	const auto *legend_label_list = facetLegendLabels();
 	bool has_legend = legend_label_list && !legend_label_list->empty();
 	int LEGEND_STRIP_W = 0;
 	int legend_swatch = 10;
@@ -5324,7 +5325,7 @@ void PlotWidget::renderFacetGrid(QPainter &p, int left, int top, int pw, int ph)
 
 		for (int i = 0; i < nlevels; i++)
 		{
-			QColor c0 = pal().groups[i % NUM_PALETTE_COLORS];
+			QColor c0 = group_color(i);
 			int ey = ly + padding + i * line_h;
 			if (filled_rect) {
 				QColor fill = c0; fill.setAlpha(110);
@@ -5777,7 +5778,8 @@ void PlotWidget::rebuildCache()
 	m_hover_track = -1;
 	m_collect_hits = true;
 
-	PaletteScope palette(plotPalette(Theme::isDark()));
+	const PlotPalette colors = plotPalette(Theme::isDark(), m_colors, colorNames());
+	PaletteScope palette(colors);
 	QPainter painter(&m_cache);
 	if (m_mode == Mode::Empty) {
 		m_cache.fill(pal().background);
@@ -6026,6 +6028,93 @@ void PlotWidget::leaveEvent(QEvent *event)
 }
 
 
+// ── Colors ───────────────────────────────────────────────────────────
+
+void PlotWidget::setColors(const PlotColors &colors)
+{
+	if (colors == m_colors) return;
+	m_colors = colors;
+	m_cache_valid = false;
+	update();
+}
+
+const std::vector<QString> *PlotWidget::facetLegendLabels() const
+{
+	switch (m_facet_inner_mode)
+	{
+	case FacetInnerMode::Histogram:      return &m_facet_hist_group_labels;
+	case FacetInnerMode::BoxPlot:        return &m_facet_box_secondary_labels;
+	case FacetInnerMode::BarChart:       return &m_facet_bar_group_labels;
+	case FacetInnerMode::GroupedScatter: return &m_facet_color_labels;
+	case FacetInnerMode::EffectsPlot:    return &m_facet_eff_curve_labels;
+	case FacetInnerMode::Scatter:
+	case FacetInnerMode::Heatmap:        break;
+	}
+	return nullptr;
+}
+
+std::vector<QString> PlotWidget::colorNames() const
+{
+	std::vector<QString> names;
+	switch (m_mode)
+	{
+	case Mode::Empty:
+	case Mode::Surface:
+		return {};   // nothing, or a colour map
+	case Mode::GroupedScatter:
+		names = m_color_labels;
+		if (m_style_labels.empty())
+		{
+			names.clear();
+			for (auto &gd : m_group_data) names.push_back(gd.label);
+		}
+		break;
+	case Mode::BoxPlot:
+		names = m_box_secondary_labels;
+		break;
+	case Mode::Histogram:
+		names = m_hist_group_labels;
+		break;
+	case Mode::BarChart:
+		names = m_bar_group_labels;
+		break;
+	case Mode::LinePlot:
+		// Over a background of other curves, the main one is not a group.
+		for (auto &curve : m_line_curves)
+		{
+			if (!curve.highlight) return { QString() };
+			names.push_back(curve.name);
+		}
+		break;
+	case Mode::EffectsPlot:
+		for (auto &curve : m_eff_curves) names.push_back(curve.label);
+		break;
+	case Mode::Scatter3D:
+		for (auto &group : m_s3_groups)
+		{
+			if (group.color_index >= (int) names.size()) names.resize(size_t(group.color_index) + 1);
+			names[(size_t) group.color_index] = group.label;
+		}
+		break;
+	case Mode::Facet:
+		if (auto *labels = facetLegendLabels()) names = *labels;
+		break;
+	case Mode::Scatter:
+	case Mode::Heatmap:
+	case Mode::PpcDiscrete:
+		break;
+	}
+	if (names.empty()) names.push_back(QString());
+	return names;
+}
+
+QColor PlotWidget::colorOf(int index, bool dark) const
+{
+	const auto palette = plotPalette(dark, m_colors, colorNames());
+	return palette.groups[size_t(std::max(index, 0)) % palette.groups.size()];
+}
+
+
 // ── Export ───────────────────────────────────────────────────────────
 
 Figure PlotWidget::figure(QSizeF size)
@@ -6037,7 +6126,8 @@ Figure PlotWidget::figure(QSizeF size)
 	figure.background = plotPalette(false).background;
 	figure.paint = [this, size = figure.size](QPainter &painter) {
 		// Figures have a white background whatever the interface theme.
-		PaletteScope palette(plotPalette(false));
+		const PlotPalette colors = plotPalette(false, m_colors, colorNames());
+		PaletteScope palette(colors);
 		renderPlot(painter, int(std::lround(size.width())), int(std::lround(size.height())));
 	};
 	return figure;

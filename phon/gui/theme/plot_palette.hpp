@@ -23,8 +23,12 @@
 #ifndef PHONOMETRICA_PLOT_PALETTE_HPP
 #define PHONOMETRICA_PLOT_PALETTE_HPP
 
-#include <array>
+#include <vector>
 #include <QColor>
+#include <QList>
+#include <QMap>
+#include <QString>
+#include <QStringList>
 
 namespace phonometrica {
 
@@ -47,10 +51,41 @@ struct PlotPalette
 	QColor heat_text_high;// cell labels on the darkest heat-map cells
 	QColor contour;       // contour lines over surfaces
 	QColor data_dot;      // observed data over surfaces (alpha set by the caller)
-	std::array<QColor, 10> groups; // categorical palette
+	QColor expected;      // intervals of the predictions, over the bars of the data
+	std::vector<QColor> groups; // categorical palette
+	bool gray = false;          // only shades of gray
+	bool customized = false;    // not the built-in colours
 };
 
+// The colours chosen by the user for a plot: a palette, and the colours of some groups, by name, so that a group keeps
+// its colour from one plot to the next. The name is empty in a plot without groups. Scripts can also give the colours
+// of the groups in order: they replace the palette.
+struct PlotColors
+{
+	QString palette;                // an element of plotPaletteIds(); empty: the default
+	QList<QColor> sequence;
+	QMap<QString, QColor> custom;
+
+	bool isDefault() const { return palette.isEmpty() && sequence.isEmpty() && custom.isEmpty(); }
+
+	// The same colours for a plot with these groups, without those of other groups.
+	PlotColors restrictedTo(const std::vector<QString> &names) const;
+
+	bool operator==(const PlotColors &) const = default;
+};
+
+// The palettes users can choose, as named in scripts ("default" first), and their names in the interface.
+const QStringList &plotPaletteIds();
+QString plotPaletteName(const QString &id);
+
 const PlotPalette &plotPalette(bool dark);
+
+// The same with the colours chosen by the user, for a plot with these groups (one, without a name, if it has none). On a
+// dark background, colours that would be hard to see are lighter.
+PlotPalette plotPalette(bool dark, const PlotColors &colors, const std::vector<QString> &names);
+
+// The colour of a text over an area filled with `fill`.
+QColor textOver(const QColor &fill, const PlotPalette &palette);
 
 } // namespace phonometrica
 

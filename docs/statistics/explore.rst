@@ -176,6 +176,37 @@ Customization and export
 **Customize…** allows you to change the title, the labels and the range of the axes, and the number of panels per row. These
 settings are kept when you change the variables, but not when you choose another type of plot.
 
+.. _stat-plot-colors:
+
+**Colors…** opens a dialog in which you can choose one of the following palettes, and then the color of each group. The plot is
+updated immediately.
+
+.. list-table:: Palettes
+   :header-rows: 1
+   :widths: 25 75
+
+   * - Palette
+     - Use
+   * - Default
+     - Ten contrasting colors
+   * - Color-blind safe
+     - Eight colors that remain distinct with the most common forms of color blindness (Okabe and Ito's palette)
+   * - Deep
+     - Eight dark colors, suited to lines and points
+   * - Soft
+     - Eight light colors, suited to bars and boxes
+   * - Grayscale
+     - Shades of gray, for printing in black and white. Beyond four groups, the shades are difficult to tell apart.
+
+If the plot has no groups, you can choose its main color instead. The colors are shared by the plots of the **Explore**,
+**Effects** and **Diagnostics** tabs and are attached to the names of the groups: a vowel has the same color in a formant chart
+and in an effects plot. They are kept until the analysis is closed, but they are not saved with it.
+
+.. note::
+
+   In the dark theme, colors that would be difficult to see are displayed in a lighter shade. Exported figures have a white
+   background and use the exact colors that you chose.
+
 **Save as** exports the plot as a PDF, SVG, PNG or TIFF file (see :ref:`figure-formats`). **Copy as script**, in the
 same menu, copies a script that draws the same plot, which you can adapt, for example to create one figure per speaker (see
 :ref:`plotting`). **Detach** displays the plot in a separate window.

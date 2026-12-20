@@ -4,7 +4,7 @@ Release notes
 1.0.0 (25/12/2026)
 ~~~~~~~~~~~~~~~~~~
 
-- **A completely redesigned interface.** A modern interface with dark and light themes, customizable accent colours, a new inspector panel, and a command palette (`Ctrl+K`) for quickly finding commands and opening project files.
+- **Redesigned interface.** A modern interface with dark and light themes, customizable accent colours, a new inspector panel, and a command palette (`Ctrl+K`) for quickly finding commands and opening project files.
 
 - **Faster sound and annotation views.** Waveforms, spectrograms and annotation layers are drawn much faster. Pitch, formant and intensity analyses run in the background, keeping the interface responsive while scrolling, zooming and resizing.
 
@@ -24,10 +24,13 @@ Release notes
 
 - **Transcriptions with several speakers.** When transcribing an interview or a conversation, give the number of speakers, and each speaker gets a transcription layer of their own, the one who speaks most first: you can then tag, phonetize or align just the speaker you are studying. See :ref:`transcribe-speakers`.
 
-- **Plugins from GitHub, with updates.** Install a plugin from the address of its GitHub repository, and be told when a new version is available. Plugin authors can test their changes with **Reload all plugins**, without restarting. Each plugin now keeps its own variables, so plugins can no longer interfere with each other or with the console, and a plugin can say which version of Phonometrica it needs. Plugin authors: see :ref:`page-plugins` for what changed.
+- **Improved research notes** Research notes are now written in Markdown, and can therefore be edited in any text editor.
 
-- **Safer projects and a more reliable workflow.** Automatic recovery of unsaved work after a crash, safer file saving, recovery of missing project files, and support for Markdown research notes that can be edited in any text editor.
+- **Improved plugins.** Install plugins from GitHub and get their updates, or create your own with the new plugin builder. Help pages are now in Markdown (like research notes) instead of HTML. See :ref:`page-plugins`.
 
+- **Safer projects and a more reliable workflow.** Automatic recovery of unsaved work after a crash, safer file saving, recovery of missing project files.
+
+- Bug fixes.
 
 0.9.12 (02/12/2026)
 ~~~~~~~~~~~~~~~~~~~

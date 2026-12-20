@@ -107,6 +107,8 @@ For a GAM, the plot initially displays the first smooth term.
 Export
 ------
 
+**Colors…** allows you to choose a palette or the color of each group (see :ref:`Colors <stat-plot-colors>`).
+
 **Save as** exports the plot as a PDF, SVG, PNG or TIFF file (see :ref:`figure-formats`), and **Copy as script** copies a script that fits the model and draws the
 same plot (see :ref:`plotting`). **Detach** displays the plot in a separate window.
 

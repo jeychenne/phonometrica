@@ -156,6 +156,7 @@ private slots:
 	void onEdaChanged();
 	void onEdaPlotTypeChanged();
 	void onCustomizeEda();
+	void onChooseColors(PlotWidget *plot);
 	void onRefreshEdaPlot();
 	void onDetachEdaPlot();
 	void onReattachEdaPlot();
@@ -541,6 +542,11 @@ private:
 	// a different Group column).
 	using EdaCustomization = ExploreCustomization;
 	EdaCustomization m_eda_customization;
+
+	// The colours chosen by the user, shared by the plots of the Explore, Effects and Diagnostics tabs so that a group
+	// looks the same in all of them.
+	PlotColors m_plot_colors;
+	void setPlotColors(const PlotColors &colors);
 
 	QComboBox *m_eda_y_combo = nullptr;
 	QComboBox *m_eda_x_combo = nullptr;

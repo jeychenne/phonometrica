@@ -33,6 +33,7 @@
 #include <functional>
 #include <phon/gui/eda_loess.hpp>
 #include <phon/gui/figure_export.hpp>
+#include <phon/gui/theme/plot_palette.hpp>
 
 namespace phonometrica {
 
@@ -687,6 +688,17 @@ public:
 	void showMessage(const QString &text);
 	QString message() const { return m_message; }
 
+	/// The colours chosen by the user. They are kept when the data change.
+	void setColors(const PlotColors &colors);
+	const PlotColors &colors() const { return m_colors; }
+
+	/// The names of the groups with a colour of their own, in the order of the legend: one empty name if the plot has no
+	/// groups, none if its colours cannot be chosen (surfaces).
+	std::vector<QString> colorNames() const;
+
+	/// The colour of a group on the light or the dark background.
+	QColor colorOf(int index, bool dark) const;
+
 	/// The plot as a figure that can be saved (see figure_export.hpp), in the size of the widget or in the given size,
 	/// with a white background whatever the interface theme. Empty if there is no plot. It must not outlive the widget.
 	Figure figure(QSizeF size = QSizeF());
@@ -724,6 +736,9 @@ private:
 	void renderScatter3D(QPainter &p, int left, int top, int pw, int ph);
 
 	void renderPlot(QPainter &p, int w, int h);
+
+	/// The groups in the legend of a faceted plot (null: none).
+	const std::vector<QString> *facetLegendLabels() const;
 	void renderScatter(QPainter &p, int left, int top, int pw, int ph,
 	                    double xlo, double xhi, double ylo, double yhi);
 	void renderGroupedScatter(QPainter &p, int left, int top, int pw, int ph);
@@ -1002,6 +1017,7 @@ private:
 	QString m_title;
 
 	QPixmap m_cache;
+	PlotColors m_colors;
 	bool m_cache_valid = false;
 
 	// Click-to-source hit cache. Populated during rebuildCache (which sets

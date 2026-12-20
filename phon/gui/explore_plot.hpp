@@ -72,13 +72,14 @@ struct ExploreCustomization
 	std::optional<double> y_min;
 	std::optional<double> y_max;
 	int facet_ncols = 0;        // 0 = auto (default cap of 4)
+	PlotColors colors;          // chosen in a dialog of its own
 
 	bool isEmpty() const
 	{
 		return title.isEmpty() && x_label.isEmpty() && y_label.isEmpty()
 		    && !x_min.has_value() && !x_max.has_value()
 		    && !y_min.has_value() && !y_max.has_value()
-		    && facet_ncols == 0;
+		    && facet_ncols == 0 && colors.isDefault();
 	}
 	void clear()
 	{
@@ -86,6 +87,7 @@ struct ExploreCustomization
 		x_min.reset(); x_max.reset();
 		y_min.reset(); y_max.reset();
 		facet_ncols = 0;
+		colors = PlotColors();
 	}
 };
 

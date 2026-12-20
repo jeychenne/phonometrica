@@ -428,6 +428,7 @@ QString ExplorePlotter::edaTrajectoryTimeLabel(const QString &x_name) const
 void ExplorePlotter::render(PlotWidget *plot)
 {
 	m_plot = plot;
+	m_plot->setColors(m_spec.custom.colors);
 	m_hint.clear();
 	m_ctl = ExploreControls();
 	m_drawn_type = ExplorePlotType::Auto;

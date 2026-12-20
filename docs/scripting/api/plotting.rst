@@ -152,6 +152,18 @@ The plots are described in :ref:`stat-exploratory-plots`. The values of the opti
      - Limits of the axes, for example ``[200, 1000]``
    * - ``columns``
      - Number of plots per row with ``facet`` (automatic by default)
+   * - ``palette``
+     - ``"default"``, ``"colorblind"``, ``"deep"``, ``"soft"`` or ``"grayscale"`` (see :ref:`the palettes <stat-plot-colors>`)
+   * - ``colors``
+     - Colors of the groups: a table with the names of the groups, or a list in the order of the legend. If the plot has no
+       groups, a single color.
+
+A color is a name, such as ``"darkred"``, or a hexadecimal code, such as ``"#1f77b4"``. In a table, the groups that are left out
+have the colors of the palette:
+
+.. code:: phon
+
+   var p = plot("F1 ~ F2", data, "formant", group = "Vowel", palette = "colorblind", colors = {"a": "#d62728"})
 
 The following script creates one figure per speaker:
 
@@ -218,7 +230,7 @@ Creates a plot of a model. ``data`` must be the data to which the model was fitt
    * - ``scale``
      - ``"model"`` (the default), or ``"original"`` to display transformed variables in their original unit
 
-The options ``title``, ``xlab``, ``ylab``, ``xlim`` and ``ylim`` are available for all the types.
+The options ``title``, ``xlab``, ``ylab``, ``xlim``, ``ylim``, ``palette`` and ``colors`` are available for all the types.
 
 
 Use of a plot

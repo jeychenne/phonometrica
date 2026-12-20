@@ -164,6 +164,7 @@ model did not converge, the warning is displayed above the cards and should be d
 Export
 ------
 
+The **Colors…** button allows you to choose the colors of the plots (see :ref:`Colors <stat-plot-colors>`).
 The **Save as** menu saves the plot as a PDF, SVG, PNG or TIFF file (see :ref:`figure-formats`). It can also copy a script that
 reproduces the plot with the function :func:`plot`. The **Detach** button opens the plot in a separate window, which can be
 resized.

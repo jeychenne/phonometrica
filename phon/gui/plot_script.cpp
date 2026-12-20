@@ -163,6 +163,8 @@ const std::vector<DataOption> &dataOptions()
 		{ "xlim",       {} },
 		{ "ylim",       {} },
 		{ "columns",    {} },
+		{ "palette",    {} },
+		{ "colors",     {} },
 	};
 	return options;
 }
@@ -243,6 +245,42 @@ struct OptionReader
 		return out;
 	}
 
+	QColor color(const Variant &v) const
+	{
+		QString name;
+		try { name = qstr(v.to<String>()); } catch (std::exception &) { }
+		const QColor c = QColor::fromString(name);
+		if (!c.isValid()) bad(QStringLiteral("colors, e.g. \"#1f77b4\" or \"darkred\""));
+		return c;
+	}
+
+	// The colours of the groups: in order (a List), by name (a Table), or a single colour for a plot without groups.
+	void colors(const Variant &v, PlotColors &out) const
+	{
+		if (v.is<String>())
+		{
+			out.custom[QString()] = color(v);
+		}
+		else if (v.is<Table>())
+		{
+			Table table = v.to<Table>();
+			List names = table.keys();
+			for (intptr_t i = 1; i <= names.size(); i++)
+			{
+				const Variant name = names.get(i);
+				if (!name.is<String>()) bad(QStringLiteral("the names of the groups as strings"));
+				out.custom[qstr(name.to<String>())] = color(table.get(name));
+			}
+		}
+		else
+		{
+			List list;
+			try { list = v.to<List>(); } catch (std::exception &) { bad(QStringLiteral("a color, or a List or a Table of colors")); }
+			if (list.size() == 0) bad(QStringLiteral("at least one color"));
+			for (intptr_t i = 1; i <= list.size(); i++) out.sequence << color(list.get(i));
+		}
+	}
+
 	// Two numbers, as a List or an Array.
 	std::pair<double, double> pair(const Variant &v) const
 	{
@@ -275,7 +313,7 @@ void checkColumn(Isolate &iso, const DataTable &data, const QString &name, const
 		fail(iso, QStringLiteral("%1: no column \"%2\" in the data").arg(QLatin1String(what), name));
 }
 
-// Title, axis labels and ranges (the Customize dialog of the Explore tab). Returns false if `key` is not one of them.
+// Title, axis labels and ranges (the Customize dialog of the Explore tab), and colours. Returns false if `key` is not one of them.
 bool readCustomization(const OptionReader &r, const Variant &v, ExploreCustomization &custom)
 {
 	const String &key = r.key;
@@ -290,6 +328,14 @@ bool readCustomization(const OptionReader &r, const Variant &v, ExploreCustomiza
 		(key == "xlim" ? custom.x_min : custom.y_min) = lo;
 		(key == "xlim" ? custom.x_max : custom.y_max) = hi;
 	}
+	else if (key == "palette")
+	{
+		const QString id = r.string(v);
+		if (!plotPaletteIds().contains(id))
+			r.bad(QStringLiteral("\"%1\"").arg(plotPaletteIds().join(QStringLiteral("\", \""))));
+		custom.colors.palette = (id == plotPaletteIds().first()) ? QString() : id;
+	}
+	else if (key == "colors") r.colors(v, custom.colors);
 	else return false;
 	return true;
 }
@@ -563,7 +609,7 @@ ModelPlotSpec buildModelSpec(Isolate &iso, ModelPlotSpec::Kind kind, const Table
 
 	const bool effects = (kind == ModelPlotSpec::Kind::Effects);
 	const bool posterior = (kind == ModelPlotSpec::Kind::Posterior);
-	QStringList supported = { "\"title\"", "\"xlab\"", "\"ylab\"", "\"xlim\"", "\"ylim\"" };
+	QStringList supported = { "\"title\"", "\"xlab\"", "\"ylab\"", "\"xlim\"", "\"ylim\"", "\"palette\"", "\"colors\"" };
 	if (effects)
 		supported = QStringList{ "\"term\"", "\"by\"", "\"re_form\"", "\"levels\"", "\"intervals\"", "\"legend\"",
 		                         "\"scale\"" } + supported;
@@ -695,6 +741,17 @@ Handle<ScriptPlot> finish(Isolate &iso, ScriptPlot plot, const std::vector<Strin
 		fail(iso, error);
 
 	auto *w = drawn->widget();
+	// Colours that name no group of the plot would be ignored.
+	const auto &colors = (plot.is_model_plot ? plot.model_spec.custom : plot.spec.custom).colors;
+	const auto groups = w->colorNames();
+	if (!colors.custom.isEmpty() && !groups.empty() && colors.restrictedTo(groups).custom.isEmpty())
+	{
+		QStringList names;
+		for (auto &g : groups) names << QStringLiteral("\"%1\"").arg(g);
+		fail(iso, groups.front().isEmpty()
+		          ? QStringLiteral("option \"colors\": the plot has no groups: give a single color, e.g. colors = \"darkred\"")
+		          : QStringLiteral("option \"colors\": expected the colors of the groups %1").arg(names.join(QStringLiteral(", "))));
+	}
 	if (!plot.is_model_plot)
 	{
 		plot.kind = dataKind(drawn->drawnType()).name;
@@ -944,6 +1001,24 @@ void appendCustomization(QStringList &args, const ExploreCustomization &c)
 	if (!c.y_label.isEmpty()) args << QStringLiteral("ylab = ") + literal(c.y_label);
 	if (c.x_min && c.x_max) args << QStringLiteral("xlim = [%1, %2]").arg(number(*c.x_min), number(*c.x_max));
 	if (c.y_min && c.y_max) args << QStringLiteral("ylim = [%1, %2]").arg(number(*c.y_min), number(*c.y_max));
+	if (!c.colors.palette.isEmpty()) args << QStringLiteral("palette = ") + literal(c.colors.palette);
+	const auto &custom = c.colors.custom;
+	QStringList colors;
+	if (custom.size() == 1 && custom.firstKey().isEmpty())
+	{
+		args << QStringLiteral("colors = ") + literal(custom.first().name());
+	}
+	else if (!custom.isEmpty())
+	{
+		for (auto it = custom.begin(); it != custom.end(); ++it)
+			colors << QStringLiteral("%1: %2").arg(literal(it.key()), literal(it.value().name()));
+		args << QStringLiteral("colors = {%1}").arg(colors.join(QStringLiteral(", ")));
+	}
+	else if (!c.colors.sequence.isEmpty())
+	{
+		for (auto &color : c.colors.sequence) colors << literal(color.name());
+		args << QStringLiteral("colors = [%1]").arg(colors.join(QStringLiteral(", ")));
+	}
 }
 
 } // namespace

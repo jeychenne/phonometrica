@@ -534,6 +534,7 @@ if(WITH_GUI)
         icons/x.svg
         icons/plus.svg
         icons/mouse-pointer.svg
+        icons/palette.svg
         icons/sliders-horizontal.svg
         icons/ellipsis.svg
         icons/play-filled.svg
@@ -1177,6 +1178,14 @@ if(WITH_APPLICATION)
         target_link_libraries(test_plot_script PRIVATE phon-gui phon-app phon_engine Qt6::Widgets)
         add_test(NAME plot_script COMMAND test_plot_script ${CMAKE_CURRENT_SOURCE_DIR}/test/data)
         set_tests_properties(plot_script PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 300)
+    endif()
+
+    # Palettes and colours of groups in plots, chosen in the interface or by a script (see tools/test_plot_colors.cpp).
+    if(WITH_GUI)
+        add_executable(test_plot_colors tools/test_plot_colors.cpp)
+        target_link_libraries(test_plot_colors PRIVATE phon-gui phon-app phon_engine Qt6::Widgets)
+        add_test(NAME plot_colors COMMAND test_plot_colors ${CMAKE_CURRENT_SOURCE_DIR}/test/data)
+        set_tests_properties(plot_colors PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 300)
     endif()
 
     # Every figure of the interface can be saved as PDF, SVG, PNG and TIFF (see tools/test_figure_export.cpp).

@@ -83,6 +83,7 @@
 #include <phon/gui/flow_layout.hpp>
 #include <phon/analysis/speech_utils.hpp>
 #include <phon/gui/model_report.hpp>
+#include <phon/gui/plot_colors_dialog.hpp>
 #include <phon/gui/plot_script.hpp>
 #include <phon/application/conc/concordance.hpp>
 #include <phon/gui/data_table_display.hpp>
@@ -1263,6 +1264,14 @@ void AnalysisView::setupUi()
 	});
 	try { setTextMode(Settings::get_boolean("analysis", "text_summary")); } catch (...) { setTextMode(false); }
 
+	// Colors…, in the toolbar of each tab with a plot (created later).
+	auto add_colors_action = [this](QToolBar *bar, PlotWidget *const *plot) {
+		auto *action = new QAction(Theme::icon(QStringLiteral(":/icons/palette.svg")), tr("Colors…"), this);
+		action->setToolTip(tr("Choose a palette or the color of each group. The plots of the analysis share these colors."));
+		ToolbarKit::addTextToggle(bar, action);
+		connect(action, &QAction::triggered, this, [this, plot]() { onChooseColors(*plot); });
+	};
+
 	// Post-hoc tab: Copy ▾ and Save as ▾, the choices as a strip under them, and the results as a report.
 	auto *posthoc_widget = new QWidget;
 	auto *posthoc_layout = new QVBoxLayout(posthoc_widget);
@@ -1431,6 +1440,7 @@ void AnalysisView::setupUi()
 	m_diag_detach.add_save_actions = [this](QMenu *menu) {
 		addSaveFigureActions(menu, this, tr("Save plot"), QStringLiteral("diagnostics"), [this]() { return m_plot->figure(); });
 	};
+	add_colors_action(diag_toolbar, &m_plot);
 	auto *diag_save_menu = new QMenu(this);
 	m_diag_detach.add_save_actions(diag_save_menu);
 	diag_save_menu->addSeparator();
@@ -1571,6 +1581,7 @@ void AnalysisView::setupUi()
 	m_effects_detach.add_save_actions = [this](QMenu *menu) {
 		addSaveFigureActions(menu, this, tr("Save plot"), QStringLiteral("effects"), [this]() { return m_effects_plot->figure(); });
 	};
+	add_colors_action(effects_toolbar, &m_effects_plot);
 	auto *effects_save_menu = new QMenu(this);
 	m_effects_detach.add_save_actions(effects_save_menu);
 	effects_save_menu->addSeparator();
@@ -1742,6 +1753,7 @@ void AnalysisView::setupUi()
 	                                     "and facet layout for the current plot"));
 	ToolbarKit::addTextToggle(eda_toolbar, eda_customize_action);
 	connect(eda_customize_action, &QAction::triggered, this, &AnalysisView::onCustomizeEda);
+	add_colors_action(eda_toolbar, &m_eda_plot);
 
 	ToolbarKit::addSpacer(eda_toolbar);
 
@@ -6021,6 +6033,20 @@ void AnalysisView::onCustomizeEda()
 	updateEdaPlot();
 }
 
+void AnalysisView::onChooseColors(PlotWidget *plot)
+{
+	PlotColorsDialog dialog(plot, this);
+	connect(&dialog, &PlotColorsDialog::colorsChanged, this, &AnalysisView::setPlotColors);
+	if (dialog.exec() == QDialog::Accepted)
+		setPlotColors(dialog.colors());
+}
+
+void AnalysisView::setPlotColors(const PlotColors &colors)
+{
+	m_plot_colors = colors;
+	for (auto *plot : { m_eda_plot, m_effects_plot, m_plot }) plot->setColors(colors);
+}
+
 void AnalysisView::onRefreshEdaPlot()
 {
 	// updateEdaPlot() reads cells fresh from m_analysis->data()->get_cell()
@@ -6487,6 +6513,7 @@ ExploreSpec AnalysisView::exploreSpec() const
 	spec.points = m_eda_points_check->isChecked();
 	spec.violins = m_eda_violin_check->isChecked();
 	spec.custom = m_eda_customization;
+	spec.custom.colors = m_plot_colors;
 	if (spec.type == EdaPlotType::FormantChart && spec.formant_pair == FormantPair::F1F2F3)
 	{
 		spec.yaw = m_eda_plot->yaw3D();
@@ -6555,6 +6582,7 @@ void AnalysisView::setExploreSpec(const ExploreSpec &spec)
 	set_check(m_eda_points_check, spec.points);
 	set_check(m_eda_violin_check, spec.violins);
 	m_eda_customization = spec.custom;
+	setPlotColors(spec.custom.colors);
 	if (std::isfinite(spec.yaw) && std::isfinite(spec.pitch))
 		m_eda_plot->setView3D(spec.yaw, spec.pitch);
 	onEdaChanged();
@@ -6601,6 +6629,7 @@ ModelPlotSpec AnalysisView::effectsSpec() const
 	spec.intervals = m_effects_show_ci_check->isChecked();
 	spec.legend = m_effects_show_legend_check->isChecked();
 	spec.original_scale = !m_effects_scale_box->isHidden() && m_effects_scale->currentIndex() == 1;
+	spec.custom.colors = m_plot_colors;
 	return spec;
 }
 
@@ -6616,6 +6645,7 @@ ModelPlotSpec AnalysisView::diagnosticsSpec() const
 	}
 	if (spec.kind == ModelPlotSpec::Kind::Posterior && !m_posterior_predictors_combo->isHidden())
 		spec.coefficients = m_posterior_predictors_combo->checkedItems();
+	spec.custom.colors = m_plot_colors;
 	return spec;
 }
 
@@ -6623,6 +6653,7 @@ QString AnalysisView::setModelPlotSpec(int index, const ModelPlotSpec &spec)
 {
 	if (index < 0 || index >= m_analysis->model_count())
 		return tr("There is no model %1 in this analysis.").arg(index + 1);
+	setPlotColors(spec.custom.colors);
 	if (m_current_model != index)
 		m_model_list->setCurrentRow(index);   // displays the model, drawing its plots with the tabs' defaults
 	if (m_current_model != index)
@@ -6794,7 +6825,9 @@ QString AnalysisView::plotScript(Page page) const
 
 	if (page == Page::Exploration)
 	{
-		lines << QStringLiteral("var p = ") + exploreSpecToScript(exploreSpec(), QStringLiteral("data"));
+		auto spec = exploreSpec();
+		spec.custom.colors = m_plot_colors.restrictedTo(m_eda_plot->colorNames());
+		lines << QStringLiteral("var p = ") + exploreSpecToScript(spec, QStringLiteral("data"));
 	}
 	else
 	{
@@ -6841,6 +6874,7 @@ QString AnalysisView::plotScript(Page page) const
 		}
 		lines << QStringLiteral("var m = fit(%1)").arg(fit_args.join(QStringLiteral(", ")));
 		auto spec = (page == Page::Effects) ? effectsSpec() : diagnosticsSpec();
+		spec.custom.colors = m_plot_colors.restrictedTo(modelPlotWidget(spec.kind)->colorNames());
 		lines << QStringLiteral("var p = ") + modelPlotSpecToScript(spec, QStringLiteral("m"), QStringLiteral("data"));
 	}
 	lines << QStringLiteral("view(p)");
