@@ -1,0 +1,443 @@
+# =====================================================================
+# test_long_concordances.phon — concordances in the long layout (one row
+# per measurement point: several points, or a fixed step): the rows kept
+# by filter(), subset() and the set operations, and the columns added to
+# such a concordance. A row index is not a match index there.
+# =====================================================================
+# Run by the ctest target "long_concordances" as
+#
+#   phonometrica -r test/sound/test_long_concordances.phon
+#
+# from the source directory. The annotations are built here, on the
+# synthetic sounds of test/data: vowel_f500_1500_2500.wav (1 s) and
+# voiced_stretch.wav (one voiced stretch from 0.3 to 1.7 s, 2 s). The
+# vowels have different durations, so that a filter on the duration
+# separates them and a step gives them different numbers of points.
+#
+# One statement per line, as everywhere in the script test suites.
+# =====================================================================
+
+var dir = join_path(get_temp_directory(), "phon_test_long_concordances")
+if exists(dir) then
+	remove_directory(dir, recursive = true)
+end
+create_directory(dir)
+
+local function make_annotation(path, sound, phones, speaker)
+	var a = Annotation()
+	create_layer(a, 1, "phones", false)
+	for p in phones do
+		add_interval(a, 1, p[1], p[2], p[3])
+	end
+	bind_to_sound(a, sound)
+	write_as_native(a, path)
+	phon.project.add_file(path)
+	var result = get_annotation(path)
+	add_property(result, "Speaker", speaker)
+	return result
+end
+
+local function error_of(f)
+	var msg = ""
+	try
+		f()
+	catch e
+		msg = e.message
+	end
+	return msg
+end
+
+local function numbers(n)
+	var result = []
+	for i = 1 to n do
+		append(result, i)
+	end
+	return result
+end
+
+# The rows of `b` are the rows of `a` listed in `rows`, for every column of `a` (or those of `headers`).
+local function check_rows(a, b, rows, name, headers = null)
+	assert(b.nrow == len(rows), name & ": " & len(rows) & " rows expected, got " & b.nrow)
+	var names = headers
+	if names == null then
+		names = a.headers
+	end
+	for h in names do
+		var numeric = get_column_type(a, h) == "numeric"
+		for k = 1 to len(rows) do
+			var x = get_cell(a, rows[k], h)
+			var y = get_cell(b, k, h)
+			# Measurements have 6 decimals in a file.
+			assert(x == y or (numeric and x != null and y != null and abs(x - y) < 1e-6), "{name}: column {h}, row {k} (row {rows[k]} of the source): expected {x}, got {y}")
+		end
+	end
+end
+
+local function check_same(a, b, name, headers = null)
+	check_rows(a, b, numbers(a.nrow), name, headers = headers)
+end
+
+# The rows of `conc` in which `col` is greater than `limit` (a missing value never is).
+local function rows_above(conc, col, limit)
+	var rows = []
+	for i = 1 to conc.nrow do
+		var x = get_cell(conc, i, col)
+		if x != null and x > limit then
+			append(rows, i)
+		end
+	end
+	return rows
+end
+
+local function other_rows(conc, rows)
+	var result = []
+	for i = 1 to conc.nrow do
+		if not contains(rows, i) then
+			append(result, i)
+		end
+	end
+	return result
+end
+
+# A limit that separates the points of at least one match: just below the greatest value of the first match
+# whose values differ.
+local function splitting_limit(conc, col)
+	var lo = null
+	var hi = null
+	var start = null
+	for i = 1 to conc.nrow do
+		var s = get_cell(conc, i, "File") & get_cell(conc, i, "Start time")
+		if s != start then
+			if lo != null and hi > lo then
+				return (lo + hi) / 2
+			end
+			start = s
+			lo = null
+			hi = null
+		end
+		var x = get_cell(conc, i, col)
+		if x != null then
+			if lo == null or x < lo then
+				lo = x
+			end
+			if hi == null or x > hi then
+				hi = x
+			end
+		end
+	end
+	assert(lo != null and hi > lo, "no match has different values in " & col)
+	return (lo + hi) / 2
+end
+
+var vowel = join_path(get_current_directory(), "test/data/vowel_f500_1500_2500.wav")
+var voiced = join_path(get_current_directory(), "test/data/voiced_stretch.wav")
+var a1 = make_annotation(join_path(dir, "f.phon-annot"), vowel, [[0, 0.05, "aa"], [0.05, 0.2, "ii"], [0.2, 0.27, "oo"], [0.27, 0.6, "aa"], [0.6, 0.68, "ii"], [0.68, 1, "oo"]], "S1")
+var a2 = make_annotation(join_path(dir, "m.phon-annot"), voiced, [[0.2, 0.45, "ii"], [0.45, 0.53, "aa"], [0.53, 0.9, "oo"], [0.9, 0.96, "ii"], [0.96, 1.3, "aa"], [1.3, 1.9, "oo"]], "S2")
+
+local function spec(kind)
+	var s = {"measure": "formants", "layer": 1, "op": "matches", "text": '^(aa|ii|oo)$', "context": "labels", "include_duration": true, "duration_in_ms": true, "output_time": true}
+	if kind == "step" then
+		s["measurement_step"] = 0.02
+	else
+		s["measurement_points"] = [10, 30, 50, 70, 90]
+		s["layout"] = kind
+	end
+	return s
+end
+
+var mapping = {"aa": "a", "ii": "i", "oo": "o"}
+
+# ---------------------------------------------------------------------
+# The same checks in the three layouts.
+# ---------------------------------------------------------------------
+
+for kind in ["wide", "long", "step"] do
+	var conc = run(Query(spec(kind)))
+	var f1 = "F1"
+	if kind == "wide" then
+		f1 = "F1(50%)"
+		assert(conc.nrow == 12, "wide: one row per match, got " & conc.nrow)
+	elsif kind == "long" then
+		assert(conc.nrow == 60, "long: five rows per match, got " & conc.nrow)
+	else
+		assert(conc.nrow > 60, "step: many rows, got " & conc.nrow)
+	end
+	var n = conc.nrow
+
+	# L1: a column computed from another has, in each row, the value for that row.
+	recode(conc, "Target", mapping, "Vowel")
+	transform(conc, "x + 1000", f1, "Shifted")
+	format_column(conc, "%1/%2", ["Target", f1], "Tag")
+	add_column(conc, numbers(n), "Row")
+	var flagged = filter(conc, "'Duration (ms)' > 110", flag = "Long vowel")
+	var nf = 0
+	for i = 1 to n do
+		assert(get_cell(conc, i, "Vowel") == mapping[get_cell(conc, i, "Target")], "{kind}: L1: recode, row {i}")
+		var x = get_cell(conc, i, f1)
+		var y = get_cell(conc, i, "Shifted")
+		assert((x == null and y == null) or abs(y - x - 1000) < 1e-9, "{kind}: L1: transform, row {i}: {x} gives {y}")
+		assert(starts_with(get_cell(conc, i, "Tag"), get_cell(conc, i, "Target") & "/"), "{kind}: L1: format_column, row {i}")
+		assert(get_cell(conc, i, "Row") == i, "{kind}: L1: add_column, row {i} holds " & get_cell(conc, i, "Row"))
+		var is_long = get_cell(conc, i, "Duration (ms)") > 110
+		assert((get_cell(conc, i, "Long vowel") == 1) == is_long, "{kind}: L1: filter(flag), row {i}")
+		if is_long then
+			nf = nf + 1
+		end
+	end
+	assert(flagged == nf and nf > 0 and nf < n, "{kind}: L1: the number of rows flagged")
+
+	# L2: metric columns and normalised vowels, against the same computation on a dataset with the same rows.
+	var csv = join_path(dir, kind & ".csv")
+	to_csv(conc, csv)
+	var ds = load(csv)
+	check_same(conc, ds, "{kind}: L2: the CSV file", headers = ["Target", "Vowel", "Row", "Long vowel"])
+	for table in [conc, ds] do
+		add_metric_column(table, f1, "zscore", "z", {"groups": "Target"})
+		normalize_vowels(table, "lobanov", f1, {"speaker": "File"})
+	end
+	var norm = get_header(ds, ds.ncol)
+	for i = 1 to n do
+		for h in ["z", norm] do
+			var x = get_cell(conc, i, h)
+			var y = get_cell(ds, i, h)
+			assert((x == null and y == null) or abs(x - y) < 1e-6, "{kind}: L2: {h}, row {i}: {x} in the concordance, {y} in the dataset")
+		end
+	end
+
+	# L3: a model fitted on an added column, against the same model on the dataset.
+	var m1 = fit("Shifted ~ Vowel", conc)
+	var m2 = fit("Shifted ~ Vowel", ds)
+	var b1 = get_coef(m1)
+	var b2 = get_coef(m2)
+	for k = 1 to len(b1) do
+		assert(abs(b1[k] - b2[k]) < 1e-4, "{kind}: L3: coefficient {k}: {b1[k]} on the concordance, {b2[k]} on the dataset")
+	end
+
+	# L4: filter on a value of the match.
+	var kept = rows_above(conc, "Duration (ms)", 110)
+	var by_duration = filter(conc, "'Duration (ms)' > 110")
+	check_rows(conc, by_duration, kept, "{kind}: L4")
+
+	# L5: filter on a value of the point, which keeps some points of a match and not the others.
+	var limit = if kind == "wide" then 500 else splitting_limit(conc, f1) end
+	var high_rows = rows_above(conc, f1, limit)
+	var high = filter(conc, "'{f1}' > {limit}")
+	check_rows(conc, high, high_rows, "{kind}: L5")
+	var low_rows = other_rows(conc, high_rows)
+	assert(len(high_rows) > 0 and len(low_rows) > 0, "{kind}: L5: the limit separates the rows")
+	var low = subset(conc, low_rows)
+	check_rows(conc, low, low_rows, "{kind}: L5: subset")
+
+	# L6: a column added to such a result, and a filter of it.
+	recode(high, "Target", mapping, "Again")
+	transform(high, "x / 2", "Shifted", "Half")
+	for i = 1 to high.nrow do
+		assert(get_cell(high, i, "Again") == get_cell(high, i, "Vowel"), "{kind}: L6: recode, row {i}")
+		assert(abs(get_cell(high, i, "Half") * 2 - get_cell(high, i, "Shifted")) < 1e-9, "{kind}: L6: transform, row {i}")
+	end
+	var twice = filter(high, "Vowel == a")
+	var twice_rows = []
+	for i = 1 to high.nrow do
+		if get_cell(high, i, "Vowel") == "a" then
+			append(twice_rows, i)
+		end
+	end
+	check_rows(high, twice, twice_rows, "{kind}: L6: filter of a filter")
+	remove_column(high, "Again")
+	remove_column(high, "Half")
+
+	# L7: the two parts put together are the whole; their intersection is empty; the difference is the other part.
+	check_same(conc, unite(high, low), "{kind}: L7: union")
+	check_same(conc, unite(low, high), "{kind}: L7: union, the other way")
+	assert(intersect(high, low).nrow == 0, "{kind}: L7: intersection of the two parts")
+	check_same(high, intersect(conc, high), "{kind}: L7: intersection with the whole")
+	check_same(low, subtract(conc, high), "{kind}: L7: difference")
+
+	# L8: merge a table with the same rows, row by row.
+	var other = create_dataset(["n", "s"], [get_column(conc, "Row"), get_column(conc, "Tag")])
+	var merged = merge(conc, other)
+	for i = 1 to n do
+		assert(get_cell(merged, i, "n") == i and get_cell(merged, i, "s") == get_cell(conc, i, "Tag"), "{kind}: L8: merge, row {i}")
+	end
+
+	# L9: removing rows removes their matches, with their values in the added columns.
+	var rest = subset(conc, high_rows)
+	var first = get_cell(rest, 1, "File") & get_cell(rest, 1, "Start time")
+	var rest_rows = []
+	for i = 1 to rest.nrow do
+		if get_cell(rest, i, "File") & get_cell(rest, i, "Start time") != first then
+			append(rest_rows, i)
+		end
+	end
+	var before = subset(rest, rest_rows)
+	remove_rows(rest, [1])
+	check_same(before, rest, "{kind}: L9: remove_rows")
+
+	# L10: a cell of an added column is edited in its own row only.
+	set_cell(rest, 2, "Tag", "edited")
+	set_cell(rest, 2, "Shifted", 1)
+	for i = 1 to rest.nrow do
+		assert((get_cell(rest, i, "Tag") == "edited") == (i == 2), "{kind}: L10: set_cell, row {i}")
+		assert((get_cell(rest, i, "Shifted") == 1) == (i == 2), "{kind}: L10: set_cell of a number, row {i}")
+	end
+
+	# L11: get_match gives the match of the row.
+	for i = 1 to high.nrow do
+		var target = get_match(high, i)["targets"][1]
+		assert(target["match"] == get_cell(high, i, "Target"), "{kind}: L11: get_match, row {i}")
+		assert(abs(target["start"] - get_cell(high, i, "Start time")) < 1e-9, "{kind}: L11: get_match, start of row {i}")
+	end
+end
+
+# ---------------------------------------------------------------------
+# Wide and long layouts of the same concordance.
+# ---------------------------------------------------------------------
+
+# L12: after a switch to the wide layout, a column whose values differ between the points of a match has one
+# column per point, like the measurements; a column that does not has one; nothing changes back in the long layout.
+var conc = run(Query(spec("long")))
+recode(conc, "Target", mapping, "Vowel")
+transform(conc, "x + 1000", "F1", "Shifted")
+var long_headers = conc.headers
+var long_f1 = get_column(conc, "F1")
+var long_shifted = get_column(conc, "Shifted")
+set_layout(conc, "wide")
+assert(conc.nrow == 12, "L12: 12 matches")
+assert(contains(conc.headers, "Shifted(10%)") and contains(conc.headers, "Shifted(90%)"), "L12: one column per point")
+assert(contains(conc.headers, "Vowel") and not contains(conc.headers, "Vowel(10%)"), "L12: one column for the vowel")
+var points = [10, 30, 50, 70, 90]
+for i = 1 to 12 do
+	assert(get_cell(conc, i, "Vowel") == mapping[get_cell(conc, i, "Target")], "L12: vowel, row {i}")
+	for p = 1 to 5 do
+		var x = get_cell(conc, i, "F1({points[p]}%)")
+		var y = get_cell(conc, i, "Shifted({points[p]}%)")
+		assert((x == null and y == null) or abs(y - x - 1000) < 1e-9, "L12: shifted, row {i}, point {p}")
+	end
+end
+assert(error_of(function() add_column(conc, numbers(12), "Shifted") end) != "", "L12: the name of a column of the other layout is taken")
+
+# L13: a column added in the wide layout is repeated on the rows of its match in the long layout.
+add_column(conc, numbers(12), "Number")
+set_layout(conc, "long")
+for i = 1 to conc.nrow do
+	assert(get_cell(conc, i, "Number") == (i - 1) div 5 + 1, "L13: row {i}")
+end
+remove_column(conc, "Number")
+assert(conc.headers == long_headers, "L13: the columns of the long layout are back")
+for i = 1 to conc.nrow do
+	assert(to_string(get_column(conc, "Shifted")[i]) == to_string(long_shifted[i]), "L13: shifted, row {i}")
+	assert(to_string(get_column(conc, "F1")[i]) == to_string(long_f1[i]), "L13: F1, row {i}")
+end
+
+# L14: the points a filter removed are missing in the wide layout, and are not back in the long one.
+var limit = splitting_limit(conc, "F1")
+var high = filter(conc, "F1 > {limit}")
+var again = filter(conc, "F1 > {limit}")
+set_layout(high, "wide")
+assert(high.nrow > 0 and high.nrow <= 12, "L14: one row per match")
+var kept = 0
+for i = 1 to high.nrow do
+	for p in points do
+		var x = get_cell(high, i, "F1({p}%)")
+		var y = get_cell(high, i, "Shifted({p}%)")
+		assert((x == null) == (y == null), "L14: both or neither are missing, row {i}, point {p}")
+		if x != null then
+			kept = kept + 1
+			assert(x > limit and abs(y - x - 1000) < 1e-9, "L14: row {i}, point {p}")
+		end
+	end
+end
+assert(kept == again.nrow, "L14: {again.nrow} points expected, got {kept}")
+set_layout(high, "long")
+check_same(again, high, "L14: back to the long layout")
+
+# L15: everything is in the file: save, remove from the project, load again. In each layout.
+local function reload(conc, name)
+	var path = join_path(dir, name & ".phon-conc")
+	save(conc, path)
+	phon.project.remove(conc)
+	phon.project.add_file(path)
+	return get_concordance(path)
+end
+check_same(again, reload(high, "long_layout"), "L15: long layout")
+var wide = filter(conc, "F1 > {limit}")
+set_layout(wide, "wide")
+wide = reload(wide, "wide_layout")
+assert(wide.nrow < again.nrow, "L15: loaded in the wide layout")
+set_layout(wide, "long")
+check_same(again, wide, "L15: wide layout")
+var stepped = run(Query(spec("step")))
+transform(stepped, "x + 1000", "F1", "Shifted")
+recode(stepped, "Target", mapping, "Vowel")
+limit = splitting_limit(stepped, "F1")
+var step_high = filter(stepped, "F1 > {limit}")
+var step_again = filter(stepped, "F1 > {limit}")
+check_same(step_again, reload(step_high, "step"), "L15: step")
+
+# L16: measurement points that are not round numbers are saved as they are.
+var s16 = spec("long")
+s16["measurement_points"] = [33.333, 66.667]
+var c16 = run(Query(s16))
+var t16 = get_column(c16, "Time (normalized)")
+c16 = reload(c16, "points")
+assert(abs(get_column(c16, "Time (normalized)")[1] - t16[1]) < 1e-9, "L16: the points after loading")
+
+# L16b: in files saved before the columns said that they hold one value per point, the values are the same ones.
+var old_path = join_path(dir, "old.phon-conc")
+var old = filter(conc, "F1 > 0")
+var old_copy = filter(conc, "F1 > 0")
+save(old, old_path)
+phon.project.remove(old)
+var text = read_file(old_path)
+assert(contains(text, ' per_point="true"'), "L16b: the columns say what they hold")
+replace(text, ' per_point="true"', "")
+var out = File(old_path, "w")
+write(out, text)
+close(out)
+phon.project.add_file(old_path)
+check_same(old_copy, get_concordance(old_path), "L16b")
+
+# L17: the average over the points of a match is that of the points that are left.
+var s17 = spec("wide")
+s17["measure"] = "intensity"
+s17["output_average"] = true
+var c17 = run(Query(s17))
+set_layout(c17, "long")
+var i17 = splitting_limit(c17, "Intensity(dB)")
+var h17 = filter(c17, "'Intensity(dB)' > {i17}")
+set_layout(h17, "wide")
+for i = 1 to h17.nrow do
+	var sum = 0
+	var count = 0
+	for p in points do
+		var x = get_cell(h17, i, "Intensity(dB)({p}%)")
+		if x != null then
+			sum = sum + x
+			count = count + 1
+		end
+	end
+	assert(abs(get_cell(h17, i, "Intensity(dB)(avg)") - sum / count) < 1e-6, "L17: average, row {i}")
+end
+
+# L18: concordances measured at other points cannot be put together: their rows are not the same points.
+var s18 = spec("long")
+s18["measurement_points"] = [20, 40, 50, 60, 80]
+var c18 = run(Query(s18))
+var c18b = run(Query(spec("long")))
+assert(contains(error_of(function() unite(c18, c18b) end), "measurement points"), "L18: union refused")
+
+# L19: the columns of a file, matched by key, are repeated on the rows of their match.
+var lexicon = join_path(dir, "lexicon.csv")
+var f = File(lexicon, "w")
+write(f, "Target,Height\naa,low\nii,high\noo,mid\n")
+close(f)
+var heights = {"aa": "low", "ii": "high", "oo": "mid"}
+for table in [again, step_again] do
+	import_columns(table, lexicon, {"mode": "lookup", "key": "Target"})
+	for i = 1 to table.nrow do
+		assert(get_cell(table, i, "Height") == heights[get_cell(table, i, "Target")], "L19: import_columns, row {i}")
+	end
+end
+
+remove_directory(dir, recursive = true)
+print("long concordances: all tests passed")

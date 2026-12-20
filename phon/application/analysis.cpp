@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <sstream>
 #include <iomanip>
@@ -380,6 +381,15 @@ String strings_to_csv(const Array<String> &arr)
 	return result;
 }
 
+// The number at the start of a text, or NaN. Not std::stod(), which throws for the numbers below 2.2e-308: the p-value of
+// a very large t statistic can be one of them.
+double read_number(const char *text)
+{
+	char *end = nullptr;
+	double v = std::strtod(text, &end);
+	return end == text ? std::nan("") : v;
+}
+
 // Parse space-separated doubles, handling NaN and Inf.
 Array<double> parse_doubles(const char *text)
 {
@@ -395,13 +405,7 @@ Array<double> parse_doubles(const char *text)
 		else if (token == "-inf" || token == "-Inf")
 			result.append(-std::numeric_limits<double>::infinity());
 		else
-		{
-			try {
-				result.append(std::stod(token));
-			} catch (...) {
-				result.append(std::nan(""));
-			}
-		}
+			result.append(read_number(token.c_str()));
 	}
 	return result;
 }
@@ -442,13 +446,7 @@ std::vector<double> parse_doubles_vector(const char *text)
 		else if (token == "-inf" || token == "-Inf")
 			result.push_back(-std::numeric_limits<double>::infinity());
 		else
-		{
-			try {
-				result.push_back(std::stod(token));
-			} catch (...) {
-				result.push_back(std::nan(""));
-			}
-		}
+			result.push_back(read_number(token.c_str()));
 	}
 	return result;
 }
@@ -844,11 +842,7 @@ double parse_double_safe(const char *text)
 	if (s == "-inf" || s == "-Inf")
 		return -std::numeric_limits<double>::infinity();
 
-	try {
-		return std::stod(s);
-	} catch (...) {
-		return std::nan("");
-	}
+	return read_number(s.c_str());
 }
 
 // Parse comma-separated strings.

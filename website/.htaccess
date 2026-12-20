@@ -1,0 +1,16 @@
+# The manual was at the root of the website until version 1.0.
+<IfModule mod_alias.c>
+  RedirectMatch 301 "^/analysis\.html$" "/docs/statistics/index.html"
+  RedirectMatch 301 "^/speech\.html$" "/docs/speech/index.html"
+  RedirectMatch 301 "^/scripting/migration\.html$" "/docs/scripting/index.html"
+  RedirectMatch 301 "^/(about|intro|scripting)/(.+)$" "/docs/$1/$2"
+  RedirectMatch 301 "^/(annotation|command_palette|concordance|dataset|figures|genindex|inspector|notes|query|search|sound|transform|units|vowel_normalization)\.html$" "/docs/$1.html"
+</IfModule>
+
+<IfModule mod_mime.c>
+  AddType font/woff2 .woff2
+  AddType image/webp .webp
+  AddType image/svg+xml .svg
+</IfModule>
+
+ErrorDocument 404 /404.html

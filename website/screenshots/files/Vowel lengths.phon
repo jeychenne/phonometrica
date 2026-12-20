@@ -1,0 +1,23 @@
+# Mean duration of each vowel, in milliseconds
+
+var conc = get_concordances()[1]
+var vowels = get_column(conc, "Vowel")
+var durations = get_column(conc, "Duration (ms)")
+
+var sum = {}
+var count = {}
+
+for i = 1 to len(vowels) do
+	var v = vowels[i]
+	if not contains(sum, v) then
+		sum[v] = 0
+		count[v] = 0
+	end
+	sum[v] = sum[v] + durations[i]
+	count[v] = count[v] + 1
+end
+
+for v, total in sum do
+	var mean = round(total / count[v])
+	print("{v}: {mean} ms ({count[v]} tokens)")
+end

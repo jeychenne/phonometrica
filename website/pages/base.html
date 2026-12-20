@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>{% block title %}{{ title }} | Phonometrica{% endblock %}</title>
+<meta name="description" content="{{ description }}">
+<link rel="canonical" href="{{ url }}{{ '' if page == 'index.html' else page }}">
+<meta property="og:type" content="website">
+<meta property="og:title" content="{{ title if page != 'index.html' else 'Phonometrica' }}">
+<meta property="og:description" content="{{ description }}">
+<meta property="og:image" content="{{ url }}assets/img/annotation-light.webp">
+<link rel="icon" href="{{ manual_root }}_static/phonometrica.svg" type="image/svg+xml">
+<link rel="stylesheet" href="{{ manual_root }}_static/brand.css">
+<link rel="stylesheet" href="{{ site_root }}assets/site.css">
+</head>
+<body>
+<script>
+  try { document.body.dataset.theme = localStorage.getItem("theme") || "auto"; } catch (e) { document.body.dataset.theme = "auto"; }
+</script>
+{{ furo_icons }}
+<a class="skip" href="#main">Skip to content</a>
+{% include "site_header.html" %}
+<main id="main" class="wrap">
+{% block main %}{% endblock %}
+</main>
+<footer class="footer">
+  <div class="wrap">
+    <span>© 2019–2026 Julien Eychenne &amp; Léa Courdès-Murphy. Free software under the <a href="{{ manual_root }}about/license.html">GNU GPL</a>.</span>
+    <span><a href="{{ github }}/issues">Report a problem</a> · <a href="mailto:julien.eychenne@usherbrooke.ca">Contact</a> · <a href="{{ manual_root }}about/acknowledgements.html">Acknowledgements</a></span>
+  </div>
+</footer>
+<script src="{{ manual_root }}_static/theme.js"></script>
+<script src="{{ manual_root }}_static/viewer.js"></script>
+<script src="{{ site_root }}assets/site.js"></script>
+</body>
+</html>

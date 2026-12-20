@@ -12,3 +12,10 @@ cmake-build-debug-visual-studio
 cmake-build-release-visual-studio
 # Export to R self-test output (test/statistics/export_r/run_export_r.sh)
 test/statistics/export_r/out/
+
+# The website, built by website/build.py
+website/_site/
+website/_cache/
+
+# The help, built by docs/mkdoc.sh
+docs/_build/

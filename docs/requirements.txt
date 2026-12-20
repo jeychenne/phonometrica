@@ -1,0 +1,4 @@
+# What the manual and the website need (see "Documentation" in BUILD.md).
+sphinx>=8.0
+furo>=2024.8.6
+docutils>=0.21

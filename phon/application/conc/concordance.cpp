@@ -21,6 +21,8 @@
 
 #include <cmath>
 #include <algorithm>
+#include <iterator>
+#include <numeric>
 #include <set>
 #include <unordered_set>
 #include <phon/application/conc/concordance.hpp>
@@ -39,6 +41,12 @@ static const int FILE_INFO_COLUMN_COUNT = 4;
 static int s_concordance_id = 0;
 
 int Concordance::next_id() { return ++s_concordance_id; }
+
+// The same measurement points, in percent (files written before version 1.0 round them to one decimal).
+static bool same_measurement_points(const Array<double> &a, const Array<double> &b)
+{
+	return std::equal(a.begin(), a.end(), b.begin(), b.end(), [](double x, double y) { return std::abs(x - y) < 0.05; });
+}
 
 
 Concordance::Concordance(Directory *parent, const String &path) :
@@ -607,12 +615,20 @@ int Concordance::stored_tail_count() const
 	     + (m_per_match_pitch_range_available ? 2 : 0);
 }
 
-intptr_t Concordance::point_count(intptr_t mi) const
+void Concordance::set_layout(Layout l)
+{
+	if (is_step_series()) l = Layout::Long;
+	else if (!m_measurement_points.empty() && !m_has_series) l = Layout::Wide;
+	m_layout = l;
+	update_point_columns();
+}
+
+intptr_t Concordance::stored_point_count(const QueryMatch &match) const
 {
 	if (is_step_series())
 	{
 		// [n * sfpp point fields] [tail] [t0]
-		auto size = (intptr_t) m_matches[mi]->measurements.size();
+		auto size = (intptr_t) match.measurements.size();
 		intptr_t sfpp = std::max(stored_fields_per_point(), 1);
 		intptr_t n = (size - stored_tail_count() - 1) / sfpp;
 		return std::max<intptr_t>(n, 0);
@@ -623,10 +639,19 @@ intptr_t Concordance::point_count(intptr_t mi) const
 	return 1;
 }
 
+intptr_t Concordance::point_count(intptr_t mi) const
+{
+	auto &match = *m_matches[mi];
+	return match.points.empty() ? stored_point_count(match) : (intptr_t) match.points.size();
+}
+
 void Concordance::rebuild_row_index()
 {
 	m_row_offsets.clear();
-	if (!is_step_series()) return;
+	if (!has_measurement_data()) return;
+	if (!is_step_series() && std::all_of(m_matches.begin(), m_matches.end(), [](auto &m) { return m->points.empty(); })) {
+		return;
+	}
 
 	m_row_offsets.reserve(m_matches.size() + 1);
 	intptr_t total = 0;
@@ -636,6 +661,142 @@ void Concordance::rebuild_row_index()
 		total += point_count(mi);
 	}
 	m_row_offsets.push_back(total);
+}
+
+intptr_t Concordance::long_row_count() const
+{
+	if (!has_measurement_data()) return m_matches.size();
+	if (!m_row_offsets.empty()) return m_row_offsets.back();
+	return m_matches.size() * m_measurement_points.size();
+}
+
+intptr_t Concordance::long_row_offset(intptr_t mi) const
+{
+	if (!has_measurement_data()) return mi;
+	if (!m_row_offsets.empty()) return m_row_offsets[mi];
+	return mi * (intptr_t) m_measurement_points.size();
+}
+
+intptr_t Concordance::long_row(intptr_t mi, intptr_t pi) const
+{
+	auto &points = m_matches[mi]->points;
+	if (points.empty()) {
+		return (pi >= 0 && pi < point_count(mi)) ? long_row_offset(mi) + pi : -1;
+	}
+	auto it = std::lower_bound(points.begin(), points.end(), pi);
+	return (it != points.end() && *it == pi) ? long_row_offset(mi) + (it - points.begin()) : -1;
+}
+
+bool Concordance::has_point(intptr_t mi, intptr_t pi) const
+{
+	return m_matches[mi]->points.empty() || long_row(mi, pi) >= 0;
+}
+
+std::vector<int> Concordance::kept_points(intptr_t mi) const
+{
+	auto &match = *m_matches[mi];
+	if (!match.points.empty()) return match.points;
+	std::vector<int> all(size_t(stored_point_count(match)));
+	std::iota(all.begin(), all.end(), 0);
+	return all;
+}
+
+bool Concordance::same_points(intptr_t mi, const Concordance &other, intptr_t mj) const
+{
+	auto &a = *m_matches[mi], &b = *other.m_matches[mj];
+	if (is_step_series() != other.is_step_series() || stored_point_count(a) != other.stored_point_count(b)) return false;
+	if (is_step_series())
+	{
+		// Same step, same first point (both are rounded when they are saved).
+		if (std::abs(m_measurement_step - other.m_measurement_step) > 1e-5 * m_measurement_step) return false;
+		double t1 = point_time(mi, 0), t2 = other.point_time(mj, 0);
+		return (std::isnan(t1) && std::isnan(t2)) || std::abs(t1 - t2) < 0.01 * m_measurement_step;
+	}
+	return same_measurement_points(m_measurement_points, other.m_measurement_points);
+}
+
+void Concordance::restrict_points(QueryMatch &match, std::vector<int> kept) const
+{
+	const intptr_t n = stored_point_count(match);
+	const intptr_t sfpp = stored_fields_per_point();
+	auto &meas = match.measurements;
+
+	if ((intptr_t) kept.size() == n)
+	{
+		match.points.clear();
+		return;
+	}
+
+	auto it = kept.begin();
+	for (intptr_t p = 0; p < n; p++)
+	{
+		if (it != kept.end() && *it == p)
+		{
+			++it;
+			continue;
+		}
+		for (intptr_t k = p * sfpp; k < (p + 1) * sfpp && k < (intptr_t) meas.size(); k++) {
+			meas[k] = std::nan("");
+		}
+	}
+	match.points = std::move(kept);
+	update_average(match);
+}
+
+void Concordance::update_average(QueryMatch &match) const
+{
+	// The average can only be computed if the points are there too.
+	if (!m_has_average || !m_has_series || is_step_series()) return;
+
+	const intptr_t n = m_measurement_points.size();
+	const intptr_t sfpp = stored_fields_per_point();
+	auto &meas = match.measurements;
+	if ((n + 1) * sfpp > (intptr_t) meas.size()) return;
+
+	// As the queries do: a missing formant at one point makes the average missing; other measures skip missing points.
+	const bool skip_missing = m_is_pitch || m_is_intensity || m_is_spectral_moments;
+	for (intptr_t k = 0; k < sfpp; k++)
+	{
+		double sum = 0;
+		intptr_t count = 0;
+		for (intptr_t p = 0; p < n; p++)
+		{
+			if (!match.points.empty() && !std::binary_search(match.points.begin(), match.points.end(), int(p))) continue;
+			double x = meas[p * sfpp + k];
+			if (skip_missing && !std::isfinite(x)) continue;
+			sum += x;
+			count++;
+		}
+		meas[n * sfpp + k] = (count > 0) ? sum / double(count) : std::nan("");
+	}
+}
+
+void Concordance::update_point_columns(intptr_t first_col)
+{
+	auto same = [](double a, double b) { return a == b || (std::isnan(a) && std::isnan(b)); };
+
+	for (intptr_t c = first_col; c < m_aux_columns.size(); c++)
+	{
+		if (!std::as_const(m_aux_columns)[c].per_point) continue;
+		auto &col = m_aux_columns[c];
+		col.varies = false;
+		for (intptr_t mi = 0; mi < m_matches.size() && !col.varies; mi++)
+		{
+			intptr_t first = long_row_offset(mi), last = first + point_count(mi);
+			for (intptr_t r = first + 1; r < last && !col.varies; r++)
+			{
+				if (col.type == AuxColumnType::Text) col.varies = col.text_data[r] != col.text_data[first];
+				else col.varies = !same(col.num_data[r], col.num_data[first]);
+			}
+		}
+	}
+}
+
+String Concordance::point_suffix(intptr_t pi) const
+{
+	char suffix[16];
+	std::snprintf(suffix, sizeof(suffix), "(%d%%)", (int) m_measurement_points[pi]);
+	return String(suffix);
 }
 
 double Concordance::point_time(intptr_t mi, intptr_t pi) const
@@ -681,6 +842,19 @@ bool Concordance::has_column_named(const String &name, intptr_t except_col) cons
 		if (clash("Step") || clash("Time (normalized)")) return true;
 		for (auto &h : m_base_headers) if (clash(h)) return true;
 		for (auto &h : m_extra_headers) if (clash(h)) return true;
+
+		// Added columns with one value per point have one column per point in the wide layout.
+		if (!is_step_series())
+		{
+			for (auto &col : m_aux_columns)
+			{
+				if (!col.per_point) continue;
+				if (clash(col.header)) return true;
+				for (intptr_t p = 0; p < m_measurement_points.size(); p++) {
+					if (clash(col.header + point_suffix(p))) return true;
+				}
+			}
+		}
 	}
 
 	return false;
@@ -758,6 +932,7 @@ String Concordance::measurement_unit(const String &header) const
 String Concordance::aux_default_unit(intptr_t c, intptr_t k) const
 {
 	auto &col = m_aux_columns[c];
+	k %= aux_base_width(c);
 	switch (col.type)
 	{
 		case AuxColumnType::PitchHz:
@@ -1314,7 +1489,7 @@ String Concordance::cell_value(intptr_t i, intptr_t j, NumericCell *num) const
 					intptr_t tail_idx = j - base_end; // 0-based within tail
 					int ngroups;
 					if (is_step_series()) {
-						ngroups = (int) point_count(mi);
+						ngroups = (int) stored_point_count(*m_matches[mi]);
 					}
 					else {
 						int series_points = m_has_series ? (int)m_measurement_points.size() : 0;
@@ -1415,6 +1590,7 @@ String Concordance::cell_value(intptr_t i, intptr_t j, NumericCell *num) const
 							auto *ref = m_matches[mi]->reference_target();
 							if (!ref) ref = m_matches[mi]->get(1);
 							if (!ref) return String();
+							if (!has_point(mi, gi)) return number(std::nan(""), [] { return String("nan"); });
 							double pct = m_measurement_points[gi];
 							double t = ref->start_time + (pct / 100.0) * (ref->end_time - ref->start_time);
 							return number(t, [&] { return String::format("%.4f", t); });
@@ -1450,7 +1626,7 @@ String Concordance::cell_value(intptr_t i, intptr_t j, NumericCell *num) const
 		{
 			int dw = aux_col_display_width(c);
 			if (j < dw) {
-				return aux_display_value(c, mi, j, num);
+				return aux_display_value(c, i, j, num);
 			}
 			j -= dw;
 		}
@@ -1543,38 +1719,47 @@ void Concordance::set_cell(intptr_t i, intptr_t j, const String &value)
 		assert(c >= 0);
 		auto &col = m_aux_columns[c];
 
-		// Map display row to match index (aux storage is per-match, even in Long layout).
-		intptr_t mi = (m_layout == Layout::Long && has_measurement_data()) ? match_for_row(i) : i;
+		// The stored values behind this cell: one, except in the wide layout for a column that has one value per point
+		// but shows them as one because they are all the same.
+		intptr_t aux_start = 0;
+		while (resolve_aux_column(aux_start) != c) aux_start++;
+		intptr_t first = aux_value_index(c, i, j - aux_start);
+		if (first < 0) {
+			throw error("Cannot edit this cell: its measurement point is not in the concordance");
+		}
+		intptr_t count = (col.per_point && !is_long_layout() && !aux_is_split(c)) ? point_count(i) : 1;
 
 		if (col.type == AuxColumnType::Text)
 		{
-			if (mi >= col.text_data.size()) {
+			if (first + count > col.text_data.size()) {
 				throw error("Row % out of bounds for aux text column", i);
 			}
-			col.text_data[mi] = value;
-			modify();
-			return;
+			for (intptr_t r = first; r < first + count; r++) col.text_data[r] = value;
 		}
-
-		// All other aux types are numeric. Empty string or a missing-value
-		// token ("nan", "NaN", "NA", "undefined", "--undefined--") => NaN.
-		if (mi >= col.num_data.size()) {
-			throw error("Row % out of bounds for aux numeric column", i);
-		}
-		auto trimmed = value;
-		trimmed.trim();
-		double val;
-		if (is_missing_value_token(trimmed.view())) {
-			val = std::nan("");
-		}
-		else {
-			bool ok;
-			val = trimmed.to_float(&ok);
-			if (!ok) {
-				throw error("Invalid numeric value: %", value);
+		else
+		{
+			// All other aux types are numeric. Empty string or a missing-value
+			// token ("nan", "NaN", "NA", "undefined", "--undefined--") => NaN.
+			if (first + count > col.num_data.size()) {
+				throw error("Row % out of bounds for aux numeric column", i);
 			}
+			auto trimmed = value;
+			trimmed.trim();
+			double val;
+			if (is_missing_value_token(trimmed.view())) {
+				val = std::nan("");
+			}
+			else {
+				bool ok;
+				val = trimmed.to_float(&ok);
+				if (!ok) {
+					throw error("Invalid numeric value: %", value);
+				}
+			}
+			for (intptr_t r = first; r < first + count; r++) col.num_data[r] = val;
 		}
-		col.num_data[mi] = val;
+		// One point of a match was edited: its values may now differ. The exact state is found when the layout changes.
+		if (col.per_point && is_long_layout()) col.varies = true;
 		modify();
 		return;
 	}
@@ -1603,6 +1788,15 @@ void Concordance::set_cell(intptr_t i, intptr_t j, const String &value)
 	intptr_t stored_idx = stored_index_for_column(extra_j, i);
 	if (stored_idx < 0) {
 		throw error("Cannot edit this cell");
+	}
+
+	// Wide layout: the point of this column may have been left out of the concordance for this match.
+	if (!is_long_layout() && has_measurement_data() && m_has_series)
+	{
+		intptr_t pi = stored_idx / stored_fields_per_point();
+		if (pi < m_measurement_points.size() && !has_point(mi, pi)) {
+			throw error("Cannot edit this cell: its measurement point is not in the concordance");
+		}
 	}
 
 	auto &meas = m_matches[mi]->measurements;
@@ -1685,7 +1879,7 @@ bool Concordance::is_editable_aux(intptr_t col) const
 	{
 		int dw = aux_col_display_width(cc);
 		if (j < dw) {
-			return j == 0; // base column only
+			return j % aux_base_width(cc) == 0; // base column only (one per point if the column is split)
 		}
 		j -= dw;
 	}
@@ -1714,14 +1908,7 @@ bool Concordance::is_time(intptr_t col) const
 
 intptr_t Concordance::row_count() const
 {
-	if (is_long_layout())
-	{
-		if (is_step_series()) {
-			return m_row_offsets.empty() ? 0 : m_row_offsets.back();
-		}
-		return m_matches.size() * m_measurement_points.size();
-	}
-	return m_matches.size();
+	return is_long_layout() ? long_row_count() : m_matches.size();
 }
 
 intptr_t Concordance::column_count() const
@@ -2091,6 +2278,8 @@ void Concordance::load()
 					col.semitone_ref = col_node.attribute("semitone_ref").as_double(100);
 				}
 
+				col.per_point = col_node.attribute("per_point").as_bool(false);
+
 				for (auto cell = col_node.first_child(); cell; cell = cell.next_sibling())
 				{
 					if (cell.name() != str("Cell")) continue;
@@ -2118,6 +2307,33 @@ void Concordance::load()
 
 	// After loading all data, normalize the measurement format.
 	normalize_after_load();
+
+	// Measurement points kept in each match: ignore invalid ones.
+	for (auto &match : m_matches)
+	{
+		auto &points = match->points;
+		if (points.empty()) continue;
+		intptr_t n = has_measurement_data() ? stored_point_count(*match) : 0;
+		std::sort(points.begin(), points.end());
+		points.erase(std::unique(points.begin(), points.end()), points.end());
+		std::erase_if(points, [n](int p) { return p < 0 || p >= n; });
+		if ((intptr_t) points.size() == n) points.clear();
+	}
+	rebuild_row_index();
+
+	for (auto &col : m_aux_columns)
+	{
+		intptr_t size = (col.type == AuxColumnType::Text) ? col.text_data.size() : col.num_data.size();
+		// Columns added in long layout used to be saved with one value per row, like now, but without saying so.
+		if (!col.per_point && has_measurement_data() && size != m_matches.size() && size == long_row_count()) {
+			col.per_point = true;
+		}
+		if (col.per_point && size != long_row_count()) {
+			throw error("Column \"%\" has % values in concordance \"%\", but % were expected", col.header, size, m_path,
+			            long_row_count());
+		}
+	}
+	update_point_columns();
 }
 
 
@@ -2129,6 +2345,9 @@ void Concordance::normalize_after_load()
 	if (is_step_series()) {
 		m_measurement_points.clear();
 		m_layout = Layout::Long;
+	}
+	else if (!m_measurement_points.empty() && !m_has_series) {
+		m_layout = Layout::Wide;
 	}
 
 	if (m_nformant > 0)
@@ -2351,6 +2570,7 @@ void Concordance::parse_matches_from_xml(xml_node root)
 		QueryMatch::Target *last_target = nullptr;
 		String path;
 		std::vector<double> measurements;
+		std::vector<int> points;
 
 		for (auto subnode = node.first_child(); subnode; subnode = subnode.next_sibling())
 		{
@@ -2419,6 +2639,16 @@ void Concordance::parse_matches_from_xml(xml_node root)
 				{
 					measurements.push_back(parse_numeric_cell(s.view()));
 				}
+				// The points kept, 1-based, if not all of them (checked once the format of the measurements is known).
+				if (auto kept = subnode.attribute("points"))
+				{
+					for (auto &s : String(kept.value()).split(" "))
+					{
+						bool ok = false;
+						auto p = s.to_int(&ok);
+						if (ok) points.push_back(int(p) - 1);
+					}
+				}
 			}
 			else
 			{
@@ -2429,6 +2659,7 @@ void Concordance::parse_matches_from_xml(xml_node root)
 		assert(first_target);
 		auto match = std::make_unique<QueryMatch>(annot, std::move(first_target));
 		match->measurements = std::move(measurements);
+		match->points = std::move(points);
 		m_matches.append(std::move(match));
 	}
 
@@ -2611,7 +2842,7 @@ void Concordance::write()
 			for (intptr_t i = 0; i < m_measurement_points.size(); i++)
 			{
 				if (i > 0) pts.append(' ');
-				pts.append(String::format("%.1f", m_measurement_points[i]));
+				pts.append(String::format("%.10g", m_measurement_points[i]));
 			}
 			add_data_node(minfo, "Points", pts);
 		}
@@ -2682,6 +2913,7 @@ void Concordance::write()
 			default: break;
 			}
 			col_node.append_attribute("type").set_value(type_str);
+			if (col.per_point) col_node.append_attribute("per_point").set_value(true);
 
 			if (col.type == AuxColumnType::PitchHz) {
 				col_node.append_attribute("semitone_ref").set_value(
@@ -2945,52 +3177,37 @@ void Concordance::modify()
 	m_content_modified = true;
 }
 
-Concordance::RemovedRow Concordance::remove_match(intptr_t row)
+Concordance::RemovedRow Concordance::remove_match(intptr_t mi)
 {
 	RemovedRow rr;
-	rr.match = AutoMatch(m_matches.at(row).release());
-	m_matches.remove_at(row);
+
+	// Auxiliary columns: one cell per match, or one per measurement point of the match. Remove them from each column's
+	// data so that the next ones stay aligned with the matches.
+	for (auto &col : m_aux_columns)
+	{
+		intptr_t first = col.per_point ? long_row_offset(mi) : mi;
+		intptr_t count = col.per_point ? point_count(mi) : 1;
+		auto take = [&](auto &data, auto &saved) {
+			if (first + count > data.size()) return;
+			saved.assign(data.begin() + first, data.begin() + first + count);
+			data.remove(first, count);
+		};
+		rr.aux_text.emplace_back();
+		rr.aux_num.emplace_back();
+		if (col.type == AuxColumnType::Text) take(col.text_data, rr.aux_text.back());
+		else take(col.num_data, rr.aux_num.back());
+	}
+
+	rr.match = AutoMatch(m_matches.at(mi).release());
+	m_matches.remove_at(mi);
 
 	// Context cache is sized in lock-step with m_matches whenever the
 	// concordance has KWIC or labels context. Drop the parallel entry.
-	if (row >= 0 && row < m_context.size())
+	if (mi >= 0 && mi < m_context.size())
 	{
 		rr.had_context = true;
-		rr.context = m_context[row];
-		m_context.remove_at(row);
-	}
-
-	// Auxiliary columns: one cell per match per column. We must remove the
-	// row from each column's data array so subsequent rows stay aligned with
-	// the matches. Without this, row N below the removed row would display
-	// the aux value that originally belonged to row N+1.
-	rr.aux_text.reserve(m_aux_columns.size());
-	rr.aux_num.reserve(m_aux_columns.size());
-	for (intptr_t c = 0; c < m_aux_columns.size(); c++)
-	{
-		auto &col = m_aux_columns[c];
-		if (col.type == AuxColumnType::Text)
-		{
-			String saved;
-			if (row >= 0 && row < col.text_data.size())
-			{
-				saved = col.text_data[row];
-				col.text_data.remove_at(row);
-			}
-			rr.aux_text.push_back(std::move(saved));
-			rr.aux_num.push_back(std::nan(""));
-		}
-		else
-		{
-			double saved = std::nan("");
-			if (row >= 0 && row < col.num_data.size())
-			{
-				saved = col.num_data[row];
-				col.num_data.remove_at(row);
-			}
-			rr.aux_text.emplace_back();
-			rr.aux_num.push_back(saved);
-		}
+		rr.context = m_context[mi];
+		m_context.remove_at(mi);
 	}
 
 	rebuild_row_index();
@@ -3001,42 +3218,34 @@ Concordance::RemovedRow Concordance::remove_match(intptr_t row)
 	return rr;
 }
 
-void Concordance::restore_match(intptr_t row, RemovedRow data)
+void Concordance::restore_match(intptr_t mi, RemovedRow data)
 {
-	m_matches.insert(row, std::move(data.match));
+	// Restore the aux-column cells, at the rows the match had. The number of aux columns at restore time
+	// must match the number captured at remove time; if it differs (e.g. a
+	// column was added or removed in the interim) we restore as much as we can.
+	const intptr_t first_row = (mi < m_matches.size()) ? long_row_offset(mi) : long_row_count();
+	auto n_cols = std::min<intptr_t>(m_aux_columns.size(), (intptr_t) data.aux_text.size());
+	for (intptr_t c = 0; c < n_cols; c++)
+	{
+		auto &col = m_aux_columns[c];
+		auto put = [&](auto &cells, auto &saved) {
+			intptr_t pos = std::min<intptr_t>(col.per_point ? first_row : mi, cells.size());
+			cells.insert(pos, saved.begin(), saved.end());
+		};
+		if (col.type == AuxColumnType::Text) put(col.text_data, data.aux_text[c]);
+		else put(col.num_data, data.aux_num[c]);
+	}
+
+	m_matches.insert(mi, std::move(data.match));
 
 	// Restore the context-cache entry. We trust had_context as the source of
 	// truth: it is true iff there was an entry to remove at remove time.
 	if (data.had_context)
 	{
-		if (row >= m_context.size())
+		if (mi >= m_context.size())
 			m_context.append(std::move(data.context));
 		else
-			m_context.insert(row, std::move(data.context));
-	}
-
-	// Restore the aux-column cells. The number of aux columns at restore time
-	// must match the number captured at remove time; if it differs (e.g. a
-	// column was added or removed in the interim) we restore as much as we can.
-	auto n_cols = std::min<intptr_t>(m_aux_columns.size(),
-	                                 (intptr_t) data.aux_text.size());
-	for (intptr_t c = 0; c < n_cols; c++)
-	{
-		auto &col = m_aux_columns[c];
-		if (col.type == AuxColumnType::Text)
-		{
-			if (row >= col.text_data.size())
-				col.text_data.append(std::move(data.aux_text[c]));
-			else
-				col.text_data.insert(row, std::move(data.aux_text[c]));
-		}
-		else
-		{
-			if (row >= col.num_data.size())
-				col.num_data.append(data.aux_num[c]);
-			else
-				col.num_data.insert(row, data.aux_num[c]);
-		}
+			m_context.insert(mi, std::move(data.context));
 	}
 
 	rebuild_row_index();
@@ -3067,9 +3276,10 @@ void Concordance::copy_metadata_to(Concordance &target) const
 	target.set_per_match_max_freq_available(m_per_match_max_freq_available);
 	if (m_is_pitch) {
 		target.set_pitch_meta(m_has_semitones, m_semitone_ref, m_has_pitch_erb);
-		target.set_has_per_match_pitch_range(m_has_per_match_pitch_range);
-		target.set_per_match_pitch_range_available(m_per_match_pitch_range_available);
 	}
+	// Pitch and voice quality.
+	target.set_has_per_match_pitch_range(m_has_per_match_pitch_range);
+	target.set_per_match_pitch_range_available(m_per_match_pitch_range_available);
 	if (m_is_intensity) {
 		target.set_intensity_meta();
 	}
@@ -3100,356 +3310,298 @@ void Concordance::copy_metadata_to(Concordance &target) const
 	target.rebuild_extra_headers();
 }
 
+Handle<Concordance> Concordance::derive(Array<AutoMatch> matches, const std::vector<MatchOrigin> &origins,
+                                        const String &label, const Concordance *other) const
+{
+	auto conc = Handle<Concordance>::make(m_target_count, m_context_type, m_context_length, std::move(matches), nullptr);
+	conc->set_label(label, false);
+	copy_metadata_to(*conc);
+	conc->m_header_aliases = m_header_aliases;
+	conc->m_unit_overrides = m_unit_overrides;
+
+	// Text of a value of a column that is numeric on one side only.
+	auto to_text = [](const AuxColumn &col, intptr_t r) -> String {
+		if (col.type == AuxColumnType::Text) return col.text_data[r];
+		double x = col.num_data[r];
+		if (std::isnan(x)) return String();
+		if (x == std::floor(x) && std::abs(x) < 1e15) return String::convert(intptr_t(x));
+		return String::convert(x);
+	};
+
+	for (intptr_t c = 0; c < m_aux_columns.size(); c++)
+	{
+		auto &a = m_aux_columns[c];
+		auto &b = other ? other->m_aux_columns[c] : a;
+		AuxColumn dst;
+		dst.header = a.header;
+		dst.type = a.type;
+		if (b.type != a.type) {
+			bool text = a.type == AuxColumnType::Text || b.type == AuxColumnType::Text;
+			dst.type = text ? AuxColumnType::Text : AuxColumnType::Numeric;
+		}
+		dst.per_point = a.per_point || b.per_point;
+		dst.semitone_ref = a.semitone_ref;
+		dst.unit = a.unit;
+		dst.origin = a.origin;
+
+		const intptr_t n = dst.per_point ? conc->long_row_count() : conc->match_count();
+		if (dst.type == AuxColumnType::Text) dst.text_data.reserve(n);
+		else dst.num_data.reserve(n);
+
+		// Append the value of the match at `origin`, at measurement point `pi` if one of the columns has one per point.
+		auto take = [&](const MatchOrigin &origin, intptr_t pi) {
+			bool here = origin.here >= 0 && (!dst.per_point || long_row(origin.here, pi) >= 0);
+			auto &conc_src = here ? *this : *other;
+			auto &src = here ? a : b;
+			intptr_t mi = here ? origin.here : origin.there;
+			intptr_t r = src.per_point ? conc_src.long_row(mi, pi) : mi;
+			if (dst.type == AuxColumnType::Text) dst.text_data.append(to_text(src, r));
+			else dst.num_data.append(src.num_data[r]);
+		};
+		for (intptr_t mi = 0; mi < (intptr_t) origins.size(); mi++)
+		{
+			if (dst.per_point) {
+				for (int p : conc->kept_points(mi)) take(origins[mi], p);
+			}
+			else {
+				take(origins[mi], 0);
+			}
+		}
+		conc->m_aux_columns.append(std::move(dst));
+	}
+	conc->update_point_columns();
+
+	// Derived columns (ERB, Bark, semitones) that are shown stay shown.
+	conc->m_aux_pitch_st     = m_aux_pitch_st     || (other && other->m_aux_pitch_st);
+	conc->m_aux_pitch_erb    = m_aux_pitch_erb    || (other && other->m_aux_pitch_erb);
+	conc->m_aux_formant_erb  = m_aux_formant_erb  || (other && other->m_aux_formant_erb);
+	conc->m_aux_formant_bark = m_aux_formant_bark || (other && other->m_aux_formant_bark);
+
+	Project::get()->data()->append(conc, false);
+
+	return conc;
+}
+
 Handle<Concordance> Concordance::unite(const Concordance &other, const String &label) const
 {
 	check_columns_compatible(other);
+	if (m_aux_columns.size() != other.m_aux_columns.size()) {
+		throw error("Cannot combine concordances: they have different added columns");
+	}
+	// The columns of the long layout have the same names whatever the points, but the result has one set of points.
+	bool same = same_measurement_points(m_measurement_points, other.m_measurement_points)
+	            && std::abs(m_measurement_step - other.m_measurement_step) <= 1e-5 * m_measurement_step
+	            && stored_tail_count() == other.stored_tail_count();
+	if (!same) {
+		throw error("Cannot combine concordances: they have different measurement points or parameters");
+	}
 
-	// Track the origin of each surviving match so we can pull aux-column values
-	// from the correct source concordance. source: 0 = *this*, 1 = other.
-	// src_row is a 0-based index into the corresponding source's m_matches.
-	struct Origin { int source; intptr_t src_row; };
-
-	std::map<AutoMatch, Origin, MatchLess> buffer;
+	// The matches of both, sorted. If a match is in both, its values come from this concordance, and from the other one
+	// for the measurement points that only the other one has.
+	std::map<AutoMatch, MatchOrigin, MatchLess> buffer;
 
 	for (intptr_t i = 0; i < m_matches.size(); i++) {
-		buffer.try_emplace(std::make_unique<QueryMatch>(*m_matches[i]), Origin{0, i});
+		buffer.try_emplace(std::make_unique<QueryMatch>(*m_matches[i]), MatchOrigin{i, -1});
 	}
-	for (intptr_t i = 0; i < other.m_matches.size(); i++) {
-		// If an equal match is already present (from *this*), try_emplace is a
-		// no-op and the existing origin is preserved, so aux values for
-		// duplicates come from *this* consistently.
-		buffer.try_emplace(std::make_unique<QueryMatch>(*other.m_matches[i]), Origin{1, i});
+	for (intptr_t j = 0; j < other.m_matches.size(); j++)
+	{
+		auto [it, inserted] = buffer.try_emplace(std::make_unique<QueryMatch>(*other.m_matches[j]), MatchOrigin{-1, j});
+		auto &origin = it->second;
+		if (!inserted && origin.here >= 0 && origin.there < 0 && *it->first == *other.m_matches[j]
+		    && same_points(origin.here, other, j))
+		{
+			origin.there = j;
+		}
 	}
 
 	Array<AutoMatch> result;
-	std::vector<Origin> origins;
+	std::vector<MatchOrigin> origins;
 	result.reserve((intptr_t)buffer.size());
 	origins.reserve(buffer.size());
-	for (auto &entry : buffer)
+	const size_t sfpp = size_t(stored_fields_per_point());
+	for (auto &[key, origin] : buffer)
 	{
-		auto m = const_cast<AutoMatch&>(entry.first).release();
-		result.append(std::unique_ptr<QueryMatch>(m));
-		origins.push_back(entry.second);
+		auto match = std::unique_ptr<QueryMatch>(const_cast<AutoMatch&>(key).release());
+		if (origin.here >= 0 && origin.there >= 0 && !match->points.empty())
+		{
+			// Add the points that only the other concordance has.
+			auto &extra = other.m_matches[origin.there]->measurements;
+			std::vector<int> all;
+			auto mine = kept_points(origin.here), theirs = other.kept_points(origin.there);
+			std::set_union(mine.begin(), mine.end(), theirs.begin(), theirs.end(), std::back_inserter(all));
+			for (int p : theirs)
+			{
+				if (std::binary_search(mine.begin(), mine.end(), p)) continue;
+				for (size_t k = size_t(p) * sfpp; k < size_t(p + 1) * sfpp && k < extra.size(); k++) {
+					match->measurements[k] = extra[k];
+				}
+			}
+			match->points = all;
+			update_average(*match);
+			restrict_points(*match, std::move(all));
+		}
+		result.append(std::move(match));
+		origins.push_back(origin);
 	}
 
-	auto conc = Handle<Concordance>::make(m_target_count, m_context_type, m_context_length, std::move(result), nullptr);
-	conc->set_label(label, false);
-	copy_metadata_to(*conc);
+	auto conc = derive(std::move(result), origins, label, &other);
 
-	// Copy header aliases: prefer *this*; add any from other not already present.
-	for (auto &[key, val] : m_header_aliases) {
-		conc->set_header_alias(key, val);
-	}
-	for (auto &[key, val] : m_unit_overrides) {
-		conc->m_unit_overrides[key] = val;
-	}
+	// Names given to columns in the other concordance only.
 	for (auto &[key, val] : other.m_header_aliases) {
-		if (m_header_aliases.find(key) == m_header_aliases.end()) {
+		if (m_header_aliases.find(key) == m_header_aliases.end() && !conc->has_column_named(val)) {
 			conc->set_header_alias(key, val);
 		}
 	}
 
-	// Rebuild aux columns, pulling each cell from its originating source.
-	// check_columns_compatible() guarantees both sides have the same aux count
-	// and headers (because column_count() includes aux_display_column_count()).
-	for (intptr_t c = 0; c < m_aux_columns.size(); c++)
-	{
-		auto &src_a = m_aux_columns[c];
-		auto &src_b = other.m_aux_columns[c];
-		AuxColumn dst;
-		dst.header = src_a.header;
-		dst.type = src_a.type;
-		dst.semitone_ref = src_a.semitone_ref;
-		dst.unit = src_a.unit;
-		dst.origin = src_a.origin;
+	return conc;
+}
 
-		intptr_t n = (intptr_t)origins.size();
-		if (src_a.type == AuxColumnType::Text) {
-			dst.text_data.resize(n);
-			for (intptr_t i = 0; i < n; i++) {
-				auto &src = (origins[i].source == 0) ? src_a : src_b;
-				intptr_t r = origins[i].src_row;
-				if (r >= 0 && r < src.text_data.size())
-					dst.text_data[i] = src.text_data[r];
-			}
+Handle<Concordance> Concordance::select_common(const Concordance &other, bool common, const String &label) const
+{
+	check_columns_compatible(other);
+
+	// The other concordance's matches in order (a subset made by a script can be in any order).
+	std::vector<intptr_t> order(size_t(other.m_matches.size()));
+	std::iota(order.begin(), order.end(), 0);
+	std::stable_sort(order.begin(), order.end(),
+	                 [&](intptr_t x, intptr_t y) { return *other.m_matches[x] < *other.m_matches[y]; });
+	auto find = [&](const QueryMatch &match) -> intptr_t {
+		auto it = std::lower_bound(order.begin(), order.end(), match,
+		                           [&](intptr_t x, const QueryMatch &m) { return *other.m_matches[x] < m; });
+		for (; it != order.end() && !(match < *other.m_matches[*it]); ++it) {
+			if (*other.m_matches[*it] == match) return *it;
 		}
-		else {
-			dst.num_data.resize(n);
-			for (intptr_t i = 0; i < n; i++) {
-				auto &src = (origins[i].source == 0) ? src_a : src_b;
-				intptr_t r = origins[i].src_row;
-				if (r >= 0 && r < src.num_data.size())
-					dst.num_data[i] = src.num_data[r];
-			}
+		return -1;
+	};
+
+	const bool by_row = is_long_layout() && other.is_long_layout();
+	Array<AutoMatch> result;
+	std::vector<MatchOrigin> origins;
+
+	for (intptr_t i = 0; i < m_matches.size(); i++)
+	{
+		auto copy = std::make_unique<QueryMatch>(*m_matches[i]);
+		intptr_t j = find(*copy);
+		if (j >= 0 && by_row && same_points(i, other, j))
+		{
+			// The rows are the points of the match: keep those that are (or are not) in the other concordance.
+			auto mine = kept_points(i), theirs = other.kept_points(j);
+			std::vector<int> kept;
+			if (common)
+				std::set_intersection(mine.begin(), mine.end(), theirs.begin(), theirs.end(), std::back_inserter(kept));
+			else
+				std::set_difference(mine.begin(), mine.end(), theirs.begin(), theirs.end(), std::back_inserter(kept));
+			if (kept.empty()) continue;
+			if (kept.size() < mine.size()) restrict_points(*copy, std::move(kept));
 		}
-		conc->m_aux_columns.append(std::move(dst));
+		else if ((j >= 0) != common)
+		{
+			continue;
+		}
+		result.append(std::move(copy));
+		origins.push_back(MatchOrigin{i, -1});
 	}
 
-	// OR-merge aux display flags so that any optional derived column visible
-	// on either side remains visible in the result.
-	conc->m_aux_pitch_st     = m_aux_pitch_st     || other.m_aux_pitch_st;
-	conc->m_aux_pitch_erb    = m_aux_pitch_erb    || other.m_aux_pitch_erb;
-	conc->m_aux_formant_erb  = m_aux_formant_erb  || other.m_aux_formant_erb;
-	conc->m_aux_formant_bark = m_aux_formant_bark || other.m_aux_formant_bark;
-
-	auto parent = Project::get()->data().get();
-	parent->append(conc, false);
-
-	return conc;
+	return derive(std::move(result), origins, label);
 }
 
 Handle<Concordance> Concordance::intersect(const Concordance &other, const String &label) const
 {
-	check_columns_compatible(other);
-
-	Array<AutoMatch> result;
-	std::vector<intptr_t> src_rows;   // 0-based row indices in *this*
-
-	for (intptr_t i = 0; i < m_matches.size(); i++)
-	{
-		auto &match = m_matches[i];
-		// Matches are guaranteed to be sorted.
-		auto it = std::lower_bound(other.m_matches.begin(), other.m_matches.end(), match, MatchLess());
-
-		if (it != other.m_matches.end() && **it == *match) {
-			result.append(std::make_unique<QueryMatch>(*match));
-			src_rows.push_back(i);
-		}
-	}
-
-	auto conc = Handle<Concordance>::make(m_target_count, m_context_type, m_context_length, std::move(result), nullptr);
-	conc->set_label(label, false);
-	copy_metadata_to(*conc);
-
-	// Copy header aliases from *this*.
-	for (auto &[key, val] : m_header_aliases) {
-		conc->set_header_alias(key, val);
-	}
-	for (auto &[key, val] : m_unit_overrides) {
-		conc->m_unit_overrides[key] = val;
-	}
-
-	// Subset aux columns by src_rows (same pattern as Concordance::subset).
-	for (intptr_t c = 0; c < m_aux_columns.size(); c++)
-	{
-		auto &src = m_aux_columns[c];
-		AuxColumn dst;
-		dst.header = src.header;
-		dst.type = src.type;
-		dst.semitone_ref = src.semitone_ref;
-		dst.unit = src.unit;
-		dst.origin = src.origin;
-
-		intptr_t n = (intptr_t)src_rows.size();
-		if (src.type == AuxColumnType::Text) {
-			dst.text_data.resize(n);
-			for (intptr_t i = 0; i < n; i++) {
-				intptr_t r = src_rows[i];
-				if (r >= 0 && r < src.text_data.size())
-					dst.text_data[i] = src.text_data[r];
-			}
-		}
-		else {
-			dst.num_data.resize(n);
-			for (intptr_t i = 0; i < n; i++) {
-				intptr_t r = src_rows[i];
-				if (r >= 0 && r < src.num_data.size())
-					dst.num_data[i] = src.num_data[r];
-			}
-		}
-		conc->m_aux_columns.append(std::move(dst));
-	}
-
-	conc->m_aux_pitch_st     = m_aux_pitch_st;
-	conc->m_aux_pitch_erb    = m_aux_pitch_erb;
-	conc->m_aux_formant_erb  = m_aux_formant_erb;
-	conc->m_aux_formant_bark = m_aux_formant_bark;
-
-	auto parent = Project::get()->data().get();
-	parent->append(conc, false);
-
-	return conc;
+	return select_common(other, true, label);
 }
 
 Handle<Concordance> Concordance::complement(const Concordance &other, const String &label) const
 {
-	check_columns_compatible(other);
-
-	Array<AutoMatch> result;
-	std::vector<intptr_t> src_rows;   // 0-based row indices in *this*
-
-	for (intptr_t i = 0; i < m_matches.size(); i++)
-	{
-		auto &match = m_matches[i];
-		// Matches are guaranteed to be sorted.
-		auto it = std::lower_bound(other.m_matches.begin(), other.m_matches.end(), match, MatchLess());
-
-		if (it == other.m_matches.end() || **it != *match) {
-			result.append(std::make_unique<QueryMatch>(*match));
-			src_rows.push_back(i);
-		}
-	}
-
-	auto conc = Handle<Concordance>::make(m_target_count, m_context_type, m_context_length, std::move(result), nullptr);
-	conc->set_label(label, false);
-	copy_metadata_to(*conc);
-
-	// Copy header aliases from *this*.
-	for (auto &[key, val] : m_header_aliases) {
-		conc->set_header_alias(key, val);
-	}
-	for (auto &[key, val] : m_unit_overrides) {
-		conc->m_unit_overrides[key] = val;
-	}
-
-	// Subset aux columns by src_rows (same pattern as Concordance::subset).
-	for (intptr_t c = 0; c < m_aux_columns.size(); c++)
-	{
-		auto &src = m_aux_columns[c];
-		AuxColumn dst;
-		dst.header = src.header;
-		dst.type = src.type;
-		dst.semitone_ref = src.semitone_ref;
-		dst.unit = src.unit;
-		dst.origin = src.origin;
-
-		intptr_t n = (intptr_t)src_rows.size();
-		if (src.type == AuxColumnType::Text) {
-			dst.text_data.resize(n);
-			for (intptr_t i = 0; i < n; i++) {
-				intptr_t r = src_rows[i];
-				if (r >= 0 && r < src.text_data.size())
-					dst.text_data[i] = src.text_data[r];
-			}
-		}
-		else {
-			dst.num_data.resize(n);
-			for (intptr_t i = 0; i < n; i++) {
-				intptr_t r = src_rows[i];
-				if (r >= 0 && r < src.num_data.size())
-					dst.num_data[i] = src.num_data[r];
-			}
-		}
-		conc->m_aux_columns.append(std::move(dst));
-	}
-
-	conc->m_aux_pitch_st     = m_aux_pitch_st;
-	conc->m_aux_pitch_erb    = m_aux_pitch_erb;
-	conc->m_aux_formant_erb  = m_aux_formant_erb;
-	conc->m_aux_formant_bark = m_aux_formant_bark;
-
-	auto parent = Project::get()->data().get();
-	parent->append(conc, false);
-
-	return conc;
+	return select_common(other, false, label);
 }
 
 Handle<Concordance> Concordance::subset(const std::vector<int> &rows_0based, const String &label) const
 {
+	const intptr_t nrow = row_count();
+	const bool long_layout = is_long_layout();
 	Array<AutoMatch> result;
-	result.reserve((intptr_t)rows_0based.size());
+	std::vector<MatchOrigin> origins;
+	std::vector<int> kept;   // points of the current match, in long layout
 
-	for (int row : rows_0based) {
-		if (row >= 0 && row < m_matches.size()) {
-			result.append(std::make_unique<QueryMatch>(*m_matches[row]));
-		}
-	}
+	auto finish_match = [&]() {
+		if (kept.empty()) return;
+		auto match = std::make_unique<QueryMatch>(*m_matches[origins.back().here]);
+		if ((intptr_t) kept.size() < point_count(origins.back().here)) restrict_points(*match, kept);
+		result.append(std::move(match));
+		kept.clear();
+	};
 
-	auto conc = Handle<Concordance>::make(m_target_count, m_context_type, m_context_length, std::move(result), nullptr);
-	conc->set_label(label, false);
-	copy_metadata_to(*conc);
-
-	// Copy header aliases.
-	for (auto &[key, val] : m_header_aliases) {
-		conc->set_header_alias(key, val);
-	}
-	for (auto &[key, val] : m_unit_overrides) {
-		conc->m_unit_overrides[key] = val;
-	}
-
-	// Subset aux columns.
-	for (intptr_t c = 0; c < m_aux_columns.size(); c++)
+	for (int row : rows_0based)
 	{
-		auto &src = m_aux_columns[c];
-		AuxColumn dst;
-		dst.header = src.header;
-		dst.type = src.type;
-		dst.semitone_ref = src.semitone_ref;
-		dst.unit = src.unit;
-		dst.origin = src.origin;
-
-		intptr_t n = (intptr_t)rows_0based.size();
-
-		if (src.type == AuxColumnType::Text) {
-			dst.text_data.resize(n);
-			for (intptr_t i = 0; i < n; i++) {
-				intptr_t src_idx = rows_0based[i];
-				if (src_idx >= 0 && src_idx < src.text_data.size())
-					dst.text_data[i] = src.text_data[src_idx];
-			}
+		if (row < 0 || row >= nrow) continue;
+		if (!long_layout)
+		{
+			result.append(std::make_unique<QueryMatch>(*m_matches[row]));
+			origins.push_back(MatchOrigin{row, -1});
+			continue;
 		}
-		else {
-			dst.num_data.resize(n);
-			for (intptr_t i = 0; i < n; i++) {
-				intptr_t src_idx = rows_0based[i];
-				if (src_idx >= 0 && src_idx < src.num_data.size())
-					dst.num_data[i] = src.num_data[src_idx];
-			}
+		// Consecutive rows of the same match, in order, stay one match. (A row that goes back, if the rows are not
+		// sorted, starts a copy of the match, as a row listed twice does in wide layout.)
+		intptr_t mi = match_for_row(row);
+		int point = (int) point_for_row(row);
+		if (kept.empty() || origins.back().here != mi || point <= kept.back())
+		{
+			finish_match();
+			origins.push_back(MatchOrigin{mi, -1});
 		}
+		kept.push_back(point);
+	}
+	finish_match();
 
-		conc->m_aux_columns.append(std::move(dst));
+	return derive(std::move(result), origins, label);
+}
+
+void Concordance::append_new_column(AuxColumn col)
+{
+	Array<String> names;
+	names.append(col.header);
+	check_new_column_names(names, "Cannot add column");
+
+	const intptr_t size = (col.type == AuxColumnType::Text) ? col.text_data.size() : col.num_data.size();
+	if (size != row_count()) {
+		throw error("Cannot add column '%': expected % values, got %", col.header, row_count(), size);
 	}
 
-	// Copy aux display flags.
-	conc->m_aux_pitch_st = m_aux_pitch_st;
-	conc->m_aux_pitch_erb = m_aux_pitch_erb;
-	conc->m_aux_formant_erb = m_aux_formant_erb;
-	conc->m_aux_formant_bark = m_aux_formant_bark;
+	// In long layout, a row is a measurement point: the values can differ between the points of a match.
+	col.per_point = is_long_layout();
+	if (col.per_point && !is_step_series())
+	{
+		// The names the column has in wide layout, if its values do differ.
+		for (intptr_t p = 0; p < m_measurement_points.size(); p++) names.append(col.header + point_suffix(p));
+		for (intptr_t k = 1; k < names.size(); k++)
+		{
+			if (has_column_named(names[k])) {
+				throw error("Cannot add column \"%\": there is already a column named \"%\"", col.header, names[k]);
+			}
+		}
+	}
 
-	auto parent = Project::get()->data().get();
-	parent->append(conc, false);
-
-	return conc;
+	m_aux_columns.append(std::move(col));
+	update_point_columns(m_aux_columns.size() - 1);
+	modify();
 }
 
 void Concordance::add_numeric_column(const String &header, const std::vector<double> &values)
 {
-	check_new_column_names({ header }, "Cannot add column");
-	if ((intptr_t)values.size() != row_count()) {
-		throw error("Cannot add column '%': expected % values, got %",
-		             header, row_count(), (intptr_t)values.size());
-	}
-
 	AuxColumn col;
 	col.header = header;
 	col.type = AuxColumnType::Numeric;
-	col.num_data.resize((intptr_t)values.size());
-	for (intptr_t i = 0; i < (intptr_t)values.size(); i++) {
-		col.num_data[i] = values[i];
-	}
-
-	m_aux_columns.append(std::move(col));
-	modify();
+	col.num_data = Array<double>(values.data(), (intptr_t) values.size());
+	append_new_column(std::move(col));
 }
 
 void Concordance::add_text_column(const String &header, const std::vector<String> &values)
 {
-	check_new_column_names({ header }, "Cannot add column");
-	if ((intptr_t)values.size() != row_count()) {
-		throw error("Cannot add column '%': expected % values, got %",
-		             header, row_count(), (intptr_t)values.size());
-	}
-
 	AuxColumn col;
 	col.header = header;
 	col.type = AuxColumnType::Text;
-	col.text_data.resize((intptr_t)values.size());
-	for (intptr_t i = 0; i < (intptr_t)values.size(); i++) {
-		col.text_data[i] = values[i];
-	}
-
-	m_aux_columns.append(std::move(col));
-	modify();
+	col.text_data = Array<String>(values.data(), (intptr_t) values.size());
+	append_new_column(std::move(col));
 }
 
 void Concordance::append_aux_columns(Array<AuxColumn> columns)
@@ -3458,18 +3610,20 @@ void Concordance::append_aux_columns(Array<AuxColumn> columns)
 	for (auto &col : columns) names.append(col.header);
 	check_new_column_names(names, "Cannot add columns");
 
-	const intptr_t n = m_matches.size();
 	for (auto &col : columns)
 	{
 		intptr_t size = (col.type == AuxColumnType::Text) ? col.text_data.size() : col.num_data.size();
+		intptr_t n = col.per_point ? long_row_count() : m_matches.size();
 		if (size != n) {
 			throw error("Cannot add column '%': expected % values, got %", col.header, n, size);
 		}
 	}
 
+	const intptr_t first = m_aux_columns.size();
 	for (auto &col : columns) {
 		m_aux_columns.append(std::move(col));
 	}
+	update_point_columns(first);
 	modify();
 }
 
@@ -3526,6 +3680,26 @@ bool Concordance::matches_equal(const Concordance &other) const
 	return true;
 }
 
+bool Concordance::rows_equal(const Concordance &other) const
+{
+	if (!matches_equal(other)) return false;
+	if (!is_long_layout() && !other.is_long_layout()) return true;
+	if (is_long_layout() != other.is_long_layout())
+	{
+		// One row per match on both sides if the long one has a single point per match.
+		auto &conc = is_long_layout() ? *this : other;
+		for (intptr_t mi = 0; mi < conc.m_matches.size(); mi++) {
+			if (conc.point_count(mi) != 1) return false;
+		}
+		return true;
+	}
+
+	for (intptr_t mi = 0; mi < m_matches.size(); mi++) {
+		if (!same_points(mi, other, mi) || kept_points(mi) != other.kept_points(mi)) return false;
+	}
+	return true;
+}
+
 Handle<Concordance> Concordance::merge(const DataTable &other, const String &label,
                                        const Array<std::pair<String, intptr_t>> &columns_to_add) const
 {
@@ -3539,13 +3713,18 @@ Handle<Concordance> Concordance::merge(const DataTable &other, const String &lab
 		check_new_column_names(names, "Cannot merge");
 	}
 
+	// Same matches, but other measurement points: the rows do not correspond, whatever their number.
+	auto *other_conc = dynamic_cast<const Concordance *>(&other);
+	if (other_conc && matches_equal(*other_conc) && !rows_equal(*other_conc)) {
+		throw error("Cannot merge: the rows of the two concordances are not the same measurement points");
+	}
+
 	// Start with a copy of this concordance.
 	auto result = Handle<Concordance>::make(*this);
 	result->m_loaded = true;
 	result->set_label(label, false);
 
-	auto nrows = m_matches.size();
-	auto *other_conc = dynamic_cast<const Concordance *>(&other);
+	const intptr_t nrows = row_count();
 
 	for (intptr_t idx = 0; idx < columns_to_add.size(); idx++)
 	{
@@ -3553,6 +3732,7 @@ Handle<Concordance> Concordance::merge(const DataTable &other, const String &lab
 
 		AuxColumn col;
 		col.header = hdr;
+		col.per_point = is_long_layout();
 
 		// Detect type from source
 		if (other_conc && other_conc->is_stored_measurement(b_col))
@@ -3604,6 +3784,8 @@ Handle<Concordance> Concordance::merge(const DataTable &other, const String &lab
 		result->m_aux_columns.append(std::move(col));
 	}
 
+	result->update_point_columns(m_aux_columns.size());
+
 	auto parent = Project::get()->data().get();
 	parent->append(result, false);
 
@@ -3622,6 +3804,32 @@ intptr_t Concordance::aux_display_column_count() const
 }
 
 int Concordance::aux_col_display_width(intptr_t c) const
+{
+	return aux_base_width(c) * (aux_is_split(c) ? (int) m_measurement_points.size() : 1);
+}
+
+bool Concordance::aux_is_split(intptr_t c) const
+{
+	auto &col = m_aux_columns[c];
+	return col.per_point && col.varies && !is_long_layout();
+}
+
+bool Concordance::is_point_aux(intptr_t col) const
+{
+	intptr_t c = resolve_aux_column(col);
+	return c >= 0 && m_aux_columns[c].per_point && m_aux_columns[c].varies;
+}
+
+intptr_t Concordance::aux_value_index(intptr_t c, intptr_t row, intptr_t k) const
+{
+	const bool long_layout = is_long_layout();
+	if (!m_aux_columns[c].per_point) return long_layout ? match_for_row(row) : row;
+	if (long_layout) return row;
+	// Wide layout: the point of the sub-column or, if all the points have the same value, the first one.
+	return aux_is_split(c) ? long_row(row, k / aux_base_width(c)) : long_row_offset(row);
+}
+
+int Concordance::aux_base_width(intptr_t c) const
 {
 	auto &col = m_aux_columns[c];
 	switch (col.type) {
@@ -3686,6 +3894,17 @@ void Concordance::restore_aux_column(intptr_t c, AuxColumn col)
 
 String Concordance::aux_display_header(intptr_t c, intptr_t k) const
 {
+	// One column per measurement point: name it like the measurements.
+	if (aux_is_split(c))
+	{
+		const int width = aux_base_width(c);
+		return aux_value_header(c, k % width) + point_suffix(k / width);
+	}
+	return aux_value_header(c, k);
+}
+
+String Concordance::aux_value_header(intptr_t c, intptr_t k) const
+{
 	auto &col = m_aux_columns[c];
 	if (k == 0) return col.header;
 
@@ -3709,7 +3928,7 @@ String Concordance::aux_display_header(intptr_t c, intptr_t k) const
 	}
 }
 
-String Concordance::aux_display_value(intptr_t c, intptr_t mi, intptr_t k, NumericCell *num) const
+String Concordance::aux_display_value(intptr_t c, intptr_t row, intptr_t k, NumericCell *num) const
 {
 	// See cell_value(): with `num`, numeric sub-columns hand back their value unformatted.
 	auto number = [num](double value, auto &&format) -> String {
@@ -3722,14 +3941,17 @@ String Concordance::aux_display_value(intptr_t c, intptr_t mi, intptr_t k, Numer
 	};
 
 	auto &col = m_aux_columns[c];
+	const intptr_t r = aux_value_index(c, row, k);
+	k %= aux_base_width(c);
 
 	if (col.type == AuxColumnType::Text) {
-		return (mi < col.text_data.size()) ? col.text_data[mi] : String();
+		return (r >= 0 && r < col.text_data.size()) ? col.text_data[r] : String();
 	}
 
 	// All other types use num_data
-	if (mi >= col.num_data.size()) return String();
-	double val = col.num_data[mi];
+	if (r < 0) return number(std::nan(""), [] { return String("nan"); });
+	if (r >= col.num_data.size()) return String();
+	double val = col.num_data[r];
 
 	if (k == 0) {
 		// Base value
@@ -4003,7 +4225,7 @@ intptr_t Concordance::effective_extra_count() const
 intptr_t Concordance::match_for_row(intptr_t i) const
 {
 	// i is a 0-based display row.
-	if (is_step_series())
+	if (!m_row_offsets.empty())
 	{
 		// Each match expands to a variable number of rows: find the last match whose first row is <= i.
 		// Matches with no point have an empty range and are skipped by upper_bound.
@@ -4017,9 +4239,14 @@ intptr_t Concordance::match_for_row(intptr_t i) const
 
 intptr_t Concordance::point_for_row(intptr_t i) const
 {
-	// i is a 0-based display row. Returns 0-based point index within the match.
-	if (is_step_series()) {
-		return i - m_row_offsets[match_for_row(i)];
+	// i is a 0-based display row. Returns 0-based point index within the match, among the points that were measured.
+	if (!m_row_offsets.empty())
+	{
+		intptr_t mi = match_for_row(i);
+		intptr_t k = i - m_row_offsets[mi];
+		if (mi >= m_matches.size()) return k;
+		auto &points = m_matches[mi]->points;
+		return points.empty() ? k : points[size_t(k)];
 	}
 	intptr_t npoints = m_measurement_points.size();
 	return i % npoints;
@@ -4027,9 +4254,7 @@ intptr_t Concordance::point_for_row(intptr_t i) const
 
 intptr_t Concordance::first_row_for_match(intptr_t mi) const
 {
-	if (!is_long_layout()) return mi;
-	if (is_step_series()) return m_row_offsets[mi];
-	return mi * (intptr_t) m_measurement_points.size();
+	return is_long_layout() ? long_row_offset(mi) : mi;
 }
 
 } // namespace phonometrica

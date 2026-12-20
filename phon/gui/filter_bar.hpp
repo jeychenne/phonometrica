@@ -65,6 +65,10 @@ public:
 	// Rebuild the UI strips from the proxy's current rules (e.g. after clearRules).
 	void rebuild();
 
+	// Name the columns of the rules that are not applied because the table does not have these columns at the moment
+	// (for instance a column of the long layout of a concordance, shown in wide layout). Empty: no such rule.
+	void setMissingColumns(const QStringList &columns);
+
 	// Add a new empty filter rule strip.
 	void appendStrip();
 
@@ -119,6 +123,7 @@ private:
 	QVBoxLayout *m_strips_layout = nullptr;
 	QPushButton *m_add_button = nullptr;
 	QLabel *m_empty = nullptr;
+	QLabel *m_missing = nullptr;      // the rules that are not applied (setMissingColumns())
 	QWidget *m_logic_box = nullptr;
 	SegmentedControl *m_logic = nullptr;
 	QPushButton *m_bool_column_button = nullptr;

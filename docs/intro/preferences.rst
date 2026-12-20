@@ -11,6 +11,9 @@ Appearance. Within a page, related options are grouped in sections. The dialog r
 Changes are applied when you click **OK**. **Reset to defaults**, at the bottom, sets every option, on all the pages,
 back to its default value (you can still click **Cancel** to keep your settings).
 
+.. screenshot:: preferences
+   :alt: The General page of the Preferences dialog
+
 
 General
 -------

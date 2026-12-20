@@ -21,14 +21,21 @@
  * A plot set in the Explore, Effects or Diagnostics tab is copied as a script (Copy as script), and the script is     *
  * run: the plot it draws must be the tab's, i.e. have the same summary table, and copy as the same script. Each       *
  * plot is also set in a tab from a spec (what view() does in scripts), and read back from the tab unchanged.          *
+ * The charts pooled with Pool by, in one panel or faceted, are compared with those of a table of the means.           *
  *                                                                                                                     *
  ***********************************************************************************************************************/
 
 #include <clocale>
 #include <cstdio>
+#include <map>
+#include <random>
 #include <string>
+#include <vector>
 #include <QApplication>
 #include <QDir>
+#include <QFile>
+#include <QMouseEvent>
+#include <QTemporaryDir>
 #include <phon/runtime.hpp>
 #include <phon/application/analysis.hpp>
 #include <phon/application/project.hpp>
@@ -96,6 +103,137 @@ static void roundTrip(Runtime &rt, AnalysisView &view, const ExploreSpec &spec, 
 	check(!g_viewed.summary.isEmpty(), what + ": the summary is not empty");
 }
 
+// ── Pool by ──────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+struct Token
+{
+	std::string task, speaker, vowel, word;
+	double f[3] = { 0, 0, 0 };
+	bool has_f1 = true;
+};
+
+// Formants of 9 speakers, 3 vowels and 2 tasks: 5 tokens per cell in a shuffled order, some without a speaker or F1.
+static std::vector<Token> simulateTokens()
+{
+	const char *vowels[] = { "i", "a", "u" };
+	const double centre[3][3] = { { 300, 2300, 3000 }, { 750, 1400, 2500 }, { 330, 900, 2300 } };
+	std::mt19937 gen(17);
+	auto noise = [&gen](double range) { return range * (double(gen() % 10001) / 5000.0 - 1.0); };
+	std::vector<Token> tokens;
+	for (int t = 0; t < 2; t++)
+		for (int s = 0; s < 9; s++)
+		{
+			double shift = noise(0.1);
+			for (int v = 0; v < 3; v++)
+				for (int k = 0; k < 5; k++)
+				{
+					Token tok;
+					tok.task = t ? "talk" : "read";
+					tok.speaker = "s" + std::to_string(s + 1);
+					tok.vowel = vowels[v];
+					tok.word = k < 2 ? "w1" : "w2";
+					for (int a = 0; a < 3; a++)
+						tok.f[a] = centre[v][a] * (1.0 + shift + noise(0.1) + (t ? 0.05 : 0.0));
+					tokens.push_back(tok);
+				}
+		}
+	for (size_t i = tokens.size() - 1; i > 0; i--) std::swap(tokens[i], tokens[gen() % (i + 1)]);
+	tokens[5].speaker.clear();
+	tokens[40].speaker.clear();
+	tokens[60].has_f1 = false;
+	return tokens;
+}
+
+// The means of the tokens per speaker, and per task and vowel if asked, in the order in which the cells first appear.
+static std::vector<Token> poolTokens(const std::vector<Token> &tokens, bool by_task, bool by_vowel)
+{
+	struct Cell { double sum[3] = { 0, 0, 0 }; int n = 0, w2 = 0; size_t pos = 0; };
+	std::map<std::string, Cell> cells;
+	std::vector<Token> means;
+	for (auto &tok : tokens)
+	{
+		if (tok.speaker.empty() || !tok.has_f1) continue;
+		auto &c = cells[tok.speaker + "/" + (by_task ? tok.task : "") + "/" + (by_vowel ? tok.vowel : "")];
+		if (c.n == 0) { c.pos = means.size(); means.push_back(tok); }
+		for (int a = 0; a < 3; a++) c.sum[a] += tok.f[a];
+		c.n++;
+		if (tok.word == "w2") c.w2++;
+		for (int a = 0; a < 3; a++) means[c.pos].f[a] = c.sum[a] / c.n;
+		means[c.pos].word = 2 * c.w2 > c.n ? "w2" : "w1";   // the most frequent label
+	}
+	return means;
+}
+
+static void writeTokens(const QString &path, const std::vector<Token> &tokens)
+{
+	QFile file(path);
+	if (!file.open(QIODevice::WriteOnly)) { std::fprintf(stderr, "cannot write the simulated tokens\n"); std::exit(2); }
+	file.write("task\tspeaker\tvowel\tword\tF1\tF2\tF3\n");
+	for (auto &tok : tokens)
+	{
+		auto num = [](double v) { return QByteArray::number(v, 'g', 17); };
+		file.write(QByteArray::fromStdString(tok.task + "\t" + tok.speaker + "\t" + tok.vowel + "\t" + tok.word) + "\t"
+		           + (tok.has_f1 ? num(tok.f[0]) : QByteArray()) + "\t" + num(tok.f[1]) + "\t" + num(tok.f[2]) + "\n");
+	}
+}
+
+struct Drawing
+{
+	QImage image;
+	QString title;
+	int clicks = 0;           // positions of a grid over the plot where a click opens a row
+	ExploreSummary summary;
+};
+
+static Drawing draw(const ExploreSpec &spec, const DataTable *data)
+{
+	Drawing d;
+	PlotWidget plot;
+	plot.resize(900, 500);
+	ExplorePlotter plotter(spec, data);
+	plotter.render(&plot);
+	d.title = plot.title();
+	d.summary = plotter.summary();
+	d.image = plot.grab().toImage();
+	QObject::connect(&plot, &PlotWidget::pointClicked, [&d](intptr_t) { d.clicks++; });
+	for (int x = 0; x < plot.width(); x += 4)
+		for (int y = 0; y < plot.height(); y += 4)
+			for (auto type : { QEvent::MouseButtonPress, QEvent::MouseButtonRelease })
+			{
+				QMouseEvent e(type, QPointF(x, y), plot.mapToGlobal(QPointF(x, y)), Qt::LeftButton,
+				              type == QEvent::MouseButtonPress ? Qt::LeftButton : Qt::NoButton, Qt::NoModifier);
+				QApplication::sendEvent(&plot, &e);
+			}
+	return d;
+}
+
+// A chart pooled by speaker is the chart of the table of the speakers' means: same points, axes, fits and ellipses,
+// and same summary (but for the rows left out, which the table of means does not have).
+static void checkPooled(ExploreSpec spec, const DataTable *tokens, const DataTable *means, const std::string &what)
+{
+	auto raw = draw(spec, tokens);
+	spec.pool = "speaker";
+	auto pooled = draw(spec, tokens);
+	check(pooled.title == raw.title + " [pooled by speaker]", what + ": the title says so");
+	check(raw.clicks > 0 && pooled.clicks == 0, what + ": pooled points are not clickable");
+
+	spec.custom.title = "Means";
+	pooled = draw(spec, tokens);
+	spec.pool.clear();
+	raw = draw(spec, tokens);
+	auto expected = draw(spec, means);
+	check(pooled.image != raw.image, what + ": not the chart of the tokens");
+	check(pooled.image == expected.image, what + ": the chart of the means");
+
+	auto summary = pooled.summary;
+	if (!summary.headers.isEmpty() && summary.headers.last() == "Missing")
+	{
+		summary.headers.removeLast();
+		if (!summary.rows.empty()) summary.rows[0].removeLast();
+	}
+	check(same(summary, expected.summary) && !summary.isEmpty(), what + ": the summary of the means");
+}
+
 int main(int argc, char **argv)
 {
 	QApplication app(argc, argv);
@@ -122,13 +260,14 @@ int main(int argc, char **argv)
 	registerPlotFunctions(rt, [](const ScriptPlot &plot) { g_viewed = plot; g_was_viewed = true; });
 
 	auto *project = Project::get();
-	auto open = [&](const char *name) -> Handle<DataTable> {
-		String path = project->import_file(filesystem::join(data_dir, name));
+	auto open_path = [&](const String &file) -> Handle<DataTable> {
+		String path = project->import_file(file);
 		for (auto &ds : project->get_datasets())
 			if (ds->path() == path) { ds->open(); return Handle<DataTable>(ds.get()); }
-		std::fprintf(stderr, "cannot open %s\n", name);
+		std::fprintf(stderr, "cannot open %s\n", file.data());
 		std::exit(2);
 	};
+	auto open = [&](const char *name) { return open_path(filesystem::join(data_dir, name)); };
 	auto vowels = open("gaussian_f1.csv");
 	auto gam = open("gam_test.csv");
 	auto tracks = open("gam_ar.csv");
@@ -234,6 +373,82 @@ int main(int argc, char **argv)
 		t.centre = "median";
 		t.tracks = false;
 		roundTrip(rt, view, t, "trajectories");
+	}
+
+	// ── Pool by, in one panel and faceted ────────────────────────────────────────────────────────────────────────────
+
+	{
+		QTemporaryDir dir;
+		const auto all = simulateTokens();
+		auto table = [&](const QString &name, const std::vector<Token> &rows) {
+			QString path = dir.filePath(name);
+			writeTokens(path, rows);
+			return open_path(String(path.toUtf8().constData()));
+		};
+		auto tokens = table("tokens.csv", all);
+
+		for (bool faceted : { false, true })
+		{
+			const std::string panels = faceted ? "faceted " : "";
+			const QString suffix = faceted ? "_by_task.csv" : ".csv";
+			auto by_speaker = table("speakers" + suffix, poolTokens(all, faceted, false));
+			auto by_vowel = table("vowels" + suffix, poolTokens(all, faceted, true));
+
+			ExploreSpec s;
+			s.type = ExplorePlotType::Scatter;
+			s.x = "F2";
+			s.y = "F1";
+			if (faceted) s.facet = "task";
+			checkPooled(s, tokens.get(), by_speaker.get(), panels + "scatter");
+			s.regression = true;
+			s.loess = true;
+			s.span = 1;
+			checkPooled(s, tokens.get(), by_speaker.get(), panels + "scatter with fits");
+			s.loess = false;
+			s.label = "word";
+			checkPooled(s, tokens.get(), by_speaker.get(), panels + "scatter with labels");
+			s.label.clear();
+			s.group = "vowel";
+			checkPooled(s, tokens.get(), by_vowel.get(), panels + "grouped scatter with fits");
+
+			// The regression line of an ungrouped scatter is drawn.
+			s.group.clear();
+			auto with_line = draw(s, tokens.get());
+			s.regression = false;
+			check(with_line.image != draw(s, tokens.get()).image, panels + "scatter: the regression line is drawn");
+
+			ExploreSpec f;
+			f.type = ExplorePlotType::FormantChart;
+			f.x = "F2";
+			f.y = "F1";
+			if (faceted) f.facet = "task";
+			f.group = "vowel";
+			f.means = true;
+			f.ellipses = true;
+			checkPooled(f, tokens.get(), by_vowel.get(), panels + "formant chart with ellipses");
+			f.formant_scale = FormantScale::Hz;
+			f.label = "vowel";
+			checkPooled(f, tokens.get(), by_vowel.get(), panels + "formant chart with labels");
+
+			if (!faceted)
+			{
+				f.formant_pair = FormantPair::F1F2F3;
+				f.z = "F3";
+				checkPooled(f, tokens.get(), by_vowel.get(), "3D formant chart");
+				f.label = "word";
+				checkPooled(f, tokens.get(), by_vowel.get(), "3D formant chart with labels that vary");
+			}
+		}
+
+		AnalysisView view(Handle<Analysis>::make(nullptr, tokens));
+		ExploreSpec f;
+		f.type = ExplorePlotType::FormantChart;
+		f.x = "F2";
+		f.y = "F1";
+		f.group = "vowel";
+		f.facet = "task";
+		f.pool = "speaker";
+		roundTrip(rt, view, f, "faceted formant chart pooled by speaker");
 	}
 
 	// ── Effects and Diagnostics ──────────────────────────────────────────────────────────────────────────────────────

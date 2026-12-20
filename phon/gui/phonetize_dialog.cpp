@@ -204,7 +204,7 @@ PhonetizeDialog::PhonetizeDialog(QWidget *parent, Handle<Annotation> annot, intp
 	help->setIcon(Theme::icon(":/icons/circle-help.svg"));
 	help->setToolTip(tr("Help on phonetization"));
 	help->setAutoRaise(true);
-	connect(help, &QToolButton::clicked, this, [this]() { HelpBrowser::showPage(QStringLiteral("speech#phonetize-transcription"), this); });
+	connect(help, &QToolButton::clicked, this, [this]() { HelpBrowser::showPage(QStringLiteral("speech/phonetization"), this); });
 	buttons->addButton(help, QDialogButtonBox::HelpRole);
 	connect(buttons, &QDialogButtonBox::accepted, this, &PhonetizeDialog::accept);
 	connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);

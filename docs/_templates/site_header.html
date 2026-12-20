@@ -1,0 +1,26 @@
+{#- Header of the manual and of every page of the website (website/build.py renders this file too).
+    site_root: path to the root of the website, or none in the help installed with the application;
+    section: the current entry of the menu. -#}
+{%- set github = 'https://github.com/jeychenne/phonometrica' -%}
+<div class="phon-header">
+  <div class="phon-header-inner">
+    <a class="phon-brand" href="{{ site_root ~ 'index.html' if site_root is not none else manual_root ~ 'index.html' }}"><img src="{{ manual_root }}_static/phonometrica.svg" alt="">Phonometrica</a>
+    <nav class="phon-nav" aria-label="Main">
+      {%- if site_root is not none %}
+      <a href="{{ site_root }}features.html"{% if section == 'features' %} aria-current="page"{% endif %}>Features</a>
+      <a href="{{ site_root }}download.html"{% if section == 'download' %} aria-current="page"{% endif %}>Download</a>
+      <a href="{{ manual_root }}index.html"{% if section == 'documentation' %} aria-current="true"{% endif %}>Documentation</a>
+      <a href="{{ site_root }}cite.html"{% if section == 'cite' %} aria-current="page"{% endif %}>Cite</a>
+      {%- else %}
+      <a href="https://www.phonometrica-ling.org">Website</a>
+      {%- endif %}
+      <a href="{{ github }}">GitHub</a>
+    </nav>
+    <button class="theme-toggle" type="button" aria-label="Switch between the light, dark and automatic themes" title="Light, dark or automatic theme">
+      <svg class="theme-icon-when-auto-light"><use href="#svg-sun-with-moon"></use></svg>
+      <svg class="theme-icon-when-auto-dark"><use href="#svg-moon-with-sun"></use></svg>
+      <svg class="theme-icon-when-dark"><use href="#svg-moon"></use></svg>
+      <svg class="theme-icon-when-light"><use href="#svg-sun"></use></svg>
+    </button>
+  </div>
+</div>

@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% set title = "Phonometrica" %}
+{% block title %}Phonometrica | An open platform for the analysis of speech corpora{% endblock %}
+
+{% from "capture.html" import capture, credit %}
+
+{% set shots = [
+  ('annotation', 'Annotation', 'Recording and time-aligned annotation', 'An annotation view with the waveform, spectrogram, pitch, intensity and annotation layers'),
+  ('concordance', 'Queries', 'Formants of 9,635 vowels found by a query', 'A concordance of vowels with their context and measurements'),
+  ('vowels', 'Plots', 'Vowel space of one speaker', 'A formant chart with the mean and the ellipse of each vowel'),
+  ('analysis', 'Statistics', 'Linear mixed model of vowel height', 'The summary of a linear mixed model'),
+] %}
+
+{% block main %}
+<section class="hero">
+  <div>
+    <h1>Explore speech corpora</h1>
+    <p class="lead">Phonometrica brings corpus management, annotation, acoustic analysis and statistics together in one
+      application.</p>
+    <div class="actions">
+      <a class="btn" href="download.html">{{ icon('download') }}Download {{ release.version }}</a>
+      <a class="btn secondary" href="docs/index.html">Documentation</a>
+    </div>
+    <p class="small">Windows · macOS · Linux</p>
+    <p class="small">Free and open-source software under the GNU GPL.</p>
+  </div>
+  <div>
+    {% for name, tab, label, alt in shots %}
+    {{ capture(name, label, alt, ('role="tabpanel" id="shot-' ~ name ~ '" aria-labelledby="tab-' ~ name ~ '"' ~ ('' if loop.first else ' hidden')) | safe) }}
+    {% endfor %}
+    <div class="shot-tabs" role="tablist" aria-label="Screenshots">
+      {% for name, tab, label, alt in shots %}
+      <button role="tab" id="tab-{{ name }}" aria-controls="shot-{{ name }}" aria-selected="{{ 'true' if loop.first else 'false' }}"{% if not loop.first %} tabindex="-1"{% endif %}>{{ tab }}</button>
+      {% endfor %}
+    </div>
+  </div>
+</section>
+<p class="small credit">{{ credit() }}</p>
+
+<section class="section">
+  <div class="section-heading"><h2>An open platform for the analysis of speech corpora</h2><a href="features.html">All features</a></div>
+  <div class="feature-grid">
+    {% for name, heading, text, link in [
+      ('folder', 'Manage a corpus', 'Keep recordings, annotations, metadata and research notes together in a project.', 'intro/start'),
+      ('waveform', 'Annotate speech', 'Edit time-aligned annotations, and exchange files with Praat and ELAN.', 'annotation'),
+      ('mic', 'Transcribe and align', 'Transcribe recordings and align words and phones, on your own computer.', 'speech/index'),
+      ('search', 'Search and measure', 'Find linguistic patterns and extract acoustic measurements across a corpus.', 'query'),
+      ('statistics', 'Analyze the results', 'Explore your data and fit regressions, mixed models and GAMs.', 'statistics/index'),
+      ('code', 'Automate and extend', 'Write scripts for recurring tasks, and add your own tools as plugins.', 'scripting/index'),
+    ] %}
+    <article class="feature">{{ icon(name) }}<div><h3><a href="docs/{{ link }}.html">{{ heading }}</a></h3><p>{{ text }}</p></div></article>
+    {% endfor %}
+  </div>
+</section>
+
+<section class="section split">
+  <div>
+    <h2>Phonometrica {{ release.version }}</h2>
+    <p>Released in {{ release.date }}. <a href="docs/about/release-notes.html">See what is new</a>, or find
+      <a href="{{ github }}/releases">older versions</a> on GitHub.</p>
+  </div>
+  <div id="how-to-cite">
+    <h2>In research</h2>
+    <p>Phonometrica is developed by Julien Eychenne in collaboration with Léa Courdès-Murphy. If you use it in your work,
+      please <a href="cite.html">cite it</a>.</p>
+  </div>
+</section>
+{% endblock %}

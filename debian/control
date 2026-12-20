@@ -12,7 +12,8 @@ Build-Depends:
  libsndfile1-dev,
  libasound2-dev,
  libboost-dev,
- python3-sphinx
+ python3-sphinx,
+ furo
 Standards-Version: 4.7.0
 Homepage: https://github.com/jeychenne/phonometrica
 Rules-Requires-Root: no

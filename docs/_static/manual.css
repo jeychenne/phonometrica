@@ -1,0 +1,76 @@
+/* The manual: adjustments to the Furo theme. Its color variables are set in conf.py from those of brand.css. */
+
+@font-face { font-family: "STIX Two Math"; font-display: swap; src: url("fonts/STIXTwoMath.woff2") format("woff2"); }
+
+/* Debian's package of Furo lacks these resets. */
+body { margin: 0; }
+button, input { font-family: inherit; }
+
+/* The header takes the place of Furo's announcement bar. */
+.announcement { background: none; color: inherit; overflow: visible; display: block; height: auto; }
+.announcement-content { padding: 0; max-width: none; min-width: 0; text-align: left; white-space: normal; box-sizing: border-box; display: block; }
+.announcement .phon-header-inner { max-width: none; }
+.announcement a { text-decoration: none; }
+/* Its button switches the theme: no need for Furo's. */
+.content-icon-container .theme-toggle-container, .mobile-header .theme-toggle-container { display: none; }
+
+/* Sidebar */
+.sidebar-title { display: block; padding: 1.25rem 1rem 0.35rem; color: var(--phon-text); font-weight: 600; text-decoration: none; }
+.sidebar-title small { display: block; color: var(--phon-text-3); font-weight: 400; font-size: 0.8rem; }
+.sidebar-search-container { margin: 0.5rem 1rem 0; border: 1px solid var(--phon-border); border-radius: 4px; background: var(--phon-surface); }
+.sidebar-tree .caption, .sidebar-tree :not(.caption) > .caption-text { color: var(--phon-text); font-size: 0.83rem; font-weight: 600; text-transform: none; letter-spacing: 0; }
+.sidebar-tree .reference { padding-left: 0.9rem; }
+.sidebar-tree .current-page > .reference { color: var(--phon-link); background: var(--phon-raised); box-shadow: inset 3px 0 0 var(--phon-accent); }
+
+/* Text */
+article h1, article h2, article h3, article h4 { letter-spacing: -0.02em; font-weight: 600; }
+article h1 { font-size: 2.1rem; }
+article h2 { font-size: 1.5rem; margin-top: 2.2rem; }
+article h3 { font-size: 1.2rem; }
+article h4 { font-size: 1.03rem; }
+article a.reference, .bottom-of-page a { text-underline-offset: 3px; }
+article figure { margin: 1.6rem 0; }
+article figure img { border: 1px solid var(--phon-border); border-radius: 5px; background: var(--phon-surface); }
+article figcaption { color: var(--phon-text-3); font-size: 0.87rem; margin-top: 0.5rem; }
+article figcaption p { text-align: left; margin: 0; }
+/* Small screenshots (_ext/screenshot.py), which open at full size */
+article .screenshot a { display: inline-block; max-width: 100%; cursor: zoom-in; }
+article .screenshot a.only-dark { display: none; }
+article .screenshot a img { display: block; width: auto; max-width: 100%; height: auto; border: 0; border-radius: 4px; box-shadow: 0 0 0 1px var(--shot-edge), var(--shot-shadow); }
+article .screenshot figcaption { margin-top: 0.9rem; }
+body[data-theme="dark"] article .screenshot a.only-dark { display: inline-block; }
+body[data-theme="dark"] article .screenshot a.only-light { display: none; }
+@media (prefers-color-scheme: dark) {
+  body:not([data-theme="light"]) article .screenshot a.only-dark { display: inline-block; }
+  body:not([data-theme="light"]) article .screenshot a.only-light { display: none; }
+}
+code.literal { border: 0; border-radius: 3px; font-size: 0.86em; }
+
+/* Code: the colors of the highlighter on the background of the theme */
+body .highlight { background: var(--phon-soft); }
+
+/* The icons of the application in the text are black. */
+body[data-theme="dark"] article img[src$=".svg"] { filter: invert(0.9); }
+@media (prefers-color-scheme: dark) {
+  body:not([data-theme="light"]) article img[src$=".svg"] { filter: invert(0.9); }
+}
+
+/* Admonitions: quiet, with the accent for the ones that matter most. */
+.admonition, .topic { border-radius: 4px; box-shadow: none; background: var(--phon-soft); }
+
+/* Formulas (MathML, see _ext/mathml.py) */
+math { font-family: "STIX Two Math", math; font-size: 1.1em; }
+div.math { margin: 1.1rem 0; overflow-x: auto; overflow-y: hidden; text-align: center; }
+/* Aligned equations, as docutils writes them */
+mtable.ams-align > mtr > mtd { padding: 0.25em 0; }
+mtable.ams-align > mtr > mtd:nth-child(2n+1) { text-align: right; }
+mtable.ams-align > mtr > mtd:nth-child(2n) { text-align: left; }
+
+/* Lists of links on the first page */
+ul.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; list-style: none; padding: 0; margin: 1rem 0 2rem; }
+ul.cards > li { position: relative; margin: 0; padding: 14px 16px; border: 1px solid var(--phon-border); border-radius: 5px; color: var(--phon-text-2); font-size: 0.92rem; line-height: 1.5; }
+ul.cards > li:hover { background: var(--phon-soft); }
+ul.cards > li > p { margin: 0; }
+ul.cards > li a { display: block; margin-bottom: 3px; font-weight: 600; font-size: 1rem; text-decoration: none; }
+/* The whole card is a link. */
+ul.cards > li a::after { content: ""; position: absolute; inset: 0; }

@@ -51,6 +51,7 @@
 #include <QStyledItemDelegate>
 #include <QPainter>
 #include <functional>
+#include <utility>
 #include <phon/gui/conc/concordance_view.hpp>
 #include <phon/gui/unit_header_view.hpp>
 #include <phon/gui/data_table_display.hpp>
@@ -537,23 +538,27 @@ void ConcordanceView::setupUi()
 		m_project_update_conn = project->notify_update.connect([this]() {
 			m_model->refreshAll();
 			fitColumns();
+			if (columnHeaders() != m_filter_columns) {
+				updateColumnVisibility();
+				setupFilterBar();
+			}
 		});
 	}
 
-	m_known_property_columns = m_conc->property_columns();
 	m_property_conn = Property::assignments_changed.connect([this]() {
 		// Can be emitted from a worker thread (files loading in parallel), and many times in a row: coalesce the
 		// notifications into one sync on the GUI thread. The context object drops the call if the view is gone.
 		if (!m_property_sync_pending.exchange(true)) {
 			QMetaObject::invokeMethod(this, [this]() {
 				m_property_sync_pending = false;
-				syncPropertyColumns();
+				syncColumns();
 			}, Qt::QueuedConnection);
 		}
 	});
 
 	m_filter_bar = new FilterBar(m_proxy, this);
 	m_filter_bar->hide();
+	m_filter_columns = columnHeaders();
 	setupFilterBar();
 	layout->addWidget(m_filter_bar);
 
@@ -568,7 +573,7 @@ void ConcordanceView::setupUi()
 			auto &rd = saved[r];
 			FilterRule rule;
 			intptr_t col = m_conc->find_column(rd.column);
-			rule.column = (col >= 0) ? static_cast<int>(col) : 0;
+			rule.column = static_cast<int>(col);
 			rule.op = string_to_filter_op(rd.op.data());
 			if (rule.op == FilterOp::InSet) {
 				for (intptr_t k = 0; k < rd.set_values.size(); k++)
@@ -576,10 +581,17 @@ void ConcordanceView::setupUi()
 			} else {
 				rule.value = QString::fromUtf8(rd.value.data(), (int)rd.value.size());
 			}
-			m_proxy->addRule(rule);
+			if (col >= 0) {
+				m_proxy->addRule(rule);
+			}
+			else {
+				// The column is not there now, for instance because the layout has changed.
+				m_set_aside_rules.append({int(r), QString::fromUtf8(rd.column.data(), (int) rd.column.size()), 0, rule});
+			}
 		}
 		m_proxy->setFilterEnabled(m_conc->filter_enabled());
 		m_filter_bar->rebuild();  // rebuild() also syncs the radio buttons to the proxy's logic
+		updateMissingFilterColumns();
 		m_filter_bar->show();
 		m_filter_action->setChecked(true);
 	}
@@ -807,12 +819,8 @@ void ConcordanceView::setupUi()
 		intptr_t aux_idx = m_conc->resolve_aux_column(col);
 		if (aux_idx >= 0)
 		{
-			// Walk back to the first display column of this aux group to get the base header name.
-			intptr_t first_col = col;
-			while (first_col > 0 && m_conc->resolve_aux_column(first_col - 1) == aux_idx) {
-				first_col--;
-			}
-			auto base_name_str = m_conc->get_default_header(first_col);
+			// The stored column, which can be shown as several (derived scales, one column per measurement point).
+			auto base_name_str = m_conc->aux_header(aux_idx);
 			auto base_name = QString::fromUtf8(base_name_str.data(), (int) base_name_str.size());
 
 			menu.addAction(Theme::icon(":/icons/circle-minus.svg"), tr("Delete column \"%1\"").arg(base_name),
@@ -957,29 +965,18 @@ void ConcordanceView::setupUi()
 
 	connect(m_proxy, &DataFilterProxyModel::filterChanged, this, [this]() {
 		updateCountLabel();
-		bool has_rules = m_proxy->ruleCount() > 0;
+		bool has_rules = m_proxy->ruleCount() > 0 || !m_set_aside_rules.isEmpty();
 		bool is_filtered = has_rules && m_proxy->visibleRowCount() < m_model->rowCount();
 		m_filter_actions.update(has_rules, is_filtered);
 
-		// Sync filter rules to the document for project serialization.
-		Array<FilterRuleData> saved;
-		for (auto &r : m_proxy->rules()) {
-			FilterRuleData rd;
-			if (r.column >= 0 && r.column < m_model->columnCount()) {
-				auto h = m_conc->get_header(r.column);
-				rd.column = h;
-			}
-			rd.op = filter_op_to_string(r.op);
-			if (r.op == FilterOp::InSet) {
-				for (auto &v : r.set_values)
-					rd.set_values.append(String(v.toUtf8().constData()));
-			} else {
-				rd.value = String(r.value.toUtf8().constData());
-			}
-			saved.append(std::move(rd));
-		}
-		m_conc->set_filter_rules(std::move(saved), m_proxy->isFilterEnabled(),
-		                        String(filter_logic_to_string(m_proxy->logic())));
+		saveFilterRules();
+	});
+
+	// A renamed column keeps its filter rules.
+	connect(m_model, &QAbstractItemModel::headerDataChanged, this, [this]() {
+		m_filter_columns = columnHeaders();
+		setupFilterBar();
+		saveFilterRules();
 	});
 
 	// When a cell edit causes a row to fall out of (or back into) the current
@@ -1213,7 +1210,7 @@ void ConcordanceView::onDeleteRows()
 	Document::file_modified();
 	updateCountLabel();
 	emit titleChanged(label());
-	syncPropertyColumns();
+	syncColumns();
 
 	auto cmd = std::make_unique<DeleteMatchesCommand>(this, std::move(removed));
 	record(std::move(cmd));
@@ -1642,6 +1639,12 @@ void ConcordanceView::onMerge()
 			tr("Cannot merge concordances: they have different matches."));
 		return;
 	}
+	if (other_conc && !m_conc->rows_equal(*other_conc))
+	{
+		QMessageBox::critical(this, tr("Error"),
+			tr("Cannot merge concordances: their rows are not the same measurement points."));
+		return;
+	}
 
 	// Classify columns: shared, unique to B, or conflicting.
 	auto a_cols = m_conc->column_count();
@@ -1727,20 +1730,10 @@ void ConcordanceView::onMerge()
 
 void ConcordanceView::onImportColumns(ColumnImportMode mode)
 {
-	intptr_t first_new = m_conc->aux_stored_count();
-
 	ImportColumnsDialog dlg(m_conc, mode, this);
 	if (dlg.exec() != QDialog::Accepted || dlg.importedColumnCount() == 0) return;
 
 	refreshAfterStructuralChange();
-
-	// The new columns come before the property and description columns: shift filter rules on those columns.
-	for (intptr_t c = first_new; c < m_conc->aux_stored_count(); c++)
-	{
-		for (intptr_t j = 0; j < m_conc->column_count(); j++) {
-			if (m_conc->resolve_aux_column(j) == c) adjustFiltersAfterColumnInsert(int(j));
-		}
-	}
 
 	record(std::make_unique<AddConcAuxColumnCommand>(this, dlg.importedColumnCount(), "Import columns"));
 }
@@ -1779,21 +1772,24 @@ void ConcordanceView::onToggleLayout(bool long_format)
 	// (and broadcast so the tab title's modified-asterisk shows up).
 	m_conc->modify();
 	Document::file_modified();
-	emit titleChanged(label());
-	m_model->refreshAll();
+	refreshAfterDisplayChange();
 	updateCountLabel();
+}
+
+void ConcordanceView::refreshAfterDisplayChange()
+{
+	m_model->refreshAll();
 	updateColumnVisibility();
 	fitColumns();
+	setupFilterBar();
+	emit titleChanged(label());
 }
 
 
 void ConcordanceView::onToggleMeasurementTime(bool checked)
 {
 	m_conc->set_has_time(checked);
-	m_model->refreshAll();
-	updateColumnVisibility();
-	fitColumns();
-	emit titleChanged(label());
+	refreshAfterDisplayChange();
 }
 
 // ── Scales (ERB / Bark) ─────────────────────────────────
@@ -1801,19 +1797,13 @@ void ConcordanceView::onToggleMeasurementTime(bool checked)
 void ConcordanceView::onToggleErb(bool checked)
 {
 	m_conc->set_has_erb(checked);
-	m_model->refreshAll();
-	updateColumnVisibility();
-	fitColumns();
-	emit titleChanged(label());
+	refreshAfterDisplayChange();
 }
 
 void ConcordanceView::onToggleBark(bool checked)
 {
 	m_conc->set_has_bark(checked);
-	m_model->refreshAll();
-	updateColumnVisibility();
-	fitColumns();
-	emit titleChanged(label());
+	refreshAfterDisplayChange();
 }
 
 void ConcordanceView::onToggleParamValues(bool checked)
@@ -1826,10 +1816,7 @@ void ConcordanceView::onToggleParamValues(bool checked)
 	if (m_conc->per_match_pitch_range_available()) {
 		m_conc->set_has_per_match_pitch_range(checked);
 	}
-	m_model->refreshAll();
-	updateColumnVisibility();
-	fitColumns();
-	emit titleChanged(label());
+	refreshAfterDisplayChange();
 }
 
 // ── Pitch scales (Semitones / ERB) ────────────────────────
@@ -1837,19 +1824,13 @@ void ConcordanceView::onToggleParamValues(bool checked)
 void ConcordanceView::onTogglePitchSemitones(bool checked)
 {
 	m_conc->set_has_semitones(checked);
-	m_model->refreshAll();
-	updateColumnVisibility();
-	fitColumns();
-	emit titleChanged(label());
+	refreshAfterDisplayChange();
 }
 
 void ConcordanceView::onTogglePitchErb(bool checked)
 {
 	m_conc->set_has_pitch_erb(checked);
-	m_model->refreshAll();
-	updateColumnVisibility();
-	fitColumns();
-	emit titleChanged(label());
+	refreshAfterDisplayChange();
 }
 
 // ── Merged aux scales ──────────────────────────────────────
@@ -1857,37 +1838,25 @@ void ConcordanceView::onTogglePitchErb(bool checked)
 void ConcordanceView::onToggleAuxPitchSemitones(bool checked)
 {
 	m_conc->set_aux_pitch_semitones(checked);
-	m_model->refreshAll();
-	updateColumnVisibility();
-	fitColumns();
-	emit titleChanged(label());
+	refreshAfterDisplayChange();
 }
 
 void ConcordanceView::onToggleAuxPitchErb(bool checked)
 {
 	m_conc->set_aux_pitch_erb(checked);
-	m_model->refreshAll();
-	updateColumnVisibility();
-	fitColumns();
-	emit titleChanged(label());
+	refreshAfterDisplayChange();
 }
 
 void ConcordanceView::onToggleAuxFormantErb(bool checked)
 {
 	m_conc->set_aux_formant_erb(checked);
-	m_model->refreshAll();
-	updateColumnVisibility();
-	fitColumns();
-	emit titleChanged(label());
+	refreshAfterDisplayChange();
 }
 
 void ConcordanceView::onToggleAuxFormantBark(bool checked)
 {
 	m_conc->set_aux_formant_bark(checked);
-	m_model->refreshAll();
-	updateColumnVisibility();
-	fitColumns();
-	emit titleChanged(label());
+	refreshAfterDisplayChange();
 }
 
 // ── Column renaming ─────────────────────────────────────
@@ -2285,9 +2254,13 @@ void ConcordanceView::updateCountLabel()
 	else if (m_conc->layout() == Concordance::Layout::Long && m_conc->has_measurement_data())
 	{
 		auto npoints = (qint64) m_conc->measurement_points().size();
-		auto nmatches = npoints > 0 ? total / npoints : total;
-		m_count_label->setText(tr("%1 · %2 × %3")
-			.arg(shown(rows(total)), matches(nmatches), countText(npoints, tr("point"), tr("points"))));
+		auto nmatches = (qint64) m_conc->match_count();
+		// A subset can keep only some of the points of a match.
+		if (m_conc->has_uneven_matches())
+			m_count_label->setText(tr("%1 · %2").arg(shown(rows(total)), matches(nmatches)));
+		else
+			m_count_label->setText(tr("%1 · %2 × %3")
+				.arg(shown(rows(total)), matches(nmatches), countText(npoints, tr("point"), tr("points"))));
 	}
 	else
 	{
@@ -2471,14 +2444,99 @@ int ConcordanceView::mapToSourceRow(int proxyRow) const
 
 // ── Filter / Subset ────────────────────────────────────────
 
-void ConcordanceView::setupFilterBar()
+QStringList ConcordanceView::columnHeaders() const
 {
 	QStringList headers;
 	for (intptr_t j = 0; j < m_conc->column_count(); j++) {
 		auto h = m_conc->get_header(j);
 		headers << QString::fromUtf8(h.data(), (int) h.size());
 	}
+	return headers;
+}
 
+void ConcordanceView::syncFilterRules()
+{
+	auto before = std::exchange(m_filter_columns, columnHeaders());
+	if (m_filter_columns == before) return;
+	if (m_proxy->ruleCount() == 0 && m_set_aside_rules.isEmpty()) return;
+
+	// All the rules in their order, each with the name of its column.
+	QVector<SetAsideRule> rules;
+	for (auto &rule : m_proxy->rules())
+	{
+		auto name = before.value(rule.column);
+		rules.append({0, name, int(before.mid(0, rule.column).count(name)), rule});
+	}
+	for (auto &aside : m_set_aside_rules) {
+		rules.insert(std::min<int>(aside.position, int(rules.size())), aside);
+	}
+
+	QVector<FilterRule> found;
+	m_set_aside_rules.clear();
+	for (int i = 0; i < rules.size(); i++)
+	{
+		auto &r = rules[i];
+		int col = int(m_filter_columns.indexOf(r.column));
+		for (int k = 0; k < r.occurrence && col >= 0; k++) {
+			col = int(m_filter_columns.indexOf(r.column, col + 1));
+		}
+		if (col >= 0)
+		{
+			r.rule.column = col;
+			found.append(r.rule);
+		}
+		else
+		{
+			r.position = i;
+			m_set_aside_rules.append(r);
+		}
+	}
+
+	m_proxy->setRules(found);
+	m_filter_bar->rebuild();
+	updateMissingFilterColumns();
+}
+
+void ConcordanceView::updateMissingFilterColumns()
+{
+	QStringList columns;
+	for (auto &r : m_set_aside_rules) {
+		if (!columns.contains(r.column)) columns << r.column;
+	}
+	m_filter_bar->setMissingColumns(columns);
+}
+
+void ConcordanceView::saveFilterRules()
+{
+	QVector<FilterRuleData> rules;
+	auto to_data = [](const QString &column, const FilterRule &r) {
+		FilterRuleData rd;
+		rd.column = String(column.toUtf8().constData());
+		rd.op = filter_op_to_string(r.op);
+		if (r.op == FilterOp::InSet) {
+			for (auto &v : r.set_values) rd.set_values.append(String(v.toUtf8().constData()));
+		}
+		else {
+			rd.value = String(r.value.toUtf8().constData());
+		}
+		return rd;
+	};
+	for (auto &r : m_proxy->rules()) {
+		rules.append(to_data(m_filter_columns.value(r.column), r));
+	}
+	for (auto &r : m_set_aside_rules) {
+		rules.insert(std::min<int>(r.position, int(rules.size())), to_data(r.column, r.rule));
+	}
+
+	Array<FilterRuleData> saved;
+	for (auto &r : rules) saved.append(r);
+	m_conc->set_filter_rules(std::move(saved), m_proxy->isFilterEnabled(),
+	                         String(filter_logic_to_string(m_proxy->logic())));
+}
+
+void ConcordanceView::setupFilterBar()
+{
+	auto headers = columnHeaders();
 	m_filter_bar->setColumns(headers,
 		// isNumeric callback: try to parse the first non-empty cell.
 		[this](int col) -> bool {
@@ -2507,6 +2565,7 @@ void ConcordanceView::setupFilterBar()
 			return levels;
 		}
 	);
+	syncFilterRules();
 }
 
 void ConcordanceView::onToggleFilter()
@@ -2516,15 +2575,17 @@ void ConcordanceView::onToggleFilter()
 	m_proxy->setFilterEnabled(show);
 
 	// Auto-add a first rule so the user can start filtering immediately.
-	if (show && m_proxy->ruleCount() == 0) {
+	if (show && m_proxy->ruleCount() == 0 && m_set_aside_rules.isEmpty()) {
 		m_filter_bar->appendStrip();
 	}
 }
 
 void ConcordanceView::onClearFilters()
 {
-	m_proxy->clearRules();
+	m_set_aside_rules.clear();
+	m_proxy->setRules({});
 	m_filter_bar->rebuild();
+	updateMissingFilterColumns();
 }
 
 void ConcordanceView::onCreateSubset()
@@ -2540,9 +2601,10 @@ void ConcordanceView::onCreateSubset()
 
 	try
 	{
-		// subset() works on matches. In long layout, keep every match that has at least one visible row.
-		QList<int> visible_rows(visible.begin(), visible.end());
-		auto rows = rowsToMatches(visible_rows);
+		// The visible rows, in the order of the concordance. In long layout, these are measurement points: a match can
+		// keep some of its points only.
+		std::vector<int> rows(visible.begin(), visible.end());
+		std::sort(rows.begin(), rows.end());
 		auto result = m_conc->subset(rows, String(name.toUtf8().constData()));
 		Project::updated();
 		emit concordanceCreated(result);
@@ -2973,42 +3035,17 @@ void ConcordanceView::refreshAfterRowChange()
 	updateCountLabel();
 	emit titleChanged(label());
 	// Removing or restoring matches can empty or fill a property column.
-	syncPropertyColumns();
+	syncColumns();
 }
 
-void ConcordanceView::syncPropertyColumns()
+void ConcordanceView::syncColumns()
 {
-	Array<String> now = m_conc->property_columns();
-	auto &before = m_known_property_columns;
-	auto contains = [](const Array<String> &list, const String &s) {
-		for (auto &x : list) if (x == s) return true;
-		return false;
-	};
-
-	bool same = (now.size() == before.size());
-	for (intptr_t k = 0; same && k < now.size(); k++) {
-		same = (now[k] == before[k]);
-	}
-	if (same)
-	{
+	if (columnHeaders() == m_filter_columns) {
 		m_table->viewport()->update();
-		return;
 	}
-
-	// Property columns sit just before the Description column, so the columns before them keep their indices.
-	// Drop the columns that disappeared (highest first), then open the new ones (lowest first), so that filter
-	// rules stay on the columns they were set on.
-	int base = (int) (m_conc->column_count() - 1 - now.size());
-	for (intptr_t k = before.size() - 1; k >= 0; k--)
-	{
-		if (!contains(now, before[k])) m_proxy->adjustAfterColumnRemove(base + (int) k);
+	else {
+		refreshAfterStructuralChange();
 	}
-	for (intptr_t k = 0; k < now.size(); k++)
-	{
-		if (!contains(before, now[k])) m_proxy->adjustAfterColumnInsert(base + (int) k);
-	}
-	m_known_property_columns = std::move(now);
-	refreshAfterStructuralChange();
 }
 
 void ConcordanceView::refreshAfterStructuralChange()
@@ -3019,18 +3056,6 @@ void ConcordanceView::refreshAfterStructuralChange()
 	setupFilterBar();
 	updateCountLabel();
 	emit titleChanged(label());
-}
-
-void ConcordanceView::adjustFiltersAfterColumnRemove(int col)
-{
-	m_proxy->adjustAfterColumnRemove(col);
-	m_filter_bar->rebuild();
-}
-
-void ConcordanceView::adjustFiltersAfterColumnInsert(int col)
-{
-	m_proxy->adjustAfterColumnInsert(col);
-	m_filter_bar->rebuild();
 }
 
 void ConcordanceView::selectWholeColumn(int section)

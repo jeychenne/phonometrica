@@ -150,8 +150,7 @@ Adding columns
 Appends a new column named ``name`` to the table (a ``Dataset`` or a ``Concordance``). ``values`` must have exactly
 one item per row. If every item is a number (or ``null``, a missing value), the column is numeric, as in
 :func:`create_dataset`; otherwise it is a text column, and each item is converted to a string the same way ``print``
-and string interpolation do. (This function was named ``append`` in the old
-engine.)
+and string interpolation do.
 
 Example::
 
@@ -217,8 +216,9 @@ Table operations
 ----------------
 
 These functions do what the menus of the dataset and concordance views do. A column is given by its number (1-based,
-negative from the end) or by its name. In a concordance, rows are matches: in the long layout, where a match spans
-several rows, a row operation acts on the match of each row given.
+negative from the end) or by its name. In the long layout of a concordance, a row is a measurement point and a match
+spans several rows: :func:`filter`, :func:`subset`, :func:`intersect` and :func:`subtract` work on rows, so that a match
+can keep some of its points only, and an added column has one value per row.
 
 .. function:: filter(table as DataTable, expression as String [, options as Table])
 
@@ -248,7 +248,8 @@ match and 0 in the others, and ``filter`` then returns the number of rows that m
 
 .. function:: remove_rows(table as DataTable, rows as List)
 
-Removes the rows whose numbers are in ``rows`` (1-based, negative from the end).
+Removes the rows whose numbers are in ``rows`` (1-based, negative from the end). In the long layout of a concordance,
+the whole match of each row is removed.
 
 ------------
 
@@ -352,7 +353,9 @@ Example::
 .. function:: set_layout(concordance as Concordance, layout as String)
 
 Shows the measurements of several points in the wide layout (``"wide"``, one row per match) or the long layout
-(``"long"``, one row per point), as the view's layout button does.
+(``"long"``, one row per point), as the view's layout button does. A column that was added in the long layout and whose
+values differ between the points of a match has one column per point in the wide layout, e.g. ``z(10%)`` and ``z(50%)``.
+A point that was filtered out is missing (``nan``) in the wide layout.
 
 ------------
 

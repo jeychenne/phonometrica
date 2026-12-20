@@ -7,6 +7,11 @@ Phonometrica offers a dedicated environment for speech visualization and analysi
 To open a sound view, double-click on a sound file in the file manager, or right-click on it and choose ``View file`` from the context menu. 
 When it is opened, the sound view will display the first 10 seconds of the sound file, or the whole sound file if it is shorter than that.
 
+.. screenshot:: sound
+   :alt: A sound view with the waveform, the spectrogram and its formant tracks, the pitch and the intensity
+
+   A sound view, with a stretch of speech selected.
+
 
 Structure of sound views
 ------------------------
@@ -512,6 +517,11 @@ Resampling, conversion to mono, filtering, change of amplitude and format conver
 **Convert to mono...**, **Filter...**, **Change amplitude...**, **Convert format...**); each command ticks the matching section of the dialog, and you can tick the others to do
 several things at once (e.g. resample to 16 kHz, convert to mono and filter in one go). The submenu is in three places:
 
+.. screenshot:: process-sound
+   :alt: The dialog, with sections for the channels, the filter, the sample rate, the amplitude and the output file
+
+   Resampling a sound to 16 kHz.
+
 - ``Speech > Process sound`` processes the sound of the current view, or lets you choose a sound of the project;
 - the "…" (more commands) menu in the toolbar of sound and annotation views processes the sound of the view;
 - right-clicking a sound in the file manager processes that sound. If you select several sounds, they are all
@@ -589,6 +599,8 @@ transients such as bursts. The filters are applied by fast convolution (FFT), so
 tens of thousands of taps, are fast. The signal is taken to be silent outside the file: the first and last few
 milliseconds (half the length of the filter, which the dialog shows) are a mix of the signal and this silence.
 
+
+.. _sound-references:
 
 References
 ----------

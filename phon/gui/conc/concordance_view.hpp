@@ -80,9 +80,9 @@ public:
 	ConcordanceModel *concModel() const { return m_model; }
 	void refreshAfterRowChange();
 
-	// If the concordance's property columns changed (see Concordance::property_columns()), move the filter rules
-	// along with the remaining columns and rebuild the view; otherwise just repaint (values may have changed).
-	void syncPropertyColumns();
+	// If the concordance's columns changed (for instance its property columns, see Concordance::property_columns()),
+	// rebuild the view; otherwise just repaint (values may have changed).
+	void syncColumns();
 	void refreshAfterStructuralChange();
 
 	// Select and scroll to a specific source-model row (0-based) and focus
@@ -119,10 +119,6 @@ public:
 	void playCurrentMatch();
 	void viewCurrentMatch();
 	void bookmarkCurrentMatch();
-
-	// Filter adjustment after column structural changes (0-based column indices).
-	void adjustFiltersAfterColumnRemove(int col);
-	void adjustFiltersAfterColumnInsert(int col);
 
 signals:
 
@@ -212,7 +208,29 @@ private:
 	                                   const QString &title, bool edit_annotation);
 	void updateCountLabel();
 	void updateColumnVisibility();
+
+	// Give the filter bar the current columns, and put the filter rules back on their columns. Call it after any change
+	// of the columns, once the model is up to date.
 	void setupFilterBar();
+
+	// Refresh the view after a change of layout, or after showing or hiding columns of derived values.
+	void refreshAfterDisplayChange();
+
+	// The proxy's rules hold column numbers, which change with the layout, the scales shown and the added columns.
+	// m_filter_columns has the headers these numbers refer to. A rule whose column is gone is set aside, instead of
+	// being applied to another column, and comes back with the column.
+	struct SetAsideRule
+	{
+		int position;      // among all the rules, so that it comes back to the same place
+		QString column;
+		int occurrence;    // 0 for the first column of that name
+		FilterRule rule;   // its column number is meaningless
+	};
+	QStringList columnHeaders() const;
+	void syncFilterRules();
+	void updateMissingFilterColumns();
+	// Store the rules (set aside or not) in the concordance, for the project file.
+	void saveFilterRules();
 	// Size the columns to their contents, without letting one column take the whole width.
 	void fitColumns();
 	static constexpr int MAX_COLUMN_WIDTH = 320;
@@ -243,9 +261,10 @@ private:
 	sigslot::scoped_connection m_project_update_conn;
 
 	// Property columns only exist for categories that some match's file has a value for, so editing a file's
-	// properties can add or remove columns. This connection schedules syncPropertyColumns() when that happens.
+	// properties can add or remove columns. This connection schedules syncColumns() when that happens.
 	sigslot::scoped_connection m_property_conn;
-	Array<String> m_known_property_columns;   // property columns the model and filters were last set up with
+	QStringList m_filter_columns;
+	QVector<SetAsideRule> m_set_aside_rules;   // by position
 	std::atomic<bool> m_property_sync_pending{false};
 	DataFilterProxyModel *m_proxy = nullptr;
 	FilterBar *m_filter_bar = nullptr;

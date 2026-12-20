@@ -77,7 +77,7 @@ void HelpBrowser::showPage(const QString &anchor, QWidget *parent)
 			QObject::tr("The documentation could not be found on disk.\n\n"
 			            "If you are running Phonometrica from a build directory, "
 			            "make sure the project was configured with PHON_BUILD_DOCS=ON "
-			            "and that sphinx-build is installed (pip install sphinx).\n\n"
+			            "and that Sphinx and its Furo theme are installed (pip install -r docs/requirements.txt).\n\n"
 			            "If you are running an installed copy, please report this as a "
 			            "packaging bug."));
 		return;

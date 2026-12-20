@@ -2566,7 +2566,8 @@ void PlotWidget::renderLegend(QPainter &p, int left, int top, int pw, int ph)
 		int lx = left + pw - legend_w - 8;
 		int ly = top + 8;
 
-		QColor bg(255, 255, 255, 210);
+		QColor bg = pal().background;
+		bg.setAlpha(210);
 		p.setPen(QPen(pal().grid, 1));
 		p.setBrush(bg);
 		p.drawRoundedRect(lx, ly, legend_w, legend_h, 3, 3);
@@ -2613,7 +2614,8 @@ void PlotWidget::renderLegend(QPainter &p, int left, int top, int pw, int ph)
 		int lx = left + pw - legend_w - 8;
 		int ly = top + 8;
 
-		QColor bg(255, 255, 255, 210);
+		QColor bg = pal().background;
+		bg.setAlpha(210);
 		p.setPen(QPen(pal().grid, 1));
 		p.setBrush(bg);
 		p.drawRoundedRect(lx, ly, legend_w, legend_h, 3, 3);
@@ -3989,7 +3991,8 @@ void PlotWidget::renderLinePlot(QPainter &p, int left, int top, int pw, int ph)
 		int lx = left + pw - legend_w - 8;
 		int ly = top + 8;
 
-		QColor bg(255, 255, 255, 210);
+		QColor bg = pal().background;
+		bg.setAlpha(210);
 		p.setPen(QPen(pal().grid, 1));
 		p.setBrush(bg);
 		p.drawRoundedRect(lx, ly, legend_w, legend_h, 3, 3);
@@ -4230,7 +4233,8 @@ void PlotWidget::renderPpcDiscrete(QPainter &p, int left, int top, int pw, int p
 		int lx = left + pw - legend_w - 8;
 		int ly = top + 8;
 
-		QColor bg(255, 255, 255, 210);
+		QColor bg = pal().background;
+		bg.setAlpha(210);
 		p.setPen(QPen(pal().grid, 1));
 		p.setBrush(bg);
 		p.drawRoundedRect(lx, ly, legend_w, legend_h, 3, 3);
@@ -4786,7 +4790,8 @@ void PlotWidget::renderEffectsPlot(QPainter &p, int left, int top, int pw, int p
 		// collide.
 		if (!m_eff_caption.isEmpty()) ly += 14;
 
-		QColor bg(255, 255, 255, 220);
+		QColor bg = pal().background;
+		bg.setAlpha(220);
 		p.setPen(QPen(pal().grid, 1));
 		p.setBrush(bg);
 		p.drawRoundedRect(lx, ly, legend_w, legend_h, 3, 3);

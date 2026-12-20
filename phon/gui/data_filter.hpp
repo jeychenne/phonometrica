@@ -89,6 +89,7 @@ public:
 	void setRule(int index, const FilterRule &rule);
 	void removeRule(int index);
 	void clearRules();
+	void setRules(const QVector<FilterRule> &rules);   // replace all the rules at once
 	const QVector<FilterRule> &rules() const { return m_rules; }
 	int ruleCount() const { return m_rules.size(); }
 

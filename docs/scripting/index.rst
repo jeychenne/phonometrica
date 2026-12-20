@@ -14,15 +14,17 @@ language. Scripting can be used in three ways:
 -  Creating :ref:`page-plugins`, which are extensions that can add features to Phonometrica.
    
 
-.. attention::
 
-   The scripting engine was rewritten. If you have scripts written for an
-   earlier version of Phonometrica, read :ref:`page-migration` to update them.
 
 .. _script-editor:
 
 The script editor
 -----------------
+
+.. screenshot:: script
+   :alt: A script that computes the mean duration of each vowel, and its result in the Output panel
+
+   A script and its output.
 
 To write a script, choose ``File > New > New script`` (``Ctrl+N``), or open a ``.phon`` file of the project. The
 script opens in a script view:
@@ -54,7 +56,7 @@ The following pages teach you how to use Phonometrica's scripting language.
 .. toctree::
    :maxdepth: 1
 
-   migration
+   
    tutorial/getting_started
    tutorial/values_references
    tutorial/functions

@@ -20,6 +20,11 @@ through all the annotations in your corpus.
 The editor has two columns. On the left, you say what to search for (and, for acoustic queries, how to measure
 it); on the right, you choose which files to search in. Each column scrolls on its own.
 
+.. screenshot:: query-text
+   :alt: The search constraints and the context on the left, the files and their properties on the right
+
+   A text query for three long vowels in the layer *phoneme*.
+
 Files
 ~~~~~
 
@@ -257,6 +262,8 @@ parameters chosen by automatic formant analysis or the parameters set by a per-p
 every row of the match.
 
 
+.. _formant-queries:
+
 Formant queries
 ~~~~~~~~~~~~~~~
 
@@ -271,6 +278,11 @@ text query editor with a panel for formant analysis settings:
 
 Formant values are measured at the **midpoint** of the matched event, at **n points** given as percentages of
 its duration, or **every n milliseconds** (see :ref:`measurement-points`).
+
+.. screenshot:: query-formants
+   :alt: The query editor with the settings of the formant analysis
+
+   A formant query, with automatic parameter selection.
 
 .. _automatic-formants:
 
@@ -296,43 +308,25 @@ tracks* (the default, as in Fast Track) reads the formants from the fitted curve
 *Raw LPC values* measures them with the winning maximum frequency. Bandwidths are always raw LPC values. Frames are
 placed from the start to the end of the event, as Fast Track does on vowels extracted with its default 25 ms buffer.
 
-.. note:: **Choosing the range of maximum frequencies**
+.. _formant-range:
 
-   The range is the setting that matters most for the quality of the results, and a wider range is **not** safer.
-   It must include the right analysis for each token, but it should exclude analyses that are badly wrong: with a
-   maximum frequency much too low or much too high for a voice, LPC can produce formant tracks that are perfectly
-   smooth, and that look like another vowel produced by another type of speaker. Since Fast Track judges analyses
-   by their smoothness, it cannot tell such an analysis from the right one. Barreda (2021) warns that "maximum-formant
-   settings that are very inappropriate for a given sound can result in analyses that are extremely inaccurate, and
-   yet very difficult to distinguish from a good formant-track". In his evaluation on the vowels of Hillenbrand et al.
-   (1995), using one range for adult men (4800–6600 Hz) and another for the other speakers (5500–7300 Hz), instead of
-   4800–7300 Hz for everyone, substantially reduced the errors [BAR2021]_.
+**Choosing the range of maximum frequencies.** This setting matters most for the quality of the results, and a wider range is
+**not** safer. Fast Track judges an analysis by its smoothness. With a maximum frequency far too low or too high for a voice,
+LPC can find tracks that are perfectly smooth and wrong. In Barreda's evaluation, one range for adult men (4800–6600 Hz) and
+another for the other speakers (5500–7300 Hz) gave substantially fewer errors than 4800–7300 Hz for everyone [BAR2021]_.
 
-   Barreda's advice, from the paper and from the `Fast Track wiki
-   <https://github.com/santiagobarreda/FastTrack/wiki/Getting-a-good-analysis>`_:
+- **Start from the speaker's size**, with the presets of the **Range** menu. Height matters rather than sex, and individual
+  voices may need an adjustment.
+- **Give each group of speakers its own range**, or each speaker if you have enough tokens, with **Adjust maximum frequency by
+  property**.
+- **Check the results speaker by speaker.** The **Max freq** column of the concordance shows the maximum frequency selected for
+  each match. After the query, Phonometrica lists the files in which at least a quarter of the matches (and at least 5) got the
+  lowest or the highest value of the range. If their formants are wrong, move the range away from that end; if they look right,
+  extend it in that direction.
+- **High front vowels** tend to need higher maximum frequencies than other vowels, because of their high F3 and F4.
 
-   - Choose the range from the speaker's size, which determines the length of the vocal tract, using the presets of
-     the **Range** menu. They correspond roughly to adult men, adult women (and teenagers), and children, but it is
-     height rather than sex that matters: men and women of the same height need about the same range. There is a lot
-     of variation within each group, so individual voices may need adjustments.
-   - When a corpus contains different types of speakers, do not use one wide range for all of them. Give each group,
-     or each speaker if you have enough tokens per speaker, its own range with **Adjust maximum frequency by
-     property** (for instance with a property recording the speaker's sex, height or name).
-   - Check the results speaker by speaker. The **Max freq** column of the concordance shows the maximum frequency
-     selected for each match. If wrong measurements often come with the lowest maximum frequencies of the range, the
-     range should be raised; if they often come with the highest ones, it should be lowered.
-
-     Phonometrica helps with this check: after a Fast Track query, it lists the files (assuming one speaker per
-     file) in which at least 5 matches were measured and at least a quarter of them got the lowest, or the highest,
-     maximum frequency of their range. Such a pile-up suggests that the range does not suit the speaker. Look at
-     these matches: if their formants are wrong, the range reaches too far in that direction and should be moved
-     away from it; if they look right, the best value may lie beyond the range, which should be extended in that
-     direction.
-   - High front vowels, whose F3 and F4 are high, tend to need higher maximum frequencies than other vowels.
-
-   Studies that use Fast Track typically report Barreda's ranges by sex (4500–6500 Hz for men and 5000–7000 Hz for
-   women) or the ranges of his paper (4800–6600 Hz for men), with the tracks checked and the range adjusted for
-   individual speakers when needed.
+The `Fast Track wiki <https://github.com/santiagobarreda/FastTrack/wiki/Getting-a-good-analysis>`_ gives more advice. In a
+paper, report the ranges that you used and how you checked the tracks.
 
 When **parameter overrides** by property are enabled (for instance by speaker gender), the range of maximum
 frequencies can be set separately for each level of the property, which is how Fast Track is meant to be used when
@@ -342,6 +336,8 @@ Optionally, you can include **bandwidth** columns in the output. Formant values 
 converted to **ERB** or **Bark** scales on the fly using the Scales menu in the concordance toolbar
 (see :ref:`concordance-view`).
 
+
+.. _pitch-queries:
 
 Pitch queries
 ~~~~~~~~~~~~~
@@ -369,6 +365,9 @@ When **Praat** is selected, four additional parameters are revealed, correspondi
 - **Octave-jump cost** (default 0.35): penalty for an octave jump between adjacent frames.
 - **Voiced/unvoiced cost** (default 0.14): penalty for a voiced↔unvoiced transition.
 
+.. screenshot:: query-pitch
+   :alt: The query editor with the algorithm, the pitch range and the voicing threshold
+
 Like formant queries, pitch can be measured at the midpoint, at n points, or every n milliseconds (see
 :ref:`measurement-points`). Pitch values in Hertz can be converted to **semitones** (relative to a reference) or
 to **ERB rate** via the Scales menu.
@@ -387,8 +386,13 @@ match the intensity track shown in sound and annotation views. To compare with P
 whose default is 100 Hz, set the same value in both. The setting is saved with the query; queries saved by
 Phonometrica 0.9.11 or earlier use 75 Hz.
 
+.. screenshot:: query-intensity
+   :alt: The query editor with the settings of the intensity measurement
+
 Intensity can be measured at the midpoint, at n points, or every n milliseconds (see :ref:`measurement-points`).
 
+
+.. _spectral-shape-queries:
 
 Spectral shape queries
 ~~~~~~~~~~~~~~~~~~~~~~
@@ -396,6 +400,9 @@ Spectral shape queries
 **Spectral shape** queries measure the shape of the spectral distribution: the four spectral moments, widely used in
 phonetics for the analysis of fricatives and other obstruents, and spectral flatness, which tells noise from
 harmonic structure. To run a spectral shape query, click on ``Analysis > Measure spectral shape...``.
+
+.. screenshot:: query-shape
+   :alt: The query editor with the window, the frequency range and the measures of spectral shape
 
 Phonometrica computes four spectral moments from the power spectrum, treating the spectrum as a
 probability distribution over frequency:
@@ -450,10 +457,10 @@ The spectral shape query editor extends the text query editor with a panel for a
   to focus on a particular spectral region (e.g. 1000–11025 Hz to exclude low-frequency voicing energy).
 - **Pre-emphasis**: a 6 dB/octave high-pass filter that compensates for the spectral tilt of voiced
   sounds. Enabled by default with a threshold of 50 Hz. Pre-emphasis changes the shape of the spectrum, and thus
-  flatness too: white noise is no longer flat once pre-emphasised.
+  flatness too: white noise is not flat once pre-emphasized.
 - **Output**: checkboxes let you select which measures to include in the concordance: COG, Spread, Skewness,
   Kurtosis and Flatness. All five are enabled by default. Next to Flatness, choose its scale: **dB** (the default)
-  or **ratio (0-1)**. Queries saved by earlier versions, which had no flatness, keep their columns.
+  or **ratio (0-1)**. 
 
 Like other acoustic queries, spectral shape can be measured at the **midpoint** of the matched event,
 at **n points** given as percentages, or **every n milliseconds** (see :ref:`measurement-points`).
@@ -469,6 +476,9 @@ perturbation), shimmer (amplitude perturbation), harmonics-to-noise ratio, and t
 of the first two harmonics (H1–H2). They are widely used
 in phoniatric and clinical work as well as in studies of voice register, breathiness, and creak.
 To run a voice quality query, click on ``Analysis > Measure voice quality...``.
+
+.. screenshot:: query-voice
+   :alt: The query editor with the pitch range and the list of voice quality measures
 
 The kernel is the same one that powers the interactive *Voice report* (``F9`` in the sound view) and
 the :func:`get_voice_report` scripting function — a single Praat-style autocorrelation pitch
@@ -531,18 +541,7 @@ conversion. Column headers in the concordance mirror Praat's naming: ``Pulses``,
 References
 ----------
 
-.. [BIR2001] Bird, Steven & Mark Liberman. 2001. A Formal Framework for Linguistic Annotation. *Speech Communication* 33(1–2). 23–60.
-
-.. [CAM2007] Camacho, Arturo. 2007. SWIPE: A sawtooth waveform inspired pitch estimator for speech and music. PhD dissertation, University of Florida Gainesville.
-
-.. [BOE1993] Boersma, Paul. 1993. Accurate short-term analysis of the fundamental frequency and the harmonics-to-noise ratio of a sampled sound. *Proceedings of the Institute of Phonetic Sciences, University of Amsterdam* 17. 97–110.
-
-.. [MOR2017] Morise, Masanori. 2017. Harvest: A high-performance fundamental frequency estimator from speech signals. *Proceedings of INTERSPEECH 2017*, 2321–2325.
-
-.. [TAL1995] Talkin, David. 1995. A robust algorithm for pitch tracking (RAPT). In W. B. Kleijn & K. K. Paliwal (eds.), *Speech Coding and Synthesis*, 495–518. Amsterdam: Elsevier.
-
-.. [TAL2014] Talkin, David. 2014. REAPER: Robust Epoch And Pitch EstimatoR. Software, Google. https://github.com/google/REAPER.
+The works on pitch are in the :ref:`references of the Sound page <sound-references>`.
 
 .. [BAR2021] Barreda, Santiago. 2021. Fast Track: fast (nearly) automatic formant-tracking using Praat. *Linguistics Vanguard* 7(1). https://doi.org/10.1515/lingvan-2020-0051. Software: https://github.com/santiagobarreda/FastTrack.
 
-.. [WEE2015] Weenink, David. 2015. Improved formant frequency measurements of short segments. *Proceedings of the 18th International Congress of Phonetic Sciences*. Glasgow: University of Glasgow.

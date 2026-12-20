@@ -135,7 +135,8 @@ QVariant ConcordanceModel::data(const QModelIndex &index, int role) const
 		case MatchRole:
 			return m_conc->is_long_layout() ? int(m_conc->match_for_row(row)) : -1;
 		case MatchLevelRole:
-			return !m_conc->is_measurement_column(col) && !m_conc->is_measurement_time_column(col);
+			return !m_conc->is_measurement_column(col) && !m_conc->is_measurement_time_column(col)
+			       && !m_conc->is_point_aux(col);
 		case Qt::ForegroundRole:
 		{
 			if (m_conc->highlight_targets() && m_conc->is_target(col))
@@ -171,10 +172,7 @@ bool ConcordanceModel::setData(const QModelIndex &index, const QVariant &value, 
 		m_conc->set_cell(row, col, text);
 		Document::file_modified();
 
-		// Emit dataChanged for the whole row so that derived columns (ERB/Bark/ST
-		// for measurements and aux measurement columns) update too.
-		emit dataChanged(this->index(index.row(), 0),
-		                 this->index(index.row(), columnCount() - 1));
+		emitRowChanged(index.row());
 
 		emit cellEdited(index.row(), index.column(), old_text, new_text);
 		return true;
@@ -200,13 +198,27 @@ bool ConcordanceModel::applyCellEdit(int row, int col, const QString &text)
 		m_conc->set_cell(row, col, s);
 		Document::file_modified();
 
-		emit dataChanged(index(row, 0), index(row, columnCount() - 1));
+		emitRowChanged(row);
 		return true;
 	}
 	catch (...)
 	{
 		return false;
 	}
+}
+
+void ConcordanceModel::emitRowChanged(int row)
+{
+	// The whole row, so that derived columns (ERB/Bark/ST for measurements and aux measurement columns) update too. In
+	// long layout, all the rows of the match: they share the cells that hold one value per match.
+	int first = row, last = row;
+	if (m_conc->is_long_layout())
+	{
+		auto match = m_conc->match_for_row(row);
+		first = int(m_conc->first_row_for_match(match));
+		last = first + int(m_conc->point_count(match)) - 1;
+	}
+	emit dataChanged(index(first, 0), index(last, columnCount() - 1));
 }
 
 QVariant ConcordanceModel::headerData(int section, Qt::Orientation orientation, int role) const

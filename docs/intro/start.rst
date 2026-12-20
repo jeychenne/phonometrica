@@ -5,6 +5,11 @@ Getting started
 Main window
 ~~~~~~~~~~~
 
+.. screenshot:: annotation
+   :alt: The main window with the file manager on the left, an annotation in the viewer and the inspector on the right
+
+   The main window: the file manager, the viewer and the inspector.
+
 The main window is divided into several areas:
 
 - The **file manager** (left panel) displays the hierarchical structure of the project. It contains
@@ -190,8 +195,7 @@ files.
 description in the file itself, so that they travel with it: a file copied to another project, or shared with a
 colleague, keeps its metadata. Notes store it as YAML front matter, which other Markdown editors understand too (see
 :ref:`notes-markdown`). For the other files (sounds, TextGrids, scripts, datasets...), whose formats have no room for
-it, the metadata is stored in the project file. Projects saved by versions before 1.0 also stored the metadata of
-native annotations and notes in the project file: it is moved into the files the next time you save the project.
+it, the metadata is stored in the project file. 
 
 
 .. _import-metadata:

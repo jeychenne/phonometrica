@@ -1,40 +1,16 @@
 #!/bin/bash
 
-# Build Phonometrica documentation.
-# Usage: ./mkdoc.sh [html|qthelp|pdf|all]
+# Builds the documentation, to look at it. Needs the packages of requirements.txt.
 #
-# "html"    builds the website HTML (for phonometrica-ling.org).
-# "qthelp"  builds the simplified HTML for the embedded help viewer.
-#           (CMake runs this automatically; you only need it for testing.)
-# "pdf"     builds the PDF manual.
-# "all"     (or no argument) builds all three.
+#   ./mkdoc.sh            the help installed with the application, in _build/html (CMake also builds it)
+#   ./mkdoc.sh website    the website and its documentation, in ../website/_site
 
 set -e
+cd "$(dirname "$0")"
 
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-BUILD_DIR="${BUILD_DIR:-$SCRIPT_DIR/_build}"
-
-TARGET="${1:-all}"
-
-cd "$SCRIPT_DIR"
-
-if [ "$TARGET" = "html" ] || [ "$TARGET" = "all" ] ; then
-    echo "==> Building website HTML..."
-    sphinx-build -b html . "$BUILD_DIR/html"
-    rm -rf "$BUILD_DIR/html/_sources"
-    echo "    Output: $BUILD_DIR/html/"
+if [ "$1" = "website" ] ; then
+    python3 ../website/build.py
+else
+    sphinx-build -q -b html -d _build/doctrees . _build/html
+    echo "docs/_build/html/index.html"
 fi
-
-if [ "$TARGET" = "qthelp" ] || [ "$TARGET" = "all" ] ; then
-    echo "==> Building Qt help HTML..."
-    sphinx-build -b qthelp . "$BUILD_DIR/qthelp"
-    echo "    Output: $BUILD_DIR/qthelp/"
-fi
-
-if [ "$TARGET" = "pdf" ] || [ "$TARGET" = "all" ] ; then
-    echo "==> Building PDF manual..."
-    sphinx-build -M latexpdf . "$BUILD_DIR"
-    echo "    Output: $BUILD_DIR/latex/phonometrica_manual.pdf"
-fi
-
-echo "Done."

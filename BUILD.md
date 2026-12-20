@@ -52,6 +52,29 @@ kernels are compiled for a baseline that most computers support, on every platfo
 For a build that only runs on your own computer, `-DPHON_GGML_NATIVE=ON` targets its processor instead, which can be
 faster (not available with MSVC). **Never use it for a release**: the application could crash on other computers.
 
+## Documentation
+
+The manual (`docs/`) is built with the application, which opens it from the Help menu. It needs Sphinx and the Furo
+theme:
+
+```bash
+pip install -r docs/requirements.txt
+```
+
+On Debian and Ubuntu, install the packages `python3-sphinx` and `furo` instead. To build the application without the
+manual, configure it with `-DPHON_BUILD_DOCS=OFF`.
+
+To look at the manual without building the application, run `docs/mkdoc.sh`. The website (`website/`) holds the same
+manual and a few pages of its own:
+
+```bash
+python3 website/build.py
+```
+
+The result, `website/_site`, is uploaded as it is to the root of the server, with the hidden file `.htaccess`. The
+version and the installers offered for download are in `website/release.toml`. `website/screenshots/capture.py` makes the
+screenshots.
+
 ## Tests
 
 Two suites, neither built by a plain `cmake --build`:

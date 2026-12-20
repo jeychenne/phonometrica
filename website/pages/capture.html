@@ -1,0 +1,13 @@
+{# A small screenshot in a frame, which viewer.js opens at full size. Without scripts, the links open the image. #}
+{% macro capture(name, label, alt, attributes='') %}
+<figure class="capture" {{ attributes }}>
+  {% for theme in ('light', 'dark') %}
+  <div class="only-{{ theme }}">
+    <a class="capture-image" href="assets/img/{{ name }}-{{ theme }}.webp" data-full tabindex="-1" aria-hidden="true"><img src="assets/img/{{ name }}-{{ theme }}.webp" alt="{{ alt }}" width="3124" height="1964"></a>
+    <figcaption><span>{{ label }}</span><a href="assets/img/{{ name }}-{{ theme }}.webp" data-full aria-label="Full size: {{ label }}">Full size</a></figcaption>
+  </div>
+  {% endfor %}
+</figure>
+{% endmacro %}
+
+{% macro credit() %}Recordings: <a href="https://www.openslr.org/113/">Seoul Corpus</a> (Yun et al. 2015), CC BY-NC 2.0{% endmacro %}

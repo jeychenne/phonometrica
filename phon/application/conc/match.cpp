@@ -67,7 +67,8 @@ QueryMatch::QueryMatch(const Handle<Annotation> &annot, std::unique_ptr<Target> 
 
 }
 
-QueryMatch::QueryMatch(const QueryMatch &other) : m_annot(other.annotation()), measurements(other.measurements)
+QueryMatch::QueryMatch(const QueryMatch &other) : m_annot(other.annotation()),
+	measurements(other.measurements), points(other.points)
 {
 	auto target = other.m_target.get();
 	m_target = std::make_unique<Target>(target->start_time, target->end_time, target->value,
@@ -204,6 +205,18 @@ int QueryMatch::to_xml(xml_node root) const
 			}
 		}
 		add_data_node(node, "Measurements", meas_str);
+
+		// The points kept, if not all of them (1-based, like the other indices of the format).
+		if (!points.empty())
+		{
+			String kept;
+			for (size_t k = 0; k < points.size(); k++)
+			{
+				if (k > 0) kept.append(' ');
+				kept.append(String::convert(intptr_t(points[k] + 1)));
+			}
+			node.child("Measurements").append_attribute("points").set_value(kept.data());
+		}
 	}
 
 	return stale;

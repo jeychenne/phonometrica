@@ -90,7 +90,7 @@ FindSilencesDialog::FindSilencesDialog(QWidget *parent) :
 	layout->addWidget(fill_group);
 
 	connect(fill_help, &QToolButton::clicked, this, [this]() {
-		HelpBrowser::showPage(QStringLiteral("speech#fill-intervals"), this);
+		HelpBrowser::showPage(QStringLiteral("speech/pauses#fill-intervals"), this);
 	});
 
 	connect(fill_browse, &QPushButton::clicked, this, [this]() {

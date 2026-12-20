@@ -66,7 +66,7 @@ FillLayerDialog::FillLayerDialog(QWidget *parent, const Layer &layer, const QStr
 	help->setToolTip(tr("Help"));
 	help->setAutoRaise(true);
 	connect(help, &QToolButton::clicked, this, [this]() {
-		HelpBrowser::showPage(QStringLiteral("speech#fill-intervals"), this);
+		HelpBrowser::showPage(QStringLiteral("speech/pauses#fill-intervals"), this);
 	});
 	intro_row->addWidget(intro, 1);
 	intro_row->addWidget(help, 0, Qt::AlignTop);

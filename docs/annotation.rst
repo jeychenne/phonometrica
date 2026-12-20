@@ -6,6 +6,11 @@ Sound annotation
 This page explains how to work with **annotation views**, which are used to create, display and edit sound annotations. Annotation views share most of their features with **sound views**, and 
 we recommend that you first get familiar with how sound views work (see :ref:`sound-view`) before reading this page. 
 
+.. screenshot:: annotation
+   :alt: The waveform, spectrogram, pitch and intensity of a sound above the layers of its annotation
+
+   An annotation view, with a word selected.
+
 
 .. _annotation-terms:
 
@@ -82,7 +87,9 @@ are used to stamp a specific point in the sound file. Intervals and instants can
 will store intervals or instants. You can create a new layer using the ``Add new layer...`` command from the layer menu |layer|. A new dialog will appear and will ask you the layer's
 name (you can leave it empty), the layer's type (intervals vs instants) and the layer's index (by default, it will be added after all existing layers, if any).
 
-.. figure:: img/layer_dialog.png
+.. screenshot:: layer-dialog
+   :alt: The name, the position and the type of the new layer
+
 
 Once the layer is created, it will appear below the sound plots. If it is an instant layer, it will be empty; otherwise, it will contain one interval spanning from the beginning to 
 the end of the file. Whatever type of layer you created, you can create new events by adding **anchors**, which are time stamps in the sound file. Each layer is an independent sequence of events,

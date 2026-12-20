@@ -204,14 +204,14 @@ Currently supported options:
 
 * ``fit_method`` (string): ``"ML"`` or ``"REML"``; for a GAM (a formula with ``s()``,
   ``te()`` or ``ti()``), ``"REML"``, ``"ML"`` or ``"GCV"``. Without it, a Gaussian model with at
-  least one random-effects term is fitted by **REML** (the default since version 1.0, as in
+  least one random-effects term is fitted by **REML** (the default, as in
   lme4 and lmerTest: its variance components are not biased downwards with few speakers or
   items, and the Satterthwaite *t* tests of the fixed effects are computed on it), and every
   other model without smooth terms by ML. REML asked for a model it does not apply to is fitted
   by ML, and the model carries a note explaining why.
 
   For a GAM the method is the criterion that selects the smoothing parameters: **REML** by
-  default (since version 1.0; Laplace REML for the families other than the Gaussian), or
+  default (Laplace REML for the families other than the Gaussian), or
   ``"GCV"``: GCV for Gaussian models and UBRE for Poisson and binomial ones, as ``mgcv``'s
   ``method = "GCV.Cp"``, or ``"ML"``: maximum likelihood, as ``mgcv``'s ``method = "ML"`` (the
   marginal likelihood with the penalized part of the smooths integrated out and the unpenalized
@@ -425,8 +425,7 @@ instance). Bayesian models cannot be compared with frequentist models.
 
 The two models must have been fitted to the same observations: otherwise ``compare()`` raises an
 error that says how many observations each model has. This happens when a variable of one model only
-has missing values: refit both models on the rows that are complete for the variables of both. See
-:doc:`../../analysis` for how to read a comparison.
+has missing values: refit both models on the rows that are complete for the variables of both. See :doc:`../../statistics/comparison` for how to read a comparison.
 
 **REML fits** (the default for Gaussian mixed models). Two REML fits with the same fixed
 effects (models that differ in their random effects only) are compared by their REML
@@ -829,9 +828,9 @@ Diagnostics
               dharma(model, options as Table)
 
 Computes the simulation-based scaled residuals of ``model`` and their three tests, as the **Diagnostics** tab shows
-them (see "Scaled residuals" in :ref:`analysis-view`), and returns them in a ``Table`` (printed with
+them (see :ref:`stat-scaled-residuals`), and returns them in a ``Table`` (printed with
 ``print = true``). The residuals are derived from the
-R package DHARMa, version 0.4.7 [HAR2024]_. (This function was named ``test_residuals`` in the old engine.) The
+R package DHARMa, version 0.4.7 [HAR2024]_. The
 function belongs to the application: it is not available in the statistics host used by the validation suites.
 When the fit carries a warning (it did not converge, or it is not well identified), the printed results start
 with it.
@@ -850,8 +849,7 @@ Three tests are performed:
 * With too many estimated coefficients for the number of observations (*p*/√\ *n* above 3 for the uniformity and
   outlier tests, fewer than 5 observations per coefficient for the dispersion test; *p* counts the coefficients the
   simulations do not redraw), a test is printed with the note "Too many estimated coefficients (*p*) for the number
-  of observations (*n*) for this test to be reliable" and no verdict (see "Scaled residuals" in
-  :ref:`analysis-view`).
+  of observations (*n*) for this test to be reliable" and no verdict (see :ref:`stat-scaled-residuals`).
 * **Outlier test**: counts the scaled residuals below 1/(*m* + 1) or above *m*/(*m* + 1), *m* the number of
   simulations (for a continuous response, the observations that lie below or above all their simulated values; for
   counts and 0/1 responses, randomized residuals that fall in those tails), and says whether there are more or fewer
@@ -985,8 +983,7 @@ Bayesian Information Criterion, with the same number of parameters as ``aic``.
 Log-likelihood at convergence. For mixed models with a non-Gaussian family it is the Laplace
 approximation of the marginal log-likelihood. It is NaN (and ``converged`` false, with a
 ``warning`` saying why) when the likelihood cannot be evaluated at the point where the optimizer
-stopped. (A negative binomial fit of counts that are not overdispersed used to be such a case,
-with :math:`\theta` running off to infinity; :math:`\theta` is now bounded, see ``theta``.)
+stopped. 
 
 .. attribute:: deviance
 
@@ -1183,7 +1180,7 @@ fits the data as well. :func:`summarize` prints every warning.
 .. attribute:: prior_warning
 
 A warning string emitted when a custom prior looks misconfigured relative to the data
-scale (see :ref:`prior-scale-awareness`); empty otherwise.
+scale (see :ref:`A prior on the wrong scale <prior-scale-mismatch>`); empty otherwise.
 
 .. attribute:: fitted
 
@@ -1216,7 +1213,7 @@ Array of test statistics (z or t values) of the fixed-effect coefficients.
 Array of *p*-values of the fixed-effect coefficients, from the distribution given by
 ``coef_df`` (*t* with those degrees of freedom, or the standard normal). They are computed
 from the upper tail of the distribution, so that small values keep their accuracy down to
-about :math:`10^{-300}` (they used to be 0 below about :math:`10^{-16}`): ``log(m.p[k])``
+about :math:`10^{-300}` : ``log(m.p[k])``
 and multiplicity corrections are meaningful.
 
 .. attribute:: ranef_names
@@ -1417,34 +1414,15 @@ explicitly disables auto-scaling for that component. The values are checked when
 η positive), and again by :func:`fit`, which also refuses a prior set by name on a coefficient
 the model does not have, and lists the coefficients.
 
-.. _prior-scale-awareness:
-
-.. warning::
-
-   **Match the prior scale to the response scale.**  Custom priors supplied via
-   :func:`set_fixed`, :func:`set_variance`, and :func:`set_residual` are applied on the
-   *link scale* of the model, which for identity-link families (Gaussian, Student-t) is
-   the raw response scale.  Data on a Hz scale (e.g. F1 formant values in the hundreds)
-   will have slope coefficients of similar magnitude, so a tight prior like ``N(0, 10)``
-   acts as a very strong shrinkage toward zero — pulling coefficients away from their
-   data-supported values and, for Student-t specifically, causing the optimizer to
-   inflate ``sigma`` and push ``nu`` to its upper bound as it compensates.
-
-   For logit-link families (Binomial, Beta) and log-link families (Poisson, Negative
-   Binomial), coefficients live on a transformed scale and are typically O(1), so
-   ``N(0, 10)`` is a loose prior by default.  Custom priors on these families can
-   usually use moderate scales without issue.
-
-   When in doubt, omit the ``set_fixed`` call and let the auto-scaled defaults apply
-   (the factory default is to auto-scale every field).  Phonometrica will emit a
-   ``prior_warning`` on the fitted model when the residual scale of an identity-link
-   fit exceeds 1.5 × sd(*y*), which reliably flags this class of misconfiguration.
+Custom priors are on the scale of the linear predictor. In a Gaussian or Student *t* model, this is the unit of the response:
+with formants in hertz, ``N(0, 10)`` is a very strong prior that pulls the coefficients towards zero. On the logit or log
+scale of the other families, it is a loose one. When in doubt, leave out ``set_fixed`` and let the default priors adapt to the
+data. A fit whose prior seems to be on the wrong scale has a ``prior_warning`` (see
+:ref:`A prior on the wrong scale <prior-scale-mismatch>`).
 
 .. function:: Prior()
 
-Creates a new prior specification with all fields set to auto-scaled defaults. (``Prior``
-is a factory function returning a ``PriorSpec`` value; classes are not constructible
-directly in the new engine.) With *s* = 2.5 × sd(*y*) for the Gaussian and Student *t*
+Creates a new prior specification with all fields set to auto-scaled defaults. (The value is of class ``PriorSpec``.) With *s* = 2.5 × sd(*y*) for the Gaussian and Student *t*
 families, and *s* = max(2.5, 2.5 × sd(*y*)) on the logit or log scale for the others,
 computed on the rows the model uses, the defaults are:
 
@@ -1487,7 +1465,7 @@ with ``set_fixed(prior, "Intercept", mean, sd)``. Disables auto-scaling for the 
    The ``sd`` value is on the link scale of the model.  For identity-link families
    (Gaussian, Student-t) fit to data on a Hz or dB scale, a small ``sd`` such as ``10``
    strongly shrinks coefficients toward the prior mean and may produce a degenerate
-   fit.  See :ref:`prior-scale-awareness` for details.
+   fit.  See :ref:`A prior on the wrong scale <prior-scale-mismatch>`.
 
 Example::
 

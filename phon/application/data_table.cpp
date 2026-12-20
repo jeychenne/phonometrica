@@ -2631,12 +2631,12 @@ void DataTable::initialize(Runtime &rt)
 	// ── Table operations of the dataset and concordance views ───
 	//
 	// The operations of the views' menus, on the model functions they call. A column is given by its number (1-based,
-	// negative from the end) or its name. In a concordance, rows are matches: in the long layout, where a match spans
-	// several rows, a row operation acts on the match of each row given, as the view's "Remove match" does.
+	// negative from the end) or its name. In the long layout of a concordance, where a match spans several rows,
+	// remove_rows() removes the match of each row given, as the view's "Remove match" does; subset() keeps the rows.
 
 
-	// Rows as 0-based indices, sorted, without duplicates; in a concordance, the matches of those rows.
-	auto rows_arg = [](DataTable &table, const List &rows, const char *fn) -> std::vector<int> {
+	// Rows as 0-based indices, sorted, without duplicates; with `matches`, the matches of those rows in a concordance.
+	auto rows_arg = [](DataTable &table, const List &rows, const char *fn, bool matches) -> std::vector<int> {
 		table.open();
 		auto n = table.row_count();
 		std::vector<int> result;
@@ -2652,7 +2652,7 @@ void DataTable::initialize(Runtime &rt)
 				            v.is_number() ? String::convert(v.to<double>()) : String("?"), n);
 			}
 			intptr_t r = i > 0 ? i - 1 : n + i;
-			if (conc && conc->is_long_layout()) r = conc->match_for_row(r);
+			if (matches && conc && conc->is_long_layout()) r = conc->match_for_row(r);
 			result.push_back(int(r));
 		}
 		std::sort(result.begin(), result.end());
@@ -2662,7 +2662,7 @@ void DataTable::initialize(Runtime &rt)
 
 	rt.add_function("remove_rows", [rows_arg](Isolate &iso, DataTable &table, const List &rows) {
 		guarded(iso, [&] {
-			auto indices = rows_arg(table, rows, "remove_rows");
+			auto indices = rows_arg(table, rows, "remove_rows", true);
 			if (table.is<Dataset>())
 			{
 				auto &ds = dynamic_cast<Dataset &>(table);
@@ -2773,7 +2773,7 @@ void DataTable::initialize(Runtime &rt)
 
 	// A new table with the rows given, in the order of the table; added to the project as filter() results are.
 	auto subset_rows = [rows_arg](DataTable &table, const List &rows, const String &label) -> Variant {
-		auto indices = rows_arg(table, rows, "subset");
+		auto indices = rows_arg(table, rows, "subset", false);
 		Variant result;
 		if (table.is<Dataset>()) result = Variant::make(dynamic_cast<Dataset &>(table).subset(indices, label));
 		else result = Variant::make(dynamic_cast<Concordance &>(table).subset(indices, label));
@@ -3201,8 +3201,7 @@ void DataTable::initialize(Runtime &rt)
 			auto n = conc.row_count();
 			if (row == 0 || row > n || row < -n) throw error("get_match: row % is out of range (the table has % rows)", row, n);
 			intptr_t r = row > 0 ? row - 1 : n + row;
-			if (conc.is_long_layout()) r = conc.match_for_row(r);
-			auto &m = conc.get_match(r);
+			auto &m = conc.get_match(r); // takes a row in both layouts
 			auto &annot = m.annotation();
 			annot->open();
 			auto ref = m.reference_index();

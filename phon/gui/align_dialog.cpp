@@ -326,7 +326,7 @@ AlignDialog::AlignDialog(QWidget *parent, Handle<Annotation> annot, intptr_t lay
 	help->setIcon(Theme::icon(":/icons/circle-help.svg"));
 	help->setToolTip(tr("Help on forced alignment"));
 	help->setAutoRaise(true);
-	connect(help, &QToolButton::clicked, this, [this]() { HelpBrowser::showPage(QStringLiteral("speech#align-transcription"), this); });
+	connect(help, &QToolButton::clicked, this, [this]() { HelpBrowser::showPage(QStringLiteral("speech/alignment"), this); });
 	model_row->addWidget(m_model_edit);
 	model_row->addWidget(model_button);
 	if (download_button) model_row->addWidget(download_button);

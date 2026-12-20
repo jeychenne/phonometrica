@@ -16,8 +16,8 @@ To show or hide the inspector, click the right panel button in the menu bar (on 
 tabs), or use ``Window > Inspector``. The panel can be resized, moved to the left side of the window, or detached like
 the other panels.
 
-.. figure:: img/inspector_selection.png
-   :width: 320px
+.. screenshot:: inspector-selection
+   :alt: The label, the times and the mean pitch, formants and intensity of an interval
 
    The Selection tab, with an interval of an annotation selected.
 
@@ -124,6 +124,11 @@ The File tab shows the information about a file, and lets you edit its metadata.
 - its **properties**: see :ref:`properties <properties>` for what properties are and how they are used;
 - its **description**, a free text, which is saved as you type.
 
+.. screenshot:: inspector-file
+   :alt: The kind, bound sound, properties and description of an annotation
+
+   The File tab.
+
 To add a property, click the **+** button next to the *Properties* heading. A card opens below the list: the type
 is set to *Text*, and the cursor is placed in the **Category** field. Type the category, press ``Enter`` to move to
 the **Value** field, type the value, and press ``Enter`` again (or click **Add**). ``Escape`` or **Cancel** closes the
@@ -166,7 +171,8 @@ In a sound or annotation view, **Display > Signal settings...** opens this tab. 
 :ref:`command-palette`) also has a command for each section, such as *Pitch settings*, which opens the tab at that
 section.
 
-.. figure:: img/inspector_signal.png
-   :width: 320px
+.. screenshot:: inspector-signal
+   :alt: The settings of the spectrogram, pitch, formants and intensity
 
    The Signal tab.
+

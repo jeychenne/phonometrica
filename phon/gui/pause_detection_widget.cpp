@@ -113,7 +113,7 @@ PauseDetectionWidget::PauseDetectionWidget(QWidget *parent) :
 	method_help->setToolTip(tr("Help on pause detection"));
 	method_help->setAutoRaise(true);
 	connect(method_help, &QToolButton::clicked, this, [this]() {
-		HelpBrowser::showPage(QStringLiteral("speech#pause-detection"), this);
+		HelpBrowser::showPage(QStringLiteral("speech/pauses#pause-detection"), this);
 	});
 
 	method_row->addWidget(m_method_combo, 1);

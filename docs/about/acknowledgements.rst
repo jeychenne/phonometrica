@@ -254,6 +254,9 @@ people who recorded, transcribed and annotated them.
 - The `Buckeye Corpus <https://buckeyecorpus.osu.edu>`_ of conversational English (Pitt et al. 2007): the effect of
   **Keep hesitations** on transcriptions in English.
 
+The recordings and annotations in the screenshots of this manual and of the website come from the `Seoul Corpus
+<https://www.openslr.org/113/>`_ of spontaneous Korean (Yun et al. 2015; CC BY-NC 2.0).
+
 The models that Phonometrica downloads on request were trained by others on their own data: the Whisper models by
 OpenAI, the acoustic model of forced alignment by Meta on Common Voice, the speaker model by the WeSpeaker project on
 VoxCeleb, and CamemBERTv2, on which the tagger is built, by the ALMAnaCH team (Inria) on French text.
@@ -262,6 +265,8 @@ VoxCeleb, and CamemBERTv2, on which the tagger is built, by the ALMAnaCH team (I
   B. Laks & C. Lyche (eds), *Phonologie, variation et accents du français*, 19–61. Paris: Hermès.
 - Pitt, M.A., Dilley, L., Johnson, K., Kiesling, S., Raymond, W., Hume, E. & Fosler-Lussier, E. (2007). *Buckeye
   Corpus of Conversational Speech* (2nd release). Columbus, OH: Department of Psychology, Ohio State University.
+- Yun, W., Yoon, K., Park, S., Lee, J., Cho, S., Kang, D., Byun, K., Hahn, H. & Kim, J. (2015). The Korean Corpus of
+  Spontaneous Speech. *Phonetics and Speech Sciences* 7(2), 103–109.
 
 Notes
 -----
@@ -308,7 +313,7 @@ Phonometrica, please cite Wood (2017) or Wood (2011) alongside Phonometrica:
   generalized linear models. *Journal of the Royal Statistical Society, Series B*, 73(1), 3–36.
 - Wood, S.N. (2017). *Generalized Additive Models: An Introduction with R* (2nd ed.). Chapman and Hall/CRC.
 
-The other works named above are listed in the references of :doc:`../analysis` (Wood 2003, Wood 2004, Wood 2006,
+The other works named above are listed in the :doc:`references <../statistics/references>` of the Statistics pages (Wood 2003, Wood 2004, Wood 2006,
 Wood 2013a, 2013b, Wood, Pya & Säfken 2016).
 
 The "normalized residuals" of AR(1) GAMs are those of mgcv's ``AR.resid`` (``std.rsd``); the term follows the itsadug
@@ -420,7 +425,7 @@ validated against them, and Phonometrica uses their documented parameterisations
 value; no code of glmmTMB, TMB or brms is used. The negative binomial is also validated against MASS (Venables &
 Ripley 2002).
 
-The works named in this section are listed in the references of :doc:`../analysis`.
+The works named in this section are listed in the :doc:`references <../statistics/references>` of the Statistics pages.
 
 Development
 ~~~~~~~~~~~

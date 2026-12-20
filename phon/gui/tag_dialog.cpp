@@ -205,7 +205,7 @@ TagDialog::TagDialog(QWidget *parent, Handle<Annotation> annot, intptr_t layer) 
 	help->setIcon(Theme::icon(":/icons/circle-help.svg"));
 	help->setToolTip(tr("Help on part-of-speech tagging"));
 	help->setAutoRaise(true);
-	connect(help, &QToolButton::clicked, this, [this]() { HelpBrowser::showPage(QStringLiteral("speech#tag-parts-of-speech"), this); });
+	connect(help, &QToolButton::clicked, this, [this]() { HelpBrowser::showPage(QStringLiteral("speech/tagging"), this); });
 	model_row->addWidget(m_model_edit);
 	model_row->addWidget(model_button);
 	if (download_button) model_row->addWidget(download_button);

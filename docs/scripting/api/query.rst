@@ -42,8 +42,7 @@ Run ``query`` on the annotations of the project and return the resulting ``Conco
 and measurement as the query editor's OK button; the query can come from :func:`Query`, :func:`create_query`,
 :func:`get_query` or ``load("file.phon-query")``. The concordance is held in memory, among the project's
 concordances (:func:`get_concordances`): write it with :func:`to_csv` to keep it. A run that lasts more than two
-seconds prints its progress in the console. Queries saved with an automatic formant method that is no longer offered
-(Weenink, intrinsic) still run, so that old results can be reproduced.
+seconds prints its progress in the console. 
 
 ------------
 

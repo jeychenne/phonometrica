@@ -9,6 +9,9 @@ editor can open, in files with the ``.md`` extension. They appear in the **Notes
 alongside your corpus files, queries, data tables, and scripts. This makes it easy to keep methodological remarks,
 coding decisions, preliminary observations, and any other free-form text together with the data they relate to.
 
+.. screenshot:: note
+   :alt: A note with headings, a list and a quotation, and the formatting toolbar
+
 
 Creating a note
 ---------------
@@ -23,8 +26,8 @@ A new, untitled note will open in the viewer. You can start typing immediately. 
 Once saved, the note is registered with the project and appears in the file manager.
 
 You can also add existing notes to the project by right-clicking on the Notes folder and choosing ``Add files...``:
-Markdown files (``.md``), written with Phonometrica or with any other editor, and ``.phon-note`` files, the notes of
-Phonometrica before version 1.0 (see :ref:`notes-markdown`).
+Markdown files (``.md``), written with Phonometrica or with any other editor, and ``.phon-note`` files, an older format (see
+:ref:`notes-markdown`).
 
 
 Editing a note
@@ -143,10 +146,8 @@ paragraph. A note that uses them opens read-only, with a bar that says what it h
 those parts by accident. Click **Edit anyway...** to edit it all the same: Phonometrica says which parts will be
 simplified when you save the note (a table becomes lines of text, for instance).
 
-**Notes from earlier versions.** Before version 1.0, notes were stored as HTML in ``.phon-note`` files. Phonometrica
-still opens them, and saves them in Markdown the next time you save them, under the same name. The only formatting
-that is lost is underlining. Note that a note saved in this way can no longer be opened with its formatting by
-Phonometrica 0.9, which would show the Markdown text as it is.
+**Older notes.** Phonometrica opens ``.phon-note`` files and converts them to Markdown when you save them, under the same
+name. Only underlining is lost.
 
 
 Organizing notes

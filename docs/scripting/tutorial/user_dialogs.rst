@@ -68,7 +68,8 @@ to the ``create_dialog()`` function.
 
 The resulting dialog will look something like that:
 
-.. figure:: ../../img/basic_dialog.png
+.. screenshot:: dialog-basic
+   :alt: A dialog with a line of text and the buttons Yes and No
 
 
 If the user presses ``OK`` (or ``Yes`` if ``yes_no`` is ``true``), ``create_dialog()`` will return a ``Table`` containing the user's input (which will be empty
@@ -97,7 +98,8 @@ is displayed inside the label.
     { "type": "label", "text": "This is a label" }
 
 
-.. figure:: ../../img/label.png
+.. screenshot:: dialog-label
+   :alt: A dialog with a label
 
 
 Button
@@ -116,7 +118,8 @@ is ignored. A button contributes no entry to the result table.
     { "type": "button", "label": "test", "action": "print('button clicked!')", "position": "left" }
 
 
-.. figure:: ../../img/button.png
+.. screenshot:: dialog-button
+   :alt: A dialog with a small button on the left
 
 
 File selector
@@ -135,7 +138,8 @@ display a *save file* dialog (suitable for choosing an output file) instead of t
     { "type": "file_selector", "name": "path", "title": "Select text file...", "default": "output.txt", "filter": "CSV (*.txt *.csv *.tsv)" }
 
 
-.. figure:: ../../img/file_selector.png
+.. screenshot:: dialog-file-selector
+   :alt: A field with the path output.txt, followed by a Browse button
 
 
 Field
@@ -149,7 +153,8 @@ you may specify a ``default`` value.
 
     { "type": "field", "name": "field1", "default": "some default text" }
 
-.. figure:: ../../img/field.png
+.. screenshot:: dialog-field
+   :alt: A field with the default text
 
 
 Check box
@@ -165,7 +170,8 @@ In addition, you may specify a ``default`` value, which must be a ``Boolean`` (t
     { "type": "check_box", "name": "overwrite", "text": "Overwrite file if it exists", "default": true }
 
 
-.. figure:: ../../img/check_box.png
+.. screenshot:: dialog-check-box
+   :alt: A checked box followed by its text
 
 
 Check list
@@ -180,16 +186,17 @@ their mouse over the label. This feature can be used to display shorter values t
 .. code:: phon
 
     { "type": "check_list", "name": "annotations",
-      "labels": [ "nzdajm1vg.TextGrid", "nzdajm1cg.TextGrid", "nzdajm1fg.TextGrid", "nzdajm1tg.TextGrid" ],
+      "labels": [ "s03m15m1.TextGrid", "s06f18m1.TextGrid", "s08f16m1.TextGrid", "s11m25f1.TextGrid" ],
       "values": [
-         "/home/julien/PAC/JM/nzdajm1vg.TextGrid",
-         "/home/julien/PAC/JM/nzdajm1cg.TextGrid",
-         "/home/julien/PAC/JM/nzdajm1fg.TextGrid",
-         "/home/julien/PAC/JM/nzdajm1tg.TextGrid"
+         "/home/ana/Corpus/s03m15m1.TextGrid",
+         "/home/ana/Corpus/s06f18m1.TextGrid",
+         "/home/ana/Corpus/s08f16m1.TextGrid",
+         "/home/ana/Corpus/s11m25f1.TextGrid"
       ]
     }
 
-.. figure:: ../../img/check_list.png
+.. screenshot:: dialog-check-list
+   :alt: A list of annotations, each with a check box
 
 
 Radio buttons
@@ -204,7 +211,8 @@ key, which must be an integer (the first button is selected by default). Finally
 
     { "type": "radio_buttons", "name": "tough_choice", "values": [ "blue pill", "red pill" ], "title": "Tough choice", "default": 1 }
 
-.. figure:: ../../img/radio_buttons.png
+.. screenshot:: dialog-radio-buttons
+   :alt: A group with two options, the first one selected
 
 
 Combo box
@@ -219,7 +227,8 @@ key, which must be an integer.
 
     { "type": "combo_box", "name": "choice", "values": [ "blue pill", "red pill" ], "default": 2 }
 
-.. figure:: ../../img/combo_box.png
+.. screenshot:: dialog-combo-box
+   :alt: A drop-down list showing its current choice
 
 
 Container
@@ -238,7 +247,8 @@ key to control the container's packing policy. It accepts two values: ``horizont
     ]}
 
 
-.. figure:: ../../img/container.png
+.. screenshot:: dialog-container
+   :alt: Two buttons side by side, which fill the width of the dialog
 
 
 Stretch
@@ -255,7 +265,8 @@ It has no key beside its type.
         { "type": "stretch" }
     ]}
 
-.. figure:: ../../img/stretch.png
+.. screenshot:: dialog-stretch
+   :alt: Two buttons side by side on the left
 
 
 Spacing
@@ -273,7 +284,8 @@ You must specify its ``size`` key, which is an integer that represents the size 
         { "type": "stretch" }
     ]}
 
-.. figure:: ../../img/spacing.png
+.. screenshot:: dialog-spacing
+   :alt: Two buttons on the left, separated by a space
 
 
 Putting it all together
@@ -330,4 +342,5 @@ Here is the part of the script that corresponds to the creation of the user inte
 
 And here is the dialog that appears when the script is run:
 
-.. figure:: ../../img/transphon.png
+.. screenshot:: dialog-transphon
+   :alt: A dialog with an output file, the layers, the annotations and the event separator

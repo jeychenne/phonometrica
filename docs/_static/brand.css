@@ -1,0 +1,107 @@
+/* Fonts, colors and header shared by the manual (docs/) and the website (website/). The colors are those of the
+   application's icon and of its light and dark themes (phon/gui/theme/theme_tokens.cpp). The theme is chosen as in
+   Furo: data-theme="light", "dark" or "auto" on <body>, kept in localStorage.theme. */
+
+@font-face { font-family: "Inter"; font-weight: 400; font-display: swap; src: url("fonts/Inter-Regular.woff2") format("woff2"); }
+@font-face { font-family: "Inter"; font-weight: 500; font-display: swap; src: url("fonts/Inter-Medium.woff2") format("woff2"); }
+@font-face { font-family: "Inter"; font-weight: 600 700; font-display: swap; src: url("fonts/Inter-SemiBold.woff2") format("woff2"); }
+/* Phonetic symbols and diacritics only (tools/make_web_fonts.py): Inter lacks some of them. */
+@font-face { font-family: "Phon IPA"; font-weight: 400 500; font-display: swap; src: url("fonts/NotoSans-Regular.woff2") format("woff2"); unicode-range: U+0250-036F, U+1D00-1DFF, U+A700-A71F; }
+@font-face { font-family: "Phon IPA"; font-weight: 600 700; font-display: swap; src: url("fonts/NotoSans-SemiBold.woff2") format("woff2"); unicode-range: U+0250-036F, U+1D00-1DFF, U+A700-A71F; }
+@font-face { font-family: "JetBrains Mono"; font-weight: 400; font-display: swap; src: url("fonts/JetBrainsMonoNL-Regular.woff2") format("woff2"); }
+@font-face { font-family: "JetBrains Mono"; font-weight: 500 700; font-display: swap; src: url("fonts/JetBrainsMonoNL-Medium.woff2") format("woff2"); }
+@font-face { font-family: "Phon IPA Mono"; font-display: swap; src: url("fonts/NotoSansMono-Regular.woff2") format("woff2"); unicode-range: U+0250-036F, U+1D00-1DFF, U+A700-A71F; }
+
+body {
+  --phon-sans: "Phon IPA", "Inter", "Noto Sans", system-ui, sans-serif;
+  --phon-mono: "Phon IPA Mono", "JetBrains Mono", ui-monospace, monospace;
+
+  --phon-text: #262b33;
+  --phon-text-2: #4b5462;
+  --phon-text-3: #636d7a;
+  --phon-surface: #ffffff;
+  --phon-soft: #f2f6fb;
+  --phon-raised: #e6edf5;
+  --phon-border: #d9e2ec;
+  --phon-link: #315f91;
+  --phon-accent: #f59e0b;
+  --phon-accent-hover: #fbb344;
+  --phon-on-accent: #0b0d10;
+  --phon-accent-ink: #925000;
+  --phon-accent-soft: #fdf3e0;
+  --phon-shadow: 0 8px 28px #0b0d1014;
+  --phon-header: #262b33;
+}
+
+body[data-theme="dark"] {
+  --phon-text: #e7eaee;
+  --phon-text-2: #a9b1bc;
+  --phon-text-3: #8d97a4;
+  --phon-surface: #101216;
+  --phon-soft: #171b21;
+  --phon-raised: #222831;
+  --phon-border: #2d343e;
+  --phon-link: #8db4e2;
+  --phon-accent-ink: #ffc066;
+  --phon-accent-soft: #2a2216;
+  --phon-shadow: 0 8px 28px #0006;
+  --phon-header: #0b0d10;
+}
+
+/* The same colors, for the "auto" theme. */
+@media (prefers-color-scheme: dark) {
+  body:not([data-theme="light"]) {
+    --phon-text: #e7eaee;
+    --phon-text-2: #a9b1bc;
+    --phon-text-3: #8d97a4;
+    --phon-surface: #101216;
+    --phon-soft: #171b21;
+    --phon-raised: #222831;
+    --phon-border: #2d343e;
+    --phon-link: #8db4e2;
+    --phon-accent-ink: #ffc066;
+    --phon-accent-soft: #2a2216;
+    --phon-shadow: 0 8px 28px #0006;
+    --phon-header: #0b0d10;
+  }
+}
+
+/* Screenshots. The window of the application is as white (or black) as the page: its edge and its shadow set it apart. */
+body { --shot-edge: #b4c0ce; --shot-shadow: 0 1px 3px #0b0d101f, 0 6px 16px #0b0d1029; }
+body[data-theme="dark"] { --shot-edge: #465160; --shot-shadow: 0 6px 16px #000000b3; }
+@media (prefers-color-scheme: dark) {
+  body:not([data-theme="light"]) { --shot-edge: #465160; --shot-shadow: 0 6px 16px #000000b3; }
+}
+
+/* A screenshot at full size (viewer.js) */
+.viewer { width: 100vw; height: 100vh; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: transparent; cursor: zoom-out; }
+.viewer::backdrop { background: #0b0d10e6; }
+.viewer[open] { display: grid; place-items: center; }
+.viewer img { width: auto; height: auto; max-height: calc(100vh - 32px); border-radius: 6px; }
+.viewer button { position: fixed; top: 12px; right: 12px; width: 40px; height: 40px; padding: 8px; border: 1px solid #67707b; border-radius: 4px; background: #262b33; color: #f2f6fb; }
+.viewer button svg { display: block; width: 100%; height: 100%; }
+
+/* Header */
+
+.phon-header { background: var(--phon-header); border-bottom: 3px solid var(--phon-accent); font-family: var(--phon-sans); font-size: 16px; line-height: 1.4; }
+.phon-header-inner { display: flex; align-items: center; gap: 8px 24px; min-height: 64px; margin: auto; padding: 0 24px; box-sizing: border-box; max-width: 1208px; }
+.phon-header a { text-decoration: none; }
+.phon-brand, .phon-brand:visited, .phon-brand:hover { display: flex; align-items: center; gap: 10px; color: #f2f6fb; font-size: 1.15rem; font-weight: 600; letter-spacing: -0.01em; white-space: nowrap; }
+.phon-brand img { width: 36px; height: 36px; display: block; }
+.phon-nav { display: flex; flex-wrap: wrap; gap: 4px; margin-left: auto; }
+.phon-nav a, .phon-nav a:visited { color: #d1dae6; font-size: 0.94rem; padding: 8px 12px; border-radius: 4px; white-space: nowrap; }
+.phon-nav a:hover, .phon-nav a[aria-current] { background: #ffffff14; color: #fff; }
+.phon-header .theme-toggle { display: grid; place-items: center; flex: none; width: 36px; height: 36px; padding: 0; background: transparent; border: 1px solid #67707b; border-radius: 4px; color: #f2f6fb; cursor: pointer; }
+.phon-header .theme-toggle:hover { background: #ffffff14; }
+.phon-header .theme-toggle svg { width: 19px; height: 19px; color: #f2f6fb; }
+.phon-header a:focus-visible, .phon-header button:focus-visible { outline: 3px solid var(--phon-accent); outline-offset: 2px; }
+
+@media (max-width: 700px) {
+  .phon-header-inner { flex-wrap: wrap; padding: 10px 16px 6px; }
+  .phon-nav { order: 3; flex-basis: 100%; margin-left: -8px; gap: 0; justify-content: flex-start; }
+  .phon-nav a { padding: 7px 8px; font-size: 0.88rem; }
+  .phon-header .theme-toggle { margin-left: auto; }
+}
+@media (max-width: 420px) { .phon-nav a { padding: 7px 5px; font-size: 0.82rem; } }
+
+@media print { .phon-header { display: none; } }

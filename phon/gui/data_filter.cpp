@@ -141,6 +141,14 @@ void DataFilterProxyModel::clearRules()
 	emit filterChanged();
 }
 
+void DataFilterProxyModel::setRules(const QVector<FilterRule> &rules)
+{
+	m_rules = rules;
+	for (auto &rule : m_rules) rule.prepare();
+	invalidateFilter();
+	emit filterChanged();
+}
+
 void DataFilterProxyModel::setFilterEnabled(bool enabled)
 {
 	if (m_enabled == enabled) return;

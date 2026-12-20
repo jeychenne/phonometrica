@@ -9,8 +9,7 @@ When it starts up, Phonometrica loads all plugins which are located in the syste
 can add functionality to Phonometrica in a number of ways, but most commonly they will create a submenu in the ``Tools`` menu which provides
 additional commands offered by the plugin and/or custom coding protocols.
 
-See :ref:`page-scripting` to learn more about scripting. If you are updating a plugin written for a version of
-Phonometrica older than the current scripting engine, see :ref:`page-migration` for the list of language changes.
+See :ref:`page-scripting` to learn more about scripting. 
 
 Installing, updating and uninstalling plugins
 ---------------------------------------------
@@ -117,14 +116,8 @@ the plugin's ``Documentation`` sub-directory, which is opened in the help browse
 
 .. warning::
 
-    In the scripting language, double-quoted strings interpolate expressions between braces (``"{...}"``),
-    which the description file does not allow. A literal brace in a double-quoted string must be written
-    ``\{``. Alternatively, use single-quoted strings, which are raw (no interpolation and no escapes).
-
-    Plugins written for older versions of Phonometrica used a JSON file named ``description.json``. That
-    file is no longer read: Phonometrica will refuse to load the plugin and ask for the file to be renamed
-    to ``description.phon``. The JSON syntax for tables and lists is essentially unchanged, so the conversion
-    usually amounts to renaming the file (and escaping any literal braces inside double-quoted strings).
+    The description file does not allow interpolated expressions (``"{...}"``). Write a literal brace as ``\{`` in a
+    double-quoted string, or use a single-quoted string, which is raw.
 
 Initialization, finalization and startup scripts
 ------------------------------------------------
@@ -160,11 +153,9 @@ stored in ``Scripts``.
 
 .. note::
 
-    Functions declared with ``function`` are global, whatever the module that declares them: if two plugins
-    declare a function with the same name and the same parameter types, the last one loaded replaces the other,
-    for both plugins. Declare the helper functions of a plugin with ``local function``, which keeps them private
-    to the file that declares them, and give the public ones names that are unlikely to clash (for instance
-    with a prefix).
+    Functions declared with ``function`` are global: if two plugins declare the same function with the same parameter
+    types, the last one loaded replaces the other for both. Declare helper functions with ``local function``, and give
+    the public ones a prefix.
 
 If the plugin contains a script named ``finalize.phon``, it is run when Phonometrica exits, when the plugin is
 uninstalled and when plugins are reloaded, which gives the plugin a chance to do some cleanup. Like an action script,
@@ -343,14 +334,9 @@ file, it is data and it is never run. Here is a simple yet realistic example, dr
 
 .. note::
 
-    Writing a coding protocol by hand is not strictly necessary. The **protocol builder** dialog (available from
-    ``Tools > Build coding protocol...`` or from the right-click menu of any concordance column) provides an
-    interactive editor with live preview and saves the result as a file that can be dropped into a plugin's
-    ``Protocols/`` directory. Hand-editing remains useful when you need features that the builder does not expose
-    (for instance the ``layer_field`` or ``fields_per_row`` attributes described below, which the builder keeps
-    but does not edit), or when
-    you want to version-control the protocol source directly. See :ref:`applying-coding-protocols` for more on
-    using the builder.
+    You can also make a protocol without writing it by hand, with ``Tools > Build coding protocol...`` (see
+    :ref:`applying-coding-protocols`), and put the file in the plugin's ``Protocols`` folder. The builder keeps the
+    ``layer_field`` and ``fields_per_row`` attributes described below, but cannot edit them.
 
 .. code:: phon
 

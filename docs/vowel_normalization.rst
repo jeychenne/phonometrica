@@ -20,6 +20,9 @@ concordance view. This opens a dialog where you can configure the normalization:
 - **Speaker column**: select a text column that identifies the speaker for each observation. All methods compute per-speaker statistics.
 - **Suffix**: the suffix appended to each formant column name to form the output column name (e.g. ``F1_lob``, ``F2_lob``). This is set automatically based on the selected method, but can be edited.
 
+.. screenshot:: normalize
+   :alt: The method, the formant columns, the speaker column and the suffix of the new columns
+
 The normalized values are added as new columns at the end of the table. The original columns are not modified.
 
 

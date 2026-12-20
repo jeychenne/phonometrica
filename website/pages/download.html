@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% set title = "Download" %}
+{% set base = github ~ '/releases/download/v' ~ release.version ~ '/' %}
+
+{% block main %}
+<div class="page-intro">
+  <h1>Download Phonometrica {{ release.version }}</h1>
+  <p>Released in {{ release.date }}. <a href="docs/about/release-notes.html">Release notes</a></p>
+</div>
+
+<div class="downloads">
+  {% for f in release.files %}
+  <article class="download" data-system="{{ f.system }}">
+    <div><h2>{{ f.name }}</h2><p class="small">{{ f.detail }}</p></div>
+    <a class="btn secondary" href="{{ base }}{{ f.file }}" aria-label="Download for {{ f.name }}">{{ icon('download') }}Download</a>
+  </article>
+  {% endfor %}
+</div>
+
+<section class="section split">
+  <div>
+    <h2>Install</h2>
+    <p><strong>Windows.</strong> Open the installer and follow the instructions.
+      {%- if not release.signed %} If Windows says that it protected your PC, click <em>More info</em>, then <em>Run
+      anyway</em>: the installer is not signed yet.{% endif %}</p>
+    <p><strong>macOS.</strong> Open the disk image and drag Phonometrica to the Applications folder.
+      {%- if not release.signed %} The application is not signed yet: if macOS refuses to open it, go to <em>System
+      Settings &gt; Privacy &amp; Security</em> and click <em>Open Anyway</em>.{% endif %}</p>
+    <p><strong>Linux.</strong> Install the package with <code>sudo apt install ./{{ (release.files | selectattr('system', 'equalto', 'linux') | first).file }}</code>
+      in the folder of the download.</p>
+    <p><a href="docs/intro/install.html">Installation guide</a></p>
+  </div>
+  <div>
+    <h2>Other versions</h2>
+    <p>Source code: <a href="{{ github }}/archive/v{{ release.version }}.zip">ZIP</a> or
+      <a href="{{ github }}/archive/v{{ release.version }}.tar.gz">tar.gz</a>. On other Linux distributions, see the
+      <a href="{{ github }}/blob/main/BUILD.md">build instructions</a>.</p>
+    <p>Older versions are on the <a href="{{ github }}/releases">releases page</a>.</p>
+  </div>
+</section>
+{% endblock %}

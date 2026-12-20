@@ -207,6 +207,3 @@ the console, it empties the console and prints a new prompt. When called
 from a script run through the script view, it empties the Output panel
 instead.
 
-(The old zero-argument ``clear()`` was renamed: ``clear(x)`` now empties a
-:class:`List`, :class:`Table`, :class:`Array` or :class:`Set`, as documented
-on their respective pages.)

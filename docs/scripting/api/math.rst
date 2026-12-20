@@ -225,4 +225,4 @@ Returns the value of *e*, the base of the natural logarithm (approximately 2.718
 Returns the value of pi (approximately 3.141593).
 
 These constants are ordinary global bindings: a local or module variable with the same name
-shadows them. (The old ``PHI`` and ``SQRT2`` constants no longer exist.)
+shadows them. 

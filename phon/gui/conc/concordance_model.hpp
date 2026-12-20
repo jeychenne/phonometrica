@@ -72,6 +72,9 @@ public:
 	// Refresh a single row (e.g. after editing an event).
 	void refreshRow(int row);
 
+	/// Emit dataChanged() after a cell of `row` was edited (for all the rows of the match in long layout).
+	void emitRowChanged(int row);
+
 	// Refresh all data (e.g. after a set operation or column structure change).
 	void refreshAll();
 

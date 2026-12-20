@@ -437,7 +437,7 @@ void AnalysisView::setupUi()
 	ToolbarKit::addSpacer(view_toolbar);
 	auto *help_action = view_toolbar->addAction(Theme::icon(QStringLiteral(":/icons/circle-help.svg")), tr("Help"));
 	help_action->setToolTip(tr("Open documentation for the Analysis view"));
-	connect(help_action, &QAction::triggered, this, [this]() { HelpBrowser::showPage(QStringLiteral("analysis"), this); });
+	connect(help_action, &QAction::triggered, this, [this]() { HelpBrowser::showPage(QStringLiteral("statistics/index"), this); });
 	main_layout->addWidget(view_toolbar);
 
 	m_add_to_data_action = new QAction(Theme::icon(QStringLiteral(":/icons/import-columns.svg")), tr("Add to data…"), this);

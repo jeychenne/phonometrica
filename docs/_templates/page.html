@@ -1,0 +1,20 @@
+{% extends "!page.html" %}
+
+{#- The header of the website. In the installed help, it only links to the website. -#}
+{% block announcement %}
+{%- set manual_root = content_root -%}
+{%- set site_root = content_root ~ '../' if website else none -%}
+{%- set section = 'documentation' -%}
+{% include "site_header.html" %}
+{% endblock %}
+
+{#- Furo's own script is left out: in the packages of Debian and Ubuntu it is a module that fails, and that browsers do
+    not load at all from local files, as in the installed help. -#}
+{% block regular_scripts %}
+{%- for path in script_files if 'scripts/furo.js' not in js_tag(path) %}
+{{ js_tag(path) }}
+{%- endfor %}
+<script src="{{ content_root }}_static/theme.js"></script>
+<script src="{{ content_root }}_static/manual.js"></script>
+<script src="{{ content_root }}_static/viewer.js"></script>
+{% endblock %}

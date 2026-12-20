@@ -191,7 +191,7 @@ TranscribeDialog::TranscribeDialog(QWidget *parent) :
 		download_button->setToolTip(tr("Download a Whisper model (once; a model already downloaded is marked \u2713)"));
 		model_row->addWidget(download_button);
 	}
-	model_row->addWidget(makeHelpButton(tr("Help on choosing a model"), QStringLiteral("speech#transcribe-audio")));
+	model_row->addWidget(makeHelpButton(tr("Help on choosing a model"), QStringLiteral("speech/transcription")));
 	auto *model_field = new QVBoxLayout;
 	model_field->addLayout(model_row);
 	connect(m_browse_button, &QPushButton::clicked, this, &TranscribeDialog::onBrowseModel);
@@ -244,7 +244,7 @@ TranscribeDialog::TranscribeDialog(QWidget *parent) :
 	auto *hesitations_row = new QHBoxLayout;
 	hesitations_row->addWidget(m_hesitations_check);
 	hesitations_row->addStretch(1);
-	hesitations_row->addWidget(makeHelpButton(tr("Help on hesitations"), QStringLiteral("speech#transcribe-hesitations")));
+	hesitations_row->addWidget(makeHelpButton(tr("Help on hesitations"), QStringLiteral("speech/transcription#transcribe-hesitations")));
 	form->addRow(QString(), hesitations_row);
 
 	// --- Layer label ---
@@ -268,7 +268,7 @@ TranscribeDialog::TranscribeDialog(QWidget *parent) :
 	auto *speakers_row = new QHBoxLayout;
 	speakers_row->addWidget(m_speakers_spin);
 	speakers_row->addStretch(1);
-	speakers_row->addWidget(makeHelpButton(tr("Help on separating speakers"), QStringLiteral("speech#transcribe-speakers")));
+	speakers_row->addWidget(makeHelpButton(tr("Help on separating speakers"), QStringLiteral("speech/transcription#transcribe-speakers")));
 	if (!SpeakerEmbedder::available())
 		m_speakers_spin->setEnabled(false);
 	form->addRow(tr("Number of speakers:"), speakers_row);
@@ -318,7 +318,7 @@ TranscribeDialog::TranscribeDialog(QWidget *parent) :
 	auto *split_row = new QHBoxLayout;
 	split_row->addWidget(m_split_at_pauses_check);
 	split_row->addStretch(1);
-	split_row->addWidget(makeHelpButton(tr("Help on transcription and pauses"), QStringLiteral("speech#transcribe-pauses")));
+	split_row->addWidget(makeHelpButton(tr("Help on transcription and pauses"), QStringLiteral("speech/transcription#transcribe-pauses")));
 	pauses_layout->addLayout(split_row);
 
 	auto *pause_layer_row = new QHBoxLayout;

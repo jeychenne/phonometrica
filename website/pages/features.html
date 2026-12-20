@@ -1,0 +1,101 @@
+{% extends "base.html" %}
+{% set title = "Features" %}
+
+{% from "capture.html" import capture, credit %}
+
+{% block main %}
+<div class="page-intro">
+  <h1>Features</h1>
+  <p>From a folder of recordings to a figure in a paper.</p>
+</div>
+
+<section class="section">
+  <h2>Corpus management</h2>
+  <div class="split">
+    <ul>
+      <li>A project holds sounds, annotations, queries, tables, analyses, scripts and research notes.</li>
+      <li>Metadata such as speaker, task or session describe your files, and you can use them in queries and models.</li>
+      <li>Files stay where they are on your disk, in standard formats.</li>
+    </ul>
+    <ul>
+      <li>A command palette finds any command or file from a few letters.</li>
+      <li>Unsaved work is recovered after a crash.</li>
+      <li>Light and dark themes.</li>
+    </ul>
+  </div>
+  <p><a href="docs/intro/start.html">Getting started</a></p>
+</section>
+
+<section class="section split with-capture">
+  <div>
+    <h2>Sound and annotation</h2>
+    <ul>
+      <li>Waveform, spectrogram, pitch, formants, intensity, glottal pulses and spectral slices, with live measurements of
+        the selection and a voice report.</li>
+      <li>Annotations with any number of time-aligned layers.</li>
+      <li>Import and export of Praat TextGrids and ELAN files, and a direct link to Praat.</li>
+      <li>Resampling, filtering, channel extraction and level adjustment, for one recording or many.</li>
+      <li>Publication figures of the signal and its annotation, in PDF, SVG, PNG or TIFF.</li>
+    </ul>
+    <p><a href="docs/sound.html">Sound views</a> · <a href="docs/annotation.html">Annotation</a> · <a href="docs/figures.html">Figures</a></p>
+  </div>
+  {{ capture('annotation', 'Recording and time-aligned annotation', 'An annotation view with the waveform, spectrogram, pitch, intensity and annotation layers') }}
+</section>
+
+<section class="section">
+  <h2>Speech tools</h2>
+  <p>These tools prepare annotations that you can then correct. They run on your computer: recordings are not sent
+    anywhere.</p>
+  <div class="split">
+    <ul>
+      <li>Detection of pauses.</li>
+      <li>Transcription, with a layer for each speaker of a conversation.</li>
+      <li>Conversion of a transcription to IPA.</li>
+    </ul>
+    <ul>
+      <li>Alignment of words and phones with the signal.</li>
+      <li>Part-of-speech tagging, for French.</li>
+      <li>Anonymization of recordings before you share them.</li>
+    </ul>
+  </div>
+  <p><a href="docs/speech/index.html">Speech tools</a></p>
+</section>
+
+<section class="section split with-capture">
+  <div>
+    <h2>Queries and data</h2>
+    <ul>
+      <li>Searches with one or several constraints across annotation layers, and filters on metadata.</li>
+      <li>Durations, formants, pitch, intensity, voice quality and spectral shape for each match.</li>
+      <li>Tables that you can filter, recode, transform and combine, with the units of each measurement.</li>
+      <li>Vowel normalization with four methods, and coding protocols for categorical annotation.</li>
+    </ul>
+    <p><a href="docs/query.html">Queries</a> · <a href="docs/concordance.html">Concordances</a> · <a href="docs/vowel_normalization.html">Vowel normalization</a></p>
+  </div>
+  {{ capture('concordance', 'Formants of 9,635 vowels found by a query', 'A concordance of vowels with their context and measurements') }}
+</section>
+
+<section class="section split with-capture">
+  <div>
+    <h2>Statistics</h2>
+    <ul>
+      <li>Linear, logistic, count, beta and robust regression, mixed models and generalized additive models.</li>
+      <li>Estimation by maximum likelihood or REML, or approximate Bayesian inference in the manner of INLA.</li>
+      <li>Model comparison, post-hoc tests, effect plots and diagnostics.</li>
+      <li>Exploratory plots, including vowel charts and trajectories.</li>
+      <li>Results compared with R and Stan. The manual says which models to check further before publishing.</li>
+      <li>Export of frequentist analyses as an R script that refits every model.</li>
+    </ul>
+    <p><a href="docs/statistics/index.html">Statistical analysis</a></p>
+  </div>
+  {{ capture('analysis', 'Linear mixed model of vowel height', 'The summary of a linear mixed model') }}
+</section>
+
+<section class="section">
+  <h2>Scripts and plugins</h2>
+  <p>A small scripting language gives access to sounds, annotations, queries, tables, models and plots. Plugins package
+    scripts, menus and coding protocols, and can be installed from their GitHub address.</p>
+  <p><a href="docs/scripting/index.html">Scripting</a> · <a href="docs/scripting/plugins.html">Plugins</a></p>
+</section>
+<p class="small credit">{{ credit() }}</p>
+{% endblock %}

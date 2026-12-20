@@ -9,10 +9,10 @@ name, without looking for it in the menus.
 To open it, press ``Ctrl+K`` (``Cmd+K`` on macOS), click the search field in the menu bar (*Search commands and
 files*; not on macOS), or choose ``Window > Command palette...``.
 
-.. figure:: img/command_palette.png
-   :width: 560px
+.. screenshot:: command-palette
+   :alt: The command palette over the main window, with the files and commands found
 
-   The command palette, searching for "pitch" in an annotation view.
+   The command palette, searching for "formant".
 
 
 What it searches

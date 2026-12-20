@@ -1,0 +1,89 @@
+{
+    "type": "coding_protocol",
+    "name": "Schwa coding",
+    "version": "1.0",
+    "separator": "",
+    "layer_name": "schwa",
+    "fields": [
+        {
+            "name": "Schwa",
+            "match_all": "[0-2]",
+            "values": [
+                {
+                    "match": "0",
+                    "text": "absent"
+                },
+                {
+                    "match": "1",
+                    "text": "present"
+                },
+                {
+                    "match": "2",
+                    "text": "uncertain"
+                }
+            ]
+        },
+        {
+            "name": "Position",
+            "match_all": "[1-5]",
+            "values": [
+                {
+                    "match": "1",
+                    "text": "monosyllable"
+                },
+                {
+                    "match": "2",
+                    "text": "initial syllable"
+                },
+                {
+                    "match": "3",
+                    "text": "medial syllable"
+                },
+                {
+                    "match": "4",
+                    "text": "final syllable"
+                },
+                {
+                    "match": "5",
+                    "text": "metathesis"
+                }
+            ]
+        },
+        {
+            "name": "Left",
+            "match_all": "[1-2]",
+            "values": [
+                {
+                    "match": "1",
+                    "text": "vowel"
+                },
+                {
+                    "match": "2",
+                    "text": "consonant"
+                }
+            ]
+        },
+        {
+            "name": "Right",
+            "match_all": "[1-4]",
+            "values": [
+                {
+                    "match": "1",
+                    "text": "vowel"
+                },
+                {
+                    "match": "2",
+                    "text": "consonant"
+                },
+                {
+                    "match": "3",
+                    "text": "weak boundary"
+                },
+                {
+                    "match": "4",
+                    "text": "strong boundary"
+                }
+            ]
+        }
+    ]
+}

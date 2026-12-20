@@ -40,6 +40,7 @@
 #include <phon/gui/ipa_panel.hpp>
 #include <phon/gui/inspector_panel.hpp>
 #include <phon/gui/script_view.hpp>
+#include <phon/gui/ui_steps.hpp>
 #include <phon/gui/conc/voice_quality_query_editor.hpp>
 #include <QPushButton>
 #include <QTabWidget>
@@ -48,6 +49,7 @@
 #include <QLineEdit>
 #include <QAction>
 #include <QMenu>
+#include <QDockWidget>
 #include <phon/application/settings.hpp>
 #include <phon/application/project.hpp>
 #include <phon/application/constants.hpp>
@@ -420,6 +422,12 @@ int main(int argc, char **argv)
 				if (parts.size() == 2)
 					window.resize(parts[0].toInt(), parts[1].toInt());
 			}
+			// PHON_GUI_INSPECTOR_WIDTH=<width> then sets the width of the inspector.
+			if (const char *width = std::getenv("PHON_GUI_INSPECTOR_WIDTH"))
+			{
+				if (auto *dock = window.findChild<QDockWidget*>(QStringLiteral("InfoDock")))
+					window.resizeDocks({dock}, {atoi(width)}, Qt::Horizontal);
+			}
 			// PHON_GUI_OPEN=<file> opens the view of a file given on the command line (e.g. an annotation), so
 			// that the screenshot shows it.
 			if (const char *open = std::getenv("PHON_GUI_OPEN"))
@@ -532,6 +540,13 @@ int main(int argc, char **argv)
 						QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
 					}
 				});
+			}
+			// PHON_GUI_STEPS=<file> runs a list of steps (choose a tab, click a button, take a picture...) from the
+			// third second on: see ui_steps.hpp.
+			if (const char *steps = std::getenv("PHON_GUI_STEPS"))
+			{
+				QString path = QString::fromLocal8Bit(steps);
+				QTimer::singleShot(3000, &window, [&window, path]() { runUiSteps(&window, path); });
 			}
 			// PHON_GUI_PALETTE=<text> opens the command palette and types <text> into it.
 			if (const char *query = std::getenv("PHON_GUI_PALETTE"))

@@ -42,7 +42,7 @@ Global functions
 .. function:: zeros(m [, n])
 
 Returns a vector with ``m`` elements (or an ``m`` by ``n`` matrix) initialized to 0.
-(The old ``Array(m [, n])`` constructor no longer exists: use ``zeros`` instead.)
+
 
 ------------
 
@@ -108,5 +108,4 @@ Shape queries
 
 Arrays have no fields: shape information is obtained with the global functions
 :func:`len` (total number of elements), :func:`ndim`, :func:`nrow` and :func:`ncol`
-described above. (In the old engine these were the attributes ``length``, ``ndim``,
-``nrow`` and ``ncol``.)
+described above. 

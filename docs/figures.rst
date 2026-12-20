@@ -9,6 +9,7 @@ specially for print, at the size you choose, with labelled axes in black and whi
 PNG or TIFF files. They do not depend on the colours of the interface.
 
 .. figure:: img/figure_example.png
+   :alt: A figure in black and white, with the signals above and the labels of three layers below
    :width: 100%
 
    A figure with a waveform, a spectrogram, pitch and intensity tracks and three annotation layers. The anchors of the
@@ -32,8 +33,8 @@ When the figure is ready, click ``Save as...`` and choose a file name: the exten
 the figure on the clipboard, both as an image and as SVG, to paste it into a word processor, a slide or a graphics
 editor.
 
-.. figure:: img/figure_dialog.png
-   :width: 100%
+.. screenshot:: figure-dialog
+   :alt: The settings on the left and the figure on the right
 
    The Export figure window. The settings column on the left scrolls.
 

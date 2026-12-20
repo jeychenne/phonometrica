@@ -23,7 +23,9 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <numeric>
 #include <set>
+#include <tuple>
 #include <QFileInfo>
 #include <QScopeGuard>
 #include <boost/math/distributions/chi_squared.hpp>
@@ -39,6 +41,49 @@ namespace phonometrica {
 static QString withUnit(const QString &name, const QString &unit)
 {
 	return unit.isEmpty() ? name : QStringLiteral("%1 (%2)").arg(name, unit);
+}
+
+// The least-squares line of y on x, if it is defined (at least two points, which do not share the same x).
+struct FittedLine
+{
+	bool valid = false;
+	double intercept = 0, slope = 0, r2 = 0;
+};
+
+static FittedLine fitLine(const std::vector<double> &x, const std::vector<double> &y)
+{
+	FittedLine line;
+	size_t n = x.size();
+	if (n < 2) return line;
+	double sx = 0, sy = 0;
+	for (size_t i = 0; i < n; i++) { sx += x[i]; sy += y[i]; }
+	double mx = sx / n, my = sy / n;
+	double sxy = 0, sxx = 0, syy = 0;
+	for (size_t i = 0; i < n; i++) {
+		double dx = x[i] - mx;
+		double dy = y[i] - my;
+		sxy += dx * dy;
+		sxx += dx * dx;
+		syy += dy * dy;
+	}
+	if (sxx > 1e-15)
+	{
+		line.slope = sxy / sxx;
+		line.intercept = my - line.slope * mx;
+		line.r2 = (syy > 1e-15) ? (sxy * sxy) / (sxx * syy) : 0.0;
+		line.valid = true;
+	}
+	return line;
+}
+
+// The label of a pooled point: the most frequent one among its rows (the first in alphabetical order if several are).
+static QString mostFrequentLabel(const std::map<QString, int> &counts)
+{
+	QString label;
+	int best = 0;
+	for (auto &kv : counts)
+		if (kv.second > best) { label = kv.first; best = kv.second; }
+	return label;
 }
 
 ExplorePlotter::ExplorePlotter(const ExploreSpec &spec, const DataTable *data, VirtualColumns virtual_columns) :
@@ -890,6 +935,68 @@ void ExplorePlotter::render(PlotWidget *plot)
 		return facets;
 	};
 
+	// ── Helper: the points of a scatter plot or formant chart ──────
+	// Of one panel (the rows of a facet level) or of the whole plot. Rows without a number for X and Y, or without a
+	// value for a variable in use (Group, Label, Pool by, Style), are left out. With Pool by, there is one point per
+	// (pool level, group, style) cell, at the mean of its rows, in first-seen order and with the most frequent label
+	// of the cell. `rows` is then empty: a pooled point stands for several rows, so it is not a click target.
+	struct ScatterPoints
+	{
+		std::vector<double> x, y;
+		std::vector<QString> groups, labels, styles;   // empty if the variable is not in use
+		std::vector<intptr_t> rows;
+	};
+	auto collectScatterPoints = [&](const std::vector<intptr_t> &from, intptr_t l_col, intptr_t p_col,
+	                                intptr_t s_col) -> ScatterPoints {
+		struct PoolCell { double sx = 0, sy = 0; int n = 0; std::map<QString, int> label_freq; };
+		using CellKey = std::tuple<QString, QString, QString>;
+		std::map<CellKey, PoolCell> cells;
+		std::vector<CellKey> cell_order;
+		auto text = [&](intptr_t r, intptr_t col) -> QString {
+			if (col < 0) return QString();
+			auto v = dt->get_cell(r, col);
+			return QString::fromUtf8(v.data(), (int) v.size());
+		};
+		ScatterPoints pts;
+		auto add = [&](double x, double y, const QString &group, const QString &label, const QString &style) {
+			pts.x.push_back(x);
+			pts.y.push_back(y);
+			if (g_col >= 0) pts.groups.push_back(group);
+			if (l_col >= 0) pts.labels.push_back(label);
+			if (s_col >= 0) pts.styles.push_back(style);
+		};
+		for (intptr_t r : from)
+		{
+			if (xc(r).empty() || yc(r).empty()) continue;
+			bool skip = false;
+			for (intptr_t c : { g_col, l_col, p_col, s_col })
+				if (c >= 0 && dt->get_cell(r, c).empty()) { skip = true; break; }
+			if (skip) continue;
+			double dx = xn(r), dy = yn(r);
+			if (!std::isfinite(dx) || !std::isfinite(dy)) continue;
+			if (p_col < 0)
+			{
+				add(dx, dy, text(r, g_col), text(r, l_col), text(r, s_col));
+				pts.rows.push_back(r);
+				continue;
+			}
+			CellKey key{ text(r, p_col), text(r, g_col), text(r, s_col) };
+			auto &c = cells[key];
+			if (c.n == 0) cell_order.push_back(key);
+			c.sx += dx;
+			c.sy += dy;
+			c.n++;
+			if (l_col >= 0) c.label_freq[text(r, l_col)]++;
+		}
+		for (auto &key : cell_order)
+		{
+			auto &c = cells[key];
+			add(c.sx / c.n, c.sy / c.n, std::get<1>(key), mostFrequentLabel(c.label_freq), std::get<2>(key));
+		}
+		return pts;
+	};
+	const QString pooled_suffix = QStringLiteral(" [pooled by ") + m_spec.pool + QStringLiteral("]");
+
 	// ====================================================================
 	// 3D formant chart — F1 × F2 × F3: F2 across, F1 up (both reversed,
 	// as in 2D formant charts), F3 in depth. One colour per Group level,
@@ -905,7 +1012,7 @@ void ExplorePlotter::render(PlotWidget *plot)
 		                 ? dt->find_column(String(m_spec.pool.toUtf8().constData())) : -1;
 		std::vector<PlotWidget::Scatter3DGroup> groups;
 		std::map<QString, size_t> group_index;
-		struct Cell { double sum[3] = { 0, 0, 0 }; int n = 0; QString symbol; };
+		struct Cell { double sum[3] = { 0, 0, 0 }; int n = 0; std::map<QString, int> label_freq; };
 		std::vector<std::map<QString, Cell>> cells;          // per group, by pool level
 		std::vector<std::vector<QString>> cell_order;        // first-seen order of the pool levels
 		auto ensure_group = [&](const QString &label) -> size_t {
@@ -946,9 +1053,10 @@ void ExplorePlotter::render(PlotWidget *plot)
 				String vp = dt->get_cell(r, p_col);
 				QString key = QString::fromUtf8(vp.data(), (int) vp.size());
 				auto &cell = cells[gi][key];
-				if (cell.n == 0) { cell_order[gi].push_back(key); cell.symbol = symbol; }
+				if (cell.n == 0) cell_order[gi].push_back(key);
 				cell.sum[0] += x; cell.sum[1] += y; cell.sum[2] += z;
 				cell.n++;
+				if (l_col >= 0) cell.label_freq[symbol]++;
 				continue;
 			}
 			auto &g = groups[gi];
@@ -968,7 +1076,7 @@ void ExplorePlotter::render(PlotWidget *plot)
 					groups[gi].x.push_back(cell.sum[0] / cell.n);
 					groups[gi].y.push_back(cell.sum[1] / cell.n);
 					groups[gi].z.push_back(cell.sum[2] / cell.n);
-					if (l_col >= 0) groups[gi].symbols.push_back(cell.symbol);
+					if (l_col >= 0) groups[gi].symbols.push_back(mostFrequentLabel(cell.label_freq));
 				}
 			}
 		}
@@ -989,7 +1097,7 @@ void ExplorePlotter::render(PlotWidget *plot)
 		}
 		QString title = y_name_q + QStringLiteral(" × ") + x_name_q + QStringLiteral(" × ") + z_name_q;
 		if (g_col >= 0) title += QStringLiteral(" | ") + group_name_q;
-		if (p_col >= 0) title += QStringLiteral(" [pooled by ") + m_spec.pool + QStringLiteral("]");
+		if (p_col >= 0) title += pooled_suffix;
 		// Ellipsoids at the chosen confidence level: sqrt of the chi-squared quantile with 3 degrees of freedom.
 		double level = m_spec.ellipse_level / 100.0;
 		double ellipsoid_scale = std::sqrt(boost::math::quantile(boost::math::chi_squared_distribution<double>(3.0), level));
@@ -1670,6 +1778,7 @@ void ExplorePlotter::render(PlotWidget *plot)
 		bool show_ellipses = m_spec.ellipses;
 		double conf = m_spec.ellipse_level / 100.0;
 		double chi2_scale = -2.0 * std::log(1.0 - conf);
+		bool pooled = false;   // scatter: the points are means (Pool by)
 
 		if (kind == KHistogram)
 		{
@@ -1856,15 +1965,11 @@ void ExplorePlotter::render(PlotWidget *plot)
 			inner_mode = g_col >= 0 ? PlotWidget::FacetInnerMode::GroupedScatter
 			                       : PlotWidget::FacetInnerMode::Scatter;
 
-			intptr_t l_col = -1;
-			if (!m_spec.label.isEmpty()) {
-				String label_name(m_spec.label.toUtf8().constData());
-				for (intptr_t j = 0; j < nc; j++) {
-					if (dt->get_header(j) == label_name) { l_col = j; break; }
-				}
-			}
+			intptr_t l_col = resolveCombo(m_spec.label);
+			intptr_t p_col = resolveCombo(m_spec.pool);
+			pooled = (p_col >= 0);
 
-			// Discover pooled color labels first so colors stay consistent
+			// Discover the color labels of all panels first so colors stay consistent
 			// across facets (same group always gets the same palette slot).
 			if (g_col >= 0) {
 				std::map<QString, int> seen;
@@ -1881,71 +1986,51 @@ void ExplorePlotter::render(PlotWidget *plot)
 				}
 			}
 
-			double xlo_pool = std::numeric_limits<double>::infinity();
-			double xhi_pool = -std::numeric_limits<double>::infinity();
-			double ylo_pool = std::numeric_limits<double>::infinity();
-			double yhi_pool = -std::numeric_limits<double>::infinity();
+			// Shared ranges: those of the points as drawn (the means, with Pool by), and of their ellipses.
+			double xlo = std::numeric_limits<double>::infinity(), xhi = -xlo;
+			double ylo = xlo, yhi = -xlo;
+			auto extend = [&](double x, double y, double dx, double dy) {
+				xlo = std::min(xlo, x - dx); xhi = std::max(xhi, x + dx);
+				ylo = std::min(ylo, y - dy); yhi = std::max(yhi, y + dy);
+			};
 
 			for (auto &fp : facets) {
 				PlotWidget::FacetCell cell;
 				cell.label = fp.first;
+				auto pts = collectScatterPoints(fp.second, l_col, p_col, -1);
+				for (size_t i = 0; i < pts.x.size(); i++) extend(pts.x[i], pts.y[i], 0, 0);
 				if (g_col < 0) {
-					for (intptr_t r : fp.second) {
-						auto vx = xc(r);
-						auto vy = yc(r);
-						if (vx.empty() || vy.empty()) continue;
-						if (l_col >= 0 && dt->get_cell(r, l_col).empty()) continue;
-						bool okx, oky;
-						double dx = xn(r); okx = !std::isnan(dx);
-						double dy = yn(r); oky = !std::isnan(dy);
-						if (!okx || !oky || !std::isfinite(dx) || !std::isfinite(dy)) continue;
-						cell.x.push_back(dx);
-						cell.y.push_back(dy);
-						cell.source_rows.push_back(r);
-						if (l_col >= 0) {
-							auto vl = dt->get_cell(r, l_col);
-							cell.point_labels.push_back(QString::fromUtf8(vl.data(), (int)vl.size()));
-						}
-						xlo_pool = std::min(xlo_pool, dx); xhi_pool = std::max(xhi_pool, dx);
-						ylo_pool = std::min(ylo_pool, dy); yhi_pool = std::max(yhi_pool, dy);
+					if (m_spec.regression) {
+						auto line = fitLine(pts.x, pts.y);
+						cell.show_regression = line.valid;
+						cell.reg_intercept = line.intercept;
+						cell.reg_slope = line.slope;
+						cell.reg_r2 = line.r2;
 					}
+					cell.x = std::move(pts.x);
+					cell.y = std::move(pts.y);
+					cell.point_labels = std::move(pts.labels);
+					cell.source_rows = std::move(pts.rows);
 				} else {
-					std::vector<double> xv, yv;
-					std::vector<QString> gv, lv;
-					std::vector<intptr_t> rows;
-					for (intptr_t r : fp.second) {
-						auto vx = xc(r);
-						auto vy = yc(r);
-						auto vg = dt->get_cell(r, g_col);
-						if (vx.empty() || vy.empty() || vg.empty()) continue;
-						if (l_col >= 0 && dt->get_cell(r, l_col).empty()) continue;
-						bool okx, oky;
-						double dx = xn(r); okx = !std::isnan(dx);
-						double dy = yn(r); oky = !std::isnan(dy);
-						if (!okx || !oky || !std::isfinite(dx) || !std::isfinite(dy)) continue;
-						xv.push_back(dx);
-						yv.push_back(dy);
-						gv.push_back(QString::fromUtf8(vg.data(), (int)vg.size()));
-						rows.push_back(r);
-						if (l_col >= 0) {
-							auto vl = dt->get_cell(r, l_col);
-							lv.push_back(QString::fromUtf8(vl.data(), (int)vl.size()));
-						}
-						xlo_pool = std::min(xlo_pool, dx); xhi_pool = std::max(xhi_pool, dx);
-						ylo_pool = std::min(ylo_pool, dy); yhi_pool = std::max(yhi_pool, dy);
+					cell.group_data = PlotWidget::buildGroups(pts.groups, pts.x, pts.y, chi2_scale, pts.labels, {}, pts.rows);
+					for (auto &gd : cell.group_data) {
+						if (!show_ellipses || !gd.ellipse_valid) continue;
+						double c = std::cos(gd.ellipse_angle), s = std::sin(gd.ellipse_angle);
+						extend(gd.mean_x, gd.mean_y, std::hypot(gd.ellipse_a * c, gd.ellipse_b * s),
+						       std::hypot(gd.ellipse_a * s, gd.ellipse_b * c));
 					}
-					cell.group_data = PlotWidget::buildGroups(gv, xv, yv, chi2_scale, lv, {}, rows);
 				}
 				cells.push_back(std::move(cell));
 			}
+			if (xlo > xhi) { m_plot->clear(); return; }   // no point in any panel
 
-			if (std::isfinite(xlo_pool) && std::isfinite(xhi_pool) && xhi_pool > xlo_pool) {
-				double pad = (xhi_pool - xlo_pool) * 0.06;
-				x_range = {xlo_pool - pad, xhi_pool + pad};
+			if (xhi > xlo) {
+				double pad = (xhi - xlo) * 0.06;
+				x_range = {xlo - pad, xhi + pad};
 			}
-			if (std::isfinite(ylo_pool) && std::isfinite(yhi_pool) && yhi_pool > ylo_pool) {
-				double pad = (yhi_pool - ylo_pool) * 0.06;
-				y_range = {ylo_pool - pad, yhi_pool + pad};
+			if (yhi > ylo) {
+				double pad = (yhi - ylo) * 0.06;
+				y_range = {ylo - pad, yhi + pad};
 			}
 		}
 
@@ -1960,6 +2045,7 @@ void ExplorePlotter::render(PlotWidget *plot)
 			global_title = x_name_q;
 		if (g_col >= 0) global_title += QStringLiteral(" by ") + group_name_q;
 		global_title += QStringLiteral(" | facet: ") + facet_name_q;
+		if (pooled) global_title += pooled_suffix;
 
 		// Fold user customization range into the facet shared range before
 		// shipping to setFacetedData. Without this, renderFacetGrid would
@@ -2323,151 +2409,18 @@ void ExplorePlotter::render(PlotWidget *plot)
 	}
 	else if (kind == KScatter)
 	{
-		// Adapt the original scatter logic with the same Group/Pool/Style/
-		// Label/Mean/Ellipse/Formant semantics as before.
-		bool has_pool = (!m_spec.pool.isEmpty());
 		bool has_label = (!m_spec.label.isEmpty());
-		bool has_style = (!m_spec.style.isEmpty());
+		intptr_t l_col = resolveCombo(m_spec.label);
+		intptr_t p_col = resolveCombo(m_spec.pool);
+		intptr_t s_col = (g_col >= 0) ? resolveCombo(m_spec.style) : -1;
+		std::vector<intptr_t> all_rows(nr);
+		std::iota(all_rows.begin(), all_rows.end(), intptr_t(0));
+		auto pts = collectScatterPoints(all_rows, l_col, p_col, s_col);
+		if (pts.x.empty()) { m_plot->clear(); return; }
 
 		if (g_col >= 0)
 		{
-			// ── Grouped scatter (original code) ──
-			intptr_t l_col = -1;
-			if (has_label) {
-				auto label_name = String(m_spec.label.toUtf8().constData());
-				for (intptr_t j = 0; j < nc; j++) {
-					if (dt->get_header(j) == label_name) { l_col = j; break; }
-				}
-			}
-
-			intptr_t p_col = -1;
-			if (has_pool) {
-				auto pool_name = String(m_spec.pool.toUtf8().constData());
-				for (intptr_t j = 0; j < nc; j++) {
-					if (dt->get_header(j) == pool_name) { p_col = j; break; }
-				}
-			}
-
-			intptr_t s_col = -1;
-			if (has_style) {
-				auto style_name = String(m_spec.style.toUtf8().constData());
-				for (intptr_t j = 0; j < nc; j++) {
-					if (dt->get_header(j) == style_name) { s_col = j; break; }
-				}
-			}
-
-			std::vector<double> xv, yv;
-			std::vector<QString> gv;
-			std::vector<QString> lv;
-			std::vector<QString> sv;
-			std::vector<intptr_t> rows;
-			xv.reserve(nr);
-			yv.reserve(nr);
-			gv.reserve(nr);
-			rows.reserve(nr);
-			if (l_col >= 0) lv.reserve(nr);
-			if (s_col >= 0) sv.reserve(nr);
-			for (intptr_t r = 0; r < nr; r++)
-			{
-				auto vx = xc(r);
-				auto vy = yc(r);
-				auto vg = dt->get_cell(r, g_col);
-				if (vx.empty() || vy.empty() || vg.empty()) continue;
-				if (l_col >= 0 && dt->get_cell(r, l_col).empty()) continue;
-				if (p_col >= 0 && dt->get_cell(r, p_col).empty()) continue;
-				if (s_col >= 0 && dt->get_cell(r, s_col).empty()) continue;
-				bool okx, oky;
-				double dx = xn(r); okx = !std::isnan(dx);
-				double dy = yn(r); oky = !std::isnan(dy);
-				if (okx && oky && std::isfinite(dx) && std::isfinite(dy)) {
-					xv.push_back(dx);
-					yv.push_back(dy);
-					rows.push_back(r);
-					gv.push_back(QString::fromUtf8(vg.data(), (int)vg.size()));
-					if (l_col >= 0) {
-						auto vl = dt->get_cell(r, l_col);
-						lv.push_back(QString::fromUtf8(vl.data(), (int)vl.size()));
-					}
-					if (s_col >= 0) {
-						auto vs = dt->get_cell(r, s_col);
-						sv.push_back(QString::fromUtf8(vs.data(), (int)vs.size()));
-					}
-				}
-			}
-			if (xv.empty()) { m_plot->clear(); return; }
-
-			// ── Pooling ──
-			if (p_col >= 0)
-			{
-				struct PoolCell {
-					double sx = 0, sy = 0;
-					int n = 0;
-					QString group;
-					QString style;
-					std::map<QString, int> label_freq;
-				};
-				using CellKey = std::tuple<QString, QString, QString>;
-				std::map<CellKey, PoolCell> cells_pool;
-				std::vector<CellKey> cell_order;
-
-				for (intptr_t r = 0; r < nr; r++)
-				{
-					auto vx = xc(r);
-					auto vy = yc(r);
-					auto vg = dt->get_cell(r, g_col);
-					auto vp = dt->get_cell(r, p_col);
-					if (vx.empty() || vy.empty() || vg.empty() || vp.empty()) continue;
-					if (l_col >= 0 && dt->get_cell(r, l_col).empty()) continue;
-					if (s_col >= 0 && dt->get_cell(r, s_col).empty()) continue;
-					bool okx, oky;
-					double dx = xn(r); okx = !std::isnan(dx);
-					double dy = yn(r); oky = !std::isnan(dy);
-					if (!okx || !oky || !std::isfinite(dx) || !std::isfinite(dy)) continue;
-
-					QString pool_str = QString::fromUtf8(vp.data(), (int)vp.size());
-					QString group_str = QString::fromUtf8(vg.data(), (int)vg.size());
-					QString style_str;
-					if (s_col >= 0) {
-						auto vs = dt->get_cell(r, s_col);
-						style_str = QString::fromUtf8(vs.data(), (int)vs.size());
-					}
-
-					auto key = std::make_tuple(pool_str, group_str, style_str);
-					if (cells_pool.find(key) == cells_pool.end()) cell_order.push_back(key);
-					auto &c = cells_pool[key];
-					c.sx += dx;
-					c.sy += dy;
-					c.n++;
-					c.group = group_str;
-					c.style = style_str;
-					if (l_col >= 0) {
-						auto vl = dt->get_cell(r, l_col);
-						c.label_freq[QString::fromUtf8(vl.data(), (int)vl.size())]++;
-					}
-				}
-
-				xv.clear(); yv.clear(); gv.clear(); lv.clear(); sv.clear();
-				rows.clear();
-				for (auto &key : cell_order) {
-					auto &c = cells_pool[key];
-					if (c.n == 0) continue;
-					xv.push_back(c.sx / c.n);
-					yv.push_back(c.sy / c.n);
-					gv.push_back(c.group);
-					if (s_col >= 0)
-						sv.push_back(c.style);
-					if (l_col >= 0) {
-						QString best;
-						int best_n = 0;
-						for (auto &kv : c.label_freq) {
-							if (kv.second > best_n) { best = kv.first; best_n = kv.second; }
-						}
-						lv.push_back(best);
-					}
-				}
-				if (xv.empty()) { m_plot->clear(); return; }
-			}
-
+			// ── Grouped scatter ──
 			bool show_means_local = m_spec.means;
 			bool show_ellipses_local = m_spec.ellipses;
 			bool show_regression_lines = m_spec.regression;
@@ -2476,171 +2429,39 @@ void ExplorePlotter::render(PlotWidget *plot)
 
 			QString title = y_name_q + QStringLiteral(" ~ ") + x_name_q
 				+ QStringLiteral(" | ") + group_name_q;
-			if (has_style && s_col >= 0)
+			if (s_col >= 0)
 				title += QStringLiteral(" \u00D7 ") + m_spec.style;
 			if (has_label && l_col != g_col)
 				title += QStringLiteral(" / ") + m_spec.label;
 			if (p_col >= 0)
-				title += QStringLiteral(" [pooled by ") + m_spec.pool
-				       + QStringLiteral("]");
+				title += pooled_suffix;
 
 			m_plot->setGroupedScatterData(
-				std::move(gv), std::move(xv), std::move(yv),
+				std::move(pts.groups), std::move(pts.x), std::move(pts.y),
 				x_name_q, y_name_q, title,
 				show_means_local, show_ellipses_local, chi2_scale_local,
 				formant, formant,
-				std::move(lv), std::move(sv), std::move(rows),
+				std::move(pts.labels), std::move(pts.styles), std::move(pts.rows),
 				show_regression_lines);
 		}
 		else
 		{
 			// ── Plain scatter (no Group) ──
-			intptr_t l_col = -1;
-			if (has_label) {
-				auto label_name = String(m_spec.label.toUtf8().constData());
-				for (intptr_t j = 0; j < nc; j++) {
-					if (dt->get_header(j) == label_name) { l_col = j; break; }
-				}
-			}
-
-			intptr_t p_col = -1;
-			if (has_pool) {
-				auto pool_name = String(m_spec.pool.toUtf8().constData());
-				for (intptr_t j = 0; j < nc; j++) {
-					if (dt->get_header(j) == pool_name) { p_col = j; break; }
-				}
-			}
-
-			std::vector<double> xv, yv;
-			std::vector<QString> lv;
-			std::vector<intptr_t> rows;
-			xv.reserve(nr);
-			yv.reserve(nr);
-			rows.reserve(nr);
-			if (l_col >= 0) lv.reserve(nr);
-			for (intptr_t r = 0; r < nr; r++)
-			{
-				auto vx = xc(r);
-				auto vy = yc(r);
-				if (vx.empty() || vy.empty()) continue;
-				if (l_col >= 0 && dt->get_cell(r, l_col).empty()) continue;
-				if (p_col >= 0 && dt->get_cell(r, p_col).empty()) continue;
-				bool okx, oky;
-				double dx = xn(r); okx = !std::isnan(dx);
-				double dy = yn(r); oky = !std::isnan(dy);
-				if (okx && oky && std::isfinite(dx) && std::isfinite(dy)) {
-					xv.push_back(dx);
-					yv.push_back(dy);
-					rows.push_back(r);
-					if (l_col >= 0) {
-						auto vl = dt->get_cell(r, l_col);
-						lv.push_back(QString::fromUtf8(vl.data(), (int)vl.size()));
-					}
-				}
-			}
-			if (xv.empty()) { m_plot->clear(); return; }
-
-			// ── Pooling ──
-			// When a pool variable is set without Group, each plotted point is
-			// the (x, y) mean across all rows sharing the same pool level —
-			// e.g. one point per speaker. Mirrors the grouped pool path at the
-			// top of this branch, minus the Group/Style keying. Source rows
-			// are left empty for pooled points: each one represents N rows,
-			// so click-through to a single source row isn't meaningful.
-			if (p_col >= 0)
-			{
-				struct PoolCell {
-					double sx = 0, sy = 0;
-					int n = 0;
-					std::map<QString, int> label_freq;
-				};
-				std::map<QString, PoolCell> cells_pool;
-				std::vector<QString> cell_order;
-
-				for (intptr_t r = 0; r < nr; r++)
-				{
-					auto vx = xc(r);
-					auto vy = yc(r);
-					auto vp = dt->get_cell(r, p_col);
-					if (vx.empty() || vy.empty() || vp.empty()) continue;
-					if (l_col >= 0 && dt->get_cell(r, l_col).empty()) continue;
-					bool okx, oky;
-					double dx = xn(r); okx = !std::isnan(dx);
-					double dy = yn(r); oky = !std::isnan(dy);
-					if (!okx || !oky || !std::isfinite(dx) || !std::isfinite(dy)) continue;
-
-					QString pool_str = QString::fromUtf8(vp.data(), (int)vp.size());
-					if (cells_pool.find(pool_str) == cells_pool.end()) cell_order.push_back(pool_str);
-					auto &c = cells_pool[pool_str];
-					c.sx += dx;
-					c.sy += dy;
-					c.n++;
-					if (l_col >= 0) {
-						auto vl = dt->get_cell(r, l_col);
-						c.label_freq[QString::fromUtf8(vl.data(), (int)vl.size())]++;
-					}
-				}
-
-				xv.clear(); yv.clear(); lv.clear();
-				rows.clear();
-				for (auto &key : cell_order) {
-					auto &c = cells_pool[key];
-					if (c.n == 0) continue;
-					xv.push_back(c.sx / c.n);
-					yv.push_back(c.sy / c.n);
-					if (l_col >= 0) {
-						// Use the most frequent label among the rows in
-						// this pool cell. Ties broken by first-seen.
-						QString best;
-						int best_n = 0;
-						for (auto &kv : c.label_freq) {
-							if (kv.second > best_n) { best = kv.first; best_n = kv.second; }
-						}
-						lv.push_back(best);
-					}
-				}
-				if (xv.empty()) { m_plot->clear(); return; }
-			}
-
-			double reg_intercept = 0, reg_slope = 0, reg_r2 = 0;
-			bool reg_valid = false;
-			if (m_spec.regression && xv.size() >= 2)
-			{
-				size_t n_ = xv.size();
-				double sx = 0, sy = 0;
-				for (size_t i = 0; i < n_; i++) { sx += xv[i]; sy += yv[i]; }
-				double mx = sx / n_, my = sy / n_;
-
-				double sxy = 0, sxx = 0, syy = 0;
-				for (size_t i = 0; i < n_; i++) {
-					double dx = xv[i] - mx;
-					double dy = yv[i] - my;
-					sxy += dx * dy;
-					sxx += dx * dx;
-					syy += dy * dy;
-				}
-				if (sxx > 1e-15)
-				{
-					reg_slope = sxy / sxx;
-					reg_intercept = my - reg_slope * mx;
-					reg_r2 = (syy > 1e-15) ? (sxy * sxy) / (sxx * syy) : 0.0;
-					reg_valid = true;
-				}
-			}
+			FittedLine line;
+			if (m_spec.regression) line = fitLine(pts.x, pts.y);
 
 			QString title = y_name_q + QStringLiteral(" ~ ") + x_name_q;
 			if (has_label && l_col >= 0)
 				title += QStringLiteral(" / ") + m_spec.label;
 			if (p_col >= 0)
-				title += QStringLiteral(" [pooled by ") + m_spec.pool
-				       + QStringLiteral("]");
+				title += pooled_suffix;
 
-			m_plot->setData(std::move(xv), std::move(yv), x_name_q, y_name_q,
+			m_plot->setData(std::move(pts.x), std::move(pts.y), x_name_q, y_name_q,
 			                     title, PlotWidget::RefLine::None, formant, formant,
-			                     std::move(lv), std::move(rows));
+			                     std::move(pts.labels), std::move(pts.rows));
 
-			if (reg_valid)
-				m_plot->setRegressionLine(reg_intercept, reg_slope, reg_r2);
+			if (line.valid)
+				m_plot->setRegressionLine(line.intercept, line.slope, line.r2);
 			else
 				m_plot->clearRegressionLine();
 		}
@@ -2842,18 +2663,16 @@ void ExplorePlotter::computeSummary(ExploreSummary &result) const
 	// Facet splits the plot into panels and Group splits each panel (overlaid histograms, dodged bars and boxes,
 	// coloured scatter groups and proportion curves; heatmaps have no Group). The statistics are computed for each
 	// panel and group, which appear as the leading columns of the table. Like the plot, rows with no value for the
-	// Facet or Group variable are left out. The plot also drops rows without a Label (scatter), without a Style
-	// (grouped scatter) and without a Pool level (scatter), and pools only when it is not faceted.
+	// Facet or Group variable are left out. The plot also drops rows without a Label or a Pool level (scatter) and
+	// without a Style (grouped scatter, when it is not faceted).
 	intptr_t f_col = combo_col(m_spec.facet);
 	intptr_t g_col = (mode == Mode::Contingency) ? -1 : combo_col(m_spec.group);
 	intptr_t l_col = -1, s_col = -1, p_col = -1;
 	if (mode == Mode::Scatter)
 	{
 		l_col = combo_col(m_spec.label);
-		if (f_col < 0) {
-			p_col = combo_col(m_spec.pool);
-			if (g_col >= 0) s_col = combo_col(m_spec.style);
-		}
+		p_col = combo_col(m_spec.pool);
+		if (f_col < 0 && g_col >= 0) s_col = combo_col(m_spec.style);
 	}
 	QString facet_name_q = (f_col >= 0) ? m_spec.facet : QString();
 	QString group_name_q = (g_col >= 0) ? m_spec.group : QString();
@@ -3106,8 +2925,8 @@ void ExplorePlotter::computeSummary(ExploreSummary &result) const
 	case Mode::Scatter:
 	{
 		// ── Two numeric variables: per panel and group N, [r,] means and SDs ──
-		// With Pool (unfaceted plots only), statistics are over pool-cell means rather than raw observations, like the
-		// plotted points: one cell per (pool, group, style) combination. Missing (first row) counts the rows that are
+		// With Pool, statistics are over pool-cell means rather than raw observations, like the plotted points: in
+		// each panel, one cell per (pool, group, style) combination. Missing (first row) counts the rows that are
 		// not plotted at all.
 		bool grouped = (g_col >= 0);
 		if (grouped) { headers << group_name_q; n_keys++; }

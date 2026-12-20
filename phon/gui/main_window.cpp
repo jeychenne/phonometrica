@@ -5752,8 +5752,8 @@ void MainWindow::setShellFunctions()
 		return guarded(iso, [&]() -> Variant {
 			UserDialog dlg(this, m_runtime, spec);
 			// Smoke mode: accept immediately with the defaults — a modal
-			// event loop cannot be driven (or broken) offscreen.
-			if (std::getenv("PHON_GUI_SMOKE")) {
+			// event loop cannot be driven (or broken) offscreen, except by steps (ui_steps.hpp).
+			if (std::getenv("PHON_GUI_SMOKE") && !std::getenv("PHON_GUI_STEPS")) {
 				return dlg.getResult();
 			}
 			if (dlg.exec() == QDialog::Accepted) {
@@ -5765,7 +5765,7 @@ void MainWindow::setShellFunctions()
 	rt.add_function("create_dialog", [this](Isolate &iso, const Table &spec) -> Variant {
 		return guarded(iso, [&]() -> Variant {
 			UserDialog dlg(this, m_runtime, spec);
-			if (std::getenv("PHON_GUI_SMOKE")) {
+			if (std::getenv("PHON_GUI_SMOKE") && !std::getenv("PHON_GUI_STEPS")) {
 				return dlg.getResult();
 			}
 			if (dlg.exec() == QDialog::Accepted) {

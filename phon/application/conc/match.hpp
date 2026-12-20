@@ -114,6 +114,11 @@ public:
 	// Filled by FormantQuery::measure_match() and read by Concordance::get_cell().
 	std::vector<double> measurements;
 
+	// Measurement points kept in the concordance: 0-based, ascending. Empty if all of them are, which is the case
+	// unless the concordance is a selection of rows in long layout (see Concordance::subset()). The fields of the other
+	// points are NaN in `measurements`, whose layout does not change.
+	std::vector<int> points;
+
 protected:
 
 	// Annotation in which the match was found.

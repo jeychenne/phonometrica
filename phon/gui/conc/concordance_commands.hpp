@@ -84,9 +84,6 @@ public:
 
 private:
 
-	// Source-model columns (0-based) displaying aux column `aux` (an aux column can show derived columns too).
-	std::vector<int> displayColumns(intptr_t aux) const;
-
 	ConcordanceView *m_view;
 	int m_count;
 	String m_description;

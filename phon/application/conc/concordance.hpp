@@ -64,10 +64,16 @@ public:
 		IntensityDb    // intensity in dB → no derived toggles
 	};
 
+	/// A column added to the concordance. It holds one value per match or, when it was added in long layout, one value
+	/// per measurement point, i.e. per row of that layout (`per_point`): the values of a computed column can differ
+	/// between the points of a match. In wide layout, such a column is shown as one column per point, like the
+	/// measurements ("X(10%)", "X(50%)"...), or as a single column if its values never differ within a match.
 	struct AuxColumn
 	{
 		String header;
 		AuxColumnType type = AuxColumnType::Text;
+		bool per_point = false;    // one value per row of the long layout, rather than per match
+		bool varies = false;       // per_point: values differ between the points of some match (see update_point_columns())
 		Array<double> num_data;    // used for Numeric and measurement types
 		Array<String> text_data;   // used for Text type
 		double semitone_ref = 100; // semitone reference Hz (PitchHz only)
@@ -77,18 +83,18 @@ public:
 
 	/// Snapshot of everything tied to a single match row, captured by remove_match()
 	/// and consumed by restore_match() to support undo. Beyond the match itself we
-	/// must save the context cache entry (if any) and the aux-column cell that lives
-	/// in each auxiliary column at that row, since all of these are indexed in
-	/// lock-step with m_matches.
+	/// must save the context cache entry (if any) and the cells of the match in each
+	/// auxiliary column (one, or one per point), since all of these are indexed in
+	/// lock-step with m_matches or with the rows of the long layout.
 	struct RemovedRow
 	{
 		AutoMatch match;
 		bool had_context = false;
 		std::pair<String, String> context;
 		// One entry per aux column, in column order. Only the field matching the
-		// column's type carries data; the other holds a default-constructed value.
-		std::vector<String> aux_text;
-		std::vector<double> aux_num;
+		// column's type carries data; the other is empty.
+		std::vector<std::vector<String>> aux_text;
+		std::vector<std::vector<double>> aux_num;
 	};
 
 	Concordance(Directory *parent, const String &path);
@@ -324,13 +330,15 @@ public:
 	Layout layout() const { return m_layout; }
 
 	// Fixed-step series can only be displayed in long layout: the number of points varies across matches.
-	void set_layout(Layout l) { m_layout = is_step_series() ? Layout::Long : l; }
+	// A concordance that holds only the average over the points has nothing to show on one row per point: it is wide.
+	void set_layout(Layout l);
 
 	// True if this concordance has per-point measurement data (n-point or fixed-step), i.e. a long layout exists.
 	bool has_measurement_data() const { return !m_measurement_points.empty() || is_step_series(); }
 
-	// True if the layout can be toggled between wide and long (n-point data only: fixed-step data is long-only).
-	bool can_toggle_layout() const { return !m_measurement_points.empty() && !is_step_series(); }
+	// True if the layout can be toggled between wide and long (n-point data only: fixed-step data is long-only, and the
+	// average alone wide-only).
+	bool can_toggle_layout() const { return !m_measurement_points.empty() && m_has_series && !is_step_series(); }
 
 	// True if the current display is the long layout over per-point data (one row per measurement point).
 	bool is_long_layout() const { return m_layout == Layout::Long && has_measurement_data(); }
@@ -351,11 +359,16 @@ public:
 	/// Number of matches (independent of the layout; row_count() counts display rows).
 	intptr_t match_count() const { return m_matches.size(); }
 
-	/// Number of measurement points of the match at 0-based index `mi`.
+	/// Number of measurement points of the match at 0-based index `mi` that are in the concordance, i.e. its number of
+	/// rows in long layout. A selection of rows can keep only some of the points that were measured.
 	intptr_t point_count(intptr_t mi) const;
 
-	/// Recompute the display-row index of a fixed-step series. Must be called whenever matches are added/removed or
-	/// the metadata that determines the measurement vector's layout changes. No-op for other concordances.
+	/// True if the matches do not all have the same number of rows in long layout: fixed-step series, or a selection of
+	/// rows that kept only some points of a match.
+	bool has_uneven_matches() const { return !m_row_offsets.empty(); }
+
+	/// Recompute the row index of the long layout. Must be called whenever matches are added/removed or the metadata
+	/// that determines the measurement vector's layout changes. There is no index when all matches have the same points.
 	void rebuild_row_index();
 
 	/// Set measurement points and average flag (called by FormantQuery::execute()).
@@ -406,23 +419,27 @@ public:
 
 	void modify();
 
-	/// Remove the match at 0-based `row` along with its parallel context-cache
-	/// entry and aux-column cells. Returns a RemovedRow that captures every part
-	/// needed by restore_match() to put the row back exactly as it was.
-	RemovedRow remove_match(intptr_t row);
+	/// Remove the match at 0-based index `mi` (a match index, not a row of the long
+	/// layout) along with its parallel context-cache entry and aux-column cells.
+	/// Returns a RemovedRow that captures every part needed by restore_match() to
+	/// put the match back exactly as it was.
+	RemovedRow remove_match(intptr_t mi);
 
-	/// Reinsert a row previously captured by remove_match() at 0-based `row`,
-	/// restoring the match, the context cache entry (if any), and the aux-column
-	/// cells in each auxiliary column.
-	void restore_match(intptr_t row, RemovedRow data);
+	/// Reinsert a match previously captured by remove_match() at 0-based match index
+	/// `mi`, restoring the match, the context cache entry (if any), and the cells
+	/// of the match in each auxiliary column.
+	void restore_match(intptr_t mi, RemovedRow data);
 
+	/// Set operations. In long layout they work on rows: a point of a match is in the intersection if it is in both
+	/// concordances. Otherwise they work on matches. In a union, a match that is in both has the points of either.
 	Handle<Concordance> unite(const Concordance &other, const String &label) const;
 
 	Handle<Concordance> intersect(const Concordance &other, const String &label) const;
 
 	Handle<Concordance> complement(const Concordance &other, const String &label) const;
 
-	/// Create a subset containing only the specified rows (0-based indices).
+	/// Create a subset containing only the specified rows (0-based indices of the current layout). In long layout, a
+	/// match of which only some rows are listed keeps only these measurement points (see QueryMatch::points).
 	/// The result is a new in-memory Concordance added to the project.
 	Handle<Concordance> subset(const std::vector<int> &rows_0based, const String &label) const;
 
@@ -432,7 +449,8 @@ public:
 	bool has_column_named(const String &name, intptr_t except_col = -1) const override;
 
 	/// Append a new numeric auxiliary column with the given header and values.
-	/// The values vector must have exactly row_count() elements. Throws if the header is already used.
+	/// The values vector must have exactly row_count() elements: one per match, or one per measurement point in long
+	/// layout. Throws if the header is already used.
 	void add_numeric_column(const String &header, const std::vector<double> &values);
 
 	/// Append a new text auxiliary column with the given header and values.
@@ -440,8 +458,8 @@ public:
 	void add_text_column(const String &header, const std::vector<String> &values);
 
 	/// Append auxiliary columns, all or none. Each column must hold one value per match (match_count(), whatever the
-	/// layout). Throws, leaving the concordance unchanged, if a header is already used or a column has the wrong
-	/// number of values.
+	/// layout) or, if it is marked `per_point`, one per row of the long layout. Throws, leaving the concordance
+	/// unchanged, if a header is already used or a column has the wrong number of values.
 	void append_aux_columns(Array<AuxColumn> columns);
 
 	/// Apply a coding protocol to the text of column `source_col` (0-based), appending one new
@@ -461,6 +479,10 @@ public:
 	/// Check that this concordance has the same matches as `other`.
 	bool matches_equal(const Concordance &other) const;
 
+	/// Check that the rows of both concordances correspond: row i is the same match in both and, when both are in long
+	/// layout, the same measurement point.
+	bool rows_equal(const Concordance &other) const;
+
 	/// Horizontal merge: add columns from `other` to a copy of this concordance.
 	/// `columns_to_add` is a list of (display_header, B_column_index) pairs; types are auto-detected.
 	Handle<Concordance> merge(const DataTable &other, const String &label,
@@ -475,6 +497,12 @@ public:
 	/// Given a 0-based display column index, return the 0-based stored aux column index
 	/// if it falls in the aux region, or -1 if it does not.
 	intptr_t resolve_aux_column(intptr_t display_col) const;
+
+	/// Name of the stored aux column at 0-based index c (a column can be shown as several, one per point).
+	const String &aux_header(intptr_t c) const { return m_aux_columns[c].header; }
+
+	/// True if display column `col` is an aux column whose values differ between the points of a match.
+	bool is_point_aux(intptr_t col) const;
 
 	/// Remove the stored aux column at 0-based index c.
 	void remove_aux_column(intptr_t c);
@@ -576,6 +604,72 @@ protected:
 	/// Number of per-match trailing values stored after the point groups (auto params, Max freq, pitch range).
 	int stored_tail_count() const;
 
+	/// Number of measurement points stored for a match, whether or not they are all in the concordance.
+	intptr_t stored_point_count(const QueryMatch &match) const;
+
+	/// True if point `pi` (0-based) of match `mi` is in the concordance.
+	bool has_point(intptr_t mi, intptr_t pi) const;
+
+	/// Rows of the long layout, whatever the current one: the columns that hold one value per point are indexed by them.
+	intptr_t long_row_count() const;
+
+	/// First row of match `mi` in the long layout, whatever the current one.
+	intptr_t long_row_offset(intptr_t mi) const;
+
+	/// Row of point `pi` of match `mi` in the long layout, whatever the current one; -1 if this point is not in the
+	/// concordance.
+	intptr_t long_row(intptr_t mi, intptr_t pi) const;
+
+	/// Points of match `mi` in the concordance (0-based, ascending).
+	std::vector<int> kept_points(intptr_t mi) const;
+
+	/// Keep only the given points (0-based, ascending) of a match of this concordance: the fields of the others become
+	/// NaN, and the average over the points is computed again from those that are left.
+	void restrict_points(QueryMatch &match, std::vector<int> kept) const;
+
+	/// Recompute the average over the points from those of the match that are in the concordance.
+	void update_average(QueryMatch &match) const;
+
+	/// True if the match at `mi` was measured at the same points as the match at `mj` of `other`.
+	bool same_points(intptr_t mi, const Concordance &other, intptr_t mj) const;
+
+	/// Determine which per-point columns have values that differ within a match (AuxColumn::varies), from stored aux
+	/// column `first_col` on. Done when columns are added, loaded or derived and when the layout changes, but not when a
+	/// cell is edited, so that the columns of the wide layout do not change under the user.
+	void update_point_columns(intptr_t first_col = 0);
+
+	/// Suffix of the column names for measurement point `pi`, e.g. "(10%)" (n-point data).
+	String point_suffix(intptr_t pi) const;
+
+	/// Display columns of aux column c for one value: the value itself, and its conversions that are shown.
+	int aux_base_width(intptr_t c) const;
+
+	/// True if aux column c is shown as one column per measurement point.
+	bool aux_is_split(intptr_t c) const;
+
+	/// Position in aux column c of the value shown at display row `row`, in sub-column `k`; -1 if there is none, because
+	/// the measurement point of the sub-column is not in the concordance.
+	intptr_t aux_value_index(intptr_t c, intptr_t row, intptr_t k) const;
+
+	/// Check the name of a new column, then append it.
+	void append_new_column(AuxColumn col);
+
+	/// Where a match of a derived concordance comes from: its index in this concordance and, in a union, in the other
+	/// one (-1 if it is not there). If it is in both, this concordance comes first.
+	struct MatchOrigin
+	{
+		intptr_t here = -1;
+		intptr_t there = -1;
+	};
+
+	/// Make a concordance from matches derived from this one (and from `other`, in a union): metadata, names, units and
+	/// added columns, whose values follow `origins` (one per match). It is added to the project.
+	Handle<Concordance> derive(Array<AutoMatch> matches, const std::vector<MatchOrigin> &origins, const String &label,
+	                           const Concordance *other = nullptr) const;
+
+	/// Shared by intersect() and complement().
+	Handle<Concordance> select_common(const Concordance &other, bool common, const String &label) const;
+
 	/// Time (s) of point `pi` of match `mi`: fixed-step series read t0 from the match; n-point series interpolate
 	/// within the reference target.
 	double point_time(intptr_t mi, intptr_t pi) const;
@@ -600,6 +694,9 @@ protected:
 	/// Return the display header for the k-th display sub-column (0-based) of aux column c (0-based).
 	String aux_display_header(intptr_t c, intptr_t k) const;
 
+	/// Same, leaving out the measurement point of a column shown as one column per point: `k` is in one point's group.
+	String aux_value_header(intptr_t c, intptr_t k) const;
+
 	/// Default unit of the k-th display sub-column of aux column c.
 	String aux_default_unit(intptr_t c, intptr_t k) const;
 
@@ -613,9 +710,9 @@ protected:
 		double value = std::numeric_limits<double>::quiet_NaN();
 	};
 
-	/// Return the display value for the k-th display sub-column (0-based) of aux column c, at row mi (0-based).
-	/// With `num`, numeric sub-columns fill it with the unformatted value instead (see cell_value()).
-	String aux_display_value(intptr_t c, intptr_t mi, intptr_t k, NumericCell *num = nullptr) const;
+	/// Return the display value for the k-th display sub-column (0-based) of aux column c, at display row `row`
+	/// (0-based). With `num`, numeric sub-columns fill it with the unformatted value instead (see cell_value()).
+	String aux_display_value(intptr_t c, intptr_t row, intptr_t k, NumericCell *num = nullptr) const;
 
 	/// Shared by get_cell() and get_number(). With `num`, a cell that holds a number sets num->numeric and
 	/// num->value (unformatted) and returns an empty string; other cells are returned as text.
@@ -654,7 +751,8 @@ protected:
 	mutable uint64_t m_property_revision = 0;
 	mutable bool m_property_columns_valid = false;
 	double m_measurement_step = 0;    // fixed-step series: step in seconds (0 = not a fixed-step series)
-	std::vector<intptr_t> m_row_offsets; // fixed-step series: first display row of each match (+ total at the end)
+	std::vector<intptr_t> m_row_offsets; // long layout: first row of each match (+ total at the end); empty if all
+	                                     // matches have all of m_measurement_points
 
 	// ── Pitch metadata ──────────────────────────────────────────────────
 	// Semitones and ERB-rate are computed on the fly. Only F0 in Hz is stored per match.

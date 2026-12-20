@@ -8,6 +8,11 @@ are typically CSV files that have been imported into the project, but they can a
 results. The dataset view provides tools for inspecting, filtering, transforming, and preparing your data
 for statistical analysis.
 
+.. screenshot:: dataset
+   :alt: A table of formant measurements with the toolbar of the dataset view
+
+   Formants measured at five points in long vowels.
+
 Datasets are stored as plain ``.csv`` (or ``.tsv``) files on disk. They are listed in the project tree under a
 **Datasets** folder, and any metadata associated with a dataset (column aliases, filter rules, properties, etc.)
 is kept in the project file alongside the dataset.

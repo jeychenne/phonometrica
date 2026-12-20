@@ -69,7 +69,8 @@ The options are named arguments, or a ``Table`` (see :ref:`named arguments <name
 * ``group``: one colour per level (not for heatmaps). With a bar chart or a boxplot, side-by-side bars or boxes; with a
   histogram, overlaid histograms.
 * ``facet``: one panel per level (not for the 3D formant chart).
-* ``pool`` (scatter, formant): one point per group and level of this column, at the mean of its rows.
+* ``pool`` (scatter, formant): one point per group and level of this column, at the mean of its rows
+  (in each panel, with ``facet``).
 * ``style`` (scatter, formant, with ``group``): the marker shape varies with this column.
 * ``label`` (scatter, formant): the values of this column are written at the points.
 * ``series`` (trajectory): the column that identifies each track. A concordance in long layout has one track per match

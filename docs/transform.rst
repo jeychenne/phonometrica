@@ -14,6 +14,11 @@ Both open the transform dialog.
 Transform dialog
 ----------------
 
+.. screenshot:: transform
+   :alt: The column x, the formula, the name of the new column and a preview of the result
+
+   Converting F1 to the Bark scale.
+
 The dialog contains the following elements:
 
 - **Columns**: the columns the formula reads. Each one is bound to a variable: ``x``, ``y`` and ``z`` for up to three

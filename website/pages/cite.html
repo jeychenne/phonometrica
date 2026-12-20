@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% set title = "How to cite" %}
+
+{% macro reference(id, bibtex) %}
+<details class="bibtex"><summary>BibTeX</summary><pre id="{{ id }}">{{ bibtex }}</pre><button class="btn secondary copy" type="button" data-copy="{{ id }}" hidden>Copy</button></details>
+{% endmacro %}
+
+{% block main %}
+<div class="page-intro">
+  <h1>How to cite Phonometrica</h1>
+  <p>If you use Phonometrica in your work, please cite the following chapter. The version number helps others reproduce
+    your results: mention it in your text, for instance “Phonometrica {{ release.version }}”.</p>
+</div>
+
+<section class="reading">
+  <p class="citation">Eychenne, Julien &amp; Léa Courdès-Murphy (2025). Annotation et analyse de données
+    sociophonologiques sur grands corpus : présentation de la plateforme Phonometrica. In Wim Remysen &amp; Hélène
+    Blondeau (eds.), <em>(Re)donner la parole aux corpus montréalais : Regards rétrospectifs et prospectifs</em>.
+    Montreal: Presses Universitaires de Montréal, pp. 255–270.</p>
+  {{ reference('bib-2025', '@incollection{eychenne2025phonometrica,
+  author    = {Eychenne, Julien and Courdès-Murphy, Léa},
+  title     = {Annotation et analyse de données sociophonologiques sur grands corpus~: présentation de la plateforme {Phonometrica}},
+  booktitle = {(Re)donner la parole aux corpus montréalais~: Regards rétrospectifs et prospectifs},
+  editor    = {Remysen, Wim and Blondeau, Hélène},
+  publisher = {Presses Universitaires de Montréal},
+  address   = {Montreal},
+  year      = {2025},
+  pages     = {255--270}
+}') }}
+
+  <h2>Earlier paper</h2>
+  <p class="citation">Eychenne, Julien &amp; Léa Courdès-Murphy (2019). Phonometrica: an open platform for the analysis of
+    speech corpora. <em>Proceedings of the Seoul International Conference on Speech Sciences 2019</em>, Seoul National
+    University, pp. 107–108.</p>
+  {{ reference('bib-2019', '@inproceedings{eychenne2019phonometrica,
+  author    = {Eychenne, Julien and Courdès-Murphy, Léa},
+  title     = {{Phonometrica}: an open platform for the analysis of speech corpora},
+  booktitle = {Proceedings of the Seoul International Conference on Speech Sciences 2019},
+  organization = {Seoul National University},
+  year      = {2019},
+  pages     = {107--108}
+}') }}
+
+  <p>Phonometrica builds on the work of many people. The methods and software it uses are listed in the
+    <a href="docs/about/acknowledgements.html">acknowledgements</a>.</p>
+</section>
+{% endblock %}

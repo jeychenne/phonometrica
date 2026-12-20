@@ -1,0 +1,94 @@
+# =====================================================================
+# demo_project.phon — the project shown in the screenshots
+# =====================================================================
+# Builds a small project from the Seoul Corpus (Yun et al. 2015, https://www.openslr.org/113/, CC BY-NC 2.0): one
+# recording from each of eight speakers, with metadata, the formants of their vowels and two mixed models. Run by
+# website/screenshots/capture.py, which copies the recordings to __BASE__/Corpus and fills in __BASE__.
+# =====================================================================
+
+var base = "__BASE__"
+
+# Speaker codes of the corpus: number, sex, age
+var files = __FILES__
+
+phon.project.add_folder(base & "/Corpus")
+
+for i = 1 to len(files) do
+	var name = files[i]
+	var annot = get_annotation(base & "/Corpus/" & name & ".TextGrid")
+	var sex = "female"
+	if slice(name, 4, 4) == "m" then
+		sex = "male"
+	end
+	add_property(annot, "Speaker", slice(name, 1, 3))
+	add_property(annot, "Sex", sex)
+	add_property(annot, "Age", to_int(slice(name, 5, 6)))
+end
+
+var query = Query({
+	"label": "Vowel formants",
+	"measure": "formants",
+	"layer": 1,
+	"op": "matches",
+	"text": '^(aa|ee|ii|oo|uu|vv|xx)$',
+	"include_duration": true,
+	"duration_in_ms": true,
+	"automatic": true,
+	"context": "labels"
+})
+save(query, base & "/Vowel formants.phon-query")
+
+# Without the shortest vowels and the formants that cannot be right
+var all = run(query)
+var conc = filter(all, "'Duration (ms)' > 50 and F1 > 200 and F1 < 1100 and F2 > 600 and F2 < 2900 and F3 > 1900", label = "Vowels")
+recode(conc, "Target", {"aa": "a", "ee": "ɛ", "ii": "i", "oo": "o", "uu": "u", "vv": "ʌ", "xx": "ɯ"}, "Vowel")
+save(conc, base & "/Vowels.phon-conc")
+
+var m1 = fit("F1 ~ Vowel + (1|Speaker)", conc)
+var m2 = fit("F1 ~ Vowel * Sex + (1|Speaker)", conc)
+create_analysis(conc, [m1, m2], base & "/Vowel height.phon-analysis")
+
+# The long vowels of four speakers, measured at 5 points: a dataset of formant tracks, with a GAM.
+var tracks = run(Query({
+	"label": "Formant tracks",
+	"measure": "formants",
+	"layer": 1,
+	"op": "matches",
+	"text": '^(aa|ii|oo)$',
+	"properties": {"Speaker": ["s03", "s06", "s11", "s16"]},
+	"include_duration": true,
+	"duration_in_ms": true,
+	"automatic": true,
+	"measurement_points": [10, 30, 50, 70, 90],
+	"layout": "long",
+	"context": "labels"
+}))
+to_csv(tracks, base & "/All tracks.csv")
+var long = filter(load(base & "/All tracks.csv"), "'Duration (ms)' > 100 and 'F1' > 200 and 'F1' < 1100", label = "Long vowels")
+to_csv(long, base & "/Long vowels.csv")
+phon.project.remove(get_dataset(base & "/All tracks.csv"))
+phon.project.add_file(base & "/Long vowels.csv")
+long = get_dataset(base & "/Long vowels.csv")
+recode(long, "Target", {"aa": "a", "ii": "i", "oo": "o"}, "Vowel")
+rename_column(long, "Time (normalized)", "Time")
+for name in ["Layer", "Start time", "End time", "Left context", "Right context", "Max freq", "LPC order"] do
+	remove_column(long, name)
+end
+move_column(long, "Vowel", 2)
+move_column(long, "Speaker", 3)
+save(long)
+var g1 = fit("F1 ~ Vowel + s(Time, by=Vowel, k=4) + s(Speaker, bs=re)", long)
+create_analysis(long, [g1], base & "/Formant tracks.phon-analysis")
+
+# A Bayesian model, of two vowels
+var two = filter(conc, "Vowel in [o, ʌ] and 'Duration (ms)' > 60", label = "o and ʌ")
+save(two, base & "/o and ʌ.phon-conc")
+var b1 = fit("F2 ~ Vowel + Sex + (1|Speaker)", two, Prior())
+create_analysis(two, [b1], base & "/Bayesian.phon-analysis")
+
+phon.project.add_file(base & "/Corpus notes.md")
+phon.project.add_file(base & "/Vowel lengths.phon")
+phon.project.add_file(base & "/Schwa.phon-protocol")
+
+phon.project.save(base & "/Seoul vowels.phon-project")
+print("done")

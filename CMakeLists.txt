@@ -624,7 +624,7 @@ if(WITH_GUI)
                 "PHON_BUILD_DOCS is ON but Sphinx was not found, so the help "
                 "would be missing from the application. Fix one of the following "
                 "and reconfigure:\n"
-                "  * install Sphinx (pip install sphinx), with its sphinx-build on "
+                "  * install Sphinx and the Furo theme (pip install -r docs/requirements.txt), with sphinx-build on "
                 "PATH or in ~/.local/bin or ~/Library/Python/<ver>/bin;\n"
                 "  * point CMake at it with -DSPHINX_BUILD=/full/path/to/sphinx-build "
                 "(in CLion: Settings > Build, Execution, Deployment > CMake, "
@@ -634,19 +634,27 @@ if(WITH_GUI)
         endif()
 
         set(DOC_HTML_DIR "${CMAKE_BINARY_DIR}/docs_html")
+        # Sphinx's own cache, kept out of the HTML so that it is not shipped.
+        set(DOC_CACHE_DIR "${CMAKE_BINARY_DIR}/docs_doctrees")
         set(DOC_STAMP    "${DOC_HTML_DIR}/.stamp")
 
         file(GLOB_RECURSE DOC_SOURCES
             "${CMAKE_SOURCE_DIR}/docs/*.rst"
             "${CMAKE_SOURCE_DIR}/docs/conf.py"
             "${CMAKE_SOURCE_DIR}/docs/phon_lexer/phon/lexer.py"
+            "${CMAKE_SOURCE_DIR}/docs/_ext/*.py"
+            "${CMAKE_SOURCE_DIR}/docs/_static/*"
+            "${CMAKE_SOURCE_DIR}/docs/_templates/*"
+            "${CMAKE_SOURCE_DIR}/docs/img/*"
         )
 
         # Run Sphinx with the standard html builder so the default theme,
         # JS search index and sidebar TOC all work in a real browser.
         add_custom_command(
             OUTPUT  "${DOC_STAMP}"
-            COMMAND ${SPHINX_COMMAND} -q -b html
+            # Start from an empty folder: pages removed from the manual would be shipped.
+            COMMAND ${CMAKE_COMMAND} -E rm -rf "${DOC_HTML_DIR}"
+            COMMAND ${SPHINX_COMMAND} -q -b html -d "${DOC_CACHE_DIR}"
                     "${CMAKE_SOURCE_DIR}/docs" "${DOC_HTML_DIR}"
             COMMAND ${CMAKE_COMMAND} -E touch "${DOC_STAMP}"
             DEPENDS ${DOC_SOURCES}
@@ -907,6 +915,11 @@ if(WITH_APPLICATION)
     target_link_libraries(test_column_import PRIVATE phon-app phon_engine)
     add_test(NAME column_import COMMAND test_column_import)
 
+    # Headless test of the rows of a long concordance: removal and undo, merge, files (see tools/test_concordance_rows.cpp).
+    add_executable(test_concordance_rows tools/test_concordance_rows.cpp)
+    target_link_libraries(test_concordance_rows PRIVATE phon-app phon_engine)
+    add_test(NAME concordance_rows COMMAND test_concordance_rows)
+
     # Headless test of the ELAN reader and writer (see tools/test_elan.cpp).
     add_executable(test_elan tools/test_elan.cpp)
     target_link_libraries(test_elan PRIVATE phon-app phon_engine)
@@ -1001,6 +1014,15 @@ if(WITH_APPLICATION)
         set_tests_properties(queries PROPERTIES
                              ENVIRONMENT "HOME=${CMAKE_BINARY_DIR}/script_mode_home;XDG_CONFIG_HOME=${CMAKE_BINARY_DIR}/script_mode_home/.config"
                              PASS_REGULAR_EXPRESSION "queries: all tests passed")
+    endif()
+
+    # Rows kept and columns added in the long layout of a concordance (see test/sound/test_long_concordances.phon).
+    if(WITH_GUI)
+        add_test(NAME long_concordances COMMAND phonometrica -r test/sound/test_long_concordances.phon
+                 WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+        set_tests_properties(long_concordances PROPERTIES
+                             ENVIRONMENT "HOME=${CMAKE_BINARY_DIR}/script_mode_home;XDG_CONFIG_HOME=${CMAKE_BINARY_DIR}/script_mode_home/.config"
+                             PASS_REGULAR_EXPRESSION "long concordances: all tests passed")
     endif()
 
     # Table operations of the dataset view (see test/sound/test_tables.phon).
@@ -1251,6 +1273,14 @@ if(WITH_APPLICATION)
         target_link_libraries(test_protocol_query PRIVATE phon-gui phon-app phon_engine Qt6::Widgets)
         add_test(NAME protocol_query COMMAND test_protocol_query)
         set_tests_properties(protocol_query PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
+    endif()
+
+    # Commands of the concordance view in long layout (see tools/test_concordance_view.cpp).
+    if(WITH_GUI)
+        add_executable(test_concordance_view tools/test_concordance_view.cpp)
+        target_link_libraries(test_concordance_view PRIVATE phon-gui phon-app phon_engine Qt6::Widgets)
+        add_test(NAME concordance_view COMMAND test_concordance_view)
+        set_tests_properties(concordance_view PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
     endif()
 
     # Missing values (NaN, empty cells) in the filter and sort model of concordances and datasets (see

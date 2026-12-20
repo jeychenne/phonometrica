@@ -7,6 +7,11 @@ When you run a query (see :ref:`queries`), the results are displayed in a **conc
 a structured table of matches extracted from your corpus, along with metadata and (for acoustic queries) measurement
 data. Concordance views provide tools for browsing, playing, filtering, editing, and manipulating query results.
 
+.. screenshot:: concordance
+   :alt: A table of vowels with their context, duration and formants, and a summary of the current match in the inspector
+
+   The formants of the vowels of eight speakers.
+
 Concordances are saved as ``.phon-conc`` files in XML format. They are listed in the project tree under a
 **Concordances** folder and can be reopened at any time.
 
@@ -121,6 +126,10 @@ With two rules or more, **Show rows that match** chooses how they combine: **all
 satisfy every rule to be displayed) or **any rule** (a row is displayed if it satisfies at least one of them). The word
 before each rule follows the choice (*and* or *or*).
 
+A rule stays on its column when the columns change. If the column is no longer shown, for instance because you switched
+between the wide and the long format or deleted it, the rule is not applied: the filter bar names the column, and the
+rule applies again once the column is back. **Clear** also removes these rules.
+
 **Add as a column**, on the right of the filter bar, adds a column of 0s and 1s that marks the rows that match the
 current filter, for instance to use it as a predictor in an analysis.
 When a filter is active, the count label at the top of the table shows both the number of visible rows and the total
@@ -128,7 +137,9 @@ number of rows (``148 of 2,164 matches``). The |clearfilter| **Clear** button, s
 removes them all.
 
 The |subset| **Subset** button (also shown once there are filter rules) creates a new concordance containing only the currently visible (filtered) rows. This is
-useful for extracting a subset of your data based on specific criteria.
+useful for extracting a subset of your data based on specific criteria. In long format, a row is a measurement point: if
+the filter hides some points of a match, the match keeps the others, and the missing points are empty (``nan``) in wide
+format.
 
 Metric columns
 ~~~~~~~~~~~~~~
@@ -144,20 +155,17 @@ optionally grouped by a categorical variable. The available metrics are:
 The computed metric is added as a new column. You can optionally create an automatic filter rule (e.g. keep only
 rows where the absolute z-score is less than 3) to identify and exclude outliers.
 
-.. note::
+To choose a threshold for the Mahalanobis distance, count the columns used in the computation. These values leave out the most
+distant 5 % or 1 % of the tokens of a normal distribution:
 
-    Because the squared Mahalanobis distance (D²) follows a chi-squared distribution
-    with *k* degrees of freedom — where *k* is the number of columns included in the
-    computation — a principled outlier threshold can be derived from that distribution.
-    For a two-dimensional vowel space (F1 × F2, *k* = 2), the 95 % and 99 % critical
-    values are D ≈ 2.45 and D ≈ 3.03, respectively. For a three-dimensional space
-    (F1 × F2 × F3, *k* = 3), the corresponding thresholds are D ≈ 2.80 (95 %) and
-    D ≈ 3.37 (99 %). Tokens whose Mahalanobis distance exceeds the chosen threshold
-    lie outside the expected ellipsoid for that confidence level and are typically
-    flagged as potential measurement errors or atypical realizations. A 95 % threshold offers a
-    reasonable balance between sensitivity and specificity for most phonetic datasets;
-    the 99 % threshold is more conservative and should be preferred when the category
-    genuinely contains peripheral tokens that should not be discarded.
+=====================  =======  =======
+Columns                95 %     99 %
+=====================  =======  =======
+2 (F1 × F2)            2.45     3.03
+3 (F1 × F2 × F3)       2.80     3.37
+=====================  =======  =======
+
+The 95 % threshold suits most phonetic data. Prefer 99 % when a category has peripheral tokens that you want to keep.
 
 Vowel normalization
 ~~~~~~~~~~~~~~~~~~~
@@ -192,7 +200,8 @@ The |display| **Display settings** menu controls which column groups are visible
   numbers of points (see :ref:`measurement-points`). In long format, **Delete row(s)** removes the whole match that
   the selected rows belong to. The values that are the same for every point of a match (file, times, context,
   targets...) are shown on its first row only, and a line separates the matches; they are still there for
-  filtering, sorting and export.
+  filtering, sorting and export. A column that you add in long format has one value per point. In wide format, it is
+  shown as one column per point if its values differ within a match, and as a single column otherwise.
 - **Open matches in split view**: when checked, clicking *Open in annotation* opens the annotation beside the
   concordance; otherwise it opens in a new tab.
 - **Highlight targets**: show the target column(s) in bold red to make them easier to identify.
@@ -345,6 +354,11 @@ Above the panes you can set the protocol's name, the **layer** to search when th
 regular expression matching the layer's name; leave empty to search every layer), the **separator** that appears
 between fields in a coded value (leave empty when fields are concatenated directly, as in ``1412``), and whether the
 protocol is **case-sensitive**.
+
+.. screenshot:: protocol-builder
+   :alt: The fields of a protocol, the labels of the values of one field, and sample codes with their translation
+
+   A protocol for coding schwas. The last sample code does not match it.
 
 At the bottom of the dialog, **Load...** reads an existing protocol into the builder; the menu lists the protocols of
 the project and those of the plugins, plus a **Browse file system...** entry for arbitrary paths. **Save...** writes

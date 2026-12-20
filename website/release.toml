@@ -1,0 +1,32 @@
+# The version that the website offers for download. Nothing else on the website has a version number or a file name.
+# Check it with: python3 website/build.py --check-release
+
+version = "1.0.0"
+date = "December 2026"
+
+# The installers are not signed: the download page explains what to do at the first launch.
+signed = false
+
+[[files]]
+system = "windows"
+name = "Windows"
+detail = "64-bit installer"
+file = "setup_phonometrica.exe"
+
+[[files]]
+system = "mac-arm"
+name = "macOS (Apple silicon)"
+detail = "Mac with an M1 chip or later"
+file = "Phonometrica-1.0.0.dmg"
+
+[[files]]
+system = "mac-intel"
+name = "macOS (Intel)"
+detail = "Mac with an Intel processor"
+file = "Phonometrica-1.0.0-intel.dmg"
+
+[[files]]
+system = "linux"
+name = "Linux"
+detail = "Ubuntu 26.04 and Mint 27, 64-bit Intel and AMD"
+file = "phonometrica_1.0.0_amd64.deb"

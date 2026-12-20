@@ -46,6 +46,13 @@ FilterBar::FilterBar(DataFilterProxyModel *proxy, QWidget *parent) :
 	m_strips_layout->setSpacing(6);
 	layout->addLayout(m_strips_layout);
 
+	m_missing = new QLabel;
+	m_missing->setObjectName(QStringLiteral("missingFilterColumns"));
+	m_missing->setTextFormat(Qt::PlainText);
+	m_missing->setWordWrap(true);
+	m_missing->hide();
+	layout->addWidget(m_missing);
+
 	// ── Bottom row: Add rule, then (with two rules or more) how they combine; Add boolean column on the right ──
 	auto *action_row = new QHBoxLayout;
 	action_row->setSpacing(8);
@@ -100,7 +107,7 @@ void FilterBar::updateDecorations()
 			prefix->setText(i == 0 ? tr("Where") : (any ? tr("or") : tr("and")));
 	}
 	m_logic_box->setVisible(m_strips.size() >= 2);
-	m_empty->setVisible(m_strips.isEmpty());
+	m_empty->setVisible(m_strips.isEmpty() && m_missing->text().isEmpty());
 	m_bool_column_button->setEnabled(!m_strips.isEmpty());
 }
 
@@ -121,6 +128,14 @@ void FilterBar::setColumns(const QStringList &headers, ColumnTypeCallback isNume
 			strip.column_combo->setCurrentIndex(current);
 		strip.column_combo->blockSignals(false);
 	}
+}
+
+void FilterBar::setMissingColumns(const QStringList &columns)
+{
+	m_missing->setText(columns.isEmpty() ? QString()
+		: tr("Rules set aside because their column is not in the table now: %1").arg(columns.join(QStringLiteral(", "))));
+	m_missing->setVisible(!columns.isEmpty());
+	updateDecorations();
 }
 
 void FilterBar::rebuild()
