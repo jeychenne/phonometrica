@@ -21,7 +21,7 @@ Installation
    * - **Check for plugin updates**
      - Searches for new versions of the plugins that were installed from GitHub
    * - **Uninstall plugin...**
-     - Removes a plugin
+     - Displays the plugins that you installed, with their version and content. Select one and click **Uninstall**. Its folder is deleted, with all the files that it contains.
 
 .. warning::
 
@@ -48,7 +48,7 @@ A plugin is a folder with the following content. Only the description is mandato
    * - ``Protocols``
      - Coding protocols (``.phon-protocol``)
    * - ``Dictionaries``
-     - :ref:`Pronunciation dictionaries <plugin-dictionaries>` (``.dict``) and their phone maps (``.phonemap``)
+     - :ref:`Pronunciation dictionaries <create-dictionary>` (``.dict``) and their phone maps (``.phonemap``)
    * - ``Resources``
      - Any other files that the scripts need
    * - ``Documentation``
@@ -188,6 +188,8 @@ Use this command rather than the archiver of your system, which may add other fi
 
 If the plugin is not in the folder ``Plugins``, the option **Install the plugin from this file** replaces the version that is installed on your computer. This is also a way to test the plugin as your users will receive it.
 
+.. _plugin-github:
+
 GitHub
 ~~~~~~
 
@@ -262,107 +264,10 @@ Startup scripts
 
 If you only want to execute some code when Phonometrica starts, a plugin is not necessary: place a script in the folder ``Scripts`` of the user settings, next to the folder ``Plugins``.
 
-.. _plugin-dictionaries:
+Dictionaries and models
+-----------------------
 
-Pronunciation dictionaries
---------------------------
-
-A plugin can contain one or several :ref:`pronunciation dictionaries <pronunciation-dictionaries>`, with or without scripts. Once the plugin is installed, they appear in the windows for the alignment and the phonetization. Place the files in
-the folder ``Dictionaries``, and describe them in ``description.phon``:
-
-.. code:: phon
-
-    {
-        "name": "French lexicons",
-        "version": "1.0",
-        "dictionaries": [
-            {
-                "id": "lexicon-french",
-                "name": "French (standard)",
-                "file": "lexicon-french/french.dict",
-                "language": "fr-fr",
-                "license": "CC BY-SA 4.0",
-                "citation": ["First reference", "Second reference"]
-            }
-        ]
-    }
-
-.. list-table::
-   :header-rows: 1
-   :widths: 25 75
-
-   * - Key
-     - Content
-   * - ``id``
-     - Name of the dictionary in scripts (mandatory). It follows the same rules as the identifier of a plugin, and must be different from those of the other dictionaries.
-   * - ``name``
-     - Name in the list of dictionaries, by default the ``id``
-   * - ``file``
-     - Path of the file in the folder ``Dictionaries``, with forward slashes (mandatory)
-   * - ``description``
-     - Short description, such as the variety and the number of words
-   * - ``language``
-     - Language of espeak-ng for the words that are not in the dictionary, such as ``"fr-fr"``
-   * - ``license``
-     - License of the dictionary. It is mandatory to build a ZIP file.
-   * - ``citation``
-     - Reference to cite, or list of references
-
-Each dictionary has its own license and its own references, since a plugin may contain dictionaries from different sources. If there are several, we recommend placing each of them in its own folder, with a file that contains its license and another one that describes its conventions. A :ref:`phone map <alignment-phone-map>` with the same name as the dictionary is used automatically.
-
-In a script, a dictionary is selected with its ``id``, as in ``align(annot, "transcription", dictionary = "lexicon-french")``. The function :func:`get_dictionaries` returns the list of the dictionaries that are installed.
-
-.. _plugin-models:
-
-Tagging models
---------------
-
-A plugin can also describe models for the :ref:`tagging of parts of speech <tag-parts-of-speech>`. The file of a model is too large to be placed in the plugin: publish it separately, for example in a release on GitHub, and indicate its address. Phonometrica downloads it
-when the model is used for the first time, and verifies it.
-
-.. code:: phon
-
-    {
-        "name": "French tagger",
-        "version": "1.0",
-        "models": [
-            {
-                "id": "tagger-french",
-                "type": "tagging",
-                "name": "French (spoken)",
-                "url": "https://github.com/jeychenne/models/releases/download/tagger-v1/tagger-fr-camembertv2-v1-f16.gguf",
-                "size": 225033760,
-                "sha256": "04b354b317f7a8d7fad6f22f38c8f9d4bb947ae34f813b554c85ed413e43b485",
-                "license": "CC BY-SA 4.0",
-                "citation": ["First reference", "Second reference"]
-            }
-        ]
-    }
-
-The keys ``id``, ``name``, ``description``, ``license`` and ``citation`` have the same meaning as for a dictionary. The others are the following:
-
-.. list-table::
-   :header-rows: 1
-   :widths: 25 75
-
-   * - Key
-     - Content
-   * - ``type``
-     - Purpose of the model (mandatory). The only type is currently ``"tagging"``.
-   * - ``url``
-     - Address of the file (mandatory). It must start with ``https://`` and end with the name of a ``.gguf`` file, which consists of letters without accents, digits, ``-``, ``_`` and ``.``.
-   * - ``size``
-     - Size of the file in bytes (mandatory)
-   * - ``sha256``
-     - SHA-256 checksum of the file (mandatory), given by the command ``sha256sum`` on Linux, ``shasum -a 256`` on macOS and ``certutil -hashfile`` on Windows
-   * - ``language``
-     - Code of the language, such as ``"fr"``
-
-If you publish a new version of a model, give another name to its file, for example with a version number: the previous versions of the plugin can then still be used.
-
-The model itself must be in the GGUF format, with the structure produced by the script ``tools/convert_tagger.py`` of the `source code <https://github.com/jeychenne/phonometrica>`_ of Phonometrica.
-
-In a script, a model is selected with its ``id``, as in ``tag_layer(annot, "transcription", model = "tagger-french")``. The function :func:`get_tagging_models` returns the list of the models that are installed.
+A plugin can contain pronunciation dictionaries in the folder ``Dictionaries``, and indicate the address of tagging models. With or without scripts, this is the way to distribute them. See :ref:`create-dictionary` and :ref:`create-tagging-model`.
 
 .. _protocol-format:
 

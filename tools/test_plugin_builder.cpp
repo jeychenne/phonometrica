@@ -127,7 +127,7 @@ int main(int, char **argv)
 	t.version = "0.1";
 	t.description = "First line\nSecond {line} \"quoted\"";
 	t.repository = "https://github.com/someone/my-tools";
-	t.protocols = t.documentation = t.resources = t.initialize = true;
+	t.protocols = t.dictionaries = t.documentation = t.resources = t.initialize = true;
 	auto work = root / "work";
 	auto folder = fs::path(str(builder.create(t, S(work))));
 	check(folder == work / "my-tools", "the folder is named after the id");

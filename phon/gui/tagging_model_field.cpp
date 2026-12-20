@@ -19,6 +19,7 @@
  *                                                                                                                     *
  **********************************************************************************************************************/
 
+#include <algorithm>
 #include <QComboBox>
 #include <QDesktopServices>
 #include <QDir>
@@ -297,24 +298,27 @@ bool TaggingModelField::ensureFile()
 
 void TaggingModelField::download()
 {
-	auto id = download_plugin_resource(this, tr("Download tagging models"), tr("Model"), published_plugins(), [this](const char *id) {
-		for (auto &m : m_installed)
-			if (Plugin::same_id(m.info.id, String(id)) && is_downloaded(m)) return tr("Installed");
-		return QString();
-	}).toUtf8();
-	if (id.isEmpty())
+	auto *plugin = download_published_plugin(this, tr("Download tagging models"), tr("Choose a plugin. It is installed, then its model is downloaded."),
+		published_plugins(), [this](const PublishedResource &r) {
+			return std::any_of(m_installed.begin(), m_installed.end(), [&](auto &m) {
+				return Plugin::same_id(m.info.id, String(r.id)) && is_downloaded(m);
+			});
+		});
+	if (!plugin)
 		return;
 
-	// The plugin may have been installed or updated: list its models, select the one that was chosen and get its file.
+	// List the models again. Keep the current one if it belongs to this plugin, otherwise choose the first one, and get
+	// its file.
 	fill(path());
-	for (auto &m : m_installed)
+	const InstalledModel *chosen = nullptr;
+	for (auto &r : plugin->resources)
 	{
-		if (Plugin::same_id(m.info.id, String(id.constData())))
+		for (auto &m : m_installed)
 		{
-			fill(qstr(m.path));
-			break;
+			if (Plugin::same_id(m.info.id, String(r.id)) && (!chosen || &m == current())) chosen = &m;
 		}
 	}
+	if (chosen) fill(qstr(chosen->path));
 	if (auto *m = current(); m && !is_downloaded(*m))
 		downloadFile(*m);
 	else if (m)

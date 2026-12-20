@@ -79,6 +79,7 @@
 #include <phon/gui/page_view.hpp>
 #include <phon/gui/build_plugin_dialog.hpp>
 #include <phon/gui/new_plugin_dialog.hpp>
+#include <phon/gui/uninstall_plugin_dialog.hpp>
 #include <phon/gui/plugin_files_dialog.hpp>
 #include <phon/utils/front_matter.hpp>
 #include <QDir>
@@ -6358,47 +6359,17 @@ void MainWindow::createPluginUpdater(const String &user_plugin_dir)
 void MainWindow::onUninstallPlugin()
 {
 	// Only the user's plugins can be uninstalled: system plugins come with Phonometrica.
-	std::vector<Plugin *> loaded;
-	for (auto &p : plugins())
-	{
-		if (m_plugin_updater && m_plugin_updater->installer().is_user_plugin(p->path()))
-			loaded.push_back(p.get());
-	}
-	if (loaded.empty())
-	{
-		QMessageBox::information(this, tr("No plugin found"),
-			tr("You don't have any plugin installed!"));
-		return;
-	}
-
-	QStringList names;
-	for (auto &p : loaded)
-	{
-		auto label = p->label();
-		names << QString::fromUtf8(label.data(), (int) label.size());
-	}
-
-	bool ok;
-	auto chosen = QInputDialog::getItem(this, tr("Uninstall plugin"),
-		tr("Choose a plugin to uninstall:"), names, 0, false, &ok);
-
-	if (!ok || chosen.isEmpty())
-		return;
-
-	for (size_t i = 0; i < loaded.size(); i++)
-	{
-		auto label = loaded[i]->label();
-		auto qlabel = QString::fromUtf8(label.data(), (int) label.size());
-
-		if (qlabel == chosen)
+	auto list = [this]() {
+		std::vector<Plugin *> result;
+		for (auto &p : plugins())
 		{
-			uninstallPlugin(loaded[i]);
-			auto msg = utils::format("The \"%\" plugin has been uninstalled!", label);
-			QMessageBox::information(this, tr("Success"),
-				QString::fromUtf8(msg.data(), (int) msg.size()));
-			return;
+			if (m_plugin_updater && m_plugin_updater->installer().is_user_plugin(p->path()))
+				result.push_back(p.get());
 		}
-	}
+		return result;
+	};
+	UninstallPluginDialog dialog(list, [this](Plugin *plugin) { uninstallPlugin(plugin); }, this);
+	dialog.exec();
 }
 
 void MainWindow::uninstallPlugin(Plugin *plugin)

@@ -49,10 +49,12 @@ struct PublishedPlugin
 	std::vector<PublishedResource> resources;
 };
 
-// Let the user choose one of the resources of `plugins`, and install its plugin or update it. `status` gives the text
-// of the last column for a resource. Returns the id of the resource, or an empty string if nothing was installed.
-QString download_plugin_resource(QWidget *parent, const QString &title, const QString &column, const std::vector<PublishedPlugin> &plugins,
-                                 const std::function<QString(const char *id)> &status);
+// Let the user choose one of `plugins`, whose resources are listed below its name, and install or update it. `intro` is
+// shown above the list, and `installed` says whether a resource is ready to use. Returns the plugin, or null if nothing
+// was installed.
+const PublishedPlugin *download_published_plugin(QWidget *parent, const QString &title, const QString &intro,
+                                                 const std::vector<PublishedPlugin> &plugins,
+                                                 const std::function<bool(const PublishedResource &)> &installed);
 
 // Where an installed resource comes from, its license and a link "details", in small print.
 QString plugin_resource_hint(const Plugin::Resource &info, const String &plugin, const String &version);

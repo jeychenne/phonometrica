@@ -101,34 +101,38 @@ void show_plugin_resource(QWidget *parent, const Plugin::Resource &info, const S
 	dialog.exec();
 }
 
-QString download_plugin_resource(QWidget *parent, const QString &title, const QString &column, const std::vector<PublishedPlugin> &plugins,
-                                 const std::function<QString(const char *id)> &status)
+const PublishedPlugin *download_published_plugin(QWidget *parent, const QString &title, const QString &intro,
+                                                 const std::vector<PublishedPlugin> &plugins,
+                                                 const std::function<bool(const PublishedResource &)> &installed)
 {
 	auto *window = MainWindow::instance();
 	auto *updater = window ? window->pluginUpdater() : nullptr;
 	if (!updater)
-		return {};
+		return nullptr;
 
 	QDialog dialog(parent);
 	dialog.setWindowTitle(title);
 	dialog.resize(520, 300);
 	auto *layout = new QVBoxLayout(&dialog);
-	auto *label = new QLabel(tr("The elements of a plugin are installed together."), &dialog);
+	auto *label = new QLabel(intro, &dialog);
 	label->setWordWrap(true);
-	label->setVisible(std::any_of(plugins.begin(), plugins.end(), [](auto &p) { return p.resources.size() > 1; }));
 	layout->addWidget(label);
 
 	auto *tree = new QTreeWidget(&dialog);
-	tree->setHeaderLabels({ column, tr("License"), tr("Status") });
+	tree->setHeaderLabels({ tr("Plugin"), tr("License"), tr("Status") });
 	for (size_t i = 0; i < plugins.size(); i++)
 	{
-		auto *top = new QTreeWidgetItem(tree, { QString::fromUtf8(plugins[i].name) });
-		top->setData(0, Qt::UserRole, int(i));
-		for (auto &r : plugins[i].resources)
+		auto &resources = plugins[i].resources;
+		bool ready = std::all_of(resources.begin(), resources.end(), installed);
+		auto *top = new QTreeWidgetItem(tree, { QString::fromUtf8(plugins[i].name), QString(), ready ? tr("Installed") : QString() });
+		auto font = top->font(0);
+		font.setBold(true);
+		top->setFont(0, font);
+		// The resources show what the plugin contains: they cannot be selected, since they are installed together.
+		for (auto &r : resources)
 		{
-			auto *item = new QTreeWidgetItem(top, { QString::fromUtf8(r.name), QString::fromUtf8(r.license), status(r.id) });
-			item->setData(0, Qt::UserRole, int(i));
-			item->setData(0, Qt::UserRole + 1, QString::fromUtf8(r.id));
+			auto *item = new QTreeWidgetItem(top, { QString::fromUtf8(r.name), QString::fromUtf8(r.license) });
+			item->setFlags(Qt::ItemIsEnabled);
 		}
 	}
 	tree->expandAll();
@@ -136,28 +140,31 @@ QString download_plugin_resource(QWidget *parent, const QString &title, const QS
 	tree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
 	tree->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
 	tree->header()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
-	if (auto *top = tree->topLevelItem(0)) tree->setCurrentItem(top->child(0));
+	tree->setCurrentItem(tree->topLevelItem(0));
+	// Clicking one of its resources selects the plugin.
+	QObject::connect(tree, &QTreeWidget::itemClicked, &dialog, [tree](QTreeWidgetItem *item) {
+		if (item->parent()) tree->setCurrentItem(item->parent());
+	});
 	layout->addWidget(tree, 1);
 
 	auto *buttons = new QDialogButtonBox(QDialogButtonBox::Cancel, &dialog);
 	auto *install = buttons->addButton(tr("Download"), QDialogButtonBox::AcceptRole);
 	layout->addWidget(buttons);
+	const PublishedPlugin *chosen = nullptr;
 	QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
 	QObject::connect(install, &QPushButton::clicked, &dialog, [&]() {
 		auto *item = tree->currentItem();
+		if (item && item->parent()) item = item->parent(); // reached with the keyboard
 		if (!item)
 			return;
-		auto &plugin = plugins[size_t(item->data(0, Qt::UserRole).toInt())];
+		auto &plugin = plugins[size_t(tree->indexOfTopLevelItem(item))];
 		if (updater->installPublished(QString::fromLatin1(plugin.repository), title, &dialog))
+		{
+			chosen = &plugin;
 			dialog.accept();
+		}
 	});
-	if (dialog.exec() != QDialog::Accepted)
-		return {};
-
-	// The resource that was selected, or the first one of the plugin.
-	auto *item = tree->currentItem();
-	if (item->childCount() > 0) item = item->child(0);
-	return item->data(0, Qt::UserRole + 1).toString();
+	return dialog.exec() == QDialog::Accepted ? chosen : nullptr;
 }
 
 } // namespace phonometrica

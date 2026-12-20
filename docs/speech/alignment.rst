@@ -59,7 +59,7 @@ words instead of phonemic ones in the new layer, select the orthographic layer i
 Dictionaries
 ~~~~~~~~~~~~
 
-The list **Dictionary** contains the dictionaries that are installed. To add some, click **Download...** and select one of them. The following dictionaries are currently available:
+The list **Dictionary** contains the dictionaries that are installed. To :ref:`install some <install-resources>`, click **Download...**, select a plugin and click **Download**: all its dictionaries are then added to the list. The plugin **French lexicons** contains the following ones:
 
 .. list-table::
    :header-rows: 1
@@ -76,7 +76,7 @@ The list **Dictionary** contains the dictionaries that are installed. To add som
      - The same words with the *loi de position*, final schwas and nasal appendices
 
 When you select one of them, its language and its :ref:`phone map <alignment-phone-map>` are selected as well. The link **License and citation** displays its license and the references that you should cite if you use it in a publication.
-These dictionaries are contained in :ref:`plugins <page-plugins>`: they are updated and uninstalled in the same way, and you can :ref:`distribute your own <plugin-dictionaries>`.
+These dictionaries are contained in :ref:`plugins <page-plugins>`: they are updated and uninstalled in the same way, and you can :ref:`create your own <create-dictionary>`.
 
 To use a file instead, click **Browse...**. A dictionary is a text file in the format of the Montreal Forced Aligner (MFA). Each line contains a word and its phonemes in IPA, separated by spaces. A word with several pronunciations has several lines:
 

@@ -39,6 +39,10 @@ Writes to --out:
                     the six treebank files), wordpiece.tsv (WordPiece ids from Hugging Face for every distinct token
                     and hard cases), and one .tsv per evaluation set with gold tokens and labels
 
+Other French treebanks in the CoNLL-U format can be added with --treebank NAME=PREFIX: their files are
+PREFIX-ud-train.conllu, PREFIX-ud-dev.conllu and PREFIX-ud-test.conllu (relative to --data), and NAME:train etc. can be
+given to --train and --eval. Files that are not used may be missing.
+
 With --rules-only, derives the tokenisation rules, runs the round-trip test in Python and writes the test files,
 without training.
 """
@@ -401,10 +405,14 @@ def read_conllu(path):
     return sentences
 
 
-def load_split(data, spec):
+def split_path(data, spec):
     tb, split = spec.split(":")
     path = TREEBANKS.get(tb) or FALLBACK_TREEBANKS[tb]
-    return read_conllu(os.path.join(os.path.expanduser(data), "%s-ud-%s.conllu" % (path, split)))
+    return os.path.join(os.path.expanduser(data), "%s-ud-%s.conllu" % (os.path.expanduser(path), split))
+
+
+def load_split(data, spec):
+    return read_conllu(split_path(data, spec))
 
 
 def streams(sentences, prefix=""):
@@ -754,6 +762,8 @@ def main():
     ap.add_argument("--data", required=True,
                     help="folder with rhapsodie/, parisstories/ and, for --fallback, gsd/ (UD CoNLL-U files)")
     ap.add_argument("--out", required=True)
+    ap.add_argument("--treebank", action="append", default=[], metavar="NAME=PREFIX",
+                    help="another treebank: PREFIX-ud-train.conllu, -dev and -test, relative to --data")
     ap.add_argument("--train", nargs="+", default=["rhap:train", "ps:train"])
     ap.add_argument("--eval", nargs="*", default=["rhap:dev", "rhap:test", "ps:dev", "ps:test"])
     ap.add_argument("--model", default="almanach/camembertv2-base")
@@ -788,7 +798,22 @@ def main():
         logf.flush()
 
     log("=== %s %s" % (time.strftime("%Y-%m-%d %H:%M:%S"), " ".join(sys.argv[1:])))
+    for item in args.treebank:
+        name, sep, prefix = item.partition("=")
+        if not sep or not re.match(r"^\w+$", name) or name in TREEBANKS or name in FALLBACK_TREEBANKS:
+            raise SystemExit("--treebank %s: expected NAME=PREFIX, with a new name" % item)
+        TREEBANKS[name] = prefix
+        TREEBANK_NAMES[name] = os.path.basename(prefix)
     all_specs = ["%s:%s" % (tb, sp) for tb in TREEBANKS for sp in ("train", "dev", "test")]
+    missing = [spec for spec in all_specs if not os.path.exists(split_path(data, spec))]
+    for spec in args.train + args.eval:
+        if spec not in all_specs:
+            raise SystemExit("unknown treebank or split: %s" % spec)
+        if spec in missing:
+            raise SystemExit("file not found: %s" % split_path(data, spec))
+    if missing:
+        log("files not found, left out: %s" % ", ".join(missing))
+    all_specs = [spec for spec in all_specs if spec not in missing]
     loaded = {spec: load_split(data, spec) for spec in all_specs}
 
     # Tokenisation rules: from train and dev (never from the test sets); round trip on all six files.

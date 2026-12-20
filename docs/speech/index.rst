@@ -55,4 +55,4 @@ The menu **Speech** applies to the whole project: choose the sound or the annota
 - in a sound or annotation view, use the menu **…** of the toolbar for the commands that apply to a sound;
 - in an annotation view, use **Manage layers** for the commands that apply to a layer.
 
-All the tools work on your computer: your recordings and annotations are never sent over the network. An Internet connection is only necessary to download the models, once.
+All the tools work on your computer: your recordings and annotations are never sent over the network. An Internet connection is only necessary to download the models and the dictionaries, once: see :ref:`dictionaries-and-models`.

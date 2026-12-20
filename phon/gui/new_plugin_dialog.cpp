@@ -102,12 +102,13 @@ NewPluginDialog::NewPluginDialog(PluginBuilder &builder, const String &plugin_di
 	m_documentation->setToolTip(tr("Documentation/help.md, with a command that opens it"));
 	m_documentation->setChecked(true);
 	m_protocols = new QCheckBox(tr("Folder for coding protocols"), this);
+	m_dictionaries = new QCheckBox(tr("Folder for pronunciation dictionaries"), this);
 	m_resources = new QCheckBox(tr("Folder for other files (resources)"), this);
 	m_initialize = new QCheckBox(tr("Script executed when the plugin is loaded"), this);
 	m_initialize->setToolTip(tr("initialize.phon: variables shared by the scripts, reactions to events"));
 	auto *content = new QLabel(tr("In addition to the description, the read me file and an example script:"), this);
 	layout->addWidget(content);
-	for (auto *box : { m_documentation, m_protocols, m_resources, m_initialize })
+	for (auto *box : { m_documentation, m_protocols, m_dictionaries, m_resources, m_initialize })
 		layout->addWidget(box);
 
 	m_message = new QLabel(this);
@@ -197,6 +198,7 @@ void NewPluginDialog::accept()
 	plugin.repository = pstr(m_repository->text().trimmed());
 	plugin.documentation = m_documentation->isChecked();
 	plugin.protocols = m_protocols->isChecked();
+	plugin.dictionaries = m_dictionaries->isChecked();
 	plugin.resources = m_resources->isChecked();
 	plugin.initialize = m_initialize->isChecked();
 	try

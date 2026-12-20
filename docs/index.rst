@@ -57,6 +57,7 @@ please :ref:`cite it <how-to-cite>`.
    speech/alignment
    speech/tagging
    speech/anonymization
+   speech/resources
 
 .. toctree::
    :caption: Queries and data

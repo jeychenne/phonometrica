@@ -9,7 +9,7 @@ all the forms of a verb. The model was trained on spontaneous speech, so it can 
 1. In an annotation, choose ``Manage layers > Tag parts of speech...``. To process several annotations, choose ``Speech > Tag transcriptions...``, or select them in the file manager and use their context
    menu.
 2. Select the **layer to tag**, which must contain an orthographic transcription.
-3. The first time, click **Download...** next to the :ref:`model <tagging-models>`, and select **French (spoken)**.
+3. The first time, click **Download...** next to **Model**, select **French tagger** and click **Download** (225 MB). See :ref:`install-resources` for the other methods.
 4. Choose the information that you need, and click **Tag**.
 
 .. screenshot:: tag
@@ -151,7 +151,7 @@ The list **Model** contains the models that are installed. One model is currentl
      - Parts of speech, lemmas and morphological features for spontaneous speech (225 MB)
 
 The link **License and citation** displays the license of the selected model and the references that you should cite if you use it in a publication. The models are described by :ref:`plugins <page-plugins>`, which are updated and uninstalled in the same way as the others, and you
-can :ref:`distribute your own <plugin-models>`. Uninstalling such a plugin does not delete the file of the model, which is stored in the :ref:`folder Models <alignment-model>`. To use another file in the same format, click **Browse...**.
+can :ref:`create your own <create-tagging-model>`. Uninstalling such a plugin does not delete the file of the model, which is stored in the :ref:`folder Models <alignment-model>`. To use another file in the same format, click **Browse...**.
 
 The French model is based on `CamemBERTv2 <https://huggingface.co/almanach/camembertv2-base>`_ (Antoun et al. 2024). We trained it on two corpora of spoken French from Universal Dependencies, `Rhapsodie
 <https://universaldependencies.org/treebanks/fr_rhapsodie/>`_ and `ParisStories <https://universaldependencies.org/treebanks/fr_parisstories/>`_ (about 51,000 words). The words of the written corpus `GSD

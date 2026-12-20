@@ -248,6 +248,7 @@ String PluginBuilder::create(const Template &plugin, const String &parent) const
 		fs::create_directory(folder / "Scripts");
 		write("Scripts/example.phon", String(EXAMPLE_SCRIPT));
 		if (plugin.protocols) fs::create_directory(folder / "Protocols");
+		if (plugin.dictionaries) fs::create_directory(folder / "Dictionaries");
 		if (plugin.resources) fs::create_directory(folder / "Resources");
 		if (plugin.initialize) write("initialize.phon", String(INITIALIZE_SCRIPT));
 		if (plugin.documentation)

@@ -4,6 +4,9 @@
 version = "1.0.0"
 date = "December 2026"
 
+# The main changes, at the end of the sentence "Phonometrica <version> (<date>) brings ..." on the front page.
+highlights = "a redesigned interface, faster sound and annotation views, and plugins that can be installed from GitHub"
+
 # The installers are not signed: the download page explains what to do at the first launch.
 signed = false
 

@@ -67,6 +67,7 @@ private:
 	QLineEdit *m_location = nullptr;
 	QCheckBox *m_protocols = nullptr;
 	QCheckBox *m_documentation = nullptr;
+	QCheckBox *m_dictionaries = nullptr;
 	QCheckBox *m_resources = nullptr;
 	QCheckBox *m_initialize = nullptr;
 	QLabel *m_message = nullptr;

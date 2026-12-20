@@ -7,6 +7,7 @@
 # dictionaries have the same names as the real ones. In the dialog "Phonetize transcriptions", the Southern French
 # dictionary is downloaded, which selects it and its language, then an annotation is phonetized with it and saved. The
 # dialog is then opened again, to see that the dictionary is still selected and that "Align transcriptions" has it too.
+# Finally, the plugin is uninstalled.
 
 set -eu
 
@@ -87,9 +88,9 @@ type Layer to convert:=transcription
 click Download...
 wait 800
 shot dialog=$SHOTS/download.png
-select French (Southern)
 click Download
 wait 2500
+choose dictionaryCombo=French (Southern)
 shot dialog=$SHOTS/phonetize.png
 click Save the annotations that are not open
 click Phonetize
@@ -104,6 +105,19 @@ wait 1000
 shot dialog=$SHOTS/align.png
 exit
 EOT
+cat > "$WORK/steps3.txt" <<EOT
+wait 1500
+action Uninstall plugin...
+wait 800
+shot dialog=$SHOTS/uninstall.png
+click Uninstall
+wait 800
+shot dialog=$SHOTS/uninstall-confirm.png
+click Uninstall
+wait 800
+shot dialog=$SHOTS/uninstall-empty.png
+exit
+EOT
 
 run_app() { # run_app <output file> <steps>
     HOME="$WORK/home" XDG_CONFIG_HOME="$CONF" XDG_DATA_HOME="$WORK/home/.local/share" QT_QPA_PLATFORM=offscreen \
@@ -112,6 +126,9 @@ run_app() { # run_app <output file> <steps>
 }
 run_app "$WORK/out1.txt" "$WORK/steps1.txt"
 run_app "$WORK/out2.txt" "$WORK/steps2.txt"
+mkdir -p "$CONF/phonometrica/Plugins/mine"
+echo '{ "name": "My tools", "version": "0.1" }' > "$CONF/phonometrica/Plugins/mine/description.phon"
+run_app "$WORK/out3.txt" "$WORK/steps3.txt"
 
 fails=0
 check() { # check <description> <file> <fixed string>
@@ -128,7 +145,13 @@ check "the downloaded dictionary is selected" "$SETTINGS" "french-lexicons/Dicti
 check "so is its phone map, for the alignment" "$SETTINGS" "Dictionaries/b/southern.phonemap"
 check "so is its language" "$SETTINGS" "language=fr-be"
 check "the transcription is phonetized with it" "$WORK/data/sample.TextGrid" "ʁɔzə"
-if grep -h '^\[steps\]' "$WORK/out1.txt" "$WORK/out2.txt"; then
+if [ ! -d "$CONF/phonometrica/Plugins/french-lexicons" ] && [ -d "$CONF/phonometrica/Plugins/mine" ]; then
+    echo "PASS the selected plugin, and no other, is uninstalled"
+else
+    echo "FAIL the selected plugin, and no other, is uninstalled"
+    fails=$((fails + 1))
+fi
+if grep -h '^\[steps\]' "$WORK/out1.txt" "$WORK/out2.txt" "$WORK/out3.txt"; then
     echo "FAIL every step finds its target"
     fails=$((fails + 1))
 fi

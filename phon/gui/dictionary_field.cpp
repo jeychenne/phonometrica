@@ -19,6 +19,7 @@
  *                                                                                                                     *
  **********************************************************************************************************************/
 
+#include <algorithm>
 #include <QComboBox>
 #include <QDesktopServices>
 #include <QDir>
@@ -210,24 +211,29 @@ void DictionaryField::showDetails()
 
 void DictionaryField::download()
 {
-	auto id = download_plugin_resource(this, tr("Download dictionaries"), tr("Dictionary"), published_plugins(), [this](const char *id) {
-		for (auto &d : m_installed)
-			if (Plugin::same_id(d.info.id, String(id))) return tr("Installed");
-		return QString();
-	}).toUtf8();
-	if (id.isEmpty())
+	auto *plugin = download_published_plugin(this, tr("Download dictionaries"), tr("Choose a plugin. All its dictionaries are installed together."),
+		published_plugins(), [this](const PublishedResource &r) {
+			return std::any_of(m_installed.begin(), m_installed.end(), [&](auto &d) { return Plugin::same_id(d.info.id, String(r.id)); });
+		});
+	if (!plugin)
 		return;
 
-	// The plugin may have been installed or updated: list its dictionaries, then select the one that was chosen.
+	// List the dictionaries again. Keep the current one if it belongs to this plugin, otherwise choose the first one.
 	fill(path());
-	for (auto &d : m_installed)
+	const InstalledDictionary *first = nullptr;
+	for (auto &r : plugin->resources)
 	{
-		if (Plugin::same_id(d.info.id, String(id.constData())))
+		for (auto &d : m_installed)
 		{
-			fill(qstr(d.path));
-			emit changed();
-			return;
+			if (!Plugin::same_id(d.info.id, String(r.id))) continue;
+			if (&d == current()) return;
+			if (!first) first = &d;
 		}
+	}
+	if (first)
+	{
+		fill(qstr(first->path));
+		emit changed();
 	}
 }
 

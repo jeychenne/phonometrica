@@ -26,7 +26,7 @@ Release notes
 
 - **Improved research notes** Research notes are now written in Markdown, and can therefore be edited in any text editor.
 
-- **Improved plugins.** Install plugins from GitHub and get their updates, or create your own with the new plugin builder. Help pages are now in Markdown (like research notes) instead of HTML. See :ref:`page-plugins`.
+- **Improved plugins.** Install plugins from GitHub and get their updates, or create your own with the new plugin builder. Plugins can now also contain pronunciation dictionaries and models for part-of-speech tagging, which you can download directly from the speech tools (see :ref:`dictionaries-and-models`). Help pages are now in Markdown (like research notes) instead of HTML. See :ref:`page-plugins`.
 
 - **Safer projects and a more reliable workflow.** Automatic recovery of unsaved work after a crash, safer file saving, recovery of missing project files.
 

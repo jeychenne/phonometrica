@@ -42,6 +42,7 @@ public:
 		String repository;  // may be empty
 		bool protocols = false;     // an empty Protocols folder
 		bool documentation = false; // Documentation/help.md, with its action
+		bool dictionaries = false;  // an empty Dictionaries folder
 		bool resources = false;     // an empty Resources folder
 		bool initialize = false;    // an initialize.phon
 	};
