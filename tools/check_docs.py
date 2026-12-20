@@ -4,6 +4,7 @@ Checks the manual (docs/) against the application, and some rules of its style:
 
 - every page and section that a Help button opens exists;
 - no note, warning or tip has more than 60 words: what is longer belongs in the text;
+- no title starts with a question word ("What...", "How..."): titles are noun phrases;
 - every image has a text for readers who cannot see it;
 - only the release notes speak of earlier versions.
 
@@ -20,6 +21,8 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 DOCS = ROOT / 'docs'
 NOTE_WORDS = 60
 HISTORY = re.compile(r'(earlier|previous|older)\s+versions?\s+of\s+Phonometrica|(?<!Praat \()\b(since|before)\s+version\s+\d|the\s+(old|new)\s+engine|\(The old|used\s+to\s+be\b', re.I)
+
+QUESTION = re.compile(r'(What|Why|How|When|Where|Which|Who)\b')
 
 
 def help_targets():
@@ -70,6 +73,25 @@ def check_images():
                     yield f"{path.relative_to(ROOT)}:{i + 1}: an image without :alt:"
 
 
+def titles(lines):
+    """(line number, text) of the section titles, of the bold words that open a paragraph, and of the table headers."""
+    header = False
+    for i, line in enumerate(lines):
+        if line.strip() and re.fullmatch(r'([=~^"*+-])\1{3,}', lines[i + 1] if i + 1 < len(lines) else ''):
+            yield i + 1, line
+        elif m := re.match(r'\s*(?:[-*] )*\*\*(.+)', line):
+            yield i + 1, m[1]
+        if re.match(r'\s*\.\. list-table::', line):
+            header = None   # its first row comes next
+        elif m := re.match(r'\s*(\* )?- (.*)', line):
+            if m[1]:
+                header = header is None
+            if header:
+                yield i + 1, m[2]
+        elif line and not line[0].isspace():
+            header = False
+
+
 def check_text():
     for path in sorted(DOCS.rglob('*.rst')):
         if '_build' in path.parts or path.name == 'release-notes.rst':
@@ -78,13 +100,23 @@ def check_text():
         for line, kind, words in notes(lines):
             if words > NOTE_WORDS:
                 yield f'{name}:{line}: {kind} of {words} words (at most {NOTE_WORDS})'
+        for line, title in titles(lines):
+            if QUESTION.match(title):
+                yield f'{name}:{line}: a title that starts with a question word: {title}'
         text = '\n'.join(lines)
         for m in HISTORY.finditer(text):
             yield f'{name}:{text.count(chr(10), 0, m.start()) + 1}: speaks of an earlier version: {" ".join(m[0].split())}'
 
 
+def check_website():
+    for path in sorted((ROOT / 'website' / 'pages').glob('*.html')):
+        for m in re.finditer(r'<h\d[^>]*>\s*([^<]*)', path.read_text(encoding='utf-8')):
+            if QUESTION.match(m[1]):
+                yield f'{path.relative_to(ROOT)}: a title that starts with a question word: {m[1]}'
+
+
 def check(built):
-    return [*check_help(built), *check_images(), *check_text()]
+    return [*check_website(), *check_help(built), *check_images(), *check_text()]
 
 
 if __name__ == '__main__':

@@ -54,6 +54,8 @@ References
   linear mixed effects models. *Journal of Statistical Software*, 82(13), 1–26.
 - Lange, K.L., Little, R.J.A. & Taylor, J.M.G. (1989). Robust statistical modeling using
   the *t* distribution. *Journal of the American Statistical Association*, 84(408), 881–896.
+- Liu, D.C. & Nocedal, J. (1989). On the limited memory BFGS method for large scale optimization.
+  *Mathematical Programming*, 45, 503–528.
 - Loader, C. (2000). Fast and accurate computation of binomial probabilities. Technical report,
   Bell Laboratories.
 - Lenth, R.V. (2016). Least-squares means: the R package lsmeans.

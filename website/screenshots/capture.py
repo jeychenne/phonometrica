@@ -62,7 +62,8 @@ def capture(app, base, name, theme):
     # A copy of the project's small files, so that scenes do not change them for one another.
     work = home / 'Seoul'
     work.mkdir()
-    (work / 'Corpus').symlink_to(base / 'Corpus')
+    if scene.get('corpus', True):
+        (work / 'Corpus').symlink_to(base / 'Corpus')
     for file in base.iterdir():
         if file.is_file() and file.suffix != '.csv' or file.name == 'Long vowels.csv':
             text = file.read_text(encoding='utf-8')
@@ -81,7 +82,7 @@ def capture(app, base, name, theme):
         scripts.mkdir(parents=True)
         (scripts / 'scene.phon').write_text(fill(scene['script']), encoding='utf-8')
     else:
-        command.append(str(work / 'Seoul vowels.phon-project'))
+        command.append(str(work / scene.get('project', 'Seoul vowels.phon-project')))
         if 'run' in scene:
             (work / 'Scene.phon').write_text(fill(scene['run']), encoding='utf-8')
             env['PHON_GUI_OPEN'] = str(work / 'Scene.phon')

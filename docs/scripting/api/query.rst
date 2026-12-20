@@ -139,8 +139,8 @@ Key                     Value
 ``duration_in_ms``      Durations in milliseconds rather than seconds (``false`` by default).
 ======================  ==========================================================================================
 
-Where acoustic queries measure
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Measurement points
+~~~~~~~~~~~~~~~~~~
 
 Formant, pitch, intensity and spectral moment queries measure each match at one or more points:
 

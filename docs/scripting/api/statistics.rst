@@ -138,7 +138,7 @@ of its factor and describes the differences from the complete curve (see *Differ
 of the factor *g*, mgcv's factor-smooth interaction), ``s(x, g, bs=fs)`` (mgcv's
 ``s(x, g, bs = "fs", m = 1)``, thin plate, with a random intercept; not mgcv's default, ``m = 2``, which
 is refused) or ``s(x, g, bs=fs, xt=cr)`` (mgcv's ``xt = "cr"``, cubic), has no unpenalized part and combines with ``x``, ``g`` and ``s(x)`` (see *Random
-smooths*, which says which to use when). See *How a formula is read* in the
+smooths*, which says which to use when). See *Interpretation of formulas* in the
 chapter on statistical analysis for the rules. A frequentist model without random effects whose
 response has no finite maximum-likelihood estimate at all raises an error too: a
 binomial response with a single outcome, or counts (Poisson, negative binomial) that are all 0;
@@ -849,7 +849,7 @@ Three tests are performed:
 * With too many estimated coefficients for the number of observations (*p*/√\ *n* above 3 for the uniformity and
   outlier tests, fewer than 5 observations per coefficient for the dispersion test; *p* counts the coefficients the
   simulations do not redraw), a test is printed with the note "Too many estimated coefficients (*p*) for the number
-  of observations (*n*) for this test to be reliable" and no verdict (see :ref:`stat-scaled-residuals`).
+  of observations (*n*) for this test to be reliable" and no verdict (see :ref:`technical-scaled-residuals`).
 * **Outlier test**: counts the scaled residuals below 1/(*m* + 1) or above *m*/(*m* + 1), *m* the number of
   simulations (for a continuous response, the observations that lie below or above all their simulated values; for
   counts and 0/1 responses, randomized residuals that fall in those tails), and says whether there are more or fewer

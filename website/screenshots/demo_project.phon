@@ -91,4 +91,16 @@ phon.project.add_file(base & "/Vowel lengths.phon")
 phon.project.add_file(base & "/Schwa.phon-protocol")
 
 phon.project.save(base & "/Seoul vowels.phon-project")
+
+# For the page on diagnostics: two models of vowel duration. They are saved in a second project, so that the other
+# pictures do not list them.
+var dur = filter(all, "'Duration (ms)' > 0", label = "Vowel durations")
+recode(dur, "Target", {"aa": "a", "ee": "ɛ", "ii": "i", "oo": "o", "uu": "u", "vv": "ʌ", "xx": "ɯ"}, "Vowel")
+rename_column(dur, "Duration (ms)", "Duration")
+transform(dur, "log(x)", "Duration", "LogDuration")
+save(dur, base & "/Vowel durations.phon-conc")
+var d1 = fit("Duration ~ Vowel + (1|Speaker)", dur)
+var d2 = fit("LogDuration ~ Vowel + (1|Speaker)", dur)
+create_analysis(dur, [d1, d2], base & "/Vowel duration.phon-analysis")
+phon.project.save(base & "/Seoul durations.phon-project")
 print("done")

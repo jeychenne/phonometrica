@@ -216,8 +216,8 @@ its name, and it may be a system plugin or a user plugin:
 
 ``phon.get_version()`` returns the version of Phonometrica.
 
-What plugins can rely on
-------------------------
+Compatibility between versions
+------------------------------
 
 Within a major version of Phonometrica (1.x), the following stay compatible: a plugin written for 1.0 keeps working
 in later 1.x versions.

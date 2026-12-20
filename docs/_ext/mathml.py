@@ -6,7 +6,9 @@ internet, as they do with Sphinx's default renderer (MathJax). The conversion is
 docs/_static/fonts/STIXTwoMath.woff2 (see manual.css).
 """
 
+import html
 import re
+import xml.etree.ElementTree as ET
 
 from docutils import nodes
 from sphinx.errors import ExtensionError
@@ -24,13 +26,34 @@ ACCENT = re.compile(r'\\(hat|bar|tilde|overline|widehat)\s*(\{(?:[^{}]|\{[^{}]*\
 # \frac12 and \tfrac12
 SHORT_FRACTION = re.compile(r'\\(t|d)?frac\s*(\d)\s*(\d)')
 
+ACCENT_SIGNS = set('ˆ^ˉ¯˜~‾_')
+MATHML = 'http://www.w3.org/1998/Math/MathML'
+ET.register_namespace('', MATHML)
+
+
+def fix_indices(math):
+    """docutils puts the index of \\hat\\mu_i under the letter: put it beside the letter and its accent."""
+    # XML does not know the named characters of HTML, such as &ApplyFunction; after \\log.
+    math = re.sub(r'&(?!amp;|lt;|gt;|quot;|apos;|#)\w+;', lambda m: html.unescape(m[0]), math)
+    root = ET.fromstring(math)
+    for e in root.iter(f'{{{MATHML}}}munderover'):
+        base, index, accent = e
+        if (accent.text or '').strip() in ACCENT_SIGNS and accent.tag.endswith('}mo'):
+            for child in (base, index, accent):
+                e.remove(child)
+            e.tag = f'{{{MATHML}}}msub'
+            cover = ET.SubElement(e, f'{{{MATHML}}}mover')
+            cover.extend([base, accent])
+            e.append(index)
+    return ET.tostring(root, encoding='unicode')
+
 
 def convert(tex, block):
-    # docutils sets the index of \hat\mu_i under the accented letter: brace the letter and its accent.
+    # Brace a letter and its accent.
     tex = ACCENT.sub(lambda m: '{\\' + m[1] + (m[2] if m[2][0] == '{' else '{' + m[2] + '}') + '}', tex)
     # docutils reads \frac12 as 12 over what follows.
     tex = SHORT_FRACTION.sub(lambda m: rf"\{m[1] or ''}frac{{{m[2]}}}{{{m[3]}}}", tex)
-    return tex2mathml(tex, as_block=block)
+    return fix_indices(tex2mathml(tex, as_block=block))
 
 
 def render(node, block):

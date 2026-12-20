@@ -132,7 +132,7 @@ is who in each file, all the more in free conversations, where the interviewer m
 much as the person interviewed. Numbers do not refer to the same people from one file to the
 next.
 
-**Where it goes wrong.** Most errors come from:
+**Frequent errors.** Most errors come from:
 
 - overlapping speech: when two people speak at the same time, the stretch is given to one of
   them only, together with the words recognised in it;
@@ -145,7 +145,7 @@ next.
 Review the speaker layers as you review the text: move the anchors between speakers when
 needed, and move words that ended up in the wrong layer.
 
-**How well it works.** On 61 conversations of the PFC corpus (*Phonologie du français
+**Accuracy.** On 61 conversations of the PFC corpus (*Phonologie du français
 contemporain*), about 12 hours with 2 to 4 speakers each, about 1 % of the speech time was
 given to the wrong speaker, leaving out overlapping speech and the quarter of a second around
 each change of speaker: 0.7 % with 2 speakers, 1.6 % with 3 and 2.7 % with 4. 98.5 % of

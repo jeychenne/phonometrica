@@ -1,58 +1,54 @@
 Installation
-------------
+============
+
+Phonometrica is available for Windows, macOS and Linux. The installers can be found on the `download page
+<https://www.phonometrica-ling.org/download.html>`_.
 
 Windows
-~~~~~~~
+-------
 
-On Windows, Phonometrica is provided as a self-contained installer file.
-Simply double-click on ``setup_phonometrica.exe`` and follow the instructions.
+Double-click ``setup_phonometrica.exe`` and follow the instructions. Phonometrica is then available in the Start menu.
 
-The procedure will install Phonometrica in your ``Program Files`` directory
-and will create a shortcut in the start menu (and optionally on the
-desktop).
-
+Since the installer is not signed, Windows may display a message saying that it protected your PC. In this case, click **More info**,
+then **Run anyway**.
 
 macOS
-~~~~~
+-----
 
-On macOS, Phonometrica is provided as a standard DMG image disk. Mount the
-image by double-clicking on it and drag ``Phonometrica`` into
-your ``Applications`` folder. If you want Phonometrica to be able to interact
-with Praat, you will need to install Praat in the ``Applications`` folder
-as well.
+Phonometrica requires macOS 11 (Big Sur) or later. There are two versions, one for Macs with an Apple processor (M1 or later), and one
+for Macs with an Intel processor. Open the disk image and drag **Phonometrica** to the **Applications** folder.
 
-macOS 11 (Big Sur) or later is required.
+Since the application is not signed, macOS may refuse to open it the first time. In this case, open **System Settings**, choose
+**Privacy & Security** and click **Open Anyway**.
 
+Linux
+-----
 
-Linux (Ubuntu/Mint)
-~~~~~~~~~~~~~~~~~~~
-
-The official package is provided for Ubuntu 26.04 and Linux Mint 27, on 64-bit Intel and AMD processors. On other
-distributions, Phonometrica can be built from source (see below). Assuming the ``.deb`` package is in your
-``Downloads`` directory, you should be able to install it with the following command:
+The package is intended for Ubuntu 26.04 and Linux Mint 27, on computers with a 64-bit Intel or AMD processor. Open a terminal in the
+folder that contains the file and type the following command, replacing the version number if necessary:
 
 .. code:: bash
 
-    sudo apt install ~/Downloads/phonometrica-X.X.X.deb
+    sudo apt install ./phonometrica_1.0.0_amd64.deb
 
-replacing ``X.X.X`` with the correct version number.
+On other distributions, Phonometrica must be built from source.
 
+Optional components
+-------------------
+
+- **Praat.** If Praat is installed, sounds and annotations can be opened in it directly from Phonometrica (see
+  :ref:`praat-integration`).
+- **Speech models.** The models used for transcription, alignment and other speech tools are not included in the installer. They are
+  downloaded the first time that you need them (see :doc:`../speech/index`).
 
 Building from source
-~~~~~~~~~~~~~~~~~~~~
+--------------------
 
-Phonometrica is written in C++ (C++20) and uses Qt 6 for its graphical interface. To build from source,
-you need:
+The source code is available on `GitHub <https://github.com/jeychenne/phonometrica>`_. The following components are required:
 
-- A C++20-compliant compiler (GCC 11+, Clang 14+, or MSVC 2022+)
-- CMake 3.20 or later
-- Qt 6.5 or later on Windows and Linux; Qt 6.11 or later on macOS (required for current Xcode SDKs).
-  The Widgets, Svg, PrintSupport, and Network modules are needed.
-- QScintilla built against your Qt 6 installation
-- Boost.Math headers (header-only; install via your system package manager or Boost release)
-- libsndfile
+- a compiler that supports C++20 (GCC 11, Clang 14, Visual Studio 2022, or later) and CMake 3.20 or later;
+- Qt 6.5 or later (6.11 on macOS), with the modules Widgets, Svg, PrintSupport and Network;
+- QScintilla, built with the same version of Qt;
+- the headers of Boost.Math, and libsndfile.
 
-All other dependencies (Eigen, PCRE2, pocketfft, CppAD, LBFGSpp, etc.) are bundled
-in the source tree. See the ``BUILD.md`` file in the repository for detailed instructions.
-
-The source code is available at https://github.com/jeychenne/phonometrica.
+The other dependencies are included in the source code. The file ``BUILD.md`` contains detailed instructions for each system.

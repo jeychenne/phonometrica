@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% set title = "How to cite" %}
+{% set title = "Citation" %}
 
 {% macro reference(id, bibtex) %}
 <details class="bibtex"><summary>BibTeX</summary><pre id="{{ id }}">{{ bibtex }}</pre><button class="btn secondary copy" type="button" data-copy="{{ id }}" hidden>Copy</button></details>
@@ -7,7 +7,7 @@
 
 {% block main %}
 <div class="page-intro">
-  <h1>How to cite Phonometrica</h1>
+  <h1>Citing Phonometrica</h1>
   <p>If you use Phonometrica in your work, please cite the following chapter. The version number helps others reproduce
     your results: mention it in your text, for instance “Phonometrica {{ release.version }}”.</p>
 </div>

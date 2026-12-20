@@ -182,8 +182,8 @@ always use the Praat tracker with a time step of 0.01 s: with another method, th
 costs, and may disagree with the displayed contour.
 
 
-How to use sound views
-----------------------
+Using sound views
+-----------------
 
 
 Playing a sound
@@ -587,8 +587,8 @@ instance, or the ringing of a sharp filter), and so can raising the level. If th
 Phonometrica tells you how many were affected. When the source is a 32-bit floating-point WAV file and the output is
 WAV, the output keeps these samples instead.
 
-How the filters work
-^^^^^^^^^^^^^^^^^^^^
+Filter design
+^^^^^^^^^^^^^
 
 The filters are linear-phase FIR (finite impulse response) filters designed with the Kaiser window method
 [OPP2010]_: the number of taps and the shape of the window follow from the transition width and the attenuation.

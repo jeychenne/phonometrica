@@ -1,7 +1,7 @@
 .. _how-to-cite:
 
-How to cite
-===========
+Citation
+========
 
 To cite Phonometrica, please use the following reference [EYC2025]_:
 

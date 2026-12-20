@@ -922,7 +922,7 @@ std::vector<ReportBlockPtr> buildModelReport(const stats::Model &m, const QStrin
 			}
 		}
 
-		QString caption = shares ? tr("Where the variation comes from, once the fixed effects are accounted for")
+		QString caption = shares ? tr("Sources of variation after accounting for the fixed effects")
 		                         : (scale.isEmpty() ? tr("Standard deviations of the random effects")
 		                                            : tr("Standard deviations of the random effects, on the %1").arg(scale));
 		blocks.push_back(std::make_unique<CardBlock>(tr("Random effects"), caption, std::move(children)));
@@ -1007,7 +1007,7 @@ void addComparisonHeading(std::vector<ReportBlockPtr> &blocks, const std::vector
 		// How the comparison was made (REML fits refitted by ML for it) and what it does not say.
 		QStringList text;
 		for (auto &note : notes) text << qs(note);
-		blocks.push_back(std::make_unique<BannerBlock>(ReportTone::Neutral, tr("How the models are compared"),
+		blocks.push_back(std::make_unique<BannerBlock>(ReportTone::Neutral, tr("Notes on the comparison"),
 		                                               text.join(QStringLiteral("\n\n"))));
 	}
 }
@@ -1138,7 +1138,7 @@ std::vector<ReportBlockPtr> buildComparisonReport(const std::vector<const stats:
 		std::vector<ReportBlockPtr> children;
 		children.push_back(std::make_unique<StepsBlock>(std::move(steps)));
 		const bool score_tests = std::any_of(result.pairs.begin(), result.pairs.end(), [](const stats::AnovaPair &p) { return p.ml_scores; });
-		blocks.push_back(std::make_unique<CardBlock>(tr("What each addition brings"),
+		blocks.push_back(std::make_unique<CardBlock>(tr("Contribution of the added terms"),
 		        score_tests ? tr("Chi-square tests between pairs of models, from the simpler to the more complex: on the ML scores "
 		                         "for models with smooth terms")
 		                    : tr("Likelihood-ratio tests between pairs of models, from the simpler to the more complex"),

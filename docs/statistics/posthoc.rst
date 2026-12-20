@@ -3,172 +3,78 @@
 Post-hoc tests
 ==============
 
-The Post-hoc tab provides estimated marginal means (EMMs) and pairwise contrasts for the
-categorical factors in the selected model. This is the standard approach for post-hoc
-analysis in linear and generalized linear models.
-
-The bar at the top of the tab has **Copy** and **Save as** menus: copy the results as tab-separated text (to paste
-into a spreadsheet), as LaTeX tables, or as an image of the report; save them as a text file, a LaTeX file, or a PNG
-image.
+The coefficients of a model only compare each level of a factor with the reference level. In order to compare all the levels with
+each other, use the **Post-hoc** tab, which provides estimated marginal means, pairwise contrasts and comparisons of slopes. The
+method is that of the R package ``emmeans`` (Lenth, 2016).
 
 .. screenshot:: stat-posthoc
    :alt: The estimated marginal mean of each vowel with its interval
 
    Estimated marginal means of the vowels.
 
-Below it, the choices read like a sentence:
+The comparison is specified at the top of the tab:
 
-- **Compare**: the categorical variable whose levels are compared.
-- **within**: a second factor, to compare the levels of the first one separately at each level of this one (e.g. the
-  vowels within each gender). Leave as "(None)" to average over the other factors. The adjustment for multiple
-  comparisons is then applied within each level of this factor: each level is a family of its own, as with a ``by``
-  factor in emmeans (the **Pairs** tile counts the pairs of all the levels).
-- **slopes of**: a numeric variable, to compare its slope at each level of the factor (emtrends mode, see below).
-  Leave as "(None)" for estimated marginal means. With a **within** factor too, the slopes are compared at each level
-  of the factor within each level of the **within** factor.
-- **Adjustment**: the method used to correct *p*-values for multiple comparisons:
+- **Compare**: the factor whose levels are compared (e.g. *Vowel*).
+- **within**: a second factor. The levels of the first factor are compared separately for each level of this factor (e.g. the
+  vowels within each sex). If you choose *(None)*, the results are averaged over the other factors.
+- **slopes of**: a numeric variable. If you choose one, the slopes of this variable are compared instead of the means.
+- **Adjustment**: the correction for multiple comparisons. *Holm* (the default) and *Bonferroni* both control the probability of
+  at least one false positive, but Holm's method is more powerful. If there is a **within** factor, the correction is applied
+  separately for each of its levels.
+- **Level**: the confidence level of the intervals (0.95 by default).
 
-  - *Holm* (default): Holm's step-down procedure. Uniformly more powerful than Bonferroni
-    while still controlling the family-wise error rate.
-  - *Bonferroni*: multiply each *p*-value by the number of tests.
-  - *None*: no adjustment (raw *p*-values).
-
-- **Level**: the confidence level of the intervals (default: 0.95).
-
-The results are shown as a report. Its heading names the comparison (e.g. *Comparisons of vowel*, with the model),
-the corresponding ``emmeans`` specification, and how many pairs differ. Tiles below it give the number of levels, the
-number of pairs, how many of them are significant, and the adjustment. If the fit carries a warning that makes its
-standard errors doubtful (a model that is not well identified by the data, separated data, a fit that did not
-converge, a standard error that could not be computed), the report repeats it above the tables; the tables are
-computed all the same.
-
-The levels come in the order Phonometrica gives them: the reference level first, then the others in the order of
-their character codes (uppercase before lowercase, IPA characters after the Latin alphabet). A contrast "a − b" is
-the mean of *a* minus the mean of *b*. R orders the levels of a factor by the rules of the language of the computer,
-so R may print the same contrast as "b − a", with the opposite sign.
+If the fit raised a warning that affects the standard errors, it is repeated above the results.
 
 .. _stat-estimated-marginal-means:
 
 Estimated marginal means
 ------------------------
 
-EMMs are predictions of the model at each level of the target factor. Other categorical
-factors in the model are balanced (equal weight across their levels), numeric covariates
-are held at their means over the rows used in the fit, and the offset, if the model has one, is held at its mean
-(as emmeans does; the caption gives its value). This ensures that the estimated means are not biased by
-unequal sample sizes or covariate imbalances.
+An estimated marginal mean is the value predicted by the model for a level of the factor, all other things being equal: the other
+factors are averaged with equal weights, and the numeric variables are set to their mean. Contrary to raw means,
+marginal means are not affected by an unbalanced design. For example, if the vowel [a] is mostly produced by women in
+the data, its raw mean F1 is too high, but its marginal mean is not.
 
-In a model with smooth terms the smooths are evaluated at the same point, as emmeans does on a ``gam``: the
-covariate of ``s(x)`` at its mean (both covariates of ``te(x, z)`` or ``ti(x, z)`` at their means), a smooth
-``s(x, by = f)`` with the curve of the level of *f* of the mean (averaged with equal weights over the levels of *f*
-when the means average over *f*), and the random-effect smooths ``s(g, bs = "re")`` left out (a typical speaker, as
-``predict()`` with ``re_smooths = "none"``). The mean of a level is then exactly ``predict()`` at that level and the
-covariate means, and the contrasts of ``y ~ a + s(x, by = a)`` are the differences between the curves of the levels
-at the mean of *x*. The slope of a covariate of a smooth (**slopes of**) is the derivative of the smooth at the mean
-of the covariate. Against mgcv and emmeans fitted by REML, the means agree to about 2e-5 relative and the slopes to
-3e-4, the difference between the smoothing parameters of the two programs; at the same smoothing parameters they
-agree to rounding. (emmeans' ``emtrends()`` uses a forward difference whose error is of the order of its step: call
-it with a small ``delta.var`` to compare.) The degrees of freedom are those of the coefficients, :math:`n -` EDF, for
-a Gaussian model.
+The table contains the mean for each level, its confidence interval and its standard error. In a logistic or Poisson model, the
+means are converted to the scale of the response (probabilities or counts). In a mixed model, they correspond to an average
+speaker, whose random effects are equal to zero. In a GAM, the smooths are evaluated at the mean of the covariates.
 
-Some conventions differ from those of emmeans, and matter when comparing results:
-
-- A numeric predictor with only two distinct values (a 0/1 code, say) is held at its mean, like any other numeric
-  predictor. emmeans puts both values in the grid and averages over them, which amounts to its value halfway between
-  the two. To compare with emmeans, call it with ``cov.keep = 0``, or code the predictor as a factor in both programs.
-- In ``y ~ a + a:b`` the grid crosses every level of *a* with every level of *b*. emmeans treats *b* as nested in *a*
-  and averages it within each level of *a*; ``nesting = NULL`` in emmeans gives Phonometrica's values.
-- A polynomial in a covariate is fitted with a computed column, since functions are not allowed in formulas (for
-  example a column ``x2`` holding the square of ``x``). The post hoc functions treat that column as a covariate of its
-  own: they hold it at its own mean (the mean of the squares, not the square of the mean), and the slopes of ``x``
-  are those of its linear term alone. Marginal means and slopes are therefore not meaningful for a covariate that
-  also enters the model through a computed column.
-
-The **Estimated marginal means** card lists, for each level of the factor (and of the **within** factor, if any):
-
-- the **mean**: the estimated marginal mean on the response scale, with its unit if the response has one;
-- its **confidence interval**, as numbers and as a bar on a common axis, so that the levels can be compared at a
-  glance;
-- its **standard error**.
-
-For models with a non-identity link function (e.g. logistic or Poisson regression), the means are on the response
-scale; hover over a mean to see its value on the link scale. The response-scale CIs are obtained by
-back-transforming the link-scale CI endpoints through the inverse link function, which
-produces asymmetric but more accurate intervals than the delta method.
-
-.. _stat-emtrends-mode:
-
-Emtrends mode
--------------
-
-When a numeric variable is selected in **slopes of**, the tab switches to
-*emtrends* mode. Instead of estimated marginal means, it computes the slope (trend) of
-the selected continuous variable at each level of the factor, and, with a **within** factor, at each level of the
-factor within each level of that factor (``emtrends(~ a | b, var = "x")``).
-
-This is useful for testing whether a continuous effect differs across groups. For example,
-with the model ``F2 ~ frequency * group``, comparing "group" with slopes of "frequency"
-will estimate the slope of frequency for each group. The pairwise contrasts then test
-whether these slopes differ significantly.
-
-Trends are reported on the link scale. For Gaussian models with identity link, these are
-the response-scale slopes (e.g. Hz per unit of frequency). For models with a log or logit
-link, they represent the change in the linear predictor per unit of the trend variable
-(e.g. change in log-odds per unit of frequency for logistic regression); the caption says so.
-
-If the model has no interaction of the factor with the variable (``F2 ~ frequency + group``), the slope is the same
-at every level by construction: the contrasts are 0 and have no test (their *p*-value is shown as NA, with a note).
+Two limitations should be pointed out. First, a variable coded as 0 and 1 is treated as a numeric variable and set to its mean:
+use text labels to treat it as a factor. Second, if the model contains both a variable and a transformation of the same
+variable (e.g. a column with the square of the duration), the marginal means and the slopes are not meaningful, since the two
+columns are treated as unrelated variables.
 
 .. _stat-pairwise-contrasts:
 
 Pairwise contrasts
 ------------------
 
-The **Pairwise contrasts** card shows all pairwise differences between levels, with:
+The second table contains the difference between each pair of levels, along with its standard error, its test and its adjusted
+*p*-value. A contrast *a − i* is the mean of *a* minus the mean of *i*. Significant contrasts (*p* < .05) are shown in bold. Note
+that the interval displayed in the plot is not adjusted for multiple comparisons.
 
-- **Contrast**: the pair being compared (e.g. "a − i").
-- **Difference**: the difference between the two EMMs (or trends) on the link scale.
-- a bar showing the difference and its (unadjusted) interval on a common axis; the vertical line is zero, i.e. no
-  difference.
-- **SE**: the standard error of the contrast, accounting for the covariance between EMMs.
-- **t** or **z**: the Wald test statistic: *t* for Gaussian models, with the residual degrees of freedom for a model
-  without random effects and Satterthwaite's degrees of freedom of each contrast for a mixed model (as ``emmeans``
-  with ``lmer.df = "satterthwaite"``; emmeans' own default for ``lmer`` fits is Kenward and Roger's method, which gives
-  other degrees of freedom and, for a fit by maximum likelihood, larger standard errors); *z* for GLMs and the other
-  mixed models.
-- **p**: the *p*-value after adjustment for multiple comparisons.
+In a model with a logit or log link, the differences are expressed on the scale of the link, i.e. as differences in log-odds or
+in log counts. The tests are the same as for the :ref:`fixed effects <stat-tests-of-the-fixed-effects>`: a *t* test for Gaussian
+models, with Satterthwaite's degrees of freedom for mixed models, and a *z* test for the other families.
 
-Significant contrasts (*p* < .05) are shown in bold, with a filled mark and their *p*-value highlighted. The text
-and LaTeX exports keep the full precision and add the usual significance codes
-(\*\*\* < 0.001, \*\* < 0.01, \* < 0.05, . < 0.1).
+.. _stat-emtrends-mode:
 
-.. _stat-mathematical-background:
+Comparison of slopes
+--------------------
 
-Mathematical background
------------------------
+If you choose a numeric variable in **slopes of**, the tab displays the slope of this variable for each level of the
+factor, followed by the pairwise differences between the slopes. With the model ``F2 ~ Frequency * Group``, for instance, you can
+determine whether the effect of word frequency on F2 differs between two groups of speakers.
 
-EMMs are computed following Searle, Speed & Milliken (1980), using the terminology
-of Lenth (2016). For a model with fixed-effects coefficient vector :math:`\boldsymbol{\beta}`
-and covariance matrix :math:`\mathbf{V}`, the EMM for each level is a linear function
-:math:`\mathbf{L}\boldsymbol{\beta}` where :math:`\mathbf{L}` is a prediction matrix (the
-"reference grid"). Standard errors are obtained from
+The slopes are expressed on the scale of the link, e.g. as a change in log-odds in a logistic model. If the formula
+does not contain an interaction between the variable and the factor, the slope is the same for all levels by definition and
+the differences cannot be tested. In a GAM, the slope is that of the curve at the mean of the variable.
 
-.. math::
+Export
+------
 
-   \mathrm{SE} = \sqrt{\mathrm{diag}(\mathbf{L}\,\mathbf{V}\,\mathbf{L}^{\top})},
+**Copy** and **Save as** export the results as text, as LaTeX tables or as an image. The text can be pasted into a spreadsheet.
 
-and confidence intervals use the appropriate :math:`t` or :math:`z` quantiles: for a Gaussian mixed model, the
-:math:`t` quantile with Satterthwaite's degrees of freedom of that row's linear function
-:math:`\mathbf{l}^{\top}\boldsymbol{\beta}` (see :ref:`Tests of the fixed effects <stat-tests-of-the-fixed-effects>`), so that each EMM, contrast and trend
-has its own degrees of freedom; for a linear model, the residual degrees of freedom; :math:`z` otherwise.
+.. seealso::
 
-For generalized linear models, response-scale standard errors are computed via the
-delta method, and confidence intervals use endpoint back-transformation through the
-inverse link function.
-
-In a mixed model, the estimated means are those of a typical speaker (or item), whose random effects are zero. On the response
-scale of a logistic or Poisson model, this is not the average of the speakers' means; Phonometrica has no counterpart of
-``emmeans``' ``bias.adjust``.
-
-The covariance matrix is that of the coefficients (see :ref:`Tests of the fixed effects <stat-tests-of-the-fixed-effects>`): for a Gaussian mixed model, the one that
-``lme4`` and ``lmerTest`` use; for the other mixed models, the one that ``glmmTMB`` uses.
+   :ref:`technical-marginal-means` describes the computations and the differences from ``emmeans``.

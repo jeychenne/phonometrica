@@ -54,7 +54,7 @@ cmake --build .
 
 The documentation is available online at [phonometrica-ling.org](https://www.phonometrica-ling.org) and is also accessible from within the application via the Help buttons.
 
-## How to cite
+## Citation
 
 If you use Phonometrica in your research, please cite:
 

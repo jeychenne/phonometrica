@@ -9,7 +9,8 @@ It is also installed with the application: open it from the **Help** menu, or wi
 .. rst-class:: cards
 
 - :doc:`Installation <intro/install>` Windows, macOS and Linux.
-- :doc:`Getting started <intro/start>` The main window, projects and metadata.
+- :doc:`Getting started <intro/start>` The main window and a first analysis.
+- :doc:`Projects and metadata <intro/projects>` Files, properties and missing files.
 - :doc:`Sound views <sound>` Waveforms, spectrograms, pitch, formants and voice reports.
 - :doc:`Annotation <annotation>` Layers, events, TextGrids and ELAN files.
 - :doc:`Speech tools <speech/index>` Transcribe, phonetize, align and anonymize recordings.
@@ -19,8 +20,8 @@ It is also installed with the application: open it from the **Help** menu, or wi
 - :doc:`Scripting <scripting/index>` Automate your work and write plugins.
 
 If you have questions or problems, write to julien.eychenne@usherbrooke.ca or open an issue on
-`GitHub <https://github.com/jeychenne/phonometrica/issues>`_. If you use Phonometrica in your work, see
-:ref:`how-to-cite`.
+`GitHub <https://github.com/jeychenne/phonometrica/issues>`_. If you use Phonometrica in your work,
+please :ref:`cite it <how-to-cite>`.
 
 
 .. toctree::
@@ -29,6 +30,7 @@ If you have questions or problems, write to julien.eychenne@usherbrooke.ca or op
 
    intro/install
    intro/start
+   intro/projects
    inspector
    command_palette
 

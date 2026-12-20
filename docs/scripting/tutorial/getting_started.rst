@@ -921,7 +921,7 @@ silently (the ``catch`` clause is not entered) and the corresponding return / lo
 can use ``return`` to leave a function from inside a ``try`` without leaking its error handling into the caller.
 
 
-When NOT to use try/catch
+Alternatives to try/catch
 ~~~~~~~~~~~~~~~~~~~~~~~~~
 
 ``try`` blocks are useful when an operation has multiple plausible failure modes that the calling code wants to recover from

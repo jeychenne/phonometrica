@@ -494,7 +494,7 @@ QMenu *MainWindow::createToolsMenu()
 	});
 	plugins->addAction(tr("Reload all plugins"), this, &MainWindow::onReloadPlugins);
 	plugins->addSeparator();
-	plugins->addAction(tr("How to write a plugin"), [this]() {
+	plugins->addAction(tr("Plugin guide"), [this]() {
 		HelpBrowser::showPage(QStringLiteral("scripting/plugins"), this);
 	});
 

@@ -7,6 +7,7 @@ The scenes of the screenshots, used by capture.py.
     run         a script opened in a script view, with a 'click Run' step
     size        of the window, 1180x780 by default
     inspector   width of the inspector, 300 by default
+    corpus      False to leave the sounds and the annotations out, so that they are missing
     steps       what to do before the picture (see phon/gui/ui_steps.hpp)
     shot        what to picture: window (default), dialog, or the name or class of a part of the window
 
@@ -24,6 +25,10 @@ SEARCH = ['type Query name=Long vowels', 'type Layer=phoneme', 'choose Search op
 def view(file, name, *steps, **options):
     """A view alone, without the panels of the window."""
     return dict(open=file, steps=CLOSE_PANELS + ['wait 800', *steps], shot=name, **options)
+
+
+DURATIONS = 'Seoul durations.phon-project'
+DETACH = ['wait 1000', 'click Detach', 'wait 1000', 'size 720x460', 'wait 500']   # a plot at a readable size
 
 
 def analysis(file, *steps, **options):
@@ -60,6 +65,8 @@ view(plot("F1 ~ F2", long, "formant", group = "Vowel", means = true, ellipses = 
 '''),
 
     # Start here
+    'start': dict(steps=CLOSE_PANELS + ['tab Start', 'wait 800'], size='1100x620'),
+    'missing-files': dialog('Locate missing files...', corpus=False),
     'command-palette': dict(open='Vowels.phon-conc', steps=['action Command palette...', 'wait 600', 'type paletteInput=formant', 'wait 600']),
     'inspector-selection': dict(WORD, steps=['wait 1500', 'click Selection', 'wait 500'], shot='InfoDock', size='1180x600'),
     'inspector-file': dict(WORD, steps=['wait 1500', 'click File', 'wait 500'], shot='InfoDock', size='1180x620'),
@@ -103,7 +110,9 @@ view(get_sound("{base}/Corpus/s11m25f1.flac"), t1 = 73.03, t2 = 74.16)
     'stat-summary': analysis('Vowel height.phon-analysis'),
     'stat-comparison': analysis('Vowel height.phon-analysis', 'click Compare…', 'wait 2500', 'tab Comparison'),
     'stat-posthoc': analysis('Vowel height.phon-analysis', 'tab Post-hoc', 'wait 1500'),
-    'stat-diagnostics': analysis('Vowel height.phon-analysis', 'tab Diagnostics', 'choose Plot=Scaled Residuals Q-Q', 'wait 4000'),
+    'stat-diagnostics': analysis('Vowel duration.phon-analysis', 'tab Diagnostics', 'choose Plot=Scaled Residuals Q-Q', 'wait 4000', project=DURATIONS),
+    'stat-residuals': dict(analysis('Vowel duration.phon-analysis', 'tab Diagnostics', *DETACH, project=DURATIONS), shot='PlotWidget'),
+    'stat-residual-acf': dict(analysis('Formant tracks.phon-analysis', 'tab Diagnostics', 'choose Plot=Residual ACF', *DETACH), shot='PlotWidget'),
     'stat-effects': analysis('Vowel height.phon-analysis', 'tab Effects', 'wait 1500'),
     'stat-explore': analysis('Vowel height.phon-analysis', 'tab Explore', 'choose Plot=Boxplot', 'choose X=Vowel', 'choose Y=F1', 'wait 1500'),
     'stat-gam': analysis('Formant tracks.phon-analysis', 'tab Effects', 'choose Effect of=Time', 'wait 1500'),
