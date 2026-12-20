@@ -8,10 +8,11 @@ spectrogram, the pitch, the intensity and the layers of the annotation. It is dr
 not depend on the appearance of the interface.
 
 .. figure:: img/figure_example.png
-   :alt: A figure in black and white, with the signals above and the labels of three layers below
+   :alt: The waveform, the spectrogram, the pitch and the intensity of a word, with its phonemes and its spelling below
    :width: 100%
 
-   A figure with four plots and three annotation layers. The anchors of the first two layers are drawn across the plots.
+   The Korean word 서울에서 'in Seoul', from the Seoul Corpus. The anchors of the phonemes are drawn across the plots, and the dots on the
+   spectrogram are the formants.
 
 Creation of a figure
 --------------------

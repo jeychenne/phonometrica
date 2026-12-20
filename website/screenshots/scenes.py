@@ -52,6 +52,26 @@ def container(*items):
     return '{"type": "container", "items": [' + ', '.join(items) + ']}'
 
 
+# One word, with its phonemes in IPA. The annotation is only changed in memory.
+FIGURE_EXAMPLE = """
+phon.project.add_file("{base}/Corpus/s11m25f1.flac")
+phon.project.add_file("{base}/Corpus/s11m25f1.TextGrid")
+var a = get_annotations()[1]
+var ipa = {"s0": "s", "vv": "ʌ", "uu": "u", "ll": "l", "ee": "e"}
+var word = get_event_index(a, 5, 78.9)
+var t1 = get_event_start(a, 5, word)
+var t2 = get_event_end(a, 5, word)
+for i = get_event_index(a, 1, t1 + 0.01) to get_event_index(a, 1, t2 - 0.01) do
+	set_event_text(a, 1, i, ipa[get_event_text(a, 1, i)])
+end
+set_layer_label(a, 5, "word")
+phon.settings["pitch_tracking"]["minimum_pitch"] = 70
+phon.settings["pitch_tracking"]["maximum_pitch"] = 200
+export_figure(a, "{base}/figure_example.png", {
+	"t1": t1, "t2": t2, "panels": ["waveform", "spectrogram", "pitch", "intensity"], "layers": [1, 5],
+	"formants": true, "relative_time": true, "width": 16, "height": 12, "dpi": 200})
+"""
+
 SCENES = {
     # Website and manual
     'annotation': dict(WORD, size=WEBSITE, inspector='288', steps=['action Utilities', 'wait 2500']),
@@ -92,6 +112,9 @@ view(get_sound("{base}/Corpus/s11m25f1.flac"), t1 = 73.03, t2 = 74.16)
 
     # Queries and data
     'query-text': dialog('Find in annotations...', *SEARCH, 'size 1000x640'),
+    'query-complex': dialog('Find in annotations...', 'click Add constraint at the end', 'click Add constraint at the end', 'wait 300',
+                            'type Query name=서울', 'type #4=5', 'type #5=서울', 'type #6=phoneme', 'type #7=s0', 'type #8=phoneme', 'type #9=vv',
+                            'choose Temporal relation between constraint #2 and this one=precedes', 'size 1000x640'),
     'query-formants': dialog('Measure formants...', *SEARCH, 'click Semi-parametric (automatic)', 'size 1000x760'),
     'query-pitch': dialog('Measure pitch...', *SEARCH),
     'query-voice': dialog('Measure voice quality...', *SEARCH),
@@ -100,11 +123,16 @@ view(get_sound("{base}/Corpus/s11m25f1.flac"), t1 = 73.03, t2 = 74.16)
     'protocol-builder': dialog('Build coding protocol...', 'click Load...', 'wait 500', 'action Schwa coding', 'wait 600', 'select Position',
                                r'type Type or paste sample codings here, one per line.=1412\n0122\n1311\n2112\n0424\n1611', 'size 1100x640'),
     'dataset': view('Long vowels.csv', 'DatasetView'),
+    'filter': view('Vowels.phon-conc', 'ConcordanceView', 'click Filter', 'wait 400', 'choose F1', 'wait 300',
+                   'choose >', 'type value=600', 'wait 800', size='1180x480'),
     'transform': dict(open='Vowels.phon-conc', steps=['wait 1000', 'action Formula column...', 'wait 800', 'choose F1', 'type e.g. log(x), bark(x), x/1000, st(x, 200)=bark(x)',
                                                          'type New column name:=F1 (Bark)', 'wait 600', 'size 480x460'], shot='dialog'),
     'normalize': dict(open='Vowels.phon-conc', steps=['wait 1000', 'action Normalize vowels...', 'wait 800', 'check F1|F2|F3', 'choose Speaker column:=Speaker'], shot='dialog'),
     'note': view('Corpus notes.md', 'NoteView'),
     'script': dict(open='Vowel lengths.phon', steps=['action Inspector', 'wait 800', 'click Run', 'wait 1500'], size='1180x860'),
+
+    # The figure at the top of the page on figures: not a picture of a window, but the file that the script makes.
+    'figure-example': dict(script=FIGURE_EXAMPLE, figure='figure_example.png'),
 
     # Statistics
     'stat-summary': analysis('Vowel height.phon-analysis'),

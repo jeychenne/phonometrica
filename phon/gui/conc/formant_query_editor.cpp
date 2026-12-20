@@ -67,7 +67,7 @@ void FormantQueryEditor::setupUi()
 {
 	m_name_edit = new QLineEdit;
 	m_name_edit->setPlaceholderText(tr("Query %1").arg(++s_query_id));
-	auto *main_layout = query_kit::setupDialog(this, m_name_edit, QStringLiteral("query#formant-queries"));
+	auto *main_layout = query_kit::setupDialog(this, m_name_edit, QStringLiteral("acoustic_queries#formant-queries"));
 
 	// Search and measurement settings on the left, the files to search on the right.
 	main_layout->addWidget(query_kit::makeColumns({createSearchPanel(), createFormantSettingsPanel(), createContextPanel()}, {createFileSelector(), createMetadataPanel()}), 1);

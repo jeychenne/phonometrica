@@ -63,8 +63,11 @@ please :ref:`cite it <how-to-cite>`.
    :hidden:
 
    query
+   acoustic_queries
+   protocols
    concordance
    dataset
+   tables
    transform
    vowel_normalization
    units

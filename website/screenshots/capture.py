@@ -94,6 +94,11 @@ def capture(app, base, name, theme):
     notes = [line for line in run.stderr.split('\n') if line.startswith('[steps]')]
     if not png.exists():
         return f'{name}-{theme}: NO PICTURE (exit code {run.returncode}) {" ".join(notes)} {run.stderr[-300:]}'
+    if 'figure' in scene:
+        target = IMG.parent / scene['figure']
+        shutil.copy(work / scene['figure'], target)
+        shutil.rmtree(home)
+        return f'{target.name}: {target.stat().st_size // 1024} KB'
     target = IMG / f'{name}-{theme}.webp'
     picture = Image.open(png).convert('RGB')
     picture.save(target, quality=72, method=6)
@@ -117,7 +122,9 @@ def main():
     IMG.mkdir(parents=True, exist_ok=True)
     themes = [args.theme] if args.theme else ['light', 'dark']
     with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
-        for line in pool.map(lambda job: capture(app, base, *job), [(s, t) for s in args.scenes or SCENES for t in themes]):
+        # A figure does not depend on the theme.
+        jobs = [(s, t) for s in args.scenes or SCENES for t in (['light'] if 'figure' in SCENES[s] else themes)]
+        for line in pool.map(lambda job: capture(app, base, *job), jobs):
             print(line, flush=True)
     if not args.keep:
         shutil.rmtree(base.parent)
