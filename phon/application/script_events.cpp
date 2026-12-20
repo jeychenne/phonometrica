@@ -78,28 +78,9 @@ String describe(const ScriptEvent &e)
 
 // ── Navigation ──────────────────────────────────────────────────
 
-// The current position of an event in its layer. The annotation may have been edited since the script got the event:
-// it is then found again by its start time, and it is an error if it is no longer there.
-intptr_t locate(ScriptEvent &e, const char *fn)
-{
-	auto &annot = *e.annotation;
-	annot.open();
-
-	if (e.layer < annot.layer_count())
-	{
-		auto &layer = annot.layers()[e.layer];
-		if (e.index >= 0 && e.index < layer.count() && annot.get_event(e.layer, e.index).start == e.start) {
-			return e.index;
-		}
-		auto i = layer.get_event_index(e.start);
-		if (i >= 0) return i;
-	}
-	throw error("%: the % is no longer in the annotation", fn, describe(e));
-}
-
 Variant neighbor(ScriptEvent &e, intptr_t offset, const char *fn)
 {
-	auto i = locate(e, fn) + offset;
+	auto i = locate_event(e, fn) + offset;
 	if (i < 0 || i >= e.annotation->layers()[e.layer].count()) {
 		return Variant();
 	}
@@ -347,6 +328,23 @@ Variant sound_of(const Handle<Annotation> &annot)
 }
 
 } // namespace
+
+intptr_t locate_event(ScriptEvent &e, const char *fn)
+{
+	auto &annot = *e.annotation;
+	annot.open();
+
+	if (e.layer < annot.layer_count())
+	{
+		auto &layer = annot.layers()[e.layer];
+		if (e.index >= 0 && e.index < layer.count() && annot.get_event(e.layer, e.index).start == e.start) {
+			return e.index;
+		}
+		auto i = layer.get_event_index(e.start);
+		if (i >= 0) return i;
+	}
+	throw error("%: the % is no longer in the annotation", fn, describe(e));
+}
 
 void register_script_event_classes(Runtime &rt)
 {

@@ -58,6 +58,10 @@ struct ScriptMatch
 class Concordance;
 class Query;
 
+// The current position (0-based) of an event in its layer. The annotation may have been edited since the script got
+// the event: it is then found again by its start time, and it is an error (that names `fn`) if it is no longer there.
+intptr_t locate_event(ScriptEvent &e, const char *fn);
+
 // Runs a script on a concordance, which the script gets in the variable `concordance`. If the script fails or is
 // stopped, the columns that it added are removed and the error is rethrown: the concordance keeps the columns that it
 // had. Runs on the calling thread, which must be the runtime's.

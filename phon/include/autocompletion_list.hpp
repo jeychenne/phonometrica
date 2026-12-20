@@ -5,7 +5,7 @@ static const char *autocompletion_list =
 	"clear_layer close collect_garbage compare concatenate "
 	"Concordance const contains continue convert convert_to_mono cos correlation count count_values debug "
 	"add_anchor add_metric_column connect create_dialog create_directory create_layer create_progress_dialog "
-	"create_dataset create_query create_analysis create_signal Dataset duplicate_column disconnect emit "
+	"create_dataset create_concordance create_query create_analysis create_signal Dataset duplicate_column disconnect emit "
 	"DataTable dharma Directory div do Document duplicate duplicate_layer E "
 	"Element else elsif emmeans emtrends encoding end ends_with eof erb_to_hertz Error option "
 	"band_pass_filter band_stop_filter evaluate exists exp export_figure export_r extract_slice extract_channel extract_layers "

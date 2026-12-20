@@ -2,7 +2,8 @@
 # test_events.phon — events and matches as objects, and columns added to
 # a concordance by a function: get_event, get_events, get_previous,
 # get_next, get_match, add_columns(conc, names, f), and the script of a
-# query (Query({..., "script": path}), run with the query).
+# query (Query({..., "script": path}), run with the query), and
+# create_concordance(rows).
 # =====================================================================
 # Run by the ctest target "events" as
 #
@@ -251,6 +252,62 @@ assert(get_cell(run(q18), 1, "Next") == "l", "T18: the loaded query runs its scr
 assert(contains(error_of(function() Query({"text": "a", "script": join_path(dir, "none.phon")}) end), "script: no such file"), "T19: missing script")
 remove_file(next_script)
 assert(contains(error_of(function() run(q18) end), "cannot be found"), "T19: deleted script")
+
+# T20: create_concordance() with one event per row: the stops followed by a vowel, then their VOT.
+var a3 = make_annotation("three.phon-annot", "vowel_f500_1500_2500.wav", [[0.1, 0.3, "p"], [0.3, 0.6, "a"], [0.6, 0.7, "t"], [0.7, 0.9, "i"], [0.9, 1, "k"]], [0.12, 0.62, 0.95])
+var stops = []
+for e in get_events(a3, "phones") do
+	var next = get_next(e)
+	if contains("ptk", e.text) and next then
+		append(stops, e)
+	end
+end
+var c20 = create_concordance(stops, label = "stops")
+assert(c20 is Concordance and c20.nrow == 2 and c20.label == "stops", "T20: two rows, got " & c20.nrow)
+assert(get_match(c20, 1).target.text == "p" and get_match(c20, 2).target.index == 3 and get_match(c20, 2).text == "t", "T20: the targets")
+add_columns(c20, ["VOT"], function(m)
+	var bursts = get_events(m.annotation, "bursts", m.target.start_time, m.target.end_time)
+	return m.target.end_time - bursts[-1].start_time
+end)
+assert(close_to(get_cell(c20, 1, "VOT"), 0.18) and close_to(get_cell(c20, 2, "VOT"), 0.08), "T20: VOT")
+assert(get_concordances()[-1] == c20, "T20: the concordance is in the project")
+
+# T21: several events per row, as in a complex query; the reference target gives the time and the measurements.
+var pairs = []
+for e in stops do
+	append(pairs, [e, get_next(e)])
+end
+var c21 = create_concordance(pairs, reference = 2, context = "labels", include_duration = true)
+var m21 = get_match(c21, 1)
+assert(len(m21.targets) == 2 and m21.targets[1].text == "p" and m21.target.text == "a" and m21.texts == ["p", "a"], "T21: two targets, the second one is the reference")
+add_columns(c21, ["F2"], m -> get_formants(m.sound, 1, (m.target.start_time + m.target.end_time) / 2)[2, 1])
+assert(abs(get_cell(c21, 1, "F2") - 1500) < 100, "T21: F2 of the vowel, got " & get_cell(c21, 1, "F2"))
+
+# T22: the rows are checked.
+local function create_error(rows, options)
+	return error_of(function() create_concordance(rows, options) end)
+end
+assert(contains(create_error([stops[1], [stops[1], stops[2]]], {}), "row 2 has 2 event(s), but row 1 has 1"), "T22: rows of different lengths")
+assert(contains(create_error([stops[1], "p"], {}), "row 2: expected an Event"), "T22: not an event")
+assert(contains(create_error([[stops[1], get_event(a1, 1, 1)]], {}), "same annotation"), "T22: two annotations in a row")
+assert(contains(create_error(stops, {"reference": 2}), "reference 2"), "T22: no such reference")
+assert(contains(create_error(stops, {"colour": "red"}), "unknown key \"colour\""), "T22: unknown key")
+var unsaved = Annotation()
+create_layer(unsaved, 1, "p", false)
+add_interval(unsaved, 1, 0, 1, "x")
+assert(contains(create_error([get_event(unsaved, 1, 1)], {}), "no file yet"), "T22: an annotation without a file")
+var gone_event = get_event(a3, 1, 5)
+remove_event(a3, 1, 5)
+assert(contains(create_error([gone_event], {}), "no longer in the annotation"), "T22: an event that was removed")
+
+# T23: the concordance is saved and read again like that of a query.
+var cpath = join_path(dir, "stops.phon-conc")
+save(c20, cpath)
+var c23 = load(cpath)
+assert(c23.nrow == 2 and get_match(c23, 2).target.text == "t" and close_to(get_cell(c23, 2, "VOT"), 0.08), "T23: saved and loaded")
+
+# T24: no rows.
+assert(create_concordance([]).nrow == 0, "T24: an empty concordance")
 
 remove_directory(dir, recursive = true)
 print("events: all tests passed")

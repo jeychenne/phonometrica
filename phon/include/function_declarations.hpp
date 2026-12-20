@@ -580,6 +580,10 @@ static std::vector<std::pair<const char*, std::vector<QString>>> function_declar
 	{ "get_match",  {
 		"get_match(conc as Concordance, row as Integer)\nReturns the match of a row: fields annotation, sound, target (the reference event), targets, text (the text that matched) and texts."
 	}},
+	{ "create_concordance",  {
+		"create_concordance(rows as List)\nCreates a concordance whose rows are events: each row is an Event, or a list of events of the same annotation (one per target).\002",
+		"create_concordance(rows as List, options as Table)\nThe same; options label, reference, context, context_length, include_duration, duration_in_ms.\001"
+	}},
 	{ "add_columns",  {
 		"add_columns(conc as Concordance, names as List, f as Function)\nCalls f with each match (see get_match) and adds the values that it returns as columns. f returns a list with one value per name (null if missing)."
 	}},

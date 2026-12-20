@@ -164,6 +164,12 @@ struct SpecReader
 
 	void check_unknown(Measure measure) const
 	{
+		check_keys(String::format(" for a %s query", measure_name(measure)));
+	}
+
+	// Refuse the keys that were not declared; `where` is added after the key in the message.
+	void check_keys(const String &where = String()) const
+	{
 		List keys = spec.keys();
 		for (intptr_t i = 1; i <= keys.size(); i++)
 		{
@@ -178,8 +184,7 @@ struct SpecReader
 				if (!names.empty()) names.append(", ");
 				names.append(d);
 			}
-			fail(String::format("unknown key \"%s\" for a %s query. Keys: %s", name.data(), measure_name(measure),
-			                    names.data()));
+			fail(String::format("unknown key \"%s\"%s. Keys: %s", name.data(), where.data(), names.data()));
 		}
 	}
 };
@@ -595,6 +600,29 @@ void parse_files(SpecReader &r, Query &q)
 	q.set_selection(std::move(annotations));
 }
 
+// The context of a concordance: keys "context" and "context_length", with the defaults of the preferences.
+void parse_context(SpecReader &r, Query::Context &context, int &length)
+{
+	String def("kwic");
+	try
+	{
+		auto ctx = Settings::get_string("concordance", "default_context");
+		if (ctx == "none" || ctx == "labels" || ctx == "event") def = ctx;
+	}
+	catch (...) { }
+	auto ctx = r.choice("context", def.data(), { "none", "labels", "kwic", "event" });
+	if (ctx == "none") context = Query::Context::None;
+	else if (ctx == "labels") context = Query::Context::Labels;
+	else if (ctx == "event") context = Query::Context::WithinEvent;
+	else context = Query::Context::KWIC;
+
+	int len = 40;
+	try { len = Settings::get_int("concordance", "context_length"); } catch (...) { }
+	len = r.integer("context_length", len, 1, 1000);
+	if (r.given("context_length") && ctx != "kwic") r.fail("\"context_length\" applies only to context \"kwic\"");
+	length = len;
+}
+
 void parse_common(SpecReader &r, Query &q, int query_id)
 {
 	q.set_label(r.string("label", String::format("Query %d", query_id)), false);
@@ -616,24 +644,11 @@ void parse_common(SpecReader &r, Query &q, int query_id)
 	q.set_include_duration(r.boolean("include_duration", false));
 	q.set_duration_in_ms(r.boolean("duration_in_ms", false));
 
-	String def("kwic");
-	try
-	{
-		auto ctx = Settings::get_string("concordance", "default_context");
-		if (ctx == "none" || ctx == "labels" || ctx == "event") def = ctx;
-	}
-	catch (...) { }
-	auto ctx = r.choice("context", def.data(), { "none", "labels", "kwic", "event" });
-	if (ctx == "none") q.set_context(Query::Context::None);
-	else if (ctx == "labels") q.set_context(Query::Context::Labels);
-	else if (ctx == "event") q.set_context(Query::Context::WithinEvent);
-	else q.set_context(Query::Context::KWIC);
-
-	int len = 40;
-	try { len = Settings::get_int("concordance", "context_length"); } catch (...) { }
-	len = r.integer("context_length", len, 1, 1000);
-	if (r.given("context_length") && ctx != "kwic") r.fail("\"context_length\" applies only to context \"kwic\"");
-	q.set_context_length(len);
+	Query::Context context;
+	int length;
+	parse_context(r, context, length);
+	q.set_context(context);
+	q.set_context_length(length);
 
 	parse_constraints(r, q);
 }
@@ -991,6 +1006,101 @@ Handle<Query> build_query(Isolate &iso, const Table &spec, const char *fn)
 	});
 }
 
+// A concordance whose rows are given by a script: each row is an Event, or a list of events of the same annotation
+// (one per target, as the constraints of a complex query). The text of a target is the whole label of its event.
+Handle<Concordance> build_concordance(Isolate &iso, const List &rows, const Table &options)
+{
+	SpecReader r{iso, options, "create_concordance"};
+	String label = r.string("label", String());
+	int reference = r.integer("reference", 1, 1, 1000);
+	bool duration = r.boolean("include_duration", false);
+	bool duration_in_ms = r.boolean("duration_in_ms", false);
+	Query::Context context;
+	int length;
+	parse_context(r, context, length);
+	r.check_keys();
+
+	intptr_t target_count = -1;
+	Array<AutoMatch> matches;
+	matches.reserve(rows.size());
+
+	for (intptr_t i = 1; i <= rows.size(); i++)
+	{
+		auto row = rows.get(i);
+		std::vector<Handle<ScriptEvent>> events;
+		if (row.is<Handle<ScriptEvent>>())
+		{
+			events.push_back(row.to<Handle<ScriptEvent>>());
+		}
+		else if (row.is<List>())
+		{
+			auto items = row.to<List>();
+			for (intptr_t k = 1; k <= items.size(); k++)
+			{
+				auto item = items.get(k);
+				if (!item.is<Handle<ScriptEvent>>()) {
+					r.fail(String::format("row %ld: item %ld is not an Event", (long) i, (long) k));
+				}
+				events.push_back(item.to<Handle<ScriptEvent>>());
+			}
+		}
+		else
+		{
+			r.fail(String::format("row %ld: expected an Event or a list of events", (long) i));
+		}
+
+		auto n = (intptr_t) events.size();
+		if (n == 0) r.fail(String::format("row %ld has no event", (long) i));
+		if (target_count < 0)
+		{
+			target_count = n;
+		}
+		else if (n != target_count)
+		{
+			r.fail(String::format("row %ld has %ld event(s), but row 1 has %ld: all the rows must have the same number",
+			                      (long) i, (long) n, (long) target_count));
+		}
+
+		auto &annot = events.front()->annotation;
+		if (annot->path().empty()) {
+			r.fail(String::format("row %ld: the annotation has no file yet (save it with write_as_native())", (long) i));
+		}
+
+		AutoMatch match;
+		for (intptr_t k = 0; k < n; k++)
+		{
+			auto &e = *events[(size_t) k];
+			if (e.annotation.get() != annot.get()) {
+				r.fail(String::format("row %ld: the events of a row must belong to the same annotation", (long) i));
+			}
+			auto index = locate_event(e, "create_concordance"); // the annotation may have been edited since
+			auto &event = annot->get_event(e.layer, index);
+			auto target = std::make_unique<QueryMatch::Target>(event.start, event.end, event.text, e.layer, 0,
+			                                                   k + 1 == reference);
+			if (match) match->append(std::move(target));
+			else match = std::make_unique<QueryMatch>(annot, std::move(target));
+		}
+		matches.append(std::move(match));
+	}
+
+	if (target_count < 0) target_count = 1; // no row
+	if (reference > target_count) {
+		r.fail(String::format("reference %d: the rows have only %ld event(s)", reference, (long) target_count));
+	}
+
+	auto conc = Handle<Concordance>::make(target_count, context, length, std::move(matches), nullptr);
+	if (duration)
+	{
+		conc->set_has_duration(true);
+		conc->set_duration_in_ms(duration_in_ms);
+	}
+	if (label.empty()) label = String::format("Concordance %d", Concordance::next_id());
+	conc->set_label(label, false);
+	Project::get()->add_temp_concordance(conc);
+
+	return conc;
+}
+
 const char *stage_label(Query::Stage s)
 {
 	switch (s)
@@ -1021,6 +1131,16 @@ void Query::initialize(Runtime &rt)
 
 	// Runs on the calling thread, as from the editor. A long run prints its progress, one line per stage and per
 	// 10 %, once it has lasted two seconds: a quick query prints nothing.
+	// A concordance whose rows are events chosen by the script, which can then add measurements with add_columns().
+	// Options: label, reference, context, context_length, include_duration, duration_in_ms.
+	rt.add_function("create_concordance", [](Isolate &iso, const List &rows) -> Handle<Concordance> {
+		return guarded(iso, [&] { return build_concordance(iso, rows, Table()); });
+	});
+
+	rt.add_function("create_concordance", [](Isolate &iso, const List &rows, const Table &options) -> Handle<Concordance> {
+		return guarded(iso, [&] { return build_concordance(iso, rows, options); });
+	});
+
 	// The script attached to the query, if any, is run afterwards, as from the editor.
 	rt.add_function("run", [&rt](Isolate &iso, Query &query) -> Handle<Concordance> {
 		using clock = std::chrono::steady_clock;

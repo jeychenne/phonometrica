@@ -416,6 +416,52 @@ The same file can be run on an open concordance with ``Transform > Columns from 
 
 ------------
 
+.. function:: create_concordance(rows as List [, options as Table])
+
+Creates a concordance whose rows are events chosen by the script, for the cases that a query cannot express. Each row is an ``Event`` (see :func:`get_event`), or a list of events of the same annotation, which play the role of the constraints of a :ref:`complex query <complex-queries>`. All the rows must have the same number of events, and the annotations must have a file. The text of a target is the whole label of its event. The concordance is added to the project, as that of :func:`run`, and :func:`add_columns` can then add measurements to it.
+
+The following script finds the stops that are followed by a vowel, and measures their voice onset time from the bursts annotated in the layer ``burst``:
+
+.. code:: phon
+
+   var rows = []
+   for annot in get_annotations() do
+       for e in get_events(annot, "phoneme") do
+           var next = get_next(e)
+           if contains(["p", "t", "k"], e.text) and next and contains(["a", "e", "i", "o", "u"], next.text) then
+               append(rows, e)
+           end
+       end
+   end
+
+   var stops = create_concordance(rows, label = "Stops before a vowel")
+   add_columns(stops, ["VOT"], function(m)
+       var bursts = get_events(m.annotation, "burst", m.target.start_time, m.target.end_time)
+       if is_empty(bursts) then
+           return null
+       end
+       return m.target.end_time - bursts[-1].start_time
+   end)
+
+With ``append(rows, [e, next])`` instead, each row would have two targets, the stop and the vowel.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 25 75
+
+   * - Option
+     - Value
+   * - ``label``
+     - Name of the concordance
+   * - ``reference``
+     - Number of the event of each row that provides the time, the context and the target of :func:`get_match` (1 by default)
+   * - ``context``, ``context_length``
+     - Context of the matches, as in :func:`Query`
+   * - ``include_duration``, ``duration_in_ms``
+     - ``true`` to add the duration of each event, in seconds or in milliseconds
+
+------------
+
 .. function:: set_layout(concordance as Concordance, layout as String)
 
 Displays the measurement points of each match in separate columns (``"wide"``) or in separate rows (``"long"``).
