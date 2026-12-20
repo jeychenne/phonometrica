@@ -217,6 +217,25 @@ void Isolate::unwind_on_error() noexcept
 	handlers.clear();
 }
 
+void Isolate::unwind_to(intptr_t depth) noexcept
+{
+	while (static_cast<intptr_t>(frames.size()) > depth)
+	{
+		CallFrame f = frames.back();
+		close_upvalues(f.base);
+		for (int i = 0; i < f.cl->proto->num_regs; ++i)
+		{
+			Value &v = f.base[i];
+			if (v.owns_cell())
+				release(v.cell_ptr());
+			v = Value::make_null();
+		}
+		frames.pop_back();
+	}
+	while (!handlers.empty() && handlers.back().frame_depth > depth)
+		handlers.pop_back();
+}
+
 UpvalueCell *Isolate::find_or_make_open_upvalue(Value *slot)
 {
 	// Open list is unordered; a linear scan is fine (few open upvalues at once).

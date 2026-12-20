@@ -37,6 +37,7 @@
 #include <QActionGroup>
 #include <QToolButton>
 #include <QMessageBox>
+#include <QFileDialog>
 #include <QInputDialog>
 #include <QGuiApplication>
 #include <QClipboard>
@@ -329,6 +330,19 @@ void ConcordanceView::setupUi()
 
 	auto *norm_action = transform_menu->addAction(Theme::icon(":/icons/vowel-space.svg"), tr("Normalize vowels..."));
 	norm_action->setToolTip(tr("Apply vowel normalization (Lobanov, Nearey, Watt & Fabricius)"));
+
+	transform_menu->addSeparator();
+	auto *script_action = transform_menu->addAction(Theme::icon(":/icons/file-terminal.svg"), tr("Columns from a script..."));
+	script_action->setToolTip(tr("Run a script that adds columns with add_columns(): it finds this concordance in the "
+	                             "variable concordance"));
+	connect(script_action, &QAction::triggered, this, [this]() {
+		auto dir = Project::get()->directory();
+		auto path = QFileDialog::getOpenFileName(this, tr("Select a script"), QString::fromUtf8(dir.data(), (int) dir.size()),
+		                                         tr("Scripts (*.phon);;All files (*)"));
+		if (!path.isEmpty()) {
+			emit scriptRequested(path);
+		}
+	});
 
 	ToolbarKit::addGap(m_toolbar);
 
@@ -1708,6 +1722,13 @@ void ConcordanceView::onImportColumns(ColumnImportMode mode)
 	refreshAfterStructuralChange();
 
 	record(std::make_unique<AddConcAuxColumnCommand>(this, dlg.importedColumnCount(), "Import columns"));
+}
+
+void ConcordanceView::addScriptColumns(int count)
+{
+	if (count <= 0) return;
+	refreshAfterStructuralChange();
+	record(std::make_unique<AddConcAuxColumnCommand>(this, count, "Columns from a script"));
 }
 
 // ── Display toggles ─────────────────────────────────────

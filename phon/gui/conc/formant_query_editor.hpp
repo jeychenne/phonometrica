@@ -46,6 +46,8 @@
 
 namespace phonometrica {
 
+class QueryScriptSection;
+
 class FormantQueryEditor : public QDialog
 {
 	Q_OBJECT
@@ -197,6 +199,9 @@ private:
 	Array<PropertyWidget*> m_properties;
 
 	// Buttons
+	// Script run after the search
+	QueryScriptSection *m_script_section = nullptr;
+
 	QPushButton *m_save_btn = nullptr;
 	QPushButton *m_save_as_btn = nullptr;
 

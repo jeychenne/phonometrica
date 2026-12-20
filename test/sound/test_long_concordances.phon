@@ -283,9 +283,9 @@ for kind in ["wide", "long", "step"] do
 
 	# L11: get_match gives the match of the row.
 	for i = 1 to high.nrow do
-		var target = get_match(high, i)["targets"][1]
-		assert(target["match"] == get_cell(high, i, "Target"), "{kind}: L11: get_match, row {i}")
-		assert(abs(target["start"] - get_cell(high, i, "Start time")) < 1e-9, "{kind}: L11: get_match, start of row {i}")
+		var m = get_match(high, i)
+		assert(m.text == get_cell(high, i, "Target"), "{kind}: L11: get_match, row {i}")
+		assert(abs(m.target.start_time - get_cell(high, i, "Start time")) < 1e-9, "{kind}: L11: get_match, start of row {i}")
 	end
 end
 

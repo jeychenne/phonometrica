@@ -188,6 +188,34 @@ Returns the number of the interval that contains ``time``, or of the instant at 
 
 ------------
 
+.. function:: get_event(annot as Annotation, layer, event as Integer)
+
+Returns an event as an ``Event``, whose fields are ``annotation``, ``layer`` and ``index`` (the number of the layer and that of the event), ``start_time``, ``end_time`` and ``text``. These fields cannot be modified, and they are not updated if the annotation is edited afterwards.
+
+------------
+
+.. function:: get_events(annot as Annotation, layer [, t1 as Number, t2 as Number])
+
+Returns the list of the events of a layer, or those that are located between two times, even partially. An interval that only touches this span is not included, but an instant at ``t1`` or ``t2`` is.
+
+.. code:: phon
+
+   # Duration of the phonemes of each word
+   for word in get_events(annot, "word") do
+       for phoneme in get_events(annot, "phoneme", word.start_time, word.end_time) do
+           print(word.text, phoneme.text, phoneme.end_time - phoneme.start_time)
+       end
+   end
+
+------------
+
+.. function:: get_previous(event as Event)
+              get_next(event as Event)
+
+Return the preceding or the following event of the same layer, or ``null`` if there is none. Empty intervals count as events.
+
+------------
+
 .. function:: add_interval(annot as Annotation, layer, start as Number, end as Number, text as String)
               add_instant(annot as Annotation, layer, time as Number, text as String)
 

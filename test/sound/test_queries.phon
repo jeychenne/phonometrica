@@ -244,19 +244,19 @@ assert(contains(m16, "needs a dataset first"), "T16: no overwrite in a concordan
 
 # T17: get_match goes from a row to its annotation and events.
 var gm = get_match(c3, 1)
-var tg = gm["targets"]
-assert(gm["annotation"].path == p1 and len(tg) == 2, "T17: the annotation and both targets of a two-constraint match")
-assert(tg[1]["layer"] == 1 and tg[1]["text"] == "chat" and tg[1]["event"] == 2, "T17: the first target is the word chat, event 2 of layer 1")
-assert(tg[2]["layer"] == 2 and tg[2]["match"] == "a" and get_event_text(gm["annotation"], 2, tg[2]["event"]) == "a", "T17: the second target's event")
-assert(tg[1]["reference"] and not tg[2]["reference"], "T17: the reference target")
-assert(abs(tg[2]["start"] - 0.6) < 1e-9 and abs(tg[2]["end"] - 1) < 1e-9, "T17: times")
+var tg = gm.targets
+assert(gm.annotation.path == p1 and len(tg) == 2, "T17: the annotation and both targets of a two-constraint match")
+assert(tg[1].layer == 1 and tg[1].text == "chat" and tg[1].index == 2, "T17: the first target is the word chat, event 2 of layer 1")
+assert(tg[2].layer == 2 and gm.texts[2] == "a" and get_event_text(gm.annotation, 2, tg[2].index) == "a", "T17: the second target's event")
+assert(gm.target == tg[1], "T17: the reference target")
+assert(abs(tg[2].start_time - 0.6) < 1e-9 and abs(tg[2].end_time - 1) < 1e-9, "T17: times")
 
 # T18: set_layout on a concordance with several measurement points.
 assert(c7.nrow == 1, "T18: wide layout, one row")
 set_layout(c7, "long")
 assert(c7.nrow == 2, "T18: long layout, one row per point; got " & c7.nrow)
 var gml = get_match(c7, 2)
-assert(gml["targets"][1]["match"] == "a", "T18: a row of the long layout gives its match")
+assert(gml.text == "a", "T18: a row of the long layout gives its match")
 set_layout(c7, "wide")
 assert(contains(table_error(function() set_layout(vowels, "long") end), "one layout"), "T18: a text concordance has one layout")
 

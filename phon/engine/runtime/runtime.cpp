@@ -805,21 +805,23 @@ ModuleRef Runtime::load_module(const String &path, const std::vector<String> &se
 	return ModuleRef(lm);
 }
 
-Variant Runtime::run_file(const String &path, const std::vector<ModuleRef> &context)
+Variant Runtime::run_file(const String &path, const std::vector<ModuleRef> &context, const Variables &variables)
 {
 	std::string cpath = canonical_path(path);
-	return run_source(Source::from_file(cpath), cpath, context); // throws std::runtime_error if unreadable
+	return run_source(Source::from_file(cpath), cpath, context, variables); // throws std::runtime_error if unreadable
 }
 
-Variant Runtime::run_file_text(const String &code, const String &path, const std::vector<ModuleRef> &context)
+Variant Runtime::run_file_text(const String &code, const String &path, const std::vector<ModuleRef> &context,
+                               const Variables &variables)
 {
 	// The path is kept as it is, like in do_string(code, path): the editor compares it with the frames of error traces.
 	std::string p(path.data(), static_cast<size_t>(path.size()));
 	std::string text(code.data(), static_cast<size_t>(code.size()));
-	return run_source(Source::from_string(std::move(text), p), p, context);
+	return run_source(Source::from_string(std::move(text), p), p, context, variables);
 }
 
-Variant Runtime::run_source(Source source, const std::string &path, const std::vector<ModuleRef> &context)
+Variant Runtime::run_source(Source source, const std::string &path, const std::vector<ModuleRef> &context,
+                            const Variables &variables)
 {
 	State &st = *m_state;
 	Vector<LoadedModule *> mods;
@@ -830,6 +832,19 @@ Variant Runtime::run_source(Source source, const std::string &path, const std::v
 	// so closures created by the run stay valid after it returns (the compiled chunk is
 	// kept in `history`), but nothing else can name them.
 	ModuleNamespace ns;
+	// A predefined variable is a binding of the namespace that already holds its value when the chunk is compiled,
+	// as a variable of an earlier chunk at the console: the lowerer resolves the name to its slot.
+	for (const auto &[name, value] : variables)
+	{
+		std::string key(name.data(), static_cast<size_t>(name.size()));
+		Symbol sym = intern(key);
+		int slot = st.modules.alloc_slot();
+		ns.name_to_slot.insert(sym.id, slot);
+		if (slot + 1 > ns.num_slots)
+			ns.num_slots = slot + 1;
+		st.grow_slots(slot + 1);
+		st.isolate.module_slots[slot] = value;
+	}
 	return st.run(std::move(source), fs::path(path).parent_path().string(), path, ns, false, mods);
 }
 
@@ -1036,11 +1051,22 @@ Variant Runtime::State::run(Source source, const std::string &dir, const std::st
 Variant Runtime::State::execute_main(Proto *main_proto, const std::string &path)
 {
 	State &st = *this;
+	// A native can run a file while a script is running (run(query) runs the script attached to the query). The
+	// chunk then runs above the live frames, like a function that a native calls (Runtime::call). If it fails, only
+	// its own frames are unwound, and the error goes on to the outer script, which can catch it.
+	const bool nested = st.isolate.frames.size() > 0;
+	const intptr_t depth = st.isolate.frames.size();
+	auto run_main = [&st, nested](ClosureCell *closure) -> Value {
+		if (nested)
+			return call_from_host(st.isolate, Value::make_cell(reinterpret_cast<Cell *>(closure)), nullptr, 0);
+		return execute(st.isolate, closure);
+	};
 	Isolate *prev = current_isolate();
 	CycleCollector *prev_cc = current_collector();
 	set_current_isolate(&st.isolate);
 	set_current_collector(&st.isolate.collector());
-	st.isolate.clear_interrupt(); // a stale request only affects the run it targeted
+	if (!nested)
+		st.isolate.clear_interrupt(); // a stale request only affects the run it targeted
 
 	Handle<ClosureCell> main = Handle<ClosureCell>::adopt(make_closure(main_proto));
 	Variant out;
@@ -1071,20 +1097,31 @@ Variant Runtime::State::execute_main(Proto *main_proto, const std::string &path)
 				continue;
 			Handle<ClosureCell> mc = Handle<ClosureCell>::adopt(make_closure(lm->main.get()));
 			ScriptPathScope mscope(st.isolate, lm->path);
-			Value r = execute(st.isolate, mc.get());
+			Value r = run_main(mc.get());
 			if (r.is_cell())
 				release(r.as_cell());
 			lm->has_run = true;
 		}
 
 		ScriptPathScope scope(st.isolate, path);
-		Value result = execute(st.isolate, main.get());
+		Value result = run_main(main.get());
 		out = Variant(result);         // retains
 		if (result.is_cell())
 			release(result.as_cell()); // drop execute's +1
 	}
 	catch (RuntimeError &e)
 	{
+		if (nested)
+		{
+			// The outer script may catch the error: its frames stay, the chunk's go (the closure that they run is
+			// released when this function returns).
+			if (e.frames.empty())
+				e.frames = extract_error_frames(e.error);
+			st.isolate.unwind_to(depth);
+			set_current_isolate(prev);
+			set_current_collector(prev_cc);
+			throw;
+		}
 		// An uncaught script error reaches the embedding boundary: release the live
 		// register stack and the in-flight error value, keeping the message/line —
 		// but first copy the error's structured backtrace into plain host data so
@@ -1101,7 +1138,10 @@ Variant Runtime::State::execute_main(Proto *main_proto, const std::string &path)
 	}
 	catch (...)
 	{
-		st.isolate.unwind_on_error();
+		if (nested)
+			st.isolate.unwind_to(depth);
+		else
+			st.isolate.unwind_on_error();
 		set_current_isolate(prev);
 		set_current_collector(prev_cc);
 		throw;

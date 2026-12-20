@@ -70,7 +70,9 @@ private:
 	AutoAst parse_expression_or_assignment();
 
 	// --- parameters / arguments ---
-	AstList parse_parameters();
+	// With `outer`, the scanner starts a block (Scanner::enter_block) at the closing parenthesis, and the context to
+	// give back to leave_block() is stored there.
+	AstList parse_parameters(Scanner::BlockContext *outer = nullptr);
 	AutoAst parse_parameter();
 	void parse_call_arguments(AstList &args, AstList &options);
 

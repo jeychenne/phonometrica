@@ -367,6 +367,7 @@ Handle<Query> VoiceQualityQuery::copy() const
 	c->m_ref_constraint    = m_ref_constraint;
 	c->m_include_duration  = m_include_duration;
 	c->m_duration_in_ms    = m_duration_in_ms;
+	c->m_script_path       = m_script_path;
 
 	c->m_f0_min                = m_f0_min;
 	c->m_f0_max                = m_f0_max;
@@ -553,6 +554,7 @@ void VoiceQualityQuery::write()
 		dur_node.append_attribute("enabled").set_value(true);
 		dur_node.append_attribute("unit").set_value(m_duration_in_ms ? "ms" : "s");
 	}
+	write_script_option(option_node);
 
 	auto data_node = root.append_child("Constraints");
 	for (auto &constraint : m_constraints) {

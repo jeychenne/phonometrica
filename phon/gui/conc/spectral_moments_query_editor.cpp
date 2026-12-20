@@ -57,7 +57,7 @@ void SpectralMomentsQueryEditor::setupUi()
 	auto *main_layout = query_kit::setupDialog(this, m_name_edit, QStringLiteral("acoustic_queries#spectral-shape-queries"));
 
 	// Search and measurement settings on the left, the files to search on the right.
-	main_layout->addWidget(query_kit::makeColumns({createSearchPanel(), createSpectralMomentsSettingsPanel(), createContextPanel()}, {createFileSelector(), createMetadataPanel()}), 1);
+	main_layout->addWidget(query_kit::makeColumns({createSearchPanel(), createSpectralMomentsSettingsPanel(), createContextPanel(), m_script_section = new QueryScriptSection}, {createFileSelector(), createMetadataPanel()}), 1);
 	main_layout->addWidget(createButtonPanel());
 }
 
@@ -393,6 +393,7 @@ QWidget *SpectralMomentsQueryEditor::createButtonPanel()
 void SpectralMomentsQueryEditor::parseQuery()
 {
 	m_query->clear();
+	m_script_section->store(*m_query);
 	auto name = m_name_edit->text().trimmed();
 	if (name.isEmpty()) name = m_name_edit->placeholderText();
 	m_query->set_label(String(name.toUtf8().constData()), false);
@@ -515,6 +516,8 @@ void SpectralMomentsQueryEditor::parseQuery()
 
 bool SpectralMomentsQueryEditor::validateQuery()
 {
+	if (!m_script_section->validate(this)) return false;
+
 	if (m_constraints->hasEmptyTarget())
 	{
 		QMessageBox::warning(this, tr("Invalid query"), tr("Cannot run query with an empty search field."));
@@ -580,6 +583,8 @@ void SpectralMomentsQueryEditor::onSaveAs()
 
 void SpectralMomentsQueryEditor::loadQuery()
 {
+	m_script_section->load(*m_query);
+
 	auto label = m_query->label();
 	if (!label.empty()) m_name_edit->setText(QString::fromUtf8(label.data(), (int)label.size()));
 

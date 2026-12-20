@@ -85,6 +85,9 @@ public:
 	void syncColumns();
 	void refreshAfterStructuralChange();
 
+	// A script asked for with scriptRequested() added `count` columns: show them, and let the user undo them.
+	void addScriptColumns(int count);
+
 	// Select and scroll to a specific source-model row (0-based) and focus
 	// the table. Used by AnalysisView's click-to-source flow on the EDA
 	// plot. If the row is currently filtered out by an active filter, no
@@ -128,6 +131,10 @@ signals:
 	void openAnnotation(const Handle<Annotation> &annot, intptr_t layer, double start, double end, bool split);
 	void requestAnalysis(Handle<DataTable> source);
 	void concordanceCreated(Handle<Concordance> conc);
+
+	// The user chose a script to run on the concordance (Transform > Columns from a script). The main window runs it,
+	// then calls addScriptColumns().
+	void scriptRequested(const QString &path);
 
 private slots:
 

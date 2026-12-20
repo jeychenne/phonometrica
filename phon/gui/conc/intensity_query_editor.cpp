@@ -60,7 +60,7 @@ void IntensityQueryEditor::setupUi()
 	auto *main_layout = query_kit::setupDialog(this, m_name_edit, QStringLiteral("acoustic_queries#intensity-queries"));
 
 	// Search and measurement settings on the left, the files to search on the right.
-	main_layout->addWidget(query_kit::makeColumns({createSearchPanel(), createIntensitySettingsPanel(), createContextPanel()}, {createFileSelector(), createMetadataPanel()}), 1);
+	main_layout->addWidget(query_kit::makeColumns({createSearchPanel(), createIntensitySettingsPanel(), createContextPanel(), m_script_section = new QueryScriptSection}, {createFileSelector(), createMetadataPanel()}), 1);
 	main_layout->addWidget(createButtonPanel());
 }
 
@@ -305,6 +305,7 @@ QWidget *IntensityQueryEditor::createButtonPanel()
 void IntensityQueryEditor::parseQuery()
 {
 	m_query->clear();
+	m_script_section->store(*m_query);
 	auto name = m_name_edit->text().trimmed();
 	if (name.isEmpty()) name = m_name_edit->placeholderText();
 	m_query->set_label(String(name.toUtf8().constData()), false);
@@ -386,6 +387,8 @@ void IntensityQueryEditor::parseQuery()
 
 bool IntensityQueryEditor::validateQuery()
 {
+	if (!m_script_section->validate(this)) return false;
+
 	if (m_constraints->hasEmptyTarget())
 	{
 		QMessageBox::warning(this, tr("Invalid query"), tr("Cannot run query with an empty search field."));
@@ -441,6 +444,8 @@ void IntensityQueryEditor::onSaveAs()
 
 void IntensityQueryEditor::loadQuery()
 {
+	m_script_section->load(*m_query);
+
 	auto label = m_query->label();
 	if (!label.empty()) m_name_edit->setText(QString::fromUtf8(label.data(), (int)label.size()));
 

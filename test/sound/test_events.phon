@@ -1,0 +1,256 @@
+# =====================================================================
+# test_events.phon — events and matches as objects, and columns added to
+# a concordance by a function: get_event, get_events, get_previous,
+# get_next, get_match, add_columns(conc, names, f), and the script of a
+# query (Query({..., "script": path}), run with the query).
+# =====================================================================
+# Run by the ctest target "events" as
+#
+#   phonometrica -r test/sound/test_events.phon
+#
+# from the source directory. The annotations are built here and bound
+# to two synthetic sounds of test/data: vowel_f500_1500_2500.wav
+# (formants at 500, 1500 and 2500 Hz, 1 s) and voiced_stretch.wav (one
+# voiced stretch from 0.3 to 1.7 s, 2 s).
+# =====================================================================
+
+var dir = join_path(get_temp_directory(), "phon_test_events")
+if exists(dir) then
+	remove_directory(dir, recursive = true)
+end
+create_directory(dir)
+
+local function error_of(f)
+	try
+		f()
+	catch e
+		return e.message
+	end
+	return ""
+end
+
+local function close_to(x, y)
+	return abs(x - y) < 1e-9
+end
+
+local function make_annotation(name, sound, phones, bursts)
+	var a = Annotation()
+	create_layer(a, 1, "phones", false)
+	create_layer(a, 2, "bursts", true)
+	for p in phones do
+		add_interval(a, 1, p[1], p[2], p[3])
+	end
+	for b in bursts do
+		add_instant(a, 2, b, "b")
+	end
+	if sound then
+		bind_to_sound(a, join_path(get_current_directory(), "test/data/" & sound))
+	end
+	var path = join_path(dir, name)
+	write_as_native(a, path)
+	phon.project.add_file(path)
+	return get_annotation(path)
+end
+
+# a l i in the first file; in the second one, the first l has no preceding event and the last one no following event.
+var a1 = make_annotation("one.phon-annot", "vowel_f500_1500_2500.wav", [[0.1, 0.4, "a"], [0.4, 0.5, "l"], [0.5, 0.9, "i"]], [0.4, 0.45, 0.5, 0.7])
+var a2 = make_annotation("two.phon-annot", "voiced_stretch.wav", [[0, 0.4, "l"], [0.4, 1, "u"], [1, 1.4, "l"]], [0.1])
+
+# T1: an event by its number, and its fields.
+var l = get_event(a1, "phones", 2)
+assert(l is Event and l.text == "l" and l.layer == 1 and l.index == 2, "T1: get_event by layer label")
+assert(close_to(l.start_time, 0.4) and close_to(l.end_time, 0.5), "T1: times")
+assert(l.annotation.path == a1.path, "T1: the annotation of an event")
+assert(get_event(a1, 1, -1).text == "i", "T1: a negative index counts from the end")
+assert(contains(error_of(function() get_event(a1, 1, 4) end), "does not exist"), "T1: index out of range")
+
+# T2: neighbors, and null at both ends of the layer.
+assert(get_previous(l).text == "a" and get_next(l).text == "i", "T2: neighbors")
+assert(get_next(get_next(l)) == null and get_previous(get_previous(l)) == null, "T2: no neighbor at the ends of the layer")
+assert(close_to(get_next(get_event(a1, 2, 1)).start_time, 0.45), "T2: the next instant")
+
+# T3: equality is that of the event, not of the object.
+assert(get_next(get_previous(l)) == l, "T3: the same event")
+assert(get_next(l) != l and get_event(a2, 1, 1) != l, "T3: different events")
+assert(contains([get_event(a1, 1, 1), get_event(a1, 1, 2)], l), "T3: an event in a list")
+var seen = {l: "seen"}
+assert(seen[get_event(a1, 1, 2)] == "seen", "T3: an event as the key of a table")
+
+# T4: the events of a layer, and those of a span: what only touches the span is left out, instants at its limits are not.
+assert([e.text for e in get_events(a1, "phones")] == ["a", "l", "i"], "T4: all the events")
+assert([e.text for e in get_events(a1, 1, 0.4, 0.5)] == ["l"], "T4: intervals that only touch the span")
+assert([e.text for e in get_events(a1, 1, 0.3, 0.45)] == ["a", "l"], "T4: partial overlap")
+assert(len(get_events(a1, 2, l.start_time, l.end_time)) == 3, "T4: instants, with those at both limits")
+assert([e.text for e in get_events(a1, 1, 0.45, 0.45)] == ["l"], "T4: the interval at a time")
+assert([e.text for e in get_events(a1, 1, 0.5, 0.5)] == ["i"], "T4: the interval that starts at a time")
+assert(is_empty(get_events(a1, 1, 0.95, 1)), "T4: nothing there")
+assert(contains(error_of(function() get_events(a1, 1, 2, 1) end), "must not be after"), "T4: reversed times")
+
+# T5: an event is found again when others were added before it, and it is an error if it is gone.
+var a3 = make_annotation("three.phon-annot", null, [[0.5, 1, "x"], [1, 2, "y"]], [])
+var x = get_event(a3, 1, 1)
+var y = get_event(a3, 1, 2)
+add_interval(a3, 1, 0, 0.5, "w")
+assert(get_previous(x).text == "w" and get_next(x).text == "y", "T5: after an event was inserted")
+remove_event(a3, 1, 3)
+assert(contains(error_of(function() get_next(y) end), "no longer in the annotation"), "T5: a removed event")
+phon.project.remove(a3)
+
+# T6: the match of a row.
+var two = run(Query({"constraints": [{"layer": 1, "op": "equals", "text": "l"}, {"layer": 1, "op": "matches", "text": "[iu]", "relation": "precedes"}], "reference": 2}))
+assert(two.nrow == 2, "T6: l before a vowel, got " & two.nrow)
+var m = get_match(two, 1)
+assert(m.annotation.path == a1.path and m.sound.path == a1.sound.path, "T6: the files of a match")
+assert([t.text for t in m.targets] == ["l", "i"] and m.target == m.targets[2], "T6: the targets, the second one being the reference")
+assert(m.text == "i" and m.texts == ["l", "i"], "T6: the text that matched")
+
+# T7: columns computed from the target and its neighbors, with a missing neighbor, a time on another layer and a text.
+var laterals = run(Query({"measure": "formants", "layer": 1, "op": "equals", "text": "l", "include_duration": true}))
+assert(laterals.nrow == 3, "T7: three laterals, got " & laterals.nrow)
+var headers = laterals.ncol
+add_columns(laterals, ["Before", "F2 before", "F0 after", "Lag"], function(m)
+	var v1 = get_previous(m.target)
+	var v2 = get_next(m.target)
+	var label = null
+	var f2 = null
+	var f0 = null
+	if v1 then
+		label = v1.text
+		f2 = get_formants(m.sound, 1, (v1.start_time + v1.end_time) / 2)[2, 1]
+	end
+	if v2 then
+		f0 = get_pitch(m.sound, 1, (v2.start_time + v2.end_time) / 2)
+	end
+
+	var bursts = get_events(m.annotation, "bursts", m.target.start_time, m.target.end_time)
+	var lag = if is_empty(bursts) then null else bursts[-1].start_time - m.target.start_time end
+	return [label, f2, f0, lag]
+end)
+assert(laterals.ncol == headers + 4, "T7: four columns added")
+assert(get_column(laterals, "Before") == ["a", "", "u"], "T7: text column, empty where there is no event")
+assert(get_column_type(laterals, "F2 before") == "numeric" and get_cell(laterals, 2, "F2 before") == null, "T7: numeric column with a missing value")
+assert(get_cell(laterals, 1, "F2 before") == get_formants(a1.sound, 1, 0.25)[2, 1], "T7: the formant of the preceding vowel")
+assert(get_cell(laterals, 2, "F0 after") == get_pitch(a2.sound, 1, 0.7) and get_cell(laterals, 3, "F0 after") == null, "T7: the pitch of the following vowel")
+assert(close_to(get_cell(laterals, 1, "Lag"), 0.1) and close_to(get_cell(laterals, 2, "Lag"), 0.1), "T7: the time of an instant")
+
+# T8: the columns are saved with the concordance.
+var path = join_path(dir, "laterals.phon-conc")
+save(laterals, path)
+assert(contains(read_file(path), 'header="F2 before"'), "T8: saved columns")
+
+# T9: one column: a list is not needed; a function without a result leaves the cells empty; an array gives several columns.
+add_columns(laterals, ["Layer index"], m -> m.target.index)
+assert(get_cell(laterals, 1, "Layer index") == 2 and get_cell(laterals, 2, "Layer index") == 1 and get_cell(laterals, 3, "Layer index") == 3, "T9: a single value")
+add_columns(laterals, ["E1", "E2"], function(m) var nothing = 0 end)
+assert(get_cell(laterals, 1, "E1") == null and get_column_type(laterals, "E2") == "numeric", "T9: no result")
+add_columns(laterals, ["A1", "A2"], m -> @[m.target.start_time, 2])
+assert(close_to(get_cell(laterals, 1, "A1"), 0.4) and get_cell(laterals, 3, "A2") == 2, "T9: an array")
+local function duration_of(m)
+	return m.target.end_time - m.target.start_time
+end
+add_columns(laterals, ["D"], duration_of)
+assert(close_to(get_cell(laterals, 2, "D"), 0.4), "T9: a named function")
+
+# T10: an error leaves the concordance as it was, and says in which row it occurred.
+var n = laterals.ncol
+var e1 = error_of(function()
+	add_columns(laterals, ["G1", "G2"], function(m)
+		if m.target.index == 1 then
+			throw Error("no burst")
+		end
+		return [1, 2]
+	end)
+end)
+assert(contains(e1, "no burst") and contains(e1, "row 2: two.phon-annot"), "T10: an error of the function, got: " & e1)
+var e2 = error_of(function() add_columns(laterals, ["G1"], m -> get_next(m.target).text) end)
+assert(contains(e2, "row 3"), "T10: a field of a missing event, got: " & e2)
+var e3 = error_of(function() add_columns(laterals, ["G1", "G2"], m -> [1]) end)
+assert(contains(e3, "1 value(s) for 2 column(s)") and contains(e3, "row 1"), "T10: not enough values, got: " & e3)
+assert(contains(error_of(function() add_columns(laterals, ["G1", "G2"], m -> 1) end), "list of 2 values"), "T10: a value instead of a list")
+assert(laterals.ncol == n, "T10: nothing added")
+
+# T11: the names are checked before the function is called.
+var calls = []
+local function count_calls(m)
+	append(calls, 1)
+	return 1
+end
+assert(contains(error_of(function() add_columns(laterals, ["Lag"], count_calls) end), "already a column"), "T11: the name of a column")
+assert(contains(error_of(function() add_columns(laterals, ["N", "N"], count_calls) end), "more than once"), "T11: a repeated name")
+assert(error_of(function() add_columns(laterals, [], count_calls) end) != "", "T11: no name")
+assert(contains(error_of(function() add_columns(laterals, ["N"], 3) end), "must be a function"), "T11: not a function")
+assert(is_empty(calls), "T11: the function was not called")
+
+# T12: the function cannot change the rows.
+var copy = subset(laterals, [1, 2, 3])
+assert(contains(error_of(function() add_columns(copy, ["N"], function(m) remove_rows(copy, [1]) end) end), "must not add or remove rows"), "T12: rows removed by the function")
+
+# T13: one call per match in the long layout, whose rows are points: the value is repeated on the rows of the match.
+var points = run(Query({"measure": "formants", "layer": 1, "op": "equals", "text": "l", "measurement_points": [25, 75], "layout": "long"}))
+assert(points.nrow == 6, "T13: two points per match, got " & points.nrow)
+calls = []
+add_columns(points, ["Start"], function(m)
+	append(calls, m.target.index)
+	return m.target.start_time
+end)
+assert(calls == [2, 1, 3], "T13: one call per match")
+assert(close_to(get_cell(points, 1, "Start"), 0.4) and close_to(get_cell(points, 2, "Start"), 0.4) and close_to(get_cell(points, 6, "Start"), 1), "T13: repeated values")
+
+# T14: a concordance without matches gets its columns.
+var none = run(Query({"layer": 1, "op": "equals", "text": "zzz"}))
+add_columns(none, ["F2", "F0"], m -> [1, 2])
+assert(none.nrow == 0 and len(get_column(none, "F0")) == 0, "T14: no rows")
+
+# T15: a match finds its event again if its start was moved since the query; if it was removed, the match still has its times.
+var moved = run(Query({"layer": 1, "op": "equals", "text": "i"}))
+move_anchor(a1, 1, 0.5, 0.52)
+assert(get_match(moved, 1).target.text == "i" and close_to(get_match(moved, 1).target.start_time, 0.52), "T15: the target of an event that was moved")
+var gone = run(Query({"layer": 1, "op": "equals", "text": "u"}))
+remove_event(a2, 1, 2)
+var target = get_match(gone, 1).target
+assert(target.index == 0 and close_to(target.start_time, 0.4) and target.text == "", "T15: the target of a removed event")
+
+# T16: run() runs the script of a query on its concordance, which the script gets in the variable `concordance`.
+local function write_script(name, code)
+	var path = join_path(dir, name)
+	var f = File(path, "w")
+	write(f, code)
+	close(f)
+	return path
+end
+
+local function has_column(t, name)
+	for i = 1 to t.ncol do
+		if get_header(t, i) == name then
+			return true
+		end
+	end
+	return false
+end
+
+var next_script = write_script("next.phon", 'add_columns(concordance, ["Next"], m -> get_next(m.target).text)' & "\n")
+var q16 = Query({"layer": 1, "op": "equals", "text": "a", "script": next_script})
+var c16 = run(q16)
+assert(get_cell(c16, 1, "Next") == "l", "T16: the column added by the script")
+
+# T17: if the script fails, the columns that it added are removed, and run() reports the error with its row.
+var bad_script = write_script("bad.phon", 'add_columns(concordance, ["X"], m -> 1)' & "\n" & 'add_columns(concordance, ["Y"], m -> m.nothing)' & "\n")
+var msg = error_of(function() run(Query({"layer": 1, "op": "equals", "text": "a", "script": bad_script})) end)
+assert(contains(msg, "row 1"), "T17: the error names the row, got: " & msg)
+var failed = get_concordances()[-1]
+assert(failed.nrow == 1 and not has_column(failed, "X") and not has_column(failed, "Y"), "T17: no column left by the script")
+
+# T18: the script is saved with the query and runs again when the query is loaded.
+var qpath = join_path(dir, "next.phon-query")
+save(q16, qpath)
+assert(contains(read_file(qpath), "next.phon"), "T18: the script is in the file")
+var q18 = load(qpath)
+assert(get_cell(run(q18), 1, "Next") == "l", "T18: the loaded query runs its script")
+
+# T19: Query() refuses a script that does not exist; run() reports one that was deleted since.
+assert(contains(error_of(function() Query({"text": "a", "script": join_path(dir, "none.phon")}) end), "script: no such file"), "T19: missing script")
+remove_file(next_script)
+assert(contains(error_of(function() run(q18) end), "cannot be found"), "T19: deleted script")
+
+remove_directory(dir, recursive = true)
+print("events: all tests passed")

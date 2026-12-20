@@ -374,6 +374,15 @@ private:
 	// Remember the last query that was run, for Edit last query.
 	void setLastQuery(Handle<Query> query);
 
+	// Run the script attached to a query (if any) on the concordance that the query made (see runConcordanceScript).
+	// Returns `conc`.
+	Handle<Concordance> runQueryScript(const Handle<Query> &query, const Handle<Concordance> &conc);
+
+	// Run a script on a concordance, which it gets in the variable `concordance`, with a progress dialog that can stop
+	// it. If the script fails, the error is shown in the console and the concordance keeps the columns that it had.
+	// Returns false in that case.
+	bool runConcordanceScript(const String &path, const Handle<Concordance> &conc, const QString &failure);
+
 	// The coding protocol a query was made with (Query::protocol_source): one of a loaded plugin, found by its file or
 	// else by its name, or else read from its file. Null if the query was not made with a protocol, or if the
 	// protocol cannot be found (its plugin was removed): the query is then edited as a plain text query.

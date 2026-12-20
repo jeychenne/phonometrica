@@ -21,10 +21,13 @@
 
 #include <QComboBox>
 #include <QDialog>
+#include <QFileDialog>
+#include <QFileInfo>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QMessageBox>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QScrollBar>
@@ -35,6 +38,7 @@
 #include <phon/gui/conc/property_widget.hpp>
 #include <phon/application/property.hpp>
 #include <phon/application/conc/query.hpp>
+#include <phon/application/project.hpp>
 #include <phon/gui/help_browser.hpp>
 #include <phon/gui/theme/theme.hpp>
 
@@ -56,6 +60,76 @@ QuerySection::QuerySection(const QString &title, QWidget *parent) :
 	m_body->setObjectName(QStringLiteral("queryCard"));
 	m_body->setAttribute(Qt::WA_StyledBackground, true);
 	layout->addWidget(m_body);
+}
+
+QueryScriptSection::QueryScriptSection(QWidget *parent) :
+		QuerySection(QObject::tr("Script"), parent)
+{
+	auto *layout = new QVBoxLayout(body());
+	layout->setSpacing(query_kit::CARD_SPACING);
+
+	auto *row = new QHBoxLayout;
+	m_path_edit = new QLineEdit(body());
+	m_path_edit->setPlaceholderText(QObject::tr("None"));
+	m_path_edit->setClearButtonEnabled(true);
+	m_path_edit->setToolTip(QObject::tr("Script (.phon) run after the search: it can add columns to the concordance with "
+	                                    "add_columns()"));
+	auto *browse = new QPushButton(QObject::tr("Browse..."), body());
+	row->addWidget(m_path_edit, 1);
+	row->addWidget(browse);
+	layout->addLayout(row);
+
+	auto *hint = query_kit::fieldLabel(QObject::tr("Runs after the search, with the results in <code>concordance</code>."),
+	                                   body());
+	hint->setWordWrap(true);
+	hint->setTextFormat(Qt::RichText);
+	layout->addWidget(hint);
+
+	QObject::connect(browse, &QPushButton::clicked, this, [this]() {
+		QString start = path();
+		if (start.isEmpty()) {
+			auto dir = Project::get()->directory();
+			start = QString::fromUtf8(dir.data(), (int) dir.size());
+		}
+		auto file = QFileDialog::getOpenFileName(this, QObject::tr("Select a script"), start,
+		                                         QObject::tr("Scripts (*.phon);;All files (*)"));
+		if (!file.isEmpty()) {
+			m_path_edit->setText(file);
+		}
+	});
+}
+
+QString QueryScriptSection::path() const
+{
+	return m_path_edit->text().trimmed();
+}
+
+void QueryScriptSection::load(const Query &query)
+{
+	auto &p = query.script_path();
+	m_path_edit->setText(QString::fromUtf8(p.data(), (int) p.size()));
+}
+
+void QueryScriptSection::store(Query &query) const
+{
+	auto p = path();
+	if (p.isEmpty()) {
+		query.set_script_path(String());
+	}
+	else {
+		auto bytes = QFileInfo(p).absoluteFilePath().toUtf8();
+		query.set_script_path(String(bytes.constData(), bytes.size()));
+	}
+}
+
+bool QueryScriptSection::validate(QWidget *parent) const
+{
+	auto p = path();
+	if (p.isEmpty() || QFileInfo(p).isFile()) {
+		return true;
+	}
+	QMessageBox::warning(parent, QObject::tr("Invalid query"), QObject::tr("The script cannot be found:\n%1").arg(p));
+	return false;
 }
 
 namespace query_kit {

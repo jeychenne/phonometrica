@@ -108,10 +108,14 @@ public:
 	// its public names are visible bare and assignments to them write through to the
 	// module, so state persists across runs there. The file's own declarations shadow
 	// them. Returns the value of a trailing expression, like do_file.
-	Variant run_file(const String &path, const std::vector<ModuleRef> &context = {});
+	// `variables` are predefined in the file's namespace, as if it began with `var name = value` for each of them
+	// (a script attached to a query gets its concordance this way).
+	using Variables = std::vector<std::pair<String, Variant>>;
+	Variant run_file(const String &path, const std::vector<ModuleRef> &context = {}, const Variables &variables = {});
 
 	// Same as run_file, for `code`, the text of the file `path` as it is in an editor (the file is not read).
-	Variant run_file_text(const String &code, const String &path, const std::vector<ModuleRef> &context = {});
+	Variant run_file_text(const String &code, const String &path, const std::vector<ModuleRef> &context = {},
+	                      const Variables &variables = {});
 
 	// Forget what the files inside `dir` (a plugin's folder) contributed to the session,
 	// so that their code can be loaded again from scratch (Reload all plugins):
@@ -297,7 +301,8 @@ private:
 	Variant read_literal_source(Source source);
 
 	// Run `source` as the file `path`, in a new namespace, with the modules of `context` (see run_file).
-	Variant run_source(Source source, const std::string &path, const std::vector<ModuleRef> &context);
+	Variant run_source(Source source, const std::string &path, const std::vector<ModuleRef> &context,
+	                   const Variables &variables);
 
 	struct State;
 	std::unique_ptr<State> m_state;

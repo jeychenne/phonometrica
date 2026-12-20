@@ -408,6 +408,48 @@ TEST_CASE("plugins: a script's top-level variables do not reach the console")
 	CHECK(rt.do_string("tasks").to<String>() == String("mine"));
 }
 
+TEST_CASE("plugins: run_file predefines variables for this run only")
+{
+	Runtime rt;
+	Runtime::Variables vars = {{String("n"), Variant::from_int(20)}};
+	const String path((PLUGDIR + "/predefined.phon").c_str()); // not read: the text is given
+	CHECK(rt.run_file_text("n + 1", path, {}, vars).value().as_int() == 21);
+	CHECK(rt.run_file_text("n = n * 2\nn", path, {}, vars).value().as_int() == 40);
+	CHECK(rt.run_file_text("var n = 3\nn", path, {}, vars).value().as_int() == 3);
+	CHECK(rt.run_file_text("local function f() return n end\nf()", path, {}, vars).value().as_int() == 20);
+	// Neither the console nor a later run sees it.
+	CHECK(compile_error(rt, "n"));
+	bool threw = false;
+	try { rt.run_file_text("n", path); }
+	catch (const SyntaxError &) { threw = true; }
+	CHECK(threw);
+}
+
+TEST_CASE("plugins: run_file from a native while a script runs")
+{
+	Runtime rt;
+	const String path((PLUGDIR + "/nested.phon").c_str()); // not read: the text is given
+	// A native that runs a chunk with `n` predefined, as run(query) runs the script of a query.
+	rt.add_function("nested", [&rt, path](const String &code, int64_t n) -> Variant {
+		return rt.run_file_text(code, path, {}, {{String("n"), Variant::from_int(n)}});
+	});
+	// The caller's registers and variables are intact after the chunk, which has its own loop and function.
+	CHECK(rt.do_string("var a = [1, 2]\n"
+	                   "var r = 10 + nested(\"local function sq(x) return x * x end\\n"
+	                   "var t = 0\\nfor i = 1 to n do t += sq(i) end\\nt\", 3)\n"
+	                   "r + a[2]").value().as_int() == 26);
+	// An error in the chunk unwinds its frames only: the caller catches it and goes on.
+	CHECK(rt.do_string("var msg = \"\"\n"
+	                   "try\n  nested(\"var u = [1]\\nu[n]\", 5)\ncatch e\n  msg = e.message\nend\n"
+	                   "msg & \"/\" & a[1]").to<String>() == String("[Index error] List index out of range/1"));
+	// Uncaught, it reaches the host as from any script.
+	bool threw = false;
+	try { rt.do_string("nested(\"[1][n]\", 9)"); }
+	catch (const RuntimeError &) { threw = true; }
+	CHECK(threw);
+	CHECK(rt.do_string("a[1] + 1").value().as_int() == 2);
+}
+
 TEST_CASE("plugins: run_file never gets the REPL leniencies")
 {
 	Runtime rt;

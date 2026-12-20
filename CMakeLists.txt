@@ -1023,6 +1023,15 @@ if(WITH_APPLICATION)
                              PASS_REGULAR_EXPRESSION "queries: all tests passed")
     endif()
 
+    # Events and matches as objects, add_columns() with a function (see test/sound/test_events.phon).
+    if(WITH_GUI)
+        add_test(NAME events COMMAND phonometrica -r test/sound/test_events.phon
+                 WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+        set_tests_properties(events PROPERTIES
+                             ENVIRONMENT "HOME=${CMAKE_BINARY_DIR}/script_mode_home;XDG_CONFIG_HOME=${CMAKE_BINARY_DIR}/script_mode_home/.config"
+                             PASS_REGULAR_EXPRESSION "events: all tests passed")
+    endif()
+
     # Rows kept and columns added in the long layout of a concordance (see test/sound/test_long_concordances.phon).
     if(WITH_GUI)
         add_test(NAME long_concordances COMMAND phonometrica -r test/sound/test_long_concordances.phon

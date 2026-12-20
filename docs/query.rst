@@ -72,6 +72,18 @@ Duration
 
 **Add target duration(s)** adds a column with the duration of the event in which the match was found, in seconds or in milliseconds.
 
+.. _query-script:
+
+Script
+~~~~~~
+
+A query can run a :doc:`script </scripting/index>` after the search, in order to take measurements that the query itself does not offer: for example the formants of the vowel that
+precedes each lateral, the pitch of the following vowel, or the time between a burst and the onset of voicing. Choose the script under **Script**. The script finds the results of the search
+in the variable ``concordance``, and adds columns with :func:`add_columns`. Since the script is saved with the query, the query produces the same columns each time it is run.
+
+While the script runs, a dialog shows its progress, and **Stop** interrupts it. If the script fails, the error is displayed in the console, and the concordance only contains the columns of the
+query. A script can also be run on a concordance that is already open (see :ref:`concordance-script`).
+
 .. _complex-queries:
 
 Complex queries

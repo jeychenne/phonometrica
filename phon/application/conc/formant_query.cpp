@@ -828,6 +828,7 @@ Handle<Query> FormantQuery::copy() const
 	c->m_ref_constraint = m_ref_constraint;
 	c->m_include_duration = m_include_duration;
 	c->m_duration_in_ms = m_duration_in_ms;
+	c->m_script_path = m_script_path;
 
 	// Copy formant-specific fields
 	c->m_method = m_method;
@@ -1142,6 +1143,7 @@ void FormantQuery::write()
 		dur_node.append_attribute("enabled").set_value(true);
 		dur_node.append_attribute("unit").set_value(m_duration_in_ms ? "ms" : "s");
 	}
+	write_script_option(option_node);
 
 	// Constraints
 	auto data_node = root.append_child("Constraints");

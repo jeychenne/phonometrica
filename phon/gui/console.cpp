@@ -366,8 +366,14 @@ void Console::runFile(const QString &path, const std::vector<ModuleRef> &context
 	}, false, file);
 }
 
-void Console::execute(const std::function<Variant()> &job, bool show_result, const String &file)
+bool Console::runTask(const std::function<void()> &job, const String &file)
 {
+	return execute([&job]() -> Variant { job(); return Variant(); }, false, file);
+}
+
+bool Console::execute(const std::function<Variant()> &job, bool show_result, const String &file)
+{
+	bool ok = false;
 	m_text_written = false;
 	m_in_runcode = true;
 	struct RunCodeGuard { Console *c; ~RunCodeGuard() { c->m_in_runcode = false; } } _guard{this};
@@ -393,6 +399,7 @@ void Console::execute(const std::function<Variant()> &job, bool show_result, con
 	try
 	{
 		auto result = job();
+		ok = true;
 
 		if (show_result && !result.is_null())
 		{
@@ -435,6 +442,7 @@ void Console::execute(const std::function<Variant()> &job, bool show_result, con
 
 	addPrompt();
 	emit codeExecuted();
+	return ok;
 }
 
 

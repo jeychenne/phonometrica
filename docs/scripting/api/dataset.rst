@@ -330,17 +330,89 @@ Concordances
 
 .. function:: get_match(concordance as Concordance, row as Integer)
 
-Returns the origin of a row, as a ``Table``. The key ``annotation`` contains the annotation, and ``targets`` a list with one table per constraint of the query. The keys of the latter are ``layer``, ``event``, ``start``, ``end``, ``match`` (the text that was found), ``text`` (the whole label) and
-``reference`` (``true`` for the reference constraint).
+Returns the match that a row represents. Its fields are:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 25 75
+
+   * - Field
+     - Value
+   * - ``annotation``, ``sound``
+     - Annotation in which the match was found, and its sound (``null`` if there is none)
+   * - ``target``
+     - Event that was found, as an ``Event`` (see :func:`get_event`). If the query has several constraints, it is that of the reference constraint.
+   * - ``targets``
+     - List of the events, one per constraint
+   * - ``text``, ``texts``
+     - Text that was found in the target, and in each of the targets. It may be only a part of the label, which is the field ``text`` of the event.
 
 The following script modifies the label of the first match in the annotation itself:
 
 .. code:: phon
 
    var concordance = run(Query({ "layer": "phoneme", "op": "equals", "text": "aa" }))
-   var origin = get_match(concordance, 1)
-   var target = origin["targets"][1]
-   set_event_text(origin["annotation"], target["layer"], target["event"], "a")
+   var m = get_match(concordance, 1)
+   set_event_text(m.annotation, m.target.layer, m.target.index, "a")
+
+------------
+
+.. function:: add_columns(concordance as Concordance, names as List, f as Function)
+
+Adds columns whose values are calculated by a function. The latter is called once for each match, and receives it in the form described in :func:`get_match`. It returns the list of the values of the new columns, in the order of ``names``, with ``null`` for a missing value.
+
+This function makes it possible to measure other events than the target in a single query. The following script measures F2 in the middle of the vowel that precedes each [l], and the pitch in the middle of the following vowel:
+
+.. code:: phon
+
+   var concordance = run(Query({ "measure": "formants", "layer": "phoneme", "op": "equals", "text": "l" }))
+
+   local function midpoint(event)
+       return (event.start_time + event.end_time) / 2
+   end
+
+   add_columns(concordance, ["F2 before", "F0 after"], function(m)
+       var before = get_previous(m.target)
+       var after = get_next(m.target)
+       var f2 = null
+       var f0 = null
+       if before then
+           f2 = get_formants(m.sound, 1, midpoint(before))[2, 1]
+       end
+       if after then
+           f0 = get_pitch(m.sound, 1, midpoint(after))
+       end
+       return [f2, f0]
+   end)
+
+Events of other layers are obtained with :func:`get_events`. If the bursts are annotated as instants in the layer ``burst``, the voice onset time of stops that end at the onset of voicing is calculated as follows:
+
+.. code:: phon
+
+   add_columns(concordance, ["VOT"], function(m)
+       var bursts = get_events(m.annotation, "burst", m.target.start_time, m.target.end_time)
+       if is_empty(bursts) then
+           return null
+       end
+       return m.target.end_time - bursts[-1].start_time
+   end)
+
+A column is numeric if all its values are numbers or ``null``. If there is only one column, the function can return the value itself instead of a list. If an error occurs, no column is added, and the message indicates the row. In the long layout, the value is repeated on all the rows of the match.
+
+These calculations can be stored in a file of their own and attached to a query, which runs the file after each search (see :ref:`query-script`, and the key ``script`` of :func:`Query`). Such a file finds the results in the variable ``concordance``:
+
+.. code:: phon
+
+   # vot.phon
+   add_columns(concordance, ["VOT"], function(m)
+       var bursts = get_events(m.annotation, "burst", m.target.start_time, m.target.end_time)
+       if is_empty(bursts) then
+           return null
+       end
+       return m.target.end_time - bursts[-1].start_time
+   end)
+
+The same file can be run on an open concordance with ``Transform > Columns from a script...``.
 
 ------------
 

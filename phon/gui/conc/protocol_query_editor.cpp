@@ -72,6 +72,8 @@ ProtocolQueryEditor::FieldSelection ProtocolQueryEditor::fieldSelection() const
 
 void ProtocolQueryEditor::loadQuery()
 {
+	m_script_section->load(*m_query);
+
 	auto label = m_query->label();
 	if (!label.empty())
 		m_name_edit->setText(QString::fromUtf8(label.data(), (int) label.size()));
@@ -115,7 +117,7 @@ void ProtocolQueryEditor::setupUi()
 	auto *main_layout = query_kit::setupDialog(this, m_name_edit, QStringLiteral("protocols#protocol-queries"));
 
 	// Search and measurement settings on the left, the files to search on the right.
-	main_layout->addWidget(query_kit::makeColumns({createSearchPanel(), createContextPanel()}, {createFileSelector(), createMetadataPanel()}), 1);
+	main_layout->addWidget(query_kit::makeColumns({createSearchPanel(), createContextPanel(), m_script_section = new QueryScriptSection}, {createFileSelector(), createMetadataPanel()}), 1);
 	main_layout->addWidget(createButtonPanel());
 }
 
@@ -341,6 +343,7 @@ String ProtocolQueryEditor::buildPattern() const
 void ProtocolQueryEditor::parseQuery()
 {
 	m_query->clear();
+	m_script_section->store(*m_query);
 
 	// Name
 	auto name = m_name_edit->text().trimmed();
@@ -447,6 +450,8 @@ void ProtocolQueryEditor::parseQuery()
 
 void ProtocolQueryEditor::onExecute()
 {
+	if (!m_script_section->validate(this)) return;
+
 	parseQuery();
 
 	// A protocol query is a text query: it never measures anything.

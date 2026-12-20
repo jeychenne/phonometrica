@@ -200,6 +200,10 @@ milestone (M8).
    token the parser sees is a real statement separator (architecture §9.1). A line
    continues iff it ends with an operator, a comma, a colon/dot/arrow, or an
    opening bracket (design §12). `;` is also a separator.
+   *2026-12-20*: the body of an anonymous function is a block of statements even
+   inside brackets (`add_columns(c, names, function(m) …several lines… end)`). Only
+   the parser knows where it starts and ends, so it tells the scanner
+   (`enter_block`/`leave_block`): brackets and interpolations count anew inside.
 
 6. **`Source` scans the whole UTF-8 buffer in one pass** (via `unicode::decode`),
    tracking line starts for diagnostics, rather than Phonometrica's line-by-line

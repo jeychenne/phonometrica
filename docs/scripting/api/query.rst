@@ -38,7 +38,7 @@ Creates a query and adds it to the project, so that you can open it in the query
 
 .. function:: run(query as Query)
 
-Runs a query and returns a ``Concordance`` (see :ref:`scripting-dataset`). The latter is in the project, but it has no file yet: use :func:`save` or :func:`to_csv` to keep it.
+Runs a query and returns a ``Concordance`` (see :ref:`scripting-dataset`). The latter is in the project, but it has no file yet: use :func:`save` or :func:`to_csv` to keep it. If the query has a script, the latter is run on the concordance first; if it fails, ``run`` fails as well.
 
 ------------
 
@@ -143,6 +143,8 @@ Concordance
      - ``true`` to add the duration of each match
    * - ``duration_in_ms``
      - ``true`` for durations in milliseconds
+   * - ``script``
+     - Path of a script that is run after the search, with the concordance in the variable ``concordance`` (see :func:`add_columns`)
 
 Measurement points
 ~~~~~~~~~~~~~~~~~~

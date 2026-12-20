@@ -154,6 +154,13 @@ public:
 
 	bool empty();
 
+	// A script that is run after the query, with its concordance in the variable `concordance`, to add columns with
+	// add_columns() (see run_query_script()). Absolute path, empty if there is none. Saved relative to the project's
+	// folder, if the script is inside it.
+	const String &script_path() const { return m_script_path; }
+
+	void set_script_path(String path) { m_script_path = std::move(path); }
+
 	// Ask the running query to stop at the next item boundary. Called from the GUI thread
 	// while the query runs; atomic because the search and measurement loops that read the
 	// flag are about to move onto worker threads.
@@ -178,6 +185,9 @@ protected:
 	void parse_constraints_from_xml(xml_node root);
 
 	void parse_options_from_xml(xml_node root);
+
+	// Every subclass writes its own Options element: this adds the script to it.
+	void write_script_option(xml_node options) const;
 
 	Array<Handle<Annotation>> filter_annotations(Array<Handle<Annotation>> candidates) const;
 
@@ -310,6 +320,8 @@ protected:
 	bool m_duration_in_ms = false;
 
 	ProtocolSource m_protocol_source;
+
+	String m_script_path;
 
 	// Let the user cancel a query that takes too much time
 	std::atomic<bool> m_cancel_requested{false};

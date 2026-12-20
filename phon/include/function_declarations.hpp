@@ -556,7 +556,7 @@ static std::vector<std::pair<const char*, std::vector<QString>>> function_declar
 		"create_query(spec as Table)\nSame as Query(spec), and adds the query to the project as an unsaved query."
 	}},
 	{ "run",  {
-		"run(query as Query)\nRuns the query on the annotations of the project and returns the resulting Concordance."
+		"run(query as Query)\nRuns the query on the annotations of the project and returns the resulting Concordance, after running the query's script if it has one (key \"script\")."
 	}},
 	{ "remove_rows",  {
 		"remove_rows(table as DataTable, rows as List)\nRemoves the rows whose numbers are in `rows` (in a concordance, the matches of those rows)."
@@ -578,7 +578,10 @@ static std::vector<std::pair<const char*, std::vector<QString>>> function_declar
 		"subset(table as DataTable, rows as List, options as Table)\nThe same; option \"label\".\001"
 	}},
 	{ "get_match",  {
-		"get_match(conc as Concordance, row as Integer)\nReturns a Table with the row's \"annotation\" and \"targets\" (layer, event, start, end, match, text, reference)."
+		"get_match(conc as Concordance, row as Integer)\nReturns the match of a row: fields annotation, sound, target (the reference event), targets, text (the text that matched) and texts."
+	}},
+	{ "add_columns",  {
+		"add_columns(conc as Concordance, names as List, f as Function)\nCalls f with each match (see get_match) and adds the values that it returns as columns. f returns a list with one value per name (null if missing)."
 	}},
 	{ "set_layout",  {
 		"set_layout(conc as Concordance, layout as String)\nShows several measurement points in the \"wide\" or the \"long\" layout."
@@ -744,6 +747,19 @@ static std::vector<std::pair<const char*, std::vector<QString>>> function_declar
 	}},
 	{ "get_event_index",  {
 		"get_event_index(annot as Annotation, layer as Integer, time as Number)\nReturns the index of the event at the given time."
+	}},
+	{ "get_event",  {
+		"get_event(annot as Annotation, layer as Integer, event as Integer)\nReturns an Event: fields annotation, layer, index, start_time, end_time and text."
+	}},
+	{ "get_events",  {
+		"get_events(annot as Annotation, layer as Integer)\nReturns the list of the events of a layer.\002",
+		"get_events(annot as Annotation, layer as Integer, t1 as Number, t2 as Number)\nReturns the events of a layer between two times.\001"
+	}},
+	{ "get_previous",  {
+		"get_previous(event as Event)\nReturns the preceding event of the same layer, or null."
+	}},
+	{ "get_next",  {
+		"get_next(event as Event)\nReturns the following event of the same layer, or null."
 	}},
 	{ "add_interval",  {
 		"add_interval(annot as Annotation, layer as Integer, start as Number, end as Number, text as String)\nAdds an interval with the given boundaries and text on the specified layer."

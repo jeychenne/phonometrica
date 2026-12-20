@@ -61,4 +61,72 @@ assert(len(list) == 3, "len(list)")
 var table = {"a": 1, "b": 2}
 assert(table["b"] == 2, "table[b]")
 
+# An anonymous function of several statements, written as an argument: its body is a block of statements although it is
+# inside brackets, where newlines are otherwise ignored.
+function apply_twice(f, x)
+    return f(f(x))
+end
+assert(apply_twice(function(x)
+    var y = x + 1
+    var z = y * 2
+
+    return z
+end, 3) == 18, "multi-line function as an argument")
+
+# Brackets inside the body, and after it, keep their own newlines.
+var r = [
+    1,
+    apply_twice(function(x) as Integer
+        var t = {
+            "a": x,
+            "b": 1
+        }
+        if t["a"] > 100 then
+            return 0
+        end
+        return t["a"] +
+            t["b"]
+    end,
+        10
+    ),
+    3
+]
+assert(r == [1, 12, 3], "brackets around and inside a multi-line function")
+
+# Nested functions, without parameters, with loops and a bare return.
+var calls = []
+apply_twice(function(x)
+    apply_twice(function(y)
+        for i = 1 to 2 do
+            append(calls, i)
+        end
+        return y
+    end, 0)
+    if len(calls) > 4 then
+        return
+    end
+    return x
+end, 0)
+assert(calls == [1, 2, 1, 2, 1, 2, 1, 2], "nested multi-line functions")
+
+# In a table, called on the spot, and in an interpolation.
+var ops = {
+    "double": function(x)
+        var d = x * 2
+        return d
+    end,
+    "name": "ops"
+}
+var double = ops["double"]
+assert(double(4) == 8 and ops["name"] == "ops", "multi-line function in a table")
+var text = """<{apply_twice(function(x)
+    var y = x + 1
+    return y
+end, 1)}>"""
+assert(text == "<3>", "multi-line function in an interpolation")
+
+# On one line, as before.
+assert(apply_twice(function(x) return x * 3 end, 2) == 18, "single-line function as an argument")
+assert(apply_twice(function(x) var y = x; return y * 3 end, 2) == 18, "single-line function with a semicolon")
+
 print("function tests passed")

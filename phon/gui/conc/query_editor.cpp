@@ -64,7 +64,7 @@ void QueryEditor::setupUi()
 	auto *main_layout = query_kit::setupDialog(this, m_name_edit, QStringLiteral("query"));
 
 	// Search and measurement settings on the left, the files to search on the right.
-	main_layout->addWidget(query_kit::makeColumns({createSearchPanel(), createContextPanel()}, {createFileSelector(), createMetadataPanel()}), 1);
+	main_layout->addWidget(query_kit::makeColumns({createSearchPanel(), createContextPanel(), m_script_section = new QueryScriptSection}, {createFileSelector(), createMetadataPanel()}), 1);
 	main_layout->addWidget(createButtonPanel());
 }
 
@@ -242,6 +242,7 @@ QWidget *QueryEditor::createButtonPanel()
 void QueryEditor::parseQuery()
 {
 	m_query->clear();
+	m_script_section->store(*m_query);
 
 	// Name
 	auto name = m_name_edit->text().trimmed();
@@ -317,6 +318,8 @@ void QueryEditor::parseQuery()
 
 bool QueryEditor::validateQuery()
 {
+	if (!m_script_section->validate(this)) return false;
+
 	if (m_constraints->hasEmptyTarget())
 	{
 		QMessageBox::warning(this, tr("Invalid query"), tr("Cannot run query with an empty search field."));
@@ -408,6 +411,8 @@ void QueryEditor::onSaveAs()
 
 void QueryEditor::loadQuery()
 {
+	m_script_section->load(*m_query);
+
 	// Name
 	auto label = m_query->label();
 	if (!label.empty()) {

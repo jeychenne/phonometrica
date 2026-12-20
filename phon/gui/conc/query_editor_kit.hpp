@@ -16,7 +16,7 @@
  * Created: 05/12/2026                                                                                                 *
  *                                                                                                                     *
  * Purpose: Building blocks shared by the query editors: sections drawn as cards, the two scrolling columns,           *
- *          the header (query name, help) and the footer (save, cancel, search).                                       *
+ *          the header (query name, help), the footer (save, cancel, search) and the script run after the query.       *
  *                                                                                                                     *
  **********************************************************************************************************************/
 
@@ -59,6 +59,29 @@ public:
 private:
 
 	QWidget *m_body;
+};
+
+// The "Script" section: a script that is run after the search, with the concordance in the variable `concordance`, so
+// that it can add columns with add_columns(). Empty if the query has none.
+class QueryScriptSection : public QuerySection
+{
+public:
+
+	explicit QueryScriptSection(QWidget *parent = nullptr);
+
+	void load(const Query &query);
+
+	// Sets the script of `query`, or removes it if the field is empty.
+	void store(Query &query) const;
+
+	// False, after telling the user, if the field names a file that does not exist.
+	bool validate(QWidget *parent) const;
+
+private:
+
+	QString path() const;
+
+	QLineEdit *m_path_edit;
 };
 
 // The query editors' window: margins, the header with the query name and a help button, two columns that scroll

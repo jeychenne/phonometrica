@@ -3198,45 +3198,7 @@ void DataTable::initialize(Runtime &rt)
 		return guarded(iso, [&] { return merge_tables(a, b, &options); });
 	});
 
-	// ── Concordance rows (M5) ───────────────────────────────────
-
-	// get_match(conc, row): where a row comes from. A Table with "annotation" and "targets", one Table per target of
-	// the match: "layer" and "event" (numbers from 1), "start", "end", "match" (the text that matched), "text" (the
-	// event's label) and "reference" (true for the target the concordance is built on). In the long layout, a row is a
-	// point of a match: its match is returned.
-	rt.add_function("get_match", [key](Isolate &iso, Concordance &conc, intptr_t row) -> Table {
-		return guarded(iso, [&] {
-			conc.open();
-			auto n = conc.row_count();
-			if (row == 0 || row > n || row < -n) throw error("get_match: row % is out of range (the table has % rows)", row, n);
-			intptr_t r = row > 0 ? row - 1 : n + row;
-			auto &m = conc.get_match(r); // takes a row in both layouts
-			auto &annot = m.annotation();
-			annot->open();
-			auto ref = m.reference_index();
-			List targets;
-			for (intptr_t i = 1; i <= conc.target_count(); i++)
-			{
-				Table t;
-				auto layer = m.get_layer(i); // 0-based, as stored
-				double start = m.get_start_time(i);
-				t.set(key("layer"), Variant::make(intptr_t(layer + 1)));
-				auto k = annot->get_event_index(layer, start); // the event that starts there (0-based, -1 if none)
-				if (k < 0) k = annot->get_event_at_time(layer, start);
-				t.set(key("event"), Variant::make(intptr_t(k + 1)));
-				t.set(key("start"), Variant::make(start));
-				t.set(key("end"), Variant::make(m.get_end_time(i)));
-				t.set(key("match"), Variant::make(m.get_value(i)));
-				t.set(key("text"), Variant::make(k >= 0 ? annot->get_event(layer, k).text : String()));
-				t.set(key("reference"), Variant::make(i == ref));
-				targets.append(Variant::make(t));
-			}
-			Table out;
-			out.set(key("annotation"), Variant::make(annot));
-			out.set(key("targets"), Variant::make(targets));
-			return out;
-		});
-	});
+	// ── Concordance rows (M5; get_match() is in script_events.cpp) ───
 
 	// set_layout(conc, "wide" | "long"): one row per match, or one row per measurement point (acoustic queries with
 	// several points), as the view's layout button.

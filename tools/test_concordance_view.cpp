@@ -17,7 +17,8 @@
  *                                                                                                                     *
  * Purpose: offscreen test of the commands of the concordance view on a concordance in long layout: a subset of the    *
  * rows that a filter shows (sorted or not), a column of 0s and 1s, removing a match and undoing it, and the switch to *
- * the wide layout. The dialogs are accepted by the test. See also tools/test_concordance_rows.cpp.                    *
+ * the wide layout, columns added by a script (Transform > Columns from a script) and the Script section of the query  *
+ * editors. The dialogs are accepted by the test. See also tools/test_concordance_rows.cpp.                            *
  *                                                                                                                     *
  * Usage: QT_QPA_PLATFORM=offscreen test_concordance_view [image of the subset to write]                               *
  *                                                                                                                     *
@@ -40,8 +41,10 @@
 #include <phon/application/annotation.hpp>
 #include <phon/application/conc/query.hpp>
 #include <phon/application/project.hpp>
+#include <phon/application/script_events.hpp>
 #include <phon/application/settings.hpp>
 #include <phon/gui/conc/concordance_view.hpp>
+#include <phon/gui/conc/query_editor_kit.hpp>
 #include <phon/utils/file_system.hpp>
 
 using namespace phonometrica;
@@ -124,6 +127,7 @@ int main(int argc, char **argv)
 	}
 	Settings::initialize(&rt, String(argv[0]));
 	Settings::reset_query();
+	initialize_script_events(rt); // add_columns(), get_next()
 
 	String dir = filesystem::join(filesystem::temp_directory(), "phon_test_concordance_view");
 	if (!filesystem::exists(dir)) filesystem::create_directory(dir);
@@ -309,6 +313,48 @@ int main(int argc, char **argv)
 	trigger(view, "Clear");
 	check(proxy->ruleCount() == 0 && missing->isHidden() && conc->filter_rules().empty() && proxy->rowCount() == 12,
 	      "Clear removes all the rules, those set aside included");
+
+	// Columns from a script: the menu entry asks for the script, which the main window runs (run_concordance_script);
+	// the view then shows the columns that it added, and they can be undone.
+	{
+		bool has_action = false;
+		for (auto *action : view.findChildren<QAction *>()) {
+			if (action->text().remove(QLatin1Char('&')).startsWith("Columns from a script")) has_action = true;
+		}
+		check(has_action, "Transform > Columns from a script");
+
+		String script = filesystem::join(dir, "next.phon");
+		std::ofstream(script.data()) << "add_columns(concordance, [\"Next\"], function(m)\n"
+		                                "\tvar e = get_next(m.target)\n\tif e then\n\t\treturn e.text\n\tend\n\treturn null\nend)\n";
+		auto before = conc->aux_stored_count();
+		run_concordance_script(rt, script, conc);
+		view.addScriptColumns(int(conc->aux_stored_count() - before));
+		check(column("Next") >= 0 && conc->get_cell(0, column("Next")) == String("w2"), "the column added by the script");
+		view.undo();
+		check(column("Next") < 0, "undo removes it");
+		view.redo();
+		check(column("Next") >= 0, "redo puts it back");
+
+		String bad = filesystem::join(dir, "bad.phon");
+		std::ofstream(bad.data()) << "add_columns(concordance, [\"A\"], m -> 1)\nadd_columns(concordance, [\"B\"], m -> m.nothing)\n";
+		bool failed = false;
+		try { run_concordance_script(rt, bad, conc); }
+		catch (RuntimeError &) { failed = true; }
+		check(failed && column("A") < 0 && column("B") < 0 && column("Next") >= 0, "a script that fails adds no column");
+
+		// The Script section of the query editors shows the script of a query and gives it back.
+		auto source = Handle<Query>::make(nullptr, String());
+		source->set_script_path(script);
+		QueryScriptSection section;
+		section.load(*source);
+		auto target = Handle<Query>::make(nullptr, String());
+		check(section.validate(nullptr), "an existing script is valid");
+		section.store(*target);
+		check(target->script_path() == script, "the section gives the script back");
+		section.load(*Handle<Query>::make(nullptr, String()));
+		section.store(*target);
+		check(target->script_path().empty(), "an empty field removes the script");
+	}
 
 	if (argc > 1)
 	{

@@ -37,6 +37,8 @@
 
 namespace phonometrica {
 
+class QueryScriptSection;
+
 class IntensityQueryEditor : public QDialog
 {
 	Q_OBJECT
@@ -103,6 +105,9 @@ private:
 
 	QListWidget *m_file_list = nullptr;
 	Array<PropertyWidget*> m_properties;
+
+	// Script run after the search
+	QueryScriptSection *m_script_section = nullptr;
 
 	QPushButton *m_save_btn = nullptr;
 	QPushButton *m_save_as_btn = nullptr;

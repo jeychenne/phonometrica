@@ -299,6 +299,11 @@ public:
 	// handler-stack unwinding of arch §10.5). Idempotent.
 	void unwind_on_error() noexcept;
 
+	// Release the registers of the frames above the first `depth` ones and drop these frames and their handlers, as
+	// the handler of a `try` does: a chunk that a native runs while a script is running (Runtime::run_file) leaves
+	// the caller's frames as they were when it fails.
+	void unwind_to(intptr_t depth) noexcept;
+
 	// Safepoint poll word: a bitset of pending obligations, read at every safepoint.
 	// Atomic because request_interrupt() may set it from another thread while this
 	// Isolate runs. Bit0 = interrupt requested; more reasons (registry rendezvous)

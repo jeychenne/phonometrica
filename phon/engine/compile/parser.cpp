@@ -820,7 +820,7 @@ AutoAst Parser::parse_expression_or_assignment()
 // Parameters and arguments
 // ---------------------------------------------------------------------------
 
-AstList Parser::parse_parameters()
+AstList Parser::parse_parameters(Scanner::BlockContext *outer)
 {
 	expect(Lexeme::LParen, "'(' to open the parameter list");
 	AstList params;
@@ -857,6 +857,11 @@ AstList Parser::parse_parameters()
 		} while (accept(Lexeme::Comma));
 	}
 
+	if (outer && m_tok.is(Lexeme::RParen))
+	{
+		PHON_ASSERT(!m_has_peek);
+		*outer = m_scanner.enter_block(); // before the first token of the body is read
+	}
 	expect(Lexeme::RParen, "')' to close the parameter list");
 	return params;
 }
@@ -1419,11 +1424,17 @@ AutoAst Parser::parse_anonymous_function()
 {
 	int line = m_tok.line, col = m_tok.column;
 	advance(); // 'function'
-	AstList params = parse_parameters();
+
+	// The function may be inside brackets, where newlines are ignored, but its body is a block of statements: its
+	// newlines count, from the parenthesis that closes the parameters to 'end'.
+	Scanner::BlockContext outer{};
+	AstList params = parse_parameters(&outer);
 	AutoAst return_type;
 	if (accept(Lexeme::As))
 		return_type = parse_type();
 	AutoAst body = parse_block(/*scope*/ true);
+	PHON_ASSERT(!m_has_peek);
+	m_scanner.leave_block(outer); // before the token that follows 'end' is read
 	expect(Lexeme::End, "'end' to close the function");
 	return make<FunctionDefinition>(line, col, NO_SYMBOL, std::move(params), std::move(return_type),
 	                                std::move(body), DeclModifier::None, /*method*/ false, /*open*/ false);

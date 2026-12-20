@@ -207,7 +207,7 @@ Token Scanner::next()
 			// A `*` right after `for` is the `import M for *` wildcard, not a trailing
 			// multiplication operator, so it must not continue the line (design §11).
 			bool for_star = (m_last == Lexeme::Star && m_last2 == Lexeme::For);
-			bool suppress = m_bracket_depth > 0 || !m_interp.empty()
+			bool suppress = m_bracket_depth > 0 || m_interp.size() > m_interp_base
 			                || m_last == Lexeme::Newline || m_last == Lexeme::Unknown
 			                || (!for_star && continues_line(m_last));
 			if (suppress)

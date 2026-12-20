@@ -28,7 +28,7 @@ Use ``const`` instead of ``var`` if the value must not change:
 
     const MAX_FORMANT = 5500
 
-A statement usually fits on one line. It can only continue on the next line inside brackets or parentheses, or after an operator.
+A statement usually fits on one line. It can only continue on the next line inside brackets or parentheses, or after an operator. The body of a :ref:`function <page-functions>` follows the usual rule, even if the function is written inside parentheses.
 
 Numbers
 -------

@@ -109,6 +109,15 @@ associating the lines of the file with the rows:
 
 The dialog indicates how many rows have a line in the file. If the number is lower than you expect, check the key columns, and in particular the case and the spelling of the words.
 
+.. _concordance-script:
+
+Columns from a script
+---------------------
+
+The menu ``Transform > Columns from a script...`` runs a :doc:`script </scripting/index>` on the concordance. As with the script of a :ref:`query <query-script>`, the script finds the
+concordance in the variable ``concordance`` and adds columns with :func:`add_columns`. The new columns can be removed with **Undo**. If the script fails, the error is displayed in the console,
+and no column is added.
+
 Export
 ------
 

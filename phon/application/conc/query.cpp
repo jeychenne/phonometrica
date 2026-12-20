@@ -444,6 +444,7 @@ void Query::write()
 		dur_node.append_attribute("enabled").set_value(true);
 		dur_node.append_attribute("unit").set_value(m_duration_in_ms ? "ms" : "s");
 	}
+	write_script_option(option_node);
 
 	// Constraints
 	auto data_node = root.append_child("Constraints");
@@ -453,6 +454,16 @@ void Query::write()
 	}
 
 	write_xml(doc, m_path);
+}
+
+void Query::write_script_option(xml_node options) const
+{
+	if (m_script_path.empty()) return;
+	String path = m_script_path;
+	if (auto *project = Project::get()) {
+		Project::compress(path, project->directory());
+	}
+	options.append_child("Script").append_attribute("path").set_value(path.data());
 }
 
 int Query::context_length() const
@@ -550,6 +561,15 @@ void Query::parse_options_from_xml(xml_node root)
 			auto unit_attr = node.attribute("unit");
 			m_duration_in_ms = unit_attr && unit_attr.value() == str("ms");
 		}
+		else if (node.name() == str("Script"))
+		{
+			// Relative to the project's folder if the script is inside it, so that the project can be moved.
+			String path = node.attribute("path").value();
+			if (auto *project = Project::get(); project && !path.empty()) {
+				Project::interpolate(path, project->directory());
+			}
+			m_script_path = path;
+		}
 		else
 		{
 			throw error("Invalid option in text query: %", node.name());
@@ -571,6 +591,7 @@ Handle<Query> Query::copy() const
 	copy->m_ref_constraint = m_ref_constraint;
 	copy->m_include_duration = m_include_duration;
 	copy->m_duration_in_ms = m_duration_in_ms;
+	copy->m_script_path = m_script_path;
 	copy->m_protocol_source = m_protocol_source;
 	copy->m_content_modified = true;
 

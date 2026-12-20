@@ -91,6 +91,11 @@ public:
 	// Run a code string in the console.
 	void runCode(const QString &code);
 
+	// Run a script that the application runs for the user, such as the script attached to a query: output and errors
+	// go to the console as for runFile(), and `file` names the script in errors. Returns false if it failed or was
+	// stopped.
+	bool runTask(const std::function<void()> &job, const String &file);
+
 signals:
 
 	// Emitted after code is executed (so the UI can refresh if needed).
@@ -115,7 +120,8 @@ private:
 
 	// Run `job` with the console's busy cursor, error reporting and trailing prompt. `show_result` prints a
 	// non-null result; `file` (empty for typed code) names the file in compile errors.
-	void execute(const std::function<Variant()> &job, bool show_result, const String &file);
+	// Returns false if the job failed.
+	bool execute(const std::function<Variant()> &job, bool show_result, const String &file);
 
 	// Extract the text after the prompt on the current (last) line.
 	QString currentLine() const;

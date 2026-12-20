@@ -10,6 +10,9 @@
 //     brackets / a string interpolation. Insignificant newlines (continuations,
 //     blank lines, leading newlines) are suppressed here, so the parser sees a
 //     clean stream where every Newline token is a real statement separator.
+//     The body of an anonymous function is a block of statements even when the
+//     function is written inside brackets, as an argument for instance: the
+//     parser says where the body starts and ends (enter_block / leave_block).
 //
 //   * Two string families, each with a single-line and a triple-quoted form.
 //     Double quotes "..." / """...""" process escapes and interpolate with
@@ -46,6 +49,30 @@ public:
 	Token next();
 
 	const Source &source() const noexcept { return m_source; }
+
+	// The brackets and interpolations open around a block of statements.
+	struct BlockContext
+	{
+		int bracket_depth;
+		size_t interp_base;
+	};
+
+	// From the next token on, newlines separate statements again, whatever the brackets and interpolations that are
+	// open: they count anew from here. Returns the context to give back to leave_block() at the end of the block.
+	// The parser must not have peeked past its current token when it calls either function.
+	BlockContext enter_block() noexcept
+	{
+		BlockContext outer{ m_bracket_depth, m_interp_base };
+		m_bracket_depth = 0;
+		m_interp_base = m_interp.size();
+		return outer;
+	}
+
+	void leave_block(BlockContext outer) noexcept
+	{
+		m_bracket_depth = outer.bracket_depth;
+		m_interp_base = outer.interp_base;
+	}
 
 private:
 	// Sentinel code point meaning "end of text" (not a valid Unicode scalar).
@@ -96,7 +123,7 @@ private:
 	intptr_t m_tok_line = 0;
 	intptr_t m_tok_col = 0;
 
-	// Depth of open ( [ { brackets, for newline suppression.
+	// Depth of open ( [ { brackets, for newline suppression (within the current block: see enter_block()).
 	int m_bracket_depth = 0;
 
 	// Lexeme of the last significant (non-newline) token returned, for the
@@ -119,6 +146,9 @@ private:
 		bool triple;
 	};
 	std::vector<InterpFrame> m_interp;
+
+	// Number of interpolations opened outside the current block (see enter_block()).
+	size_t m_interp_base = 0;
 
 	// Reusable byte buffer for assembling decoded string content.
 	std::string m_buf;

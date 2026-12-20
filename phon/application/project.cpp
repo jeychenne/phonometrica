@@ -45,6 +45,7 @@
 #include <phon/application/process.hpp>
 #include <phon/application/conc/concordance.hpp>
 #include <phon/application/script_layers.hpp>
+#include <phon/application/script_events.hpp>
 #include <phon/application/protocol_apply.hpp>
 #include <phon/application/plugin_resources.hpp>
 #include <phon/application/forced_aligner.hpp>
@@ -1677,6 +1678,7 @@ void Project::initialize(Runtime &rt)
 	using namespace bindings;
 
 	Annotation::initialize(rt);
+	initialize_script_events(rt); // get_events(), get_next(), get_match(), add_columns()...
 	ForcedAligner::initialize(rt);
 	Phonetizer::initialize(rt);
 	initialize_plugin_resource_natives(rt); // get_dictionaries(), get_tagging_models()
@@ -2556,6 +2558,7 @@ void Project::preinitialize(Runtime &rt)
 	rt.add_class<stats::Model>("Model", object);
 	rt.add_class<stats::PriorSpec>("PriorSpec", object);
 	rt.add_class<Analysis>("Analysis", doc_type);
+	register_script_event_classes(rt); // Event, QueryMatch
 }
 
 void Project::add_query(Handle<Query> query)

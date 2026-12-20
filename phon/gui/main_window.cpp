@@ -36,6 +36,7 @@
 #include <QStatusBar>
 #include <phon/gui/file_dialog.hpp>
 #include <QMessageBox>
+#include <QProgressDialog>
 #include <QInputDialog>
 #include <QLineEdit>
 #include <QDesktopServices>
@@ -61,6 +62,7 @@
 #include <QFileInfo>
 #include <phon/gui/properties_card.hpp>
 #include <phon/gui/main_window.hpp>
+#include <phon/application/script_events.hpp>
 #include <phon/application/bindings.hpp>
 #include <QCoreApplication>
 #include <phon/application/audio_player.hpp>
@@ -3133,7 +3135,7 @@ void MainWindow::onFindInAnnotations()
 	if (editor.exec() == QDialog::Accepted)
 	{
 		setLastQuery(editor.query());
-		auto conc = editor.concordance();
+		auto conc = runQueryScript(editor.query(), editor.concordance());
 
 		if (conc && (!conc->empty() || !Settings::get_boolean("concordance", "discard_empty")))
 		{
@@ -3155,7 +3157,7 @@ void MainWindow::onMeasureFormants()
 	if (editor.exec() == QDialog::Accepted)
 	{
 		setLastQuery(editor.query());
-		auto conc = editor.concordance();
+		auto conc = runQueryScript(editor.query(), editor.concordance());
 
 		if (conc && (!conc->empty() || !Settings::get_boolean("concordance", "discard_empty")))
 		{
@@ -3177,7 +3179,7 @@ void MainWindow::onMeasurePitch()
 	if (editor.exec() == QDialog::Accepted)
 	{
 		setLastQuery(editor.query());
-		auto conc = editor.concordance();
+		auto conc = runQueryScript(editor.query(), editor.concordance());
 
 		if (conc && (!conc->empty() || !Settings::get_boolean("concordance", "discard_empty")))
 		{
@@ -3199,7 +3201,7 @@ void MainWindow::onMeasureIntensity()
 	if (editor.exec() == QDialog::Accepted)
 	{
 		setLastQuery(editor.query());
-		auto conc = editor.concordance();
+		auto conc = runQueryScript(editor.query(), editor.concordance());
 
 		if (conc && (!conc->empty() || !Settings::get_boolean("concordance", "discard_empty")))
 		{
@@ -3221,7 +3223,7 @@ void MainWindow::onMeasureSpectralMoments()
 	if (editor.exec() == QDialog::Accepted)
 	{
 		setLastQuery(editor.query());
-		auto conc = editor.concordance();
+		auto conc = runQueryScript(editor.query(), editor.concordance());
 
 		if (conc && (!conc->empty() || !Settings::get_boolean("concordance", "discard_empty")))
 		{
@@ -3243,7 +3245,7 @@ void MainWindow::onMeasureVoiceQuality()
 	if (editor.exec() == QDialog::Accepted)
 	{
 		setLastQuery(editor.query());
-		auto conc = editor.concordance();
+		auto conc = runQueryScript(editor.query(), editor.concordance());
 
 		// Voice quality is undefined on instants — the kernel needs a span of
 		// samples to detect pulses. Surface a single aggregate warning if any
@@ -4028,6 +4030,55 @@ void MainWindow::alignTranscriptions(const QList<Annotation *> &preset)
 	m_file_manager->refresh();
 }
 
+Handle<Concordance> MainWindow::runQueryScript(const Handle<Query> &query, const Handle<Concordance> &conc)
+{
+	if (query && conc && !query->script_path().empty())
+	{
+		runConcordanceScript(query->script_path(), conc,
+			tr("The script of the query did not finish: see the console. The concordance only has the columns of the query."));
+	}
+
+	return conc;
+}
+
+bool MainWindow::runConcordanceScript(const String &path, const Handle<Concordance> &conc, const QString &failure)
+{
+	QProgressDialog progress(tr("Running the script..."), tr("Stop"), 0, 0, this);
+	progress.setWindowTitle(tr("Script"));
+	progress.setWindowModality(Qt::WindowModal);
+	progress.setMinimumDuration(400);
+	progress.setAutoClose(false);
+	progress.setAutoReset(false);
+	connect(&progress, &QProgressDialog::canceled, this, [this]() { m_runtime.request_interrupt(); });
+
+	// add_columns() shows the rows done; other statements keep the dialog alive through the yield hook.
+	ColumnProgressScope column_progress([&progress](intptr_t done, intptr_t total) {
+		if (progress.maximum() != (int) total) {
+			progress.setLabelText(tr("Adding columns..."));
+			progress.setMaximum((int) total);
+		}
+		progress.setValue((int) done);
+	});
+	bool yielding = false;
+	m_runtime.set_yield_hook([&yielding]() {
+		if (yielding) return;
+		yielding = true;
+		QApplication::processEvents(QEventLoop::AllEvents, 30);
+		yielding = false;
+	}, 50);
+
+	bool ok = m_console->runTask([&]() { run_concordance_script(m_runtime, path, conc); }, path);
+
+	m_runtime.set_yield_hook(nullptr);
+	progress.close();
+
+	if (!ok) {
+		QMessageBox::warning(this, tr("Script"), failure);
+	}
+
+	return ok;
+}
+
 void MainWindow::setLastQuery(Handle<Query> query)
 {
 	m_last_query = std::move(query);
@@ -4107,7 +4158,7 @@ void MainWindow::runProtocolQueryEditor(ProtocolQueryEditor &editor)
 		return;
 
 	setLastQuery(editor.query());
-	auto conc = editor.concordance();
+	auto conc = runQueryScript(editor.query(), editor.concordance());
 	if (conc && (!conc->empty() || !Settings::get_boolean("concordance", "discard_empty")))
 	{
 		openConcordance(conc);
@@ -4253,7 +4304,7 @@ void MainWindow::onEditLastQuery()
 		if (editor.exec() == QDialog::Accepted)
 		{
 			setLastQuery(editor.query());
-			auto conc = editor.concordance();
+			auto conc = runQueryScript(editor.query(), editor.concordance());
 
 			if (conc && (!conc->empty() || !Settings::get_boolean("concordance", "discard_empty")))
 			{
@@ -4275,7 +4326,7 @@ void MainWindow::onEditLastQuery()
 		if (editor.exec() == QDialog::Accepted)
 		{
 			setLastQuery(editor.query());
-			auto conc = editor.concordance();
+			auto conc = runQueryScript(editor.query(), editor.concordance());
 
 			if (conc && (!conc->empty() || !Settings::get_boolean("concordance", "discard_empty")))
 			{
@@ -4297,7 +4348,7 @@ void MainWindow::onEditLastQuery()
 		if (editor.exec() == QDialog::Accepted)
 		{
 			setLastQuery(editor.query());
-			auto conc = editor.concordance();
+			auto conc = runQueryScript(editor.query(), editor.concordance());
 
 			if (conc && (!conc->empty() || !Settings::get_boolean("concordance", "discard_empty")))
 			{
@@ -4319,7 +4370,7 @@ void MainWindow::onEditLastQuery()
 		if (editor.exec() == QDialog::Accepted)
 		{
 			setLastQuery(editor.query());
-			auto conc = editor.concordance();
+			auto conc = runQueryScript(editor.query(), editor.concordance());
 
 			if (conc && (!conc->empty() || !Settings::get_boolean("concordance", "discard_empty")))
 			{
@@ -4341,7 +4392,7 @@ void MainWindow::onEditLastQuery()
 		if (editor.exec() == QDialog::Accepted)
 		{
 			setLastQuery(editor.query());
-			auto conc = editor.concordance();
+			auto conc = runQueryScript(editor.query(), editor.concordance());
 
 			if (auto vqr = handle_cast<VoiceQualityQuery>(m_last_query)) {
 				intptr_t n_instants = vqr->instant_target_count();
@@ -4372,7 +4423,7 @@ void MainWindow::onEditLastQuery()
 		if (editor.exec() == QDialog::Accepted)
 		{
 			setLastQuery(editor.query());
-			auto conc = editor.concordance();
+			auto conc = runQueryScript(editor.query(), editor.concordance());
 
 			if (conc && (!conc->empty() || !Settings::get_boolean("concordance", "discard_empty")))
 			{
@@ -4689,7 +4740,7 @@ void MainWindow::onDocumentRequested(Document *doc)
 			if (editor.exec() == QDialog::Accepted)
 			{
 				setLastQuery(editor.query());
-				auto conc = editor.concordance();
+				auto conc = runQueryScript(editor.query(), editor.concordance());
 
 				if (conc && (!conc->empty() || !Settings::get_boolean("concordance", "discard_empty")))
 				{
@@ -4711,7 +4762,7 @@ void MainWindow::onDocumentRequested(Document *doc)
 			if (editor.exec() == QDialog::Accepted)
 			{
 				setLastQuery(editor.query());
-				auto conc = editor.concordance();
+				auto conc = runQueryScript(editor.query(), editor.concordance());
 
 				if (conc && (!conc->empty() || !Settings::get_boolean("concordance", "discard_empty")))
 				{
@@ -4733,7 +4784,7 @@ void MainWindow::onDocumentRequested(Document *doc)
 			if (editor.exec() == QDialog::Accepted)
 			{
 				setLastQuery(editor.query());
-				auto conc = editor.concordance();
+				auto conc = runQueryScript(editor.query(), editor.concordance());
 
 				if (conc && (!conc->empty() || !Settings::get_boolean("concordance", "discard_empty")))
 				{
@@ -4755,7 +4806,7 @@ void MainWindow::onDocumentRequested(Document *doc)
 			if (editor.exec() == QDialog::Accepted)
 			{
 				setLastQuery(editor.query());
-				auto conc = editor.concordance();
+				auto conc = runQueryScript(editor.query(), editor.concordance());
 
 				if (conc && (!conc->empty() || !Settings::get_boolean("concordance", "discard_empty")))
 				{
@@ -4777,7 +4828,7 @@ void MainWindow::onDocumentRequested(Document *doc)
 			if (editor.exec() == QDialog::Accepted)
 			{
 				setLastQuery(editor.query());
-				auto conc = editor.concordance();
+				auto conc = runQueryScript(editor.query(), editor.concordance());
 
 				if (auto vqr = handle_cast<VoiceQualityQuery>(m_last_query)) {
 					intptr_t n_instants = vqr->instant_target_count();
@@ -4812,7 +4863,7 @@ void MainWindow::onDocumentRequested(Document *doc)
 			if (editor.exec() == QDialog::Accepted)
 			{
 				setLastQuery(editor.query());
-				auto conc = editor.concordance();
+				auto conc = runQueryScript(editor.query(), editor.concordance());
 
 				if (conc && (!conc->empty() || !Settings::get_boolean("concordance", "discard_empty")))
 				{
@@ -4984,6 +5035,15 @@ void MainWindow::openDataset(Handle<Dataset> ds)
 void MainWindow::openConcordance(Handle<Concordance> conc)
 {
 	auto *view = new ConcordanceView(conc);
+
+	connect(view, &ConcordanceView::scriptRequested, this, [this, view, conc](const QString &path) {
+		auto bytes = path.toUtf8();
+		auto before = conc->aux_stored_count();
+		if (runConcordanceScript(String(bytes.constData(), bytes.size()), conc,
+		                         tr("The script did not finish: see the console. No column was added."))) {
+			view->addScriptColumns((int) (conc->aux_stored_count() - before));
+		}
+	});
 
 	connect(view, &ConcordanceView::openAnnotation,
 		this, [this, view](const Handle<Annotation> &annot, intptr_t layer, double start, double end, bool split)

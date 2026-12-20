@@ -36,8 +36,10 @@
 #include <phon/application/conc/voice_quality_query.hpp>
 #include <phon/application/project.hpp>
 #include <phon/application/property.hpp>
+#include <phon/application/script_events.hpp>
 #include <phon/application/settings.hpp>
 #include <phon/application/sound.hpp>
+#include <phon/utils/file_system.hpp>
 
 namespace phonometrica {
 
@@ -602,6 +604,15 @@ void parse_common(SpecReader &r, Query &q, int query_id)
 	parse_metadata(r, q);
 	parse_files(r, q);
 
+	// Run after the query, with its concordance in the variable `concordance` (see run_query_script()).
+	String script = r.string("script", String());
+	if (!script.empty())
+	{
+		Project::interpolate(script, Project::get()->directory());
+		if (!filesystem::is_file(script)) r.fail(String::format("script: no such file: %s", script.data()));
+		q.set_script_path(filesystem::full_path(script));
+	}
+
 	q.set_include_duration(r.boolean("include_duration", false));
 	q.set_duration_in_ms(r.boolean("duration_in_ms", false));
 
@@ -1010,7 +1021,8 @@ void Query::initialize(Runtime &rt)
 
 	// Runs on the calling thread, as from the editor. A long run prints its progress, one line per stage and per
 	// 10 %, once it has lasted two seconds: a quick query prints nothing.
-	rt.add_function("run", [](Isolate &iso, Query &query) -> Handle<Concordance> {
+	// The script attached to the query, if any, is run afterwards, as from the editor.
+	rt.add_function("run", [&rt](Isolate &iso, Query &query) -> Handle<Concordance> {
 		using clock = std::chrono::steady_clock;
 		auto start = clock::now();
 		int last_stage = -1, last_decile = -1;
@@ -1028,7 +1040,9 @@ void Query::initialize(Runtime &rt)
 
 		return guarded(iso, [&] {
 			if (query.constraint_count() == 0) throw error("run: the query has no search constraint");
-			return query.execute();
+			auto conc = query.execute();
+			run_query_script(rt, query, conc);
+			return conc;
 		});
 	});
 
