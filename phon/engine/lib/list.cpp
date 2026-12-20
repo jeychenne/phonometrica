@@ -12,7 +12,7 @@
 
 #include <phon/engine/concurrency/parallel.hpp> // vm_parallel_map
 #include <phon/engine/lib/lib.hpp>
-#include <phon/engine/object/value_ops.hpp> // value_equals / value_compare
+#include <phon/engine/object/value_ops.hpp> // value_equivalent / value_compare
 #include <phon/engine/runtime/native_traits.hpp>
 #include <phon/engine/types/list.hpp>
 #include <phon/engine/types/string.hpp>
@@ -31,7 +31,7 @@ namespace {
 intptr_t last_index_of(const List &xs, const Variant &v)
 {
 	for (intptr_t i = xs.size(); i >= 1; --i)
-		if (value_equals(xs.get(i).value(), v.value()))
+		if (value_equivalent(xs.get(i).value(), v.value()))
 			return i;
 	return 0;
 }
@@ -65,7 +65,7 @@ void register_list_lib()
 		if (from < 1)
 			from = 1;
 		for (int64_t i = from; i <= xs.size(); ++i)
-			if (value_equals(xs.get(i).value(), v.value()))
+			if (value_equivalent(xs.get(i).value(), v.value()))
 				return i;
 		return 0;
 	});
@@ -142,7 +142,7 @@ void register_list_lib()
 		for (intptr_t i = 1; i <= xs.size(); ++i)
 		{
 			Variant e = xs.get(i);
-			if (!value_equals(e.value(), v.value()))
+			if (!value_equivalent(e.value(), v.value()))
 				out.append(e);
 		}
 		xs = out;

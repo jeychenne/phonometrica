@@ -71,7 +71,7 @@ bool list_equals_hook(const Cell *a, const Cell *b)
 	if (la->size != lb->size)
 		return false;
 	for (intptr_t i = 0; i < la->size; ++i)
-		if (!value_equals(la->data[i], lb->data[i]))
+		if (!value_equivalent(la->data[i], lb->data[i]))
 			return false;
 	return true;
 }
@@ -264,7 +264,7 @@ intptr_t List::index_of(const Variant &v) const
 	ListCell *l = m_impl.get();
 	Value target = v.value();
 	for (intptr_t i = 0; i < l->size; ++i)
-		if (value_equals(l->data[i], target))
+		if (value_equivalent(l->data[i], target))
 			return i + 1;
 	return 0;
 }

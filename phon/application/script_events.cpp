@@ -76,6 +76,29 @@ String describe(const ScriptEvent &e)
 	return String::format("event \"%s\" (layer %ld, %s)", e.text.data(), (long) e.layer + 1, where.data());
 }
 
+// The text of an Event and of a QueryMatch for print() and string interpolation.
+String event_to_string(const Cell *c)
+{
+	auto &e = *box_value<ScriptEvent>(const_cast<Cell *>(c));
+	auto where = (e.start == e.end) ? String::format("%g s", e.start) : String::format("%g-%g s", e.start, e.end);
+
+	return String::format("<Event \"%s\", layer %ld, %s>", e.text.data(), (long) e.layer + 1, where.data());
+}
+
+String match_to_string(const Cell *c)
+{
+	auto &m = *box_value<ScriptMatch>(const_cast<Cell *>(c));
+	auto file = filesystem::base_name(m.annotation->path());
+	String texts;
+	for (auto &t : m.texts)
+	{
+		if (!texts.empty()) texts.append(", ");
+		texts.append(String::format("\"%s\"", t.data()));
+	}
+
+	return String::format("<QueryMatch %s in %s>", texts.data(), file.data());
+}
+
 // ── Navigation ──────────────────────────────────────────────────
 
 Variant neighbor(ScriptEvent &e, intptr_t offset, const char *fn)
@@ -352,7 +375,9 @@ void register_script_event_classes(Runtime &rt)
 	Class *event_type = rt.add_class<ScriptEvent>("Event", object);
 	event_type->equals = &events_equal;
 	event_type->hash = &hash_event;
-	rt.add_class<ScriptMatch>("QueryMatch", object);
+	event_type->to_string = &event_to_string;
+	Class *match_type = rt.add_class<ScriptMatch>("QueryMatch", object);
+	match_type->to_string = &match_to_string;
 }
 
 ColumnProgressScope::ColumnProgressScope(std::function<void(intptr_t, intptr_t)> report) :

@@ -98,7 +98,7 @@ bool table_structural_equals(const Cell *a, const Cell *b)
 	for (auto &e : ma->table)
 	{
 		auto it = mb->table.find(e.first);
-		if (it == mb->table.end() || !value_equals(e.second, it->second))
+		if (it == mb->table.end() || !value_equivalent(e.second, it->second))
 			return false;
 	}
 	return true;

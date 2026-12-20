@@ -30,4 +30,16 @@ function twice(x as Real) return x + x end
 assert(twice(4) == 8, "twice on Integer")
 assert(twice(2.5) == 5.0, "twice on Float")
 
+
+# Collections compare by their elements, with numbers compared by value as in 2 == 2.0.
+assert([2.0] == [2] and not ([2.0] != [2]), "a list of floats equals the same list of integers")
+assert([1, [2.0, "a"]] == [1, [2, "a"]], "nested lists compare by their elements")
+assert([2] != [3] and [2] != [2, 2], "lists of different elements or lengths differ")
+assert({"a": 2.0} == {"a": 2} and {"a": [1.0]} == {"a": [1]}, "tables compare by their values")
+assert({"a": 1} != {"b": 1}, "tables with different keys differ")
+assert(contains([2.0], 2) and find([1, 2.0], 2) == 2, "contains and find use the same equality as ==")
+var self_list = [1]
+append(self_list, self_list)
+assert(self_list == self_list, "a list that contains itself equals itself")
+
 print("numeric tower tests passed")

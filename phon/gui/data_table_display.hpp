@@ -89,8 +89,11 @@ public:
 	// The text to show for the cell whose stored text is `raw`.
 	QString display(const DataTable &table, intptr_t column, const QString &raw);
 
-	// The font of numeric cells: digits of equal width, so that numbers line up.
-	static QFont numberFont();
+	// The font of the cells of a data table, text and numbers alike: Noto Sans (bundled), which covers the IPA with
+	// well-placed diacritics (Inter, the interface font, draws them cramped), then the fonts of ipaFont() for anything
+	// it lacks. Digits have equal widths (tabular figures), so that numbers line up; in Noto Sans they look the same as
+	// in text, unlike Inter's.
+	static QFont cellFont();
 
 private:
 

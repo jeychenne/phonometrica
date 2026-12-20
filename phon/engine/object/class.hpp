@@ -29,6 +29,8 @@
 
 namespace phonometrica {
 
+class String;
+
 struct Cell;
 struct Class;
 
@@ -51,6 +53,9 @@ using FinalizeHook = void (*)(Cell *);
 using CloneHook = void (*)(Cell *dst, const Cell *src);
 using HashHook = uint64_t (*)(const Cell *);
 using EqualsHook = bool (*)(const Cell *, const Cell *);
+// The text of an instance for print(), string interpolation and to_string(), for a class defined in C++ (a class
+// defined in a script has a to_string method instead). Without it, an instance shows as "<ClassName>".
+using ToStringHook = String (*)(const Cell *);
 // Enumerate a cell's child *cells* for the cycle collector (§8.2): call `visit`
 // once per contained cell reference (immediates are skipped). Null for leaf types.
 using TraceHook = void (*)(Cell *self, void (*visit)(Cell *child));
@@ -89,6 +94,7 @@ struct Class
 	CloneHook clone = nullptr;
 	HashHook hash = nullptr;
 	EqualsHook equals = nullptr;
+	ToStringHook to_string = nullptr;
 	TraceHook trace = nullptr;
 	GcFreeHook gc_free = nullptr;
 	Cell *class_object = nullptr; // cached class-object cell (lazy)

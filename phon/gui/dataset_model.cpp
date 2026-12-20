@@ -85,11 +85,7 @@ QVariant DatasetModel::data(const QModelIndex &index, int role) const
 			return m_display.display(*m_ds, col, raw) != raw ? QVariant(raw) : QVariant();
 		}
 		case Qt::FontRole:
-		{
-			if (m_ds->is_numeric(col))
-				return ColumnDisplay::numberFont();
-			return {};
-		}
+			return ColumnDisplay::cellFont();
 		case Qt::TextAlignmentRole:
 		{
 			if (m_ds->is_numeric(col))

@@ -534,7 +534,12 @@ QMenu *MainWindow::createWindowMenu()
 	fm_action->setCheckable(true);
 	fm_action->setChecked(!m_project_dock->isHidden());
 	connect(fm_action, &QAction::toggled, m_project_dock, &QDockWidget::setVisible);
-	connect(m_project_dock, &QDockWidget::visibilityChanged, fm_action, &QAction::setChecked);
+	// visibilityChanged(false) is also emitted when the window is minimized, or when a tabbed dock is merely covered:
+	// ticking from its argument would uncheck the action, whose toggled() would then really hide the dock. Use the
+	// real state, as toggleViewAction() does.
+	connect(m_project_dock, &QDockWidget::visibilityChanged, fm_action, [this, fm_action](bool) {
+		fm_action->setChecked(!m_project_dock->isHidden());
+	});
 	menu->addAction(fm_action);
 
 	menu->addAction(m_console_dock->toggleViewAction());

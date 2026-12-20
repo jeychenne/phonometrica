@@ -20,6 +20,11 @@ uint64_t value_hash(Value v) noexcept;
 // two cells of a class without an equals hook are equal only by identity.
 bool value_equals(Value a, Value b) noexcept;
 
+// Equality of the script operator `==`: numbers compare by value (2 == 2.0), and the elements of a List and the
+// values of a Table are compared in the same way, so that [2.0] == [2]. Keys of tables and members of sets keep the
+// strict equality of hashing (value_equals). Collections that contain themselves are compared to a bounded depth.
+bool value_equivalent(Value a, Value b) noexcept;
+
 // Three-way order over two values (references are dereferenced first). Numbers compare
 // numerically (cross-type Integer/Float by value); Strings lexicographically. On an
 // orderable pair, sets `out` to -1/0/1 and returns true; returns false for a pair with

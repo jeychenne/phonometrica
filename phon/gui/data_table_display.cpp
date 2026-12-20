@@ -22,6 +22,7 @@
 #include <cmath>
 #include <QAction>
 #include <QApplication>
+#include <QFontDatabase>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
@@ -32,6 +33,7 @@
 #include <phon/analysis/formula_engine.hpp>
 #include <phon/application/data_table.hpp>
 #include <phon/gui/data_table_display.hpp>
+#include <phon/gui/font_helpers.hpp>
 #include <phon/gui/theme/signal_painter.hpp>
 #include <phon/gui/theme/theme.hpp>
 #include <phon/gui/theme/toolbar_kit.hpp>
@@ -138,11 +140,24 @@ QString ColumnDisplay::display(const DataTable &table, intptr_t j, const QString
 	return QString::number(v, 'f', c.decimals);
 }
 
-QFont ColumnDisplay::numberFont()
+QFont ColumnDisplay::cellFont()
 {
-	QFont font = QApplication::font();
-	// Tabular figures: every digit has the same width.
-	font.setFeature(QFont::Tag("tnum"), 1);
+	static const QFont font = [] {
+		QFont f = ipaFont();
+		QStringList families;
+		if (QFontDatabase::hasFamily(QStringLiteral("Noto Sans"))) families << QStringLiteral("Noto Sans");
+		for (const auto &family : f.families())
+		{
+			if (!families.contains(family)) families << family;
+		}
+		if (!families.isEmpty()) f.setFamilies(families);
+		QFont ui = QApplication::font();
+		if (ui.pointSizeF() > 0) f.setPointSizeF(ui.pointSizeF());
+		else f.setPixelSize(ui.pixelSize());
+		// Tabular figures: every digit has the same width.
+		f.setFeature(QFont::Tag("tnum"), 1);
+		return f;
+	}();
 	return font;
 }
 

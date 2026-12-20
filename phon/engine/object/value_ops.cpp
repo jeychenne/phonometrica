@@ -55,6 +55,24 @@ bool value_equals(Value a, Value b) noexcept
 	return false;
 }
 
+bool value_equivalent(Value a, Value b) noexcept
+{
+	a = deref(a);
+	b = deref(b);
+	if (a.is_number() && b.is_number())
+		return a.to_double() == b.to_double();
+
+	// The hooks of List and Table call back into this function for their elements: bound the recursion so that a
+	// collection that contains itself does not overflow the stack (beyond the bound, only identity counts).
+	static thread_local int depth = 0;
+	if (depth > 1000)
+		return a.bits() == b.bits();
+	++depth;
+	bool result = value_equals(a, b);
+	--depth;
+	return result;
+}
+
 bool value_compare(Value a, Value b, int &out) noexcept
 {
 	a = deref(a);

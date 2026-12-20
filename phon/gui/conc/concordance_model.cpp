@@ -51,7 +51,7 @@ ConcordanceModel::ConcordanceModel(Handle<Concordance> conc, QObject *parent) :
 {
 	// The text of the matches (targets and contexts) in a monospaced font that covers the IPA: when the contexts have a
 	// given number of characters, they line up from one row to the next, and so do the targets between them. The other
-	// columns in the interface font.
+	// columns in the font of data tables (ColumnDisplay::cellFont()).
 	m_match_font = ipaMonoFont();
 	m_bold_font = m_match_font;
 	m_bold_font.setBold(true);
@@ -128,9 +128,7 @@ QVariant ConcordanceModel::data(const QModelIndex &index, int role) const
 				return m_conc->highlight_targets() ? m_bold_font : m_match_font;
 			if (m_conc->is_left_context(col) || m_conc->is_right_context(col))
 				return m_match_font;
-			if (m_display.kind(*m_conc, col) == ColumnKind::Numeric)
-				return ColumnDisplay::numberFont();
-			return {};
+			return ColumnDisplay::cellFont();
 		}
 		case MatchRole:
 			return m_conc->is_long_layout() ? int(m_conc->match_for_row(row)) : -1;

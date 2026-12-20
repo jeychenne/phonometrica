@@ -325,7 +325,12 @@ String to_string_value(Value v)
 	if (v.is_cell())
 	{
 		Class *c = get_class(class_of(v));
-		if (!(c->flags & CLASS_BUILTIN))
+		for (Class *k = c; k; k = k->base)
+		{
+			if (k->to_string)
+				return k->to_string(v.as_cell());
+		}
+		if (c->name)
 			return String("<") + String(c->name).view() + ">";
 	}
 	return String("<object>");
@@ -342,9 +347,7 @@ namespace {
 
 bool values_equal(Value a, Value b)
 {
-	if (a.is_number() && b.is_number())
-		return a.to_double() == b.to_double();
-	return value_equals(a, b);
+	return value_equivalent(a, b);
 }
 
 // -1 / 0 / 1; raises on incomparable operands. Ordering itself lives in value_compare

@@ -658,8 +658,8 @@ void ConcordanceView::setupUi()
 			hdr->setCurrentColumn(index.isValid() ? index.column() : -1);
 		});
 
-	// The table is in the interface font; the model gives the text of the matches (targets and contexts) the font of
-	// the annotations.
+	// The model gives the text of the matches (targets and contexts) a monospaced font that covers the IPA, and the
+	// other cells the font of data tables.
 	m_table->setItemDelegate(new ConcordanceDelegate([this](int col) { return m_conc->is_left_context(col); }, m_table));
 
 	// Hover-tracking for the editable-cell cursor hint. With mouse tracking on,

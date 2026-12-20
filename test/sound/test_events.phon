@@ -309,5 +309,9 @@ assert(c23.nrow == 2 and get_match(c23, 2).target.text == "t" and close_to(get_c
 # T24: no rows.
 assert(create_concordance([]).nrow == 0, "T24: an empty concordance")
 
+# T25: an event and a match print their text, layer and times.
+assert(to_string(stops[1]) == '<Event "p", layer 1, 0.1-0.3 s>', "T25: an event prints as " & to_string(stops[1]))
+assert("{get_match(c20, 2)}" == '<QueryMatch "t" in three.phon-annot>', "T25: a match prints as " & to_string(get_match(c20, 2)))
+
 remove_directory(dir, recursive = true)
 print("events: all tests passed")
