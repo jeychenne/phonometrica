@@ -54,6 +54,7 @@ public:
 	String get_header(intptr_t j) const override;
 
 	String get_cell(intptr_t i, intptr_t j) const override;
+	String csv_cell(intptr_t i, intptr_t j) const override;
 
 	double get_number(intptr_t i, intptr_t j) const override;
 

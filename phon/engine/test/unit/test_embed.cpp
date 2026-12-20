@@ -455,6 +455,7 @@ TEST_CASE("embed: read-only fields on a registered class route through native ge
 	// A computed field (no stored member), and one built from a Handle parameter.
 	rt.add_field<EmbedPoint>("norm2", [](const EmbedPoint &p) { return p.x * p.x + p.y * p.y; });
 	rt.add_field<EmbedPoint>("tag", [](Handle<EmbedPoint>) { return String("pt"); });
+	rt.add_field<EmbedPoint>("broken", [](const EmbedPoint &) -> double { throw std::runtime_error("cannot read it"); });
 
 	rt.do_string("var p = make_point(3.0, 4.0)");
 	CHECK(rt.do_string("p.x").as_double() == 3.0);
@@ -476,6 +477,22 @@ TEST_CASE("embed: read-only fields on a registered class route through native ge
 	CHECK(e2.to<String>().find("read-only") != 0);
 	// The failed write left the object untouched.
 	CHECK(rt.do_string("p.x").as_double() == 3.0);
+
+	// A plain C++ exception in a getter is a catchable error too; uncaught, it has its line.
+	Variant e3 = rt.do_string("var r3 = \"\"\n"
+	                          "try\n var v = p.broken\ncatch e as Error\n r3 = e.message\nend\n"
+	                          "r3");
+	CHECK(e3.to<String>() == String("cannot read it"));
+	int line = 0;
+	try
+	{
+		rt.do_string("var w = 1\np.broken");
+	}
+	catch (RuntimeError &e)
+	{
+		line = e.line;
+	}
+	CHECK(line == 2);
 
 	// A duplicate field registration is an embedding error, surfaced eagerly.
 	bool threw = false;

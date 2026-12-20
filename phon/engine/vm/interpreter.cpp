@@ -5,6 +5,7 @@
 
 #include <phon/engine/base/bits.hpp>
 #include <phon/engine/base/script_error.hpp>
+#include <phon/engine/compile/diagnostic.hpp>
 #include <phon/engine/object/generic.hpp>
 #include <phon/engine/object/class.hpp>
 #include <phon/engine/object/instance.hpp>
@@ -1109,7 +1110,7 @@ Value run(Isolate &iso)
 	// Land an in-flight error on the innermost handler belonging to this run: unwind
 	// the frames above the try, rebind the dispatch state, and bind the error into the
 	// handler's register. Returns false when no handler of this run applies (the
-	// caller propagates the error). Shared by the RuntimeError and ScriptError paths.
+	// caller propagates the error). Shared by the RuntimeError and std::exception paths.
 	auto land_on_handler = [&](RuntimeError &err) -> bool {
 		if (iso.handlers.empty() || iso.handlers.back().frame_depth <= stop_depth)
 			return false;
@@ -2121,6 +2122,8 @@ Value run(Isolate &iso)
 						iso.raise(String("[Name error] '") + String(fc->name).view() +
 						              "' has no field '" + String(symbol_name(fn)).view() + "'",
 						          cur_line());
+					// As in invoke(): a getter that raises without a line reports this one.
+					iso.native_call_line = cur_line();
 					Value r = vm_call(iso, Value::make_cell(ffi->getter), &obj, 1);
 					reg_move(base, a, r); // r carries +1
 					break;
@@ -2575,13 +2578,21 @@ Value run(Isolate &iso)
 			if (!land_on_handler(err))
 				throw;
 		}
-		catch (const ScriptError &se)
+		catch (const SyntaxError &)
 		{
-			// A recoverable types-layer failure (bad index, empty container, …):
+			// Keeps its type on the way to the embedder, which shows the position in the
+			// file; natives that compile code report it to scripts themselves.
+			throw;
+		}
+		catch (const std::exception &e)
+		{
+			// A recoverable types-layer failure (ScriptError: bad index, empty container, …)
+			// or any other exception of the host thrown by a native function or a field
+			// getter (a file that cannot be read when a field loads it, for instance):
 			// convert it to a thrown script Error at the current line — mirroring
 			// Isolate::raise, but built here so it can be dispatched to a handler of
 			// this run without re-throwing through the enclosing try.
-			String msg(se.what());
+			String msg(e.what());
 			Cell *ec = make_error(msg);
 			capture_error_trace(iso, ec, cur_line());
 			RuntimeError err{std::move(msg), cur_line(), Value::make_cell(ec)};

@@ -1390,9 +1390,7 @@ String Concordance::csv_cell(intptr_t i, intptr_t j) const
 	if (!num.numeric) return text;
 	double val = num.value;
 	if (std::isnan(val)) return get_cell(i, j);   // "nan", or empty where the display leaves the cell blank
-	if (std::isfinite(val) && val == std::floor(val) && std::abs(val) < 1e15)
-		return String::convert(intptr_t(val));
-	return String::convert(val);
+	return std::isfinite(val) ? exact_number(val) : String::convert(val);
 }
 
 String Concordance::cell_value(intptr_t i, intptr_t j, NumericCell *num) const

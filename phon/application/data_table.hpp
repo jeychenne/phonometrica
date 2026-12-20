@@ -121,9 +121,13 @@ public:
 	/// Write the table as CSV. With `units`, headers carry their units ("F1 [Hz]").
 	virtual void to_csv(const String &path, const String &sep, bool units = true);
 
-	/// Cell (i, j) as written by to_csv(). The default is get_cell(); a concordance writes its numbers in full rather
-	/// than rounded to the display precision.
+	/// Cell (i, j) as written by to_csv(). The default is get_cell(); numbers are written
+	/// in full rather than rounded to the display precision.
 	virtual String csv_cell(intptr_t i, intptr_t j) const { return get_cell(i, j); }
+
+	/// A finite number as written to a file: the shortest of 15, 16 or 17 significant digits that reads back as the
+	/// same number, and no exponent for an integer.
+	static String exact_number(double value);
 
 	/// Series that row `i` (0-based) belongs to, for tables whose rows come in
 	/// series: a long-layout concordance returns the 0-based index of the match

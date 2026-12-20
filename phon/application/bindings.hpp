@@ -31,9 +31,9 @@
 
 namespace phonometrica::bindings {
 
-// Convert a domain-layer exception into a catchable script error. (The engine only
-// auto-converts RuntimeError/ScriptError; a plain std::runtime_error would abort the
-// script run without a script-side catch.)
+// Convert a domain-layer exception into a catchable script error. (The engine also converts
+// the exceptions that natives and field getters let through, except syntax errors; converting
+// them here covers the natives called from C++ as well.)
 [[noreturn]] inline void raise_from(Isolate &iso, const std::exception &e)
 {
 	iso.raise(String(e.what()), 0);

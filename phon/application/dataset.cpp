@@ -245,10 +245,10 @@ void Dataset::read_from_csv(std::string_view sep)
         }
     }
 
-    // Parse data.
-    if (raw_data.empty()) return;
-    nrow = raw_data.size();
+    // Parse data. A file that only has a header is a table with columns and no rows.
     ncol = m_labels.size();
+    nrow = raw_data.size();
+    if (raw_data.empty()) return;
     for (auto &col : m_columns) col->resize(nrow);
 
     for (intptr_t i = 0; i < nrow; i++)
@@ -385,7 +385,7 @@ String Dataset::get_cell(intptr_t i, intptr_t j) const
 		{
 			double val = cast_num(col)->get(i);
 			if (std::isnan(val)) return String("nan");
-			if (std::isfinite(val) && val == std::floor(val))
+			if (val == std::floor(val) && std::abs(val) < 9.2e18)
 				return String::convert(intptr_t(val));
 			return String::convert(val);
 		}
@@ -394,6 +394,17 @@ String Dataset::get_cell(intptr_t i, intptr_t j) const
 		default:
 			return cast_string(col)->get(i);
 	}
+}
+
+String Dataset::csv_cell(intptr_t i, intptr_t j) const
+{
+	auto col = m_columns[j].get();
+	if (col->type() == ColumnType::Numeric)
+	{
+		double val = cast_num(col)->get(i);
+		if (std::isfinite(val)) return exact_number(val);
+	}
+	return get_cell(i, j);
 }
 
 double Dataset::get_number(intptr_t i, intptr_t j) const

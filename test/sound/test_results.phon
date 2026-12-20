@@ -217,6 +217,36 @@ write_text(join_path(adir, "bad.csv"), "a,b\n\"1\n2\",3\n\n4\n")
 var bad_msg = error_of(function() get_header(load(join_path(adir, "bad.csv")), 1) end)
 assert(contains(bad_msg, "Inconsistent number of columns") and contains(bad_msg, "line 5 (expected 2, got 1)"), "T9: inconsistent number of columns, got " & bad_msg)
 
+# An error raised when a field loads the file is caught like any other.
+local function rows_of(path)
+	var d = load(path)
+	try
+		return d.nrow
+	catch e
+		return e.message
+	end
+end
+write_text(join_path(adir, "bad2.csv"), "a,b\n1\n")
+assert(contains(rows_of(join_path(adir, "bad2.csv")), "Inconsistent number of columns"), "T9: an error in a field is caught")
+
+# A table without rows keeps its columns.
+write_text(join_path(adir, "header.csv"), "a,F1 [Hz].num,c\n")
+var no_rows = load(join_path(adir, "header.csv"))
+assert(no_rows.nrow == 0 and no_rows.ncol == 3 and get_header(no_rows, 1) == "a", "T9: the columns of a table without rows")
+assert(get_column_type(no_rows, "F1") == "numeric" and get_unit(no_rows, "F1") == "Hz" and is_empty(get_column(no_rows, "a")), "T9: their type and unit")
+to_csv(no_rows, join_path(adir, "header2.csv"))
+assert(load(join_path(adir, "header2.csv")).ncol == 3, "T9: a table without rows written and read back")
+
+# Numbers are written with all their digits, and no more than necessary.
+write_text(join_path(adir, "numbers.csv"), "x\n0.1\n0.30000000000000004\n1234567.891\n1e-300\n3\n1e300\n-2.5\n123456789012\nNA\n")
+var numbers = load(join_path(adir, "numbers.csv"))
+to_csv(numbers, join_path(adir, "numbers2.csv"))
+assert(read(File(join_path(adir, "numbers2.csv"))) == "x\n0.1\n0.30000000000000004\n1234567.891\n1e-300\n3\n1e+300\n-2.5\n123456789012\nnan\n", "T9: digits")
+var same = get_column(load(join_path(adir, "numbers2.csv")), "x")
+for i = 1 to 8 do
+	assert(same[i] == get_column(numbers, "x")[i], "T9: number {i} read back exactly")
+end
+
 # The same file read by Python's csv module, if there is a Python interpreter.
 var py_code = 'import csv, json, sys; r = list(csv.reader(open(sys.argv[1], encoding="utf-8", newline=""))); print(len(r), sum(len(x) for x in r), json.dumps(r[:3]))'
 var py = null

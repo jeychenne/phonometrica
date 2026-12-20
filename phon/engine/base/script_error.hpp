@@ -5,8 +5,9 @@
 // `catch`: an out-of-range index, an invalid argument, an operation on an empty
 // container. The types layer throws it instead of aborting the process
 // (PHON_CHECK remains for genuine invariants: OOM, API misuse, corrupt state).
-// The VM's interpreter loop converts an in-flight ScriptError into a thrown
-// script Error at the current line, dispatching it exactly like Isolate::raise;
+// The VM's interpreter loop converts an in-flight ScriptError (like any other
+// std::exception thrown by a native, except a SyntaxError) into a thrown script
+// Error at the current line, dispatching it exactly like Isolate::raise;
 // outside a running script it surfaces to the embedder as the std::exception it
 // is. Messages carry the usual "[Index error] …" style prefix.
 

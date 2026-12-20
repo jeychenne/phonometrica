@@ -32,6 +32,7 @@
 #include <phon/analysis/model_comparison.hpp>
 #include <phon/analysis/mixed_model.hpp>
 #include <phon/application/column_formula.hpp>
+#include <phon/application/praat.hpp>
 #include <boost/math/distributions/students_t.hpp>
 #include <phon/analysis/column_metrics.hpp>
 #include <phon/application/conc/column_import.hpp>
@@ -312,6 +313,14 @@ std::pair<String, String> DataTable::split_unit(const String &header)
 	}
 
 	return {header, String()};
+}
+
+String DataTable::exact_number(double value)
+{
+	// Beyond 2^63, a whole number does not fit in an integer.
+	if (value == std::floor(value) && std::abs(value) < 9.2e18)
+		return String::convert(intptr_t(value));
+	return String(praat::format_number(value));
 }
 
 void DataTable::to_csv(const String &path, const String &sep, bool units)
