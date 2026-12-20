@@ -3,157 +3,143 @@
 Parts of speech
 ===============
 
-**Tag parts of speech** gives each word of an orthographic transcription its part of speech,
-its lemma and, if you ask for them, its morphological features (gender, number, tense...). Each
-is written to a new interval layer with the same intervals as the transcription (``pos``,
-``lemma`` and ``morph`` by default). The tagger is made for transcriptions of spontaneous
-speech: it was trained on transcribed conversations, interviews and narratives, without
-punctuation and without sentences, and it handles hesitations (*euh*), repetitions and
-truncated words.
+Phonometrica can give each word of a transcription in French its part of speech, its lemma and its morphological features. You can then, for example, compare the pronunciation of nouns and function words, or find
+all the forms of a verb. The model was trained on spontaneous speech, so it can process hesitations, repetitions and utterances without punctuation.
 
-There are two entry points: ``Manage layers > Tag parts of speech...`` in an
-annotation, which tags one interval layer of that annotation (the focused one is preselected;
-the new layers are added at the end of the annotation and can be removed with **Undo**), and
-``Speech > Tag transcriptions...`` for a layer with the same name in several annotations of the
-project. Tagging runs in the background, with a progress bar and a **Cancel** button.
+1. In an annotation, choose ``Manage layers > Tag parts of speech...``. To process several annotations, choose ``Speech > Tag transcriptions...``, or select them in the file manager and use their context
+   menu.
+2. Select the **layer to tag**, which must contain an orthographic transcription.
+3. The first time, click **Download...** to obtain the model (225 MB).
+4. Choose the information that you need, and click **Tag**.
 
 .. screenshot:: tag
    :alt: The annotations, the layer to tag, the model and the layers to create
 
-The words of the layer are split as for alignment: spaces and punctuation separate words, and
-punctuation is ignored. Apostrophes and hyphens stay inside words, so that the new layers have
-exactly one item per word, separated by spaces. This means that you can tag the word layer
-produced by :ref:`Align transcription <align-transcription>` (one word per interval) as well as
-a layer of utterances (several words per interval). Empty intervals, and intervals without any
-word, stay empty. The intervals of a layer are read in order as one text, so that each word is
-tagged in its context, across interval boundaries.
+Each type of information is written in a new layer, which has the same intervals as the transcription:
 
-Parts of speech
----------------
+.. list-table::
+   :header-rows: 1
+   :widths: 30 22 48
 
-The tags are the universal parts of speech of `Universal Dependencies
-<https://universaldependencies.org/u/pos/>`_:
+   * - Information
+     - Default layer
+     - Example for *les petites maisons*
+   * - **Part of speech**
+     - ``pos``
+     - ``DET ADJ NOUN``
+   * - **Lemma**
+     - ``lemma``
+     - ``le petit maison``
+   * - **Morphological features**
+     - ``morph``
+     - ``Gender=Fem|Number=Plur`` for *maisons*
 
-==========  ================================================================
-Tag         Part of speech
-==========  ================================================================
-``ADJ``     adjective (*grand*, *première*)
-``ADP``     preposition (*de*, *à*, *pour*)
-``ADV``     adverb (*pas*, *très*, *là*)
-``AUX``     auxiliary verb (*être*, *avoir* in compound tenses and the passive)
-``CCONJ``   coordinating conjunction (*et*, *mais*, *ou*)
-``DET``     determiner (*le*, *un*, *ce*, *mon*)
-``INTJ``    interjection, including hesitations and discourse markers (*euh*, *ben*, *bon*)
-``NOUN``    common noun
-``NUM``     numeral (*deux*, *1789*)
-``PART``    particle (not produced by the French model)
-``PRON``    pronoun (*je*, *se*, *qui*, *ça*)
-``PROPN``   proper noun
-``PUNCT``   punctuation (never produced: punctuation is ignored)
-``SCONJ``   subordinating conjunction (*que*, *si*, *parce que*)
-``SYM``     symbol (not produced by the French model)
-``VERB``    verb
-``X``       other (foreign or unanalysable words)
-==========  ================================================================
+There is always one item per word, and the items are separated by spaces. Punctuation is ignored.
 
-Some words are made of several units, which are tagged separately and whose labels are joined
-with ``+``:
+.. _tags-and-alignment:
 
-- an elided form and the next word: *l'homme* is ``DET+NOUN``, *qu'il* is ``SCONJ+PRON``,
-  *jusqu'à* is ``ADP+ADP``;
-- a verb and a following pronoun or adverb: *est-ce* is ``AUX+PRON``, *a-t-il* is
-  ``AUX+PRON``, *ce moment-là* gives ``NOUN+ADV`` for *moment-là*;
-- a contraction of a preposition and an article: *du* and *au* are ``ADP+DET``, *auquel* is
-  ``ADP+PRON``. *des* is ``ADP+DET`` when it stands for *de les* and ``DET`` when it is the
-  plural of *un*.
+Tags in an aligned corpus
+-------------------------
 
-Lexicalised forms are tagged as one word: *aujourd'hui*, *quelqu'un*, *c'est-à-dire*,
-*peut-être*, *là-bas*, *celui-là*, *dix-huit*. Lemmas and features are joined in the same way
-(*du* has the lemma ``de+le``; a part without features is written ``_``), so that an item never
-contains a space. To find a tag wherever it is in an item, search for a regular expression such
-as ``(^|\+)NOUN($|\+)``.
+To obtain the part of speech of each aligned word, tag the transcription first, then :ref:`align <align-transcription>` it with the option **Tag the words with**. The layer ``words-pos`` then has the same intervals as the
+layer ``words``.
 
-Lemmas follow the conventions of the French treebanks the tagger was trained on: verbs have
-their infinitive (*suis* → ``être``), nouns and adjectives their masculine singular, and
-personal pronouns their strong form (*je* and *me* → ``moi``, *il* → ``lui``, *se* → ``soi``).
-The features are those of Universal Dependencies (for instance
-``Gender=Fem|Number=Sing`` or ``Mood=Ind|Number=Sing|Person=3|Tense=Pres|VerbForm=Fin``).
+A :ref:`complex query <complex-queries>` can combine these layers. To find all the nouns, for example, enter the following constraints, and choose 1 as the **reference constraint**:
 
-Tagging comes first in the menus because alignment can use it: to have the tags of each word in
-time, tag the transcription, then align it with **Tag the words with** (see
-:ref:`align-transcription`): the word layer then comes with layers such
-as ``words-pos`` and ``words-lemma``, with one interval per word. This also works when you
-align a phonemic layer made by :ref:`Phonetize transcription <phonetize-transcription>` from
-the tagged layer. You can also tag a word layer that is already aligned (one word per
-interval).
+1. in the layer ``words``, the text matches ``.+``;
+2. the event **is aligned with** an event of the layer ``words-pos`` that matches ``(^|\+)NOUN($|\+)``.
 
-Example: to find the nouns of a corpus aligned this way, build a :ref:`complex query
-<complex-queries>` with the pattern ``(^|\+)NOUN($|\+)`` as a regular expression on the
-``words-pos`` layer, then the relation ``is aligned with`` and the pattern ``.+`` on the
-``words`` layer, which you choose as the display layer.
+This regular expression also finds words that consist of several units, such as ``DET+NOUN`` (see below).
 
-The model
----------
+Tags
+----
 
-The tagger runs on your machine, on the CPU. Its model is not bundled with Phonometrica: the
-**Download...** button next to the **Model** field downloads it (about 220 MB) into the
-``Models`` folder of your user data folder (see :ref:`alignment-model`), checks that the file is
-intact and fills in the field. It only needs to be downloaded once; a model file that is already
-in the folder is used directly.
+The tags are the `universal parts of speech <https://universaldependencies.org/u/pos/>`_ of the project Universal Dependencies:
 
-The French model is `CamemBERTv2 <https://huggingface.co/almanach/camembertv2-base>`_ (Antoun et
-al. 2024, MIT license), a language model trained on French text, fine-tuned by the Phonometrica
-project on two treebanks of spoken French from Universal Dependencies, `Rhapsodie
-<https://universaldependencies.org/treebanks/fr_rhapsodie/>`_ and `ParisStories
-<https://universaldependencies.org/treebanks/fr_parisstories/>`_ (about 51,000 words of
-transcribed speech, CC BY-SA 4.0 license). For lemmas, it also has a list of the words of
-the written French treebank `GSD <https://universaldependencies.org/treebanks/fr_gsd/>`_ (about
-400,000 words of news, blogs, reviews and Wikipedia, CC BY-SA 4.0 license) with their lemmas,
-which it uses for words that do not occur in the spoken treebanks. The model is distributed under
-the Creative Commons Attribution-ShareAlike 4.0 license: the file
-``tagger-fr-camembertv2-v1-f16-LICENSE.txt`` saved next to it contains the license and the source
-of the model. It is converted from the trained
-network by the script ``tools/convert_tagger.py`` of Phonometrica's source code, and trained
-by ``tools/train_tagger.py``.
+.. list-table::
+   :header-rows: 1
+   :widths: 18 82
 
-Tagging 10,000 words takes about 12 seconds on a recent 8-core computer, and about 250 MB of
-memory.
+   * - Tag
+     - Part of speech
+   * - ``ADJ``
+     - Adjective (*grand*, *première*)
+   * - ``ADP``
+     - Preposition (*de*, *à*, *pour*)
+   * - ``ADV``
+     - Adverb (*pas*, *très*, *là*)
+   * - ``AUX``
+     - Auxiliary (*être* and *avoir* in compound tenses and in the passive)
+   * - ``CCONJ``
+     - Coordinating conjunction (*et*, *mais*, *ou*)
+   * - ``DET``
+     - Determiner (*le*, *un*, *ce*, *mon*)
+   * - ``INTJ``
+     - Interjection, including hesitations and discourse markers (*euh*, *ben*, *bon*)
+   * - ``NOUN``
+     - Common noun
+   * - ``NUM``
+     - Numeral (*deux*)
+   * - ``PRON``
+     - Pronoun (*je*, *se*, *qui*, *ça*)
+   * - ``PROPN``
+     - Proper noun
+   * - ``SCONJ``
+     - Subordinating conjunction (*que*, *si*)
+   * - ``VERB``
+     - Verb
+   * - ``X``
+     - Other, for example foreign words
 
-Limits
-------
+Words with several units
+~~~~~~~~~~~~~~~~~~~~~~~~
 
-- Only French is available.
-- The tagger reads the text only: pauses, durations and speaker changes are not used.
-- Punctuation is ignored. It is not needed, and the tagger does not use it when there is some.
-- Truncated words are tagged as they are written. The training data marks them with a final
-  ``~`` (*recons~*); written otherwise, they may get the tag of a complete word.
-- Words are used as they are written, capital letters included. Corpus markup (*xx*,
-  ``<laugh>``, speaker codes) is tagged like any other word: remove it first if you can.
-- The lemmas are less reliable than the parts of speech (see below). A word that occurs in the
-  training data with the same part of speech gets the lemma it has there, and so does, failing
-  that, a word of the written treebank GSD (proper nouns, numbers and foreign words excepted).
-  For other words the tagger works out the lemma from the ending of the word, and for irregular
-  verbs and feminine adjectives it can produce forms that are not words (*paraissent* →
-  *paraisser*). Check them before relying on them.
+Some words contain several units, whose tags, lemmas and features are joined by ``+``:
+
+- elisions: *l'homme* is ``DET+NOUN``, *qu'il* is ``SCONJ+PRON``;
+- verbs followed by a pronoun: *est-ce* is ``AUX+PRON``;
+- contractions: *du* is ``ADP+DET``, with the lemma ``de+le``. *Des* is ``ADP+DET`` if it stands for *de les*, and ``DET`` if it is the plural of *un*.
+
+Fixed expressions such as *aujourd'hui*, *peut-être* and *c'est-à-dire* are a single unit.
+
+Lemmas
+~~~~~~
+
+The lemma is the infinitive of a verb, and the masculine singular of a noun or an adjective. Personal pronouns have the lemma of their strong form: ``moi`` for *je* and *me*, ``lui`` for *il*.
 
 Accuracy
 --------
 
-On the test parts of the two treebanks, which the model did not see during training, the
-share of words (or parts of words) that receive the right label is:
+The model was evaluated on recordings that were not used for its training:
 
-=====================  ==========  ==========  ==========
-Test set               UPOS        Lemma       Features
-=====================  ==========  ==========  ==========
-Rhapsodie              98.4%       98.7%       94.8%
-ParisStories           98.4%       99.2%       94.5%
-=====================  ==========  ==========  ==========
+.. list-table:: Correct tags
+   :header-rows: 1
+   :widths: 34 22 22 22
 
-The most frequent errors on parts of speech are between ``VERB`` and ``AUX`` (*être* and
-*avoir*), between ``NOUN`` and ``PROPN`` or ``ADJ``, and between ``ADV`` and the other short
-invariable words (``ADP``, ``SCONJ``).
-Expect lower figures on speech that differs from the training data (other regions or
-registers, other transcription conventions).
+   * - Corpus
+     - Part of speech
+     - Lemma
+     - Features
+   * - Rhapsodie
+     - 98.4%
+     - 98.7%
+     - 94.8%
+   * - ParisStories
+     - 98.4%
+     - 99.2%
+     - 94.5%
 
-The same tagging is available to scripts with the ``tag_layer`` function (see the
-``Annotation`` type in the scripting reference).
+The results may be less accurate in other varieties or with other transcription conventions. The most frequent errors are confusions between ``VERB`` and ``AUX``, and between ``NOUN`` and ``PROPN`` or ``ADJ``. Lemmas are less
+reliable for words that do not occur in the training data: *paraissent* may for example become *paraisser*. Finally, codes such as *xxx* are tagged as if they were words, so remove them first.
+
+Model
+-----
+
+The model is based on `CamemBERTv2 <https://huggingface.co/almanach/camembertv2-base>`_ (Antoun et al. 2024). We trained it on two corpora of spoken French from Universal Dependencies, `Rhapsodie
+<https://universaldependencies.org/treebanks/fr_rhapsodie/>`_ and `ParisStories <https://universaldependencies.org/treebanks/fr_parisstories/>`_ (about 51,000 words). The words of the written corpus `GSD
+<https://universaldependencies.org/treebanks/fr_gsd/>`_ are also used to find the lemmas. The model is distributed under the Creative Commons Attribution-ShareAlike 4.0 license, and is stored in the
+:ref:`folder Models <alignment-model>`.
+
+.. seealso::
+
+   The function :func:`tag_layer` performs the same operation in a script.

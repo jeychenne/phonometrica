@@ -3,76 +3,68 @@
 Anonymization
 =============
 
-Recordings often contain personal information (names, places, phone numbers) that must be
-hidden before they are shared. **Anonymize** writes a copy of a sound in which chosen parts are
-replaced, together with a copy of its annotation bound to the new sound, in which the labels of
-these parts can be replaced too. The copies are named after their source with a suffix
-(``_anon`` by default, e.g. ``interview_anon.wav`` and ``interview_anon.TextGrid``) and added to
-the project next to it. The source files are not modified.
-
-The command is in three places:
-
-- the "…" (more commands) menu of sound and annotation views anonymizes the sound of the view;
-- ``Speech > Anonymize...`` does the same for the current view, and when no sound is shown, offers
-  every annotation of the project bound to a sound, which you can untick;
-- right-clicking one or several annotations in the file manager anonymizes them (each must be bound
-  to its sound).
+Recordings often contain personal information, such as names, places or phone numbers, which must be hidden before they are shared. The command **Anonymize** creates a copy of a sound in which some parts are replaced, for
+example with silence or a tone. It can also create a copy of the annotation, in which the corresponding labels are replaced. The original files are not modified.
 
 .. screenshot:: anonymize
-   :alt: The sound, the parts to anonymize, their replacement and the output files
+   :alt: The files, the parts to anonymize, their replacement, the labels and the output files
 
-Parts to anonymize
-------------------
+One or two names
+----------------
 
-The parts are either:
+1. In a sound or annotation view, select the part to hide. In an annotation, you can simply click its interval.
+2. Choose **Anonymize...** in the menu **…** of the toolbar. The option **The selection** is already selected.
+3. Choose the replacement and click **Anonymize**.
 
-- **the selection** of the view, for a quick job: select the name in the view (clicking an interval
-  selects it), then choose **Anonymize...**;
-- **the intervals of a layer whose label** is not empty, is a given text, contains it, or matches a
-  regular expression. This is the way to anonymize several parts at once, and many files in a batch:
-  mark the parts to hide in a layer of their own (for instance a layer named ``anon``, with an
-  interval labelled ``x`` over each name), or use the labels of an existing layer (such as words
-  transcribed between angle brackets, with the regular expression ``^<.*>$``). For several
-  annotations, the layer is found by its name; the files that do not have it, or in which no label
-  matches, are skipped, and the dialog says so. A layer named after anonymization (e.g. ``anon``)
-  is chosen by default.
+Many parts or files
+-------------------
 
-Keeping the marks in a layer also documents what was anonymized: the layer is copied unchanged into
-the anonymized annotation.
+1. In each annotation, :ref:`create a layer <sound_annot>` of intervals called ``anon``, for example, and add an interval with a label over each part to hide. This layer also documents the parts that were anonymized.
+2. Choose ``Speech > Anonymize...``. If a sound is open in the current tab, the command only applies to it. To process several annotations, select them in the file manager and choose **Anonymize...** in their context menu.
+3. Choose **Intervals of layer**, select the layer, then the labels that indicate the parts: all those that are not empty, or those that contain a text or match a regular expression.
+4. Choose the replacement and click **Anonymize**.
+
+You can also use an existing layer. If names are written between angle brackets in a layer of words, for example, the regular expression ``^<.*>$`` selects them.
 
 Replacement
 -----------
 
-Each part can be replaced by:
+.. list-table::
+   :header-rows: 1
+   :widths: 30 70
 
-- **silence**;
-- **a tone** (the usual "beep"): a pure tone, by default at 1000 Hz and -20 dB below full scale;
-- **a formula** of ``t``, the time in seconds from the start of the sound, and ``x``, the original
-  sample (between -1 and 1), with the functions and constants of :ref:`transform` (including
-  ``sin``, ``cos`` and ``tan``). For instance ``0.05 * sin(2*pi*500*t)`` is a soft 500 Hz tone,
-  ``0.05 * (sin(2*pi*440*t) + sin(2*pi*660*t))`` a chord, and ``x * sin(2*pi*30*t)`` modulates
-  the original signal;
-- **the low-pass filtered signal**: only the frequencies below the cutoff (400 Hz by default) are
-  kept, with the same linear-phase filters as :ref:`process-sound`. This classic technique keeps
-  the melody, rhythm and loudness of speech, which can still be studied, but makes the words
-  unintelligible. Listen to the result: if a word can still be made out, lower the cutoff.
+   * - Method
+     - Result
+   * - **Silence**
+     - The part is silent.
+   * - **A tone (beep)**
+     - A pure tone, whose frequency and level can be adjusted.
+   * - **The low-pass filtered signal**
+     - Muffled speech: the words are unintelligible, but the melody, the rhythm and the intensity are preserved. If a word can still be understood, decrease the cutoff frequency (400 Hz by default).
+   * - **A formula**
+     - A signal that you define (see below).
 
-To avoid clicks, the replacement fades in over a few milliseconds (5 ms by default) just before each
-part and fades out just after it, with raised-cosine ramps: the whole part is always replaced, and
-the original signal is untouched outside the parts and their fades. Parts that are closer than two
-fades are merged. The sample rate, the channels (all of which are anonymized) and the bit depth of
-the source are kept, and so is its duration, so that the annotation stays aligned with the new
-sound.
+The duration of the sound does not change, so the anchors of the annotation remain correct. The **fade** (5 ms by default) avoids clicks at the beginning and at the end of each part.
+
+In a formula, ``t`` is the time in seconds and ``x`` the original signal, from −1 to 1. The :ref:`functions <transform>` are the same as in the transformation of a column. For example, ``0.05 * sin(2*pi*500*t)`` is a soft tone
+at 500 Hz.
 
 Labels
 ------
 
-The labels of the anonymized parts may reveal as much as the sound (the transcription of a name, for
-instance). When a copy of the annotation is written, you can keep them, replace the labels of the
-events that lie **inside** the parts (the default), or replace those of the events that
-**overlap** them, even partly, with a text of your choice (``xxx`` by default). Empty labels are
-left alone, and so is the layer that marks the parts. Note that a longer interval, such as a whole
-sentence that contains a name, only lies partly in a part: either choose the second option, which
-replaces its whole label, or edit it by hand in the copy.
+The labels of an annotation often contain the same information as the sound. If you create a copy of the annotation, there are three possibilities:
 
-Always listen to the anonymized sound, and check the annotation, before you share them.
+- **Keep them**: the labels are not modified.
+- **Replace those of the events inside the parts** (default): only the labels of the events that are entirely within an anonymized part are replaced, for example those of a word and its phonemes.
+- **Replace those of the events that overlap the parts**: the label of a whole utterance is also replaced if it contains an anonymized name.
+
+The replacement is ``xxx`` by default. If you choose the second option, remember to correct the layers with longer intervals by hand in the copy.
+
+Output
+------
+
+The copies are in the same folder as the original files, and are added to the project. The suffix ``_anon`` is added to their names, for example ``interview_anon.wav`` and ``interview_anon.TextGrid``.
+
+.. warning::
+
+   Always listen to the new sound and check all the layers of the new annotation before you share them. The file name and the metadata may also contain personal information.

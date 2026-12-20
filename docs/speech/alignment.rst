@@ -3,311 +3,183 @@
 Alignment
 =========
 
-**Align transcription** (forced alignment) takes intervals that contain a transcription and
-finds where each word and each phone was said. It produces a word layer and a phone layer,
-whose anchors are placed on the sound, and optionally a layer of instants marking the phones
-that are most likely to be wrong, so that you can check them first.
+Alignment locates each word and each phoneme of a transcription in the recording (it is also called *forced alignment*). The result consists of a layer of words and a layer of phonemes, which can be
+corrected, then measured with :ref:`acoustic queries <acoustic-queries>`.
 
-Alignment runs on your machine, on the CPU, with a multilingual phone recognizer (a wav2vec2
-model fine-tuned to recognize phones in IPA). The same model works for any language: you only
-need a way to turn the transcription into phones, which is a pronunciation dictionary,
-espeak-ng (a program that pronounces text in about a hundred languages, built into
-Phonometrica), or a phonemic transcription.
+The alignment is based on a neural network that recognizes the sounds of speech in many languages. The same model is thus used for all languages; you only need a way to convert the words into
+phonemes. The recording is processed on your computer, and the alignment takes about an eighth of the duration of the speech on a recent computer.
 
-There are two entry points:
+Transcription
+-------------
 
-- In an annotation, ``Manage layers > Align transcription...`` aligns one interval layer of
-  that annotation. The new layers are added at the end of the annotation, and can be removed
-  with **Undo**.
-- ``Speech > Align transcriptions...`` aligns a layer with the same name in several
-  annotations of the project at once. Annotations that are open in a view are updated in the
-  view; the others are changed in memory and, if you check **Save the annotations that are
-  not open**, saved.
+The transcription must be in a layer of intervals, each of which is aligned separately. Intervals that correspond to the speech between two pauses are ideal: an automatic
+:ref:`transcription <transcribe-pauses>` can create them. Avoid intervals longer than 30 seconds, for which the alignment is less accurate.
 
-Each interval of the source layer is aligned on its own: the intervals of a transcription
-layer (for instance one per utterance, as produced by :ref:`Transcribe audio
-<transcribe-audio>` with pauses) are exactly what alignment needs. Empty intervals are
-ignored. Intervals longer than 30 seconds are processed in overlapping windows, which works
-but is less accurate, so split long intervals first if you can.
+The text must correspond to the words that were actually pronounced. Remove comments and codes such as *xxx*, since the alignment would look for them in the sound.
 
-Dialog
-------
+Procedure
+---------
+
+1. In an annotation, choose ``Manage layers > Align transcription...``. To process several annotations, choose ``Speech > Align transcriptions...``, or select them in the file manager and use their
+   context menu.
+2. Select the **layer to align**. If there are several annotations, the layer must have the same name in all of them.
+3. Indicate the type of the **transcription** (see below).
+4. The first time, click **Download...** to obtain the :ref:`model <alignment-model>` (660 MB).
+5. Click **Align**.
 
 .. screenshot:: align
    :alt: The annotations, the layer to align, the pronunciations, the acoustic model and the layers to create
 
-**Layer to align**: the interval layer whose intervals hold the transcription (in batch
-mode, its name, which must be the same in every annotation).
+The new layers, called ``words`` and ``phones`` by default, are added after the existing ones. They cover the whole recording, and pauses are empty intervals. If an interval could not be aligned, it remains empty and a message indicates it at the end.
 
-**Transcription is**:
+In an open annotation, you can undo the operation with ``Ctrl+Z``. If you process several annotations, those that are not open are only saved if
+you tick **Save the annotations that are not open**; otherwise, remember to save the project.
 
-- **Orthographic, with a pronunciation dictionary**: words are looked up in a dictionary in
-  the plain-text format of the Montreal Forced Aligner (MFA): one word per line, followed by
-  its phones separated by spaces, optionally with probability columns between the two, as in
-  the dictionaries distributed by MFA for many languages
-  (https://mfa-models.readthedocs.io/en/latest/dictionary/index.html, CC BY 4.0). A word may
-  have several pronunciations (one line each); the aligner picks the one that best matches
-  the sound, taking the probability of each pronunciation into account. In the dictionary,
-  phones must be separated by spaces (``p ə t i``). Punctuation separates words, even without
-  a space (*affaire,euh* is two words), case does not matter, and words missing from the
-  dictionary are split after an apostrophe (*l'homme* is looked up as *l'* and *homme*) or at
-  hyphens. **Missing words** says what happens to the words that are still missing:
-  **Type their pronunciation** (the default), **Suggest a pronunciation with espeak-ng, to
-  check** (espeak-ng fills in the unknown-words dialog in the chosen **Language**, and you
-  correct its suggestions before alignment starts), or **Pronounce them with espeak-ng**
-  (without asking). See :ref:`below <alignment-unknown-words>`.
-- **Orthographic, pronounced by espeak-ng (no dictionary)**: every word is pronounced by
-  `espeak-ng <https://github.com/espeak-ng/espeak-ng>`_ in the chosen **Language**, except the
-  words in **Your entries**. Use it when there is no dictionary for the language, or to get
-  started quickly. The words of each interval are pronounced together, so that espeak-ng
-  applies its rules across words: elision, reduced function words (English *a* is [ɐ], not
-  [eɪ]), single-letter words (French *y*, Russian *в*, which espeak-ng would read on their own
-  as the names of the letters), and liaison. Each word may be aligned with its form in context
-  or its form on its own (*le* [lə] or [l]...), and the liaison consonants espeak-ng inserts
-  are optional, since they are often not pronounced in speech. Otherwise, espeak-ng gives the
-  standard pronunciation (for French, that of France), reads numbers and abbreviations
-  (*123*, *Mme*), and spells out some hesitations and letter sequences (*hm*, *mm*, *xxx*):
-  check the phone layer, and put the pronunciations you want in **Your entries**, which take
-  precedence (see :ref:`alignment-accuracy`).
-- **Phonemic**: the transcription is written in IPA, with spaces between words, as in
-  ``lə pəti ʃa``. Each letter, with the diacritics and modifier letters that follow it, is a
-  phone; use a tie bar to join two letters into one phone (``t͡ʃ``). If the model does not
-  know a tied phone as a whole, its letters are aligned in sequence. Stress marks and
-  syllable dots are ignored. A layer made by :ref:`Phonetize transcription
-  <phonetize-transcription>` is in this format.
+Types of transcription
+----------------------
 
-In both cases, a phone in parentheses is optional: ``p(ə)ti`` lets the aligner decide
-whether the schwa was said. This is also how to handle liaison consonants, as in
-``pəti(t)``. The aligner leans towards keeping optional phones: left to itself, the
-acoustic model drops them too readily, since an absent phone needs no evidence. On the
-recordings described in :ref:`alignment-accuracy`, with optional schwas, liaison consonants
-and word-final liquids, the annotators kept about 47% of them; the model kept 29% without
-this bias, and 39% with it, and its choices then agreed with one annotator about as well as
-the two annotators agreed with each other (Cohen's kappa 0.66 and 0.44 against them, 0.56
-between them). These are spontaneous Quebec French recordings, and the bias was chosen on
-them: varieties where schwa is usually pronounced, such as Southern French, have not been
-measured.
+.. list-table::
+   :header-rows: 1
+   :widths: 35 65
 
-**Language**: the language in which espeak-ng pronounces words (about a hundred languages and
-varieties, such as *French (France)* or *English (America)*). It is used without a dictionary,
-and with one if **Missing words** are suggested or pronounced by espeak-ng; otherwise (the
-default) it is greyed out. The acoustic model itself is the same for every language. The first time, the language of your
-system is selected.
+   * - Type
+     - Use
+   * - **Orthographic, with a pronunciation dictionary**
+     - A dictionary is available for the language. It usually provides several pronunciations for a word, and the one that best matches the sound is chosen.
+   * - **Orthographic, pronounced by espeak-ng**
+     - There is no dictionary, or you want to obtain a first result quickly. About a hundred languages and varieties are available.
+   * - **Phonemic**
+     - The transcription is in IPA: for example, you corrected the result of a :ref:`phonetization <phonetize-transcription>`. This is usually the most accurate method.
 
-**Dictionary** and **Your entries**: the pronunciation dictionary, and a second file where
-the pronunciations you type for unknown words are saved. Entries in the second file take
-precedence over the dictionary, and both take precedence over espeak-ng.
+A phonemic transcription must follow the :ref:`conventions <phonetize-transcription>` of the phonetization: spaces between the words, tie bars, and parentheses around optional phonemes. To display orthographic
+words instead of phonemic ones in the new layer, select the orthographic layer in **Word labels**. Both layers must have the same number of words in each interval.
 
-**Word labels** (phonemic transcriptions only): an orthographic layer whose words label the
-word layer, instead of the IPA words. For each interval, the orthographic words of the
-intervals whose middle falls inside it are matched with the IPA words in order; if their
-numbers differ, the interval keeps its IPA words and is listed at the end. A layer made by
-:ref:`Phonetize transcription <phonetize-transcription>` always matches the layer it was made
-from (one IPA word per orthographic word), as long as you do not add or remove words when
-correcting it. This gives orthographic words and checked phones from the same alignment.
+.. _pronunciation-dictionaries:
 
-**Model**: the acoustic model, in GGUF format (see :ref:`alignment-model`). Click
-**Download...** to get the recommended model, or **Browse...** to use a file you already have.
-Phonometrica remembers it between sessions.
+Dictionaries
+~~~~~~~~~~~~
 
-**Phone map**: an optional file that says which symbols of the acoustic model each phone of the
-transcription is aligned with (see :ref:`alignment-phone-map`). When the dictionary has one next
-to it, with the same name and the extension ``.phonemap``, it is filled in when you choose the
-dictionary. Clear the field to align every phone with the model's own symbol.
-
-**Word layer**, **Phone layer**: names of the layers to create.
-
-**Tag the words with**: names of layers, separated by spaces, that have one item per word of
-the transcription, such as the ``pos``, ``lemma`` and ``morph`` layers made by :ref:`Tag parts
-of speech <tag-parts-of-speech>` from the orthographic layer. For each of them, a layer with
-the same intervals as the word layer is added after it (``words-pos``, ``words-lemma``...), in
-which each word has its item: its part of speech, its lemma... For each interval, the items of
-the intervals whose middle falls inside it are matched with the words of the transcription in
-order. If their numbers differ, the words of that interval are left without tags, and the
-interval is listed at the end. When a word missing from the dictionary is aligned as several
-parts (*l'ancien* as *l'* and *ancien*), each part gets its part of the item if the item has
-as many parts (``DET+ADJ`` gives ``DET`` and ``ADJ``), and the whole item otherwise
-(*dix-neuf*, ``NUM``, gives ``NUM`` to *dix* and to *neuf*). This works for orthographic and
-phonemic transcriptions alike: a layer made by :ref:`Phonetize transcription
-<phonetize-transcription>` has the intervals of the layer it was made from, so the tags of that
-layer match it too. The option is on the first time if the annotation has one of these
-layers. If the annotation lacks a layer named there, the dialog says so under the option and
-asks before aligning without it; in batch mode, the annotations that lack one are listed at the
-end, and the others are tagged.
-
-**Detect pauses between words**: allow pauses between words. The acoustic model cannot tell a
-pause from the end of a sound, so pauses are found from the intensity: a stretch between two
-words is a pause if it is quieter than the recording's noise floor plus a fifth of the range
-between its noise floor and its speech level, and lasts at least 120 ms. Both levels are
-measured on the whole recording, so that pauses are also found in noisy recordings, where
-they may be only 10 dB quieter than speech. The edges of a pause are placed where the
-intensity drops and rises again. Without this option, pauses are shared between the phones
-on either side of them.
-
-**Refine boundaries at spectral changes**: the model works with frames of 20 ms. When this
-option is on (the default), each boundary is then moved to the point where the spectrum
-changes most within 50 ms of it, which makes boundaries noticeably more precise (see
-:ref:`alignment-accuracy`).
-
-**Mark phones to check, below confidence**: create an instant layer (``check`` by default)
-with one instant on each phone whose confidence is below the threshold. The confidence of a
-phone is the (geometric) average of the probability that the model gives to it over its
-frames, between 0 and 1. The instant's label is the phone followed by its confidence. The
-default threshold, 0.001, marks about one phone in ten. Confidence is only a weak indicator
-of errors: on the benchmark described below, a third of the marked phones had a boundary
-more than 50 ms away from the human one, against a quarter of the other phones. Use it to
-decide where to start checking, not to skip checking.
-
-.. _alignment-phone-map:
-
-Phone maps
-----------
-
-The acoustic model knows each phone through what it heard in its training data, and some
-phones of a language or variety it was not trained on are better matched by another of its
-symbols than by their own. With the default model, for example, the long and often diphthongised
-vowel of Quebec French *fête* (written ɜ in some dictionaries) is matched worst by the model's
-ɜ and ɛː, and best by its *a* and its diphthong *aɪ*. A phone map changes the symbols a phone is
-aligned with, without changing the transcription: the phone layer keeps the dictionary's
-labels.
-
-A phone map is a text file in UTF-8 with one line per phone: the phone, a tab (or spaces),
-then one or more sequences of model symbols separated by ``|``:
+A dictionary is a text file in the format of the Montreal Forced Aligner (MFA). Each line contains a word and its phonemes in IPA, separated by spaces. A word with several pronunciations has several lines:
 
 .. code-block:: text
 
-    # Quebec French with wav2vec2-xlsr-53-espeak-cv-ft
-    ɜ	a | aɪ | ɛ
-    ɑ	a | ɑ
+   petit    p ə t i
+   petit    p t i
+   petit    p (ə) t i (t)
 
-When a phone has several sequences, each occurrence is aligned with the one that fits the
-sound best: here an ɜ may be aligned with *a*, *aɪ* or *ɛ*, and is labelled ɜ in every case. A
-sequence may have several symbols (``ɜ  a ɛ`` aligns ɜ as an *a* followed by an *ɛ*), and a
-phone map may also give symbols to a phone that the model does not know at all. Lines that
-start with ``#`` are comments. Phonometrica reports the lines whose symbols the model does not
-know, with their number.
+Dictionaries for many languages can be downloaded from the `website of the MFA <https://mfa-models.readthedocs.io/en/latest/dictionary/index.html>`_. Choose one whose symbols are in IPA.
 
-A phone map is tuned to one acoustic model and one variety: keep it next to the dictionary it
-was made for, with the same name and the extension ``.phonemap``, so that it is used with that
-dictionary in the dialog and in scripts. It applies to every kind of transcription, including
-phonemic ones and the words pronounced by espeak-ng.
-
-To find which symbols fit a phone, compare how well the model accepts words with each candidate
-symbol in place of the phone, on recordings of the variety: the scripts used for the Quebec
-French example compare the CTC likelihood of each candidate on word lists read by 20 speakers.
+Capital letters are ignored, and words that are not in the dictionary are divided at apostrophes and hyphens: *l'homme* can be found as *l'* and *homme*.
 
 .. _alignment-unknown-words:
 
-Unknown words and symbols
--------------------------
+Missing words
+~~~~~~~~~~~~~
 
-Before aligning, Phonometrica checks every interval. Words missing from the dictionary are
-listed in a dialog where you can type their pronunciation, in IPA, with or without spaces
-between phones; the dialog lists the symbols the model knows. With **Missing words** set to
-**Suggest a pronunciation with espeak-ng, to check**, the dialog is filled in with
-espeak-ng's pronunciations, a first transcription that you correct where needed.
-Pronunciations in the dialog are saved in **Your entries** if **Remember these
-pronunciations** is checked, so that you are not asked again. Intervals with words you leave
-empty are not aligned, and are listed at the end. When espeak-ng pronounces missing words
-without asking, or without a dictionary, the dialog only appears for words that espeak-ng
-cannot pronounce at all.
+If some words are not in the dictionary, the option **Missing words** offers three possibilities:
 
-Phone symbols the model does not know are reported in the same way. This includes symbols
-that some dictionaries use for things that are not phones, such as ``fp`` (filled pause),
-``sp`` or ``spn`` in dictionaries made for SPPAS or MFA: replace them with phones, for
-instance ``œ``, ``ø`` or ``ə`` for French *euh* (one line per variant). A few common symbols
-that the model lacks are replaced by the closest one it has: for instance ``ʀ`` by ``ʁ``,
-``ɥ`` by ``y``, and a plain ``g`` by the IPA ``ɡ``. Length marks and diacritics the model does
-not know are dropped. The phone layer always shows the symbols of your transcription or
-dictionary, not those of the model.
+- **Type their pronunciation**: a window lists these words before the alignment, so that you can enter their pronunciation in IPA.
+- **Suggest a pronunciation with espeak-ng, to check**: the same window already contains the pronunciations of espeak-ng, which you can correct.
+- **Pronounce them with espeak-ng**: these pronunciations are used directly.
 
-Output
+In the first two cases, tick **Remember these pronunciations** to save them in the file **Your entries**, which takes precedence over the dictionary and espeak-ng. If you leave a word empty, the intervals
+that contain it are not aligned.
+
+The window also lists the symbols that the model does not know. This is often the case of symbols such as ``spn`` or ``fp``, which represent noises or hesitations in some dictionaries: replace them with phonemes, for
+example ``ø`` for French *euh*.
+
+Result
 ------
 
-The word and phone layers cover the whole sound. Pauses, and the stretches of sound outside
-the aligned intervals, are empty intervals. Words that the dictionary splits (*l'homme*) are
-separate intervals in the word layer; words pronounced by espeak-ng are not split, nor are
-words labelled from an orthographic layer.
+**Detect pauses between words**
+   Identifies the pauses between two words, based on the intensity. Without this option, a pause is divided between the phonemes that surround it.
 
-Intervals that cannot be aligned (for instance because they are too short for their
-transcription, or contain unknown words) are left empty and listed in a message at the end,
-with their time.
+**Refine boundaries at spectral changes**
+   Moves each boundary to the nearest important change in the spectrum, within 50 ms. It is more accurate, and we recommend keeping this option.
+
+**Mark phones to check, below confidence**
+   Adds a layer of instants, which indicates the phonemes that the model recognized with the lowest confidence. With the default value, about one phoneme out of ten is marked.
+
+.. _alignment-tags:
+
+**Tag the words with**
+   Adds the :ref:`parts of speech <tag-parts-of-speech>` and the lemmas to the aligned words. Enter the names of the layers that contain them, for example ``pos lemma``. The new layers, such as ``words-pos``,
+   have the same intervals as the layer of words.
+
+.. _alignment-accuracy:
+
+Accuracy and correction
+-----------------------
+
+We compared the alignment with a manual one in 12 recordings of spontaneous Quebec French (about 9,400 phonemes), which two annotators had aligned independently:
+
+.. list-table:: Boundaries close to those of each annotator
+   :header-rows: 1
+   :widths: 46 27 27
+
+   * - Comparison
+     - Within 20 ms
+     - Within 50 ms
+   * - Phonometrica
+     - 62% and 53%
+     - 85% and 79%
+   * - Montreal Forced Aligner (French model)
+     - 49% and 46%
+     - 74% and 70%
+   * - Between the two annotators
+     - 61%
+     -
+
+The settings of the alignment were chosen on the same recordings, so the results may be slightly less accurate on other data. Pronunciations from espeak-ng gave similar results to those of a dictionary. No English
+recordings were evaluated.
+
+We recommend checking a sample of the alignment before any analysis, and correcting the phonemes that you want to measure. Pay particular attention to the following cases:
+
+- boundaries next to a pause;
+- boundaries between similar sounds, such as a vowel and a glide, or two vowels;
+- optional phonemes, such as schwas and liaisons, whose presence is sometimes wrong;
+- phonemes in the layer ``check``. Their confidence is only an indication, however: a third of them were misplaced by more than 50 ms, compared to a quarter of the others.
 
 .. _alignment-model:
 
-The acoustic model
-------------------
+Model
+-----
 
-Phonometrica does not bundle the model, which is too large to ship with the program. The
-recommended model is Meta's ``wav2vec2-xlsr-53-espeak-cv-ft`` (`source
-<https://huggingface.co/facebook/wav2vec2-xlsr-53-espeak-cv-ft>`_, Apache 2.0 license), a
-multilingual phone recognizer fine-tuned on Common Voice with phones transcribed in IPA by
-espeak.
+The button **Download...** installs the recommended model, `wav2vec2-xlsr-53-espeak-cv-ft <https://huggingface.co/facebook/wav2vec2-xlsr-53-espeak-cv-ft>`_, which was published by Meta under the Apache 2.0 license. If you interrupt the
+download, it will resume from the same point.
 
-The easiest way to get it is the **Download...** button next to the **Model** field: it
-downloads a copy converted for Phonometrica (about 660 MB), checks that the file is intact
-and fills in the field. The model only needs to be downloaded once. It is stored in the
-``Models`` folder of your user data folder:
+All the models that you download, including those for transcription and tagging, are stored with their license in the folder ``Models``:
 
 - Linux: ``~/.local/share/phonometrica/Models``
 - macOS: ``~/Library/Application Support/Phonometrica/Models``
 - Windows: ``%LOCALAPPDATA%\Phonometrica\Models``
 
-You can cancel the download at any time; the next download resumes where it stopped (the
-partial file ends in ``.part``, and you can delete it to reclaim the space). The model is
-distributed under the Apache License 2.0: the file
-``wav2vec2-xlsr-53-espeak-cv-ft-f16-LICENSE.txt`` saved next to it contains the license, the
-source of the model and a notice of the changes made (conversion of the weights to GGUF with
-16-bit numbers).
-
-You can also convert the model yourself with the script ``tools/convert_wav2vec2.py`` from
-Phonometrica's source code, which requires Python with PyTorch and ``transformers`` (only for
-the conversion):
+To use another wav2vec2 model for phoneme recognition, convert it with the script ``tools/convert_wav2vec2.py`` from the source code of Phonometrica, which requires Python. Keep the type ``f16``: smaller types are less accurate,
+and not faster.
 
 .. code-block:: bash
 
     python tools/convert_wav2vec2.py facebook/wav2vec2-xlsr-53-espeak-cv-ft \
         wav2vec2-xlsr-53-espeak-f16.gguf --type f16 --license apache-2.0
 
-``f16`` (about 660 MB) gives the same results as the original model. Smaller types (``q8_0``,
-375 MB; ``q5_0``, 260 MB; ``q4_0``, 220 MB) are not faster on the CPU and change the model's
-output noticeably, so they are not recommended. Other wav2vec2 models fine-tuned for
-phone recognition with CTC can be converted the same way.
+.. _alignment-phone-map:
 
-Alignment takes about an eighth of the duration of the speech on a recent 8-core computer.
+Phone maps
+----------
 
-.. _alignment-accuracy:
+In some varieties, a phoneme is better recognized as a different symbol. For example, the long vowel of *fête* in Quebec French, which is often a diphthong, is closer to the *a* or *aɪ* of the model than to its *ɛː*. A **phone
+map** indicates these correspondences. The new layers are not affected: they still contain the symbols of the transcription or the dictionary.
 
-Accuracy
---------
+A phone map is a text file in UTF-8. Each line contains a phoneme, a tab, and one or several possible symbols separated by ``|``, the best of which is chosen for each occurrence:
 
-On 12 recordings of spontaneous Quebec French (about 9,400 phones aligned by hand by two
-annotators), with the same phone sequence as the Montreal Forced Aligner, the share of
-phone boundaries within 20 ms of the human ones was 62% against one annotator and 53%
-against the other, compared with 49% and 46% for MFA with its French model, and 61% between
-the two annotators themselves. Within 50 ms, the figures are 85% and 79% (MFA: 74% and 70%).
-These settings were chosen on the same recordings, so expect somewhat lower figures on other
-data, and check the result on a sample of yours. The benchmark script is
-``tools/align_benchmark.py``.
+.. code-block:: text
 
-With espeak-ng (*French (France)*) instead of the dictionary, on the same recordings and on the
-utterances that both could align, the share of boundaries within 20 ms was 61.9% and 53.1%
-(dictionary: 61.2% and 53.2%; MFA: 49.2% and 47.2%), and the phones were slightly closer to
-those of the annotators (21% and 15% of them differ, against 22% and 16% with the dictionary),
-thanks to the pronunciation of each interval in context, with variants: espeak-ng's standard
-French did about as well as the dictionary on this Quebec French.
-The utterances with words missing from the dictionary (11% and 17% of them), which only
-espeak-ng could align, scored 58% and 50% when they contained no marker of unintelligible
-speech, but much worse when they did: markers such as *xx* or *xx2* are spelled out by
-espeak-ng as letters (*iks iks*), and nothing in the sound matches them. Remove such markers
-from the transcription before aligning, or give them a pronunciation in **Your entries**. No
-English data was measured.
+    # Quebec French
+    ɜ	a | aɪ | ɛ
+    ɑ	a | ɑ
 
-Pauses were measured on part of the Seoul Corpus (Korean read and spontaneous speech, aligned
-automatically): 92% of the pauses between words were found, 87% after adding noise 20 dB below
-the speech, and 76% with noise 10 dB below it. Without pause detection, the phones on either
-side of a pause run into it, by about 200 ms before it and 130 ms after it.
+Select this file in **Phone map**. If it has the same name as the dictionary, with the extension ``.phonemap``, it is selected automatically.
 
-Boundaries next to pauses, and between sounds that are acoustically similar (a vowel and a
-glide, two vowels), are the least reliable. The phones marked for checking are a good place
-to start.
+.. seealso::
+
+   The function :func:`align` performs the same operation in a script.

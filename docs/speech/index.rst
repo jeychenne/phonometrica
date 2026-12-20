@@ -1,45 +1,58 @@
 .. _speech-menu:
 
-Speech tools
-============
+Overview of the speech tools
+============================
 
-The ``Speech`` menu groups tools that process the speech signal itself to help populate or
-enrich annotations. It contains these commands:
+The speech tools automate the longest steps in the preparation of a corpus: segmentation, transcription, alignment and tagging. They are in the menu **Speech**, which also contains the commands to record and
+process sounds.
 
-- **Find silences**, which detects speech regions in a sound and builds an annotation with
-  alternating silence and speech intervals, optionally filled with the lines of a text file.
-- **Transcribe audio**, which runs automatic speech recognition on a sound and builds an
-  annotation whose intervals contain the recognized text.
-- **Tag transcriptions**, which gives each word of an orthographic transcription its part of
-  speech, lemma and morphological features (see :ref:`tag-parts-of-speech`).
-- **Phonetize transcriptions**, which converts orthographic transcriptions into phonemic
-  ones in IPA (see :ref:`phonetize-transcription`).
-- **Align transcriptions**, which finds where each word and phone was said (see
-  :ref:`align-transcription`), and can give each aligned word the tags of the first command.
-- **Anonymize**, which hides parts of recordings, such as names, by writing copies of the
-  sounds and annotations in which they are silenced, bleeped or muffled (see :ref:`anonymize`).
+.. list-table::
+   :header-rows: 1
+   :widths: 25 30 45
 
-The commands that work on a sound (**Find silences** and **Transcribe audio**) are also in the
-**Speech** submenu of a sound's context menu in the file manager, where they open with that sound
-selected, and in the "…" (more commands) menu in the toolbar of sound and annotation views, where
-they open with the sound of the view. Likewise, the **Speech** submenu of an annotation's context
-menu tags, phonetizes or aligns the annotations selected in the file manager.
+   * - Tool
+     - Source
+     - Result
+   * - :ref:`Find silences <find-silences>`
+     - A sound
+     - An annotation in which speech and pauses are separated
+   * - :ref:`Transcribe audio <transcribe-audio>`
+     - A sound
+     - An annotation that contains the words, with one layer per speaker
+   * - :ref:`Tag transcriptions <tag-parts-of-speech>`
+     - A transcription in French
+     - The part of speech and the lemma of each word
+   * - :ref:`Phonetize transcriptions <phonetize-transcription>`
+     - An orthographic transcription
+     - A phonemic transcription, in IPA
+   * - :ref:`Align transcriptions <align-transcription>`
+     - A transcription and its sound
+     - The position of each word and each phoneme
+   * - :ref:`Anonymize <anonymize>`
+     - A sound and its annotation
+     - A copy in which names or other parts are hidden
 
-The first two tools produce a new annotation that is opened in a new tab in the viewer. The
-annotation is bound to the source sound but is not saved yet. The first time you save it
-(``Ctrl+S``), Phonometrica asks where to save it, suggesting a file named after the sound
-(for instance ``g1f01lst.phon-annot`` for ``g1f01lst.flac``) in the sound's folder, and
-adds the annotation to the current project.
+Typical workflow
+----------------
 
-The two tools are complementary. **Find silences** is the tool of choice when you
-already know what was said (for example, a word list read from a prompt sheet) and you
-just need the intervals, which you can then fill from a text file (see
-:ref:`fill-intervals`), by hand or with a script. **Transcribe audio** is the tool of
-choice when you need both the intervals and the text in one step and a rough
-transcription is enough to start from.
+The tools can be combined. To obtain the vowels of an interview, for example:
 
-Both tools rely on the same :ref:`pause detection <pause-detection>` settings: a choice
-made in one dialog carries over to the other.
+1. **Transcribe** the recording with the option **Detect pauses**, and the number of speakers.
+2. **Correct** the transcription. The quality of the following steps depends on it.
+3. If the interview is in French, **tag** the transcription.
+4. **Phonetize** it, and correct the pronunciations if necessary.
+5. **Align** the phonemic layer, with the orthographic layer as **Word labels**.
+6. Check the alignment, then measure the vowels with an :ref:`acoustic query <acoustic-queries>`.
 
-All processing runs locally on your computer. No data is sent over the network by either
-tool.
+If you already know the text, as in a word list, the first step can be replaced with :ref:`Find silences <find-silences>`, which can fill the intervals from a text file.
+
+Access to the tools
+-------------------
+
+The menu **Speech** applies to the whole project: choose the sound or the annotations in the window that opens. You can also start from a file:
+
+- in the file manager, right-click a sound, or one or several annotations, and open the submenu **Speech**;
+- in a sound or annotation view, use the menu **…** of the toolbar for the commands that apply to a sound;
+- in an annotation view, use **Manage layers** for the commands that apply to a layer.
+
+All the tools work on your computer: your recordings and annotations are never sent over the network. An Internet connection is only necessary to download the models, once.
