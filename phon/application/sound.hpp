@@ -44,6 +44,8 @@
 
 namespace phonometrica {
 
+struct PitchParams; // signal_analysis.hpp
+
 class Runtime;
 class Object;
 
@@ -121,6 +123,9 @@ public:
                      double octave_jump_cost = 0.35, double voicing_cost = 0.14, double silence_threshold = 0.03, double octave_cost = 0.01,
                      bool use_gaussian = false, double context = default_pitch_context);
 
+    // Same, with all the pitch settings (PitchParams::from_settings()), so that the value is on the displayed contour.
+    double get_pitch(int channel, double time, const PitchParams &params);
+
     // Largest absolute deviation from the mean of a channel (0 = average of the channels): the reference of the pitch
     // tracker's silence threshold. Computed once per channel.
     double pitch_reference_peak(int channel) const;
@@ -151,6 +156,9 @@ public:
 	double get_mean_pitch(int channel, speech::PitchTracker method, double t1, double t2, double min_pitch, double max_pitch, double threshold,
 	                      double octave_jump_cost = 0.35, double voicing_cost = 0.14, double silence_threshold = 0.03, double octave_cost = 0.01,
 	                      double time_step = 0.01, bool use_gaussian = false);
+
+	// Same, with all the pitch settings.
+	double get_mean_pitch(int channel, double t1, double t2, const PitchParams &params);
 
 	// Intensity follows Praat's Sound: To Intensity (see speech::get_intensity). min_pitch sets the window: 6.4 /
 	// min_pitch long, with an effective duration of 3.2 / min_pitch. Lower values give smoother contours. The window
@@ -211,6 +219,12 @@ public:
 		double min_pitch = 75;
 		double max_pitch = 600;
 		double voicing_threshold = 0.45;
+		// Only used by the Praat tracker.
+		double octave_jump_cost = 0.35;
+		double voicing_cost = 0.14;
+		double silence_threshold = 0.03;
+		double octave_cost = 0.01;
+		bool use_gaussian = false;
 		double max_formant = 5500;       // the formant tracker's ceiling (Hz), its "max_frequency" setting
 		double formant_window = 0.025;   // the formant tracker's window size (s)
 		int lpc_order = 10;

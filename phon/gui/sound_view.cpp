@@ -993,13 +993,8 @@ SoundView::Measurement SoundView::measure(double t1, double t2) const
 	// by "Get pitch/formants/intensity" (F6-F8); over a span, as by their "Get mean..." counterparts.
 	try
 	{
-		String category("pitch_tracking");
-		auto method = Sound::get_pitch_tracker(Settings::get_string(category, "method"));
-		double min_pitch = Settings::get_number(category, "minimum_pitch");
-		double max_pitch = Settings::get_number(category, "maximum_pitch");
-		double threshold = Settings::get_number(category, "voicing_threshold");
-		double f0 = m.point ? m_sound->get_pitch(m.channel, method, t1, min_pitch, max_pitch, threshold)
-		                    : m_sound->get_mean_pitch(m.channel, method, t1, t2, min_pitch, max_pitch, threshold);
+		const auto params = PitchParams::from_settings();
+		double f0 = m.point ? m_sound->get_pitch(m.channel, t1, params) : m_sound->get_mean_pitch(m.channel, t1, t2, params);
 		if (f0 > 0)
 			m.pitch = f0;
 	}
@@ -2113,19 +2108,14 @@ void SoundView::onGetPitch()
 
 	try
 	{
-		String category("pitch_tracking");
-		auto method_str = Settings::get_string(category, "method");
-		auto method = Sound::get_pitch_tracker(method_str);
-		double min_pitch = Settings::get_number(category, "minimum_pitch");
-		double max_pitch = Settings::get_number(category, "maximum_pitch");
-		double threshold = Settings::get_number(category, "voicing_threshold");
+		const auto params = PitchParams::from_settings();
 
 		QString heading = tr("Pitch at %1 s").arg(t, 0, 'f', 4);
 		QString body;
 
 		for (int ch : visibleChannels())
 		{
-			double f0 = m_sound->get_pitch(ch, method, t, min_pitch, max_pitch, threshold);
+			double f0 = m_sound->get_pitch(ch, t, params);
 			QString value = (f0 > 0) ? tr("%1 Hz").arg(f0, 0, 'f', hzDecimals()) : tr("undefined");
 
 			if (m_sound->is_mono())
@@ -2161,19 +2151,14 @@ void SoundView::onGetMeanPitch()
 
 	try
 	{
-		String category("pitch_tracking");
-		auto method_str = Settings::get_string(category, "method");
-		auto method = Sound::get_pitch_tracker(method_str);
-		double min_pitch = Settings::get_number(category, "minimum_pitch");
-		double max_pitch = Settings::get_number(category, "maximum_pitch");
-		double threshold = Settings::get_number(category, "voicing_threshold");
+		const auto params = PitchParams::from_settings();
 
 		QString heading = tr("Mean pitch (%1–%2 s)").arg(t1, 0, 'f', 4).arg(t2, 0, 'f', 4);
 		QString body;
 
 		for (int ch : visibleChannels())
 		{
-			double f0 = m_sound->get_mean_pitch(ch, method, t1, t2, min_pitch, max_pitch, threshold);
+			double f0 = m_sound->get_mean_pitch(ch, t1, t2, params);
 			QString value = (f0 > 0) ? tr("%1 Hz").arg(f0, 0, 'f', hzDecimals()) : tr("undefined");
 
 			if (m_sound->is_mono())

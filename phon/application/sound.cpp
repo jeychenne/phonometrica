@@ -628,6 +628,19 @@ double Sound::get_mean_pitch(int channel, speech::PitchTracker method, double t1
 	return total / n;
 }
 
+double Sound::get_pitch(int channel, double time, const PitchParams &p)
+{
+	return get_pitch(channel, p.algorithm, time, p.min_pitch, p.max_pitch, p.voicing_threshold, p.octave_jump_cost,
+	                 p.voicing_cost, p.silence_threshold, p.octave_cost, p.use_gaussian);
+}
+
+double Sound::get_mean_pitch(int channel, double t1, double t2, const PitchParams &p)
+{
+	return get_mean_pitch(channel, p.algorithm, t1, t2, p.min_pitch, p.max_pitch, p.voicing_threshold,
+	                      p.octave_jump_cost, p.voicing_cost, p.silence_threshold, p.octave_cost, p.time_step,
+	                      p.use_gaussian);
+}
+
 Sound::PitchContour Sound::get_pitch_contour(int channel, speech::PitchTracker method, double t1, double t2,
                                              double min_pitch, double max_pitch, double threshold,
                                              double octave_jump_cost, double voicing_cost, double silence_threshold,
@@ -944,12 +957,17 @@ Sound::HarmonicSettings Sound::default_harmonic_settings()
 	HarmonicSettings s;
 	try
 	{
-		String category("pitch_tracking");
-		s.pitch_method = get_pitch_tracker(Settings::get_string(category, "method"));
-		s.min_pitch = Settings::get_number(category, "minimum_pitch");
-		s.max_pitch = Settings::get_number(category, "maximum_pitch");
-		s.voicing_threshold = Settings::get_number(category, "voicing_threshold");
-		s.time_step = Settings::get_number(category, "time_step");
+		auto p = PitchParams::from_settings();
+		s.pitch_method = p.algorithm;
+		s.min_pitch = p.min_pitch;
+		s.max_pitch = p.max_pitch;
+		s.voicing_threshold = p.voicing_threshold;
+		s.octave_jump_cost = p.octave_jump_cost;
+		s.voicing_cost = p.voicing_cost;
+		s.silence_threshold = p.silence_threshold;
+		s.octave_cost = p.octave_cost;
+		s.use_gaussian = p.use_gaussian;
+		s.time_step = p.time_step;
 	}
 	catch (...) { }
 	try
@@ -975,7 +993,8 @@ speech::HarmonicAmplitudes Sound::get_raw_harmonics(int channel, double time, co
 	}
 
 	double f0 = get_pitch(channel, settings.pitch_method, time, settings.min_pitch, settings.max_pitch,
-	                      settings.voicing_threshold);
+	                      settings.voicing_threshold, settings.octave_jump_cost, settings.voicing_cost,
+	                      settings.silence_threshold, settings.octave_cost, settings.use_gaussian);
 	if (!(f0 > 0)) {
 		return {};
 	}
@@ -1703,13 +1722,7 @@ void Sound::initialize(Runtime &rt)
 
 	rt.add_function("get_pitch", [](Isolate &iso, Sound &sound, intptr_t channel, double time) -> double {
 		return guarded(iso, [&] {
-			String category("pitch_tracking");
-			auto min_pitch = Settings::get_number(category, "minimum_pitch");
-			auto max_pitch = Settings::get_number(category, "maximum_pitch");
-			auto threshold = Settings::get_number(category, "voicing_threshold");
-			auto method = Settings::get_string(category, "method");
-			auto m = Sound::get_pitch_tracker(method);
-			return sound.get_pitch((int) channel, m, time, min_pitch, max_pitch, threshold);
+			return sound.get_pitch((int) channel, time, PitchParams::from_settings());
 		});
 	});
 	rt.add_function("get_pitch",
@@ -1728,13 +1741,7 @@ void Sound::initialize(Runtime &rt)
 	rt.add_function("get_mean_pitch",
 	                [](Isolate &iso, Sound &sound, intptr_t channel, double t1, double t2) -> double {
 		return guarded(iso, [&] {
-			String category("pitch_tracking");
-			auto min_pitch = Settings::get_number(category, "minimum_pitch");
-			auto max_pitch = Settings::get_number(category, "maximum_pitch");
-			auto threshold = Settings::get_number(category, "voicing_threshold");
-			auto method = Settings::get_string(category, "method");
-			auto m = Sound::get_pitch_tracker(method);
-			return sound.get_mean_pitch((int) channel, m, t1, t2, min_pitch, max_pitch, threshold);
+			return sound.get_mean_pitch((int) channel, t1, t2, PitchParams::from_settings());
 		});
 	});
 	rt.add_function("get_mean_pitch",

@@ -116,6 +116,31 @@ var n22 = len(t22)
 assert(abs((t22[n22] - t22[1]) / (n22 - 1) - 0.01) < 1e-9, "get_pitch_contour: exact 10 ms step at 22050 Hz")
 assert(abs(get_pitch(snd22, 1, 0.5) - 250) < 1, "get_pitch at 22050 Hz")
 remove_file(tmp22)
+# Without options, every pitch setting counts, including those of Praat's tracker: they used to be ignored, so that the
+# value could differ from the contour on display. With options, they were always read.
+local function same_pitch(title)
+	var p1 = get_pitch(snd, 1, 0.5)
+	var p2 = get_pitch(snd, 1, 0.5, context = 0.2)
+	assert(p1 == p2, title & ": get_pitch reads all the settings, got " & p1 & " and " & p2)
+	var time_step = phon.settings["pitch_tracking"]["time_step"]
+	var m1 = to_string(get_mean_pitch(snd, 1, 0.2, 0.8))
+	var m2 = to_string(get_mean_pitch(snd, 1, 0.2, 0.8, { "time_step": time_step }))
+	assert(m1 == m2, title & ": get_mean_pitch reads all the settings, got " & m1 & " and " & m2)
+end
+same_pitch("default settings")
+phon.settings["pitch_tracking"]["octave_cost"] = 0.5
+assert(abs(get_pitch(snd, 1, 0.5) - 250) > 100, "get_pitch: the octave cost is that of the settings")
+same_pitch("octave cost")
+assert(abs(get_harmonic_amplitudes(snd, 1, 0.5)["f0"] - get_pitch(snd, 1, 0.5)) < 0.001, "get_harmonic_amplitudes: f0 with the settings")
+reset_settings("pitch_tracking")
+phon.settings["pitch_tracking"]["silence_threshold"] = 0.99
+same_pitch("silence threshold")
+reset_settings("pitch_tracking")
+phon.settings["pitch_tracking"]["use_gaussian"] = true
+phon.settings["pitch_tracking"]["time_step"] = 0.005
+same_pitch("Gaussian window and time step")
+reset_settings("pitch_tracking")
+assert(abs(get_pitch(snd, 1, 0.5) - 250) < 1, "get_pitch: the default settings come back")
 var vr = get_voice_report(snd, 1, 0.2, 0.8)
 assert(len(vr) == 15, "get_voice_report: 15 fields, as documented")
 assert(vr["voiced_frame_fraction"] > 0.9, "get_voice_report: voiced_frame_fraction")
