@@ -52,6 +52,9 @@ CsvTable read_csv_table(const String &path, std::string_view separator, bool has
 /// the first non-blank line. Ties and lines with none of them yield a tab.
 String guess_csv_separator(std::string_view text);
 
+/// Guess the separator of a delimited text file from its beginning (see guess_csv_separator()).
+String guess_csv_file_separator(const String &path);
+
 
 enum class ColumnImportMode
 {

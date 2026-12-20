@@ -153,6 +153,81 @@ assert(an.path == join_path(adir, "two models.phon-analysis") and exists(an.path
 assert(len(get_analyses()) == 1, "T8: added to the project")
 var back = get_models(load(an.path))
 assert(len(back) == 2 and back[2].formula == mb.formula and abs(back[2].aic - mb.aic) < 1e-9, "T8: the models read back")
+# T9: cells with a separator, a quote or a line break are written in quotes (RFC 4180) and read back unchanged.
+local function write_text(path, text)
+	var f = File(path, "w")
+	write(f, text)
+	close(f)
+end
+local function same_table(a, b)
+	if a.nrow != b.nrow or a.ncol != b.ncol then
+		return false
+	end
+	for j = 1 to a.ncol do
+		if get_header(a, j) != get_header(b, j) or get_column(a, j) != get_column(b, j) then
+			return false
+		end
+	end
+	return true
+end
+var special = ["plain", "un, deux", "tab\there", "il dit \"oui\"", "\"non\"", "\"ouvert", "two\nlines", "a\r\nb", "c\rd", "a;b", "", " été, ça ", "\"\"", "x\n2,y,z"]
+var numbers = [len(c) + 0.5 for c in special]
+var backwards = special
+reverse(backwards)
+var tricky = create_dataset(["text, \"raw\"", "n", "other"], [special, numbers, backwards])
+var separators = [",", ";", "\t"]
+for i = 1 to 3 do
+	var tpath = join_path(adir, "tricky" & i & ".csv")
+	to_csv(tricky, tpath, separator = separators[i])
+	assert(same_table(tricky, load(tpath)), "T9: round trip through to_csv, separator " & i)
+end
+var quoted_path = join_path(adir, "quoted.csv")
+to_csv(create_dataset(["a,b", "c"], [["x,y", "é \"q\"", "z;t", "u\tv"], ["1\n2", "", "'s'", "w"]]), quoted_path)
+assert(read_file(quoted_path) == "\"a,b\",c\n\"x,y\",\"1\n2\"\n\"é \"\"q\"\"\",\nz;t,'s'\nu\tv,w\n", "T9: only the cells that need it are in quotes, got " & read_file(quoted_path))
+
+# Saving a dataset: the file is copied, since load() returns the open document for a path of the project.
+var saved_path = join_path(adir, "saved.tsv")
+save(tricky, saved_path)
+write_text(join_path(adir, "saved_copy.tsv"), read_file(saved_path))
+assert(same_table(tricky, load(join_path(adir, "saved_copy.tsv"))), "T9: a saved dataset reads back")
+
+# Empty cells: a row of empty cells and, in a single column, an empty cell are still rows.
+var empties = create_dataset(["a", "b"], [["x", "", "y"], ["z", "", ""]])
+to_csv(empties, join_path(adir, "empties.csv"))
+assert(same_table(empties, load(join_path(adir, "empties.csv"))), "T9: a row of empty cells")
+var single = create_dataset(["word"], [["x", "", "y, z", ""]])
+to_csv(single, join_path(adir, "single.csv"))
+assert(same_table(single, load(join_path(adir, "single.csv"))), "T9: empty cells of a single column")
+
+# A file as R's write.csv writes it: every text in quotes, CRLF line ends, missing values without quotes.
+write_text(join_path(adir, "r.csv"), "\"\",\"word\",\"F1 [Hz]\",\"note\"\r\n\"1\",\"un, deux\",500.5,\"a \"\"b\"\"\"\r\n\"2\",\"trois\",NA,\"c\r\nd\"\r\n")
+var from_r = load(join_path(adir, "r.csv"))
+assert(from_r.nrow == 2 and get_header(from_r, 3) == "F1" and get_unit(from_r, "F1") == "Hz", "T9: header of a file written by R")
+assert(get_column(from_r, "word") == ["un, deux", "trois"] and get_column(from_r, "note") == ["a \"b\"", "c\r\nd"], "T9: cells of a file written by R")
+assert(get_column(from_r, "F1")[1] == 500.5 and get_column_type(from_r, "F1") == "numeric", "T9: numbers of a file written by R")
+
+# Files saved before version 1.0 did not quote the cells: a file that cannot be read with quotes is read without them.
+write_text(join_path(adir, "old1.tsv"), "w\tn\n\"Oui\t1\ndit\t2\n\"bien\" sûr\t3\n")
+assert(get_column(load(join_path(adir, "old1.tsv")), "w") == ["\"Oui", "dit", "\"bien\" sûr"], "T9: an opening quote that is not closed")
+write_text(join_path(adir, "old2.tsv"), "w\tn\n5\" nail\t1\nthe \"end\"\t2\n")
+assert(get_column(load(join_path(adir, "old2.tsv")), "w") == ["5\" nail", "the \"end\""], "T9: quotes inside a cell")
+
+# A row with too many or too few columns is still an error, with the line of the file.
+write_text(join_path(adir, "bad.csv"), "a,b\n\"1\n2\",3\n\n4\n")
+var bad_msg = error_of(function() get_header(load(join_path(adir, "bad.csv")), 1) end)
+assert(contains(bad_msg, "Inconsistent number of columns") and contains(bad_msg, "line 5 (expected 2, got 1)"), "T9: inconsistent number of columns, got " & bad_msg)
+
+# The same file read by Python's csv module, if there is a Python interpreter.
+var py_code = 'import csv, json, sys; r = list(csv.reader(open(sys.argv[1], encoding="utf-8", newline=""))); print(len(r), sum(len(x) for x in r), json.dumps(r[:3]))'
+var py = null
+try
+	py = run_process("python3", ["-c", py_code, quoted_path])
+catch e
+	print("results: no Python interpreter, export not checked with it")
+end
+if py != null and py["status"] == 0 then
+	assert(starts_with(py["output"], '5 10 [["a,b", "c"], ["x,y", "1\n2"], ["\u00e9 \"q\"", ""]]'), "T9: export read by Python, got " & py["output"])
+end
 remove_directory(adir, recursive = true)
 
 print("results: all tests passed")

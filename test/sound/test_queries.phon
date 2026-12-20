@@ -316,6 +316,16 @@ assert(cc.nrow == 3, "T21: three coded events")
 var applied = apply_protocol(cc, "Target", proto)
 assert(applied["columns"][1] == "Spelling" and applied["columns"][2] == "Schwa", "T21: one column per field")
 assert(len(applied["failed_rows"]) == 1 and get_column(cc, "Schwa")[1] == "present", "T21: the codes translated, the wrong one left empty")
+# A field that the code may not have: an empty cell, which is not an undefined value.
+var optional_path = join_path(dir, "optional.phon-protocol")
+fp = File(optional_path, "w")
+write(fp, '{"name": "Optional", "type": "coding_protocol", "separator": "", "fields": [{"name": "Letter", "match_all": "[a-z]", "values": [{"match": "a", "text": "letter a"}, {"match": "e", "text": "letter e"}]}, {"name": "Digit", "match_all": "[0-7]?", "values": [{"match": "1", "text": "one"}, {"match": "0", "text": "zero"}]}]}')
+close(fp)
+var letters = run(Query({"layer": "codes", "op": "matches", "text": '^[a-z]'}))
+applied = apply_protocol(letters, "Target", optional_path)
+assert(is_empty(applied["untranslated_rows"]) and get_column(letters, "Digit")[1] == "", "T21: an absent optional field is not an undefined value")
+applied = apply_protocol(cc, "Target", optional_path)
+assert(len(applied["untranslated_rows"]) == 1, "T21: an undefined value is still reported")
 assert(contains(table_error(function() apply_protocol(cc, "Target", 42) end), "must be a CodingProtocol"), "T21: the protocol argument")
 
 # T22: anonymize replaces the stretches a layer marks, here the word chat (0.4-1 s) with silence.
@@ -343,6 +353,27 @@ assert(get_property(a1, "Region") == "north", "T20: import_metadata, the separat
 var out_meta = join_path(dir, "out.csv")
 phon.project.export_metadata(out_meta)
 assert(contains(read_file(out_meta), "north"), "T20: export_metadata")
+
+# T24: exported files keep their columns when a label or a description holds the separator, a quote or a line break.
+var p3 = join_path(dir, "commas.phon-annot")
+var a3 = make_annotation(p3, vowel, [[0, 0.2, "oui, \"oui\""], [0.2, 0.4, "chien"], [0.4, 0.6, "tab\there, été"], [0.6, 0.8, "chien"], [0.8, 1, "a\nb, c"]], [[0, 1, "x"]], "F")
+var c24 = run(Query({"layer": "words", "op": "equals", "text": "chien", "files": [a3]}))
+assert(c24.nrow == 2 and contains(get_cell(c24, 1, "Left context"), ", \"oui\""), "T24: commas and quotes in the context, got " & get_cell(c24, 1, "Left context"))
+var conc_csv = join_path(dir, "commas")
+var seps = [",", ";", "\t"]
+for k = 1 to 3 do
+	to_csv(c24, conc_csv & k & ".csv", separator = seps[k])
+	var back24 = load(conc_csv & k & ".csv")
+	assert(back24.nrow == 2 and back24.ncol == c24.ncol, "T24: the concordance reads back, separator " & k)
+	for header in ["Left context", "Target", "Right context"] do
+		assert(get_column(back24, header) == get_column(c24, header), "T24: " & header & " reads back, separator " & k)
+	end
+end
+set_description(a3, "first, \"second\"\nthird\tfourth")
+phon.project.export_metadata(out_meta)
+set_description(a3, "")
+phon.project.import_metadata(out_meta)
+assert(a3.description == "first, \"second\"\nthird\tfourth", "T24: a description with a tab and a line break, got " & a3.description)
 phon.project.create_folder("Corpus/group/sub")
 phon.project.move(a2, "Corpus/group/sub")
 assert(contains(table_error(function() phon.project.move(a2, "Scripts") end), "stays under its root folder"), "T20: a document stays under its root")

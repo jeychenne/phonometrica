@@ -370,6 +370,9 @@ static void test_writers(const fs::path &dir)
 	rows.append(row);
 	utils::write_csv(str(csv), rows, ",");
 	check(slurp(csv) == "a,b\n", "write_csv writes a CSV file");
+	rows[0][0] = "a, \"b\"";
+	utils::write_csv(str(csv), rows, ",");
+	check(slurp(csv) == "\"a, \"\"b\"\"\",b\n", "write_csv puts in quotes the cells that need it");
 
 	check(only(dir, {"doc.xml", "table.csv", "words.TextGrid"}), "the writers leave no temporary file");
 	fs::remove(xml);

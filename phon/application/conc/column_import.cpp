@@ -26,17 +26,13 @@
 #include <vector>
 #include <phon/file.hpp>
 #include <phon/application/conc/column_import.hpp>
+#include <phon/utils/text.hpp>
 
 namespace phonometrica {
 
 namespace {
 
 constexpr std::string_view utf8_bom("\xEF\xBB\xBF");
-
-bool separator_at(std::string_view text, size_t i, std::string_view sep)
-{
-	return text.compare(i, sep.size(), sep) == 0;
-}
 
 String trimmed(const String &s)
 {
@@ -70,83 +66,14 @@ bool is_missing_cell(const String &trimmed_value)
 
 CsvTable parse_csv_table(std::string_view text, std::string_view sep, bool has_header)
 {
-	if (sep.empty()) {
-		throw error("The separator cannot be empty");
-	}
-	if (sep.find_first_of("\"\r\n") != std::string_view::npos) {
-		throw error("The separator cannot contain quotes or line breaks");
-	}
-
 	CsvTable table;
-	const size_t n = text.size();
-	size_t i = text.starts_with(utf8_bom) ? utf8_bom.size() : 0;
-	intptr_t line = 1;
 	intptr_t width = -1;
 	bool header_pending = has_header;
 
-	auto at_field_end = [&](size_t k) {
-		return text[k] == '\n' || text[k] == '\r' || separator_at(text, k, sep);
-	};
-
-	while (i < n)
+	for (auto &[record, line, quoted] : utils::split_csv(text, sep, false))
 	{
-		const intptr_t record_line = line;
-		Array<String> record;
-		bool any_quoted = false;
-
-		for (;;)
-		{
-			String field;
-
-			if (i < n && text[i] == '"')
-			{
-				any_quoted = true;
-				const intptr_t quote_line = line;
-				i++;
-
-				for (;;)
-				{
-					size_t q = text.find('"', i);
-					if (q == std::string_view::npos) {
-						throw error("Line %: a quoted field is not closed", quote_line);
-					}
-					auto chunk = text.substr(i, q - i);
-					line += std::count(chunk.begin(), chunk.end(), '\n');
-					field.append(chunk);
-					i = q + 1;
-
-					// A doubled quote stands for a literal quote.
-					if (i < n && text[i] == '"') {
-						field.push_back('"');
-						i++;
-					}
-					else {
-						break;
-					}
-				}
-			}
-
-			// Unquoted field, or (malformed but harmless) text after a closing quote.
-			size_t start = i;
-			while (i < n && !at_field_end(i)) i++;
-			field.append(text.substr(start, i - start));
-			record.append(std::move(field));
-
-			if (i < n && separator_at(text, i, sep))
-			{
-				i += sep.size();
-				continue;
-			}
-
-			// End of record: line break (LF, CRLF or CR) or end of text.
-			if (i < n && text[i] == '\r') i++;
-			if (i < n && text[i] == '\n') i++;
-			line++;
-			break;
-		}
-
-		// Skip blank lines, including lines made of separators only (spreadsheets sometimes write them at the end).
-		if (!any_quoted)
+		// Skip lines made of separators and white space only (spreadsheets sometimes write them at the end).
+		if (!quoted)
 		{
 			bool blank = true;
 			for (auto &f : record)
@@ -164,7 +91,7 @@ CsvTable parse_csv_table(std::string_view text, std::string_view sep, bool has_h
 		}
 		else if (record.size() != width) {
 			throw error("Line %: expected % fields but found % (is the separator correct?)",
-			            record_line, width, record.size());
+			            line, width, record.size());
 		}
 
 		if (header_pending)
@@ -179,7 +106,7 @@ CsvTable parse_csv_table(std::string_view text, std::string_view sep, bool has_h
 		}
 
 		table.rows.append(std::move(record));
-		table.line_numbers.append(record_line);
+		table.line_numbers.append(line);
 	}
 
 	if (!has_header)
@@ -200,33 +127,59 @@ CsvTable read_csv_table(const String &path, std::string_view separator, bool has
 
 String guess_csv_separator(std::string_view text)
 {
+	if (text.starts_with(utf8_bom)) text.remove_prefix(utf8_bom.size());
+
+	// Count the separators of the first non-blank line, which is the header. A quoted field starts right after a
+	// separator or a line break; returns false if it is not closed.
 	intptr_t tabs = 0, semicolons = 0, commas = 0;
-	bool in_quotes = false, seen_content = false;
-	size_t i = text.starts_with(utf8_bom) ? utf8_bom.size() : 0;
+	auto count = [&](bool quotes) {
+		bool in_quotes = false, field_start = true, seen_content = false;
+		tabs = semicolons = commas = 0;
 
-	for (; i < text.size(); i++)
-	{
-		char c = text[i];
-		if (c == '"') {
-			in_quotes = !in_quotes;
-			seen_content = true;
-			continue;
-		}
-		if (in_quotes) continue;
-
-		if (c == '\n' || c == '\r')
+		for (char c : text)
 		{
-			if (seen_content) break;
-			continue;
-		}
-		if (c == '\t') tabs++;
-		else if (c == ';') semicolons++;
-		else if (c == ',') commas++;
-		if (c != ' ') seen_content = true;
-	}
+			if (c == '"' && quotes && (in_quotes || field_start))
+			{
+				// A doubled quote inside a quoted field closes it and opens it again.
+				in_quotes = !in_quotes;
+				field_start = true;
+				seen_content = true;
+				continue;
+			}
+			if (in_quotes) continue;
 
+			field_start = true;
+			if (c == '\n' || c == '\r')
+			{
+				if (seen_content) break;
+				continue;
+			}
+			if (c == '\t') tabs++;
+			else if (c == ';') semicolons++;
+			else if (c == ',') commas++;
+			else field_start = false;
+			if (c != ' ') seen_content = true;
+		}
+
+		return !in_quotes;
+	};
+
+	if (!count(true)) count(false);
 	if (tabs >= semicolons && tabs >= commas) return String("\t");
 	return (semicolons >= commas) ? String(";") : String(",");
+}
+
+String guess_csv_file_separator(const String &path)
+{
+	// The header may hold line breaks (in quotes), so read more than one line.
+	File file(path);
+	String head;
+	while (head.size() < 16384 && !file.at_end())
+	{
+		head.append(file.read_line());
+		head.push_back('\n');
+	}
+	return guess_csv_separator(head.view());
 }
 
 

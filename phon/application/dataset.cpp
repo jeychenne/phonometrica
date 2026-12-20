@@ -21,7 +21,6 @@
 
 #include <cmath>
 #include <set>
-#include <fstream>
 #include <phon/application/dataset.hpp>
 #include <phon/application/conc/column_import.hpp>
 #include <phon/application/project.hpp>
@@ -87,14 +86,7 @@ void Dataset::load()
 		if (!m_separator_known)
 		{
 			// A .tsv file is tab-separated; a .csv file may use tabs, semicolons or commas.
-			if (ext == ".csv")
-			{
-				std::ifstream in(m_path.data(), std::ios::binary);
-				std::string head(4096, '\0');
-				in.read(head.data(), std::streamsize(head.size()));
-				head.resize(size_t(in.gcount()));
-				m_separator = guess_csv_separator(head);
-			}
+			if (ext == ".csv") m_separator = guess_csv_file_separator(m_path);
 			m_separator_known = true;
 		}
 		read_from_csv(m_separator.view());

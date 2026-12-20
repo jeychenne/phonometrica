@@ -19,6 +19,8 @@ Choose ``File > Add files to project...`` and select the CSV file. It is added t
 The separator (tab, comma or semicolon) and the type of each column are detected automatically. The first line must contain the names of the columns, which must all be different. A
 :ref:`unit <units>` can be added after a name, in square brackets: ``F1 [Hz]``.
 
+A cell may be written in double quotes, as in the files exported by R or Excel. It can then contain the separator, line breaks and doubled quotes (``""``).
+
 To analyze a spreadsheet, first save it as a CSV file in Excel or LibreOffice, with the encoding UTF-8 if it contains IPA symbols.
 
 Modification of a dataset

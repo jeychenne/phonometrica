@@ -157,7 +157,8 @@ String protocol_mismatch_pattern(const Protocol &protocol)
 //
 // The out-parameter `found` distinguishes two fall-through cases: when the field has no values
 // defined, `found` is set to true (nothing to translate to, not a mismatch); when the field has
-// values but none matched, `found` is set to false so the caller can count it as a fall-through.
+// values but none matched, `found` is set to false so the caller can count it as a fall-through, unless
+// the raw capture is empty (an optional field that the code does not have).
 static String translate_field_value(const SearchField &field, const String &raw, bool case_sensitive,
                                     bool &found)
 {
@@ -178,7 +179,8 @@ static String translate_field_value(const SearchField &field, const String &raw,
 			return v.text;
 		}
 	}
-	found = false;
+	// An optional field that is absent from the code (its match_all accepts nothing) has no value to translate.
+	found = raw.empty();
 	return raw;
 }
 

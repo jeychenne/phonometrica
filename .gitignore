@@ -19,3 +19,6 @@ website/_cache/
 
 # The help, built by docs/mkdoc.sh
 docs/_build/
+
+# Development notes
+dev/

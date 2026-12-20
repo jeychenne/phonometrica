@@ -60,6 +60,7 @@ Saves a dataset in the CSV format, or a concordance in the format of Phonometric
 .. function:: to_csv(table as DataTable, path as String [, options as Table])
 
 Exports a table to a text file. The option ``separator`` is the character between the columns (a comma by default), and ``units = false`` omits the units in the header.
+Cells that contain the separator, a double quote or a line break are written in double quotes, so that R, Python and spreadsheet programs read the file correctly.
 
 .. code:: phon
 

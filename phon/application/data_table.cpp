@@ -22,6 +22,7 @@
 #include <cmath>
 #include <phon/file.hpp>
 #include <phon/utils/atomic_file.hpp>
+#include <phon/utils/text.hpp>
 #include <phon/runtime.hpp>
 #include <phon/regex.hpp>
 #include <phon/application/bindings.hpp>
@@ -31,7 +32,6 @@
 #include <phon/analysis/model_comparison.hpp>
 #include <phon/analysis/mixed_model.hpp>
 #include <phon/application/column_formula.hpp>
-#include <fstream>
 #include <boost/math/distributions/students_t.hpp>
 #include <phon/analysis/column_metrics.hpp>
 #include <phon/application/conc/column_import.hpp>
@@ -323,7 +323,7 @@ void DataTable::to_csv(const String &path, const String &sep, bool units)
 
 	for (intptr_t j = 0; j < ncol; j++)
 	{
-		file.write(units ? header_with_unit(j) : get_header(j));
+		file.write(utils::csv_field(units ? header_with_unit(j) : get_header(j), sep.view(), ncol == 1));
 		if (j == ncol - 1) file.write('\n');
 		else file.write(sep);
 	}
@@ -332,7 +332,7 @@ void DataTable::to_csv(const String &path, const String &sep, bool units)
 	{
 		for (intptr_t j = 0; j < ncol; j++)
 		{
-			file.write(csv_cell(i, j));
+			file.write(utils::csv_field(csv_cell(i, j), sep.view(), ncol == 1));
 			if (j == ncol - 1) file.write('\n');
 			else file.write(sep);
 		}
@@ -3292,11 +3292,8 @@ void DataTable::initialize(Runtime &rt)
 		}
 		if (separator.empty())
 		{
-			std::ifstream in(path.data(), std::ios::binary);
-			if (!in) throw error("import_columns: cannot read \"%\"", path);
-			std::string line, text;
-			for (int i = 0; i < 5 && std::getline(in, line); i++) text += line + "\n";
-			separator = guess_csv_separator(text);
+			if (!filesystem::exists(path)) throw error("import_columns: cannot read \"%\"", path);
+			separator = guess_csv_file_separator(path);
 		}
 		auto csv = read_csv_table(path, std::string_view(separator.data(), size_t(separator.size())), has_header);
 

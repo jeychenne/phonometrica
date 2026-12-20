@@ -17,7 +17,7 @@
  *                                                                                                                     *
  * Purpose: implementation of the headless DataTable (see shim/phon/application/data_table.hpp). Mirrors               *
  * utils::parse_csv + Dataset::read_from_csv: skip empty lines, strip a trailing '\r', enforce rectangularity,         *
- * strip .num/.bool/.text header suffixes.                                                                             *
+ * strip .num/.bool/.text header suffixes. Unlike the application, quoted cells are not supported.                     *
  *                                                                                                                     *
  ***********************************************************************************************************************/
 

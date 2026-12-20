@@ -160,6 +160,9 @@ int main(int argc, char **argv)
 		check(str(guess_csv_separator("a\tb\tc\n1,2\t3")) == "\t", "guess: tab");
 		check(str(guess_csv_separator("\n\na;b;c\n")) == ";", "guess: semicolon after blank lines");
 		check(str(guess_csv_separator("\"x;y;z\",b\n")) == ",", "guess: separators inside quotes are ignored");
+		check(str(guess_csv_separator("\"say \"\"a;b;c\"\"\",\"two\nlines\",b\n")) == ",", "guess: doubled quotes and line breaks in a header");
+		check(str(guess_csv_separator("5\" nail,b\n1;2;3;4")) == ",", "guess: a quote inside a field is an ordinary character");
+		check(str(guess_csv_separator("\"open,b\n1,2\n")) == ",", "guess: a quote that is not closed");
 		check(str(guess_csv_separator("word\n")) == "\t", "guess: tab when there is a single column");
 	}
 

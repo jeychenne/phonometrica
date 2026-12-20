@@ -369,11 +369,14 @@ int main(int argc, char **argv)
 	// false, so anything from argv[1] onward is a path to open. On macOS, file
 	// associations are dispatched as QFileOpenEvents (handled by MainWindow's
 	// event filter), not via argv — but if someone runs the binary from the
-	// shell with a path, we still pick it up here.
+	// shell with a path, we still pick it up here. On Windows, argv is in the
+	// system's code page, which cannot represent all paths: Qt's arguments come
+	// from the Unicode command line.
 	QStringList argv_paths;
-	for (int i = 1; i < argc; i++)
+	const QStringList arguments = QCoreApplication::arguments();
+	for (qsizetype i = 1; i < arguments.size(); i++)
 	{
-		QString p = QString::fromUtf8(argv[i]);
+		const QString &p = arguments[i];
 		if (p.isEmpty())
 			continue;
 		// Skip any leftover -psn_* args macOS sometimes passes to launched
@@ -403,7 +406,7 @@ int main(int argc, char **argv)
 		// Queue argv paths BEFORE postInitialize() so the autoload-recent-project
 		// logic can see them and skip itself.
 		if (!argv_paths.isEmpty())
-			window.setPendingArgvPaths(argv_paths);
+			window.queuePaths(argv_paths);
 
 		Settings::post_initialize();
 		window.postInitialize();

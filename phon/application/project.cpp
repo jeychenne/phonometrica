@@ -25,7 +25,6 @@
 #include <set>
 #include <phon/application/transcriber.hpp>
 #include <phon/application/project.hpp>
-#include <fstream>
 #include <phon/application/conc/column_import.hpp>
 #include <phon/application/relink.hpp>
 #include <phon/application/settings.hpp>
@@ -2053,11 +2052,8 @@ void Project::initialize(Runtime &rt)
 	auto import_metadata = [changed](const String &path, String separator) {
 		if (separator.empty())
 		{
-			std::ifstream in(path.data(), std::ios::binary);
-			if (!in) throw error("import_metadata: cannot read \"%\"", path);
-			std::string line;
-			std::getline(in, line);
-			separator = guess_csv_separator(line);
+			if (!filesystem::exists(path)) throw error("import_metadata: cannot read \"%\"", path);
+			separator = guess_csv_file_separator(path);
 		}
 		Project::get()->import_metadata(path, separator);
 		changed();
