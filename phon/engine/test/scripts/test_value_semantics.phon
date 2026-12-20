@@ -1,0 +1,206 @@
+# Value semantics (design §5 and §7): numbers, strings, lists, tables, sets, arrays and the instances of a value
+# `class` are values. An assignment or an argument behaves as a copy (copy-on-write), and `==` compares contents:
+# numbers by value (2 == 2.0), collections element by element, value-class instances field by field. A `ref class`
+# has identity: aliases share one object, and an instance is equal only to itself.
+
+class Point
+    field x = 0
+    field y = 0
+
+    method init(x, y)
+        this.x = x
+        this.y = y
+    end
+end
+
+class Other
+    field x = 0
+    field y = 0
+
+    method init(x, y)
+        this.x = x
+        this.y = y
+    end
+end
+
+class Point3 is Point
+    field z = 0
+end
+
+class Labelled
+    field label = ""
+    field values = []
+end
+
+ref class Account
+    field balance = 0
+end
+
+# --- Scalars ----------------------------------------------------------------------------------------------------------
+
+assert(2 == 2.0 and 2.0 == 2 and not (2 != 2.0), "an Integer equals a Float of the same value")
+assert(0 == -0.0 and -0.0 == 0.0, "zero has no sign for ==")
+assert(2 != 2.5 and 3 != 2, "different numbers differ")
+var not_a_number = 0.0 / 0.0
+assert(not_a_number != not_a_number, "NaN is not equal to itself")
+assert(null == null and null != false and false != 0, "null, false and 0 are different values")
+assert(true != 1 and "1" != 1 and "2.0" != 2, "a number is not equal to a Boolean or a String")
+assert("abc" == "ab" & "c" and "a" != "A" and "é" == "é", "strings compare by content")
+
+# --- Copies -----------------------------------------------------------------------------------------------------------
+
+var s1 = "abc"
+var s2 = s1
+s1 &= "d"
+assert(s1 == "abcd" and s2 == "abc", "a string is copied on assignment")
+
+var l1 = [1, [2, 3]]
+var l2 = l1
+append(l1, 4)
+l1[2][1] = 20
+assert(l2 == [1, [2, 3]] and l1 == [1, [20, 3], 4], "a list and its nested lists are copied on assignment")
+
+var t1 = {"a": [1], "b": 2}
+var t2 = t1
+t1["a"][1] = 10
+t1["c"] = 3
+assert(t2 == {"a": [1], "b": 2} and len(t2) == 2 and t1["a"] == [10], "a table and its nested values are copied")
+
+var set1 = {1, 2}
+var set2 = set1
+assert(set1 == set2, "a copy of a set is equal to it")
+set1 = {9}  # no function modifies a set in place: rebinding one variable leaves the other one unchanged
+assert(set2 == {1, 2} and set1 == {9}, "a set is copied on assignment")
+
+var a1 = @[1, 2, 3]
+var a2 = a1
+a1[1] = 100
+assert(a2 == @[1, 2, 3] and a1 == @[100, 2, 3], "an array is copied on assignment")
+var view = a2[1:2]
+a2[1] = -1
+assert(view == @[1, 2], "a slice keeps its values when the array changes")
+
+var p1 = Point(1, 2)
+var p2 = p1
+p1.x = 10
+assert(p2.x == 1 and p1.x == 10, "an instance of a value class is copied on assignment")
+
+var acc1 = Account()
+var acc2 = acc1
+acc1.balance = 50
+assert(acc2.balance == 50, "an instance of a ref class is shared")
+
+local function mutate(xs, tab, pt)
+    append(xs, 99)
+    tab["new"] = true
+    pt.x = -1
+    return len(xs)
+end
+var arg_list = [1]
+var arg_table = {"k": 1}
+var arg_point = Point(5, 5)
+assert(mutate(arg_list, arg_table, arg_point) == 2, "the function sees its own copy")
+assert(arg_list == [1] and arg_table == {"k": 1} and arg_point == Point(5, 5), "arguments are not modified for the caller")
+
+local function grow(ref xs)
+    append(xs, 2)
+end
+grow(arg_list)
+assert(arg_list == [1, 2], "a ref parameter modifies the caller's variable")
+
+var labels = ["A", "B"]
+for ref label in labels do
+    label = to_lower(label)
+end
+assert(labels == ["a", "b"], "a ref loop modifies the items")
+
+# --- Lists ------------------------------------------------------------------------------------------------------------
+
+assert([] == [] and [2.0] == [2] and [1, 2.5] == [1.0, 2.5], "lists compare element by element")
+assert([1, [2.0, ["x"]]] == [1, [2, ["x"]]], "nested lists compare element by element")
+assert([1, 2] != [2, 1], "the order of a list matters")
+assert([1] != [1, 1] and [1, 1] != [1], "lists of different lengths differ")
+assert([null] == [null] and [null] != [false], "null items compare like null")
+assert([not_a_number] != [not_a_number], "a list containing NaN is not equal to another one")
+var with_nan = [not_a_number]
+var same_nan = with_nan
+assert(with_nan == same_nan, "the same shared list is equal to itself")
+var changed = [1, 2]
+var original = changed
+changed[1] = 5
+assert(changed != original, "a copy that was modified differs")
+changed[1] = 1
+assert(changed == original, "a copy that was modified back is equal again")
+var self_list = [1]
+append(self_list, self_list)
+assert(self_list == self_list, "a list that contains itself equals itself")
+
+# The list functions use the same equality as ==.
+assert(contains([1, 2.0], 2) and contains([[1.0]], [1]) and not contains([1], "1"), "contains compares by value")
+assert(find([1, 2.0, 2], 2) == 2 and find_back([2, 2.0, 3], 2) == 2 and find([[2.0]], [2]) == 1, "find compares by value")
+var to_clean = [2, 2.0, 3, [2]]
+remove(to_clean, 2)
+assert(to_clean == [3, [2]], "remove takes out every equal item")
+
+# --- Tables -----------------------------------------------------------------------------------------------------------
+
+assert({"a": 1, "b": 2} == {"b": 2, "a": 1}, "the order of the keys of a table does not matter")
+assert({"a": 2.0} == {"a": 2} and {"a": [1.0, {"b": 2.0}]} == {"a": [1, {"b": 2}]}, "tables compare their values by value")
+assert({"a": 1} != {"b": 1} and {"a": 1} != {"a": 2}, "different keys or values differ")
+assert({"a": 1} != {"a": 1, "b": 2} and {"a": 1, "b": 2} != {"a": 1}, "tables of different sizes differ")
+var by_number = {2: "two"}
+by_number[2.0] = "deux"
+assert(len(by_number) == 1 and by_number[2] == "deux" and by_number[2.0] == "deux", "2 and 2.0 are the same key")
+assert({2: "x"} == {2.0: "x"} and {0: "z"} == {-0.0: "z"}, "keys that are equal numbers are the same key")
+assert({"1": "x"} != {1: "x"}, "a String key is not a number key")
+
+# --- Sets -------------------------------------------------------------------------------------------------------------
+
+assert({1, 2, 3} == {3, 1, 2}, "the order of the members of a set does not matter")
+assert({2.0, 3} == {3, 2} and len({2, 2.0}) == 1, "numbers are members by value")
+assert({1, 2} != {1, 3} and {1} != {1, 2} and {1, 2} != {1}, "different members or sizes differ")
+assert({[2.0], "a"} == {"a", [2]} and {[2]} != {[3]}, "members that are lists compare by their elements")
+assert({[2], [2]} != {[2], [3]} and {[2], [3]} != {[2], [2]}, "each member must have an equal member in the other set")
+assert({{"k": 1.0}} == {{"k": 1}}, "members that are tables compare by their values")
+var shared_set = {[1], 2}
+var alias_set = shared_set
+assert(shared_set == alias_set and shared_set == shared_set, "a set equals itself and its copies")
+assert({1, 2} != [1, 2] and [1, 2] != {1, 2}, "a set is not equal to a list")
+
+# --- Arrays -----------------------------------------------------------------------------------------------------------
+
+var shared_array = @[1, 2; 3, 4]
+assert(shared_array == shared_array and shared_array == @[1.0, 2.0; 3.0, 4.0], "arrays compare by shape and values")
+assert(@[1, 2; 3, 4] != @[1, 2, 3, 4] and @[1; 2] != @[1, 2], "arrays of different shapes differ")
+assert(@[1, 2] != @[1, 3] and @[1, 2] != @[1, 2, 3], "arrays of different values or lengths differ")
+assert(shared_array[1:2, 1] == @[1, 3] and shared_array[1:2, 1] != @[1, 2], "a slice compares by its values")
+assert(@[1, 2] != [1, 2] and [1, 2] != @[1, 2], "an array is not equal to a list")
+assert([@[1, 2]] == [@[1.0, 2.0]] and {"a": @[1]} == {"a": @[1.0]}, "arrays inside collections compare by values")
+
+# --- Instances --------------------------------------------------------------------------------------------------------
+
+assert(Point(1, 2) == Point(1, 2) and Point(1, 2) == Point(1.0, 2.0), "value-class instances compare field by field")
+assert(Point(1, 2) != Point(2, 1), "instances with different fields differ")
+assert(Point(1, 2) != Other(1, 2), "instances of different classes differ, even with the same fields")
+var base_point = Point(1, 2)
+var derived = Point3(1, 2)
+assert(base_point != derived and derived != base_point, "an instance of a subclass differs from one of its base")
+assert(derived == Point3(1, 2), "instances of a subclass compare field by field")
+var lab1 = Labelled()
+lab1.values = [1, [2.0]]
+var lab2 = Labelled()
+lab2.values = [1, [2]]
+assert(lab1 == lab2, "fields that are lists compare by their elements")
+lab2.label = "x"
+assert(lab1 != lab2, "a field that differs makes the instances differ")
+assert([Point(1, 2)] == [Point(1, 2)] and {"p": Point(0, 0)} == {"p": Point(0, 0)}, "instances inside collections compare by fields")
+assert(contains([Point(3, 4)], Point(3, 4)), "contains finds an equal instance")
+
+var acc3 = Account()
+var acc4 = Account()
+assert(acc3 != acc4, "two instances of a ref class are different objects, even with the same fields")
+var acc5 = acc3
+assert(acc3 == acc5, "an instance of a ref class equals itself through an alias")
+assert(contains([acc3], acc5) and not contains([acc3], acc4), "contains finds a ref instance by identity")
+
+print("value semantics tests passed")

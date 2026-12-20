@@ -16,13 +16,15 @@ namespace phonometrica {
 // Structural hash. Equal values (per value_equals) hash equally.
 uint64_t value_hash(Value v) noexcept;
 
-// Structural equality. Two distinct String cells with the same bytes are equal;
-// two cells of a class without an equals hook are equal only by identity.
+// Structural equality, used for the keys of tables and the members of sets. Numbers are equal by value (2 and 2.0
+// are the same key). Two distinct String cells with the same bytes are equal; two cells of a class without an equals
+// hook are equal only by identity.
 bool value_equals(Value a, Value b) noexcept;
 
-// Equality of the script operator `==`: numbers compare by value (2 == 2.0), and the elements of a List and the
-// values of a Table are compared in the same way, so that [2.0] == [2]. Keys of tables and members of sets keep the
-// strict equality of hashing (value_equals). Collections that contain themselves are compared to a bounded depth.
+// Equality of the script operator `==`: numbers compare by value (2 == 2.0), and the elements of a List, the values
+// of a Table and the members of a Set are compared in the same way, so that [2.0] == [2] and {2.0} == {2}. It differs
+// from value_equals() only for NaN, which is not equal to itself. Collections that contain themselves are compared to
+// a bounded depth.
 bool value_equivalent(Value a, Value b) noexcept;
 
 // Three-way order over two values (references are dereferenced first). Numbers compare

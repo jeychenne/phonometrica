@@ -149,6 +149,9 @@ Class *add_user_class(const char *name, Class *base, bool is_ref, bool is_open,
 	c->finalize = &instance_finalize;
 	c->clone = &instance_clone_hook;
 	c->trace = &instance_trace; // fields may reference back -> potentially cyclic (§8.2)
+	// A value class compares by its fields; a ref class has identity.
+	if (!is_ref)
+		c->equals = &instance_equals_hook;
 	return c;
 }
 

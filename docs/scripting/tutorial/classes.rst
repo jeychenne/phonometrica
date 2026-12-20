@@ -102,7 +102,7 @@ By default, an instance is copied when it is assigned to another variable (see :
     a.code = "s03"
     print(b.code)                      # s03
 
-The operator ``==`` tests whether two variables represent the same instance, and not whether their fields are equal. To compare the content, write a function.
+For a ``ref class``, the operator ``==`` tests whether two variables represent the same instance, and not whether their fields are equal. For an ordinary class, whose instances are values, ``==`` compares the fields: two instances of the same class are equal if all their fields are equal, and instances of different classes are never equal.
 
 Inheritance
 -----------

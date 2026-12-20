@@ -189,7 +189,7 @@ Conditions can contain the following operators:
    * - Operator
      - Meaning
    * - ``==``, ``!=``
-     - Equal, different. Numbers are compared by value (``2 == 2.0``), and lists and tables by their elements (``[2.0] == [2]``)
+     - Equal, different. Numbers are compared by value (``2 == 2.0``), lists, tables, sets and arrays by their elements (``[2.0] == [2]``), and instances by their fields (see :ref:`reference-classes`)
    * - ``<``, ``<=``, ``>``, ``>=``
      - Comparison of numbers, or alphabetical order
    * - ``and``, ``or``, ``not``

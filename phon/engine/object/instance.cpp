@@ -2,6 +2,7 @@
 // Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
 
 #include <phon/engine/object/instance.hpp>
+#include <phon/engine/object/value_ops.hpp>
 
 namespace phonometrica {
 
@@ -80,6 +81,20 @@ void instance_clone_hook(Cell *dst, const Cell *src)
 		retain_value(v);
 		df[i] = v;
 	}
+}
+
+bool instance_equals_hook(const Cell *a, const Cell *b)
+{
+	// value_equals() calls the hook only for two cells of the same class.
+	const Class *c = get_class(a->class_id());
+	Value *fa = instance_fields(const_cast<Cell *>(a));
+	Value *fb = instance_fields(const_cast<Cell *>(b));
+	for (int32_t i = 0; i < c->field_count; ++i)
+	{
+		if (!value_equivalent(fa[i], fb[i]))
+			return false;
+	}
+	return true;
 }
 
 } // namespace phonometrica

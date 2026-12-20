@@ -273,4 +273,49 @@ function return_demo()
 end
 return_demo()
 
+
+# Indirect calls (a local function, a function in a variable): every lvalue argument at a `ref` position is
+# promoted, not only a local variable (design/references.md §6.2).
+local function grow_ref(ref xs)
+    append(xs, 2)
+end
+local function bump_ref(ref n)
+    n += 1
+end
+local function grow_plain(xs)
+    append(xs, 3)
+    return len(xs)
+end
+class RefHolder
+    field items = []
+end
+var module_list = [1]
+grow_ref(module_list)
+assert(module_list == [1, 2], "indirect call: a module variable is written back")
+var nested_lists = [[1], [5]]
+grow_ref(nested_lists[2])
+assert(nested_lists == [[1], [5, 2]], "indirect call: a list element is written back")
+var ref_table = {"k": [0]}
+grow_ref(ref_table["k"])
+assert(ref_table["k"] == [0, 2], "indirect call: a table value is written back")
+var ref_holder = RefHolder()
+grow_ref(ref_holder.items)
+assert(ref_holder.items == [2], "indirect call: a field is written back")
+var held = grow_ref
+var through_variable = [7]
+held(through_variable)
+assert(through_variable == [7, 2], "indirect call: a function in a variable writes back")
+var plain_held = grow_plain
+var untouched = [1]
+assert(plain_held(untouched) == 2 and untouched == [1], "indirect call: a plain parameter receives a copy")
+assert(grow_plain(nested_lists[1]) == 2 and nested_lists[1] == [1], "indirect call: a plain element is not written back")
+function count_through_upvalue() as Integer
+    var count = 0
+    var inc = function() bump_ref(count) end
+    inc()
+    inc()
+    return count
+end
+assert(count_through_upvalue() == 2, "indirect call: a captured variable is written back")
+
 print("ref tests passed")

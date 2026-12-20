@@ -2764,3 +2764,24 @@ internally, wins). Three app-parity changes so the app's call sites compile unch
     first of the three. `test_inplace_store.phon` gets back the recursive-closure memo
     case that item 38's first draft had to drop. Suite: 422 cases green, ASan + UBSan
     clean.
+
+## Value equality and indirect `ref` arguments (2026-12-20)
+
+1. **`==` compares values by content** (design §5, §7: value types have value semantics). `value_equivalent`
+   (`object/value_ops`) is the equality of `==`/`!=`: numbers by value, the elements of a List, the values of a Table
+   and the members of a Set compared recursively with the same rule, Arrays by shape and values (their existing hook),
+   instances of a value `class` field by field (new `instance_equals_hook`, same class only). A `ref class` instance has
+   no hook and equals only itself. A collection that contains itself is compared to a bounded depth (1000), beyond
+   which only identity counts. `contains`, `find`, `find_back` and `remove` on lists use the same equality.
+2. **2 and 2.0 are the same key.** `value_hash` hashes a Float with an integral value in the 48-bit Integer range like
+   that Integer, and `value_equals` compares numbers by value, so `{2: x}[2.0]` finds `x` and `{2, 2.0}` has one
+   member (as in Lua 5.3+ and Python). NaN keeps its bit identity as a key; `value_equivalent` makes it unequal to
+   itself for `==`.
+3. **Set equality** is same size plus, both ways, a member that compares equal: hashing finds it first, then a linear
+   search, since members hashed by identity (a List, a Table) can be equal without being the same member.
+4. **Indirect calls promote every lvalue** (references.md §6.2). `emit_maybe_promote_arg` promoted only a local
+   variable: a module or captured variable, `c[i]` or `o.field` passed to a `ref` parameter of a `local function` or of
+   a function held in a variable lost the write-back. These lvalues now get `LOADNULL; MAYBEBOX; JMPF` (MAYBEBOX turns
+   the null into a reference exactly when the callee marks the position `ref`) followed by the direct-call promotion
+   or a plain load. No new opcode.
+   Tests: `test_value_semantics.phon` (copies and equality of every value type), indirect-call cases in `test_refs.phon`.

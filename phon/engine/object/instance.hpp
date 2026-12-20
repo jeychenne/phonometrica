@@ -39,6 +39,9 @@ Cell *instance_clone(const Cell *src);
 void instance_finalize(Cell *c);
 void instance_clone_hook(Cell *dst, const Cell *src);
 void instance_trace(Cell *c, void (*visit)(Cell *child));
+// Equality of two instances of the same value class (`class`, not `ref class`): their fields compare equal as with
+// `==` (value_equivalent). An instance of a ref class has no such hook and is equal only to itself.
+bool instance_equals_hook(const Cell *a, const Cell *b);
 
 } // namespace phonometrica
 

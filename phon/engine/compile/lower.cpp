@@ -1138,6 +1138,7 @@ void Lowerer::emit_maybe_promote_arg(Ast *arg, int r, int callee)
 	// variable is a promotable lvalue: MAYBEPROMOTE forwards/boxes it iff the callee
 	// marks the position `ref`. Any other argument is computed, then MAYBEBOX gives it
 	// a (write-back-less) box only if the callee expects a reference there.
+	bool lvalue = false;
 	if (auto *v = arg->as<Variable>())
 	{
 		NameRef nr = resolve(v->name);
@@ -1146,7 +1147,33 @@ void Lowerer::emit_maybe_promote_arg(Ast *arg, int r, int callee)
 			emit_ABC(Opcode::MAYBEPROMOTE, r, nr.index, callee, ln(arg));
 			return;
 		}
+		lvalue = nr.kind == NameKind::Upvalue || nr.kind == NameKind::Module;
 	}
+	else if (auto *ix = arg->as<IndexExpression>())
+	{
+		lvalue = ix->indices.size() == 1 && !ix->indices[0]->is<SliceExpression>();
+	}
+	else if (arg->is<FieldAccess>())
+	{
+		lvalue = true;
+	}
+
+	if (lvalue)
+	{
+		// The other lvalues (a captured or module variable, `c[i]`, `o.field`) are promoted as for a direct call, but
+		// only if the callee marks the position `ref` (§6.2): MAYBEBOX turns a null into a reference exactly in that
+		// case, and a reference is true for JMPF.
+		emit_ABC(Opcode::LOADNULL, r, 0, 0, ln(arg));
+		emit_ABC(Opcode::MAYBEBOX, r, 0, callee, ln(arg));
+		intptr_t plain = emit_jump(Opcode::JMPF, r, ln(arg));
+		emit_promote_arg(arg, r);
+		intptr_t done = emit_jump(Opcode::JMP, 0, ln(arg));
+		patch_jump(plain);
+		expr_to(arg, r);
+		patch_jump(done);
+		return;
+	}
+
 	expr_to(arg, r);
 	emit_ABC(Opcode::MAYBEBOX, r, 0, callee, ln(arg));
 }

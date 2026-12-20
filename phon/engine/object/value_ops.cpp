@@ -3,6 +3,8 @@
 
 #include <phon/engine/object/value_ops.hpp>
 
+#include <cmath>
+
 #include <phon/engine/base/bits.hpp>
 #include <phon/engine/core/cell.hpp>
 #include <phon/engine/core/hash.hpp>
@@ -18,8 +20,10 @@ uint64_t value_hash(Value v) noexcept
 	if (v.is_double())
 	{
 		double d = v.as_double();
-		if (d == 0.0)
-			d = 0.0; // normalize -0.0 so it hashes like +0.0
+		// A Float with an integral value hashes like the Integer it equals (2.0 like 2, -0.0 like 0), so that they are
+		// the same key of a table or member of a set, as value_equals() says.
+		if (d == std::floor(d) && d >= double(Value::INT_MIN_VALUE) && d <= double(Value::INT_MAX_VALUE))
+			return hash_mix(Value::make_int(static_cast<int64_t>(d)).bits());
 		return hash_mix(bit_cast<uint64_t>(d));
 	}
 	if (v.is_cell())
@@ -49,9 +53,10 @@ bool value_equals(Value a, Value b) noexcept
 		Class *k = get_class(ca->class_id());
 		return k->equals ? k->equals(ca, cb) : false;
 	}
-	// -0.0 vs +0.0 differ in bits but compare equal.
-	if (a.is_double() && b.is_double())
-		return a.as_double() == b.as_double();
+	// Numbers are equal by value: -0.0 and +0.0, and an Integer and a Float with the same value (2 and 2.0). Integers
+	// have 48 bits, so their conversion to double is exact.
+	if (a.is_number() && b.is_number())
+		return a.to_double() == b.to_double();
 	return false;
 }
 

@@ -147,16 +147,39 @@ SetCell *set_clone(SetCell *src)
 	return s;
 }
 
+// Whether every member of `a` has a member of `b` that compares equal as with `==`. Hashing finds it first; members
+// that hash by identity (a list, a table...) can be equal without being the same member, so they are then looked for
+// one by one.
+bool set_members_in(SetCell *a, SetCell *b)
+{
+	for (const Value &k : a->table)
+	{
+		if (b->table.contains(k))
+			continue;
+		bool found = false;
+		for (const Value &m : b->table)
+		{
+			if (value_equivalent(k, m))
+			{
+				found = true;
+				break;
+			}
+		}
+		if (!found)
+			return false;
+	}
+	return true;
+}
+
+// Two sets are equal if they have the same size and every member of each one has a member of the other one that
+// compares equal (both ways: {[2], [2]} has two distinct lists and must not equal {[2], [3]}).
 bool set_structural_equals(const Cell *a, const Cell *b)
 {
 	auto *sa = reinterpret_cast<SetCell *>(const_cast<Cell *>(a));
 	auto *sb = reinterpret_cast<SetCell *>(const_cast<Cell *>(b));
 	if (sa->table.size() != sb->table.size())
 		return false;
-	for (const Value &k : sa->table)
-		if (!sb->table.contains(k))
-			return false;
-	return true;
+	return set_members_in(sa, sb) && set_members_in(sb, sa);
 }
 
 Class g_table_class;
