@@ -72,19 +72,6 @@ Duration
 
 **Add target duration(s)** adds a column with the duration of the event in which the match was found, in seconds or in milliseconds.
 
-.. _query-script:
-
-Script
-~~~~~~
-
-A query can run a :doc:`script </scripting/index>` after the search, in order to take measurements that the query itself does not offer: for example the formants of the vowel that
-precedes each lateral, the pitch of the following vowel, or the time between a burst and the onset of voicing. Choose the script under **Script**. The script finds the results of the search
-in the variable ``concordance``, and adds columns with :func:`add_columns`. Since the script is saved with the query, the query produces the same columns each time it is run.
-
-While the script runs, a dialog shows its progress, and **Stop** interrupts it. If the script fails, the error is displayed in the console, and the concordance only contains the columns of the
-query. A script can also be run on a concordance that is already open (see :ref:`concordance-script`). If the events themselves cannot be described by constraints, a script can choose them and build the concordance (see
-:ref:`scripted-concordances`).
-
 .. _complex-queries:
 
 Complex queries
@@ -165,32 +152,61 @@ use the keyboard:
 
 Since a relation always applies to the previous row, check the relations after you move a constraint.
 
-.. _scripted-concordances:
+.. _query-script:
 
-Concordances built by a script
-------------------------------
+Measurements by a script
+------------------------
 
-Constraints and relations describe events by their labels and their positions in time. Some selections depend on other properties, such as the duration of a neighboring event or a
-measurement. In such cases, a :doc:`script </scripting/index>` can go through the events of the annotations, keep those that meet its conditions, and build a concordance from them with
-:func:`create_concordance`. The following script lists the vowels that precede a pause of more than 200 ms, i.e. an empty interval:
+A query measures the events that it finds, but a study often needs other measurements as well: the formants of the vowel that precedes a lateral, the pitch of
+the vowel that follows it, or the time between a burst and the onset of voicing. Rather than running a second query and merging the results, you can attach a
+:doc:`script </scripting/index>` to the query. The script defines a function that receives one match and returns the values to add to its row, and the query
+calls this function on each of its matches after the search.
+
+Every query editor, text or acoustic, has a **Script** field below **Context**: click **Browse...** to choose the script file (``.phon``). The following script,
+attached to a query that finds the laterals of the layer ``phoneme``, adds two columns to the concordance: the F2 of the preceding phoneme and the F0 of the
+following one.
 
 .. code:: phon
 
-   var rows = []
-   for annot in get_annotations() do
-       for e in get_events(annot, "phoneme") do
-           var next = get_next(e)
-           if contains(["a", "e", "i", "o", "u"], e.text) and next and next.text == "" and next.end_time - next.start_time > 0.2 then
-               append(rows, e)
-           end
+   local function measure(m)
+       var before = get_previous(m.target)
+       var after = get_next(m.target)
+       var f2 = null
+       var f0 = null
+       if before then
+           f2 = get_formants(m.sound, 1, (before.start_time + before.end_time) / 2)[2, 1]
        end
+       if after then
+           f0 = get_pitch(m.sound, 1, (after.start_time + after.end_time) / 2)
+       end
+       return [f2, f0]
    end
 
-   var vowels = create_concordance(rows, label = "Vowels before a pause")
+   add_columns(concordance, ["F2 before", "F0 after"], measure)
 
-The result is an ordinary concordance: it is added to the project like that of a query, it has the same columns, and it can be saved, filtered or exported in the same way.
-Measurements are added with :func:`add_columns`. Each row can also contain several events, which then play the role of the constraints of a complex query (*Target 1*,
-*Target 2*, etc.). Since a concordance refers to events of the annotations, its rows must be events that exist in the annotations of the project.
+The function ``measure`` receives a match ``m``, whose field ``target`` is the event that the query found (in a complex query, the event of the reference
+constraint). :func:`get_previous` and :func:`get_next` return the neighboring events in the same layer, or ``null`` at the edges of the layer, and ``m.sound``
+is the sound of the annotation, which :func:`get_formants` and :func:`get_pitch` measure at the middle of each neighbor. The function returns one value per
+column, in the order of the names, and ``null`` leaves a cell empty. Only the last line refers to the results of the search: the script finds them in the
+variable ``concordance``, and :func:`add_columns` calls ``measure`` on each row.
+
+In a complex query, the field ``targets`` contains the events of all the constraints, in the order of the constraints. For example, if the first constraint
+describes a word and the second one a vowel of this word, ``m.targets[1]`` is the word and ``m.targets[2]`` the vowel, so that the function can measure both:
+
+.. code:: phon
+
+   add_columns(concordance, ["Word duration", "Vowel duration"], function(m)
+       var word = m.targets[1]
+       var vowel = m.targets[2]
+       return [word.end_time - word.start_time, vowel.end_time - vowel.start_time]
+   end)
+
+The other fields of a match are listed under :func:`get_match`.
+
+Since the script is saved with the query, the query produces the same columns each time it is run, for example after files were added to the corpus. While the
+script runs, a dialog shows its progress, and **Stop** interrupts it. If the script fails, the error is displayed in the console, and the concordance only
+contains the columns of the query. The same script can also be run on a concordance that is already open (see :ref:`concordance-script`), and a script can
+attach it to a query with the key ``script`` of :func:`Query`.
 
 Saved queries
 -------------
