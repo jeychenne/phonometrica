@@ -118,7 +118,8 @@ bool triggerAction(MainWindow *window, const QString &text)
 	}
 	for (auto *action : actions)
 	{
-		if (plain(action->text()) == text && action->isEnabled())
+		// Not the title of a menu: the command Help of a plugin, rather than the menu Help.
+		if (!action->menu() && plain(action->text()) == text && action->isEnabled())
 		{
 			action->trigger();
 			return true;

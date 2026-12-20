@@ -89,8 +89,8 @@ private:
 	void updateFormatActions();
 
 	// A note with Markdown that the editor cannot keep (tables, images...) is read-only, with a bar that says why and
-	// offers to edit it anyway.
-	void updateReadOnlyBar();
+	// offers to edit it anyway. `text` is the note that was loaded in the editor.
+	void updateReadOnlyBar(const QString &text);
 	void editAnyway();
 
 	// Find the next match of the search bar's text after the cursor (wrapping around) and select it. `quiet` leaves
@@ -124,6 +124,12 @@ private:
 	QAction *m_checklist_action = nullptr;
 
 	bool m_updating_heading = false;
+
+	// The note in Markdown while it is shown read-only.
+	QString m_text;
+
+	// True while editAnyway() replaces the document: this is not an edit of the note.
+	bool m_loading = false;
 };
 
 } // namespace phonometrica

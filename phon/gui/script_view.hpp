@@ -22,6 +22,9 @@
 #ifndef PHONOMETRICA_SCRIPT_VIEW_HPP
 #define PHONOMETRICA_SCRIPT_VIEW_HPP
 
+#include <functional>
+#include <optional>
+#include <vector>
 #include <QToolBar>
 #include <QAction>
 #include <QElapsedTimer>
@@ -64,6 +67,11 @@ public:
 	// ── Script-specific ────────────────────────────────
 
 	Handle<Script> script() const { return m_script; }
+
+	// The modules that the script in the file `path` runs with, if it is a plugin's: Run then does what the command of the
+	// plugin does (see Runtime::run_file). No value for another script, which runs in the session of the console.
+	using ContextProvider = std::function<std::optional<std::vector<ModuleRef>>(const String &path)>;
+	void setContextProvider(ContextProvider provider) { m_context_provider = std::move(provider); }
 
 	// True while this view's script runs.
 	bool isRunning() const { return m_running; }
@@ -129,6 +137,7 @@ private:
 	Runtime &m_runtime;
 	Console *m_console;
 	Handle<Script> m_script;
+	ContextProvider m_context_provider;
 
 	ScriptEditor *m_editor = nullptr;
 	SearchBar *m_searchbar = nullptr;

@@ -27,6 +27,7 @@
 #include <QTimer>
 #include <QDesktopServices>
 #include <QInputDialog>
+#include <QFileInfo>
 #include <QMessageBox>
 #include <QRegularExpression>
 #include <QUrl>
@@ -60,7 +61,7 @@ NoteView::NoteView(const Handle<Note> &note, QWidget *parent) :
 		text = QString::fromUtf8(content.data(), (int) content.size());
 	}
 	m_editor->load(text);
-	updateReadOnlyBar();
+	updateReadOnlyBar(text);
 
 	connect(m_editor->document(), &QTextDocument::contentsChanged, this, &NoteView::onModification);
 	connect(m_editor, &QTextEdit::currentCharFormatChanged, this, &NoteView::onCurrentCharFormatChanged);
@@ -265,7 +266,7 @@ bool NoteView::save()
 		m_note->set_path(String(bytes.constData(), bytes.size()), false);
 	}
 
-	auto text = m_editor->saveMarkdown().toUtf8();
+	auto text = content().toUtf8();
 	m_note->set_content(String(text.constData(), text.size()), true);
 	try
 	{
@@ -302,18 +303,21 @@ void NoteView::discardChanges()
 
 QString NoteView::content() const
 {
+	// A note shown read-only is not in a form that can be saved.
+	if (m_editor->isReadOnly())
+		return m_text;
 	return m_editor->saveMarkdown();
 }
 
 void NoteView::restoreContent(const QString &text)
 {
 	m_editor->load(text);
-	updateReadOnlyBar();
+	updateReadOnlyBar(text);
 	m_editor->document()->setModified(true);
 	onModification();
 }
 
-void NoteView::updateReadOnlyBar()
+void NoteView::updateReadOnlyBar(const QString &text)
 {
 	const QStringList &unsupported = m_editor->unsupportedFeatures();
 	bool read_only = !unsupported.isEmpty();
@@ -325,6 +329,14 @@ void NoteView::updateReadOnlyBar()
 	}
 	m_read_only_bar->setVisible(read_only);
 	m_editor->setReadOnly(read_only);
+	if (read_only)
+	{
+		// The tables and images as they are, rather than what would be left of them in the editor.
+		m_text = text;
+		QString folder = m_note->has_path() ? QFileInfo(QString::fromUtf8(m_note->path().data(), int(m_note->path().size()))).absolutePath()
+		                                    : QString();
+		m_editor->display(text, folder);
+	}
 	m_editor->setTextInteractionFlags(read_only ? Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard |
 	                                              Qt::LinksAccessibleByMouse
 	                                            : Qt::TextEditorInteraction);
@@ -350,6 +362,11 @@ void NoteView::editAnyway()
 	if (reply != QMessageBox::Yes)
 		return;
 
+	// The simplified document, which is the one that is saved.
+	m_loading = true;
+	m_editor->load(m_text);
+	m_loading = false;
+	m_text.clear();
 	m_read_only_bar->hide();
 	m_editor->setReadOnly(false);
 	m_editor->setTextInteractionFlags(Qt::TextEditorInteraction);
@@ -394,7 +411,7 @@ void NoteView::onModification()
 	// Only mark the note as modified when the document truly has unsaved content.
 	// This avoids spurious modifications (e.g. from setModified(false) during save, or the colour of the links
 	// changing with the theme).
-	if (m_editor->isRestyling())
+	if (m_editor->isRestyling() || m_loading)
 		return;
 	if (m_editor->document()->isModified() && !m_note->modified())
 	{
@@ -484,22 +501,7 @@ void NoteView::updateFormatActions()
 
 QTextCursor NoteView::search(const QTextCursor &from) const
 {
-	QString needle = m_searchbar->searchText();
-	auto *doc = m_editor->document();
-	if (m_searchbar->usesRegex())
-	{
-		QRegularExpression re(needle, m_searchbar->isCaseSensitive() ? QRegularExpression::NoPatternOption
-		                                                              : QRegularExpression::CaseInsensitiveOption);
-		if (!re.isValid())
-			return {};
-		QTextCursor found = doc->find(re, from);
-		// An empty match (e.g. "x*") would never move on.
-		return (found.isNull() || found.selectedText().isEmpty()) ? QTextCursor() : found;
-	}
-	QTextDocument::FindFlags flags;
-	if (m_searchbar->isCaseSensitive())
-		flags |= QTextDocument::FindCaseSensitively;
-	return doc->find(needle, from, flags);
+	return m_editor->findText(m_searchbar->searchText(), m_searchbar->usesRegex(), m_searchbar->isCaseSensitive(), from);
 }
 
 bool NoteView::replacementFor(const QString &match, QString &result)

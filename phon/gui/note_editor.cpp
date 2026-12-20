@@ -33,8 +33,10 @@
 #include <QTextBlock>
 #include <QTextDocumentFragment>
 #include <QTextList>
+#include <QTextTable>
 #include <QToolTip>
 #include <phon/gui/note_editor.hpp>
+#include <phon/gui/note_image.hpp>
 #include <phon/gui/note_markdown.hpp>
 #include <phon/gui/font_helpers.hpp>
 #include <phon/gui/theme/theme.hpp>
@@ -287,6 +289,8 @@ NoteEditor::NoteEditor(QWidget *parent) :
 
 	// The side margins are part of the page: the I-beam there too (clicks are passed on to the text, see event()).
 	setCursor(Qt::IBeamCursor);
+	document()->documentLayout()->registerHandler(note_markdown::ImageObject, new NoteImageHandler(this));
+
 	// For the hand over checkboxes and links (see mouseMoveEvent).
 	viewport()->setMouseTracking(true);
 }
@@ -306,8 +310,23 @@ void NoteEditor::load(const QString &text)
 		m_unsupported = note_markdown::unsupportedFeatures(tree);
 		note_markdown::toDocument(tree, document());
 	}
+	finishLoading();
+}
+
+void NoteEditor::display(const QString &text, const QString &folder)
+{
+	QByteArray bytes = text.toUtf8();
+	auto tree = markdown::parse(std::string_view(bytes.constData(), size_t(bytes.size())));
+	m_unsupported = note_markdown::unsupportedFeatures(tree);
+	note_markdown::display(tree, document(), folder);
+	finishLoading();
+}
+
+void NoteEditor::finishLoading()
+{
 	document()->setDocumentMargin(DOCUMENT_MARGIN);
 	normalize(document());
+	styleTables();
 	document()->clearUndoRedoStacks();
 	document()->setModified(false);
 	moveCursor(QTextCursor::Start);
@@ -348,6 +367,19 @@ void NoteEditor::normalize(QTextDocument *doc) const
 		if (code)
 			setCodeLineFormat(bf, block);
 		QTextCursor cursor(block);
+		if (cursor.currentTable())
+		{
+			// The cells of a table have their own padding.
+			bf.setTopMargin(0);
+			bf.setBottomMargin(0);
+			bf.setLineHeight(125, QTextBlockFormat::ProportionalHeight);
+		}
+		// A proportional line height would add a blank as large as half the image.
+		for (auto it = block.begin(); !it.atEnd(); ++it)
+		{
+			if (it.fragment().charFormat().objectType() == note_markdown::ImageObject)
+				bf.setLineHeight(100, QTextBlockFormat::SingleHeight);
+		}
 		cursor.setBlockFormat(bf);
 	}
 
@@ -361,10 +393,87 @@ void NoteEditor::normalize(QTextDocument *doc) const
 	edit.endEditBlock();
 }
 
+void NoteEditor::styleTables()
+{
+	for (auto *frame : document()->rootFrame()->childFrames())
+	{
+		auto *table = qobject_cast<QTextTable *>(frame);
+		if (!table)
+			continue;
+		QTextTableFormat tf = table->format();
+		tf.setBorderCollapse(true);
+		tf.setBorder(1);
+		tf.setBorderStyle(QTextFrameFormat::BorderStyle_Solid);
+		tf.setBorderBrush(Theme::color(ThemeRole::BorderStrong));
+		tf.setCellSpacing(0);
+		tf.setCellPadding(6);
+		tf.setTopMargin(8);
+		tf.setBottomMargin(8);
+		tf.setLeftMargin(tf.intProperty(QTextFormat::BlockQuoteLevel) * QUOTE_INDENT);
+		table->setFormat(tf);
+		for (int c = 0; c < table->columns(); c++)
+		{
+			auto cell = table->cellAt(0, c);
+			QTextCharFormat cf = cell.format();
+			cf.setBackground(Theme::color(ThemeRole::Raised));
+			cell.setFormat(cf);
+		}
+	}
+}
+
+QTextCursor NoteEditor::findText(const QString &text, bool regex, bool case_sensitive, const QTextCursor &from) const
+{
+	if (regex)
+	{
+		QRegularExpression re(text, case_sensitive ? QRegularExpression::NoPatternOption
+		                                           : QRegularExpression::CaseInsensitiveOption);
+		if (!re.isValid())
+			return {};
+		QTextCursor found = document()->find(re, from);
+		// An empty match (e.g. "x*") would never move on.
+		return (found.isNull() || found.selectedText().isEmpty()) ? QTextCursor() : found;
+	}
+	QTextDocument::FindFlags flags;
+	if (case_sensitive)
+		flags |= QTextDocument::FindCaseSensitively;
+	return document()->find(text, from, flags);
+}
+
+bool NoteEditor::scrollToHeading(const QString &anchor)
+{
+	QHash<QString, int> seen;
+	for (QTextBlock block = document()->begin(); block.isValid(); block = block.next())
+	{
+		if (block.blockFormat().headingLevel() <= 0)
+			continue;
+		// Lower case, without punctuation, with a hyphen for each space; a number for a heading that is repeated.
+		QString slug;
+		for (QChar c : block.text().toLower())
+		{
+			if (c.isLetterOrNumber() || c.isMark() || c == QLatin1Char('-') || c == QLatin1Char('_'))
+				slug += c;
+			else if (c.isSpace())
+				slug += QLatin1Char('-');
+		}
+		int count = seen[slug]++;
+		if (count > 0)
+			slug += QStringLiteral("-%1").arg(count);
+		if (slug.compare(anchor, Qt::CaseInsensitive) == 0)
+		{
+			setTextCursor(QTextCursor(block));
+			auto top = document()->documentLayout()->blockBoundingRect(block).top();
+			verticalScrollBar()->setValue(int(top) - DOCUMENT_MARGIN / 2);
+			return true;
+		}
+	}
+	return false;
+}
+
 void NoteEditor::recolorLinks()
 {
 	bool modified = document()->isModified();
 	m_restyling = true;
+	styleTables();
 
 	// The background of code blocks.
 	QColor code_background = Theme::color(ThemeRole::Raised);
@@ -493,7 +602,8 @@ bool NoteEditor::viewportEvent(QEvent *e)
 		QString href = anchorAt(he->pos());
 		if (!href.isEmpty())
 		{
-			QToolTip::showText(he->globalPos(), tr("%1\nCtrl+click to open the link").arg(href), viewport());
+			QToolTip::showText(he->globalPos(), isReadOnly() ? href : tr("%1\nCtrl+click to open the link").arg(href),
+			                   viewport());
 			return true;
 		}
 		QToolTip::hideText();
@@ -600,7 +710,7 @@ void NoteEditor::mousePressEvent(QMouseEvent *e)
 			return;
 		}
 
-		m_pressed_link = (e->modifiers() & Qt::ControlModifier) ? anchorAt(pos) : QString();
+		m_pressed_link = (isReadOnly() || (e->modifiers() & Qt::ControlModifier)) ? anchorAt(pos) : QString();
 		if (!m_pressed_link.isEmpty())
 		{
 			e->accept();
@@ -626,7 +736,7 @@ void NoteEditor::mouseReleaseEvent(QMouseEvent *e)
 void NoteEditor::mouseMoveEvent(QMouseEvent *e)
 {
 	QPoint pos = e->position().toPoint();
-	bool hand = (!isReadOnly() && checkboxAt(pos).isValid()) || ((e->modifiers() & Qt::ControlModifier) && !anchorAt(pos).isEmpty());
+	bool hand = (!isReadOnly() && checkboxAt(pos).isValid()) || ((isReadOnly() || (e->modifiers() & Qt::ControlModifier)) && !anchorAt(pos).isEmpty());
 	viewport()->setCursor(hand ? Qt::PointingHandCursor : Qt::IBeamCursor);
 	QTextEdit::mouseMoveEvent(e);
 }

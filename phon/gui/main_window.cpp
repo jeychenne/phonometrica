@@ -75,6 +75,12 @@
 #include <phon/application/elan.hpp>
 #include <phon/gui/missing_files_dialog.hpp>
 #include <phon/gui/note_view.hpp>
+#include <phon/gui/note_markdown.hpp>
+#include <phon/gui/page_view.hpp>
+#include <phon/gui/build_plugin_dialog.hpp>
+#include <phon/gui/new_plugin_dialog.hpp>
+#include <phon/gui/plugin_files_dialog.hpp>
+#include <phon/utils/front_matter.hpp>
 #include <QDir>
 #include <QGridLayout>
 #include <QSpacerItem>
@@ -494,6 +500,11 @@ QMenu *MainWindow::createToolsMenu()
 	});
 	plugins->addAction(tr("Reload all plugins"), this, &MainWindow::onReloadPlugins);
 	plugins->addSeparator();
+	// Developing plugins.
+	plugins->addAction(tr("New plugin..."), this, &MainWindow::onNewPlugin);
+	plugins->addAction(tr("Edit plugin files..."), this, &MainWindow::onEditPluginFiles);
+	plugins->addAction(tr("Build plugin ZIP..."), this, &MainWindow::onBuildPlugin);
+	plugins->addSeparator();
 	plugins->addAction(tr("Plugin guide"), [this]() {
 		HelpBrowser::showPage(QStringLiteral("scripting/plugins"), this);
 	});
@@ -798,7 +809,14 @@ void MainWindow::createDockWidgets()
 	connect(m_console, &Console::codeExecuted, this, &MainWindow::adoptScriptLayers);
 
 	// A line of an error trace was clicked: show it in its script, opening the script if needed.
-	connect(m_console, &Console::locationActivated, this, [this](const QString &file, int line) {
+	connect(m_console, &Console::locationActivated, this, [this](const QString &location, int line) {
+		// A script of a plugin that is developed in another folder: its source, not the installed copy.
+		QString file = location;
+		if (m_plugin_sources && QFileInfo::exists(location))
+		{
+			auto source = m_plugin_sources->source_of(String(location.toUtf8().constData()));
+			file = QString::fromUtf8(source.data(), (int) source.size());
+		}
 		auto findView = [this, &file]() -> std::pair<int, ScriptView *> {
 			QFileInfo info(file);
 			for (int i = 0; i < m_viewer->count(); i++)
@@ -1702,7 +1720,7 @@ void MainWindow::importElanFiles(const QStringList &paths, Directory *dir)
 	auto *project = Project::get();
 	int imported = 0;
 	intptr_t placed = 0, skipped = 0;
-	QStringList failed;
+	QStringList failed, shifted;
 	Document *last = nullptr;
 	bool replace_all = false;
 
@@ -1832,6 +1850,8 @@ void MainWindow::importElanFiles(const QStringList &paths, Directory *dir)
 
 			imported++;
 			placed += elan.placed;
+			if (elan.offset != 0)
+				shifted << tr("%1: %2 s").arg(info.fileName()).arg(elan.offset);
 			skipped += elan.skipped;
 		}
 		catch (std::exception &e)
@@ -1854,6 +1874,9 @@ void MainWindow::importElanFiles(const QStringList &paths, Directory *dir)
 		            "placed as ELAN shows them, within their parent annotation.", nullptr, int(placed));
 	if (skipped > 0)
 		notes << tr("%n annotation(s) could not be placed in time and were left out.", nullptr, int(skipped));
+	if (!shifted.isEmpty())
+		notes << tr("The sound was synchronized with an offset in ELAN. The labels of these files were shifted to match "
+		            "it:\n%1").arg(shifted.join(QLatin1Char('\n')));
 	if (!failed.isEmpty())
 		notes << tr("These files could not be imported:\n%1").arg(failed.join(QLatin1Char('\n')));
 
@@ -2627,7 +2650,11 @@ int MainWindow::restoreSession(const RecoveredSession &session, QStringList &fai
 				QString text = QString::fromUtf8(in.readAll());
 				bool script = file.kind == QLatin1String("script");
 
-				if (!file.path.isEmpty())
+				if (!file.path.isEmpty() && isPluginFile(file.path))
+				{
+					openPluginFile(file.path);
+				}
+				else if (!file.path.isEmpty())
 				{
 					auto *doc = recoveryDocument(file.path);
 					if (!doc)
@@ -3028,6 +3055,8 @@ void MainWindow::refreshTabIcons()
 			return QStringLiteral(":/icons/statistics.svg");
 		if (qobject_cast<NoteView *>(view))
 			return QStringLiteral(":/icons/notebook-pen.svg");
+		if (qobject_cast<PageView *>(view))
+			return QStringLiteral(":/icons/book-marked.svg");
 		return QStringLiteral(":/icons/file-text.svg");
 	};
 
@@ -4485,6 +4514,12 @@ void MainWindow::openDocument(const QString &path, intptr_t layer, double from, 
 		catch (std::exception &)
 		{
 		}
+		// The files of plugins are edited without being added to the project.
+		if (!doc && isPluginFile(path))
+		{
+			openPluginFile(path);
+			return;
+		}
 		if (!doc)
 		{
 			// Not in the project yet (e.g. a script, which the command line would run rather than open): add it.
@@ -4913,6 +4948,7 @@ ViewPanel *MainWindow::addViewTab(View *view, bool activate)
 void MainWindow::openScript(const Handle<Script> &script)
 {
 	auto *view = new ScriptView(m_runtime, m_console, script);
+	view->setContextProvider([this](const String &path) { return pluginContext(path); });
 	// A progress dialog the script opened must not outlive the run (a stopped script never closes it).
 	connect(view, &ScriptView::scriptFinished, this, [this]() {
 		m_script_progress.reset();
@@ -5990,6 +6026,7 @@ void MainWindow::postInitialize()
 	auto resources_dir = Settings::resources_directory();
 	auto user_dir = Settings::settings_directory();
 	createPluginManager({ filesystem::join(resources_dir, "Plugins"), filesystem::join(user_dir, "Plugins") });
+	m_plugin_sources = std::make_unique<PluginSources>(m_runtime, filesystem::join(user_dir, "Plugins"));
 	m_plugin_manager->load_all();
 	statusBar()->showMessage(tr("Ready"), 2000);
 	createPluginUpdater(filesystem::join(user_dir, "Plugins"));
@@ -6211,11 +6248,10 @@ QMenu *MainWindow::buildPluginMenu(Plugin *plugin)
 		menu->addAction(action);
 		auto target = plugin->target_path(entry);
 
-		if (target.ends_with(".html"))
+		if (Plugin::is_page(entry))
 		{
-			// Open a documentation page in the help browser.
 			connect(action, &QAction::triggered, [this, target](bool) {
-				HelpBrowser::showPage(QString::fromUtf8(target.data(), (int) target.size()), this);
+				showPage(QString::fromUtf8(target.data(), (int) target.size()));
 			});
 		}
 		else
@@ -6375,6 +6411,233 @@ void MainWindow::uninstallPlugin(Plugin *plugin)
 	filesystem::remove(path);
 	if (m_plugin_updater)
 		m_plugin_updater->forget(id);
+}
+
+void MainWindow::onNewPlugin()
+{
+	if (!m_plugin_manager || !m_plugin_sources)
+		return;
+	PluginBuilder builder(m_runtime);
+	NewPluginDialog dlg(builder, m_plugin_sources->plugin_directory(), this);
+	if (dlg.exec() != QDialog::Accepted)
+		return;
+
+	auto folder = dlg.folder();
+	try
+	{
+		if (m_plugin_sources->is_installed(folder))
+			m_plugin_manager->load(folder);
+		else
+			m_plugin_sources->remember(folder);
+	}
+	catch (std::exception &e)
+	{
+		reportPluginError(QString::fromUtf8(e.what()));
+	}
+	for (auto &file : { filesystem::join(folder, "description.phon"), filesystem::join(folder, "Scripts", "example.phon") })
+		openPluginFile(QString::fromUtf8(file.data(), (int) file.size()));
+	statusBar()->showMessage(tr("Created the plugin in %1").arg(QString::fromUtf8(folder.data(), (int) folder.size())), 5000);
+}
+
+void MainWindow::onEditPluginFiles()
+{
+	if (!m_plugin_sources)
+		return;
+	PluginFilesDialog dlg(*m_plugin_sources, this);
+	if (dlg.exec() == QDialog::Accepted)
+		openPluginFile(dlg.selectedFile());
+}
+
+void MainWindow::onBuildPlugin()
+{
+	if (!m_plugin_sources || !m_plugin_updater)
+		return;
+
+	// The archive is made from the files on disk: save the ones that are open.
+	for (int i = 0; i < m_viewer->count(); i++)
+	{
+		auto *panel = qobject_cast<ViewPanel *>(m_viewer->widget(i));
+		if (!panel)
+			continue;
+		for (auto *view : panel->views())
+		{
+			auto path = view->path();
+			auto name = QString::fromUtf8(path.data(), (int) path.size());
+			if (!view->isModified() || path.empty() || !isPluginFile(name))
+				continue;
+			auto reply = QMessageBox::question(this, tr("Build plugin ZIP"), tr("Save the changes to %1 first?").arg(QFileInfo(name).fileName()),
+				QMessageBox::Save | QMessageBox::Ignore | QMessageBox::Cancel, QMessageBox::Save);
+			if (reply == QMessageBox::Cancel || (reply == QMessageBox::Save && !view->save()))
+				return;
+		}
+	}
+
+	PluginBuilder builder(m_runtime);
+	BuildPluginDialog dlg(builder, *m_plugin_sources, this);
+	if (dlg.exec() != QDialog::Accepted)
+	{
+		if (!dlg.problemFile().isEmpty())
+			openPluginFile(dlg.problemFile(), dlg.problemLine());
+		return;
+	}
+	auto archive = QDir::toNativeSeparators(dlg.archive());
+	auto msg = tr("Wrote %1 (%n file(s))", nullptr, (int) dlg.fileCount()).arg(archive);
+	if (auto *panel = OutputPanel::instance())
+		panel->appendText(msg + QLatin1Char('\n'));
+	statusBar()->showMessage(msg, 8000);
+	if (dlg.installs())
+		m_plugin_updater->installFromZip(dlg.archive(), true);
+}
+
+bool MainWindow::isPluginFile(const QString &path) const
+{
+	return m_plugin_sources && !m_plugin_sources->owner(String(QFileInfo(path).absoluteFilePath().toUtf8().constData())).path.empty();
+}
+
+std::optional<std::vector<ModuleRef>> MainWindow::pluginContext(const String &path)
+{
+	// A loaded plugin, which may be one that comes with Phonometrica.
+	QFileInfo file(QString::fromUtf8(path.data(), (int) path.size()));
+	for (auto &plugin : plugins())
+	{
+		auto dir = plugin->path();
+		auto folder = QFileInfo(QString::fromUtf8(dir.data(), (int) dir.size())).canonicalFilePath();
+		if (!folder.isEmpty() && file.canonicalFilePath().startsWith(folder + QLatin1Char('/')))
+			return plugin->context();
+	}
+	// The source of a plugin: the script runs with the module of the installed copy, if there is one.
+	if (m_plugin_sources)
+	{
+		if (auto folder = m_plugin_sources->owner(path); !folder.path.empty())
+		{
+			auto *plugin = m_plugin_manager ? m_plugin_manager->find(folder.id) : nullptr;
+			return plugin ? plugin->context() : std::vector<ModuleRef>();
+		}
+	}
+	return std::nullopt;
+}
+
+View *MainWindow::showViewOf(const QString &path)
+{
+	QFileInfo file(path);
+	for (int i = 0; i < m_viewer->count(); i++)
+	{
+		auto *panel = qobject_cast<ViewPanel *>(m_viewer->widget(i));
+		if (!panel)
+			continue;
+		for (auto *view : panel->views())
+		{
+			auto name = view->path();
+			if (!name.empty() && QFileInfo(QString::fromUtf8(name.data(), (int) name.size())) == file)
+			{
+				m_viewer->setCurrentIndex(i);
+				return view;
+			}
+		}
+	}
+	return nullptr;
+}
+
+void MainWindow::openPluginFile(const QString &path, int line)
+{
+	auto full = QFileInfo(path).absoluteFilePath();
+	auto native = String(full.toUtf8().constData());
+	auto ext = filesystem::ext(native, true);
+	try
+	{
+		if (!QFileInfo(full).isFile())
+			throw error("This file does not exist: %", native);
+
+		// A file that the user added to the project: its document, so that there is only one.
+		Handle<Document> doc;
+		try { doc = Project::get()->get(native); } catch (std::exception &) { }
+		if (doc && !showViewOf(full))
+		{
+			onDocumentRequested(doc.get());
+			if (auto *script = qobject_cast<ScriptView *>(currentView()); script && line > 0)
+				script->goToLine(line);
+			return;
+		}
+
+		if (ext == PHON_EXT_PROTOCOL || ext == ".json")
+		{
+			openProtocolBuilder(native);
+		}
+		else if (ext == PHON_EXT_MARKDOWN)
+		{
+			if (showViewOf(full))
+				return;
+			auto text = File::read_all(native);
+			std::string_view body;
+			markdown::split_front_matter(text.view(), &body);
+			if (note_markdown::unsupportedFeatures(markdown::parse(body)).isEmpty())
+				openNote(Handle<Note>::make(Project::get()->notes().get(), native));
+			else
+				showPage(full);
+		}
+		else
+		{
+			auto *view = showViewOf(full);
+			if (!view)
+			{
+				openScript(Handle<Script>::make(Project::get()->scripts().get(), native));
+				view = currentView();
+			}
+			if (auto *script = qobject_cast<ScriptView *>(view); script && line > 0)
+				script->goToLine(line);
+		}
+	}
+	catch (std::exception &e)
+	{
+		QMessageBox::warning(this, tr("Open file"), QString::fromUtf8(e.what()));
+	}
+}
+
+void MainWindow::showPage(const QString &path)
+{
+	for (int i = 0; i < m_viewer->count(); i++)
+	{
+		auto *panel = qobject_cast<ViewPanel *>(m_viewer->widget(i));
+		if (!panel)
+			continue;
+		for (auto *view : panel->views())
+		{
+			auto *page = qobject_cast<PageView *>(view);
+			if (page && QFileInfo(page->pagePath()) == QFileInfo(path))
+			{
+				m_viewer->setCurrentIndex(i);
+				return;
+			}
+		}
+	}
+	try
+	{
+		auto *view = new PageView(path, isPluginFile(path));
+		connect(view, &PageView::editRequested, this, &MainWindow::editPage);
+		addViewTab(view);
+	}
+	catch (std::exception &e)
+	{
+		QMessageBox::warning(this, tr("Open page"), QString::fromUtf8(e.what()));
+	}
+}
+
+void MainWindow::editPage(const QString &path, bool keeps_everything)
+{
+	if (!m_plugin_sources)
+		return;
+	auto source = m_plugin_sources->source_of(String(path.toUtf8().constData()));
+	auto file = QString::fromUtf8(source.data(), (int) source.size());
+	if (keeps_everything)
+	{
+		openPluginFile(file);
+		return;
+	}
+	// The page shows the changes when they are saved (see PageView).
+	if (QDesktopServices::openUrl(QUrl::fromLocalFile(file)))
+		statusBar()->showMessage(tr("Opened in another application, because the notes editor does not support tables and images"), 8000);
+	else
+		QMessageBox::warning(this, tr("Edit page"), tr("No application could open the file %1").arg(QDir::toNativeSeparators(file)));
 }
 
 Plugin *MainWindow::findPlugin(const String &name)

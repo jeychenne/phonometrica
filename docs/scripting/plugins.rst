@@ -50,13 +50,25 @@ A plugin is a folder with the following content. Only the description is mandato
    * - ``Resources``
      - Any other files that the scripts need
    * - ``Documentation``
-     - Help pages in HTML
+     - Help pages in Markdown (``.md``), and their images
    * - ``initialize.phon``
      - Script that is executed when the plugin is loaded
    * - ``finalize.phon``
      - Script that is executed when the plugin is unloaded, or when Phonometrica is closed
 
-To start, create a folder for your plugin in the folder ``Plugins`` of the user settings (``get_plugin_directory()`` in the console displays its location). Create the file ``description.phon`` and a folder ``Scripts`` in it, then choose ``Tools > Plugins > Reload all plugins``.
+To start, choose ``Tools > Plugins > New plugin...``. Enter the name of the plugin, and tick the content that you need: the folders and files are created for you, with an example script and, if you want, a help page. The description and the script are then opened.
+
+By default, the plugin is created in the folder ``Plugins`` of the user settings, and its commands are available at once. You can also choose another location, for instance if you keep your projects in the same folder. In this case, the plugin must be :ref:`installed from its ZIP file <plugin-zip>` before you can use
+its commands.
+
+.. _edit-plugin-files:
+
+Modification of the files
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The command ``Tools > Plugins > Edit plugin files...`` displays the files of a plugin. Double-click a file to open it, or click on **New script...** to add a script. If the plugin is in another location, such as a clone of its GitHub repository, choose it once with **Other folder...**: it will then remain in the list.
+
+The files are opened in a tab, but they are not added to your project. The button **Run** executes a script in the same way as the command of the plugin, with the variables of ``initialize.phon``.
 
 Description
 ~~~~~~~~~~~
@@ -72,11 +84,11 @@ The file ``description.phon`` contains a table:
 
         "actions": [
             { "name": "Check labels", "target": "check_labels.phon", "shortcut": "Ctrl+Shift+L" },
-            { "name": "Help", "target": "help.html" }
+            { "name": "Help", "target": "help.md" }
         ]
     }
 
-Each action is a command in the menu of the plugin. Its ``target`` is a script in the folder ``Scripts``, or a page in the folder ``Documentation``. The shortcut is optional. The other keys are the following:
+Each action is a command in the menu of the plugin. Its ``target`` is a script in the folder ``Scripts``, or a :ref:`help page <plugin-pages>` in the folder ``Documentation``. The shortcut is optional. The other keys are the following:
 
 .. list-table::
    :header-rows: 1
@@ -128,6 +140,30 @@ Three functions are useful to locate the files of a plugin, whose argument is it
 - ``get_plugin_resource(plugin, file)``: the path of a file in the folder ``Resources``;
 - ``get_plugin_version(plugin)``: its version.
 
+.. _plugin-pages:
+
+Help pages
+~~~~~~~~~~
+
+The help pages of a plugin are Markdown files in the folder ``Documentation``. A page is displayed in a tab, and cannot be modified by accident. It can contain tables, images and links:
+
+.. code-block:: markdown
+
+    # Schwa coding
+
+    | Code | Meaning |
+    | :--- | :------ |
+    | `0`  | Absent  |
+    | `1`  | Present |
+
+    ![Example of a coded annotation](images/example.png)
+
+    See also the [list of commands](commands.md).
+
+The paths of the images and of the other pages are relative to the page. Images on the web are not downloaded: a link is displayed instead. To link to a section, add its title in lowercase, with hyphens instead of spaces, as in ``commands.md#check-labels``.
+
+To modify a page of one of your plugins, click on **Edit**. The page is opened in the :ref:`notes <notes>` editor or, if it contains tables or images, which this editor cannot modify, in the text editor of your system. The page is updated when you save the file.
+
 Testing
 ~~~~~~~
 
@@ -139,7 +175,21 @@ To disable a plugin temporarily, create an empty file called ``ignore.txt`` in i
 Publication
 -----------
 
-To share a plugin, you can simply send a ZIP file of its folder. To let users receive your updates automatically, publish it on GitHub:
+.. _plugin-zip:
+
+ZIP file
+~~~~~~~~
+
+To share a plugin, choose ``Tools > Plugins > Build plugin ZIP...``. Phonometrica first checks the description, the files of the commands, the scripts and the protocols. If there is a problem, double-click it to open the file. The archive can then be installed with ``Tools > Plugins > Install plugin from ZIP...``.
+
+Use this command rather than the archiver of your system, which may add other files to the archive or omit the folder of the plugin. Hidden files, such as the folder ``.git``, are left out.
+
+If the plugin is not in the folder ``Plugins``, the option **Install the plugin from this file** replaces the version that is installed on your computer. This is also a way to test the plugin as your users will receive it.
+
+GitHub
+~~~~~~
+
+To let users receive your updates automatically, publish it on GitHub:
 
 1. Create a public repository whose root contains ``description.phon``.
 2. Add the keys ``version`` and ``repository`` to the description.

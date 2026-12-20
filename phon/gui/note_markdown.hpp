@@ -49,8 +49,19 @@ bool isLegacyHtml(const QString &text);
 // everything. Such a note is opened read-only (see NoteView).
 QStringList unsupportedFeatures(const markdown::Node &document);
 
-// Replace the content of `doc` with a Markdown document.
+// An image of a displayed document (see display): a character with this object type, and its QImage in this property. It
+// is drawn by NoteImageHandler.
+constexpr int ImageObject = QTextFormat::UserObject + 1;
+constexpr int ImageProperty = QTextFormat::UserProperty + 2;
+
+// Replace the content of `doc` with a Markdown document that can be edited, and saved with fromDocument. What the editor
+// cannot keep is simplified: tables become lines of text, images their description.
 void toDocument(const markdown::Node &document, QTextDocument *doc);
+
+// Replace the content of `doc` with a Markdown document to read: tables and images are shown as such, HTML comments are
+// left out. The paths of the images are relative to `folder`; images on the web are not downloaded, and a link is shown
+// instead. Such a document must not be saved.
+void display(const markdown::Node &document, QTextDocument *doc, const QString &folder);
 
 // The Markdown tree of a document.
 markdown::Node fromDocument(const QTextDocument *doc);

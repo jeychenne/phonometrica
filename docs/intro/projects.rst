@@ -19,7 +19,7 @@ There are three ways to add files to a project:
 - ``File > Add content of directory to project...`` adds all the files of a folder and of its subfolders;
 - you can also drag files to the main window.
 
-Phonometrica opens its own annotations (``.phon-annot``) and Praat TextGrids directly. ELAN files are converted when you add them (see
+Phonometrica opens its own annotations (``.phon-annot``) and Praat TextGrids directly. ELAN files are converted when you add them, and only the labels and their times are kept (see
 :ref:`elan-files`). As for sounds, the most common formats are supported, including WAV, AIFF, FLAC, OGG and MP3.
 
 The project only contains *references* to your files, which remain where they are on your disk. You can therefore organize them into

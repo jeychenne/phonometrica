@@ -168,12 +168,23 @@ String fromPath(const std::filesystem::path &p)
 	return String(reinterpret_cast<const char *>(s.data()), intptr_t(s.size()));
 }
 
-// The audio file named by the media descriptors, if one exists.
-String findMedia(xml_node header, const std::filesystem::path &eaf)
+struct EafMedia
+{
+	String path;        // empty if no audio file was found
+	double offset = 0;  // seconds to add to the times of the document to obtain those of the file
+};
+
+// The audio file named by the media descriptors, if one exists, and its offset. When media files are synchronized in
+// ELAN, TIME_ORIGIN is the position in the file (in ms) of the time 0 of the document. `sound` (optional) is the audio
+// file that will be used instead: its offset is that of the descriptor with the same file name.
+EafMedia findMedia(xml_node header, const std::filesystem::path &eaf, const std::filesystem::path &sound)
 {
 	std::error_code ec;
 	auto dir = eaf.parent_path();
-	std::vector<std::filesystem::path> names;
+	std::vector<std::pair<std::filesystem::path, double>> names;
+	// Without a file, the labels follow the first audio file of the document, or the first file (a video).
+	double default_offset = 0;
+	bool has_default = false, default_is_sound = false;
 
 	for (auto media = header.child("MEDIA_DESCRIPTOR"); media; media = media.next_sibling("MEDIA_DESCRIPTOR"))
 	{
@@ -185,29 +196,48 @@ String findMedia(xml_node header, const std::filesystem::path &eaf)
 		if (!absolute.empty())
 			candidates.push_back(utf8Path(urlToPath(absolute)));
 
+		double offset = double(media.attribute("TIME_ORIGIN").as_llong(0)) / 1000.0;
+
 		for (auto &candidate : candidates)
 		{
-			names.push_back(candidate.filename());
-			if (isSoundFile(candidate) && std::filesystem::is_regular_file(candidate, ec))
-				return fromPath(std::filesystem::weakly_canonical(candidate, ec));
+			bool is_sound = isSoundFile(candidate);
+			names.emplace_back(candidate.filename(), offset);
+			if (!has_default || (is_sound && !default_is_sound))
+			{
+				default_offset = offset;
+				default_is_sound = is_sound;
+				has_default = true;
+			}
+			if (sound.empty() && is_sound && std::filesystem::is_regular_file(candidate, ec))
+				return { fromPath(std::filesystem::weakly_canonical(candidate, ec)), offset };
 		}
 	}
 
+	if (!sound.empty())
+	{
+		for (auto &[name, offset] : names)
+		{
+			if (name == sound.filename())
+				return { fromPath(sound), offset };
+		}
+		return { fromPath(sound), default_offset };
+	}
+
 	// The media were moved along with the .eaf file: look for them by name next to it.
-	for (auto &name : names)
+	for (auto &[name, offset] : names)
 	{
 		auto candidate = dir / name;
 		if (isSoundFile(candidate) && std::filesystem::is_regular_file(candidate, ec))
-			return fromPath(std::filesystem::weakly_canonical(candidate, ec));
+			return { fromPath(std::filesystem::weakly_canonical(candidate, ec)), offset };
 	}
 
-	return String();
+	return { String(), default_offset };
 }
 
 } // namespace
 
 
-ElanDocument read_eaf(const String &path)
+ElanDocument read_eaf(const String &path, const String &sound)
 {
 	xml_document doc;
 	auto root = read_xml(doc, path);
@@ -215,7 +245,9 @@ ElanDocument read_eaf(const String &path)
 		throw error("% is not an ELAN annotation file", path);
 
 	ElanDocument result;
-	result.media = findMedia(root.child("HEADER"), toPath(path));
+	auto media = findMedia(root.child("HEADER"), toPath(path), toPath(sound));
+	result.media = media.path;
+	result.offset = media.offset;
 
 	// Time slots, in document order; the time is missing for unaligned slots. EAF times are in milliseconds.
 	std::unordered_map<std::string, double> slot_times;
@@ -225,7 +257,7 @@ ElanDocument read_eaf(const String &path)
 	{
 		auto id = attribute(slot, "TIME_SLOT_ID");
 		auto value = slot.attribute("TIME_VALUE");
-		double time = value ? value.as_double() / 1000.0 : NaN;
+		double time = value ? value.as_double() / 1000.0 + media.offset : NaN;
 		slot_times[id] = time;
 		slot_order[id] = slot_order.size();
 		if (!std::isnan(time))
@@ -441,7 +473,8 @@ ElanDocument read_eaf(const String &path)
 		std::vector<EafAnnotation *> list;
 		for (auto &a : tier.annotations)
 		{
-			if (std::isnan(a.start) || std::isnan(a.end))
+			// Labels that precede the beginning of the sound (negative offset) cannot be placed either.
+			if (std::isnan(a.start) || std::isnan(a.end) || (instants && a.start < 0))
 			{
 				result.skipped++;
 				continue;

@@ -474,7 +474,14 @@ void ScriptView::execute()
 		// saved file: get_script_path() returns it, imports resolve relative
 		// to it, and error frames carry it. Empty path (unsaved buffer)
 		// behaves like plain do_string.
-		m_runtime.do_string(String(bytes.constData(), bytes.size()), chunk_path);
+		String text(bytes.constData(), bytes.size());
+		std::optional<std::vector<ModuleRef>> context;
+		if (m_context_provider && !chunk_path.empty())
+			context = m_context_provider(chunk_path);
+		if (context)
+			m_runtime.run_file_text(text, chunk_path, *context);
+		else
+			m_runtime.do_string(text, chunk_path);
 		setRunStatus(RunStatus::Finished);
 	}
 	catch (RuntimeError &e)

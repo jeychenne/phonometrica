@@ -19,20 +19,37 @@
  *  1. Markdown that the editor supports is saved back unchanged;                                                      *
  *  2. notes written by Phonometrica 0.9 (Qt HTML) are saved as the expected Markdown;                                 *
  *  3. Markdown that the editor cannot keep is reported (the view opens such a note read-only);                        *
- *  4. editing: lists, headings and code blocks made with the editor's commands and keys are saved as Markdown.        *
+ *  4. editing: lists, headings and code blocks made with the editor's commands and keys are saved as Markdown;        *
+ *  5. display: tables and images are shown as such in a read-only note and in a page of a plugin, whose links work.    *
  *                                                                                                                     *
  ***********************************************************************************************************************/
 
 #include <clocale>
+#include <functional>
 #include <cstdio>
 #include <string>
 #include <QApplication>
 #include <QFile>
 #include <QKeyEvent>
+#include <QMouseEvent>
+#include <QScrollBar>
+#include <QAction>
 #include <QTextBlock>
 #include <QTextCursor>
 #include <QTextDocument>
+#include <QAbstractTextDocumentLayout>
+#include <QDir>
+#include <QElapsedTimer>
+#include <QImage>
+#include <QMessageBox>
+#include <QPushButton>
+#include <QTemporaryDir>
 #include <QTextList>
+#include <QTextTable>
+#include <QTimer>
+#include <phon/application/note.hpp>
+#include <phon/gui/note_view.hpp>
+#include <phon/gui/page_view.hpp>
 #include <phon/runtime.hpp>
 #include <phon/application/project.hpp>
 #include <phon/application/settings.hpp>
@@ -322,6 +339,214 @@ static void test_editing(NoteEditor &editor)
 }
 
 
+// ── 5. Display ─────────────────────────────────────────────────────────────────────────────────────────────────────
+
+static void write_file(const QString &path, const QString &text)
+{
+	QFile file(path);
+	if (file.open(QIODevice::WriteOnly | QIODevice::Truncate))
+		file.write(text.toUtf8());
+}
+
+static QList<QTextTable *> tables(const QTextDocument *doc)
+{
+	QList<QTextTable *> result;
+	for (auto *frame : doc->rootFrame()->childFrames())
+		if (auto *table = qobject_cast<QTextTable *>(frame)) result << table;
+	return result;
+}
+
+static QString cell(QTextTable *table, int row, int column)
+{
+	auto c = table->cellAt(row, column);
+	QTextCursor cursor = c.firstCursorPosition();
+	cursor.setPosition(c.lastPosition(), QTextCursor::KeepAnchor);
+	return cursor.selectedText();
+}
+
+// The sizes at which the images of a document are laid out.
+static QList<QSizeF> images(const QTextDocument *doc)
+{
+	QList<QSizeF> result;
+	doc->documentLayout()->documentSize();
+	for (QTextBlock block = doc->begin(); block.isValid(); block = block.next())
+		for (auto it = block.begin(); !it.atEnd(); ++it)
+			if (it.fragment().charFormat().objectType() == note_markdown::ImageObject)
+			{
+				auto *handler = doc->documentLayout()->handlerForObject(note_markdown::ImageObject);
+				result << handler->intrinsicSize(const_cast<QTextDocument *>(doc), it.fragment().position(), it.fragment().charFormat());
+			}
+	return result;
+}
+
+static bool wait_for(const std::function<bool()> &done)
+{
+	QElapsedTimer timer;
+	timer.start();
+	while (!done() && timer.elapsed() < 5000)
+		QApplication::processEvents(QEventLoop::AllEvents, 20);
+	return done();
+}
+
+static void click_link(NoteEditor *editor, const QString &href)
+{
+	for (QTextBlock block = editor->document()->begin(); block.isValid(); block = block.next())
+		for (auto it = block.begin(); !it.atEnd(); ++it)
+		{
+			if (it.fragment().charFormat().anchorHref() != href)
+				continue;
+			QTextCursor cursor(editor->document());
+			cursor.setPosition(it.fragment().position() + 1);
+			editor->setTextCursor(cursor);
+			editor->ensureCursorVisible();
+			QPointF pos = editor->cursorRect(cursor).center();
+			for (auto type : { QEvent::MouseButtonPress, QEvent::MouseButtonRelease })
+			{
+				QMouseEvent e(type, pos, editor->viewport()->mapToGlobal(pos), Qt::LeftButton,
+				              type == QEvent::MouseButtonPress ? Qt::LeftButton : Qt::NoButton, Qt::NoModifier);
+				QApplication::sendEvent(editor->viewport(), &e);
+			}
+			return;
+		}
+	check(false, "link " + href.toStdString() + " found");
+}
+
+static const char *PAGE =
+	"# Help page\n\n<!-- a comment -->\n\nSee the [other page](other.md#second-part), [below](#a-table) or <https://example.org>.\n\n"
+	"## A table\n\n| Code | Meaning | N |\n| :-- | :-: | --: |\n| `0` | **Absent** | 1 |\n| `1` | two<br>lines | 22 |\n| short |\n\n"
+	"Text after the table, with a small ![icon](small.png) image.\n\n"
+	"![A wide figure](img/wide%20one.png \"Title\")\n\n- item ![wide](img/wide%20one.png)\n\n"
+	"| a |\n| - |\n| ![wide](img/wide%20one.png) |\n\n"
+	"![Missing](none.png) and ![Remote](https://example.org/a.png)\n\n> quote\n\nEnd.\n";
+
+static void test_display(NoteEditor &editor)
+{
+	std::printf("\n== Display\n");
+	QTemporaryDir dir;
+	QDir folder(dir.path());
+	folder.mkpath(QStringLiteral("img"));
+	QImage small(20, 10, QImage::Format_RGB32), wide(1600, 400, QImage::Format_RGB32);
+	small.fill(Qt::red);
+	for (int y = 0; y < wide.height(); y++)
+		for (int x = 0; x < wide.width(); x++)
+			wide.setPixel(x, y, ((x / 40 + y / 40) % 2) ? qRgb(40, 90, 160) : qRgb(220, 230, 245));
+	small.save(folder.filePath(QStringLiteral("small.png")));
+	wide.save(folder.filePath(QStringLiteral("img/wide one.png")));
+
+	// The editor (900 px wide: the column has its full width).
+	editor.show();
+	editor.setReadOnly(true);
+	editor.display(QString::fromUtf8(PAGE), dir.path());
+	QApplication::processEvents();
+	auto found = tables(editor.document());
+	check(found.size() == 2, "two tables");
+	if (found.size() != 2)
+		return;
+	auto *table = found[0];
+	check(table->rows() == 4 && table->columns() == 3, "4 rows and 3 columns");
+	check(cell(table, 0, 1) == QLatin1String("Meaning") && cell(table, 1, 0) == QLatin1String("0"), "the text of the cells");
+	check(cell(table, 2, 1) == QStringLiteral("two") + QChar(QChar::LineSeparator) + QStringLiteral("lines"), "<br> breaks a line in a cell");
+	check(cell(table, 3, 0) == QLatin1String("short") && cell(table, 3, 2).isEmpty(), "a row with missing cells");
+	check(table->cellAt(0, 0).firstCursorPosition().block().begin().fragment().charFormat().fontWeight() > QFont::Medium, "the header is bold");
+	check(table->cellAt(1, 2).firstCursorPosition().blockFormat().alignment() & Qt::AlignRight, "a column aligned to the right");
+	check(table->cellAt(1, 1).firstCursorPosition().blockFormat().alignment() & Qt::AlignHCenter, "a centred column");
+	QString text = editor.toPlainText();
+	check(!text.contains(QLatin1String("comment")), "comments are left out");
+	check(text.contains(QLatin1String("\nText after the table")), "the text after a table");
+	check(text.contains(QLatin1String("[Missing] and [Remote]")), "an image that is missing or on the web is described");
+	check(editor.unsupportedFeatures().join(QLatin1String(", ")) == QLatin1String("HTML, tables, images"), "the page cannot be edited as a note");
+
+	auto sizes = images(editor.document());
+	check(sizes.size() == 4, "four images (" + std::to_string(sizes.size()) + ")");
+	if (sizes.size() == 4)
+	{
+		check(sizes[0] == QSizeF(20, 10), "a small image keeps its size");
+		// The scroll bar may take some of the column.
+		check(sizes[1].width() > NoteEditor::TextWidth - 25 && sizes[1].width() <= NoteEditor::TextWidth &&
+		      std::abs(sizes[1].height() - sizes[1].width() / 4) < 0.01, "a wide image fits the column");
+		check(sizes[2].width() < sizes[1].width() && sizes[3].width() < sizes[1].width(), "also in a list and in a table");
+	}
+	check(editor.horizontalScrollBar()->maximum() == 0, "nothing is wider than the column");
+	if (qEnvironmentVariableIsSet("PHON_TEST_PICTURES"))
+		editor.grab().save(qEnvironmentVariable("PHON_TEST_PICTURES") + QStringLiteral("/display.png"));
+	editor.resize(500, 700);
+	QApplication::processEvents();
+	check(editor.horizontalScrollBar()->maximum() == 0, "nor in a narrow window");
+	editor.resize(900, 700);
+	editor.setReadOnly(false);
+	editor.load(QStringLiteral("a\n"));
+	expect("the editor still edits after a page was displayed", editor.saveMarkdown(), QStringLiteral("a\n"));
+
+	// A page.
+	QString page = folder.filePath(QStringLiteral("help.md")), other = folder.filePath(QStringLiteral("other.md"));
+	write_file(page, QStringLiteral("---\nkey: value\n---\n") + QString::fromUtf8(PAGE));
+	write_file(other, QStringLiteral("Intro.\n\n# Other\n\n") + QStringLiteral("Long.\n\n").repeated(80) +
+	                  QStringLiteral("## Second part\n\nx\n\n## Second part\n\n[Back](help.md)\n\n") + QStringLiteral("Long.\n\n").repeated(80));
+	PageView view(page, true);
+	view.resize(900, 700);
+	view.show();
+	QApplication::processEvents();
+	auto *shown = view.findChild<NoteEditor *>();
+	check(view.label() == QLatin1String("Help page") && view.path().empty() && !view.document(), "a page has a title and is not a document");
+	check(!shown->toPlainText().contains(QLatin1String("value")), "the front matter is not shown");
+	check(shown->isReadOnly() && !view.isModified(), "a page is read-only");
+
+	click_link(shown, QStringLiteral("other.md#second-part"));
+	check(view.pagePath() == QFileInfo(other).absoluteFilePath() && view.label() == QLatin1String("Other"), "a link opens another page in the same view");
+	check(shown->textCursor().block().text() == QLatin1String("Second part") && shown->verticalScrollBar()->value() > 0, "at the right heading");
+	check(shown->scrollToHeading(QStringLiteral("second-part-1")), "a repeated heading has a number");
+	check(!shown->scrollToHeading(QStringLiteral("nowhere")), "an unknown heading");
+	QMetaObject::invokeMethod(&view, [&view]() {
+		for (auto *action : view.findChildren<QAction *>())
+			if (action->text() == QLatin1String("Back")) action->trigger();
+	});
+	check(view.pagePath() == QFileInfo(page).absoluteFilePath(), "Back returns to the first page");
+
+	bool everything = true;
+	QString to_edit;
+	QObject::connect(&view, &PageView::editRequested, &view, [&](const QString &path, bool keeps) { to_edit = path; everything = keeps; });
+	for (auto *action : view.findChildren<QAction *>())
+		if (action->text() == QLatin1String("Edit")) action->trigger();
+	check(to_edit == view.pagePath() && !everything, "Edit says that the page has tables");
+
+	write_file(page, QStringLiteral("# New title\n"));
+	check(wait_for([&] { return view.label() == QLatin1String("New title"); }), "the page is read again when its file changes");
+	// A file replaced by another one, as atomic saves do, twice: it is still watched afterwards.
+	for (const char *title : { "Replaced", "Replaced again" })
+	{
+		write_file(page + QStringLiteral(".tmp"), QStringLiteral("# %1\n").arg(QLatin1String(title)));
+		QFile::remove(page);
+		QFile::rename(page + QStringLiteral(".tmp"), page);
+		check(wait_for([&] { return view.label() == QLatin1String(title); }), std::string("a replaced file: ") + title);
+	}
+
+	// A note with tables is shown read-only with its tables, and is simplified only if the user wants to edit it.
+	QString note_path = folder.filePath(QStringLiteral("note.md"));
+	QString note_text = QStringLiteral("Before\n\n| a | b |\n| - | - |\n| 1 | 2 |\n\n![wide](img/wide%20one.png)\n");
+	write_file(note_path, note_text);
+	auto bytes = note_path.toUtf8();
+	auto note = Handle<Note>::make(nullptr, String(bytes.constData(), bytes.size()));
+	NoteView note_view(note);
+	note_view.resize(900, 700);
+	note_view.show();
+	QApplication::processEvents();
+	auto *note_editor = note_view.findChild<NoteEditor *>();
+	check(tables(note_editor->document()).size() == 1 && images(note_editor->document()).size() == 1, "a note with a table and an image shows them");
+	check(note_editor->isReadOnly() && !note_view.isModified() && !note->modified(), "it is read-only and unmodified");
+	expect("its content is intact", note_view.content(), note_text);
+	if (qEnvironmentVariableIsSet("PHON_TEST_PICTURES"))
+		note_view.grab().save(qEnvironmentVariable("PHON_TEST_PICTURES") + QStringLiteral("/note.png"));
+	QTimer::singleShot(100, &note_view, []() {
+		if (auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget())) box->button(QMessageBox::Yes)->click();
+	});
+	for (auto *button : note_view.findChildren<QPushButton *>())
+		if (button->text().startsWith(QLatin1String("Edit anyway"))) button->click();
+	check(tables(note_editor->document()).isEmpty() && !note_editor->isReadOnly(), "Edit anyway: the simplified note can be edited");
+	check(!note_view.isModified() && !note->modified(), "and is not modified yet");
+	expect("what would be saved", note_view.content(), QStringLiteral("Before\n\na | b\n\n1 | 2\n\nwide\n"));
+}
+
+
 int main(int argc, char **argv)
 {
 	QApplication app(argc, argv);
@@ -359,6 +584,7 @@ int main(int argc, char **argv)
 	test_legacy(editor);
 	test_unsupported(editor);
 	test_editing(editor);
+	test_display(editor);
 
 	std::printf("\n%s: %d failure(s)\n", g_failures == 0 ? "PASSED" : "FAILED", g_failures);
 	return g_failures == 0 ? 0 : 1;

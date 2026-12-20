@@ -298,13 +298,13 @@ Write the annotation in the format of Phonometrica (``.phon-annot``) or of Praat
 
 .. function:: write_as_elan(annot as Annotation [, path as String])
 
-Exports the annotation to :ref:`ELAN <elan-files>`, by default in a file that has the same name with the extension ``.eaf``.
+Exports the annotation to :ref:`ELAN <elan-files>`, by default in a file that has the same name with the extension ``.eaf``. If this file exists, it is replaced: if the annotation was imported from ELAN, indicate another ``path`` to keep the original, which contains more information.
 
 ------------
 
 .. function:: import_elan(path as String, output_path as String [, options as Table])
 
-Converts an ELAN file into an annotation in the format of Phonometrica, which is saved to ``output_path`` and returned. Each tier becomes a layer of intervals. The annotation is associated with the media file of the ELAN document, if it is found, or with the option
+Converts an ELAN file into an annotation in the format of Phonometrica, which is saved to ``output_path`` and returned. Each tier becomes a layer of intervals; :ref:`the other information <elan-files>`, such as the hierarchy of the tiers, is not kept. If the sound was synchronized with an offset in ELAN, the labels are shifted to match it. The annotation is associated with the media file of the ELAN document, if it is found, or with the option
 ``sound``.
 
 .. code:: phon

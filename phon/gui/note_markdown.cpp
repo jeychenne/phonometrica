@@ -21,11 +21,17 @@
 
 #include <algorithm>
 #include <QCoreApplication>
+#include <QDir>
 #include <QFont>
+#include <QImage>
+#include <QImageReader>
+#include <QRegularExpression>
 #include <QTextBlock>
 #include <QTextCursor>
 #include <QTextDocument>
 #include <QTextList>
+#include <QTextTable>
+#include <QUrl>
 #include <phon/gui/note_markdown.hpp>
 
 namespace phonometrica::note_markdown {
@@ -133,7 +139,8 @@ class DocumentBuilder
 {
 public:
 
-	explicit DocumentBuilder(QTextDocument *doc) : m_cursor(doc) { }
+	// `folder` is null for a document to edit, and the folder of the images for a document to read.
+	DocumentBuilder(QTextDocument *doc, const QString *folder) : m_cursor(doc), m_folder(folder) { }
 
 	void blocks(const std::vector<Node> &nodes, int quote)
 	{
@@ -216,7 +223,12 @@ private:
 				list(n, quote, 1);
 				break;
 			case NodeType::Table:
-				// Not editable (the note is read-only): one line per row.
+				if (m_folder)
+				{
+					table(n, quote);
+					break;
+				}
+				// The editor has no tables: one line per row.
 				for (auto &row : n.children)
 				{
 					newBlock(baseFormat(quote));
@@ -233,6 +245,8 @@ private:
 			case NodeType::HtmlBlock:
 			{
 				QString text = toQString(n.text).trimmed();
+				if (m_folder && isComment(text))
+					break;
 				for (const QString &line : text.split(QLatin1Char('\n')))
 				{
 					newBlock(baseFormat(quote));
@@ -245,6 +259,97 @@ private:
 				m_cursor.insertText(toQString(n.text));
 				break;
 		}
+	}
+
+	static bool isComment(const QString &html)
+	{
+		return html.startsWith(QLatin1String("<!--")) && html.endsWith(QLatin1String("-->"));
+	}
+
+	void table(const Node &n, int quote)
+	{
+		int rows = int(n.children.size()), columns = int(n.alignments.size());
+		for (auto &row : n.children)
+			columns = std::max(columns, int(row.children.size()));
+		if (rows == 0 || columns == 0)
+			return;
+
+		// The structure only: borders, colours and spacing are NoteEditor's.
+		QTextTableFormat tf;
+		tf.setHeaderRowCount(1);
+		if (quote > 0)
+			tf.setProperty(QTextFormat::BlockQuoteLevel, quote);
+		// The block that follows the table exists already: the next block of the document goes there.
+		QTextTable *table = m_cursor.insertTable(rows, columns, tf);
+		for (int r = 0; r < rows; r++)
+		{
+			auto &cells = n.children[size_t(r)].children;
+			for (int c = 0; c < columns; c++)
+			{
+				m_cursor = table->cellAt(r, c).firstCursorPosition();
+				QTextBlockFormat bf;
+				auto alignment = c < int(n.alignments.size()) ? n.alignments[size_t(c)] : markdown::Alignment::None;
+				if (alignment == markdown::Alignment::Center)
+					bf.setAlignment(Qt::AlignHCenter);
+				else if (alignment == markdown::Alignment::Right)
+					bf.setAlignment(Qt::AlignRight);
+				m_cursor.setBlockFormat(bf);
+				QTextCharFormat fmt;
+				if (r == 0)
+					fmt.setFontWeight(QFont::DemiBold);
+				if (c < int(cells.size()))
+					inlines(cells[size_t(c)].children, fmt);
+			}
+		}
+		m_cursor.setPosition(table->lastPosition() + 1);
+		m_first = true;
+	}
+
+	// An image, or its description if it cannot be shown.
+	void image(const Node &n, const QTextCharFormat &fmt)
+	{
+		QString address = toQString(n.url);
+		QUrl url(address);
+		bool remote = url.scheme() == QLatin1String("http") || url.scheme() == QLatin1String("https");
+		if (!remote)
+		{
+			QString path = url.isLocalFile() ? url.toLocalFile() : QUrl::fromPercentEncoding(address.toUtf8());
+			if (QDir::isRelativePath(path))
+				path = QDir(*m_folder).filePath(path);
+			QImageReader reader(path);
+			reader.setAutoTransform(true); // the orientation of a photograph
+			// A vector image is drawn at twice its size, so that it is sharp on every screen.
+			bool vector = reader.format().startsWith("svg");
+			if (vector && reader.size().isValid())
+				reader.setScaledSize(reader.size() * 2);
+			QImage picture = reader.read();
+			if (vector)
+				picture.setDevicePixelRatio(2);
+			if (!picture.isNull())
+			{
+				QTextCharFormat f = fmt;
+				f.setObjectType(ImageObject);
+				f.setProperty(ImageProperty, picture);
+				f.setVerticalAlignment(QTextCharFormat::AlignBottom);
+				if (!n.title.empty())
+					f.setToolTip(toQString(n.title));
+				m_cursor.insertText(QString(QChar::ObjectReplacementCharacter), f);
+				return;
+			}
+		}
+		QTextCharFormat f = fmt;
+		f.setFontItalic(true);
+		if (remote && !f.isAnchor())
+		{
+			f.setAnchor(true);
+			f.setAnchorHref(address);
+		}
+		insertText(QStringLiteral("["), f);
+		if (n.children.empty())
+			insertText(address, f);
+		else
+			inlines(n.children, f);
+		insertText(QStringLiteral("]"), f);
 	}
 
 	void list(const Node &n, int quote, int depth)
@@ -301,8 +406,20 @@ private:
 		{
 			switch (n.type)
 			{
-				case NodeType::Text:
 				case NodeType::HtmlInline:
+				{
+					QString html = toQString(n.text);
+					if (m_folder && isComment(html))
+						break;
+					// The only way to break a line in the cell of a table.
+					static const QRegularExpression line_break(QStringLiteral("^<br\\s*/?>$"),
+					                                           QRegularExpression::CaseInsensitiveOption);
+					if (m_folder && line_break.match(html).hasMatch())
+						html = QString(QChar::LineSeparator);
+					insertText(html, fmt);
+					break;
+				}
+				case NodeType::Text:
 				case NodeType::Unknown:
 					insertText(toQString(n.text), fmt);
 					break;
@@ -351,8 +468,10 @@ private:
 					break;
 				}
 				case NodeType::Image:
-					// Not editable (the note is read-only): the alternative text.
-					inlines(n.children, fmt);
+					if (m_folder)
+						image(n, fmt);
+					else // the editor has no images: the alternative text
+						inlines(n.children, fmt);
 					break;
 				default:
 					break;
@@ -361,7 +480,8 @@ private:
 	}
 
 	QTextCursor m_cursor;
-	bool m_first = true;
+	const QString *m_folder;
+	bool m_first = true; // the current block is empty and is the next one to fill
 };
 
 } // namespace
@@ -369,7 +489,14 @@ private:
 void toDocument(const Node &document, QTextDocument *doc)
 {
 	doc->clear();
-	DocumentBuilder builder(doc);
+	DocumentBuilder builder(doc, nullptr);
+	builder.blocks(document.children, 0);
+}
+
+void display(const Node &document, QTextDocument *doc, const QString &folder)
+{
+	doc->clear();
+	DocumentBuilder builder(doc, &folder);
 	builder.blocks(document.children, 0);
 }
 

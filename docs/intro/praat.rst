@@ -3,8 +3,8 @@
 Praat and ELAN
 ==============
 
-Phonometrica can read and write the annotations of `Praat <https://www.praat.org>`_ and `ELAN <https://archive.mpi.nl/tla/elan>`_. You can therefore use it
-along with these programs, or continue in Phonometrica the work that you started in another one.
+Phonometrica opens and saves the TextGrids of `Praat <https://www.praat.org>`_ directly. It can also import and export the labels of `ELAN
+<https://archive.mpi.nl/tla/elan>`_ files, but not all the information that they contain (see :ref:`elan-files`).
 
 Praat TextGrids
 ---------------
@@ -38,19 +38,42 @@ The command is not available for Phonometrica annotations, since Praat cannot re
 ELAN files
 ----------
 
+The support for ELAN files is partial: Phonometrica imports and exports the labels and their times, but not the other information that an ELAN file contains. It
+does not open ELAN files directly; they are converted to its own format.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 40 60
+
+   * - Content of an ELAN file
+     - Import to Phonometrica
+   * - Tiers, annotations and their times
+     - Kept. Tiers become layers of intervals, and the gaps between annotations become empty intervals.
+   * - Annotations without a time of their own, which depend on another annotation
+     - Placed where ELAN displays them, for example at equal distances within the annotation that contains them. Phonometrica indicates their number.
+   * - Audio file
+     - Added to the project if it is found. Only the first one is used.
+   * - Synchronization offset of the audio file
+     - Applied to the labels, so that they match the sound. Phonometrica indicates the offset, and the labels that precede the beginning of the sound are left out.
+   * - Hierarchy of the tiers and linguistic types
+     - Not kept: all the layers are independent.
+   * - Participants, annotators and languages of the tiers
+     - Not kept
+   * - Controlled vocabularies, lexicons, comments and document properties
+     - Not kept. The labels that were chosen from a vocabulary are kept as text.
+   * - Video files
+     - Not kept
+
+.. warning::
+
+   An ELAN file that is imported and then exported again loses all the information that is not kept. Keep the original file, and
+   export to a file with another name.
+
 Import
 ~~~~~~
 
 Choose ``File > Import > Import ELAN files (.eaf)...``, or drag the files to the window. Each file is converted to a Phonometrica annotation with the same
 name, in the same folder, and added to the project along with its sound. The original file is not modified.
-
-ELAN tiers become layers of intervals, and the gaps between annotations become empty intervals. Some information has no equivalent and is not kept: the
-hierarchy of the tiers, linguistic types, participants, controlled vocabularies, comments and video files.
-
-.. note::
-
-   Some ELAN annotations have no time of their own, because they depend on another annotation. They are placed where ELAN displays them, for example at equal
-   distances within the annotation that contains them. Phonometrica indicates the number of these annotations.
 
 Export
 ~~~~~~
@@ -58,9 +81,9 @@ Export
 Right-click an annotation in the file manager and choose **Export to ELAN...**. If the annotation is open, you can also choose ``File > Export > Export annotation to
 ELAN...``.
 
-Each layer becomes an independent tier. Empty intervals are omitted, and times are rounded to the millisecond, which is the precision of ELAN. Since ELAN has
-no points, instants are converted to very short annotations (40 ms at most). They become instants again if you import the file into
-Phonometrica.
+Each layer becomes an independent tier, and the sound is indicated as the media file. Empty intervals, properties, the description and bookmarks are not exported. Times are rounded to
+the millisecond, which is the precision of ELAN. Since ELAN has no points, instants are converted to very short annotations (40 ms at most). They become instants again if
+you import the file into Phonometrica.
 
 Plain text
 ----------

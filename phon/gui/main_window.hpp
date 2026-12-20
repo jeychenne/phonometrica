@@ -22,6 +22,7 @@
 #ifndef PHONOMETRICA_MAIN_WINDOW_HPP
 #define PHONOMETRICA_MAIN_WINDOW_HPP
 
+#include <optional>
 #include <functional>
 #include <memory>
 #include <unordered_map>
@@ -32,7 +33,9 @@
 #include <phon/application/note.hpp>
 #include <phon/application/dataset.hpp>
 #include <phon/application/conc/query.hpp>
+#include <phon/application/plugin_builder.hpp>
 #include <phon/application/plugin_manager.hpp>
+#include <phon/application/plugin_sources.hpp>
 #include <phon/gui/plugin_updater.hpp>
 #include <phon/application/analysis.hpp>
 #include <phon/application/transcriber.hpp>
@@ -145,6 +148,14 @@ public:
 
 	// The file filter of dialogs that open coding protocols.
 	static QString protocolFileFilter();
+
+	// Open a file of a plugin in the editor for its kind, without adding it to the project: a script (at `line`, from 1,
+	// if given), a coding protocol, or a Markdown page. A page with tables or images, which the notes editor would
+	// simplify, is displayed instead (see PageView).
+	void openPluginFile(const QString &path, int line = 0);
+
+	// Display a Markdown page, read-only.
+	void showPage(const QString &path);
 
 	// Access to installed plugins, needed by dialogs that enumerate protocols (e.g. the
 	// protocol builder's "Load" menu). Phonometrica is a single-MainWindow application, so the
@@ -270,6 +281,9 @@ private slots:
 	void onRunScript();
 	void onInstallPlugin();
 	void onUninstallPlugin();
+	void onNewPlugin();
+	void onEditPluginFiles();
+	void onBuildPlugin();
 
 	// File manager
 	void onDocumentRequested(Document *doc);
@@ -452,6 +466,16 @@ private:
 	void uninstallPlugin(Plugin *plugin);
 	// Create the installer/updater of the user's plugins (in `user_plugin_dir`).
 	void createPluginUpdater(const String &user_plugin_dir);
+	// The button Edit of a page: edit its source (see PluginSources) in the notes editor or, if this editor cannot keep the
+	// whole page, in the system's text editor.
+	void editPage(const QString &path, bool keeps_everything);
+	// Show the tab of the file `path`. Returns its view, or null if it is not open.
+	View *showViewOf(const QString &path);
+	// The modules that a script of a plugin runs with, whether it is the installed script or its source; no value for a
+	// script that does not belong to a plugin.
+	std::optional<std::vector<ModuleRef>> pluginContext(const String &path);
+	// Whether the file belongs to a plugin that the user can edit.
+	bool isPluginFile(const QString &path) const;
 	// A loaded plugin, by id (case-insensitive) or display name; null if none.
 	Plugin *findPlugin(const String &name);
 
@@ -532,6 +556,7 @@ private:
 	QAction *m_plugin_separator = nullptr;   // separates plugin submenus from built-in actions
 	std::unique_ptr<PluginManager> m_plugin_manager;
 	PluginUpdater *m_plugin_updater = nullptr;     // child QObject
+	std::unique_ptr<PluginSources> m_plugin_sources; // where the user's plugins are edited
 	QToolButton *m_plugin_updates_button = nullptr; // status bar, while updates found in the background wait
 	// Parallel tracking: maps Plugin* to the QAction* that owns its submenu in m_tools_menu.
 	std::unordered_map<Plugin *, QAction *> m_plugin_actions;

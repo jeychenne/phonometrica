@@ -110,6 +110,9 @@ public:
 	// them. Returns the value of a trailing expression, like do_file.
 	Variant run_file(const String &path, const std::vector<ModuleRef> &context = {});
 
+	// Same as run_file, for `code`, the text of the file `path` as it is in an editor (the file is not read).
+	Variant run_file_text(const String &code, const String &path, const std::vector<ModuleRef> &context = {});
+
 	// Forget what the files inside `dir` (a plugin's folder) contributed to the session,
 	// so that their code can be loaded again from scratch (Reload all plugins):
 	// - the generic methods their code defined (named functions, class methods) are
@@ -292,6 +295,9 @@ public:
 
 private:
 	Variant read_literal_source(Source source);
+
+	// Run `source` as the file `path`, in a new namespace, with the modules of `context` (see run_file).
+	Variant run_source(Source source, const std::string &path, const std::vector<ModuleRef> &context);
 
 	struct State;
 	std::unique_ptr<State> m_state;

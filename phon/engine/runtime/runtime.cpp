@@ -807,9 +807,21 @@ ModuleRef Runtime::load_module(const String &path, const std::vector<String> &se
 
 Variant Runtime::run_file(const String &path, const std::vector<ModuleRef> &context)
 {
-	State &st = *m_state;
 	std::string cpath = canonical_path(path);
-	Source source = Source::from_file(cpath); // throws std::runtime_error if unreadable
+	return run_source(Source::from_file(cpath), cpath, context); // throws std::runtime_error if unreadable
+}
+
+Variant Runtime::run_file_text(const String &code, const String &path, const std::vector<ModuleRef> &context)
+{
+	// The path is kept as it is, like in do_string(code, path): the editor compares it with the frames of error traces.
+	std::string p(path.data(), static_cast<size_t>(path.size()));
+	std::string text(code.data(), static_cast<size_t>(code.size()));
+	return run_source(Source::from_string(std::move(text), p), p, context);
+}
+
+Variant Runtime::run_source(Source source, const std::string &path, const std::vector<ModuleRef> &context)
+{
+	State &st = *m_state;
 	Vector<LoadedModule *> mods;
 	for (const auto &ref : context)
 		if (ref.m_module)
@@ -818,7 +830,7 @@ Variant Runtime::run_file(const String &path, const std::vector<ModuleRef> &cont
 	// so closures created by the run stay valid after it returns (the compiled chunk is
 	// kept in `history`), but nothing else can name them.
 	ModuleNamespace ns;
-	return st.run(std::move(source), fs::path(cpath).parent_path().string(), cpath, ns, false, mods);
+	return st.run(std::move(source), fs::path(path).parent_path().string(), path, ns, false, mods);
 }
 
 namespace {

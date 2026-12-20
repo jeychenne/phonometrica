@@ -569,7 +569,7 @@ void Annotation::initialize(Runtime &rt)
 			}
 		}
 		if (output.empty()) throw error("import_elan: the output path is empty");
-		auto elan = read_eaf(path);
+		auto elan = read_eaf(path, sound_path);
 		if (sound_path.empty()) sound_path = elan.media;
 		Handle<Sound> sound;
 		if (!sound_path.empty())

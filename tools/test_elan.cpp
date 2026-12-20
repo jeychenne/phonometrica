@@ -163,6 +163,56 @@ int main()
 		      "hierarchy: moved media file found next to the .eaf file");
 	}
 
+	// ── Media files synchronized with an offset ──────────────────────────────────────────────────────────────────────
+	{
+		auto write = [&](const char *name, const std::string &media, const char *type) {
+			std::ofstream(dir / name) << R"(<?xml version="1.0" encoding="UTF-8"?>
+<ANNOTATION_DOCUMENT AUTHOR="" DATE="2026-01-01T00:00:00+00:00" FORMAT="3.0" VERSION="3.0">
+  <HEADER MEDIA_FILE="" TIME_UNITS="milliseconds">)" << media << R"(</HEADER>
+  <TIME_ORDER>
+    <TIME_SLOT TIME_SLOT_ID="ts1" TIME_VALUE="500"/>
+    <TIME_SLOT TIME_SLOT_ID="ts2"/>
+    <TIME_SLOT TIME_SLOT_ID="ts3" TIME_VALUE="1500"/>
+  </TIME_ORDER>
+  <TIER LINGUISTIC_TYPE_REF=")" << type << R"(" TIER_ID="words">
+    <ANNOTATION><ALIGNABLE_ANNOTATION ANNOTATION_ID="a1" TIME_SLOT_REF1="ts1" TIME_SLOT_REF2="ts2"><ANNOTATION_VALUE>le</ANNOTATION_VALUE></ALIGNABLE_ANNOTATION></ANNOTATION>
+    <ANNOTATION><ALIGNABLE_ANNOTATION ANNOTATION_ID="a2" TIME_SLOT_REF1="ts2" TIME_SLOT_REF2="ts3"><ANNOTATION_VALUE>chat</ANNOTATION_VALUE></ALIGNABLE_ANNOTATION></ANNOTATION>
+  </TIER>
+  <LINGUISTIC_TYPE GRAPHIC_REFERENCES="false" LINGUISTIC_TYPE_ID=")" << type << R"(" TIME_ALIGNABLE="true"/>
+</ANNOTATION_DOCUMENT>
+)";
+			return path(dir / name);
+		};
+		auto descriptor = [](const std::string &file, const std::string &origin) {
+			return "<MEDIA_DESCRIPTOR MEDIA_URL=\"file:///nowhere/" + file + "\" MIME_TYPE=\"x\" RELATIVE_MEDIA_URL=\"./" + file + "\""
+			     + (origin.empty() ? "" : " TIME_ORIGIN=\"" + origin + "\"") + "/>";
+		};
+
+		// The video is the master (offset 250 ms); the offset of the audio file is the one that counts.
+		auto both = write("offset.eaf", descriptor("v.mp4", "250") + descriptor("rec.wav", "1000"), "default-lt");
+		auto doc = read_eaf(both);
+		auto &w = doc.layers[0];
+		check(near(doc.offset, 1.0), "offset: that of the audio file, not of the video");
+		check(w.count() == 3 && near(w.events[0].end, 1.5) && near(w.events[1].end, 2.0) && near(w.events[2].end, 2.5),
+		      "offset: added to the times, unaligned slots included");
+
+		check(near(read_eaf(both, path(dir / "media" / "v.mp4")).offset, 0.25), "offset: that of the file given instead, found by its name");
+		check(near(read_eaf(both, path(dir / "media" / "s.wav")).offset, 1.0), "offset: that of the first audio file for an unknown file");
+		check(near(read_eaf(write("missing.eaf", descriptor("gone.wav", "300"), "default-lt")).offset, 0.3),
+		      "offset: applied even if the audio file is missing");
+
+		auto none = read_eaf(write("none.eaf", descriptor("rec.wav", ""), "default-lt"));
+		check(none.offset == 0 && near(none.layers[0].events[0].end, 0.5), "offset: none by default");
+
+		auto before = read_eaf(write("before.eaf", descriptor("rec.wav", "-1000"), "default-lt"));
+		auto &b = before.layers[0];
+		check(before.skipped == 1 && b.count() == 1 && near(b.events[0].start, 0) && near(b.events[0].end, 0.5)
+		      && str(b.events[0].text) == "chat", "offset: labels before the beginning of the sound are left out");
+		auto points = read_eaf(write("points.eaf", descriptor("rec.wav", "-700"), ELAN_INSTANT_TYPE));
+		check(points.skipped == 1 && points.layers[0].count() == 1 && near(points.layers[0].events[0].start, 0.3),
+		      "offset: instants before the beginning of the sound too");
+	}
+
 	std::filesystem::remove_all(dir);
 	std::printf("%s\n", g_failures ? "SOME TESTS FAILED" : "All tests passed");
 	return g_failures ? 1 : 0;

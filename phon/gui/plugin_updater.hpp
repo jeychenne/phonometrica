@@ -78,8 +78,9 @@ public:
 	// Install the newest version of the plugin in repository `address` that works with this Phonometrica.
 	void installFromGitHub(const QString &address);
 
-	// Install the plugin in the ZIP archive `path`.
-	void installFromZip(const QString &path);
+	// Install the plugin in the ZIP archive `path`. The user is asked to confirm, unless `confirmed` is true. Returns true
+	// if the plugin was installed.
+	bool installFromZip(const QString &path, bool confirmed = false);
 
 	// Look for new versions of the installed plugins that have a GitHub repository. In the background (startup), each
 	// plugin is checked at most once a day, and updatesAvailable() is emitted if there are any. Interactively
@@ -130,7 +131,8 @@ private:
 
 	// Install the plugin in a staged archive, replacing `existing` (may be null). `source` is the repository address
 	// to remember for updates, if the manifest has none. Returns the loaded plugin, or null (errors are reported).
-	Plugin *installStaged(PluginInstaller::Staged staged, Plugin *existing, const QString &source);
+	// `replace_unloaded`: also replace a folder of the same name whose plugin is not loaded (disabled, or with an error).
+	Plugin *installStaged(PluginInstaller::Staged staged, Plugin *existing, const QString &source, bool replace_unloaded = false);
 
 	// Repository of an installed plugin: its "repository" key, else the address it was installed from.
 	std::optional<Repository> repositoryOf(const Plugin &plugin) const;

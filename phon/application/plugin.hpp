@@ -31,8 +31,8 @@ class Plugin final
 {
 public:
 
-	// An entry of the plugin's menu: runs a script from Scripts/, or opens a page from Documentation/ (an .html
-	// target).
+	// An entry of the plugin's menu: runs a script from Scripts/, or opens a page from Documentation/ (a Markdown file,
+	// .md).
 	struct Action
 	{
 		String name;
@@ -93,6 +93,9 @@ public:
 	const std::vector<Action> &actions() const { return m_manifest.actions; }
 
 	String target_path(const Action &action) const;
+
+	// Whether an action opens a page of the documentation (otherwise it runs a script).
+	static bool is_page(const Action &action);
 
 	const Array<AutoProtocol> &protocols() const { return m_protocols; }
 

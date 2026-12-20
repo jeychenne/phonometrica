@@ -8,7 +8,7 @@ Phonometrica offers a user-friendly interface to manage, annotate, analyze and q
 
 - **Everything in one project**: keep sounds, annotations, queries, data tables, statistical analyses, scripts and research notes together, and describe your files with metadata (speaker, task, session...) that you can use to filter queries.
 - **Sound visualization and analysis**: waveforms, spectrograms, pitch, formant and intensity tracks, glottal pulses and spectral slices, with live measurements of the current selection and a voice report. Recordings can be resampled, filtered and converted, one at a time or in batches.
-- **Annotation**: multi-layer, time-aligned annotation, with import and export of Praat TextGrids and ELAN files.
+- **Annotation**: multi-layer, time-aligned annotation, with native support for Praat TextGrids and partial support for ELAN files (import and export of labels and times).
 - **Speech tools**: go from a recording to an aligned annotation with automatic tools. Detect pauses, transcribe speech (with a layer for each speaker in conversations), convert transcriptions to IPA, align words and phones with the signal, tag parts of speech (French), and anonymize recordings before sharing them. All processing runs on your own computer.
 - **Queries and measurements**: search your annotations with simple or multi-constraint queries, and extract durations, formants, pitch, intensity, voice quality and spectral shape for every match.
 - **Data tables**: browse, filter, recode and transform your results, normalize vowels, and combine datasets, with units carried through to your analyses.

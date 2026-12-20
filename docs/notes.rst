@@ -143,7 +143,7 @@ code blocks, block quotes, horizontal lines and headings of levels 4 to 6. They 
 saved. In a code block, ``Enter`` starts a new line of code, and ``Enter`` on an empty line ends the block. Some
 other things cannot be kept by the editor: tables, images, HTML, footnotes, and list items that hold more than one
 paragraph. A note that uses them opens read-only, with a bar that says what it holds, so that saving it cannot change
-those parts by accident. Click **Edit anyway...** to edit it all the same: Phonometrica says which parts will be
+those parts by accident. Its tables and images are displayed, except for images on the web, which appear as links. Click **Edit anyway...** to edit it all the same: Phonometrica says which parts will be
 simplified when you save the note (a table becomes lines of text, for instance).
 
 **Older notes.** Phonometrica opens ``.phon-note`` files and converts them to Markdown when you save them, under the same

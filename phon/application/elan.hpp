@@ -47,6 +47,10 @@ struct ElanDocument
 	// its absolute path, then by name next to the .eaf file), or an empty string.
 	String media;
 
+	// Seconds added to the times of the document, so that the layers match the sound: the offset of the sound file
+	// (TIME_ORIGIN) if the media files were synchronized in ELAN, 0 otherwise.
+	double offset = 0;
+
 	// Annotations that had no time of their own and were placed from their parent or their neighbours.
 	intptr_t placed = 0;
 
@@ -57,7 +61,8 @@ struct ElanDocument
 // Linguistic type of the tiers that hold instants (see above).
 inline constexpr const char *ELAN_INSTANT_TYPE = "phonometrica-instants";
 
-ElanDocument read_eaf(const String &path);
+// `sound` (optional) is the sound file to use instead of the one that the document names.
+ElanDocument read_eaf(const String &path, const String &sound = String());
 
 // Write `layers` to an EAF file. `media` (optional) is the sound file the annotation is bound to.
 void write_eaf(const String &path, const Array<Layer> &layers, const String &media = String());

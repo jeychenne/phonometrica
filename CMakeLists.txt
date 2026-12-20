@@ -970,6 +970,12 @@ if(WITH_APPLICATION)
     target_link_libraries(test_textgrid PRIVATE phon-app phon_engine)
     add_test(NAME textgrid COMMAND test_textgrid ${CMAKE_CURRENT_SOURCE_DIR}/test/data)
 
+    # Plugin authoring: creation, checks, the ZIP archive and its installation, source folders (see
+    # tools/test_plugin_builder.cpp).
+    add_executable(test_plugin_builder tools/test_plugin_builder.cpp)
+    target_link_libraries(test_plugin_builder PRIVATE phon-app phon_engine)
+    add_test(NAME plugin_builder COMMAND test_plugin_builder)
+
     # The Markdown layer: parsing, canonical writing, escaping (see tools/test_markdown.cpp).
     add_executable(test_markdown tools/test_markdown.cpp)
     target_link_libraries(test_markdown PRIVATE phon_engine cmark_gfm)

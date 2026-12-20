@@ -52,6 +52,10 @@ public:
 	// are dropped, and the spacing of the blocks is set. The document is then unmodified, with no undo history.
 	void load(const QString &text);
 
+	// Show a Markdown document to read, with its tables and images (whose paths are relative to `folder`). The editor
+	// should be read-only: the document cannot be saved.
+	void display(const QString &text, const QString &folder);
+
 	// The note in Markdown.
 	QString saveMarkdown() const;
 
@@ -77,6 +81,14 @@ public:
 	// Remove the character formats of the selection (or of what is typed next). Links are kept.
 	void clearFormatting();
 
+	// The next match of `text`, or of the regular expression `text`, after the cursor `from`; a null cursor if there is
+	// none.
+	QTextCursor findText(const QString &text, bool regex, bool case_sensitive, const QTextCursor &from) const;
+
+	// Show the heading with this anchor, formed as on GitHub: the heading "Count empty labels" has the anchor
+	// "count-empty-labels". Returns false if there is none.
+	bool scrollToHeading(const QString &anchor);
+
 	// The address of the link at the cursor, or an empty string.
 	QString currentLink() const;
 
@@ -93,7 +105,7 @@ public:
 
 signals:
 
-	// A link was Ctrl+clicked.
+	// A link was Ctrl+clicked, or simply clicked if the editor is read-only.
 	void linkActivated(const QString &url);
 
 protected:
@@ -113,6 +125,11 @@ private:
 	// Fonts, colours and spacing of a whole document (a loaded note, or pasted text before it is inserted).
 	void normalize(QTextDocument *doc) const;
 
+	// Borders, colours and spacing of the tables of a displayed document.
+	void styleTables();
+
+	// What is common to load() and display(), once the document is filled.
+	void finishLoading();
 
 	// The side margins that place the column of text.
 	void updatePageMargins();

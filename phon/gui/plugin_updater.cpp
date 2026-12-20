@@ -395,7 +395,7 @@ void PluginUpdater::installFromGitHub(const QString &address)
 		inform(title, tr("%1 %2 has been installed.").arg(qstr(plugin->label()), qstr(plugin->version())));
 }
 
-void PluginUpdater::installFromZip(const QString &path)
+bool PluginUpdater::installFromZip(const QString &path, bool confirmed)
 {
 	auto title = tr("Install plugin");
 	PluginInstaller::Staged staged;
@@ -406,7 +406,7 @@ void PluginUpdater::installFromZip(const QString &path)
 	catch (std::exception &e)
 	{
 		fail(title, QString::fromUtf8(e.what()));
-		return;
+		return false;
 	}
 
 	auto &m = staged.manifest;
@@ -419,15 +419,20 @@ void PluginUpdater::installFromZip(const QString &path)
 		text += QStringLiteral("\n\n") + qstr(m.description);
 	if (existing)
 		text += QStringLiteral("\n\n") + tr("This replaces the installed version %1 (%2).").arg(qstr(existing->version()), qstr(existing->path()));
+	else if (auto folder = m_installer.target_path(m.id); filesystem::exists(folder))
+		text += QStringLiteral("\n\n") + tr("This replaces the plugin in the folder %1, which is not loaded.").arg(qstr(folder));
 	text += QStringLiteral("\n\n") + tr("A plugin runs scripts on your computer: install plugins from people you trust.");
-	if (!confirm(title, text))
+	if (!confirmed && !confirm(title, text))
 	{
 		m_installer.discard(staged);
-		return;
+		return false;
 	}
 
-	if (auto *plugin = installStaged(std::move(staged), existing, QString()))
-		inform(title, tr("%1 %2 has been installed.").arg(qstr(plugin->label()), qstr(plugin->version())));
+	auto *plugin = installStaged(std::move(staged), existing, QString(), true);
+	if (!plugin)
+		return false;
+	inform(title, tr("%1 %2 has been installed.").arg(qstr(plugin->label()), qstr(plugin->version())));
+	return true;
 }
 
 bool PluginUpdater::apply(const Update &update)
@@ -490,7 +495,8 @@ bool PluginUpdater::apply(const Update &update)
 	return installStaged(std::move(staged), existing, update.repo.url()) != nullptr;
 }
 
-Plugin *PluginUpdater::installStaged(PluginInstaller::Staged staged, Plugin *existing, const QString &source)
+Plugin *PluginUpdater::installStaged(PluginInstaller::Staged staged, Plugin *existing, const QString &source,
+                                     bool replace_unloaded)
 {
 	auto title = tr("Install plugin");
 	auto id = staged.manifest.id;
@@ -499,6 +505,9 @@ Plugin *PluginUpdater::installStaged(PluginInstaller::Staged staged, Plugin *exi
 	// A user plugin is replaced (and backed up); a system plugin is left in place, and the user's copy takes precedence
 	// over it from now on.
 	String replace = existing && m_installer.is_user_plugin(existing_path) ? existing_path : String();
+
+	if (!existing && replace_unloaded && filesystem::exists(m_installer.target_path(id)))
+		replace = m_installer.target_path(id);
 
 	if (existing)
 		m_manager.unload(existing);

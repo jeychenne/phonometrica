@@ -19,6 +19,7 @@
  *                                                                                                                     *
  ***********************************************************************************************************************/
 
+#include <phon/application/constants.hpp>
 #include <phon/application/plugin.hpp>
 #include <phon/error.hpp>
 #include <phon/runtime.hpp>
@@ -225,6 +226,10 @@ Plugin::Manifest Plugin::parse_manifest(const Variant &value, const String &fold
 			if (a.target.empty()) {
 				throw error("Error in plugin %: action \"%\" in description.phon has no \"target\" key", m.name, a.name);
 			}
+			if (auto ext = filesystem::ext(a.target, true); ext == ".html" || ext == ".htm") {
+				throw error("Error in plugin %: the page \"%\" of action \"%\" must be written in Markdown (.md)", m.name,
+				            a.target, a.name);
+			}
 			a.shortcut = string_field(action, "shortcut", m.name);
 			m.actions.push_back(std::move(a));
 		}
@@ -319,7 +324,12 @@ std::vector<ModuleRef> Plugin::context() const
 
 String Plugin::target_path(const Action &action) const
 {
-	return action.target.ends_with(".html") ? get_documentation_page(action.target) : get_script(action.target);
+	return is_page(action) ? get_documentation_page(action.target) : get_script(action.target);
+}
+
+bool Plugin::is_page(const Action &action)
+{
+	return filesystem::ext(action.target, true) == PHON_EXT_MARKDOWN;
 }
 
 String Plugin::get_documentation_directory() const
