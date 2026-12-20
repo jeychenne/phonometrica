@@ -89,7 +89,7 @@ Outliers
 Automatic measurements always contain errors, such as formants that were confused with each other. The command ``Transform > Metric column...`` calculates the distance between each value and
 the others, so that you can examine or exclude the most extreme ones:
 
-1. Choose the **metric** and the column or columns to which it applies.
+1. Choose the **metric** and the column to which it applies. The Euclidean and Mahalanobis distances apply to two or more columns.
 2. Under **Group by**, tick the categories within which the values must be compared. For formants, we recommend the speaker and the vowel: a high F2 is normal for [i] but suspicious for [u].
 3. If **Add filter** is ticked, the rows whose distance is above the threshold are hidden.
 

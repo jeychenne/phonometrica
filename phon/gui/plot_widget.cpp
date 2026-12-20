@@ -22,6 +22,7 @@
 #include <array>
 #include <cmath>
 #include <algorithm>
+#include <functional>
 #include <map>
 #include <QMouseEvent>
 #include <QToolTip>
@@ -102,6 +103,70 @@ static double nice_tick(double range)
 static QString tick_number(double v, double spacing)
 {
 	return QString::number(std::abs(v) < spacing * 1e-9 ? 0.0 : v, 'g', 4);
+}
+
+// Labels drawn one after the other along an axis. A label that would touch the last one drawn is left out.
+struct LabelRow
+{
+	double from = 0, to = 0;
+	bool any = false;
+
+	bool place(double a, double b)
+	{
+		if (any && a < to && b > from) return false;
+		from = a; to = b; any = true;
+		return true;
+	}
+	// A label of width w centred on x, at least 4 pixels from the last one.
+	bool placeX(double x, int w) { return place(x - w / 2.0 - 2, x + w / 2.0 + 2); }
+	// A number centred on y: the digits of the 11-pixel font are 8 pixels high.
+	bool placeY(double y) { return place(y - 5.5, y + 5.5); }
+};
+
+// Width of the widest tick label of an axis, whose ticks go from lo to hi.
+static int tick_label_width(double lo, double hi, const QFontMetrics &fm, int digits = 4)
+{
+	if (!std::isfinite(lo) || !std::isfinite(hi) || hi <= lo) return fm.horizontalAdvance(QStringLiteral("-0.0000"));
+	const double tick = nice_tick(hi - lo);
+	int width = 0;
+	for (double v = std::ceil(lo / tick) * tick; v <= hi; v += tick)
+	{
+		double r = std::round(v / tick) * tick;
+		width = std::max(width, fm.horizontalAdvance(QString::number(r, 'g', digits)));
+	}
+	return width;
+}
+
+// One tick in how many has a label, so that the labels do not touch: their spacing and the room that each needs are in
+// pixels.
+static int label_every(double spacing, double needed)
+{
+	for (int every : { 1, 2, 5, 10 })
+		if (spacing * every >= needed) return every;
+	return 20;
+}
+
+// The names of categories under an axis, each centred on its slot, between min_x and max_x. If some of them would
+// touch, the names that are wider than a slot are shortened.
+static void draw_category_labels(QPainter &p, const QFontMetrics &fm, const std::vector<QString> &labels,
+                                 const std::function<double(int)> &centre, double slot, int baseline,
+                                 double min_x, double max_x)
+{
+	bool touch = false;
+	double last = min_x;
+	for (int i = 0; i < (int) labels.size() && !touch; i++)
+	{
+		const double half = fm.horizontalAdvance(labels[i]) / 2.0;
+		touch = centre(i) - half < last || centre(i) + half > max_x;
+		last = centre(i) + half + 4;
+	}
+	LabelRow row;
+	for (int i = 0; i < (int) labels.size(); i++)
+	{
+		const QString text = touch ? fm.elidedText(labels[i], Qt::ElideRight, std::max(0, int(slot) - 4)) : labels[i];
+		const int w = fm.horizontalAdvance(text);
+		if (!text.isEmpty() && row.placeX(centre(i), w - 2)) p.drawText(int(centre(i)) - w / 2, baseline, text);
+	}
 }
 
 static void axis_range(const std::vector<double> &vals, double &lo, double &hi)
@@ -1423,6 +1488,12 @@ void PlotWidget::setFacetEffectsShared(std::vector<QString> level_labels,
 }
 
 
+void PlotWidget::setFacetBoxCategories(std::vector<QString> categories)
+{
+	m_facet_box_categories = std::move(categories);
+}
+
+
 void PlotWidget::showMessage(const QString &text)
 {
 	clear();
@@ -1481,6 +1552,7 @@ void PlotWidget::clear()
 	m_facet_cells.clear();
 	m_facet_hist_group_labels.clear();
 	m_facet_box_secondary_labels.clear();
+	m_facet_box_categories.clear();
 	m_facet_bar_group_labels.clear();
 	m_facet_color_labels.clear();
 	m_facet_style_labels.clear();
@@ -1991,13 +2063,14 @@ void PlotWidget::renderScatter(QPainter &p, int left, int top, int pw, int ph,
 	}
 
 	p.setPen(QPen(pal().axis, 1));
+	const int x_every = label_every(std::abs(dataToX(xtick) - dataToX(0)), tick_label_width(xlo, xhi, fm) + 4);
 	for (double v = x0; v <= xhi; v += xtick) {
 		double x = dataToX(v);
 		if (x < left - 2 || x > right + 2) continue;
 		p.drawLine(QPointF(x, bottom), QPointF(x, bottom + 4));
 		QString label = tick_number(v, xtick);
 		int lw = fm.horizontalAdvance(label);
-		p.drawText(int(x) - lw / 2, bottom + 4 + fm.ascent() + 2, label);
+		if (std::lround(v / xtick) % x_every == 0) p.drawText(int(x) - lw / 2, bottom + 4 + fm.ascent() + 2, label);
 	}
 	{ int tw = fm.horizontalAdvance(m_x_label); p.drawText(left + (pw - tw) / 2, bottom + MARGIN_BOTTOM - 4, m_x_label); }
 
@@ -2026,13 +2099,14 @@ void PlotWidget::renderScatter(QPainter &p, int left, int top, int pw, int ph,
 	}
 
 	p.setPen(QPen(pal().axis, 1));
+	LabelRow y_labels;
 	for (double v : y_tick_values) {
 		double y = dataToY(v);
 		if (y < top - 2 || y > bottom + 2) continue;
 		p.drawLine(QPointF(left - 4, y), QPointF(left, y));
 		QString label = QString::number(v, 'g', 4);
 		int lw = fm.horizontalAdvance(label);
-		p.drawText(left - 6 - lw, int(y) + fm.ascent() / 2 - 1, label);
+		if (y_labels.placeY(y)) p.drawText(left - 6 - lw, int(y) + fm.ascent() / 2 - 1, label);
 	}
 	{ p.save(); p.translate(14, top + ph / 2); p.rotate(-90);
 	  int tw = fm.horizontalAdvance(m_y_label); p.drawText(-tw / 2, 0, m_y_label); p.restore(); }
@@ -2251,13 +2325,14 @@ void PlotWidget::renderGroupedScatter(QPainter &p, int left, int top, int pw, in
 	}
 
 	p.setPen(QPen(pal().axis, 1));
+	const int x_every = label_every(std::abs(dataToX(xtick) - dataToX(0)), tick_label_width(xlo, xhi, fm) + 4);
 	for (double v = x0; v <= xhi; v += xtick) {
 		double x = dataToX(v);
 		if (x < left - 2 || x > right + 2) continue;
 		p.drawLine(QPointF(x, bottom), QPointF(x, bottom + 4));
 		QString label = tick_number(v, xtick);
 		int lw = fm.horizontalAdvance(label);
-		p.drawText(int(x) - lw / 2, bottom + 4 + fm.ascent() + 2, label);
+		if (std::lround(v / xtick) % x_every == 0) p.drawText(int(x) - lw / 2, bottom + 4 + fm.ascent() + 2, label);
 	}
 	{ int tw = fm.horizontalAdvance(m_x_label);
 	  p.drawText(left + (pw - tw) / 2, bottom + MARGIN_BOTTOM - 4, m_x_label); }
@@ -2274,13 +2349,14 @@ void PlotWidget::renderGroupedScatter(QPainter &p, int left, int top, int pw, in
 	}
 
 	p.setPen(QPen(pal().axis, 1));
+	LabelRow y_labels;
 	for (double v = y0; v <= yhi; v += ytick) {
 		double y = dataToY(v);
 		if (y < top - 2 || y > bottom + 2) continue;
 		p.drawLine(QPointF(left - 4, y), QPointF(left, y));
 		QString label = tick_number(v, ytick);
 		int lw = fm.horizontalAdvance(label);
-		p.drawText(left - 6 - lw, int(y) + fm.ascent() / 2 - 1, label);
+		if (y_labels.placeY(y)) p.drawText(left - 6 - lw, int(y) + fm.ascent() / 2 - 1, label);
 	}
 	{ p.save(); p.translate(14, top + ph / 2); p.rotate(-90);
 	  int tw = fm.horizontalAdvance(m_y_label);
@@ -2678,6 +2754,15 @@ void PlotWidget::renderBoxPlot(QPainter &p, int left, int top, int pw, int ph)
 			cluster_order.push_back(pk);
 		cluster_members[pk].push_back(i);
 	}
+	// In a faceted plot, every panel has the same categories in the same order, with an empty place for those that it
+	// lacks, as in a bar chart.
+	if (m_facet_render_active && !m_facet_box_categories.empty())
+		cluster_order = m_facet_box_categories;
+	// The boxes of a cluster follow the order of the legend.
+	for (auto &item : cluster_members)
+		std::stable_sort(item.second.begin(), item.second.end(), [this](int a, int b) {
+			return m_boxes[a].secondary_index < m_boxes[b].secondary_index;
+		});
 	int nclusters = (int)cluster_order.size();
 	if (nclusters == 0) return;
 
@@ -2727,13 +2812,14 @@ void PlotWidget::renderBoxPlot(QPainter &p, int left, int top, int pw, int ph)
 	}
 
 	p.setPen(QPen(pal().axis, 1));
+	LabelRow y_labels;
 	for (double v = y0; v <= yhi; v += ytick) {
 		double y = dataToY(v);
 		if (y < top - 2 || y > bottom + 2) continue;
 		p.drawLine(QPointF(left - 4, y), QPointF(left, y));
 		QString label = tick_number(v, ytick);
 		int lw = fm.horizontalAdvance(label);
-		p.drawText(left - 6 - lw, int(y) + fm.ascent() / 2 - 1, label);
+		if (y_labels.placeY(y)) p.drawText(left - 6 - lw, int(y) + fm.ascent() / 2 - 1, label);
 	}
 	{ p.save(); p.translate(14, top + ph / 2); p.rotate(-90);
 	  int tw = fm.horizontalAdvance(m_y_label); p.drawText(-tw / 2, 0, m_y_label); p.restore(); }
@@ -2959,19 +3045,14 @@ void PlotWidget::renderBoxPlot(QPainter &p, int left, int top, int pw, int ph)
 				p.drawPolygon(diamond);
 			}
 		}
-
-		// Cluster label (below x-axis) — one label per primary, centered on
-		// the cluster.
-		p.setClipping(false);
-		p.setPen(QPen(pal().axis, 1));
-		double cx_cluster = left + cluster_width * (c + 0.5);
-		const QString &cluster_lbl = cluster_order[c];
-		int lw = fm.horizontalAdvance(cluster_lbl);
-		p.drawText(int(cx_cluster) - lw / 2, bottom + 4 + fm.ascent() + 2, cluster_lbl);
-		p.setClipRect(left, top, pw, ph);
 	}
 
 	p.setClipping(false);
+
+	// One label per cluster, centred under it.
+	p.setPen(QPen(pal().axis, 1));
+	draw_category_labels(p, fm, cluster_order, [&](int c) { return left + cluster_width * (c + 0.5); }, cluster_width,
+	                     bottom + 4 + fm.ascent() + 2, left - m_category_label_margin, left + pw + m_category_label_margin);
 
 	// Legend for the secondary grouping (when active).
 	if (has_secondary && !m_facet_render_active)
@@ -3099,13 +3180,14 @@ void PlotWidget::renderHistogram(QPainter &p, int left, int top, int pw, int ph)
 	}
 
 	p.setPen(QPen(pal().axis, 1));
+	const int x_every = label_every(std::abs(dataToX(xtick) - dataToX(0)), tick_label_width(xlo, xhi, fm) + 4);
 	for (double v = x0; v <= xhi; v += xtick) {
 		double x = dataToX(v);
 		if (x < left - 2 || x > left + pw + 2) continue;
 		p.drawLine(QPointF(x, bottom), QPointF(x, bottom + 4));
 		QString label = tick_number(v, xtick);
 		int lw = fm.horizontalAdvance(label);
-		p.drawText(int(x) - lw / 2, bottom + 4 + fm.ascent() + 2, label);
+		if (std::lround(v / xtick) % x_every == 0) p.drawText(int(x) - lw / 2, bottom + 4 + fm.ascent() + 2, label);
 	}
 	{ int tw = fm.horizontalAdvance(m_x_label); p.drawText(left + (pw - tw) / 2, bottom + MARGIN_BOTTOM - 4, m_x_label); }
 
@@ -3119,6 +3201,7 @@ void PlotWidget::renderHistogram(QPainter &p, int left, int top, int pw, int ph)
 	}
 
 	p.setPen(QPen(pal().axis, 1));
+	LabelRow y_labels;
 	for (double v = 0; v <= yhi; v += ytick_val) {
 		double y = dataToY(v);
 		if (y < top - 2 || y > bottom + 2) continue;
@@ -3127,7 +3210,7 @@ void PlotWidget::renderHistogram(QPainter &p, int left, int top, int pw, int ph)
 		double r = std::round(v / ytick_val) * ytick_val;
 		QString label = bars ? QString::number((int)std::lround(v)) : QString::number(r, 'g', 4);
 		int lw = fm.horizontalAdvance(label);
-		p.drawText(left - 6 - lw, int(y) + fm.ascent() / 2 - 1, label);
+		if (y_labels.placeY(y)) p.drawText(left - 6 - lw, int(y) + fm.ascent() / 2 - 1, label);
 	}
 	{ p.save(); p.translate(14, top + ph / 2); p.rotate(-90);
 	  int tw = fm.horizontalAdvance(m_y_label); p.drawText(-tw / 2, 0, m_y_label); p.restore(); }
@@ -3404,13 +3487,14 @@ void PlotWidget::renderBarChart(QPainter &p, int left, int top, int pw, int ph)
 	}
 
 	p.setPen(QPen(pal().axis, 1));
+	LabelRow y_labels;
 	for (double v = y0; v <= yhi + ytick_val * 1e-9; v += ytick_val) {
 		double y = dataToY(v);
 		if (y < top - 2 || y > bottom + 2) continue;
 		p.drawLine(QPointF(left - 4, y), QPointF(left, y));
 		QString label = tick_label(v);
 		int lw = fm.horizontalAdvance(label);
-		p.drawText(left - 6 - lw, int(y) + fm.ascent() / 2 - 1, label);
+		if (y_labels.placeY(y)) p.drawText(left - 6 - lw, int(y) + fm.ascent() / 2 - 1, label);
 	}
 	{ p.save(); p.translate(14, top + ph / 2); p.rotate(-90);
 	  int tw = fm.horizontalAdvance(m_y_label); p.drawText(-tw / 2, 0, m_y_label); p.restore(); }
@@ -3526,12 +3610,8 @@ void PlotWidget::renderBarChart(QPainter &p, int left, int top, int pw, int ph)
 
 	// Category labels below x-axis
 	p.setPen(QPen(pal().axis, 1));
-	for (int i = 0; i < nbars; i++)
-	{
-		double cx = left + bar_area * (i + 0.5);
-		int lw = fm.horizontalAdvance(m_bar_labels[i]);
-		p.drawText(int(cx) - lw / 2, bottom + 4 + fm.ascent() + 2, m_bar_labels[i]);
-	}
+	draw_category_labels(p, fm, m_bar_labels, [&](int i) { return left + bar_area * (i + 0.5); }, bar_area,
+	                     bottom + 4 + fm.ascent() + 2, left - m_category_label_margin, left + pw + m_category_label_margin);
 
 	// Legend for the grouped layout, to the right of the plot.
 	if (outer_legend)
@@ -3615,6 +3695,21 @@ void PlotWidget::renderHeatmap(QPainter &p, int left, int top, int pw, int ph)
 	if (grid_w <= 0 || grid_h <= 0) return;
 
 	double cw = (double)grid_w / ncols;
+	// Column labels are rotated if any of them overflows its column.
+	int x_label_w = 0;
+	for (const auto &lbl : m_heatmap_x_labels)
+		x_label_w = std::max(x_label_w, fm.horizontalAdvance(lbl));
+	const bool need_rotate = x_label_w > cw - 4;
+	// In a faceted plot, rotated labels must stay above the next panel: they take at most half of this one.
+	int x_label_max = x_label_w;
+	if (need_rotate && m_facet_render_active)
+	{
+		const double diagonal = std::sqrt(0.5);
+		const int room = std::min(int(std::ceil((x_label_w + fm.height()) * diagonal)) + 4, ph / 2);
+		x_label_max = std::max(0, int((room - 4) / diagonal) - fm.height());
+		grid_bottom = bottom - std::max(x_tick_h, room);
+		grid_h = grid_bottom - grid_top;
+	}
 	double rh = (double)grid_h / nrows;
 
 	// Single-hue gradient: lerp from white toward GRADIENT_END, intensity
@@ -3673,8 +3768,10 @@ void PlotWidget::renderHeatmap(QPainter &p, int left, int top, int pw, int ph)
 
 	// Y labels (row labels): right-aligned just to the left of the grid.
 	p.setPen(pal().axis);
+	LabelRow row_labels;
 	for (int r = 0; r < nrows; r++)
 	{
+		if (!row_labels.placeY(grid_top + r * rh + rh / 2.0)) continue;
 		QString lbl = m_heatmap_y_labels[r];
 		int tw = fm.horizontalAdvance(lbl);
 		double cy = grid_top + r * rh + rh / 2.0 + fm.ascent() / 2.0 - 1;
@@ -3688,16 +3785,14 @@ void PlotWidget::renderHeatmap(QPainter &p, int left, int top, int pw, int ph)
 		}
 	}
 
-	// X labels (column labels): centred under each column, rotated if
-	// any label overflows its column. Rotation is all-or-nothing across
-	// the row so the ticks line up visually.
-	bool need_rotate = false;
-	for (const auto &lbl : m_heatmap_x_labels) {
-		if (fm.horizontalAdvance(lbl) > cw - 4) { need_rotate = true; break; }
-	}
+	// X labels (column labels): centred under each column, or rotated.
+	// Rotation is all-or-nothing across the row so the ticks line up visually.
+	LabelRow column_labels;
 	for (int c = 0; c < ncols; c++)
 	{
-		QString lbl = m_heatmap_x_labels[c];
+		QString lbl = fm.elidedText(m_heatmap_x_labels[c], Qt::ElideRight, x_label_max);
+		// Rotated labels are as far apart as their columns: leave out those that would touch.
+		if (need_rotate && !column_labels.place(c * cw, c * cw + fm.ascent() * 1.42)) continue;
 		int tw = fm.horizontalAdvance(lbl);
 		double cx = grid_left + c * cw + cw / 2.0;
 		if (need_rotate) {
@@ -3828,13 +3923,14 @@ void PlotWidget::renderLinePlot(QPainter &p, int left, int top, int pw, int ph)
 	}
 
 	p.setPen(QPen(pal().axis, 1));
+	const int x_every = label_every(std::abs(dataToX(xtick) - dataToX(0)), tick_label_width(xlo, xhi, fm) + 4);
 	for (double v = x0; v <= xhi; v += xtick) {
 		double x = dataToX(v);
 		if (x < left - 2 || x > right + 2) continue;
 		p.drawLine(QPointF(x, bottom), QPointF(x, bottom + 4));
 		QString label = tick_number(v, xtick);
 		int lw = fm.horizontalAdvance(label);
-		p.drawText(int(x) - lw / 2, bottom + 4 + fm.ascent() + 2, label);
+		if (std::lround(v / xtick) % x_every == 0) p.drawText(int(x) - lw / 2, bottom + 4 + fm.ascent() + 2, label);
 	}
 	{ int tw = fm.horizontalAdvance(m_x_label); p.drawText(left + (pw - tw) / 2, bottom + MARGIN_BOTTOM - 4, m_x_label); }
 
@@ -3850,13 +3946,14 @@ void PlotWidget::renderLinePlot(QPainter &p, int left, int top, int pw, int ph)
 	}
 
 	p.setPen(QPen(pal().axis, 1));
+	LabelRow y_labels;
 	for (double v = y0; v <= yhi; v += ytick) {
 		double y = dataToY(v);
 		if (y < top - 2 || y > bottom + 2) continue;
 		p.drawLine(QPointF(left - 4, y), QPointF(left, y));
 		QString label = tick_number(v, ytick);
 		int lw = fm.horizontalAdvance(label);
-		p.drawText(left - 6 - lw, int(y) + fm.ascent() / 2 - 1, label);
+		if (y_labels.placeY(y)) p.drawText(left - 6 - lw, int(y) + fm.ascent() / 2 - 1, label);
 	}
 	{ p.save(); p.translate(14, top + ph / 2); p.rotate(-90);
 	  int tw = fm.horizontalAdvance(m_y_label); p.drawText(-tw / 2, 0, m_y_label); p.restore(); }
@@ -4084,24 +4181,26 @@ void PlotWidget::renderPpcDiscrete(QPainter &p, int left, int top, int pw, int p
 		if (npts > 25) step = 5;
 		else if (npts > 12) step = 2;
 
+		LabelRow x_labels;
 		for (int k = 0; k < npts; k += step) {
 			double x = dataToX(m_ppc_points[(size_t) k].x);
 			if (x < left - 2 || x > right + 2) continue;
 			p.drawLine(QPointF(x, bottom), QPointF(x, bottom + 4));
 			QString label = QString::number(m_ppc_points[(size_t) k].x, 'f', 0);
 			int lw = fm.horizontalAdvance(label);
-			p.drawText(int(x) - lw / 2, bottom + 4 + fm.ascent() + 2, label);
+			if (x_labels.placeX(x, lw)) p.drawText(int(x) - lw / 2, bottom + 4 + fm.ascent() + 2, label);
 		}
 	}
 	else
 	{
+		LabelRow x_labels;
 		for (auto &pt : m_ppc_points) {
 			double x = dataToX(pt.x);
 			if (x < left - 2 || x > right + 2) continue;
 			p.drawLine(QPointF(x, bottom), QPointF(x, bottom + 4));
 			QString label = QString::number((int)std::lround(pt.x));
 			int lw = fm.horizontalAdvance(label);
-			p.drawText(int(x) - lw / 2, bottom + 4 + fm.ascent() + 2, label);
+			if (x_labels.placeX(x, lw)) p.drawText(int(x) - lw / 2, bottom + 4 + fm.ascent() + 2, label);
 		}
 	}
 	{ int tw = fm.horizontalAdvance(m_x_label); p.drawText(left + (pw - tw) / 2, bottom + MARGIN_BOTTOM - 4, m_x_label); }
@@ -4118,13 +4217,14 @@ void PlotWidget::renderPpcDiscrete(QPainter &p, int left, int top, int pw, int p
 	}
 
 	p.setPen(QPen(pal().axis, 1));
+	LabelRow y_labels;
 	for (double v = y0; v <= yhi; v += ytick) {
 		double y = dataToY(v);
 		if (y < top - 2 || y > bottom + 2) continue;
 		p.drawLine(QPointF(left - 4, y), QPointF(left, y));
 		QString label = tick_number(v, ytick);
 		int lw = fm.horizontalAdvance(label);
-		p.drawText(left - 6 - lw, int(y) + fm.ascent() / 2 - 1, label);
+		if (y_labels.placeY(y)) p.drawText(left - 6 - lw, int(y) + fm.ascent() / 2 - 1, label);
 	}
 	{ p.save(); p.translate(14, top + ph / 2); p.rotate(-90);
 	  int tw = fm.horizontalAdvance(m_y_label); p.drawText(-tw / 2, 0, m_y_label); p.restore(); }
@@ -4450,10 +4550,9 @@ void PlotWidget::renderEffectsPlot(QPainter &p, int left, int top, int pw, int p
 			double x = dataToX((double) i);
 			p.setPen(QPen(pal().axis, 1));
 			p.drawLine(QPointF(x, bottom), QPointF(x, bottom + 4));
-			const QString &lbl = m_eff_level_labels[i];
-			int lw = fm.horizontalAdvance(lbl);
-			p.drawText(int(x) - lw / 2, bottom + 4 + fm.ascent() + 2, lbl);
 		}
+		draw_category_labels(p, fm, m_eff_level_labels, [&](int i) { return dataToX(i); }, dataToX(1) - dataToX(0),
+		                     bottom + 4 + fm.ascent() + 2, left - m_category_label_margin, right + m_category_label_margin);
 	}
 	else
 	{
@@ -4466,13 +4565,14 @@ void PlotWidget::renderEffectsPlot(QPainter &p, int left, int top, int pw, int p
 				p.drawLine(QPointF(x, top), QPointF(x, bottom));
 		}
 		p.setPen(QPen(pal().axis, 1));
+		const int x_every = label_every(std::abs(dataToX(xtick) - dataToX(0)), tick_label_width(xlo, xhi, fm) + 4);
 		for (double v = x0; v <= xhi; v += xtick) {
 			double x = dataToX(v);
 			if (x < left - 2 || x > right + 2) continue;
 			p.drawLine(QPointF(x, bottom), QPointF(x, bottom + 4));
 			QString label = tick_number(v, xtick);
 			int lw = fm.horizontalAdvance(label);
-			p.drawText(int(x) - lw / 2, bottom + 4 + fm.ascent() + 2, label);
+			if (std::lround(v / xtick) % x_every == 0) p.drawText(int(x) - lw / 2, bottom + 4 + fm.ascent() + 2, label);
 		}
 	}
 	{
@@ -4490,13 +4590,14 @@ void PlotWidget::renderEffectsPlot(QPainter &p, int left, int top, int pw, int p
 			p.drawLine(QPointF(left, y), QPointF(right, y));
 	}
 	p.setPen(QPen(pal().axis, 1));
+	LabelRow y_labels;
 	for (double v = y0; v <= yhi; v += ytick) {
 		double y = dataToY(v);
 		if (y < top - 2 || y > bottom + 2) continue;
 		p.drawLine(QPointF(left - 4, y), QPointF(left, y));
 		QString label = tick_number(v, ytick);
 		int lw = fm.horizontalAdvance(label);
-		p.drawText(left - 6 - lw, int(y) + fm.ascent() / 2 - 1, label);
+		if (y_labels.placeY(y)) p.drawText(left - 6 - lw, int(y) + fm.ascent() / 2 - 1, label);
 	}
 	{
 		p.save(); p.translate(14, top + ph / 2); p.rotate(-90);
@@ -4853,19 +4954,12 @@ void PlotWidget::renderFacetGrid(QPainter &p, int left, int top, int pw, int ph)
 	int ncols = 1, nrows = 1;
 	facet_layout(n, ncols, nrows, m_facet_ncols_override);
 
-	// Reserve space for the outer title (top), shared X label (bottom), and
-	// shared rotated Y label (left). Panels share these so they aren't drawn
-	// per-cell. The legend (if any) lives in the top-right corner of the
-	// grid area and is drawn last.
+	// The title and the axis labels are shared by the panels and drawn once, in the margins of the plot, where a plot
+	// with one panel has them. The legend (if any) lives in the top-right corner of the grid area and is drawn last.
 	QFont font;
 	font.setPixelSize(11);
 	p.setFont(font);
 	QFontMetrics fm(font);
-
-	const int OUTER_TITLE_H   = 22;  // global title strip
-	const int X_LABEL_H       = 18;  // shared X-axis label strip
-	const int Y_LABEL_W       = 18;  // shared Y-axis label strip
-	const int FACET_PANEL_GAP = 22;  // vertical gap between facet rows
 
 	// Compute the legend strip width upfront so the panel grid can be shrunk
 	// to make room — otherwise the legend overlaps the rightmost panels.
@@ -4917,46 +5011,32 @@ void PlotWidget::renderFacetGrid(QPainter &p, int left, int top, int pw, int ph)
 		p.setFont(tf);
 		p.setPen(QPen(pal().axis, 1));
 		QFontMetrics tfm(tf);
-		int tw = tfm.horizontalAdvance(m_title);
-		// Center over the panel grid (which excludes the legend strip), not
-		// over the full widget — keeps the title visually attached to its data.
-		int title_box_w = pw - LEGEND_STRIP_W;
-		p.drawText(left + (title_box_w - tw) / 2, top + tfm.ascent(), m_title);
+		// Centred over the panels rather than over the panels and the legend, but always within the plot.
+		const int x_min = left - MARGIN_LEFT + 4, x_max = left + pw + MARGIN_RIGHT - 4;
+		const QString title = tfm.elidedText(m_title, Qt::ElideRight, x_max - x_min);
+		const int tw = tfm.horizontalAdvance(title);
+		const int x = left + (pw - LEGEND_STRIP_W - tw) / 2;
+		p.drawText(std::max(x_min, std::min(x, x_max - tw)), top - 4, title);
 		p.setFont(font);
 	}
 
-	// Shared X-axis label, drawn at the bottom of the grid area.
+	// Shared axis labels.
 	p.setPen(QPen(pal().axis, 1));
 	if (!m_x_label.isEmpty())
 	{
 		int tw = fm.horizontalAdvance(m_x_label);
 		int label_box_w = pw - LEGEND_STRIP_W;
-		p.drawText(left + (label_box_w - tw) / 2, top + ph - 4, m_x_label);
+		p.drawText(left + (label_box_w - tw) / 2, top + ph + MARGIN_BOTTOM - 4, m_x_label);
 	}
 	if (!m_y_label.isEmpty())
 	{
 		p.save();
-		p.translate(left + 4, top + (ph) / 2);
+		p.translate(left - MARGIN_LEFT + 14, top + ph / 2);
 		p.rotate(-90);
 		int tw = fm.horizontalAdvance(m_y_label);
-		p.drawText(-tw / 2, fm.ascent(), m_y_label);
+		p.drawText(-tw / 2, 0, m_y_label);
 		p.restore();
 	}
-
-	// Grid area (inside the reserved strips). The right edge is pulled
-	// inward by LEGEND_STRIP_W so the legend lives in its own column.
-	int grid_left = left + Y_LABEL_W;
-	int grid_top  = top + OUTER_TITLE_H;
-	int grid_w    = pw - Y_LABEL_W - LEGEND_STRIP_W;
-	int grid_h    = ph - OUTER_TITLE_H - X_LABEL_H;
-	if (grid_w <= 0 || grid_h <= 0) return;
-
-	// Panel dimensions. Panels are evenly spaced with a small gap between
-	// rows; columns share their left/right edges.
-	double cell_w = (double)grid_w / ncols;
-	double cell_h = (double)(grid_h - (nrows - 1) * (FACET_PANEL_GAP - 6))
-	                / nrows;
-	if (cell_h < 60) cell_h = 60;
 
 	// Save state we'll mutate during the inner pass.
 	QString saved_x_label = m_x_label;
@@ -5038,6 +5118,31 @@ void PlotWidget::renderFacetGrid(QPainter &p, int left, int top, int pw, int ph)
 		m_forced_yrange.reset();
 	}
 
+	// Layout of the panels. Each has its title above it and its tick labels outside its frame: under it, and on its
+	// left, where those of the first column have the margin of the plot. The gaps between the panels make room for them.
+	const int PANEL_HEADER_H = 18;
+	const bool heatmap = (m_facet_inner_mode == FacetInnerMode::Heatmap);   // its labels are inside the panel
+	int tick_h = 4, col_gap = 8, lead = 0;
+	if (!heatmap)
+	{
+		const bool counts = (m_facet_inner_mode == FacetInnerMode::BarChart
+		                     || (m_facet_inner_mode == FacetInnerMode::Histogram && m_hist_bars));
+		const int y_w = 6 + (m_forced_yrange ? tick_label_width(m_forced_yrange->first, m_forced_yrange->second, fm, counts ? 6 : 4)
+		                                     : tick_label_width(0, 0, fm));
+		tick_h = 6 + fm.height();
+		col_gap = y_w + 8;
+		// The label of the last tick of a panel may stick out as much as the first one of the next panel.
+		const bool categories = (m_facet_inner_mode == FacetInnerMode::BoxPlot || m_facet_inner_mode == FacetInnerMode::BarChart
+		                         || (m_facet_inner_mode == FacetInnerMode::EffectsPlot && !m_facet_eff_level_labels.empty()));
+		if (!categories)
+			col_gap = std::max(col_gap, 6 + (m_forced_xrange ? tick_label_width(m_forced_xrange->first, m_forced_xrange->second, fm)
+			                                                 : tick_label_width(0, 0, fm)));
+		lead = std::max(0, y_w + 14 + fm.descent() + 2 - MARGIN_LEFT);
+	}
+	m_category_label_margin = col_gap / 2.0 - 2;
+	const double panel_w = std::max(10.0, double(pw - LEGEND_STRIP_W - lead - (ncols - 1) * col_gap) / ncols);
+	const double panel_h = std::max(10.0, double(ph - nrows * PANEL_HEADER_H - (nrows - 1) * tick_h) / nrows);
+
 	m_facet_render_active = true;
 
 	// Inner-pass: for each cell, move data into the matching member fields,
@@ -5049,16 +5154,10 @@ void PlotWidget::renderFacetGrid(QPainter &p, int left, int top, int pw, int ph)
 		int row = i / ncols;
 		int col = i % ncols;
 
-		int cell_left = grid_left + (int)std::round(col * cell_w);
-		int cell_top  = grid_top  + (int)std::round(row * (cell_h + (FACET_PANEL_GAP - 6)));
-		int cell_pw   = (int)std::round(cell_w);
-		int cell_ph   = (int)std::round(cell_h);
-		// Reserve a little margin inside each cell for the panel header
-		// (the facet level text drawn by renderTitle).
-		const int PANEL_HEADER_H = 18;
-		int inner_top = cell_top + PANEL_HEADER_H;
-		int inner_ph  = cell_ph - PANEL_HEADER_H;
-		if (inner_ph < 40) inner_ph = 40;
+		int cell_left = left + lead + (int)std::round(col * (panel_w + col_gap));
+		int cell_pw   = (int)std::round(panel_w);
+		int inner_top = top + PANEL_HEADER_H + (int)std::round(row * (panel_h + PANEL_HEADER_H + tick_h));
+		int inner_ph  = (int)std::round(panel_h);
 
 		m_facet_panel_title = cell.label;
 
@@ -5076,7 +5175,7 @@ void PlotWidget::renderFacetGrid(QPainter &p, int left, int top, int pw, int ph)
 			std::swap(m_density_curves, cell.density_curves);
 			bool saved_show_density = m_show_density;
 			m_show_density = !m_density_curves.empty();
-			renderHistogram(p, cell_left + 2, inner_top, cell_pw - 4, inner_ph);
+			renderHistogram(p, cell_left, inner_top, cell_pw, inner_ph);
 			m_show_density = saved_show_density;
 			std::swap(m_density_curves, cell.density_curves);
 			std::swap(m_hist_group_labels, m_facet_hist_group_labels);
@@ -5087,7 +5186,7 @@ void PlotWidget::renderFacetGrid(QPainter &p, int left, int top, int pw, int ph)
 		{
 			std::swap(m_boxes, cell.boxes);
 			std::swap(m_box_secondary_labels, m_facet_box_secondary_labels);
-			renderBoxPlot(p, cell_left + 2, inner_top, cell_pw - 4, inner_ph);
+			renderBoxPlot(p, cell_left, inner_top, cell_pw, inner_ph);
 			std::swap(m_box_secondary_labels, m_facet_box_secondary_labels);
 			std::swap(m_boxes, cell.boxes);
 			break;
@@ -5107,7 +5206,7 @@ void PlotWidget::renderFacetGrid(QPainter &p, int left, int top, int pw, int ph)
 			m_reg_slope = cell.reg_slope;
 			m_reg_r2 = cell.reg_r2;
 			m_use_labels = !m_point_labels.empty();
-			renderScatter(p, cell_left + 2, inner_top, cell_pw - 4, inner_ph, 0, 0, 0, 0);
+			renderScatter(p, cell_left, inner_top, cell_pw, inner_ph, 0, 0, 0, 0);
 			std::swap(m_loess_single_done, cell.loess_done);
 			std::swap(m_loess_single, cell.loess);
 			std::swap(m_source_rows, cell.source_rows);
@@ -5125,7 +5224,7 @@ void PlotWidget::renderFacetGrid(QPainter &p, int left, int top, int pw, int ph)
 			std::swap(m_style_labels, m_facet_style_labels);
 			m_reverse_x = saved_reverse_x;
 			m_reverse_y = saved_reverse_y;
-			renderGroupedScatter(p, cell_left + 2, inner_top, cell_pw - 4, inner_ph);
+			renderGroupedScatter(p, cell_left, inner_top, cell_pw, inner_ph);
 			std::swap(m_style_labels, m_facet_style_labels);
 			std::swap(m_color_labels, m_facet_color_labels);
 			std::swap(m_group_data, cell.group_data);
@@ -5140,7 +5239,7 @@ void PlotWidget::renderFacetGrid(QPainter &p, int left, int top, int pw, int ph)
 			std::swap(m_bar_err_lo, cell.bar_err_lo);
 			std::swap(m_bar_err_hi, cell.bar_err_hi);
 			std::swap(m_bar_group_labels, m_facet_bar_group_labels);
-			renderBarChart(p, cell_left + 2, inner_top, cell_pw - 4, inner_ph);
+			renderBarChart(p, cell_left, inner_top, cell_pw, inner_ph);
 			std::swap(m_bar_group_labels, m_facet_bar_group_labels);
 			std::swap(m_bar_err_hi, cell.bar_err_hi);
 			std::swap(m_bar_err_lo, cell.bar_err_lo);
@@ -5161,7 +5260,7 @@ void PlotWidget::renderFacetGrid(QPainter &p, int left, int top, int pw, int ph)
 			std::swap(m_heatmap_counts, cell.heatmap_counts);
 			std::swap(m_heatmap_x_labels, m_facet_heatmap_x_labels);
 			std::swap(m_heatmap_y_labels, m_facet_heatmap_y_labels);
-			renderHeatmap(p, cell_left + 2, inner_top, cell_pw - 4, inner_ph);
+			renderHeatmap(p, cell_left, inner_top, cell_pw, inner_ph);
 			std::swap(m_heatmap_y_labels, m_facet_heatmap_y_labels);
 			std::swap(m_heatmap_x_labels, m_facet_heatmap_x_labels);
 			std::swap(m_heatmap_counts, cell.heatmap_counts);
@@ -5182,7 +5281,7 @@ void PlotWidget::renderFacetGrid(QPainter &p, int left, int top, int pw, int ph)
 			// per-panel legend (the grid-level legend covers it).
 			m_eff_caption.clear();
 			m_eff_show_legend = false;
-			renderEffectsPlot(p, cell_left + 2, inner_top, cell_pw - 4, inner_ph);
+			renderEffectsPlot(p, cell_left, inner_top, cell_pw, inner_ph);
 			m_eff_show_legend = saved_show_legend;
 			m_eff_caption = saved_caption;
 			std::swap(m_eff_level_labels, m_facet_eff_level_labels);
@@ -5197,6 +5296,7 @@ void PlotWidget::renderFacetGrid(QPainter &p, int left, int top, int pw, int ph)
 	// subsequent non-facet draw would lose the user's setting.
 	m_facet_render_active = false;
 	m_facet_panel_title.clear();
+	m_category_label_margin = 1e9;
 	m_forced_xrange = m_user_xrange;
 	m_forced_yrange = m_user_yrange;
 	m_x_label = saved_x_label;
@@ -5218,11 +5318,11 @@ void PlotWidget::renderFacetGrid(QPainter &p, int left, int top, int pw, int ph)
 		int nlevels = (int)labels.size();
 
 		// Anchor the legend in the reserved right strip. Top edge aligns
-		// with the title strip; vertically centered would also work but
+		// with the panels; vertically centered would also work but
 		// top-aligned matches ggplot's default and stays predictable when
 		// there are many levels.
 		int lx = left + pw - LEGEND_STRIP_W + legend_outer_margin;
-		int ly = top + OUTER_TITLE_H + 4;
+		int ly = top + 4;
 
 		for (int i = 0; i < nlevels; i++)
 		{
@@ -5299,8 +5399,8 @@ void PlotWidget::renderFacetGrid(QPainter &p, int left, int top, int pw, int ph)
 		};
 		int swatch_w = 14;
 		int lx = left + pw - LEGEND_STRIP_W + legend_outer_margin;
-		int ly = top + OUTER_TITLE_H + 4;
-		int swatch_h = std::min(ph - OUTER_TITLE_H - X_LABEL_H - 8, 200);
+		int ly = top + 4;
+		int swatch_h = std::min(ph - 8, 200);
 		if (swatch_h < 30) break;
 		for (int i = 0; i < swatch_h; i++) {
 			double t = 1.0 - (double)i / (double)(swatch_h - 1);
@@ -5641,7 +5741,7 @@ void PlotWidget::renderTitle(QPainter &p, int left, int pw, int top)
 {
 	// In faceted mode the per-panel title replaces the global title; the
 	// outer grid driver draws the global title once above the grid.
-	const QString &title = m_facet_render_active ? m_facet_panel_title : m_title;
+	QString title = m_facet_render_active ? m_facet_panel_title : m_title;
 	if (title.isEmpty()) return;
 
 	QFont titleFont;
@@ -5650,6 +5750,7 @@ void PlotWidget::renderTitle(QPainter &p, int left, int pw, int top)
 	p.setFont(titleFont);
 	p.setPen(QPen(pal().axis, 1));
 	QFontMetrics tfm(titleFont);
+	if (m_facet_render_active) title = tfm.elidedText(title, Qt::ElideRight, pw);
 	int tw = tfm.horizontalAdvance(title);
 	p.drawText(left + (pw - tw) / 2, top - 4, title);
 

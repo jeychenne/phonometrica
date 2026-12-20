@@ -69,7 +69,8 @@ certain types of plots.
 
 - **Group** displays each level of a variable in a different color (e.g. one color for each vowel).
 - **Facet** draws a separate panel for each level of a variable (e.g. one panel per speaker). A group has the same color in all
-  the panels.
+  the panels, and the categories of the X axis are in the same order. A category that has no data in a panel leaves an empty space
+  there.
 - **Style** assigns a different marker to each level of a second categorical variable (scatter plots and formant charts).
 - **Label** displays the value of a variable next to each point (scatter plots and formant charts).
 - **Pool by** replaces the observations with their mean for each level of a variable (scatter plots and formant charts). If you

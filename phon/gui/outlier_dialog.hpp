@@ -31,6 +31,7 @@
 #include <phon/analysis/column_metrics.hpp>
 #include <phon/gui/checkable_combo_box.hpp>
 
+class QPushButton;
 class QStackedWidget;
 
 namespace phonometrica {
@@ -74,6 +75,7 @@ private:
 	QComboBox *m_metric_combo = nullptr;
 	CheckableComboBox *m_group_combo = nullptr;
 	QLineEdit *m_name_edit = nullptr;
+	QPushButton *m_ok_button = nullptr;
 	QCheckBox *m_filter_check = nullptr;
 	QDoubleSpinBox *m_threshold_spin = nullptr;
 

@@ -24,6 +24,7 @@
 #include <QFormLayout>
 #include <QLabel>
 #include <QDialogButtonBox>
+#include <QPushButton>
 #include <QStackedWidget>
 #include <phon/gui/outlier_dialog.hpp>
 
@@ -75,6 +76,7 @@ void OutlierDialog::setupUi(const QStringList &numericColumns, const QStringList
 	m_column_combo->addItems(numericColumns);
 
 	m_multi_column_combo = new CheckableComboBox;
+	m_multi_column_combo->setEmptyText(tr("(choose at least two columns)"));
 	m_multi_column_combo->setItems(numericColumns);
 
 	m_column_stack = new QStackedWidget;
@@ -85,6 +87,7 @@ void OutlierDialog::setupUi(const QStringList &numericColumns, const QStringList
 
 	// Group-by selector (multi-select: nothing checked = no grouping).
 	m_group_combo = new CheckableComboBox;
+	m_group_combo->setEmptyText(tr("(none)"));
 	m_group_combo->setItems(textColumns);
 	form->addRow(tr("Group by:"), m_group_combo);
 
@@ -116,6 +119,7 @@ void OutlierDialog::setupUi(const QStringList &numericColumns, const QStringList
 	// ── Buttons ──
 	layout->addSpacing(8);
 	auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+	m_ok_button = buttons->button(QDialogButtonBox::Ok);
 	connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
 	connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
 	layout->addWidget(buttons);
@@ -152,6 +156,9 @@ void OutlierDialog::updateColumnName()
 {
 	auto metric = selectedMetric();
 	auto suffix = stats::metric_suffix(metric);
+
+	// A distance needs two columns or more.
+	m_ok_button->setEnabled(!stats::is_multivariate(metric) || m_multi_column_combo->checkedItems().size() >= 2);
 
 	if (stats::is_multivariate(metric)) {
 		auto checked = m_multi_column_combo->checkedItems();

@@ -1951,7 +1951,7 @@ void ExplorePlotter::render(PlotWidget *plot)
 			double yhi_pool = -std::numeric_limits<double>::infinity();
 			struct PanelValues { std::vector<QString> groups, style_groups; std::vector<double> vals; std::vector<intptr_t> rows; };
 			std::vector<PanelValues> panels(facets.size());
-			LevelOrder group_order;
+			LevelOrder group_order, category_order;
 			for (size_t f = 0; f < facets.size(); f++) {
 				auto &[groups, style_groups, vals, rows] = panels[f];
 				for (intptr_t r : facets[f].second) {
@@ -1974,8 +1974,10 @@ void ExplorePlotter::render(PlotWidget *plot)
 					yhi_pool = std::max(yhi_pool, dy);
 				}
 				group_order.add(style_groups, rows);
+				category_order.add(groups, rows);
 			}
 			box_secondary_labels = group_order.levels();
+			m_plot->setFacetBoxCategories(category_order.levels());
 			for (size_t f = 0; f < facets.size(); f++) {
 				PlotWidget::FacetCell cell;
 				cell.label = facets[f].first;
@@ -2776,6 +2778,26 @@ void ExplorePlotter::computeSummary(ExploreSummary &result) const
 		return m;
 	};
 
+	// The levels of X that have a Y value, in the order of the table, as in the plot: the same in every panel.
+	auto all_x_levels = [&]() {
+		std::map<QString, intptr_t> first_row;
+		for (auto &p : panels)
+			for (intptr_t r : p.rows)
+			{
+				auto vx = xc(r);
+				double d;
+				if (vx.empty() || !to_num(yn(r), d)) continue;
+				auto [it, added] = first_row.emplace(qstr(vx), r);
+				if (!added) it->second = std::min(it->second, r);
+			}
+		std::vector<std::pair<intptr_t, QString>> order;
+		for (auto &[level, row] : first_row) order.emplace_back(row, level);
+		std::sort(order.begin(), order.end());
+		std::vector<QString> levels;
+		for (auto &item : order) levels.push_back(item.second);
+		return levels;
+	};
+
 	switch (mode)
 	{
 	case Mode::Trajectory:
@@ -3057,9 +3079,10 @@ void ExplorePlotter::computeSummary(ExploreSummary &result) const
 		        << QStringLiteral("p̂")                       // p-hat
 		        << QStringLiteral("CI₂․₅")          // CI 2.5%
 		        << QStringLiteral("CI₉₇․₅");   // CI 97.5%
+		const auto x_levels = all_x_levels();
 		for (auto &p : panels)
 		{
-			std::vector<QString> x_levels;
+			std::set<QString> present;   // levels of X in this panel
 			std::map<std::pair<QString, QString>, std::pair<int, int>> nk; // (group, x) -> (n, k)
 			for (intptr_t r : p.rows)
 			{
@@ -3067,7 +3090,7 @@ void ExplorePlotter::computeSummary(ExploreSummary &result) const
 				double d;
 				if (vx.empty() || !to_num(yn(r), d)) continue;
 				auto qx = qstr(vx);
-				if (std::find(x_levels.begin(), x_levels.end(), qx) == x_levels.end()) x_levels.push_back(qx);
+				present.insert(qx);
 				auto &cell = nk[{ group_of(r), qx }];
 				cell.first++;
 				if (d == success) cell.second++;
@@ -3076,6 +3099,7 @@ void ExplorePlotter::computeSummary(ExploreSummary &result) const
 			{
 				for (auto &lvl : x_levels)
 				{
+					if (!present.count(lvl)) continue;
 					auto it = nk.find({ g, lvl });
 					int n = (it != nk.end()) ? it->second.first : 0;
 					int k = (it != nk.end()) ? it->second.second : 0;
@@ -3096,9 +3120,9 @@ void ExplorePlotter::computeSummary(ExploreSummary &result) const
 		if (g_col >= 0) { headers << group_name_q; n_keys++; }
 		headers << tr("N") << tr("Mean") << tr("SD") << tr("Min") << tr("Q1") << tr("Median") << tr("Q3") << tr("Max");
 		intptr_t plotted = 0;
+		const auto x_levels = all_x_levels();
 		for (auto &p : panels)
 		{
-			std::vector<QString> x_levels;
 			std::map<std::pair<QString, QString>, std::vector<double>> boxes;
 			for (intptr_t r : p.rows)
 			{
@@ -3106,9 +3130,7 @@ void ExplorePlotter::computeSummary(ExploreSummary &result) const
 				double d;
 				if (vx.empty() || !to_num(yn(r), d)) continue;
 				plotted++;
-				auto qx = qstr(vx);
-				if (std::find(x_levels.begin(), x_levels.end(), qx) == x_levels.end()) x_levels.push_back(qx);
-				boxes[{ qx, group_of(r) }].push_back(d);
+				boxes[{ qstr(vx), group_of(r) }].push_back(d);
 			}
 			for (auto &lvl : x_levels)
 			{

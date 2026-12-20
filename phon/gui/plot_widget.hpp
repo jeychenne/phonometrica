@@ -674,6 +674,10 @@ public:
 	                           std::vector<QString> curve_labels,
 	                           const QString &caption = QString());
 
+	/// Call BEFORE setFacetedData with inner_mode = BoxPlot: the X categories of the whole plot, in order. Every
+	/// panel shows them all, so that the boxes line up from one panel to the next.
+	void setFacetBoxCategories(std::vector<QString> categories);
+
 	void clear();
 	bool hasData() const;
 
@@ -941,6 +945,7 @@ private:
 	// the inner mode. Empty otherwise.
 	std::vector<QString> m_facet_hist_group_labels;
 	std::vector<QString> m_facet_box_secondary_labels;
+	std::vector<QString> m_facet_box_categories;   // the X categories of every panel, see setFacetBoxCategories
 	std::vector<QString> m_facet_bar_group_labels;
 	std::vector<QString> m_facet_color_labels;
 	std::vector<QString> m_facet_style_labels;
@@ -967,6 +972,8 @@ private:
 	// member fields and calling an inner renderer.
 	bool m_facet_render_active = false;
 	QString m_facet_panel_title;
+	// How far the names of the X categories may stick out of the frame, in pixels, without reaching the next panel.
+	double m_category_label_margin = 1e9;
 
 	// Forced X/Y range escape hatches honored by the inner renderers in
 	// faceted mode (and any future caller that needs comparable axes across

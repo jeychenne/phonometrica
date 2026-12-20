@@ -17,10 +17,10 @@
  *                                                                                                                     *
  * Purpose: offscreen test of the filter rules of the dataset view: they stay on their columns when columns are added, *
  * deleted, moved, duplicated or renamed, by the view, its undo commands or a script, and a rule whose column is gone  *
- * is set aside. The dialogs are answered by the test. Also the choice of columns in the Vowel normalization dialog.    *
+ * is set aside. The dialogs are answered by the test. Also the choice of columns in two dialogs of the Transform menu.  *
  * See also tools/test_concordance_view.cpp.                                                                           *
  *                                                                                                                     *
- * Usage: QT_QPA_PLATFORM=offscreen test_dataset_view [images of the filter bar and of the dialog to write]            *
+ * Usage: QT_QPA_PLATFORM=offscreen test_dataset_view [images of the filter bar and of the two dialogs to write]       *
  *                                                                                                                     *
  ***********************************************************************************************************************/
 
@@ -47,6 +47,7 @@
 #include <phon/application/project.hpp>
 #include <phon/application/settings.hpp>
 #include <phon/gui/dataset_view.hpp>
+#include <phon/gui/outlier_dialog.hpp>
 #include <phon/gui/vowel_normalization_dialog.hpp>
 
 using namespace phonometrica;
@@ -307,6 +308,30 @@ int main(int argc, char **argv)
 		if (argc > 2) dlg.grab().save(QString::fromLocal8Bit(argv[2]));
 		columns->setCheckedItems({ "duration" });
 		check(ok->isEnabled() && dlg.selectedFormantColumns() == QVector<int> { 3 }, "OK with any column");
+	}
+
+	// ── Metric column dialog ─────────────────────────────────────────────────────────
+
+	{
+		OutlierDialog dlg({ "duration", "F1", "F2" }, { 3, 4, 5 }, { "speaker" }, { 1 });
+		auto *ok = dlg.findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok);
+		QComboBox *metric = nullptr;
+		for (auto *combo : dlg.findChildren<QComboBox *>())
+			if (combo->findText("Mahalanobis distance") >= 0) metric = combo;
+		CheckableComboBox *columns = nullptr;
+		for (auto *combo : dlg.findChildren<CheckableComboBox *>())
+			if (combo->findText("F1") >= 0) columns = combo;
+		check(metric && columns && ok->isEnabled(), "metric of one column: OK");
+		metric->setCurrentIndex(metric->findText("Mahalanobis distance"));
+		check(!ok->isEnabled(), "a distance: no OK without a column");
+		if (argc > 3) dlg.grab().save(QString::fromLocal8Bit(argv[3]));
+		columns->setCheckedItems({ "F1" });
+		check(!ok->isEnabled(), "nor with one column");
+		columns->setCheckedItems({ "F1", "F2" });
+		check(ok->isEnabled() && dlg.selectedColumns() == QVector<int> { 4, 5 }, "OK with two columns");
+		columns->checkAll(false);
+		metric->setCurrentIndex(metric->findText("Z-score"));
+		check(ok->isEnabled(), "back to a metric of one column: OK");
 	}
 
 	if (g_failures > 0) {

@@ -40,6 +40,8 @@
 #include <QFile>
 #include <QMouseEvent>
 #include <QTemporaryDir>
+#include <QTransform>
+#include <QXmlStreamReader>
 #include <phon/runtime.hpp>
 #include <phon/application/analysis.hpp>
 #include <phon/application/project.hpp>
@@ -348,7 +350,7 @@ static FacetHues facetHues(const QImage &image)
 	}
 	// The panels start at the same distance from the left edge whatever the plot, and end just before the legend.
 	// Where two groups overlap, their colours blend: hues that the legend does not have are left out.
-	const int middle = (85 + left - 16) / 2;
+	const int middle = (65 + left - 14) / 2;
 	std::map<std::pair<int, int>, int> counts;
 	for (int x = 0; x < left - 1; x++)
 		for (int y = 0; y < image.height(); y++)
@@ -362,6 +364,76 @@ static FacetHues facetHues(const QImage &image)
 			if (index >= 0 && x >= middle && out.leftmost < 0) out.leftmost = index;
 		}
 	return out;
+}
+
+// The texts of a plot of the given size, with the rectangle that each takes, read from its SVG export.
+struct PlotText { QString text; QRectF rect; };
+
+static std::vector<PlotText> plotTexts(const ExploreSpec &spec, const DataTable *data, QSize size)
+{
+	PlotWidget plot;
+	plot.resize(size);
+	ExplorePlotter(spec, data).render(&plot);
+	QTemporaryDir dir;
+	plot.saveSVG(dir.filePath("plot.svg"));
+	QFile file(dir.filePath("plot.svg"));
+	if (!file.open(QIODevice::ReadOnly)) return {};
+	QXmlStreamReader xml(&file);
+	std::vector<QTransform> transforms(1);
+	std::vector<PlotText> texts;
+	while (!xml.atEnd())
+	{
+		xml.readNext();
+		if (xml.isEndElement() && xml.name() == QLatin1String("g")) transforms.pop_back();
+		if (!xml.isStartElement()) continue;
+		const auto attributes = xml.attributes();
+		if (xml.name() == QLatin1String("g"))
+		{
+			QTransform t = transforms.back();
+			auto m = attributes.value("transform").toString();
+			if (m.startsWith("matrix("))
+			{
+				auto v = m.mid(7).chopped(1).split(',');
+				t = QTransform(v[0].toDouble(), v[1].toDouble(), v[2].toDouble(), v[3].toDouble(), v[4].toDouble(), v[5].toDouble());
+			}
+			transforms.push_back(t);
+		}
+		else if (xml.name() == QLatin1String("text"))
+		{
+			const double x = attributes.value("x").toDouble(), y = attributes.value("y").toDouble();
+			QFont font;
+			font.setPixelSize(attributes.value("font-size").toInt());
+			font.setBold(attributes.value("font-weight").toInt() > 500);
+			const QString text = xml.readElementText().trimmed();
+			// The height of the digits and capitals, about three quarters of the size of the font.
+			const double h = font.pixelSize() * 0.73;
+			if (!text.isEmpty())
+				texts.push_back({ text, transforms.back().mapRect(QRectF(x, y - h, QFontMetricsF(font).horizontalAdvance(text), h)) });
+		}
+	}
+	return texts;
+}
+
+// Whether no text of the plot touches another one, or runs out of the plot.
+static bool textsApart(const std::vector<PlotText> &texts, QSize size, const std::string &what)
+{
+	bool ok = texts.size() > 8;
+	for (size_t i = 0; i < texts.size(); i++)
+	{
+		const auto &a = texts[i];
+		if (!QRectF(QPointF(0, 0), size).adjusted(-1, -1, 1, 1).contains(a.rect))
+		{
+			std::printf("  %s: \"%s\" runs out of the plot\n", what.c_str(), qPrintable(a.text));
+			ok = false;
+		}
+		for (size_t k = i + 1; k < texts.size(); k++)
+			if (a.rect.intersects(texts[k].rect))
+			{
+				std::printf("  %s: \"%s\" and \"%s\" overlap\n", what.c_str(), qPrintable(a.text), qPrintable(texts[k].text));
+				ok = false;
+			}
+	}
+	return ok;
 }
 
 // Whether the two panels of a faceted plot have the same drawing, down to the pixels.
@@ -703,6 +775,69 @@ int main(int argc, char **argv)
 			check(ok, std::string("faceted ") + what + ": a group missing from a panel leaves the colours of the others alone");
 			if (spec.type == ExplorePlotType::Histogram)
 				check(hues.leftmost == 1, std::string("faceted ") + what + ": /u/, the lowest values, is the second vowel of the legend");
+		}
+
+		// ── Labels ──
+		// In two panels side by side and in six panels, some with long names, at the size of a small pane and larger.
+		ExploreSpec heat;
+		heat.type = ExplorePlotType::Heatmap;
+		heat.x = "word";
+		heat.y = "vowel";
+		auto with_labels = kinds;
+		with_labels.push_back({ heat, "heatmap" });
+		std::vector<Row> many_rows;
+		for (auto panel : { "p1", "p2", "p3", "p4", "a panel with a very long name indeed", "p6" })
+			for (auto r : panelRows(panel, { "i", "a", "u" }, { "f", "m" }))
+			{
+				r.word = (r.word == "w1") ? "unstressed syllable" : "stressed";
+				r.y *= 10;
+				many_rows.push_back(r);
+			}
+		auto many = table("many.csv", many_rows);
+		for (auto [spec, what] : with_labels)
+		{
+			spec.facet = "panel";
+			for (auto size : { QSize(900, 500), QSize(480, 170) })
+			{
+				const std::string name = std::string("faceted ") + what + ", " + std::to_string(size.width()) + " pixels";
+				check(textsApart(plotTexts(spec, uneven.get(), size), size, name), name + ": no label touches another one");
+			}
+			for (auto size : { QSize(900, 500), QSize(520, 330) })
+			{
+				const std::string name = std::string("six panels, ") + what + ", " + std::to_string(size.width()) + " pixels";
+				check(textsApart(plotTexts(spec, many.get(), size), size, name), name + ": no label touches another one");
+				if (!image_dir.empty() && size.width() == 520)
+				{
+					PlotWidget plot;
+					plot.resize(size);
+					ExplorePlotter(spec, many.get()).render(&plot);
+					plot.grab().save(QString::fromStdString(image_dir + "/small_" + what + ".png"));
+				}
+			}
+		}
+
+		// ── Order of the categories ──
+		// X = vowel: i, u, a in the table. The second panel has /u/ and /a/, in another order, and an empty place for /i/.
+		{
+			ExploreSpec by_vowel = box;
+			by_vowel.x = "vowel";
+			by_vowel.group = "gender";
+			by_vowel.facet = "panel";
+			auto order = [&](const DataTable *data) {
+				std::vector<std::pair<double, QString>> names;
+				for (auto &t : plotTexts(by_vowel, data, QSize(900, 500)))
+					if (t.text == "i" || t.text == "a" || t.text == "u") names.emplace_back(t.rect.center().x(), t.text);
+				std::sort(names.begin(), names.end());
+				QString result;
+				for (auto &item : names) result += item.second;
+				return result;
+			};
+			check(order(uneven.get()) == "iuaiua", "faceted boxplot: every panel has the categories in the same order");
+			keep(draw(by_vowel, uneven.get()).image, "box_order");
+			auto summary = draw(by_vowel, uneven.get()).summary;
+			QString levels;
+			for (auto &row : summary.rows) levels += row[0] + row[1] + row[2] + " ";
+			check(levels == "p1if p1im p1uf p1um p1af p1am p2uf p2um p2af p2am ", "and so does the summary table");
 		}
 
 		// ── Style ──
