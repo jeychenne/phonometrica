@@ -82,7 +82,8 @@ precedes each lateral, the pitch of the following vowel, or the time between a b
 in the variable ``concordance``, and adds columns with :func:`add_columns`. Since the script is saved with the query, the query produces the same columns each time it is run.
 
 While the script runs, a dialog shows its progress, and **Stop** interrupts it. If the script fails, the error is displayed in the console, and the concordance only contains the columns of the
-query. A script can also be run on a concordance that is already open (see :ref:`concordance-script`).
+query. A script can also be run on a concordance that is already open (see :ref:`concordance-script`). If the events themselves cannot be described by constraints, a script can choose them and build the concordance (see
+:ref:`scripted-concordances`).
 
 .. _complex-queries:
 
@@ -164,6 +165,33 @@ use the keyboard:
 
 Since a relation always applies to the previous row, check the relations after you move a constraint.
 
+.. _scripted-concordances:
+
+Concordances built by a script
+------------------------------
+
+Constraints and relations describe events by their labels and their positions in time. Some selections depend on other properties, such as the duration of a neighboring event or a
+measurement. In such cases, a :doc:`script </scripting/index>` can go through the events of the annotations, keep those that meet its conditions, and build a concordance from them with
+:func:`create_concordance`. The following script lists the vowels that precede a pause of more than 200 ms, i.e. an empty interval:
+
+.. code:: phon
+
+   var rows = []
+   for annot in get_annotations() do
+       for e in get_events(annot, "phoneme") do
+           var next = get_next(e)
+           if contains(["a", "e", "i", "o", "u"], e.text) and next and next.text == "" and next.end_time - next.start_time > 0.2 then
+               append(rows, e)
+           end
+       end
+   end
+
+   var vowels = create_concordance(rows, label = "Vowels before a pause")
+
+The result is an ordinary concordance: it is added to the project like that of a query, it has the same columns, and it can be saved, filtered or exported in the same way.
+Measurements are added with :func:`add_columns`. Each row can also contain several events, which then play the role of the constraints of a complex query (*Target 1*,
+*Target 2*, etc.). Since a concordance refers to events of the annotations, its rows must be events that exist in the annotations of the project.
+
 Saved queries
 -------------
 
@@ -175,3 +203,4 @@ or run it on new data. Even if it was not saved, the last query can be opened wi
    - :ref:`acoustic-queries` to measure formants, pitch, intensity, spectral shape or voice quality
    - :ref:`applying-coding-protocols` to search annotations that use a coding scheme
    - :ref:`query-spec` to run queries from a script
+   - :ref:`scripting-concordance` for the functions of concordances in scripts

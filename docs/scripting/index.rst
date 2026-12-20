@@ -76,6 +76,7 @@ Corpus and files
    api/sound
    api/document
    api/query
+   api/concordance
    api/file
    api/system
 
