@@ -3040,9 +3040,9 @@ void DataTable::initialize(Runtime &rt)
 					for (intptr_t i = 1; i <= pv.size(); i++) {
 						if (pv.get(i).is<String>()) point_vowels.push_back(pv.get(i).to<String>());
 					}
-					if (point_vowels.size() != 3 || pv.size() != 3) {
-						throw error("normalize_vowels: \"point_vowels\" must be the labels of /i/, /a/ and /u/, e.g. "
-						            "[\"i\", \"a\", \"u\"]");
+					if (point_vowels.size() != 2 || pv.size() != 2) {
+						throw error("normalize_vowels: \"point_vowels\" must be the labels of /i/ and /a/, e.g. "
+						            "[\"i\", \"a\"]");
 					}
 				}
 				else throw error("normalize_vowels options: unknown key \"%\". Keys: \"speaker\", \"vowel\", "
@@ -3055,7 +3055,7 @@ void DataTable::initialize(Runtime &rt)
 		if (!wf && (!vowel.empty() || !point_vowels.empty())) {
 			throw error("normalize_vowels: \"vowel\" and \"point_vowels\" apply only to \"watt_fabricius\"");
 		}
-		if (wf && point_vowels.empty()) point_vowels = { String("i"), String("a"), String("u") };
+		if (wf && point_vowels.empty()) point_vowels = { String("i"), String("a") };
 
 		auto cols = columns_arg(table, formant_cols, "normalize_vowels");
 		if (wf && cols.size() != 2) throw error("normalize_vowels: Watt & Fabricius takes two formant columns (F1, F2)");
@@ -3081,7 +3081,7 @@ void DataTable::initialize(Runtime &rt)
 				auto vowels = text_values(table, vowel);
 				auto label = [](const String &s) { return std::string(s.data(), s.size()); };
 				result = VowelNormalizer::watt_fabricius(spans, speakers, vowels, label(point_vowels[0]),
-				                                         label(point_vowels[1]), label(point_vowels[2]));
+				                                         label(point_vowels[1]));
 				break;
 			}
 		}

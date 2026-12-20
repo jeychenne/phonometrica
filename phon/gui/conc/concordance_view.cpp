@@ -2880,8 +2880,7 @@ void ConcordanceView::onNormalizeVowels()
 				auto vowels = extract_text(vow_col);
 				auto li = dlg.labelI().toStdString();
 				auto la = dlg.labelA().toStdString();
-				auto lu = dlg.labelU().toStdString();
-				result = VowelNormalizer::watt_fabricius(formant_spans, speakers, vowels, li, la, lu);
+				result = VowelNormalizer::watt_fabricius(formant_spans, speakers, vowels, li, la);
 				break;
 			}
 		}

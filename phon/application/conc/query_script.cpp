@@ -724,7 +724,6 @@ void parse_formants(SpecReader &r, FormantQuery &q)
 	// Defaults: those of a new query (formant_query.hpp), which the editor shows too.
 	q.set_nformant(r.integer("nformant", q.nformant(), 1, 10));
 	q.set_window_size(r.positive("window_size", q.window_size()));
-	q.set_max_bandwidth(r.positive("max_bandwidth", q.max_bandwidth()));
 
 	// Automatic ceiling: FastTrack, the only method the editor offers (Weenink and intrinsic are retired; a loaded
 	// query that uses them still runs).

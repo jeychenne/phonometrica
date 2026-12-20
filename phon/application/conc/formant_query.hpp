@@ -88,9 +88,6 @@ public:
 	double window_size() const { return m_win_size; }
 	void set_window_size(double s) { m_win_size = s; }
 
-	double max_bandwidth() const { return m_max_bandwidth; }
-	void set_max_bandwidth(double bw) { m_max_bandwidth = bw; }
-
 	// ── Manual mode ──────────────────────────────────────────────────────
 
 	bool automatic() const { return m_automatic; }
@@ -296,7 +293,6 @@ private:
 	// Shared LPC settings
 	int m_nformant = 3;
 	double m_win_size = 0.025;     // seconds
-	double m_max_bandwidth = 400;  // Hz
 
 	// Manual mode
 	double m_max_freq = 5500;      // Hz (Nyquist)

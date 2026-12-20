@@ -58,7 +58,6 @@ public:
 	int vowelColumn() const;                       // 0-based dataset column index (W&F only)
 	QString labelI() const;
 	QString labelA() const;
-	QString labelU() const;
 	QStringList outputColumnNames() const;
 
 private slots:
@@ -80,7 +79,6 @@ private:
 	QComboBox *m_vowel_combo = nullptr;
 	QComboBox *m_label_i_combo = nullptr;
 	QComboBox *m_label_a_combo = nullptr;
-	QComboBox *m_label_u_combo = nullptr;
 
 	QLineEdit *m_suffix_edit = nullptr;
 	QLineEdit *m_preview_edit = nullptr;

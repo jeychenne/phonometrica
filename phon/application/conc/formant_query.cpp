@@ -159,7 +159,6 @@ void FormantQuery::clear()
 	m_method = d->m_method;
 	m_nformant = d->m_nformant;
 	m_win_size = d->m_win_size;
-	m_max_bandwidth = d->m_max_bandwidth;
 	m_max_freq = d->m_max_freq;
 	m_lpc_order = d->m_lpc_order;
 	m_automatic = d->m_automatic;
@@ -836,7 +835,6 @@ Handle<Query> FormantQuery::copy() const
 	c->m_step = m_step;
 	c->m_nformant = m_nformant;
 	c->m_win_size = m_win_size;
-	c->m_max_bandwidth = m_max_bandwidth;
 	c->m_max_freq = m_max_freq;
 	c->m_lpc_order = m_lpc_order;
 	c->m_automatic = m_automatic;
@@ -954,10 +952,6 @@ void FormantQuery::load()
 				else if (child.name() == str("WindowSize"))
 				{
 					m_win_size = child.text().as_double(m_win_size);
-				}
-				else if (child.name() == str("MaxBandwidth"))
-				{
-					m_max_bandwidth = child.text().as_double(m_max_bandwidth);
 				}
 				else if (child.name() == str("Automatic"))
 				{
@@ -1183,7 +1177,6 @@ void FormantQuery::write()
 
 	add_data_node(fs_node, "Nformant", String::convert((intptr_t)m_nformant));
 	add_data_node(fs_node, "WindowSize", String::format("%.4f", m_win_size));
-	add_data_node(fs_node, "MaxBandwidth", String::format("%.1f", m_max_bandwidth));
 	add_data_node(fs_node, "Automatic", String::convert(m_automatic));
 
 	if (m_automatic)

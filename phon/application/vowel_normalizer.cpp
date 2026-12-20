@@ -22,6 +22,7 @@
 #include <cmath>
 #include <unordered_map>
 #include <stdexcept>
+#include <limits>
 #include <phon/application/vowel_normalizer.hpp>
 
 namespace phonometrica {
@@ -32,13 +33,17 @@ namespace phonometrica {
 
 namespace {
 
+// Result for a missing formant, which must not look like a measurement.
+constexpr double missing = std::numeric_limits<double>::quiet_NaN();
+
 struct PerFormantStats
 {
 	double sum = 0;
 	double sum_sq = 0;
 	int n = 0;
 
-	void add(double x) { sum += x; sum_sq += x * x; ++n; }
+	// Missing values (NaN) are left out: one of them must not spoil the statistics of the whole speaker.
+	void add(double x) { if (std::isnan(x)) return; sum += x; sum_sq += x * x; ++n; }
 	double mean() const { return n > 0 ? sum / n : 0; }
 	double sd() const
 	{
@@ -154,7 +159,7 @@ std::vector<std::vector<double>> VowelNormalizer::nearey1(
 			double log_mean = s[f].mean();
 			for (size_t i : rows) {
 				double v = formants[f][i];
-				result[f][i] = v > 0 ? std::log(v) - log_mean : 0;
+				result[f][i] = v > 0 ? std::log(v) - log_mean : missing;
 			}
 		}
 	}
@@ -193,7 +198,7 @@ std::vector<std::vector<double>> VowelNormalizer::nearey2(
 		for (size_t f = 0; f < nf; f++) {
 			for (size_t i : rows) {
 				double v = formants[f][i];
-				result[f][i] = v > 0 ? std::log(v) - grand_mean : 0;
+				result[f][i] = v > 0 ? std::log(v) - grand_mean : missing;
 			}
 		}
 	}
@@ -210,8 +215,7 @@ std::vector<std::vector<double>> VowelNormalizer::watt_fabricius(
 	const std::vector<std::string> &speakers,
 	const std::vector<std::string> &vowels,
 	const std::string &label_i,
-	const std::string &label_a,
-	const std::string &label_u)
+	const std::string &label_a)
 {
 	if (formants.size() != 2) {
 		throw std::runtime_error("Watt & Fabricius normalization requires exactly 2 formant columns (F1 and F2)");
@@ -224,14 +228,14 @@ std::vector<std::vector<double>> VowelNormalizer::watt_fabricius(
 	auto n = formants[0].size();
 	auto groups = group_by_speaker(speakers);
 
-	// For each speaker, compute the centroid S from point vowels.
+	// For each speaker, compute the centroid S from the means of /i/ and /a/.
 	struct Centroid { double S1 = 0; double S2 = 0; };
 	std::unordered_map<std::string, Centroid> centroids;
 
 	for (auto &[spk, rows] : groups)
 	{
 		// Collect mean F1, F2 for each point vowel within this speaker.
-		PerFormantStats i_f1, i_f2, a_f1, a_f2, u_f2;
+		PerFormantStats i_f1, i_f2, a_f1, a_f2;
 
 		for (size_t idx : rows) {
 			auto &v = vowels[idx];
@@ -243,38 +247,32 @@ std::vector<std::vector<double>> VowelNormalizer::watt_fabricius(
 				a_f1.add(formants[0][idx]);
 				a_f2.add(formants[1][idx]);
 			}
-			else if (v == label_u) {
-				u_f2.add(formants[1][idx]);
-			}
 		}
 
-		if (i_f1.n == 0 || a_f1.n == 0 || u_f2.n == 0) {
+		if (i_f1.n == 0 || i_f2.n == 0 || a_f1.n == 0 || a_f2.n == 0) {
 			throw std::runtime_error(
-				std::string("Speaker \"") + spk +
-				"\" is missing tokens for one or more point vowels (/i/, /a/, /u/)");
+				std::string("Speaker \"") + spk + "\" has no measured token of /i/ or /a/");
 		}
 
-		// Watt & Fabricius (2002): F1_u is estimated, not measured.
-		// F1[u'] = F1[i] (i.e. the mean F1 of /i/ for this speaker).
+		// Watt & Fabricius (2002): the third corner u' is hypothetical, with F1[u'] = F2[u'] = F1[i]. The back corner
+		// is thus the highest and most back vowel possible (F2 cannot be lower than F1), and /u/ is not used at all.
 		double f1_i = i_f1.mean();
 		double f2_i = i_f2.mean();
 		double f1_a = a_f1.mean();
 		double f2_a = a_f2.mean();
-		double f1_u = f1_i;        // estimated F1 for /u/
-		double f2_u = u_f2.mean();
 
 		// S = centroid of the triangle (i, a, u').
-		centroids[spk] = { (f1_i + f1_a + f1_u) / 3.0,
-		                   (f2_i + f2_a + f2_u) / 3.0 };
+		centroids[spk] = { (f1_i + f1_a + f1_i) / 3.0,
+		                   (f2_i + f2_a + f1_i) / 3.0 };
 	}
 
-	// Normalize: F_norm = (F - S) / S  (i.e. proportional distance from centroid).
+	// Normalize: F_norm = F / S, so that the centroid is at (1, 1).
 	std::vector<std::vector<double>> result(2, std::vector<double>(n));
 	for (auto &[spk, rows] : groups) {
 		auto &c = centroids[spk];
 		for (size_t idx : rows) {
-			result[0][idx] = c.S1 > 0 ? (formants[0][idx] - c.S1) / c.S1 : 0;
-			result[1][idx] = c.S2 > 0 ? (formants[1][idx] - c.S2) / c.S2 : 0;
+			result[0][idx] = formants[0][idx] / c.S1;
+			result[1][idx] = formants[1][idx] / c.S2;
 		}
 	}
 

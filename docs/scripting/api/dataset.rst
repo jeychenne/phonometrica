@@ -411,8 +411,10 @@ minus the speaker's mean log over all formants) or ``"watt_fabricius"`` (the S-c
 
 * ``speaker`` (required): the speaker column.
 * ``vowel``: the vowel column (Watt & Fabricius only).
-* ``point_vowels``: the labels of /i/, /a/ and /u/ in the vowel column (``["i", "a", "u"]`` by default).
+* ``point_vowels``: the labels of /i/ and /a/ in the vowel column (``["i", "a"]`` by default; Watt & Fabricius only).
 * ``suffix``: the suffix of the new columns (by default ``lob``, ``nr1``, ``nr2`` or ``wf``).
+
+Missing formants are left out of the speaker's means and remain missing in the new columns.
 
 Example::
 

@@ -138,12 +138,6 @@ QWidget *FormantQueryEditor::createFormantSettingsPanel()
 	shared_row->addWidget(m_nformant_spin);
 
 	shared_row->addSpacing(10);
-	shared_row->addWidget(new QLabel(tr("Max bandwidth (Hz):")));
-	m_max_bw_edit = new QLineEdit(QString::number(defaults->max_bandwidth()));
-	m_max_bw_edit->setFixedWidth(60);
-	shared_row->addWidget(m_max_bw_edit);
-
-	shared_row->addSpacing(10);
 	shared_row->addWidget(new QLabel(tr("Window size (s):")));
 	m_win_size_edit = new QLineEdit(QString::number(defaults->window_size()));
 	m_win_size_edit->setFixedWidth(60);
@@ -1080,12 +1074,6 @@ void FormantQueryEditor::parseQuery()
 	}
 	m_query->set_window_size(win_size);
 
-	double max_bw = m_max_bw_edit->text().toDouble(&ok);
-	if (!ok || max_bw <= 0) {
-		throw std::runtime_error("Invalid maximum bandwidth");
-	}
-	m_query->set_max_bandwidth(max_bw);
-
 	// Manual / automatic
 	bool automatic = m_auto_radio->isChecked();
 	m_query->set_automatic(automatic);
@@ -1453,7 +1441,6 @@ void FormantQueryEditor::loadQuery()
 
 	m_nformant_spin->setValue(m_query->nformant());
 	m_win_size_edit->setText(QString::number(m_query->window_size()));
-	m_max_bw_edit->setText(QString::number(m_query->max_bandwidth()));
 
 	if (m_query->automatic())
 	{

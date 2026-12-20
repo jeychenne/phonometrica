@@ -125,7 +125,6 @@ private:
 	// Formant settings — shared
 	QSpinBox *m_nformant_spin = nullptr;
 	QLineEdit *m_win_size_edit = nullptr;
-	QLineEdit *m_max_bw_edit = nullptr;
 
 	// Manual / automatic switch
 	QRadioButton *m_manual_radio = nullptr;

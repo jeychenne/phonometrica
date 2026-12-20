@@ -112,10 +112,6 @@ void VowelNormalizationDialog::setupUi(const QStringList &numericColumns,
 	m_label_a_combo->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
 	wf_form->addRow(tr("Label for /a/:"), m_label_a_combo);
 
-	m_label_u_combo = new QComboBox;
-	m_label_u_combo->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-	wf_form->addRow(tr("Label for /u/:"), m_label_u_combo);
-
 	m_wf_group->setVisible(false);
 	layout->addWidget(m_wf_group);
 
@@ -179,7 +175,7 @@ void VowelNormalizationDialog::onVowelColumnChanged(int index)
 	if (index < 0 || index >= m_vowel_levels.size()) return;
 
 	auto &levels = m_vowel_levels[index];
-	for (auto *combo : { m_label_i_combo, m_label_a_combo, m_label_u_combo }) {
+	for (auto *combo : { m_label_i_combo, m_label_a_combo }) {
 		combo->clear();
 		combo->addItems(levels);
 	}
@@ -193,7 +189,6 @@ void VowelNormalizationDialog::onVowelColumnChanged(int index)
 	};
 	trySelect(m_label_i_combo, { "i", "iː", "i:", "iy", "IY" });
 	trySelect(m_label_a_combo, { "a", "aː", "a:", "ɑ", "ɑː", "aa", "AA" });
-	trySelect(m_label_u_combo, { "u", "uː", "u:", "uw", "UW" });
 }
 
 void VowelNormalizationDialog::updateOutputNames()
@@ -242,7 +237,6 @@ int VowelNormalizationDialog::vowelColumn() const
 
 QString VowelNormalizationDialog::labelI() const { return m_label_i_combo->currentText(); }
 QString VowelNormalizationDialog::labelA() const { return m_label_a_combo->currentText(); }
-QString VowelNormalizationDialog::labelU() const { return m_label_u_combo->currentText(); }
 
 QStringList VowelNormalizationDialog::outputColumnNames() const
 {

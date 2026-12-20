@@ -125,7 +125,36 @@ var lm = (log(300) + log(700) + log(320)) / 3
 assert(abs(n1[2] - (log(700) - lm)) < 1e-9, "T9: Nearey 1 = log F minus the speaker's mean log F")
 var wf = normalize_vowels(v, "watt_fabricius", ["F1", "F2"], speaker = "speaker", vowel = "vowel")
 var wf1 = get_column(v, wf[1])
-assert(len(wf) == 2 and wf1[2] > wf1[1] and wf1[5] > wf1[4], "T9: Watt & Fabricius: /a/ has a higher F1 than /i/")
+var wf2 = get_column(v, wf[2])
+# The centroid is the mean of /i/, /a/ and u', whose F1 and F2 are the F1 of /i/; the values are F / S.
+var s1 = [(300 + 700 + 300) / 3, (2300 + 1200 + 300) / 3]
+var s2 = [(350 + 750 + 350) / 3, (2100 + 1100 + 350) / 3]
+assert(len(wf) == 2, "T9: Watt & Fabricius adds two columns")
+for i = 1 to 3 do
+	assert(abs(wf1[i] - get_cell(v, i, 1) / s1[1]) < 1e-9 and abs(wf2[i] - get_cell(v, i, 2) / s1[2]) < 1e-9, "T9: Watt & Fabricius, speaker s1, row " & i)
+	assert(abs(wf1[i + 3] - get_cell(v, i + 3, 1) / s2[1]) < 1e-9 and abs(wf2[i + 3] - get_cell(v, i + 3, 2) / s2[2]) < 1e-9, "T9: Watt & Fabricius, speaker s2, row " & i)
+end
+# /u/ is not needed.
+normalize_vowels(v, "watt_fabricius", ["F1", "F2"], speaker = "speaker", vowel = "vowel", point_vowels = ["i", "a"], suffix = "wf2")
+assert(get_column(v, "F2_wf2") == wf2, "T9: Watt & Fabricius with explicit point vowels")
+assert(contains(error_of(function() normalize_vowels(v, "watt_fabricius", ["F1", "F2"], speaker = "speaker", vowel = "vowel", point_vowels = ["i", "a", "u"]) end), "point_vowels"), "T9: two point vowels")
+
+# A missing formant stays missing, and the other values are the same as without its row.
+var gap = create_dataset(["F1", "F2", "speaker", "vowel"], [[300, 700, 320, 310], [2300, 1200, 800, null], ["s1", "s1", "s1", "s1"], ["i", "a", "u", "i"]])
+var full = create_dataset(["F1", "F2", "speaker", "vowel"], [[300, 700, 320], [2300, 1200, 800], ["s1", "s1", "s1"], ["i", "a", "u"]])
+for m in ["lobanov", "nearey1"] do
+	normalize_vowels(gap, m, "F2", speaker = "speaker", suffix = m)
+	normalize_vowels(full, m, "F2", speaker = "speaker", suffix = m)
+	for i = 1 to 3 do
+		assert(abs(get_cell(gap, i, "F2_" & m) - get_cell(full, i, "F2_" & m)) < 1e-9, "T9: missing value ignored by " & m & ", row " & i)
+	end
+	assert(get_cell(gap, 4, "F2_" & m) == null, "T9: missing value stays missing with " & m)
+end
+normalize_vowels(gap, "nearey2", ["F1", "F2"], speaker = "speaker")
+normalize_vowels(gap, "watt_fabricius", ["F1", "F2"], speaker = "speaker", vowel = "vowel")
+assert(get_cell(gap, 4, "F2_nr2") == null and get_cell(gap, 4, "F1_nr2") != null, "T9: missing value stays missing with nearey2")
+assert(get_cell(gap, 4, "F2_wf") == null, "T9: missing value stays missing with watt_fabricius")
+assert(abs(get_cell(gap, 1, "F2_wf") - 2300 / ((2300 + 1200 + 305) / 3)) < 1e-9, "T9: missing value ignored by watt_fabricius")
 assert(contains(error_of(function() normalize_vowels(v, "lobanov", "F1", {}) end), "\"speaker\""), "T9: speaker required")
 assert(contains(error_of(function() normalize_vowels(v, "watt_fabricius", ["F1", "F2"], speaker = "speaker") end), "\"vowel\""), "T9: vowel required")
 

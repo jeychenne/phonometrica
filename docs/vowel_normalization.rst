@@ -41,7 +41,7 @@ Choice of a method
      - The same, under the assumption that a single factor, the length of the vocal tract, affects all formants
    * - **Watt & Fabricius**
      - Distance from the center of the vowel triangle
-     - Vowel spaces and sound changes, if the three point vowels are available
+     - Vowel spaces and sound changes, if the vowels /i/ and /a/ are available
 
 See Adank et al. (2004) and Flynn (2011) for detailed comparisons.
 
@@ -77,21 +77,23 @@ The second one subtracts the same value from all formants, namely the mean logar
 Watt & Fabricius
 ~~~~~~~~~~~~~~~~
 
-This method requires exactly two formants, F1 and F2, and a column that contains the vowels. Enter the labels that correspond to /i/, /a/ and /u/ in this column: each speaker must have at least
-one token of each of them. The values are expressed relative to the center *S* of the triangle that these vowels form:
+This method requires exactly two formants, F1 and F2, and a column that contains the vowels. Enter the labels that correspond to /i/ and /a/ in this column: each speaker must have at least
+one token of each of them. The values are divided by the center *S* of a triangle:
 
 .. math::
 
-   F_n' = \frac{F_n - S_n}{S_n}
+   F_n' = \frac{F_n}{S_n}
    \qquad
    S_n = \frac{F_n(i) + F_n(a) + F_n(u')}{3}
 
-where :math:`F_1(u')` is the mean F1 of /i/, and :math:`F_2(u')` the mean F2 of /u/. The result is 0 at the center of the triangle, and 0.5 if the formant is 50% higher than at the center.
+The first two corners of the triangle are the means of /i/ and /a/. The third one, *u'*, is a hypothetical vowel whose F1 and F2 are both equal to the mean F1 of /i/: it represents the highest and
+most back vowel that the speaker could produce. The vowel /u/ itself is not used, since it is fronted in many varieties of English. The result is 1 at the center of the triangle, and 1.5 if the formant
+is 50% higher than at the center.
 
-.. note::
+Missing values
+~~~~~~~~~~~~~~
 
-   Watt and Fabricius (2002) divide the formant by *S*, so their values are higher by 1. In addition, they set both formants of *u'* to the F1 of /i/, whereas Phonometrica uses the
-   measured F2 of /u/. The values of F2 therefore differ from those of programs that follow the original definition.
+With all the methods, a formant that was not measured is left out of the means, and its normalized value is missing too.
 
 References
 ----------

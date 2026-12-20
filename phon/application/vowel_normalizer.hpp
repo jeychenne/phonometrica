@@ -59,19 +59,18 @@ public:
 		const std::vector<std::span<const double>> &formants,
 		const std::vector<std::string> &speakers);
 
-	/// Watt & Fabricius (2002): S-centroid transform using point vowels /i a u/.
+	/// Watt & Fabricius (2002): S-centroid transform F / S, where S is the centroid of /i/, /a/ and a hypothetical u'
+	/// whose F1 and F2 are both equal to the F1 of /i/.
 	/// @param vowels  Vowel label for each row (same length as formant spans).
 	/// @param label_i Label that identifies /i/ tokens.
 	/// @param label_a Label that identifies /a/ tokens.
-	/// @param label_u Label that identifies /u/ tokens.
-	/// @note  Requires exactly 2 formant columns (F1, F2). F1_u is estimated as per Watt & Fabricius (2002).
+	/// @note  Requires exactly 2 formant columns (F1, F2).
 	static std::vector<std::vector<double>> watt_fabricius(
 		const std::vector<std::span<const double>> &formants,
 		const std::vector<std::string> &speakers,
 		const std::vector<std::string> &vowels,
 		const std::string &label_i,
-		const std::string &label_a,
-		const std::string &label_u);
+		const std::string &label_a);
 
 	/// Return a short suffix string for the given method (e.g. "lob", "nr1").
 	static const char *method_suffix(VowelNormMethod method);

@@ -1198,8 +1198,7 @@ void DatasetView::onNormalizeVowels()
 				}
 				auto li = dlg.labelI().toStdString();
 				auto la = dlg.labelA().toStdString();
-				auto lu = dlg.labelU().toStdString();
-				result = VowelNormalizer::watt_fabricius(formants, speakers, vowels, li, la, lu);
+				result = VowelNormalizer::watt_fabricius(formants, speakers, vowels, li, la);
 				break;
 			}
 		}

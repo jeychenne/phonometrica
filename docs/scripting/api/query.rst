@@ -166,7 +166,6 @@ Key                           Value
 ============================  ======================================================================================
 ``nformant``                  Number of formants (3).
 ``window_size``               Analysis window, in seconds (0.025).
-``max_bandwidth``             Maximum bandwidth of a formant, in Hz (400).
 ``automatic``                 Choose the ceiling automatically with Fast Track (``false``).
 ``max_frequency``             The ceiling, in Hz (5500), when ``automatic`` is false.
 ``lpc_order``                 The LPC order (10), when ``automatic`` is false.
