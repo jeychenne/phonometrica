@@ -1,111 +1,70 @@
-Numeric arrays
-==============
+Arrays
+======
 
-The ``Array`` type represents a numeric array with one or two dimensions. All elements are stored
-as floating-point numbers. Arrays are value types: assigning an array to another variable copies
-the value (cheaply, via a shared buffer), so writing to the copy never affects the original.
-
-Array literals
---------------
-
-An array can be written literally with the ``@[ ... ]`` syntax. Elements are separated by commas,
-and rows (for a two-dimensional array) by semicolons:
+An ``Array`` contains numbers in one or two dimensions. The numeric columns of a dataset and the results of many measurements are arrays.
 
 .. code:: phon
 
-    var v = @[1, 2, 3]        # vector with 3 elements
-    var M = @[1, 2; 3, 4]     # 2 by 2 matrix
+    var f0 = @[112, 118, 121]        # one dimension
+    var m = @[1, 2; 3, 4]            # two rows and two columns
 
-A two-dimensional literal is filled row by row: ``@[1, 2; 3, 4]`` has ``1`` and ``2`` in its
-first row, ``3`` and ``4`` in its second row.
+    print(f0[1])                     # 112
+    print(m[2, 1])                   # 3 (second row, first column)
+    f0[-1] = 125                     # modifies the last value
 
-Array indexing
---------------
-
-To get or set an element in an array, use the index ``[]`` operator. Elements along each dimension start at 1 and can be negative.
-(Negative indices start from the end of the dimension.)
-Two-dimensional arrays are accessed with a pair of indices noted *(i, j)*,
-where *i* represents the *i* th row and *j* represents the *j* th column. For example, index *(3, 2)* represents the item in the third
-row in the second column, whereas *(1, -1)* represents element in the first row and in the last column.
-Accessing an index outside of the array's dimensions raises an error.
+Positions start at 1, and negative numbers count from the end. An array cannot be used directly in a ``for`` loop: go through the positions instead.
 
 .. code:: phon
 
-    var X = zeros(3, 4)
-    X[1, 4] = 10
-    print(X[1, 4])
+    var f0 = @[112, 118, 121]
+    for i = 1 to len(f0) do
+        print(f0[i])
+    end
 
 
-Global functions
-----------------
+Creation
+--------
 
 .. function:: zeros(m [, n])
+              ones(m [, n])
 
-Returns a vector with ``m`` elements (or an ``m`` by ``n`` matrix) initialized to 0.
+Create an array with ``m`` values, or with ``m`` rows and ``n`` columns, that contains only 0 or only 1.
 
 
-------------
-
-.. function:: ones(m [, n])
-
-Returns a vector with ``m`` elements (or an ``m`` by ``n`` matrix) initialized to 1.
-
-------------
+Dimensions
+----------
 
 .. function:: len(array as Array)
 
-Returns the total number of elements in the array.
+Returns the total number of values.
 
 ------------
 
 .. function:: ndim(array as Array)
 
-Returns the number of dimensions of the array (1 or 2).
+Returns the number of dimensions (1 or 2).
 
 ------------
 
 .. function:: nrow(array as Array)
+              ncol(array as Array)
 
-Returns the number of rows in the array. For a one-dimensional array, this is the number of
-elements.
+Return the number of rows and of columns. If there is only one dimension, the number of columns is 1.
 
-------------
 
-.. function:: ncol(array as Array)
-
-Returns the number of columns in the array (1 for a one-dimensional array).
-
-------------
+Calculation
+-----------
 
 .. function:: min(array as Array)
+              max(array as Array)
 
-Returns the smallest element in the array. Calling ``min`` on an empty array raises an error.
-
-------------
-
-.. function:: max(array as Array)
-
-Returns the largest element in the array. Calling ``max`` on an empty array raises an error.
+Return the smallest or the largest value. Missing values (``nan``) are ignored.
 
 ------------
 
 .. function:: clear(ref array as Array)
 
-Sets all elements in the array to 0.
+Replaces all the values with 0.
 
-In addition, the math functions ``abs``, ``sqrt``, ``exp``, ``log``, ``sin``, ``cos``,
-``floor`` and ``ceil`` accept an ``Array`` argument and return a new array with the function
-applied element-wise. The scale conversion functions (``hertz_to_bark``, ``bark_to_hertz``,
-``hertz_to_erb``, ``erb_to_hertz``, ``hertz_to_mel``, ``mel_to_hertz``, ``hertz_to_semitones``,
-``semitones_to_hertz``) also accept arrays.
-
-See also the statistical functions ``mean``, ``std``, ``sum``, and ``variance`` documented in
-:ref:`statistics <statistics-type>`.
-
-
-Shape queries
--------------
-
-Arrays have no fields: shape information is obtained with the global functions
-:func:`len` (total number of elements), :func:`ndim`, :func:`nrow` and :func:`ncol`
-described above. 
+The following functions apply to each value, and return a new array: ``abs``, ``sqrt``, ``exp``, ``log``, ``sin``, ``cos``, ``floor``, ``ceil`` and the :ref:`conversions of frequencies <sound-type>`, such as ``hertz_to_bark``. Functions such as ``mean``, ``std``,
+``median`` and ``quantile`` are described in :ref:`statistics-type`.

@@ -667,6 +667,9 @@ static std::vector<std::pair<const char*, std::vector<QString>>> function_declar
 	{ "recode",  {
 		"recode(table, column, mapping as Table, name as String)\nAdds a text column with each value replaced by its value in the mapping."
 	}},
+	{ "transform",  {
+		"transform(table as DataTable, formula as String, columns, name as String)\nAdds a numeric column calculated with a formula; `columns` is a column or a list of 1 to 9 (x, y, z or x1 to x9 in the formula)."
+	}},
 	{ "format_column",  {
 		"format_column(table, template as String, columns, name as String)\nAdds a text column from a template (% or %1-%9 for the values, %% for %)."
 	}},
@@ -675,6 +678,12 @@ static std::vector<std::pair<const char*, std::vector<QString>>> function_declar
 	}},
 	{ "play",  {
 		"play(sound as Sound [, t1 as Number, t2 as Number] [, options as Table])\nPlays a sound or a stretch of it. Option: wait (GUI only)."
+	}},
+	{ "align",  {
+		"align(annot as Annotation, layer [, options as Table])\nAligns the transcription of a layer with the sound, and adds a layer of words and a layer of phones. Options: see the manual (input, language, dictionary...)."
+	}},
+	{ "tag_layer",  {
+		"tag_layer(annot as Annotation, layer [, options as Table])\nTags the parts of speech of a transcription in new layers. Options: pos, lemma, features, pos_layer, lemma_layer, features_layer, model."
 	}},
 	{ "phonetize",  {
 		"phonetize(annot as Annotation, layer [, options as Table])\nAppends a phonemic transcription of a layer. Options: input, dictionary, user_dictionary, language, layer.\002",
@@ -788,6 +797,9 @@ static std::vector<std::pair<const char*, std::vector<QString>>> function_declar
 	{ "remove_event",  {
 		"remove_event(annot as Annotation, layer as Integer, event as Integer)\nRemoves one event, given by its number."
 	}},
+	{ "load",  {
+		"load(path as String)\nOpens a file, adds it to the project if necessary, and returns it."
+	}},
 	{ "save",  {
 		"save(annot as Annotation)\nSaves the annotation to disk in its current format.\002",
 		"save(query as Query)\nWrites the query to its file.\001\002",
@@ -821,10 +833,10 @@ static std::vector<std::pair<const char*, std::vector<QString>>> function_declar
 		"merge(base as Annotation, others as List, path as String, options as Table)\nAs above; option \"layers\": one list of layer indices per annotation, base first.\001\002",
 		"merge(table1 as DataTable, table2 as DataTable [, options as Table])\nA new table with the columns of both, row by row. Options: \"columns\", \"overwrite\", \"suffix\", \"label\".\001"
 	}},
-	{ "extract",  {
-		"extract(annot as Annotation, t1 as Number, t2 as Number, path as String)\nExtracts the portion of the annotation between `t1` and `t2` into a new annotation saved at `path`.\002",
-		"extract(annot as Annotation, t1 as Number, t2 as Number, path as String, options as Table)\nAs above; option \"clip_partial\" (true: events straddling the boundaries are clipped).\001\002",
-		"extract(sound as Sound, t1 as Number, t2 as Number, path as String)\nExtracts the portion of the sound between `t1` and `t2` into a new sound file saved at `path`.\001"
+	{ "extract_slice",  {
+		"extract_slice(annot as Annotation, t1 as Number, t2 as Number, path as String)\nExtracts the portion of the annotation between `t1` and `t2` into a new annotation saved at `path`.\002",
+		"extract_slice(annot as Annotation, t1 as Number, t2 as Number, path as String, options as Table)\nAs above; option \"clip_partial\" (true: events straddling the boundaries are clipped).\001\002",
+		"extract_slice(sound as Sound, t1 as Number, t2 as Number, path as String)\nExtracts the portion of the sound between `t1` and `t2` into a new sound file saved at `path`.\001"
 	}},
 	{ "concatenate",  {
 		"concatenate(items as List, path as String)\nConcatenates the annotations, or the sounds, in `items` (in order) into a new file saved at `path`.\002",
@@ -901,6 +913,9 @@ static std::vector<std::pair<const char*, std::vector<QString>>> function_declar
 	{ "resample",  {
 		"resample(sound as Sound, sample_rate as Number, path as String)\nWrites the sound at another sample rate to `path` and returns the new Sound."
 	}},
+	{ "convert_to_mono",  {
+		"convert_to_mono(sound as Sound, path as String)\nWrites the average of the channels to `path` and returns the new Sound."
+	}},
 	{ "extract_channel",  {
 		"extract_channel(sound as Sound, channel as Integer, path as String)\nWrites one channel (from 1) to `path` and returns the new Sound."
 	}},
@@ -964,6 +979,28 @@ static std::vector<std::pair<const char*, std::vector<QString>>> function_declar
 	{ "get_spectrum",  {
 		"get_spectrum(sound as Sound, channel as Integer, t1 as Number, t2 as Number)\nComputes an FFT spectrum from the sound between `t1` and `t2` and returns a Spectrum object (fields frequencies, levels, lpc_levels...).\002",
 		"get_spectrum(sound as Sound, channel as Integer, t1 as Number, t2 as Number, options as Table)\nAs above. Options: \"window_type\", \"zero_padding\", \"preemphasis\", \"max_frequency\", \"dynamic_range\", \"lpc_order\".\001"
+	}},
+	{ "get_pitch_contour",  {
+		"get_pitch_contour(sound as Sound, channel as Integer, t1 as Number, t2 as Number)\nReturns a Table with \"times\" and \"values\" (Hz, 0 if voiceless): the pitch frames between t1 and t2.\002",
+		"get_pitch_contour(sound as Sound, channel as Integer, t1 as Number, t2 as Number, options as Table)\nAs above. Options: those of get_pitch.\001"
+	}},
+	{ "report_pitch",  {
+		"report_pitch(time as Number)\nDisplays the pitch of the sound in the current view, with the settings of this view."
+	}},
+	{ "report_mean_pitch",  {
+		"report_mean_pitch(t1 as Number, t2 as Number)\nDisplays the mean pitch of the sound in the current view, with the settings of this view."
+	}},
+	{ "report_formants",  {
+		"report_formants(time as Number)\nDisplays the formants of the sound in the current view, with the settings of this view."
+	}},
+	{ "report_mean_formants",  {
+		"report_mean_formants(t1 as Number, t2 as Number)\nDisplays the mean formants of the sound in the current view, with the settings of this view."
+	}},
+	{ "report_intensity",  {
+		"report_intensity(time as Number)\nDisplays the intensity of the sound in the current view, with the settings of this view."
+	}},
+	{ "report_mean_intensity",  {
+		"report_mean_intensity(t1 as Number, t2 as Number)\nDisplays the mean intensity of the sound in the current view, with the settings of this view."
 	}},
 	{ "get_intensity_contour",  {
 		"get_intensity_contour(sound as Sound, channel as Integer, t1 as Number, t2 as Number)\nReturns a Table with \"times\" and \"values\" (dB): the intensity frames between t1 and t2.\002",
@@ -1061,7 +1098,8 @@ static std::vector<std::pair<const char*, std::vector<QString>>> function_declar
 		"plot(model as Model, data as DataTable, kind as String, options as Table)\nReturns a plot of a model of the given kind, with options.\001"
 	}},
 	{ "view",  {
-		"view(plot as Plot)\nShows a plot: a plot of data in the Explore tab of an analysis of its data,\na plot of a model in the Effects or Diagnostics tab of a new analysis."
+		"view(plot as Plot)\nShows a plot: a plot of data in the Explore tab of an analysis of its data,\na plot of a model in the Effects or Diagnostics tab of a new analysis.\002",
+		"view(document as Document [, options as Table])\nOpens a file of the project in a view. Options for sounds and annotations: t1, t2, layer.\001"
 	}},
 	{ "get_coef",  {
 		"get_coef(model as Model)\nReturns the coefficient table of the fitted model as an Array."
@@ -1079,6 +1117,13 @@ static std::vector<std::pair<const char*, std::vector<QString>>> function_declar
 	{ "emtrends",  {
 		"emtrends(model as Model, factor as String, variable as String)\nReturns a Table with the slopes of `variable` at each level of `factor` (\"means\") and \"warning\".\002",
 		"emtrends(model as Model, factor as String, variable as String, options as Table)\nAs above. Options: \"adjust\" (adds \"contrasts\"), \"by\", \"level\", \"print\".\001"
+	}},
+	{ "export_r",  {
+		"export_r(model as Model, data as DataTable, folder as String [, options as Table])\nExports a model to R and returns the path of the folder. Options: comparison, reference_levels, analysis.\002",
+		"export_r(models as List, data as DataTable, folder as String [, options as Table])\nExports several models to R.\001"
+	}},
+	{ "r_export_blocker",  {
+		"r_export_blocker(model as Model)\nReturns an empty string if the model can be exported to R, and the reason otherwise."
 	}},
 	{ "dharma",  {
 		"dharma(model as Model)\nReturns a Table with the simulation-based residual tests (KS, dispersion, outliers) and the scaled residuals.\002",
@@ -1197,6 +1242,19 @@ static std::vector<std::pair<const char*, std::vector<QString>>> function_declar
 	}},
 
 	// ── Plugins ─────────────────────────────────────────────────
+	{ "create_signal",  {
+		"create_signal()\nCreates a new signal and returns its identifier."
+	}},
+	{ "connect",  {
+		"connect(signal as String, f as Function)\nExecutes `f` whenever the signal is emitted."
+	}},
+	{ "disconnect",  {
+		"disconnect(signal as String, f as Function)\nDisconnects a function from a signal."
+	}},
+	{ "emit",  {
+		"emit(signal as String)\nExecutes the functions that are connected to the signal, and returns the list of their results.\002",
+		"emit(signal as String, value as Object)\nAs above; the functions receive `value`.\001"
+	}},
 	{ "get_plugin_version",  {
 		"get_plugin_version(name as String)\nReturns the version string of the installed plugin with the given name."
 	}},

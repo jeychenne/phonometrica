@@ -756,7 +756,7 @@ concatenate_annotations(std::span<const Handle<Annotation>> sources,
                         Annotation::Type output_format)
 {
 	if (sources.empty())
-		throw error("[Argument error] concatenate_annotations: empty source list");
+		throw error("[Argument error] concatenate: empty source list");
 
 	for (auto &h : sources) h->open();
 
@@ -776,7 +776,7 @@ concatenate_annotations(std::span<const Handle<Annotation>> sources,
 	else
 	{
 		if (durations.size() != sources.size()) {
-			throw error("[Argument error] concatenate_annotations: % durations given for % sources",
+			throw error("[Argument error] concatenate: % durations given for % sources",
 			            intptr_t(durations.size()), intptr_t(sources.size()));
 		}
 		for (size_t i = 0; i < sources.size(); ++i)
@@ -925,7 +925,7 @@ concatenate_sounds(std::span<const Handle<Sound>> sources,
                    Sound::Format format)
 {
 	if (sources.empty())
-		throw error("[Argument error] concatenate_sounds: empty source list");
+		throw error("[Argument error] concatenate: empty source list");
 
 	int channels    = sources[0]->nchannel();
 	int sample_rate = sources[0]->sample_rate();

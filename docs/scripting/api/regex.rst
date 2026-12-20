@@ -1,252 +1,171 @@
 Regular expressions
 ===================
 
-This page documents the ``Regex`` and ``Match`` types. A ``Regex`` is an
-immutable compiled pattern: matching it against a string produces a fresh
-``Match`` object (or ``null``), so a ``Regex`` carries no state of its own and
-can be shared and reused freely.
+A *regular expression* is a pattern that represents several texts. For example, ``petite?s?`` represents *petit*, *petite*, *petits* and *petites*. Regular expressions can be used in :ref:`queries <queries>`, in coding protocols and in scripts.
 
-General concepts
-----------------
+The syntax is that of the library PCRE, which is similar to that of most programming languages.
 
-Regular expressions are widely used in text processing to perform
-pattern matching and pattern substitution. Simply put, a regular
-expression (regex) is a string which describes a *set of strings*.
-Suppose that we want to any of the following strings: ``"petit"``,
-``"petite"``, ``"petits"``, ``"petites"``. Instead of looking for each
-string separately, we can use a regular expression to look for any of
-them. The corresponding regular expression would be ``'petite?s?'``.
-
-.. tip:: Write regular expression patterns as single-quoted strings: single
-   quotes create *raw* strings, in which backslashes and braces are not
-   interpreted, so a pattern such as ``'\d+'`` can be written without
-   double escaping.
 
 Syntax
-~~~~~~
+------
 
-Regular expressions always try to match a pattern from left to right; in
-their simplest form, they match a sequence of (non-special) characters
-and are equivalent in this case to a plain text search. Regular
-expressions provide a number of special symbols and operators that can
-match classes or sequences of characters. Here we only provide the most
-useful ones:
+Letters and digits represent themselves. The other elements are the following:
 
--  ``.`` : match any character
--  ``^`` : match the beginning of a string
--  ``$`` : match the end of a string
--  ``[xyz]`` : match either of the characters ``x``, ``y`` or ``z``
--  ``[^xyz]`` : match any character except ``x``, ``y`` or ``z``
--  ``[a-z]`` : match any character in the range from ``a`` to ``z``
--  ``\b`` : match a word boundary
--  ``\s`` : match a white space character
--  ``\d`` : match a digit character (equivalent to ``[0-9]``)
--  ``\w`` : match a word character, including digits and ``_``
-   (underscore)
+.. list-table::
+   :header-rows: 1
+   :widths: 20 45 35
 
-In addition, regular expressions offer a number of quantifiers:
+   * - Symbol
+     - Meaning
+     - Example
+   * - ``.``
+     - Any character
+     - ``p.t``: *pat*, *pit*, *p7t*
+   * - ``[aiu]``
+     - One of these characters
+     - ``p[ai]t``: *pat*, *pit*
+   * - ``[^aiu]``
+     - Any character except these
+     - ``[^0-9]``: anything but a digit
+   * - ``[a-z]``
+     - One character in this range
+     - ``[0-2]``: *0*, *1*, *2*
+   * - ``\d``, ``\s``, ``\w``
+     - A digit, a space, a letter (or a digit or ``_``)
+     - ``s\d\d``: *s03*
+   * - ``^``, ``$``
+     - Beginning and end of the text
+     - ``^a$``: only *a*
+   * - ``\b``
+     - Beginning or end of a word
+     - ``\ble\b``: the word *le*, but not *lent*
+   * - ``x|y``
+     - One expression or the other
+     - ``est|était``
+   * - ``(...)``
+     - Group
+     - ``(do)+``: *do*, *dodo*
 
--  ``E?`` : match 0 or 1 occurrences of the expression E
--  ``E*`` : match 0 or more occurrences of the expression E
--  ``E+`` : match 1 or more occurrences of the expression E
--  ``E{n}`` : match exactly n occurrences of the expression E
--  ``E{n,m}`` : match between n and m occurrences of the expression E
--  ``E{n,}`` : match at least n occurrences of the expression E
--  ``E{,m}`` : match at most m occurrences of the expression E (and
-   possibly 0)
+A quantifier applies to the character or to the group that precedes it:
 
-In this context, an expression must be understood as either a character
-(e.g. ``o{2,}`` matches the string ``"zoo"``) or a sequence of
-characters enclosed by parentheses (e.g. ``(?:do){2}`` matches the
-string ``"fais dodo"``). Another useful character is ``|``, which is
-used to combine expressions (logical OR). For example, the pattern
-``(?:est|était)`` will find all occurrences of the strings est and
-était.
+.. list-table::
+   :header-rows: 1
+   :widths: 20 45 35
 
-Regular expressions are "greedy" by default, which means they will match
-the longest string that satisfies the pattern. For instance, given the
-pattern ``j.*e``, which matches the character ``j`` followed by zero or
-more characters followed by ``e``, and the string ``"je te l'ai dit"``,
-a greedy search will return the substring ``"je te"`` by default.
-Non-greedy search, on the other hand, will yield the substring ``"je"``
-since it extracts the shortest string that satisfies the regular
-expression. To enable non-greedy behavior, we must use the quantifier
-``?`` after the star (in this case, ``'j.*?e'``).
+   * - Symbol
+     - Number of occurrences
+     - Example
+   * - ``?``
+     - 0 or 1
+     - ``aː?``: *a*, *aː*
+   * - ``*``
+     - Any number, including 0
+     - ``^.*$``: any text
+   * - ``+``
+     - At least 1
+     - ``\d+``: *3*, *42*
+   * - ``{2}``, ``{2,}``, ``{2,4}``
+     - Exactly 2, at least 2, between 2 and 4
+     - ``[aiu]{2}``: *ai*, *uu*
 
-A typical matching sequence looks like this:
+To search for one of these symbols itself, place a backslash before it, as in ``\?`` or ``\.``.
 
-.. code:: phon
+Quantifiers select the longest possible text. In *je te l'ai dit*, for example, ``j.*e`` corresponds to *je te*. Add ``?`` to obtain the shortest one: ``j.*?e`` corresponds to *je*.
 
-    var re = Regex('^a(...)(..)(..)')
-    var m = match(re, "abracadabra")
+.. note::
 
-    if m then
-        # Prints "bra", "ca", "da"
-        for i = 1 to group_count(m) - 1 do
-            print(group(m, i))
-        end
-    end
-
-
-Construction
-------------
-
-.. function:: Regex(pattern as String)
-
-Creates a new regular expression from a string pattern, with default options.
-The regex can then be matched against any string with :func:`match`.
-An invalid pattern raises an error.
-
-.. code:: phon
-
-    var re = Regex('^(..)')
-    # Do something with re...
-
-See also: :func:`pattern`
+   An expression finds its pattern anywhere in the text: ``a`` corresponds to all the labels that contain an *a*. Use ``^a$`` for the label *a* alone.
 
 
-.. function:: Regex(pattern as String, flags as String)
-
-Creates a new regular expression from a string pattern. The ``flags`` argument
-can contain any of the following options, separated by the character ``|``:
-
-- ``caseless``: ignore case
-- ``multiline``: ``^`` and ``$`` match at internal line breaks as well
-- ``dotall``: ``.`` also matches newline characters
-- ``extended``: ignore unescaped whitespace and ``#`` comments in the pattern
-- ``anchored``: only match at the start of the subject
-- ``dollar_endonly``: ``$`` only matches at the very end of the subject
-- ``ungreedy``: invert the greediness of quantifiers
-
-.. code:: phon
-
-    var re = Regex('^(..)', "caseless|multiline")
-    # Do something with re...
-
-See also: :func:`pattern`
-
-
-Matching
---------
-
-.. function:: match(regex as Regex, subject as String)
-
-Matches ``regex`` against the string ``subject``. Returns a ``Match`` object
-if there was a match, and ``null`` otherwise. Since ``null`` is the only
-non-Boolean value that counts as false, the result can be tested directly
-with ``if``:
-
-.. code:: phon
-
-    var re = Regex('\d+')
-    var m = match(re, "abc 123 xyz")
-
-    if m then
-        print(group(m, 0)) # prints "123"
-    end
-
-See also: :func:`group`, :func:`group_count`
-
-
-------------
-
-
-.. function:: match(regex as Regex, subject as String, from as Integer)
-
-Matches ``regex`` against the string ``subject``, starting at position ``from``
-(a 1-based character index). Returns a ``Match`` object if there was a match,
-and ``null`` otherwise.
-
-
-Match accessors
+Use in a script
 ---------------
 
-.. function:: group(match as Match, nth as Integer)
-
-Returns the ``nth`` captured sub-expression of ``match``. If ``nth`` equals
-``0``, the whole matched string is returned. If group ``nth`` exists in the
-pattern but did not participate in the match (for example, an optional group
-that was not filled), ``null`` is returned. An out-of-range group index raises
-an error.
+Create the expression with ``Regex``, between single quotes, and search for it with :func:`match`. The groups of the expression can then be extracted:
 
 .. code:: phon
 
-    var re = Regex('^a(...)(..)(..)')
-    var m = match(re, "abracadabra")
+    # Extracts the speaker, the sex and the age from the name of a file
+    var name = "s03m15m1"
 
-    print(group(m, 0)) # prints "abracada"
-    print(group(m, 1)) # prints "bra"
+    if var m = match(Regex('^(s\d+)([fm])(\d+)'), name) then
+        print("Speaker: {group(m, 1)}")     # s03
+        print("Sex: {group(m, 2)}")         # m
+        print("Age: {group(m, 3)}")         # 15
+    end
 
-See also: :func:`group_count`, :func:`groups`, :func:`match`
+To replace the occurrences of an expression, see :func:`replace`, and to divide a text, see :func:`split`.
+
+.. function:: Regex(pattern as String [, flags as String])
+
+Creates a regular expression. An error occurs if it is not valid. ``flags`` can contain the following options, separated by ``|``:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 25 75
+
+   * - Option
+     - Effect
+   * - ``caseless``
+     - Ignores the difference between uppercase and lowercase letters
+   * - ``multiline``
+     - ``^`` and ``$`` also correspond to the beginning and the end of each line
+   * - ``dotall``
+     - ``.`` also corresponds to a new line
+   * - ``extended``
+     - Ignores spaces and comments (``#``) in the pattern
+   * - ``anchored``
+     - The pattern must be at the beginning of the text
+   * - ``dollar_endonly``
+     - ``$`` only corresponds to the very end of the text
+   * - ``ungreedy``
+     - Quantifiers select the shortest text
 
 ------------
 
-.. function:: group_count(match as Match)
+.. function:: match(regex as Regex, text as String [, from as Integer])
 
-Returns the number of groups in the match, **including group 0** (the whole
-match). A pattern with three capturing groups therefore yields 4.
+Searches for the expression in a text, from the beginning or from the position ``from``. The result is a ``Match``, or ``null`` if the expression is not found.
+
+The following script finds all the occurrences:
 
 .. code:: phon
 
-    var re = Regex('^a(...)(..)(..)')
-    var m = match(re, "abracadabra")
-    assert(group_count(m) == 4)
+    var text = "pa.ta.ka"
+    var vowel = Regex('[aiu]')
+    var pos = 1
 
-.. note:: The old ``count()``/``len()`` functions on a regex returned the
-   number of *captures* only; ``group_count`` counts the whole match too.
-
-------------
-
-.. function:: group_start(match as Match, nth as Integer)
-
-Returns the position (1-based character index) of the first character of the
-``nth`` group in the subject string. If ``nth`` equals ``0``, it returns the
-start of the whole matched string. Returns 0 if the group did not participate
-in the match.
-
-See also: :func:`group_end`
+    while var m = match(vowel, text, pos) do
+        print("{group(m, 0)} at position {group_start(m, 0)}")
+        pos = group_end(m, 0)
+    end
 
 ------------
 
-.. function:: group_end(match as Match, nth as Integer)
+.. function:: group(match as Match, n as Integer)
 
-Returns the position (1-based character index) *just past* the last character
-of the ``nth`` group in the subject string. If ``nth`` equals ``0``, this is
-the position past the whole matched string. Returns 0 if the group did not
-participate in the match.
-
-.. code:: phon
-
-    var subject = "abracadabra"
-    var m = match(Regex('(...)$'), subject)
-    var text = slice(subject, group_start(m, 1), group_end(m, 1) - 1)
-    assert(text == "bra")
-
-See also: :func:`group_start`
+Returns the text of a group, or ``null`` if this group is optional and is absent. The group 0 is the whole occurrence.
 
 ------------
 
 .. function:: groups(match as Match)
 
-Returns the captured sub-expressions as a ``List``: ``[group(m, 1), group(m, 2),
-...]``. Group 0 (the whole match) is not included; a group that did not
-participate in the match contributes ``null``.
+Returns the list of the texts of all the groups, without the group 0.
 
-.. code:: phon
+------------
 
-    var m = match(Regex('^a(...)(..)(..)'), "abracadabra")
-    print(groups(m)) # prints "[bra, ca, da]"
+.. function:: group_count(match as Match)
 
+Returns the number of groups, including the group 0.
 
-Regex accessors
----------------
+------------
+
+.. function:: group_start(match as Match, n as Integer)
+              group_end(match as Match, n as Integer)
+
+Return the position of the first character of a group, and the position that **follows** its last character. They are equal to 0 if the group is absent.
+
+------------
 
 .. function:: pattern(regex as Regex)
 
-Returns the pattern (as a ``String``) from which the regular
-expression was constructed.
-
-.. code:: phon
-
-    var re = Regex('\d+')
-    assert(pattern(re) == '\d+')
+Returns the pattern of an expression, as a text.

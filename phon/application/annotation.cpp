@@ -874,12 +874,12 @@ void Annotation::initialize(Runtime &rt)
 			                         std::span<const std::vector<intptr_t>>(layers.data(), layers.size()), path);
 		});
 	});
-	// extract(annot, t1, t2, path [, options]): option "clip_partial" (true: events that cross t1 or t2 are cut there).
-	rt.add_function("extract",
+	// extract_slice(annot, t1, t2, path [, options]): option "clip_partial" (true: events that cross t1 or t2 are cut there).
+	rt.add_function("extract_slice",
 	                [](Isolate &iso, Annotation &annot, double t1, double t2, const String &path) -> Handle<Annotation> {
 		return guarded(iso, [&] { return extract_annotation_slice(annot, t1, t2, /*clip_partial=*/true, path); });
 	});
-	rt.add_function("extract",
+	rt.add_function("extract_slice",
 	                [](Isolate &iso, Annotation &annot, double t1, double t2, const String &path,
 	                   const Table &options) -> Handle<Annotation> {
 		bool clip = true;
@@ -889,8 +889,8 @@ void Annotation::initialize(Runtime &rt)
 			auto k = keys.get(n);
 			auto v = options.get(k);
 			if (!k.is<String>() || k.to<String>() != "clip_partial")
-				iso.raise(String("extract options: the only key is \"clip_partial\""), 0);
-			if (!v.is_bool()) iso.raise(String("extract: \"clip_partial\" must be true or false"), 0);
+				iso.raise(String("extract_slice options: the only key is \"clip_partial\""), 0);
+			if (!v.is_bool()) iso.raise(String("extract_slice: \"clip_partial\" must be true or false"), 0);
 			clip = v.to<bool>();
 		}
 		return guarded(iso, [&] { return extract_annotation_slice(annot, t1, t2, clip, path); });
@@ -947,8 +947,8 @@ void Annotation::initialize(Runtime &rt)
 	                                             const Table &options) -> Variant {
 		return concatenate(iso, items, path, &options);
 	});
-	// extract(sound, t1, t2, path) — format inferred from the extension
-	rt.add_function("extract",
+	// extract_slice(sound, t1, t2, path) — format inferred from the extension
+	rt.add_function("extract_slice",
 	                [](Isolate &iso, Sound &snd, double t1, double t2, const String &path) -> Handle<Sound> {
 		return guarded(iso, [&] {
 			auto fmt = sound_format_from_path(path);

@@ -1,213 +1,191 @@
-Operating System
-================
+Folders and programs
+====================
 
-This page documents functions that let you interact with the user's operating system, and perform operations such as checking whether a file
-or directory exists, extracting parts of a file name, etc. All these functions accept and return UTF-8 paths, which
-are resolved correctly on Linux, macOS and Windows alike.
+This page describes the functions that manage paths, files and folders, run other programs, and give access to the project and to the settings. To read and write the content of a file, see :doc:`file`.
 
-
-Functions
----------
-
-
-.. function:: get_user_directory()
-
-Get the user's directory (read only).
-
-
-------------
-
-.. function:: get_current_directory()
-
-Get the current directory.
+The following script lists the sounds of a folder that have no annotation:
 
 .. code:: phon
 
-   set_current_directory("/home/julien/Documents")
-   print(get_current_directory())
+   var folder = "/home/ana/Corpus"
+   for name in list_directory(folder) do
+       if get_extension(name, lower = true) == ".wav" then
+           var annotation = join_path(folder, strip_extension(name) & ".TextGrid")
+           if not exists(annotation) then
+               print(name)
+           end
+       end
+   end
 
 
-------------
+Parts of a path
+---------------
 
-.. function:: set_current_directory(path as String)
+.. list-table::
+   :header-rows: 1
+   :widths: 35 65
 
-Set the current directory to ``path``.
-
-
-------------
-
-.. function:: get_full_path(relative_path as String)
-
-Turn a relative path into an absolute path.
-
-
-------------
-
-.. function:: get_path_separator()
-
-Get the native path separator on the current platform. This is ``\\`` on Windows and ``/`` on other platforms.
-
-------------
-
-.. function:: get_os_name()
-
-Return the name of the current platform: ``"windows"``, ``"macos"`` or ``"linux"``.
-
-------------
-
-.. function:: get_script_path()
-
-Return the path of the script file whose code is currently running, so a script can locate data relative to itself.
-If no script file is associated with the running code (for instance in the console), an error is raised.
-
-------------
-
-.. function:: get_temp_directory()
-
-Get the name of a directory where temporary files can be written.
-
-------------
-
-.. function:: get_temp_name()
-
-Return the name of a temporary file which is guaranteed to be unique.
-
-------------
+   * - Function
+     - Result for ``/home/ana/s01.wav``
+   * - ``get_base_name``
+     - ``s01.wav``
+   * - ``get_directory``
+     - ``/home/ana``
+   * - ``get_extension``
+     - ``.wav``
+   * - ``strip_extension``
+     - ``/home/ana/s01``
 
 .. function:: get_base_name(path as String)
+              get_directory(path as String)
 
-Return the file name part of ``path``, stripping all directories.
-
-.. code:: phon
-
-	print(get_base_name("/home/hodor/test.txt")) # prints "test.txt"
-
-
-------------
-
-.. function:: get_directory(path as String)
-
-Return the directory part of ``path``, stripping the file name.
-
-------------
-
-.. function:: create_directory(path as String)
-
-Create a new directory. If the directory could not be created, an error is thrown.
-
-------------
-
-.. function:: remove_directory(path as String [, options as Table])
-
-Remove a directory. With the option ``recursive = true``, its content is removed too; otherwise, the directory must be
-empty. If the directory could not be removed, an error is thrown.
-
-------------
-
-.. function:: remove_file(path as String)
-
-Remove a file. If the file could not be removed, an error is thrown.
-
-------------
-
-.. function:: remove_path(path as String)
-
-Remove ``path``, which can be either a file or a directory. If ``path`` could not be removed, an error is thrown.
-
-------------
-
-.. function:: list_directory(path as String [, options as Table])
-
-Return a list containing the names of the files in ``path``. Hidden files are included only with the option
-``include_hidden = true``.
-
-------------
-
-.. function:: exists(path as String)
-
-Return ``true`` if the path exists, ``false`` otherwise.
-
-
-------------
-
-.. function:: is_document(path as String)
-
-Return ``true`` if ``path`` exists and is a file, ``false`` otherwise.
-
-------------
-
-.. function:: is_directory(path as String)
-
-
-Return ``true`` if ``path`` exists and is a directory, ``false`` otherwise.
+Return the name of a file without its folder, or the folder alone.
 
 ------------
 
 .. function:: get_extension(path as String [, options as Table])
 
-Get the file's extension, starting with a dot. With the option ``lower = true``, the extension is converted to lower
-case.
+Returns the extension with its period. With ``lower = true``, it is converted to lowercase letters, so that ``.WAV`` and ``.wav`` are equivalent.
 
 ------------
 
 .. function:: strip_extension(path as String)
+              split_extension(path as String)
 
-Return ``path`` without extension.
-
-------------
-
-.. function:: split_extension(path as String)
-
-Return a list whose first element is ``path`` with the extension removed, and whose second element is the extension.
+Return the path without its extension, or a list that contains the path without its extension and the extension.
 
 ------------
 
-.. function:: join_path(s1 as String, s2 as String)
+.. function:: join_path(folder as String, name as String)
 
-Concatenate ``s1`` and ``s2`` using the native path separator and returns the resulting path name.
+Combines a folder and a name with the separator of the system.
 
+------------
+
+.. function:: get_full_path(path as String)
+
+Converts a relative path into an absolute path.
 
 ------------
 
 .. function:: genericize(path as String)
+              nativize(path as String)
 
-On Windows, this function converts the native path separator to the generic separator ``/``. On platforms that use the generic separator, it does nothing.
+On Windows, replace the separators of a path with ``/`` or with ``\\``. They have no effect on the other systems.
+
+
+Files and folders
+-----------------
+
+An error occurs if one of these operations is not possible.
+
+.. function:: exists(path as String)
+              is_document(path as String)
+              is_directory(path as String)
+
+Return ``true`` if the path exists, if it is a file, or if it is a folder.
 
 ------------
 
-.. function:: nativize(path as String)
+.. function:: list_directory(path as String [, options as Table])
 
-On Windows, this function converts the generic path separator to the native separator ``\\``. On platforms that use the generic separator, it does nothing.
+Returns the list of the names in a folder. With ``include_hidden = true``, the list also contains the hidden files.
 
 ------------
 
-.. function:: rename(old_name as String, new_name as String)
+.. function:: create_directory(path as String)
 
-Renames a file. If the file could not be renamed, an error is raised.
+Creates a folder.
 
+------------
+
+.. function:: rename(old_path as String, new_path as String)
+
+Renames or moves a file.
+
+------------
+
+.. function:: remove_file(path as String)
+              remove_directory(path as String [, options as Table])
+              remove_path(path as String)
+
+Delete a file, a folder, or either of them. A folder must be empty, unless the option ``recursive = true`` is given.
+
+.. warning::
+
+   Files are deleted permanently, and not moved to the trash.
+
+
+Special locations
+-----------------
+
+.. function:: get_script_path()
+
+Returns the path of the current script, for example to find a file in the same folder. An error occurs in the console.
+
+------------
+
+.. function:: get_user_directory()
+
+Returns the personal folder of the user.
+
+------------
+
+.. function:: get_current_directory()
+              set_current_directory(path as String)
+
+Read and modify the current folder, from which relative paths start.
+
+------------
+
+.. function:: get_temp_directory()
+              get_temp_name()
+
+Return the folder for temporary files, or the path of a new temporary file.
+
+------------
+
+.. function:: get_os_name()
+
+Returns ``"windows"``, ``"macos"`` or ``"linux"``.
+
+------------
+
+.. function:: get_path_separator()
+
+Returns the separator of the paths of the system: ``\\`` on Windows, and ``/`` elsewhere.
+
+
+Other programs
+--------------
 
 .. function:: run_process(program as String, args as List [, options as Table])
 
-Runs another program, such as R or Praat, with a list of arguments, waits for it to end and returns a ``Table``:
-``status`` (its exit code; -1 if it crashed), ``output`` and ``error`` (what it wrote to its standard output and
-standard error). The program is started directly, not through a shell: each argument reaches it as it is, spaces and
-quotes included, and nothing is expanded. ``program`` is a path, or a name looked up in the ``PATH``. Options:
+Runs another program, such as R or Praat, and waits until it ends. The result is a ``Table`` with the keys ``status`` (0 if there was no error), ``output`` (the text displayed by the program) and ``error`` (its error messages).
 
-* ``input``: text written to the program's standard input;
-* ``directory``: its working directory;
-* ``timeout``: a number of seconds after which the program is stopped and an error is raised (none by default).
+.. list-table::
+   :header-rows: 1
+   :widths: 20 80
 
-A script waits while the program runs: in the application, the window does not respond until it ends.
+   * - Option
+     - Value
+   * - ``input``
+     - Text that is sent to the program
+   * - ``directory``
+     - Folder in which the program is run
+   * - ``timeout``
+     - Maximum duration, in seconds, after which an error occurs
 
-Example::
+.. code:: phon
 
-   to_csv(ds, "/tmp/f1.csv")
-   var r = run_process("Rscript", ["-e", 'd <- read.csv("/tmp/f1.csv"); cat(mean(d$F1))'])
-   if r["status"] != 0 then
-       print(r["error"])
+   var r = run_process("Rscript", ["-e", 'd <- read.csv("/home/ana/vowels.csv"); cat(mean(d$F1))'])
+   if r["status"] == 0 then
+       print("Mean F1 in R: {r["output"]}")
    else
-       print("mean F1 in R: " & r["output"])
+       print(r["error"])
    end
+
+The arguments are sent as they are, so spaces do not require any quotes. The window of Phonometrica does not respond while the program is running.
 
 
 .. _script-project:
@@ -215,47 +193,47 @@ Example::
 Project
 -------
 
-``phon.project`` is a table of functions that act on the current project, as the file manager does:
+The functions of ``phon.project`` modify the current project, like the commands of the file manager:
 
-``phon.project.load(path)``, ``phon.project.close()``
-    Open a project file; close the current project.
+.. list-table::
+   :header-rows: 1
+   :widths: 45 55
 
-``phon.project.save([path])``, ``phon.project.has_path()``, ``phon.project.is_empty()``
-    Save the project (to ``path`` if it has no path yet, or to save it elsewhere); whether it has a path; whether it is
-    empty.
+   * - Function
+     - Effect
+   * - ``load(path)``
+     - Opens a project
+   * - ``save([path])``
+     - Saves the project, in another file if there is a path
+   * - ``close()``
+     - Closes the project
+   * - ``add_file(path)``, ``add_folder(path)``
+     - Adds a file, or a folder with its content
+   * - ``create_folder(folder)``
+     - Creates a folder in the project
+   * - ``move(document, folder)``
+     - Moves a file to a folder of the project
+   * - ``remove(document)``, ``remove(folder)``
+     - Removes a file or a folder from the project, without deleting it from the disk
+   * - ``import_metadata(path [, separator])``
+     - :ref:`Imports the properties <import-metadata>` from a text file
+   * - ``export_metadata(path)``
+     - Exports the properties to a text file
+   * - ``relink(old_folder, new_folder)``, ``relink(folder)``
+     - Finds :ref:`missing files <missing-files>` after the corpus was moved, and returns their number
+   * - ``has_path()``, ``is_empty()``
+     - Indicates whether the project was saved, and whether it is empty
+   * - ``refresh()``
+     - Updates the file manager
 
-``phon.project.add_file(path)``, ``phon.project.add_folder(path)``
-    Add a file, or a folder with its files and subfolders, from the disk.
+In the project, a folder is designated by its whole path, such as ``"Corpus/speaker 1"``. The following script places the annotations that were checked in a separate folder:
 
-``phon.project.remove(document)``, ``phon.project.remove(folder as String)``
-    Remove a document, or a folder of the project with everything in it, from the project. Files on disk are not
-    affected.
+.. code:: phon
 
-``phon.project.create_folder(folder)``, ``phon.project.move(document, folder)``
-    Create a folder in the project (with the folders above it that are missing), or move a document into one. A folder
-    is given by its path in the project, from one of the root folders: ``"Corpus/speaker 1/reading"``. A document
-    stays under its root folder: an annotation cannot go under ``Scripts``.
-
-``phon.project.import_metadata(path [, separator])``, ``phon.project.export_metadata(path)``
-    Read properties from a delimited file (the separator is guessed if it is not given), or write the properties of
-    every file, as the **Import metadata** and **Export metadata** commands do. In the file, the first column holds a
-    file name or a pattern from ``^`` to ``$``; in the values, ``$0`` is the file name and ``$1``... the groups of the
-    pattern.
-
-``phon.project.relink(old_folder, new_folder)``, ``phon.project.relink(folder)``
-    Find the files that were missing when the project was opened: those that were under ``old_folder`` are looked for
-    under ``new_folder``, or each is looked for by name in ``folder`` and its subfolders. Returns the number of files
-    found.
-
-``phon.project.refresh()``
-    Update the file manager after changes.
-
-Example::
-
-   phon.project.create_folder("Corpus/done")
+   phon.project.create_folder("Corpus/checked")
    for annot in get_annotations() do
-       if get_property(annot, "checked") == true then
-           phon.project.move(annot, "Corpus/done")
+       if get_property(annot, "Checked") == true then
+           phon.project.move(annot, "Corpus/checked")
        end
    end
 
@@ -265,27 +243,16 @@ Example::
 Settings
 --------
 
-``phon.settings`` is a table with your preferences, by category: ``formants``, ``pitch_tracking``, ``intensity`` and
-``spectrogram`` (the analysis settings), ``concordance``, ``query``, ``statistics``, ``sound_plots``... Each category is
-itself a table, for instance ``phon.settings["formants"]["max_frequency"]``.
+The table ``phon.settings`` contains the :ref:`preferences <preferences>`, which are grouped by category:
 
-Scripts can read and change it. A change takes effect at once: the measurement functions read the settings at each
-call when an option is not given, as the views do. In the application, the settings are saved when it quits, so a change
-made by a script lasts; a script run from the command line (``phonometrica -r``) never saves them.
+.. code:: phon
 
-Example::
+   print(phon.settings["formants"]["max_frequency"])
+   phon.settings["formants"]["number_of_formants"] = 4
 
-   print(phon.settings["formants"]["number_of_formants"])
-   phon.settings["formants"]["number_of_formants"] = 4   # used by get_formants() from now on
-
-A value of the wrong kind (a string where a number is expected...) is reported when it is used, with the name of the
-setting: ``phon.settings["formants"]["number_of_formants"] must be a number, not a string``.
+A modification applies immediately to the measurements in the scripts and in the views, and is saved when Phonometrica is closed. To modify a setting for a single measurement, use an option instead, as in ``get_formants(sound, 1, 0.5, nformant = 4)``. Scripts
+that are run :ref:`from a terminal <command-line>` never modify the saved settings.
 
 .. function:: reset_settings(category as String)
 
-Gives a category of ``phon.settings`` its default values, as the **Reset** button of the preferences does. The
-categories: ``"formants"``, ``"pitch_tracking"``, ``"intensity"``, ``"spectrogram"``, ``"waveform"``,
-``"sound_plots"``, ``"concordance"``, ``"query"``, ``"statistics"``, ``"display"``, ``"appearance"``, ``"font"`` and
-``"recording"``.
-
-To set an option for one call only, give it to the function instead (``get_formants(snd, 1, 0.5, nformant = 4)``).
+Restores the default values of a category: ``"formants"``, ``"pitch_tracking"``, ``"intensity"``, ``"spectrogram"``, ``"waveform"``, ``"sound_plots"``, ``"concordance"``, ``"query"``, ``"statistics"``, ``"display"``, ``"appearance"``, ``"font"`` or ``"recording"``.

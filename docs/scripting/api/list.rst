@@ -1,382 +1,181 @@
 Lists
 =====
 
-This page documents the ``List`` type. ``List`` is :ref:`clonable <clonability>`.
-
-General concepts
-----------------
-
-A list is an ordered collection of values, which may be of different types. Elements in a list can be added and removed, and the list grows dynamically to accomodate
-new incoming elements. Indices in a list start at 1 and can be negative: -1 represents the last element, -2 the second-to-last element, and so on.
-
-Lists can be created using a list literal, and elements can be accessed and modified using the indexing operator ``[]``:
+A ``List`` contains values in a given order. Items are numbered from 1, and negative numbers count from the end: ``vowels[1]`` is the first item, and ``vowels[-1]`` the last one. See :doc:`/scripting/tutorial/language` for an introduction.
 
 .. code:: phon
 
-    var lst = ["A", 111, "hello", 3.14]
-    lst[-1] = "pi"
-    print(lst) # prints "[A, 111, hello, pi]"
+    var vowels = ["i", "e", "a"]
+    vowels[2] = "ɛ"
+    print(vowels + ["u"])            # [i, ɛ, a, u]
 
-Lists can be concatenated using the ``+`` operator:
+.. note::
 
-.. code:: phon
-
-    var x = [1, 2]
-    var y = [3, 4]
-    print(x + y) # prints "[1, 2, 3, 4]"
-
-Lists can be iterated with a ``for`` loop:
-
-.. code:: phon
-
-    for value in ["a", "b", "c"] do
-        print(value)
-    end
-
-Functions that modify a list in place take it as a ``ref`` parameter: the
-argument must be a variable (or an element or field), and the change is
-visible at the call site.
+   Some functions modify their first argument, which must then be a variable. Their description starts with the mention *Modifies the list*.
 
 
-Functions
----------
+Information
+-----------
 
-.. function:: append(ref list as List, item as Object)
+.. function:: len(list as List)
 
-Inserts ``item`` at the end of ``list``.
-
-.. code:: phon
-
-    var lst = [1, 2]
-    append(lst, 3)
-    print(lst) # prints "[1, 2, 3]"
-
-See also: :func:`prepend`, :func:`insert`
-
-------------
-
-.. function:: clear(ref list as List)
-
-Empties the content of the list. After this function is called, a call to :func:`is_empty` will return ``true``.
-
-------------
-
-.. function:: contains(list as List, item as Object)
-
-Returns ``true`` if ``item`` is in the list and ``false`` otherwise.
-
-------------
-
-.. function:: find(list as List, item as Object)
-
-
-Returns the index of ``item`` in the list. If the element is not found, 0 is returned.
-
-Note: If the list is sorted, you can use :func:`sorted_find` instead, which is a little faster since it can take advantage of the fact
-that the order of the elements is known.
-
-See also: :func:`find_back`, :func:`sorted_find`
-
-------------
-
-.. function:: find(list as List, item as Object, pos as Integer)
-
-
-Returns the index of ``item`` in the list, starting the search at index ``pos``. If the element is not found, 0 is returned.
-
-See also: :func:`find_back`, :func:`sorted_find`
-
-------------
-
-
-.. function:: find_back(list as List, item as Object)
-
-
-Returns the index of the *last* occurrence of ``item`` in the list, searching from the end. If the element is not found,
-0 is returned.
-
-.. code:: phon
-
-    assert(find_back([10, 20, 10], 10) == 3)
-
-See also: :func:`find`
-
-------------
-
-.. function:: first(list as List)
-
-Returns the first item in the list. Calling this function on an empty list
-raises an error.
-
-See also: :func:`last`
-
-------------
-
-.. function:: insert(ref list as List, pos as Integer, item as Object)
-
-Inserts the element ``item`` at index ``pos``. If ``pos`` is past the end of
-the list, ``item`` is appended.
-
-See also: :func:`sorted_insert`
-
-
-------------
-
-.. function:: intersect(list1 as List, list2 as List)
-
-Returns a new list which contains all the elements that are in both ``list1`` and ``list2``.
-The lists don't need to be sorted; the result preserves the order of ``list1`` and contains no duplicates.
-
-.. code:: phon
-
-    print(intersect([3, 1, 2], [2, 3, 5])) # prints "[3, 2]"
-
-See also: :func:`unite`, :func:`subtract`
+Returns the number of items.
 
 ------------
 
 .. function:: is_empty(list as List)
 
-Returns ``true`` if the list doesn't contain any element, and ``false`` if it does.
+Returns ``true`` if the list is empty.
 
 ------------
 
-.. function:: is_sorted(list as List)
+.. function:: contains(list as List, item)
 
-Returns ``true`` if all the elements are sorted in ascending order.
-
-See also: :func:`sort`
+Returns ``true`` if the list contains ``item``.
 
 ------------
 
-.. function:: join(items as List, delim as String)
+.. function:: find(list as List, item [, pos as Integer])
+              find_back(list as List, item)
 
-Returns a string in which all the elements in ``items`` have been joined with the separator ``delim``.
-
-.. code:: phon
-
-    assert(join(["a", "b", "c"], "-") == "a-b-c")
+Return the position of the first or of the last occurrence of ``item``, or 0 if it is not found. The search starts at the position ``pos``, or at the beginning.
 
 ------------
 
-.. function:: last(list as List)
+.. function:: first(list as List)
+              last(list as List)
 
-Returns the last item in the list. Calling this function on an empty list
-raises an error.
-
-See also: :func:`first`
+Return the first or the last item. An error occurs if the list is empty.
 
 ------------
 
 .. function:: left(list as List, n as Integer)
+              right(list as List, n as Integer)
 
-Returns a new list containing the ``n`` first elements of the list (or a copy
-of the whole list if it has fewer than ``n`` elements).
-
-See also: :func:`right`
+Return a list of the first or of the last ``n`` items.
 
 ------------
 
-.. function:: len(list as List)
+.. function:: join(list as List, separator as String)
 
-Returns the number of elements in the list.
-
-------------
-
-.. function:: parallel_map(list as List, fn as Function)
-
-Applies the function ``fn`` to each element of the list on the runtime's thread
-pool, and returns a new list containing the results in order. ``fn`` must be a
-top-level function or a non-capturing lambda.
+Returns a text that contains all the items, separated by ``separator``:
 
 .. code:: phon
 
-    print(parallel_map([1, 2, 3], x -> x * 2)) # prints "[2, 4, 6]"
-
-------------
-
-.. function:: pop(ref list as List)
-
-Removes the last element from the list and returns it. Calling this function
-on an empty list raises an error.
-
-See also: :func:`shift`
-
-------------
-
-.. function:: prepend(ref list as List, item as Object)
-
-Inserts ``item`` at the beginning of the list.
-
-See also: :func:`append`, :func:`insert`
-
-
-------------
-
-.. function:: remove(ref list as List, item as Object)
-
-Removes all the elements in the list that are equal to ``item``.
-
-
-See also: :func:`remove_at`, :func:`remove_first`, :func:`remove_last`
-
-
-------------
-
-.. function:: remove_first(ref list as List, item as Object)
-
-Removes the first element in the list that is equal to ``item``.
-
-
-See also: :func:`remove_at`, :func:`remove`, :func:`remove_last`
-
-------------
-
-.. function:: remove_last(ref list as List, item as Object)
-
-Removes the last element in the list that is equal to ``item``.
-
-
-See also: :func:`remove_at`, :func:`remove`, :func:`remove_first`
-
-------------
-
-.. function:: remove_at(ref list as List, pos as Integer)
-
-Removes the element at index ``pos``.
-
-
-See also: :func:`remove`, :func:`remove_first`, :func:`remove_last`
-
-------------
-
-
-.. function:: reverse(ref list as List)
-
-Reverses the order of the elements in the list.
-
-.. code:: phon
-
-    var lst = [1, 2, 3]
-    reverse(lst)
-    print(lst) # prints "[3, 2, 1]"
-
-See also: :func:`sort`
-
-------------
-
-.. function:: right(list as List, n as Integer)
-
-Returns a new list containing the ``n`` last elements of the list (or a copy
-of the whole list if it has fewer than ``n`` elements).
-
-See also: :func:`left`
-
-------------
-
-.. function:: sample(list as List, n as Integer)
-
-Returns a list containing ``n`` elements from the list drawn at random,
-without replacement.
-
-------------
-
-.. function:: shift(ref list as List)
-
-Removes the first element from the list and returns it. Calling this function
-on an empty list raises an error.
-
-See also: :func:`pop`
-
-------------
-
-.. function:: shuffle(ref list as List)
-
-Randomizes the order of the elements in the list.
-
-------------
-
-.. function:: sort(ref list as List)
-
-Sorts the elements in the list in increasing order. The elements should be of the same type.
-
-.. code:: phon
-
-    var lst = [3, 1, 2]
-    sort(lst)
-    print(lst) # prints "[1, 2, 3]"
-
-See also: :func:`is_sorted`, :func:`reverse`
-
-------------
-
-.. function:: sort(ref list as List, comparator as Function)
-
-Sorts the elements of the list with ``comparator``, a function of two elements that returns ``true`` if the first
-comes before the second. The sort is stable: elements that the comparator does not order keep their order. If the
-comparator raises an error, the list is left as it was.
-
-.. code:: phon
-
-    var rows = [{"word": "chat", "F1": 650}, {"word": "lit", "F1": 300}]
-    sort(rows, function(a, b) return a["F1"] < b["F1"] end)
-    print(rows[1]["word"]) # prints "lit"
-
-------------
-
-.. function:: sorted_find(list as List, item as Object)
-
-Finds the index of ``item`` in a sorted list. **If** ``item`` **is not in the
-list, 0 is returned.** Note that if the list is not sorted, the result of this
-operation is undefined.
-
-This function is generally faster than :func:`find` for sorted lists, as it takes logarithmic (as opposed to linear) time on average.
-
-.. code:: phon
-
-    assert(sorted_find([10, 20, 30], 20) == 2)
-    assert(sorted_find([10, 20, 30], 25) == 0)
-
-See also: :func:`find`
-
-------------
-
-.. function:: sorted_insert(ref list as List, item as Object)
-
-Inserts ``item`` before the first element that is not less than ``item``, so
-that a sorted list stays sorted. If the list is not sorted, the result of this
-operation is undefined.
-
-See also: :func:`insert`
-
-------------
-
-.. function:: subtract(list1 as List, list2 as List)
-
-Returns a new list which contains all the elements that are in ``list1`` but not in ``list2``.
-The lists don't need to be sorted; the result preserves the order of ``list1`` and contains no duplicates.
-
-See also: :func:`intersect`, :func:`unite`
+    print(join(["p", "ə", "t", "i"], " "))     # p ə t i
 
 ------------
 
 .. function:: to_string(list as List)
 
-Returns a string representation of the list.
+Returns the representation of the list as a text, for example ``[1, 2]``.
 
-.. code:: phon
 
-    assert(to_string([1, 2]) == "[1, 2]")
+Addition and removal
+--------------------
+
+.. function:: append(ref list as List, item)
+              prepend(ref list as List, item)
+
+*Modifies the list.* Add an item at the end or at the beginning.
 
 ------------
 
-.. function:: unite(list1 as List, list2 as List)
+.. function:: insert(ref list as List, pos as Integer, item)
 
-Returns a new list which contains all the elements that are in ``list1`` and/or in ``list2``.
-The lists don't need to be sorted; the result preserves the order of the inputs and contains no duplicates.
+*Modifies the list.* Inserts an item at the position ``pos``.
+
+------------
+
+.. function:: pop(ref list as List)
+              shift(ref list as List)
+
+*Modifies the list.* Remove the last or the first item, and return it. An error occurs if the list is empty.
+
+------------
+
+.. function:: remove(ref list as List, item)
+              remove_first(ref list as List, item)
+              remove_last(ref list as List, item)
+
+*Modifies the list.* Remove all the occurrences of ``item``, or only the first or the last one.
+
+------------
+
+.. function:: remove_at(ref list as List, pos as Integer)
+
+*Modifies the list.* Removes the item at the position ``pos``.
+
+------------
+
+.. function:: clear(ref list as List)
+
+*Modifies the list.* Removes all the items.
+
+
+Order
+-----
+
+.. function:: sort(ref list as List [, comparator as Function])
+
+*Modifies the list.* Sorts the items in ascending order. To use another criterion, provide a function that receives two items and returns ``true`` if the first one must be placed before the second:
 
 .. code:: phon
 
-    print(unite([1, 2, 3], [3, 4])) # prints "[1, 2, 3, 4]"
+    var rows = [{ "word": "chat", "F1": 650 }, { "word": "lit", "F1": 300 }]
+    sort(rows, function(a, b) return a["F1"] < b["F1"] end)
+    print(rows[1]["word"])                     # lit
 
-See also: :func:`intersect`, :func:`subtract`
+Items that are equivalent keep their original order.
+
+------------
+
+.. function:: is_sorted(list as List)
+
+Returns ``true`` if the items are in ascending order.
+
+------------
+
+.. function:: reverse(ref list as List)
+              shuffle(ref list as List)
+
+*Modifies the list.* Reverse the order of the items, or place them in a random order.
+
+------------
+
+.. function:: sample(list as List, n as Integer)
+
+Returns ``n`` items that are drawn at random, without repetition.
+
+------------
+
+.. function:: sorted_find(list as List, item)
+              sorted_insert(ref list as List, item)
+
+Search for an item in a list that is already sorted, which is faster than :func:`find` in long lists, or insert it at the correct position. The list must be sorted in ascending order.
+
+
+Combination
+-----------
+
+.. function:: unite(list1 as List, list2 as List)
+              intersect(list1 as List, list2 as List)
+              subtract(list1 as List, list2 as List)
+
+Return the items that are in at least one of the lists, in both of them, or only in the first one. The result does not contain any duplicates.
+
+.. code:: phon
+
+    print(unite(["a", "i"], ["i", "u"]))       # [a, i, u]
+    print(intersect(["a", "i"], ["i", "u"]))   # [i]
+    print(subtract(["a", "i"], ["i", "u"]))    # [a]
+
+------------
+
+.. function:: parallel_map(list as List, f as Function)
+
+Applies a function to each item and returns the list of the results, in the same order. The calculations are distributed over the cores of the processor, which is useful if the function is slow. The function cannot use local variables of its context.
+
+.. code:: phon
+
+    print(parallel_map([1, 2, 3], x -> x * 2)) # [2, 4, 6]

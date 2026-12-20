@@ -211,5 +211,5 @@ Plugin shortcuts
 ----------------
 
 Plugins can define their own keyboard shortcuts for their menu actions. These are specified in
-the plugin's ``description.json`` file (see :ref:`page-plugins`). For example, a plugin action
+the plugin's ``description.phon`` file (see :ref:`page-plugins`). For example, a plugin action
 might use ``Alt+M`` to run a metadata import script.

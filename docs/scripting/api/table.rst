@@ -1,131 +1,65 @@
 Tables
 ======
 
-This page documents the ``Table`` type. ``Table`` is :ref:`clonable <clonability>`.
-
-General concepts
-----------------
-
-A ``Table`` (also known as map, hash map, hash table, associative array or dictionary) is an **unordered** mapping of key/value pairs. Each key/value pair represents a *field*. Keys can be any clonable value (except ``null``), whereas values can be anything.
-Tables can be declared with a table literal:
+A ``Table`` associates keys with values. It must not be confused with a :doc:`dataset <dataset>`, which has rows and columns. See :doc:`/scripting/tutorial/language` for an introduction.
 
 .. code:: phon
 
-    var person = { "name": "john", "surname": "smith", "age": 38 }
+    var speaker = { "code": "s03", "age": 15 }
+    speaker["sex"] = "male"          # adds or replaces a value
+    print(speaker["age"])            # 15
+    print(speaker["language"])       # null: this key does not exist
 
-In this example, ``person`` is declared with three pairs separated by commas: the key and the value are separated by the symbol ``:`` (colon). Note that there is no need for the keys and/or values to be homogeneous: any valid value (even ``null``!) may appear in a table.
-Even though we declared the key/value pairs in a specific order in our example, a table is unordered: the iteration and key order are unspecified, and you should consider the order of the elements as random.
+Keys are usually texts, but they can also be numbers. If a key is a simple name, it can be written after a period: ``speaker.age``. In this case, an error occurs if the key does not exist.
 
-To create an empty table, use an empty table literal:
-
-.. code:: phon
-
-    var tab = {}
-    assert(is_empty(tab))
-
-
-To access any element of a table, you can use the index operator ``[]``. Reading
-a key that is missing yields ``null``:
+The items are not in a particular order. To process them in alphabetical order, sort the keys:
 
 .. code:: phon
 
-    var person = { "name": "john", "surname": "smith", "age": 38 }
-    print(person["name"])       # prints "john"
-    person["age"] = person["age"] + 1
-    print(person["nickname"])   # prints "null"
-
-Keys that are strings can also be accessed with dot notation: ``t.name`` reads
-or writes the key ``"name"``. Note the difference for missing keys: a dot-read
-of a key that doesn't exist is an *error*, whereas ``t["name"]`` yields
-``null``. (Use :func:`contains` to distinguish a stored ``null`` from a missing
-key.)
-
-.. code:: phon
-
-    var person = { "name": "john" }
-    print(person.name)      # prints "john"
-    person.city = "Paris"   # same as person["city"] = "Paris"
-    # print(person.nickname) would raise a key error
-
-Tables can be iterated with ``for k, v in table``, which binds each key/value
-pair in turn (in an unspecified order):
-
-.. code:: phon
-
-    var scores = { "anna": 3, "ben": 5 }
-    for k, v in scores do
-        print("{k} -> {v}")
+    var counts = { "u": 4, "a": 12, "i": 7 }
+    var vowels = keys(counts)
+    sort(vowels)
+    for vowel in vowels do
+        print(vowel, counts[vowel])
     end
 
-If you need to process the table in sorted order, sort its keys explicitly
-(assuming you have a table named ``tab``):
-
-.. code:: phon
-
-    var tab = { "b": 2, "a": 1, "c": 3 }
-    var ks = keys(tab)
-    sort(ks)
-    for key in ks do
-        var value = tab[key]
-        # do something with the key and the value
-        print("{key} = {value}")
-    end
+If the order does not matter, use ``for vowel, n in counts do``.
 
 
 Functions
 ---------
 
-.. function:: clear(ref table as Table)
+.. function:: len(table as Table)
 
-Removes all the elements in the table.
-
-
-------------
-
-.. function:: contains(table as Table, key as Object)
-
-Returns ``true`` if there is an element in the table whose key is equal to ``key``, and ``false`` otherwise.
-This is the one way to distinguish a key whose stored value is ``null`` from a
-missing key, since an indexed read yields ``null`` in both cases.
-
+Returns the number of items.
 
 ------------
 
 .. function:: is_empty(table as Table)
 
-Returns ``true`` if the table contains no element, and ``false`` otherwise.
+Returns ``true`` if the table is empty.
+
+------------
+
+.. function:: contains(table as Table, key)
+
+Returns ``true`` if the table contains this key.
 
 ------------
 
 .. function:: keys(table as Table)
+              values(table as Table)
 
-Returns the keys in the table as a ``List``, in an unspecified order.
-
-.. code:: phon
-
-    var tab = { "b": 2, "a": 1 }
-    var ks = keys(tab)
-    sort(ks)
-    print(ks) # prints "[a, b]"
-
-See also: :func:`values`
+Return the list of the keys or of the values.
 
 ------------
 
-.. function:: len(table as Table)
+.. function:: remove(ref table as Table, key)
 
-Returns the number of elements in the table.
-
-------------
-
-.. function:: remove(ref table as Table, key as Object)
-
-Removes the element whose key is equal to ``key``. If there is no such element, this function does nothing.
+Removes a key and its value from the table, which must be a variable.
 
 ------------
 
-.. function:: values(table as Table)
+.. function:: clear(ref table as Table)
 
-Returns the values in the table as a ``List``, in an unspecified order.
-
-See also: :func:`keys`
+Removes all the items from the table, which must be a variable.

@@ -74,3 +74,10 @@ ul.cards > li > p { margin: 0; }
 ul.cards > li a { display: block; margin-bottom: 3px; font-weight: 600; font-size: 1rem; text-decoration: none; }
 /* The whole card is a link. */
 ul.cards > li a::after { content: ""; position: absolute; inset: 0; }
+
+/* On narrow windows, the header stays at the top: without this, it hides the heading that a link points to. */
+@media (max-width: 67em) {
+  :target {
+    scroll-margin-top: calc(1.5rem + var(--header-height));
+  }
+}

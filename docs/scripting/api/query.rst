@@ -3,323 +3,331 @@
 Queries
 =======
 
-This page documents the ``Query`` type and its subtypes (``FormantQuery``, ``PitchQuery``, ``IntensityQuery``,
-``SpectralMomentsQuery``, ``VoiceQualityQuery``), which search the annotations of the project and, for the acoustic
-queries, measure the sound behind each match. A script can run a query saved from the query editor, or build one
-from a table that mirrors the editor. Running a query gives a ``Concordance`` (see :ref:`scripting-dataset`).
+A ``Query`` searches the annotations of the project and, in the case of an acoustic query, measures the sound of each match. A script can run a query that was saved in the :ref:`query editor <queries>`, or create one:
 
-Like other documents, queries are :ref:`non-clonable <clonability>`: assignment shares the query.
+.. code:: phon
+
+   # Formants of three vowels
+   var query = Query({
+       "measure": "formants",
+       "layer": "phoneme",
+       "op": "matches",
+       "text": '^(aa|ii|uu)$',
+       "max_frequency": 5500
+   })
+
+   var concordance = run(query)
+   print("{concordance.nrow} vowels")
+   to_csv(concordance, "/home/ana/formants.csv")
 
 
 Functions
 ---------
 
-.. function:: Query(spec as Table)
+.. function:: Query(specification as Table)
 
-Build a query from ``spec`` (see :ref:`query-spec` below). The query is not part of the project until it is saved
-with :func:`save`. An unknown key, or a key that does not apply to the query (for instance ``max_pitch`` in a formant
-query, or ``measurement_step`` with the midpoint method), is an error that names the key and lists the valid ones.
-
-Example::
-
-   var q = Query({"layer": "phone", "op": "matches", "text": '^[aeiou]$'})
-   var conc = run(q)
-   print(conc.nrow)
+Creates a query from a table, whose keys are described in :ref:`query-spec`. An error indicates the keys that do not exist or do not apply to this type of query.
 
 ------------
 
-.. function:: create_query(spec as Table)
+.. function:: create_query(specification as Table)
 
-Same as :func:`Query`, and add the query to the project's queries, as an unsaved query, the way
-:func:`create_dataset` adds a dataset: it shows in the file manager, and you can open it in the query editor, change
-it and save it.
+Creates a query and adds it to the project, so that you can open it in the query editor.
 
 ------------
 
 .. function:: run(query as Query)
 
-Run ``query`` on the annotations of the project and return the resulting ``Concordance``. This is the same search
-and measurement as the query editor's OK button; the query can come from :func:`Query`, :func:`create_query`,
-:func:`get_query` or ``load("file.phon-query")``. The concordance is held in memory, among the project's
-concordances (:func:`get_concordances`): write it with :func:`to_csv` to keep it. A run that lasts more than two
-seconds prints its progress in the console. 
+Runs a query and returns a ``Concordance`` (see :ref:`scripting-dataset`). The latter is in the project, but it has no file yet: use :func:`save` or :func:`to_csv` to keep it.
 
 ------------
 
-.. function:: save(query as Query)
-.. function:: save(query as Query, path as String)
+.. function:: save(query as Query [, path as String])
 
-Write ``query`` to its file, or to ``path`` (the extension ``.phon-query`` is added if it is missing). A query that
-is not yet in the project, for instance one made by :func:`Query`, needs a path, and is then added to the project's
-queries.
+Saves a query (``.phon-query``). A new query requires a ``path``, and is added to the project.
 
 ------------
 
 .. function:: get_queries()
 
-Return a list of all the queries in the current project.
+Returns the list of the queries in the project. The following script runs all of them again, for example after files were added to the corpus:
+
+.. code:: phon
+
+   for query in get_queries() do
+       to_csv(run(query), "/home/ana/{query.label}.csv")
+   end
 
 ------------
 
 .. function:: get_query(path as String)
 
-Return the query from the current project whose path is ``path``, or ``null`` if there is no such query.
+Returns the query of the project whose path is ``path``, or ``null`` if it is not in the project.
 
 
 .. _query-spec:
 
-Query specification
--------------------
+Specification of a query
+------------------------
 
-A query is specified by a table. The keys mirror the query editors, and every key except the search itself is
-optional: a key that is left out takes the value a new editor shows. The key ``measure`` chooses the kind of query:
-``"text"`` (the default), ``"formants"``, ``"pitch"``, ``"intensity"``, ``"spectral_moments"`` or
-``"voice_quality"``.
+The specification is a table, whose keys correspond to the fields of the query editor. Only the searched text is mandatory: the other fields have the same default values as in the editor.
+
+The key ``measure`` determines the type of query: ``"text"`` (the default), ``"formants"``, ``"pitch"``, ``"intensity"``, ``"spectral_moments"`` or ``"voice_quality"``.
 
 Search
 ~~~~~~
 
-A query with a single constraint gives its keys at the top level of the table:
+.. list-table::
+   :header-rows: 1
+   :widths: 25 75
 
-======================  ==========================================================================================
-Key                     Value
-======================  ==========================================================================================
-``text``                The search text or pattern (required).
-``op``                  ``"contains"`` (default), ``"equals"`` or ``"matches"`` (a regular expression).
-``layer``               The layer: an index, ``0`` (or left out) for every layer, or a name. As in the editor, a
-                        name is a pattern that the whole layer name must match.
-``case_sensitive``      ``true`` or ``false`` (default).
-======================  ==========================================================================================
+   * - Key
+     - Value
+   * - ``text``
+     - Text or regular expression to search for
+   * - ``op``
+     - ``"contains"`` (the default), ``"equals"`` or ``"matches"`` (regular expression)
+   * - ``layer``
+     - Number or name of the layer. The name is a regular expression, which must match the whole name. By default, or with 0, all the layers are searched.
+   * - ``case_sensitive``
+     - ``true`` to distinguish uppercase and lowercase letters
 
-A query with several constraints lists them under ``constraints``, each one a table with the keys above. Every
-constraint after the first also has a ``relation``, which reads from the previous constraint to this one, as in the
-editor: ``"dominates"``, ``"strictly_dominates"``, ``"overlaps"``, ``"aligned"``, ``"left_aligned"``,
-``"right_aligned"``, ``"precedes"`` or ``"follows"``. ``reference`` is the number of the constraint that the
-concordance is built on (1 by default)::
+If there are several constraints, gather them in the list ``constraints``. Each constraint after the first one has a ``relation`` with the previous one: ``"dominates"``, ``"strictly_dominates"``, ``"overlaps"``, ``"aligned"``, ``"left_aligned"``, ``"right_aligned"``, ``"precedes"`` or ``"follows"``.
+The key ``reference`` is the number of the constraint whose matches are listed in the concordance. The following query finds the vowel [a] at the beginning of a word:
 
-   var q = Query({"constraints": [
-       {"layer": "word", "op": "equals", "text": "le"},
-       {"layer": "phone", "op": "equals", "text": "ə", "relation": "dominates"}],
-       "reference": 2})
+.. code:: phon
 
-Files and metadata
-~~~~~~~~~~~~~~~~~~
+   var query = Query({
+       "constraints": [
+           { "layer": "word", "op": "matches", "text": ".+" },
+           { "layer": "phoneme", "op": "equals", "text": "aa", "relation": "left_aligned" }
+       ],
+       "reference": 2
+   })
 
-======================  ==========================================================================================
-Key                     Value
-======================  ==========================================================================================
-``files``               A list of annotations or paths: search only these. By default, every annotation of the
-                        project.
-``properties``          A table from a property to a value. For a text property, a string or a list of strings
-                        (any of them); for a numeric property, a number; for a boolean property, ``true`` or
-                        ``false``. Example: ``{"Sex": "F", "Task": ["reading", "interview"]}``.
-``metadata``            A list of tables, for what ``properties`` cannot say. Each one has a ``property`` and, for
-                        a numeric property, either ``op`` (``"=="``, ``"!="``, ``"<"``, ``"<="``, ``">"``,
-                        ``">="``) and ``value``, or ``range`` (two numbers) and ``bounds`` (``"[]"``, the default,
-                        ``"()"``, ``"[)"`` or ``"(]"``); for a text property, ``values``; for a boolean property,
-                        ``value``. Example: ``[{"property": "Age", "range": [20, 40]}]``.
-``description``         A table with ``op`` (``"contains"``, the default, ``"not_contains"``, ``"equals"``,
-                        ``"not_equals"``, ``"matches"`` or ``"not_matches"``) and ``text``: a condition on the
-                        description of the file.
-======================  ==========================================================================================
+Files and properties
+~~~~~~~~~~~~~~~~~~~~
 
-A property that no file of the project has is an error.
+.. list-table::
+   :header-rows: 1
+   :widths: 25 75
+
+   * - Key
+     - Value
+   * - ``files``
+     - List of the annotations to search, or of their paths. By default, all the annotations of the project are searched.
+   * - ``properties``
+     - Table that associates properties with the required value, or with a list of possible values, for example ``{ "Sex": "F", "Task": ["reading", "interview"] }``. An error occurs if no file of the project has this property.
+   * - ``metadata``
+     - List of more complex conditions. For a numeric property, indicate a comparison, ``{ "property": "Age", "op": ">=", "value": 20 }``, or a range, ``{ "property": "Age", "range": [20, 40] }``. The limits of the range are included, unless ``bounds`` is ``"()"``,
+       ``"[)"`` or ``"(]"``.
+   * - ``description``
+     - Condition on the description of the files: a table with the keys ``text`` and ``op``. The latter can be ``"contains"``, ``"equals"``, ``"matches"``, ``"not_contains"``, ``"not_equals"`` or ``"not_matches"``.
 
 Concordance
 ~~~~~~~~~~~
 
-======================  ==========================================================================================
-Key                     Value
-======================  ==========================================================================================
-``label``               The name of the query and of its concordance.
-``context``             ``"kwic"``, ``"labels"``, ``"event"`` or ``"none"``. The default is the one chosen in the
-                        preferences.
-``context_length``      The number of characters on each side, for ``"kwic"`` (by default, as in the preferences).
-``include_duration``    Add the duration of each match (``false`` by default).
-``duration_in_ms``      Durations in milliseconds rather than seconds (``false`` by default).
-======================  ==========================================================================================
+.. list-table::
+   :header-rows: 1
+   :widths: 25 75
+
+   * - Key
+     - Value
+   * - ``label``
+     - Name of the query and of its concordance
+   * - ``context``
+     - ``"kwic"`` (characters on each side), ``"labels"`` (neighboring labels), ``"event"`` (whole event) or ``"none"``. By default, the setting of the preferences is used.
+   * - ``context_length``
+     - Number of characters on each side for ``"kwic"``
+   * - ``include_duration``
+     - ``true`` to add the duration of each match
+   * - ``duration_in_ms``
+     - ``true`` for durations in milliseconds
 
 Measurement points
 ~~~~~~~~~~~~~~~~~~
 
-Formant, pitch, intensity and spectral moment queries measure each match at one or more points:
+These keys apply to formants, pitch, intensity and spectral shape (see :ref:`measurement-points`). By default, the measurement is performed at the midpoint of each match.
 
-======================  ==========================================================================================
-Key                     Value
-======================  ==========================================================================================
-``method``              ``"midpoint"``, ``"npoint"`` or ``"step"``. Left out, it is ``"npoint"`` if
-                        ``measurement_points`` is given, ``"step"`` if ``measurement_step`` is given, and
-                        ``"midpoint"`` otherwise.
-``measurement_points``  The points, as percentages of the match's duration (``[25, 50, 75]`` by default).
-``measurement_step``    The step, in seconds (``0.005`` by default). Step measurements are in the long layout.
-``layout``              ``"wide"`` (default: one row per match) or ``"long"`` (one row per point), for
-                        ``"npoint"``.
-``output_average``      Add the mean over the points (wide layout of ``"npoint"`` only).
-``output_time``         Add the time of each measurement.
-======================  ==========================================================================================
+.. list-table::
+   :header-rows: 1
+   :widths: 25 75
+
+   * - Key
+     - Value
+   * - ``measurement_points``
+     - List of percentages of the duration, for example ``[25, 50, 75]``
+   * - ``measurement_step``
+     - Interval between two measurements, in seconds, instead of ``measurement_points``
+   * - ``method``
+     - ``"midpoint"``, ``"npoint"`` or ``"step"``. This key is not necessary if one of the previous two is present.
+   * - ``layout``
+     - ``"wide"`` (one row per match, the default) or ``"long"`` (one row per point), with ``measurement_points``
+   * - ``output_average``
+     - ``true`` to add the mean of the points
+   * - ``output_time``
+     - ``true`` to add the time of each measurement
 
 Formants
 ~~~~~~~~
 
-============================  ======================================================================================
-Key                           Value
-============================  ======================================================================================
-``nformant``                  Number of formants (3).
-``window_size``               Analysis window, in seconds (0.025).
-``automatic``                 Choose the ceiling automatically with Fast Track (``false``).
-``max_frequency``             The ceiling, in Hz (5500), when ``automatic`` is false.
-``lpc_order``                 The LPC order (10), when ``automatic`` is false.
-``max_freq_low``              Lowest ceiling tried, in Hz (5000), when ``automatic`` is true.
-``max_freq_high``             Highest ceiling tried, in Hz (7000), when ``automatic`` is true.
-``fast_track_steps``          Number of ceilings tried (20).
-``fast_track_coefficients``   Number of cosine terms in each formant's track (5).
-``fast_track_smooth``         Report the smooth tracks rather than the raw formants (``true``).
-``output_bandwidth``          Add the bandwidths.
-``output_erb``                Add the formants in ERB.
-``output_bark``               Add the formants in Bark.
-============================  ======================================================================================
+.. list-table::
+   :header-rows: 1
+   :widths: 32 68
+
+   * - Key
+     - Value
+   * - ``nformant``
+     - Number of formants (3)
+   * - ``max_frequency``
+     - Maximum frequency (5500 Hz)
+   * - ``lpc_order``
+     - LPC order (10)
+   * - ``window_size``
+     - Duration of the analysis window (0.025 s)
+   * - ``automatic``
+     - ``true`` to choose the maximum frequency :ref:`automatically <automatic-formants>`. In this case, ``max_frequency`` and ``lpc_order`` are not accepted.
+   * - ``max_freq_low``, ``max_freq_high``
+     - With ``automatic``: range of the maximum frequencies (5000 and 7000 Hz)
+   * - ``fast_track_steps``, ``fast_track_coefficients``, ``fast_track_smooth``
+     - With ``automatic``: number of frequencies to try (20), complexity of the curves (5), and ``false`` to obtain the raw measurements
+   * - ``output_bandwidth``, ``output_erb``, ``output_bark``
+     - ``true`` to add the bandwidths, or the formants in ERB or in Bark
 
 Pitch
 ~~~~~
 
-======================  ==========================================================================================
-Key                     Value
-======================  ==========================================================================================
-``algorithm``           ``"praat"`` (default), ``"harvest"``, ``"rapt"``, ``"reaper"`` or ``"swipe"``.
-``min_pitch``           In Hz (75).
-``max_pitch``           In Hz (600).
-``voicing_threshold``   The default depends on the algorithm, as in the editor (0.45 for ``"praat"``).
-``time_step``           In seconds (0.01).
-``silence_threshold``   Praat's silence threshold (0.03), for ``"praat"`` only, like the next four keys.
-``octave_cost``         Praat's octave cost (0.01).
-``octave_jump_cost``    Praat's octave-jump cost (0.35).
-``voicing_cost``        Praat's voiced/unvoiced cost (0.14).
-``use_gaussian``        Praat's "Very accurate" option (``false``).
-``output_semitones``    Add F0 in semitones, relative to ``semitone_reference`` (100 Hz).
-``output_erb``          Add F0 in ERB.
-======================  ==========================================================================================
+.. list-table::
+   :header-rows: 1
+   :widths: 32 68
+
+   * - Key
+     - Value
+   * - ``algorithm``
+     - ``"praat"`` (the default), ``"harvest"``, ``"rapt"``, ``"reaper"`` or ``"swipe"``
+   * - ``min_pitch``, ``max_pitch``
+     - Limits of F0 (75 and 600 Hz)
+   * - ``time_step``
+     - Interval between two frames (0.01 s)
+   * - ``voicing_threshold``
+     - Voicing threshold, whose default value depends on the algorithm
+   * - ``silence_threshold``, ``octave_cost``, ``octave_jump_cost``, ``voicing_cost``
+     - Settings of Praat (0.03, 0.01, 0.35 and 0.14)
+   * - ``use_gaussian``
+     - ``true`` for the option *Very accurate* of Praat
+   * - ``output_semitones``, ``output_erb``
+     - ``true`` to add F0 in semitones or in ERB. ``semitone_reference`` is the reference of the semitones (100 Hz).
 
 Intensity
 ~~~~~~~~~
 
-``min_pitch``, in Hz, sets the analysis window as in Praat (75 by default).
+The only key is ``min_pitch`` (75 Hz by default), which determines the duration of the analysis window, as in Praat.
 
-Spectral moments
-~~~~~~~~~~~~~~~~
+Spectral shape
+~~~~~~~~~~~~~~
 
-======================  ==========================================================================================
-Key                     Value
-======================  ==========================================================================================
-``window_duration``     In seconds (0.025).
-``window_type``         ``"gaussian"`` (default), ``"hamming"``, ``"hann"``, ``"blackman"``, ``"bartlett"`` or
-                        ``"rectangular"``.
-``frame_count``         Number of frames averaged at each point (1).
-``keep_frames_inside``  Keep the frames inside the match (``true``).
-``min_frequency``       Lower limit of the frequency band, in Hz (0 for no limit).
-``max_frequency``       Upper limit of the frequency band, in Hz (0 for no limit).
-``use_preemphasis``     Pre-emphasis (``true``), from ``preemphasis`` Hz (50).
-``output_cog``          Centre of gravity (``true``).
-``output_spread``       Spread (``true``).
-``output_skewness``     Skewness (``true``).
-``output_kurtosis``     Kurtosis (``true``).
-``output_flatness``     Flatness (``true``), in dB, or as a ratio with ``flatness_linear``.
-======================  ==========================================================================================
+.. list-table::
+   :header-rows: 1
+   :widths: 32 68
+
+   * - Key
+     - Value
+   * - ``window_duration``, ``window_type``
+     - Duration (0.025 s) and type of the analysis window: ``"gaussian"`` (the default), ``"hamming"``, ``"hann"``, ``"blackman"``, ``"bartlett"`` or ``"rectangular"``
+   * - ``frame_count``
+     - Number of windows that are averaged at each point (1)
+   * - ``keep_frames_inside``
+     - ``false`` to allow the windows to extend beyond the match
+   * - ``min_frequency``, ``max_frequency``
+     - Limits of the frequency band (0 by default, i.e. no limit)
+   * - ``use_preemphasis``, ``preemphasis``
+     - ``false`` to omit the pre-emphasis, or its frequency (50 Hz)
+   * - ``output_cog``, ``output_spread``, ``output_skewness``, ``output_kurtosis``, ``output_flatness``
+     - ``false`` to omit a measure
+   * - ``flatness_linear``
+     - ``true`` to obtain the flatness as a ratio instead of decibels
 
 Voice quality
 ~~~~~~~~~~~~~
 
-Voice quality is measured over the whole match. ``f0_min`` and ``f0_max`` (75 and 600 Hz) set the pitch range. The
-measurements are ``output_num_pulses``, ``output_voicing``, ``output_mean_period``, ``output_mean_f0``,
-``output_jitter_local``, ``output_jitter_local_abs``, ``output_jitter_rap``, ``output_jitter_ppq5``,
-``output_jitter_ddp``, ``output_shimmer_local``, ``output_shimmer_local_db``, ``output_shimmer_apq3``,
-``output_shimmer_apq5``, ``output_shimmer_apq11``, ``output_hnr``, ``output_h1h2`` and ``output_h1h2_corrected``; by
-default, the editor's "Default" selection is on (pulses, voicing, mean F0, local jitter, local shimmer, HNR).
-``max_formant``, ``formant_window`` and ``lpc_order`` set the formant analysis of H1*-H2*.
+Voice quality is measured over the whole match. The limits of F0 are ``f0_min`` and ``f0_max`` (75 and 600 Hz). The following keys select the measures. By default, the concordance contains the pulses, voicing, the mean F0, local jitter, local shimmer and HNR.
+
+- General: ``output_num_pulses``, ``output_voicing``, ``output_mean_period``, ``output_mean_f0``, ``output_hnr``
+- Jitter: ``output_jitter_local``, ``output_jitter_local_abs``, ``output_jitter_rap``, ``output_jitter_ppq5``, ``output_jitter_ddp``
+- Shimmer: ``output_shimmer_local``, ``output_shimmer_local_db``, ``output_shimmer_apq3``, ``output_shimmer_apq5``, ``output_shimmer_apq11``
+- Harmonics: ``output_h1h2``, ``output_h1h2_corrected``. For the latter, ``max_formant``, ``formant_window`` and ``lpc_order`` determine the measurement of the formants.
 
 
 Examples
 --------
 
-Schwa codings of female and male speakers, in one file::
+Formants of the vowels at three points, with a different maximum frequency for women and men:
 
-   var spec = {"layer": 2, "op": "matches", "text": '[012][1-5][1-6][1-4]', "context": "kwic"}
-   spec["properties"] = {"Sex": "F"}
-   to_csv(run(Query(spec)), "schwa_f.csv")
-   spec["properties"] = {"Sex": "M"}
-   to_csv(run(Query(spec)), "schwa_m.csv")
+.. code:: phon
 
-Vowel formants with a ceiling for each sex::
-
-   var points = [25, 50, 75]
-   for sex in ["F", "M"] do
-       var ceiling = 5500
-       if sex == "M" then
-           ceiling = 5000
-       end
-       var q = Query({"measure": "formants", "layer": "phone", "op": "matches", "text": '^[aeiouy]$',
-           "max_frequency": ceiling, "measurement_points": points, "include_duration": true,
-           "properties": {"Sex": sex}})
-       to_csv(run(q), "vowels_" & sex & ".csv")
+   for sex in ["female", "male"] do
+       var query = Query({
+           "measure": "formants",
+           "layer": "phoneme",
+           "op": "matches",
+           "text": '^(aa|ii|uu)$',
+           "max_frequency": if sex == "female" then 5500 else 5000 end,
+           "measurement_points": [25, 50, 75],
+           "include_duration": true,
+           "properties": { "Sex": sex }
+       })
+       to_csv(run(query), "/home/ana/vowels_{sex}.csv")
    end
 
-The same with the ceiling chosen by Fast Track::
+Pitch contours of the words of one speaker, with one measurement every 10% of the duration:
 
-   var q = Query({"measure": "formants", "layer": "phone", "op": "matches", "text": '^[aeiouy]$',
-       "automatic": true, "max_freq_low": 5000, "max_freq_high": 7000, "measurement_points": [25, 50, 75]})
-   to_csv(run(q), "vowels_fasttrack.csv")
+.. code:: phon
 
-A pitch contour of nine points on the reading task::
-
-   var q = Query({"measure": "pitch", "layer": 1, "op": "matches", "text": ".+",
-       "measurement_points": [10, 20, 30, 40, 50, 60, 70, 80, 90], "properties": {"Task": "reading"}})
-   to_csv(run(q), "contours.csv")
-
-Running the queries saved in the project again, after adding files to the corpus::
-
-   for q in get_queries() do
-       to_csv(run(q), q.label & ".csv")
-   end
+   var query = Query({
+       "measure": "pitch",
+       "layer": "word",
+       "op": "matches",
+       "text": ".+",
+       "measurement_points": [10, 20, 30, 40, 50, 60, 70, 80, 90],
+       "layout": "long",
+       "properties": { "Speaker": "s03" }
+   })
+   to_csv(run(query), "/home/ana/contours.csv")
 
 
 Coding protocols
 ----------------
 
-A coding protocol (a ``.phon-protocol`` file, under **Queries** in the project) describes codes made of fields, such as
-``e1`` for a graphical *e* with a schwa. The functions below take a protocol as a ``CodingProtocol`` of the project
-(:func:`get_protocol`) or as the path of a protocol file, for instance one that a plugin provides.
+The following functions use a :ref:`coding protocol <applying-coding-protocols>`, which is represented by its path or by the result of :func:`get_protocol`.
 
 .. function:: get_protocols()
 
-Returns a list of the coding protocols of the project.
+Returns the list of the protocols in the project.
 
 ------------
 
 .. function:: get_protocol(path as String)
 
-Returns the coding protocol of the project whose path is ``path``, or ``null`` if there is none.
+Returns the protocol of the project whose path is ``path``, or ``null`` if it is not in the project.
 
 ------------
 
 .. function:: validate_layer(annot as Annotation, layer, protocol)
 
-Checks the labels of a layer (by number or name) against a protocol used as a controlled vocabulary, as
-**Validate layer** does: every label that is not empty must be made of one listed value per field. Returns a
-``Table``: ``checked``, the number of labels checked (empty ones are skipped), and ``mismatches``, a ``List`` with one
-``Table`` per wrong label: ``event`` (its number), ``start``, ``end`` and ``text``.
+:ref:`Checks <validate-labels>` that all the labels of a layer follow a protocol. Empty labels are ignored. The keys of the result are ``checked``, the number of labels, and ``mismatches``, the list of the incorrect labels. Each of the latter is a table with the keys ``event``, ``start``, ``end`` and ``text``.
 
-Example::
+.. code:: phon
 
-   var check = validate_layer(annot, "schwa", get_protocol("/data/PFC/schwa.phon-protocol"))
-   for m in check["mismatches"] do
-       print("event " & m["event"] & " at " & m["start"] & " s: " & m["text"])
+   for annot in get_annotations() do
+       var result = validate_layer(annot, 2, "/home/ana/schwa.phon-protocol")
+       for label in result["mismatches"] do
+           print("{get_base_name(annot.path)}, {label["start"]} s: {label["text"]}")
+       end
    end
 
 ------------
 
 .. function:: apply_protocol(concordance as Concordance, column, protocol [, options as Table])
 
-Splits the codes of a column (by number or name) into one new column per field of the protocol, as **Apply coding
-protocol** does in the concordance view. With the option ``translate`` (``true`` by default), each value is written as
-the text the protocol gives it rather than as its code. Returns a ``Table``: ``columns`` (the names of the new
-columns), ``failed_rows`` (the rows whose code does not follow the protocol, left empty) and ``untranslated_rows``
-(the rows with a value the protocol does not list, kept as it is).
+Divides the codes of a column into several columns, one per field of the protocol. By default, the codes are replaced with their description; use ``translate = false`` to keep them. The keys of the result are ``columns`` (names of the new columns), ``failed_rows`` (rows whose code is
+incorrect) and ``untranslated_rows`` (rows that contain a value without a description).
