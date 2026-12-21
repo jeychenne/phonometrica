@@ -2878,8 +2878,18 @@ void Lowerer::compile_class(ClassDeclaration *c)
 	ClassDef cd;
 	cd.name = c->name;
 	cd.is_ref = c->is_ref;
-	cd.is_open = c->is_open;
 	cd.base = c->parent ? type_ref(c->parent.get()) : TypeRef{TypeRef::Concrete, CID_OBJECT};
+	// A builtin class other than Object and Error cannot be a base: its instances are not built from fields (a
+	// number, a list, a sound held in C++), so a subclass would yield an object that `is` the base but has none of
+	// its content, and every function on the base would fail on it.
+	if (cd.base.kind == TypeRef::Concrete && cd.base.value != CID_OBJECT)
+	{
+		Class *base = get_class(cd.base.value);
+		if (!is_a(base, get_class(CID_ERROR)))
+			error(c->parent.get(), "[Type error] class '" + std::string(symbol_name(c->name)) +
+			                           "' cannot be based on the builtin class '" + base->name +
+			                           "' (only Object, Error and user classes can be base classes)");
+	}
 	for (auto &f : c->fields)
 	{
 		auto *fd = f->as<FieldDeclaration>();

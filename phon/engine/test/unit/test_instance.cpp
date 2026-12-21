@@ -19,7 +19,7 @@ TEST_CASE("instance: a user class lays out its fields in declaration order")
 {
 	FieldInfo fs[2] = {{sym("x"), get_class(CID_FLOAT), nullptr, nullptr},
 	                   {sym("y"), get_class(CID_FLOAT), nullptr, nullptr}};
-	Class *point = add_user_class("Point", get_class(CID_OBJECT), /*ref*/ false, /*open*/ false, fs, 2);
+	Class *point = add_user_class("Point", get_class(CID_OBJECT), /*ref*/ false, fs, 2);
 
 	CHECK(point->field_count == 2);
 	CHECK(field_slot(point, sym("x")) == 0);
@@ -32,10 +32,10 @@ TEST_CASE("instance: a user class lays out its fields in declaration order")
 TEST_CASE("instance: a subclass inherits base fields, then appends its own")
 {
 	FieldInfo base_fs[1] = {{sym("a"), nullptr, nullptr, nullptr}};
-	Class *base = add_user_class("Base", get_class(CID_OBJECT), false, false, base_fs, 1);
+	Class *base = add_user_class("Base", get_class(CID_OBJECT), false, base_fs, 1);
 	FieldInfo derived_fs[2] = {{sym("b"), nullptr, nullptr, nullptr},
 	                           {sym("c"), nullptr, nullptr, nullptr}};
-	Class *derived = add_user_class("Derived", base, false, false, derived_fs, 2);
+	Class *derived = add_user_class("Derived", base, false, derived_fs, 2);
 
 	CHECK(derived->field_count == 3);
 	CHECK(field_slot(derived, sym("a")) == 0); // inherited
@@ -48,7 +48,7 @@ TEST_CASE("instance: make_instance null-fills, and fields hold Values")
 {
 	FieldInfo fs[2] = {{sym("name"), nullptr, nullptr, nullptr},
 	                   {sym("count"), nullptr, nullptr, nullptr}};
-	Class *rec = add_user_class("Rec", get_class(CID_OBJECT), false, false, fs, 2);
+	Class *rec = add_user_class("Rec", get_class(CID_OBJECT), false, fs, 2);
 
 	Cell *inst = make_instance(rec);
 	CHECK(inst->refcount() == 1);
@@ -72,7 +72,7 @@ TEST_CASE("instance: make_instance null-fills, and fields hold Values")
 TEST_CASE("instance: clone deep-copies fields and retains children")
 {
 	FieldInfo fs[1] = {{sym("label"), nullptr, nullptr, nullptr}};
-	Class *box = add_user_class("Box", get_class(CID_OBJECT), false, false, fs, 1);
+	Class *box = add_user_class("Box", get_class(CID_OBJECT), false, fs, 1);
 
 	Cell *a = make_instance(box);
 	String s("shared");

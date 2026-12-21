@@ -53,7 +53,6 @@ struct GenericFunction
 	uint8_t min_arity = 255; // smallest fixed-parameter count across overloads
 	uint8_t max_arity = 0;   // largest fixed arity (ignored for the upper bound if has_vararg)
 	bool has_vararg = false; // any overload is variadic → no upper arity bound
-	bool sealed = false;
 
 	// Memo: encoded arg-tuple -> method index (-1 = no applicable method).
 	FlatHashMap<uint64_t, int32_t> memo;

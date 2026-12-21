@@ -70,7 +70,7 @@ enum ClassFlags : uint16_t
 	CLASS_REF = 1u << 1,
 	CLASS_ACYCLIC = 1u << 2,
 	CLASS_BUILTIN = 1u << 3,
-	CLASS_SEALED = 1u << 4,
+	CLASS_SEALED = 1u << 4,  // a builtin class: not meant to be subclassed (not enforced yet)
 	CLASS_META = 1u << 5,    // a metaclass (its instances are class objects)
 	CLASS_FOREIGN = 1u << 6, // a registered C++ class, boxed as { Cell; T } (add_class<T>)
 	CLASS_RETIRED = 1u << 7, // a user class whose file was unloaded or reloaded: no code can name it any
@@ -159,8 +159,7 @@ Class *add_class(const char *name, Class *base, uint16_t flags, intptr_t instanc
 // `own` (n_own), build the instance layout, wire the instance hooks (finalize/clone),
 // and set `instance_size`. Renumbers. The returned Class owns a copy of the field
 // array. `is_ref` selects reference (identity) vs value (copy-on-write) semantics.
-Class *add_user_class(const char *name, Class *base, bool is_ref, bool is_open,
-                      const FieldInfo *own, int32_t n_own);
+Class *add_user_class(const char *name, Class *base, bool is_ref, const FieldInfo *own, int32_t n_own);
 
 // The slot of field `name` in `c` (searching declared then inherited fields), or -1.
 int32_t field_slot(const Class *c, Symbol name) noexcept;

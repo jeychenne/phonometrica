@@ -5789,7 +5789,7 @@ void MainWindow::setShellFunctions()
 		t.set(key("text"), Variant::make(String(bytes.constData(), bytes.size())));
 		return Variant::make(t);
 	});
-	// view(doc [, options]): open a document in a view (`open` is a keyword), as a double click in the file manager.
+	// view(doc [, options]): open a document in a view, as a double click in the file manager.
 	// Options for a sound or an annotation: "t1" and "t2" (the stretch to show and select) and, for an annotation,
 	// "layer" (by number or name: the layer to focus).
 	auto view_document = [this](Isolate &iso, Document &doc, const Table *options) {

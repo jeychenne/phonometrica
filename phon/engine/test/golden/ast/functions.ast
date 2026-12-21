@@ -37,7 +37,7 @@ Module
           Call
             Var abs
             Var x
-  Function extend open
+  Function extend
     Block
       Return
         Int 1

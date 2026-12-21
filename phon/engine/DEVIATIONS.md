@@ -2786,7 +2786,7 @@ internally, wins). Three app-parity changes so the app's call sites compile unch
    or a plain load. No new opcode.
    Tests: `test_value_semantics.phon` (copies and equality of every value type), indirect-call cases in `test_refs.phon`.
 
-## `const` everywhere, `open_file` removed (2026-12-21)
+## `const` everywhere, `open_file` and `open` removed (2026-12-21)
 
 1. **A `const` is never rebound.** The lowerer checked const-ness for function locals only: a top-level `const` (a
    module binding), one captured by a closure (an upvalue), one imported with `import M for X` and a `global const`
@@ -2799,3 +2799,8 @@ internally, wins). Three app-parity changes so the app's call sites compile unch
    alias of the factory; one name per operation is clearer. Naming rule now stated in the scripting docs: a function named after a
    type makes a value and has no side effect, a `create_` function also adds its result to the project, the disk or
    the screen (`Query` vs `create_query`).
+3. **`open` is no longer a keyword.** `open class` / `open function` were parsed and recorded, but sealing was never
+   enforced (classes and generics of other modules could be extended without them) and no call was devirtualized.
+   Rather than document a modifier with no effect, it is removed: the scanner, parser, AST, `ClassDef`,
+   `add_user_class` and `GenericFunction::sealed` lose it, and modifiers are now `local`/`global` then `ref`.
+   `CLASS_SEALED` stays on builtin classes as a marker, not enforced yet. `open` is an ordinary identifier again.

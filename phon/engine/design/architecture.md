@@ -428,10 +428,9 @@ struct GenericFunction {
     Cell header;
     Symbol name;
     Vector<Method> methods;
-    uint32_t epoch;                // bumped when a method is added (open generics)
+    uint32_t epoch;                // bumped when a method is added
     DispatchTable* table;          // arity-specialized memo (below)
     uint8_t min_arity, max_arity;
-    bool sealed;
 };
 ```
 
@@ -531,7 +530,8 @@ Pipeline: `Scanner → Parser → AST → Lowering → Chunk (bytecode)`.
 - Register allocation: simple stack-discipline allocation over a max-256-register
   frame (compile error on overflow, like Lua).
 - Emission of specialized opcodes when operand classes are statically known from
-  annotations; `CALL` devirtualization for sealed single-method generics.
+  annotations. (`CALL` devirtualization would need sealed generics, which the
+  language no longer has.)
 
 ### 9.3 Bytecode format **[INVARIANT]**
 

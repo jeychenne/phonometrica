@@ -82,7 +82,6 @@ struct ClassDef
 	Symbol name;
 	TypeRef base;               // the parent class (Object if none written)
 	bool is_ref = false;
-	bool is_open = false;
 	SmallVector<FieldDef, 4> fields;
 	// Child-proto index of the field-defaults thunk `@defaults(this)` (-1 if the class
 	// needs none). Compiled in the *defining* module so its initializer expressions

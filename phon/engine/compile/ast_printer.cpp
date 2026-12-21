@@ -262,8 +262,6 @@ public:
 		h += n->is_anonymous() ? "<anonymous>" : sym(n->name);
 		if (n->modifier == DeclModifier::Local)
 			h += " local";
-		if (n->is_open)
-			h += " open";
 		if (n->is_method)
 			h += " method";
 		emit(h);
@@ -402,8 +400,6 @@ public:
 		std::string h = "Class " + sym(n->name);
 		if (n->modifier == DeclModifier::Local)
 			h += " local";
-		if (n->is_open)
-			h += " open";
 		if (n->is_ref)
 			h += " ref";
 		if (n->parent)

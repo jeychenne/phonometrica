@@ -379,9 +379,6 @@ TEST_CASE("parser: classes")
 	auto *pt = stmt(m2, 0)->as<ClassDeclaration>();
 	CHECK(pt->is_ref);
 	CHECK(sym_is(pt->parent->as<Variable>()->name, "Tier"));
-
-	auto m3 = parse("open class Foo\nend");
-	CHECK(stmt(m3, 0)->as<ClassDeclaration>()->is_open);
 }
 
 TEST_CASE("parser: fields without type or default")
@@ -406,18 +403,17 @@ TEST_CASE("parser: fields without type or default")
 	CHECK(dd->default_value != nullptr);
 }
 
-TEST_CASE("parser: class modifier stack (local open ref class)")
+TEST_CASE("parser: class modifier stack (local ref class)")
 {
-	auto m = parse("local open ref class Handle is Resource\n field id as Integer = 0\nend");
+	auto m = parse("local ref class Handle is Resource\n field id as Integer = 0\nend");
 	auto *c = stmt(m, 0)->as<ClassDeclaration>();
 	REQUIRE(c != nullptr);
 	CHECK(c->modifier == DeclModifier::Local);
-	CHECK(c->is_open);
 	CHECK(c->is_ref);
 	CHECK(sym_is(c->parent->as<Variable>()->name, "Resource"));
 
 	// Subsets and the canonical order all parse.
-	CHECK(stmt(parse("open ref class A\nend"), 0)->as<ClassDeclaration>()->is_ref);
+	CHECK(stmt(parse("ref class A\nend"), 0)->as<ClassDeclaration>()->is_ref);
 	CHECK(stmt(parse("local ref class B\nend"), 0)->as<ClassDeclaration>()->modifier == DeclModifier::Local);
 
 	auto bad = [](const std::string &code, intptr_t line, intptr_t col) {
@@ -432,8 +428,7 @@ TEST_CASE("parser: class modifier stack (local open ref class)")
 			CHECK(e.column == col);
 		}
 	};
-	bad("open local class C\nend", 1, 5);   // wrong order: 'local' after 'open'
-	bad("ref open class D\nend", 1, 4);      // wrong order: 'open' after 'ref'
+	bad("ref local class C\nend", 1, 4);    // wrong order: 'local' after 'ref'
 	bad("ref function f()\nend", 1, 4);      // 'ref' cannot apply to a function
 	bad("global function g()\nend", 1, 7);   // 'global' cannot apply to a function
 }
@@ -525,7 +520,7 @@ TEST_CASE("parser: fuzz — token salad never crashes or hangs")
 	    "elsif", "else", "end", "while", "do", "for", "in", "to", "step",
 	    "repeat", "until", "return", "try", "catch", "finally", "throw", "spawn",
 	    "import", "and", "or", "not", "is", "as", "cast", "ref", "local", "global",
-	    "open", "true", "false", "null", "this", "break", "continue",
+	    "true", "false", "null", "this", "break", "continue",
 	    "x", "y", "foo", "1", "2.5", "\"s\"", "\"a{x}b\"", "'raw'",
 	    "+", "-", "*", "/", "^", "&", "=", "==", "!=", "<", ">", "->", "...",
 	    "(", ")", "[", "]", "{", "}", ",", ":", ".", ";", "\n"};

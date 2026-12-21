@@ -50,7 +50,7 @@ Module
   Class PointTier is Tier
     Field points as List
       List
-  Class Extensible open
+  Class Extensible
     Field value as Integer
       Int 0
     Field squared as Integer
@@ -91,6 +91,6 @@ Module
       Int 0
     Field local buffer as String
       Str ""
-  Class Handle local open ref is Resource
+  Class Handle local ref is Resource
     Field id as Integer
       Int 0

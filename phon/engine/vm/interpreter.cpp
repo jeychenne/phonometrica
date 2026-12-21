@@ -2065,7 +2065,7 @@ Value run(Isolate &iso)
 				fields.push_back(fi);
 			}
 			std::string name(symbol_name(cd.name));
-			Class *c = add_user_class(name.c_str(), base_cls, cd.is_ref, cd.is_open,
+			Class *c = add_user_class(name.c_str(), base_cls, cd.is_ref,
 			                          fields.data(), static_cast<int32_t>(fields.size()));
 			iso.record_class(c, proto->source_path); // retired if this file is unloaded or reloaded
 			// The field-defaults thunk (like the accessors, a nothing-capturing top-level

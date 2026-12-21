@@ -119,13 +119,10 @@ Class *add_class(const char *name, Class *base, uint16_t flags, intptr_t instanc
 	return c;
 }
 
-Class *add_user_class(const char *name, Class *base, bool is_ref, bool is_open,
-                      const FieldInfo *own, int32_t n_own)
+Class *add_user_class(const char *name, Class *base, bool is_ref, const FieldInfo *own, int32_t n_own)
 {
 	PHON_ASSERT(base != nullptr);
 	uint16_t flags = static_cast<uint16_t>(is_ref ? CLASS_REF : CLASS_VALUE);
-	if (!is_open)
-		flags |= CLASS_SEALED;
 
 	int32_t base_n = base->field_count;
 	int32_t total = base_n + n_own;

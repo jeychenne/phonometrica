@@ -1,4 +1,4 @@
-# Class declarations: value, ref, inheritance, open; fields and methods.
+# Class declarations: value, ref, inheritance; fields and methods.
 class Interval
     field xmin as Float             # typed, default-initialized (no explicit value)
     field xmax as Float = 0         # typed, with a default
@@ -28,7 +28,7 @@ class PointTier is Tier
     field points as List = []
 end
 
-open class Extensible
+class Extensible
     field value as Integer = 0
 
     # Field accessors: read-only computed, read/write computed, validated storage.
@@ -57,7 +57,7 @@ local class Cursor
     local field buffer as String = ""   # private field: reachable only through `this`
 end
 
-# The full modifier stack, in canonical order: local open ref class.
-local open ref class Handle is Resource
+# The full modifier stack, in canonical order: local ref class.
+local ref class Handle is Resource
     field id as Integer = 0
 end

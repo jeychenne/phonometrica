@@ -96,11 +96,12 @@ Single-inheritance hierarchy rooted at `Object`.
 - **Classes are first-class values.** `Float`, `Sound`, etc. are expressions
   denoting singleton class objects. Each class has its own metaclass ID, so class
   objects participate in dispatch (this is what makes `cast` extensible, §7).
-- **Sealed by default.** Classes and generic functions are sealed at the end of
-  module load; `open class` / `open function` opt in to later extension. Sealed
-  generics with known method sets allow devirtualization to direct calls; a
-  per-generic generation counter invalidates inline caches when an open generic
-  gains a method.
+- **Open classes and generics.** Any module may subclass a class or add a method
+  to a generic, at any time; a per-generic generation counter invalidates the
+  dispatch caches when a generic gains a method. (An earlier draft sealed both at
+  the end of module load, with `open class` / `open function` to opt out, so that
+  calls could be devirtualized. Neither the sealing nor the devirtualization was
+  implemented, and the `open` modifier was removed on 2026-12-21; see DEVIATIONS.)
 - **Errors** derive from an `Error` base class (see §12, Error handling).
 
 ## 6. Generic Functions and Multiple Dispatch
@@ -524,9 +525,6 @@ class PointTier is Tier              # single inheritance
 end
 ```
 
-Classes and generics are sealed after module load by default; `open class` /
-`open function` opt in to extension.
-
 A field declaration may omit its type (defaulting to `Object`) and/or its
 initializer: `field xmin as Float`, `field text`, and `field label = ""` are all
 valid. A field with **no initializer defaults to `null`** (the annotation is
@@ -548,11 +546,11 @@ copy); a `ref class` has identity (mutations are visible through every alias).
 mutates `this` writes back to the caller's variable under the same detach rule.
 
 When a class declaration carries several modifiers they are written in a fixed
-order — **`local open ref class`** — so the reading is unambiguous: `local`
-(namespace visibility) then `open` (sealing) then `ref` (value vs. identity).
-Each is independently optional; other orderings are a syntax error. Functions
-likewise take `local` then `open` (`local open function`); `ref` applies only to
-classes and `global` only to `var`/`const`.
+order — **`local ref class`** — so the reading is unambiguous: `local`
+(namespace visibility) then `ref` (value vs. identity). Each is independently
+optional; the other ordering is a syntax error. Functions take `local`
+(`local function`); `ref` applies only to classes and `global` only to
+`var`/`const`.
 
 #### Field accessors (`get` / `set`)
 
@@ -878,8 +876,5 @@ sort(ref results)
   expression) can be added compatibly if a need materializes.
 - Iteration over Array (elements? columns?) — decide before M6; masks and
   slices may make explicit element iteration rare.
-- Interaction between the registration journal (§11) and sealing: whether an
-  editor re-run may re-open a sealed generic it previously extended, or sealing
-  is deferred until the owning module is finalized.
 - C++ embedding API: template-based registration of C++ functions with automatic
   unboxing; where embeddability meets dispatch.

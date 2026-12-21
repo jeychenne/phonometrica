@@ -68,7 +68,7 @@ const char *PhonLexer::keywords(int set) const
 	if (set == 1)
 	{
 		return "and as break cast catch class const continue debug div do else elsif end false field finally for "
-		       "function global if import in is local method mod not null open option or ref repeat return spawn step "
+		       "function global if import in is local method mod not null option or ref repeat return spawn step "
 		       "then this throw to true try until var while";
 	}
 

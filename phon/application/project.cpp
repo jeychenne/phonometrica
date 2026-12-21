@@ -1947,9 +1947,8 @@ void Project::initialize(Runtime &rt)
 	// registered under an internal generic name and its function value stored under
 	// the public key (`phon.project.load(...)` chains GETFIELDs then calls).
 	//
-	// NOTE: the old member name `open` is a KEYWORD in the new language, so
-	// `phon.project.open(...)` cannot be written; the member is `load` since A4
-	// (owner decision, 2026-07-22). The global document `load()` generic is
+	// NOTE: the old member name was `open`, a keyword of the new language until
+	// 2026-12-21; the member is `load` since A4 (owner decision, 2026-07-22). The global document `load()` generic is
 	// unrelated — this is a Table key, not a generic.
 
 	rt.add_function("__project_load", [](Isolate &iso, const String &path) {

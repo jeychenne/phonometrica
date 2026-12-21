@@ -280,7 +280,6 @@ AutoAst Parser::parse_statement()
 	{
 	case Lexeme::Local:
 	case Lexeme::Global:
-	case Lexeme::Open:
 	case Lexeme::Ref:
 		return parse_modified_declaration();
 	case Lexeme::Debug:
@@ -289,9 +288,9 @@ AutoAst Parser::parse_statement()
 	case Lexeme::Const:
 		return parse_declaration(DeclModifier::None);
 	case Lexeme::Function:
-		return parse_function(DeclModifier::None, /*open*/ false);
+		return parse_function(DeclModifier::None);
 	case Lexeme::Class:
-		return parse_class(DeclModifier::None, /*ref*/ false, /*open*/ false);
+		return parse_class(DeclModifier::None, /*ref*/ false);
 	case Lexeme::If:
 		return parse_if_statement();
 	case Lexeme::While:
@@ -340,21 +339,17 @@ AutoAst Parser::parse_block(bool scope)
 
 AutoAst Parser::parse_modified_declaration()
 {
-	// Modifiers come in a fixed order: `local`/`global`, then `open`, then `ref`,
-	// then the declaration keyword. So the canonical spelling is
-	// `local open ref class Name ...`. Out-of-order or inapplicable modifiers are
-	// rejected here, anchored at the offending token.
+	// Modifiers come in a fixed order: `local`/`global`, then `ref`, then the
+	// declaration keyword. So the canonical spelling is `local ref class Name ...`.
+	// Out-of-order or inapplicable modifiers are rejected here, anchored at the
+	// offending token.
 	DeclModifier modifier = DeclModifier::None;
-	bool is_open = false;
 	bool is_ref = false;
 
 	if (accept(Lexeme::Local))
 		modifier = DeclModifier::Local;
 	else if (accept(Lexeme::Global))
 		modifier = DeclModifier::Global;
-
-	if (accept(Lexeme::Open))
-		is_open = true;
 
 	if (accept(Lexeme::Ref))
 		is_ref = true;
@@ -363,8 +358,6 @@ AutoAst Parser::parse_modified_declaration()
 	{
 	case Lexeme::Var:
 	case Lexeme::Const:
-		if (is_open)
-			error("'open' cannot apply to a variable");
 		if (is_ref)
 			error("'ref' cannot apply to a variable");
 		return parse_declaration(modifier);
@@ -373,14 +366,14 @@ AutoAst Parser::parse_modified_declaration()
 			error("'ref' cannot apply to a function");
 		if (modifier == DeclModifier::Global)
 			error("'global' cannot apply to a function");
-		return parse_function(modifier, is_open);
+		return parse_function(modifier);
 	case Lexeme::Class:
 		if (modifier == DeclModifier::Global)
 			error("'global' cannot apply to a class");
-		return parse_class(modifier, is_ref, is_open);
+		return parse_class(modifier, is_ref);
 	default:
 		error("expected a declaration ('var', 'const', 'function', or 'class'); "
-		      "modifiers must be written in the order 'local'/'global', 'open', 'ref'");
+		      "modifiers must be written in the order 'local'/'global', 'ref'");
 	}
 }
 
@@ -404,7 +397,7 @@ AutoAst Parser::parse_declaration(DeclModifier modifier)
 	return make<Declaration>(line, col, name, std::move(type), std::move(init), is_const, modifier);
 }
 
-AutoAst Parser::parse_function(DeclModifier modifier, bool is_open)
+AutoAst Parser::parse_function(DeclModifier modifier)
 {
 	int line = m_tok.line, col = m_tok.column;
 	advance(); // 'function'
@@ -419,10 +412,10 @@ AutoAst Parser::parse_function(DeclModifier modifier, bool is_open)
 	expect(Lexeme::End, "'end' to close the function");
 
 	return make<FunctionDefinition>(line, col, name, std::move(params), std::move(return_type),
-	                                std::move(body), modifier, /*method*/ false, is_open);
+	                                std::move(body), modifier, /*method*/ false);
 }
 
-AutoAst Parser::parse_class(DeclModifier modifier, bool is_ref, bool is_open)
+AutoAst Parser::parse_class(DeclModifier modifier, bool is_ref)
 {
 	int line = m_tok.line, col = m_tok.column;
 	expect(Lexeme::Class, "'class'");
@@ -460,7 +453,7 @@ AutoAst Parser::parse_class(DeclModifier modifier, bool is_ref, bool is_open)
 
 	expect(Lexeme::End, "'end' to close the class");
 	return make<ClassDeclaration>(line, col, name, std::move(parent), std::move(fields),
-	                              std::move(methods), modifier, is_ref, is_open);
+	                              std::move(methods), modifier, is_ref);
 }
 
 // `get` / `set` are contextual: they matter only at the head of an accessor block
@@ -540,7 +533,7 @@ AutoAst Parser::parse_method()
 	expect(Lexeme::End, "'end' to close the method");
 
 	return make<FunctionDefinition>(line, col, name, std::move(params), std::move(return_type),
-	                                std::move(body), DeclModifier::None, /*method*/ true, /*open*/ false);
+	                                std::move(body), DeclModifier::None, /*method*/ true);
 }
 
 // The condition of an `if`, `elsif` or `while`: an ordinary expression, or a `var`
@@ -570,7 +563,6 @@ AutoAst Parser::parse_condition(const char *kw)
 	case Lexeme::Local:
 	case Lexeme::Global:
 	case Lexeme::Ref:
-	case Lexeme::Open:
 		error(std::string("only 'var' can declare a variable in the condition of '") + kw +
 		      "' (the name is scoped to the branch it guards)");
 	default:
@@ -953,7 +945,7 @@ AutoAst Parser::parse_lambda(Symbol param, int line, int col)
 	AutoAst body = make<StatementList>(bl, bc, std::move(body_stmts), /*scope*/ true);
 
 	return make<FunctionDefinition>(line, col, NO_SYMBOL, std::move(params), AutoAst(),
-	                                std::move(body), DeclModifier::None, /*method*/ false, /*open*/ false);
+	                                std::move(body), DeclModifier::None, /*method*/ false);
 }
 
 AutoAst Parser::parse_or()
@@ -1437,7 +1429,7 @@ AutoAst Parser::parse_anonymous_function()
 	m_scanner.leave_block(outer); // before the token that follows 'end' is read
 	expect(Lexeme::End, "'end' to close the function");
 	return make<FunctionDefinition>(line, col, NO_SYMBOL, std::move(params), std::move(return_type),
-	                                std::move(body), DeclModifier::None, /*method*/ false, /*open*/ false);
+	                                std::move(body), DeclModifier::None, /*method*/ false);
 }
 
 AutoAst Parser::parse_conditional_expression()

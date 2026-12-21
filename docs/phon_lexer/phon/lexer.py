@@ -33,7 +33,7 @@ class PhonLexer(RegexLexer):
                 'and', 'as', 'break', 'cast', 'catch', 'class', 'const',
                 'continue', 'debug', 'div', 'do', 'else', 'elsif', 'end', 'field',
                 'finally', 'for', 'function', 'global', 'if', 'import', 'in',
-                'is', 'local', 'method', 'mod', 'not', 'open', 'option', 'or', 'ref',
+                'is', 'local', 'method', 'mod', 'not', 'option', 'or', 'ref',
                 'repeat', 'return', 'spawn', 'step', 'then', 'this', 'throw',
                 'to', 'try', 'until', 'var', 'while'), prefix=r'\b', suffix=r'\b'),
              Keyword.Reserved),

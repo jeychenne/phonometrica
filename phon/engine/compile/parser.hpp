@@ -53,8 +53,8 @@ private:
 	AutoAst parse_block(bool scope);
 	AutoAst parse_modified_declaration();
 	AutoAst parse_declaration(DeclModifier modifier);
-	AutoAst parse_function(DeclModifier modifier, bool is_open);
-	AutoAst parse_class(DeclModifier modifier, bool is_ref, bool is_open);
+	AutoAst parse_function(DeclModifier modifier);
+	AutoAst parse_class(DeclModifier modifier, bool is_ref);
 	AutoAst parse_field();
 	AutoAst parse_method();
 	AutoAst parse_condition(const char *kw);

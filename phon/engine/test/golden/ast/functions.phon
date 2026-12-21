@@ -15,7 +15,7 @@ function normalize(ref x as Array)
     x /= max(abs(x))
 end
 
-open function extend()
+function extend()
     return 1
 end
 

@@ -485,9 +485,9 @@ struct Parameter final : Ast
 struct FunctionDefinition final : Ast
 {
 	FunctionDefinition(int line, int col, Symbol name, AstList params, AutoAst return_type,
-	                   AutoAst body, DeclModifier modifier, bool is_method, bool is_open)
+	                   AutoAst body, DeclModifier modifier, bool is_method)
 	    : Ast(KIND, line, col), name(name), params(std::move(params)), return_type(std::move(return_type)),
-	      body(std::move(body)), modifier(modifier), is_method(is_method), is_open(is_open) {}
+	      body(std::move(body)), modifier(modifier), is_method(is_method) {}
 	PHON_AST_NODE(FunctionDefinition, FunctionDefinition)
 	bool is_anonymous() const noexcept { return name == NO_SYMBOL; }
 	Symbol name;
@@ -495,7 +495,6 @@ struct FunctionDefinition final : Ast
 	AutoAst return_type, body;
 	DeclModifier modifier; // None or Local
 	bool is_method;        // declared with `method` inside a class body
-	bool is_open;          // `open function`
 };
 
 // `field name as T = default` inside a class body. `type`/`default_value` may be
@@ -517,21 +516,20 @@ struct FieldDeclaration final : Ast
 	bool has_accessors() const noexcept { return getter || setter; }
 };
 
-// `class Name is Parent ... end`, `ref class`, `open class`, `local class`.
+// `class Name is Parent ... end`, `ref class`, `local class`.
 // `fields` are FieldDeclaration nodes; `methods` are FunctionDefinition nodes.
 struct ClassDeclaration final : Ast
 {
 	ClassDeclaration(int line, int col, Symbol name, AutoAst parent, AstList fields, AstList methods,
-	                 DeclModifier modifier, bool is_ref, bool is_open)
+	                 DeclModifier modifier, bool is_ref)
 	    : Ast(KIND, line, col), name(name), parent(std::move(parent)), fields(std::move(fields)),
-	      methods(std::move(methods)), modifier(modifier), is_ref(is_ref), is_open(is_open) {}
+	      methods(std::move(methods)), modifier(modifier), is_ref(is_ref) {}
 	PHON_AST_NODE(ClassDeclaration, ClassDeclaration)
 	Symbol name;
 	AutoAst parent; // null if no `is Parent`
 	AstList fields, methods;
 	DeclModifier modifier; // None or Local
 	bool is_ref;           // `ref class`
-	bool is_open;          // `open class`
 };
 
 // One `catch e as T ... ` clause. `type` may be null (a bare `catch`), `name`

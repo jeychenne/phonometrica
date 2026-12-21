@@ -42,7 +42,6 @@ const char *lexeme_name(Lexeme l) noexcept
 	case Lexeme::Mod: return "mod";
 	case Lexeme::Not: return "not";
 	case Lexeme::Null: return "null";
-	case Lexeme::Open: return "open";
 	case Lexeme::Option: return "option";
 	case Lexeme::Or: return "or";
 	case Lexeme::Ref: return "ref";
