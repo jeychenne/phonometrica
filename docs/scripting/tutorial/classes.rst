@@ -204,7 +204,7 @@ A class can be based on another one with the keyword ``is``. It then has all its
     c.label = "b"
     print(c is Segment)                # true
 
-A class has at most one base class. It inherits the methods ``init`` and ``to_string`` of its base class, which it can define again. It can also declare a field of its base class again, to give it another default value. A class declared without ``is`` is based on ``Object``, the type from which all the others derive, directly or indirectly: every value, ``null`` included, is an ``Object``. The types of the language and of the application form a hierarchy of the same kind. For example, ``Integer`` and ``Float`` are based on ``Real``, which is itself based on ``Number``, and ``Annotation`` and ``Sound`` are both based on ``Document``:
+A class has at most one base class. It inherits the methods of its base class, which it can define again; a method defined again replaces the one of the base class, which cannot be called from it. It can also declare a field of its base class again, to give it another default value. A class declared without ``is`` is based on ``Object``, the type from which all the others derive, directly or indirectly: every value, ``null`` included, is an ``Object``. The types of the language and of the application form a hierarchy of the same kind. For example, ``Integer`` and ``Float`` are based on ``Real``, which is itself based on ``Number``, and ``Annotation`` and ``Sound`` are both based on ``Document``:
 
 .. code:: phon
 

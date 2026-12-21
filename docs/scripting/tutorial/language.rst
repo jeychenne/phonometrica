@@ -45,7 +45,7 @@ Integers range from −140,737,488,355,328 to 140,737,488,355,327 (about 1.4 × 
     print(7 div 2)      # 3 (integer division)
     print(7 mod 2)      # 1 (remainder)
 
-The operators ``/`` and ``^`` always give a ``Float``, even if both numbers are integers: ``6 / 2`` is the float 3. Since a float without decimals is displayed without a decimal point, ``print(6 / 2)`` displays ``3``: use ``is Integer`` if the type matters. ``div`` and ``mod`` only accept integers. ``div`` rounds toward zero, and the result of ``mod`` has the sign of the first number: ``-7 div 2`` is -3, and ``-7 mod 2`` is -1.
+The operators ``/`` and ``^`` always give a ``Float``, even if both numbers are integers: ``6 / 2`` is the float 3. Since a float without decimals is displayed without a decimal point, ``print(6 / 2)`` displays ``3``: use ``is Integer`` if the type matters. A division by zero with ``/`` gives ``inf`` (infinity), or ``nan`` for ``0 / 0``. ``div`` and ``mod`` only accept integers. ``div`` rounds toward zero, and the result of ``mod`` has the sign of the first number: ``-7 div 2`` is -3, and ``-7 mod 2`` is -1.
 
 ``^`` has the highest priority, followed by ``*``, ``/``, ``div`` and ``mod``, then by ``+`` and ``-``. The minus sign of a negative number has a lower priority than ``^``, so that ``-2 ^ 2`` is -4. Use parentheses to change the order, as in ``(3 + 5) * 10``. The other operators come after the arithmetic ones, in the following order: ``&``, the comparisons (``==``, ``<``, …), ``not``, ``and`` and finally ``or``. For example, ``"n = " & n + 1`` adds 1 before joining the texts.
 
