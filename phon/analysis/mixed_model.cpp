@@ -910,14 +910,62 @@ static double dispersion_prior_log_density(const Family &fam, double log_x, cons
 // For multiple grouping factors (G>1, crossed effects), the full
 // J_total × J_total matrix is built and factorized.
 
+// The pairs of levels of two grouping factors that occur together in the data:
+// the pair of each observation, and the levels of each pair, in the order in
+// which the pairs first occur. Found with a table of J1 × J2 cells: `listed`
+// is false, and nothing is computed, when that table would be large against
+// the data (two factors with many levels each: about as many pairs as
+// observations then, and nothing to add up).
+struct CrossPairs
+{
+	bool listed = false;
+	std::vector<int32_t> pair;       // n
+	std::vector<intptr_t> j1, j2;    // one entry per pair
+};
+
+static CrossPairs cross_pairs(const std::vector<intptr_t> &idx1, const std::vector<intptr_t> &idx2,
+                              intptr_t J1, intptr_t J2, intptr_t n)
+{
+	CrossPairs cp;
+	if ((double) J1 * (double) J2 > std::max(4.0 * (double) n, 65536.0)) return cp;
+	cp.listed = true;
+	cp.pair.resize((size_t) n);
+	std::vector<int32_t> first((size_t) (J1 * J2), -1);
+	for (intptr_t i = 0; i < n; i++)
+	{
+		int32_t &k = first[(size_t) (idx1[(size_t) i] * J2 + idx2[(size_t) i])];
+		if (k < 0)
+		{
+			k = (int32_t) cp.j1.size();
+			cp.j1.push_back(idx1[(size_t) i]);
+			cp.j2.push_back(idx2[(size_t) i]);
+		}
+		cp.pair[(size_t) i] = k;
+	}
+	return cp;
+}
+
 // Emit triplets for the random-effects block H_uu = Z'WZ + D⁻¹ into an
 // existing triplet list, with a configurable row/column offset. Used both
 // standalone (offset=0, by build_full_H_sparse) and as part of the joint
 // (β,u) Henderson system (offset=p, by build_joint_henderson_sparse).
 //
 // All entries (full symmetric matrix) are emitted; SimplicialLDLT<…, Lower>
-// only references the lower triangle, but setFromTriplets handles the
-// duplicate-summation cleanly either way.
+// only references the lower triangle.
+//
+// One triplet per entry of the matrix: the contributions of the observations
+// are added up here, in small blocks (one per level, and one per pair of
+// levels of two factors that occur together), and not left to setFromTriplets
+// as one triplet per observation and entry. That list was n (Σ q_g)² long, a
+// few megabytes written, counted, copied and sorted at every iteration of the
+// inner solver for a matrix of a few kilobytes: the evaluation of a model
+// with a few thousand observations was limited by memory, and several threads
+// gained little (7787 observations, 135 random effects: 350 000 triplets for
+// 2 000 entries). Each entry is the same sum as before, its terms in the same
+// order (D⁻¹ first, then the observations in order: the order in which
+// setFromTriplets adds duplicates), so the matrix is the same to the bit.
+// The blocks of two factors with too many pairs of levels to list
+// (CrossPairs) are still given as one triplet per observation.
 static void emit_random_block_triplets(
     std::vector<Eigen::Triplet<double>> &triplets,
     intptr_t offset,
@@ -926,53 +974,132 @@ static void emit_random_block_triplets(
     const GroupLayout &lay,
     intptr_t n)
 {
-	// Prior precision: D_g⁻¹ block at each level
-	for (intptr_t g = 0; g < lay.G; g++)
+	const intptr_t G = lay.G;
+
+	// The block of each level, row-major: the prior precision D_g⁻¹ first.
+	std::vector<std::vector<double>> own((size_t) G);
+	for (intptr_t g = 0; g < G; g++)
 	{
-		intptr_t qg = lay.q[g];
+		const intptr_t qg = lay.q[g];
+		own[(size_t) g].resize((size_t) (lay.J[g] * qg * qg));
+		double *o = own[(size_t) g].data();
 		for (intptr_t j = 0; j < lay.J[g]; j++)
-		{
-			intptr_t base = offset + lay.offset[g] + j * qg;
 			for (intptr_t t1 = 0; t1 < qg; t1++)
 				for (intptr_t t2 = 0; t2 < qg; t2++)
-					triplets.emplace_back(base + t1, base + t2, D_inv[g](t1, t2));
+					*o++ = D_inv[g](t1, t2);
+	}
+
+	// The blocks of two factors: one per pair of levels that occur together,
+	// where the pairs are listed. A sum starts at −0.0, so that its first
+	// term is taken as it is (a single triplet used to give the value of an
+	// entry, signed zero included).
+	struct Cross
+	{
+		intptr_t g1, g2;
+		CrossPairs pairs;
+		std::vector<double> sum;   // per pair, q1 × q2, row-major
+	};
+	std::vector<Cross> cross;
+	for (intptr_t g1 = 0; g1 < G; g1++)
+	{
+		for (intptr_t g2 = g1 + 1; g2 < G; g2++)
+		{
+			Cross c;
+			c.g1 = g1;
+			c.g2 = g2;
+			c.pairs = cross_pairs(*lay.group_indices[g1], *lay.group_indices[g2], lay.J[g1], lay.J[g2], n);
+			c.sum.assign(c.pairs.j1.size() * (size_t) (lay.q[g1] * lay.q[g2]), -0.0);
+			cross.push_back(std::move(c));
 		}
 	}
 
-	// Data contributions (Z'WZ within and cross-group)
+	// Data contributions (Z'WZ within and cross-group), in the order of the
+	// observations.
 	for (intptr_t i = 0; i < n; i++)
 	{
-		for (intptr_t g1 = 0; g1 < lay.G; g1++)
+		size_t ci = 0;
+		for (intptr_t g1 = 0; g1 < G; g1++)
 		{
-			intptr_t j1 = (*lay.group_indices[g1])[i];
-			intptr_t base1 = offset + lay.offset[g1] + j1 * lay.q[g1];
+			const intptr_t q1 = lay.q[g1];
+			const intptr_t j1 = (*lay.group_indices[g1])[i];
 
 			// Within-group: w[i] * z_g1 ⊗ z_g1   (full symmetric block)
-			for (intptr_t t1 = 0; t1 < lay.q[g1]; t1++)
+			double *o = own[(size_t) g1].data() + j1 * q1 * q1;
+			for (intptr_t t1 = 0; t1 < q1; t1++)
 			{
 				double wz1 = w[i] * lay.Z(g1, i, t1);
-				for (intptr_t t2 = 0; t2 < lay.q[g1]; t2++)
+				for (intptr_t t2 = 0; t2 < q1; t2++)
 				{
-					double val = wz1 * lay.Z(g1, i, t2);
-					triplets.emplace_back(base1 + t1, base1 + t2, val);
+					const double val = wz1 * lay.Z(g1, i, t2);
+					o[t1 * q1 + t2] += val;
 				}
 			}
 
-			// Cross-group: w[i] * z_g1 ⊗ z_g2   (and the transpose)
-			for (intptr_t g2 = g1 + 1; g2 < lay.G; g2++)
+			// Cross-group: w[i] * z_g1 ⊗ z_g2
+			for (intptr_t g2 = g1 + 1; g2 < G; g2++, ci++)
 			{
-				intptr_t j2 = (*lay.group_indices[g2])[i];
-				intptr_t base2 = offset + lay.offset[g2] + j2 * lay.q[g2];
-
-				for (intptr_t t1 = 0; t1 < lay.q[g1]; t1++)
+				Cross &c = cross[ci];
+				const intptr_t q2 = lay.q[g2];
+				if (!c.pairs.listed)
+				{
+					// One triplet per observation and entry (and the transpose).
+					const intptr_t j2 = (*lay.group_indices[g2])[i];
+					const intptr_t base1 = offset + lay.offset[g1] + j1 * q1;
+					const intptr_t base2 = offset + lay.offset[g2] + j2 * q2;
+					for (intptr_t t1 = 0; t1 < q1; t1++)
+					{
+						double wz1 = w[i] * lay.Z(g1, i, t1);
+						for (intptr_t t2 = 0; t2 < q2; t2++)
+						{
+							double val = wz1 * lay.Z(g2, i, t2);
+							triplets.emplace_back(base1 + t1, base2 + t2, val);
+							triplets.emplace_back(base2 + t2, base1 + t1, val);
+						}
+					}
+					continue;
+				}
+				double *x = c.sum.data() + (intptr_t) c.pairs.pair[(size_t) i] * q1 * q2;
+				for (intptr_t t1 = 0; t1 < q1; t1++)
 				{
 					double wz1 = w[i] * lay.Z(g1, i, t1);
-					for (intptr_t t2 = 0; t2 < lay.q[g2]; t2++)
+					for (intptr_t t2 = 0; t2 < q2; t2++)
 					{
-						double val = wz1 * lay.Z(g2, i, t2);
-						triplets.emplace_back(base1 + t1, base2 + t2, val);
-						triplets.emplace_back(base2 + t2, base1 + t1, val);
+						const double val = wz1 * lay.Z(g2, i, t2);
+						x[t1 * q2 + t2] += val;
 					}
+				}
+			}
+		}
+	}
+
+	// One triplet per entry.
+	for (intptr_t g = 0; g < G; g++)
+	{
+		const intptr_t qg = lay.q[g];
+		const double *o = own[(size_t) g].data();
+		for (intptr_t j = 0; j < lay.J[g]; j++)
+		{
+			const intptr_t base = offset + lay.offset[g] + j * qg;
+			for (intptr_t t1 = 0; t1 < qg; t1++)
+				for (intptr_t t2 = 0; t2 < qg; t2++)
+					triplets.emplace_back(base + t1, base + t2, *o++);
+		}
+	}
+	for (const Cross &c : cross)
+	{
+		const intptr_t q1 = lay.q[c.g1], q2 = lay.q[c.g2];
+		const double *x = c.sum.data();
+		for (size_t k = 0; k < c.pairs.j1.size(); k++)
+		{
+			const intptr_t base1 = offset + lay.offset[c.g1] + c.pairs.j1[k] * q1;
+			const intptr_t base2 = offset + lay.offset[c.g2] + c.pairs.j2[k] * q2;
+			for (intptr_t t1 = 0; t1 < q1; t1++)
+			{
+				for (intptr_t t2 = 0; t2 < q2; t2++)
+				{
+					const double val = *x++;
+					triplets.emplace_back(base1 + t1, base2 + t2, val);
+					triplets.emplace_back(base2 + t2, base1 + t1, val);
 				}
 			}
 		}
@@ -995,14 +1122,11 @@ static Eigen::SparseMatrix<double> build_full_H_sparse(
 
 	std::vector<Eigen::Triplet<double>> triplets;
 
-	// Capacity estimate: prior block-diagonal entries + per-obs cross-terms
+	// Capacity: the blocks of the levels (the blocks of two factors are
+	// added as they come: one per pair of levels, see emit_random_block_triplets).
 	intptr_t prior_cap = 0;
-	intptr_t qsum = 0;
-	for (intptr_t g = 0; g < lay.G; g++) {
-		prior_cap += lay.J[g] * lay.q[g] * lay.q[g];
-		qsum += lay.q[g];
-	}
-	triplets.reserve(prior_cap + (size_t)n * (size_t)(qsum * qsum));
+	for (intptr_t g = 0; g < lay.G; g++) prior_cap += lay.J[g] * lay.q[g] * lay.q[g];
+	triplets.reserve((size_t) prior_cap);
 
 	emit_random_block_triplets(triplets, 0, w, D_inv, lay, n);
 
@@ -1039,17 +1163,12 @@ static Eigen::SparseMatrix<double> build_joint_henderson_sparse(
 
 	// Capacity estimate:
 	//   p² (X'WX, full)
-	//   + Σ J_g q_g² (D⁻¹)
-	//   + n · ((Σ q_g)² (Z'WZ) + 2 p (Σ q_g) (X'WZ + Z'WX))
-	intptr_t qsum = 0, prior_cap = 0;
-	for (intptr_t g = 0; g < lay.G; g++) {
-		qsum += lay.q[g];
-		prior_cap += lay.J[g] * lay.q[g] * lay.q[g];
-	}
-	triplets.reserve((size_t)p * p
-	                 + prior_cap
-	                 + (size_t)n * ((size_t)qsum * qsum
-	                                + 2 * (size_t)p * qsum));
+	//   + Σ J_g q_g² (D⁻¹ and Z'WZ of each level)
+	//   + 2 p J (X'WZ + Z'WX)
+	// (the blocks of two factors are added as they come).
+	intptr_t prior_cap = 0;
+	for (intptr_t g = 0; g < lay.G; g++) prior_cap += lay.J[g] * lay.q[g] * lay.q[g];
+	triplets.reserve((size_t) p * p + (size_t) prior_cap + 2 * (size_t) p * (size_t) J);
 
 	// ── X'WX (p × p, dense): accumulate then emit ──
 	Eigen::MatrixXd XWX = Eigen::MatrixXd::Zero(p, p);
@@ -1071,23 +1190,39 @@ static Eigen::SparseMatrix<double> build_joint_henderson_sparse(
 			triplets.emplace_back(j1, j2, XWX(j1, j2));
 
 	// ── X'WZ and Z'WX (off-diagonal cross blocks) ──
+	// Added up here, in the order of the observations, and emitted as one
+	// triplet per entry (see emit_random_block_triplets): a column per random
+	// effect, for those of the levels that have observations.
+	std::vector<double> XWZ((size_t) (J * p), -0.0);   // column c of Z at c·p
+	std::vector<char> seen((size_t) J, 0);
 	for (intptr_t i = 0; i < n; i++)
 	{
 		for (intptr_t g = 0; g < lay.G; g++)
 		{
 			intptr_t lvl = (*lay.group_indices[g])[i];
 			intptr_t qg = lay.q[g];
-			intptr_t base = p + lay.offset[g] + lvl * qg;
+			intptr_t col = lay.offset[g] + lvl * qg;
 			for (intptr_t t = 0; t < qg; t++)
 			{
 				double wz_val = w[i] * lay.Z(g, i, t);
+				double *x = XWZ.data() + (col + t) * p;
+				seen[(size_t) (col + t)] = 1;
 				for (intptr_t j = 0; j < p; j++)
 				{
-					double val = Xm(i, j) * wz_val;
-					triplets.emplace_back(j, base + t, val);
-					triplets.emplace_back(base + t, j, val);
+					const double val = Xm(i, j) * wz_val;
+					x[j] += val;
 				}
 			}
+		}
+	}
+	for (intptr_t c = 0; c < J; c++)
+	{
+		if (!seen[(size_t) c]) continue;
+		const double *x = XWZ.data() + c * p;
+		for (intptr_t j = 0; j < p; j++)
+		{
+			triplets.emplace_back(j, p + c, x[j]);
+			triplets.emplace_back(p + c, j, x[j]);
 		}
 	}
 
