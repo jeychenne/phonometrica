@@ -949,7 +949,7 @@ static CrossPairs cross_pairs(const std::vector<intptr_t> &idx1, const std::vect
 // Emit triplets for the random-effects block H_uu = Z'WZ + D⁻¹ into an
 // existing triplet list, with a configurable row/column offset. Used both
 // standalone (offset=0, by build_full_H_sparse) and as part of the joint
-// (β,u) Henderson system (offset=p, by build_joint_henderson_sparse).
+// (β,u) Henderson system (offset=p, by emit_joint_henderson_triplets).
 //
 // All entries (full symmetric matrix) are emitted; SimplicialLDLT<…, Lower>
 // only references the lower triangle.
@@ -1150,7 +1150,8 @@ static Eigen::SparseMatrix<double> build_full_H_sparse(
 // For the schwa benchmark (p≈6, J=1256), the dense build was the dominant
 // cost of every PIRLS iteration (~250 ms × tens of inner iterations × tens
 // of outer evaluations).  Sparse: ≈10–30 ms.
-static Eigen::SparseMatrix<double> build_joint_henderson_sparse(
+static void emit_joint_henderson_triplets(
+    std::vector<Eigen::Triplet<double>> &triplets,
     const Eigen::VectorXd &w,
     const Eigen::Map<Matrix<double>> &Xm,
     const std::vector<Eigen::MatrixXd> &D_inv,
@@ -1158,9 +1159,8 @@ static Eigen::SparseMatrix<double> build_joint_henderson_sparse(
     intptr_t n, intptr_t p)
 {
 	intptr_t J = lay.J_total;
-	intptr_t sdim = p + J;
 
-	std::vector<Eigen::Triplet<double>> triplets;
+	triplets.clear();
 
 	// Capacity estimate:
 	//   p² (X'WX, full)
@@ -1229,12 +1229,90 @@ static Eigen::SparseMatrix<double> build_joint_henderson_sparse(
 
 	// ── Random-effects block (D⁻¹ + Z'WZ), shifted by p ──
 	emit_random_block_triplets(triplets, p, w, D_inv, lay, n);
-
-	Eigen::SparseMatrix<double> H(sdim, sdim);
-	H.setFromTriplets(triplets.begin(), triplets.end());  // sums duplicates
-	H.makeCompressed();
-	return H;
 }
+
+// The position, in the values of the compressed matrix H that setFromTriplets
+// made of them, of each triplet; empty unless H has one entry per triplet (no
+// duplicates to add up). The triplets of a system come in the same order with
+// the same rows and columns whatever its weights (the order depends on the
+// design alone), so that the next matrix of the same system is H with its
+// values replaced, triplet by triplet, without the counting, copying and
+// sorting of setFromTriplets (refill_from_triplets).
+static std::vector<int> triplet_slots(const Eigen::SparseMatrix<double> &H,
+                                      const std::vector<Eigen::Triplet<double>> &triplets)
+{
+	std::vector<int> slot;
+	if (!H.isCompressed() || (size_t) H.nonZeros() != triplets.size()) return slot;
+	slot.resize(triplets.size());
+	const int *outer = H.outerIndexPtr(), *inner = H.innerIndexPtr();
+	for (size_t t = 0; t < triplets.size(); t++)
+	{
+		const int c = (int) triplets[t].col(), r = (int) triplets[t].row();
+		const int *b = inner + outer[c], *e = inner + outer[c + 1];
+		const int *it = std::lower_bound(b, e, r);
+		if (it == e || *it != r) return {};
+		slot[t] = (int) (it - inner);
+	}
+	return slot;
+}
+
+// The values of H replaced by those of the triplets (see triplet_slots).
+// False, with H to be built again, if a triplet is not the entry it was.
+static bool refill_from_triplets(Eigen::SparseMatrix<double> &H, const std::vector<int> &slot,
+                                 const std::vector<Eigen::Triplet<double>> &triplets)
+{
+	if (slot.empty() || slot.size() != triplets.size() || (size_t) H.nonZeros() != triplets.size()) return false;
+	const int *outer = H.outerIndexPtr(), *inner = H.innerIndexPtr();
+	double *value = H.valuePtr();
+	for (size_t t = 0; t < triplets.size(); t++)
+	{
+		const int k = slot[t], c = (int) triplets[t].col();
+		if (inner[k] != (int) triplets[t].row() || k < outer[c] || k >= outer[c + 1]) return false;
+		value[k] = triplets[t].value();
+	}
+	return true;
+}
+
+// A sparse LDLᵀ solver whose symbolic analysis is kept from one matrix to the
+// next on a thread, while the pattern is the same: the Henderson matrices of
+// a fit all have the pattern of its design, and the analysis (ordering,
+// elimination tree) took as long as a factorisation at every inner solve and
+// every log-determinant. The pattern is compared entry by entry, so a
+// solver is never used on a pattern it was not analysed for, and the
+// factorisation is the one a new solver would give. One per thread and per
+// place of use (static thread_local).
+struct KeptLdlt
+{
+	using Solver = Eigen::SimplicialLDLT<Eigen::SparseMatrix<double>, Eigen::Lower>;
+	std::shared_ptr<Solver> solver;
+	Eigen::Index rows = -1;
+	std::vector<int> outer, inner;
+
+	// A solver analysed for the pattern of H (compressed): the one kept, or a
+	// new one if the pattern differs or the one kept is still in use (it then
+	// stays with its user).
+	std::shared_ptr<Solver> analysed(const Eigen::SparseMatrix<double> &H)
+	{
+		const Eigen::Index n = H.rows(), nnz = H.nonZeros();
+		const bool same = solver && solver.use_count() == 1 && H.isCompressed() && rows == n
+		                  && (Eigen::Index) inner.size() == nnz
+		                  && std::equal(outer.begin(), outer.end(), H.outerIndexPtr())
+		                  && std::equal(inner.begin(), inner.end(), H.innerIndexPtr());
+		if (!same)
+		{
+			solver = std::make_shared<Solver>();
+			solver->analyzePattern(H);
+			if (H.isCompressed())
+			{
+				rows = n;
+				outer.assign(H.outerIndexPtr(), H.outerIndexPtr() + n + 1);
+				inner.assign(H.innerIndexPtr(), H.innerIndexPtr() + nnz);
+			}
+			else rows = -1;
+		}
+		return solver;
+	}
+};
 
 
 static double full_log_det_H(const Eigen::VectorXd &w,
@@ -1302,8 +1380,10 @@ static double full_log_det_H(const Eigen::VectorXd &w,
 	// sparse Cholesky fails.
 	Eigen::SparseMatrix<double> H = build_full_H_sparse(w, D_inv, lay, n);
 
-	Eigen::SimplicialLDLT<Eigen::SparseMatrix<double>, Eigen::Lower> ldlt;
-	ldlt.compute(H);
+	static thread_local KeptLdlt kept;
+	const std::shared_ptr<KeptLdlt::Solver> kept_ldlt = kept.analysed(H);
+	KeptLdlt::Solver &ldlt = *kept_ldlt;
+	ldlt.factorize(H);
 	if (ldlt.info() == Eigen::Success) {
 		return ldlt.vectorD().array().log().sum();
 	}
@@ -1463,8 +1543,10 @@ static double full_log_det_H_hybrid(
 		// J × J path of try_full_log_det_H is O(J³)). Without pivoting,
 		// H is PD exactly when every pivot is positive.
 		Eigen::SparseMatrix<double> H = build_full_H_sparse(w_obs, D_inv, lay, n);
-		Eigen::SimplicialLDLT<Eigen::SparseMatrix<double>, Eigen::Lower> ldlt;
-		ldlt.compute(H);
+		static thread_local KeptLdlt kept;
+		const std::shared_ptr<KeptLdlt::Solver> kept_ldlt = kept.analysed(H);
+		KeptLdlt::Solver &ldlt = *kept_ldlt;
+		ldlt.factorize(H);
 		if (ldlt.info() == Eigen::Success)
 		{
 			Eigen::VectorXd D = ldlt.vectorD();
@@ -1656,8 +1738,11 @@ static std::optional<double> beta_schur_log_det(
 		else
 		{
 			Eigen::SparseMatrix<double> H = build_full_H_sparse(w, D_inv, lay, n);
-			auto ldlt = std::make_shared<Eigen::SimplicialLDLT<Eigen::SparseMatrix<double>, Eigen::Lower>>();
-			ldlt->compute(H);
+			// (Kept by `keep` when it succeeds: KeptLdlt then gives the
+			// next call another solver while that one is in use.)
+			static thread_local KeptLdlt kept;
+			std::shared_ptr<KeptLdlt::Solver> ldlt = kept.analysed(H);
+			ldlt->factorize(H);
 			if (ldlt->info() != Eigen::Success) return std::nullopt;
 			const Eigen::VectorXd &D = ldlt->vectorD();
 			const double tol = 1e-12 * D.cwiseAbs().maxCoeff();
@@ -3360,8 +3445,13 @@ static ProfiledResult solve_pirls(const std::vector<Eigen::MatrixXd> &D_inv,
 	// and the random-effects layout — values change as μ moves but the
 	// pattern is invariant. analyzePattern is ~80% of compute() cost, so
 	// reusing it gives a further ≈1.9× speedup on top of dense → sparse.
-	Eigen::SimplicialLDLT<Eigen::SparseMatrix<double>, Eigen::Lower> ldlt_p1;
-	bool ldlt_p1_analyzed = false;
+	// (The analysis is also kept from one call to the next on a thread:
+	// KeptLdlt. And the matrix keeps its pattern from one iteration to the
+	// next: only its values are replaced, triplet_slots.)
+	std::shared_ptr<KeptLdlt::Solver> ldlt_p1;
+	Eigen::SparseMatrix<double> H;
+	std::vector<Eigen::Triplet<double>> H_triplets;
+	std::vector<int> H_slot;
 	double prev_decrement = std::numeric_limits<double>::infinity();
 
 	for (int pirls_iter = 0; pirls_iter < 100; pirls_iter++)
@@ -3424,11 +3514,19 @@ static ProfiledResult solve_pirls(const std::vector<Eigen::MatrixXd> &D_inv,
 		//  [X'WX       X'WZ           ] [β]   [X'Wz ]
 		//  [Z'WX   Z'WZ + D⁻¹        ] [u ] = [Z'Wz ]
 		//
-		// Sparse build: see build_joint_henderson_sparse. For schwa
+		// Sparse build: see emit_joint_henderson_triplets. For schwa
 		// (sdim ≈ 1262) this is ~30× faster than the dense LDLT that
 		// previously dominated each PIRLS iteration.
 
-		Eigen::SparseMatrix<double> H = build_joint_henderson_sparse(w, Xm, D_inv, lay, n, p);
+		emit_joint_henderson_triplets(H_triplets, w, Xm, D_inv, lay, n, p);
+		if (!refill_from_triplets(H, H_slot, H_triplets))
+		{
+			H = Eigen::SparseMatrix<double>(sdim, sdim);
+			H.setFromTriplets(H_triplets.begin(), H_triplets.end());  // sums duplicates
+			H.makeCompressed();
+			H_slot = triplet_slots(H, H_triplets);
+			ldlt_p1.reset();   // the pattern is new: analysed again below
+		}
 		Eigen::VectorXd rhs = Eigen::VectorXd::Zero(sdim);
 
 		// Build rhs in a single pass (X'Wz on top, Z'Wz below).
@@ -3457,14 +3555,14 @@ static ProfiledResult solve_pirls(const std::vector<Eigen::MatrixXd> &D_inv,
 			resolve_fixed_prior(*priors, *coef_names, p).add_to(H, &rhs);
 
 		// ── Solve ───────────────────────────────────────────────
-		if (!ldlt_p1_analyzed) {
-			ldlt_p1.analyzePattern(H);
-			ldlt_p1_analyzed = true;
+		if (!ldlt_p1) {
+			static thread_local KeptLdlt kept;
+			ldlt_p1 = kept.analysed(H);
 		}
-		ldlt_p1.factorize(H);
+		ldlt_p1->factorize(H);
 		Eigen::VectorXd sol;
-		if (ldlt_p1.info() == Eigen::Success) {
-			sol = ldlt_p1.solve(rhs);
+		if (ldlt_p1->info() == Eigen::Success) {
+			sol = ldlt_p1->solve(rhs);
 		} else {
 			// Fallback: dense LDLT (Bunch-Kaufman pivoting). Should be
 			// unreachable on standard families since w ≥ 0 ⇒ H is SPD.
@@ -3760,8 +3858,8 @@ static ProfiledResult solve_u_given_beta(
 	// Symbolic factorization reused across the u-only PIRLS iterations.
 	// Same justification as solve_pirls: H_uu sparsity pattern is
 	// invariant for a fixed design, only values change as μ moves.
-	Eigen::SimplicialLDLT<Eigen::SparseMatrix<double>, Eigen::Lower> ldlt_u;
-	bool ldlt_u_analyzed = false;
+	// (And kept from one call to the next on a thread: KeptLdlt.)
+	std::shared_ptr<KeptLdlt::Solver> ldlt_u;
 
 	// ── Armijo-style monotone descent on f(u) = cond_nll(u) + ½·u'D⁻¹u ──
 	//
@@ -4014,7 +4112,6 @@ static ProfiledResult solve_u_given_beta(
 			// full_log_det_H for consistency). For the schwa benchmark
 			// (J=1256, ~1% nnz) this is ~50× faster than dense LDLT and
 			// reduces a single PIRLS iteration from ~250 ms to ~6 ms.
-			Eigen::SimplicialLDLT<Eigen::SparseMatrix<double>, Eigen::Lower> &ldlt = ldlt_u;
 
 			// Newton's step on the whole system when the observed matrix is
 			// PD (every pivot of the unpivoted LDLᵀ positive); the step of
@@ -4037,14 +4134,14 @@ static ProfiledResult solve_u_given_beta(
 							rhs_o[base1 + t] += (w_obs[i] * zu + score[i]) * lay.Z(g1, i, t);
 					}
 				}
-				if (!ldlt_u_analyzed) {
-					ldlt.analyzePattern(Ho);
-					ldlt_u_analyzed = true;
+				if (!ldlt_u) {
+					static thread_local KeptLdlt kept;
+					ldlt_u = kept.analysed(Ho);
 				}
-				ldlt.factorize(Ho);
-				if (ldlt.info() == Eigen::Success)
+				ldlt_u->factorize(Ho);
+				if (ldlt_u->info() == Eigen::Success)
 				{
-					const Eigen::VectorXd Dv = ldlt.vectorD();
+					const Eigen::VectorXd Dv = ldlt_u->vectorD();
 					// Relative to the largest pivot (the matrix is in the
 					// units of the response for the Student t).
 					const double tol = 1e-12 * Dv.cwiseAbs().maxCoeff();
@@ -4052,7 +4149,7 @@ static ProfiledResult solve_u_given_beta(
 					for (intptr_t k = 0; k < Dv.size() && pd; k++) pd = (Dv[k] > tol) && std::isfinite(Dv[k]);
 					if (pd)
 					{
-						u_new = ldlt.solve(rhs_o);
+						u_new = ldlt_u->solve(rhs_o);
 						if (u_new.allFinite())
 						{
 							const Eigen::VectorXd du = u_new - res.u;
@@ -4081,13 +4178,13 @@ static ProfiledResult solve_u_given_beta(
 					}
 				}
 
-				if (!ldlt_u_analyzed) {
-					ldlt.analyzePattern(H);
-					ldlt_u_analyzed = true;
+				if (!ldlt_u) {
+					static thread_local KeptLdlt kept;
+					ldlt_u = kept.analysed(H);
 				}
-				ldlt.factorize(H);
-				if (ldlt.info() == Eigen::Success) {
-					u_new = ldlt.solve(rhs);
+				ldlt_u->factorize(H);
+				if (ldlt_u->info() == Eigen::Success) {
+					u_new = ldlt_u->solve(rhs);
 				} else {
 					// Fallback: dense LDLT (Bunch-Kaufman pivoting) for
 					// indefinite or near-singular H. Should be unreachable
@@ -6868,7 +6965,9 @@ static intptr_t hyper_rule_batch(int threads, const GridPointResult &r)
 	                                     + r.hessian_response.size() + r.eta_mean.size() + r.eta_var.size()
 	                                     + r.site_w.size() + r.u_mode.size());
 	const double fit = std::floor(HYPER_BATCH_BYTES / std::max(bytes, 1.0));
-	return (intptr_t) std::clamp(fit, 1.0, 4.0 * (double) threads);
+	// 16 points per thread: a thread lives for one batch, and what it keeps
+	// from one evaluation to the next (KeptLdlt) serves longer.
+	return (intptr_t) std::clamp(fit, 1.0, 16.0 * (double) threads);
 }
 
 // T for the rule (see above): the eigen-decomposition of H with the
