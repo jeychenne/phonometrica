@@ -22,7 +22,11 @@ The information that a class contains is stored in its *fields*. The following c
     v.f1 = 280
     print(v.label, v.f1)               # i 280
 
-``Vowel()`` creates an *instance* of the class, whose fields have the default values. By convention, the name of a class starts with an uppercase letter. You can indicate the type of a field, as in ``field f1 as Number = 0``.
+``Vowel()`` creates an *instance* of the class, whose fields have the default values. By convention, the name of a class starts with an uppercase letter. A field without default value is ``null``. The default value is calculated again for each instance, so that two instances never share the list of a field such as ``field labels = []``.
+
+An instance only has the fields declared by its class: ``v.duration = 0.1`` causes the error *'Vowel' has no field 'duration'*. Unlike a table, an instance therefore cannot lose a field or gain one by mistake. ``print(v)`` displays ``<Vowel>``, unless the class defines the method ``to_string`` (see below).
+
+You can indicate the type of a field, as in ``field f1 as Number = 0``. The field then only accepts values of this type (or of a type based on it) and ``null``: ``v.f1 = "high"`` causes the error *field 'f1' of 'Vowel' expects Number, not String*. As for parameters, prefer ``Number`` to ``Float`` for a field that may receive an integer.
 
 Initialization
 --------------
@@ -51,7 +55,9 @@ To provide the values when you create an instance, define the method ``init``. T
     var v = Vowel("i", 280, 2250)
     print(v)                           # [i] F1 = 280, F2 = 2250
 
-``Vowel()`` without arguments is then no longer possible, unless you add a second method ``init`` without parameters. The method ``to_string`` determines the text that represents the instance.
+``Vowel()`` without arguments is then no longer possible, unless you add a second method ``init`` without parameters. When ``init`` starts, the fields already have their default values. ``init`` cannot return a value, since the result of ``Vowel(...)`` is always the new instance; ``return`` alone leaves ``init`` early.
+
+The method ``to_string`` determines the text that represents the instance. It is used by ``print``, in braces, by ``&`` and by the function ``to_string``.
 
 Functions
 ---------
@@ -66,7 +72,7 @@ The operations on a class are ordinary :doc:`functions <functions>`, which are d
 
     print(distance(Vowel("i", 280, 2250), Vowel("e", 400, 2050)))
 
-Only the following methods can be defined inside a class:
+Two methods have a special role, and are the only ones to define inside a class:
 
 .. list-table::
    :header-rows: 1
@@ -78,10 +84,8 @@ Only the following methods can be defined inside a class:
      - Initializes a new instance
    * - ``to_string``
      - Converts an instance to text
-   * - ``get_item``, ``set_item``
-     - Read and modify an item with square brackets, as in ``x[i]``
-   * - ``iterate``, ``next``
-     - Allow the instance to be used in a ``for`` loop
+
+An instance cannot be indexed with square brackets nor used in a ``for`` loop: store the items in a field, and go through this field instead.
 
 .. _reference-classes:
 
@@ -103,6 +107,18 @@ By default, an instance is copied when it is assigned to another variable (see :
     print(b.code)                      # s03
 
 For a ``ref class``, the operator ``==`` tests whether two variables represent the same instance, and not whether their fields are equal. For an ordinary class, whose instances are values, ``==`` compares the fields: two instances of the same class are equal if all their fields are equal, and instances of different classes are never equal.
+
+Since an instance of an ordinary class is copied when it is given to a function, a function that must modify it declares its parameter with ``ref`` (see :doc:`values_references`):
+
+.. code:: phon
+
+    function relabel(ref v as Vowel, label as String)
+        v.label = label
+    end
+
+    var v = Vowel("e", 400, 2050)
+    relabel(v, "ɛ")
+    print(v.label)                     # ɛ
 
 .. _type-hierarchy:
 
@@ -126,7 +142,7 @@ A class can be based on another one with the keyword ``is``. It then has all its
     c.label = "b"
     print(c is Segment)                # true
 
-A class has at most one base class. A class declared without ``is`` is based on ``Object``, the type from which all the others derive, directly or indirectly: every value, ``null`` included, is an ``Object``. The types of the language and of the application form a hierarchy of the same kind. For example, ``Integer`` and ``Float`` are based on ``Real``, which is itself based on ``Number``, and ``Annotation`` and ``Sound`` are both based on ``Document``:
+A class has at most one base class. It inherits the methods ``init`` and ``to_string`` of its base class, which it can define again. It can also declare a field of its base class again, to give it another default value. A class declared without ``is`` is based on ``Object``, the type from which all the others derive, directly or indirectly: every value, ``null`` included, is an ``Object``. The types of the language and of the application form a hierarchy of the same kind. For example, ``Integer`` and ``Float`` are based on ``Real``, which is itself based on ``Number``, and ``Annotation`` and ``Sound`` are both based on ``Document``:
 
 .. code:: phon
 

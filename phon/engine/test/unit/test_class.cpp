@@ -4,6 +4,7 @@
 #include <phon/engine/compile/diagnostic.hpp>
 #include <phon/engine/object/class.hpp>
 #include <phon/engine/runtime/runtime.hpp>
+#include <phon/engine/vm/isolate.hpp>
 #include <phon/engine/types/string.hpp>
 #include "test_framework.hpp"
 
@@ -213,4 +214,73 @@ TEST_CASE("construction: a class with no factory gets a diagnostic, not a stub e
 	CHECK(compile_error_contains("List(1)", "class 'List' cannot be constructed from a script"));
 	CHECK(compile_error_contains("Float(1)", "class 'Float' cannot be constructed from a script"));
 	CHECK(compile_error_contains("String(1)", "class 'String' cannot be constructed from a script"));
+}
+
+// --- init, typed fields, compound field assignment, global declarations -----------
+
+namespace {
+
+bool runtime_error_contains(const char *code, const char *needle)
+{
+	Runtime rt;
+	try
+	{
+		rt.do_string(code);
+	}
+	catch (const RuntimeError &e)
+	{
+		return std::string(e.what()).find(needle) != std::string::npos;
+	}
+	catch (...)
+	{
+		return false;
+	}
+	return false;
+}
+
+} // namespace
+
+TEST_CASE("init: returning a value is a compile error")
+{
+	CHECK(compile_error_contains("class P\n method init()\n return 3\n end\nend",
+	                             "'init' cannot return a value"));
+}
+
+TEST_CASE("init: a bare return still yields the instance")
+{
+	Runtime rt;
+	const char *src = "class P\n field x = 0\n method init(v)\n if v < 0 then\n return\n end\n"
+	                  " this.x = v\n end\nend\n"
+	                  "var a = P(-1)\nvar b = P(4)\n(a is P) and a.x == 0 and b.x == 4";
+	CHECK(rt.do_string(src).value().as_bool());
+}
+
+TEST_CASE("global: a global declaration inside a function is a compile error")
+{
+	CHECK(compile_error_contains("function f()\n global var g = 1\nend",
+	                             "'global' is only allowed at the top level"));
+}
+
+TEST_CASE("fields: a typed field refuses a value of another type, accepts null and subtypes")
+{
+	Runtime rt;
+	CHECK(rt.do_string("class P\n field x as Number = 0\nend\nvar p = P()\np.x = 2.5\np.x = null\n"
+	                   "p.x = 3\np.x == 3")
+	          .value()
+	          .as_bool());
+	CHECK(runtime_error_contains("class P\n field x as Number = 0\nend\nvar p = P()\np.x = \"a\"",
+	                             "field 'x' of 'P' expects Number, not String"));
+	// The default value is checked too, at construction.
+	CHECK(runtime_error_contains("class P\n field x as Integer = 1.5\nend\nvar p = P()",
+	                             "field 'x' of 'P' expects Integer, not Float"));
+}
+
+TEST_CASE("fields: compound assignment to a field keeps value semantics")
+{
+	Runtime rt;
+	const char *src = "class P\n field x = 0\n method init()\n this.x += 2\n end\nend\n"
+	                  "var p = P()\np.x += 1\nvar l = [p]\nl[1].x += 10\n"
+	                  "var t = {\"q\": {\"r\": 1}}\nt.q.r += 5\n"
+	                  "p.x == 3 and l[1].x == 13 and t.q.r == 6";
+	CHECK(rt.do_string(src).value().as_bool());
 }

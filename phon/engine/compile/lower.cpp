@@ -127,6 +127,7 @@ struct FuncState
 	int max_reg = 0;
 	int finally_base = 0; // m_finally_stack size at function entry (return unwinds to here)
 	bool is_module;
+	bool is_init = false; // body of a class's `init`: `return` yields `this`, never a value
 };
 
 // Break/continue patch targets for the innermost enclosing loop. `finally_base` is
@@ -1560,6 +1561,10 @@ void Lowerer::compile_declaration(Declaration *d)
 		}
 		return;
 	}
+	// A global lives in the session-wide namespace, which is declared from the module's
+	// top level (pass 1); inside a function the name would silently become a local.
+	if (d->modifier == DeclModifier::Global)
+		error(d, "[Compile error] 'global' is only allowed at the top level of a module");
 	int L = declare_local(d->name, d->is_const, d);
 	if (d->init)
 		expr_to(d->init.get(), L);
@@ -1742,6 +1747,11 @@ void Lowerer::prepare_path_levels(Ast *obj, WritePath &path)
 	}
 	if (auto *ov = obj->as<Variable>())
 	{
+		// `M.x = v` (or `M.x[i] = v`, a `ref` argument `M.x`): a module's bindings are
+		// read-only to its importers; only the module's own code assigns them.
+		if (m_import_aliases.find(ov->name.id) != m_import_aliases.end())
+			error(obj, "[Name error] the variables of module '" + std::string(symbol_name(ov->name)) +
+			               "' cannot be assigned through the module's name");
 		NameRef nr = resolve(ov->name);
 		if (nr.kind == NameKind::Local)
 		{
@@ -2060,6 +2070,35 @@ void Lowerer::compile_assignment(Assignment *a)
 		}
 		emit_inplace(chain, ln(a));
 		emit_ABC(Opcode::SETINDEX, o, i, t, ln(a));
+		emit_writeback(chain, ln(a));
+		reg_free_to(save);
+		return;
+	}
+	if (auto *fa = a->target->as<FieldAccess>())
+	{
+		// obj.field op= value: the same read-combine-store sequence as an indexed
+		// target, with the field name as a constant key.
+		int save = fs->free_reg;
+		WbChain chain;
+		bool raw = this_raw_field(fa->object.get(), fa->name);
+		WritePath path = prepare_path(fa->object.get());
+		int k = reg_alloc(a);
+		emit_ABx(Opcode::LOADK, k, static_cast<uint32_t>(k_symbol(fa->name)), ln(a));
+		int t = reg_alloc(a);
+		int o = read_path(path, chain);
+		emit_ABC(raw ? Opcode::GETFIELDRAW : Opcode::GETFIELD, t, o, k, ln(a));
+		if (is_inert(a->value.get()) || path.levels.empty())
+			emit_combine(t, t, a->value.get());
+		else
+		{
+			emit_ABC(Opcode::LOADNULL, path.first_reg,
+			         static_cast<int>(path.levels.size()) - 1, 0, ln(a));
+			emit_combine(t, t, a->value.get());
+			chain.clear();
+			o = read_path(path, chain);
+		}
+		emit_inplace(chain, ln(a));
+		emit_ABC(raw ? Opcode::SETFIELDRAW : Opcode::SETFIELD, o, k, t, ln(a));
 		emit_writeback(chain, ln(a));
 		reg_free_to(save);
 		return;
@@ -2485,6 +2524,17 @@ void Lowerer::compile_return(ReturnStatement *s)
 	for (intptr_t i = static_cast<intptr_t>(fs->ref_writebacks.size()) - 1; i >= 0; --i)
 		emit_writeback(fs->ref_writebacks[i], ln(s));
 
+	// `init` builds the instance: the constructor's result is always `this` (reg 0),
+	// so an early bare `return` must yield it too, and a returned value would be lost.
+	if (fs->is_init)
+	{
+		if (s->expr)
+			error(s, "[Compile error] 'init' cannot return a value: the constructor always returns the new instance");
+		emit_finally_unwind(fs->finally_base);
+		emit_ABC(Opcode::RET, 0, 1, 0, ln(s));
+		return;
+	}
+
 	if (s->expr)
 	{
 		int save = fs->free_reg;
@@ -2788,6 +2838,7 @@ int Lowerer::compile_method(FunctionDefinition *m, bool is_init, ClassDeclaratio
 	FuncState *saved = fs;
 	fs = &cfs;
 	cfs.finally_base = static_cast<int>(m_finally_stack.size());
+	cfs.is_init = is_init;
 
 	(void) cls;
 	declare_local(this_symbol(), true, m); // reg 0 = this (const)

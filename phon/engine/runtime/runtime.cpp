@@ -594,10 +594,16 @@ private:
 			dirs.push_back(p);
 		if (const char *env = std::getenv("PHON_MODULE_PATH"))
 		{
+			// The usual list separator of the platform: ':' would split "C:\\…" on Windows.
+#ifdef _WIN32
+			const char sep = ';';
+#else
+			const char sep = ':';
+#endif
 			std::string s(env), cur;
 			for (char c : s)
 			{
-				if (c == ':')
+				if (c == sep)
 				{
 					if (!cur.empty())
 						dirs.push_back(cur);

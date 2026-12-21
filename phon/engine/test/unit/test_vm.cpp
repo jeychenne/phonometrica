@@ -452,7 +452,7 @@ TEST_CASE("vm: a setter runs on write and can update another field")
 	const char *src = "class C\n field r as Integer = 0\n"
 	                  " field twice as Integer\n"
 	                  "  get\n return this.r * 2\n end\n"
-	                  "  set(v as Integer)\n this.r = v / 2\n end\n"
+	                  "  set(v as Integer)\n this.r = v div 2\n end\n"
 	                  " end\nend\n"
 	                  "var c = C()\n c.twice = 10\n c.r";
 	CHECK(run_int(src) == 5);
@@ -1282,4 +1282,14 @@ TEST_CASE("vm: a class cannot be based on a builtin class other than Object and 
 	// Object, Error and user classes remain valid bases.
 	CHECK(run_int("class A is Object\nend\nclass B is A\nend\nclass E is Error\nend\nclass F is E\nend\n"
 	              "var n = 0\nif B() is A then\nn = 1\nend\nn") == 1);
+}
+
+TEST_CASE("vm: Set() and the Set functions")
+{
+	Runtime rt;
+	const char *src = "var s = Set()\ninsert(s, \"a\")\ninsert(s, \"a\")\ninsert(s, \"b\")\n"
+	                  "var ok = len(s) == 2 and contains(s, \"a\") and not is_empty(s)\n"
+	                  "remove(s, \"a\")\nok = ok and not contains(s, \"a\") and len(s) == 1\n"
+	                  "clear(s)\nok = ok and is_empty(s) and len(Set([1, 2, 1])) == 2\nok";
+	CHECK(rt.do_string(src).value().as_bool());
 }

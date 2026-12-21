@@ -228,6 +228,13 @@ struct ArgTraits<Table, void>
 };
 
 template<>
+struct ArgTraits<Set, void>
+{
+	static Class *dispatch_class() { return get_class(CID_SET); }
+	static Set unbox(Value v) { return Set::from_value(v); }
+};
+
+template<>
 struct ArgTraits<NumArray, void>
 {
 	static Class *dispatch_class() { return get_class(CID_ARRAY); }
@@ -318,6 +325,11 @@ struct RetTraits<Table, void>
 	static Value box(const Table &t) { return box_wrapper(t); }
 };
 template<>
+struct RetTraits<Set, void>
+{
+	static Value box(const Set &s) { return box_wrapper(s); }
+};
+template<>
 struct RetTraits<NumArray, void>
 {
 	static Value box(const NumArray &a) { return box_wrapper(a); }
@@ -373,7 +385,7 @@ struct RefMarshal
 {
 	static_assert(sizeof(T) == 0,
 	              "unsupported ref (T&) parameter type; supported: numeric scalars and "
-	              "the String/List/Table/Array wrappers");
+	              "the String/List/Table/Set/Array wrappers");
 };
 
 // Scalars (bool/integer/floating): the slot holds an immediate.
@@ -431,6 +443,10 @@ struct RefMarshal<List, void> : WrapperRefMarshal<List>
 };
 template<>
 struct RefMarshal<Table, void> : WrapperRefMarshal<Table>
+{
+};
+template<>
+struct RefMarshal<Set, void> : WrapperRefMarshal<Set>
 {
 };
 template<>

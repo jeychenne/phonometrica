@@ -881,6 +881,17 @@ Value run(Isolate &iso)
 			iso.raise(String("[Name error] field '") + String(symbol_name(fname)).view() +
 			              "' of '" + String(c->name).view() + "' is read-only",
 			          cur_line());
+		// A typed field (`field f as Number`) holds a value of that type, or null.
+		if (fi->type)
+		{
+			Value dv = deref(val);
+			if (!dv.is_null() && !value_is_a(dv, fi->type))
+				iso.raise(String("[Type error] field '") + String(symbol_name(fname)).view() +
+				              "' of '" + String(c->name).view() + "' expects " +
+				              String(fi->type->name).view() + ", not " +
+				              String(get_class(class_of(dv))->name).view(),
+				          cur_line());
+		}
 		// If the field is a reference, write through its box (the shared mutable
 		// identity); the instance is not detached (design/references.md §7).
 		if (instance_fields(obj)[slot].is_reference())

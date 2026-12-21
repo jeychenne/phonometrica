@@ -42,7 +42,7 @@ struct Class;
 struct FieldInfo
 {
 	Symbol name;
-	Class *type = nullptr;   // declared type (null => Object/untyped; advisory)
+	Class *type = nullptr;   // declared type (null => Object/untyped); checked on every store, null allowed
 	Cell *getter = nullptr;  // `get` accessor closure, or null
 	Cell *setter = nullptr;  // `set` accessor closure, or null
 	bool is_private = false; // `local field`: reachable only through `this`

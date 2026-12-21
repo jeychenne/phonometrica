@@ -193,7 +193,8 @@ static std::vector<std::pair<const char*, std::vector<QString>>> function_declar
 	{ "contains",  {
 		"contains(table as Table, key as Object)\nReturns `true` if there is an element in the table whose key is equal to `key`, and `false` otherwise.\002",
 		"contains(list as List, item as Object)\nReturns `true` if `item` is in the list and `false` otherwise.\001\002",
-		"contains(string as String, substring as String)\nReturns `true` if `string` contains `substring`, and `false` otherwise.\001"
+		"contains(string as String, substring as String)\nReturns `true` if `string` contains `substring`, and `false` otherwise.\001\002",
+		"contains(set as Set, item as Object)\nReturns `true` if `item` is in the set.\001"
 	}},
 	{ "starts_with",  {
 		"starts_with(string as String, prefix as String)\nReturns true if the string starts with `prefix`, and `false` otherwise."
@@ -247,7 +248,8 @@ static std::vector<std::pair<const char*, std::vector<QString>>> function_declar
 		"prepend(ref string as String, prefix as String)\nInserts `prefix` at the beginning of `string`.\001"
 	}},
 	{ "insert",  {
-		"insert(ref list as List, pos as Integer, item as Object)\nInserts the element `item` at index `pos`."
+		"insert(ref list as List, pos as Integer, item as Object)\nInserts the element `item` at index `pos`.\002",
+		"insert(ref set as Set, item as Object)\nAdds `item` to the set, unless it is already present.\001"
 	}},
 	{ "trim",  {
 		"trim(ref string as String)\nRemoves whitespace characters at both ends of the string (in place)."
@@ -261,7 +263,8 @@ static std::vector<std::pair<const char*, std::vector<QString>>> function_declar
 	{ "remove",  {
 		"remove(ref table as Table, key as Object)\nRemoves the element whose key is equal to `key`.\002",
 		"remove(ref list as List, item as Object)\nRemoves all the elements in the list that are equal to `item`.\001\002",
-		"remove(ref string as String, sub as String)\nRemoves all (non-overlapping) instances of the substring `sub`.\001"
+		"remove(ref string as String, sub as String)\nRemoves all (non-overlapping) instances of the substring `sub`.\001\002",
+		"remove(ref set as Set, item as Object)\nRemoves `item` from the set, if it is present.\001"
 	}},
 	{ "remove_first",  {
 		"remove_first(ref list as List, item as Object)\nRemoves the first element in the list that is equal to `item`."
@@ -283,7 +286,8 @@ static std::vector<std::pair<const char*, std::vector<QString>>> function_declar
 	{ "is_empty",  {
 		"is_empty(table as Table)\nReturns `true` if the table contains no element.\002",
 		"is_empty(list as List)\nReturns `true` if the list is empty.\001\002",
-		"is_empty(string as String)\nReturns `true` if the string is empty.\001"
+		"is_empty(string as String)\nReturns `true` if the string is empty.\001\002",
+		"is_empty(set as Set)\nReturns `true` if the set is empty.\001"
 	}},
 
 	// ── List functions ──────────────────────────────────────────
@@ -299,7 +303,8 @@ static std::vector<std::pair<const char*, std::vector<QString>>> function_declar
 	{ "clear",  {
 		"clear(ref list as List)\nEmpty the content of the list.\002",
 		"clear(ref table as Table)\nRemoves all the elements in the table.\001\002",
-		"clear(ref x as Array)\nSets all the elements in the array to 0.\001"
+		"clear(ref x as Array)\nSets all the elements in the array to 0.\001\002",
+		"clear(ref set as Set)\nRemoves all the elements in the set.\001"
 	}},
 	{ "pop",  {
 		"pop(ref list as List)\nRemoves the last element from the list and returns it."
@@ -388,6 +393,11 @@ static std::vector<std::pair<const char*, std::vector<QString>>> function_declar
 	}},
 	{ "eof",  {
 		"eof(file as File)\nReturns `true` if the cursor is positioned at the end of the file."
+	}},
+
+	{ "Set",  {
+		"Set()\nReturns an empty set.\002",
+		"Set(items as List)\nReturns a set containing the items of the list, without duplicates.\001"
 	}},
 
 	// ── Regular expressions ─────────────────────────────────────

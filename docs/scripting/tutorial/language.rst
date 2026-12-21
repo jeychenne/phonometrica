@@ -20,7 +20,7 @@ A variable is created with the keyword ``var``, and its value can then be change
     print(n)     # 11
 
 A name may contain letters, digits and the symbol ``_``, but cannot start with a digit. Uppercase and lowercase letters are different. If you use a variable that was not created, for example because of a typo, the script is not executed and an error
-indicates the line.
+indicates the line. Likewise, an assignment such as ``n = 10`` does not create a variable in a script, and is an error if ``n`` does not exist. The console is the only exception: there, an assignment creates the variable, which is convenient to try something out.
 
 Use ``const`` instead of ``var`` if the value must not change:
 
@@ -35,6 +35,8 @@ Numbers
 
 There are two types of numbers: ``Integer`` (``12``, ``-3``) and ``Float`` (``3.14``, ``1.5e-3``). The decimal separator is always a period, and it must be followed by a digit. An underscore can make large numbers easier to read, as in ``1_000_000``.
 
+Integers range from −140,737,488,355,328 to 140,737,488,355,327 (about 1.4 × 10\ :sup:`14`). A calculation whose result exceeds this range stops the script with the error *integer overflow*; floats do not have this limit.
+
 .. code:: phon
 
     print(3 + 5 * 10)   # 53
@@ -43,12 +45,16 @@ There are two types of numbers: ``Integer`` (``12``, ``-3``) and ``Float`` (``3.
     print(7 div 2)      # 3 (integer division)
     print(7 mod 2)      # 1 (remainder)
 
+The operators ``/`` and ``^`` always give a ``Float``, even if both numbers are integers: ``6 / 2`` is the float 3. Since a float without decimals is displayed without a decimal point, ``print(6 / 2)`` displays ``3``: use ``is Integer`` if the type matters. ``div`` and ``mod`` only accept integers. ``div`` rounds toward zero, and the result of ``mod`` has the sign of the first number: ``-7 div 2`` is -3, and ``-7 mod 2`` is -1.
+
+``^`` has the highest priority, followed by ``*``, ``/``, ``div`` and ``mod``, then by ``+`` and ``-``. The minus sign of a negative number has a lower priority than ``^``, so that ``-2 ^ 2`` is -4. Use parentheses to change the order, as in ``(3 + 5) * 10``. The other operators come after the arithmetic ones, in the following order: ``&``, the comparisons (``==``, ``<``, …), ``not``, ``and`` and finally ``or``. For example, ``"n = " & n + 1`` adds 1 before joining the texts.
+
 A measurement that failed, such as the pitch of a voiceless sound, is represented by the special value ``nan`` ("not a number").
 
 Text
 ----
 
-A text is a ``String``. The operator ``&`` joins two values, and converts numbers into text if necessary. In double quotes, you can also insert any expression in braces:
+A text is a ``String``. The operator ``&`` joins two values, and converts them into text if necessary. In double quotes, you can also insert any expression in braces:
 
 .. code:: phon
 
@@ -57,23 +63,27 @@ A text is a ``String``. The operator ``&`` joins two values, and converts number
     print("F1 of " & vowel & ": " & f1)
     print("F1 of {vowel}: {round(f1)} Hz")
 
+The braces can contain any expression, including another text in double quotes, as in ``"code: {speaker["code"]}"``. The value is converted in the same way as with ``&``. By contrast, ``+`` never converts its operands: ``"F1 = " + 542`` is an error, since ``+`` adds numbers or joins two lists. ``&`` is the only operator that converts a value into text.
+
 The two types of quotes have different properties:
 
-- **Double quotes** interpret braces, and special characters that start with a backslash: ``\n`` (new line), ``\t`` (tab), ``\"`` (quote), ``\\`` (backslash) and ``\{`` (brace).
+- **Double quotes** interpret braces, and special characters that start with a backslash: ``\n`` (new line), ``\t`` (tab), ``\"`` (double quote), ``\'`` (single quote), ``\\`` (backslash) and ``\{`` (brace). The less frequent ``\r`` (carriage return), ``\v`` (vertical tab), ``\b`` (backspace), ``\f`` (form feed) and ``\a`` (bell) are also recognized. A backslash followed by any other character is an error.
 - **Single quotes** keep the text as it is. Use them for :doc:`regular expressions </scripting/api/regex>` and Windows paths, for example ``'^[aeiou]$'`` or ``'C:\Corpus'``.
 
 .. _windows-paths:
 
 The reason for this advice is the backslash. Since Windows separates the folders of a path with a backslash, a path in double quotes is read as a series of special characters: in ``"C:\temp\new.csv"``, ``\t`` becomes a tab and ``\n`` a new line, so that the script looks for a file that does not exist, and ``"C:\Users"`` is an error, because ``\U`` is not a special character. In double quotes, each backslash must therefore be doubled, as in ``"C:\\Users\\Ana\\vowels.csv"``. This is correct, but harder to read than ``'C:\Users\Ana\vowels.csv'``. Regular expressions raise the same problem, since they contain backslashes and braces of their own, as in ``'\d{2}'``. A text in single quotes cannot contain braces to insert a value: use ``&`` instead, as in ``'C:\Corpus\' & name``.
 
-A text that contains several lines is written between three quotes:
+A text in single or double quotes must end on the line where it starts. A text that contains several lines is written between three quotes:
 
 .. code:: phon
 
     var message = """Dear participant,
     Please read the following sentences aloud."""
 
-Characters are those that a reader would count: *é* and *한* each represent one character. The following functions are frequently used; they are all described in the :doc:`reference </scripting/api/string>`:
+Three double quotes behave like double quotes (braces and backslashes are interpreted), whereas three single quotes (``'''...'''``) keep the text as it is. Inside, a quote that is not followed by two others is part of the text.
+
+Characters are those that a reader would count: *é* and *한* each represent one character. Texts are encoded in UTF-8, and so must be script files. The following functions are frequently used; they are all described in the :doc:`reference </scripting/api/string>`:
 
 .. code:: phon
 
@@ -148,7 +158,7 @@ Tables are useful to count items:
 
 Since the period reads a key, a table has no fields, unlike the objects of the application (see :ref:`api-reference`). Its properties are read with functions instead: ``len(speaker)`` is the number of items, and ``keys(speaker)`` and ``values(speaker)`` are the lists of its keys and of its values. ``speaker.keys`` would be the value of the key ``"keys"``.
 
-**Order.** The items of a table are not in a particular order: it is neither the order in which they were written nor the alphabetical order, and it may change when items are added. The loop ``for key, value in counts do`` goes through the keys and the values, and ``for value in counts do`` through the values only. ``keys``, ``values`` and these loops list the items in the same order as each other, as long as the table is not modified. To process the items in alphabetical order, sort the keys first:
+**Order.** The items of a table are not in a particular order: it is neither the order in which they were written nor the alphabetical order, and it may change when items are added. The loop ``for key, value in counts do`` goes through the keys and the values, and ``for value in counts do`` through the values only. ``keys``, ``values`` and these loops list the items in the same order as each other, as long as the table is not modified. To process the items in a fixed order, sort the keys first:
 
 .. code:: phon
 
@@ -167,7 +177,7 @@ Other types
 - ``Boolean``: ``true`` or ``false``.
 - ``null``: the absence of a value. For example, ``get_sound`` returns ``null`` if the sound is not in the project.
 - ``Array``: numbers in one or two dimensions, for calculations. ``@[1, 2; 3, 4]`` has two rows and two columns, and ``zeros(3, 5)`` creates an array of zeros. See the :doc:`reference </scripting/api/array>`.
-- ``Set``: values without duplicates nor order, as in ``{"a", "i", "u"}``.
+- ``Set``: values without duplicates nor order, as in ``{"a", "i", "u"}`` (see below).
 - The types of the application, such as ``Annotation``, ``Sound``, ``Dataset`` and ``Concordance``.
 
 The operator ``is`` tests the type of a value:
@@ -178,7 +188,21 @@ The operator ``is`` tests the type of a value:
     print(12 is Number)           # true: Integer and Float are types of Number
     print(12 is Object)           # true: every value is an Object
 
-The types form a hierarchy, whose root is ``Object`` (see :ref:`type-hierarchy`).
+The types form a hierarchy, whose root is ``Object`` (see :ref:`type-hierarchy`). A type is itself a value, which can be displayed or stored in a variable: ``print(String)`` displays *String*, and after ``var t = Integer``, ``12 is t`` is true.
+
+A set keeps one copy of each value. Since ``{}`` is an empty table, an empty set is created with ``Set()``, and ``Set(list)`` makes a set from the items of a list:
+
+.. code:: phon
+
+    var seen = Set()
+    for label in ["a", "i", "a", "u"] do
+        insert(seen, label)            # no effect if the label is already there
+    end
+    print(len(seen))                   # 3
+    print(contains(seen, "i"))         # true
+    remove(seen, "i")
+
+``is_empty`` and ``clear`` also apply to sets (see the :ref:`reference <sets>`). A set has no positions: to sort its values, copy them into a list with ``[x for x in seen]``.
 
 Conditions
 ----------
@@ -206,21 +230,28 @@ Conditions can contain the following operators:
    * - Operator
      - Meaning
    * - ``==``, ``!=``
-     - Equal, different. Numbers are compared by value (``2 == 2.0``), lists, tables, sets and arrays by their elements (``[2.0] == [2]``), and instances by their fields (see :ref:`reference-classes`)
+     - Equal, different. Numbers are compared by value (``2 == 2.0``), lists, tables, sets and arrays by their elements (``[2.0] == [2]``), and instances by their fields (see :ref:`reference-classes`). Values of different types are simply different: ``"2" == 2`` is false
    * - ``<``, ``<=``, ``>``, ``>=``
-     - Comparison of numbers, or alphabetical order
+     - Comparison of two numbers or of two texts. Texts are compared character by character according to their Unicode code, and not in alphabetical order: uppercase letters come before lowercase letters, and accented letters after all of them (``"B" < "a"`` and ``"f" < "é"`` are true). Comparing values of different types, such as a number and a text, or ``null``, is an error
    * - ``and``, ``or``, ``not``
      - Combination of conditions, for example ``duration > 0.05 and label != ""``
 
 Only ``false`` and ``null`` are false. Contrary to other languages, ``0``, an empty text and an empty list are true: write ``if not is_empty(label) then``, for example.
 
-If a function returns ``null`` when it finds nothing, you can create the variable in the condition itself. It is available in this branch only:
+``and`` and ``or`` only evaluate their second operand if necessary: in ``x > 0 and f(x)``, ``f`` is not called if ``x`` is not positive. Their result is one of their operands, and not necessarily a Boolean: ``a or b`` gives ``a`` if it is true, and ``b`` otherwise. This provides a default value for a result that may be ``null``, as in ``var sex = speaker["sex"] or "unknown"``.
+
+If a function returns ``null`` when it finds nothing, you can create the variable in the condition itself. It is available in this branch only, and not in the following ones, but an ``elsif`` can create its own variable:
 
 .. code:: phon
 
-    if var m = match(Regex('^([a-z]+)([0-9])$'), "a1") then
+    var label = "a1"
+    if var m = match(Regex('^([a-z]+)([0-9])$'), label) then
         print("vowel: {get_group(m, 1)}, stress: {get_group(m, 2)}")
+    elsif var n = match(Regex('^[0-9]+$'), label) then
+        print("number: {get_group(n, 0)}")
     end
+
+Only ``var`` can be used in a condition: ``const``, ``local`` and ``global`` are refused.
 
 Finally, a condition can also provide a value:
 
@@ -244,7 +275,7 @@ A ``for`` loop goes through the items of a list, a table, a set or a text. With 
         print("{i}: {vowel}")
     end
 
-It can also count between two numbers, which are both included. The optional keyword ``step`` indicates the increment:
+The loop variable is created by the loop, without ``var``, and only exists inside it. A ``for`` loop can also count between two numbers, which are both included. The optional keyword ``step`` indicates the increment:
 
 .. code:: phon
 
@@ -256,6 +287,8 @@ It can also count between two numbers, which are both included. The optional key
         print(i)             # 10, 7, 4, 1
     end
 
+The bounds are calculated once, before the first iteration, and the step can be a float (``step 0.25``). If the step goes in the wrong direction, as in ``for i = 1 to 10 step -1``, the loop is not executed at all.
+
 A ``while`` loop continues as long as a condition is true. It can create a variable too, for example to read a file until the last line:
 
 .. code:: phon
@@ -264,6 +297,8 @@ A ``while`` loop continues as long as a condition is true. It can create a varia
     while var line = read_line(file) do
         print(line)
     end
+
+The variable is calculated again before each iteration, including after ``continue``, and the loop stops when its value is ``null`` or ``false``. This only works with a function that returns ``null`` at the end, as ``read_line`` does: an empty text or ``0`` would not stop the loop, since they are true.
 
 A ``repeat`` loop is executed at least once, since its condition is at the end:
 
@@ -294,14 +329,30 @@ In any loop, ``continue`` goes directly to the next item, and ``break`` leaves t
 Scope of variables
 ------------------
 
-A variable that is created inside a block (a loop, a condition or a function) only exists until the end of this block. If you need a value after a loop, create the variable before it:
+The rules depend on the place where a variable is created.
+
+**Inside a function**, a variable only exists until the end of the block in which it is created (the function itself, a loop or a condition). A variable created in an inner block hides a variable of the same name until the end of this block:
 
 .. code:: phon
 
-    var total = 0
-    for duration in [0.1, 0.2] do
-        total += duration
+    function demo()
+        var label = "outer"
+        if true then
+            var label = "inner"
+            print(label)     # inner
+        end
+        print(label)         # outer
     end
-    print(total)
 
-The variables created at the beginning of a line, outside any block, exist until the end of the script, and the functions of the script can also use them.
+**Outside any function**, ``var`` and ``const`` create a variable of the script, which exists until the end of the script, even if it is created inside a loop or a condition. A second ``var`` with the same name designates the same variable, and does not hide it:
+
+.. code:: phon
+
+    for duration in [0.1, 0.2] do
+        var last = duration
+    end
+    print(last)              # 0.2
+
+To keep scripts easy to read, it is nevertheless better to create such variables before the loop. The loop variables of ``for`` and the variables created in a condition are the exception: they only exist inside their loop or their branch, wherever they are.
+
+The functions of a script can read and modify its variables without declaring them. A name is searched for first among the variables of the function, then in the functions that contain it (see :ref:`closures`), then among the variables of the script, and finally among the global variables (see :doc:`modules`).

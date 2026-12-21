@@ -41,9 +41,15 @@ By default, an error stops the script. If you process many files, you may prefer
         end
     end
 
-The variable after ``catch`` contains the error. Its field ``message`` is the text of the message, and ``trace`` the list of the functions that were being executed.
+The variable after ``catch`` contains the error, and only exists between ``catch`` and ``end``. If you do not need it, write ``catch`` alone. An error has three fields:
 
-The optional keyword ``finally`` introduces instructions that are always executed, whether there was an error or not:
+- ``message``: the text of the message. For an error detected by Phonometrica, it starts with its category, as in *[Index error] List index out of range*;
+- ``trace``: the list of the functions that were being executed, as a text;
+- ``frames``: the same list, as a list of tables whose keys are ``function``, ``line`` and ``file``, starting with the function in which the error occurred.
+
+Errors that occur inside the functions called in ``try`` are also caught, however deep the call.
+
+The optional keyword ``finally`` introduces instructions that are always executed, whether there was an error or not, and even if ``return``, ``break`` or ``continue`` leaves the ``try`` block early:
 
 .. code:: phon
 
@@ -56,10 +62,12 @@ The optional keyword ``finally`` introduces instructions that are always execute
         close(file)
     end
 
+Blocks can be nested. An error that occurs between ``catch`` and ``end`` is handled by the enclosing ``try``, if there is one. In particular, ``throw e`` passes the error on, after doing something with it; the error keeps its original ``trace``.
+
 Signaling errors
 ----------------
 
-Your own functions should check their arguments and signal a problem as early as possible. The simplest method is ``assert``, which stops the script with a message if a condition is false:
+Your own functions should check their arguments and signal a problem as early as possible. The simplest method is ``assert``, which stops the script with a message if a condition is false (the message is optional):
 
 .. code:: phon
 
@@ -68,7 +76,7 @@ Your own functions should check their arguments and signal a problem as early as
         return syllables / duration
     end
 
-You can also signal an error with ``throw``:
+You can also signal an error with ``throw``, which only accepts an ``Error``: ``throw "no layer"`` is itself an error.
 
 .. code:: phon
 
@@ -99,6 +107,8 @@ To distinguish your own errors from the others, create a :doc:`class <classes>` 
         print("Label to correct: {e.message}")
     end
 
+A ``try`` block can have several ``catch`` clauses. The first one that matches the type of the error is executed, and a ``catch`` without a type, at the end, handles all the others. An error that matches no clause continues to the enclosing ``try``, or stops the script. Note that the errors detected by Phonometrica are all of type ``Error``: only your own classes can be distinguished in this way.
+
 Debugging
 ---------
 
@@ -116,13 +126,15 @@ Temporary instructions can be preceded with ``debug``, or placed in a block:
         print("last item: {durations[-1]}")
     end
 
-They are executed as usual, but you can turn all of them off by adding the following line at the beginning of the script:
+They are executed as usual, but you can turn all of them off by adding the following line at the beginning of the script, before any other instruction:
 
 .. code:: phon
 
     option debug = false
 
-To turn them off in all the scripts and plugins, untick **Run debug statements in scripts** in the :ref:`preferences <preferences>`.
+The instructions are then removed when the script is read, as if they did not exist. As a consequence, they are not checked either: a misspelled name in a ``debug`` line goes unnoticed until debug instructions are turned on again. A ``debug`` block does not create a block of variables: a variable created inside it remains available after it, which is useful to measure the duration of an operation, for example. The option only applies to the file in which it appears, and not to the modules that it imports.
+
+To turn them off in all the scripts and plugins, untick **Run debug statements in scripts** in the :ref:`preferences <preferences>`. This setting takes precedence over ``option debug = true``. It applies to the scripts that are read after the change: restart Phonometrica to apply it to the modules that have already been loaded.
 
 .. _command-line:
 

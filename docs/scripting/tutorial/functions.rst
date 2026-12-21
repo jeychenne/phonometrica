@@ -23,7 +23,7 @@ Once it has been defined, it is used like any other function:
     var annot = get_annotations()[1]
     print(get_event_duration(annot, "phoneme", 6))
 
-A function without ``return`` provides the value ``null``.
+A function without ``return`` provides the value ``null``. Contrary to R, the value of the last line is not returned: a function whose last line is ``x * 2`` also provides ``null``.
 
 .. _funcparam:
 
@@ -41,6 +41,8 @@ You can indicate the type of each parameter with the keyword ``as``. If the func
     print(normalize(550, 500, 50))     # 1
 
 Here, ``normalize("550", 500, 50)`` would cause the error *no applicable method for 'normalize'*. A parameter without a type is of type ``Object``, the base of all the types, and therefore accepts all the values. We recommend indicating the types in the scripts that you share.
+
+It must be noted that ``null`` is only accepted by a parameter without a type. ``normalize(null, 500, 50)`` therefore causes the same error, which frequently reveals that another function returned ``null``, for example because a file or a layer was not found.
 
 The type of a parameter also accepts more specific types, which are based on it (see :ref:`the hierarchy of types <type-hierarchy>`): for example, a parameter of type ``Number`` accepts an ``Integer`` or a ``Float``, and a parameter of type ``Document`` accepts an ``Annotation`` or a ``Sound``.
 
@@ -62,6 +64,8 @@ A parameter with a default value is an option. It must come after the other para
     print(format_duration(0.0824, digits = 1))               # 82.4 ms
     print(format_duration(0.0824, unit = "s", digits = 3))   # 0.082 s
 
+An option can only be given by its name: ``format_duration(0.0824, "s")`` is an error, since the function has a single parameter without default value. Similarly, a name that is not an option of the function causes the error *no such option*, and once an argument has been given by its name, the following ones must be named too. Options play no role in the choice between :ref:`several versions <function-overloading>` of a function: the version is chosen according to the other arguments, and its options are then filled in.
+
 The functions of Phonometrica use the same notation for their options. The latter can also be gathered in a table, which is convenient if you use them several times. The following two lines are equivalent:
 
 .. code:: phon
@@ -69,6 +73,18 @@ The functions of Phonometrica use the same notation for their options. The latte
     var sound = get_sounds()[1]
     var f0 = get_mean_pitch(sound, 1, 12.5, 12.7, min_pitch = 80, max_pitch = 400)
     var f0_again = get_mean_pitch(sound, 1, 12.5, 12.7, { "min_pitch": 80, "max_pitch": 400 })
+
+Your own functions can receive options in the same way: if the last parameter is of type ``Table`` and the function has no parameter with a default value, the named arguments are gathered in this table.
+
+.. code:: phon
+
+    function describe_vowel(label as String, options as Table)
+        var unit = options["unit"] or "Hz"
+        print("{label} ({unit})")
+    end
+
+    describe_vowel("a", {})            # a (Hz)
+    describe_vowel("a", unit = "Bark") # a (Bark)
 
 Modification of an argument
 ---------------------------
@@ -111,8 +127,9 @@ Several functions can have the same name if their parameters have different type
 
 This principle, which is called *multiple dispatch*, is used by many functions of Phonometrica: ``save``, for example, accepts an annotation, a dataset or a query.
 
-If several versions are possible, the one whose types are the most specific is chosen: a version for ``Integer`` is preferred to a version for ``Number``. Two versions that would be equally appropriate for the same arguments cause the error *ambiguous
-definition*. To solve the problem, first define a version whose types correspond exactly to this case.
+A version applies if it has as many parameters as there are arguments (options aside), and if the type of each argument is the type of the parameter or is based on it. If several versions apply, the one whose types are the most specific is chosen: a version for ``Integer`` is preferred to a version for ``Number``. If none applies, the error is *no applicable method*.
+
+Two versions that would be equally appropriate for the same arguments, such as ``f(x as Integer, y as Number)`` and ``f(x as Number, y as Integer)`` for ``f(1, 2)``, cause the error *ambiguous definition* as soon as the second one is defined, before any call. To solve the problem, first define a version whose types correspond exactly to this case (here, ``f(x as Integer, y as Integer)``), then the two others. A version whose parameters have the same types as an earlier one replaces it.
 
 .. _closures:
 
@@ -126,7 +143,7 @@ A function can be stored in a variable or given to another function. A short one
     var to_ms = x -> x * 1000
     print(to_ms(0.082))                # 82
 
-If the function contains several lines, or several parameters, use the keyword ``function`` without a name. The following example sorts labels by decreasing length:
+The arrow notation always takes exactly one parameter, and its result is a single expression. If the function contains several lines, or a different number of parameters, use the keyword ``function`` without a name. The following example sorts labels by decreasing length:
 
 .. code:: phon
 
@@ -150,3 +167,33 @@ A function that is defined inside another one can use the variables of the latte
     var next_number = make_counter()
     print(next_number())               # 1
     print(next_number())               # 2
+
+Each call of ``make_counter`` creates a new variable ``n``, so that two counters are independent. A closure uses the variable itself, and not a copy of its value at the time the closure was created: it sees the later modifications of the variable. As a consequence, the functions created in the body of a ``for`` loop all share the loop variable, and see its last value:
+
+.. code:: phon
+
+    var functions = []
+    for i = 1 to 3 do
+        append(functions, function()
+            return i
+        end)
+    end
+    print(functions[1]())              # 3, not 1
+
+To give each function its own value, create it in a separate function that receives this value as a parameter:
+
+.. code:: phon
+
+    function make_getter(value)
+        return function()
+            return value
+        end
+    end
+
+    var getters = []
+    for i = 1 to 3 do
+        append(getters, make_getter(i))
+    end
+    print(getters[1]())                # 1
+
+A function that is defined with a name inside another function can only be called inside the latter. At the top level of a script, by contrast, a named function is public, can have several versions, and is visible in the scripts that import yours (see :doc:`modules`). A function stored in a variable is an ordinary value: assigning another function to the variable replaces the first one instead of adding a version.

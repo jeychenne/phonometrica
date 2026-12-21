@@ -81,4 +81,4 @@ In a loop, ``ref`` makes it possible to modify the items of a list or the values
     end
     print(durations["a"])                  # 120
 
-If an error interrupts the loop, the list is not modified.
+Only the value can be a reference: ``for ref vowel, duration in durations`` is an error, since the keys of a table and the positions of a list cannot be modified in this way. If the loop is left early with ``break`` or ``return``, the items that were already modified keep their new value. If an error interrupts the loop, on the other hand, the list is not modified.

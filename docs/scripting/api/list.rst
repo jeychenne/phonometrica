@@ -118,7 +118,7 @@ Order
 
 .. function:: sort(ref list as List [, comparator as Function])
 
-*Modifies the list.* Sorts the items in ascending order. To use another criterion, provide a function that receives two items and returns ``true`` if the first one must be placed before the second:
+*Modifies the list.* Sorts the items in ascending order. Texts are sorted according to the Unicode code of their characters, as with ``<``: uppercase letters come before lowercase letters, and accented letters after unaccented ones. To use another criterion, provide a function that receives two items and returns ``true`` if the first one must be placed before the second:
 
 .. code:: phon
 

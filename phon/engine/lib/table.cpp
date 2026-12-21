@@ -10,6 +10,7 @@
 #include <phon/engine/lib/lib.hpp>
 #include <phon/engine/runtime/native_traits.hpp>
 #include <phon/engine/types/list.hpp>
+#include <phon/engine/types/set.hpp>
 #include <phon/engine/types/table.hpp>
 
 namespace phonometrica {
@@ -25,6 +26,21 @@ void register_table_lib()
 	// --- in-place mutators (the `Table &` parameter writes back to the caller) ---
 	register_function("remove", [](Table &t, Variant key) { t.remove(key); });
 	register_function("clear", [](Table &t) { t.clear(); });
+
+	// --- Set: `Set()` and `Set(list)` make one (a literal cannot be empty, since `{}`
+	// is a Table); the queries and mutators mirror the Table ones ---
+	register_function("Set", []() { return Set(); });
+	register_function("Set", [](const List &items) {
+		Set s;
+		for (intptr_t i = 1; i <= items.size(); ++i)
+			s.add(items.get(i));
+		return s;
+	});
+	register_function("contains", [](const Set &s, Variant item) { return s.contains(item); });
+	register_function("is_empty", [](const Set &s) { return s.empty(); });
+	register_function("insert", [](Set &s, Variant item) { s.add(item); });
+	register_function("remove", [](Set &s, Variant item) { s.remove(item); });
+	register_function("clear", [](Set &s) { s.clear(); });
 }
 
 } // namespace phonometrica
