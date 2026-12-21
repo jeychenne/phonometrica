@@ -41,6 +41,10 @@
 #     Gaussian fixed-effects fits with the default priors (a factor and a
 #     numeric predictor far from zero), priors set by the user (on the
 #     intercept by name, on a slope and on sigma), an offset, no intercept;
+#     the five other families without random effects (a binary text
+#     response, a Poisson offset, priors of theta, phi and nu set by the
+#     user), and the models of the brms references of the Bayesian suite
+#     that have no random effects;
 #     the refusal of the structures not covered yet; a folder with a
 #     frequentist model, a supported and an unsupported Bayesian model; and
 #     the frequentist files, unchanged by a Bayesian model in the same
@@ -488,11 +492,109 @@ expect_file("bayes_stale", "bayesian_comparison.csv", false)
 expect_file("bayes_stale", "fit_bayes.R", true)
 expect_not_in_file("bayes_stale", "fit_bayes.R", "bayesian_estimates.csv")
 
+# ── Bayesian models of the other five families (Stan, step 2) ────────
+# Small datasets with default priors, so that the priors and the skewness of
+# the posterior matter (check_export_bayes.R compares each with Stan).
+# A binary response given as text: "absent" where y is 1, "present" where it
+# is 0. A Bayesian fit() takes no reference levels in the script API, so the
+# levels are in alphabetical order and "present" is coded 1: the reverse of y,
+# which fit_bayes.R must rebuild from the levels of the export.
+var bin25 = load(data_path("fixed_posterior/bin_n25.tsv"))
+var bin25_y = get_column(bin25, "y")
+var bin25_text = []
+for i = 1 to bin25.nrow do
+    if bin25_y[i] == 1 then
+        append(bin25_text, "absent")
+    else
+        append(bin25_text, "present")
+    end
+end
+add_column(bin25, bin25_text, "outcome")
+export_bayes("bayes_binomial_text", fit("outcome ~ x", bin25, "binomial", Prior()), bin25)
+expect_in_file("bayes_binomial_text", "stan/m1/model.stan", "array[N] int<lower=0, upper=1> y;")
+expect_in_file("bayes_binomial_text", "stan/m1/model.stan", "y ~ bernoulli_logit_glm(Q, eta_offset, theta);")
+expect_in_file("bayes_binomial_text", "fit_bayes.R", "y = as.numeric(as.character(d1[[\"outcome\"]]) == \"present\")")
+expect_in_file("bayes_binomial_text", "fit_bayes.R", "the posterior mode plus a correction for the skewness of the posterior")
+expect_in_file("bayes_binomial_text", "README.txt", "approximates the posterior, so that d and r combine the error of the approximation")
+expect_not_in_file("bayes_binomial_text", "bayesian_estimates.csv", "sd(residual)")
+# A Poisson model with an offset.
+var p30 = load(data_path("fixed_posterior/pois_n30.tsv"))
+var p30_expo = []
+for i = 1 to p30.nrow do
+    append(p30_expo, "{log(1 + (i mod 3))}")
+end
+add_column(p30, p30_expo, "log_exposure")
+export_bayes("bayes_poisson_offset", fit("y ~ x + offset(log_exposure)", p30, "poisson", Prior()), p30)
+expect_in_file("bayes_poisson_offset", "stan/m1/model.stan", "array[N] int<lower=0> y;")
+expect_in_file("bayes_poisson_offset", "stan/m1/model.stan", "y ~ poisson_log_glm(Q, eta_offset, theta);")
+# Negative binomial: the default prior of theta, and one set by the user.
+var nb60 = load(data_path("fixed_posterior/nb_n60.tsv"))
+export_bayes("bayes_negbin", fit("y ~ x", nb60, "negbin", Prior()), nb60)
+expect_in_file("bayes_negbin", "stan/m1/model.stan", "y ~ neg_binomial_2_log_glm(Q, eta_offset, theta, nb_theta);")
+expect_in_file("bayes_negbin", "stan/m1/priors.txt", "theta(NB) [Stan: nb_theta] ~ gamma(shape = 1, rate = 0.01); default")
+expect_in_file("bayes_negbin", "bayesian_estimates.csv", "\"m1\",\"theta(NB)\",\"nb_theta\",")
+var pnb = Prior()
+set_negbin_theta(pnb, 2, 0.5)
+export_bayes("bayes_negbin_prior", fit("y ~ x", nb60, "negbin", pnb), nb60)
+expect_in_file("bayes_negbin_prior", "stan/m1/priors.txt", "theta(NB) [Stan: nb_theta] ~ gamma(shape = 2, rate = 0.5); set by the user")
+expect_in_file("bayes_negbin_prior", "stan/m1/data.json", "\"nb_theta_shape\": 2,")
+# Beta: the default prior of phi, and one set by the user.
+var be40 = load(data_path("fixed_posterior/beta_n40.tsv"))
+export_bayes("bayes_beta", fit("y ~ x", be40, "beta", Prior()), be40)
+expect_in_file("bayes_beta", "stan/m1/model.stan", "y ~ beta(mu * phi, (1 - mu) * phi);")
+expect_in_file("bayes_beta", "stan/m1/priors.txt", "phi(beta) [Stan: phi] ~ gamma(shape = 1, rate = 0.01); default")
+var pbe = Prior()
+set_beta_phi(pbe, 5, 0.5)
+export_bayes("bayes_beta_prior", fit("y ~ x", be40, "beta", pbe), be40)
+expect_in_file("bayes_beta_prior", "stan/m1/priors.txt", "phi(beta) [Stan: phi] ~ gamma(shape = 5, rate = 0.5); set by the user")
+# Student t on a Hz-scale response: the default prior of nu (Gamma(2, 0.1) on
+# [2, 1000]), then a uniform prior on [3, 60] with a half-normal prior on sigma.
+var stu = load(data_path("student_f1_robust.csv"))
+export_bayes("bayes_student", fit("f1 ~ vowel + gender", stu, "student", Prior()), stu)
+expect_in_file("bayes_student", "stan/m1/model.stan", "y ~ student_t(nu, eta_offset + Q * theta, sigma);")
+expect_in_file("bayes_student", "stan/m1/model.stan", "real<lower=nu_lower, upper=nu_upper> nu;")
+expect_in_file("bayes_student", "stan/m1/model.stan", "nu ~ gamma(nu_shape, nu_rate);")
+expect_in_file("bayes_student", "stan/m1/priors.txt", "nu(student) [Stan: nu] ~ gamma(shape = 2, rate = 0.1), restricted to [2, 1000]; default")
+expect_in_file("bayes_student", "stan/m1/data.json", "\"nu_upper\": 1000")
+expect_in_file("bayes_student", "bayesian_estimates.csv", "\"m1\",\"nu(student)\",\"nu\",")
+var pst = Prior()
+set_student_nu(pst, "uniform", 3, 60)
+set_residual(pst, "half_normal", 150)
+export_bayes("bayes_student_uniform", fit("f1 ~ vowel + gender", stu, "student", pst), stu)
+expect_in_file("bayes_student_uniform", "stan/m1/model.stan", "nu ~ uniform(nu_lower, nu_upper);")
+expect_in_file("bayes_student_uniform", "stan/m1/model.stan", "sigma ~ normal(0, sigma_scale);")
+expect_in_file("bayes_student_uniform", "stan/m1/priors.txt", "nu(student) [Stan: nu] ~ uniform(3, 60); set by the user")
+expect_in_file("bayes_student_uniform", "stan/m1/data.json", "\"nu_lower\": 3,")
+
+# The first model (M1, without random effects) of each brms reference of the
+# Bayesian suite (test/statistics/bayesian/reference_<family>.json), with the
+# data and default priors of test_<family>.phon: check_export_bayes.R compares
+# Stan's posterior of each exported program with the reference.
+var ref_gauss = load(data_path("inst_eval.csv"))
+export_bayes("bayes_ref_gaussian", fit("y ~ studage * service", ref_gauss, Prior()), ref_gauss)
+var ref_bin = load(data_path("binomial_schwa.csv"))
+export_bayes("bayes_ref_binomial", fit("realized ~ position * style", ref_bin, "binomial", Prior()), ref_bin)
+# 5,400 rows: the fit stores the normal approximation (bounds mean ± 1.96 SD),
+# which fit_bayes.R and the README must state.
+expect_in_file("bayes_ref_binomial", "fit_bayes.R", "Phonometrica's bounds for this model are the mean plus or minus 1.96 SD")
+expect_in_file("bayes_ref_binomial", "README.txt", "For some binomial or Poisson models of this export")
+expect_not_in_file("bayes_binomial_text", "fit_bayes.R", "plus or minus 1.96 SD")
+var ref_pois = load(data_path("poisson_disfluency.csv"))
+export_bayes("bayes_ref_poisson", fit("count ~ task * age", ref_pois, "poisson", Prior()), ref_pois)
+var ref_nb = load(data_path("negbin_counts.csv"))
+export_bayes("bayes_ref_negbin", fit("count ~ condition * context", ref_nb, "negbin", Prior()), ref_nb)
+var ref_beta = load(data_path("beta_accuracy.csv"))
+export_bayes("bayes_ref_beta", fit("accuracy ~ difficulty * domain", ref_beta, "beta", Prior()), ref_beta)
+var ref_stu = load(data_path("monophtongues.csv"))
+export_bayes("bayes_ref_student", fit("E1 ~ Voyelle * Condition + Sexe + Age", ref_stu, "student", Prior()), ref_stu)
+
 # The structures not covered yet are refused, with their reason.
 var bg10 = load(data_path("fixed_posterior/beta_g10.tsv"))
 expect_blocked("bayesian_random_intercept", fit("y ~ x + (1 | g)", bg10, "gaussian", Prior()), bg10, "random effects")
-var bin25 = load(data_path("fixed_posterior/bin_n25.tsv"))
-expect_blocked("bayesian_binomial", fit("y ~ x", bin25, "binomial", Prior()), bin25, "binomial family")
+var nbg10 = load(data_path("fixed_posterior/nb_g10.tsv"))
+expect_blocked("bayesian_negbin_random_intercept", fit("y ~ x + (1 | g)", nbg10, "negbin", Prior()), nbg10, "random effects")
+var g200 = load(data_path("fixed_posterior/gauss_n200.tsv"))
+expect_blocked("bayesian_smooth", fit("y ~ s(x, k=5)", g200, "gaussian", Prior()), g200, "smooth terms")
 
 # One folder with a frequentist model, a supported Bayesian model and an
 # unsupported one: the first two are written, the third is listed with its reason.

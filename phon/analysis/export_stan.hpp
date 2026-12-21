@@ -22,7 +22,8 @@
  * diagnostics, comparison) and bayesian_estimates.csv (Phonometrica's posterior summaries). The source of the        *
  * numbers is the fitted Model only. See dev/PLAN-bayesian-stan-export.md.                                            *
  *                                                                                                                     *
- * Covered so far: Gaussian family, identity link, no random effects, no smooth terms.                                *
+ * Covered so far: the six families with their default links (Gaussian, binomial, Poisson, negative binomial, beta,  *
+ * Student t), without random effects or smooth terms.                                                                *
  *                                                                                                                     *
  ***********************************************************************************************************************/
 
@@ -45,9 +46,11 @@ namespace export_detail {
 // One row of bayesian_estimates.csv.
 struct StanEstimate
 {
-	std::string parameter;   // Phonometrica's name: "vowel[i]", "sd(residual)"
-	std::string stan;        // Stan variable: "beta[2]", "sigma"
-	double mean = 0, sd = 0, median = 0, lower = 0, upper = 0;   // median NaN when not stored
+	std::string parameter;   // Phonometrica's name: "vowel[i]", "sd(residual)", "theta(NB)"
+	std::string stan;        // Stan variable: "beta[2]", "sigma", "nb_theta"
+	// NaN when not stored: the median of a hyperparameter; the summaries of the
+	// dispersion parameters of a fit that fell back to a normal approximation.
+	double mean = 0, sd = 0, median = 0, lower = 0, upper = 0;
 };
 
 // The Stan files of one model, generated with its plan.
@@ -59,6 +62,9 @@ struct StanModel
 	std::vector<StanEstimate> estimates;
 	// Non-empty: the design check of fit_bayes.R cannot be run, for this reason.
 	std::string design_not_run;
+	// Notes on Phonometrica's summaries, printed by fit_bayes.R above the
+	// comparison (none for a Gaussian model, whose posterior is exact).
+	std::vector<std::string> notes;
 };
 
 // Throws std::runtime_error with a user-facing reason if a number cannot be written.
@@ -70,10 +76,11 @@ std::string make_fit_bayes_r(const Export &ex, const std::vector<const StanModel
 
 std::string make_bayesian_estimates_csv(const Export &ex, const std::vector<const StanModel *> &models);
 
-// README.txt: the lines of the "Files" list and the section on Bayesian models.
+// README.txt: the lines of the "Files" list and the section on Bayesian models
+// (`ex`: the whole export, whose Bayesian plans the section describes).
 // `comparison`: ExportROptions::include_comparison.
 std::string stan_readme_files(bool comparison);
-std::string stan_readme_section(bool comparison);
+std::string stan_readme_section(const Export &ex, bool comparison);
 
 // Write stan/<id>/{model.stan, data.json, priors.txt} for each model, appending
 // the paths to `files`, and remove the files of stan/m<k>/ folders that an

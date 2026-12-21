@@ -1859,7 +1859,7 @@ std::string make_readme(const Export &ex, const ExportROptions &opts)
 		out += "Each model has its own block in fit.R, which you can copy and run on its own after\n";
 		out += "the \"Data\" section.\n\n";
 	}
-	if (bayes) out += stan_readme_section(opts.include_comparison);
+	if (bayes) out += stan_readme_section(ex, opts.include_comparison);
 
 	const std::string script = freq ? "fit.R" : "fit_bayes.R";
 	out += "About the data\n--------------\n\n";
