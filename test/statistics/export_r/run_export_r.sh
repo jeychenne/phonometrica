@@ -2,7 +2,7 @@
 # =====================================================================
 # run_export_r.sh -- self-test for "Export to R".
 #
-#     test/statistics/export_r/run_export_r.sh [--bayes] [path/to/phon_stats]
+#     test/statistics/export_r/run_export_r.sh [--bayes] [--long] [path/to/phon_stats]
 #
 # 1. Runs test_export_r.phon under the headless statistics host, which
 #    fits one model per case and exports each to out/<case>/ (and checks
@@ -14,6 +14,11 @@
 #    check_export_bayes.R (compiles and samples Stan programs: several
 #    minutes; run it under a memory cap, one heavy job at a time).
 #
+# 4. With --long only: runs export_bayes_references.phon (the brms
+#    references of the Bayesian suite whose random terms have one column
+#    each) and the long half of check_export_bayes.R on its exports (an
+#    hour or more; same precautions).
+#
 # Requirements: R with glmmTMB (>= 1.1.8) and mgcv (>= 1.9); for --bayes,
 # rstan (>= 2.32), posterior and jsonlite. phon_stats defaults to
 # $PHON_STATS, then to phon_stats on the PATH.
@@ -23,10 +28,12 @@ set -u
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 lib="$here/../lib"
 bayes=0
-if [ "${1:-}" = "--bayes" ]; then
-    bayes=1
+long=0
+while [ "${1:-}" = "--bayes" ] || [ "${1:-}" = "--long" ]; do
+    [ "$1" = "--bayes" ] && bayes=1
+    [ "$1" = "--long" ] && long=1
     shift
-fi
+done
 phon_stats="${1:-${PHON_STATS:-phon_stats}}"
 
 if ! command -v "$phon_stats" >/dev/null 2>&1; then
@@ -79,5 +86,18 @@ status=0
 if [ "$bayes" -eq 1 ]; then
     echo
     Rscript "$here/check_export_bayes.R" "$here/out" || status=1
+fi
+
+if [ "$long" -eq 1 ]; then
+    echo
+    echo "== Phonometrica: export the brms references with random intercepts"
+    "$phon_stats" -I "$lib" "$here/export_bayes_references.phon" | tee "$log"
+    if [ "${PIPESTATUS[0]}" -ne 0 ] || ! grep -q "Results: .* 0 failed" "$log"; then
+        echo "FAIL: export_bayes_references.phon failed" >&2
+        exit 1
+    fi
+    echo
+    # The data of the references have non-ASCII levels.
+    LC_ALL=C.UTF-8 Rscript "$here/check_export_bayes.R" "$here/out" long || status=1
 fi
 exit "$status"

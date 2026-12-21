@@ -57,6 +57,27 @@
  *     bayesian_summaries() in fitting.cpp: posterior.kind "gaussian", bounds mean ± 1.96 SD, and no summary of the    *
  *     dispersion parameters at all (hyper_names empty). Such a fit is still exported, its missing summaries empty.   *
  *                                                                                                                     *
+ * Random terms with one column (step 3: (1 | g), (0 + x | g), crossed, nested; checked 2026-12-21). The mixed fits  *
+ * (mixed_model_posterior() in mixed_model.cpp) target the likelihood given eta = offset + X beta + Σ_k Z_k u_k, times *
+ * N(u_kj; 0, sd_k²) for each level j of term k, the prior of beta above, the prior of each sd_k and the priors of     *
+ * the family. The SDs are absolute in every family: the Gaussian objective works with the absolute Cholesky factor   *
+ * of the covariance and σ² not profiled out (GaussianCholObjective, GaussianSystem::solve, u = Λv), the others with  *
+ * N(u; 0, D) in the Laplace objective. The prior of sd_k is priors.variance_prior_at(k, G) (prior.hpp): one          *
+ * PC(s / d_k, 0.05) per SD when variance_auto (resolve_random_effect_priors() in fitting.cpp, d_k the scale of the   *
+ * column), else the common variance_components (PC = exponential on the SD, half-Cauchy, half-normal); a term with   *
+ * one column has T = I (random_centring empty for it), so no centring enters. (1 | a/b) is the two terms (1 | a)    *
+ * and (1 | b:a); RandomEffectGroup::indices gives the level of each observation (levels: the cells as text, the    *
+ * pair of cells for b:a), Z_design its column. The integration over θ (log SDs, then the logs of the dispersion parameters) uses the *
+ * rule of inla_hyper_rule(); given θ, (beta, u) are integrated exactly for a Gaussian response and by the Laplace    *
+ * approximation otherwise, the mean of beta with the simplified Laplace shift (and the correction of GroupPass for   *
+ * binomial, Poisson and negative binomial models with one term). Stored: coefficients from the mixture              *
+ * (write_mixture_coefficients: mean, SD, median, equal-tailed quantiles); for each term sd(<term>|<group>) then the   *
+ * family items, mean, SD and equal-tailed bounds on the log scale mapped back, no median (mixed_hyper_items,         *
+ * write_rule_hyper_summaries). Fallbacks: bayesian_summaries() in fitting.cpp when the posterior step left nothing   *
+ * (posterior.kind "gaussian", bounds mean ± 1.96 SD, SDs at their mode with NaN SD and bounds, no dispersion item:   *
+ * mixed_fallback()); a rule that kept the mode alone (integration_points == 1: mixed_mode_alone()). The warnings of  *
+ * the rule and of separation are in fit_warning, which is not saved with an analysis.                               *
+ *                                                                                                                     *
  * Labels, formulas and coefficient names appear in the Stan program inside comments only, on one line each.          *
  *                                                                                                                     *
  ***********************************************************************************************************************/
@@ -196,8 +217,9 @@ const char *sigma_prior_kind(const VariancePrior &p)
 	return "";
 }
 
-// "PC prior, P(sigma > 250) = 0.05, i.e. exponential(rate = 0.01198)"
-std::string sigma_prior_text(const VariancePrior &p)
+// "PC prior, P(sigma > 250) = 0.05, i.e. exponential(rate = 0.01198)"; `par`
+// names the parameter ("sd" for the SD of a random term).
+std::string sigma_prior_text(const VariancePrior &p, const char *par = "sigma")
 {
 	switch (p.type)
 	{
@@ -206,7 +228,7 @@ std::string sigma_prior_text(const VariancePrior &p)
 			PCPrior pc;
 			pc.u = p.param1;
 			pc.alpha = p.param2;
-			return "PC prior with P(sigma > " + fmt_round(p.param1) + ") = " + fmt_round(p.param2) +
+			return "PC prior with P(" + std::string(par) + " > " + fmt_round(p.param1) + ") = " + fmt_round(p.param2) +
 			       ", i.e. exponential(rate = " + fmt_round(pc.rate()) + ")";
 		}
 		case VariancePriorType::HalfCauchy:
@@ -272,7 +294,26 @@ std::vector<std::pair<std::string, std::string>> family_hyper(Fam f)
 bool hyper_fallback(const Model &m)
 {
 	const Fam f = family_of(m);
-	return (f == Fam::NegBin || f == Fam::Beta || f == Fam::Student) && m.posterior.kind == "gaussian";
+	return !m.has_random_effects() && (f == Fam::NegBin || f == Fam::Beta || f == Fam::Student) &&
+	       m.posterior.kind == "gaussian";
+}
+
+// A mixed model whose posterior step left the summaries empty, so that fit()
+// fell back to bayesian_summaries() in fitting.cpp: posterior.kind "gaussian",
+// bounds mean ± 1.96 SD, the SDs of the random terms at their mode with no SD
+// or bounds (NaN), no dispersion parameter of the non-Gaussian families.
+bool mixed_fallback(const Model &m)
+{
+	return m.has_random_effects() && m.posterior.kind == "gaussian";
+}
+
+// A mixed model whose integration over the hyperparameters kept the mode
+// alone (inla_hyper_rule in mixed_model.cpp, possible with one hyperparameter:
+// nothing usable around the mode): its summaries are those of a normal
+// approximation at the mode, on the log scale for the SDs.
+bool mixed_mode_alone(const Model &m)
+{
+	return m.has_random_effects() && !mixed_fallback(m) && m.integration_points == 1;
 }
 
 // The stored bounds of the coefficients are mean ± z SD of a normal
@@ -282,7 +323,10 @@ bool hyper_fallback(const Model &m)
 // quantiles of draws are never exactly symmetric.
 bool normal_bounds(const Model &m)
 {
-	if (hyper_fallback(m)) return true;
+	if (hyper_fallback(m) || mixed_fallback(m)) return true;
+	// A mixed fit stores quantiles of its mixture (a single component when the
+	// rule kept the mode alone, mixed_mode_alone, whose own note says so).
+	if (m.has_random_effects()) return false;
 	const Fam f = family_of(m);
 	if (f != Fam::Binomial && f != Fam::Poisson) return false;
 	const intptr_t p = m.posterior_mean.size();
@@ -320,6 +364,24 @@ struct Spec
 	GammaPrior nu_gamma;
 	double nu_lower = NU_MIN, nu_upper = NU_MAX;   // the box of nu in the fit
 	std::string nu_source;
+
+	// One random term with one column (step 3), in the order of the engine's
+	// terms (Model::random_effects, that of the formula; (1 | a/b) gives the
+	// terms a and b:a). The Stan variables are numbered from 1.
+	struct Re
+	{
+		std::string label;                  // "(1 | speaker)"
+		std::string phon;                   // "sd(Intercept|speaker)", as in hyper_names
+		std::string group;                  // "speaker", "classroom:school"
+		std::vector<std::string> columns;   // the grouping columns of data.csv: {"classroom", "school"}
+		intptr_t J = 0;                     // levels
+		std::vector<double> idx;            // level of each observation, from 1
+		std::vector<double> z;              // design column; empty when it is all ones
+		VariancePrior prior;                // of the SD
+		std::string source;                 // "automatic" or "set by the user"
+	};
+	std::vector<Re> re;
+	bool mixed() const { return !re.empty(); }
 };
 
 Spec read_spec(const Plan &plan)
@@ -377,6 +439,35 @@ Spec read_spec(const Plan &plan)
 		}
 		s.nu_source = source(is_default_student_nu_prior(m.priors.student_nu));
 	}
+
+	// Random terms (stan_export_blocker() has checked that each has one column
+	// and its saved indices and design). The prior of each SD is the one the fit
+	// used, variance_prior_at() (prior.hpp): its own automatic prior, or the
+	// common one set by the user.
+	const intptr_t G = m.random_effects.size();
+	for (intptr_t k = 0; k < G; k++)
+	{
+		const RandomEffectGroup &grp = m.random_effects[k];
+		const RandomTerm &rt = plan.formula.random[k];
+		Spec::Re r;
+		r.label = str(rt.to_string());
+		r.group = str(grp.group_name);
+		r.phon = "sd(" + str(grp.term_names[0]) + "|" + r.group + ")";
+		r.columns = split_group(rt.group, rt.is_synthetic_group);
+		r.J = grp.nlevels;
+		bool ones = true;
+		for (intptr_t i = 0; i < s.n; i++)
+		{
+			r.idx.push_back((double) (grp.indices[(size_t) i] + 1));
+			const double z = grp.Z_design[(size_t) i];
+			r.z.push_back(z);
+			ones = ones && z == 1.0;
+		}
+		if (ones) r.z.clear();
+		r.prior = m.priors.variance_prior_at((size_t) k, (size_t) G);
+		r.source = m.priors.variance_auto ? "automatic" : "set by the user";
+		s.re.push_back(std::move(r));
+	}
 	return s;
 }
 
@@ -426,7 +517,17 @@ std::string make_program(const Plan &plan, const Spec &s, const std::string &id,
 	out += "// Generated by Phonometrica " + phon_version() + " on " + today() + "\n";
 	out += "// " + comment_text(label) + " (" + id + ")\n";
 	out += "// Formula: " + comment_text(str(m.formula)) + "\n";
-	out += "// Family: " + str(m.family) + ", " + std::string(plan.fam->link) + " link; no random effects, no smooth terms\n";
+	if (!s.mixed())
+	{
+		out += "// Family: " + str(m.family) + ", " + std::string(plan.fam->link) + " link; no random effects, no smooth terms\n";
+	}
+	else
+	{
+		std::string terms;
+		for (size_t k = 0; k < s.re.size(); k++) terms += (k ? ", " : "") + s.re[k].label;
+		out += "// Family: " + str(m.family) + ", " + std::string(plan.fam->link) + " link; random terms " +
+		       comment_text(terms) + "; no smooth terms\n";
+	}
 	out += "//\n";
 	out += "// The model as Phonometrica fitted it. Every number is in data.json (CmdStan's format), and\n";
 	out += "// priors.txt lists the priors. The coefficients beta are those of Phonometrica's table, in\n";
@@ -434,6 +535,15 @@ std::string make_program(const Plan &plan, const Spec &s, const std::string &id,
 	out += "// of the thin QR decomposition X = Q * R (scaled by sqrt(N)), with beta = R^-1 * theta and\n";
 	out += "// X * beta = Q * theta. This linear map has a constant Jacobian: it makes sampling easier and\n";
 	out += "// changes neither the model nor its priors.\n";
+	if (s.mixed())
+	{
+		out += "//\n";
+		out += "// Each random term k is written in non-centred form: the effects of its J_k levels are\n";
+		out += "// sd_k[1] * z_k with z_k ~ std_normal(), that is normal with mean 0 and SD sd_k[1]. They\n";
+		out += "// enter the linear predictor through idx_k, the level of each observation, multiplied by\n";
+		out += "// the design column Z_k of the term when it is not all ones. The SDs are absolute, not\n";
+		out += "// relative to the residual SD, as in Phonometrica's fit.\n";
+	}
 	out += "\n";
 
 	out += "data {\n";
@@ -480,6 +590,20 @@ std::string make_program(const Plan &plan, const Spec &s, const std::string &id,
 		out += decl("real<lower=0> phi_shape;", "gamma prior of phi: shape");
 		out += decl("real<lower=0> phi_rate;", "gamma prior of phi: rate");
 	}
+	for (size_t k = 0; k < s.re.size(); k++)
+	{
+		const Spec::Re &r = s.re[k];
+		const std::string i = std::to_string(k + 1);
+		out += "  // Term " + i + ": " + comment_text(r.label) + "\n";
+		out += decl("int<lower=1> J_" + i + ";", "levels of " + comment_text(r.group));
+		out += decl("array[N] int<lower=1, upper=J_" + i + "> idx_" + i + ";", "level of each observation");
+		if (!r.z.empty()) out += decl("vector[N] Z_" + i + ";", "design column of the term");
+		if (r.prior.type == VariancePriorType::PC)
+			out += decl("vector<lower=0>[1] sd_" + i + "_rate;", "PC prior of sd_" + i + ": exponential rate -log(alpha) / u");
+		else
+			out += decl("vector<lower=0>[1] sd_" + i + "_scale;",
+			            std::string(sigma_prior_kind(r.prior)) + " prior of sd_" + i + ": scale");
+	}
 	out += "}\n";
 	out += "transformed data {\n";
 	out += "  matrix[N, K] Q = qr_thin_Q(X) * sqrt(N);\n";
@@ -497,6 +621,12 @@ std::string make_program(const Plan &plan, const Spec &s, const std::string &id,
 		case Fam::NegBin: out += decl("real<lower=0> nb_theta;", "theta(NB): the variance is mu + mu^2 / nb_theta"); break;
 		case Fam::Beta: out += decl("real<lower=0> phi;", "phi(beta): the variance is mu * (1 - mu) / (1 + phi)"); break;
 		default: break;
+	}
+	for (size_t k = 0; k < s.re.size(); k++)
+	{
+		const std::string i = std::to_string(k + 1);
+		out += decl("vector<lower=0>[1] sd_" + i + ";", comment_text(s.re[k].phon));
+		out += decl("vector[J_" + i + "] z_" + i + ";", "standardized effects of the levels of term " + i);
 	}
 	out += "}\n";
 	out += "transformed parameters {\n";
@@ -533,6 +663,73 @@ std::string make_program(const Plan &plan, const Spec &s, const std::string &id,
 	{
 		out += "  // Precision phi: " + gamma_text(s.disp_prior) + ", " + s.disp_source + "\n";
 		out += "  phi ~ gamma(phi_shape, phi_rate);\n";
+	}
+	for (size_t k = 0; k < s.re.size(); k++)
+	{
+		const Spec::Re &r = s.re[k];
+		const std::string i = std::to_string(k + 1);
+		out += "  // Term " + i + ", " + comment_text(r.label) + ": " + comment_text(r.phon) + " ~ " +
+		       sigma_prior_text(r.prior, "sd") + ", " + r.source + "\n";
+		switch (r.prior.type)
+		{
+			case VariancePriorType::PC: out += "  sd_" + i + " ~ exponential(sd_" + i + "_rate);\n"; break;
+			case VariancePriorType::HalfCauchy: out += "  sd_" + i + " ~ cauchy(0, sd_" + i + "_scale);\n"; break;
+			case VariancePriorType::HalfNormal: out += "  sd_" + i + " ~ normal(0, sd_" + i + "_scale);\n"; break;
+		}
+		out += "  z_" + i + " ~ std_normal();\n";
+	}
+	if (s.mixed())
+	{
+		// The random part goes into the vector intercept alpha of the _glm
+		// likelihoods, and into the linear predictor of the others.
+		std::string like, plain;
+		switch (f)
+		{
+			case Fam::Binomial:
+				plain = "y ~ bernoulli_logit(alpha + Q * theta)";
+				like = "y ~ bernoulli_logit_glm(Q, alpha, theta);";
+				break;
+			case Fam::Poisson:
+				plain = "y ~ poisson_log(alpha + Q * theta)";
+				like = "y ~ poisson_log_glm(Q, alpha, theta);";
+				break;
+			case Fam::NegBin:
+				plain = "y ~ neg_binomial_2_log(alpha + Q * theta, nb_theta)";
+				like = "y ~ neg_binomial_2_log_glm(Q, alpha, theta, nb_theta);";
+				break;
+			default: break;
+		}
+		if (!plain.empty())
+			out += "  // Likelihood, the same as " + plain + ", where alpha is the offset plus\n"
+			       "  // the random effects\n";
+		else if (f == Fam::Beta)
+			out += "  // Likelihood: mean mu on the logit scale, shapes mu * phi and (1 - mu) * phi; alpha is the\n"
+			       "  // offset plus the random effects\n";
+		else
+			out += "  // Likelihood; alpha is the offset plus the random effects\n";
+		out += "  {\n";
+		out += "    vector[N] alpha = eta_offset;\n";
+		if (f == Fam::Beta) out += "    vector[N] mu;\n";
+		for (size_t k = 0; k < s.re.size(); k++)
+		{
+			const std::string i = std::to_string(k + 1);
+			const std::string add = s.re[k].z.empty() ? "    alpha += sd_" + i + "[1] * z_" + i + "[idx_" + i + "];"
+			                                          : "    alpha += sd_" + i + "[1] * (z_" + i + "[idx_" + i + "] .* Z_" + i + ");";
+			out += add + std::string(add.size() < 52 ? 52 - add.size() : 1, ' ') + "// " + comment_text(s.re[k].label) + "\n";
+		}
+		switch (f)
+		{
+			case Fam::Beta:
+				out += "    mu = inv_logit(alpha + Q * theta);\n";
+				out += "    y ~ beta(mu * phi, (1 - mu) * phi);\n";
+				break;
+			case Fam::Student: out += "    y ~ student_t(nu, alpha + Q * theta, sigma);\n"; break;
+			case Fam::Gaussian: out += "    y ~ normal(alpha + Q * theta, sigma);\n"; break;
+			default: out += "    " + like + "\n"; break;
+		}
+		out += "  }\n";
+		out += "}\n";
+		return out;
 	}
 	switch (f)
 	{
@@ -620,6 +817,25 @@ std::string make_data_json(const Spec &s, const std::string &what)
 		j.real("phi_shape", s.disp_prior.shape);
 		j.real("phi_rate", s.disp_prior.rate);
 	}
+	for (size_t k = 0; k < s.re.size(); k++)
+	{
+		const Spec::Re &r = s.re[k];
+		const std::string i = std::to_string(k + 1);
+		j.integer("J_" + i, r.J);
+		j.int_vector("idx_" + i, r.idx);
+		if (!r.z.empty()) j.vector("Z_" + i, r.z);
+		if (r.prior.type == VariancePriorType::PC)
+		{
+			PCPrior pc;
+			pc.u = r.prior.param1;
+			pc.alpha = r.prior.param2;
+			j.vector("sd_" + i + "_rate", {pc.rate()});
+		}
+		else
+		{
+			j.vector("sd_" + i + "_scale", {r.prior.param1});
+		}
+	}
 	return j.finish();
 }
 
@@ -640,9 +856,17 @@ std::string make_priors_txt(const Plan &plan, const Spec &s, const std::string &
 		out += "# A dispersion parameter is given with its Stan variable. A \"default\" prior is\n";
 		out += "# Phonometrica's own default, which does not depend on the data.\n";
 	}
+	if (s.mixed())
+	{
+		out += "# The standard deviation of each random term is given with its Stan variable. An automatic\n";
+		out += "# prior of such an SD is scaled by the scale of the response and of the column of the term.\n";
+	}
 	for (intptr_t j = 0; j < s.p; j++)
 		out += prior_quantity(s, j) + " ~ normal(mean = " + fmt_round(s.prior_mean[(size_t) j]) + ", sd = " +
 		       fmt_round(s.prior_sd[(size_t) j]) + "); " + s.prior_source[(size_t) j] + "\n";
+	for (size_t k = 0; k < s.re.size(); k++)
+		out += s.re[k].phon + " [Stan: sd_" + std::to_string(k + 1) + "[1]] ~ " + sigma_prior_text(s.re[k].prior, "sd") +
+		       "; " + s.re[k].source + "\n";
 	switch (s.fam)
 	{
 		case Fam::Gaussian:
@@ -693,14 +917,22 @@ std::string indent(const std::string &block, size_t n)
 String stan_export_blocker(const Model &m)
 {
 	if (!m.is_bayesian()) return String();
-	// The structures covered so far (dev/PLAN-bayesian-stan-export.md, step 2).
-	std::string missing;
-	if (family_of(m) == Fam::Other) missing = "the " + str(m.family) + " family";
-	else if (m.has_random_effects()) missing = "random effects";
-	else if (m.has_smooth_terms()) missing = "smooth terms";
-	if (!missing.empty())
-		return String(("Bayesian models with " + missing + " cannot be exported to Stan yet: the export covers "
-		               "models without random effects or smooth terms for now.").c_str());
+	// The structures covered so far (dev/PLAN-bayesian-stan-export.md, step 3).
+	if (family_of(m) == Fam::Other)
+		return String(("Bayesian models of the " + str(m.family) + " family cannot be exported to Stan yet: the export "
+		               "covers the Gaussian, binomial, Poisson, negative binomial, beta and Student t families.").c_str());
+	if (m.has_smooth_terms())
+		return "Bayesian models with smooth terms cannot be exported to Stan yet: the export covers models without "
+		       "smooth terms for now.";
+	for (intptr_t k = 0; k < m.random_effects.size(); k++)
+	{
+		const RandomEffectGroup &grp = m.random_effects[k];
+		if (grp.term_names.size() >= 2)
+			return String(("Bayesian models with a random term of two columns or more, such as a random intercept with a "
+			               "random slope, cannot be exported to Stan yet (here, the term for '" + str(grp.group_name) +
+			               "' has " + fmt_int(grp.term_names.size()) + " columns): the export covers random terms "
+			               "with one column, a random intercept or a single random slope, for now.").c_str());
+	}
 
 	const intptr_t n = m.nobs, p = m.nfixed;
 	if (!m.priors.resolved)
@@ -709,6 +941,15 @@ String stan_export_blocker(const Model &m)
 	if (p <= 0 || m.coef_names.size() != p || m.X.empty() || m.X.ndim() != 2 || m.X.nrow() != n ||
 	    m.X.ncol() != p || m.y.size() != n || (!m.offset.empty() && m.offset.size() != n))
 		return "This Bayesian model was saved without its design matrix. Refit it to export it.";
+	for (intptr_t k = 0; k < m.random_effects.size(); k++)
+	{
+		const RandomEffectGroup &grp = m.random_effects[k];
+		bool ok = grp.nterms == 1 && grp.term_names.size() == 1 && grp.nlevels >= 1 &&
+		          (intptr_t) grp.indices.size() == n && (intptr_t) grp.Z_design.size() == n;
+		for (size_t i = 0; ok && i < grp.indices.size(); i++) ok = grp.indices[i] >= 0 && grp.indices[i] < grp.nlevels;
+		if (!ok)
+			return "This Bayesian model was saved without the design of its random effects. Refit it to export it.";
+	}
 	if (n <= p)
 		return String(("This Bayesian model has " + fmt_int(n) + " observations for " + fmt_int(p) +
 		               " coefficients: Stan's program needs more observations than coefficients.").c_str());
@@ -782,12 +1023,18 @@ StanModel make_stan_model(const Plan &plan, const std::string &id, const std::st
 	for (auto &e : sm.estimates)
 		if (!std::isfinite(e.mean) || !std::isfinite(e.sd) || !std::isfinite(e.lower) || !std::isfinite(e.upper))
 			fail("The posterior summary of '" + e.parameter + "' is not finite. Refit the model, then export it again.");
-	// The dispersion parameters, in the order of hyper_names. Gaussian fits
-	// store every summary of sigma (the export refuses them otherwise, since
-	// their posterior is exact); for the other families a summary that is
-	// missing or not finite is left empty.
+	// The hyperparameters, in the order of hyper_names: the SDs of the random
+	// terms, then the dispersion parameters. Gaussian fits without random
+	// effects store every summary of sigma (the export refuses them otherwise,
+	// since their posterior is exact); for the other models a summary that is
+	// missing or not finite is left empty. In a mixed model, a hyperparameter
+	// with any summary missing has all of them left empty: the mean that
+	// bayesian_summaries() stores beside NaN bounds is the mode, not a mean.
 	bool hyper_missing = false;
-	for (auto &[phon, var] : family_hyper(s.fam))
+	std::vector<std::pair<std::string, std::string>> hyper;
+	for (size_t k = 0; k < s.re.size(); k++) hyper.push_back({s.re[k].phon, "sd_" + std::to_string(k + 1) + "[1]"});
+	for (auto &h : family_hyper(s.fam)) hyper.push_back(h);
+	for (auto &[phon, var] : hyper)
 	{
 		StanEstimate e{phon, var, nan, nan, nan, nan, nan};
 		for (intptr_t k = 0; k < m.hyper_names.size(); k++)
@@ -799,15 +1046,51 @@ StanModel make_stan_model(const Plan &plan, const std::string &id, const std::st
 			e.upper = m.hyper_ci_upper[k];
 		}
 		const bool finite = std::isfinite(e.mean) && std::isfinite(e.sd) && std::isfinite(e.lower) && std::isfinite(e.upper);
-		if (!finite && s.fam == Fam::Gaussian)
+		if (!finite && s.fam == Fam::Gaussian && !s.mixed())
 			fail("The posterior summary of '" + e.parameter + "' is not finite. Refit the model, then export it again.");
+		if (!finite && s.mixed()) e.mean = e.sd = e.lower = e.upper = nan;
 		hyper_missing = hyper_missing || !finite;
 		sm.estimates.push_back(e);
 	}
 
 	// Notes on Phonometrica's summaries (fit_bayes.R prints them above the
 	// comparison; see the header of this file for the facts).
-	if (s.fam != Fam::Gaussian)
+	if (s.mixed())
+	{
+		if (s.fam == Fam::Gaussian)
+			sm.notes.push_back("Phonometrica approximates the posterior of this mixed model: given the standard "
+			                   "deviations of the random terms and the residual SD, the posterior of the coefficients "
+			                   "is exact, but the integration over these standard deviations is numerical, on a grid "
+			                   "of points. d and r combine the error of this approximation with Monte Carlo error.");
+		else
+			sm.notes.push_back("Phonometrica approximates the posterior of this " + family_words(s.fam) +
+			                   " mixed model: it integrates numerically over the standard deviations of the random "
+			                   "terms" + std::string(family_hyper(s.fam).empty() ? "" : " and the dispersion parameters") +
+			                   ", on a grid of points, and, given these, over the coefficients and the random effects "
+			                   "by the Laplace approximation (with a correction of the mean of the coefficients for "
+			                   "skewness). d and r combine the error of this approximation with Monte Carlo error.");
+		if (mixed_fallback(m))
+			sm.notes.push_back("Phonometrica did not integrate over the hyperparameters of this fit, which fell back to "
+			                   "a normal approximation at the posterior mode: its bounds are the mean plus or minus "
+			                   "1.96 SD, not quantiles of the posterior, and the summaries of the hyperparameters are "
+			                   "missing (NA in the table).");
+		else if (mixed_mode_alone(m))
+			sm.notes.push_back("Phonometrica's integration over the hyperparameters kept their posterior mode alone for "
+			                   "this fit: its summaries are those of a normal approximation at the mode (on the log scale "
+			                   "for the standard deviations), not of the integrated posterior.");
+		else if (hyper_missing)
+			sm.notes.push_back("Some summaries of the hyperparameters are missing from Phonometrica's fit: they are "
+			                   "shown as NA.");
+		if (!m.fit_warning.empty())
+			sm.notes.push_back("Phonometrica warned about this fit: " + one_line(str(m.fit_warning)));
+		sm.notes.push_back("When the data hardly constrain the standard deviation of a random term (few levels, or a "
+		                   "variance near zero)" +
+		                   std::string(family_hyper(s.fam).empty() || s.fam == Fam::Gaussian ? "" : " or a dispersion parameter") +
+		                   ", its posterior can have a heavy right tail: its SD is then poorly estimated from a few "
+		                   "thousand draws, and so is the Monte Carlo error of that SD. For such a parameter, compare "
+		                   "the bounds of the interval, or raise the number of iterations (PHON_STAN_ITER).");
+	}
+	else if (s.fam != Fam::Gaussian)
 	{
 		sm.notes.push_back("Phonometrica approximates the posterior of this " + family_words(s.fam) +
 		                   " model: d and r combine the error of the approximation with Monte Carlo error.");
@@ -875,13 +1158,14 @@ std::string make_fit_bayes_r(const Export &ex, const std::vector<const StanModel
 	// Notes above the comparison, and summaries left empty: the code that
 	// handles them is written only when a model has them, so that the script
 	// of Gaussian models stays as it was.
-	bool any_notes = false, any_missing = false;
+	bool any_notes = false, any_missing = false, any_mixed = false;
 	for (auto *sm : models)
 	{
 		any_notes = any_notes || !sm->notes.empty();
 		for (auto &e : sm->estimates) any_missing = any_missing || !std::isfinite(e.mean);
 	}
 	any_notes = any_notes && cmp;
+	for (auto &plan : ex.plans) any_mixed = any_mixed || plan.model->has_random_effects();
 
 	// ── Header ───────────────────────────────────────────────────────
 	out += "# Generated by Phonometrica " + phon_version() + " on " + today() + "\n";
@@ -1014,9 +1298,67 @@ std::string make_fit_bayes_r(const Export &ex, const std::vector<const StanModel
 	out += "    if (length(bad) > 0)\n";
 	out += "        return(c(\"failed\", sprintf(\"the offset of row %d is %.10g in data.json and %.10g in data.csv\", bad[1],\n";
 	out += "                                   sdat$eta_offset[bad[1]], off[bad[1]])))\n";
-	out += "    c(\"passed\", sprintf(\"%d rows and %d columns; design, response and offset equal to data.json\",\n";
-	out += "                        sdat$N, ncol(X)))\n";
-	out += "}\n\n";
+	if (!any_mixed)
+	{
+		out += "    c(\"passed\", sprintf(\"%d rows and %d columns; design, response and offset equal to data.json\",\n";
+		out += "                        sdat$N, ncol(X)))\n";
+		out += "}\n\n";
+	}
+	else
+	{
+		out += "    for (k in seq_along(dd$groups)) {\n";
+		out += "        why <- .check_group(k, dd$groups[[k]], sdat)\n";
+		out += "        if (!is.null(why)) return(c(\"failed\", why))\n";
+		out += "    }\n";
+		out += "    ng <- length(dd$groups)\n";
+		out += "    c(\"passed\", sprintf(\"%d rows and %d columns; design, response and offset equal to data.json%s\",\n";
+		out += "                        sdat$N, ncol(X),\n";
+		out += "                        if (ng == 0) \"\" else if (ng == 1) \"; grouping of the random term as in data.json\"\n";
+		out += "                        else sprintf(\"; grouping of the %d random terms as in data.json\", ng)))\n";
+		out += "}\n\n";
+		out += "# The grouping of random term k, rebuilt from the cells of its grouping columns in\n";
+		out += "# data.csv, read as text (so that \"01\" and \"1\" are different levels; a nested group from\n";
+		out += "# its columns together), against data.json: the observations must fall into the same\n";
+		out += "# groups as in idx_<k>, with J_<k> groups, and the design column of the term must equal\n";
+		out += "# Z_<k> (all ones where data.json has none). Returns NULL when they agree, otherwise the\n";
+		out += "# first difference.\n";
+		out += ".check_group <- function(k, grp, sdat) {\n";
+		out += "    what <- sprintf(\"random term %d, %s\", k, grp$label)\n";
+		out += "    idx <- as.integer(sdat[[paste0(\"idx_\", k)]])\n";
+		out += "    J <- as.integer(sdat[[paste0(\"J_\", k)]])\n";
+		out += "    cells <- lapply(grp$cells, function(x) enc2utf8(as.character(x)))\n";
+		out += "    shown <- do.call(paste, c(cells, sep = \":\"))\n";
+		out += "    # Each cell prefixed with its length, so that no two pairs of cells give the same key.\n";
+		out += "    key <- if (length(cells) == 1) cells[[1]] else\n";
+		out += "        do.call(paste0, lapply(cells, function(x) paste0(nchar(x, type = \"bytes\"), \"#\", x)))\n";
+		out += "    if (length(key) != sdat$N || length(idx) != sdat$N)\n";
+		out += "        return(sprintf(\"%s: %d rows in data.csv, %d in data.json\", what, length(key), length(idx)))\n";
+		out += "    code <- match(key, unique(key))\n";
+		out += "    first_code <- match(code, code)   # the first observation of the same group in data.csv\n";
+		out += "    first_idx <- match(idx, idx)      # the first observation of the same level in data.json\n";
+		out += "    bad <- which(idx[first_code] != idx | code[first_idx] != code)\n";
+		out += "    if (length(bad) > 0) {\n";
+		out += "        i <- bad[1]\n";
+		out += "        j <- first_code[i]\n";
+		out += "        if (idx[j] != idx[i])\n";
+		out += "            return(sprintf(\"%s: observations %d and %d are in the same group (\\\"%s\\\") in data.csv, but at levels %d and %d of idx_%d in data.json\",\n";
+		out += "                           what, j, i, shown[i], idx[j], idx[i], k))\n";
+		out += "        j <- first_idx[i]\n";
+		out += "        return(sprintf(\"%s: observations %d and %d are at the same level (%d) of idx_%d in data.json, but in different groups in data.csv (\\\"%s\\\" and \\\"%s\\\")\",\n";
+		out += "                       what, j, i, idx[i], k, shown[j], shown[i]))\n";
+		out += "    }\n";
+		out += "    if (length(unique(key)) != J)\n";
+		out += "        return(sprintf(\"%s: %d groups in data.csv, J_%d = %d in data.json\", what, length(unique(key)), k, J))\n";
+		out += "    z_json <- sdat[[paste0(\"Z_\", k)]]\n";
+		out += "    z_json <- if (is.null(z_json)) rep(1, sdat$N) else as.numeric(z_json)\n";
+		out += "    z_csv <- if (is.null(grp$z)) rep(1, sdat$N) else as.numeric(grp$z)\n";
+		out += "    bad <- which(!.agree(z_csv, z_json) | is.na(z_csv))\n";
+		out += "    if (length(bad) > 0)\n";
+		out += "        return(sprintf(\"%s: its design column at observation %d is %.10g in data.json and %.10g in data.csv\",\n";
+		out += "                       what, bad[1], z_json[bad[1]], z_csv[bad[1]]))\n";
+		out += "    NULL\n";
+		out += "}\n\n";
+	}
 	out += "# Models that differ only in their comments share one compilation.\n";
 	out += ".compiled <- list(keys = character(0), models = list())\n";
 	out += ".compile <- function(file, name) {\n";
@@ -1180,8 +1522,42 @@ std::string make_fit_bayes_r(const Export &ex, const std::vector<const StanModel
 			       r_string(resp->levels[0]) + ".\n";
 			y = "as.numeric(as.character(" + y + ") == " + r_string(resp->levels[1]) + ")";
 		}
-		out += "    list(X = model.matrix(" + str(plan.r_formula.to_r_string()) + ", " + df + "),\n";
-		out += "         y = " + y + ", offset = " + offset + ")\n";
+		// The fixed part of the formula: model.matrix() would read a random term
+		// (1 | g) as an expression.
+		Formula fixed_part = plan.r_formula;
+		fixed_part.random.clear();
+		out += "    list(X = model.matrix(" + str(fixed_part.to_r_string()) + ", " + df + "),\n";
+		if (!m.has_random_effects())
+		{
+			out += "         y = " + y + ", offset = " + offset + ")\n";
+		}
+		else
+		{
+			// Each random term: its grouping columns (read as text by
+			// .check_group) and, for a slope, its design column.
+			out += "         y = " + y + ", offset = " + offset + ",\n";
+			out += "         groups = list(\n";
+			const intptr_t G = m.random_effects.size();
+			for (intptr_t g = 0; g < G; g++)
+			{
+				const RandomTerm &rt = plan.formula.random[g];
+				std::string cells;
+				for (auto &c : split_group(rt.group, rt.is_synthetic_group))
+					cells += (cells.empty() ? "" : ", ") + col_ref(df, c);
+				std::string slope;
+				if (!rt.intercept && rt.slopes.size() == 1)
+				{
+					for (intptr_t v = 0; v < rt.slopes[0].variables.size(); v++)
+					{
+						const VarDesc *d = plan.var(str(rt.slopes[0].variables[v]));
+						slope += (v ? ":" : "") + (d ? d->rname : r_name(str(rt.slopes[0].variables[v])));
+					}
+				}
+				out += "             list(label = " + r_string(str(rt.to_string())) + ", cells = list(" + cells + ")";
+				if (!slope.empty()) out += ",\n                  z = model.matrix(~ 0 + " + slope + ", " + df + ")[, 1]";
+				out += std::string(")") + (g + 1 < G ? ",\n" : "))\n");
+			}
+		}
 		out += "}\n";
 		std::vector<std::string> keys, names;
 		for (auto &c : plan.fixed)
@@ -1333,11 +1709,20 @@ std::string stan_readme_section(const Export &ex, bool comparison)
 	// The families of the Bayesian models, and their fits that store a normal
 	// approximation (see make_stan_model).
 	bool approximate = false, mode_mean = false, normal_glm = false, fallback = false, dispersion = false;
+	bool mixed = false, mixed_dispersion = false, mixed_fb = false;
 	for (size_t k = 0; k < ex.plans.size(); k++)
 	{
 		if (!ex.is_bayesian(k)) continue;
 		const Model &m = *ex.plans[k].model;
 		const Fam f = family_of(m);
+		if (m.has_random_effects())
+		{
+			// Mixed models have a paragraph of their own.
+			mixed = true;
+			mixed_dispersion = mixed_dispersion || f == Fam::NegBin || f == Fam::Beta || f == Fam::Student;
+			mixed_fb = mixed_fb || mixed_fallback(m) || mixed_mode_alone(m);
+			continue;
+		}
 		approximate = approximate || f != Fam::Gaussian;
 		mode_mean = mode_mean || f == Fam::Binomial || f == Fam::Poisson;
 		normal_glm = normal_glm || ((f == Fam::Binomial || f == Fam::Poisson) && normal_bounds(m));
@@ -1367,6 +1752,13 @@ std::string stan_readme_section(const Export &ex, bool comparison)
 	out += "  1. rebuilds the design matrix from data.csv with model.matrix() and compares it,\n";
 	out += "     with the response and the offset, to the data given to Stan. The outcome is\n";
 	out += "     \"passed\", \"failed\" (the model is then not sampled) or \"not run\", with the reason;\n";
+	if (mixed)
+	{
+		out += "     for a model with random effects, it also rebuilds the groups of each random term\n";
+		out += "     from the text of its grouping columns (a nested group from its columns together)\n";
+		out += "     and checks that they divide the observations as the level indices given to Stan\n";
+		out += "     do, with the same number of levels and the same design column;\n";
+	}
 	out += "  2. samples the posterior and reports the divergent transitions, the transitions that\n";
 	out += "     reached the maximum tree depth, R-hat and the bulk and tail effective sample sizes;\n";
 	if (comparison)
@@ -1411,6 +1803,27 @@ std::string stan_readme_section(const Export &ex, bool comparison)
 				       "quantiles of the posterior, and the summaries of the dispersion parameters are missing (NA in "
 				       "the table).";
 			if (normal_glm || fallback) par += " fit_bayes.R prints a note above the table of each such model.";
+			out += wrap_text(par) + "\n";
+		}
+		if (mixed)
+		{
+			std::string par = "For a model with random effects, Phonometrica approximates the posterior in every family, "
+			                  "the Gaussian family included: it integrates numerically, on a grid of points, over the "
+			                  "standard deviations of the random terms and the dispersion parameters of the family; given "
+			                  "these, it integrates over the coefficients and the random effects exactly for a Gaussian "
+			                  "model, and by the Laplace approximation otherwise. d and r then combine the error of the "
+			                  "approximation with Monte Carlo error. The table compares the coefficients, the standard "
+			                  "deviations of the random terms and the dispersion parameters, not the random effects of "
+			                  "the individual levels. When the data hardly constrain the standard deviation of a random "
+			                  "term (few levels, or a variance near zero)";
+			par += mixed_dispersion ? " or a dispersion parameter" : "";
+			par += ", its posterior can have a heavy right tail: its SD is then poorly estimated from a few thousand "
+			       "draws, and so is the Monte Carlo error of that SD. For such a parameter, compare the bounds of the "
+			       "interval, or raise the number of iterations (PHON_STAN_ITER).";
+			if (mixed_fb)
+				par += " For some mixed models of this export, Phonometrica's integration over the standard deviations "
+				       "did not run or kept their posterior mode alone, so that its summaries come from a normal "
+				       "approximation at the mode: fit_bayes.R prints a note above the table of each such model.";
 			out += wrap_text(par) + "\n";
 		}
 	}

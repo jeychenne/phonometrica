@@ -44,7 +44,12 @@
 #     the five other families without random effects (a binary text
 #     response, a Poisson offset, priors of theta, phi and nu set by the
 #     user), and the models of the brms references of the Bayesian suite
-#     that have no random effects;
+#     that have no random effects; random terms of one column (step 3): a
+#     random intercept in each family, crossed intercepts, nested ones in
+#     both spellings with child labels reused under different parents, group
+#     codes "1", "01" and "001", a prior of the SDs set by the user, a single
+#     random slope without an intercept, and the export without the
+#     comparison;
 #     the refusal of the structures not covered yet; a folder with a
 #     frequentist model, a supported and an unsupported Bayesian model; and
 #     the frequentist files, unchanged by a Bayesian model in the same
@@ -588,11 +593,103 @@ export_bayes("bayes_ref_beta", fit("accuracy ~ difficulty * domain", ref_beta, "
 var ref_stu = load(data_path("monophtongues.csv"))
 export_bayes("bayes_ref_student", fit("E1 ~ Voyelle * Condition + Sexe + Age", ref_stu, "student", Prior()), ref_stu)
 
+# ── Bayesian models with random terms of one column (Stan, step 3) ───
+# A random intercept in each of the six families, on small simulated datasets
+# (few groups, so that the priors of the SDs matter): check_export_bayes.R
+# compares each with Stan. The level labels stay out of data.json.
+var g6 = load(data_path("mixed_posterior/g6_between.tsv"))
+export_bayes("bayes_re_gaussian", fit("y ~ x + w1 + w2 + w3 + (1 | g)", g6, "gaussian", Prior()), g6)
+expect_in_file("bayes_re_gaussian", "stan/m1/model.stan", "// Family: gaussian, identity link; random terms (1 | g); no smooth terms")
+expect_in_file("bayes_re_gaussian", "stan/m1/model.stan", "array[N] int<lower=1, upper=J_1> idx_1;")
+expect_in_file("bayes_re_gaussian", "stan/m1/model.stan", "vector<lower=0>[1] sd_1;")
+expect_in_file("bayes_re_gaussian", "stan/m1/model.stan", "vector[J_1] z_1;")
+expect_in_file("bayes_re_gaussian", "stan/m1/model.stan", "sd_1 ~ exponential(sd_1_rate);")
+expect_in_file("bayes_re_gaussian", "stan/m1/model.stan", "z_1 ~ std_normal();")
+expect_in_file("bayes_re_gaussian", "stan/m1/model.stan", "alpha += sd_1[1] * z_1[idx_1];")
+expect_in_file("bayes_re_gaussian", "stan/m1/model.stan", "y ~ normal(alpha + Q * theta, sigma);")
+expect_in_file("bayes_re_gaussian", "stan/m1/data.json", "\"J_1\": 6,")
+expect_not_in_file("bayes_re_gaussian", "stan/m1/data.json", "\"Z_1\"")
+expect_not_in_file("bayes_re_gaussian", "stan/m1/data.json", "s01")
+expect_in_file("bayes_re_gaussian", "stan/m1/priors.txt", "sd(Intercept|g) [Stan: sd_1[1]] ~ PC prior with P(sd > ")
+expect_in_file("bayes_re_gaussian", "bayesian_estimates.csv", "\"m1\",\"sd(Intercept|g)\",\"sd_1[1]\",")
+expect_in_file("bayes_re_gaussian", "fit_bayes.R", "list(label = \"(1 | g)\", cells = list(d1[[\"g\"]]))")
+expect_in_file("bayes_re_gaussian", "fit_bayes.R", ".check_group <- function(k, grp, sdat)")
+expect_in_file("bayes_re_gaussian", "fit_bayes.R", "Phonometrica approximates the posterior of this mixed model")
+expect_in_file("bayes_re_gaussian", "README.txt", "rebuilds the groups of each random term")
+expect_in_file("bayes_re_gaussian", "README.txt", "the Gaussian family included")
+var bin_g10 = load(data_path("mixed_posterior/bin_g10.tsv"))
+export_bayes("bayes_re_binomial", fit("y ~ x + (1 | g)", bin_g10, "binomial", Prior()), bin_g10)
+expect_in_file("bayes_re_binomial", "stan/m1/model.stan", "y ~ bernoulli_logit_glm(Q, alpha, theta);")
+expect_not_in_file("bayes_re_binomial", "fit_bayes.R", "the posterior mode plus a correction for the skewness")
+var pois_g12 = load(data_path("mixed_posterior/pois_g12.tsv"))
+export_bayes("bayes_re_poisson", fit("y ~ x + (1 | g)", pois_g12, "poisson", Prior()), pois_g12)
+expect_in_file("bayes_re_poisson", "stan/m1/model.stan", "y ~ poisson_log_glm(Q, alpha, theta);")
+var nb_g10 = load(data_path("mixed_posterior/nb_g10.tsv"))
+export_bayes("bayes_re_negbin", fit("y ~ x + (1 | g)", nb_g10, "negbin", Prior()), nb_g10)
+expect_in_file("bayes_re_negbin", "stan/m1/model.stan", "y ~ neg_binomial_2_log_glm(Q, alpha, theta, nb_theta);")
+expect_in_file("bayes_re_negbin", "stan/m1/priors.txt", "theta(NB) [Stan: nb_theta] ~ gamma(shape = 1, rate = 0.01); default")
+var beta_g10 = load(data_path("fixed_posterior/beta_g10.tsv"))
+export_bayes("bayes_re_beta", fit("y ~ x + (1 | g)", beta_g10, "beta", Prior()), beta_g10)
+expect_in_file("bayes_re_beta", "stan/m1/model.stan", "mu = inv_logit(alpha + Q * theta);")
+export_bayes("bayes_re_student", fit("f1 ~ vowel + gender + (1 | speaker)", stu, "student", Prior()), stu)
+expect_in_file("bayes_re_student", "stan/m1/model.stan", "y ~ student_t(nu, alpha + Q * theta, sigma);")
+expect_in_file("bayes_re_student", "bayesian_estimates.csv", "\"m1\",\"sd(Intercept|speaker)\",\"sd_1[1]\",")
+# Crossed intercepts: one observation per speaker and item.
+var crossed = load(data_path("mixed_posterior/crossed.tsv"))
+export_bayes("bayes_re_crossed", fit("y ~ x + (1 | g) + (1 | item)", crossed, "gaussian", Prior()), crossed)
+expect_in_file("bayes_re_crossed", "stan/m1/model.stan", "alpha += sd_2[1] * z_2[idx_2];")
+expect_in_file("bayes_re_crossed", "bayesian_estimates.csv", "\"m1\",\"sd(Intercept|item)\",\"sd_2[1]\",")
+# Nested intercepts in both spellings; the classroom labels C1 to C4 recur in
+# every school, so the nested group is the pair of cells.
+var nested = load(data_path("nested_synthetic.csv"))
+export_bayes("bayes_re_nested", fit("y ~ program + (1 | school/classroom)", nested, "gaussian", Prior()), nested)
+expect_in_file("bayes_re_nested", "stan/m1/priors.txt", "sd(Intercept|classroom:school) [Stan: sd_2[1]]")
+expect_in_file("bayes_re_nested", "stan/m1/data.json", "\"J_1\": 8,")
+expect_in_file("bayes_re_nested", "stan/m1/data.json", "\"J_2\": 32,")
+expect_in_file("bayes_re_nested", "fit_bayes.R", "cells = list(d1[[\"classroom\"]], d1[[\"school\"]])")
+export_bayes("bayes_re_nested_colon", fit("y ~ program + (1 | school) + (1 | classroom:school)", nested, "gaussian", Prior()), nested)
+expect_in_file("bayes_re_nested_colon", "stan/m1/data.json", "\"J_2\": 32,")
+expect_in_file("bayes_re_nested_colon", "fit_bayes.R", "cells = list(d1[[\"classroom\"]], d1[[\"school\"]])")
+# Group codes that differ only by leading zeros ("1", "01", "001"): distinct
+# levels, which fit_bayes.R must keep apart by reading the cells as text.
+var g12 = load(data_path("mixed_posterior/g12_between.tsv"))
+var g12_g = get_column(g12, "g")
+var code_of = {"s01": "1", "s02": "01", "s03": "001", "s04": "2", "s05": "02", "s06": "002", "s07": "3", "s08": "03", "s09": "003", "s10": "4", "s11": "04", "s12": "004"}
+var codes = []
+for i = 1 to g12.nrow do
+    append(codes, code_of[g12_g[i]])
+end
+add_column(g12, codes, "code")
+export_bayes("bayes_re_codes", fit("y ~ x + w1 + w2 + (1 | code)", g12, "gaussian", Prior()), g12)
+expect_in_file("bayes_re_codes", "stan/m1/data.json", "\"J_1\": 12,")
+expect_in_file("bayes_re_codes", "data.csv", "\"001\"")
+# A prior of the SDs set by the user (half-normal), on the same data.
+var pv = Prior()
+set_variance(pv, "half_normal", 50)
+export_bayes("bayes_re_prior", fit("y ~ x + w1 + w2 + (1 | g)", g12, "gaussian", pv), g12)
+expect_in_file("bayes_re_prior", "stan/m1/priors.txt", "sd(Intercept|g) [Stan: sd_1[1]] ~ half-normal(scale = 50); set by the user")
+expect_in_file("bayes_re_prior", "stan/m1/model.stan", "sd_1 ~ normal(0, sd_1_scale);")
+expect_in_file("bayes_re_prior", "stan/m1/data.json", "\"sd_1_scale\": [50]")
+# A single random slope without an intercept: its design column goes into data.json.
+var g40 = load(data_path("mixed_posterior/g40.tsv"))
+export_bayes("bayes_re_slope", fit("y ~ x + w1 + (0 + x | g)", g40, "gaussian", Prior()), g40)
+expect_in_file("bayes_re_slope", "stan/m1/model.stan", "alpha += sd_1[1] * (z_1[idx_1] .* Z_1);")
+expect_in_file("bayes_re_slope", "stan/m1/data.json", "\"Z_1\": [")
+expect_in_file("bayes_re_slope", "stan/m1/priors.txt", "sd(x|g) [Stan: sd_1[1]]")
+expect_in_file("bayes_re_slope", "fit_bayes.R", "z = model.matrix(~ 0 + x, d1)[, 1]")
+# Without the comparison: fit_bayes.R summarises the SDs too.
+try
+    export_r(fit("y ~ x + (1 | g) + (1 | item)", crossed, "gaussian", Prior()), crossed, join_path(OUT, "bayes_re_no_comparison"), {"comparison": false})
+    record_pass()
+catch e
+    record_fail("bayes_re_no_comparison: export_r() raised: " & e.message)
+end
+expect_file("bayes_re_no_comparison", "bayesian_estimates.csv", false)
+expect_in_file("bayes_re_no_comparison", "fit_bayes.R", "params = c(\"Intercept\", \"x\", \"sd(Intercept|g)\", \"sd(Intercept|item)\", \"sd(residual)\")")
+expect_in_file("bayes_re_no_comparison", "fit_bayes.R", "stan = c(\"beta[1]\", \"beta[2]\", \"sd_1[1]\", \"sd_2[1]\", \"sigma\")")
+
 # The structures not covered yet are refused, with their reason.
-var bg10 = load(data_path("fixed_posterior/beta_g10.tsv"))
-expect_blocked("bayesian_random_intercept", fit("y ~ x + (1 | g)", bg10, "gaussian", Prior()), bg10, "random effects")
-var nbg10 = load(data_path("fixed_posterior/nb_g10.tsv"))
-expect_blocked("bayesian_negbin_random_intercept", fit("y ~ x + (1 | g)", nbg10, "negbin", Prior()), nbg10, "random effects")
+expect_blocked("bayesian_random_slope", fit("y ~ x + (1 + x | g)", g40, "gaussian", Prior()), g40, "a random term of two columns or more")
 var g200 = load(data_path("fixed_posterior/gauss_n200.tsv"))
 expect_blocked("bayesian_smooth", fit("y ~ s(x, k=5)", g200, "gaussian", Prior()), g200, "smooth terms")
 
@@ -600,7 +697,7 @@ expect_blocked("bayesian_smooth", fit("y ~ s(x, k=5)", g200, "gaussian", Prior()
 # unsupported one: the first two are written, the third is listed with its reason.
 var mix_freq = fit("y ~ f + year", lev)
 var mix_bayes = fit("y ~ f", lev, "gaussian", Prior())
-var mix_refused = fit("y ~ x + (1 | f)", lev, "gaussian", Prior())
+var mix_refused = fit("y ~ x + (1 + x | f)", lev, "gaussian", Prior())
 try
     export_r([mix_freq, mix_bayes, mix_refused], lev, join_path(OUT, "bayes_mixed_folder"))
     record_pass()
@@ -612,8 +709,8 @@ expect_file("bayes_mixed_folder", "phonometrica_estimates.csv", true)
 expect_file("bayes_mixed_folder", "fit_bayes.R", true)
 expect_file("bayes_mixed_folder", "stan/m2/model.stan", true)
 expect_file("bayes_mixed_folder", "stan/m3", false)
-expect_in_file("bayes_mixed_folder", "README.txt", "Model 3: Bayesian models with random effects cannot be exported to Stan yet")
-expect_in_file("bayes_mixed_folder", "fit_bayes.R", "#   Model 3: Bayesian models with random effects")
+expect_in_file("bayes_mixed_folder", "README.txt", "Model 3: Bayesian models with a random term of two columns or more")
+expect_in_file("bayes_mixed_folder", "fit_bayes.R", "#   Model 3: Bayesian models with a random term of two columns or more")
 expect_not_in_file("bayes_mixed_folder", "fit.R", "Model 3")
 expect_not_in_file("bayes_mixed_folder", "fit.R", "Model 2")
 

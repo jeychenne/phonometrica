@@ -50,6 +50,9 @@ std::string csv_text(const std::string &s);
 // c("a", "b", ...) wrapped at ~100 columns; `indent` is the column at which "c(" starts.
 std::string r_char_vector(const std::vector<std::string> &items, size_t indent);
 std::string col_ref(const std::string &df, const std::string &name);
+// The columns of a grouping factor: {"classroom", "school"} for the synthetic
+// group "classroom:school" of (1 | school/classroom), {group} otherwise.
+std::vector<std::string> split_group(const String &group, bool synthetic);
 // "# ── title ───" padded to ~78 columns.
 std::string rule(const std::string &title);
 std::string one_line(std::string s);
