@@ -208,7 +208,7 @@ The functions of ``phon.project`` modify the current project, like the commands 
    * - ``close()``
      - Closes the project
    * - ``add_file(path)``, ``add_folder(path)``
-     - Adds a file, or a folder with its content
+     - Adds a file, or a folder with its content (an error occurs if the file does not exist)
    * - ``create_folder(folder)``
      - Creates a folder in the project
    * - ``move(document, folder)``

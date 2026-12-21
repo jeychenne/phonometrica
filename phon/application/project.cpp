@@ -1286,6 +1286,30 @@ void Project::import_directory(String path)
 	m_modified = true;
 }
 
+String Project::resolve_script_path(String path, const char *function) const
+{
+	interpolate(path, directory());
+	if (!path.empty() && path.data()[0] == '~')
+		path = filesystem::full_path(path); // expands ~ only (no realpath on that branch)
+
+	auto is_absolute = [](const String &p) {
+		if (p.empty()) return false;
+		char c = p.data()[0];
+		if (c == '/' || c == '\\') return true; // POSIX root, or a Windows root or UNC path
+		return p.size() > 2 && p.data()[1] == ':' && (p.data()[2] == '/' || p.data()[2] == '\\'); // C:\...
+	};
+	// Joined rather than made canonical (realpath would resolve symbolic links, and the same file would then have
+	// another path than the one that the file dialogs give).
+	if (!is_absolute(path))
+		path = filesystem::join(filesystem::current_directory(), path);
+	path = filesystem::nativize(path);
+
+	if (m_files.find(path) == m_files.end() && !filesystem::is_file(path))
+		throw error("%: the file \"%\" does not exist", function, path);
+
+	return path;
+}
+
 String Project::import_file(String path)
 {
 	interpolate(path, directory());
@@ -1965,7 +1989,11 @@ void Project::initialize(Runtime &rt)
 		guarded(iso, [&] { Project::get()->import_directory(path); return 0; });
 	});
 	rt.add_function("__project_add_file", [](Isolate &iso, const String &path) {
-		guarded(iso, [&] { Project::get()->import_file(path); return 0; });
+		guarded(iso, [&] {
+			auto project = Project::get();
+			project->import_file(project->resolve_script_path(path, "add_file"));
+			return 0;
+		});
 	});
 	rt.add_function("__project_refresh", []() {
 		Project::updated();

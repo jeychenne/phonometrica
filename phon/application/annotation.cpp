@@ -227,9 +227,11 @@ void Annotation::initialize(Runtime &rt)
 	rt.add_function("bind_to_sound", [](Isolate &iso, Annotation &annot, const String &path) {
 		guarded(iso, [&] {
 			auto project = Project::get();
-			project->import_file(path);
-			auto snd = handle_cast<Sound>(project->get(path));
-			if (snd) annot.set_sound(snd);
+			auto full = project->resolve_script_path(path, "bind_to_sound");
+			project->import_file(full);
+			auto snd = handle_cast<Sound>(project->get(full));
+			if (!snd) throw error("bind_to_sound: \"%\" is not a sound file", full);
+			annot.set_sound(snd);
 			return 0;
 		});
 	});

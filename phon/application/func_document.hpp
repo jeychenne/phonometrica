@@ -66,13 +66,12 @@ inline void initialize_document_natives(Runtime &rt)
 	// polymorphic (the dynamic class of the stored document).
 	rt.add_function("load", [](Isolate &iso, const String &path_arg) -> Handle<Document> {
 		return guarded(iso, [&] {
-			String path = path_arg; // copy — interpolate modifies in place
 			auto *project = Project::get();
 			if (!project) {
 				throw error("No project is currently open");
 			}
 
-			Project::interpolate(path, project->directory());
+			String path = project->resolve_script_path(path_arg, "load");
 
 			auto &files = project->files();
 			if (!files.contains(path))

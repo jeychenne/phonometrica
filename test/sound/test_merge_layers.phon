@@ -149,6 +149,21 @@ assert(get_property(with_props, "task") == "reading" and get_property(with_props
 var bound = Annotation()
 bind_to_sound(bound, "test/data/vowel_f500_1500_2500.wav")
 assert(bound.sound != null, "T11: the annotation is bound to the sound")
+assert(starts_with(bound.sound.path, get_current_directory()), "T11: a relative path is stored as an absolute one, got " & bound.sound.path)
+var missing_msg = ""
+try
+    bind_to_sound(Annotation(), "test/data/no_such_sound.wav")
+catch e
+    missing_msg = e.message
+end
+assert(contains(missing_msg, "does not exist"), "T11: a missing sound file is refused, got: " & missing_msg)
+missing_msg = ""
+try
+    load("test/data/no_such_sound.wav")
+catch e
+    missing_msg = e.message
+end
+assert(contains(missing_msg, "does not exist"), "T11: load refuses a missing file, got: " & missing_msg)
 create_layer(bound, 1, "words", false)
 assert(get_event_count(bound, 1) == 0, "T11: the interval layer is empty, got " & get_event_count(bound, 1))
 create_layer(bound, 2, "tones", true)

@@ -60,7 +60,7 @@ Creates an empty annotation, without any layers:
 
 .. function:: bind_to_sound(annot as Annotation, path as String)
 
-Associates the annotation with the sound file ``path``, which is added to the project if necessary.
+Associates the annotation with the sound file ``path``, which is added to the project if necessary. As with :func:`load`, a relative path starts from the current folder. An error occurs if the file does not exist or is not a sound.
 
 Fields
 ~~~~~~
