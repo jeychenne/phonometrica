@@ -64,27 +64,69 @@ A parameter with a default value is an option. It must come after the other para
     print(format_duration(0.0824, digits = 1))               # 82.4 ms
     print(format_duration(0.0824, unit = "s", digits = 3))   # 0.082 s
 
-An option can only be given by its name: ``format_duration(0.0824, "s")`` is an error, since the function has a single parameter without default value. Similarly, a name that is not an option of the function causes the error *no such option*, and once an argument has been given by its name, the following ones must be named too. Options play no role in the choice between :ref:`several versions <function-overloading>` of a function: the version is chosen according to the other arguments, and its options are then filled in.
+An option can only be given by its name: ``format_duration(0.0824, "s")`` is an error, since the function has a single parameter without default value. Similarly, a name that is not an option of the function causes the error *no such option*, and once an argument has been given by its name, the following ones must be named too. Options play no role in the choice between :ref:`several versions <function-overloading>` of a function: the version is chosen according to the other arguments, and its options are then filled in. The type of an option is checked when the function is called, for the value given by the caller as well as for the default value: ``format_duration(0.0824, unit = 3)`` causes the error *option 'unit' expects String, not Integer*. As with a field, ``null`` is also accepted, which is a convenient default value for an option that is not always needed, as in ``label as String = null``.
 
-The functions of Phonometrica use the same notation for their options. The latter can also be gathered in a table, which is convenient if you use them several times. The following two lines are equivalent:
+Options in a table
+------------------
+
+The functions of Phonometrica receive their options in another way: they gather them in a table, which is their last argument. Their options can therefore be given by name, as above, or directly as a table, which is convenient if you use the same options several times. The following two calls are equivalent:
 
 .. code:: phon
 
     var sound = get_sounds()[1]
     var f0 = get_mean_pitch(sound, 1, 12.5, 12.7, min_pitch = 80, max_pitch = 400)
-    var f0_again = get_mean_pitch(sound, 1, 12.5, 12.7, { "min_pitch": 80, "max_pitch": 400 })
 
-Your own functions can receive options in the same way: if the last parameter is of type ``Table`` and the function has no parameter with a default value, the named arguments are gathered in this table.
+    var settings = { "min_pitch": 80, "max_pitch": 400 }
+    var f0_again = get_mean_pitch(sound, 1, 12.5, 12.7, settings)
+
+Your own functions can receive their options in the same way, with a last parameter of type ``Table``. If no version of the function applies to the arguments given without a name, the arguments given by name are gathered in a table, which is passed as the last argument. The function then reads the options in this table, and provides their default values itself:
 
 .. code:: phon
 
     function describe_vowel(label as String, options as Table)
         var unit = options["unit"] or "Hz"
-        print("{label} ({unit})")
+        var system = options["system"] or "IPA"
+        return "{label} ({system}, {unit})"
     end
 
-    describe_vowel("a", {})            # a (Hz)
-    describe_vowel("a", unit = "Bark") # a (Bark)
+    print(describe_vowel("a", unit = "Bark"))            # a (IPA, Bark)
+    print(describe_vowel("a", { "unit": "Bark" }))       # a (IPA, Bark)
+    print(describe_vowel("a", {}))                       # a (IPA, Hz)
+
+A parameter with a default value and an option read from a table are therefore not equivalent, and the choice between them determines the ways in which the function can be called:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 30 35 35
+
+   * -
+     - Parameters with a default value
+     - Parameter of type ``Table``
+   * - Options given by name
+     - Yes
+     - Yes
+   * - Options given as a table
+     - No
+     - Yes
+   * - Call without options
+     - ``format_duration(0.0824)``
+     - ``describe_vowel("a", {})``: the table is required
+   * - Name that is not an option
+     - Error *no such option*
+     - Accepted and stored in the table
+   * - Default values
+     - In the declaration
+     - In the body of the function
+
+For your own functions, prefer parameters with default values: the declaration shows the options and their default values, and a misspelled name causes an error instead of being silently ignored. A parameter of type ``Table`` is useful when the function passes its options on to a function of Phonometrica, since it then does not need to know them:
+
+.. code:: phon
+
+    function mean_f0(sound as Sound, t1 as Number, t2 as Number, options as Table)
+        return get_mean_pitch(sound, 1, t1, t2, options)
+    end
+
+    var f0 = mean_f0(sound, 12.5, 12.7, min_pitch = 80, max_pitch = 400)
 
 Modification of an argument
 ---------------------------

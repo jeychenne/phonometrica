@@ -345,3 +345,22 @@ TEST_CASE("methods: next is called until it returns null, lazily")
 	CHECK(runtime_error_contains("class C\nend\nfor x in C() do\nend",
 	                             "'C' is not iterable"));
 }
+
+// --- typed options ------------------------------------------------------------------
+
+TEST_CASE("options: a typed option is checked, given or defaulted; null is allowed")
+{
+	Runtime rt;
+	const char *ok = "class Seg\nend\nclass Cons is Seg\nend\n"
+	                 "function f(x, unit as String = \"ms\", n as Number = 1, s as Seg = null)\n"
+	                 " return \"{unit}{n}\"\nend\n"
+	                 "f(1) == \"ms1\" and f(1, unit = \"s\", n = 2.5) == \"s2.5\" and f(1, unit = null) == \"null1\""
+	                 " and f(1, s = Cons()) == \"ms1\"";
+	CHECK(rt.do_string(ok).value().as_bool());
+	CHECK(runtime_error_contains("function f(x, unit as String = \"ms\")\n return unit\nend\nf(1, unit = 3)",
+	                             "option 'unit' expects String, not Integer"));
+	CHECK(runtime_error_contains("function f(x, n as Integer = 1.5)\n return n\nend\nf(1)",
+	                             "option 'n' expects Integer, not Float"));
+	CHECK(runtime_error_contains("class A\nend\nclass B\nend\nfunction f(x, a as A = null)\n return 0\nend\nf(1, a = B())",
+	                             "option 'a' expects A, not B"));
+}

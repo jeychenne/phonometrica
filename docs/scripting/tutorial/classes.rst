@@ -28,10 +28,46 @@ An instance only has the fields declared by its class: ``v.duration = 0.1`` caus
 
 You can indicate the type of a field, as in ``field f1 as Number = 0``. The field then only accepts values of this type (or of a type based on it) and ``null``: ``v.f1 = "high"`` causes the error *field 'f1' of 'Vowel' expects Number, not String*. As for parameters, prefer ``Number`` to ``Float`` for a field that may receive an integer.
 
+Functions and methods
+---------------------
+
+In many programming languages, the operations on a class are defined inside the class, as *methods*, and are called with a period, as in ``v.distance(w)``. Phonometrica follows a different approach: the operations on a class are ordinary :doc:`functions <functions>`, which are defined outside the class. The type of the parameters guarantees that they receive the right kind of object:
+
+.. code:: phon
+
+    function distance(a as Vowel, b as Vowel)
+        return sqrt((a.f1 - b.f1) ^ 2 + (a.f2 - b.f2) ^ 2)
+    end
+
+Such a function is called like any other, as in ``distance(v, w)``. Since Phonometrica chooses the version of a function according to the types of all its arguments (see :ref:`function-overloading`), a function can have a version for each class, and a version can be added later for a class defined in another module, without modifying the class. A period after an instance only gives access to its fields: ``v.distance(w)`` causes the error *'Vowel' has no field 'distance'*.
+
+Methods therefore play a limited role in Phonometrica. They are reserved for the operations that the language performs on its own when it creates an instance, displays it, reads or modifies one of its items with square brackets, or goes through it in a ``for`` loop. A class can only define the following six methods, each of which is in charge of one of these operations; any other name is an error, and calls for a function instead.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 30 70
+
+   * - Method
+     - Called by
+   * - ``init(...)``
+     - ``Vowel(...)``, which creates an instance
+   * - ``to_string()``
+     - ``print``, braces in a text, ``&`` and the function ``to_string``
+   * - ``get_item(i)``
+     - ``x[i]``
+   * - ``set_item(i, value)``
+     - ``x[i] = value``
+   * - ``iterate()``
+     - ``for item in x``
+   * - ``next()``
+     - ``for item in x``, once for each item
+
+In a method, the instance is called ``this``. The following sections present these methods in turn.
+
 Initialization
 --------------
 
-To provide the values when you create an instance, define the method ``init``. The instance is called ``this`` in a method:
+To provide the values of the fields when you create an instance, define the method ``init``:
 
 .. code:: phon
 
@@ -54,100 +90,121 @@ To provide the values when you create an instance, define the method ``init``. T
 
     var v = Vowel("i", 280, 2250)
     print(v)                           # [i] F1 = 280, F2 = 2250
+    print(distance(v, Vowel("e", 400, 2050)))
 
 ``Vowel()`` without arguments is then no longer possible, unless you add a second method ``init`` without parameters. When ``init`` starts, the fields already have their default values. ``init`` cannot return a value, since the result of ``Vowel(...)`` is always the new instance; ``return`` alone leaves ``init`` early.
 
-The method ``to_string`` determines the text that represents the instance. It is used by ``print``, in braces, by ``&`` and by the function ``to_string``.
+The method ``to_string`` returns the text that represents the instance. Without it, an instance is displayed as ``<Vowel>``.
 
-Functions
----------
+Square brackets
+---------------
 
-The operations on a class are ordinary :doc:`functions <functions>`, which are defined outside the class. The type of the parameter guarantees that they receive a vowel:
-
-.. code:: phon
-
-    function distance(a as Vowel, b as Vowel)
-        return sqrt((a.f1 - b.f1) ^ 2 + (a.f2 - b.f2) ^ 2)
-    end
-
-    print(distance(Vowel("i", 280, 2250), Vowel("e", 400, 2050)))
-
-A class can only define the following methods, which Phonometrica calls on its own. Any other name is an error: write a function instead, as above.
-
-.. list-table::
-   :header-rows: 1
-   :widths: 35 65
-
-   * - Method
-     - Use
-   * - ``init``
-     - Initializes a new instance
-   * - ``to_string``
-     - Converts an instance to text
-   * - ``get_item``, ``set_item``
-     - Read and modify an item with square brackets, as in ``x[i]``
-   * - ``iterate``, ``next``
-     - Allow the instance to be used in a ``for`` loop
-
-Square brackets and loops
--------------------------
-
-``x[i]`` calls ``get_item(i)``, which returns the item, and ``x[i] = value`` calls ``set_item(i, value)``, which modifies the instance. Like ``init``, ``set_item`` cannot return a value. With several indices, as in ``x[i, j]``, the method receives all of them. The following class stores the formants of a vowel, and gives access to them by number:
+Like a list or a table, an instance can give access to its items with square brackets. ``x[i]`` calls the method ``get_item``, which receives the index and returns the item, and ``x[i] = value`` calls ``set_item``, which receives the index and the new value and modifies the instance. Like ``init``, ``set_item`` cannot return a value. An index can be of any type, and there can be several of them, as in ``x[i, j]``: the methods then receive all of them, in the same order. The following class counts the confusions between vowels in a perception experiment, with the stimulus and the response as indices:
 
 .. code:: phon
 
-    class Formants
-        field values = [0.0, 0.0, 0.0]
+    class Confusions
+        field counts = {}
 
-        method get_item(n as Integer)
-            return this.values[n]
+        method get_item(stimulus as String, response as String)
+            return this.counts["{stimulus} > {response}"] or 0
         end
 
-        method set_item(n as Integer, hz as Number)
-            assert(hz > 0, "a formant must be positive")
-            this.values[n] = hz
+        method set_item(stimulus as String, response as String, n as Integer)
+            this.counts["{stimulus} > {response}"] = n
+        end
+    end
+
+    var c = Confusions()
+    c["i", "e"] = 12
+    c["e", "i"] = c["e", "i"] + 3
+    print(c["i", "e"], c["e", "i"], c["u", "o"])   # 12 3 0
+
+The methods determine the meaning of the brackets: here, a pair that was never counted gives 0 instead of an error, and the instance hides the way in which the counts are stored. With a single index, ``x[i] += 1`` also works; with several indices, write ``x[i, j] = x[i, j] + 1`` as above. As with any instance of an ordinary class, a modification only concerns the variable that holds the instance (see :ref:`below <reference-classes>`).
+
+Loops
+-----
+
+A ``for`` loop over an instance calls the method ``iterate``, which returns the value to go through in place of the instance. In most cases, this value is a list or a table stored in a field:
+
+.. code:: phon
+
+    class VowelSet
+        field vowels = []
+
+        method set_item(label as String, v as Vowel)
+            this.vowels = [x for x in this.vowels if x.label != label]
+            append(this.vowels, v)
         end
 
         method iterate()
-            return this.values
+            return this.vowels
         end
     end
 
-    var f = Formants()
-    f[1] = 280
-    f[2] = 2250
-    f[1] += 20
-    print(f[1])                        # 300
+    var vowels = VowelSet()
+    vowels["i"] = Vowel("i", 280, 2250)
+    vowels["a"] = Vowel("a", 750, 1300)
 
-    for i, hz in f do
-        print("F{i}: {hz}")
+    for v in vowels do
+        print(v)
     end
 
-A ``for`` loop calls ``iterate``, which returns the value to go through instead of the instance: usually a list, as here, or a table. ``iterate`` can also return an object that provides the items one by one with the method ``next``: each call of ``next`` returns the following item, and ``null`` at the end. Since ``next`` changes the state of this object, its class must be declared with ``ref class``. A class can define ``next`` without ``iterate``, in which case the loop calls ``next`` on the instance itself:
+The loop then behaves as a loop over this list: with two loop variables, as in ``for i, v in vowels``, the first one is the position of the item.
+
+Some items are better produced one at a time than stored in a list, for instance when they are numerous or calculated. Such items are provided by the method ``next``: the loop calls it once for each item, and stops when it returns ``null``. An object with a method ``next`` is called an *iterator*. Since ``next`` must remember where it stands, and therefore modifies the instance at each call, the class of an iterator must be declared with ``ref class`` (see :ref:`below <reference-classes>`). The following iterator produces the times of the analysis frames of an interval, every 10 milliseconds:
 
 .. code:: phon
 
-    ref class Countdown
-        field n = 0
+    ref class Frames
+        field time = 0.0
+        field end_time = 0.0
 
-        method init(n as Integer)
-            this.n = n
+        method init(start as Number, end_time as Number)
+            this.time = start
+            this.end_time = end_time
         end
 
         method next()
-            if this.n == 0 then
+            if this.time >= this.end_time then
                 return null
             end
-            this.n -= 1
-            return this.n + 1
+            var t = this.time
+            this.time += 0.01
+            return t
         end
     end
 
-    for n in Countdown(3) do
-        print(n)                       # 3, 2, 1
+    for t in Frames(1.20, 1.23) do
+        print(t)                       # 1.2, then 1.21 and 1.22
     end
 
-The items are requested one at a time, so that a loop left with ``break`` does not ask for the following ones. An item cannot be ``null``, since ``null`` ends the loop. With two loop variables, the first one counts the items from 1.
+Since the items are requested one at a time, a loop left with ``break`` does not calculate the following ones. An item cannot be ``null``, since ``null`` ends the loop. With two loop variables, the first one counts the items from 1.
+
+An iterator is used up by the loop: a second loop over the same ``Frames`` would not find any item. For this reason, ``iterate`` and ``next`` are often combined. A class whose method ``iterate`` returns a new iterator can be gone through as many times as needed, and remains an ordinary class:
+
+.. code:: phon
+
+    class Excerpt
+        field label = ""
+        field start = 0.0
+        field end_time = 0.0
+
+        method init(label as String, start as Number, end_time as Number)
+            this.label = label
+            this.start = start
+            this.end_time = end_time
+        end
+
+        method iterate()
+            return Frames(this.start, this.end_time)
+        end
+    end
+
+    var e = Excerpt("a", 1.20, 1.23)
+    for t in e do
+        print(t)                       # 1.2, 1.21, 1.22
+    end
 
 .. _reference-classes:
 

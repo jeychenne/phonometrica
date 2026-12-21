@@ -17,13 +17,17 @@ proto #0 <anon>  params=0 regs=5 upvals=0 consts=2
 0015  SETMODULE  0 1
 0016  HALT       0 0 0
 
-proto #0 pitch  params=1 regs=5 upvals=0 consts=0
+proto #0 pitch  params=1 regs=5 upvals=0 consts=1
 0000  JMPSET     1 1             ; -> 0002
 0001  LOADI      1 70
-0002  JMPSET     2 1             ; -> 0004
-0003  LOADI      2 500
-0004  ADD        4 0 1
-0005  ADD        3 4 2
-0006  RET        3 1 0
-0007  RET        0 0 0
+0002  LOADK      3 0             ; <value>
+0003  CHKOPT     1 3 0
+0004  JMPSET     2 1             ; -> 0006
+0005  LOADI      2 500
+0006  LOADK      3 0             ; <value>
+0007  CHKOPT     2 3 1
+0008  ADD        4 0 1
+0009  ADD        3 4 2
+0010  RET        3 1 0
+0011  RET        0 0 0
 

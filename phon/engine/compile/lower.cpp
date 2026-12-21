@@ -1939,6 +1939,21 @@ void Lowerer::emit_option_prologue(AstList &params)
 		intptr_t j = emit_jump(Opcode::JMPSET, nr.index, ln(param));
 		expr_to(param->default_value.get(), nr.index);
 		patch_jump(j);
+		// A typed option is checked like a typed field, whether the caller gave it or the
+		// default supplied it: a value of the declared type (or of a subtype), or null.
+		// Options do not dispatch, so nothing else would check them.
+		if (param->type && !(param->type->is<Variable>() &&
+		                     param->type->as<Variable>()->name == intern("Object")))
+		{
+			int save = fs->free_reg;
+			int treg = reg_alloc(param);
+			expr_to(param->type.get(), treg);
+			int k = static_cast<int>(fs->proto.option_names.size()) - 1;
+			if (k > 255)
+				error(param, "[Compile error] too many options");
+			emit_ABC(Opcode::CHKOPT, nr.index, treg, k, ln(param));
+			reg_free_to(save);
+		}
 	}
 }
 

@@ -2634,6 +2634,20 @@ Value run(Isolate &iso)
 			break;
 		}
 
+		case Opcode::CHKOPT:
+		{
+			Value v = deref(base[a]);
+			if (v.is_null())
+				break;
+			Class *c = class_denoted_by(base[op_b(ins)]);
+			if (c && !value_is_a(v, c))
+				iso.raise(String("[Type error] option '") +
+				              String(symbol_name(proto->option_names[op_c(ins)])).view() + "' expects " +
+				              String(c->name).view() + ", not " + class_name_of(v).view(),
+				          cur_line());
+			break;
+		}
+
 		case Opcode::SPAWN:
 		{
 			// base[a] holds the generic name symbol; base[a+1..a+B] the arguments. Resolve

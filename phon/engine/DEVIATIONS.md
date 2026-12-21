@@ -2836,3 +2836,7 @@ internally, wins). Three app-parity changes so the app's call sites compile unch
    module gives a clear error instead of *undeclared name 'M'*.
 6. **Sets** get `Set()`, `Set(list)`, `contains`, `insert`, `remove`, `is_empty` and `clear` (`ArgTraits<Set>`).
 7. **`PHON_MODULE_PATH`** is split on `;` on Windows, where `:` would cut `C:\…`.
+8. **Typed options are checked.** An option's type was ignored (options do not dispatch), so
+   `f(x, unit = 3)` with `unit as String = "ms"` ran. The option prologue now emits `CHKOPT` after
+   the default: the value, given or defaulted, must be of the declared type (or a subtype) or null,
+   as for a typed field; error *option 'unit' expects String, not Integer*. Test in `test_class.cpp`.
