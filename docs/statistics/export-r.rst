@@ -3,7 +3,7 @@
 Export to R
 ===========
 
-All the models of an analysis can be exported to R. This allows you to check your results with another program, or to
+The frequentist models of an analysis can be exported to R. This allows you to check your results with another program, or to
 continue your work in R from a script that already reads the data and fits the models.
 
 Creation of the script
@@ -98,7 +98,10 @@ The exported script takes care of the following points. They are only relevant i
   ``glmmTMB::family_params(m)`` returns :math:`\nu`.
 - If the response is in hertz or milliseconds, ``glmmTMB`` often fails to converge. Standardize the response
   (:math:`z = (y - m)/s`), then multiply the coefficients, the standard errors, :math:`\sigma` and the standard deviations of the
-  random effects by :math:`s`, and add :math:`m` to the intercept. :math:`\nu` is unchanged.
+  random effects by :math:`s`, and add :math:`m` to the intercept. :math:`\nu` is unchanged. If the formula has no intercept,
+  divide the response by :math:`s` without subtracting the mean. An offset must be divided by :math:`s` as well. Finally,
+  subtract :math:`n \log(s)` from the log-likelihood (and add :math:`2n \log(s)` to AIC and BIC) before comparing them with those
+  of Phonometrica.
 
 .. code:: r
 

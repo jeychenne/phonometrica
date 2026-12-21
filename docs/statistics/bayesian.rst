@@ -100,7 +100,7 @@ but have little influence on the results if there are enough data. The results d
    * - Parameter
      - Default prior
    * - Intercept, at the mean of the predictors
-     - Normal, centered on the mean of the response, with a standard deviation of :math:`s`
+     - Normal, centered on the mean of the response (on the scale of the link), with a standard deviation of :math:`s`
    * - Slopes and differences between levels
      - Normal, centered on 0, with a standard deviation of :math:`s` (:math:`s/d` for a numeric predictor)
    * - Standard deviations (random effects, smooths, residual)
@@ -108,13 +108,16 @@ but have little influence on the results if there are enough data. The results d
    * - Correlations between random effects
      - LKJ(1), i.e. all the correlation matrices are equally likely
    * - :math:`\theta` (negative binomial) and :math:`\varphi` (beta)
-     - Gamma(1, 0.01)
+     - Gamma, with a shape of 1 and a rate of 0.01
    * - :math:`\nu` (Student *t*)
-     - Gamma(2, 0.1), between 2 and 1000
+     - Gamma, with a shape of 2 and a rate of 0.1, between 2 and 1000
 
 In this table, :math:`s` is 2.5 times the standard deviation of the response, and :math:`d` is the standard deviation of the predictor.
-For models with a logit or log link, :math:`s` is calculated on the scale of the link and is at least 2.5. In a binomial GAM, the
-prior of the smooths is always :math:`\mathrm{PC}(2.5, 0.05)` (see :ref:`binomial-gam-priors`).
+For models with a logit or log link, :math:`s` is calculated on the scale of the link and is at least 2.5, and the prior of the
+intercept is centered on the link of the mean response: with 20% of successes, for example, its center is the logit of 0.2,
+i.e. −1.39. In a binomial GAM, the prior of the smooths is always :math:`\mathrm{PC}(2.5, 0.05)` (see :ref:`binomial-gam-priors`).
+In a Student *t* model, the residual parameter is the scale :math:`\sigma`, which is smaller than the standard deviation of the
+residuals.
 
 If the model contains a random slope for a numeric predictor, such as a year of birth, whose values are far from zero, center this
 predictor. The approximation is more accurate in this case.
@@ -257,10 +260,12 @@ Bayes factors
 A Bayes factor expresses the relative support of the data for two models. It is reported as a logarithm: a value above 3 is usually
 considered as strong evidence for the better model.
 
-Bayes factors must be interpreted with caution, since they depend heavily on the priors. The wider the prior of an effect,
-the more the Bayes factor favors the model *without* this effect. The default priors are intentionally wide and are not
-intended for this purpose. Before you report a Bayes factor, choose a realistic prior for the effect, mention it, and verify the
-result with a narrower and a wider prior.
+Bayes factors must be interpreted with caution, since they depend heavily on the priors. A very wide prior for an effect favors
+the model *without* this effect, but the relation is not monotonic: a prior that is too narrow to contain the effect weakens the
+evidence for it as well. The default priors are not intended for this purpose, since they are intentionally wide and their scale
+is calculated from the observed response. Before you report a Bayes factor, choose realistic priors that do not depend on the
+data, use the same priors for the parameters that the two models share, mention them, and verify the result with a narrower and a
+wider prior.
 
 A Bayes factor is not given if the straight-line component of the smooths differs between the models, e.g. for a GAM and a linear model.
 Use LOO-IC instead.

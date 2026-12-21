@@ -1,24 +1,44 @@
 # Bayesian statistics validation
 
-**Placeholder.** Will be populated in a separate session, mirroring
-the layout of `../frequentist/`:
+The suite compares the Bayesian fits with several kinds of references, in the
+layout of `../frequentist/`:
 
 ```
 bayesian/
 ├── README.md
 ├── _helpers.R                           ← shared brms-side helpers
-├── gen_reference_<family>.R             ← per-family generators (HMC)
-├── gen_reference_all.R
-├── reference_<family>.json              ← committed artifacts
-├── test_<family>.phon                   ← phon-side checks
-└── run_all.phon
+├── gen_reference_<name>.R / .py         ← generators of the references
+├── reference_<name>.json                ← committed references
+├── test_<name>.phon                     ← phon-side checks
+├── inla/                                ← references from R-INLA
+└── run_all.phon                         ← the whole suite
 ```
 
-## Plan
+- **brms (Stan)**, with the priors of the fit: one test per family
+  (`test_gaussian`, `test_binomial`, `test_poisson`, `test_negbin`,
+  `test_beta`, `test_student`), GAMs (`test_gam`, `test_student_gam_nu`),
+  real data (`test_real_schwa`, `test_negbin_owls`), models with many
+  hyperparameters (`test_highdim`), conditional posteriors
+  (`test_mixed_conditional`) and the predictive check (`test_ppc`).
+- **R-INLA**, in `inla/`, for the models that both programs approximate
+  in the same way.
+- **Exact calculations** (closed forms, quadrature or grid integration)
+  where they exist: `test_fixed_posterior`, `test_mixed_posterior`,
+  `test_integration_rule`, `test_log_marginal`, `test_loo_sparse`,
+  `test_posthoc_mixture`.
+- **Other R packages**: `emmeans` for marginal means (`test_posthoc`) and
+  `loo` for the comparison of models (`test_comparison`).
 
-The phon side will follow the same pattern as frequentist: import
-`../lib/assert`, fit with an explicit `Prior()` argument, compare
-posterior summaries against brms HMC.
+The remaining tests check properties of the engine, such as the default
+priors (`test_prior_defaults`), the invariance to the units of the
+variables (`test_mixed_units`, `test_student_gam_units`), the warnings of
+large models (`test_bayesian_range`), the supported responses
+(`test_response_support`) and the storage of saved models
+(`test_posterior_storage`).
+
+Run the suite from the repository root (about 15 minutes on one core):
+
+    phon_stats -I test/statistics/lib test/statistics/bayesian/run_all.phon
 
 ## Reference engine
 
@@ -40,23 +60,13 @@ The PC↔Exponential equivalence: PC(σ₀, α) on σ has density
 doesn't have a PC prior keyword, but the underlying distribution is
 identical.
 
-## Tolerance philosophy (anticipated)
+## Tolerances
 
-brms HMC with sufficient warmup is the gold standard, but each
-posterior summary has an MC standard error. Phonometrica's INLA-style
-grid integration plus PC priors should match HMC to within ~1–2 MC
-standard errors on every comparable quantity. Tolerances will be
-tuned to "qualitative inference doesn't change" rather than "decimal
-agreement" — see the project memory entry on the Bayesian validation
-philosophy.
-
-## Existing material to fold in
-
-`brms_phonometrica_comparison.R` and `validation_bayesian.md` (both
-currently in the repo's `test/` root) document the matched-prior
-comparisons run during the May 2026 (τ, ω) refactor. They'll be
-restructured into per-family `gen_reference_<family>.R` scripts +
-matching `test_<family>.phon` files when this directory is wired up.
+The draws of Stan are the reference, but each of their summaries has a
+Monte Carlo standard error, which is measured before a tolerance is set.
+The tolerances are stated in posterior standard deviations for means and
+as relative errors for standard deviations; some models have wider ones,
+with the reason given in the test.
 
 ## Regenerating the references
 

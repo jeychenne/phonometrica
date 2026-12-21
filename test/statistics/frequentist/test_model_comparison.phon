@@ -110,6 +110,12 @@ check_test("the same offset", fit("cnt ~ z + offset(ldur)", d, "poisson"), fit("
 
 # ── Families ──────────────────────────────────────────────────────────
 check_status("13 Poisson, negative binomial", p0, fit("cnt ~ z", d, "negbin"), "different families", "have different families")
+# A family for counts and a family for a continuous response: a probability and a density, whose AIC is not on
+# the same scale (external review of the manual, 2026-12-20). AIC is no longer recommended for them.
+var tk = check_status("13b Poisson, Gaussian", p0, fit("cnt ~ z", d), "different families", "have families for different kinds of responses")
+expect_true("13b: AIC not recommended", not contains(get_column(tk, "Warning")[1], "Compare them with AIC") and contains(get_column(tk, "Warning")[1], "not on the same scale"))
+var tk2 = compare_table(p0, fit("cnt ~ z", d, "negbin"))
+expect_true("13: AIC still recommended within a kind", contains(get_column(tk2, "Warning")[1], "Compare them with AIC"))
 check_status("14 Gaussian, Student", fit("y ~ z", d), fit("y ~ z + w", d, "student"), "different families", "have different families")
 
 # ── Smooth terms (A6-F3, fix batch 28) ─────────────────────────────────

@@ -24,7 +24,9 @@ a numeric predictor by a line or a curve, with a band. In both cases, the interv
 
 The other predictors are held constant: numeric variables (and the offset) are set to their mean, and categorical variables to
 their reference level. These values are indicated below the title. Changing the value of the other predictors shifts the whole plot
-up or down, but it does not change the effect itself, unless the predictor interacts with them.
+up or down, but it does not change the effect itself, unless the predictor interacts with them. In a logistic or Poisson model,
+this is only true on the scale of the model (log-odds or log counts): the same increase in log-odds raises a probability from
+0.05 to 0.12 if the log-odds go from −3 to −2, and from 0.50 to 0.73 if they go from 0 to 1.
 
 .. _stat-comparing-levels-of-another-factor-the-by-option:
 
@@ -37,8 +39,8 @@ parallel, the difference between women and men is the same for all vowels, and t
 the difference depends on the vowel.
 
 Note that the lines are always parallel if the formula does not contain an interaction, since the model assumes that there is none.
-In a logistic or Poisson model, parallel lines on the scale of the model may no longer look parallel once they are converted to
-probabilities or counts.
+In a logistic or Poisson model, lines that are parallel on the scale of the model are generally no longer parallel once they are
+converted to probabilities or counts, which does not indicate an interaction.
 
 .. _stat-how-to-read-the-error-band:
 
@@ -60,23 +62,25 @@ Transformed variables
 If the response or the predictor was transformed, for instance into log durations, the **Scale of transformed variables** switch
 appears below the menus. **Model** displays the variables as they are in the model, and **Original** converts them back to their
 original :ref:`unit <units>`, which is usually easier to interpret. The mean of a log-transformed variable then becomes a geometric
-mean, which is closer to the median than to the arithmetic mean.
+mean. If the log values are normally distributed, it corresponds to the median of the original variable, and it is lower than
+its arithmetic mean.
 
 .. _stat-mixed-effects-models:
 
 Mixed models
 ------------
 
-By default, the plot of a mixed model represents an average speaker, whose random effects are equal to zero. This is the appropriate
-plot to describe the effect of a predictor in general.
+By default, the plot of a mixed model represents a typical speaker, whose random effects are equal to zero. This is the appropriate
+plot to describe the effect of a predictor in general. In a model with a logit or log link, the probabilities or counts of
+this speaker are not the average over all the speakers (see :ref:`stat-estimated-marginal-means`).
 
 .. _stat-conditional-prediction-per-group-curves:
 .. _stat-what-conditional-prediction-means-precisely:
 
 In order to examine the differences between speakers, choose *Speaker* in the **per** menu. The plot then displays one line per
 speaker, based on the random effects of the model, and you can select the speakers in the list on the right. If the model only
-has a random intercept, the lines are parallel. If it has a random slope, they are not, which allows you to determine whether the
-effect goes in the same direction for all speakers.
+has a random intercept, the lines are parallel on the scale of the model. If it has a random slope, they are not, which allows you
+to determine whether the effect goes in the same direction for all speakers.
 
 The **by** menu is not available in this case. The intervals are hidden by default, because they quickly become unreadable: check
 **Intervals** to display them, preferably for a small number of speakers. They are slightly too narrow if there are few speakers or

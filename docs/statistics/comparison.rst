@@ -23,12 +23,16 @@ Information criteria
 --------------------
 
 AIC and BIC are measures of the fit of a model that include a penalty for its number of parameters: the lower the value, the better
-the model. They can be used for any pair of models, whether nested or not. BIC penalizes complex models more heavily than
-AIC, which explains why the two criteria sometimes disagree.
+the model. The models do not need to be nested, but they must have converged, and their likelihoods must be comparable: the same
+response, the same observations, and probabilities of the same kind. A Gaussian and a Student *t* model of the same response can
+thus be compared, but not a model of a duration and a model of its logarithm, nor a model for a continuous response and a model for
+counts: in this last case, the report displays the criteria of each model without comparing them. Likewise, a GAM with ``s(Speaker, bs=re)`` should not be compared with a mixed model that contains ``(1 | Speaker)``
+(see :ref:`re-or-bar`). BIC penalizes complex models more heavily than AIC, which explains why the two criteria sometimes disagree.
 
 A model is *preferred* if it has both the lowest AIC and the lowest BIC, and if its AIC is lower than that of the next model
-by more than 2. Otherwise, the report indicates that there is no clear winner. The Akaike weights represent the relative support for
-each model, and sum to 1. They only concern the models in the table, which may all be inadequate.
+by at least 2. Otherwise, the report indicates that there is no clear winner. This rule is a convention of the report and not a
+test. The Akaike weights represent the relative support for each model, and sum to 1. They only concern the models in the table,
+which may all be inadequate.
 
 Likelihood-ratio tests
 ----------------------
@@ -39,11 +43,14 @@ additional parameters are justified.
 
 A test is not available for every pair of models. If it cannot be calculated, a message describes the reason: for example, the
 models are not nested, they belong to different families, or one of them did not converge to its maximum. AIC can still
-be used in most of these cases.
+be used in most of these cases, under the conditions given above. If a model did not converge, a warning is displayed with the
+comparison: neither the criteria nor the test should be interpreted until the model has been fitted successfully.
 
 The test of a random effect is conservative, because a variance cannot be negative: its *p*-value is too large. For a single
-variance, such as ``(1 | speaker)``, dividing the *p*-value by two provides a better approximation (Self & Liang, 1987; Stram & Lee,
-1994).
+variance, such as ``(1 | speaker)``, dividing the *p*-value by two provides a better approximation in large samples, as long as
+the statistic is above zero (Self & Liang, 1987; Stram & Lee, 1994). This rule does not apply if the larger model adds a
+correlated slope, since it then contains a correlation in addition to a variance. With few groups, a test based on simulated
+data (a parametric bootstrap) is more accurate (Crainiceanu & Ruppert, 2004).
 
 .. _compare-reml:
 

@@ -86,9 +86,9 @@ depends on the model:
      - Standard normal, i.e. a *z* test (as ``glm`` and ``glmmTMB``)
 
 Satterthwaite's method takes the number of groups into account. This is important if the number of speakers is small: with 12
-speakers and a predictor that varies between speakers, a *z* test at the 5% level would reject a true null hypothesis in 7% to
-10% of cases, as opposed to 5% with this method. No such correction exists for the non-Gaussian families, whose *p*-values are
-therefore slightly too small if there are few speakers or few observations.
+speakers and a predictor that varies between speakers, a *z* test at the 5% level typically rejects a true null hypothesis in 7%
+to 10% of cases, as opposed to about 5% with this method. No such correction exists for the non-Gaussian families, whose
+*p*-values are approximate, and usually too small, if there are few speakers or few observations.
 
 In a non-Gaussian mixed model, the likelihood is approximated with Laplace's method, as in ``glmer`` and ``glmmTMB``. The
 approximation is accurate in most cases. However, if the response is binary and there are few observations per speaker, the
@@ -106,9 +106,9 @@ Choice between ML and REML
 Gaussian mixed models can be estimated by restricted maximum likelihood (REML, the default) or by maximum likelihood (ML). The
 method can be chosen in the **Fitting options** menu (|settings|).
 
-Maximum likelihood underestimates the variance of the random effects, and therefore the standard errors of the fixed effects,
-especially if the number of speakers is small. REML corrects this bias, which is why it is the default in Phonometrica, as it is
-in ``lme4``. As a rule, you should report the REML fit.
+Maximum likelihood tends to underestimate the variance of the random effects, and therefore the standard errors of the fixed
+effects, especially if the number of speakers is small. REML reduces this bias, which is why it is the default in Phonometrica, as
+it is in ``lme4``. As a rule, you should report the REML fit.
 
 On the other hand, models that differ in their fixed effects cannot be compared on the basis of REML fits. You do not need to
 change the method yourself, however: when you compare such models, they are automatically refitted by ML for the comparison (see
@@ -138,10 +138,13 @@ Boundary (singular) fit
 ~~~~~~~~~~~~~~~~~~~~~~~
 
 With few speakers or few items, the standard deviation of a random effect may be estimated as zero, or the correlation between two
-random effects as ±1. The estimates are still valid, but the random-effects structure is more complex than the data
-warrant, and a simpler model describes them equally well. The warning names the effects concerned. Depending on the case, remove the
+random effects as ±1. Such a fit is legitimate, but the random-effects structure is more complex than the data can support, and
+the inference about the effects concerned is fragile. The warning names these effects. Depending on the case, remove the
 effect, or remove the correlation by writing the slope in a separate term: ``(1 | speaker) + (0 + x | speaker)`` for a covariate
-*x* (see :ref:`Random effects <stat-uncorrelated-effects>` if the slope is that of a factor).
+*x* (see :ref:`Random effects <stat-uncorrelated-effects>` if the slope is that of a factor). It must be noted that a model
+without the correlation is not the model that was fitted, in which the correlation is ±1 and not zero. It is therefore advisable to
+choose a simpler structure that can be justified on linguistic grounds, and to check that the conclusions about the fixed effects
+do not depend on this choice.
 
 .. _separation:
 .. _separation-mixed:
@@ -182,6 +185,13 @@ For a linear model, R² is the proportion of the variance of the response that i
 number of coefficients into account. For a mixed model, Phonometrica reports the *marginal* R², which represents the variance
 explained by the fixed effects alone, and the *conditional* R², which also includes the random effects (Nakagawa &
 Schielzeth, 2013).
+
+For the families other than Gaussian, these proportions must be interpreted with caution. In a model with a logit or log link, they
+are calculated on the scale of the link, with a residual variance that depends on the family, and they do not describe the
+variance of the observed probabilities or counts. In a Student *t* model, the residual component is the square of the scale
+:math:`\sigma`, as in a Gaussian model. Since the variance of the residuals is larger than :math:`\sigma^2` (it is equal to
+:math:`\sigma^2\nu/(\nu - 2)`, and is infinite if :math:`\nu = 2`), R² is an index based on the scale in this case, and not
+the proportion of the variance of the response that is explained by the model.
 
 R² is always calculated with respect to the mean of the response. For a formula without an intercept, R uses zero instead,
 which yields a larger value that cannot be compared with that of other models.

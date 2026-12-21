@@ -105,8 +105,10 @@ following rules are worth keeping in mind.
 Numeric and categorical variables
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-A variable is numeric if all its values are numbers, and categorical otherwise. As a result, speakers that are coded as 1, 2,
-3... are treated as a numeric variable. To avoid this, use labels such as ``s1`` and ``s2``.
+A predictor is numeric if all its values are numbers, and categorical otherwise. As a result, a factor whose levels are coded as
+1, 2, 3... is treated as a covariate. To avoid this, use labels such as ``c1`` and ``c2``. This rule does not apply to a grouping
+factor, which is always treated as a set of groups: ``(1 | Speaker)`` has the expected meaning even if the speakers are identified
+by numbers. By contrast, ``s(Speaker, bs=re)`` requires text labels, as does a speaker that is used as a fixed effect.
 
 If a few values in an otherwise numeric column are not numbers (at most 10%), the model is not fitted and the offending values
 are listed. They are usually typing errors, numbers with a decimal comma or unknown codes for missing values. If the variable

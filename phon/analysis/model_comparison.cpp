@@ -447,6 +447,19 @@ static std::string smooth_key(const Model::SmoothResult &s)
 }
 
 
+// Whether the likelihood of a family is a probability (counts and 0/1
+// responses) and not a density. The log-likelihoods, AIC and BIC of a model
+// of each kind are not on the same scale, even for the same response: a
+// density depends on the unit of the response and a probability does not
+// (external review of the manual, 2026-12-20). Two families of the same kind
+// (Gaussian and Student t, Poisson and negative binomial) are compared with
+// AIC as before.
+static bool discrete_family(const String &family)
+{
+	return family == "binomial" || family == "poisson" || family == "negbin";
+}
+
+
 // Warn (and return false) when the models do not all predict the same response.
 static bool check_same_response(const std::vector<const Model *> &models, std::vector<String> &warnings)
 {
@@ -811,7 +824,7 @@ AnovaResult anova_compare(const std::vector<const Model *> &models,
 	// ── Pairwise comparisons ─────────────────────────────────────────
 
 	// The pairs each message is about.
-	PairList families, offsets, not_nested, maybe_not_nested, same_size, same_model, worse, smooths, two_scales;
+	PairList families, family_kinds, offsets, not_nested, maybe_not_nested, same_size, same_model, worse, smooths, two_scales;
 	PairList score_equal_df, score_worse, score_rho, score_unknown;
 	bool score_tested = false;
 	bool smooths_with_aic = false;   // a pair with smooths whose AIC can be compared
@@ -844,7 +857,15 @@ AnovaResult anova_compare(const std::vector<const Model *> &models,
 				if (!std::isfinite(ma->loglik) || !std::isfinite(mb->loglik)) return LrtStatus::NoLogLik;
 				if (ma->family != mb->family || ma->link != mb->link)
 				{
-					families.add(la, lb);
+					if (discrete_family(ma->family) != discrete_family(mb->family))
+					{
+						pair.same_scale = false;
+						family_kinds.add(la, lb);
+					}
+					else
+					{
+						families.add(la, lb);
+					}
 					return LrtStatus::DifferentFamilies;
 				}
 				if (score_pair((size_t) order[i], (size_t) order[j]))
@@ -1002,6 +1023,10 @@ AnovaResult anova_compare(const std::vector<const Model *> &models,
 		if (!pairs.empty()) result.warnings.push_back(String(pairs.text + what));
 	};
 	warn(families, " have different families: no likelihood ratio test is given. Compare them with AIC.");
+	warn(family_kinds, " have families for different kinds of responses: the likelihood of a model for counts or for a 0/1 "
+	                   "response is a probability, and that of a model for a continuous response is a density, so that "
+	                   "their AIC and BIC are not on the same scale. No likelihood ratio test is given, and the criteria "
+	                   "do not compare these models.");
 	warn(offsets, " have different offsets: no likelihood ratio test is given. Compare them with AIC.");
 	warn(not_nested, " are not nested (neither contains the other): no likelihood ratio test is given. Compare them with AIC.");
 	warn(same_size, " have the same number of parameters but different terms, so they are not nested: no likelihood ratio "

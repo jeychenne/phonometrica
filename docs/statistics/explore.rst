@@ -102,7 +102,8 @@ and the standard deviation (SD). The first two represent the uncertainty of the 
 variation between observations. In a **proportion** plot, the error bars are 95% confidence intervals.
 
 Recall that these intervals treat all the observations as independent. If there are several observations per speaker, they are
-too narrow, and a :ref:`mixed model <stat-random-effects>` should be used to draw conclusions.
+usually too narrow, since the observations of a speaker tend to resemble each other, and a :ref:`mixed model <stat-random-effects>`
+should be used to draw conclusions.
 
 Scatter plots
 ~~~~~~~~~~~~~
@@ -124,8 +125,9 @@ Columns named *F1*, *F2* and *F3* are selected automatically. The **Chart** menu
 the 3D chart to restore the initial view. The **Scale** menu converts the frequencies to Bark or ERB, which are closer to the
 perception of vowels than hertz.
 
-**Means** displays the mean of each vowel, and **Ellipses** an ellipse that contains a given proportion of its tokens (95% by default),
-provided that they are normally distributed.
+**Means** displays the mean of each vowel, and **Ellipses** an ellipse that is expected to contain a given proportion of the tokens
+of this vowel (95% by default), provided that they are normally distributed. The proportion of the observed tokens that lie inside
+the ellipse may therefore be slightly different.
 
 Trajectories
 ~~~~~~~~~~~~

@@ -64,13 +64,14 @@ Smooth terms
 
 These terms can also be added from the list of columns: right-click a numeric column and choose *Add as smooth*.
 
-A smooth is a combination of simple functions, the number of which is given by the argument ``k`` (10 by default). The larger the
-value of ``k``, the more complex the curve can be. This value is only an upper limit, since the model includes a penalty that
-prevents the curve from being more complex than necessary. The actual complexity is expressed by the *effective degrees of freedom*
-(EDF): a value of 1 corresponds to a straight line.
+A smooth is a combination of simple functions, the number of which is given by the argument ``k`` (10 by default, and 9 for each
+curve of a :ref:`random smooth <random-smooths>` in its default form). The larger the value of ``k``, the more complex the curve can be. This value is
+only an upper limit, since the model includes a penalty that prevents the curve from being more complex than necessary. The actual
+complexity is expressed by the *effective degrees of freedom* (EDF). For a smooth of one variable such as ``s(Time)``, the EDF lies
+between 1, which corresponds to a straight line, and ``k`` − 1. These limits are different for tensor products and random smooths.
 
-If the EDF of a smooth is close to ``k`` − 1, increase ``k``, for example with ``s(Time, k=20)``. A value that is too large only makes the
-computation slower, whereas a value that is too small may conceal part of the pattern.
+If the EDF of such a smooth is close to ``k`` − 1, increase ``k``, for example with ``s(Time, k=20)``. A value that is too large only
+makes the computation slower, whereas a value that is too small may conceal part of the pattern.
 
 Conversely, ``k`` cannot exceed the number of distinct values of the variable. If F1 was measured at only 7 points in each vowel, for
 instance, the default value is too high and an error message is displayed: use ``s(Time, k=7)`` or less.
@@ -159,7 +160,9 @@ found a spurious difference in 26% to 92% of cases.
 
 The following points should be noted:
 
-- A random smooth already contains a random intercept. Do not add ``s(Speaker, bs=re)``.
+- A random smooth already contains a random intercept. Do not add ``s(Speaker, bs=re)``. This only applies to the default form: the
+  version with cubic splines, which is described below, has different penalties. In both cases, the model displays a note if the
+  two terms are combined.
 - To allow the effect of a factor to vary between speakers, add a random difference smooth:
   ``s(Time, Speaker, bs=fs) + s(Time, Speaker, by=Vowel, bs=fs)``.
 - Random smooths for speakers and for words can be combined: ``s(Time, Speaker, bs=fs) + s(Time, Word, bs=fs)``.

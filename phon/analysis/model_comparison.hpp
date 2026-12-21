@@ -95,7 +95,9 @@ struct AnovaPair
 	// effects, or no design stored): the test is given with a warning.
 	bool nested;
 	// False for a mixed model and a GAM with random smooths, whose AIC is
-	// conditional on them: their criteria are not on the same scale.
+	// conditional on them, and for a family for counts or 0/1 responses and a
+	// family for a continuous response (a probability and a density): their
+	// criteria are not on the same scale.
 	bool same_scale;
 };
 

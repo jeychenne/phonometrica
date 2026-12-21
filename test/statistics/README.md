@@ -25,9 +25,9 @@ directly.
   real-data binomial test on `schwa_eychenne2019.csv`. See
   `frequentist/README.md`.
 
-- `bayesian/` — placeholder; `brms` references and matching phon
-  tests will be wired up in a later session, mirroring the
-  frequentist layout.
+- `bayesian/` — references from `brms` (Stan), R-INLA (`bayesian/inla/`)
+  and exact calculations, with the matching phon tests, in the same
+  layout as `frequentist/`. See `bayesian/README.md`.
 
 ## Why a JSON reference instead of cross-language IPC?
 

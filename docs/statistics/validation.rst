@@ -45,7 +45,8 @@ Simulations with GAMs
 ---------------------
 
 The following simulations measure the proportion of significant results when there is no effect. With a test at the 5% level, it should be
-close to 5%.
+close to 5%. These proportions have a sampling error: for a true rate of 5%, the standard error is about 0.5 percentage points with
+2,000 data sets, 0.6 with 1,200 and 0.9 with 600.
 
 **REML and GCV.** In 2,000 data sets per design, the test of a smooth without an effect was significant in 5.1% to 5.9% of cases with REML,
 and in 5.7% to 7.5% with GCV or UBRE. The 95% confidence bands covered the true curve in 95.5% to 96.4% of cases with
@@ -90,7 +91,9 @@ conditional simulation, which Phonometrica does not use.
 The residuals, the Kolmogorov–Smirnov statistic (for a continuous response), the dispersion
 test (``testDispersion()``, its default ``type = "DHARMa"``) and the number of outliers (as
 ``testOutliers()`` with ``type = "binomial"`` counts them) are those DHARMa 0.4.7 computes from
-the same simulations. The *p*-values of the uniformity and outlier tests are not DHARMa's:
+the same simulations. For the dispersion test, this holds for the uncorrected ratio: the ratio and the *p*-value
+displayed for a Poisson model are corrected for the estimated coefficients (see
+:ref:`Scaled residuals and their tests <technical-scaled-residuals>`). The *p*-values of the uniformity and outlier tests are not DHARMa's:
 DHARMa refers the statistic to Kolmogorov's distribution and the count of outliers to a
 binomial distribution (or, by default for counts with up to 500 observations, to a
 bootstrap), which assume independent residuals, where Phonometrica uses the simulated data sets (see :ref:`Scaled residuals and their tests <technical-scaled-residuals>`). For a mixed model with large groups DHARMa's two tests may therefore be

@@ -93,7 +93,8 @@ Since raw residuals are difficult to interpret for binary responses and counts, 
 residuals*, which have the same interpretation for all models. The method follows the R package DHARMa (Hartig, 2024):
 1,000 data sets are simulated from the model, and each observed value is ranked among its simulated values. A scaled
 residual of 0 means that the observed value is lower than all the simulated values, 0.5 that it lies in the middle, and
-1 that it is higher than all of them. If the model is correct, all values between 0 and 1 are equally likely.
+1 that it is higher than all of them. If the model is correct, the values between 0 and 1 are approximately equally likely. The
+match is not exact, because the parameters of the model are estimated from the same data.
 
 There are two plots of the scaled residuals:
 

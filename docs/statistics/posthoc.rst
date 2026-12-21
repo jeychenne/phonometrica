@@ -32,12 +32,16 @@ Estimated marginal means
 
 An estimated marginal mean is the value predicted by the model for a level of the factor, all other things being equal: the other
 factors are averaged with equal weights, and the numeric variables are set to their mean. Contrary to raw means,
-marginal means are not affected by an unbalanced design. For example, if the vowel [a] is mostly produced by women in
-the data, its raw mean F1 is too high, but its marginal mean is not.
+marginal means do not depend on the number of observations in each cell of the design. For example, if the vowel [a] is mostly
+produced by women in the data, its raw mean F1 is too high, but its marginal mean is not. An unbalanced design still makes the
+marginal means less precise.
 
 The table contains the mean for each level, its confidence interval and its standard error. In a logistic or Poisson model, the
-means are converted to the scale of the response (probabilities or counts). In a mixed model, they correspond to an average
-speaker, whose random effects are equal to zero. In a GAM, the smooths are evaluated at the mean of the covariates.
+means are converted to the scale of the response (probabilities or counts). The average over the other factors is calculated on
+the scale of the model, before this conversion: the marginal mean of two cells with probabilities of 0.10 and 0.50 is thus 0.25,
+and not 0.30. In a mixed model, the means correspond to a typical speaker, whose random effects are equal to zero. With a logit
+or log link, this is not the average over speakers: in a Poisson model whose random intercept has a variance of 1, for instance,
+the mean count over all speakers is 1.65 times higher. In a GAM, the smooths are evaluated at the mean of the covariates.
 
 Two limitations should be pointed out. First, a variable coded as 0 and 1 is treated as a numeric variable and set to its mean:
 use text labels to treat it as a factor. Second, if the model contains both a variable and a transformation of the same

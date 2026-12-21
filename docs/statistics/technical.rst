@@ -13,9 +13,11 @@ Estimation of models without random effects
 
 **Gaussian models** are estimated by least squares, with a QR factorization of the design matrix, whose columns are first scaled to
 unit length. **Binomial and Poisson models** are estimated by iteratively reweighted least squares, with the same factorization
-at each step. As a result, the estimates do not depend on the unit of the predictors. The iteration stops when the relative change in
-the deviance and in the coefficients is below :math:`10^{-8}`. The columns of the design matrix are considered linearly
-dependent if its condition number exceeds about :math:`10^{7}`.
+at each step. As a result, the fit does not depend on the unit of the predictors: the fitted values are the same, and the
+coefficients are expressed in the new unit. The iteration stops when the relative change in the deviance is below :math:`10^{-8}`
+and the last step is below :math:`10^{-8}` relative to the coefficients and their standard errors, or has reached the limit set by
+rounding errors. As in R, a column of the design matrix is considered a combination of the preceding ones if its norm, once these
+columns have been projected out, is less than :math:`10^{-7}` times its original norm.
 
 **Negative binomial, beta and Student** *t* **models** are estimated by maximum likelihood in all their parameters, with the method
 used for mixed models. The log-likelihoods of models with and without random effects can therefore be compared, as in ``glmmTMB``.
@@ -26,7 +28,8 @@ correspond to the values reported by R. The beta and Student *t* families have n
 **R².** :math:`R^2 = 1 - \mathrm{RSS}/\mathrm{TSS}`, where the total sum of squares is always centered, even if the formula has no
 intercept, so that ``y ~ 0 + a`` and ``y ~ a`` have the same R². For mixed models, the marginal and conditional R² are those of
 Nakagawa & Schielzeth (2013), extended to random slopes by Johnson (2014) and to the other families by Nakagawa, Johnson &
-Schielzeth (2017).
+Schielzeth (2017). For these families, the variances are those of the scale of the link. For a Student *t* model, the residual
+component is :math:`\sigma^2`, the square of the scale, and not the variance :math:`\sigma^2\nu/(\nu - 2)` of the residuals.
 
 **Separation** is detected after the fit, from the observations whose fitted value is equal to the response (to within
 :math:`10^{-8}`) and from the design matrix. The estimates of the other coefficients are those of a model without these
@@ -40,7 +43,8 @@ The Laplace approximation
 The likelihood of a mixed model is an integral over the random effects. For a Gaussian model, this integral is known exactly. For the
 other families, it is replaced with a Gaussian integral centered on the most likely values of the random effects, whose
 curvature is that of the log-likelihood at this point. Phonometrica uses the *observed* information, like ``glmmTMB``; for the negative
-binomial family, ``glmer.nb`` uses the expected information, which yields slightly different estimates.
+binomial family, ``glmer.nb`` uses the expected information, which yields slightly different estimates. If the observed
+information is not positive definite, which may happen in a Student *t* model, the expected information is used instead.
 
 The approximation is accurate if there are many observations per group. It is less so for binary responses with few observations per
 speaker and a large variance between speakers. In simulations of a logistic model with a random intercept (standard deviation of
@@ -53,8 +57,9 @@ Optimization
 ------------
 
 The variance parameters are the logarithms of the standard deviations of the random effects and a transformation of their
-correlations. They are estimated with Newton's method if there are at most two of them, and with L-BFGS-B (Liu & Nocedal, 1989)
-otherwise. The method and the number of iterations are displayed in the summary and available in scripts as ``model.optimizer``.
+correlations. Each phase of the optimization uses Newton's method if it has at most two parameters, and L-BFGS (Liu & Nocedal,
+1989) otherwise, or its bounded variant L-BFGS-B if a parameter is restricted to an interval, as :math:`\nu` is in a Student *t*
+model. The method and the number of iterations are displayed in the summary and available in scripts as ``model.optimizer``.
 
 **Gaussian models.** The fixed effects are eliminated from the likelihood, which is computed from the Cholesky factor of the covariance
 matrices, as in ``lme4``. It remains accurate when the matrix is close to singular. The factorization is sparse, so that the
@@ -213,7 +218,7 @@ from the coefficients, whose posterior distribution is close to a normal distrib
 
 1. **Posterior of the hyperparameters.** The coefficients and the random effects are integrated out, exactly for a Gaussian model and
    with the Laplace approximation for the other families. For binomial, Poisson and negative binomial models with one random
-   term, the approximation is then corrected with the exact integral for each speaker, calculated by adaptive quadrature.
+   term, the approximation is then corrected with the integral for each speaker, calculated by adaptive Gauss–Hermite quadrature.
 2. **Posterior of the coefficients, given the hyperparameters.** It is a normal distribution, which is exact for a Gaussian model. For the
    other families, its mean is adjusted to take skewness into account (the *simplified Laplace* correction).
 3. **Integration.** The distributions of the second step are averaged over a set of values of the hyperparameters, weighted by their
@@ -276,10 +281,12 @@ approximation, adjusted to the corrected means and standard deviations.
 Default priors of binomial GAMs
 -------------------------------
 
-The scale :math:`s` of a binary response is about 14 on the logit scale, since its values are 0 and 1. A prior
-:math:`\mathrm{PC}(14, 0.05)` would hardly constrain a smooth: in a small sample, a curve that separates the two outcomes would be
-preferred. The default prior of the smooths of a binomial GAM is therefore :math:`\mathrm{PC}(2.5, 0.05)`, which still allows large effects (from 8% to
-92% within one standard deviation on either side).
+The scale :math:`s` of a binary response is large on the logit scale, since its values are 0 and 1: about 17 if the two outcomes
+are equally frequent, and about 14 if one of them represents 20% of the observations (it is smaller if an outcome is rare: 3.4 at
+1%). A prior such as :math:`\mathrm{PC}(14, 0.05)` would hardly constrain a smooth: in a small sample, a curve that separates the two
+outcomes would be preferred. The default prior of the smooths of a binomial GAM is therefore :math:`\mathrm{PC}(2.5, 0.05)`,
+whatever the proportion of each outcome. It still allows large effects: a smooth with a standard deviation of 2.5, a value that
+the prior exceeds with a probability of 5%, moves a probability of 50% to 8% or 92% within one standard deviation on either side.
 
 This prior also applies to random intercepts written ``s(Speaker, bs=re)``, but not to ``(1 | Speaker)`` in a mixed model, whose prior
 remains :math:`\mathrm{PC}(s, 0.05)`. The difference is usually small: with 20 speakers, the posterior mean of the standard deviation
@@ -366,7 +373,9 @@ scored as the observed one is, and the *p*-value is :math:`(1 + k)/1001`, where 
 vectors whose statistic is at least as extreme: a distance at least as large, or a number of outliers at least as rare
 (the two-sided rule of R's ``binom.test``). The *p*-values therefore take into account the correlation of the residuals
 within a group and the discreteness of counts. They do not account for the estimation of the parameters, which brings the
-observed residuals closer to the model than the simulated ones: both tests are conservative.
+observed residuals closer to the model than the simulated ones: both tests are conservative in the usual case. This is not
+guaranteed, however, since they reject too often if the number of coefficients is large relative to the number of observations
+(see :ref:`validation-dharma`).
 
 **Dispersion.** The statistic is the variance of the raw residuals (the response minus the fixed-effects predictions)
 divided by its mean in the simulated data sets, with a two-sided *p*-value from their distribution. It is

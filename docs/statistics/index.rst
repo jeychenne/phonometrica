@@ -172,7 +172,8 @@ Their degree of maturity depends on the type of model:
 
 - **Regression and mixed models** can be reported as they are.
 - **Generalized additive models** are more recent. We recommend that you check them in R before you publish them.
-- **Bayesian models** are estimated with a fast approximation rather than by sampling. Most models with one or two random
+- **Bayesian models** are estimated with a fast approximation instead of Markov chain Monte Carlo. Some of its steps use
+  importance sampling with a fixed seed, so that the results are reproducible. Most models with one or two random
   terms can be reported as they are, but some types of models should be confirmed with another program, and a few are out
   of reach. The conditions are described in :ref:`bayesian-range`.
 

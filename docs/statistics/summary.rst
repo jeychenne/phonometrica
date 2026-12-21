@@ -4,8 +4,9 @@ Model summary
 =============
 
 The **Summary** tab displays the results of the selected model, either as a report (the default) or as text. You can switch
-between the two formats with the buttons on the right of the toolbar. Both contain the same values. To change the default format,
-use the option **Show model results as** in the :ref:`preferences <preferences>`.
+between the two formats with the buttons on the right of the toolbar. Both contain the same values, except that the estimates of
+a Bayesian model are medians in the report and means in the text. To change the default format, use the option **Show model
+results as** in the :ref:`preferences <preferences>`.
 
 .. screenshot:: stat-summary
    :alt: The headline numbers and the fixed effects of a linear mixed model
@@ -22,7 +23,8 @@ any :ref:`warnings <stat-fit-warnings>`, they are displayed at the top of the re
 The cards below provide an overview of the quality of the model:
 
 - **R²** represents the proportion of variance explained by the model. For a mixed model, the *marginal* R² only includes the
-  fixed effects, whereas the *conditional* R² also includes the random effects.
+  fixed effects, whereas the *conditional* R² also includes the random effects. See
+  :ref:`Goodness of fit <stat-models-without-random-effects>` for its interpretation in the families other than Gaussian.
 - **Typical error** is the residual standard deviation, in the unit of the response.
 - **AIC**, **BIC** and the **log-likelihood** are used to :ref:`compare models <stat-model-comparison>`. They cannot be
   interpreted in isolation. Bayesian models display LOO-IC, WAIC and the log marginal likelihood instead.
@@ -30,9 +32,13 @@ The cards below provide an overview of the quality of the model:
 The following tables depend on the type of model.
 
 **Fixed effects.** Each row describes a coefficient. For a categorical predictor, the coefficient is the difference between a
-level and the reference level (e.g. *i vs a*), which is indicated above the table. The plot in the **Effect** column represents
-the estimate and its 95% interval. If the interval does not cross the vertical line, which represents zero, the effect is
-significant at the 5% level. See :ref:`stat-tests-of-the-fixed-effects` for the computation of the *p*-values.
+level and the reference level (e.g. *i vs a*), which is indicated above the table. If the predictor is involved in an
+interaction, this difference is that of the reference level of the other factor, or of the value zero of a numeric variable. In a
+formula without an intercept, the coefficients of the first factor are the means of its levels instead. The plot in the
+**Effect** column represents the estimate and its 95% interval. In a frequentist model, the effect is significant at the 5% level
+if the interval does not cross the vertical line, which represents zero (see :ref:`stat-tests-of-the-fixed-effects` for the
+computation of the *p*-values). In a Bayesian model, the interval is a credible interval and does not correspond to a
+significance test (see :ref:`stat-summary-of-a-bayesian-model`).
 
 **Random effects.** The table contains the standard deviation of each random effect. In a model with random intercepts, it also
 shows how the variation that remains after accounting for the fixed effects is divided between the grouping factors and
