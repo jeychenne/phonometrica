@@ -36,6 +36,7 @@
 #include <utility>
 #include <vector>
 #include <phon/third_party/Eigen/Dense>
+#include <phon/analysis/log_gamma.hpp>
 
 namespace phonometrica::stats {
 
@@ -279,7 +280,7 @@ inline DrawSummary control_variate_summary(const Eigen::Ref<const Eigen::VectorX
 inline double mvt_log_density(const Eigen::VectorXd &z, double df, double scale)
 {
 	const double d = (double) z.size();
-	return std::lgamma(0.5 * (df + d)) - std::lgamma(0.5 * df) - 0.5 * d * std::log(df * M_PI) - d * std::log(scale)
+	return log_gamma(0.5 * (df + d)) - log_gamma(0.5 * df) - 0.5 * d * std::log(df * M_PI) - d * std::log(scale)
 	       - 0.5 * (df + d) * std::log1p(z.squaredNorm() / (df * scale * scale));
 }
 

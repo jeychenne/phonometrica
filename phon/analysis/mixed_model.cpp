@@ -112,11 +112,16 @@
 #include <chrono>
 #include <functional>
 #include <random>
+#include <atomic>
+#include <cfenv>
+#include <exception>
+#include <thread>
 #include <boost/math/distributions/normal.hpp>
 #include <boost/math/distributions/students_t.hpp>
 #include <boost/math/special_functions/trigamma.hpp>
 #include <boost/math/special_functions/digamma.hpp>
 #include <phon/third_party/LBFGSpp/LBFGS.h>
+#include <phon/analysis/log_gamma.hpp>
 #include <phon/third_party/LBFGSpp/LBFGSB.h>
 #include <phon/analysis/mixed_model.hpp>
 #include <phon/analysis/regression.hpp>
@@ -6469,6 +6474,10 @@ struct HyperRuleOutput
 	double log_integral = std::numeric_limits<double>::quiet_NaN();
 	double log_integral_se = std::numeric_limits<double>::quiet_NaN();
 	double log_integral_k = std::numeric_limits<double>::quiet_NaN();   // Pareto k of the ratios (d ≥ 3)
+	// Sampling rule, for PHON_DIAG_GRID: seconds spent on the axis tables, on
+	// the evaluation of the points, on taking them in order, and on the
+	// targets of the second stage.
+	double seconds_axes = 0, seconds_points = 0, seconds_collect = 0, seconds_second = 0;
 };
 
 // What the rule evaluates: a grid point (with its moments) and the target
@@ -6482,7 +6491,110 @@ struct HyperRuleEval
 	// Called on each point kept, to drop what the summaries do not need
 	// (the WAIC vectors of a large model); may be empty.
 	std::function<void(GridPointResult &)> strip;
+	// The number of threads that may call `point` (with a null neighbour) and
+	// `target` at the same time: more than 1 only if these calls read what
+	// they share and write nothing of it (no state kept from one call to the
+	// next, no copy of a string of the caller), so that a point has the same
+	// value whatever is evaluated beside it. `strip` is called by the thread
+	// of the rule alone, in the order of the points.
+	int threads = 1;
 };
+
+// The number of threads of the rule for the evaluators that allow it (the
+// calling thread included): the cores of the machine, 8 at most;
+// PHON_STATS_THREADS (undocumented) sets it, 1 for an evaluation in sequence.
+// The result of a fit does not depend on it (see for_each_index).
+static int hyper_rule_threads()
+{
+	static const int threads = []() -> int {
+		const char *e = std::getenv("PHON_STATS_THREADS");
+		if (e && e[0])
+		{
+			const long v = std::strtol(e, nullptr, 10);
+			if (v >= 1) return (int) std::min<long>(v, 64);
+		}
+		return (int) std::clamp(std::thread::hardware_concurrency(), 1u, 8u);
+	}();
+	return threads;
+}
+
+// Calls f(i) once for every i in [0, count), on up to `threads` threads, the
+// calling one included. The indices are taken in any order: f(i) must write
+// only what belongs to i, and the caller reduces the results in the order of
+// the indices once this function has returned, so that the outcome does not
+// depend on the number of threads or on their timing. If calls throw, the
+// exception of the smallest index is thrown again when every call has
+// returned: the one a loop over i would have stopped on. The threads run in
+// the floating-point environment of the caller.
+template <class F>
+static void for_each_index(int threads, intptr_t count, F &&f)
+{
+	if (count <= 0) return;
+	threads = (int) std::min<intptr_t>(threads, count);
+	if (threads <= 1)
+	{
+		for (intptr_t i = 0; i < count; i++) f(i);
+		return;
+	}
+	std::vector<std::exception_ptr> failed((size_t) count);
+	std::atomic<intptr_t> next{0};
+	std::fenv_t env;
+	std::fegetenv(&env);
+	auto work = [&](bool caller) {
+		if (!caller) std::fesetenv(&env);
+#ifdef PHON_CELL_THREAD_GUARD
+		// Test builds: f must not add or drop a reference to a string or an
+		// array of the caller (see cell.hpp).
+		CellGuestScope guest;
+#endif
+		for (;;)
+		{
+			const intptr_t i = next.fetch_add(1, std::memory_order_relaxed);
+			if (i >= count) break;
+			try
+			{
+				f(i);
+			}
+			catch (...)
+			{
+				failed[(size_t) i] = std::current_exception();
+			}
+		}
+	};
+	std::vector<std::thread> pool;
+	pool.reserve((size_t) threads - 1);
+	try
+	{
+		for (int t = 1; t < threads; t++) pool.emplace_back(work, false);
+	}
+	catch (const std::system_error &)
+	{
+		// No more threads to be had: those that started and the caller do the work.
+	}
+	work(true);
+	for (auto &th : pool) th.join();
+	for (auto &e : failed)
+		if (e) std::rethrow_exception(e);
+}
+
+// The points of the sampling rule are evaluated by batches of this many, each
+// batch on the threads of the rule, and kept or dropped in their order
+// between two batches (HyperRuleEval::strip then frees the vectors of a
+// point that the summaries can do without): a batch holds its points in full,
+// HYPER_BATCH_BYTES at most by the size of the point at the mode. One point
+// at a time on one thread, as before there were batches.
+constexpr double HYPER_BATCH_BYTES = 256.0 * 1024.0 * 1024.0;
+
+static intptr_t hyper_rule_batch(int threads, const GridPointResult &r)
+{
+	if (threads <= 1) return 1;
+	const double bytes = 8.0 * (double) (r.beta.size() + r.vcov_beta.size() + r.sla_delta.size() + r.working_weights.size()
+	                                     + r.working_response.size() + r.hessian_weights.size()
+	                                     + r.hessian_response.size() + r.eta_mean.size() + r.eta_var.size()
+	                                     + r.site_w.size() + r.u_mode.size());
+	const double fit = std::floor(HYPER_BATCH_BYTES / std::max(bytes, 1.0));
+	return (intptr_t) std::clamp(fit, 1.0, 4.0 * (double) threads);
+}
 
 // T for the rule (see above): the eigen-decomposition of H with the
 // curvature floored at HYPER_MIN_CURVATURE; with a box, every coordinate on
@@ -6573,6 +6685,7 @@ static HyperRuleOutput inla_hyper_rule(const HyperRuleEval &ev, const Eigen::Vec
 	// The mode: the reference of every log density below.
 	GridPointResult r0 = ev.point(theta_star, nullptr);
 	out.n_eval++;
+	const intptr_t batch = hyper_rule_batch(ev.threads, r0);
 	double nlp0 = grid_point_valid(r0, p) ? r0.neg_log_posterior : ev.target(theta_star);
 	if (!objective_valid(nlp0))
 	{
@@ -6855,9 +6968,20 @@ static HyperRuleOutput inla_hyper_rule(const HyperRuleEval &ev, const Eigen::Vec
 		constexpr double T_DF = 5.0, T_SCALE = 1.6, T_SHARE = 0.3;
 		std::vector<Eigen::VectorXd> at_z;     // the points kept, their log target and log proposal density
 		std::vector<double> at_lp, at_lq;
+		using Clock = std::chrono::steady_clock;
+		auto seconds = [](Clock::time_point a, Clock::time_point b) { return std::chrono::duration<double>(b - a).count(); };
+		const auto t_axes = Clock::now();
 		std::vector<AxisDensity> axes((size_t) d);
-		for (intptr_t j = 0; j < d; j++)
+		// The table of an axis depends on that axis alone: one axis per
+		// thread, each with its own counts, added in the order of the axes.
+		struct AxisCount
 		{
+			intptr_t n_eval = 0, n_failed = 0, n_failed_bulk = 0;
+			bool open = false;
+		};
+		std::vector<AxisCount> axis_count((size_t) d);
+		for_each_index(ev.threads, d, [&](intptr_t j) {
+			AxisCount &count = axis_count[(size_t) j];
 			bool stopped[2] = {false, false};   // by the box or a failure, not by the range
 			double last_lp[2] = {-inf, -inf}, prev_lp[2] = {0.0, 0.0}, total = 1.0;
 			auto logdens = [&](double z) -> double {
@@ -6865,11 +6989,11 @@ static HyperRuleOutput inla_hyper_rule(const HyperRuleEval &ev, const Eigen::Vec
 				Eigen::VectorXd th = theta_star + z * T.col(j);
 				if (!inside(th)) { stopped[s] = true; return -inf; }
 				const double f = ev.target(th);
-				out.n_eval++;
+				count.n_eval++;
 				if (!objective_valid(f))
 				{
-					out.n_failed++;
-					if (0.5 * z * z <= 5.0) out.n_failed_bulk++;
+					count.n_failed++;
+					if (0.5 * z * z <= 5.0) count.n_failed_bulk++;
 					stopped[s] = true;
 					return -inf;
 				}
@@ -6878,13 +7002,21 @@ static HyperRuleOutput inla_hyper_rule(const HyperRuleEval &ev, const Eigen::Vec
 				total += std::exp(std::min(last_lp[s], 50.0));
 				return last_lp[s];
 			};
-			const bool ok = axes[j].tabulate(logdens, 0.25, 10.0, 15.0, box != nullptr);
+			const bool ok = axes[(size_t) j].tabulate(logdens, 0.25, 10.0, 15.0, box != nullptr);
 			for (int s = 0; s < 2; s++)
 				if (!stopped[s] && last_lp[s] >= -10.0
 				    && hyper_tail_mass(last_lp[s], prev_lp[s], total) > HYPER_TAIL_MASS_MAX)
-					out.open = true;
-			if (!ok) axes[j].tabulate([](double z) { return -0.5 * z * z; }, 0.25, 10.0, 15.0);
+					count.open = true;
+			if (!ok) axes[(size_t) j].tabulate([](double z) { return -0.5 * z * z; }, 0.25, 10.0, 15.0);
+		});
+		for (const AxisCount &count : axis_count)
+		{
+			out.n_eval += count.n_eval;
+			out.n_failed += count.n_failed;
+			out.n_failed_bulk += count.n_failed_bulk;
+			if (count.open) out.open = true;
 		}
+		out.seconds_axes = seconds(t_axes, Clock::now());
 		std::vector<Eigen::VectorXd> zs = axis_latin_hypercube(axes, n_a, hyper_rule_seed());
 		{
 			NormalStream normal(hyper_rule_seed() + 1u);
@@ -6897,30 +7029,56 @@ static HyperRuleOutput inla_hyper_rule(const HyperRuleEval &ev, const Eigen::Vec
 				zs.push_back(g * (T_SCALE / std::sqrt(chi2 / T_DF)));
 			}
 		}
+		// The points: each one is evaluated on its own (no neighbour: the same
+		// start for all), by batches on the threads of the rule, and the
+		// points of a batch are then taken in their order, as a loop over
+		// them would (hyper_rule_batch).
+		std::vector<Eigen::VectorXd> ths((size_t) N);
+		std::vector<char> in_box((size_t) N);
 		for (intptr_t k = 0; k < N; k++)
 		{
-			const Eigen::VectorXd &z = zs[(size_t) k];
-			Eigen::VectorXd th = theta_star + T * z;
-			if (!inside(th)) continue;
-			GridPointResult r = ev.point(th, nullptr);
-			out.n_eval++;
-			const double lp = rel(r);
-			if (!std::isfinite(lp))
-			{
-				out.n_failed++;
-				if (bulk(z)) out.n_failed_bulk++;
-				continue;
-			}
-			double q_axes = 1.0;
-			for (intptr_t c = 0; c < d; c++) q_axes *= axes[(size_t) c].density(z[c]);
-			const double q = (1.0 - T_SHARE) * q_axes + T_SHARE * std::exp(mvt_log_density(z, T_DF, T_SCALE));
-			if (!(q > 0)) continue;
-			keep(th, std::move(r));
-			log_w.push_back(lp - std::log(q));
-			at_z.push_back(z);
-			at_lp.push_back(lp);
-			at_lq.push_back(std::log(q));
+			ths[(size_t) k] = theta_star + T * zs[(size_t) k];
+			in_box[(size_t) k] = inside(ths[(size_t) k]) ? 1 : 0;
 		}
+		std::vector<GridPointResult> batch_res;
+		for (intptr_t k0 = 0; k0 < N; k0 += batch)
+		{
+			const intptr_t k1 = std::min(N, k0 + batch);
+			const auto t_batch = Clock::now();
+			batch_res.assign((size_t) (k1 - k0), GridPointResult());
+			for_each_index(ev.threads, k1 - k0, [&](intptr_t i) {
+				const size_t k = (size_t) (k0 + i);
+				if (in_box[k]) batch_res[(size_t) i] = ev.point(ths[k], nullptr);
+			});
+			const auto t_collect = Clock::now();
+			out.seconds_points += seconds(t_batch, t_collect);
+			for (intptr_t k = k0; k < k1; k++)
+			{
+				if (!in_box[(size_t) k]) continue;
+				const Eigen::VectorXd &z = zs[(size_t) k];
+				const Eigen::VectorXd &th = ths[(size_t) k];
+				GridPointResult r = std::move(batch_res[(size_t) (k - k0)]);
+				out.n_eval++;
+				const double lp = rel(r);
+				if (!std::isfinite(lp))
+				{
+					out.n_failed++;
+					if (bulk(z)) out.n_failed_bulk++;
+					continue;
+				}
+				double q_axes = 1.0;
+				for (intptr_t c = 0; c < d; c++) q_axes *= axes[(size_t) c].density(z[c]);
+				const double q = (1.0 - T_SHARE) * q_axes + T_SHARE * std::exp(mvt_log_density(z, T_DF, T_SCALE));
+				if (!(q > 0)) continue;
+				keep(th, std::move(r));
+				log_w.push_back(lp - std::log(q));
+				at_z.push_back(z);
+				at_lp.push_back(lp);
+				at_lq.push_back(std::log(q));
+			}
+			out.seconds_collect += seconds(t_collect, Clock::now());
+		}
+		batch_res = std::vector<GridPointResult>();
 		out.n_points = N;
 		// The integral (see "The log marginal likelihood" above): the N points
 		// of the rule and M = N/2 more, drawn for it alone from a multivariate t
@@ -6972,7 +7130,7 @@ static HyperRuleOutput inla_hyper_rule(const HyperRuleEval &ev, const Eigen::Vec
 			const Eigen::MatrixXd L = es.eigenvectors() * lam.cwiseSqrt().asDiagonal();
 			const Eigen::MatrixXd L_inv = lam.cwiseSqrt().cwiseInverse().asDiagonal() * es.eigenvectors().transpose();
 			const double dd = (double) d;
-			const double t_const = std::lgamma(0.5 * (S_DF + dd)) - std::lgamma(0.5 * S_DF) - 0.5 * dd * std::log(S_DF * M_PI)
+			const double t_const = log_gamma(0.5 * (S_DF + dd)) - log_gamma(0.5 * S_DF) - 0.5 * dd * std::log(S_DF * M_PI)
 			                       - 0.5 * lam.array().log().sum();
 			auto log_q2 = [&](const Eigen::VectorXd &z) {
 				return t_const - 0.5 * (S_DF + dd) * std::log1p((L_inv * z).squaredNorm() / S_DF);
@@ -6991,17 +7149,33 @@ static HyperRuleOutput inla_hyper_rule(const HyperRuleEval &ev, const Eigen::Vec
 			auto in_range = [](const Eigen::VectorXd &z) { return z.cwiseAbs().maxCoeff() <= 15.0; };
 			for (size_t i = 0; i < at_z.size(); i++)
 				if (in_range(at_z[i])) log_r.push_back(at_lp[i] - log_mix(at_lq[i], log_q2(at_z[i])));
+			// The points of the second stage, drawn in their order, their
+			// targets on the threads of the rule, and the ratios in the order
+			// of the points.
 			NormalStream normal(hyper_rule_seed() + 2u);
+			std::vector<Eigen::VectorXd> z2((size_t) M), th2((size_t) M);
+			std::vector<char> use2((size_t) M);
+			std::vector<double> f2((size_t) M, 0.0);
 			for (intptr_t k = 0; k < M; k++)
 			{
 				Eigen::VectorXd g(d);
 				for (intptr_t c = 0; c < d; c++) g[c] = normal();
 				double chi2 = 0;
 				for (int c = 0; c < (int) S_DF; c++) { const double e = normal(); chi2 += e * e; }
-				const Eigen::VectorXd z = L * g / std::sqrt(chi2 / S_DF);
-				const Eigen::VectorXd th = theta_star + T * z;
-				if (!in_range(z) || !inside(th)) continue;
-				const double f = ev.target(th);
+				z2[(size_t) k] = L * g / std::sqrt(chi2 / S_DF);
+				th2[(size_t) k] = theta_star + T * z2[(size_t) k];
+				use2[(size_t) k] = (in_range(z2[(size_t) k]) && inside(th2[(size_t) k])) ? 1 : 0;
+			}
+			const auto t_second = Clock::now();
+			for_each_index(ev.threads, M, [&](intptr_t k) {
+				if (use2[(size_t) k]) f2[(size_t) k] = ev.target(th2[(size_t) k]);
+			});
+			out.seconds_second = seconds(t_second, Clock::now());
+			for (intptr_t k = 0; k < M; k++)
+			{
+				if (!use2[(size_t) k]) continue;
+				const Eigen::VectorXd &z = z2[(size_t) k];
+				const double f = f2[(size_t) k];
 				out.n_eval++;
 				if (!objective_valid(f)) continue;
 				double q_axes = 1.0;
@@ -7357,14 +7531,19 @@ static GridPointResult eval_pirls_grid_point(
 	// the offset (the binomial's ℓ''' is computed from η, accurately for
 	// every η; the other families' from μ).
 	const Eigen::VectorXd eta_full_gp = res.eta.size() == n ? res.eta : Eigen::VectorXd(fam.link(res.mu));
-	Family fam_gp = fam;
+	// The family with its dispersion at this point, or the caller's family as
+	// it is (not a copy of it: a copy shares the strings of its names, which
+	// only the thread that owns them may do, and points are evaluated on
+	// several threads).
+	std::optional<Family> fam_here;
 	if (fam.name == "negbin")
-		fam_gp = Family::negbin(std::exp(theta[n_chol]));
+		fam_here = Family::negbin(std::exp(theta[n_chol]));
 	else if (fam.name == "beta")
-		fam_gp = Family::beta(std::exp(theta[n_chol]));
+		fam_here = Family::beta(std::exp(theta[n_chol]));
 	else if (fam.name == "student")
-		fam_gp = Family::student(std::exp(theta[n_chol]),
-		                          std::clamp(std::exp(theta[n_chol + 1]), NU_MIN, NU_MAX));
+		fam_here = Family::student(std::exp(theta[n_chol]),
+		                            std::clamp(std::exp(theta[n_chol + 1]), NU_MIN, NU_MAX));
+	const Family &fam_gp = fam_here ? *fam_here : fam;
 	const bool no_draws = loo_without_draws(fam.name);
 	if (lh.ok)
 	{
@@ -8085,7 +8264,7 @@ struct EtaLoglik
 		{
 			out.sigma = std::exp(th[n_chol]);
 			out.nu = std::clamp(std::exp(th[n_chol + 1]), NU_MIN, NU_MAX);
-			out.t_const = std::lgamma(0.5 * (out.nu + 1.0)) - std::lgamma(0.5 * out.nu)
+			out.t_const = log_gamma(0.5 * (out.nu + 1.0)) - log_gamma(0.5 * out.nu)
 			              - 0.5 * std::log(out.nu * M_PI * out.sigma * out.sigma);
 		}
 		return out;
@@ -8230,7 +8409,7 @@ struct GroupIntegrator
 		D_inv = cholesky_to_precision(unpack_cholesky(theta.data(), q));
 		lgy.assign((size_t) n, 0.0);
 		if (family == "poisson")
-			for (intptr_t i = 0; i < n; i++) lgy[(size_t) i] = std::lgamma(ym[i] + 1.0);
+			for (intptr_t i = 0; i < n; i++) lgy[(size_t) i] = log_gamma(ym[i] + 1.0);
 		for (int large = 0; large < 2; large++)
 		{
 			Rule &ru = rules[large];
@@ -9042,7 +9221,7 @@ static bool compute_grid_loo_without_draws(
 
 	std::vector<double> lgy((size_t) n, 0.0);
 	if (family == "poisson")
-		for (intptr_t i = 0; i < n; i++) lgy[(size_t) i] = std::lgamma(ym[i] + 1.0);
+		for (intptr_t i = 0; i < n; i++) lgy[(size_t) i] = log_gamma(ym[i] + 1.0);
 
 	// Per observation, over the points: log Σ w E[p], Σ w E[ℓ], Σ w E[ℓ²],
 	// log Σ w/p, log Σ (w/p)², Σ w v w_site; per point: the weight.
@@ -9898,6 +10077,9 @@ static void report_hyper_rule(Model &model, const HyperRuleOutput &rule)
 		             rule.ess, (int) rule.open);
 		std::fprintf(stderr, "log integral %.6f, Monte Carlo SE %.4g, Pareto k %.3f\n", rule.log_integral, rule.log_integral_se,
 		             rule.log_integral_k);
+		if (rule.kind == 3)
+			std::fprintf(stderr, "sampling: axis tables %.3f s, points %.3f s (taken in order: %.3f s), second stage %.3f s\n",
+			             rule.seconds_axes, rule.seconds_points, rule.seconds_collect, rule.seconds_second);
 		std::fprintf(stderr, "theta* =");
 		for (intptr_t j = 0; j < d; j++) std::fprintf(stderr, " %.6g", rule.theta_star[j]);
 		std::fprintf(stderr, "\nLaplace SDs of theta =");
@@ -10264,6 +10446,11 @@ static bool inla_grid_integrate_pirls(
 		return eval_pirls_grid_point(th, fam, Xm, ym, lay, n, p, n_chol, beta_init, priors, coef_names, off_ptr,
 		                             u_warm_init, false).neg_log_posterior;
 	};
+	// A point without a neighbour and the target start from the mode of the
+	// fit and keep nothing: eval_pirls_grid_point only reads the data, the
+	// priors and the names it is given (it copies no string and no family),
+	// so the sampled points may be evaluated on several threads.
+	ev.threads = hyper_rule_threads();
 	// The vectors of the WAIC draws are kept for the points evaluated first
 	// (the mode and the points around it, which carry most of the weight)
 	// while they fit in GRID_VECTOR_BUDGET; compute_grid_waic evaluates the
@@ -10361,8 +10548,9 @@ static bool inla_grid_integrate_pirls(
 	if (diag_grid_on())
 	{
 		const auto t_end = std::chrono::steady_clock::now();
-		std::fprintf(stderr, "PHON_DIAG_GRID timing: rule %.3f s, summaries and WAIC %.3f s (WAIC and LOO %.3f s)\n",
-		             std::chrono::duration<double>(t_waic - t_rule).count(), std::chrono::duration<double>(t_end - t_waic).count(),
+		std::fprintf(stderr, "PHON_DIAG_GRID timing: rule %.3f s on %d thread(s), summaries and WAIC %.3f s (WAIC and LOO %.3f s)\n",
+		             std::chrono::duration<double>(t_waic - t_rule).count(), rule.kind == 3 ? ev.threads : 1,
+		             std::chrono::duration<double>(t_end - t_waic).count(),
 		             std::chrono::duration<double>(t_end - t_loo).count());
 	}
 	return written;

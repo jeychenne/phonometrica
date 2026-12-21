@@ -209,6 +209,35 @@ void cc_collect_deferred(Cell *cell) noexcept;
 // collector is active. Defined in memory/cycle_collector.cpp.
 void cc_cell_moved(Cell *old_ptr, Cell *new_ptr) noexcept;
 
+// --- guest threads (test builds, -DPHON_CELL_THREAD_GUARD) ---
+//
+// A cell that is not frozen belongs to one thread: its reference count takes the
+// thread-confined fast path below, and its lazy caches are written without
+// synchronisation. A thread that computes beside the owner (a worker of a parallel
+// loop in the analysis code) may therefore read such a cell, but must not copy or
+// drop a handle to it, nor fill its caches. With PHON_CELL_THREAD_GUARD defined, such
+// a thread declares itself a guest with a CellGuestScope, and any of these operations
+// on a cell that it did not allocate itself inside the scope stops the program with
+// a backtrace (cell_memory.cpp). Without the macro, none of this is compiled.
+#ifdef PHON_CELL_THREAD_GUARD
+struct CellGuestScope
+{
+	CellGuestScope() noexcept;
+	~CellGuestScope();
+	CellGuestScope(const CellGuestScope &) = delete;
+	CellGuestScope &operator=(const CellGuestScope &) = delete;
+};
+bool cell_guest_active() noexcept;
+void cell_guest_check(const Cell *cell, const char *operation) noexcept;
+#define PHON_CELL_GUEST_CHECK(cell, operation)                                                   \
+	do {                                                                                         \
+		if (PHON_UNLIKELY(::phonometrica::cell_guest_active()))                                  \
+			::phonometrica::cell_guest_check(cell, operation);                                   \
+	} while (0)
+#else
+#define PHON_CELL_GUEST_CHECK(cell, operation) ((void) 0)
+#endif
+
 // --- refcount operations ---
 
 // Cold path of retain(): a SHARED_BUFFER cell may be retained from several threads at
@@ -242,6 +271,7 @@ PHON_FORCE_INLINE void retain(Cell *c) noexcept
 		retain_shared(c);
 		return;
 	}
+	PHON_CELL_GUEST_CHECK(c, "retain");
 	if (PHON_LIKELY((cur & Cell::RC_MASK) != Cell::RC_MAX))
 		rc.store(cur + 1, std::memory_order_relaxed); // no carry into the flag bits
 }
@@ -282,6 +312,7 @@ PHON_FORCE_INLINE void release(Cell *c) noexcept
 		return;
 	}
 	// Thread-confined fast path.
+	PHON_CELL_GUEST_CHECK(c, "release");
 	uint32_t n = cur & Cell::RC_MASK;
 	if (n == Cell::RC_MAX)
 		return; // saturated: intentionally leaked

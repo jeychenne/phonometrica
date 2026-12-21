@@ -49,6 +49,7 @@
 #include <vector>
 #include <algorithm>
 #include <phon/analysis/model.hpp>
+#include <phon/analysis/log_gamma.hpp>
 #include <phon/analysis/family.hpp>
 #include <phon/analysis/student_bounds.hpp>
 
@@ -83,7 +84,7 @@ inline double pointwise_loglik_binomial(double y, double mu)
 inline double pointwise_loglik_poisson(double y, double mu)
 {
 	mu = std::max(mu, 1e-10);
-	return y * std::log(mu) - mu - std::lgamma(y + 1.0);
+	return y * std::log(mu) - mu - log_gamma(y + 1.0);
 }
 
 // Negative binomial (NB2): log f(y | mu, theta)
@@ -104,7 +105,7 @@ inline double pointwise_loglik_beta(double y, double mu, double phi)
 inline double pointwise_loglik_student(double y, double mu, double sigma, double nu)
 {
 	double r = y - mu;
-	double log_const = std::lgamma(0.5 * (nu + 1.0)) - std::lgamma(0.5 * nu)
+	double log_const = log_gamma(0.5 * (nu + 1.0)) - log_gamma(0.5 * nu)
 	                   - 0.5 * std::log(nu * M_PI * sigma * sigma);
 	return log_const - 0.5 * (nu + 1.0) * std::log1p(r * r / (nu * sigma * sigma));
 }

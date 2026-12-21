@@ -36,6 +36,7 @@
 #include <boost/math/distributions/normal.hpp>
 #include <Eigen/Dense>
 #include <phon/analysis/bayesian.hpp>
+#include <phon/analysis/log_gamma.hpp>
 #include <phon/analysis/family.hpp>
 #include <phon/analysis/waic.hpp>
 #include <phon/analysis/psis.hpp>
@@ -919,7 +920,7 @@ inline double glm_pointwise_eta(bool binomial, double y, double eta)
 		if (y != 1) ll -= (1.0 - y) * detail::log1pexp(eta);
 		return ll;
 	}
-	return y * eta - std::exp(eta) - std::lgamma(y + 1.0);
+	return y * eta - std::exp(eta) - log_gamma(y + 1.0);
 }
 
 // The upper triangular A with A A' = V (see bayesian_adjust).

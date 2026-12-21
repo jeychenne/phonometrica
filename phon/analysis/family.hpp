@@ -56,6 +56,7 @@
 #include <boost/math/special_functions/polygamma.hpp>
 #include <cfloat>
 #include <phon/string.hpp>
+#include <phon/analysis/log_gamma.hpp>
 #include <phon/utils/matrix.hpp>
 #include <phon/analysis/student_bounds.hpp>
 
@@ -413,7 +414,7 @@ inline double poisson_loglik(const ColVector<double> &y, const ColVector<double>
 	for (intptr_t i = 0; i < n; i++)
 	{
 		double mi = std::max(mu[i], 1e-10);
-		ll += y[i] * std::log(mi) - mi - std::lgamma(y[i] + 1.0);
+		ll += y[i] * std::log(mi) - mi - log_gamma(y[i] + 1.0);
 	}
 	return ll;
 }
@@ -477,7 +478,7 @@ inline double stirlerr(double n)
 {
 	constexpr double LN_SQRT_2PI = 0.918938533204672741780329736406;
 	if (n <= 15.0)
-		return std::lgamma(n + 1.0) - (n + 0.5) * std::log(n) + n - LN_SQRT_2PI;
+		return log_gamma(n + 1.0) - (n + 0.5) * std::log(n) + n - LN_SQRT_2PI;
 	constexpr double S0 = 1.0 / 12.0, S1 = 1.0 / 360.0, S2 = 1.0 / 1260.0, S3 = 1.0 / 1680.0, S4 = 1.0 / 1188.0;
 	const double nn = n * n;
 	if (n > 500) return (S0 - S1 / nn) / n;
@@ -634,7 +635,7 @@ inline double beta_logpdf(double y, double mu, double phi)
 	const double mi = std::clamp(mu, 1e-10, 1.0 - 1e-10);
 	const double a = mi * phi;           // shape1
 	const double b = (1.0 - mi) * phi;   // shape2
-	return std::lgamma(phi) - std::lgamma(a) - std::lgamma(b)
+	return log_gamma(phi) - log_gamma(a) - log_gamma(b)
 	       + (a - 1.0) * std::log(y) + (b - 1.0) * std::log(1.0 - y);
 }
 
@@ -726,7 +727,7 @@ inline double student_loglik(const ColVector<double> &y, const ColVector<double>
 {
 	intptr_t n = y.size();
 	double ll = 0;
-	double log_const = std::lgamma(0.5 * (nu + 1.0)) - std::lgamma(0.5 * nu)
+	double log_const = log_gamma(0.5 * (nu + 1.0)) - log_gamma(0.5 * nu)
 	                   - 0.5 * std::log(nu * M_PI * sigma * sigma);
 	for (intptr_t i = 0; i < n; i++)
 	{

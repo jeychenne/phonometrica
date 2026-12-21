@@ -61,6 +61,7 @@
 #include <variant>
 #include <vector>
 #include <phon/string.hpp>
+#include <phon/analysis/log_gamma.hpp>
 #include <phon/array.hpp>
 #include <boost/math/special_functions/gamma.hpp>
 #include <phon/third_party/Eigen/Dense>
@@ -202,7 +203,7 @@ struct GammaPrior
 	T log_density(T x) const
 	{
 		using std::log; // ADL finds CppAD::log for AD<double>
-		double const_part = shape * std::log(rate) - std::lgamma(shape);
+		double const_part = shape * std::log(rate) - log_gamma(shape);
 		return T(const_part) + T(shape - 1.0) * log(x) - T(rate) * x;
 	}
 };
@@ -642,6 +643,12 @@ struct FixedEffectPrior
 };
 
 // The fixed-effect prior of the first p coefficients named in `names`.
+//
+// The names are only read here: no string is copied, so that several threads
+// may call this function with the same `priors` and `names` (the points of the
+// integration over the hyperparameters, evaluated in parallel: a copy of a
+// string adds a reference to its buffer, which only the thread that owns the
+// string may do).
 inline FixedEffectPrior resolve_fixed_prior(const PriorSpec &priors, const Array<String> &names, intptr_t p)
 {
 	FixedEffectPrior fp;
@@ -649,13 +656,18 @@ inline FixedEffectPrior resolve_fixed_prior(const PriorSpec &priors, const Array
 	fp.mean.resize(p);
 	fp.sd.resize(p);
 	fp.extra.resize((size_t) p);
-	std::map<String, intptr_t> index;
+	struct ByName
+	{
+		bool operator()(const String *a, const String *b) const { return *a < *b; }
+	};
+	std::map<const String *, intptr_t, ByName> index;   // by name, without a copy of it
 	for (intptr_t j = 0; j < p; j++)
 	{
-		const NormalPrior &pr = priors.prior_for(names[j]);
+		const String &name = names[j];
+		const NormalPrior &pr = priors.prior_for(name);
 		fp.mean[j] = pr.mean;
 		fp.sd[j] = pr.sd;
-		index[names[j]] = j;
+		index[&name] = j;
 	}
 	for (intptr_t j = 0; j < p; j++)
 	{
@@ -678,7 +690,7 @@ inline FixedEffectPrior resolve_fixed_prior(const PriorSpec &priors, const Array
 		if (it == priors.centred_terms.end()) continue;
 		for (auto &[other, w] : it->second)
 		{
-			auto ik = index.find(other);
+			auto ik = index.find(&other);
 			if (ik != index.end() && ik->second != j && std::isfinite(w) && w != 0.0)
 				fp.extra[(size_t) j].emplace_back(ik->second, w);
 		}
@@ -812,7 +824,7 @@ inline double raw_term_log_prior(const Eigen::MatrixXd &D, const PriorSpec &prio
 inline double lkj_log_normaliser(intptr_t q, double eta)
 {
 	if (q < 2) return 0.0;
-	auto log_beta = [](double a, double b) { return std::lgamma(a) + std::lgamma(b) - std::lgamma(a + b); };
+	auto log_beta = [](double a, double b) { return log_gamma(a) + log_gamma(b) - log_gamma(a + b); };
 	double c = 0.0;
 	for (intptr_t k = 1; k < q; k++)
 	{

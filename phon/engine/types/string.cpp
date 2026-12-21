@@ -76,6 +76,7 @@ uint64_t string_hash_hook(const Cell *c)
 	auto *s = reinterpret_cast<StringCell *>(const_cast<Cell *>(c));
 	if (!(s->flags & StringCell::SF_HASHED))
 	{
+		PHON_CELL_GUEST_CHECK(c, "hash cache");
 		s->hash = hash_bytes(s->data, s->byte_size);
 		s->flags |= StringCell::SF_HASHED;
 	}
@@ -97,8 +98,11 @@ Class g_string_class;
 intptr_t ensure_grapheme_length(StringCell *s)
 {
 	if (s->grapheme_length < 0)
+	{
+		PHON_CELL_GUEST_CHECK(&s->header, "length cache");
 		s->grapheme_length =
 		    static_cast<intptr_t>(unicode::grapheme_count(s->data, static_cast<size_t>(s->byte_size)));
+	}
 	return s->grapheme_length;
 }
 
@@ -108,6 +112,7 @@ void build_crumbs(StringCell *s)
 {
 	intptr_t gl = s->grapheme_length;
 	PHON_ASSERT(gl >= 0);
+	PHON_CELL_GUEST_CHECK(&s->header, "index cache");
 	intptr_t n = (gl <= 0) ? 1 : (((gl - 1) >> GRAPHEME_CRUMB_SHIFT) + 1);
 	auto *cr = static_cast<intptr_t *>(
 	    raw_alloc(n * static_cast<intptr_t>(sizeof(intptr_t)), static_cast<intptr_t>(alignof(intptr_t))));
