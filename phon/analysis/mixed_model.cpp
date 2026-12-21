@@ -116,6 +116,7 @@
 #include <cfenv>
 #include <exception>
 #include <thread>
+#include <type_traits>
 #include <boost/math/distributions/normal.hpp>
 #include <boost/math/distributions/students_t.hpp>
 #include <boost/math/special_functions/trigamma.hpp>
@@ -4521,23 +4522,27 @@ struct LaplaceJointObjective
 			chol_pos += np;
 		}
 
-		Family fam_used = fam;
+		// The family with its dispersion here, or the caller's as it is: not
+		// a copy of it (a copy shares the strings of its names, and this
+		// function runs on several threads: see ObjectiveFork).
+		std::optional<Family> fam_here;
 		if (fam.name == "negbin")
 		{
 			double theta_nb = std::exp(phi[p + n_chol]);
-			fam_used = Family::negbin(theta_nb);
+			fam_here = Family::negbin(theta_nb);
 		}
 		else if (fam.name == "beta")
 		{
 			double phi_beta = std::exp(phi[p + n_chol]);
-			fam_used = Family::beta(phi_beta);
+			fam_here = Family::beta(phi_beta);
 		}
 		else if (fam.name == "student")
 		{
 			double sigma_t = std::exp(phi[p + n_chol]);
 			double nu_t = std::clamp(std::exp(phi[p + n_chol + 1]), NU_MIN, NU_MAX);
-			fam_used = Family::student(sigma_t, nu_t);
+			fam_here = Family::student(sigma_t, nu_t);
 		}
+		const Family &fam_used = fam_here ? *fam_here : fam;
 
 		auto res = solve_u_given_beta(D_inv, log_det_Dg, fam_used,
 		                               Xm, ym, lay, n, p, beta, last_u, off_ptr);
@@ -5056,6 +5061,160 @@ static NewtonResult newton_optimize(const Objective &obj,
 //
 // Reference: Nocedal & Wright (2006), Numerical Optimization, §7.2.
 
+// =====================================================================
+// Independent evaluations on several threads
+// =====================================================================
+
+// The number of threads for the evaluations of a fit that do not depend on
+// one another (the points of the integration rule, the points of a finite
+// difference gradient), the calling thread included: the cores of the
+// machine, 8 at most; PHON_STATS_THREADS (undocumented) sets it, 1 for an
+// evaluation in sequence. The result of a fit does not depend on it (see
+// for_each_index).
+static int stats_threads()
+{
+	static const int threads = []() -> int {
+		const char *e = std::getenv("PHON_STATS_THREADS");
+		if (e && e[0])
+		{
+			const long v = std::strtol(e, nullptr, 10);
+			if (v >= 1) return (int) std::min<long>(v, 64);
+		}
+		return (int) std::clamp(std::thread::hardware_concurrency(), 1u, 8u);
+	}();
+	return threads;
+}
+
+// Calls f(i) once for every i in [0, count), on up to `threads` threads, the
+// calling one included. The indices are taken in any order: f(i) must write
+// only what belongs to i, and the caller reduces the results in the order of
+// the indices once this function has returned, so that the outcome does not
+// depend on the number of threads or on their timing. If calls throw, the
+// exception of the smallest index is thrown again when every call has
+// returned: the one a loop over i would have stopped on. The threads run in
+// the floating-point environment of the caller. A call made from inside
+// another one runs on the thread that makes it.
+static thread_local bool for_each_index_inside = false;
+
+template <class F>
+static void for_each_index(int threads, intptr_t count, F &&f)
+{
+	if (count <= 0) return;
+	threads = (int) std::min<intptr_t>(threads, count);
+	if (threads <= 1 || for_each_index_inside)
+	{
+		for (intptr_t i = 0; i < count; i++) f(i);
+		return;
+	}
+	std::vector<std::exception_ptr> failed((size_t) count);
+	std::atomic<intptr_t> next{0};
+	std::fenv_t env;
+	std::fegetenv(&env);
+	auto work = [&](bool caller) {
+		struct Inside
+		{
+			Inside() { for_each_index_inside = true; }
+			~Inside() { for_each_index_inside = false; }
+		} inside;
+		if (!caller) std::fesetenv(&env);
+#ifdef PHON_CELL_THREAD_GUARD
+		// Test builds: f must not add or drop a reference to a string or an
+		// array of the caller (see cell.hpp).
+		CellGuestScope guest;
+#endif
+		for (;;)
+		{
+			const intptr_t i = next.fetch_add(1, std::memory_order_relaxed);
+			if (i >= count) break;
+			try
+			{
+				f(i);
+			}
+			catch (...)
+			{
+				failed[(size_t) i] = std::current_exception();
+			}
+		}
+	};
+	std::vector<std::thread> pool;
+	pool.reserve((size_t) threads - 1);
+	try
+	{
+		for (int t = 1; t < threads; t++) pool.emplace_back(work, false);
+	}
+	catch (const std::system_error &)
+	{
+		// No more threads to be had: those that started and the caller do the work.
+	}
+	work(true);
+	for (auto &th : pool) th.join();
+	for (auto &e : failed)
+		if (e) std::rethrow_exception(e);
+}
+
+// The relative step of the finite differences of the outer optimisation of
+// the non-Gaussian fits (h_j = step · max(|x_j|, 1) in the coordinates of the
+// optimiser), for the gradient of L-BFGS and the derivatives of Newton's
+// method.
+//
+// It was 1e-2, chosen when the objective carried the error of an inner solve
+// stopped early (about 1e-10 |f|: a smaller step would have amplified it).
+// The inner solves now end on their Newton decrement, and the objective is
+// reproducible to its rounding (a few 1e-13 on a Poisson model with
+// f ≈ 1400, whatever the start of the inner solve), so that the error of a
+// central difference at 1e-2 was all truncation, h² f‴ / 6: about 1e-3 on the
+// gradient of that model. The optimiser then stopped where that gradient
+// vanished and could not go further: 2e-8 to 3e-7 below the maximum of the
+// log-likelihood on six mixed models (binomial, Poisson, negative
+// binomial), 3e-5 on a beta model, with estimates off by up to 1e-3 of
+// their value, after line searches that failed for tens of evaluations.
+// With 1e-3, 1e-4 or 1e-5 these models reach the same maximum (to 1e-9) in
+// fewer evaluations, and a model fitted with a predictor in seconds or in
+// microseconds gives the same coefficients to 1e-10 of a standard error
+// (it depended on where the optimiser stalled before). 1e-4 leaves the
+// truncation 1e4 times smaller and the rounding of f far below it.
+// (Phase 2 of the Student t fits has its own step, 1e-3, unchanged.)
+constexpr double OUTER_FD_STEP = 1e-4;
+
+
+// =====================================================================
+// Independent copies of an objective
+// =====================================================================
+//
+// The objectives of the non-Gaussian fits keep the random effects of their
+// last evaluation and start the next inner solve there (last_u). The points
+// of a finite difference gradient are evaluated on copies of the objective
+// instead, each taken as the objective stands after its evaluation at the
+// point where the gradient is wanted: every point of the stencil starts its
+// inner solve from the random effects found there, whatever is evaluated
+// beside it, and the gradient is the same on one thread as on several
+// (LBfgsFdWrapper). A copy shares what the objective only reads (the data,
+// the priors, the layout); the objective itself is left as it was.
+//
+// forkable<T>: whether copies of T may be evaluated at the same time (its
+// evaluation writes nothing that the copies share). Not the Gaussian
+// objective, whose copies share one linear system.
+template<class T>
+struct forkable : std::false_type {};
+template<>
+struct forkable<PirlsObjective> : std::true_type {};
+template<>
+struct forkable<LaplaceJointObjective> : std::true_type {};
+
+// A copy of an objective. The wrappers that hold their objective by reference
+// (FramedObjective, CholeskyCoords) have their own, below: a copy of the
+// wrapper around a copy of what it wraps.
+template<class T>
+struct ObjectiveFork
+{
+	T obj;
+	explicit ObjectiveFork(const T &o) : obj(o) {}
+	ObjectiveFork(const ObjectiveFork &) = delete;
+	ObjectiveFork &operator=(const ObjectiveFork &) = delete;
+	const T &get() const { return obj; }
+};
+
+
 template<typename Objective>
 class LBfgsFdWrapper
 {
@@ -5089,18 +5248,43 @@ public:
 			best_f_ = f0;
 			best_x_ = theta;
 		}
+		// The stencil: the points θ ± h e_j, at 2j and 2j + 1.
 		intptr_t dim = theta.size();
+		std::vector<Eigen::VectorXd> pts((size_t) (2 * dim), theta);
+		std::vector<double> hs((size_t) dim), fv((size_t) (2 * dim));
 		for (intptr_t j = 0; j < dim; j++)
 		{
 			double h = h_scale_ * std::max(std::abs(theta[j]), 1.0);
-			Eigen::VectorXd tp = theta, tm = theta;
 			// With a box, a bounded coordinate's stencil is moved inside
 			// it (see Box): the one-sided information is what L-BFGS-B
 			// needs to decide whether to leave the bound.
 			double c = (box_ && box_->bounded(j)) ? box_->fd_centre(j, theta[j], h) : theta[j];
-			tp[j] = c + h;
-			tm[j] = c - h;
-			const double fp = obj_.eval(tp), fm = obj_.eval(tm);
+			hs[(size_t) j] = h;
+			pts[(size_t) (2 * j)][j] = c + h;
+			pts[(size_t) (2 * j + 1)][j] = c - h;
+		}
+		if constexpr (forkable<Objective>::value)
+		{
+			// Each point on a copy of the objective as it stands after its
+			// evaluation at θ (ObjectiveFork), on the threads of the fit: the
+			// same values on one thread as on several. The objective itself
+			// still holds the random effects at θ for the evaluation that
+			// follows.
+			for_each_index(stats_threads(), 2 * dim, [&](intptr_t k) {
+				ObjectiveFork<Objective> fork(obj_);
+				fv[(size_t) k] = fork.get().eval(pts[(size_t) k]);
+			});
+		}
+		else
+		{
+			// One after the other on the objective itself.
+			for (intptr_t k = 0; k < 2 * dim; k++) fv[(size_t) k] = obj_.eval(pts[(size_t) k]);
+		}
+		for (intptr_t j = 0; j < dim; j++)
+		{
+			const double h = hs[(size_t) j];
+			const Eigen::VectorXd &tp = pts[(size_t) (2 * j)], &tm = pts[(size_t) (2 * j + 1)];
+			const double fp = fv[(size_t) (2 * j)], fm = fv[(size_t) (2 * j + 1)];
 			const bool vp = objective_valid(fp), vm = objective_valid(fm);
 			if (vp && vm)
 				grad[j] = (fp - fm) / (2.0 * h);
@@ -5709,6 +5893,10 @@ struct CholeskyCoords
 			row_scale[k] = std::exp(std::max(t_at[k], fr.tau_start[k]));
 	}
 
+	// The coordinates of `like`, for another objective (ObjectiveFork).
+	CholeskyCoords(const Objective &o, const CholeskyCoords &like)
+		: obj(o), fr(like.fr), row_scale(like.row_scale), DIAG_MIN(like.DIAG_MIN) {}
+
 	Eigen::VectorXd to_chol(const Eigen::VectorXd &t) const
 	{
 		Eigen::VectorXd c = t;
@@ -5805,6 +5993,35 @@ struct CholeskyCoords
 		const double f = obj.eval(from_chol(cp));
 		return objective_valid(f) ? f + (c - cp).squaredNorm() : f;
 	}
+};
+
+
+// Copies of the wrapped objectives (see ObjectiveFork).
+template<class B>
+struct forkable<FramedObjective<B>> : forkable<B> {};
+template<class B>
+struct forkable<CholeskyCoords<B>> : forkable<B> {};
+
+template<class B>
+struct ObjectiveFork<FramedObjective<B>>
+{
+	ObjectiveFork<B> base;
+	FramedObjective<B> obj;
+	explicit ObjectiveFork(const FramedObjective<B> &o) : base(o.base), obj{base.get(), o.frame} {}
+	ObjectiveFork(const ObjectiveFork &) = delete;
+	ObjectiveFork &operator=(const ObjectiveFork &) = delete;
+	const FramedObjective<B> &get() const { return obj; }
+};
+
+template<class B>
+struct ObjectiveFork<CholeskyCoords<B>>
+{
+	ObjectiveFork<B> base;
+	CholeskyCoords<B> obj;
+	explicit ObjectiveFork(const CholeskyCoords<B> &o) : base(o.obj), obj(base.get(), o) {}
+	ObjectiveFork(const ObjectiveFork &) = delete;
+	ObjectiveFork &operator=(const ObjectiveFork &) = delete;
+	const CholeskyCoords<B> &get() const { return obj; }
 };
 
 
@@ -6634,83 +6851,6 @@ struct HyperRuleEval
 	// of the rule alone, in the order of the points.
 	int threads = 1;
 };
-
-// The number of threads of the rule for the evaluators that allow it (the
-// calling thread included): the cores of the machine, 8 at most;
-// PHON_STATS_THREADS (undocumented) sets it, 1 for an evaluation in sequence.
-// The result of a fit does not depend on it (see for_each_index).
-static int hyper_rule_threads()
-{
-	static const int threads = []() -> int {
-		const char *e = std::getenv("PHON_STATS_THREADS");
-		if (e && e[0])
-		{
-			const long v = std::strtol(e, nullptr, 10);
-			if (v >= 1) return (int) std::min<long>(v, 64);
-		}
-		return (int) std::clamp(std::thread::hardware_concurrency(), 1u, 8u);
-	}();
-	return threads;
-}
-
-// Calls f(i) once for every i in [0, count), on up to `threads` threads, the
-// calling one included. The indices are taken in any order: f(i) must write
-// only what belongs to i, and the caller reduces the results in the order of
-// the indices once this function has returned, so that the outcome does not
-// depend on the number of threads or on their timing. If calls throw, the
-// exception of the smallest index is thrown again when every call has
-// returned: the one a loop over i would have stopped on. The threads run in
-// the floating-point environment of the caller.
-template <class F>
-static void for_each_index(int threads, intptr_t count, F &&f)
-{
-	if (count <= 0) return;
-	threads = (int) std::min<intptr_t>(threads, count);
-	if (threads <= 1)
-	{
-		for (intptr_t i = 0; i < count; i++) f(i);
-		return;
-	}
-	std::vector<std::exception_ptr> failed((size_t) count);
-	std::atomic<intptr_t> next{0};
-	std::fenv_t env;
-	std::fegetenv(&env);
-	auto work = [&](bool caller) {
-		if (!caller) std::fesetenv(&env);
-#ifdef PHON_CELL_THREAD_GUARD
-		// Test builds: f must not add or drop a reference to a string or an
-		// array of the caller (see cell.hpp).
-		CellGuestScope guest;
-#endif
-		for (;;)
-		{
-			const intptr_t i = next.fetch_add(1, std::memory_order_relaxed);
-			if (i >= count) break;
-			try
-			{
-				f(i);
-			}
-			catch (...)
-			{
-				failed[(size_t) i] = std::current_exception();
-			}
-		}
-	};
-	std::vector<std::thread> pool;
-	pool.reserve((size_t) threads - 1);
-	try
-	{
-		for (int t = 1; t < threads; t++) pool.emplace_back(work, false);
-	}
-	catch (const std::system_error &)
-	{
-		// No more threads to be had: those that started and the caller do the work.
-	}
-	work(true);
-	for (auto &th : pool) th.join();
-	for (auto &e : failed)
-		if (e) std::rethrow_exception(e);
-}
 
 // The points of the sampling rule are evaluated by batches of this many, each
 // batch on the threads of the rule, and kept or dropped in their order
@@ -10556,9 +10696,13 @@ static bool inla_grid_integrate_pirls(
 	// point of the rule outside it.
 	std::optional<Box> nu_box;
 	if (fam.name == "student") nu_box = student_nu_box(d, n_chol + 1);
+	const auto t_hessian = std::chrono::steady_clock::now();
 	const Eigen::MatrixXd H = H_given ? *H_given
 	                                  : compute_fd_hessian(obj, theta_star, 1e-4, nu_box ? &*nu_box : nullptr);
 	const Eigen::MatrixXd T = hyper_rule_transform(H, theta_star, nu_box ? &*nu_box : nullptr);
+	if (diag_grid_on())
+		std::fprintf(stderr, "PHON_DIAG_GRID timing: Hessian at the mode %.3f s\n",
+		             std::chrono::duration<double>(std::chrono::steady_clock::now() - t_hessian).count());
 
 	// ── 2. The rule ──────────────────────────────────────────────
 	// The inner solve of a point starts from the conditional mode at θ* (the
@@ -10585,7 +10729,7 @@ static bool inla_grid_integrate_pirls(
 	// fit and keep nothing: eval_pirls_grid_point only reads the data, the
 	// priors and the names it is given (it copies no string and no family),
 	// so the sampled points may be evaluated on several threads.
-	ev.threads = hyper_rule_threads();
+	ev.threads = stats_threads();
 	// The vectors of the WAIC draws are kept for the points evaluated first
 	// (the mode and the points around it, which carry most of the weight)
 	// while they fit in GRID_VECTOR_BUDGET; compute_grid_waic evaluates the
@@ -12238,12 +12382,11 @@ static ModeFit mixed_model_mode(const Array<double> &y, const Array<double> &X,
 		PirlsObjective pirls_obj{fam, Xm, ym, lay, n, p, beta_init, n_chol, priors, coef_names, off_ptr};
 
 		// Polish mode (used by multi-start wrapper for diagnostics):
-		// tighten gradient tolerance by ~3 orders and shrink FD step by
-		// 100×. Tests whether the default-tol convergence was limited by
-		// FD gradient noise. If polish moves the loglik appreciably,
-		// switching to AD gradients would close the same gap stably.
+		// tighten gradient tolerance by ~3 orders. (It also used to shrink
+		// the FD step from 1e-2 to 1e-4, which is now the step of every
+		// fit: OUTER_FD_STEP.)
 		double pirls_grad_tol = 1e-8;
-		double pirls_h_scale  = 1e-2;
+		double pirls_h_scale  = OUTER_FD_STEP;
 		if (init_overrides && init_overrides->tight_tolerance) {
 			pirls_grad_tol = 1e-11;
 			pirls_h_scale  = 1e-4;
@@ -12503,7 +12646,7 @@ static ModeFit mixed_model_mode(const Array<double> &y, const Array<double> &X,
 
 				// Phase 2 outer dimension p + n_chol + n_disp is effectively
 				// always > 3, so robust_optimize routes this to L-BFGS.
-				auto res2 = run_checked(framed_joint, joint_frame, phi2, max_iter, 1e-8, progress, 1e-2,
+				auto res2 = run_checked(framed_joint, joint_frame, phi2, max_iter, 1e-8, progress, OUTER_FD_STEP,
 				                        priors != nullptr, &nonconv_reason);
 				const Eigen::VectorXd &phi2_final = res2.theta;
 
@@ -12549,7 +12692,7 @@ static ModeFit mixed_model_mode(const Array<double> &y, const Array<double> &X,
 						bool conv_new = converged;
 						try
 						{
-							auto res3 = run_checked(framed_held, held, phi_b, max_iter, 1e-8, progress, 1e-2,
+							auto res3 = run_checked(framed_held, held, phi_b, max_iter, 1e-8, progress, OUTER_FD_STEP,
 							                        false, &why_held);
 							const double f3 = res3.theta.allFinite() ? joint_obj.eval(res3.theta)
 							                                         : std::numeric_limits<double>::infinity();
@@ -14108,9 +14251,15 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
                   const InitOverrides *init_overrides,
                   Method method)
 {
+	const auto t_mode = std::chrono::steady_clock::now();
 	ModeFit fit = mixed_model_mode(y, X, groups, fam, progress, priors, coef_names, max_iter, offset,
 	                               init_overrides, method);
+	const auto t_posterior = std::chrono::steady_clock::now();
 	mixed_model_posterior(fit, y, X, groups, fam, priors, coef_names, offset);
+	if (diag_grid_on())
+		std::fprintf(stderr, "PHON_DIAG_GRID timing: mode %.3f s, posterior step %.3f s\n",
+		             std::chrono::duration<double>(t_posterior - t_mode).count(),
+		             std::chrono::duration<double>(std::chrono::steady_clock::now() - t_posterior).count());
 	return std::move(fit.model);
 }
 
@@ -14224,11 +14373,15 @@ Model mixed_model_multistart(const Array<double> &y, const Array<double> &X,
 		// The mode only: the starts are compared by a criterion that is known
 		// there, and the posterior step is left to the selected one (below).
 		try {
+			const auto t_mode = std::chrono::steady_clock::now();
 			ModeFit f = mixed_model_mode(y, X, groups, fam,
 			                              (k == 0) ? progress : nullptr,
 			                              priors, coef_names, max_iter, offset,
 			                              k == 0 ? nullptr : &ov,
 			                              opts.method.value_or(Method::ML));
+			if (diag_grid_on())
+				std::fprintf(stderr, "PHON_DIAG_GRID timing: start %d, mode %.3f s\n", k,
+				             std::chrono::duration<double>(std::chrono::steady_clock::now() - t_mode).count());
 			if (f.model.converged && std::isfinite(criterion(f.model))) {
 				results[k].fit = std::move(f);
 				results[k].loglik = criterion(results[k].fit.model);
@@ -14269,7 +14422,11 @@ Model mixed_model_multistart(const Array<double> &y, const Array<double> &X,
 		}
 		bool completed = false;
 		try {
+			const auto t_posterior = std::chrono::steady_clock::now();
 			mixed_model_posterior(results[best_k].fit, y, X, groups, fam, priors, coef_names, offset);
+			if (diag_grid_on())
+				std::fprintf(stderr, "PHON_DIAG_GRID timing: start %d selected, posterior step %.3f s\n", best_k,
+				             std::chrono::duration<double>(std::chrono::steady_clock::now() - t_posterior).count());
 			const Model &m = results[best_k].fit.model;
 			completed = m.converged && std::isfinite(criterion(m));
 		}
