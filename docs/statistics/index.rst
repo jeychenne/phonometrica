@@ -137,7 +137,8 @@ as a predictor, or right-click it to access the following commands:
    * - *Add correlated slope in...*
      - ``(1 + a | g)``
    * - *Add independent slope in...*
-     - ``(0 + a | g)``, in a separate term
+     - ``(0 + x | g)``, in a separate term next to those of *g*, for numeric columns (see
+       :ref:`Random effects <stat-uncorrelated-effects>` for a factor)
    * - *Add smooth for grouping*
      - ``s(g, bs=re)``, the equivalent of a random intercept in a GAM
    * - *Add smooth for random slope in...*

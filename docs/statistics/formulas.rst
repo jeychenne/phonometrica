@@ -63,8 +63,8 @@ independent. They are written in parentheses, with the grouping factor after the
      - Random intercept: the mean response varies between speakers
    * - ``y ~ a + (1 + a | speaker)``
      - Random intercept and random slope: the effect of *a* varies as well, and may be correlated with the intercept
-   * - ``y ~ a + (1 | speaker) + (0 + a | speaker)``
-     - The same effects, without a correlation between them
+   * - ``y ~ x + (1 | speaker) + (0 + x | speaker)``
+     - Random intercept and random slope of the covariate *x*, without a correlation between them
    * - ``y ~ a + (1 | speaker) + (1 | word)``
      - Crossed random effects for speakers and words
    * - ``y ~ a + (1 | school/class)``
@@ -73,6 +73,22 @@ independent. They are written in parentheses, with the grouping factor after the
 The last formula is equivalent to ``(1 | school) + (1 | school:class)``. This notation is necessary if the same label is used in
 several groups (e.g. if each school has a *Class 1*). If all the labels are different, ``(1 | school) + (1 | class)`` specifies
 the same model. The notation ``||`` of lme4 is not supported.
+
+.. _stat-uncorrelated-effects:
+
+Effects that are written in separate terms are not correlated. This notation is only suitable for covariates, however. In a term
+without an intercept, a factor has one column for each of its levels, and these columns add up to the intercept:
+``(0 + a | speaker)`` is therefore the same model as ``(1 + a | speaker)``, with correlated effects, and
+``(1 | speaker) + (0 + a | speaker)`` contains the random intercept twice. Since the variances of the two terms cannot be
+distinguished in this case, Phonometrica refuses the model and displays an error. The same error is displayed if an effect is
+repeated in two terms of the same grouping factor, as in ``(1 + x | speaker) + (0 + x | speaker)``.
+
+In order to remove the correlation between the intercept and the effect of a factor *a* with two levels, :ref:`recode <data-tables>`
+the factor as a column *x* that contains 0 for the reference level and 1 for the other level. The factor remains in the fixed
+part, and the new column is used in the random part: ``y ~ a + (1 | speaker) + (0 + x | speaker)``. If the factor has more than two
+levels, each contrast needs a column and a term of its own. It must be noted that the absence of a correlation depends on the
+coding of the column. With the values 0 and 1, the random intercept is the deviation of a speaker at the reference level, whereas
+with −0.5 and 0.5 it is the deviation of this speaker's mean over the two levels.
 
 Random slopes can be used with predictors in any unit: the same model is obtained whether a duration is expressed in seconds or
 in milliseconds. Note that these terms cannot be combined with smooth terms. In a GAM, use ``s(speaker, bs=re)`` instead (see

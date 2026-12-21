@@ -1,0 +1,113 @@
+# =====================================================================
+# test_random_terms.phon — random terms with the same grouping factor
+# (finding 2 of the external review of the manual, 2026-12-20).
+#
+# Random terms of one grouping factor whose columns are dependent are
+# refused: the part of the covariance of the group along the shared
+# direction can be moved from one term to the other without changing the
+# likelihood. The usual case is (1 | g) + (0 + a | g) with a factor a,
+# whose columns (one per level) add up to the intercept: it was fitted
+# with a boundary warning, and presented by the manual, by the menu of
+# the Analysis view and by the warning of large Bayesian models as the
+# way to write uncorrelated effects.
+#
+#   * the error names the terms, the combination and the remedy, for
+#     frequentist and Bayesian fits, whatever the order of the terms;
+#   * a repeated intercept or slope is refused as well, also under two
+#     spellings of the same groups ((1 | sp:it) and (1 | it:sp));
+#   * terms with independent columns are fitted as before: uncorrelated
+#     numeric slopes, crossed and nested factors, a factor alone in a
+#     term without an intercept (the same model as (1 + a | g): same
+#     log-likelihood).
+#
+# Data: bayesian_range/range.tsv (30 speakers, 20 items, a factor task
+# of four levels, covariates x1 to x4).
+# =====================================================================
+
+import stat_assert
+
+start_section("RANDOM TERMS WITH THE SAME GROUPING FACTOR (EXTERNAL REVIEW, FINDING 2)")
+
+var rt_data = load(resolve_data_path("bayesian_range/range.tsv"))
+
+# The message of the error that a fit raises, or "" if the model is fitted.
+function rt_error(formula as String, bayesian as Boolean)
+    try
+        if bayesian then
+            var mb = fit(formula, rt_data, Prior())
+        else
+            var mf = fit(formula, rt_data)
+        end
+    catch e
+        return e.message
+    end
+    return ""
+end
+
+function rt_refused(label as String, formula as String, bayesian as Boolean, parts as List)
+    var msg = rt_error(formula, bayesian)
+    if msg == "" then
+        record_fail(label & ": the model was fitted")
+        return
+    end
+    for k = 1 to len(parts) do
+        if not contains(msg, parts[k]) then
+            record_fail(label & ": '" & parts[k] & "' not in the message '" & msg & "'")
+            return
+        end
+    end
+    record_pass()
+end
+
+function rt_fitted(label as String, formula as String)
+    var msg = rt_error(formula, false)
+    if msg == "" then
+        record_pass()
+    else
+        record_fail(label & ": " & msg)
+    end
+end
+
+# ── 1. A factor in a term of its own, next to the intercept ──────────
+var FACTOR_PARTS = [
+    "The random-effects terms (1 | sp) and (0 + task | sp) have the same grouping factor, and their 5 columns have rank 4",
+    "'task[d]' = Intercept - task[a] - task[b] - task[c]",
+    "(0 + task | sp) already contains the random intercept",
+    "Write (1 + task | sp)",
+    "(1 | sp) + (0 + x | sp)"]
+rt_refused("factor next to the intercept", "y ~ task + (1 | sp) + (0 + task | sp)", false, FACTOR_PARTS)
+rt_refused("factor next to the intercept, Bayesian", "y ~ task + (1 | sp) + (0 + task | sp)", true, FACTOR_PARTS)
+rt_refused("factor before the intercept", "y ~ task + (0 + task | sp) + (1 | sp)", false, [
+    "The random-effects terms (0 + task | sp) and (1 | sp) have the same grouping factor",
+    "'Intercept' = task[a] + task[b] + task[c] + task[d]",
+    "Write (1 + task | sp)"])
+rt_refused("factor next to an intercept and a slope", "y ~ task + x1 + (1 + x1 | sp) + (0 + task | sp) + (1 | it)", false, [
+    "The random-effects terms (1 + x1 | sp) and (0 + task | sp) have the same grouping factor, and their 6 columns have rank 5",
+    "Write (1 + task | sp)"])
+
+# ── 2. The same effect in two terms ──────────────────────────────────
+var TWICE = "An effect may be written in one term only for a given grouping factor"
+rt_refused("intercept twice", "y ~ x1 + (1 | sp) + (1 | sp)", false, [
+    "'Intercept in (1 | sp) (term 2)' = Intercept in (1 | sp) (term 1)", TWICE])
+rt_refused("slope twice", "y ~ x1 + (1 + x1 | sp) + (0 + x1 | sp)", false, [
+    "their 3 columns have rank 2", "'x1 in (0 + x1 | sp)' = x1 in (1 + x1 | sp)", TWICE])
+rt_refused("the same groups under two names", "y ~ x1 + (1 | sp:it) + (1 | it:sp)", false, [
+    "have the same grouping factor", TWICE])
+
+# ── 3. Independent columns: fitted as before ─────────────────────────
+rt_fitted("uncorrelated intercept and slope", "y ~ x1 + (1 | sp) + (0 + x1 | sp)")
+rt_fitted("two uncorrelated slopes", "y ~ x1 + x2 + (1 | sp) + (0 + x1 | sp) + (0 + x2 | sp)")
+rt_fitted("crossed factors", "y ~ x1 + (1 + x1 | sp) + (1 | it)")
+rt_fitted("nested factors", "y ~ x1 + (1 | sp) + (1 | sp:it)")
+
+# A factor alone in a term without an intercept is the model (1 + task | sp)
+# written with one column per level.
+try
+    var m_levels = fit("y ~ task + (0 + task | sp)", rt_data, {"fit_method": "ML"})
+    var m_contrasts = fit("y ~ task + (1 + task | sp)", rt_data, {"fit_method": "ML"})
+    check("factor alone, one column per level: log-likelihood of (1 + task | sp)", m_levels.loglik, m_contrasts.loglik, 0.0, 1e-3)
+catch e
+    record_fail("factor alone in a term: fit() threw exception: " & e.message)
+end
+
+end_section()

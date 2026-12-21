@@ -1574,6 +1574,137 @@ static void resolve_random_effect_priors(PriorSpec &priors, const std::vector<Gr
 // count.
 static constexpr intptr_t RANGE_WARN_PARAMS = 10;
 
+// Random terms with the same grouping factor must not share a direction. If a
+// combination of the columns of one term equals, in every row, a combination
+// of the columns of the others, the part of the covariance of the group along
+// that direction can be moved from one term to the other without changing the
+// likelihood: the variances of these terms are not identified, and effects
+// written in separate terms are not the uncorrelated effects that the formula
+// seems to state. The usual case is (1 | g) + (0 + a | g) with a factor a,
+// whose indicator columns (one per level) add up to the intercept: with two
+// levels, an intercept variance of 1 with the covariance matrix [2 0; 0 2] of
+// the levels and an intercept variance of 0.5 with [2.5 0.5; 0.5 2.5] are the
+// same model (external review of the manual, 2026-12-20). Likewise
+// (1 | g) + (1 | g) and (1 + x | g) + (0 + x | g). The fit is refused with an
+// error that names the combination, as it is for dependent columns within one
+// term (build_grouping). Terms have the same grouping factor if they divide
+// the rows into the same groups, whatever the name ((1 | a:b) and (1 | b:a)).
+static void check_random_terms(const Formula &formula, const std::vector<GroupingInfo> &groups)
+{
+	const size_t G = std::min(groups.size(), (size_t) formula.random.size());
+	if (G < 2) return;
+
+	auto same_groups = [](const GroupingInfo &a, const GroupingInfo &b) {
+		if (a.nlevels != b.nlevels || a.indices.size() != b.indices.size()) return false;
+		std::vector<intptr_t> to_b((size_t) a.nlevels, -1);
+		for (size_t i = 0; i < a.indices.size(); i++)
+		{
+			intptr_t &m = to_b[(size_t) a.indices[i]];
+			if (m < 0) m = b.indices[i];
+			else if (m != b.indices[i]) return false;
+		}
+		return true;
+	};
+
+	std::vector<bool> seen(G, false);
+	for (size_t g = 0; g < G; g++)
+	{
+		if (seen[g]) continue;
+		std::vector<size_t> members{g};
+		for (size_t h = g + 1; h < G; h++)
+		{
+			if (!seen[h] && same_groups(groups[g], groups[h]))
+			{
+				members.push_back(h);
+				seen[h] = true;
+			}
+		}
+		if (members.size() < 2) continue;
+
+		const size_t n = groups[g].indices.size();
+		intptr_t q = 0;
+		for (size_t m : members) q += groups[m].nterms;
+		Eigen::MatrixXd Z((Eigen::Index) n, (Eigen::Index) q);
+		std::vector<std::string> terms, names;
+		std::vector<size_t> owner;
+		intptr_t col = 0;
+		for (size_t m : members)
+		{
+			const GroupingInfo &gi = groups[m];
+			terms.push_back(str_of(formula.random[(intptr_t) m].to_string()));
+			for (intptr_t t = 0; t < gi.nterms; t++, col++)
+			{
+				for (size_t i = 0; i < n; i++) Z((Eigen::Index) i, col) = gi.Z_design[i * (size_t) gi.nterms + (size_t) t];
+				names.push_back(str_of(gi.term_names[t]));
+				owner.push_back(terms.size() - 1);
+			}
+		}
+		auto rr = design_rank(Z);
+		if (rr.rank >= q) continue;
+
+		// A column name that occurs in several terms is followed by its term
+		// (and by the position of the term, if two terms are written alike).
+		std::vector<std::string> shown = names;
+		for (size_t c = 0; c < names.size(); c++)
+		{
+			if (std::count(names.begin(), names.end(), names[c]) < 2) continue;
+			shown[c] = names[c] + " in " + terms[owner[c]];
+			if (std::count(terms.begin(), terms.end(), terms[owner[c]]) > 1)
+				shown[c] += " (term " + std::to_string(owner[c] + 1) + ")";
+		}
+
+		// The usual case: a factor in a term without an intercept, next to a
+		// term with the intercept.
+		bool any_intercept = false;
+		std::string factor_term, factor_name;
+		for (size_t k = 0; k < members.size(); k++)
+		{
+			const RandomTerm &rt = formula.random[(intptr_t) members[k]];
+			const GroupingInfo &gi = groups[members[k]];
+			if (rt.intercept) { any_intercept = true; continue; }
+			if (!factor_term.empty() || gi.term_factor.size() != (size_t) gi.nterms) continue;
+			for (intptr_t s = 0; s < rt.slopes.size() && factor_term.empty(); s++)
+			{
+				// A slope with one variable whose columns are those of a factor.
+				if (rt.slopes[s].variables.size() != 1) continue;
+				const std::string var = str_of(rt.slopes[s].variables[0]);
+				for (intptr_t t = 0; t < gi.nterms; t++)
+				{
+					const auto &fp = gi.term_factor[(size_t) t];
+					if (fp.size() == 1 && gi.term_numeric[(size_t) t].empty() && fp[0].compare(0, var.size() + 1, var + "[") == 0)
+					{
+						factor_term = terms[k];
+						factor_name = str_of(rt.slopes[s].to_string());
+						break;
+					}
+				}
+			}
+		}
+
+		std::string list;
+		for (size_t k = 0; k < terms.size(); k++)
+			list += (k == 0 ? "" : k + 1 == terms.size() ? " and " : ", ") + terms[k];
+		const std::string group = str_of(formula.random[(intptr_t) g].to_string());
+		const size_t bar = group.rfind(" | ");
+		const std::string by = bar == std::string::npos ? std::string("g") : group.substr(bar + 3, group.size() - bar - 4);
+		std::string msg = "The random-effects terms " + list + " have the same grouping factor, and their " +
+		                  std::to_string(q) + " columns have rank " + std::to_string(rr.rank) +
+		                  ": some of them are combinations of the others, so the variances of these terms cannot be "
+		                  "told apart:" + format_lines(rr, shown) + "\n";
+		if (any_intercept && !factor_term.empty())
+			msg += "In a term without an intercept, a factor has one column per level, and these columns add up to "
+			       "the intercept: " + factor_term + " already contains the random intercept, with its correlations. "
+			       "Write (1 + " + factor_name + " | " + by + ") for an intercept and effects of '" + factor_name +
+			       "' that may be correlated. For uncorrelated effects, code the contrasts of the factor as numeric "
+			       "columns (0 and 1 for a factor with two levels) and write each of them in a term of its own: (1 | " +
+			       by + ") + (0 + x | " + by + ").";
+		else
+			msg += "An effect may be written in one term only for a given grouping factor: remove it from the other "
+			       "terms, or merge the terms (the effects of one term may be correlated).";
+		throw error(msg);
+	}
+}
+
 // The warning of a Bayesian mixed model whose random terms have
 // RANGE_WARN_PARAMS or more variance and correlation parameters in total, or
 // an empty string. One line (the summary prints a warning per line). Every
@@ -1596,6 +1727,7 @@ static String bayesian_range_warning(const Formula &formula, const std::vector<G
 		return k == 1 ? std::string("one ") + one : std::to_string(k) + " " + many;
 	};
 	std::string parts, example;
+	bool any_correlated = false;
 	for (size_t g : order)
 	{
 		const GroupingInfo &gi = groups[g];
@@ -1623,17 +1755,24 @@ static String bayesian_range_warning(const Formula &formula, const std::vector<G
 			        " variance and correlation parameters: " + part;
 		else
 			parts += (parts.empty() ? "" : "; ") + std::to_string(q * (q + 1) / 2) + " in " + term + ", " + part;
-		if (example.empty() && q >= 2)
+		if (q >= 2) any_correlated = true;
+		if (example.empty() && q >= 2 && gi.term_factor.size() == (size_t) q && gi.term_numeric.size() == (size_t) q)
 		{
-			// "(1 | g) + (0 + x | g)", with the term's own group and first slope
-			// ("(0 + x | g) + (0 + z | g)" for a term without an intercept).
+			// "(1 | g) + (0 + x | g)", with the term's own group and first
+			// numeric slope ("(0 + x | g) + (0 + z | g)" for a term without an
+			// intercept). The effects of a factor give no example: in a term
+			// of its own, a factor has one column per level, which contain
+			// the intercept (check_random_terms).
+			std::vector<std::string> numeric;
+			for (intptr_t t = 0; t < q; t++)
+				if (gi.term_factor[(size_t) t].empty() && !gi.term_numeric[(size_t) t].empty())
+					numeric.push_back(str_of(gi.term_names[t]));
 			const size_t bar = term.rfind(" | ");
 			const std::string group = bar == std::string::npos ? str_of(rt.group) : term.substr(bar + 3, term.size() - bar - 4);
-			const std::string slope = rt.slopes.empty() ? std::string("x") : str_of(rt.slopes[0].to_string());
-			if (!rt.intercept && rt.slopes.size() >= 2)
-				example = "(0 + " + slope + " | " + group + ") + (0 + " + str_of(rt.slopes[1].to_string()) + " | " + group + ")";
-			else
-				example = "(1 | " + group + ") + (0 + " + slope + " | " + group + ")";
+			if (rt.intercept && !numeric.empty())
+				example = "(1 | " + group + ") + (0 + " + numeric[0] + " | " + group + ")";
+			else if (!rt.intercept && numeric.size() >= 2)
+				example = "(0 + " + numeric[0] + " | " + group + ") + (0 + " + numeric[1] + " | " + group + ")";
 		}
 	}
 	std::string msg = G == 1 ? parts : "The random terms have " + std::to_string(total) +
@@ -1644,6 +1783,9 @@ static String bayesian_range_warning(const Formula &formula, const std::vector<G
 	if (!example.empty())
 		msg += "Drop the slopes that the design does not call for, or their correlations: effects written in separate "
 		       "terms are uncorrelated, as in " + example + ".";
+	else if (any_correlated)
+		msg += "Drop the slopes that the design does not call for. The correlations of the effects of a factor can only "
+		       "be dropped by coding its contrasts as numeric columns, each written in a term of its own.";
 	else
 		msg += "Drop the random terms that the design does not call for.";
 	return String(msg.data(), (intptr_t) msg.size());
@@ -3111,6 +3253,7 @@ static Model fit_impl(const DataTable &data, const Formula &formula_in, const St
 		{
 			groups.push_back(build_grouping(data, formula.random[i], rows, reference_levels));
 		}
+		check_random_terms(formula, groups);
 		auto fam = Family::from_name(family);
 
 		// Multi-start activates by default for Student-t (n_starts = 4);

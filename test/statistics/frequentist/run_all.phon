@@ -234,6 +234,11 @@ import test_model_comparison
 # fits, and the pairs without a test).
 import test_gam_ml
 
+# Random terms with the same grouping factor whose columns are dependent
+# are refused, such as (1 | g) + (0 + a | g) with a factor a (finding 2 of
+# the external review of the manual, 2026-12-20).
+import test_random_terms
+
 # Real-corpus Student-t (monophtongues.csv). Last because it is the
 # slowest of the frequentist families: five models, two of them with
 # random slopes, each with a multistart over nu.

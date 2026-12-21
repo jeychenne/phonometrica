@@ -75,7 +75,10 @@ var m1c = fit("y ~ task + (1 + task | sp)", d, Prior())
 var w1c = m1c.warning
 br_true("factor of four levels: the warning", br_lines(w1c, MARK) == 1, "warning: '" & w1c & "'")
 br_true("factor of four levels: effects named after the levels", contains(w1c, "The random term (1 + task | sp) has 10 variance and correlation parameters: 4 variances and 6 correlations of Intercept, task[b], task[c], task[d]."), "warning: '" & w1c & "'")
-br_true("factor of four levels: the example", contains(w1c, SPLIT & "(1 | sp) + (0 + task | sp)."), "warning: '" & w1c & "'")
+# A factor gives no example: (1 | sp) + (0 + task | sp) is not a model with uncorrelated effects (test_random_terms).
+br_true("factor of four levels: no example in separate terms", not contains(w1c, "as in") and contains(w1c, "Drop the slopes that the design does not call for. The correlations of the effects of a factor can only be dropped by coding its contrasts as numeric columns, each written in a term of its own."), "warning: '" & w1c & "'")
+var m1d = fit("y ~ task + x1 + (1 + task + x1 | sp)", d, Prior())
+br_true("factor and covariate: the example uses the covariate", contains(m1d.warning, SPLIT & "(1 | sp) + (0 + x1 | sp)."), "warning: '" & m1d.warning & "'")
 
 # ── 2. Several terms ─────────────────────────────────────────────────
 var m2 = fit("y ~ x1 + x2 + (1 + x1 + x2 | sp) + (1 + x1 + x2 | it)", d, Prior())

@@ -140,7 +140,8 @@ Boundary (singular) fit
 With few speakers or few items, the standard deviation of a random effect may be estimated as zero, or the correlation between two
 random effects as ±1. The estimates are still valid, but the random-effects structure is more complex than the data
 warrant, and a simpler model describes them equally well. The warning names the effects concerned. Depending on the case, remove the
-effect, or remove the correlation by writing the slope in a separate term: ``(1 | speaker) + (0 + x | speaker)``.
+effect, or remove the correlation by writing the slope in a separate term: ``(1 | speaker) + (0 + x | speaker)`` for a covariate
+*x* (see :ref:`Random effects <stat-uncorrelated-effects>` if the slope is that of a factor).
 
 .. _separation:
 .. _separation-mixed:

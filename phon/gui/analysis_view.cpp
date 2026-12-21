@@ -3950,6 +3950,21 @@ void AnalysisView::onColumnContextMenu(const QPoint &pos)
 	auto *corr_slope_menu = menu.addMenu(tr("Add correlated slope in..."));
 	auto *indep_slope_menu = menu.addMenu(tr("Add independent slope in..."));
 
+	// An independent slope is a term of its own, (0 + x | g), next to the
+	// other terms of g. It is offered for numeric columns only: in a term
+	// without an intercept a factor has one column per level, which add up
+	// to the random intercept, so that (1 | g) + (0 + a | g) is not the model
+	// with uncorrelated effects that it seems to be (the engine refuses it:
+	// check_random_terms in fitting.cpp).
+	const bool indep_numeric = !m_analysis->has_source() || isColumnNumeric(String(name.toUtf8().constData()));
+	QStringList indep_groups;
+
+	if (parsed && !parsed->random.empty() && !indep_numeric)
+	{
+		auto *placeholder = indep_slope_menu->addAction(tr("(numeric variables only: use a correlated slope for a factor)"));
+		placeholder->setEnabled(false);
+	}
+
 	if (parsed && !parsed->random.empty())
 	{
 		auto name_s = String(name.toUtf8().constData());
@@ -3974,9 +3989,29 @@ void AnalysisView::onColumnContextMenu(const QPoint &pos)
 			corr_action->setEnabled(!already_slope);
 			corr_action->setData(group_q);
 
-			// Independent slope: always available.
-			auto *indep_action = indep_slope_menu->addAction(group_q);
-			indep_action->setData(group_q);
+			// Independent slope: each grouping factor once, unless the variable
+			// is already a slope in one of its terms (the same effect in two
+			// terms cannot be estimated).
+			if (indep_numeric && !indep_groups.contains(group_q))
+			{
+				indep_groups.append(group_q);
+				bool slope_in_group = false;
+				for (intptr_t k = 0; k < parsed->random.size() && !slope_in_group; k++)
+				{
+					const auto &other = parsed->random[k];
+					if (other.group != rt.group) continue;
+					for (intptr_t s = 0; s < other.slopes.size(); s++) {
+						const auto &st = other.slopes[s];
+						if (st.variables.size() == 1 && st.variables[0] == name_s) {
+							slope_in_group = true;
+							break;
+						}
+					}
+				}
+				auto *indep_action = indep_slope_menu->addAction(group_q);
+				indep_action->setEnabled(!slope_in_group);
+				indep_action->setData(group_q);
+			}
 		}
 	}
 	else
@@ -4490,21 +4525,14 @@ void AnalysisView::addRandomSlope(const QString &variable, const QString &group,
 			// This estimates the correlation between intercept and slope.
 			rt.slopes.append(stats::FixedTerm(var_s));
 		}
-		else if (rt.slopes.empty())
-		{
-			// Intercept-only: replace intercept with slope in place.
-			// (1 | group) → (0 + X | group).
-			// The user can re-add a random intercept separately if needed.
-			rt.intercept = false;
-			rt.slopes.append(stats::FixedTerm(var_s));
-		}
 		else
 		{
-			// Already has slopes: add a separate term so the new slope
-			// is estimated independently.
-			// (1 + Y | group) → (1 + Y | group) + (0 + X | group).
+			// Add a separate term, so that the new slope is not correlated
+			// with the effects of the existing terms, which are kept:
+			// (1 | group) → (1 | group) + (0 + X | group).
 			stats::RandomTerm new_rt;
 			new_rt.group = group_s;
+			new_rt.is_synthetic_group = rt.is_synthetic_group;
 			new_rt.slopes.append(stats::FixedTerm(var_s));
 			new_rt.intercept = false;
 			parsed->random.append(std::move(new_rt));
