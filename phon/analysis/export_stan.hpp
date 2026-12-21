@@ -71,8 +71,9 @@ std::string make_fit_bayes_r(const Export &ex, const std::vector<const StanModel
 std::string make_bayesian_estimates_csv(const Export &ex, const std::vector<const StanModel *> &models);
 
 // README.txt: the lines of the "Files" list and the section on Bayesian models.
-std::string stan_readme_files();
-std::string stan_readme_section();
+// `comparison`: ExportROptions::include_comparison.
+std::string stan_readme_files(bool comparison);
+std::string stan_readme_section(bool comparison);
 
 // Write stan/<id>/{model.stan, data.json, priors.txt} for each model, appending
 // the paths to `files`, and remove the files of stan/m<k>/ folders that an

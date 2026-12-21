@@ -51,7 +51,9 @@ struct ExportROptions
 	// random slopes, which Model::variable_info does not cover.
 	std::map<String, String> reference_levels;
 
-	// Write phonometrica_estimates.csv and end fit.R with the comparison block.
+	// Write phonometrica_estimates.csv and end fit.R with the comparison block;
+	// for Bayesian models, write bayesian_estimates.csv and compare in
+	// fit_bayes.R (without it, fit_bayes.R prints Stan's own summaries).
 	bool include_comparison = true;
 };
 

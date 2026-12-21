@@ -19,7 +19,7 @@ run it alone, under a memory cap. Exports go to `out/` (git-ignored, recreated o
 |---|---|
 | `test_export_r.phon` | Fits one model per case and exports it to `out/<case>/`, including formulas without an intercept or without their lower-order terms (factors are coded as in R). Exports Bayesian Gaussian fixed-effects models to Stan (`bayes_*`: files written, priors stated, structures not covered yet refused with their reason, frequentist files unchanged by a Bayesian model in the same export), and checks that a rank-deficient formula is refused by `fit()`. |
 | `check_export.R` | Runs one `fit.R` as a user would and fails unless every comparison row, for every model, is `ok` (or `flat`, an unidentified GAM smoothing parameter) and every R fit converged. |
-| `check_export_bayes.R` | Runs every `fit_bayes.R` as a user would (chains in sequence) and fails unless the design check passed, no transition diverged, at most 1% of the transitions reached the maximum tree depth, R-hat ≤ 1.01 and Stan agrees with Phonometrica within Monte Carlo error (4 MCSE + 0.01 posterior SD on the mean, SD and quantiles; Phonometrica's Gaussian fixed-effects posterior is exact). Then two mutations on copies of exports: a shifted column of `X` must fail the design check, a prior SD divided by 10 on ten observations must fail the comparison. |
+| `check_export_bayes.R` | Runs every `fit_bayes.R` as a user would (chains in sequence) and fails unless the design check passed, no transition diverged, at most 1% of the transitions reached the maximum tree depth, R-hat ≤ 1.01 and Stan agrees with Phonometrica within Monte Carlo error (4 MCSE + 0.01 posterior SD on the mean, SD and quantiles; Phonometrica's Gaussian fixed-effects posterior is exact). Then two mutations on copies of exports: a shifted column of `X` must fail the design check, a prior SD divided by 10 on ten observations must fail the comparison. Last, `bayes_no_comparison` must run with a passed design check, print Stan's summary table and write no `bayesian_comparison.csv`. `Rscript check_export_bayes.R out <export> ...` checks only the exports named (`mutations` for the two mutations). |
 | `run_export_r.sh` | Runs the Phonometrica and R halves; with `--bayes`, the Stan half too. |
 
 The tolerances are the generated script's own, so the test validates the very
@@ -85,3 +85,6 @@ Cases that are there on purpose, because nothing else would catch them:
   the base of the prior mutation): Bayesian Gaussian fixed-effects models, the exact case of the
   Stan export. `bayes_mixed_folder` has a frequentist model, a supported Bayesian model and one
   with a random intercept, which is listed with its reason.
+- `bayes_no_comparison` (option `comparison` false: no `bayesian_estimates.csv`, `fit_bayes.R` prints
+  Stan's own summaries) and `bayes_stale` (the same export written over one with the comparison:
+  `bayesian_estimates.csv` and `bayesian_comparison.csv` must go).

@@ -1843,7 +1843,7 @@ std::string make_readme(const Export &ex, const ExportROptions &opts)
 		if (opts.include_comparison)
 			out += "  phonometrica_estimates.csv  Phonometrica's estimates, read by fit.R\n";
 	}
-	if (bayes) out += stan_readme_files();
+	if (bayes) out += stan_readme_files(opts.include_comparison);
 	out += "  README.txt                  this file\n\n";
 
 	if (freq)
@@ -1859,7 +1859,7 @@ std::string make_readme(const Export &ex, const ExportROptions &opts)
 		out += "Each model has its own block in fit.R, which you can copy and run on its own after\n";
 		out += "the \"Data\" section.\n\n";
 	}
-	if (bayes) out += stan_readme_section();
+	if (bayes) out += stan_readme_section(opts.include_comparison);
 
 	const std::string script = freq ? "fit.R" : "fit_bayes.R";
 	out += "About the data\n--------------\n\n";
@@ -2087,7 +2087,7 @@ ExportRResult export_to_r(const std::vector<ExportRModel> &models, const DataTab
 	if (bayes)
 	{
 		fit_bayes = make_fit_bayes_r(bex, stan_list, options);
-		bayes_estimates = make_bayesian_estimates_csv(bex, stan_list);
+		if (options.include_comparison) bayes_estimates = make_bayesian_estimates_csv(bex, stan_list);
 	}
 
 	if (filesystem::exists(dest_dir) && !filesystem::is_directory(dest_dir))
@@ -2134,15 +2134,13 @@ ExportRResult export_to_r(const std::vector<ExportRModel> &models, const DataTab
 	// describes other models, or the same models fitted earlier.
 	remove_stale("bayesian_comparison.csv");
 	if (bayes)
-	{
 		write_one("fit_bayes.R", fit_bayes);
-		write_one("bayesian_estimates.csv", bayes_estimates);
-	}
 	else
-	{
 		remove_stale("fit_bayes.R");
+	if (bayes && options.include_comparison)
+		write_one("bayesian_estimates.csv", bayes_estimates);
+	else
 		remove_stale("bayesian_estimates.csv");
-	}
 	write_stan_files(dest_dir, bex.ids, stan_list, result.files);
 	return result;
 }

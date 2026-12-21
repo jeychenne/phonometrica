@@ -1453,11 +1453,14 @@ void DataTable::initialize(Runtime &rt)
 	// ── export_r() ──────────────────────────────────────────────────────
 	//
 	// export_r(models, data, dir [, options]) -> String: write the "Export to R"
-	// folder (data.csv, fit.R, phonometrica_estimates.csv, README.txt) and
+	// folder (data.csv, fit.R, phonometrica_estimates.csv, README.txt; for
+	// Bayesian models fit_bayes.R, stan/ and bayesian_estimates.csv) and
 	// return its path. `models` is a Model or a List of Models; a model in a
 	// list that cannot be exported is left out with a note on the output (a
 	// single Model raises instead). Options: "comparison" (Boolean, default
-	// true), "reference_levels" (the table passed to fit(); needed only for
+	// true: Phonometrica's estimates and the comparison blocks of fit.R and
+	// fit_bayes.R; false leaves them out, and fit_bayes.R then prints Stan's
+	// own summaries), "reference_levels" (the table passed to fit(); needed only for
 	// categorical variables that appear solely as random slopes) and
 	// "analysis" (String, shown in the script header).
 	// r_export_blocker(model) -> String: "" if the model can be exported,

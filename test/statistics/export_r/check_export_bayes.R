@@ -1,7 +1,10 @@
 # =====================================================================
 # check_export_bayes.R -- Stan half of the "Export to R" self-test.
 #
-#     Rscript check_export_bayes.R [out-folder]
+#     Rscript check_export_bayes.R [out-folder [export ...]]
+#
+# With export names after the folder, only those exports are checked (and
+# the mutations only if "mutations" is among them).
 #
 # Run by run_export_r.sh --bayes (after test_export_r.phon has written
 # out/), or by hand on an existing out/ folder. Compiles Stan programs:
@@ -25,6 +28,9 @@
 #      - the prior SD of a slope divided by 10 on ten observations with
 #        weakly informative priors: the design check passes, and the
 #        comparison must fail the tolerances above.
+# 3. The export without the comparison (bayes_no_comparison): fit_bayes.R
+#    must exit with status 0, pass its design check, print Stan's summary
+#    table and write no bayesian_comparison.csv.
 # =====================================================================
 
 args <- commandArgs(trailingOnly = TRUE)
@@ -33,6 +39,8 @@ here <- local({
     if (length(f) == 1) dirname(normalizePath(f)) else getwd()
 })
 out_dir <- normalizePath(if (length(args) >= 1) args[[1]] else file.path(here, "out"))
+only <- if (length(args) >= 2) args[-1] else NULL
+selected <- function(name) is.null(only) || name %in% only
 for (p in c("rstan", "posterior", "jsonlite"))
     if (!requireNamespace(p, quietly = TRUE)) stop("check_export_bayes.R needs the R package ", p)
 
@@ -54,7 +62,8 @@ run_fit_bayes <- function(dir) {
          secs = proc.time()[["elapsed"]] - t0,
          cmp = if (file.exists("bayesian_comparison.csv"))
                    read.csv("bayesian_comparison.csv", check.names = FALSE, fileEncoding = "UTF-8") else NULL,
-         n_models = length(unique(read.csv("bayesian_estimates.csv", colClasses = "character")$model)))
+         n_models = if (file.exists("bayesian_estimates.csv"))
+                        length(unique(read.csv("bayesian_estimates.csv", colClasses = "character")$model)) else NA)
 }
 
 # The rows of a comparison table outside the Monte Carlo tolerances, with the
@@ -88,8 +97,9 @@ fail <- function(tag, msg) {
 
 t_start <- proc.time()[["elapsed"]]
 dirs <- list.dirs(out_dir, recursive = FALSE)
-dirs <- dirs[file.exists(file.path(dirs, "fit_bayes.R")) & !grepl("^mutation_", basename(dirs))]
-if (length(dirs) == 0) stop("no exported folder with fit_bayes.R in ", out_dir)
+dirs <- dirs[file.exists(file.path(dirs, "fit_bayes.R")) & file.exists(file.path(dirs, "bayesian_estimates.csv")) &
+             !grepl("^mutation_", basename(dirs)) & vapply(basename(dirs), selected, logical(1))]
+if (length(dirs) == 0 && is.null(only)) stop("no exported folder with fit_bayes.R in ", out_dir)
 
 # ── 1. Every export ──────────────────────────────────────────────────
 cat("== Stan: run each generated fit_bayes.R and compare\n")
@@ -140,6 +150,7 @@ mutate <- function(from, to, edit) {
     dst
 }
 
+if (selected("mutations")) {
 cat("\n== Mutations\n")
 if (dir.exists(file.path(out_dir, "bayes_default"))) {
     # Column 3 of X (the indicator of f[c]) shifted down by one row.
@@ -176,6 +187,30 @@ if (dir.exists(file.path(out_dir, "bayes_small"))) {
         if (!is.null(r$cmp)) show(r$cmp)
     }
 } else fail("mutation_prior_sd", "no bayes_small export")
+}
+
+# ── 3. Without the comparison ────────────────────────────────────────
+if (selected("bayes_no_comparison")) {
+    cat("\n== Export without the comparison\n")
+    dir <- file.path(out_dir, "bayes_no_comparison")
+    if (!dir.exists(dir)) {
+        fail("bayes_no_comparison", "no such export")
+    } else {
+        r <- run_fit_bayes(dir)
+        line <- grep("^Design check:", r$out, value = TRUE)
+        table_head <- grep("^ *parameter +mean +sd +lower +upper +Rhat +ESS.bulk +ESS.tail", r$out)
+        bad <- character(0)
+        if (r$status != 0) bad <- c(bad, sprintf("exit status %d", r$status))
+        if (length(line) != 1 || !grepl("^Design check: passed", line)) bad <- c(bad, "design check not passed")
+        if (file.exists(file.path(dir, "bayesian_comparison.csv"))) bad <- c(bad, "bayesian_comparison.csv written")
+        if (length(table_head) != 1) bad <- c(bad, "no table of Stan's summaries in the output")
+        if (length(bad) > 0) fail("bayes_no_comparison", paste(bad, collapse = "; "))
+        else {
+            cat(sprintf("ok   %-28s %s; no bayesian_comparison.csv; %.0f s\n", "bayes_no_comparison", line, r$secs))
+            cat(r$out[table_head:(table_head + 5)], sep = "\n")
+        }
+    }
+}
 
 cat(sprintf("\nStan export check: %d failure(s), %.0f s\n", failures, proc.time()[["elapsed"]] - t_start))
 quit(save = "no", status = if (failures > 0) 1L else 0L)

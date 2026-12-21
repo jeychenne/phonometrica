@@ -449,6 +449,45 @@ expect_in_file("bayes_offset", "stan/m1/model.stan", "sigma ~ normal(0, sigma_sc
 var g10 = load(data_path("fixed_posterior/gauss_n10.tsv"))
 export_bayes("bayes_small", fit("y ~ x + z", g10, "gaussian", Prior()), g10)
 
+# Without the comparison (option "comparison" false): no bayesian_estimates.csv,
+# and fit_bayes.R prints Stan's own summaries without reading it.
+var no_cmp = fit("y ~ f + year", lev, "gaussian", Prior())
+try
+    export_r(no_cmp, lev, join_path(OUT, "bayes_no_comparison"), {"comparison": false})
+    record_pass()
+catch e
+    record_fail("bayes_no_comparison: export_r() raised: " & e.message)
+end
+expect_file("bayes_no_comparison", "fit_bayes.R", true)
+expect_file("bayes_no_comparison", "stan/m1/model.stan", true)
+expect_file("bayes_no_comparison", "stan/m1/data.json", true)
+expect_file("bayes_no_comparison", "stan/m1/priors.txt", true)
+expect_file("bayes_no_comparison", "bayesian_estimates.csv", false)
+expect_not_in_file("bayes_no_comparison", "fit_bayes.R", "bayesian_estimates.csv")
+expect_not_in_file("bayes_no_comparison", "fit_bayes.R", "bayesian_comparison.csv")
+expect_in_file("bayes_no_comparison", "fit_bayes.R", "stan_summary <- do.call(rbind, unname(.results))")
+expect_in_file("bayes_no_comparison", "fit_bayes.R", "params = c(\"Intercept\", \"f[b]\", \"f[c]\", \"year\", \"sd(residual)\")")
+expect_not_in_file("bayes_no_comparison", "README.txt", "bayesian_estimates.csv")
+expect_not_in_file("bayes_no_comparison", "README.txt", "SD_S")
+expect_in_file("bayes_no_comparison", "README.txt", "without the comparison with Phonometrica's estimates")
+
+# The option turned off on a folder that holds an export with the comparison:
+# the files of the comparison go.
+try
+    export_r(no_cmp, lev, join_path(OUT, "bayes_stale"))
+    var stale = File(export_path("bayes_stale", "bayesian_comparison.csv"), "w")
+    write(stale, "left by an earlier run of fit_bayes.R\n")
+    close(stale)
+    export_r(no_cmp, lev, join_path(OUT, "bayes_stale"), {"comparison": false})
+    record_pass()
+catch e
+    record_fail("bayes_stale: export_r() raised: " & e.message)
+end
+expect_file("bayes_stale", "bayesian_estimates.csv", false)
+expect_file("bayes_stale", "bayesian_comparison.csv", false)
+expect_file("bayes_stale", "fit_bayes.R", true)
+expect_not_in_file("bayes_stale", "fit_bayes.R", "bayesian_estimates.csv")
+
 # The structures not covered yet are refused, with their reason.
 var bg10 = load(data_path("fixed_posterior/beta_g10.tsv"))
 expect_blocked("bayesian_random_intercept", fit("y ~ x + (1 | g)", bg10, "gaussian", Prior()), bg10, "random effects")
