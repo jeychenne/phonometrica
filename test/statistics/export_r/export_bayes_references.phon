@@ -1,0 +1,86 @@
+# =====================================================================
+# export_bayes_references.phon — exports for the long half of the Stan
+# check (check_export_bayes.R with the argument "long").
+#
+# Fits, with the data and default priors of the Bayesian suite
+# (test/statistics/bayesian/test_<family>.phon, test_real_schwa.phon),
+# every model of the brms references whose random terms each have one
+# column, and exports each to out/bayes_refmix_<family>_<model>/:
+#   - M2 and M4 of reference_<family>.json for the Gaussian, binomial,
+#     Poisson, negative binomial and beta families ((1|g), and crossed
+#     intercepts);
+#   - M2 and M5 of reference_student.json;
+#   - M1, M2 and M4 of reference_real_schwa.json (M1 has no random
+#     effects: the step-2 exports did not cover it).
+# Out of scope (a random term with two columns or more): M3 and M5 of the
+# five families, M3 and M4 of the Student t, M3 and M5 of real_schwa.
+#
+# check_export_bayes.R runs the exported fit_bayes.R and compares Stan's
+# posterior with the reference. The datasets have thousands of rows, so
+# Stan takes long: run by hand, under a memory cap, with
+#     run_export_r.sh --bayes --long path/to/phon_stats
+# =====================================================================
+
+import stat_assert
+
+var OUT = join_path(get_directory(get_script_path()), "out")
+
+function export_ref(tag as String, model as Object, data as Object)
+    var blocker = r_export_blocker(model)
+    if blocker != "" then
+        record_fail(tag & ": unexpectedly blocked: " & blocker)
+        return
+    end
+    try
+        export_r(model, data, join_path(OUT, tag))
+        record_pass()
+    catch e
+        record_fail(tag & ": export_r() raised: " & e.message)
+    end
+end
+
+start_section("EXPORT TO STAN: BRMS REFERENCES WITH RANDOM INTERCEPTS")
+
+var gauss = load(resolve_data_path("inst_eval.csv"))
+export_ref("bayes_refmix_gaussian_M2", fit("y ~ studage + lectage + service + (1|s)", gauss, Prior()), gauss)
+export_ref("bayes_refmix_gaussian_M4", fit("y ~ studage + lectage + service + (1|s) + (1|d)", gauss, Prior()), gauss)
+
+var bin = load(resolve_data_path("binomial_schwa.csv"))
+export_ref("bayes_refmix_binomial_M2", fit("realized ~ position + style + (1|speaker)", bin, "binomial", Prior()), bin)
+export_ref("bayes_refmix_binomial_M4", fit("realized ~ position + style + (1|speaker) + (1|word)", bin, "binomial", Prior()), bin)
+
+var pois = load(resolve_data_path("poisson_disfluency.csv"))
+export_ref("bayes_refmix_poisson_M2", fit("count ~ task + age + (1|speaker)", pois, "poisson", Prior()), pois)
+export_ref("bayes_refmix_poisson_M4", fit("count ~ task + age + (1|speaker) + (1|word)", pois, "poisson", Prior()), pois)
+
+var nb = load(resolve_data_path("negbin_counts.csv"))
+export_ref("bayes_refmix_negbin_M2", fit("count ~ condition + context + (1|subject)", nb, "negbin", Prior()), nb)
+export_ref("bayes_refmix_negbin_M4", fit("count ~ condition + context + (1|subject) + (1|item)", nb, "negbin", Prior()), nb)
+
+var be = load(resolve_data_path("beta_accuracy.csv"))
+export_ref("bayes_refmix_beta_M2", fit("accuracy ~ difficulty + domain + (1|subject)", be, "beta", Prior()), be)
+export_ref("bayes_refmix_beta_M4", fit("accuracy ~ difficulty + domain + (1|subject) + (1|item)", be, "beta", Prior()), be)
+
+var stu = load(resolve_data_path("monophtongues.csv"))
+export_ref("bayes_refmix_student_M2", fit("E1 ~ Voyelle * Condition + Sexe * Age + (1|Sujet) + (1|Mot)", stu, "student", Prior()), stu)
+export_ref("bayes_refmix_student_M5", fit("E2 ~ Voyelle * Condition + Sexe + Age + (1|Sujet)", stu, "student", Prior()), stu)
+
+# The real schwa corpus, its response recoded as in test_real_schwa.phon
+# (present = 1, absent and uncertain = 0).
+var schwa = load(resolve_data_path("schwa_eychenne2019.csv"))
+var schwa_col = get_column(schwa, "schwa")
+var schwa01 = ones(len(schwa_col))
+for i = 1 to len(schwa_col) do
+    if schwa_col[i] == "present" then
+        schwa01[i] = 1
+    else
+        schwa01[i] = 0
+    end
+end
+add_column(schwa, schwa01, "schwa01")
+export_ref("bayes_refmix_real_schwa_M1", fit("schwa01 ~ dialect * gender + task", schwa, "binomial", Prior()), schwa)
+export_ref("bayes_refmix_real_schwa_M2", fit("schwa01 ~ dialect + gender + task + (1|subject)", schwa, "binomial", Prior()), schwa)
+export_ref("bayes_refmix_real_schwa_M4", fit("schwa01 ~ dialect + gender + task + (1|subject) + (1|word)", schwa, "binomial", Prior()), schwa)
+
+end_section()
+report()
