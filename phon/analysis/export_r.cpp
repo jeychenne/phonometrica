@@ -60,6 +60,8 @@
 #include <vector>
 
 #include <phon/analysis/export_r.hpp>
+#include <phon/analysis/export_r_internal.hpp>
+#include <phon/analysis/export_stan.hpp>
 #include <phon/analysis/predict.hpp>
 #include <phon/utils/atomic_file.hpp>
 #include <phon/utils/file_system.hpp>
@@ -67,7 +69,8 @@
 
 namespace phonometrica::stats {
 
-namespace {
+// Shared with export_stan.cpp through export_r_internal.hpp, which defines the structures (Plan, Export, ...).
+namespace export_detail {
 
 // ─────────────────────────────────────────────────────────────────────
 // Small string helpers. Everything is assembled in std::string and only
@@ -230,15 +233,6 @@ std::vector<std::string> split_group(const String &group, bool synthetic)
 // Family dispatch
 // ─────────────────────────────────────────────────────────────────────
 
-struct FamilySpec
-{
-	const char *family;      // Phonometrica family
-	const char *link;        // the only link the engine uses for it
-	const char *glmmtmb;     // glmmTMB family constructor
-	const char *glm;         // stats::glm family, or nullptr if fixed-effects fits go through glmmTMB too
-	const char *mgcv;        // mgcv::gam family, for models with smooth terms
-};
-
 const FamilySpec *find_family(const String &family)
 {
 	static const FamilySpec specs[] = {
@@ -254,7 +248,6 @@ const FamilySpec *find_family(const String &family)
 	return nullptr;
 }
 
-enum class Engine { Lm, Glm, GlmmTMB, Gam };
 
 Engine choose_engine(const Model &m)
 {
@@ -274,21 +267,6 @@ Engine choose_engine(const Model &m)
 // ─────────────────────────────────────────────────────────────────────
 // Variables of the model frame
 // ─────────────────────────────────────────────────────────────────────
-
-struct VarDesc
-{
-	std::string name;
-	std::string rname;                 // how R refers to it in the formula (backticked or aliased)
-	std::string alias;                 // syntactic alias column, if any (see make_plan)
-	intptr_t col = -1;
-	bool numeric = true;
-	std::vector<std::string> levels;   // categorical only, reference first
-	bool predictor = false;            // used in the fixed part or as a random slope
-	bool grouping = false;             // a (component of a) random-effects grouping factor
-	bool response = false;
-	bool offset = false;
-	bool ar = false;                   // an AR(1) series column (start, series id or time)
-};
 
 intptr_t find_column(const DataTable &data, const std::string &name)
 {
@@ -333,12 +311,6 @@ void describe(VarDesc &v, const DataTable &data, const std::vector<intptr_t> &ro
 // Design-term enumeration (the source of both naming schemes)
 // ─────────────────────────────────────────────────────────────────────
 
-struct NamedColumn
-{
-	std::string phon;  // "vowel[e]:sex[m]"
-	std::string r;     // "vowele:sexm" (with backticks where R puts them)
-};
-
 // Columns of one term, in the engine's order (build_interaction: the first
 // component varies slowest). `full_rank` mirrors expand_variable's flag.
 // The columns of one term; full[i] says whether factor i is coded by one
@@ -374,57 +346,6 @@ std::vector<NamedColumn> term_columns(const std::vector<const VarDesc *> &vars, 
 // ─────────────────────────────────────────────────────────────────────
 // Everything the writers need, resolved and cross-checked once.
 // ─────────────────────────────────────────────────────────────────────
-
-// One smooth of a GAM, as mgcv counts them: one per s() term, or one per level
-// of the by-variable for a by-factor smooth (the order of Model::smooth_terms
-// and Model::smooth_log_lambda).
-struct SmoothDesc
-{
-	std::string phon;  // "s(duration):vowel[a]"
-	std::string r;     // mgcv's label, "s(duration):vowela"
-	std::string phon_variable;  // Model::SmoothResult::variable: "duration:a" for a by-level
-};
-
-struct Plan
-{
-	const Model *model = nullptr;
-	Formula formula;
-	Formula r_formula;                              // `formula` with aliased variables renamed
-	const FamilySpec *fam = nullptr;
-	Engine engine = Engine::Lm;
-	std::vector<VarDesc> vars;                      // model-frame columns, in output order
-	std::vector<NamedColumn> fixed;                 // fixed-effect coefficients
-	std::vector<std::vector<NamedColumn>> re_terms; // per random-effects group
-	std::vector<std::string> re_labels;             // "speaker", "school:class"
-	std::vector<SmoothDesc> smooths;                // GAMs only
-	// Difference smooths (y ~ g + s(x) + s(x, by=g)): the by-factor, the name
-	// of its ordered copy in R and that copy's levels (reference level first).
-	struct OrderedBy { std::string by, rname; std::vector<std::string> levels; };
-	std::vector<OrderedBy> ordered_by;
-	// Thin plate random smooths s(x, g, bs=fs, m=1) whose covariate has more
-	// than 2,000 distinct values: Phonometrica built their basis on 2,000 of
-	// them (thin_plate_knots), which fit.R passes to mgcv as knots, read from
-	// a file. When another smooth of the model uses the same variable (whose
-	// own basis must not receive these knots), the random smooth uses a copy
-	// of the column, `rname`.
-	struct TpKnots { std::string var, rname; bool copy = false; std::vector<double> knots; };
-	std::vector<TpKnots> tp_knots;
-	bool student_scaled = false;
-
-	const TpKnots *tp_knots_of(const std::string &var) const
-	{
-		for (auto &t : tp_knots)
-			if (t.var == var) return &t;
-		return nullptr;
-	}
-
-	const VarDesc *var(const std::string &name) const
-	{
-		for (auto &v : vars)
-			if (v.name == name) return &v;
-		return nullptr;
-	}
-};
 
 VarDesc &add_var(std::vector<VarDesc> &vars, const DataTable &data, const std::string &name)
 {
@@ -839,45 +760,6 @@ std::string method_label(const Model &m)
 
 // ── Analysis-wide columns ────────────────────────────────────────────
 
-// A column of data.csv: the union of what the exported models need.
-struct Column
-{
-	std::string name;
-	intptr_t col = -1;
-	bool any_numeric = false;       // numeric in at least one model
-	bool any_categorical = false;   // categorical (or grouping) in at least one model
-	std::vector<std::string> levels;
-	std::string alias;              // syntactic copy for glmmTMB random slopes
-
-	bool text() const { return any_categorical; }
-	bool mixed() const { return any_numeric && any_categorical; }
-};
-
-struct Export
-{
-	std::vector<Plan> plans;
-	std::vector<std::string> ids;      // "m3": the model's position in the analysis
-	std::vector<std::string> labels;   // display labels
-	std::vector<Column> columns;
-	std::vector<intptr_t> rows;        // union of the models' rows, sorted
-	std::vector<std::pair<std::string, std::string>> skipped;  // (label, reason)
-
-	Column *column(const std::string &name)
-	{
-		for (auto &c : columns)
-			if (c.name == name) return &c;
-		return nullptr;
-	}
-	bool any_engine(Engine e) const
-	{
-		for (auto &p : plans)
-			if (p.engine == e) return true;
-		return false;
-	}
-	bool any_glmmtmb() const { return any_engine(Engine::GlmmTMB); }
-	bool any_gam() const { return any_engine(Engine::Gam); }
-};
-
 // glmmTMB (checked on 1.1.13) cannot fit a random slope whose variable has a
 // non-syntactic name: it stops with "fnames == names(mf) is not TRUE",
 // although such names work in the fixed part and as grouping factors. mgcv
@@ -1030,9 +912,9 @@ void build_columns(Export &ex, const DataTable &data, const ExportROptions &opts
 		}
 		if (complete != p.model->nobs)
 		{
-			ex.skipped.push_back({ex.labels[k], "The rows this model was fitted on no longer match the data " +
-			                                    std::string("(") + fmt_int(complete) + " complete rows for n = " +
-			                                    fmt_int(p.model->nobs) + ")." + stale_data_hint});
+			ex.skip(ex.labels[k], "The rows this model was fitted on no longer match the data " +
+			                      std::string("(") + fmt_int(complete) + " complete rows for n = " +
+			                      fmt_int(p.model->nobs) + ")." + stale_data_hint, p.model->is_bayesian());
 			ex.plans.erase(ex.plans.begin() + k);
 			ex.ids.erase(ex.ids.begin() + k);
 			ex.labels.erase(ex.labels.begin() + k);
@@ -1283,23 +1165,13 @@ std::string one_line(std::string s)
 	return s;
 }
 
-// The block of fit.R for one model.
-std::string make_model_block(const Export &ex, size_t k, const ExportROptions &opts)
+// See export_r_internal.hpp.
+std::string make_rows_block(const Export &ex, size_t k)
 {
 	const Plan &plan = ex.plans[k];
 	const Model &m = *plan.model;
-	const Formula &f = plan.formula;
-	const bool mixed = m.has_random_effects();
-	const std::string idx = ex.ids[k].substr(1);   // "3" from "m3"
-	const std::string df = "d" + idx, mod = "m" + idx;
-	const std::string resp = str(f.response);
+	const std::string df = "d" + ex.ids[k].substr(1);
 	std::string out;
-
-	const std::string title = "Model " + idx;
-	out += "\n\n" + rule(ex.labels[k] == title ? title : title + ": " + ex.labels[k]);
-	out += "# Phonometrica formula: " + str(m.formula) + "\n";
-	out += "# Family: " + str(m.family) + " (" + plan.fam->link + ")   Method: " + method_label(m) +
-	       "   n = " + fmt_int(m.nobs) + "\n\n";
 
 	// Rows: complete cases of this model's columns, as in Phonometrica.
 	std::vector<std::string> cols;
@@ -1345,6 +1217,28 @@ std::string make_model_block(const Export &ex, size_t k, const ExportROptions &o
 		}
 		out += aliases;
 	}
+	return out;
+}
+
+// The block of fit.R for one model.
+std::string make_model_block(const Export &ex, size_t k, const ExportROptions &opts)
+{
+	const Plan &plan = ex.plans[k];
+	const Model &m = *plan.model;
+	const Formula &f = plan.formula;
+	const bool mixed = m.has_random_effects();
+	const std::string idx = ex.ids[k].substr(1);   // "3" from "m3"
+	const std::string df = "d" + idx, mod = "m" + idx;
+	const std::string resp = str(f.response);
+	std::string out;
+
+	const std::string title = "Model " + idx;
+	out += "\n\n" + rule(ex.labels[k] == title ? title : title + ": " + ex.labels[k]);
+	out += "# Phonometrica formula: " + str(m.formula) + "\n";
+	out += "# Family: " + str(m.family) + " (" + plan.fam->link + ")   Method: " + method_label(m) +
+	       "   n = " + fmt_int(m.nobs) + "\n\n";
+
+	out += make_rows_block(ex, k);
 	for (auto &st : plan.formula.smooth)
 	{
 		if (st.is_factor_smooth() && st.fs_version() == "tp1")
@@ -1638,45 +1532,10 @@ std::string make_model_block(const Export &ex, size_t k, const ExportROptions &o
 	return out;
 }
 
-std::string make_fit_r(const Export &ex, const ExportROptions &opts)
+// See export_r_internal.hpp.
+std::string make_data_section(const Export &ex)
 {
 	std::string out;
-
-	// ── Header ───────────────────────────────────────────────────────
-	out += "# Generated by Phonometrica " + phon_version() + " on " + today() + "\n";
-	if (!opts.analysis_path.empty()) out += "# Analysis: " + str(opts.analysis_path) + "\n";
-	out += "#\n# Models in this script:\n";
-	for (size_t k = 0; k < ex.plans.size(); k++)
-		out += "#   " + (ex.labels[k] == "Model " + ex.ids[k].substr(1) ? ex.labels[k] : ex.ids[k].substr(1) + ". " + ex.labels[k]) +
-		       ": " + str(ex.plans[k].model->formula) + " [" +
-		       str(ex.plans[k].model->family) + ", " + engine_name(*ex.plans[k].model, ex.plans[k].engine) + "]\n";
-	if (!ex.skipped.empty())
-	{
-		out += "#\n# Not exported:\n";
-		for (auto &s : ex.skipped) out += "#   " + s.first + ": " + one_line(s.second) + "\n";
-	}
-	out += "#\n";
-	out += "# Run this script from its own folder (in RStudio: Session > Set Working Directory >\n";
-	out += "# To Source File Location), e.g. with source(\"fit.R\") or Rscript fit.R. Each model\n";
-	out += "# has its own block below, which can be copied and run on its own after the\n";
-	out += "# \"Data\" section. See README.txt for what the comparison means.\n\n";
-
-	out += "# Treatment contrasts, as in Phonometrica, whatever your .Rprofile says.\n";
-	out += "options(contrasts = c(\"contr.treatment\", \"contr.poly\"))\n";
-	if (ex.any_glmmtmb())
-	{
-		out += "library(glmmTMB)\n";
-		out += "if (packageVersion(\"glmmTMB\") < \"1.1.8\")\n";
-		out += "    warning(\"This script was generated for glmmTMB >= 1.1.8.\")\n";
-	}
-	if (ex.any_gam())
-	{
-		out += "library(mgcv)\n";
-		out += "if (packageVersion(\"mgcv\") < \"1.9\")\n";
-		out += "    warning(\"This script was generated for mgcv >= 1.9.\")\n";
-	}
-
-	// ── Data ─────────────────────────────────────────────────────────
 	out += "\n" + rule("Data");
 	out += "# Every row used by at least one model, and every column used by at least one\n";
 	out += "# model. check.names = FALSE keeps column names that are not syntactic R names, and\n";
@@ -1723,6 +1582,49 @@ std::string make_fit_r(const Export &ex, const ExportROptions &opts)
 			out += lines;
 		}
 	}
+	return out;
+}
+
+std::string make_fit_r(const Export &ex, const ExportROptions &opts)
+{
+	std::string out;
+
+	// ── Header ───────────────────────────────────────────────────────
+	out += "# Generated by Phonometrica " + phon_version() + " on " + today() + "\n";
+	if (!opts.analysis_path.empty()) out += "# Analysis: " + str(opts.analysis_path) + "\n";
+	out += "#\n# Models in this script:\n";
+	for (size_t k = 0; k < ex.plans.size(); k++)
+		out += "#   " + (ex.labels[k] == "Model " + ex.ids[k].substr(1) ? ex.labels[k] : ex.ids[k].substr(1) + ". " + ex.labels[k]) +
+		       ": " + str(ex.plans[k].model->formula) + " [" +
+		       str(ex.plans[k].model->family) + ", " + engine_name(*ex.plans[k].model, ex.plans[k].engine) + "]\n";
+	if (!ex.skipped.empty())
+	{
+		out += "#\n# Not exported:\n";
+		for (auto &s : ex.skipped) out += "#   " + s.first + ": " + one_line(s.second) + "\n";
+	}
+	out += "#\n";
+	out += "# Run this script from its own folder (in RStudio: Session > Set Working Directory >\n";
+	out += "# To Source File Location), e.g. with source(\"fit.R\") or Rscript fit.R. Each model\n";
+	out += "# has its own block below, which can be copied and run on its own after the\n";
+	out += "# \"Data\" section. See README.txt for what the comparison means.\n\n";
+
+	out += "# Treatment contrasts, as in Phonometrica, whatever your .Rprofile says.\n";
+	out += "options(contrasts = c(\"contr.treatment\", \"contr.poly\"))\n";
+	if (ex.any_glmmtmb())
+	{
+		out += "library(glmmTMB)\n";
+		out += "if (packageVersion(\"glmmTMB\") < \"1.1.8\")\n";
+		out += "    warning(\"This script was generated for glmmTMB >= 1.1.8.\")\n";
+	}
+	if (ex.any_gam())
+	{
+		out += "library(mgcv)\n";
+		out += "if (packageVersion(\"mgcv\") < \"1.9\")\n";
+		out += "    warning(\"This script was generated for mgcv >= 1.9.\")\n";
+	}
+
+	// ── Data ─────────────────────────────────────────────────────────
+	out += make_data_section(ex);
 
 	if (opts.include_comparison)
 	{
@@ -1909,8 +1811,12 @@ std::string make_readme(const Export &ex, const ExportROptions &opts)
 		const Model &m = *ex.plans[k].model;
 		out += "  " + ex.ids[k].substr(1) + ". " + ex.labels[k] + "\n";
 		out += "     " + str(m.formula) + "\n";
-		out += "     " + str(m.family) + " (" + ex.plans[k].fam->link + "), " + method_label(m) + ", n = " +
-		       fmt_int(m.nobs) + ", fitted in R with " + engine_name(*ex.plans[k].model, ex.plans[k].engine) + "\n";
+		if (m.is_bayesian())
+			out += "     " + str(m.family) + " (" + ex.plans[k].fam->link + "), Bayesian, n = " + fmt_int(m.nobs) +
+			       ", refitted with Stan in fit_bayes.R\n";
+		else
+			out += "     " + str(m.family) + " (" + ex.plans[k].fam->link + "), " + method_label(m) + ", n = " +
+			       fmt_int(m.nobs) + ", fitted in R with " + engine_name(*ex.plans[k].model, ex.plans[k].engine) + "\n";
 	}
 	if (!ex.skipped.empty())
 	{
@@ -1919,38 +1825,57 @@ std::string make_readme(const Export &ex, const ExportROptions &opts)
 	}
 	out += "\n";
 
+	// The frequentist models (fit.R) and the Bayesian ones (fit_bayes.R).
+	const bool freq = ex.any_frequentist(), bayes = ex.any_bayesian();
+	bool freq_glmmtmb = false, freq_gam = false;
+	for (size_t k = 0; k < ex.plans.size(); k++)
+	{
+		if (ex.is_bayesian(k)) continue;
+		freq_glmmtmb = freq_glmmtmb || ex.plans[k].engine == Engine::GlmmTMB;
+		freq_gam = freq_gam || ex.plans[k].engine == Engine::Gam;
+	}
+
 	out += "Files\n-----\n\n";
 	out += "  data.csv                    the data the models were fitted on\n";
-	out += "  fit.R                       fits the same models in R\n";
-	if (opts.include_comparison)
-		out += "  phonometrica_estimates.csv  Phonometrica's estimates, read by fit.R\n";
+	if (freq)
+	{
+		out += "  fit.R                       fits the same models in R\n";
+		if (opts.include_comparison)
+			out += "  phonometrica_estimates.csv  Phonometrica's estimates, read by fit.R\n";
+	}
+	if (bayes) out += stan_readme_files();
 	out += "  README.txt                  this file\n\n";
 
-	out += "How to run\n----------\n\n";
-	out += "Open fit.R in RStudio and use \"Source\", or run from a terminal in this folder:\n\n";
-	out += "    Rscript fit.R\n\n";
-	out += "The script must run with this folder as its working directory.\n";
-	if (ex.any_glmmtmb())
-		out += "It needs the glmmTMB package (install.packages(\"glmmTMB\")), version 1.1.8 or later.\n";
-	if (ex.any_gam())
-		out += "It needs the mgcv package (installed with R), version 1.9 or later.\n";
-	out += "Each model has its own block in fit.R, which you can copy and run on its own after\n";
-	out += "the \"Data\" section.\n\n";
+	if (freq)
+	{
+		out += "How to run\n----------\n\n";
+		out += "Open fit.R in RStudio and use \"Source\", or run from a terminal in this folder:\n\n";
+		out += "    Rscript fit.R\n\n";
+		out += "The script must run with this folder as its working directory.\n";
+		if (freq_glmmtmb)
+			out += "It needs the glmmTMB package (install.packages(\"glmmTMB\")), version 1.1.8 or later.\n";
+		if (freq_gam)
+			out += "It needs the mgcv package (installed with R), version 1.9 or later.\n";
+		out += "Each model has its own block in fit.R, which you can copy and run on its own after\n";
+		out += "the \"Data\" section.\n\n";
+	}
+	if (bayes) out += stan_readme_section();
 
+	const std::string script = freq ? "fit.R" : "fit_bayes.R";
 	out += "About the data\n--------------\n\n";
 	out += "data.csv holds every row used by at least one model and every column used by at\n";
-	out += "least one model. Each block of fit.R selects its model's rows the way Phonometrica\n";
+	out += "least one model. Each block of " + script + " selects its model's rows the way Phonometrica\n";
 	out += "did -- the rows with no missing value in that model's columns -- and checks that it\n";
 	out += "finds exactly as many as Phonometrica used.\n\n";
 	out += "Phonometrica fits models on the whole table, ignoring any filter applied in the\n";
 	out += "table view: filtering is a display matter, and a filtered table is turned into a\n";
 	out += "separate dataset with Subset.\n\n";
-	out += "Categorical variables are given their levels explicitly in fit.R, with\n";
+	out += "Categorical variables are given their levels explicitly in " + script + ", with\n";
 	out += "Phonometrica's reference level first, so that coefficients have the same meaning in\n";
 	out += "both programs.\n\n";
 
 	bool student = false;
-	for (auto &p : ex.plans) student = student || p.student_scaled;
+	for (size_t k = 0; k < ex.plans.size(); k++) student = student || (!ex.is_bayesian(k) && ex.plans[k].student_scaled);
 	if (student)
 	{
 		out += "About Student t fits\n--------------------\n\n";
@@ -1960,7 +1885,7 @@ std::string make_readme(const Export &ex, const ExportROptions &opts)
 		out += "so this is exact; nu is unchanged by the transform.\n\n";
 	}
 
-	if (ex.any_gam())
+	if (freq_gam)
 	{
 		out += "About GAMs\n----------\n\n";
 		out += "Models with smooth terms are fitted with mgcv::gam(). Each smooth is written with\n";
@@ -2004,7 +1929,7 @@ std::string make_readme(const Export &ex, const ExportROptions &opts)
 		out += "gam(), from phonometrica_estimates.csv) and compare the criterion, m$gcv.ubre.\n\n";
 	}
 
-	if (opts.include_comparison)
+	if (freq && opts.include_comparison)
 	{
 		out += "Reading the comparison\n----------------------\n\n";
 		out += "After each model, fit.R prints Phonometrica's and R's values side by side, with\n";
@@ -2020,7 +1945,9 @@ std::string make_readme(const Export &ex, const ExportROptions &opts)
 	return out;
 }
 
-} // anonymous namespace
+} // namespace export_detail
+
+using namespace export_detail;
 
 
 // =====================================================================
@@ -2029,14 +1956,17 @@ std::string make_readme(const Export &ex, const ExportROptions &opts)
 
 String r_export_blocker(const Model &model)
 {
-	if (model.is_bayesian())
-		return "Bayesian fits cannot be exported to R. Refit with frequentist estimation to export, "
-		       "or see the documentation on checking Bayesian results.";
 	auto *fam = find_family(model.family);
 	if (!fam)
 		return String::format("The '%s' family cannot be exported to R.", model.family.data());
 	if (!model.link.empty() && model.link != fam->link)
 		return String::format("Only the %s link is supported for the %s family.", fam->link, fam->family);
+	// Bayesian models go to Stan (export_stan.cpp), for the structures it covers.
+	if (model.is_bayesian())
+	{
+		String reason = stan_export_blocker(model);
+		if (!reason.empty()) return reason;
+	}
 	if (!model.has_source_rows())
 		return "This model was saved by an older version of Phonometrica that did not record which rows "
 		       "it was fitted on. Refit it to export it to R.";
@@ -2090,19 +2020,25 @@ ExportRResult export_to_r(const std::vector<ExportRModel> &models, const DataTab
                           const ExportROptions &options)
 {
 	Export ex;
+	// The Stan files of each Bayesian model, built with its plan so that a model
+	// whose numbers cannot be written is left out like any other.
+	std::map<std::string, StanModel> stan_models;   // by model id
 	for (size_t i = 0; i < models.size(); i++)
 	{
 		const auto &em = models[i];
 		std::string label = em.label.empty() ? "Model " + std::to_string(i + 1) : str(em.label);
+		const std::string id = "m" + std::to_string(i + 1);
 		try
 		{
-			ex.plans.push_back(make_plan(*em.model, data, options));
-			ex.ids.push_back("m" + std::to_string(i + 1));
+			Plan plan = make_plan(*em.model, data, options);
+			if (em.model->is_bayesian()) stan_models[id] = make_stan_model(plan, id, label);
+			ex.plans.push_back(std::move(plan));
+			ex.ids.push_back(id);
 			ex.labels.push_back(label);
 		}
 		catch (std::exception &e)
 		{
-			ex.skipped.push_back({label, e.what()});
+			ex.skip(label, e.what(), em.model->is_bayesian());
 		}
 	}
 	if (!ex.plans.empty()) build_columns(ex, data, options);
@@ -2118,13 +2054,41 @@ ExportRResult export_to_r(const std::vector<ExportRModel> &models, const DataTab
 		fail(msg.empty() ? "There is no model to export." : msg);
 	}
 
+	// fit.R and phonometrica_estimates.csv hold the frequentist models only, and
+	// fit_bayes.R the Bayesian ones: each script lists the models of its own
+	// kind that were left out. Both read the same data.csv.
+	Export fex = ex, bex = ex;
+	fex.plans.clear(); fex.ids.clear(); fex.labels.clear(); fex.skipped.clear(); fex.skipped_bayesian.clear();
+	bex.plans.clear(); bex.ids.clear(); bex.labels.clear(); bex.skipped.clear(); bex.skipped_bayesian.clear();
+	std::vector<const StanModel *> stan_list;
+	for (size_t k = 0; k < ex.plans.size(); k++)
+	{
+		Export &to = ex.is_bayesian(k) ? bex : fex;
+		to.plans.push_back(ex.plans[k]);
+		to.ids.push_back(ex.ids[k]);
+		to.labels.push_back(ex.labels[k]);
+		if (ex.is_bayesian(k)) stan_list.push_back(&stan_models.at(ex.ids[k]));
+	}
+	for (size_t j = 0; j < ex.skipped.size(); j++)
+		(ex.skipped_bayesian[j] ? bex : fex).skip(ex.skipped[j].first, ex.skipped[j].second, ex.skipped_bayesian[j]);
+	const bool freq = !fex.plans.empty(), bayes = !bex.plans.empty();
+
 	// Generate everything before touching the disk, so that a failure leaves
 	// no half-written folder behind.
 	std::string data_csv = make_data_csv(ex, data);
-	std::string fit_r = make_fit_r(ex, options);
 	std::string readme = make_readme(ex, options);
-	std::string estimates;
-	if (options.include_comparison) estimates = make_estimates_csv(ex);
+	std::string fit_r, estimates;
+	if (freq)
+	{
+		fit_r = make_fit_r(fex, options);
+		if (options.include_comparison) estimates = make_estimates_csv(fex);
+	}
+	std::string fit_bayes, bayes_estimates;
+	if (bayes)
+	{
+		fit_bayes = make_fit_bayes_r(bex, stan_list, options);
+		bayes_estimates = make_bayesian_estimates_csv(bex, stan_list);
+	}
 
 	if (filesystem::exists(dest_dir) && !filesystem::is_directory(dest_dir))
 		fail("Cannot export to " + str(dest_dir) + ": a file with this name already exists.");
@@ -2132,43 +2096,54 @@ ExportRResult export_to_r(const std::vector<ExportRModel> &models, const DataTab
 
 	result.directory = dest_dir;
 	for (auto &l : ex.labels) result.exported.append(String(l.c_str()));
+	const std::string_view dir(dest_dir.data(), dest_dir.size());
 	auto write_one = [&](const char *name, const std::string &content) {
-		String path = filesystem::join(std::string_view(dest_dir.data(), dest_dir.size()), name);
+		String path = filesystem::join(dir, name);
 		write_file(path, content);
 		result.files.append(path);
 	};
+	// A file of an earlier export into the same folder that this export does not
+	// write would no longer match the models.
+	auto remove_stale = [&](const char *name) {
+		String stale = filesystem::join(dir, name);
+		if (filesystem::exists(stale) && !filesystem::is_directory(stale)) filesystem::remove_file(stale);
+	};
 	write_one("README.txt", readme);
 	write_one("data.csv", data_csv);
-	write_one("fit.R", fit_r);
-	for (size_t k = 0; k < ex.plans.size(); k++)
+	if (freq)
+		write_one("fit.R", fit_r);
+	else
+		remove_stale("fit.R");
+	for (size_t k = 0; k < fex.plans.size(); k++)
 	{
-		for (size_t j = 0; j < ex.plans[k].tp_knots.size(); j++)
+		for (size_t j = 0; j < fex.plans[k].tp_knots.size(); j++)
 		{
 			std::string content;
-			char buf[40];
-			for (double v : ex.plans[k].tp_knots[j].knots)
-			{
-				// The shortest decimal form that reads back as the same double.
-				for (int prec = 15; prec <= 17; prec++)
-				{
-					std::snprintf(buf, sizeof buf, "%.*g", prec, v);
-					if (std::strtod(buf, nullptr) == v) break;
-				}
-				content += buf;
-				content += "\n";
-			}
-			write_one(tp_knots_file(ex.ids[k], j).c_str(), content);
+			// The shortest decimal form that reads back as the same double, whatever the locale.
+			for (double v : fex.plans[k].tp_knots[j].knots) content += fmt_num(v) + "\n";
+			write_one(tp_knots_file(fex.ids[k], j).c_str(), content);
 		}
 	}
-	if (options.include_comparison)
+	if (freq && options.include_comparison)
 		write_one("phonometrica_estimates.csv", estimates);
 	else
+		remove_stale("phonometrica_estimates.csv");
+
+	// Bayesian models: fit_bayes.R, bayesian_estimates.csv and stan/m<k>/.
+	// bayesian_comparison.csv is written by fit_bayes.R: one from an earlier run
+	// describes other models, or the same models fitted earlier.
+	remove_stale("bayesian_comparison.csv");
+	if (bayes)
 	{
-		// A stale estimates file from an earlier export would no longer match.
-		String stale = filesystem::join(std::string_view(dest_dir.data(), dest_dir.size()),
-		                                "phonometrica_estimates.csv");
-		if (filesystem::exists(stale)) filesystem::remove_file(stale);
+		write_one("fit_bayes.R", fit_bayes);
+		write_one("bayesian_estimates.csv", bayes_estimates);
 	}
+	else
+	{
+		remove_stale("fit_bayes.R");
+		remove_stale("bayesian_estimates.csv");
+	}
+	write_stan_files(dest_dir, bex.ids, stan_list, result.files);
 	return result;
 }
 

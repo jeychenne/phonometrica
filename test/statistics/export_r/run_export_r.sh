@@ -2,7 +2,7 @@
 # =====================================================================
 # run_export_r.sh -- self-test for "Export to R".
 #
-#     test/statistics/export_r/run_export_r.sh [path/to/phon_stats]
+#     test/statistics/export_r/run_export_r.sh [--bayes] [path/to/phon_stats]
 #
 # 1. Runs test_export_r.phon under the headless statistics host, which
 #    fits one model per case and exports each to out/<case>/ (and checks
@@ -10,13 +10,23 @@
 # 2. Runs every generated fit.R in R via check_export.R and fails if any
 #    estimate disagrees beyond the script's own tolerance.
 #
-# Requirements: R with glmmTMB (>= 1.1.8) and mgcv (>= 1.9). phon_stats defaults to
+# 3. With --bayes only: runs every generated fit_bayes.R via
+#    check_export_bayes.R (compiles and samples Stan programs: several
+#    minutes; run it under a memory cap, one heavy job at a time).
+#
+# Requirements: R with glmmTMB (>= 1.1.8) and mgcv (>= 1.9); for --bayes,
+# rstan (>= 2.32), posterior and jsonlite. phon_stats defaults to
 # $PHON_STATS, then to phon_stats on the PATH.
 # =====================================================================
 set -u
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 lib="$here/../lib"
+bayes=0
+if [ "${1:-}" = "--bayes" ]; then
+    bayes=1
+    shift
+fi
 phon_stats="${1:-${PHON_STATS:-phon_stats}}"
 
 if ! command -v "$phon_stats" >/dev/null 2>&1; then
@@ -47,6 +57,8 @@ failed=0
 for dir in "$here"/out/*/; do
     dir="${dir%/}"
     case "$(basename "$dir")" in blocked_*) continue ;; esac
+    # Exports of Bayesian models only have no fit.R (their half is check_export_bayes.R).
+    [ -f "$dir/fit.R" ] || continue
     n=$((n + 1))
     # R's stderr (package start-up chatter, system warnings) is shown only on failure.
     if ! Rscript "$here/check_export.R" "$dir" 2>"$log"; then
@@ -61,4 +73,11 @@ if [ "$n" -eq 0 ]; then
     exit 1
 fi
 echo "Export to R: $((n - failed)) of $n exports agree with R"
-[ "$failed" -eq 0 ]
+status=0
+[ "$failed" -eq 0 ] || status=1
+
+if [ "$bayes" -eq 1 ]; then
+    echo
+    Rscript "$here/check_export_bayes.R" "$here/out" || status=1
+fi
+exit "$status"

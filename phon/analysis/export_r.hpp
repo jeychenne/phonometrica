@@ -19,6 +19,8 @@
  * models were fitted on (data.csv), a runnable R script that fits each equivalent model (fit.R), Phonometrica's own   *
  * estimates (phonometrica_estimates.csv) and a README. When run, the script prints a side-by-side comparison of the   *
  * two programs' estimates for each model. Models that cannot be exported are listed with the reason.                  *
+ * Bayesian models go to Stan instead (fit_bayes.R, stan/m<k>/, bayesian_estimates.csv; see export_stan.hpp), for the  *
+ * structures that export covers.                                                                                      *
  *                                                                                                                     *
  * This module is Qt-free and depends only on the analysis layer and on the DataTable read surface shared by the       *
  * application and the headless statistics host (row_count, column_count, get_header, get_cell), so that phon_stats   *
@@ -71,7 +73,7 @@ struct ExportRResult
 {
 	String directory;
 	Array<String> files;                 // full paths of the files written, in write order
-	Array<String> exported;              // labels of the models in fit.R
+	Array<String> exported;              // labels of the models in fit.R or fit_bayes.R
 	std::vector<ExportRSkipped> skipped; // models left out, with the reason
 };
 

@@ -37,8 +37,18 @@
 #   - formulas without an intercept or without their lower-order terms
 #     (factors coded by R's margin rule, audit finding A2-F1).
 #
+#   - Bayesian models (Stan: fit_bayes.R, stan/m<k>/, bayesian_estimates.csv):
+#     Gaussian fixed-effects fits with the default priors (a factor and a
+#     numeric predictor far from zero), priors set by the user (on the
+#     intercept by name, on a slope and on sigma), an offset, no intercept;
+#     the refusal of the structures not covered yet; a folder with a
+#     frequentist model, a supported and an unsupported Bayesian model; and
+#     the frequentist files, unchanged by a Bayesian model in the same
+#     export. check_export_bayes.R runs the Stan half (by hand: it compiles
+#     Stan programs).
+#
 # Negative cases are checked here directly: r_export_blocker() must
-# refuse Bayesian fits, and export_r() must raise on them.
+# refuse the models it does not cover, and export_r() must raise on them.
 # =====================================================================
 
 import stat_assert
@@ -79,6 +89,65 @@ function expect_blocked(tag as String, model as Object, data as Object, fragment
         record_fail(tag & ": export_r() should have raised")
     catch e
         record_pass()
+    end
+end
+
+# A Bayesian model exported on its own: the Stan files and no fit.R.
+function export_bayes(tag as String, model as Object, data as Object)
+    var blocker = r_export_blocker(model)
+    if blocker != "" then
+        record_fail(tag & ": unexpectedly blocked: " & blocker)
+        return
+    end
+    try
+        export_r(model, data, join_path(OUT, tag))
+        record_pass()
+    catch e
+        record_fail(tag & ": export_r() raised: " & e.message)
+        return
+    end
+    for name in ["fit_bayes.R", "bayesian_estimates.csv", "data.csv", "README.txt", "stan/m1/model.stan", "stan/m1/data.json", "stan/m1/priors.txt"] do
+        expect_file(tag, name, true)
+    end
+    expect_file(tag, "fit.R", false)
+    expect_file(tag, "phonometrica_estimates.csv", false)
+end
+
+function export_path(tag as String, name as String)
+    var path = join_path(OUT, tag)
+    for part in split(name, "/") do
+        path = join_path(path, part)
+    end
+    return path
+end
+
+function expect_file(tag as String, name as String, present as Boolean)
+    if exists(export_path(tag, name)) == present then
+        record_pass()
+    elsif present then
+        record_fail(tag & ": " & name & " is missing")
+    else
+        record_fail(tag & ": " & name & " should not be there")
+    end
+end
+
+function expect_in_file(tag as String, name as String, fragment as String)
+    var path = export_path(tag, name)
+    if not exists(path) then
+        record_fail(tag & ": " & name & " is missing")
+    elsif contains(read_file(path), fragment) then
+        record_pass()
+    else
+        record_fail(tag & ": " & name & " does not contain: " & fragment)
+    end
+end
+
+function expect_not_in_file(tag as String, name as String, fragment as String)
+    var path = export_path(tag, name)
+    if exists(path) and not contains(read_file(path), fragment) then
+        record_pass()
+    else
+        record_fail(tag & ": " & name & " is missing or contains: " & fragment)
     end
 end
 
@@ -299,7 +368,7 @@ export_case("gam_ar_time_sorted", fit("y ~ vowel + s(time, by=vowel, k=10)", gar
 # rows: f2 is missing in every 7th row, so the f2 model loses those rows,
 # and the level "z" of ctx occurs only there, so it must be dropped from that
 # model's factor (droplevels) or R would build an empty dummy. The Bayesian
-# model must be left out, with a note, without stopping the export.
+# model goes to fit_bayes.R, and fit.R must still run without it.
 var multi = load(data_path("gaussian_f1.csv"))
 var f1v = get_column(multi, "f1")
 var f2 = []
@@ -333,8 +402,101 @@ catch e
     record_fail("multi_model_rows_and_skip: export_r() raised: " & e.message)
 end
 
+# ── Bayesian models (Stan) ───────────────────────────────────────────
+# Gaussian models without random effects or smooth terms. Small datasets, so
+# that the priors matter and check_export_bayes.R tests them too.
+var lev = load(data_path("fixed_posterior/levels.tsv"))
+var lev_x = get_column(lev, "x")
+var years = []
+for i = 1 to lev.nrow do
+    append(years, "{1980 + 10 * lev_x[i]}")
+end
+add_column(lev, years, "year")
+# Default priors, a factor and a numeric predictor far from zero (the intercept
+# prior is on the linear predictor at the means of the columns).
+export_bayes("bayes_default", fit("y ~ f + year", lev, "gaussian", Prior()), lev)
+# A factor interacting with that predictor: the columns f[b] and f[b]:year are
+# nearly collinear, which the QR coordinates of the Stan program must absorb
+# (check_export_bayes.R fails above 1% of transitions at the maximum tree depth).
+export_bayes("bayes_interaction", fit("y ~ f * year", lev, "gaussian", Prior()), lev)
+expect_in_file("bayes_interaction", "stan/m1/model.stan", "y ~ normal(eta_offset + Q * theta, sigma);")
+# No intercept: one coefficient per level.
+export_bayes("bayes_no_intercept", fit("y ~ 0 + f + x", lev, "gaussian", Prior()), lev)
+# Priors set by the user: on the intercept by name, on a slope, on sigma.
+var g20 = load(data_path("fixed_posterior/gauss_n20.tsv"))
+var pu = Prior()
+set_fixed(pu, "Intercept", 450, 50)
+set_fixed(pu, "x", 0, 20)
+set_residual(pu, "half_cauchy", 30)
+export_bayes("bayes_user_priors", fit("y ~ x + z", g20, "gaussian", pu), g20)
+expect_in_file("bayes_user_priors", "stan/m1/priors.txt", "Intercept ~ normal(mean = 450, sd = 50); set by the user")
+expect_in_file("bayes_user_priors", "stan/m1/priors.txt", "x ~ normal(mean = 0, sd = 20); set by the user")
+expect_in_file("bayes_user_priors", "stan/m1/priors.txt", "sd(residual) ~ half-Cauchy(scale = 30); set by the user")
+expect_in_file("bayes_user_priors", "stan/m1/model.stan", "sigma ~ cauchy(0, sigma_scale);")
+# An offset (a known part of the linear predictor), with a half-normal prior on sigma.
+var g20_z = get_column(g20, "z")
+var known = []
+for i = 1 to g20.nrow do
+    append(known, "{5 - 10 * g20_z[i]}")
+end
+add_column(g20, known, "known")
+var ph = Prior()
+set_residual(ph, "half_normal", 60)
+export_bayes("bayes_offset", fit("y ~ x + offset(known)", g20, "gaussian", ph), g20)
+expect_in_file("bayes_offset", "stan/m1/model.stan", "sigma ~ normal(0, sigma_scale);")
+# Ten observations and weakly informative default priors: check_export_bayes.R
+# changes a prior SD in a copy of this folder and expects the comparison to fail.
+var g10 = load(data_path("fixed_posterior/gauss_n10.tsv"))
+export_bayes("bayes_small", fit("y ~ x + z", g10, "gaussian", Prior()), g10)
+
+# The structures not covered yet are refused, with their reason.
+var bg10 = load(data_path("fixed_posterior/beta_g10.tsv"))
+expect_blocked("bayesian_random_intercept", fit("y ~ x + (1 | g)", bg10, "gaussian", Prior()), bg10, "random effects")
+var bin25 = load(data_path("fixed_posterior/bin_n25.tsv"))
+expect_blocked("bayesian_binomial", fit("y ~ x", bin25, "binomial", Prior()), bin25, "binomial family")
+
+# One folder with a frequentist model, a supported Bayesian model and an
+# unsupported one: the first two are written, the third is listed with its reason.
+var mix_freq = fit("y ~ f + year", lev)
+var mix_bayes = fit("y ~ f", lev, "gaussian", Prior())
+var mix_refused = fit("y ~ x + (1 | f)", lev, "gaussian", Prior())
+try
+    export_r([mix_freq, mix_bayes, mix_refused], lev, join_path(OUT, "bayes_mixed_folder"))
+    record_pass()
+catch e
+    record_fail("bayes_mixed_folder: export_r() raised: " & e.message)
+end
+expect_file("bayes_mixed_folder", "fit.R", true)
+expect_file("bayes_mixed_folder", "phonometrica_estimates.csv", true)
+expect_file("bayes_mixed_folder", "fit_bayes.R", true)
+expect_file("bayes_mixed_folder", "stan/m2/model.stan", true)
+expect_file("bayes_mixed_folder", "stan/m3", false)
+expect_in_file("bayes_mixed_folder", "README.txt", "Model 3: Bayesian models with random effects cannot be exported to Stan yet")
+expect_in_file("bayes_mixed_folder", "fit_bayes.R", "#   Model 3: Bayesian models with random effects")
+expect_not_in_file("bayes_mixed_folder", "fit.R", "Model 3")
+expect_not_in_file("bayes_mixed_folder", "fit.R", "Model 2")
+
+# The frequentist files do not change when a Bayesian model joins the export.
+var ident_freq = fit("y ~ f + year", lev)
+var ident_bayes = fit("y ~ f + year", lev, "gaussian", Prior())
+try
+    export_r([ident_freq], lev, join_path(OUT, "bayes_identity_without"))
+    export_r([ident_freq, ident_bayes], lev, join_path(OUT, "bayes_identity_with"))
+    record_pass()
+catch e
+    record_fail("bayes_identity: export_r() raised: " & e.message)
+end
+for name in ["fit.R", "phonometrica_estimates.csv", "data.csv"] do
+    var text_without = read_file(join_path(join_path(OUT, "bayes_identity_without"), name))
+    var text_with = read_file(join_path(join_path(OUT, "bayes_identity_with"), name))
+    if text_without == text_with then
+        record_pass()
+    else
+        record_fail("bayes_identity: " & name & " changes when a Bayesian model is added")
+    end
+end
+
 # ── Negative cases ───────────────────────────────────────────────────
-expect_blocked("bayesian", fit("f1 ~ vowel + gender", gf1, "gaussian", Prior()), gf1, "Bayesian")
 # Until audit finding A2-F1 was fixed, these two were refused here because
 # Phonometrica coded every factor by treatment contrasts and R did not. It
 # now codes factors as R does (margin rule), so formulas without an

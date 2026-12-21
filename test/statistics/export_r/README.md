@@ -8,16 +8,19 @@ compares inward.
 
 ```
 test/statistics/export_r/run_export_r.sh path/to/phon_stats
+test/statistics/export_r/run_export_r.sh --bayes path/to/phon_stats   # also the Stan half
 ```
 
-Requires R with glmmTMB (>= 1.1.8) and mgcv (>= 1.9). Exports go to `out/` (git-ignored, recreated
-on each run).
+Requires R with glmmTMB (>= 1.1.8) and mgcv (>= 1.9); the Stan half (`--bayes`) also needs rstan
+(>= 2.32), posterior and jsonlite, compiles a Stan program per export and takes several minutes:
+run it alone, under a memory cap. Exports go to `out/` (git-ignored, recreated on each run).
 
 | File | Role |
 |---|---|
-| `test_export_r.phon` | Fits one model per case and exports it to `out/<case>/`, including formulas without an intercept or without their lower-order terms (factors are coded as in R). Also checks that Bayesian fits are refused, and that a rank-deficient formula is refused by `fit()`. |
+| `test_export_r.phon` | Fits one model per case and exports it to `out/<case>/`, including formulas without an intercept or without their lower-order terms (factors are coded as in R). Exports Bayesian Gaussian fixed-effects models to Stan (`bayes_*`: files written, priors stated, structures not covered yet refused with their reason, frequentist files unchanged by a Bayesian model in the same export), and checks that a rank-deficient formula is refused by `fit()`. |
 | `check_export.R` | Runs one `fit.R` as a user would and fails unless every comparison row, for every model, is `ok` (or `flat`, an unidentified GAM smoothing parameter) and every R fit converged. |
-| `run_export_r.sh` | Runs both halves. |
+| `check_export_bayes.R` | Runs every `fit_bayes.R` as a user would (chains in sequence) and fails unless the design check passed, no transition diverged, at most 1% of the transitions reached the maximum tree depth, R-hat ≤ 1.01 and Stan agrees with Phonometrica within Monte Carlo error (4 MCSE + 0.01 posterior SD on the mean, SD and quantiles; Phonometrica's Gaussian fixed-effects posterior is exact). Then two mutations on copies of exports: a shifted column of `X` must fail the design check, a prior SD divided by 10 on ten observations must fail the comparison. |
+| `run_export_r.sh` | Runs the Phonometrica and R halves; with `--bayes`, the Stan half too. |
 
 The tolerances are the generated script's own, so the test validates the very
 thresholds a user sees. The fixtures are chosen to be well identified: a case
@@ -73,5 +76,12 @@ Cases that are there on purpose, because nothing else would catch them:
 - `multi_model_rows_and_skip`: several models in one export, fitted on
   different rows (a column missing in some rows), with a factor level that
   only occurs in rows one model does not use (so its block must drop it), and
-  a Bayesian model that must be left out without stopping the export, and a GAM
+  a Bayesian model that goes to `fit_bayes.R` while `fit.R` holds the others, and a GAM
   next to glmmTMB models.
+- `bayes_default` (a predictor far from zero, the year), `bayes_interaction` (`y ~ f * year`: a factor
+  column nearly collinear with its interaction, which the QR coordinates of the Stan program absorb),
+  `bayes_no_intercept`, `bayes_user_priors`
+  (priors on `Intercept` by name, on `x` and on sigma), `bayes_offset` and `bayes_small` (ten rows,
+  the base of the prior mutation): Bayesian Gaussian fixed-effects models, the exact case of the
+  Stan export. `bayes_mixed_folder` has a frequentist model, a supported Bayesian model and one
+  with a random intercept, which is listed with its reason.
