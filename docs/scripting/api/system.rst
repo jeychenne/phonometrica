@@ -134,7 +134,7 @@ Returns the personal folder of the user.
 .. function:: get_current_directory()
               set_current_directory(path as String)
 
-Read and modify the current folder, from which relative paths start.
+Read and modify the current folder, from which relative paths start. The functions that add a file to the project (:func:`load`, :func:`bind_to_sound` and ``phon.project.add_file``) are an exception: their relative paths start from the folder of the project, if it has been saved.
 
 ------------
 

@@ -6,7 +6,7 @@ Files of the project
 
 .. function:: load(path as String)
 
-Opens a file, adds it to the project if necessary, and returns it. The type of the result depends on the file: an ``Annotation``, a ``Sound``, a ``Dataset``, etc. A relative path starts from the current folder (see :func:`get_current_directory`), which is not necessarily the folder of the project, and the project stores the corresponding absolute path. An error occurs if the file does not exist.
+Opens a file, adds it to the project if necessary, and returns it. The type of the result depends on the file: an ``Annotation``, a ``Sound``, a ``Dataset``, etc. A relative path starts from the folder of the project, or from the current folder (see :func:`get_current_directory`) if the project has never been saved. The project stores the corresponding absolute path. An error occurs if the file does not exist.
 
 .. code:: phon
 

@@ -212,6 +212,23 @@ assert(contains(text, "x [Hz];y"), "T13: separator and units, got " & text)
 to_csv(ds, tmp & "/b.csv", units = false)
 assert(starts_with(read_file(tmp & "/b.csv"), "x,y"), "T13: no units")
 assert(len(list_directory(tmp, include_hidden = true)) >= len(list_directory(tmp)), "T13: list_directory option")
+
+# --- 14. Once the project is saved, relative paths start from its folder ---
+# Last section: it saves the project, which the earlier sections run without.
+create_directory(tmp & "/data")
+write_as_native(bound, tmp & "/data/rel.phon-annot")
+phon.project.save(tmp & "/rel.phon-project")
+var rel = load("data/rel.phon-annot")
+assert(rel.path == get_full_path(tmp & "/data/rel.phon-annot"), "T14: load starts from the folder of the project, got " & rel.path)
+var rel_bound = Annotation()
+bind_to_sound(rel_bound, get_current_directory() & "/test/data/vowel_f500_1500_2500.wav")
+missing_msg = ""
+try
+    bind_to_sound(rel_bound, "test/data/vowel_f500_1500_2500.wav")
+catch e
+    missing_msg = e.message
+end
+assert(contains(missing_msg, tmp), "T14: bind_to_sound no longer starts from the current folder, got: " & missing_msg)
 remove_directory(tmp, recursive = true)
 
 print("merge layers: all tests passed")

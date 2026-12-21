@@ -113,8 +113,8 @@ public:
 	String import_file(String path);
 
 	// The path of a file that a script names (load, bind_to_sound, phon.project.add_file): variables such as
-	// $PROJECT and a leading ~ are expanded, and a relative path is joined to the current folder, so that the
-	// project stores an absolute path. Throws if the file is neither in the project nor on disk: without this
+	// $PROJECT and a leading ~ are expanded, and a relative path is joined to the folder of the project (the current
+	// folder if the project has never been saved), so that the project stores an absolute path. Throws if the file is neither in the project nor on disk: without this
 	// check, the project would hold a document for a file that does not exist (a sound of duration NaN).
 	String resolve_script_path(String path, const char *function) const;
 

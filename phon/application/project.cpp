@@ -1298,10 +1298,12 @@ String Project::resolve_script_path(String path, const char *function) const
 		if (c == '/' || c == '\\') return true; // POSIX root, or a Windows root or UNC path
 		return p.size() > 2 && p.data()[1] == ':' && (p.data()[2] == '/' || p.data()[2] == '\\'); // C:\...
 	};
+	// A relative path starts from the folder of the project, so that a script finds the same files wherever the
+	// application was started; a project that has never been saved has no folder, and the current folder is used.
 	// Joined rather than made canonical (realpath would resolve symbolic links, and the same file would then have
 	// another path than the one that the file dialogs give).
 	if (!is_absolute(path))
-		path = filesystem::join(filesystem::current_directory(), path);
+		path = filesystem::join(m_directory.empty() ? filesystem::current_directory() : m_directory, path);
 	path = filesystem::nativize(path);
 
 	if (m_files.find(path) == m_files.end() && !filesystem::is_file(path))
