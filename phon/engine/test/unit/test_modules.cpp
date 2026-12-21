@@ -611,6 +611,63 @@ TEST_CASE("modules: a module that fails to compile can be imported again once fi
 	std::filesystem::remove_all(dir);
 }
 
+// A runtime error raised by the top level of an imported module must reach the host as an ordinary error with its
+// trace. The closure of that top level used to be released before the handler unwound the frames that still
+// pointed to it, so unwinding read freed memory (a segfault in the application's script runner).
+static void check_failing_top_error(const RuntimeError &e)
+{
+	CHECK(std::string(e.message.data(), static_cast<size_t>(e.message.size())).find("failing_top: top level failed") !=
+	      std::string::npos);
+	REQUIRE(!e.frames.empty());
+	CHECK(e.frames.front().file.find("failing_top.phon") != std::string::npos);
+	CHECK(e.frames.front().line == 4);
+}
+
+TEST_CASE("modules: a runtime error in an imported module's top level is reported, not a crash")
+{
+	Runtime rt;
+	rt.add_import_path(String(MODDIR.c_str()));
+	bool threw = false;
+	try { rt.do_string("import failing_top\n1"); }
+	catch (const RuntimeError &e)
+	{
+		threw = true;
+		check_failing_top_error(e);
+	}
+	CHECK(threw);
+	// The session is still usable, and the module, whose top level never completed, fails again when imported.
+	CHECK(rt.do_string("2 + 3").value().as_int() == 5);
+	bool again = false;
+	try { rt.do_string("import failing_top\n1"); }
+	catch (const RuntimeError &) { again = true; }
+	CHECK(again);
+}
+
+TEST_CASE("modules: a runtime error in a module imported by a file is reported, not a crash")
+{
+	Runtime rt; // the file imports from its own folder
+	const String path((MODDIR + "/imports_failing.phon").c_str());
+	bool threw = false;
+	try { rt.do_file(path); }
+	catch (const RuntimeError &e)
+	{
+		threw = true;
+		check_failing_top_error(e);
+	}
+	CHECK(threw);
+}
+
+TEST_CASE("modules: a failing imported module in a file run from a native can be caught by the caller")
+{
+	Runtime rt;
+	const String path((MODDIR + "/imports_failing.phon").c_str());
+	rt.add_function("run_it", [&rt, path]() -> Variant { return rt.run_file(path); });
+	// The nested run unwinds its own frames only: the caller catches the error and goes on.
+	CHECK(rt.do_string("var a = [7]\nvar msg = \"\"\n"
+	                   "try\n  run_it()\ncatch e\n  msg = e.message\nend\n"
+	                   "msg & \"/\" & a[1]").to<String>() == String("[Assertion failed] failing_top: top level failed/7"));
+}
+
 // --- unload_directory (Reload all plugins) -------------------------------------
 
 struct TempPlugin

@@ -1,0 +1,4 @@
+# Fixture: a script that imports a module whose top level fails (see failing_top.phon).
+import failing_top
+
+42

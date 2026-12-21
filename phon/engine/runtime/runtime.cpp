@@ -500,8 +500,22 @@ public:
 		return raw;
 	}
 
-	// The files of modules that were dropped because they had been edited: the Runtime retracts the
-	// methods their previous version defined before the new version runs.
+	// Forget the modules whose top level has not completed, after a run failed: the one that failed and those
+	// imported by the same chunk that did not get to run. Left in the load order, they would run before every later
+	// chunk, which would fail again on an unrelated statement. Forgotten, they are compiled and run again at their
+	// next import, and the methods that the failed top level had already defined are retracted (take_stale_paths).
+	void forget_unrun()
+	{
+		std::vector<LoadedModule *> unrun;
+		for (LoadedModule *lm : m_order)
+			if (!lm->has_run)
+				unrun.push_back(lm);
+		for (LoadedModule *lm : unrun)
+			forget(lm);
+	}
+
+	// The files of modules that were dropped because they had been edited (or because their top level failed, see
+	// forget_unrun): the Runtime retracts the methods their previous version defined before the new version runs.
 	std::vector<std::string> take_stale_paths() { return std::exchange(m_stale_paths, {}); }
 
 private:
@@ -1098,6 +1112,12 @@ Variant Runtime::State::execute_main(Proto *main_proto, const std::string &path)
 		});
 	}
 
+	// The closure of the module whose top level is running. It is declared outside the try block on purpose: if
+	// that top level fails, the frames left on the stack still point to the closure, and the handlers below read
+	// them (unwind_on_error, unwind_to) after the try block's locals have been destroyed. Like `main`, it must
+	// therefore outlive the handlers.
+	Handle<ClosureCell> mc;
+
 	try
 	{
 		// Run each imported module's top-level once, in dependency order, before the main
@@ -1106,7 +1126,7 @@ Variant Runtime::State::execute_main(Proto *main_proto, const std::string &path)
 		{
 			if (lm->has_run)
 				continue;
-			Handle<ClosureCell> mc = Handle<ClosureCell>::adopt(make_closure(lm->main.get()));
+			mc = Handle<ClosureCell>::adopt(make_closure(lm->main.get()));
 			ScriptPathScope mscope(st.isolate, lm->path);
 			Value r = run_main(mc.get());
 			if (r.is_cell())
@@ -1122,6 +1142,7 @@ Variant Runtime::State::execute_main(Proto *main_proto, const std::string &path)
 	}
 	catch (RuntimeError &e)
 	{
+		st.modules.forget_unrun();
 		if (nested)
 		{
 			// The outer script may catch the error: its frames stay, the chunk's go (the closure that they run is
@@ -1149,6 +1170,7 @@ Variant Runtime::State::execute_main(Proto *main_proto, const std::string &path)
 	}
 	catch (...)
 	{
+		st.modules.forget_unrun();
 		if (nested)
 			st.isolate.unwind_to(depth);
 		else

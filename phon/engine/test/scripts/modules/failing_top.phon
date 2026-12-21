@@ -1,0 +1,4 @@
+# Fixture: a module whose top level fails. Importing it must report the error, not crash (the
+# closure of the failing top level used to be freed before the frames that point to it were unwound).
+var failing_top_ready = 1
+assert(failing_top_ready == 2, "failing_top: top level failed")
