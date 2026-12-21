@@ -214,6 +214,25 @@ private:
 		fs->free_reg = b.free_reg;
 	}
 
+	// Every write to a name (assignment, compound assignment, `ref` argument) goes
+	// through here: a `const` binding, local, captured or module-level, is never rebound.
+	void check_not_const(bool is_const, Symbol name, Ast *node)
+	{
+		if (is_const)
+			error(node, "[Name error] cannot assign to const '" + std::string(symbol_name(name)) + "'");
+	}
+
+	// Record whether a module-level binding is `const` (a REPL chunk may redeclare it).
+	void mark_module_const(Declaration *d, bool is_global)
+	{
+		if (is_global)
+			m_env->loader->set_global_const(d->name, d->is_const);
+		else if (d->is_const)
+			m_ns.constants.insert(d->name.id);
+		else
+			m_ns.constants.erase(d->name.id);
+	}
+
 	int declare_local(Symbol name, bool is_const, Ast *node)
 	{
 		int r = reg_alloc(node);
@@ -301,7 +320,8 @@ private:
 		return static_cast<int>(f.proto.upvals.size() - 1);
 	}
 
-	static int resolve_upvalue(FuncState &f, Symbol name)
+	// `is_const` is set when the captured local was declared `const`.
+	static int resolve_upvalue(FuncState &f, Symbol name, bool &is_const)
 	{
 		if (!f.prev)
 			return -1;
@@ -309,9 +329,10 @@ private:
 		if (li >= 0)
 		{
 			f.prev->locals[li].captured = true;
+			is_const = f.prev->locals[li].is_const;
 			return add_upvalue(f, true, f.prev->locals[li].reg);
 		}
-		int u = resolve_upvalue(*f.prev, name);
+		int u = resolve_upvalue(*f.prev, name, is_const);
 		if (u >= 0)
 			return add_upvalue(f, false, u);
 		return -1;
@@ -329,7 +350,7 @@ private:
 			r.is_ref = fs->locals[li].is_ref;
 			return r;
 		}
-		int u = resolve_upvalue(*fs, name);
+		int u = resolve_upvalue(*fs, name, r.is_const);
 		if (u >= 0)
 		{
 			r.kind = NameKind::Upvalue;
@@ -341,6 +362,7 @@ private:
 		{
 			r.kind = NameKind::Module;
 			r.index = slot;
+			r.is_const = m_ns.constants.contains(name.id);
 			return r;
 		}
 		// A name pulled in bare by `import M for X` reads M's slot in the shared vector.
@@ -348,6 +370,7 @@ private:
 		{
 			r.kind = NameKind::Module;
 			r.index = it->second;
+			r.is_const = m_imported_consts.contains(name.id);
 			return r;
 		}
 		// An isolate global (design §11 search order: … → module namespace → isolate
@@ -361,6 +384,7 @@ private:
 			{
 				r.kind = NameKind::Module;
 				r.index = gslot;
+				r.is_const = m_env->loader->is_global_const(name);
 				return r;
 			}
 		}
@@ -544,6 +568,8 @@ private:
 	// (or `is`/type test) compiles to the same GET_MODULE as `M.X` (design §11). Names
 	// live in the *importer's* scope but the slot belongs to M.
 	FlatHashMap<uint32_t, int> m_imported_names;
+	// The subset of `m_imported_names` whose bindings are `const` in their module.
+	FlatHashSet<uint32_t> m_imported_consts;
 
 	// The subset of `m_imported_names` whose names denote a class, so `x is X`, an `as X`
 	// annotation, and construction detection can treat a bare imported class name like a
@@ -1077,6 +1103,11 @@ void Lowerer::emit_promote_arg(Ast *arg, int r)
 	if (auto *v = arg->as<Variable>())
 	{
 		NameRef nr = resolve(v->name);
+		// The callee could rebind a `const` through the reference. `this`, a const
+		// local of every method, is left out: a method may still pass it by reference.
+		if (nr.is_const && v->name != this_symbol())
+			error(arg, "[Name error] cannot pass const '" + std::string(symbol_name(v->name)) +
+			               "' by reference");
 		switch (nr.kind)
 		{
 		case NameKind::Local:
@@ -1513,10 +1544,12 @@ void Lowerer::compile_declaration(Declaration *d)
 		int slot = -1;
 		if (d->modifier == DeclModifier::Global && m_env && m_env->loader)
 			slot = m_env->loader->find_global(d->name);
+		bool is_global = slot >= 0;
 		if (slot < 0)
 			slot = module_lookup(d->name);
 		if (slot < 0)
 			slot = module_define(d->name);
+		mark_module_const(d, is_global);
 		if (d->init)
 		{
 			int save = fs->free_reg;
@@ -1542,9 +1575,7 @@ void Lowerer::assign_plain(Ast *target, Ast *value)
 		switch (nr.kind)
 		{
 		case NameKind::Local:
-			if (nr.is_const)
-				error(target, "[Name error] cannot assign to const '" +
-				                  std::string(symbol_name(v->name)) + "'");
+			check_not_const(nr.is_const, v->name, target);
 			if (nr.is_ref)
 			{
 				// Write through the reference so the caller's variable is updated (§7).
@@ -1559,12 +1590,14 @@ void Lowerer::assign_plain(Ast *target, Ast *value)
 			break;
 		case NameKind::Upvalue:
 		{
+			check_not_const(nr.is_const, v->name, target);
 			int t = expr_any(value);
 			emit_ABC(Opcode::SETUPVAL, t, nr.index, 0, ln(target));
 			break;
 		}
 		case NameKind::Module:
 		{
+			check_not_const(nr.is_const, v->name, target);
 			int save = fs->free_reg;
 			int t = reg_alloc(target);
 			expr_to(value, t);
@@ -1955,8 +1988,7 @@ void Lowerer::compile_assignment(Assignment *a)
 		switch (nr.kind)
 		{
 		case NameKind::Local:
-			if (nr.is_const)
-				error(a->target.get(), "[Name error] cannot assign to const");
+			check_not_const(nr.is_const, v->name, a->target.get());
 			if (nr.is_ref)
 			{
 				int save = fs->free_reg;
@@ -1972,6 +2004,7 @@ void Lowerer::compile_assignment(Assignment *a)
 			break;
 		case NameKind::Upvalue:
 		{
+			check_not_const(nr.is_const, v->name, a->target.get());
 			int save = fs->free_reg;
 			int t = reg_alloc(a);
 			emit_ABC(Opcode::GETUPVAL, t, nr.index, 0, ln(a));
@@ -1982,6 +2015,7 @@ void Lowerer::compile_assignment(Assignment *a)
 		}
 		case NameKind::Module:
 		{
+			check_not_const(nr.is_const, v->name, a->target.get());
 			int save = fs->free_reg;
 			int t = reg_alloc(a);
 			emit_ABx(Opcode::GETMODULE, t, static_cast<uint32_t>(nr.index), ln(a));
@@ -3006,6 +3040,8 @@ void Lowerer::bind_imported_name(Ast *s, LoadedModule *m, Symbol modname, Symbol
 	if (is_slot)
 	{
 		m_imported_names.insert(local.id, slot_it->second);
+		if (m->ns.constants.contains(name.id))
+			m_imported_consts.insert(local.id);
 		if (m->classes.contains(name.id))
 			m_imported_classes.insert(local.id, slot_it->second);
 	}
@@ -3122,8 +3158,12 @@ void Lowerer::compile_module(Ast *module_ast, CompiledModule &out)
 			// a module slot here would shadow the global within this module.
 			if (d->modifier == DeclModifier::Global && m_env && m_env->loader &&
 			    m_env->loader->declare_global(d->name, m_env->path) >= 0)
+			{
+				mark_module_const(d, true);
 				continue;
+			}
 			module_define(d->name);
+			mark_module_const(d, false);
 			if (d->modifier == DeclModifier::None) // public var/const: visible as M.name
 				m_ns.exported.insert(d->name.id);
 		}

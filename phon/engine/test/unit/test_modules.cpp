@@ -140,6 +140,24 @@ TEST_CASE("modules: import M as A binds the alias for qualified access")
 	CHECK(rt.do_string("import greeting as g\ngreet(\"x\")").value().is_cell());
 }
 
+TEST_CASE("modules: an imported const cannot be reassigned")
+{
+	Runtime rt;
+	rt.add_import_path(String(MODDIR.c_str()));
+	bool threw = false;
+	try
+	{
+		rt.do_string("import config for MAX_ITEMS\nMAX_ITEMS += 1");
+	}
+	catch (const SyntaxError &e)
+	{
+		threw = std::string(e.what()).find("cannot assign to const 'MAX_ITEMS'") != std::string::npos;
+	}
+	CHECK(threw);
+	// An imported var is still assignable.
+	CHECK(String::from_value(rt.do_string("import config for version\nversion = \"2.0\"\nversion").value()) == "2.0");
+}
+
 TEST_CASE("modules: the original name is not bound when `as` renames it")
 {
 	Runtime rt;

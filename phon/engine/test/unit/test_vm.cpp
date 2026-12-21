@@ -1223,3 +1223,51 @@ true
 	Variant ok = rt.do_string(src);
 	CHECK(ok.is_bool() && ok.as_bool());
 }
+
+// --- `const` bindings are never rebound -----------------------------------------
+//
+// Const-ness used to be checked for function locals only: a top-level `const` (a
+// module binding) or one captured by a closure (an upvalue) could be reassigned.
+
+TEST_CASE("vm: a const cannot be reassigned, wherever it lives")
+{
+	// Function local.
+	CHECK(cond_scope_error("function f()\nconst C = 1\nC = 2\nend", "cannot assign to const 'C'"));
+	CHECK(cond_scope_error("function f()\nconst C = 1\nC += 2\nend", "cannot assign to const 'C'"));
+	// Module binding, from the top level, a nested block and a function.
+	CHECK(cond_scope_error("const C = 5500\nC = 1", "cannot assign to const 'C'"));
+	CHECK(cond_scope_error("const C = 5500\nC += 1", "cannot assign to const 'C'"));
+	CHECK(cond_scope_error("if true then\nconst C = 1\nC = 2\nend", "cannot assign to const 'C'"));
+	CHECK(cond_scope_error("function f()\nC = 2\nend\nconst C = 1", "cannot assign to const 'C'"));
+	// Captured by a closure, one and two levels deep.
+	CHECK(cond_scope_error("function f()\nconst C = 1\nvar k = function() C = 2 end\nend",
+	                       "cannot assign to const 'C'"));
+	CHECK(cond_scope_error("function f()\nconst C = 1\nvar k = function()\n"
+	                       "var j = function() C *= 2 end\nend\nend",
+	                       "cannot assign to const 'C'"));
+	// Isolate global.
+	CHECK(cond_scope_error("global const G = 1\nG = 2", "cannot assign to const 'G'"));
+	// Through a `ref` parameter.
+	CHECK(cond_scope_error("function inc(ref x)\nx += 1\nend\nconst C = 1\ninc(C)",
+	                       "cannot pass const 'C' by reference"));
+	// Reading is unaffected, and a `var` of the same shape still assigns.
+	CHECK(run_int("const C = 2\nvar v = 5500\nv += C\nv") == 5502);
+	CHECK(run_int("function f()\nconst C = 1\nvar k = function() return C + 1 end\nreturn k()\nend\nf()") == 2);
+}
+
+TEST_CASE("vm: a later chunk sees a module const, and may redeclare it as a var")
+{
+	Runtime rt;
+	rt.do_string("const A = 1");
+	bool threw = false;
+	try
+	{
+		rt.do_string("A = 2");
+	}
+	catch (const SyntaxError &e)
+	{
+		threw = std::string(e.what()).find("cannot assign to const 'A'") != std::string::npos;
+	}
+	CHECK(threw);
+	CHECK(rt.do_string("var A = 5\nA = 6\nA").as_int() == 6);
+}

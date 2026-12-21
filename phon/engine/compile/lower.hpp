@@ -40,6 +40,7 @@ struct ModuleNamespace
 {
 	FlatHashMap<uint32_t, int> name_to_slot; // Symbol id -> session-global slot index
 	FlatHashSet<uint32_t> exported;          // Symbol ids visible to importers
+	FlatHashSet<uint32_t> constants;         // Symbol ids of `const` bindings (never reassigned)
 	int num_slots = 0;                       // high-water slot count (session-global)
 };
 
@@ -71,6 +72,9 @@ struct ModuleLoader
 	// `owner` is the file that declares it ("" for the console): the loader can drop the globals of
 	// files that are unloaded or edited.
 	virtual int declare_global(Symbol name, const std::string &owner) { (void) name; (void) owner; return -1; } // find-or-create
+	// Whether a global was declared `global const`, so that no module can reassign it.
+	virtual void set_global_const(Symbol name, bool is_const) { (void) name; (void) is_const; }
+	virtual bool is_global_const(Symbol name) { (void) name; return false; }
 };
 
 // The result of compiling one chunk: the top-level Proto (owns its nested
