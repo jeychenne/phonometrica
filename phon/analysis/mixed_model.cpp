@@ -11103,18 +11103,35 @@ static String separation_warning(const MixedSeparation &s, const String &family,
 
 
 // =====================================================================
-// Public entry point
+// The fit in two steps: the mode, then the posterior
 // =====================================================================
 
-Model mixed_model(const Array<double> &y, const Array<double> &X,
-                  const std::vector<GroupingInfo> &groups, const Family &fam,
-                  FittingCallback progress,
-                  const PriorSpec *priors,
-                  const Array<String> *coef_names,
-                  int max_iter,
-                  const Array<double> &offset,
-                  const InitOverrides *init_overrides,
-                  Method method)
+// A fit before its posterior step: the model as the optimisation leaves it,
+// and the values that the integration over the hyperparameters starts from.
+// A frequentist fit is complete in this state but for its offset. The starts
+// of a multi-start fit are compared in this state, since the criterion that
+// ranks them is known at the mode, and the posterior step, which takes most
+// of the time of a Bayesian fit, is run for the selected start alone
+// (mixed_model_multistart).
+struct ModeFit
+{
+	Model model;
+	Eigen::VectorXd theta;       // the hyperparameters at the mode
+	Eigen::VectorXd beta_init;   // the coefficients that the points of the rule start from (non-Gaussian)
+	Eigen::VectorXd beta_hat;    // the coefficients at the mode
+	Eigen::VectorXd u;           // the random effects at the mode
+	intptr_t n_chol = 0;         // number of covariance parameters in theta
+};
+
+static ModeFit mixed_model_mode(const Array<double> &y, const Array<double> &X,
+                                const std::vector<GroupingInfo> &groups, const Family &fam,
+                                FittingCallback progress,
+                                const PriorSpec *priors,
+                                const Array<String> *coef_names,
+                                int max_iter,
+                                const Array<double> &offset,
+                                const InitOverrides *init_overrides,
+                                Method method)
 {
 
 	if (y.ndim() != 1) {
@@ -13602,6 +13619,27 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 		}
 	}
 
+	ModeFit fit;
+	fit.model = std::move(model);
+	fit.theta = std::move(saved_theta);
+	fit.beta_init = std::move(saved_beta_init);
+	fit.beta_hat = std::move(beta_hat);
+	fit.u = std::move(final_inner.u);
+	fit.n_chol = saved_n_chol;
+	return fit;
+}
+
+
+// The second step of mixed_model(): the posterior of a Bayesian fit, from the
+// mode that mixed_model_mode() found, with the same data. Without priors
+// there is nothing to integrate, and only the offset is attached.
+static void mixed_model_posterior(ModeFit &fit, const Array<double> &y, const Array<double> &X,
+                                  const std::vector<GroupingInfo> &groups, const Family &fam,
+                                  const PriorSpec *priors, const Array<String> *coef_names,
+                                  const Array<double> &offset)
+{
+	Model &model = fit.model;
+
 	// ── Bayesian posterior ──────────────────────────────────────────
 	//
 	// When priors are supplied, run INLA grid integration over the
@@ -13612,6 +13650,28 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 
 	if (priors)
 	{
+		// The data as the fit saw them: a Bayesian fit works on the columns
+		// of the random effects as they are given (see mixed_model_mode), so
+		// the layout built from `groups` is the one of the fit.
+		const intptr_t n = y.size();
+		const intptr_t p = X.ncol();
+		const bool is_gaussian = (fam.name == "gaussian");
+		std::unique_ptr<Eigen::VectorXd> off_storage;
+		const Eigen::VectorXd *off_ptr = nullptr;
+		if (!offset.empty()) {
+			off_storage = std::make_unique<Eigen::VectorXd>(
+				Eigen::Map<const Eigen::VectorXd>(offset.data(), n));
+			off_ptr = off_storage.get();
+		}
+		const GroupLayout lay = GroupLayout::build(groups);
+		const intptr_t G = lay.G;
+		Eigen::Map<Matrix<double>> Xm(const_cast<double *>(X.data()), n, p);
+		Eigen::Map<ColVector<double>> ym(const_cast<double *>(y.data()), n);
+		const Eigen::VectorXd &saved_theta = fit.theta;
+		const Eigen::VectorXd &saved_beta_init = fit.beta_init;
+		const Eigen::VectorXd &beta_hat = fit.beta_hat;
+		const intptr_t saved_n_chol = fit.n_chol;
+
 		model.estimation = Estimation::Bayesian;
 		model.priors = *priors;
 
@@ -13639,7 +13699,7 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 			inla_grid_integrate_pirls(model, pirls_obj, saved_theta,
 			                           fam, Xm, ym, lay, n, p, saved_n_chol,
 			                           saved_beta_init, priors, coef_names, off_ptr,
-			                           final_inner.u);
+			                           fit.u);
 
 			// Separation by the fixed effects (audit A5b-F6): if a direction b
 			// of the coefficients separates the data (x_i'b ≥ 0 where y = 1,
@@ -13708,8 +13768,27 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 	}
 
 	if (!offset.empty()) model.offset = offset;
+}
 
-	return model;
+
+// =====================================================================
+// Public entry point
+// =====================================================================
+
+Model mixed_model(const Array<double> &y, const Array<double> &X,
+                  const std::vector<GroupingInfo> &groups, const Family &fam,
+                  FittingCallback progress,
+                  const PriorSpec *priors,
+                  const Array<String> *coef_names,
+                  int max_iter,
+                  const Array<double> &offset,
+                  const InitOverrides *init_overrides,
+                  Method method)
+{
+	ModeFit fit = mixed_model_mode(y, X, groups, fam, progress, priors, coef_names, max_iter, offset,
+	                               init_overrides, method);
+	mixed_model_posterior(fit, y, X, groups, fam, priors, coef_names, offset);
+	return std::move(fit.model);
 }
 
 
@@ -13801,7 +13880,7 @@ Model mixed_model_multistart(const Array<double> &y, const Array<double> &X,
 	};
 
 	struct StartResult {
-		Model model;
+		ModeFit fit;
 		bool succeeded = false;
 		double loglik = -std::numeric_limits<double>::infinity();
 		double nu_init = 0;
@@ -13819,15 +13898,17 @@ Model mixed_model_multistart(const Array<double> &y, const Array<double> &X,
 		}
 		results[k].nu_init = (k == 0) ? 5.0 : nu_grid[k];
 
+		// The mode only: the starts are compared by a criterion that is known
+		// there, and the posterior step is left to the selected one (below).
 		try {
-			Model m = mixed_model(y, X, groups, fam,
-			                       (k == 0) ? progress : nullptr,
-			                       priors, coef_names, max_iter, offset,
-			                       k == 0 ? nullptr : &ov,
-			                       opts.method.value_or(Method::ML));
-			if (m.converged && std::isfinite(criterion(m))) {
-				results[k].model = std::move(m);
-				results[k].loglik = criterion(results[k].model);
+			ModeFit f = mixed_model_mode(y, X, groups, fam,
+			                              (k == 0) ? progress : nullptr,
+			                              priors, coef_names, max_iter, offset,
+			                              k == 0 ? nullptr : &ov,
+			                              opts.method.value_or(Method::ML));
+			if (f.model.converged && std::isfinite(criterion(f.model))) {
+				results[k].fit = std::move(f);
+				results[k].loglik = criterion(results[k].fit.model);
 				results[k].succeeded = true;
 				n_succ++;
 			}
@@ -13837,19 +13918,47 @@ Model mixed_model_multistart(const Array<double> &y, const Array<double> &X,
 		}
 	}
 
-	if (n_succ == 0) {
-		throw error("All % multi-start fits failed; the model could not be fitted "
-		             "from any tested starting point.", n_starts);
-	}
-
-	// Pick best (highest logLik = lowest Laplace NLL).
+	// Pick best (highest logLik = lowest Laplace NLL), and complete it: the
+	// posterior of a Bayesian fit is computed for this start alone. (It used
+	// to be computed for every start before they were compared: three
+	// integrations out of four were discarded, most of the time of a Bayesian
+	// Student-t fit with random slopes.) The posterior step does not change
+	// the criterion. A start whose posterior step fails is a failed
+	// start, as it was when the step was part of its fit, and the best of the
+	// others is taken; one that was not selected is not put to that test, and
+	// counts as converged.
 	int best_k = -1;
 	double best_ll = -std::numeric_limits<double>::infinity();
-	for (int k = 0; k < n_starts; k++) {
-		if (results[k].succeeded && results[k].loglik > best_ll) {
-			best_ll = results[k].loglik;
-			best_k = k;
+	Model best;
+	for (;;)
+	{
+		if (n_succ == 0) {
+			throw error("All % multi-start fits failed; the model could not be fitted "
+			             "from any tested starting point.", n_starts);
 		}
+		best_k = -1;
+		best_ll = -std::numeric_limits<double>::infinity();
+		for (int k = 0; k < n_starts; k++) {
+			if (results[k].succeeded && results[k].loglik > best_ll) {
+				best_ll = results[k].loglik;
+				best_k = k;
+			}
+		}
+		bool completed = false;
+		try {
+			mixed_model_posterior(results[best_k].fit, y, X, groups, fam, priors, coef_names, offset);
+			const Model &m = results[best_k].fit.model;
+			completed = m.converged && std::isfinite(criterion(m));
+		}
+		catch (std::exception &) {
+			// A failed start: the next best is tried.
+		}
+		if (completed) {
+			best = std::move(results[best_k].fit.model);
+			break;
+		}
+		results[best_k].succeeded = false;
+		n_succ--;
 	}
 
 	// Cluster successes into basins. Two starts are in the same basin
@@ -13874,8 +13983,6 @@ Model mixed_model_multistart(const Array<double> &y, const Array<double> &X,
 			if (sorted_lls[i] - sorted_lls[i - 1] > basin_tol) n_basins++;
 		}
 	}
-
-	Model best = std::move(results[best_k].model);
 
 	// ── Diagnostic polish pass (opt-in) ──────────────────────────────
 	// Re-fit from the converged best with tighter gradient tolerance
