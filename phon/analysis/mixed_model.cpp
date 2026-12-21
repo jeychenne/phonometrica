@@ -255,6 +255,10 @@ struct ProfiledResult
 	// η (binomial, Family::derivs_eta).
 	Eigen::VectorXd eta;
 	double laplace_nll;
+	// solve_pirls, several grouping factors: the ticket of the sparse
+	// factorisation of H_uu (with laplace_w) that gave log_det_Huu, 0 if there
+	// is none (see KeptLdlt::factorized).
+	uint64_t huu_ticket = 0;
 	// Families with observed_weights (beta): whether ½ log|H_uu| used the
 	// observed information ("exact") or fell back to the Fisher weights
 	// ("fisher_info"). Empty otherwise.
@@ -1287,6 +1291,12 @@ struct KeptLdlt
 	std::shared_ptr<Solver> solver;
 	Eigen::Index rows = -1;
 	std::vector<int> outer, inner;
+	// The ticket of the factorisation that `solver` holds, if factorized()
+	// made it and it succeeded; 0 otherwise. Tickets are never given twice
+	// (in any thread), so a caller that was handed one can tell later whether
+	// the solver still holds that very factorisation, and use it instead of
+	// building and factorising the same matrix again (beta_schur_log_det).
+	uint64_t ticket = 0;
 
 	// A solver analysed for the pattern of H (compressed): the one kept, or a
 	// new one if the pattern differs or the one kept is still in use (it then
@@ -1298,6 +1308,7 @@ struct KeptLdlt
 		                  && (Eigen::Index) inner.size() == nnz
 		                  && std::equal(outer.begin(), outer.end(), H.outerIndexPtr())
 		                  && std::equal(inner.begin(), inner.end(), H.innerIndexPtr());
+		ticket = 0;
 		if (!same)
 		{
 			solver = std::make_shared<Solver>();
@@ -1312,15 +1323,36 @@ struct KeptLdlt
 		}
 		return solver;
 	}
+
+	// analysed(H), with H factorised and a ticket for that factorisation.
+	std::shared_ptr<Solver> factorized(const Eigen::SparseMatrix<double> &H)
+	{
+		static std::atomic<uint64_t> last{0};
+		std::shared_ptr<Solver> s = analysed(H);
+		s->factorize(H);
+		ticket = s->info() == Eigen::Success ? ++last : 0;
+		return s;
+	}
 };
+
+// The solver of the log-determinants of H_uu with several grouping factors
+// (full_log_det_H and full_log_det_H_hybrid), per thread: beta_schur_log_det
+// looks there for a factorisation it was given the ticket of.
+static KeptLdlt &huu_log_det_solver()
+{
+	static thread_local KeptLdlt kept;
+	return kept;
+}
 
 
 static double full_log_det_H(const Eigen::VectorXd &w,
                                const std::vector<Eigen::MatrixXd> &D_inv,
                                const GroupLayout &lay,
-                               intptr_t n)
+                               intptr_t n,
+                               uint64_t *ticket = nullptr)   // of the sparse factorisation used (KeptLdlt), else 0
 {
 	intptr_t J = lay.J_total;
+	if (ticket) *ticket = 0;
 
 	// No random effects: log det of empty matrix = 0.
 	if (J == 0) return 0.0;
@@ -1380,11 +1412,11 @@ static double full_log_det_H(const Eigen::VectorXd &w,
 	// sparse Cholesky fails.
 	Eigen::SparseMatrix<double> H = build_full_H_sparse(w, D_inv, lay, n);
 
-	static thread_local KeptLdlt kept;
-	const std::shared_ptr<KeptLdlt::Solver> kept_ldlt = kept.analysed(H);
+	KeptLdlt &kept = huu_log_det_solver();
+	const std::shared_ptr<KeptLdlt::Solver> kept_ldlt = kept.factorized(H);
 	KeptLdlt::Solver &ldlt = *kept_ldlt;
-	ldlt.factorize(H);
 	if (ldlt.info() == Eigen::Success) {
+		if (ticket) *ticket = kept.ticket;
 		return ldlt.vectorD().array().log().sum();
 	}
 
@@ -1528,9 +1560,11 @@ static double full_log_det_H_hybrid(
     const std::vector<Eigen::MatrixXd> &D_inv,
     const GroupLayout &lay,
     intptr_t n,
-    LaplaceMethod &out_method)
+    LaplaceMethod &out_method,
+    uint64_t *ticket = nullptr)   // as full_log_det_H, for the weights of out_method
 {
 	out_method = LaplaceMethod::Exact;
+	if (ticket) *ticket = 0;
 	if (lay.J_total == 0) return 0.0;
 	std::optional<double> exact;
 	if (lay.G == 1)
@@ -1543,10 +1577,9 @@ static double full_log_det_H_hybrid(
 		// J × J path of try_full_log_det_H is O(J³)). Without pivoting,
 		// H is PD exactly when every pivot is positive.
 		Eigen::SparseMatrix<double> H = build_full_H_sparse(w_obs, D_inv, lay, n);
-		static thread_local KeptLdlt kept;
-		const std::shared_ptr<KeptLdlt::Solver> kept_ldlt = kept.analysed(H);
+		KeptLdlt &kept = huu_log_det_solver();
+		const std::shared_ptr<KeptLdlt::Solver> kept_ldlt = kept.factorized(H);
 		KeptLdlt::Solver &ldlt = *kept_ldlt;
-		ldlt.factorize(H);
 		if (ldlt.info() == Eigen::Success)
 		{
 			Eigen::VectorXd D = ldlt.vectorD();
@@ -1554,12 +1587,16 @@ static double full_log_det_H_hybrid(
 			bool pd = true;
 			for (intptr_t k = 0; k < D.size() && pd; k++)
 				pd = (D[k] > tol) && std::isfinite(D[k]);
-			if (pd) exact = D.array().log().sum();
+			if (pd)
+			{
+				exact = D.array().log().sum();
+				if (ticket) *ticket = kept.ticket;
+			}
 		}
 	}
 	if (exact.has_value()) return *exact;
 	out_method = LaplaceMethod::FisherInfo;
-	return full_log_det_H(w_fisher, D_inv, lay, n);
+	return full_log_det_H(w_fisher, D_inv, lay, n, ticket);
 }
 
 
@@ -1677,7 +1714,8 @@ static std::optional<double> beta_schur_log_det(
     const GroupLayout &lay,
     intptr_t n, intptr_t p,
     const Eigen::MatrixXd &Lambda,
-    LatentHessian *keep = nullptr)
+    LatentHessian *keep = nullptr,
+    uint64_t huu_ticket = 0)   // of a factorisation of H_uu with these w and D_inv (see below), or 0
 {
 	const intptr_t J = lay.J_total;
 	Eigen::MatrixXd S = Lambda;
@@ -1737,12 +1775,25 @@ static std::optional<double> beta_schur_log_det(
 		}
 		else
 		{
-			Eigen::SparseMatrix<double> H = build_full_H_sparse(w, D_inv, lay, n);
+			// H_uu was factorised for the log-determinant of the Laplace
+			// term just before (solve_pirls): with the ticket of that
+			// factorisation, and if the solver of the log-determinants still
+			// holds it (nothing was factorised there since), it is used as
+			// it is; the matrix is built and factorised here otherwise. The
+			// factors are the same either way.
 			// (Kept by `keep` when it succeeds: KeptLdlt then gives the
 			// next call another solver while that one is in use.)
-			static thread_local KeptLdlt kept;
-			std::shared_ptr<KeptLdlt::Solver> ldlt = kept.analysed(H);
-			ldlt->factorize(H);
+			std::shared_ptr<KeptLdlt::Solver> ldlt;
+			KeptLdlt &done = huu_log_det_solver();
+			if (huu_ticket != 0 && done.ticket == huu_ticket && done.solver && done.solver->rows() == J)
+				ldlt = done.solver;
+			else
+			{
+				Eigen::SparseMatrix<double> H = build_full_H_sparse(w, D_inv, lay, n);
+				static thread_local KeptLdlt kept;
+				ldlt = kept.analysed(H);
+				ldlt->factorize(H);
+			}
 			if (ldlt->info() != Eigen::Success) return std::nullopt;
 			const Eigen::VectorXd &D = ldlt->vectorD();
 			const double tol = 1e-12 * D.cwiseAbs().maxCoeff();
@@ -1965,10 +2016,11 @@ static double joint_beta_laplace_term(
     const GroupLayout &lay,
     intptr_t n, intptr_t p,
     const Eigen::MatrixXd &Lambda,
-    LatentHessian *keep = nullptr)
+    LatentHessian *keep = nullptr,
+    uint64_t huu_ticket = 0)   // of the factorisation of H_uu with w that gave log_det_uu, or 0
 {
 	static const double log_2pi = std::log(2.0 * M_PI);
-	if (auto s = beta_schur_log_det(w, Xm, D_inv, lay, n, p, Lambda, keep))
+	if (auto s = beta_schur_log_det(w, Xm, D_inv, lay, n, p, Lambda, keep, huu_ticket))
 		return 0.5 * *s - 0.5 * double(p) * log_2pi;
 	if (auto s = beta_schur_log_det(w_fallback, Xm, D_inv, lay, n, p, Lambda, keep))
 		return 0.5 * (full_log_det_H(w_fallback, D_inv, lay, n) - log_det_uu) + 0.5 * *s - 0.5 * double(p) * log_2pi;
@@ -2022,7 +2074,7 @@ static double bayes_fixed_effects_term(
 		return joint_beta_laplace_term(w_exact, 0.0, w_irls, Xm, D_inv, lay, n, p, Lambda, keep);
 	}
 	return joint_beta_laplace_term(res.laplace_w, res.log_det_Huu, res.working_w, Xm, D_inv, lay, n, p, Lambda,
-	                               keep);
+	                               keep, res.huu_ticket);
 }
 
 
@@ -3763,14 +3815,14 @@ static ProfiledResult solve_pirls(const std::vector<Eigen::MatrixXd> &D_inv,
 		// Fisher weights as the fallback when that H_uu is not PD.
 		LaplaceMethod method;
 		Eigen::VectorXd w_obs = fam.observed_weights(ym, res.mu);
-		log_det_Huu = full_log_det_H_hybrid(w_obs, w_final, D_inv, lay, n, method);
+		log_det_Huu = full_log_det_H_hybrid(w_obs, w_final, D_inv, lay, n, method, &res.huu_ticket);
 		if (J > 0)
 			res.laplace_method = (method == LaplaceMethod::Exact) ? String("exact") : String("fisher_info");
 		res.laplace_w = (method == LaplaceMethod::Exact) ? std::move(w_obs) : w_final;
 	}
 	else
 	{
-		log_det_Huu = full_log_det_H(w_final, D_inv, lay, n);
+		log_det_Huu = full_log_det_H(w_final, D_inv, lay, n, &res.huu_ticket);
 		res.laplace_w = w_final;
 	}
 	res.working_w = std::move(w_final);
