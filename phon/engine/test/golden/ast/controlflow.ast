@@ -95,7 +95,7 @@ Module
           Call
             Var print
             Call
-              Var group
+              Var get_group
               Var m
               Int 0
     Case binding
@@ -109,7 +109,7 @@ Module
           Call
             Var print
             Call
-              Var group
+              Var get_group
               Var n
               Int 0
   While binding

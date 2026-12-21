@@ -10,7 +10,7 @@ var r = Regex("ell")
 assert(r is Regex, "the constructor returns a Regex")
 var m = match(r, "hello world")
 assert(m is Match, "match returns a Match")
-assert(group(m, 0) == "ell", "literal whole-match group")
+assert(get_group(m, 0) == "ell", "literal whole-match group")
 
 # --- no match returns null ------------------------------------------------------
 assert(match(Regex("zzz"), "abc") == null, "no match is null")
@@ -18,20 +18,20 @@ assert(match(Regex("zzz"), "abc") == null, "no match is null")
 # --- alternation + capturing groups (raw string for \d) -------------------------
 var color = Regex('(red|green|blue) (\d+)')
 var c = match(color, "value=green 42")
-assert(group(c, 0) == "green 42", "whole match")
-assert(group(c, 1) == "green", "first group")
-assert(group(c, 2) == "42", "second group")
+assert(get_group(c, 0) == "green 42", "whole match")
+assert(get_group(c, 1) == "green", "first group")
+assert(get_group(c, 2) == "42", "second group")
 
 # --- group_count includes the implicit group 0 ---------------------------------
 var gp = match(Regex("(a)(b)(c)"), "abc")
-assert(group_count(gp) == 4, "group_count counts group 0")
+assert(gp.group_count == 4, "group_count counts group 0")
 
 # --- a non-participating group yields null --------------------------------------
 var alt = match(Regex("(a)|(b)"), "a")
-assert(group_count(alt) == 3, "both branches counted structurally")
-assert(group(alt, 1) == "a", "participating group")
-assert(group(alt, 2) == null, "non-participating group is null")
-assert(group_start(alt, 2) == 0, "non-participating group has no start")
+assert(alt.group_count == 3, "both branches counted structurally")
+assert(get_group(alt, 1) == "a", "participating group")
+assert(get_group(alt, 2) == null, "non-participating group is null")
+assert(get_group_start(alt, 2) == 0, "non-participating group has no start")
 
 # --- anchors --------------------------------------------------------------------
 var anchored = Regex("^foo")
@@ -40,34 +40,34 @@ assert(match(anchored, " foo") == null, "anchored skips non-start")
 
 # --- character class + quantifier -----------------------------------------------
 var ident = Regex('[A-Za-z_][A-Za-z_0-9]*')
-assert(group(match(ident, "  hello42  "), 0) == "hello42", "identifier class")
+assert(get_group(match(ident, "  hello42  "), 0) == "hello42", "identifier class")
 
 # --- group positions are 1-based grapheme indices -------------------------------
 var w = match(Regex("world"), "hello world")
-assert(group_start(w, 0) == 7, "start position (grapheme)")
-assert(group_end(w, 0) == 12, "end position (one past, grapheme)")
+assert(get_group_start(w, 0) == 7, "start position (grapheme)")
+assert(get_group_end(w, 0) == 12, "end position (one past, grapheme)")
 
 # --- UTF-8 haystack: positions count graphemes, not bytes -----------------------
 var u = match(Regex("café"), "I love café")
-assert(group(u, 0) == "café", "utf8 whole match")
+assert(get_group(u, 0) == "café", "utf8 whole match")
 var acc = match(Regex("é"), "café")   # é is two bytes; it is grapheme 4
-assert(group_start(acc, 0) == 4, "grapheme position, not byte offset")
+assert(get_group_start(acc, 0) == 4, "grapheme position, not byte offset")
 
 # --- case-insensitive matching (Unicode-aware) via a flags string ---------------
 var ci = Regex("^été", "caseless")
-assert(group(match(ci, "ÉTÉ, mon amour"), 0) == "ÉTÉ", "unicode caseless")
-assert(group(match(Regex("foo", "caseless"), "FOOBAR"), 0) == "FOO", "ascii caseless")
+assert(get_group(match(ci, "ÉTÉ, mon amour"), 0) == "ÉTÉ", "unicode caseless")
+assert(get_group(match(Regex("foo", "caseless"), "FOOBAR"), 0) == "FOO", "ascii caseless")
 
 # --- match(r, s, from): search starting at a 1-based grapheme position -----------
 var a = Regex("a")
 var later = match(a, "banana", 3)
-assert(group_start(later, 0) == 4, "search starts at the given position")
-assert(group(later, 0) == "a", "found the later occurrence")
+assert(get_group_start(later, 0) == 4, "search starts at the given position")
+assert(get_group(later, 0) == "a", "found the later occurrence")
 
 # --- an invalid group index raises ----------------------------------------------
 var caught = false
 try
-    group(m, 9)
+    get_group(m, 9)
 catch e as Error
     caught = true
 end
@@ -90,7 +90,7 @@ function first_number(re, subject, out)
     if found == null then
         send(out, "none")
     else
-        send(out, group(found, 1))
+        send(out, get_group(found, 1))
     end
 end
 

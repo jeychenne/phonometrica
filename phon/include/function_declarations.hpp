@@ -389,9 +389,6 @@ static std::vector<std::pair<const char*, std::vector<QString>>> function_declar
 	{ "eof",  {
 		"eof(file as File)\nReturns `true` if the cursor is positioned at the end of the file."
 	}},
-	{ "encoding",  {
-		"encoding(file as File)\nReturns the file's text encoding, as detected or forced when the file was opened."
-	}},
 
 	// ── Regular expressions ─────────────────────────────────────
 	{ "Regex",  {
@@ -402,23 +399,14 @@ static std::vector<std::pair<const char*, std::vector<QString>>> function_declar
 		"match(re as Regex, subject as String)\nMatches `re` against `subject`; returns a Match object, or `null` if there is no match.\002",
 		"match(re as Regex, subject as String, pos as Integer)\nMatches `re` against `subject`, starting at position `pos`.\001"
 	}},
-	{ "group",  {
-		"group(m as Match, nth as Integer)\nReturns the `nth` captured group in the match (group 0 is the whole match), or `null` for a non-participating group."
+	{ "get_group",  {
+		"get_group(m as Match, nth as Integer)\nReturns the `nth` captured group in the match (group 0 is the whole match), or `null` for a non-participating group."
 	}},
-	{ "group_count",  {
-		"group_count(m as Match)\nReturns the number of groups in the match, including group 0 (the whole match)."
+	{ "get_group_start",  {
+		"get_group_start(m as Match, nth as Integer)\nReturns the position of the first character of the `nth` group in the subject string (0 if the group is absent)."
 	}},
-	{ "group_start",  {
-		"group_start(m as Match, nth as Integer)\nReturns the index of the first character of the `nth` group in the subject string."
-	}},
-	{ "group_end",  {
-		"group_end(m as Match, nth as Integer)\nReturns the index of the last character of the `nth` group in the subject string."
-	}},
-	{ "groups",  {
-		"groups(m as Match)\nReturns all the captured groups in the match as a List."
-	}},
-	{ "pattern",  {
-		"pattern(re as Regex)\nReturns the pattern string the regular expression was compiled from."
+	{ "get_group_end",  {
+		"get_group_end(m as Match, nth as Integer)\nReturns the position that follows the last character of the `nth` group in the subject string (0 if the group is absent)."
 	}},
 
 	// ── File system ─────────────────────────────────────────────
@@ -719,9 +707,6 @@ static std::vector<std::pair<const char*, std::vector<QString>>> function_declar
 	// ── Annotation ──────────────────────────────────────────────
 	{ "bind_to_sound",  {
 		"bind_to_sound(annot as Annotation, path as String)\nBinds the annotation to the sound file at `path`."
-	}},
-	{ "get_layer_count",  {
-		"get_layer_count(annot as Annotation)\nReturns the number of annotation layers."
 	}},
 	{ "get_layer_label",  {
 		"get_layer_label(annot as Annotation, layer as Integer)\nReturns the label of the given layer."

@@ -254,10 +254,6 @@ void Annotation::initialize(Runtime &rt)
 	rt.add_function("get_event_count", [layer_index](Isolate &iso, Annotation &annot, const Variant &layer) -> intptr_t {
 		return annot.layers()[layer_index(iso, annot, layer)].count();
 	});
-	rt.add_function("get_layer_count", [](Annotation &annot) -> intptr_t {
-		annot.open();
-		return annot.layer_count();
-	});
 	rt.add_function("get_event_start", [event_index](Isolate &iso, Annotation &annot, const Variant &layer, intptr_t event) -> double {
 		auto [i, j] = event_index(iso, annot, layer, event);
 		return annot.get_event(i, j).start;

@@ -66,6 +66,8 @@ Reference
 
 The following pages describe all the functions that are available in a script.
 
+The information that an object contains is read in one of three ways. A property that requires no argument and no calculation is a *field* of the object, written after a period: ``sound.duration``, ``data.nrow`` or ``model.aic``. Fields can be read but not modified. A function whose name starts with ``get_`` reads information that requires an argument, a calculation or a search in the project, as in ``get_cell(data, 2, "F1")``, ``get_formants(sound, 1, 0.5)`` or ``get_sound(path)``. Finally, the basic types of the language (texts, lists, tables and arrays) have no fields: their properties are read with a function named after the property, such as ``len(names)`` or ``keys(counts)``. In a table, the period gives access to a key (see :ref:`tables`), so that ``counts.keys`` would be the value of the key ``"keys"``, and not the list of the keys.
+
 Functions that make an object follow two naming conventions. A function named after a type, such as ``Query``, ``File`` or ``Regex``, makes a value and has no other effect. A function whose name starts with ``create_`` also adds its result somewhere: to the project (``create_dataset``, ``create_query``), to the disk (``create_directory``) or to the screen (``create_dialog``).
 
 Corpus and files

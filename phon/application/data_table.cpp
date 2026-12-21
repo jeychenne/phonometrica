@@ -4173,6 +4173,11 @@ void DataTable::initialize(Runtime &rt)
 
 	// ── Dataset / Concordance fields ────────────────────────────
 
+	// nrow(t) and ncol(t) as functions too, as for an Array: the fields t.nrow and t.ncol are the usual spelling, but
+	// a script that treats a table like an Array should not fail on it.
+	rt.add_function("nrow", [](DataTable &t) -> intptr_t { t.open(); return t.row_count(); });
+	rt.add_function("ncol", [](DataTable &t) -> intptr_t { t.open(); return t.column_count(); });
+
 	rt.add_field<Dataset>("path", [](const Dataset &ds) { return ds.path(); });
 	rt.add_field<Dataset>("label", [](const Dataset &ds) { return ds.label(); });
 	rt.add_field<Dataset>("nrow", [](Dataset &ds) { ds.open(); return ds.row_count(); });

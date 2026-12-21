@@ -2808,3 +2808,10 @@ internally, wins). Three app-parity changes so the app's call sites compile unch
    Integer` used to be accepted, and gave instances that were `Integer`s with no number in them, so every function on
    integers failed on them. The lowerer now refuses a `Concrete` base (a builtin or registered C++ class) outside
    these two trees, with a Type error at the `is` clause. Test in `test_vm.cpp`.
+5. **Accessors follow one rule.** A property that takes no argument and does no work is a read-only field, one that
+   takes an argument (or computes, or searches the project) is a `get_` function, and the core value types, which
+   have no fields (on a Table the period reads a key), keep bare-noun functions (`len`, `keys`, `values`, `first`).
+   Hence `m.group_count`, `m.groups`, `re.pattern` and `f.encoding` are fields now (`register_field`), and `group`,
+   `group_start`, `group_end` are `get_group`, `get_group_start`, `get_group_end`. In the application,
+   `get_layer_count(annot)` is gone (`annot.nlayer`), and `nrow(t)`/`ncol(t)` also accept a dataset or a concordance.
+   Rule stated in the reference introduction of the scripting docs.

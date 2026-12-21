@@ -37,9 +37,9 @@ for i, ref v in list do               # index/value iteration, value by referenc
 end
 
 if var m = match(pattern, line) then   # a condition that binds the tested value
-    print(group(m, 0))
+    print(get_group(m, 0))
 elsif var n = match(fallback, line) then
-    print(group(n, 0))
+    print(get_group(n, 0))
 end
 
 while var chunk = read_line(file) do   # re-evaluated on every iteration

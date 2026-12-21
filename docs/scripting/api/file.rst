@@ -122,6 +122,4 @@ Returns to the beginning of the file.
 
 ------------
 
-.. function:: encoding(file as File)
-
-Returns the name of the encoding, for example ``"utf-8"``.
+The field ``encoding`` of a file contains the name of its encoding, for example ``"utf-8"``, as in ``input.encoding``.

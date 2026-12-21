@@ -83,12 +83,6 @@ The fields and the functions that are common to all the files, for example to re
 Layers
 ------
 
-.. function:: get_layer_count(annot as Annotation)
-
-Returns the number of layers.
-
-------------
-
 .. function:: get_layer_label(annot as Annotation, layer)
               set_layer_label(annot as Annotation, layer, name as String)
 
@@ -117,7 +111,7 @@ Contrary to the command **Add layer** of the annotation view, this function does
 .. code:: phon
 
    var annot = get_annotations()[1]
-   var last = get_layer_count(annot) + 1
+   var last = annot.nlayer + 1
    create_layer(annot, last, "syllables", false)
    add_interval(annot, last, 0, annot.duration, "")
 

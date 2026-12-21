@@ -88,9 +88,9 @@ Create the expression with ``Regex``, between single quotes, and search for it w
     var name = "s03m15m1"
 
     if var m = match(Regex('^(s\d+)([fm])(\d+)'), name) then
-        print("Speaker: {group(m, 1)}")     # s03
-        print("Sex: {group(m, 2)}")         # m
-        print("Age: {group(m, 3)}")         # 15
+        print("Speaker: {get_group(m, 1)}")   # s03
+        print("Sex: {get_group(m, 2)}")       # m
+        print("Age: {get_group(m, 3)}")       # 15
     end
 
 To replace the occurrences of an expression, see :func:`replace`, and to divide a text, see :func:`split`.
@@ -120,6 +120,8 @@ Creates a regular expression. An error occurs if it is not valid. ``flags`` can 
    * - ``ungreedy``
      - Quantifiers select the shortest text
 
+The pattern of an expression is in its field ``pattern``, as in ``re.pattern``.
+
 ------------
 
 .. function:: match(regex as Regex, text as String [, from as Integer])
@@ -135,37 +137,29 @@ The following script finds all the occurrences:
     var pos = 1
 
     while var m = match(vowel, text, pos) do
-        print("{group(m, 0)} at position {group_start(m, 0)}")
-        pos = group_end(m, 0)
+        print("{get_group(m, 0)} at position {get_group_start(m, 0)}")
+        pos = get_group_end(m, 0)
     end
 
 ------------
 
-.. function:: group(match as Match, n as Integer)
+.. function:: get_group(match as Match, n as Integer)
 
 Returns the text of a group, or ``null`` if this group is optional and is absent. The group 0 is the whole occurrence.
 
-------------
+A ``Match`` also has two fields:
 
-.. function:: groups(match as Match)
+.. list-table::
+   :widths: 25 75
 
-Returns the list of the texts of all the groups, without the group 0.
-
-------------
-
-.. function:: group_count(match as Match)
-
-Returns the number of groups, including the group 0.
+   * - ``groups``
+     - List of the texts of all the groups, without the group 0 (``null`` for an absent group)
+   * - ``group_count``
+     - Number of groups, including the group 0
 
 ------------
 
-.. function:: group_start(match as Match, n as Integer)
-              group_end(match as Match, n as Integer)
+.. function:: get_group_start(match as Match, n as Integer)
+              get_group_end(match as Match, n as Integer)
 
 Return the position of the first character of a group, and the position that **follows** its last character. They are equal to 0 if the group is absent.
-
-------------
-
-.. function:: pattern(regex as Regex)
-
-Returns the pattern of an expression, as a text.

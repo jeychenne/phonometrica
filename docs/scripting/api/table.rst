@@ -10,7 +10,7 @@ A ``Table`` associates keys with values. It must not be confused with a :doc:`da
     print(speaker["age"])            # 15
     print(speaker["language"])       # null: this key does not exist
 
-Keys are usually texts, but they can also be numbers. If a key is a simple name, it can be written after a period: ``speaker.age``. In this case, an error occurs if the key does not exist.
+Keys are usually texts, but they can also be numbers or Booleans; ``2`` and ``2.0`` are the same key. If a key is a simple name, it can be written after a period: ``speaker.age``. In this case, an error occurs if the key does not exist, whereas ``speaker["age"]`` gives ``null``. For the same reason, a table has no fields: ``speaker.keys`` is the value of the key ``"keys"``, and the list of the keys is ``keys(speaker)``. These rules are explained in :ref:`tables`.
 
 The items are not in a particular order. To process them in alphabetical order, sort the keys:
 
@@ -23,7 +23,7 @@ The items are not in a particular order. To process them in alphabetical order, 
         print(vowel, counts[vowel])
     end
 
-If the order does not matter, use ``for vowel, n in counts do``.
+If the order does not matter, use ``for vowel, n in counts do``, or ``for n in counts do`` for the values only.
 
 
 Functions
@@ -50,7 +50,7 @@ Returns ``true`` if the table contains this key.
 .. function:: keys(table as Table)
               values(table as Table)
 
-Return the list of the keys or of the values.
+Return the list of the keys or of the values. The two lists are in the same order, so that ``values(t)[i]`` is the value of ``keys(t)[i]``.
 
 ------------
 

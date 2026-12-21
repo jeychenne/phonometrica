@@ -48,7 +48,7 @@ add_instant(annot, 6, 2.0, "s")
 
 # --- 1. Overlap, all boundaries kept (default) ---
 merge_layers(annot, 1, 2, "split")
-var n = get_layer_count(annot)
+var n = annot.nlayer
 assert(get_layer_label(annot, n) == "split", "T1: the merged layer is appended")
 assert(get_event_count(annot, n) == 5, "T1: 5 intervals, got " & get_event_count(annot, n))
 assert(get_event_text(annot, n, 1) == "" and get_event_end(annot, n, 1) == 1, "T1: leading empty interval")
@@ -59,31 +59,31 @@ assert(get_event_text(annot, n, 5) == "" and get_event_end(annot, n, 5) == 3, "T
 
 # --- 2. Overlap, fused, with a separator ---
 merge_layers(annot, 1, 2, "fuse", separator = " | ", fuse_overlaps = true)
-n = get_layer_count(annot)
+n = annot.nlayer
 assert(get_event_count(annot, n) == 3, "T2: 3 intervals, got " & get_event_count(annot, n))
 assert(get_event_start(annot, n, 2) == 1 and get_event_end(annot, n, 2) == 2.5, "T2: fused interval spans [1, 2.5]")
 assert(get_event_text(annot, n, 2) == "a | b", "T2: fused label, got " & get_event_text(annot, n, 2))
 
 # --- 3. No overlap: both modes agree ---
 merge_layers(annot, 1, 3, "disjoint")
-n = get_layer_count(annot)
+n = annot.nlayer
 assert(get_event_count(annot, n) == 3, "T3: 3 intervals, got " & get_event_count(annot, n))
 assert(get_event_text(annot, n, 1) == "x" and get_event_text(annot, n, 2) == "a" and get_event_text(annot, n, 3) == "", "T3: x, a, empty")
 merge_layers(annot, 1, 3, "disjoint fused", fuse_overlaps = true)
-n = get_layer_count(annot)
+n = annot.nlayer
 assert(get_event_count(annot, n) == 3, "T3: fused, 3 intervals, got " & get_event_count(annot, n))
 
 # --- 4. The same interval on both layers is kept once ---
 merge_layers(annot, 1, 4, "same")
-n = get_layer_count(annot)
+n = annot.nlayer
 assert(get_event_count(annot, n) == 3 and get_event_text(annot, n, 2) == "a", "T4: split mode keeps 'a' once")
 merge_layers(annot, 1, 4, "same fused", fuse_overlaps = true)
-n = get_layer_count(annot)
+n = annot.nlayer
 assert(get_event_count(annot, n) == 3 and get_event_text(annot, n, 2) == "a", "T4: fuse mode keeps 'a' once")
 
 # --- 5. Instants: union, coincident instants fused ---
 merge_layers(annot, 5, 6, "points", separator = "+")
-n = get_layer_count(annot)
+n = annot.nlayer
 assert(layer_has_instants(annot, n), "T5: an instant layer")
 assert(get_event_count(annot, n) == 3, "T5: 3 instants, got " & get_event_count(annot, n))
 assert(get_event_text(annot, n, 2) == "q+r" and get_event_start(annot, n, 2) == 1, "T5: instants at 1 s fused")
@@ -108,12 +108,12 @@ create_layer(other, 2, "F", true)
 add_instant(other, 2, 1.5, "f")
 var out = get_temp_directory() & "/phon_test_merge_annotations.phon-annot"
 var merged = merge(annot, [other], out, layers = [[1, 3], [1]])
-assert(get_layer_count(merged) == 3, "T8: 3 layers kept, got " & get_layer_count(merged))
+assert(merged.nlayer == 3, "T8: 3 layers kept, got " & merged.nlayer)
 assert(get_layer_label(merged, 1) == "A" and get_layer_label(merged, 2) == "C", "T8: the base's layers come first, in the order given")
 assert(get_layer_label(merged, 3) == "A (2)", "T8: a label already used is made unique, got " & get_layer_label(merged, 3))
 assert(get_event_text(merged, 3, 1) == "e", "T8: the other annotation's layer is copied")
 var reloaded = load(out)
-assert(get_layer_count(reloaded) == 3, "T8: the new annotation is written to disk")
+assert(reloaded.nlayer == 3, "T8: the new annotation is written to disk")
 caught = false
 try
     merge(annot, [other], out, layers = [[], []])
@@ -129,7 +129,7 @@ var tg = load(tg_path)
 var native_out = get_temp_directory() & "/phon_test_merge_native.phon-annot"
 merge(tg, [annot], native_out)
 var native_back = load(native_out)
-assert(get_layer_count(native_back) == 2 + get_layer_count(annot), "T9: a TextGrid base merged into a .phon-annot file can be read back")
+assert(native_back.nlayer == 2 + annot.nlayer, "T9: a TextGrid base merged into a .phon-annot file can be read back")
 var bare = merge(tg, [annot], get_temp_directory() & "/phon_test_merge_bare")
 assert(ends_with(bare.path, ".TextGrid"), "T9: a path without extension gets the format's extension, got " & bare.path)
 

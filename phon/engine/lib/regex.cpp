@@ -105,29 +105,31 @@ void register_regex_lib()
 	                  });
 
 	// --- Match accessors ---
-	// group(m, n) -> String?  (null for a non-participating group; group 0 = whole match)
-	register_function("group", [](Isolate &iso, const Match &m, int64_t n) -> Variant {
+	// Naming rule of the script API: a property that takes no argument is a field (m.group_count, m.groups,
+	// re.pattern), a read that takes one is a get_ function (get_group(m, n)).
+	// get_group(m, n) -> String?  (null for a non-participating group; group 0 = whole match)
+	register_function("get_group", [](Isolate &iso, const Match &m, int64_t n) -> Variant {
 		check_group(iso, m, n);
 		if (!m.group_is_set(static_cast<int>(n)))
 			return Variant::null();
 		return Variant::make(m.group(static_cast<int>(n)));
 	});
-	// group_count(m): number of groups including group 0 (so `(a)(b)(c)` yields 4).
-	register_function("group_count", [](const Match &m) {
+	// m.group_count: number of groups including group 0 (so `(a)(b)(c)` yields 4).
+	register_field<Match>("group_count", [](const Match &m) {
 		return static_cast<int64_t>(m.group_count());
 	});
-	// group_start / group_end: 1-based grapheme bounds of group `n` (0 if unset).
-	register_function("group_start", [](Isolate &iso, const Match &m, int64_t n) {
+	// get_group_start / get_group_end: 1-based grapheme bounds of group `n` (0 if unset).
+	register_function("get_group_start", [](Isolate &iso, const Match &m, int64_t n) {
 		check_group(iso, m, n);
 		return static_cast<int64_t>(m.group_start(static_cast<int>(n)));
 	});
-	register_function("group_end", [](Isolate &iso, const Match &m, int64_t n) {
+	register_function("get_group_end", [](Isolate &iso, const Match &m, int64_t n) {
 		check_group(iso, m, n);
 		return static_cast<int64_t>(m.group_end(static_cast<int>(n)));
 	});
-	// groups(m): the captures as a List — [group(m,1), …]; a non-participating group
+	// m.groups: the captures as a List — [get_group(m, 1), …]; a non-participating group
 	// contributes null. (Replaces the old engine's iteration over the regex object.)
-	register_function("groups", [](const Match &m) {
+	register_field<Match>("groups", [](const Match &m) {
 		List out;
 		for (int i = 1; i < m.group_count(); ++i)
 		{
@@ -140,7 +142,7 @@ void register_regex_lib()
 	});
 
 	// --- Regex accessors ---
-	register_function("pattern", [](const Regex &re) { return re.pattern(); });
+	register_field<Regex>("pattern", [](const Regex &re) { return re.pattern(); });
 
 	// --- substitution and splitting ---
 	// replace(ref s, re, replacement): replaces every match of `re` in `s`, in place as the string replace() does.

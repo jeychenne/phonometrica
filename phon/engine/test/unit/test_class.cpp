@@ -188,9 +188,9 @@ TEST_CASE("construction: Regex(pattern) reaches the factory and is a Regex")
 {
 	Runtime rt;
 	CHECK(rt.do_string("var re = Regex('^a(..)')\nre is Regex").value().as_bool());
-	CHECK(String::from_value(rt.do_string("pattern(Regex('^b'))").value()) == "^b");
+	CHECK(String::from_value(rt.do_string("Regex('^b').pattern").value()) == "^b");
 	// The two-argument overload dispatches too.
-	CHECK(rt.do_string("group(match(Regex('foo', 'caseless'), 'FOOBAR'), 0) == 'FOO'")
+	CHECK(rt.do_string("get_group(match(Regex('foo', 'caseless'), 'FOOBAR'), 0) == 'FOO'")
 	          .value()
 	          .as_bool());
 }

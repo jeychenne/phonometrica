@@ -123,9 +123,8 @@ void register_file_lib()
 	register_function("read_lines",
 	                  [](Isolate &iso, Handle<File> f) { return checked(iso, f)->read_lines(); });
 	register_function("eof", [](Handle<File> f) { return f->at_end(); });
-	// encoding(file): the file's text encoding, as detected/forced on open.
-	register_function("encoding",
-	                  [](Handle<File> f) { return String(encoding_name(f->encoding)); });
+	// f.encoding: the file's text encoding, as detected/forced on open.
+	register_field<File>("encoding", [](const File &f) { return String(encoding_name(f.encoding)); });
 
 	// read_file(path): open, read all, close — a convenience for the common case. The
 	// encoding is auto-detected from the BOM, so a UTF-16/32 file reads back as UTF-8.

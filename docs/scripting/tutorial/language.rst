@@ -114,6 +114,8 @@ A list can be created from another one with the following notation, which select
 
 See the :doc:`reference </scripting/api/list>` for the other functions, for example to sort a list.
 
+.. _tables:
+
 Tables
 ------
 
@@ -140,7 +142,13 @@ Tables are useful to count items:
     end
     print(counts["a"])            # 3
 
-The items of a table are not in a particular order. To process them in alphabetical order, sort the keys first:
+**Keys.** A key is usually a text, but it can also be a number or a Boolean. Two numbers that are equal designate the same item: ``counts[2]`` and ``counts[2.0]`` are the same value. A list or a table can also serve as a key, but it is then compared by identity, and not by content: a list written again with the same items is a different key, so that texts and numbers are preferable.
+
+**The period.** If a key is a simple name (letters, digits and underscores, starting with a letter), it can be written after a period: ``speaker.age`` is equivalent to ``speaker["age"]``, and ``speaker.age = 16`` modifies this item, or adds it if it does not exist. The two notations differ in one respect, namely a missing key. With square brackets, a missing key gives ``null``: ``speaker["language"]`` is ``null``. With a period, it is an error, which stops the script: ``speaker.language`` causes the error *Table has no member 'language'*. The period is therefore suited to tables whose keys are known in advance, such as the options of a function, whereas square brackets are suited to keys that come from the data. Note also that ``counts[vowel] += 1`` fails for a vowel that is not in the table yet, since its value is ``null``: this is why the example above tests it with ``contains`` first.
+
+Since the period reads a key, a table has no fields, unlike the objects of the application (see :ref:`api-reference`). Its properties are read with functions instead: ``len(speaker)`` is the number of items, and ``keys(speaker)`` and ``values(speaker)`` are the lists of its keys and of its values. ``speaker.keys`` would be the value of the key ``"keys"``.
+
+**Order.** The items of a table are not in a particular order: it is neither the order in which they were written nor the alphabetical order, and it may change when items are added. The loop ``for key, value in counts do`` goes through the keys and the values, and ``for value in counts do`` through the values only. ``keys``, ``values`` and these loops list the items in the same order as each other, as long as the table is not modified. To process the items in alphabetical order, sort the keys first:
 
 .. code:: phon
 
@@ -150,6 +158,8 @@ The items of a table are not in a particular order. To process them in alphabeti
     for vowel in vowels do
         print(vowel, counts[vowel])
     end
+
+**Copies and comparison.** Like lists, tables are values: after ``var copy = counts``, modifying ``copy`` does not modify ``counts`` (see :doc:`values_references`). A table can contain other tables, which are modified in place: ``speaker["scores"]["F1"] = 512``. Two tables are equal if they have the same keys, associated with equal values, whatever the order of their items.
 
 Other types
 -----------
@@ -209,7 +219,7 @@ If a function returns ``null`` when it finds nothing, you can create the variabl
 .. code:: phon
 
     if var m = match(Regex('^([a-z]+)([0-9])$'), "a1") then
-        print("vowel: {group(m, 1)}, stress: {group(m, 2)}")
+        print("vowel: {get_group(m, 1)}, stress: {get_group(m, 2)}")
     end
 
 Finally, a condition can also provide a value:

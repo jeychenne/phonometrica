@@ -54,7 +54,7 @@ var re1 = Regex('(\d+)')
 var taken1 = false
 if var m1 = match(re1, "order 42 shipped") then
     taken1 = true
-    assert(group(m1, 1) == "42", "T1a: the binding is visible in the body")
+    assert(get_group(m1, 1) == "42", "T1a: the binding is visible in the body")
 end
 assert(taken1, "T1b: a matching condition takes the branch")
 
@@ -68,9 +68,9 @@ assert(not taken1b, "T1c: a null initializer skips the branch")
 print("--- 2. elsif ---")
 var which2 = "none"
 if var a2 = match(Regex("^cat"), "dogfish") then
-    which2 = "cat: " & group(a2, 0)
+    which2 = "cat: " & get_group(a2, 0)
 elsif var b2 = match(Regex("fish$"), "dogfish") then
-    which2 = "fish: " & group(b2, 0)
+    which2 = "fish: " & get_group(b2, 0)
 else
     which2 = "neither"
 end

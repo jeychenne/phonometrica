@@ -99,7 +99,7 @@ TEST_CASE("file encoding: UTF-16/32 with a BOM auto-detect and transcode to UTF-
 		CHECK(read_through_engine(open_expr) == expected);
 		// The detected encoding is reported.
 		Runtime rt;
-		String enc = rt.do_string(String(("encoding(File(\"" + p.string() + "\"))").c_str()))
+		String enc = rt.do_string(String(("File(\"" + p.string() + "\").encoding").c_str()))
 		                 .to<String>();
 		CHECK(enc == String(c.enc));
 		std::filesystem::remove(p);
