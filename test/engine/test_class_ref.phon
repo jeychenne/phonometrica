@@ -41,12 +41,13 @@ var p1 = Point(10, 5)
 var p2 = p1
 var p3 = Point(10, 5)
 assert(p1 == p2, "aliased value instances compare equal")
-# CHANGED from the old engine: no structural equality for instances.
-assert(p1 != p3, "independently built value instances are not equal (identity semantics; was structural)")
+# Instances of a value class compare by their fields, as other values do.
+assert(p1 == p3, "independently built value instances with equal fields are equal")
 assert(p3.x == 10 and p3.y == 5, "fields initialised through init")
 p1.x = 100
 assert(p1.x == 100, "mutated binding sees its own write")
 assert(p2.x == 10, "alias keeps the old value (copy-on-write)")
+assert(p1 != p3, "value instances differ once a field differs")
 
 # --- ref class --------------------------------------------------------
 var pr1 = PointRef(10, 5)
