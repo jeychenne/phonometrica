@@ -10,15 +10,10 @@ export DEB_BUILD_MAINT_OPTIONS = optimize=-lto
 override_dh_auto_configure:
 	dh_auto_configure -- \
 		-DCMAKE_BUILD_TYPE=Release \
-		-DCMAKE_INSTALL_PREFIX=/usr/local \
-		-DPHON_BUILD_DOCS=ON
+		-DCMAKE_INSTALL_PREFIX=/usr \
+		-DPHON_BUILD_DOCS=ON \
+		-DPHON_BUILD_TESTS=OFF
 
-# The engine and test_version are added with EXCLUDE_FROM_ALL (see CMakeLists.txt), so a plain `make`
-# does not build phon_unit_tests, phon_repl or test_version -- but they are registered with CTest,
-# and dh_auto_test would report them as "Not Run" and fail the package build. Build
-# them by name first, so the package is actually tested rather than silently untested.
+# A release package builds no test programs (PHON_BUILD_TESTS=OFF), so there is nothing to run here. The tests
+# are run in a development build (BUILD.md, section Tests).
 override_dh_auto_test:
-	dh_auto_build -- phon_unit_tests phon_repl test_version
-	dh_auto_test
-
-override_dh_usrlocal:

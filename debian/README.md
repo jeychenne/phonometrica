@@ -69,10 +69,16 @@ sudo apt -f install
 
 ## What gets installed
 
-- `/usr/local/bin/phonometrica` — the binary
-- `/usr/local/share/applications/phonometrica.desktop` — desktop integration
-- `/usr/local/share/metainfo/org.phonometrica.Phonometrica.metainfo.xml` — AppStream metadata
-- `/usr/local/share/icons/hicolor/scalable/apps/org.phonometrica.Phonometrica.svg` — app icon
+- `/usr/bin/phonometrica` — the binary
+- `/usr/share/applications/phonometrica.desktop` — desktop integration
+- `/usr/share/metainfo/org.phonometrica.Phonometrica.metainfo.xml` — AppStream metadata
+- `/usr/share/icons/hicolor/scalable/apps/org.phonometrica.Phonometrica.svg` — app icon
+- `/usr/share/phonometrica/` — the manual (`docs`), the pause detection model (`models`) and the espeak-ng data
+
+The package installs to `/usr` rather than `/usr/local`: the system refreshes
+the menu and the icon cache after an install only for `/usr/share`, and a
+running session does not notice a new `/usr/local/share/applications` folder,
+so the application would not show up in the menu before the next login.
 
 
 ## Cross-distro notes

@@ -77,6 +77,9 @@ screenshots.
 
 ## Tests
 
+The test programs are built with the application unless the build is configured with `-DPHON_BUILD_TESTS=OFF`, as the
+`.deb` package is (`debian/rules`).
+
 Two suites, neither built by a plain `cmake --build`:
 
 ```bash
