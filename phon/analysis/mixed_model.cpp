@@ -9438,7 +9438,11 @@ struct GroupPass
 	// interpolate().
 	// With `moments`, the mean shift and covariance of β (see run()) at the
 	// points where c was computed (empty elsewhere).
-	std::vector<double> corrections(std::vector<std::pair<Eigen::VectorXd, Eigen::MatrixXd>> *moments = nullptr) const
+	//
+	// The points are independent: `threads` at a time (more than 1 only where
+	// log_prior may be called from several threads at once).
+	std::vector<double> corrections(std::vector<std::pair<Eigen::VectorXd, Eigen::MatrixXd>> *moments = nullptr,
+	                                int threads = 1) const
 	{
 		const intptr_t K = (intptr_t) rule.w.size();
 		std::vector<intptr_t> order;
@@ -9465,7 +9469,10 @@ struct GroupPass
 		}
 		std::vector<double> c((size_t) K, std::numeric_limits<double>::quiet_NaN());
 		if (moments) moments->assign((size_t) K, {});
-		for (intptr_t k : at) c[(size_t) k] = run(k, nullptr, nullptr, moments ? &(*moments)[(size_t) k] : nullptr);
+		for_each_index(threads, (intptr_t) at.size(), [&](intptr_t a) {
+			const intptr_t k = at[(size_t) a];
+			c[(size_t) k] = run(k, nullptr, nullptr, moments ? &(*moments)[(size_t) k] : nullptr);
+		});
 		return interpolate(c);
 	}
 };
@@ -9482,7 +9489,8 @@ static bool compute_grid_loo_without_draws(
 	intptr_t n, intptr_t n_chol,
 	const String &family,
 	const std::function<GridPointResult(intptr_t k)> &refill = nullptr,
-	const GroupPass *gp = nullptr)
+	const GroupPass *gp = nullptr,
+	int threads = 1)
 {
 	constexpr double ninf = -std::numeric_limits<double>::infinity();
 	const intptr_t K = (intptr_t) results.size();
@@ -9511,8 +9519,6 @@ static bool compute_grid_loo_without_draws(
 	std::vector<char> bulk((size_t) K, 0);
 	std::vector<char> corrected((size_t) n, gp ? 1 : 0);   // the group values at every point of the bulk
 	std::vector<double> acc_spread((size_t) n, 0.0);
-	GroupPass::Rows grp;
-	std::vector<double> dist_k((size_t) n);
 	if (gp)
 	{
 		std::vector<intptr_t> order;
@@ -9528,7 +9534,6 @@ static bool compute_grid_loo_without_draws(
 			covered += w[(size_t) k];
 		}
 	}
-	std::vector<double> a((size_t) m_gh), ll((size_t) m_gh);
 
 	// The points in turn. With GroupPass the weight of a point is
 	// w_k e^{c_k − c_0}, the posterior of θ with the correction of the log
@@ -9554,11 +9559,23 @@ static bool compute_grid_loo_without_draws(
 	for (intptr_t k = 0; k < K; k++)
 		if (w[(size_t) k] > 0.0) visit.push_back(k);
 
-	// The point k (evaluated again if its moments were dropped) and the
-	// cavity of every row there: c_lp, c_lep, c_e1, c_e2, c_share, dist_k.
-	std::vector<double> c_lp((size_t) n), c_lep((size_t) n), c_e1((size_t) n), c_e2((size_t) n), c_share((size_t) n);
-	GridPointResult again;
-	auto cavity_at = [&](intptr_t k) -> bool {
+	// The cavity of every row at the point k (evaluated again if its moments
+	// were dropped): lp, lep, e1, e2, share, dist. It depends on that point
+	// alone, so the points are taken `threads` at a time (the group integrals
+	// of the centres, then every point by batches), and their rows are added
+	// up afterwards in the order of the points: the sums are those of a loop
+	// over the points, whatever the number of threads. `threads` is more than
+	// 1 only where `refill` and `gp` may be called from several threads at once.
+	struct Cavity
+	{
+		std::vector<double> lp, lep, e1, e2, share, dist;
+		intptr_t n_floor = 0;
+	};
+	auto cavity_at = [&](intptr_t k, Cavity &cv) -> bool {
+		for (auto *v : {&cv.lp, &cv.lep, &cv.e1, &cv.e2, &cv.share, &cv.dist}) v->resize((size_t) n);
+		cv.n_floor = 0;
+		GridPointResult again;
+		std::vector<double> a((size_t) m_gh), ll((size_t) m_gh);
 		const GridPointResult *r = &results[(size_t) k];
 		if (r->eta_var.size() != n || r->eta_mean.size() != n || (!gaussian && r->site_w.size() != n))
 		{
@@ -9579,25 +9596,25 @@ static bool compute_grid_loo_without_draws(
 			{
 				// η | y, θ ~ N(m, v); y_i | η ~ N(η, s2). Cavity: y_i | y₋ᵢ ~
 				// N(m₋, v₋ + s2) with v₋ + s2 = s2²/d, y − m₋ = (y − m) s2/d, d = s2 − v.
-				c_share[ii] = v / s2;
+				cv.share[ii] = v / s2;
 				double d = s2 - v;
-				if (!(d > 1e-12 * s2)) { d = 1e-12 * s2; n_floor++; }
+				if (!(d > 1e-12 * s2)) { d = 1e-12 * s2; cv.n_floor++; }
 				const double res = y - m;
-				dist_k[ii] = res / std::sqrt(d);
-				c_lp[ii] = -0.5 * log_2pi - std::log(s2) + 0.5 * std::log(d) - 0.5 * res * res / d;
-				c_lep[ii] = -0.5 * (log_2pi + std::log(v + s2)) - 0.5 * res * res / (v + s2);
+				cv.dist[ii] = res / std::sqrt(d);
+				cv.lp[ii] = -0.5 * log_2pi - std::log(s2) + 0.5 * std::log(d) - 0.5 * res * res / d;
+				cv.lep[ii] = -0.5 * (log_2pi + std::log(v + s2)) - 0.5 * res * res / (v + s2);
 				const double e1 = -0.5 * (log_2pi + std::log(s2)) - (res * res + v) / (2.0 * s2);
 				const double var_l = (v * v + 2.0 * v * res * res) / (2.0 * s2 * s2);
-				c_e1[ii] = e1;
-				c_e2[ii] = var_l + e1 * e1;
+				cv.e1[ii] = e1;
+				cv.e2[ii] = var_l + e1 * e1;
 				continue;
 			}
 			const double ws = r->site_w[i];
-			c_share[ii] = v * ws;
+			cv.share[ii] = v * ws;
 			double one = 1.0 - v * ws;
-			if (!(one > 1e-10)) { one = 1e-10; n_floor++; }
+			if (!(one > 1e-10)) { one = 1e-10; cv.n_floor++; }
 			const double vm = v / one, sc = lik.score(y, m), mm = m - vm * sc;
-			dist_k[ii] = sc * std::sqrt(vm);
+			cv.dist[ii] = sc * std::sqrt(vm);
 			const double sv = std::sqrt(v);
 			// a_j = log g_j + log N(η_j; m₋, v₋) − log N(η_j; m, v) + ℓ(η_j), η_j = m + √v x_j.
 			const double base = -0.5 * std::log(vm / std::max(v, 1e-300));
@@ -9620,10 +9637,10 @@ static bool compute_grid_loo_without_draws(
 				s1 += e * ll[(size_t) j];
 				s2l += e * ll[(size_t) j] * ll[(size_t) j];
 			}
-			c_lp[ii] = amax + std::log(s0);
-			c_lep[ii] = lmax + std::log(sp / s0);
-			c_e1[ii] = s1 / s0;
-			c_e2[ii] = s2l / s0;
+			cv.lp[ii] = amax + std::log(s0);
+			cv.lep[ii] = lmax + std::log(sp / s0);
+			cv.e1[ii] = s1 / s0;
+			cv.e2[ii] = s2l / s0;
 		}
 		return true;
 	};
@@ -9643,17 +9660,20 @@ static bool compute_grid_loo_without_draws(
 	std::vector<intptr_t> centre_index((size_t) K, -1);
 	std::vector<double> c_at((size_t) K, std::numeric_limits<double>::quiet_NaN());
 	double t_group = 0.0;
-	for (size_t j = 0; j < centres.size(); j++)
-	{
+	for (size_t j = 0; j < centres.size(); j++) centre_index[(size_t) centres[j]] = (intptr_t) j;
+	std::vector<char> centre_failed(centres.size(), 0);
+	std::vector<double> centre_seconds(centres.size(), 0.0);
+	std::vector<intptr_t> centre_floor(centres.size(), 0);
+	for_each_index(threads, (intptr_t) centres.size(), [&](intptr_t jj) {
+		const size_t j = (size_t) jj;
 		const intptr_t k = centres[j];
-		centre_index[(size_t) k] = (intptr_t) j;
-		if (!cavity_at(k)) return false;
+		Cavity cv;
+		if (!cavity_at(k, cv)) { centre_failed[j] = 1; return; }
+		centre_floor[j] = cv.n_floor;
+		GroupPass::Rows grp;
 		const auto t_g = std::chrono::steady_clock::now();
-		c_at[(size_t) k] = gp->run(k, &dist_k, &grp);
-		t_group += std::chrono::duration<double>(std::chrono::steady_clock::now() - t_g).count();
-		if (diag)
-			std::fprintf(stderr, "PHON_DIAG_LOO centre %ld: theta[0] %.6f weight %.4g c %.6f\n", (long) k, thetas[(size_t) k][0],
-			             w[(size_t) k], c_at[(size_t) k]);
+		c_at[(size_t) k] = gp->run(k, &cv.dist, &grp);
+		centre_seconds[j] = std::chrono::duration<double>(std::chrono::steady_clock::now() - t_g).count();
 		Centre &cd = cdata[j];
 		cd.ok.assign((size_t) n, 0);
 		for (auto *v : {&cd.d_lp, &cd.d_lep, &cd.d_e1, &cd.d_e2, &cd.spread}) v->assign((size_t) n, 0.0);
@@ -9661,13 +9681,23 @@ static bool compute_grid_loo_without_draws(
 		{
 			const size_t ii = (size_t) i;
 			if (!std::isfinite(grp.lp[ii]) || !std::isfinite(grp.lep[ii])) continue;
-			cd.d_lp[ii] = grp.lp[ii] - c_lp[ii];
-			cd.d_lep[ii] = grp.lep[ii] - c_lep[ii];   // both on the log scale
-			cd.d_e1[ii] = grp.e1[ii] - c_e1[ii];
-			cd.d_e2[ii] = grp.e2[ii] - c_e2[ii];
+			cd.d_lp[ii] = grp.lp[ii] - cv.lp[ii];
+			cd.d_lep[ii] = grp.lep[ii] - cv.lep[ii];   // both on the log scale
+			cd.d_e1[ii] = grp.e1[ii] - cv.e1[ii];
+			cd.d_e2[ii] = grp.e2[ii] - cv.e2[ii];
 			cd.spread[ii] = grp.spread[ii];
 			cd.ok[ii] = 1;
 		}
+	});
+	for (size_t j = 0; j < centres.size(); j++)
+	{
+		if (centre_failed[j]) return false;
+		const intptr_t k = centres[j];
+		n_floor += centre_floor[j];
+		t_group += centre_seconds[j];
+		if (diag)
+			std::fprintf(stderr, "PHON_DIAG_LOO centre %ld: theta[0] %.6f weight %.4g c %.6f\n", (long) k, thetas[(size_t) k][0],
+			             w[(size_t) k], c_at[(size_t) k]);
 	}
 
 	// The coordinates of the centres with one hyperparameter (for the
@@ -9680,66 +9710,82 @@ static bool compute_grid_loo_without_draws(
 	// (reweight_rule, before the summaries of the fit; fix batch 25b).
 
 	// 3. Every point.
-	for (intptr_t k : visit)
+	// A batch holds the cavities of its points: HYPER_BATCH_BYTES at most, one
+	// point at a time on one thread.
+	const intptr_t batch = threads <= 1 ? 1
+	                       : (intptr_t) std::clamp(std::floor(HYPER_BATCH_BYTES / (48.0 * (double) n)), 1.0, 4.0 * (double) threads);
+	std::vector<Cavity> cavities((size_t) batch);
+	std::vector<char> cavity_ok((size_t) batch, 0);
+	for (size_t v0 = 0; v0 < visit.size(); v0 += (size_t) batch)
 	{
-		if (!cavity_at(k)) return false;
-		const double lwk = std::log(w[(size_t) k]);
-		const double wk = w[(size_t) k];
-		sum_w += wk;
-		sum_w2 += wk * wk;
-		// The differences of the nearest centre; with one hyperparameter,
-		// interpolated linearly in z between the two centres on either side
-		// (cd and cd2, weights 1 − lambda and lambda).
-		const Centre *cd = (gp && bulk[(size_t) k] && centre_of[(size_t) k] >= 0)
-		                   ? &cdata[(size_t) centre_index[(size_t) centre_of[(size_t) k]]] : nullptr;
-		const Centre *cd2 = nullptr;
-		double lambda = 0.0;
-		if (cd && centres_z.size() == centres.size() && centres.size() >= 2)
+		const size_t v1 = std::min(visit.size(), v0 + (size_t) batch);
+		for_each_index(threads, (intptr_t) (v1 - v0), [&](intptr_t b) {
+			cavity_ok[(size_t) b] = cavity_at(visit[v0 + (size_t) b], cavities[(size_t) b]) ? 1 : 0;
+		});
+		for (size_t v = v0; v < v1; v++)
 		{
-			const double zk = gp->zcoord(k)[0];
-			intptr_t lo = -1, hi = -1;
-			for (size_t j = 0; j < centres.size(); j++)
+			if (!cavity_ok[v - v0]) return false;
+			const intptr_t k = visit[v];
+			const Cavity &cv = cavities[v - v0];
+			n_floor += cv.n_floor;
+			const double lwk = std::log(w[(size_t) k]);
+			const double wk = w[(size_t) k];
+			sum_w += wk;
+			sum_w2 += wk * wk;
+			// The differences of the nearest centre; with one hyperparameter,
+			// interpolated linearly in z between the two centres on either side
+			// (cd and cd2, weights 1 − lambda and lambda).
+			const Centre *cd = (gp && bulk[(size_t) k] && centre_of[(size_t) k] >= 0)
+			                   ? &cdata[(size_t) centre_index[(size_t) centre_of[(size_t) k]]] : nullptr;
+			const Centre *cd2 = nullptr;
+			double lambda = 0.0;
+			if (cd && centres_z.size() == centres.size() && centres.size() >= 2)
 			{
-				if (centres_z[j] <= zk && (lo < 0 || centres_z[j] > centres_z[(size_t) lo])) lo = (intptr_t) j;
-				if (centres_z[j] >= zk && (hi < 0 || centres_z[j] < centres_z[(size_t) hi])) hi = (intptr_t) j;
+				const double zk = gp->zcoord(k)[0];
+				intptr_t lo = -1, hi = -1;
+				for (size_t j = 0; j < centres.size(); j++)
+				{
+					if (centres_z[j] <= zk && (lo < 0 || centres_z[j] > centres_z[(size_t) lo])) lo = (intptr_t) j;
+					if (centres_z[j] >= zk && (hi < 0 || centres_z[j] < centres_z[(size_t) hi])) hi = (intptr_t) j;
+				}
+				if (lo >= 0 && hi >= 0 && lo != hi)
+				{
+					cd = &cdata[(size_t) lo];
+					cd2 = &cdata[(size_t) hi];
+					lambda = (zk - centres_z[(size_t) lo]) / (centres_z[(size_t) hi] - centres_z[(size_t) lo]);
+				}
 			}
-			if (lo >= 0 && hi >= 0 && lo != hi)
+			for (intptr_t i = 0; i < n; i++)
 			{
-				cd = &cdata[(size_t) lo];
-				cd2 = &cdata[(size_t) hi];
-				lambda = (zk - centres_z[(size_t) lo]) / (centres_z[(size_t) hi] - centres_z[(size_t) lo]);
+				const size_t ii = (size_t) i;
+				double lp = cv.lp[ii], lep = cv.lep[ii], e1 = cv.e1[ii], e2 = cv.e2[ii];
+				const Centre *a1 = cd, *a2 = cd2;
+				double l2 = lambda;
+				if (a1 && a2 && (!a1->ok[ii] || !a2->ok[ii]))
+				{
+					// One side only: the nearest that has the row.
+					if (!a1->ok[ii]) a1 = a2;
+					a2 = nullptr;
+				}
+				if (a1 && a1->ok[ii])
+				{
+					const double l1 = a2 ? 1.0 - l2 : 1.0;
+					lp += l1 * a1->d_lp[ii] + (a2 ? l2 * a2->d_lp[ii] : 0.0);
+					lep += l1 * a1->d_lep[ii] + (a2 ? l2 * a2->d_lep[ii] : 0.0);
+					e1 += l1 * a1->d_e1[ii] + (a2 ? l2 * a2->d_e1[ii] : 0.0);
+					e2 += l1 * a1->d_e2[ii] + (a2 ? l2 * a2->d_e2[ii] : 0.0);
+					acc_spread[ii] += wk * (l1 * a1->spread[ii] + (a2 ? l2 * a2->spread[ii] : 0.0));
+				}
+				else if (a1)
+					corrected[ii] = 0;
+				acc_lp[ii] = log_add_exp(acc_lp[ii], lwk + lep);
+				acc_e1[ii] += wk * e1;
+				acc_e2[ii] += wk * e2;
+				acc_inv[ii] = log_add_exp(acc_inv[ii], lwk - lp);
+				acc_inv2[ii] = log_add_exp(acc_inv2[ii], 2.0 * (lwk - lp));
+				acc_share[ii] += wk * cv.share[ii];
+				acc_dist[ii] += wk * cv.dist[ii];
 			}
-		}
-		for (intptr_t i = 0; i < n; i++)
-		{
-			const size_t ii = (size_t) i;
-			double lp = c_lp[ii], lep = c_lep[ii], e1 = c_e1[ii], e2 = c_e2[ii];
-			const Centre *a1 = cd, *a2 = cd2;
-			double l2 = lambda;
-			if (a1 && a2 && (!a1->ok[ii] || !a2->ok[ii]))
-			{
-				// One side only: the nearest that has the row.
-				if (!a1->ok[ii]) a1 = a2;
-				a2 = nullptr;
-			}
-			if (a1 && a1->ok[ii])
-			{
-				const double l1 = a2 ? 1.0 - l2 : 1.0;
-				lp += l1 * a1->d_lp[ii] + (a2 ? l2 * a2->d_lp[ii] : 0.0);
-				lep += l1 * a1->d_lep[ii] + (a2 ? l2 * a2->d_lep[ii] : 0.0);
-				e1 += l1 * a1->d_e1[ii] + (a2 ? l2 * a2->d_e1[ii] : 0.0);
-				e2 += l1 * a1->d_e2[ii] + (a2 ? l2 * a2->d_e2[ii] : 0.0);
-				acc_spread[ii] += wk * (l1 * a1->spread[ii] + (a2 ? l2 * a2->spread[ii] : 0.0));
-			}
-			else if (a1)
-				corrected[ii] = 0;
-			acc_lp[ii] = log_add_exp(acc_lp[ii], lwk + lep);
-			acc_e1[ii] += wk * e1;
-			acc_e2[ii] += wk * e2;
-			acc_inv[ii] = log_add_exp(acc_inv[ii], lwk - lp);
-			acc_inv2[ii] = log_add_exp(acc_inv2[ii], 2.0 * (lwk - lp));
-			acc_share[ii] += wk * c_share[ii];
-			acc_dist[ii] += wk * dist_k[ii];
 		}
 	}
 	if (!(sum_w > 0.0)) return false;
@@ -10770,7 +10816,7 @@ static bool inla_grid_integrate_pirls(
 	{
 		const auto t_c = std::chrono::steady_clock::now();
 		std::vector<std::pair<Eigen::VectorXd, Eigen::MatrixXd>> mom;
-		const std::vector<double> c = gp->corrections(&mom);
+		const std::vector<double> c = gp->corrections(&mom, ev.threads);
 		lml_correction = reweight_rule(rule, c);
 		if (std::isfinite(lml_correction)) correct_beta_moments(rule, *gp, mom, p);
 		if (diag_grid_on())
@@ -10816,7 +10862,7 @@ static bool inla_grid_integrate_pirls(
 	const auto t_loo = std::chrono::steady_clock::now();
 	if (!(loo_without_draws(fam.name)
 	      && compute_grid_loo_without_draws(model, rule.res, rule.w, rule.theta, ym, n, n_chol, fam.name, refill,
-	                                        gp ? &*gp : nullptr)))
+	                                        gp ? &*gp : nullptr, ev.threads)))
 	{
 		compute_grid_waic(model, rule.res, rule.w, rule.theta,
 		                  Xm, ym, n, p, n_chol,
