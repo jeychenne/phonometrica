@@ -109,7 +109,9 @@ models <- list(
                            family = "gaussian", method = "REML"),
   pois_mixed = list(data = "pois_mixed.tsv", formula = "y ~ x + (1 | g)", family = "poisson", method = "-"),
   logit_mixed = list(data = "logit_mixed.tsv", formula = "y ~ x + (1 | g)", family = "binomial", method = "-"),
-  gam = list(data = "gam.tsv", formula = "y ~ s(x)", family = "gaussian", method = "-"),
+  # The smoothing parameter by GCV, the default when this reference was first made (REML since fix batch 14): the
+  # method is stated, so that the simulations of this script and the fit of the test are those of the same model.
+  gam = list(data = "gam.tsv", formula = "y ~ s(x)", family = "gaussian", method = "GCV"),
   # Equal K-S statistics among the simulated vectors (12 equal to the observed one at seed 42): the p-value counts
   # them all (they are compared as integers). ks_ties.tsv is not written by this script: it is the data set of the
   # main session's check of fix batch 12 (a Gaussian linear model, n = 300), kept as it is.

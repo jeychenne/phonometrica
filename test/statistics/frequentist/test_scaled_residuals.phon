@@ -33,13 +33,10 @@ var DATA = resolve_data_path(REF["data_dir"])
 
 function fit_model(r as Object)
     var d = load(join_path(DATA, r["data"]))
+    # "-": the default method of the family. The reference states the method
+    # of the GAM (GCV), as the default criterion is REML since fix batch 14
+    # (audit A4-F4).
     if r["method"] == "-" then
-        # The GAM's reference ("y ~ s(x)") was made at the λ of the GCV
-        # default of its time: stated, as REML is the default criterion since
-        # fix batch 14 (audit A4-F4).
-        if contains(r["formula"], "s(") then
-            return fit(r["formula"], d, r["family"], {"fit_method": "GCV"})
-        end
         return fit(r["formula"], d, r["family"])
     end
     return fit(r["formula"], d, r["family"], {"fit_method": r["method"]})
@@ -155,7 +152,12 @@ for tag in keys(REF["models"]) do
             record_pass()
         end
         # DHARMa's statistic is the uncorrected one (the Poisson ratio is corrected for the estimated coefficients).
-        check(tag & " dispersion ratio", t["dispersion_ratio_raw"], r["dispersion_ratio"], 1e-9, 0)
+        # The reference is DHARMa's value on the simulations of the fit that the generator ran, and a fit by a
+        # general optimiser is only determined to its stopping error: the Student t fit of student.tsv is within
+        # 3e-6 of the optimum in nu and 3e-7 in sigma, and a change of its path between 13 and 18 December 2026
+        # moved this ratio by 1e-8 (the reference was regenerated on 21 December 2026, when the engine's value
+        # was DHARMa's to all digits). Hence 1e-6, far below the error of a wrong formula (1 / n).
+        check(tag & " dispersion ratio", t["dispersion_ratio_raw"], r["dispersion_ratio"], 1e-6, 0)
         check(tag & " dispersion p", t["dispersion_p_raw"], r["dispersion_p"], 0, 1e-12)
         check_int(tag & " outliers", t["outliers"], r["outliers"])
         check(tag & " outliers p (binom.test)", t["outliers_p_binomial"], r["outliers_p_binomial"], 1e-9, 1e-15)
