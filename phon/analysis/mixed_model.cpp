@@ -5282,29 +5282,41 @@ static int stats_threads()
 // returned: the one a loop over i would have stopped on. The threads run in
 // the floating-point environment of the caller. A call made from inside
 // another one runs on the thread that makes it.
+//
+// for_each_index_on calls f(lane, i), `lane` the number of the thread that
+// makes the call, from 0 (the calling thread) to for_each_index_lanes() − 1:
+// for what a thread must have of its own (a linear system that an evaluation
+// overwrites).
 static thread_local bool for_each_index_inside = false;
 
+static int for_each_index_lanes(int threads, intptr_t count)
+{
+	if (count <= 0) return 0;
+	if (for_each_index_inside) return 1;
+	return (int) std::max<intptr_t>(1, std::min<intptr_t>(threads, count));
+}
+
 template <class F>
-static void for_each_index(int threads, intptr_t count, F &&f)
+static void for_each_index_on(int threads, intptr_t count, F &&f)
 {
 	if (count <= 0) return;
-	threads = (int) std::min<intptr_t>(threads, count);
-	if (threads <= 1 || for_each_index_inside)
+	threads = for_each_index_lanes(threads, count);
+	if (threads <= 1)
 	{
-		for (intptr_t i = 0; i < count; i++) f(i);
+		for (intptr_t i = 0; i < count; i++) f(0, i);
 		return;
 	}
 	std::vector<std::exception_ptr> failed((size_t) count);
 	std::atomic<intptr_t> next{0};
 	std::fenv_t env;
 	std::fegetenv(&env);
-	auto work = [&](bool caller) {
+	auto work = [&](int lane) {
 		struct Inside
 		{
 			Inside() { for_each_index_inside = true; }
 			~Inside() { for_each_index_inside = false; }
 		} inside;
-		if (!caller) std::fesetenv(&env);
+		if (lane != 0) std::fesetenv(&env);
 #ifdef PHON_CELL_THREAD_GUARD
 		// Test builds: f must not add or drop a reference to a string or an
 		// array of the caller (see cell.hpp).
@@ -5316,7 +5328,7 @@ static void for_each_index(int threads, intptr_t count, F &&f)
 			if (i >= count) break;
 			try
 			{
-				f(i);
+				f(lane, i);
 			}
 			catch (...)
 			{
@@ -5328,16 +5340,22 @@ static void for_each_index(int threads, intptr_t count, F &&f)
 	pool.reserve((size_t) threads - 1);
 	try
 	{
-		for (int t = 1; t < threads; t++) pool.emplace_back(work, false);
+		for (int t = 1; t < threads; t++) pool.emplace_back(work, t);
 	}
 	catch (const std::system_error &)
 	{
 		// No more threads to be had: those that started and the caller do the work.
 	}
-	work(true);
+	work(0);
 	for (auto &th : pool) th.join();
 	for (auto &e : failed)
 		if (e) std::rethrow_exception(e);
+}
+
+template <class F>
+static void for_each_index(int threads, intptr_t count, F &&f)
+{
+	for_each_index_on(threads, count, [&](int, intptr_t i) { f(i); });
 }
 
 // The relative step of the finite differences of the outer optimisation of
@@ -7038,6 +7056,18 @@ struct HyperRuleEval
 	// that a point has the same value whatever is evaluated beside it. `strip`
 	// is called by the thread of the rule alone, in the order of the points.
 	int threads = 1;
+	// For evaluators that write to something of their own at every call (the
+	// linear system of the Gaussian objective): `lane`, if set, gives a pair
+	// of evaluators with a state of their own, with the same values as
+	// `point` and `target`. Each thread of the rule but the first then calls
+	// its own pair, and `threads` counts them; `point` and `target` themselves
+	// are called by the thread of the rule alone.
+	struct Lane
+	{
+		std::function<GridPointResult(const Eigen::VectorXd &, const GridPointResult *near)> point;
+		std::function<double(const Eigen::VectorXd &)> target;
+	};
+	std::function<Lane()> lane;
 };
 
 // The points of the sampling rule are evaluated by batches of this many, each
@@ -7151,6 +7181,20 @@ static HyperRuleOutput inla_hyper_rule(const HyperRuleEval &ev, const Eigen::Vec
 	GridPointResult r0 = ev.point(theta_star, nullptr);
 	out.n_eval++;
 	const intptr_t batch = hyper_rule_batch(ev.threads, r0);
+	// Calls f(lane, i) for i in [0, count) on the threads of the rule
+	// (for_each_index_on), `lane` the evaluators of the calling thread: ev's
+	// own for the thread of the rule, and for the others too unless ev.lane
+	// gives each of them a pair of its own, kept from one call to the next.
+	std::vector<HyperRuleEval::Lane> lanes;
+	auto each = [&](intptr_t count, auto &&f) {
+		const int n_lanes = for_each_index_lanes(ev.threads, count);
+		while ((int) lanes.size() < n_lanes)
+		{
+			if (ev.lane && !lanes.empty()) lanes.push_back(ev.lane());
+			else lanes.push_back(HyperRuleEval::Lane{ev.point, ev.target});
+		}
+		for_each_index_on(ev.threads, count, [&](int t, intptr_t i) { f(lanes[(size_t) t], i); });
+	};
 	double nlp0 = grid_point_valid(r0, p) ? r0.neg_log_posterior : ev.target(theta_star);
 	if (!objective_valid(nlp0))
 	{
@@ -7274,13 +7318,13 @@ static HyperRuleOutput inla_hyper_rule(const HyperRuleEval &ev, const Eigen::Vec
 					wq.th = theta_star + T * wq.z;
 					wq.in = inside(wq.th);
 				}
-				for_each_index(ev.threads, (intptr_t) (q1 - q0), [&](intptr_t b) {
+				each((intptr_t) (q1 - q0), [&](const HyperRuleEval::Lane &lane, intptr_t b) {
 					const size_t qi = q0 + (size_t) b;
 					Queued &wq = waiting[(size_t) b];
 					if (!wq.in || (queue[qi].first == 0 && queue[qi].second == 0)) return;
 					try
 					{
-						wq.r = ev.point(wq.th, from[qi] >= 0 ? &out.res[(size_t) from[qi]] : nullptr);
+						wq.r = lane.point(wq.th, from[qi] >= 0 ? &out.res[(size_t) from[qi]] : nullptr);
 					}
 					catch (...)
 					{
@@ -7494,7 +7538,7 @@ static HyperRuleOutput inla_hyper_rule(const HyperRuleEval &ev, const Eigen::Vec
 			bool open = false;
 		};
 		std::vector<AxisCount> axis_count((size_t) d);
-		for_each_index(ev.threads, d, [&](intptr_t j) {
+		each(d, [&](const HyperRuleEval::Lane &lane, intptr_t j) {
 			AxisCount &count = axis_count[(size_t) j];
 			bool stopped[2] = {false, false};   // by the box or a failure, not by the range
 			double last_lp[2] = {-inf, -inf}, prev_lp[2] = {0.0, 0.0}, total = 1.0;
@@ -7502,7 +7546,7 @@ static HyperRuleOutput inla_hyper_rule(const HyperRuleEval &ev, const Eigen::Vec
 				const int s = z > 0 ? 1 : 0;
 				Eigen::VectorXd th = theta_star + z * T.col(j);
 				if (!inside(th)) { stopped[s] = true; return -inf; }
-				const double f = ev.target(th);
+				const double f = lane.target(th);
 				count.n_eval++;
 				if (!objective_valid(f))
 				{
@@ -7560,9 +7604,9 @@ static HyperRuleOutput inla_hyper_rule(const HyperRuleEval &ev, const Eigen::Vec
 			const intptr_t k1 = std::min(N, k0 + batch);
 			const auto t_batch = Clock::now();
 			batch_res.assign((size_t) (k1 - k0), GridPointResult());
-			for_each_index(ev.threads, k1 - k0, [&](intptr_t i) {
+			each(k1 - k0, [&](const HyperRuleEval::Lane &lane, intptr_t i) {
 				const size_t k = (size_t) (k0 + i);
-				if (in_box[k]) batch_res[(size_t) i] = ev.point(ths[k], nullptr);
+				if (in_box[k]) batch_res[(size_t) i] = lane.point(ths[k], nullptr);
 			});
 			const auto t_collect = Clock::now();
 			out.seconds_points += seconds(t_batch, t_collect);
@@ -7681,8 +7725,8 @@ static HyperRuleOutput inla_hyper_rule(const HyperRuleEval &ev, const Eigen::Vec
 				use2[(size_t) k] = (in_range(z2[(size_t) k]) && inside(th2[(size_t) k])) ? 1 : 0;
 			}
 			const auto t_second = Clock::now();
-			for_each_index(ev.threads, M, [&](intptr_t k) {
-				if (use2[(size_t) k]) f2[(size_t) k] = ev.target(th2[(size_t) k]);
+			each(M, [&](const HyperRuleEval::Lane &lane, intptr_t k) {
+				if (use2[(size_t) k]) f2[(size_t) k] = lane.target(th2[(size_t) k]);
 			});
 			out.seconds_second = seconds(t_second, Clock::now());
 			for (intptr_t k = 0; k < M; k++)
@@ -10732,6 +10776,25 @@ static void inla_grid_integrate_gaussian(
 	HyperRuleEval ev;
 	ev.point = [&](const Eigen::VectorXd &th, const GridPointResult *) { return eval_gaussian_grid_point(th, obj, p); };
 	ev.target = [&](const Eigen::VectorXd &th) { return obj.eval(th); };
+	// The objective solves in a linear system that it keeps and overwrites
+	// (GaussianSystem), so two threads cannot evaluate it at once; but a
+	// solve leaves nothing that the next depends on, and a copy of the
+	// objective without its system builds one of its own at its first
+	// evaluation, with the same values. Each other thread of the rule
+	// evaluates such a copy (HyperRuleEval::lane); the rest of a point (the
+	// moments of β and of η, which take most of its time with crossed
+	// factors) reads the data and the priors only.
+	ev.lane = [&obj, p]() {
+		std::shared_ptr<GaussianCholObjective> own(new GaussianCholObjective{
+		    obj.Xm, obj.ym, obj.lay, obj.n, obj.p, obj.n_chol, obj.priors, obj.coef_names, obj.off_ptr, obj.use_reml});
+		HyperRuleEval::Lane lane;
+		lane.point = [own, p](const Eigen::VectorXd &th, const GridPointResult *) {
+			return eval_gaussian_grid_point(th, *own, p);
+		};
+		lane.target = [own](const Eigen::VectorXd &th) { return own->eval(th); };
+		return lane;
+	};
+	ev.threads = stats_threads();
 	// The moments of η of WAIC and LOO are kept for the points evaluated
 	// first while they fit in GRID_VECTOR_BUDGET; the others are evaluated
 	// again (compute_grid_loo_without_draws).
