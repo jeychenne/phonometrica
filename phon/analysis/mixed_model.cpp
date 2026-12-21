@@ -1863,6 +1863,19 @@ struct SelectedInverse
 		// Column j: Z_ij for i ∈ s(j) accumulated in `work` (position of i in
 		// s(j) from `where`), each stored pair (r, c) of the columns c ∈ s(j)
 		// visited once: Z_rc enters Z_rj with L_cj and Z_cj with L_rj.
+		//
+		// A column c that is full below its diagonal (every row c + 1 … N − 1:
+		// the columns of the dense block that the ordering leaves for the
+		// end, the smaller grouping factor of a crossed design) holds row r
+		// at a known place, so that the rows of s(j) are read there directly
+		// instead of being looked for among all its entries: the same
+		// products, added in the same order. (With 1 211 words crossed with
+		// 45 subjects of 3 effects, a word's column has some 20 rows, all in
+		// the block of the subjects, whose columns have up to 134: six
+		// entries in seven were scanned for nothing, and the selected
+		// inverse took three times as long as the factorisation.)
+		std::vector<char> full((size_t) N, 0);
+		for (intptr_t c = 0; c < N; c++) full[(size_t) c] = (end(c) - Lp[c] == (int) (N - 1 - c)) ? 1 : 0;
 		std::vector<int> where((size_t) N, -1);
 		std::vector<double> work;
 		for (intptr_t j = N - 1; j >= 0; j--)
@@ -1875,6 +1888,19 @@ struct SelectedInverse
 				const int c = Li[b + a];
 				const double lcj = Lx[b + a];
 				work[(size_t) a] += lcj * diag[c];
+				if (full[(size_t) c])
+				{
+					// Z_rc is at Lp[c] + r − c − 1; the rows of s(j) below c are
+					// those after a (the rows of a column are in order).
+					const double *zc = val.data() + Lp[c] - (c + 1);
+					for (int t = a + 1; t < m; t++)
+					{
+						const double z = zc[Li[b + t]];
+						work[(size_t) t] += lcj * z;
+						work[(size_t) a] += Lx[b + t] * z;
+					}
+					continue;
+				}
 				for (int pp = Lp[c], pe = end(c); pp < pe; pp++)
 				{
 					const int t = where[(size_t) Li[pp]];
@@ -1939,6 +1965,9 @@ static void latent_beta_moments(const LatentHessian &h, const Eigen::VectorXd *e
 	if (lay.J_total > 0 && lay.G > 1) sel.emplace(*h.sparse);
 	const auto R = h.llt_S.matrixL();
 	Eigen::VectorXd r = Eigen::VectorXd::Zero(p), c(p), zq;
+	// The triangular solves of a row are made in place in these vectors: the
+	// same solves as R.solve(c), without a vector allocated for every row.
+	Eigen::VectorXd c_solved(p), zq_solved;
 	std::vector<int> pos;
 	std::vector<double> zval;
 	for (intptr_t i = 0; i < n; i++)
@@ -1951,7 +1980,9 @@ static void latent_beta_moments(const LatentHessian &h, const Eigen::VectorXd *e
 			zq.resize(q);
 			for (intptr_t t = 0; t < q; t++) zq[t] = lay.Z(0, i, t);
 			c.noalias() -= h.MiK.middleRows(j * q, q).transpose() * zq;
-			zMz = h.blocks[(size_t) j].matrixL().solve(zq).squaredNorm();
+			zq_solved = zq;
+			h.blocks[(size_t) j].matrixL().solveInPlace(zq_solved);
+			zMz = zq_solved.squaredNorm();
 		}
 		else if (lay.J_total > 0)
 		{
@@ -1992,7 +2023,15 @@ static void latent_beta_moments(const LatentHessian &h, const Eigen::VectorXd *e
 				zMz = zi.dot(h.sparse->solve(zi));
 			}
 		}
-		const double v = zMz + (V ? c.dot(*V * c) : R.solve(c).squaredNorm());
+		double cSc;
+		if (V) cSc = c.dot(*V * c);
+		else
+		{
+			c_solved = c;
+			R.solveInPlace(c_solved);
+			cSc = c_solved.squaredNorm();
+		}
+		const double v = zMz + cSc;
 		if (eta_var) (*eta_var)[i] = v;
 		if (shift) r.noalias() += ((*ell3)[i] * v) * c;
 	}
