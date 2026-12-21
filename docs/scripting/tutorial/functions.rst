@@ -40,9 +40,9 @@ You can indicate the type of each parameter with the keyword ``as``. If the func
 
     print(normalize(550, 500, 50))     # 1
 
-Here, ``normalize("550", 500, 50)`` would cause the error *no applicable method for 'normalize'*. A parameter without a type accepts all the values. We recommend indicating the types in the scripts that you share.
+Here, ``normalize("550", 500, 50)`` would cause the error *no applicable method for 'normalize'*. A parameter without a type is of type ``Object``, the base of all the types, and therefore accepts all the values. We recommend indicating the types in the scripts that you share.
 
-The type of a parameter also accepts more specific types: for example, a parameter of type ``Number`` accepts an ``Integer`` or a ``Float``, and a parameter of type ``Document`` accepts an ``Annotation`` or a ``Sound``.
+The type of a parameter also accepts more specific types, which are based on it (see :ref:`the hierarchy of types <type-hierarchy>`): for example, a parameter of type ``Number`` accepts an ``Integer`` or a ``Float``, and a parameter of type ``Document`` accepts an ``Annotation`` or a ``Sound``.
 
 .. _named_arguments:
 

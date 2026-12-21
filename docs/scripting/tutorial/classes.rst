@@ -104,6 +104,8 @@ By default, an instance is copied when it is assigned to another variable (see :
 
 For a ``ref class``, the operator ``==`` tests whether two variables represent the same instance, and not whether their fields are equal. For an ordinary class, whose instances are values, ``==`` compares the fields: two instances of the same class are equal if all their fields are equal, and instances of different classes are never equal.
 
+.. _type-hierarchy:
+
 Inheritance
 -----------
 
@@ -123,5 +125,15 @@ A class can be based on another one with the keyword ``is``. It then has all its
     var c = Consonant()
     c.label = "b"
     print(c is Segment)                # true
+
+A class has at most one base class. A class declared without ``is`` is based on ``Object``, the type from which all the others derive, directly or indirectly: every value, ``null`` included, is an ``Object``. The types of the language and of the application form a hierarchy of the same kind. For example, ``Integer`` and ``Float`` are based on ``Real``, which is itself based on ``Number``, and ``Annotation`` and ``Sound`` are both based on ``Document``:
+
+.. code:: phon
+
+    print(c is Object)                 # true
+    print(12 is Number)                # true
+    print(12 is Float)                 # false
+
+The operator ``is`` takes this hierarchy into account, and so does the type of a :doc:`parameter <functions>`: a parameter of type ``Number`` accepts an ``Integer``, and a parameter of type ``Segment`` accepts a ``Consonant``. If several versions of a function apply, the one whose types are the most specific is chosen.
 
 A class can also be based on ``Error``, to create a new type of :doc:`error <errors>`.

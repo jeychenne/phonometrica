@@ -62,6 +62,10 @@ The two types of quotes have different properties:
 - **Double quotes** interpret braces, and special characters that start with a backslash: ``\n`` (new line), ``\t`` (tab), ``\"`` (quote), ``\\`` (backslash) and ``\{`` (brace).
 - **Single quotes** keep the text as it is. Use them for :doc:`regular expressions </scripting/api/regex>` and Windows paths, for example ``'^[aeiou]$'`` or ``'C:\Corpus'``.
 
+.. _windows-paths:
+
+The reason for this advice is the backslash. Since Windows separates the folders of a path with a backslash, a path in double quotes is read as a series of special characters: in ``"C:\temp\new.csv"``, ``\t`` becomes a tab and ``\n`` a new line, so that the script looks for a file that does not exist, and ``"C:\Users"`` is an error, because ``\U`` is not a special character. In double quotes, each backslash must therefore be doubled, as in ``"C:\\Users\\Ana\\vowels.csv"``. This is correct, but harder to read than ``'C:\Users\Ana\vowels.csv'``. Regular expressions raise the same problem, since they contain backslashes and braces of their own, as in ``'\d{2}'``. A text in single quotes cannot contain braces to insert a value: use ``&`` instead, as in ``'C:\Corpus\' & name``.
+
 A text that contains several lines is written between three quotes:
 
 .. code:: phon
@@ -162,6 +166,9 @@ The operator ``is`` tests the type of a value:
 
     print("a" is String)          # true
     print(12 is Number)           # true: Integer and Float are types of Number
+    print(12 is Object)           # true: every value is an Object
+
+The types form a hierarchy, whose root is ``Object`` (see :ref:`type-hierarchy`).
 
 Conditions
 ----------

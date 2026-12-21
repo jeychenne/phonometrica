@@ -107,7 +107,7 @@ Finally, add the following lines at the end of the script to gather the three li
     set_unit(data, "Duration", "ms")
     save(data, "/home/ana/vowels.csv")
 
-The dataset is in the folder **Data tables** of the file manager. You can open it, or analyze it directly in the script. The last line saves it to a file: change its location according to your computer. On Windows, use single quotes, as in ``'C:\Users\Ana\vowels.csv'``.
+The dataset is in the folder **Data tables** of the file manager. You can open it, or analyze it directly in the script. The last line saves it to a file: change its location according to your computer. On Windows, write the path between single quotes, as in ``'C:\Users\Ana\vowels.csv'``: in double quotes, a backslash starts a special character, such as ``\n`` for a new line, so that each backslash would have to be doubled (``"C:\\Users\\Ana\\vowels.csv"``). See :ref:`the explanation of the two types of quotes <windows-paths>` for details.
 
 Simpler solutions
 -----------------
