@@ -383,6 +383,36 @@ Value run(Isolate &iso);
 Value vm_call(Isolate &iso, Value callee, Value *args, int argc);
 String stringify_dispatch(Isolate &iso, Value v);
 
+// The hooks a user class defines as methods (design §5.6): `x[i]` calls get_item,
+// `x[i] = v` calls set_item, and `for` calls iterate, then next. Interned once.
+struct ProtocolSymbols
+{
+	Symbol get_item, set_item, iterate, next;
+};
+static const ProtocolSymbols &protocol_symbols()
+{
+	static const ProtocolSymbols s{intern("get_item"), intern("set_item"), intern("iterate"),
+	                               intern("next")};
+	return s;
+}
+
+// The script method `name` that applies to `args` (the instance first), or null if the
+// class does not define it. Only a closure counts: these hooks are never native, and a
+// builtin generic of the same name must not be mistaken for one.
+static Value user_method(Symbol name, const Value *args, int argc)
+{
+	GenericFunction *g = find_generic(name);
+	if (!g)
+		return Value::make_null();
+	Method *m = resolve(g, args, argc);
+	if (!m)
+		return Value::make_null();
+	Value code = Value::make_cell(reinterpret_cast<Cell *>(m->code));
+	return is_closure(code) ? code : Value::make_null();
+}
+
+static String class_name_of(Value v) { return String(get_class(class_of(v))->name); }
+
 // Natives have no keyword-only options: a call that passes keyword arguments to one hands them over as a single
 // trailing Table (name → value), as Phonometrica 0.9 did, e.g. `get_pitch(snd, 1, 0.5, min_pitch = 80)` calls the
 // method that takes an options Table. The `nnamed` (Symbol, value) pairs staged at argv[npos..npos + 2*nnamed) are
@@ -715,6 +745,19 @@ Value run(Isolate &iso)
 			arr.cell()->buf->data[off] = x;
 			reg_copy(tgt, 0, arr.to_value());
 		}
+		else if (is_instance(obj))
+		{
+			// `x[i] = v` on a user class: set_item returns the (possibly detached)
+			// instance, which replaces *tgt, as a field setter does.
+			Value args3[3] = {obj, idx, val};
+			Value code = user_method(protocol_symbols().set_item, args3, 3);
+			if (code.is_null())
+				iso.raise(String("[Type error] '") + class_name_of(obj).view() +
+				              "' does not support indexed assignment (it has no method 'set_item')",
+				          cur_line());
+			Value r = vm_call(iso, code, args3, 3);
+			reg_move(tgt, 0, r);
+		}
 		else
 			iso.raise(String("[Type error] value does not support indexed assignment"), cur_line());
 	};
@@ -722,6 +765,24 @@ Value run(Isolate &iso)
 	// (*tgt)[ idx[0 .. nidx) ] = val — a scalar NumArray element.
 	auto store_indices = [&](Value *tgt, const Value *idx, int nidx, Value val) {
 		Value obj = *tgt;
+		if (is_instance(obj))
+		{
+			SmallVector<Value, 8> args;
+			args.push_back(obj);
+			for (int i = 0; i < nidx; ++i)
+				args.push_back(idx[i]);
+			args.push_back(val);
+			int n = static_cast<int>(args.size());
+			Value code = user_method(protocol_symbols().set_item, args.data(), n);
+			if (code.is_null())
+				iso.raise(String("[Type error] '") + class_name_of(obj).view() +
+				              "' has no method 'set_item' for " + String(std::to_string(nidx)).view() +
+				              " indices",
+				          cur_line());
+			Value r = vm_call(iso, code, args.data(), n);
+			reg_move(tgt, 0, r);
+			return;
+		}
 		if (!is_array(obj))
 			iso.raise(String("[Type error] multi-dimensional indexing requires an Array"),
 			          cur_line());
@@ -1473,7 +1534,40 @@ Value run(Isolate &iso)
 			// Normalize the collection to an index-walkable form (design §12). A Set
 			// is materialized to a List; a Table keeps its cell and stashes its key
 			// List in R[A+2]; a List walks in place. Cursor (R[A+1]) starts at 0.
+			//
+			// A user-class instance is iterated through its methods (design §5.6):
+			// `iterate()` returns the value to walk instead (a collection, or an object
+			// with `next`), and an object with `next` is an iterator, called once per
+			// element until it returns null; R[A+2] = true marks that mode.
 			Value coll = base[a];
+			if (is_instance(coll))
+			{
+				Value code = user_method(protocol_symbols().iterate, &coll, 1);
+				if (!code.is_null())
+				{
+					Value r = vm_call(iso, code, &coll, 1);
+					reg_move(base, a, r);
+					coll = base[a];
+				}
+				if (is_instance(coll))
+				{
+					if (user_method(protocol_symbols().next, &coll, 1).is_null())
+						iso.raise(String("[Type error] '") + class_name_of(coll).view() +
+						              (code.is_null()
+						                   ? "' is not iterable (it has no method 'iterate' or 'next')"
+						                   : "' is returned by 'iterate' but has no method 'next'"),
+						          cur_line());
+					// next() advances the object's own state, which a value class would
+					// lose at each call (the method works on a copy).
+					if (get_class(class_of(coll))->is_value())
+						iso.raise(String("[Type error] '") + class_name_of(coll).view() +
+						              "' defines 'next', so it must be declared as a ref class",
+						          cur_line());
+					reg_move(base, a + 2, Value::make_bool(true));
+					reg_move(base, a + 1, Value::make_int(0));
+					break;
+				}
+			}
 			if (is_list(coll))
 				reg_move(base, a + 2, Value::make_null());
 			else if (is_set(coll))
@@ -1514,7 +1608,25 @@ Value run(Isolate &iso)
 			Value src = base[ib];
 			int64_t cursor = base[ib + 1].as_int();
 			bool exhausted = false;
-			if (is_table(src))
+			if (base[ib + 2].is_bool())
+			{
+				// An iterator object (ITER_INIT): next() gives the element, null ends.
+				Value code = user_method(protocol_symbols().next, &src, 1);
+				if (code.is_null())
+					iso.raise(String("[Type error] '") + class_name_of(src).view() +
+					              "' has no method 'next'",
+					          cur_line());
+				Value r = vm_call(iso, code, &src, 1);
+				if (r.is_null())
+					exhausted = true;
+				else
+				{
+					reg_move(base, ib + 3, r);
+					if (arity == 2)
+						reg_move(base, ib + 4, Value::make_int(cursor + 1)); // 1-based count
+				}
+			}
+			else if (is_table(src))
 			{
 				List ks = List::from_value(base[ib + 2]);
 				if (cursor >= ks.size())
@@ -2318,6 +2430,17 @@ Value run(Isolate &iso)
 				intptr_t off = array_index_offset(iso, cur_line(), arr, &idx, 1);
 				reg_move(base, a, Value::make(arr->buf->data[off]));
 			}
+			else if (is_instance(obj))
+			{
+				Value args2[2] = {obj, idx};
+				Value code = user_method(protocol_symbols().get_item, args2, 2);
+				if (code.is_null())
+					iso.raise(String("[Type error] '") + class_name_of(obj).view() +
+					              "' is not indexable (it has no method 'get_item')",
+					          cur_line());
+				Value r = vm_call(iso, code, args2, 2);
+				reg_move(base, a, r);
+			}
 			else
 				iso.raise(String("[Type error] value is not indexable"), cur_line());
 			break;
@@ -2327,6 +2450,19 @@ Value run(Isolate &iso)
 			// R[A] = R[B][ R[B+1 .. B+C] ] — a scalar element of a NumArray (C indices).
 			int objreg = op_b(ins), nidx = op_c(ins);
 			Value obj = base[objreg];
+			if (is_instance(obj))
+			{
+				// The object and its indices are consecutive registers: the call's arguments.
+				Value code = user_method(protocol_symbols().get_item, &base[objreg], nidx + 1);
+				if (code.is_null())
+					iso.raise(String("[Type error] '") + class_name_of(obj).view() +
+					              "' has no method 'get_item' for " + String(std::to_string(nidx)).view() +
+					              " indices",
+					          cur_line());
+				Value r = vm_call(iso, code, &base[objreg], nidx + 1);
+				reg_move(base, a, r);
+				break;
+			}
 			if (!is_array(obj))
 				iso.raise(String("[Type error] multi-dimensional indexing requires an Array"),
 				          cur_line());

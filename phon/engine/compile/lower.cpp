@@ -127,7 +127,11 @@ struct FuncState
 	int max_reg = 0;
 	int finally_base = 0; // m_finally_stack size at function entry (return unwinds to here)
 	bool is_module;
-	bool is_init = false; // body of a class's `init`: `return` yields `this`, never a value
+	// Body of a class's `init` or `set_item`: the call's result is always `this` (the
+	// constructor's new instance; the instance `x[i] = v` writes back), so `return`
+	// takes no value. `method_name` names the method in the diagnostic.
+	bool returns_this = false;
+	Symbol method_name = NO_SYMBOL;
 };
 
 // Break/continue patch targets for the innermost enclosing loop. `finally_base` is
@@ -499,6 +503,9 @@ private:
 	void compile_cast(CastExpression *c, int dest);
 	void compile_list_comprehension(ListComprehension *c, int dest);
 	int compile_method(FunctionDefinition *m, bool is_init, ClassDeclaration *cls);
+	// A class defines only the methods the language calls on its own (design §5.6):
+	// init, to_string, get_item, set_item, iterate and next, each with its arity.
+	void check_method_signature(FunctionDefinition *m);
 	// Compile the `@defaults(this)` thunk that applies this class's OWN field-default
 	// initializers to the instance (raw, in place) and returns it. Compiled as a child
 	// proto in the defining module so those initializers resolve here; base defaults are
@@ -2524,12 +2531,17 @@ void Lowerer::compile_return(ReturnStatement *s)
 	for (intptr_t i = static_cast<intptr_t>(fs->ref_writebacks.size()) - 1; i >= 0; --i)
 		emit_writeback(fs->ref_writebacks[i], ln(s));
 
-	// `init` builds the instance: the constructor's result is always `this` (reg 0),
-	// so an early bare `return` must yield it too, and a returned value would be lost.
-	if (fs->is_init)
+	// `init` builds the instance and `set_item` modifies it: the result is always `this`
+	// (reg 0), so an early bare `return` must yield it too, and a value would be lost.
+	if (fs->returns_this)
 	{
 		if (s->expr)
-			error(s, "[Compile error] 'init' cannot return a value: the constructor always returns the new instance");
+		{
+			if (fs->method_name == intern("init"))
+				error(s, "[Compile error] 'init' cannot return a value: the constructor always returns the new instance");
+			error(s, "[Compile error] '" + std::string(symbol_name(fs->method_name)) +
+			             "' cannot return a value: the modified instance is its result");
+		}
 		emit_finally_unwind(fs->finally_base);
 		emit_ABC(Opcode::RET, 0, 1, 0, ln(s));
 		return;
@@ -2814,6 +2826,47 @@ int Lowerer::compile_defaults_thunk(ClassDeclaration *cls)
 	return idx;
 }
 
+void Lowerer::check_method_signature(FunctionDefinition *m)
+{
+	std::string name(symbol_name(m->name));
+	int fixed = 0;
+	bool extra = false; // a variadic parameter or a keyword option
+	for (auto &p : m->params)
+	{
+		auto *param = p->as<Parameter>();
+		if (param->default_value || param->variadic)
+			extra = true;
+		else
+			++fixed;
+	}
+	auto fail = [&](const std::string &why) {
+		error(m, "[Compile error] method '" + name + "' " + why);
+	};
+	if (name == "init")
+		return; // any parameters: the constructor's
+	if (name == "to_string" || name == "iterate" || name == "next")
+	{
+		if (fixed != 0 || extra)
+			fail("takes no parameter");
+		return;
+	}
+	if (name == "get_item")
+	{
+		if (fixed < 1 || extra)
+			fail("takes the index (or indices) of the item, as in 'method get_item(i)'");
+		return;
+	}
+	if (name == "set_item")
+	{
+		if (fixed < 2 || extra)
+			fail("takes the index (or indices) of the item and its new value, as in 'method set_item(i, value)'");
+		return;
+	}
+	error(m, "[Compile error] '" + name +
+	             "' cannot be a method: a class can only define init, to_string, get_item, set_item, iterate "
+	             "and next; write an ordinary function that takes the instance as its first parameter instead");
+}
+
 int Lowerer::compile_method(FunctionDefinition *m, bool is_init, ClassDeclaration *cls)
 {
 	int num_fixed = 0;
@@ -2838,7 +2891,8 @@ int Lowerer::compile_method(FunctionDefinition *m, bool is_init, ClassDeclaratio
 	FuncState *saved = fs;
 	fs = &cfs;
 	cfs.finally_base = static_cast<int>(m_finally_stack.size());
-	cfs.is_init = is_init;
+	cfs.returns_this = is_init || m->name == intern("set_item");
+	cfs.method_name = m->name;
 
 	(void) cls;
 	declare_local(this_symbol(), true, m); // reg 0 = this (const)
@@ -2850,9 +2904,9 @@ int Lowerer::compile_method(FunctionDefinition *m, bool is_init, ClassDeclaratio
 	// an inherited `init` still sees a fully-defaulted instance.
 	compile_block(m->body->as<StatementList>());
 
-	// A constructor implicitly returns the (mutated) instance; other methods fall off
-	// the end returning null.
-	if (is_init)
+	// A constructor (and `set_item`) implicitly returns the (mutated) instance; other
+	// methods fall off the end returning null.
+	if (cfs.returns_this)
 		emit_ABC(Opcode::RET, 0, 1, 0, ln(m));
 	else
 		emit_ABC(Opcode::RET, 0, 0, 0, ln(m));
@@ -2971,6 +3025,7 @@ void Lowerer::compile_class(ClassDeclaration *c)
 	for (auto &m : c->methods)
 	{
 		auto *md = m->as<FunctionDefinition>();
+		check_method_signature(md);
 		bool is_init = (md->name == init_name);
 		has_init = has_init || is_init;
 		int idx = compile_method(md, is_init, c);

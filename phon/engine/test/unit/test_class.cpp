@@ -284,3 +284,64 @@ TEST_CASE("fields: compound assignment to a field keeps value semantics")
 	                  "p.x == 3 and l[1].x == 13 and t.q.r == 6";
 	CHECK(rt.do_string(src).value().as_bool());
 }
+
+// --- the method set: get_item/set_item, iterate/next; other names refused -----------
+
+TEST_CASE("methods: a name outside the method set is refused")
+{
+	CHECK(compile_error_contains("class P\n method size()\n return 1\n end\nend",
+	                             "'size' cannot be a method"));
+	CHECK(compile_error_contains("class P\n method iterate(x)\n end\nend",
+	                             "method 'iterate' takes no parameter"));
+	CHECK(compile_error_contains("class P\n method set_item(i)\n end\nend",
+	                             "method 'set_item' takes the index"));
+	CHECK(compile_error_contains("class P\n method set_item(i, v)\n return 1\n end\nend",
+	                             "'set_item' cannot return a value"));
+}
+
+TEST_CASE("methods: get_item and set_item give an instance square brackets")
+{
+	Runtime rt;
+	const char *src = "class Grid\n field cells = [0, 0, 0, 0]\n"
+	                  " method get_item(i)\n return this.cells[i]\n end\n"
+	                  " method get_item(i, j)\n return this.cells[(i - 1) * 2 + j]\n end\n"
+	                  " method set_item(i, v)\n this.cells[i] = v\n end\n"
+	                  " method set_item(i, j, v)\n this.cells[(i - 1) * 2 + j] = v\n end\nend\n"
+	                  "var g = Grid()\ng[1] = 5\ng[2, 1] = 7\ng[1] += 1\n"
+	                  "var copy = g\ncopy[4] = 9\n"                       // value semantics
+	                  "var l = [g]\nl[1][2] = 3\n"                         // nested write-back
+	                  "g[1] == 6 and g[3] == 7 and g[2, 1] == 7 and g[4] == 0 and copy[4] == 9"
+	                  " and l[1][2] == 3 and g[2] == 0";
+	CHECK(rt.do_string(src).value().as_bool());
+	CHECK(runtime_error_contains("class P\nend\nvar p = P()\np[1]",
+	                             "'P' is not indexable (it has no method 'get_item')"));
+}
+
+TEST_CASE("methods: iterate returns the collection that a for loop walks")
+{
+	Runtime rt;
+	const char *src = "class Corpus\n field names = [\"a\", \"b\", \"c\"]\n"
+	                  " method iterate()\n return this.names\n end\nend\n"
+	                  "var s = \"\"\nfor i, n in Corpus() do\n s &= \"{i}{n}\"\nend\n"
+	                  "s == \"1a2b3c\" and len([n for n in Corpus()]) == 3";
+	CHECK(rt.do_string(src).value().as_bool());
+}
+
+TEST_CASE("methods: next is called until it returns null, lazily")
+{
+	Runtime rt;
+	const char *src = "ref class Countdown\n field n = 0\n"
+	                  " method init(n)\n this.n = n\n end\n"
+	                  " method next()\n if this.n == 0 then\n return null\n end\n"
+	                  " this.n -= 1\n return this.n + 1\n end\nend\n"
+	                  "class Launch\n method iterate()\n return Countdown(3)\n end\nend\n"
+	                  "var got = []\nfor x in Countdown(3) do\n append(got, x)\nend\n"
+	                  "var c = Countdown(100)\nfor x in c do\n if x == 98 then\n break\n end\nend\n"
+	                  "var keys = []\nfor k, x in Launch() do\n append(keys, k)\nend\n"
+	                  "got == [3, 2, 1] and c.n == 97 and keys == [1, 2, 3]";
+	CHECK(rt.do_string(src).value().as_bool());
+	CHECK(runtime_error_contains("class C\n method next()\n return null\n end\nend\nfor x in C() do\nend",
+	                             "must be declared as a ref class"));
+	CHECK(runtime_error_contains("class C\nend\nfor x in C() do\nend",
+	                             "'C' is not iterable"));
+}

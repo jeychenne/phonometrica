@@ -10,9 +10,12 @@ class Point
         this.y = y
     end
 
-    method sum() as Float
-        return this.x + this.y
-    end
+end
+
+# Operations are ordinary functions dispatched on the instance (a class only defines
+# init, to_string, get_item, set_item, iterate and next).
+function coord_sum(p as Point) as Float
+    return p.x + p.y
 end
 
 # Construction runs init; fields are set.
@@ -20,8 +23,7 @@ var p = Point(3.0, 4.0)
 assert(p.x == 3, "p.x")
 assert(p.y == 4, "p.y")
 
-# A method is an ordinary generic call dispatched on the instance.
-assert(sum(p) == 7, "sum(p) via method")
+assert(coord_sum(p) == 7, "coord_sum(p) dispatched on the instance")
 
 # `is` against the class object bound in the module.
 assert(p is Point, "p is Point")
@@ -152,32 +154,31 @@ var ball = Ball()
 ball.radius = 3.0
 assert(ball.area > 28.2 and ball.area < 28.3, "subclass inherits the getter")
 
-# Private (`local`) fields: reachable only through `this`. Account is a `ref class`
-# so `deposit` (a mutating method) can update `this` in place — value-class method
-# mutation awaits the ref stage.
+# Private (`local`) fields: reachable only through `this`, i.e. from the class's
+# methods: here set_item (acc["deposit"] = x) and to_string.
 ref class Account
     local field balance as Float = 0.0
     method init(opening as Float)
         this.balance = opening
     end
-    method deposit(amount as Float)
+    method set_item(operation, amount)
         this.balance = this.balance + amount
     end
-    method statement() as String
+    method to_string()
         return "balance: " & this.balance
     end
 end
 var acc = Account(100.0)
-deposit(acc, 50.0)
-assert(statement(acc) == "balance: 150", "private field mutated through this")
+acc["deposit"] = 50.0
+assert(to_string(acc) == "balance: 150", "private field mutated through this")
 
 # Protected-style: a subclass reaches its base's private field through `this`.
 ref class Savings is Account
-    method non_negative() as Boolean
+    method get_item(key)
         return this.balance >= 0.0
     end
 end
 var sav = Savings(10.0)
-assert(non_negative(sav), "subclass reaches base private (protected)")
+assert(sav["solvent"], "subclass reaches base private (protected)")
 
 print("class tests passed")

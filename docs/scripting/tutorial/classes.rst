@@ -72,7 +72,7 @@ The operations on a class are ordinary :doc:`functions <functions>`, which are d
 
     print(distance(Vowel("i", 280, 2250), Vowel("e", 400, 2050)))
 
-Two methods have a special role, and are the only ones to define inside a class:
+A class can only define the following methods, which Phonometrica calls on its own. Any other name is an error: write a function instead, as above.
 
 .. list-table::
    :header-rows: 1
@@ -84,8 +84,70 @@ Two methods have a special role, and are the only ones to define inside a class:
      - Initializes a new instance
    * - ``to_string``
      - Converts an instance to text
+   * - ``get_item``, ``set_item``
+     - Read and modify an item with square brackets, as in ``x[i]``
+   * - ``iterate``, ``next``
+     - Allow the instance to be used in a ``for`` loop
 
-An instance cannot be indexed with square brackets nor used in a ``for`` loop: store the items in a field, and go through this field instead.
+Square brackets and loops
+-------------------------
+
+``x[i]`` calls ``get_item(i)``, which returns the item, and ``x[i] = value`` calls ``set_item(i, value)``, which modifies the instance. Like ``init``, ``set_item`` cannot return a value. With several indices, as in ``x[i, j]``, the method receives all of them. The following class stores the formants of a vowel, and gives access to them by number:
+
+.. code:: phon
+
+    class Formants
+        field values = [0.0, 0.0, 0.0]
+
+        method get_item(n as Integer)
+            return this.values[n]
+        end
+
+        method set_item(n as Integer, hz as Number)
+            assert(hz > 0, "a formant must be positive")
+            this.values[n] = hz
+        end
+
+        method iterate()
+            return this.values
+        end
+    end
+
+    var f = Formants()
+    f[1] = 280
+    f[2] = 2250
+    f[1] += 20
+    print(f[1])                        # 300
+
+    for i, hz in f do
+        print("F{i}: {hz}")
+    end
+
+A ``for`` loop calls ``iterate``, which returns the value to go through instead of the instance: usually a list, as here, or a table. ``iterate`` can also return an object that provides the items one by one with the method ``next``: each call of ``next`` returns the following item, and ``null`` at the end. Since ``next`` changes the state of this object, its class must be declared with ``ref class``. A class can define ``next`` without ``iterate``, in which case the loop calls ``next`` on the instance itself:
+
+.. code:: phon
+
+    ref class Countdown
+        field n = 0
+
+        method init(n as Integer)
+            this.n = n
+        end
+
+        method next()
+            if this.n == 0 then
+                return null
+            end
+            this.n -= 1
+            return this.n + 1
+        end
+    end
+
+    for n in Countdown(3) do
+        print(n)                       # 3, 2, 1
+    end
+
+The items are requested one at a time, so that a loop left with ``break`` does not ask for the following ones. An item cannot be ``null``, since ``null`` ends the loop. With two loop variables, the first one counts the items from 1.
 
 .. _reference-classes:
 

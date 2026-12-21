@@ -2815,3 +2815,24 @@ internally, wins). Three app-parity changes so the app's call sites compile unch
    `group_start`, `group_end` are `get_group`, `get_group_start`, `get_group_end`. In the application,
    `get_layer_count(annot)` is gone (`annot.nlayer`), and `nrow(t)`/`ncol(t)` also accept a dataset or a concordance.
    Rule stated in the reference introduction of the scripting docs.
+
+## Class methods, typed fields and the language fixes of the docs audit (2026-12-21)
+
+1. **The method set is enforced, and its hooks work.** A class may only define `init`, `to_string`, `get_item`,
+   `set_item`, `iterate` and `next` (design §5.6); any other name is a compile error that points to an ordinary
+   function, and each hook's arity is checked. `x[i]` / `x[i, j]` on an instance call `get_item`, `x[i] = v` calls
+   `set_item`, which, like `init`, returns `this` implicitly (a `return` with a value is refused) so the VM writes
+   the possibly detached instance back to the target, keeping value semantics and the write-back chain of nested
+   stores. `for` on an instance calls `iterate()`, whose result is walked instead (a collection, or an iterator);
+   an iterator is an instance with `next()`, called once per element until it returns null (lazy, so `break` stops
+   it). `next` advances its object's state, which a value class would lose, so ITER_INIT requires a `ref class`.
+   `local field`s stay, reachable from these methods and from field accessors. Tests in `test_class.cpp`; the tests
+   that used other method names (`sum`, `deposit`, `put`, `get`) were rewritten.
+2. **`init`**: a bare `return` now yields the instance (it yielded null), and `return value` is a compile error.
+3. **Typed fields are checked** on every store, the default included: a value must be of the declared type or
+   null. `FieldInfo::type` was advisory.
+4. **`obj.field op= v`** is lowered like an indexed compound assignment (it was a compile error).
+5. **`global` inside a function** is a compile error (it silently declared a local); **`M.x = v`** on an imported
+   module gives a clear error instead of *undeclared name 'M'*.
+6. **Sets** get `Set()`, `Set(list)`, `contains`, `insert`, `remove`, `is_empty` and `clear` (`ArgTraits<Set>`).
+7. **`PHON_MODULE_PATH`** is split on `;` on Windows, where `:` would cut `C:\…`.

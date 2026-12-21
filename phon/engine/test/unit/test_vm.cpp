@@ -497,8 +497,8 @@ TEST_CASE("vm: a private field is reachable through this")
 {
 	const char *src = "class A\n local field n as Integer = 0\n"
 	                  " method init(x as Integer)\n this.n = x\n end\n"
-	                  " method get() as Integer\n return this.n\n end\nend\n"
-	                  "get(A(9))";
+	                  " method get_item(i)\n return this.n\n end\nend\n"
+	                  "A(9)[1]";
 	CHECK(run_int(src) == 9);
 }
 
@@ -523,8 +523,8 @@ TEST_CASE("vm: external access to a private field is an error")
 TEST_CASE("vm: a subclass reaches a base private field through this (protected)")
 {
 	const char *src = "class Base\n local field n as Integer = 5\nend\n"
-	                  "class Sub is Base\n method get() as Integer\n return this.n\n end\nend\n"
-	                  "get(Sub())";
+	                  "class Sub is Base\n method get_item(i)\n return this.n\n end\nend\n"
+	                  "Sub()[1]";
 	CHECK(run_int(src) == 5);
 }
 
@@ -1061,7 +1061,7 @@ TEST_CASE("vm: a store through a binding does not copy the container")
 ref class Bag
     field items as Table = {}
     field n = 0
-    method put(k, v)
+    method set_item(k, v)
         this.items[k] = v
     end
 end
@@ -1126,7 +1126,7 @@ function fields()
     var id = cell_id(b.items)
     for i = 1 to 50 do
         b.items[i] = i
-        put(b, -i, i)
+        b[-i] = i
     end
     return cell_id(b.items) == id and len(b.items) == 100
 end
