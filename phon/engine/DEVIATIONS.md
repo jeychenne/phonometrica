@@ -2804,3 +2804,7 @@ internally, wins). Three app-parity changes so the app's call sites compile unch
    Rather than document a modifier with no effect, it is removed: the scanner, parser, AST, `ClassDef`,
    `add_user_class` and `GenericFunction::sealed` lose it, and modifiers are now `local`/`global` then `ref`.
    `CLASS_SEALED` stays on builtin classes as a marker, not enforced yet. `open` is an ordinary identifier again.
+4. **A builtin class other than `Object` and `Error` (or a subclass of `Error`) cannot be a base class.** `class X is
+   Integer` used to be accepted, and gave instances that were `Integer`s with no number in them, so every function on
+   integers failed on them. The lowerer now refuses a `Concrete` base (a builtin or registered C++ class) outside
+   these two trees, with a Type error at the `is` clause. Test in `test_vm.cpp`.

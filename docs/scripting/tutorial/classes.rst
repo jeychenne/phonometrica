@@ -136,4 +136,4 @@ A class has at most one base class. A class declared without ``is`` is based on 
 
 The operator ``is`` takes this hierarchy into account, and so does the type of a :doc:`parameter <functions>`: a parameter of type ``Number`` accepts an ``Integer``, and a parameter of type ``Segment`` accepts a ``Consonant``. If several versions of a function apply, the one whose types are the most specific is chosen.
 
-A class can also be based on ``Error``, to create a new type of :doc:`error <errors>`.
+A class can also be based on ``Error``, to create a new type of :doc:`error <errors>`. Apart from ``Object`` and ``Error``, the types of the language and of the application, such as ``Integer``, ``List`` or ``Sound``, cannot be base classes: their content is not made of fields, so that a class based on them would have none of it.

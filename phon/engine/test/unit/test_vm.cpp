@@ -1271,3 +1271,15 @@ TEST_CASE("vm: a later chunk sees a module const, and may redeclare it as a var"
 	CHECK(threw);
 	CHECK(rt.do_string("var A = 5\nA = 6\nA").as_int() == 6);
 }
+
+TEST_CASE("vm: a class cannot be based on a builtin class other than Object and Error")
+{
+	// Such a subclass used to be accepted: its instances were `Integer`s with no number in them.
+	CHECK(cond_scope_error("class X is Integer\nend", "cannot be based on the builtin class 'Integer'"));
+	CHECK(cond_scope_error("class X is Number\nend", "cannot be based on the builtin class 'Number'"));
+	CHECK(cond_scope_error("class X is List\nend", "cannot be based on the builtin class 'List'"));
+	CHECK(cond_scope_error("class X is Regex\nend", "cannot be based on the builtin class 'Regex'"));
+	// Object, Error and user classes remain valid bases.
+	CHECK(run_int("class A is Object\nend\nclass B is A\nend\nclass E is Error\nend\nclass F is E\nend\n"
+	              "var n = 0\nif B() is A then\nn = 1\nend\nn") == 1);
+}
