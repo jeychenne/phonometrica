@@ -6843,12 +6843,12 @@ struct HyperRuleEval
 	// Called on each point kept, to drop what the summaries do not need
 	// (the WAIC vectors of a large model); may be empty.
 	std::function<void(GridPointResult &)> strip;
-	// The number of threads that may call `point` (with a null neighbour) and
-	// `target` at the same time: more than 1 only if these calls read what
-	// they share and write nothing of it (no state kept from one call to the
-	// next, no copy of a string of the caller), so that a point has the same
-	// value whatever is evaluated beside it. `strip` is called by the thread
-	// of the rule alone, in the order of the points.
+	// The number of threads that may call `point` and `target` at the same
+	// time: more than 1 only if these calls read what they share (the
+	// neighbour given to `point` included) and write nothing of it (no state
+	// kept from one call to the next, no copy of a string of the caller), so
+	// that a point has the same value whatever is evaluated beside it. `strip`
+	// is called by the thread of the rule alone, in the order of the points.
 	int threads = 1;
 };
 
@@ -7055,43 +7055,92 @@ static HyperRuleOutput inla_hyper_rule(const HyperRuleEval &ev, const Eigen::Vec
 			std::vector<std::pair<int, int>> outside;        // points of the lattice outside the box
 			std::vector<intptr_t> from{-1};   // the kept point each was reached from
 			seen[{0, 0}] = true;
-			for (size_t qi = 0; qi < queue.size(); qi++)
+			// A point of the queue starts from the kept point it was reached
+			// from, which was taken before it entered the queue: every point
+			// that waits in the queue can be evaluated, whatever the others
+			// give. They are evaluated by batches on the threads of the rule
+			// (hyper_rule_batch: one at a time on one thread) and then taken in
+			// the order of the queue, as a loop over it would: the same points,
+			// in the same order, with the same starts. An evaluation that
+			// throws does so when its point is taken (a point after the one
+			// that ends the loop is evaluated for nothing, and not counted).
+			struct Queued
 			{
-				const auto [i, j] = queue[qi];
-				Eigen::VectorXd z(2);
-				z << step * i, step * j;
-				Eigen::VectorXd th = theta_star + T * z;
-				if (!inside(th)) { outside.push_back({i, j}); continue; }
+				Eigen::VectorXd z, th;
+				bool in = false;
 				GridPointResult r;
-				if (i == 0 && j == 0) r = r0;
-				else { r = ev.point(th, from[qi] >= 0 ? &out.res[(size_t) from[qi]] : nullptr); out.n_eval++; }
-				const double lp = rel(r);
-				if (!std::isfinite(lp))
+				std::exception_ptr failed;
+			};
+			std::vector<Queued> waiting;
+			for (size_t q0 = 0; q0 < queue.size() && !too_many;)
+			{
+				const size_t q1 = std::min(queue.size(), q0 + (size_t) batch);
+				waiting.assign(q1 - q0, Queued());
+				for (size_t qi = q0; qi < q1; qi++)
 				{
-					out.n_failed++;
-					if (bulk(z)) out.n_failed_bulk++;
-					continue;
+					Queued &wq = waiting[qi - q0];
+					wq.z.resize(2);
+					wq.z << step * queue[qi].first, step * queue[qi].second;
+					wq.th = theta_star + T * wq.z;
+					wq.in = inside(wq.th);
 				}
-				lp_at[{i, j}] = lp;
-				if (lp < -DROP) continue;
-				keep(th, std::move(r));
-				log_w.push_back(lp);
-				if (out.theta.size() > MAX_POINTS && step < 1.0) { too_many = true; break; }
-				const std::pair<int, int> nb[4] = {{i - 1, j}, {i + 1, j}, {i, j - 1}, {i, j + 1}};
-				for (const auto &k : nb)
-				{
-					if (std::max(std::abs(k.first), std::abs(k.second)) * step > ZMAX + 1e-9)
+				for_each_index(ev.threads, (intptr_t) (q1 - q0), [&](intptr_t b) {
+					const size_t qi = q0 + (size_t) b;
+					Queued &wq = waiting[(size_t) b];
+					if (!wq.in || (queue[qi].first == 0 && queue[qi].second == 0)) return;
+					try
 					{
-						// The end of the range: the point one step inside.
-						edge.push_back({{i, j}, {2 * i - k.first, 2 * j - k.second}});
+						wq.r = ev.point(wq.th, from[qi] >= 0 ? &out.res[(size_t) from[qi]] : nullptr);
+					}
+					catch (...)
+					{
+						wq.failed = std::current_exception();
+					}
+				});
+				for (size_t qi = q0; qi < q1; qi++)
+				{
+					Queued &wq = waiting[qi - q0];
+					const auto [i, j] = queue[qi];
+					const Eigen::VectorXd &z = wq.z;
+					const Eigen::VectorXd &th = wq.th;
+					if (!wq.in) { outside.push_back({i, j}); continue; }
+					GridPointResult r;
+					if (i == 0 && j == 0) r = r0;
+					else
+					{
+						if (wq.failed) std::rethrow_exception(wq.failed);
+						r = std::move(wq.r);
+						out.n_eval++;
+					}
+					const double lp = rel(r);
+					if (!std::isfinite(lp))
+					{
+						out.n_failed++;
+						if (bulk(z)) out.n_failed_bulk++;
 						continue;
 					}
-					if (seen.emplace(k, true).second)
+					lp_at[{i, j}] = lp;
+					if (lp < -DROP) continue;
+					keep(th, std::move(r));
+					log_w.push_back(lp);
+					if (out.theta.size() > MAX_POINTS && step < 1.0) { too_many = true; break; }
+					const std::pair<int, int> nb[4] = {{i - 1, j}, {i + 1, j}, {i, j - 1}, {i, j + 1}};
+					for (const auto &k : nb)
 					{
-						queue.push_back(k);
-						from.push_back((intptr_t) out.res.size() - 1);
+						if (std::max(std::abs(k.first), std::abs(k.second)) * step > ZMAX + 1e-9)
+						{
+							// The end of the range: the point one step inside.
+							edge.push_back({{i, j}, {2 * i - k.first, 2 * j - k.second}});
+							continue;
+						}
+						if (seen.emplace(k, true).second)
+						{
+							queue.push_back(k);
+							from.push_back((intptr_t) out.res.size() - 1);
+						}
 					}
 				}
+				q0 = q1;
 			}
 			if (!too_many)
 			{
@@ -10771,10 +10820,11 @@ static bool inla_grid_integrate_pirls(
 		return eval_pirls_grid_point(th, fam, Xm, ym, lay, n, p, n_chol, beta_init, priors, coef_names, off_ptr,
 		                             u_warm_init, false).neg_log_posterior;
 	};
-	// A point without a neighbour and the target start from the mode of the
-	// fit and keep nothing: eval_pirls_grid_point only reads the data, the
-	// priors and the names it is given (it copies no string and no family),
-	// so the sampled points may be evaluated on several threads.
+	// A point and the target start from the mode of the fit, or from the
+	// neighbour they are given, and keep nothing: eval_pirls_grid_point only
+	// reads the data, the priors, the names and the neighbour it is given (it
+	// copies no string and no family), so the points of the rule may be
+	// evaluated on several threads.
 	ev.threads = stats_threads();
 	// The vectors of the WAIC draws are kept for the points evaluated first
 	// (the mode and the points around it, which carry most of the weight)
@@ -10874,7 +10924,7 @@ static bool inla_grid_integrate_pirls(
 	{
 		const auto t_end = std::chrono::steady_clock::now();
 		std::fprintf(stderr, "PHON_DIAG_GRID timing: rule %.3f s on %d thread(s), summaries and WAIC %.3f s (WAIC and LOO %.3f s)\n",
-		             std::chrono::duration<double>(t_waic - t_rule).count(), rule.kind == 3 ? ev.threads : 1,
+		             std::chrono::duration<double>(t_waic - t_rule).count(), rule.kind >= 2 ? ev.threads : 1,
 		             std::chrono::duration<double>(t_end - t_waic).count(),
 		             std::chrono::duration<double>(t_end - t_loo).count());
 	}
