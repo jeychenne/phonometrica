@@ -1,4 +1,9 @@
 #!/usr/bin/make -f
+
+# No link-time optimisation, which Ubuntu turns on by default: the build already uses -O3, as on macOS and
+# Windows, and LTO links of the application library into every test binary fill /tmp (a tmpfs) and memory.
+export DEB_BUILD_MAINT_OPTIONS = optimize=-lto
+
 %:
 	dh $@
 
