@@ -39,6 +39,7 @@
 #include <stdexcept>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -386,6 +387,14 @@ public:
 			m_global_owners[name.id] = owner;
 		return slot;
 	}
+	void set_global_const(Symbol name, bool is_const) override
+	{
+		if (is_const)
+			m_global_consts.insert(name.id);
+		else
+			m_global_consts.erase(name.id);
+	}
+	bool is_global_const(Symbol name) override { return m_global_consts.count(name.id) > 0; }
 
 	// Forget the globals declared by the files that satisfy `pred`: their names no longer resolve, and their
 	// slots are listed by take_dropped_slots so that the Runtime releases their values.
@@ -401,6 +410,7 @@ public:
 				{
 					m_dropped_slots.push_back(g->second);
 					m_globals.erase(g);
+					m_global_consts.erase(it->first);
 				}
 				it = m_global_owners.erase(it);
 			}
@@ -606,6 +616,7 @@ private:
 	std::vector<LoadedModule *> m_order; // dependency order (deps before dependents)
 	std::vector<std::string> m_paths;
 	std::unordered_map<uint32_t, int> m_globals; // isolate globals: symbol id -> slot
+	std::unordered_set<uint32_t> m_global_consts; // isolate globals declared `global const`
 	int m_next_slot = 0;
 };
 
