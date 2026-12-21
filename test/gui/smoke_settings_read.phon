@@ -14,7 +14,7 @@
 # =====================================================================
 
 var base = "__BASE__"
-var f = open_file(base & "/read_result.txt", "w")
+var f = File(base & "/read_result.txt", "w")
 var failures = 0
 
 function check(label as String, got as String, expected as String)

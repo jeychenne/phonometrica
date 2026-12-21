@@ -31,7 +31,7 @@ probe() {
 
     # Startup scripts in the profile's Scripts directory are auto-run.
     cat > "$work/home/.config/phonometrica/Scripts/zz_probe_debug.phon" <<EOF
-var f = open_file("$work/result.txt", "w")
+var f = File("$work/result.txt", "w")
 write_line(f, "script ran")
 debug write_line(f, "DEBUG RAN")
 close(f)

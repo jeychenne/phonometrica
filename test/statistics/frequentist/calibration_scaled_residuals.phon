@@ -53,7 +53,7 @@ var N = J * NJ
 
 # The predictor and the speakers, written once and loaded as a table to which each replicate adds its response.
 var path = join_path(get_temp_directory(), "phon_calibration_scaled_residuals.tsv")
-var f = open_file(path, "w")
+var f = File(path, "w")
 write_line(f, "x\tg")
 var x = zeros(N)
 for j = 1 to J do

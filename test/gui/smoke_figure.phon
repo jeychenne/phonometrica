@@ -18,7 +18,7 @@
 # =====================================================================
 
 var base = "__BASE__"
-var f = open_file(base & "/probe_result.txt", "w")
+var f = File(base & "/probe_result.txt", "w")
 var failures = 0
 
 local function check(f, ok, what)
@@ -46,7 +46,7 @@ try
     # Defaults: waveform and spectrogram of the whole file, as PDF.
     export_figure(sound, base & "/default.pdf")
     failures = failures + check(f, exists(base & "/default.pdf"), "default PDF written")
-    var pdf = open_file(base & "/default.pdf", "r")
+    var pdf = File(base & "/default.pdf", "r")
     var magic = read_line(pdf)
     close(pdf)
     failures = failures + check(f, left(magic, 5) == "%PDF-", "PDF starts with %PDF- (got {left(magic, 5)})")

@@ -77,7 +77,7 @@ struct File
 	File(std::FILE *h, bool w) noexcept : handle(h), writable(w) {}
 
 	// Open `path` in `mode` as a standalone C++ object (the app's direct file I/O; the
-	// script surface goes through open_file instead). Throws std::runtime_error if the
+	// script surface goes through File(...) instead). Throws std::runtime_error if the
 	// file cannot be opened. On a read that starts at byte 0 the encoding is BOM-sniffed
 	// (UTF-8 default); a non-Undefined `enc` then forces it for a BOM-less file. Writing
 	// is always UTF-8 with no BOM.

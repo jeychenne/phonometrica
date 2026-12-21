@@ -16,7 +16,7 @@ phon.settings["last_directory"] = base & "/corpus \{2024\}"
 phon.settings["praat_path"] = "/opt/praat \{unclosed"
 phon.settings["smoke_backslash"] = "C:\\Users\\test"
 
-var f = open_file(base & "/write_result.txt", "w")
+var f = File(base & "/write_result.txt", "w")
 write_line(f, "wrote: " & phon.settings["last_directory"])
 write_line(f, "ALL OK")
 close(f)

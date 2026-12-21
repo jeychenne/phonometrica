@@ -22,7 +22,7 @@
 # =====================================================================
 
 var base = "__BASE__"
-var f = open_file(base & "/probe_result.txt", "w")
+var f = File(base & "/probe_result.txt", "w")
 var failures = 0
 
 try

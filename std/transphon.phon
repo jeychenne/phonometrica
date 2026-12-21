@@ -17,7 +17,7 @@
 # Purpose: Save annotations in a text file.        				                                                       #
 #                                                                                                                      #
 # PORT NOTE (old -> new engine): `xs.length` -> len(xs); `foreach` -> `for ... in`; `int(s)` -> the builtin            #
-# `to_int(s)`. `File(path, "w")` works as before (`open_file` is a registered alias). The annotation objects,          #
+# `to_int(s)`. `File(path, "w")` works as before. The annotation objects,                                              #
 # dialogs and viewers come from the application. See MIGRATION_NOTES.md.                                               #
 ########################################################################################################################
 
@@ -70,7 +70,7 @@ if result then
 
 	# Open the file in write mode
 	var path = result["path"]
-	var output_file = open_file(path, "w")
+	var output_file = File(path, "w")
 
 	##### Annotation file loop
 

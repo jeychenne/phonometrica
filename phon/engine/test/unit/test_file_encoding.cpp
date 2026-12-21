@@ -2,7 +2,7 @@
 // Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
 //
 // Writes byte-exact fixtures (BOM + code units, explicit byte order so the test is
-// host-endianness independent) and reads them back through the engine's `open_file` /
+// host-endianness independent) and reads them back through the engine's `File` /
 // `read`, checking they transcode to the expected UTF-8 — including a 4-byte codepoint
 // (surrogate pair in UTF-16). Also covers BOM auto-detection and a forced encoding for a
 // BOM-less file. Writing stays UTF-8, matching the old engine.
@@ -69,7 +69,7 @@ std::string encode32(const std::u32string &u32, bool be, bool bom)
 	return b;
 }
 
-// read( open_file(path[, mode, enc]) ) as a String, via a throwaway Runtime.
+// read( File(path[, mode, enc]) ) as a String, via a throwaway Runtime.
 String read_through_engine(const std::string &open_expr)
 {
 	Runtime rt;
@@ -95,11 +95,11 @@ TEST_CASE("file encoding: UTF-16/32 with a BOM auto-detect and transcode to UTF-
 	{
 		auto p = tmp_path(c.name);
 		write_bytes(p, c.bytes);
-		std::string open_expr = "open_file(\"" + p.string() + "\")";
+		std::string open_expr = "File(\"" + p.string() + "\")";
 		CHECK(read_through_engine(open_expr) == expected);
 		// The detected encoding is reported.
 		Runtime rt;
-		String enc = rt.do_string(String(("encoding(open_file(\"" + p.string() + "\"))").c_str()))
+		String enc = rt.do_string(String(("encoding(File(\"" + p.string() + "\"))").c_str()))
 		                 .to<String>();
 		CHECK(enc == String(c.enc));
 		std::filesystem::remove(p);
@@ -113,7 +113,7 @@ TEST_CASE("file encoding: a UTF-8 BOM is consumed and the rest reads as UTF-8")
 	bytes.append(expected.data(), static_cast<size_t>(expected.size()));
 	auto p = tmp_path("u8bom");
 	write_bytes(p, bytes);
-	CHECK(read_through_engine("open_file(\"" + p.string() + "\")") == expected);
+	CHECK(read_through_engine("File(\"" + p.string() + "\")") == expected);
 	std::filesystem::remove(p);
 }
 
@@ -124,7 +124,7 @@ TEST_CASE("file encoding: a forced encoding reads a BOM-less UTF-16 file")
 	write_bytes(p, encode16(expected.to_utf16(), /*be=*/false, /*bom=*/false));
 	// Without a BOM and without a forced encoding this would be misread as UTF-8; forcing
 	// utf16-le decodes it correctly.
-	CHECK(read_through_engine("open_file(\"" + p.string() + "\", \"r\", \"utf16-le\")") == expected);
+	CHECK(read_through_engine("File(\"" + p.string() + "\", \"r\", \"utf16-le\")") == expected);
 	std::filesystem::remove(p);
 }
 
@@ -138,7 +138,7 @@ TEST_CASE("file encoding: line reads honour the encoding and strip CRLF")
 	Runtime rt;
 	// Read the lines and check element count and values from the returned List.
 	String joined =
-	    rt.do_string(String(("var f = open_file(\"" + p.string() +
+	    rt.do_string(String(("var f = File(\"" + p.string() +
 	                         "\")\nvar ls = read_lines(f)\nls[1] & \"|\" & ls[2] & \"|\" & len(ls)")
 	                            .c_str()))
 	        .to<String>();

@@ -84,7 +84,7 @@ const char *encoding_name(Encoding enc)
 
 namespace {
 // Map a File::Mode to a stdio mode string (binary, so byte offsets are exact) plus the
-// read/write disposition, mirroring the script open_file's decode_mode.
+// read/write disposition, mirroring the decode_mode of the script's File(...).
 const char *mode_to_cmode(File::Mode m, bool &writable, bool &at_start) noexcept
 {
 	switch (m)

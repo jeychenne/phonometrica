@@ -353,11 +353,6 @@ static std::vector<std::pair<const char*, std::vector<QString>>> function_declar
 		"File(path as String, mode as String)\nOpens the file with the specified mode (\"r\", \"w\", \"a\", ...).\001\002",
 		"File(path as String, mode as String, encoding as String)\nOpens the file with the specified mode and text encoding.\001"
 	}},
-	{ "open_file",  {
-		"open_file(path as String)\nAlias for `File(path)`: opens the file for reading and returns a File handle.\002",
-		"open_file(path as String, mode as String)\nAlias for `File(path, mode)`.\001\002",
-		"open_file(path as String, mode as String, encoding as String)\nAlias for `File(path, mode, encoding)`.\001"
-	}},
 	{ "close",  {
 		"close(file as File)\nCloses the file."
 	}},

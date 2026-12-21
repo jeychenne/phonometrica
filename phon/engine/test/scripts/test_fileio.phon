@@ -29,8 +29,7 @@ assert(is_directory(dir), "temp directory created")
 assert(exists(dir), "temp directory exists")
 
 var path = join_path(dir, "hello.txt")
-# A handle comes from calling the class; `open_file` is an alias for the same factory,
-# still exercised below by the read_lines and missing-file cases.
+# A handle comes from calling the class.
 var f = File(path, "w")
 assert(f is File, "the constructor returns a File")
 write_line(f, "line one")
@@ -87,7 +86,7 @@ remove_file(blank_path)
 
 # read the whole file, and as a list of lines
 assert(contains(read_file(path), "line one"), "read_file returns the content")
-var lines = read_lines(open_file(path))
+var lines = read_lines(File(path))
 assert(len(lines) == 2, "read_lines line count")
 assert(lines[1] == "line one" and lines[2] == "line two", "read_lines content")
 
@@ -98,7 +97,7 @@ assert(contains(entries, "hello.txt"), "list_directory finds the file")
 # opening a missing file raises a System error
 var failed = false
 try
-	open_file(join_path(dir, "does_not_exist.txt"))
+	File(join_path(dir, "does_not_exist.txt"))
 catch e
 	failed = true
 end

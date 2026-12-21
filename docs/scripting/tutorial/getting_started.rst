@@ -126,6 +126,8 @@ Many tasks do not require going through all the events. A script can also run a 
     var vowels = run(query)
     print("Mean F1: {round(mean(get_column(vowels, "F1")))} Hz")
 
+You may have noticed that the dataset above was made by ``create_dataset``, whereas the query is made by calling ``Query``. The difference is deliberate: a function named after a type, such as ``Query`` or ``File``, makes a value and does nothing else, while a function whose name starts with ``create_`` also adds its result to the project, to the disk or to the screen. The query is therefore not part of the project. Calling ``create_query`` instead would add it to the project's queries, so that you could open it in the query editor.
+
 Further reading
 ---------------
 

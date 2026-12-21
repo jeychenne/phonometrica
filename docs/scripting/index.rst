@@ -66,6 +66,8 @@ Reference
 
 The following pages describe all the functions that are available in a script.
 
+Functions that make an object follow two naming conventions. A function named after a type, such as ``Query``, ``File`` or ``Regex``, makes a value and has no other effect. A function whose name starts with ``create_`` also adds its result somewhere: to the project (``create_dataset``, ``create_query``), to the disk (``create_directory``) or to the screen (``create_dialog``).
+
 Corpus and files
 ~~~~~~~~~~~~~~~~
 

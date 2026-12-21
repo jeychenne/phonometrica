@@ -2785,3 +2785,17 @@ internally, wins). Three app-parity changes so the app's call sites compile unch
    the null into a reference exactly when the callee marks the position `ref`) followed by the direct-call promotion
    or a plain load. No new opcode.
    Tests: `test_value_semantics.phon` (copies and equality of every value type), indirect-call cases in `test_refs.phon`.
+
+## `const` everywhere, `open_file` removed (2026-12-21)
+
+1. **A `const` is never rebound.** The lowerer checked const-ness for function locals only: a top-level `const` (a
+   module binding), one captured by a closure (an upvalue), one imported with `import M for X` and a `global const`
+   could be reassigned with `=` or a compound operator. Module bindings now record their const-ness
+   (`ModuleNamespace::constants`, also read by importers), the loader records it for globals
+   (`set_global_const`/`is_global_const`), and upvalue resolution carries it from the captured local. Passing a const to
+   a `ref` parameter is an error too (`this` excepted). Element writes (`L[1] = x` on a const list) are unchanged:
+   `const` makes the binding immutable (design §5), not the value.
+2. **`open_file` is gone; `File(path[, mode[, encoding]])` is the only spelling.** The A4 section above kept it as an
+   alias of the factory; one name per operation is clearer. Naming rule now stated in the scripting docs: a function named after a
+   type makes a value and has no side effect, a `create_` function also adds its result to the project, the disk or
+   the screen (`Query` vs `create_query`).

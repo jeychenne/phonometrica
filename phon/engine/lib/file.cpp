@@ -4,7 +4,7 @@
 // The script `File` type and its operations, ported from the old engine's
 // func_file.hpp. `File` is registered as a reference class (add_class<File>) whose
 // finalizer closes the handle; instances come from the `File(path[, mode])` factory
-// generic, also registered as `open_file` — a foreign class is never allocated by NEW,
+// generic — a foreign class is never allocated by NEW,
 // so a call on the class object is redirected to the generic of the same name.
 // Paths are opened Unicode-correctly through
 // os_open_file (phon/os/file.*); content is UTF-8.
@@ -77,11 +77,10 @@ void register_file_lib()
 	// File(path, mode): explicit mode, same auto-detection on read.
 	// File(path, mode, encoding): force an encoding (for BOM-less UTF-16/32 files).
 	// A factory generic under the class's own name: `File(…)` resolves to the class
-	// object, and the lowerer redirects the call here (design §6). `open_file` is kept
-	// as an alias — it predates constructor calls and reads well at a call site.
-	// (`open` is a reserved class/function modifier keyword, so the alias is `open_file`.)
-	for (const char *name : {"File", "open_file"})
+	// object, and the lowerer redirects the call here (design §6). There is no other
+	// name for it: a function named after a type makes a value (see the scripting docs).
 	{
+		const char *name = "File";
 		register_function(name, [](Isolate &iso, const String &path) {
 			return do_open(iso, path, "rb", false, /*detect=*/true);
 		});

@@ -30,7 +30,7 @@ static const char *autocompletion_list =
 	"is_sorted join join_path keys last launch_browser layer_has_instants left len List load "
 	"list_directory local log log10 log2 low_pass_filter ltrim Match match max mean mel_to_hertz median "
 	"merge merge_layers method min mod Model move_anchor move_column move_layer nativize ncol normalize_vowels ndim not Note "
-	"nrow null Number Object ones open open_directory_dialog open_file open_file_dialog "
+	"nrow null Number Object ones open open_directory_dialog open_file_dialog "
 	"open_files_dialog or parallel_map pattern phon phonetize PI PitchQuery play Plot plot polish pop predict "
 	"prepend print Prior PriorSpec Query quantile r_export_blocker random read read_file read_line read_lines recode "
 	"receive ref Regex remove reset_settings reset_unit remove_at remove_directory remove_events "

@@ -19,7 +19,7 @@
 # =====================================================================
 
 var base = "__BASE__"
-var f = open_file(base & "/probe_result.txt", "w")
+var f = File(base & "/probe_result.txt", "w")
 var failures = 0
 
 local function check(f, ok, what)
@@ -104,7 +104,7 @@ try
 
     # ── Files ──
     export_figure(fc, base & "/fc.pdf")
-    var pdf = open_file(base & "/fc.pdf", "r")
+    var pdf = File(base & "/fc.pdf", "r")
     var magic = read_line(pdf)
     close(pdf)
     failures = failures + check(f, left(magic, 5) == "%PDF-", "plot PDF starts with %PDF-")

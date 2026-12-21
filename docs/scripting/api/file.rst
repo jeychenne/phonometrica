@@ -30,7 +30,7 @@ Returns the whole content of a file as a text.
 
 .. function:: File(path as String [, mode as String] [, encoding as String])
 
-Opens a file. ``open_file`` is another name for this function.
+Opens a file.
 
 .. list-table::
    :header-rows: 1

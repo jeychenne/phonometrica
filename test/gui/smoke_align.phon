@@ -23,7 +23,7 @@
 # =====================================================================
 
 var base = "__BASE__"
-var f = open_file(base & "/probe_result.txt", "w")
+var f = File(base & "/probe_result.txt", "w")
 var failures = 0
 
 function check(f, ok, what)
@@ -76,7 +76,7 @@ try
 
     # Phone map: alternatives for a phone; the phone layer keeps the dictionary's labels. A map with a symbol the model
     # does not know is refused.
-    var pm = open_file(base & "/data/test.phonemap", "w")
+    var pm = File(base & "/data/test.phonemap", "w")
     write_line(pm, "# smoke test")
     write_line(pm, "ə  ɯ | ə")
     write_line(pm, "a  a | ɑ")
@@ -91,7 +91,7 @@ try
         end
     end
     failures = failures + check(f, get_event_count(annot, n7 + 2) > 1 and mapped == 0, "phone map: phones keep the dictionary's labels")
-    var pm2 = open_file(base & "/data/bad.phonemap", "w")
+    var pm2 = File(base & "/data/bad.phonemap", "w")
     write_line(pm2, "ə  qqqq")
     close(pm2)
     bad = 0
