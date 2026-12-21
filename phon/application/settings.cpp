@@ -86,6 +86,16 @@ void Settings::initialize(Runtime *rt, const String &program_path)
 		program_dir = String(std::filesystem::absolute(std::filesystem::path(program_path.data())).parent_path().string());
 	}
 	catch (...) { }
+#if PHON_LINUX
+	// argv[0] is a bare name when the program is started from PATH (the menu, a terminal), which would make the folder
+	// above the current directory: take the executable's real path instead.
+	{
+		std::error_code ec;
+		auto exe = std::filesystem::read_symlink("/proc/self/exe", ec);
+		if (!ec)
+			program_dir = String(exe.parent_path().string());
+	}
+#endif
 
 #if PHON_WINDOWS
 	// The executable sits next to the resources it ships with.
@@ -95,9 +105,9 @@ void Settings::initialize(Runtime *rt, const String &program_path)
 	// up from the executable, which is where macdeployqt leaves the bundled tree.
 	std_resource_path = directory_name(directory_name(directory_name(program_path)));
 #else
-	// Installed to a fixed prefix; program_path is unused.
-	(void) program_path;
-	std_resource_path = "/usr/local/share/phonometrica";
+	// <prefix>/bin/phonometrica -> <prefix>/share/phonometrica, where the manual, the models and the espeak-ng data are
+	// also looked for. The .deb installs to /usr.
+	std_resource_path = join(directory_name(program_dir), "share/phonometrica");
 #endif
 
 	// Create global functions related to settings

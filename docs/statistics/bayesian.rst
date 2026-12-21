@@ -244,7 +244,8 @@ difference of less than two standard errors does not distinguish the models.
 
 We recommend that you use LOO-IC, because the report indicates whether it is reliable. If some observations are flagged, or if they have a
 high *Pareto k*, examine them: they may be measurement errors, or belong to speakers or words with very few
-observations.
+observations. It must be noted that these indicators concern the computation of the criterion: they do not show that the
+approximation of the posterior is accurate for the model as a whole (see :ref:`bayesian-range`).
 
 These criteria concern new observations from the *same* speakers. As a result, they hardly change if you add a predictor that only
 differs between speakers, such as sex or dialect, even if its effect is large. In this case, rely on the estimate and its credible

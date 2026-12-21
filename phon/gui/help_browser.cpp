@@ -45,9 +45,9 @@ QString HelpBrowser::resolveDocsRoot()
 	// Inno Setup ships the docs in a subdirectory next to phonometrica.exe.
 	candidates << appDir + QStringLiteral("/docs");
 #else
-	// Linux installed via the .deb (CMAKE_INSTALL_PREFIX=/usr/local):
-	//   /usr/local/bin/phonometrica           -> applicationDirPath()
-	//   /usr/local/share/phonometrica/docs/   -> docs root
+	// Linux installed via the .deb (CMAKE_INSTALL_PREFIX=/usr):
+	//   /usr/bin/phonometrica                 -> applicationDirPath()
+	//   /usr/share/phonometrica/docs/         -> docs root
 	candidates << appDir + QStringLiteral("/../share/phonometrica/docs");
 #endif
 

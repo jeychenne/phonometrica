@@ -74,6 +74,12 @@ import test_prior_defaults
 # and beta phi in every engine; exact references from R.
 import test_fixed_posterior
 
+# LOO-IC and WAIC of binomial and Poisson models without random effects on
+# sparse data (external review of 2026-12-20): draws weighted to the
+# posterior, observations with a high Pareto k computed again; exact
+# references by integration on a grid.
+import test_loo_sparse
+
 # Mixed models (fix batch 18, audit A5a-F3): the posterior of the variance
 # and dispersion parameters with the fixed effects integrated out, against
 # exact references from R; (1|g) against s(g, bs=re); the log marginal

@@ -45,6 +45,7 @@
 #define PHONOMETRICA_WAIC_HPP
 
 #include <cmath>
+#include <limits>
 #include <vector>
 #include <algorithm>
 #include <phon/analysis/model.hpp>
@@ -158,17 +159,64 @@ inline double pointwise_loglik(double y, double mu, const String &family,
 //
 // Populates model.waic, model.p_waic, model.lppd, model.se_waic,
 // model.elpd_i, model.p_waic_i.
+//
+// log_weight (optional, S values): the draws are not draws of the posterior
+// but of another density q, and log_weight[s] is log(posterior / q) at draw
+// s, up to a constant (-inf for a draw that does not count). The mean and
+// the variance over the draws are then weighted ones, with the weights
+// normalised to sum to 1; the variance is divided by 1 - sum(w^2), which is
+// (S - 1)/S for equal weights.
 
 inline void compute_waic_from_loglik(Model &model, const std::vector<double> &loglik_matrix,
-                                     intptr_t n, intptr_t S)
+                                     intptr_t n, intptr_t S, const double *log_weight = nullptr)
 {
 	// Per-observation lppd and p_waic components.
 	std::vector<double> lppd_i(n);
 	std::vector<double> pwaic_i(n);
 
+	// Normalised weights of the draws, if any.
+	std::vector<double> w;
+	double w_sq = 0;
+	if (log_weight)
+	{
+		w.resize((size_t) S);
+		double mx = -std::numeric_limits<double>::infinity(), sum = 0;
+		for (intptr_t s = 0; s < S; s++) mx = std::max(mx, log_weight[s]);
+		for (intptr_t s = 0; s < S; s++) sum += (w[(size_t) s] = std::exp(log_weight[s] - mx));
+		for (intptr_t s = 0; s < S; s++)
+		{
+			w[(size_t) s] /= sum;
+			w_sq += w[(size_t) s] * w[(size_t) s];
+		}
+	}
+
 	for (intptr_t i = 0; i < n; i++)
 	{
 		const double *row = loglik_matrix.data() + i * S;
+
+		if (log_weight)
+		{
+			double max_ll = -1e300;
+			for (intptr_t s = 0; s < S; s++)
+				if (w[(size_t) s] > 0) max_ll = std::max(max_ll, row[s]);
+			double sum_exp = 0, mean_ll = 0;
+			for (intptr_t s = 0; s < S; s++)
+			{
+				if (!(w[(size_t) s] > 0)) continue;
+				sum_exp += w[(size_t) s] * std::exp(row[s] - max_ll);
+				mean_ll += w[(size_t) s] * row[s];
+			}
+			lppd_i[i] = max_ll + std::log(sum_exp);
+			double var_ll = 0;
+			for (intptr_t s = 0; s < S; s++)
+			{
+				if (!(w[(size_t) s] > 0)) continue;
+				const double d = row[s] - mean_ll;
+				var_ll += w[(size_t) s] * d * d;
+			}
+			pwaic_i[i] = var_ll / std::max(1.0 - w_sq, 1e-300);
+			continue;
+		}
 
 		// lppd_i = log( (1/S) sum_s exp(loglik_is) )
 		//        = log_sum_exp(loglik_is) - log(S)

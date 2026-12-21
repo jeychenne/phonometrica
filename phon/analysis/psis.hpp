@@ -255,6 +255,16 @@ inline ImportanceMean importance_log_mean(const std::vector<double> &log_v, intp
 // The tail is left as it is, and k is infinite, when it has fewer than 5
 // values, when its values are all the same, or when no shape can be fitted.
 //
+// log_weight (optional, S values): the draws are not draws of the posterior
+// but of another density q, and log_weight[s] is log(posterior / q) at draw
+// s, up to a constant (-inf for a draw that does not count). The ratios of
+// step 1 are then r_s = exp(log_weight[s]) / p(y_i | theta^(s)), those of
+// the posterior without observation i over q, and k is the shape of their
+// tail (as loo's loo_approximate_posterior: Magnusson, Andersen, Jonasson &
+// Vehtari 2019, section 2.1). Drawing from a normal approximation of the
+// posterior and leaving the weights out gives the criterion of that
+// approximation, with a low k however far it is from the posterior.
+//
 // Steps 1 to 4 are adapted from do_psis_i, psis_smooth_tail and
 // pointwise_loo_calcs of loo 2.8.0 (GNU GPL version 3 or later; see the
 // header).
@@ -262,11 +272,74 @@ inline ImportanceMean importance_log_mean(const std::vector<double> &log_v, intp
 // Populates model.loo_ic, model.p_loo, model.se_loo, model.elpd_loo_i,
 // model.pareto_k, model.pareto_k_threshold.
 
+// Steps 2 and 3 on S log ratios lw relative to the largest one (their
+// maximum is 0; -inf for a ratio of 0), in place: returns k, infinite when
+// the tail is left as it is. order (S values) and exc (M values) are
+// scratch buffers.
+inline double psis_smooth_tail(std::vector<double> &lw, std::vector<intptr_t> &order, std::vector<double> &exc, intptr_t M)
+{
+	constexpr intptr_t MIN_TAIL = 5;
+	const intptr_t S = (intptr_t) lw.size();
+	double pk = std::numeric_limits<double>::infinity();
+	if (M < MIN_TAIL || S <= M) return pk;
+
+	// 2. The tail: the M largest, sorted, over the next largest.
+	std::iota(order.begin(), order.end(), (intptr_t) 0);
+	auto less = [&](intptr_t a, intptr_t b) { return lw[a] < lw[b]; };
+	std::nth_element(order.begin(), order.begin() + (S - M - 1), order.end(), less);
+	const double cutoff = std::exp(lw[order[S - M - 1]]);
+	std::sort(order.begin() + (S - M), order.end(), less);
+	const double lowest = lw[order[S - M]], highest = lw[order[S - 1]];
+	if (std::abs(highest - lowest) >= std::numeric_limits<double>::epsilon() / 100)
+	{
+		for (intptr_t j = 0; j < M; j++) exc[j] = std::exp(lw[order[S - M + j]]) - cutoff;
+		auto [k, sigma] = gpdfit(exc.data(), M);
+		// 3. Smoothed, truncated at the largest raw ratio (0 on this scale).
+		if (std::isfinite(k) && sigma > 0)
+		{
+			pk = k;
+			for (intptr_t j = 0; j < M; j++)
+			{
+				const double p = ((double) j + 0.5) / (double) M;
+				lw[order[S - M + j]] = std::min(std::log(gpd_quantile(p, k, sigma) + cutoff), 0.0);
+			}
+		}
+	}
+	return pk;
+}
+
+// LOO-IC, p_loo and their standard error from model.elpd_loo_i and
+// model.lppd (0 for p_loo if WAIC has not been computed).
+inline void set_loo_totals(Model &model)
+{
+	const intptr_t n = model.elpd_loo_i.size();
+	if (n < 1) return;
+	double total_elpd_loo = 0;
+	for (intptr_t i = 0; i < n; i++)
+		total_elpd_loo += model.elpd_loo_i[i];
+
+	// p_loo = lppd - elpd_loo (effective number of parameters).
+	double p_loo_val = std::isnan(model.lppd) ? 0.0 : (model.lppd - total_elpd_loo);
+
+	// SE(LOO-IC) = 2 * sqrt(n * Var_i(elpd_loo_i))
+	double mean_elpd = total_elpd_loo / n;
+	double var_elpd = 0;
+	for (intptr_t i = 0; i < n; i++)
+	{
+		double d = model.elpd_loo_i[i] - mean_elpd;
+		var_elpd += d * d;
+	}
+	var_elpd /= (n - 1);
+
+	model.loo_ic = -2.0 * total_elpd_loo;
+	model.p_loo  = p_loo_val;
+	model.se_loo = 2.0 * std::sqrt(static_cast<double>(n) * var_elpd);
+}
+
 inline void compute_loo_from_loglik(Model &model, const std::vector<double> &loglik_matrix,
-                                     intptr_t n, intptr_t S)
+                                     intptr_t n, intptr_t S, const double *log_weight = nullptr)
 {
 	const double inf = std::numeric_limits<double>::infinity();
-	constexpr intptr_t MIN_TAIL = 5;
 	const intptr_t M = psis_tail_length(S);
 	if (S <= M || n < 1) return;   // leave the LOO fields as NaN
 
@@ -281,44 +354,28 @@ inline void compute_loo_from_loglik(Model &model, const std::vector<double> &log
 	{
 		const double *row = loglik_matrix.data() + i * S;
 
-		double min_ll = inf;
-		for (intptr_t s = 0; s < S; s++) min_ll = std::min(min_ll, row[s]);
+		// 1. Log ratios, relative to the largest.
 		pk[i] = inf;
-		if (min_ll == -inf)
+		double max_lr = -inf;
+		bool impossible = false;
+		for (intptr_t s = 0; s < S; s++)
 		{
+			const double lq = log_weight ? log_weight[s] : 0.0;
+			if (lq == -inf) { lw[s] = -inf; continue; }
 			// A draw that gives the observation no probability at all.
+			if (row[s] == -inf) { impossible = true; break; }
+			lw[s] = lq - row[s];
+			max_lr = std::max(max_lr, lw[s]);
+		}
+		if (impossible || !std::isfinite(max_lr))
+		{
 			elpd_loo[i] = -inf;
 			continue;
 		}
+		for (intptr_t s = 0; s < S; s++) lw[s] -= max_lr;
 
-		// 1. Log ratios, relative to the largest.
-		for (intptr_t s = 0; s < S; s++) lw[s] = min_ll - row[s];
-
-		// 2. The tail: the M largest, sorted, over the next largest.
-		if (M >= MIN_TAIL)
-		{
-			std::iota(order.begin(), order.end(), (intptr_t) 0);
-			auto less = [&](intptr_t a, intptr_t b) { return lw[a] < lw[b]; };
-			std::nth_element(order.begin(), order.begin() + (S - M - 1), order.end(), less);
-			const double cutoff = std::exp(lw[order[S - M - 1]]);
-			std::sort(order.begin() + (S - M), order.end(), less);
-			const double lowest = lw[order[S - M]], highest = lw[order[S - 1]];
-			if (std::abs(highest - lowest) >= std::numeric_limits<double>::epsilon() / 100)
-			{
-				for (intptr_t j = 0; j < M; j++) exc[j] = std::exp(lw[order[S - M + j]]) - cutoff;
-				auto [k, sigma] = gpdfit(exc.data(), M);
-				// 3. Smoothed, truncated at the largest raw ratio (0 on this scale).
-				if (std::isfinite(k) && sigma > 0)
-				{
-					pk[i] = k;
-					for (intptr_t j = 0; j < M; j++)
-					{
-						const double p = ((double) j + 0.5) / (double) M;
-						lw[order[S - M + j]] = std::min(std::log(gpd_quantile(p, k, sigma) + cutoff), 0.0);
-					}
-				}
-			}
-		}
+		// 2 and 3. The tail, smoothed.
+		pk[i] = psis_smooth_tail(lw, order, exc, M);
 
 		// 4. elpd_loo_i, from sums on the log scale.
 		double max_lw = -inf, max_v = -inf;
@@ -336,32 +393,7 @@ inline void compute_loo_from_loglik(Model &model, const std::vector<double> &log
 		elpd_loo[i] = (max_v + std::log(sum_v)) - (max_lw + std::log(sum_w));
 	}
 
-	// Aggregate.
-	double total_elpd_loo = 0;
-	for (intptr_t i = 0; i < n; i++)
-		total_elpd_loo += elpd_loo[i];
-
-	double loo_ic_val = -2.0 * total_elpd_loo;
-
-	// p_loo = lppd - elpd_loo (effective number of parameters).
-	// lppd was already computed by WAIC; if unavailable, compute from scratch.
-	double p_loo_val = std::isnan(model.lppd) ? 0.0 : (model.lppd - total_elpd_loo);
-
-	// SE(LOO-IC) = 2 * sqrt(n * Var_i(elpd_loo_i))
-	double mean_elpd = total_elpd_loo / n;
-	double var_elpd = 0;
-	for (intptr_t i = 0; i < n; i++)
-	{
-		double d = elpd_loo[i] - mean_elpd;
-		var_elpd += d * d;
-	}
-	var_elpd /= (n - 1);
-
-	model.loo_ic = loo_ic_val;
-	model.p_loo  = p_loo_val;
-	model.se_loo = 2.0 * std::sqrt(static_cast<double>(n) * var_elpd);
-
-	// Store per-observation values.
+	// Store per-observation values, then the totals.
 	model.pareto_k_threshold = pareto_k_threshold(S);
 	model.elpd_loo_i.resize(n);
 	model.pareto_k.resize(n);
@@ -370,6 +402,7 @@ inline void compute_loo_from_loglik(Model &model, const std::vector<double> &log
 		model.elpd_loo_i[i] = elpd_loo[i];
 		model.pareto_k[i] = pk[i];
 	}
+	set_loo_totals(model);
 }
 
 

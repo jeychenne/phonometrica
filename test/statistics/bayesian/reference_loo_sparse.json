@@ -1,0 +1,112 @@
+{
+ "generator": "gen_reference_loo_sparse.py",
+ "models": {
+  "bin_1_10": {
+   "family": "binomial",
+   "formula": "y ~ 1",
+   "n": 10,
+   "prior_mean": [
+    -2.197224577336219
+   ],
+   "prior_sd": [
+    10.920538170390762
+   ],
+   "loo_ic": 11.694844697511066,
+   "waic": 9.68862289959313
+  },
+  "bin_2_20": {
+   "family": "binomial",
+   "formula": "y ~ 1",
+   "n": 20,
+   "prior_mean": [
+    -2.197224577336219
+   ],
+   "prior_sd": [
+    10.629271329081158
+   ],
+   "loo_ic": 15.742505763087301,
+   "waic": 15.561494437575227
+  },
+  "bin_factor": {
+   "family": "binomial",
+   "formula": "y ~ g",
+   "n": 40,
+   "prior_mean": [
+    0,
+    0
+   ],
+   "prior_sd": [
+    5.0,
+    5.0
+   ],
+   "loo_ic": 40.87438415351677,
+   "waic": 40.315784627660555
+  },
+  "bin_cells": {
+   "family": "binomial",
+   "formula": "y ~ 0 + g",
+   "n": 40,
+   "prior_mean": [
+    0,
+    0,
+    0,
+    0
+   ],
+   "prior_sd": [
+    10.0,
+    10.0,
+    10.0,
+    10.0
+   ],
+   "loo_ic": 44.96383017403667,
+   "waic": 38.327984809156646
+  },
+  "bin_x": {
+   "family": "binomial",
+   "formula": "y ~ x",
+   "n": 30,
+   "prior_mean": [
+    0,
+    0
+   ],
+   "prior_sd": [
+    5.0,
+    5.0
+   ],
+   "loo_ic": 24.724449621377715,
+   "waic": 24.583192293856683
+  },
+  "pois_factor": {
+   "family": "poisson",
+   "formula": "y ~ g",
+   "n": 16,
+   "prior_mean": [
+    0,
+    0
+   ],
+   "prior_sd": [
+    5.0,
+    5.0
+   ],
+   "loo_ic": 37.04343060680862,
+   "waic": 36.45027118152908
+  },
+  "pois_cells": {
+   "family": "poisson",
+   "formula": "y ~ 0 + g",
+   "n": 21,
+   "prior_mean": [
+    0,
+    0,
+    0
+   ],
+   "prior_sd": [
+    10.0,
+    10.0,
+    10.0
+   ],
+   "loo_ic": 78.37687024462315,
+   "waic": 68.23542427709074
+  }
+ }
+}

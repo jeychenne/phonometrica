@@ -28,6 +28,8 @@ option(WITH_APPLICATION   "Build the application layer"         ON)
 option(WITH_GUI           "Build the user interface"            ON)
 option(BUILD_CALIBRATION  "Build the headless formant-selector calibration tool" OFF)
 option(PHON_BUILD_DOCS    "Build and embed documentation (requires sphinx-build)" ON)
+# Off for release packages (debian/rules): the test programs and phon_stats are not installed.
+option(PHON_BUILD_TESTS   "Build the test programs and phon_stats, and register the tests with CTest" ON)
 option(WITH_WHISPER       "Enable audio transcription via whisper.cpp" ON)
 # Grapheme-to-phoneme conversion for forced alignment, which needs the ggml acoustic model of WITH_WHISPER.
 include(CMakeDependentOption)
@@ -93,7 +95,9 @@ enable_testing()
 add_subdirectory(phon/engine EXCLUDE_FROM_ALL)
 # Headless statistics host (MIGRATION_NOTES step 4b): phon/analysis + the engine,
 # no GUI or application-layer dependency. Target: phon_stats.
-add_subdirectory(stats_host)
+if(PHON_BUILD_TESTS)
+    add_subdirectory(stats_host)
+endif()
 
 
 ###########################
@@ -817,6 +821,9 @@ if(BUILD_CALIBRATION)
     target_link_libraries(calibrate_formants PRIVATE phon-app phon_engine)
 endif()
 
+# Everything from here to the end of the file is a test program or a test (PHON_BUILD_TESTS).
+if(PHON_BUILD_TESTS)
+
 ####################
 ##  VERSION TEST  ##
 ####################
@@ -1433,3 +1440,5 @@ if(WITH_APPLICATION)
                  ${CMAKE_CURRENT_SOURCE_DIR})
     endif()
 endif()
+
+endif(PHON_BUILD_TESTS)

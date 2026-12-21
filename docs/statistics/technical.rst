@@ -296,9 +296,18 @@ contribute more than 0.4 to :math:`p_{\text{WAIC}}`; their number is displayed.
 
 **LOO-IC** is computed with one of two methods:
 
-- For Gaussian, binomial and Poisson models without random effects, it is computed from 1000 posterior draws with Pareto-smoothed
+- For Gaussian, binomial and Poisson models without random effects, it is computed from draws with Pareto-smoothed
   importance sampling, as in the R package ``loo`` (Vehtari, Gelman & Gabry, 2017). It is reliable if the Pareto :math:`k` of all the
-  observations is below 0.67 (Vehtari et al., 2024). Some GAMs that are far from normal also use this method.
+  observations is below 0.7, or 0.67 if only 1000 draws are used (Vehtari et al., 2024). Some GAMs that are far from normal also use
+  this method.
+
+  In binomial and Poisson models, the draws (up to 64,000) come from a multivariate *t* distribution, and each of them is weighted by the
+  ratio of the posterior density to the density of the *t* (Magnusson, Andersen, Jonasson & Vehtari, 2019). As a result, they represent
+  the posterior itself and not its normal approximation, whose LOO-IC is too low if an outcome is rare (by 3 with one success in ten
+  observations). If the Pareto :math:`k` of an observation is too high, as for the only success of a level, the posterior without this
+  observation is sampled in turn (for 20 observations at most). The priors remain those of the model. In large data sets (several
+  thousand observations), 1000 draws from the normal approximation are used instead: a low :math:`k` then says nothing about a level
+  that contains very few successes or events.
 - For the other models, each observation is removed analytically from the approximation of the posterior (Vehtari, Mononen, Tolvanen, Sivula
   & Winther, 2016). There is no Pareto :math:`k`; instead, the observations for which the approximation may fail are flagged. For
   binomial, Poisson and negative binomial models with one random term, the random effects are integrated by quadrature.

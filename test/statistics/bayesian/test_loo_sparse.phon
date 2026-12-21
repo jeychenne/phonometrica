@@ -1,0 +1,84 @@
+# =====================================================================
+# test_loo_sparse.phon — LOO-IC and WAIC of binomial and Poisson models
+# without random effects on small and sparse data (external review of
+# 2026-12-20, section 1).
+#
+# The criteria were computed from draws of the normal approximation of
+# the posterior. With few events the posterior has a longer tail on the
+# side of the rarer outcome, and LOO-IC was too low while every Pareto k
+# was low: 8.58 for an exact 11.69 with one success in ten (k 0.23), and
+# 32 too low for twelve cells with a single success each. They are now
+# computed from draws weighted to the posterior itself, and the
+# observations with a high k are computed again from draws of the
+# posterior without them (glm_weighted_waic_loo in bayesian.cpp).
+#
+# References: reference_loo_sparse.json, written with the data
+# (test/data/loo_sparse/) by gen_reference_loo_sparse.py: exact values,
+# by integration on a grid under the priors set here, with these priors
+# held fixed when an observation is left out.
+#
+# Gaps measured with the engine of the fix (LOO-IC, WAIC):
+#   bin_1_10 -0.020 +0.078   bin_2_20 +0.056 +0.046   bin_factor +0.004 -0.023
+#   bin_cells -0.030 +0.091  bin_x -0.003 -0.006      pois_factor +0.002 -0.023
+#   pois_cells -0.082 -0.045
+# They are Monte Carlo errors of the weighted draws (a standard deviation
+# of 0.02 to 0.04 for one coefficient, measured over 200 seeds), and the
+# draws are the same on every platform. Tolerance: 0.15. Before the fix
+# the gaps of LOO-IC were -3.11, -0.65, -1.30, -10.79, -0.65, -1.10 and
+# -12.85.
+# =====================================================================
+
+import stat_assert
+
+var LOO_REF = load_reference(resolve_sibling("reference_loo_sparse.json"))["models"]
+var LOO_TOL = 0.15
+
+function loo_sparse_check(name as String)
+    var rf = LOO_REF[name]
+    var d = load(resolve_data_path("loo_sparse/" & name & ".tsv"))
+    var p = Prior()
+    if contains(rf["formula"], "~ 0 +") then
+        set_fixed(p, rf["prior_mean"][1], rf["prior_sd"][1])
+    else
+        set_fixed(p, "Intercept", rf["prior_mean"][1], rf["prior_sd"][1])
+        if len(rf["prior_sd"]) > 1 then
+            set_fixed(p, rf["prior_mean"][2], rf["prior_sd"][2])
+        end
+    end
+    var m = fit(rf["formula"], d, rf["family"], p)
+    var gap_loo = m.loo_ic - rf["loo_ic"]
+    if abs(gap_loo) <= LOO_TOL then
+        record_pass()
+    else
+        record_fail(name & ": LOO-IC " & to_string(m.loo_ic) & ", exact " & to_string(rf["loo_ic"]) & " (gap " & to_string(gap_loo) & ", tolerance " & to_string(LOO_TOL) & ")")
+    end
+    var gap_waic = m.waic - rf["waic"]
+    if abs(gap_waic) <= LOO_TOL then
+        record_pass()
+    else
+        record_fail(name & ": WAIC " & to_string(m.waic) & ", exact " & to_string(rf["waic"]) & " (gap " & to_string(gap_waic) & ", tolerance " & to_string(LOO_TOL) & ")")
+    end
+    # One Pareto k per observation, none above the threshold: the ones that
+    # were (the single success of a cell) have been computed again.
+    var above = 0
+    for i = 1 to len(m.pareto_k) do
+        if not (m.pareto_k[i] <= m.pareto_k_threshold) then
+            above = above + 1
+        end
+    end
+    if len(m.pareto_k) == rf["n"] and above == 0 then
+        record_pass()
+    else
+        record_fail(name & ": " & to_string(above) & " Pareto k above the threshold, of " & to_string(len(m.pareto_k)) & " (" & to_string(rf["n"]) & " observations)")
+    end
+end
+
+start_section("LOO-IC AND WAIC ON SPARSE DATA (EXACT REFERENCES)")
+loo_sparse_check("bin_1_10")
+loo_sparse_check("bin_2_20")
+loo_sparse_check("bin_factor")
+loo_sparse_check("bin_cells")
+loo_sparse_check("bin_x")
+loo_sparse_check("pois_factor")
+loo_sparse_check("pois_cells")
+end_section()

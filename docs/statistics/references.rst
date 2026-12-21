@@ -62,6 +62,8 @@ References
   *Journal of Statistical Software*, 69(1), 1–33.
 - Lewandowski, D., Kurowicka, D. & Joe, H. (2009). Generating random correlation matrices based
   on vines and extended onion method. *Journal of Multivariate Analysis*, 100(9), 1989–2001.
+- Magnusson, M., Andersen, M.R., Jonasson, J. & Vehtari, A. (2019). Bayesian leave-one-out cross-validation for large
+  data. *Proceedings of the 36th International Conference on Machine Learning*, PMLR 97, 4244–4253.
 - McCullagh, P. & Nelder, J.A. (1989). *Generalized Linear Models* (2nd ed.). Chapman and Hall.
 - Nakagawa, S. & Schielzeth, H. (2013). A general and simple method for obtaining
   R² from generalized linear mixed-effects models. *Methods in Ecology and Evolution*,
