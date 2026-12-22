@@ -3,7 +3,7 @@
 
 #include <phon/engine/concurrency/spawn.hpp>
 
-#include <phon/engine/concurrency/parallel.hpp> // freeze_reachable_constants
+#include <phon/engine/concurrency/module_snapshot.hpp>
 #include <phon/engine/concurrency/transfer.hpp>
 #include <phon/engine/core/cell.hpp>
 #include <phon/engine/object/generic.hpp> // dispatch_enter_thread/exit (memo concurrency guard)
@@ -31,6 +31,8 @@ struct ThreadState
 {
 	std::thread thr;
 	Value callee = Value::make_null();
+	Vector<Variant> slots; // the worker's copy of the module values, until it takes it
+	std::shared_ptr<const ThreadModuleInfo> module;
 	bool joined = false;
 	bool errored = false;
 	std::string error_msg;
@@ -83,6 +85,7 @@ void worker_main(Value callee, Value *args, int nargs, ThreadState *st)
 	// Mark dispatch as multi-threaded for this worker's lifetime, so the shared per-
 	// generic memo is bypassed while more than the main thread may dispatch (§13).
 	dispatch_enter_thread();
+	install_module_snapshot(iso, std::move(st->slots), std::move(st->module));
 	try
 	{
 		Value r = run_callable(iso, callee, args, nargs);
@@ -162,7 +165,8 @@ Cell *vm_spawn(Isolate &iso, Value callee, Value *args, int nargs, int line)
 	// path: the worker (and any sibling worker, or the main thread) may LOADK-retain the
 	// same constant concurrently, and a non-frozen cell's refcount is a relaxed load+store
 	// that loses updates under contention (a use-after-free). Same guard parallel_map uses.
-	freeze_reachable_constants(iso, callee);
+	// The snapshot does it, and finds the module values the worker needs a copy of.
+	ModuleSnapshot snapshot(iso, callee);
 
 	// Transfer the arguments on THIS (the spawner's) thread. May raise on a non-sendable
 	// payload; clean up whatever was already transferred before propagating.
@@ -192,6 +196,8 @@ Cell *vm_spawn(Isolate &iso, Value callee, Value *args, int nargs, int line)
 
 	auto *st = new ThreadState();
 	st->callee = callee;
+	st->slots = snapshot.copy();
+	st->module = snapshot.info();
 
 	Cell *c = cell_alloc(g_thread->id, static_cast<intptr_t>(sizeof(ThreadCell)));
 	reinterpret_cast<ThreadCell *>(c)->state = st;

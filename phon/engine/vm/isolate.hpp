@@ -28,6 +28,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace phonometrica {
@@ -138,6 +139,13 @@ struct CallFrame
 	Value *ret_slot = nullptr;
 };
 
+// What a worker thread knows about the module variables of the spawner, for its errors.
+struct ThreadModuleInfo
+{
+	std::vector<Symbol> names;                          // by slot
+	std::unordered_map<uint32_t, std::string> reasons;  // the slots that could not be copied
+};
+
 class Isolate final
 {
 public:
@@ -172,6 +180,13 @@ public:
 	// Module namespace: slot-indexed bindings (design §11). Variant retains cells,
 	// keeping module-level functions/values alive for the module's lifetime.
 	Vector<Variant> module_slots;
+
+	// The names of the slots, maintained by the Runtime, for the errors of the threads.
+	std::vector<Symbol> slot_names;
+
+	// Set in the Isolate of a worker thread, whose module slots are copies held in boxes
+	// (concurrency/module_snapshot.hpp).
+	std::shared_ptr<const ThreadModuleInfo> thread_module;
 
 	// The file whose code is currently executing, innermost last (host-side paths,
 	// maintained by the Runtime around each chunk/module top-level run). Backs the
@@ -244,6 +259,14 @@ public:
 
 	// Record a user class registered by the code of `file` (DEFCLASS).
 	void record_class(Class *c, const std::string &file);
+
+	// Call `fn` on each user class of this isolate.
+	template<class F>
+	void for_each_class(F fn) const
+	{
+		for (auto &entry : m_classes)
+			fn(entry.first);
+	}
 
 	// Retire the user classes registered by the files that satisfy `pred` (CLASS_RETIRED).
 	void retire_classes(const std::function<bool(const std::string &file)> &pred);

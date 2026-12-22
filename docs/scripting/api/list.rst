@@ -179,3 +179,15 @@ Applies a function to each item and returns the list of the results, in the same
 .. code:: phon
 
     print(parallel_map([1, 2, 3], x -> x * 2)) # [2, 4, 6]
+
+The function can use the variables, constants, classes and local functions declared at the top level of the script. Each core works on its own copy of the variables, made when ``parallel_map`` is called; copying a very large table for every core can take a few seconds. The function cannot modify these variables: an assignment, or a call that modifies one of them, raises an error. Objects that cannot be copied, such as sounds, annotations and instances of a ``ref class``, are not available either, and using a variable that contains one raises an error.
+
+.. code:: phon
+
+    var reference = 100
+
+    local function semitones(f)
+        return 12 * log2(f / reference)
+    end
+
+    print(parallel_map([100, 200, 400], f -> semitones(f))) # [0, 12, 24]

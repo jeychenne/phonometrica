@@ -63,6 +63,10 @@ String stringify(Isolate &iso, Value v);
 struct Proto;
 void pin_param_classes(Isolate &iso, Proto *p);
 
+// The public function that `v` stands for when a named function is used as a value, or null.
+struct GenericFunction;
+GenericFunction *named_function(Value v);
+
 } // namespace phonometrica
 
 #endif // PHON_VM_INTERPRETER_HPP

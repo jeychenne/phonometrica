@@ -3,6 +3,7 @@
 
 #include <phon/engine/concurrency/parallel.hpp>
 
+#include <phon/engine/concurrency/module_snapshot.hpp>
 #include <phon/engine/concurrency/thread_pool.hpp>
 #include <phon/engine/concurrency/transfer.hpp>
 #include <phon/engine/core/cell.hpp>
@@ -53,12 +54,9 @@ void freeze_constant(Value v)
 	}
 }
 
-// Also resolves the classes of its typed parameters, which a worker cannot look up.
 void freeze_proto_tree(Isolate &iso, Proto *p)
 {
-	pin_param_classes(iso, p);
-	for (intptr_t i = 0; i < p->constants.size(); ++i)
-		freeze_constant(p->constants[i].value());
+	freeze_code(iso, p);
 	for (intptr_t i = 0; i < p->children.size(); ++i)
 		freeze_proto_tree(iso, p->children[i].get());
 }
@@ -78,12 +76,8 @@ void freeze_generic_constants(GenericFunction *g, void *iso)
 {
 	for (intptr_t i = 0; i < g->methods.size(); ++i)
 	{
-		void *code = g->methods[i].code;
-		if (!is_cell_code(code))
-			continue;
-		Value cv = Value::make_cell(reinterpret_cast<Cell *>(code));
-		if (is_closure(cv)) // native methods have no proto to walk
-			freeze_proto_tree(*static_cast<Isolate *>(iso), reinterpret_cast<ClosureCell *>(code)->proto);
+		if (Proto *p = script_code(g->methods[i]))
+			freeze_proto_tree(*static_cast<Isolate *>(iso), p);
 	}
 }
 
@@ -92,6 +86,8 @@ void freeze_generic_constants(GenericFunction *g, void *iso)
 struct MapWorker
 {
 	Value callee = Value::make_null();
+	Vector<Variant> slots;    // its copy of the module values it may use
+	std::shared_ptr<const ThreadModuleInfo> module;
 	Value *inputs = nullptr;  // shared; this worker owns [lo, hi)
 	Value *results = nullptr; // shared; this worker writes [lo, hi)
 	intptr_t lo = 0;
@@ -109,6 +105,7 @@ void map_worker_main(MapWorker *w)
 	set_current_isolate(&iso);
 	set_current_collector(&iso.collector());
 	dispatch_enter_thread(); // bypass the single-threaded dispatch memo while we run
+	install_module_snapshot(iso, std::move(w->slots), std::move(w->module));
 	try
 	{
 		for (intptr_t i = w->lo; i < w->hi; ++i)
@@ -144,10 +141,27 @@ void map_worker_main(MapWorker *w)
 
 } // namespace
 
+// Also resolves the classes of its typed parameters, which a worker cannot look up.
+void freeze_code(Isolate &iso, Proto *p)
+{
+	pin_param_classes(iso, p);
+	for (intptr_t i = 0; i < p->constants.size(); ++i)
+		freeze_constant(p->constants[i].value());
+}
+
+Proto *script_code(const Method &m) noexcept
+{
+	if (!is_cell_code(m.code))
+		return nullptr;
+	Value cv = Value::make_cell(reinterpret_cast<Cell *>(m.code));
+	return is_closure(cv) ? reinterpret_cast<ClosureCell *>(m.code)->proto : nullptr;
+}
+
 // Freeze the constants of every script generic method plus the callee's own proto tree.
 // A non-capturing callee can only reach: builtins (natives, no constants), other global
 // generics (covered by the registry walk), and functions nested in its own proto tree —
-// so this coverage is complete.
+// so this coverage is complete. The local functions and the accessors of the classes, which
+// it reaches through the module slots, are covered by ModuleSnapshot.
 void freeze_reachable_constants(Isolate &iso, Value callee)
 {
 	for_each_generic(&freeze_generic_constants, &iso);
@@ -176,8 +190,9 @@ List vm_parallel_map(Isolate &main_iso, Value callee, const List &input, int lin
 	if (n == 0)
 		return List(0);
 
-	// Make every constant the workers might touch cross-thread-safe.
-	freeze_reachable_constants(main_iso, callee);
+	// Make every constant the workers might touch cross-thread-safe, and find the module
+	// values they need.
+	ModuleSnapshot snapshot(main_iso, callee);
 
 	// Transfer each input into an independent copy on this (the main) thread. Raises on a
 	// non-sendable element (a reference type); undo the copies already built first.
@@ -225,11 +240,16 @@ List vm_parallel_map(Isolate &main_iso, Value callee, const List &input, int lin
 		intptr_t len = chunk + (j < rem ? 1 : 0);
 		MapWorker &w = workers[static_cast<size_t>(j)];
 		w.callee = callee;
+		w.slots = snapshot.copy();
 		w.inputs = inputs;
 		w.results = results;
 		w.lo = base;
 		w.hi = base + len;
 		base += len;
+	}
+	for (auto &w : workers) // once all the copies are made
+	{
+		w.module = snapshot.info();
 		threads.emplace_back(map_worker_main, &w);
 	}
 	for (auto &t : threads)

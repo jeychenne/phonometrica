@@ -2872,7 +2872,7 @@ Tests: `test_ref_lifetime.phon`, `test_cycle_collector.cpp`.
    `check_arguments` verifies when it is called, whoever the caller is, with the rule of dispatch: the declared type or
    a subtype, and `null` only for a parameter without type (an option or a field accepts it). An unknown type name in
    such a function is now a compile error. The check comes before the arguments are staged: a refused call used to leak
-   them. A worker thread has no module slots, so `freeze_reachable_constants` resolves the classes beforehand.
+   them. For a worker thread, `freeze_reachable_constants` resolves the classes beforehand.
    Not covered, as before: the types of variables and of results.
 3. **No integer wraps around** (F7). `Value::is_int_range` is the single test. Checked: `div`, the results of natives
    and the numbers they write back (`box_result`, `Binder::check`, hence `abs`), `to_int`, and literals, including those
@@ -2882,3 +2882,25 @@ Tests: `test_ref_lifetime.phon`, `test_cycle_collector.cpp`.
    the address before the cell: `parallel_map` or `spawn` with an instance of a class corrupted the heap.
 
 Tests: `test_type_contracts.phon`, `test_embed.cpp`, `test_modules.cpp`.
+
+## Module names in threads (2026-12-22)
+
+A function run by `spawn` or `parallel_map` crashed if it named anything declared at module level (variable, constant,
+class, local function): the Isolate of a worker had no module slots. `concurrency/module_snapshot.*` gives it a copy.
+
+1. **Only the slots that the callee may reach are copied**, on the spawner, before any worker starts. The walk follows
+   the module opcodes, the local functions found in the slots, every public function that bears the name of a symbol of
+   the constant pool, and the code run implicitly (`init`, `to_string`, `get_item`..., accessors, default values). It
+   may include too much. A slot that it missed would raise an error, not crash. `parallel_map` makes one copy per
+   worker.
+2. **The rules are those of the arguments** (`transfer_across_threads`), except that a function without captured
+   variables is rebuilt around the same code, and that classes and native functions are shared (frozen).
+3. **A value that cannot be copied is an error when it is read**, not when the thread starts. The error names the
+   variable (`Isolate::slot_names`) and the type.
+4. **A worker cannot modify a module variable.** The change would only affect its copy, and be lost silently.
+5. **Every slot of a worker holds a box.** The three module opcodes already distinguish a box from a plain value, so
+   the checks above are on that path and cost nothing in the main thread.
+
+`spawn` still requires a public function as its target (item 14 of M7).
+
+Tests: `test_thread_names.phon`, `test_modules.cpp`.

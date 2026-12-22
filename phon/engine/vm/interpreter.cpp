@@ -521,10 +521,47 @@ static int pack_keyword_table(Value *argv, int npos, int nnamed)
 	return npos + 1;
 }
 
+// --- module slots that hold a box: a variable passed by `ref`, or any slot in a worker --
+
+// "the variable 'x'", for the errors of the threads.
+static String thread_variable(Isolate &iso, uint32_t slot)
+{
+	const auto &names = iso.thread_module->names;
+	if (slot >= names.size())
+		return String("a variable of the script");
+	return String("the variable '") + String(symbol_name(names[slot])).view() + "'";
+}
+
+// The value of such a slot. A worker thread has a copy, unless the value cannot be copied.
+PHON_NOINLINE Value read_boxed_slot(Isolate &iso, uint32_t slot, int line)
+{
+	auto *home = reinterpret_cast<Value *>(&iso.module_slots[slot]);
+	if (!iso.thread_module)
+		return deref_collapse(home); // passed by `ref`: a spent reference collapses (§2)
+	Value v = deref(*home);
+	if (v.is_missing())
+	{
+		String msg = String("[Runtime error] ") + thread_variable(iso, slot).view() + " is not available in a thread";
+		auto it = iso.thread_module->reasons.find(slot);
+		if (it != iso.thread_module->reasons.end())
+			msg.append(String(": " + it->second).view());
+		iso.raise(msg, line);
+	}
+	return v;
+}
+
+// A thread works on copies: a change would be lost, so it is refused.
+[[noreturn]] PHON_NOINLINE void refuse_thread_store(Isolate &iso, uint32_t slot, int line)
+{
+	iso.raise(String("[Runtime error] ") + thread_variable(iso, slot).view() +
+	              " cannot be modified in a thread, which works on a copy of it",
+	          line);
+}
+
 // The class that types the parameter `pc`.
 static Class *param_class(Isolate &iso, const ParamCheck &pc, int line)
 {
-	if (pc.type.kind == TypeRef::Concrete || static_cast<intptr_t>(pc.type.value) < iso.module_slots.size())
+	if (pc.type.kind == TypeRef::Concrete || !iso.thread_module)
 		return resolve_type_ref(pc.type, iso, line);
 	Class *c = pc.pinned.load(std::memory_order_relaxed); // in a worker thread
 	if (!c)
@@ -1292,7 +1329,9 @@ Value run(Isolate &iso)
 				case Opcode::SETMODULE:
 					src = op_a(w);
 					home = reinterpret_cast<Value *>(&iso.module_slots[op_bx(w)]);
-					if (home->is_reference()) // the binding was passed by `ref`
+					if (iso.thread_module)
+						home = nullptr; // refused by SETMODULE
+					else if (home->is_reference()) // the binding was passed by `ref`
 						home = reference_box(*home)->slot;
 					break;
 				case Opcode::SETUPVAL:
@@ -1472,16 +1511,22 @@ Value run(Isolate &iso)
 			break;
 		}
 		case Opcode::GETMODULE:
-			// The slot may hold a reference (a module variable passed by `ref`); deref,
-			// auto-collapsing a spent one (§2). A Variant aliases a Value slot.
-			reg_copy(base, a,
-			         deref_collapse(reinterpret_cast<Value *>(&iso.module_slots[op_bx(ins)])));
+		{
+			// The slot may hold a reference: a module variable passed by `ref`, or any slot
+			// in a worker thread.
+			Value v = iso.module_slots[op_bx(ins)].value();
+			if (PHON_UNLIKELY(v.is_reference()))
+				v = read_boxed_slot(iso, op_bx(ins), cur_line());
+			reg_copy(base, a, v);
 			break;
+		}
 		case Opcode::SETMODULE:
 		{
 			Value *slot = reinterpret_cast<Value *>(&iso.module_slots[op_bx(ins)]);
 			if (slot->is_reference())
 			{
+				if (iso.thread_module)
+					refuse_thread_store(iso, op_bx(ins), cur_line());
 				UpvalueCell *box = reference_box(*slot);
 				retain_value(base[a]);
 				release_value(*box->slot);
@@ -2315,6 +2360,8 @@ Value run(Isolate &iso)
 		{
 			// Box the module slot in place (a persistent slot needs no write-back); a
 			// later GETMODULE derefs and eventually auto-collapses it.
+			if (iso.thread_module)
+				refuse_thread_store(iso, op_bx(ins), cur_line());
 			Value *slot = reinterpret_cast<Value *>(&iso.module_slots[op_bx(ins)]);
 			Cell *box;
 			if (slot->is_reference())
@@ -3188,8 +3235,12 @@ void check_native_store(Isolate &iso, UpvalueCell *box, Value v)
 
 } // namespace detail
 
+GenericFunction *named_function(Value v) { return wrapped_generic(v); }
+
 void pin_param_classes(Isolate &iso, Proto *p)
 {
+	if (iso.thread_module)
+		return; // a worker that starts another one: its own spawner has done it
 	for (intptr_t i = 0; i < p->param_checks.size(); ++i)
 	{
 		ParamCheck &pc = p->param_checks[i];

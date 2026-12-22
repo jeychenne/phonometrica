@@ -37,12 +37,11 @@ PHON_FORCE_INLINE Value share_cell(Cell *c) noexcept
 	return Value::make_cell(c);
 }
 
-[[noreturn]] void reject(Isolate &iso, const Class *k)
+// Thrown by the walk when it meets a value that cannot be sent.
+struct NotSendable
 {
-	iso.raise(String("[Type error] cannot send a value of type '") + String(k->name).view() +
-	              "' across threads (reference types are not sendable)",
-	          0);
-}
+	const Class *type;
+};
 
 // Unfrozen String: an independent fresh cell. Frozen String: shared zero-copy.
 Value transfer_string(Value v)
@@ -105,13 +104,9 @@ Value transfer_table(Isolate &iso, Value v, SeenMap &seen)
 	{
 		Variant kv = ks.get(i);
 		Variant vv = vs.get(i);
-		Value tk = do_transfer(iso, kv.value(), seen);
-		Value tvv = do_transfer(iso, vv.value(), seen);
-		out.set(Variant(tk), Variant(tvv));
-		if (tk.is_cell())
-			release(tk.as_cell());
-		if (tvv.is_cell())
-			release(tvv.as_cell());
+		Variant tk = Variant::adopt(do_transfer(iso, kv.value(), seen));
+		Variant tv = Variant::adopt(do_transfer(iso, vv.value(), seen));
+		out.set(tk, tv);
 	}
 	retain(outv.as_cell());
 	return outv;
@@ -198,7 +193,7 @@ Value do_transfer(Isolate &iso, Value v, SeenMap &seen)
 	// and cannot be reconstructed by copy — not sendable. Value-class instances (Error,
 	// user value classes) deep-copy their fields.
 	if (k->is_ref())
-		reject(iso, k);
+		throw NotSendable{k};
 	// A registered foreign value class (Regex, Match, …) copies through its clone hook;
 	// a script value class (Error, user value classes) deep-copies its fields.
 	if (k->flags & CLASS_FOREIGN)
@@ -208,7 +203,7 @@ Value do_transfer(Isolate &iso, Value v, SeenMap &seen)
 
 } // namespace
 
-Value transfer_across_threads(Isolate &iso, Value v)
+const Class *try_transfer_across_threads(Isolate &iso, Value v, Value &out)
 {
 	// Detach this thread's cycle collector for the walk. Building each copy briefly drops
 	// a wrapper's reference (rc 2 -> 1), which would otherwise enroll the copy as a cycle
@@ -226,7 +221,25 @@ Value transfer_across_threads(Isolate &iso, Value v)
 	} detach;
 
 	SeenMap seen;
-	return do_transfer(iso, v, seen);
+	try
+	{
+		out = do_transfer(iso, v, seen);
+		return nullptr;
+	}
+	catch (const NotSendable &e)
+	{
+		return e.type;
+	}
+}
+
+Value transfer_across_threads(Isolate &iso, Value v)
+{
+	Value out;
+	if (const Class *k = try_transfer_across_threads(iso, v, out))
+		iso.raise(String("[Type error] cannot send a value of type '") + String(k->name).view() +
+		              "' across threads (reference types are not sendable)",
+		          0);
+	return out;
 }
 
 } // namespace phonometrica

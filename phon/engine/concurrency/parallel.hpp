@@ -20,6 +20,8 @@ namespace phonometrica {
 
 class Isolate;
 class List;
+struct Method;
+struct Proto;
 
 // Freeze every constant that `callee` (a spawn / parallel_map target) could touch once it
 // runs on a worker thread: its own proto tree plus every script generic method's proto
@@ -31,6 +33,12 @@ class List;
 // constants' refcounts (a use-after-free ASan catches but TSan does not). It also resolves,
 // from the module slots of `iso`, the classes of the typed parameters the workers check.
 void freeze_reachable_constants(Isolate &iso, Value callee);
+
+// The same for the code `p` alone.
+void freeze_code(Isolate &iso, Proto *p);
+
+// The code of a version of a function if it is written in Phonometrica, or null.
+Proto *script_code(const Method &m) noexcept;
 
 // Apply `callee` to each element of `input` on worker threads, returning a List of the
 // results in the original order. Raises (on `iso`) if `callee` is not a spawnable

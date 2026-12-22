@@ -31,6 +31,7 @@ const char *SCRIPTS[] = {
     "test_channel",             "test_spawn",
     "test_stdlib",              "test_fileio",
     "test_regex",               "test_parallel",
+    "test_thread_names",
     "test_json",                "test_cow_binding",
     "test_nested_write",        "test_inplace_store",
 };

@@ -62,7 +62,7 @@ struct ModuleLoader
 	                           const std::vector<std::string> *extra_dirs = nullptr) = 0;
 
 	// Hand out the next session-global module slot (shared across all modules).
-	virtual int alloc_slot() = 0;
+	virtual int alloc_slot(Symbol name) = 0; // the name is kept for the errors
 
 	// The isolate-global namespace (design §11): `global var` bindings and values the
 	// embedder injects with Runtime::add_global. Globals live in the same shared slot

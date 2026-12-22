@@ -86,6 +86,7 @@ add_library(phon_engine STATIC
     lib/system.cpp
     lib/table.cpp
     concurrency/transfer.cpp
+    concurrency/module_snapshot.cpp
     concurrency/parallel.cpp
     concurrency/channel.cpp
     concurrency/spawn.cpp

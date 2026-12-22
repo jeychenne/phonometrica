@@ -26,11 +26,16 @@
 namespace phonometrica {
 
 class Isolate;
+struct Class;
 
 // Deep-copy `v` into a fresh graph safe to hand to another thread (§8.3). Returns a
 // Value carrying one reference (+1). Raises a `[Type error]` through `iso` if `v` (or
 // anything reachable from it) is a reference-type value that cannot be sent.
 Value transfer_across_threads(Isolate &iso, Value v);
+
+// The same without raising: sets `out` and returns null, or returns the class of the
+// value that cannot be sent.
+const Class *try_transfer_across_threads(Isolate &iso, Value v, Value &out);
 
 } // namespace phonometrica
 

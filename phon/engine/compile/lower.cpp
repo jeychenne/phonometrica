@@ -268,7 +268,7 @@ private:
 			return it->second; // already bound (persists across REPL chunks)
 		// With a loader, slots come from the session-global allocator so no two modules
 		// share an index in the isolate's single slot vector; standalone, they are local.
-		int slot = (m_env && m_env->loader) ? m_env->loader->alloc_slot() : m_ns.num_slots;
+		int slot = (m_env && m_env->loader) ? m_env->loader->alloc_slot(name) : m_ns.num_slots;
 		m_ns.name_to_slot.insert(name.id, slot);
 		if (slot + 1 > m_ns.num_slots)
 			m_ns.num_slots = slot + 1;

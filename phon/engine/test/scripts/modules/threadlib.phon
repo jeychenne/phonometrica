@@ -1,0 +1,13 @@
+# A module whose public function uses its other names, private ones included.
+
+var factor = 7
+
+const UNIT = "Hz"
+
+local function scale(x)
+    return x * factor
+end
+
+function lib_scaled(x)
+    return "{scale(x)} {UNIT}"
+end

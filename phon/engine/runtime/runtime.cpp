@@ -365,8 +365,13 @@ public:
 		m_paths.erase(std::remove(m_paths.begin(), m_paths.end(), dir), m_paths.end());
 	}
 
-	int alloc_slot() override { return m_next_slot++; }
-	int total_slots() const noexcept { return m_next_slot; }
+	int alloc_slot(Symbol name) override
+	{
+		m_slot_names.push_back(name);
+		return static_cast<int>(m_slot_names.size()) - 1;
+	}
+	int total_slots() const noexcept { return static_cast<int>(m_slot_names.size()); }
+	const std::vector<Symbol> &slot_names() const noexcept { return m_slot_names; }
 	const std::vector<LoadedModule *> &load_order() const noexcept { return m_order; }
 
 	// The isolate-global namespace (design §11): session-wide name → shared-slot map,
@@ -381,7 +386,7 @@ public:
 		auto it = m_globals.find(name.id);
 		if (it != m_globals.end())
 			return it->second;
-		int slot = alloc_slot();
+		int slot = alloc_slot(name);
 		m_globals[name.id] = slot;
 		if (!owner.empty())
 			m_global_owners[name.id] = owner;
@@ -637,7 +642,7 @@ private:
 	std::vector<std::string> m_paths;
 	std::unordered_map<uint32_t, int> m_globals; // isolate globals: symbol id -> slot
 	std::unordered_set<uint32_t> m_global_consts; // isolate globals declared `global const`
-	int m_next_slot = 0;
+	std::vector<Symbol> m_slot_names; // the names of the slots allocated so far
 };
 
 // Keeps Isolate::script_paths balanced around one chunk/module top-level execution,
@@ -869,7 +874,7 @@ Variant Runtime::run_source(Source source, const std::string &path, const std::v
 	{
 		std::string key(name.data(), static_cast<size_t>(name.size()));
 		Symbol sym = intern(key);
-		int slot = st.modules.alloc_slot();
+		int slot = st.modules.alloc_slot(sym);
 		ns.name_to_slot.insert(sym.id, slot);
 		if (slot + 1 > ns.num_slots)
 			ns.num_slots = slot + 1;
@@ -1033,8 +1038,7 @@ void Runtime::add_global(const char *name, const Variant &value)
 {
 	State &st = *m_state;
 	int slot = st.modules.declare_global(intern(name), std::string());
-	if (st.isolate.module_slots.size() <= slot)
-		st.isolate.module_slots.resize(slot + 1);
+	st.grow_slots(slot + 1);
 	st.isolate.module_slots[slot] = value;
 }
 
@@ -1055,6 +1059,9 @@ void Runtime::State::grow_slots(int at_least)
 		total = at_least;
 	if (isolate.module_slots.size() < total)
 		isolate.module_slots.resize(total);
+	const std::vector<Symbol> &names = modules.slot_names();
+	if (isolate.slot_names.size() < names.size())
+		isolate.slot_names.insert(isolate.slot_names.end(), names.begin() + isolate.slot_names.size(), names.end());
 }
 
 Variant Runtime::State::run(Source source, const std::string &dir, const std::string &path,

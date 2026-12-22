@@ -30,6 +30,17 @@ TEST_CASE("modules: import M makes M's public functions callable bare")
 	CHECK(String::from_value(r.value()) == "Hello, world!");
 }
 
+TEST_CASE("modules: the names of a module can be used in a thread")
+{
+	Runtime rt;
+	rt.add_import_path(String(MODDIR.c_str()));
+	Variant r = rt.do_string("import threadlib\n"
+	                         "import threadlib for factor as f\n"
+	                         "var res = parallel_map([2], x -> [lib_scaled(x), x * threadlib.factor, x * f])\n"
+	                         "to_string(res)");
+	CHECK(String::from_value(r.value()) == "[[14 Hz, 14, 14]]");
+}
+
 TEST_CASE("modules: a `local` function is not exported to importers")
 {
 	Runtime rt;

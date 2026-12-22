@@ -1,0 +1,261 @@
+# The names of a script (variables, constants, classes, local functions) in the functions
+# run by `parallel_map` and `spawn`. Each thread works on a copy of the values. The names of
+# an imported module are tested in test_modules.cpp.
+
+var offset = 10
+
+const LABEL = "item"
+
+var weights = [1, 2, 3]
+
+var names = {"a": "alpha", "b": "beta"}
+
+var pattern = Regex('(\d+)')
+
+class Seg
+    field text as String = LABEL
+    field dur as Integer = 0
+    field next_seg = null
+end
+
+class LongSeg is Seg
+end
+
+ref class Counter
+    field n as Integer = 0
+end
+
+var counter = Counter()
+
+var counters = [Counter()]
+
+global var shared_level = 3
+
+function message_of(f, x)
+    try
+        parallel_map([x], f)
+    catch e as Error
+        return e.message
+    end
+    return "no error"
+end
+
+# --- variables and constants ------------------------------------------------------
+assert(parallel_map([1, 2, 3], x -> x + offset) == [11, 12, 13], "a variable")
+assert(parallel_map([1, 2], x -> "{LABEL} {x}") == ["item 1", "item 2"], "a constant")
+assert(parallel_map([1, 2, 3], x -> weights[x] * 2) == [2, 4, 6], "a list")
+assert(parallel_map(["a", "b"], x -> names[x]) == ["alpha", "beta"], "a table")
+assert(parallel_map([1], x -> x + shared_level) == [4], "a global variable")
+assert(parallel_map(["n12"], x -> get_group(match(pattern, x), 1)) == ["12"], "a regular expression")
+
+# --- the value is the one at the time of the call ---------------------------------
+offset = 20
+assert(parallel_map([1], x -> x + offset) == [21], "the current value")
+
+# --- a variable that was passed by reference --------------------------------------
+append(weights, 4)
+assert(parallel_map([4], x -> weights[x]) == [4], "a variable passed by ref")
+
+# --- classes ----------------------------------------------------------------------
+function is_seg(x)
+    return x is Seg
+end
+
+function make_seg(x)
+    var s = Seg()
+    s.dur = x
+    return s
+end
+
+function typed(s as Seg, k as Integer = 2)
+    return s.dur * k
+end
+
+assert(parallel_map([Seg(), 3], x -> is_seg(x)) == [true, false], "is with a class")
+var made = parallel_map([1, 2], x -> make_seg(x))
+assert(made[2].dur == 2, "an instance made in a thread")
+assert(made[2].text == "item", "a default value that uses a constant")
+assert(parallel_map([make_seg(4)], s -> typed(s, k = 3)) == [12], "a typed parameter")
+assert(parallel_map([1], x -> LongSeg() is Seg) == [true], "a class that inherits from another one")
+
+# The methods, accessors and default values of a class use the names of the script too.
+class Measure
+    field value as Integer = offset
+
+    field shifted as Integer
+        get
+            return this.value + len(weights)
+        end
+    end
+
+    method init(v)
+        this.value = v + offset
+    end
+    method to_string()
+        return "{LABEL} {this.value}"
+    end
+    method get_item(i)
+        return weights[i] * this.value
+    end
+end
+
+assert(parallel_map([1], x -> to_string(Measure(x))) == ["item 21"], "init and to_string")
+assert(parallel_map([2], x -> Measure(0)[x]) == [40], "get_item")
+assert(parallel_map([Measure(0)], x -> x.shifted) == [24], "an accessor")
+
+# --- local functions --------------------------------------------------------------
+local function twice(x as Integer)
+    return x * 2
+end
+
+local function describe(x)
+    return "{LABEL}={twice(x) + offset}"
+end
+
+local function fact(n)
+    if n <= 1 then
+        return 1
+    end
+    return n * fact(n - 1)
+end
+
+assert(parallel_map([1, 2], x -> twice(x)) == [2, 4], "a local function")
+assert(parallel_map([1, 2], x -> describe(x)) == ["item=22", "item=24"], "a local function that calls another")
+assert(parallel_map([5], x -> fact(x)) == [120], "a recursive local function")
+assert(parallel_map([3], twice) == [6], "a local function as the function to apply")
+assert(contains(message_of(x -> twice(x), "a"), "Integer"), "the parameters of a local function are checked")
+
+# --- functions held in variables --------------------------------------------------
+var anonymous = x -> x + offset
+
+var public_function = make_seg
+
+assert(parallel_map([1], x -> anonymous(x)) == [21], "an anonymous function in a variable")
+assert(parallel_map([7], x -> public_function(x).dur) == [7], "a public function in a variable")
+
+# --- values that cannot be copied -------------------------------------------------
+assert(parallel_map([1], x -> x) == [1], "they do no harm if they are not used")
+var msg = message_of(x -> counter.n, 1)
+assert(contains(msg, "'counter' is not available in a thread"), msg)
+assert(contains(msg, "'Counter'"), msg)
+msg = message_of(x -> len(counters), 1)
+assert(contains(msg, "'counters' is not available in a thread"), msg)
+
+function adder(k)
+    return x -> x + k
+end
+
+var add_five = adder(5)
+msg = message_of(x -> add_five(x), 1)
+assert(contains(msg, "'add_five' is not available in a thread"), msg)
+
+# An instance of a reference class can be created and used in the thread.
+function count_to(n)
+    var c = Counter()
+    for i = 1 to n do
+        c.n += 1
+    end
+    return c.n
+end
+
+assert(parallel_map([3], x -> count_to(x)) == [3], "a reference class in a thread")
+
+# --- a thread cannot modify the variables of the script ---------------------------
+function set_offset(x)
+    offset = x
+end
+
+function append_weight(x)
+    append(weights, x)
+end
+
+function set_weight(x)
+    weights[1] = x
+end
+
+function add_offset(x)
+    offset += x
+end
+
+for f in [set_offset, add_offset] do
+    msg = message_of(f, 1)
+    assert(contains(msg, "'offset' cannot be modified in a thread"), msg)
+end
+for f in [append_weight, set_weight] do
+    msg = message_of(f, 1)
+    assert(contains(msg, "'weights' cannot be modified in a thread"), msg)
+end
+assert(offset == 20, "the variable has kept its value")
+assert(weights == [1, 2, 3, 4], "the list has kept its items")
+
+# A local copy can be modified.
+function local_copy(x)
+    var w = weights
+    append(w, x)
+    w[1] = 0
+    return w
+end
+
+assert(parallel_map([9, 8], x -> local_copy(x)) == [[0, 2, 3, 4, 9], [0, 2, 3, 4, 8]], "local copies")
+assert(weights == [1, 2, 3, 4], "the original list is unchanged")
+
+# --- threads started by threads ---------------------------------------------------
+function inner(x)
+    return describe(x) & " " & to_string(weights[x])
+end
+
+function outer(x)
+    return parallel_map([x, x + 1], y -> inner(y))
+end
+
+assert(parallel_map([1, 3], x -> outer(x)) == [["item=22 1", "item=24 2"], ["item=26 3", "item=28 4"]], "nested")
+
+# --- spawn ------------------------------------------------------------------------
+function worker(x, out)
+    send(out, describe(x))
+    send(out, make_seg(x) is Seg)
+    send(out, weights)
+end
+
+var out = Channel()
+spawn worker(2, out)
+offset = 1000                 # the thread has its own copy
+assert(receive(out) == "item=24", "spawn: a local function and a constant")
+assert(receive(out), "spawn: a class")
+assert(receive(out) == [1, 2, 3, 4], "spawn: a list")
+
+function relay(o)
+    spawn worker(3, o)
+end
+
+spawn relay(out)
+assert(receive(out) == "item=1006", "spawn: in a thread, with the names of the script")
+assert(receive(out) and receive(out) == [1, 2, 3, 4], "spawn: the rest of the names")
+
+# --- the main script keeps modifying its variables while threads read their copies ---
+var busy = []
+for i = 1 to 200 do
+    append(busy, "s{i}")
+end
+
+function reader(o)
+    var n = 0
+    for k = 1 to 200 do
+        for s in busy do
+            n += len(s)
+        end
+    end
+    send(o, n)
+end
+
+for t = 1 to 4 do
+    spawn reader(out)
+end
+for i = 1 to 200 do
+    busy[i] = busy[i] & "x"
+end
+for t = 1 to 4 do
+    assert(receive(out) == 138400, "each thread has read its own copy")
+end
+
+print("thread names tests passed")
