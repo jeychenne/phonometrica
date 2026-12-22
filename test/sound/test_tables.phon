@@ -155,6 +155,45 @@ normalize_vowels(gap, "watt_fabricius", ["F1", "F2"], speaker = "speaker", vowel
 assert(get_cell(gap, 4, "F2_nr2") == null and get_cell(gap, 4, "F1_nr2") != null, "T9: missing value stays missing with nearey2")
 assert(get_cell(gap, 4, "F2_wf") == null, "T9: missing value stays missing with watt_fabricius")
 assert(abs(get_cell(gap, 1, "F2_wf") - 2300 / ((2300 + 1200 + 305) / 3)) < 1e-9, "T9: missing value ignored by watt_fabricius")
+
+# With a vowel column, each vowel has the same weight in the mean and the standard deviation, whatever its frequency.
+var f1 = [300, 320, 340, 700, 450, null]
+var f2 = [2300, 2200, 2100, 1200, 1500, 1500]
+var spk = ["s", "s", "s", "s", "s", "s"]
+var uneven = create_dataset(["F1", "F2", "speaker", "vowel"], [f1, f2, spk, ["i", "i", "i", "a", "", "a"]])
+normalize_vowels(uneven, "nearey1", "F1", speaker = "speaker", vowel = "vowel")
+var li = (log(300) + log(320) + log(340)) / 3
+var nr = (li + log(700)) / 2
+assert(abs(get_cell(uneven, 4, "F1_nr1") - (log(700) - nr)) < 1e-9, "T9: Nearey 1, mean of the vowel means")
+assert(abs(get_cell(uneven, 5, "F1_nr1") - (log(450) - nr)) < 1e-9, "T9: a token without a vowel is normalized but left out of the mean")
+assert(get_cell(uneven, 6, "F1_nr1") == null, "T9: missing value stays missing with a vowel column")
+normalize_vowels(uneven, "lobanov", "F1", speaker = "speaker", vowel = "vowel")
+# Mean (320 + 700) / 2 = 510; weights 1/6 for each /i/ and 1/2 for /a/; factor n / (n - 1) = 4 / 3.
+var wvar = ((300 - 510) ^ 2 + (320 - 510) ^ 2 + (340 - 510) ^ 2) / 6 + (700 - 510) ^ 2 / 2
+assert(abs(get_cell(uneven, 4, "F1_lob") - (700 - 510) / sqrt(wvar * 4 / 3)) < 1e-9, "T9: Lobanov with equal weights")
+normalize_vowels(uneven, "nearey2", ["F1", "F2"], speaker = "speaker", vowel = "vowel")
+var li2 = (log(2300) + log(2200) + log(2100)) / 3
+var la2 = (log(1200) + log(1500)) / 2
+var grand = (nr + (li2 + la2) / 2) / 2
+assert(abs(get_cell(uneven, 1, "F2_nr2") - (log(2300) - grand)) < 1e-9, "T9: Nearey 2 with equal weights")
+
+# The vowel column changes nothing if the vowels have the same number of tokens.
+var even = create_dataset(["F1", "F2", "speaker", "vowel"], [[300, 330, 700, 760], [2300, 2200, 1200, 1300], ["s", "s", "s", "s"], ["i", "i", "a", "a"]])
+for m in ["lobanov", "nearey1", "nearey2"] do
+	normalize_vowels(even, m, ["F1", "F2"], speaker = "speaker", suffix = m)
+	normalize_vowels(even, m, ["F1", "F2"], speaker = "speaker", vowel = "vowel", suffix = m & "_v")
+	for i = 1 to 4 do
+		assert(abs(get_cell(even, i, "F2_" & m) - get_cell(even, i, "F2_" & m & "_v")) < 1e-9, "T9: same result on balanced data, " & m & ", row " & i)
+	end
+end
+
+# Nearey 2: the grand mean is the mean of the formant means, so that a formant with missing values does not weigh less.
+var half = create_dataset(["F1", "F2", "speaker"], [[300, 300, 300, 300], [2300, 2300, null, null], ["s", "s", "s", "s"]])
+normalize_vowels(half, "nearey2", ["F1", "F2"], speaker = "speaker")
+assert(abs(get_cell(half, 1, "F1_nr2") - (log(300) - log(2300)) / 2) < 1e-9, "T9: Nearey 2 with missing values, got " & get_cell(half, 1, "F1_nr2"))
+var none = create_dataset(["F1", "F2", "speaker"], [[300, 350, 400], [2300, null, null], ["s1", "s2", "s2"]])
+assert(contains(error_of(function() normalize_vowels(none, "nearey2", ["F1", "F2"], speaker = "speaker") end), "s2"), "T9: Nearey 2 needs all the formants of a speaker")
+assert(contains(error_of(function() normalize_vowels(v, "lobanov", "F1", speaker = "speaker", point_vowels = ["i", "a"]) end), "point_vowels"), "T9: point vowels only with Watt & Fabricius")
 assert(contains(error_of(function() normalize_vowels(v, "lobanov", "F1", {}) end), "\"speaker\""), "T9: speaker required")
 assert(contains(error_of(function() normalize_vowels(v, "watt_fabricius", ["F1", "F2"], speaker = "speaker") end), "\"vowel\""), "T9: vowel required")
 

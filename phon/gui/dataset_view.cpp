@@ -1177,25 +1177,34 @@ void DatasetView::onNormalizeVowels()
 			speakers[i].assign(spk_span[i].data(), spk_span[i].size());
 		}
 
+		std::vector<std::string> vowels;
+		if (int vow_col = dlg.vowelColumn(); vow_col >= 0) {
+			auto vow_span = m_ds->text_column(vow_col);
+			vowels.resize(vow_span.size());
+			for (size_t i = 0; i < vow_span.size(); i++) {
+				vowels[i].assign(vow_span[i].data(), vow_span[i].size());
+			}
+		}
+
+		// Before the new columns are added, since the spans point to the columns of the dataset.
+		std::string missing_vowels;
+		if (method != VowelNormMethod::WattFabricius) {
+			missing_vowels = VowelNormalizer::missing_vowels_warning(formants, speakers, vowels);
+		}
+
 		std::vector<std::vector<double>> result;
 
 		switch (method) {
 			case VowelNormMethod::Lobanov:
-				result = VowelNormalizer::lobanov(formants, speakers);
+				result = VowelNormalizer::lobanov(formants, speakers, vowels);
 				break;
 			case VowelNormMethod::Nearey1:
-				result = VowelNormalizer::nearey1(formants, speakers);
+				result = VowelNormalizer::nearey1(formants, speakers, vowels);
 				break;
 			case VowelNormMethod::Nearey2:
-				result = VowelNormalizer::nearey2(formants, speakers);
+				result = VowelNormalizer::nearey2(formants, speakers, vowels);
 				break;
 			case VowelNormMethod::WattFabricius: {
-				int vow_col = dlg.vowelColumn();
-				auto vow_span = m_ds->text_column(vow_col);
-				std::vector<std::string> vowels(vow_span.size());
-				for (size_t i = 0; i < vow_span.size(); i++) {
-					vowels[i].assign(vow_span[i].data(), vow_span[i].size());
-				}
 				auto li = dlg.labelI().toStdString();
 				auto la = dlg.labelA().toStdString();
 				result = VowelNormalizer::watt_fabricius(formants, speakers, vowels, li, la);
@@ -1220,6 +1229,10 @@ void DatasetView::onNormalizeVowels()
 		setupFilterBar();
 		updateCountLabel();
 		emit titleChanged(label());
+
+		if (!missing_vowels.empty()) {
+			QMessageBox::warning(this, tr("Vowel normalization"), QString::fromStdString(missing_vowels));
+		}
 	}
 	catch (std::exception &e)
 	{

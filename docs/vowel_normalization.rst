@@ -12,13 +12,28 @@ The command is available both in :ref:`concordances <concordance-view>` and in :
 2. Choose the **method** (see below).
 3. Tick the **formant columns**. Those whose name looks like a formant are already ticked.
 4. Choose the column that identifies the **speaker**.
-5. Click **OK**. The normalized values are added as new columns, whose names end with the **suffix** that is displayed.
+5. If the vowels do not have the same number of tokens, choose the **vowel column** too (see :ref:`below <vowel-weights>`).
+6. Click **OK**. The normalized values are added as new columns, whose names end with the **suffix** that is displayed.
 
 .. screenshot:: normalize
    :alt: The method, the formant columns, the speaker column and the suffix of the new columns
 
-Since the means are calculated over all the vowels of a speaker, the results are only comparable if the speakers produced more or less the same vowels in the same proportions. Exclude
-:ref:`outliers <outliers>` first.
+Exclude :ref:`outliers <outliers>` first, since they affect the means of the speaker.
+
+.. _vowel-weights:
+
+Frequency of the vowels
+-----------------------
+
+The Lobanov and Nearey methods rely on the mean of all the vowels of a speaker. By default, each token has the same weight, so that frequent vowels have more influence than rare ones. This is harmless
+in a word list in which each vowel appears the same number of times, but in spontaneous speech, two speakers can have different means simply because they did not use the same words.
+
+If you choose a **vowel column**, each vowel of a speaker has the same weight, whatever its number of tokens. The results are the same as without this column if the vowels are balanced. The tokens
+whose vowel is empty are normalized, but they are left out of the means.
+
+This option does not compensate for missing vowels: a speaker without any token of /u/, for instance, does not have the same reference as the others. A warning lists the speakers who
+lack some of the vowels, or whose tokens of a vowel have no value for one of the formants. You can then exclude these vowels or these speakers. A vowel with very few tokens also has the same weight as
+the others, although its mean is less reliable.
 
 Choice of a method
 ------------------
@@ -59,6 +74,9 @@ Lobanov
 
 where :math:`\mu_n` and :math:`\sigma_n` are the mean and the standard deviation of the formant. The values have no unit and are centered around 0.
 
+With a vowel column, :math:`\mu_n` is the mean of the vowel means, and :math:`\sigma_n` is the standard deviation of the tokens, in which each vowel has the same weight. The R package phonTools uses
+the standard deviation of the vowel means instead, so that its values are on a slightly different scale.
+
 Nearey 1 and Nearey 2
 ~~~~~~~~~~~~~~~~~~~~~
 
@@ -68,7 +86,7 @@ The first method subtracts the mean logarithm of each formant:
 
    F_n' = \ln(F_n) - \overline{\ln(F_n)}
 
-The second one subtracts the same value from all formants, namely the mean logarithm of all the formants that you ticked:
+The second one subtracts the same value from all formants, namely the mean logarithm of all the formants that you ticked, which is the mean of the formant means:
 
 .. math::
 
@@ -93,7 +111,7 @@ is 50% higher than at the center.
 Missing values
 ~~~~~~~~~~~~~~
 
-With all the methods, a formant that was not measured is left out of the means, and its normalized value is missing too.
+With all the methods, a formant that was not measured is left out of the means, and its normalized value is missing too. Nearey 2 requires at least one value of each formant for each speaker.
 
 References
 ----------

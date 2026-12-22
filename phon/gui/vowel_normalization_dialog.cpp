@@ -92,17 +92,21 @@ void VowelNormalizationDialog::setupUi(const QStringList &numericColumns,
 	m_speaker_combo->addItems(textColumns);
 	form->addRow(tr("Speaker column:"), m_speaker_combo);
 
+	// Vowel column: optional, except for Watt & Fabricius.
+	m_vowel_combo = new QComboBox;
+	m_vowel_combo->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+	m_vowel_combo->addItem(tr("(none)"));
+	m_vowel_combo->addItems(textColumns);
+	m_vowel_combo->setToolTip(tr("Lobanov and Nearey: if you choose a column, each vowel has the same weight in the "
+	                             "speaker's mean, whatever its frequency.\nWatt & Fabricius: the column that contains /i/ and /a/."));
+	form->addRow(tr("Vowel column:"), m_vowel_combo);
+
 	layout->addLayout(form);
 
 	// ── Watt & Fabricius sub-panel ──
 	m_wf_group = new QGroupBox(tr("Point vowel mapping"));
 	auto *wf_form = new QFormLayout(m_wf_group);
 	wf_form->setFieldGrowthPolicy(QFormLayout::ExpandingFieldsGrow);
-
-	m_vowel_combo = new QComboBox;
-	m_vowel_combo->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-	m_vowel_combo->addItems(textColumns);
-	wf_form->addRow(tr("Vowel column:"), m_vowel_combo);
 
 	m_label_i_combo = new QComboBox;
 	m_label_i_combo->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
@@ -140,6 +144,11 @@ void VowelNormalizationDialog::setupUi(const QStringList &numericColumns,
 				tr("Watt & Fabricius normalization requires exactly 2 formant columns (F1 and F2)."));
 			return;
 		}
+		if (selectedMethod() == VowelNormMethod::WattFabricius && vowelColumn() < 0) {
+			QMessageBox::information(this, tr("Information"),
+				tr("Watt & Fabricius normalization requires a vowel column."));
+			return;
+		}
 		accept();
 	});
 	connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
@@ -157,9 +166,6 @@ void VowelNormalizationDialog::setupUi(const QStringList &numericColumns,
 
 	// Initialize.
 	onMethodChanged(0);
-	if (!m_vowel_levels.isEmpty()) {
-		onVowelColumnChanged(0);
-	}
 }
 
 void VowelNormalizationDialog::onMethodChanged(int)
@@ -172,9 +178,7 @@ void VowelNormalizationDialog::onMethodChanged(int)
 
 void VowelNormalizationDialog::onVowelColumnChanged(int index)
 {
-	if (index < 0 || index >= m_vowel_levels.size()) return;
-
-	auto &levels = m_vowel_levels[index];
+	QStringList levels = m_vowel_levels.value(index - 1);   // none for "(none)"
 	for (auto *combo : { m_label_i_combo, m_label_a_combo }) {
 		combo->clear();
 		combo->addItems(levels);
@@ -230,9 +234,7 @@ int VowelNormalizationDialog::speakerColumn() const
 
 int VowelNormalizationDialog::vowelColumn() const
 {
-	int idx = m_vowel_combo->currentIndex();
-	if (idx < 0 || idx >= m_text_indices.size()) return 0;
-	return m_text_indices[idx];
+	return m_text_indices.value(m_vowel_combo->currentIndex() - 1, -1);
 }
 
 QString VowelNormalizationDialog::labelI() const { return m_label_i_combo->currentText(); }

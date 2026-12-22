@@ -591,7 +591,7 @@ static std::vector<std::pair<const char*, std::vector<QString>>> function_declar
 		"add_metric_column(table as DataTable, columns as Object, metric as String, name as String, options as Table)\nAs above; option \"groups\" (columns).\001"
 	}},
 	{ "normalize_vowels",  {
-		"normalize_vowels(table as DataTable, method as String, formants as Object, options as Table)\nAdds normalised formant columns (lobanov, nearey1, nearey2, watt_fabricius) and returns their names. Options: \"speaker\" (required), \"vowel\", \"point_vowels\", \"suffix\"."
+		"normalize_vowels(table as DataTable, method as String, formants as Object, options as Table)\nAdds normalised formant columns (lobanov, nearey1, nearey2, watt_fabricius) and returns their names. Options: \"speaker\" (required), \"vowel\" (each vowel has the same weight; required by watt_fabricius), \"point_vowels\", \"suffix\"."
 	}},
 	{ "get_datasets",  {
 		"get_datasets()\nReturn a list of all the datasets in the current project."

@@ -44,20 +44,26 @@ public:
 	/// Lobanov (1971): z_ij = (F_ij - mean_j) / sd_j, computed per speaker.
 	/// @param formants  One span per formant column (e.g. F1, F2, F3). All must have the same length.
 	/// @param speakers  Speaker label for each row (same length as formant spans).
+	/// @param vowels    Vowel label for each row, or empty. With labels, each vowel of a speaker has the same weight in the
+	///                  mean and the sd, whatever its number of tokens; tokens with an empty label are left out of them.
 	/// @return One vector per formant column, in the same order.
 	static std::vector<std::vector<double>> lobanov(
 		const std::vector<std::span<const double>> &formants,
-		const std::vector<std::string> &speakers);
+		const std::vector<std::string> &speakers,
+		const std::vector<std::string> &vowels = {});
 
-	/// Nearey 1 (1978) — per-formant extrinsic: F*_ij = log(F_ij) - mean_j(log(F)), per speaker.
+	/// Nearey 1 (1978) — per-formant extrinsic: F*_ij = log(F_ij) - mean_j(log(F)), per speaker. Vowels as in lobanov().
 	static std::vector<std::vector<double>> nearey1(
 		const std::vector<std::span<const double>> &formants,
-		const std::vector<std::string> &speakers);
+		const std::vector<std::string> &speakers,
+		const std::vector<std::string> &vowels = {});
 
-	/// Nearey 2 (1978) — uniform: F*_ij = log(F_ij) - grand_mean(log(F)), per speaker.
+	/// Nearey 2 (1978) — uniform: F*_ij = log(F_ij) - grand_mean(log(F)), per speaker. The grand mean is the mean of the
+	/// formant means, and each speaker needs all the formants. Vowels as in lobanov().
 	static std::vector<std::vector<double>> nearey2(
 		const std::vector<std::span<const double>> &formants,
-		const std::vector<std::string> &speakers);
+		const std::vector<std::string> &speakers,
+		const std::vector<std::string> &vowels = {});
 
 	/// Watt & Fabricius (2002): S-centroid transform F / S, where S is the centroid of /i/, /a/ and a hypothetical u'
 	/// whose F1 and F2 are both equal to the F1 of /i/.
@@ -71,6 +77,14 @@ public:
 		const std::vector<std::string> &vowels,
 		const std::string &label_i,
 		const std::string &label_a);
+
+	/// Warning about the speakers who lack some of the vowels found in the other speakers, in at least one formant: their
+	/// mean does not have the same reference. One line per speaker (10 at most) after a first line; empty if there are none.
+	/// Tokens without a label and speakers without any value are ignored.
+	static std::string missing_vowels_warning(
+		const std::vector<std::span<const double>> &formants,
+		const std::vector<std::string> &speakers,
+		const std::vector<std::string> &vowels);
 
 	/// Return a short suffix string for the given method (e.g. "lob", "nr1").
 	static const char *method_suffix(VowelNormMethod method);

@@ -233,16 +233,21 @@ Adds :ref:`normalized formants <vowel-normalization>` and returns the list of th
    * - ``speaker``
      - Column of the speakers (mandatory)
    * - ``vowel``
-     - Watt & Fabricius: column of the vowels
+     - Column of the vowels: gives :ref:`the same weight <vowel-weights>` to each vowel (mandatory for Watt & Fabricius)
    * - ``point_vowels``
      - Watt & Fabricius: labels of the vowels /i/ and /a/ (``["i", "a"]`` by default)
    * - ``suffix``
      - Suffix of the new columns (``lob``, ``nr1``, ``nr2`` or ``wf`` by default)
 
+If there is a vowel column, a warning is printed if some speakers lack some of the vowels (except with Watt & Fabricius).
+
 .. code:: phon
 
    var names = normalize_vowels(data, "lobanov", ["F1", "F2"], speaker = "Speaker")
    print(names)       # [F1_lob, F2_lob]
+
+   # Each vowel has the same weight, whatever its frequency.
+   normalize_vowels(data, "nearey1", ["F1", "F2"], speaker = "Speaker", vowel = "Vowel")
 
 
 Rows

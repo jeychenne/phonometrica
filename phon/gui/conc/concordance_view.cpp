@@ -2883,22 +2883,22 @@ void ConcordanceView::onNormalizeVowels()
 		}
 
 		auto speakers = extract_text(spk_col);
+		std::vector<std::string> vowels;
+		if (int vow_col = dlg.vowelColumn(); vow_col >= 0) vowels = extract_text(vow_col);
 
 		std::vector<std::vector<double>> result;
 
 		switch (method) {
 			case VowelNormMethod::Lobanov:
-				result = VowelNormalizer::lobanov(formant_spans, speakers);
+				result = VowelNormalizer::lobanov(formant_spans, speakers, vowels);
 				break;
 			case VowelNormMethod::Nearey1:
-				result = VowelNormalizer::nearey1(formant_spans, speakers);
+				result = VowelNormalizer::nearey1(formant_spans, speakers, vowels);
 				break;
 			case VowelNormMethod::Nearey2:
-				result = VowelNormalizer::nearey2(formant_spans, speakers);
+				result = VowelNormalizer::nearey2(formant_spans, speakers, vowels);
 				break;
 			case VowelNormMethod::WattFabricius: {
-				int vow_col = dlg.vowelColumn();
-				auto vowels = extract_text(vow_col);
 				auto li = dlg.labelI().toStdString();
 				auto la = dlg.labelA().toStdString();
 				result = VowelNormalizer::watt_fabricius(formant_spans, speakers, vowels, li, la);
@@ -2924,6 +2924,11 @@ void ConcordanceView::onNormalizeVowels()
 		setupFilterBar();
 		updateCountLabel();
 		emit titleChanged(label());
+
+		if (method != VowelNormMethod::WattFabricius) {
+			auto warning = VowelNormalizer::missing_vowels_warning(formant_spans, speakers, vowels);
+			if (!warning.empty()) QMessageBox::warning(this, tr("Vowel normalization"), QString::fromStdString(warning));
+		}
 	}
 	catch (std::exception &e)
 	{

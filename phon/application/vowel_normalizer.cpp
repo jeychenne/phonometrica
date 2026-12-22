@@ -20,6 +20,7 @@
  ***********************************************************************************************************************/
 
 #include <cmath>
+#include <set>
 #include <unordered_map>
 #include <stdexcept>
 #include <limits>
@@ -45,11 +46,40 @@ struct PerFormantStats
 	// Missing values (NaN) are left out: one of them must not spoil the statistics of the whole speaker.
 	void add(double x) { if (std::isnan(x)) return; sum += x; sum_sq += x * x; ++n; }
 	double mean() const { return n > 0 ? sum / n : 0; }
+};
+
+// Statistics of one formant of one speaker, in which each vowel category has the same weight. Without vowel labels, all the
+// tokens are in a single category, which gives the ordinary mean and standard deviation.
+struct BalancedStats
+{
+	std::unordered_map<std::string, PerFormantStats> categories;
+	int n = 0;
+
+	void add(const std::string &category, double x)
+	{
+		if (std::isnan(x)) return;
+		categories[category].add(x);
+		++n;
+	}
+
+	// Missing without any value: 0 would leave the formant as it is, which must not look like a normalized value.
+	double mean() const
+	{
+		if (n == 0) return missing;
+		double sum = 0;
+		for (auto &[label, c] : categories) sum += c.mean();
+		return sum / (double) categories.size();
+	}
+
+	// Standard deviation of the tokens, each of which weighs 1 / (number of tokens of its vowel). The factor n / (n - 1)
+	// makes it equal to the ordinary standard deviation if the vowels have the same number of tokens.
 	double sd() const
 	{
 		if (n < 2) return 1.0; // avoid division by zero
 		double m = mean();
-		double var = (sum_sq - n * m * m) / (n - 1);
+		double sq = 0;
+		for (auto &[label, c] : categories) sq += c.sum_sq / c.n;
+		double var = (sq / (double) categories.size() - m * m) * n / (n - 1);
 		return var > 0 ? std::sqrt(var) : 1.0;
 	}
 };
@@ -82,6 +112,34 @@ void check_lengths(const std::vector<std::span<const double>> &formants,
 	}
 }
 
+// Statistics of each formant for one speaker. If there are vowel labels, the tokens without a label are left out.
+std::vector<BalancedStats> formant_stats(const std::vector<std::span<const double>> &formants, const std::vector<size_t> &rows,
+                                         const std::vector<std::string> &vowels, bool use_log)
+{
+	static const std::string no_label;
+	std::vector<BalancedStats> stats(formants.size());
+
+	for (size_t f = 0; f < formants.size(); f++)
+	{
+		for (size_t i : rows)
+		{
+			if (!vowels.empty() && vowels[i].empty()) continue;
+			double v = formants[f][i];
+			if (use_log) v = v > 0 ? std::log(v) : missing;
+			stats[f].add(vowels.empty() ? no_label : vowels[i], v);
+		}
+	}
+
+	return stats;
+}
+
+void check_vowels(const std::vector<std::span<const double>> &formants, const std::vector<std::string> &vowels)
+{
+	if (!vowels.empty() && vowels.size() != formants[0].size()) {
+		throw std::runtime_error("Vowel column length does not match formant columns");
+	}
+}
+
 } // anonymous namespace
 
 // ─────────────────────────────────────────────────────────
@@ -90,33 +148,20 @@ void check_lengths(const std::vector<std::span<const double>> &formants,
 
 std::vector<std::vector<double>> VowelNormalizer::lobanov(
 	const std::vector<std::span<const double>> &formants,
-	const std::vector<std::string> &speakers)
+	const std::vector<std::string> &speakers,
+	const std::vector<std::string> &vowels)
 {
 	check_lengths(formants, speakers);
+	check_vowels(formants, vowels);
 	auto n = formants[0].size();
 	auto nf = formants.size();
-	auto groups = group_by_speaker(speakers);
 
-	// Compute per-speaker, per-formant mean and sd.
-	// Key: speaker; Value: vector of PerFormantStats (one per formant).
-	std::unordered_map<std::string, std::vector<PerFormantStats>> stats;
-	for (auto &[spk, rows] : groups) {
-		auto &s = stats[spk];
-		s.resize(nf);
-		for (size_t f = 0; f < nf; f++) {
-			for (size_t i : rows) {
-				s[f].add(formants[f][i]);
-			}
-		}
-	}
-
-	// Normalize.
 	std::vector<std::vector<double>> result(nf, std::vector<double>(n));
-	for (auto &[spk, rows] : groups) {
-		auto &s = stats[spk];
+	for (auto &[spk, rows] : group_by_speaker(speakers)) {
+		auto stats = formant_stats(formants, rows, vowels, false);
 		for (size_t f = 0; f < nf; f++) {
-			double m = s[f].mean();
-			double sd = s[f].sd();
+			double m = stats[f].mean();
+			double sd = stats[f].sd();
 			for (size_t i : rows) {
 				result[f][i] = (formants[f][i] - m) / sd;
 			}
@@ -132,31 +177,19 @@ std::vector<std::vector<double>> VowelNormalizer::lobanov(
 
 std::vector<std::vector<double>> VowelNormalizer::nearey1(
 	const std::vector<std::span<const double>> &formants,
-	const std::vector<std::string> &speakers)
+	const std::vector<std::string> &speakers,
+	const std::vector<std::string> &vowels)
 {
 	check_lengths(formants, speakers);
+	check_vowels(formants, vowels);
 	auto n = formants[0].size();
 	auto nf = formants.size();
-	auto groups = group_by_speaker(speakers);
-
-	// Compute per-speaker, per-formant mean of log(F).
-	std::unordered_map<std::string, std::vector<PerFormantStats>> stats;
-	for (auto &[spk, rows] : groups) {
-		auto &s = stats[spk];
-		s.resize(nf);
-		for (size_t f = 0; f < nf; f++) {
-			for (size_t i : rows) {
-				double v = formants[f][i];
-				if (v > 0) s[f].add(std::log(v));
-			}
-		}
-	}
 
 	std::vector<std::vector<double>> result(nf, std::vector<double>(n));
-	for (auto &[spk, rows] : groups) {
-		auto &s = stats[spk];
+	for (auto &[spk, rows] : group_by_speaker(speakers)) {
+		auto stats = formant_stats(formants, rows, vowels, true);
 		for (size_t f = 0; f < nf; f++) {
-			double log_mean = s[f].mean();
+			double log_mean = stats[f].mean();
 			for (size_t i : rows) {
 				double v = formants[f][i];
 				result[f][i] = v > 0 ? std::log(v) - log_mean : missing;
@@ -173,28 +206,32 @@ std::vector<std::vector<double>> VowelNormalizer::nearey1(
 
 std::vector<std::vector<double>> VowelNormalizer::nearey2(
 	const std::vector<std::span<const double>> &formants,
-	const std::vector<std::string> &speakers)
+	const std::vector<std::string> &speakers,
+	const std::vector<std::string> &vowels)
 {
 	check_lengths(formants, speakers);
+	check_vowels(formants, vowels);
 	auto n = formants[0].size();
 	auto nf = formants.size();
-	auto groups = group_by_speaker(speakers);
-
-	// Compute per-speaker grand mean of log(F) across all formants.
-	std::unordered_map<std::string, PerFormantStats> stats;
-	for (auto &[spk, rows] : groups) {
-		auto &s = stats[spk];
-		for (size_t f = 0; f < nf; f++) {
-			for (size_t i : rows) {
-				double v = formants[f][i];
-				if (v > 0) s.add(std::log(v));
-			}
-		}
-	}
 
 	std::vector<std::vector<double>> result(nf, std::vector<double>(n));
-	for (auto &[spk, rows] : groups) {
-		double grand_mean = stats[spk].mean();
+	for (auto &[spk, rows] : group_by_speaker(speakers)) {
+		auto stats = formant_stats(formants, rows, vowels, true);
+
+		// The grand mean is the mean of the formant means: if all the values were pooled, a formant that is missing for
+		// some tokens would weigh less than the others and shift the mean.
+		double sum = 0;
+		size_t measured = 0;
+		for (auto &s : stats) {
+			if (s.n > 0) { sum += s.mean(); ++measured; }
+		}
+		if (measured > 0 && measured < nf) {
+			// The mean of the other formants is not comparable with the grand mean of the other speakers.
+			throw std::runtime_error(std::string("Speaker \"") + spk + "\" has no value for one of the formants: Nearey 2 "
+			                         "needs all of them for each speaker");
+		}
+		double grand_mean = measured > 0 ? sum / (double) nf : missing;
+
 		for (size_t f = 0; f < nf; f++) {
 			for (size_t i : rows) {
 				double v = formants[f][i];
@@ -277,6 +314,67 @@ std::vector<std::vector<double>> VowelNormalizer::watt_fabricius(
 	}
 
 	return result;
+}
+
+// ─────────────────────────────────────────────────────────
+// Different vowels across speakers
+// ─────────────────────────────────────────────────────────
+
+std::string VowelNormalizer::missing_vowels_warning(
+	const std::vector<std::span<const double>> &formants,
+	const std::vector<std::string> &speakers,
+	const std::vector<std::string> &vowels)
+{
+	if (vowels.empty()) return {};
+	check_lengths(formants, speakers);
+	check_vowels(formants, vowels);
+
+	constexpr size_t max_lines = 10;
+	auto nf = formants.size();
+	std::vector<std::set<std::string>> all(nf);   // vowels measured in each formant, all speakers together
+	std::unordered_map<std::string, std::vector<std::set<std::string>>> found;
+	std::vector<std::string> order;   // speakers, in the order of the table
+
+	for (size_t i = 0; i < speakers.size(); i++)
+	{
+		if (vowels[i].empty()) continue;
+		for (size_t f = 0; f < nf; f++)
+		{
+			if (!(formants[f][i] > 0)) continue;   // missing (NaN) or not a frequency
+			auto [it, is_new] = found.try_emplace(speakers[i], nf);
+			if (is_new) order.push_back(speakers[i]);
+			it->second[f].insert(vowels[i]);
+			all[f].insert(vowels[i]);
+		}
+	}
+
+	std::string lines;
+	size_t count = 0;
+	for (auto &spk : order)
+	{
+		std::set<std::string> lacking;
+		for (size_t f = 0; f < nf; f++) {
+			for (auto &v : all[f]) {
+				if (!found[spk][f].contains(v)) lacking.insert(v);
+			}
+		}
+		if (lacking.empty() || ++count > max_lines) continue;
+		lines += "\n" + spk + ": ";
+		bool first = true;
+		for (auto &v : lacking) {
+			if (!first) lines += ", ";
+			lines += v;
+			first = false;
+		}
+	}
+	if (count == 0) return {};
+	if (count > max_lines) {
+		auto more = count - max_lines;
+		lines += "\n... and " + std::to_string(more) + (more == 1 ? " more speaker" : " more speakers");
+	}
+
+	return "Some speakers have no measured token of some of the vowels, so that their normalized values may not be comparable "
+	       "with those of the other speakers. Missing vowels:" + lines;
 }
 
 // ─────────────────────────────────────────────────────────

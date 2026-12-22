@@ -24,6 +24,7 @@
  *                                                                                                                     *
  ***********************************************************************************************************************/
 
+#include <cmath>
 #include <cstdio>
 #include <fstream>
 #include <string>
@@ -308,6 +309,41 @@ int main(int argc, char **argv)
 		if (argc > 2) dlg.grab().save(QString::fromLocal8Bit(argv[2]));
 		columns->setCheckedItems({ "duration" });
 		check(ok->isEnabled() && dlg.selectedFormantColumns() == QVector<int> { 3 }, "OK with any column");
+	}
+	{
+		VowelNormalizationDialog dlg({ "F1", "F2" }, { 3, 4 }, { "speaker", "vowel" }, { 1, 2 }, { { "s1", "s2" }, { "a", "i", "u" } });
+		QComboBox *vowel = nullptr;
+		for (auto *combo : dlg.findChildren<QComboBox *>())
+			if (combo->findText("(none)") >= 0) vowel = combo;
+		check(vowel && dlg.vowelColumn() == -1 && dlg.speakerColumn() == 1, "no vowel column at first");
+		vowel->setCurrentText("vowel");
+		check(dlg.vowelColumn() == 2 && dlg.labelI() == "i" && dlg.labelA() == "a", "vowel column and its point vowels");
+		vowel->setCurrentIndex(0);
+		check(dlg.vowelColumn() == -1 && dlg.labelI().isEmpty(), "no vowel column again");
+	}
+
+	// ── Warning about the speakers who lack some of the vowels ───────────────────────
+
+	{
+		const double na = std::nan("");
+		std::vector<double> f1 { 300, 700, 320, 310, 710, 330, 305, 450, na };
+		std::vector<double> f2 { 2300, 1200, 800, 2200, 1100, na, 2100, 1500, na };
+		std::vector<std::string> speakers { "s2", "s2", "s2", "s10", "s10", "s10", "s3", "s3", "s4" };
+		std::vector<std::string> vowels { "i", "a", "u", "i", "a", "u", "i", "", "a" };
+		auto lines = [&](const std::vector<std::span<const double>> &formants, const std::vector<std::string> &v) {
+			return QString::fromStdString(VowelNormalizer::missing_vowels_warning(formants, speakers, v)).split('\n').mid(1);
+		};
+		check(lines({ f1 }, vowels) == QStringList { "s3: a, u" }, "a speaker who lacks two vowels");
+		check(lines({ f1, f2 }, vowels) == QStringList { "s10: u", "s3: a, u" }, "a vowel without F2 is missing too");
+		check(VowelNormalizer::missing_vowels_warning({ f1, f2 }, speakers, {}).empty(), "no warning without a vowel column");
+		std::vector<std::string> same(vowels.size(), "a");
+		check(VowelNormalizer::missing_vowels_warning({ f1, f2 }, speakers, same).empty(), "no warning with the same vowels");
+
+		std::vector<double> many(13, 500);
+		std::vector<std::string> spk, vow;
+		for (int i = 0; i < 13; i++) { spk.push_back("p" + std::to_string(std::max(i, 1))); vow.push_back(i == 0 ? "i" : "a"); }
+		auto text = QString::fromStdString(VowelNormalizer::missing_vowels_warning({ many }, spk, vow)).split('\n');
+		check(text.size() == 12 && text[1] == "p2: i" && text.last() == "... and 1 more speaker", "ten speakers at most");
 	}
 
 	// ── Metric column dialog ─────────────────────────────────────────────────────────

@@ -3018,10 +3018,10 @@ void DataTable::initialize(Runtime &rt)
 		guarded(iso, [&] { table.open(); add_metric_column(table, cols, metric, name, &options); return 0; });
 	});
 
-	// normalize_vowels(table, method, formants [, options]): options "speaker" (required), "vowel" and "point_vowels"
-	// (Watt & Fabricius), "suffix" (the method's short name by default). Returns the names of the new columns.
+	// normalize_vowels(table, method, formants [, options]): options "speaker" (required), "vowel" (required by Watt &
+	// Fabricius; gives each vowel the same weight with the other methods), "point_vowels" (Watt & Fabricius), "suffix" (the method's short name by default). Returns the names of the new columns.
 	auto normalize_vowels = [column_arg, columns_arg, numeric_values, text_values, append_numeric](
-			DataTable &table, const String &method_name, const Variant &formant_cols, const Table *options) -> List {
+			Isolate &iso, DataTable &table, const String &method_name, const Variant &formant_cols, const Table *options) -> List {
 		VowelNormMethod method;
 		if (method_name == "lobanov") method = VowelNormMethod::Lobanov;
 		else if (method_name == "nearey1") method = VowelNormMethod::Nearey1;
@@ -3064,8 +3064,8 @@ void DataTable::initialize(Runtime &rt)
 		if (speaker.empty()) throw error("normalize_vowels: the option \"speaker\" (the speaker column) is required");
 		bool wf = method == VowelNormMethod::WattFabricius;
 		if (wf && vowel.empty()) throw error("normalize_vowels: Watt & Fabricius needs the option \"vowel\" (the vowel column)");
-		if (!wf && (!vowel.empty() || !point_vowels.empty())) {
-			throw error("normalize_vowels: \"vowel\" and \"point_vowels\" apply only to \"watt_fabricius\"");
+		if (!wf && !point_vowels.empty()) {
+			throw error("normalize_vowels: \"point_vowels\" applies only to \"watt_fabricius\"");
 		}
 		if (wf && point_vowels.empty()) point_vowels = { String("i"), String("a") };
 
@@ -3081,16 +3081,17 @@ void DataTable::initialize(Runtime &rt)
 		std::vector<std::span<const double>> spans;
 		for (auto &d : data) spans.emplace_back(d.data(), d.size());
 		auto speakers = text_values(table, speaker);
+		std::vector<std::string> vowels;
+		if (!vowel.empty()) vowels = text_values(table, vowel);
 
 		std::vector<std::vector<double>> result;
 		switch (method)
 		{
-			case VowelNormMethod::Lobanov: result = VowelNormalizer::lobanov(spans, speakers); break;
-			case VowelNormMethod::Nearey1: result = VowelNormalizer::nearey1(spans, speakers); break;
-			case VowelNormMethod::Nearey2: result = VowelNormalizer::nearey2(spans, speakers); break;
+			case VowelNormMethod::Lobanov: result = VowelNormalizer::lobanov(spans, speakers, vowels); break;
+			case VowelNormMethod::Nearey1: result = VowelNormalizer::nearey1(spans, speakers, vowels); break;
+			case VowelNormMethod::Nearey2: result = VowelNormalizer::nearey2(spans, speakers, vowels); break;
 			case VowelNormMethod::WattFabricius:
 			{
-				auto vowels = text_values(table, vowel);
 				auto label = [](const String &s) { return std::string(s.data(), s.size()); };
 				result = VowelNormalizer::watt_fabricius(spans, speakers, vowels, label(point_vowels[0]),
 				                                         label(point_vowels[1]));
@@ -3103,13 +3104,18 @@ void DataTable::initialize(Runtime &rt)
 			append_numeric(table, names[intptr_t(f)], result[f]);
 			out.append(Variant::make(names[intptr_t(f)]));
 		}
+		if (!wf)
+		{
+			auto warning = VowelNormalizer::missing_vowels_warning(spans, speakers, vowels);
+			if (!warning.empty()) iso.write_output("Warning: " + warning + "\n");
+		}
 		Project::updated();
 		return out;
 	};
 	rt.add_function("normalize_vowels",
 	                [normalize_vowels](Isolate &iso, DataTable &table, const String &method, const Variant &formants,
 	                                   const Table &options) -> List {
-		return guarded(iso, [&] { table.open(); return normalize_vowels(table, method, formants, &options); });
+		return guarded(iso, [&] { table.open(); return normalize_vowels(iso, table, method, formants, &options); });
 	});
 
 	// merge(t1, t2 [, options]): a new table with the rows of t1 and its columns, then the columns of t2, row by row (the

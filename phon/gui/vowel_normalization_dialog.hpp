@@ -55,7 +55,7 @@ public:
 	VowelNormMethod selectedMethod() const;
 	QVector<int> selectedFormantColumns() const;   // 0-based dataset column indices
 	int speakerColumn() const;                     // 0-based dataset column index
-	int vowelColumn() const;                       // 0-based dataset column index (W&F only)
+	int vowelColumn() const;                       // 0-based dataset column index, -1 for none (never with W&F)
 	QString labelI() const;
 	QString labelA() const;
 	QStringList outputColumnNames() const;
@@ -73,10 +73,10 @@ private:
 	QComboBox *m_method_combo = nullptr;
 	CheckableComboBox *m_formant_combo = nullptr;
 	QComboBox *m_speaker_combo = nullptr;
+	QComboBox *m_vowel_combo = nullptr;   // the first item is "(none)", then the text columns
 
 	// Watt & Fabricius sub-panel.
 	QGroupBox *m_wf_group = nullptr;
-	QComboBox *m_vowel_combo = nullptr;
 	QComboBox *m_label_i_combo = nullptr;
 	QComboBox *m_label_a_combo = nullptr;
 
