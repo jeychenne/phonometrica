@@ -35,7 +35,7 @@ source_suffix = '.rst'
 root_doc = 'index'
 
 project = 'Phonometrica'
-copyright = '2019-2026, Julien Eychenne & Léa Courdès-Murphy'
+copyright = '2019-2027 Julien Eychenne, 2019-2025 Léa Courdès-Murphy'
 author = 'Julien Eychenne & Léa Courdès-Murphy'
 
 # The version of the application, from CMakeLists.txt

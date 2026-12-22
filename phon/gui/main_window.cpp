@@ -607,7 +607,7 @@ QMenu *MainWindow::createHelpMenu()
 			   "<p>Release date: %2</p>"
 			   "<p>An open-source platform for the annotation "
 			   "and analysis of speech corpora.</p>"
-			   "<p>&copy; 2019-2026 Julien Eychenne</p>"
+			   "<p>&copy; 2019-2027 Julien Eychenne</p>"
 			   "<p>&copy; 2019-2025 Léa Courdès-Murphy</p>")
 			.arg(version, date));
 	});
