@@ -22,7 +22,7 @@ In both cases, the message indicates the line, which is also highlighted in the 
    * - *call to undeclared function 'f'*
      - The name of the function is misspelled.
    * - *function 'f' cannot be called with (...)*
-     - The function exists, but not for this number or these types of arguments. The result of another function may for example be ``null``.
+     - The function exists, but not for this number or these types of arguments. For a function of Phonometrica, one of the arguments may also be ``null``, for example because another function found nothing.
    * - *index out of range*
      - The list has fewer items than the requested position.
 

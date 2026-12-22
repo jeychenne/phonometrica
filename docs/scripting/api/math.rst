@@ -56,4 +56,4 @@ Special values
 --------------
 
 The division of a number by zero yields ``inf`` (infinity), or ``nan`` if both are zero, whereas an integer division (``div``) by zero is an error. ``nan`` represents an undefined result or a missing value in a column. It is the only value that is different from itself, so the condition
-``x != x`` determines whether ``x`` is undefined.
+``x != x`` determines whether ``x`` is undefined. ``inf`` and ``nan`` are the texts displayed for these values, and not names that a script can use: write ``1 / 0`` and ``0 / 0`` to obtain them.

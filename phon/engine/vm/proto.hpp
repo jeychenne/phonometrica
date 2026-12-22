@@ -62,6 +62,7 @@ struct MethodDef
 	uint64_t ref_mask = 0;          // bit i set => parameter i is `ref`
 	bool is_vararg = false;         // trailing variadic parameter (design §6)
 	bool of_class = false;          // a `method` of a class
+	bool default_init = false;      // the empty `init()` of a class that defines none
 };
 
 // One field of a class-def (name + declared type). `getter_proto`/`setter_proto`
@@ -139,6 +140,7 @@ struct Proto final
 	// so an *indirect* call (through a variable/first-class function) can promote the
 	// right argument slots at runtime (design/references.md §6.2).
 	uint64_t ref_mask = 0;
+	bool is_method = false; // defined by a class: parameter 0 is `this`
 
 	// --- emission helpers (used by lowering) ---
 

@@ -268,4 +268,9 @@ for text in ["", " ", "x", "3x"] do
 end
 assert(to_int("0") == 0 and to_float("0") == 0.0, "zero is a number")
 
+# --- a missing value is always displayed as "nan", without a sign ---------------------------------------------------
+var missing = 0 / 0
+assert(to_string(missing) == "nan" and "{-missing}" == "nan" and to_string([missing]) == "[nan]", "display of nan")
+assert(to_string(missing, 2) == "nan" and not contains(to_string(@[1, missing]), "-"), "display of nan in an array")
+
 print("stdlib tests passed")

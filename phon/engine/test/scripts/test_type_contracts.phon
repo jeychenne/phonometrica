@@ -140,7 +140,7 @@ local function half(x as Number)
 end
 
 expect(function() half("a") end, "argument 'x' of 'half' expects Number, not String", "local function")
-expect(function() half(null) end, "expects Number, not Null", "null, as for a public function")
+expect(function() half(null) end, "'/' expects two numbers or an Array, not null", "null fits any declared type")
 assert(half(3) == 1.5 and half(3.0) == 1.5, "a subtype")
 
 function outer(v)
@@ -270,5 +270,127 @@ assert(visited(LO + 1, LO, -1) == [LO + 1, LO], "to the smallest")
 assert(visited(LO, HI, HI) == [LO, -1, HI - 1], "large steps")
 assert(visited(LO, LO, 1) == [LO] and visited(HI, HI, HI) == [HI] and visited(HI, LO, 1) == [], "one or no value")
 assert(visited(LO, LO + 1, 1)[1] is Integer, "the values are integers")
+
+# --- null as an argument ------------------------------------------------------------------
+
+class TcShape
+end
+class TcCircle is TcShape
+end
+function tc_same(t as String)
+	return t
+end
+assert(tc_same(null) == null, "null: a single version")
+function tc_draw(s as TcShape, o)
+	return "shape"
+end
+function tc_draw(s as TcCircle, o as Table)
+	return "circle"
+end
+assert(tc_draw(TcCircle(), null) == "circle", "null: the other arguments select the version")
+assert(tc_draw(TcShape(), null) == "shape", "null: the other version")
+function tc_kind(x as String)
+	return "text"
+end
+function tc_kind(x as Number)
+	return "number"
+end
+expect(function() tc_kind(null) end, "ambiguous call: null fits several versions of 'tc_kind'", "null: ambiguous")
+assert(tc_kind(1) == "number", "null: the other calls are not affected")
+function tc_label(x as String)
+	return "text"
+end
+function tc_label(x)
+	return "any"
+end
+assert(tc_label(null) == "any" and tc_label("a") == "text", "null: a version without a type is preferred")
+function tc_count(xs as Number...)
+	return len(xs)
+end
+assert(tc_count(1, null, 2) == 3, "null: variadic parameter")
+local function tc_count_local(xs as Number...)
+	return len(xs)
+end
+assert(tc_count_local(1, null, 2) == 3, "null: variadic parameter of a local function")
+expect(function() tc_draw("a", null) end, "cannot be called with (String, null)", "null: another argument is wrong")
+
+# A builtin function needs a value, also when a script adds a version to it.
+expect(function() to_upper(null) end, "argument 1 of 'to_upper' cannot be null", "null: builtin function")
+expect(function() contains("a", null) end, "argument 2 of 'contains' cannot be null", "null: second argument")
+expect(function() len(null) end, "'len' expects a List, String, Table, or Set, not null", "null: len")
+function to_upper(s as TcShape)
+	return "shape"
+end
+expect(function() to_upper(null) end, "argument 1 of 'to_upper' cannot be null", "null: version added by a script")
+assert(to_upper(TcShape()) == "shape" and to_upper("a") == "A", "null: the versions still work")
+
+# `this` is never null.
+ref class TcSource
+	method next()
+		return null
+	end
+end
+var tc_nothing = null
+expect(function() next(tc_nothing) end, "function 'next' cannot be called with (null)", "null: this")
+
+# --- type of the result -------------------------------------------------------------------
+
+function tc_integer(x) as Integer
+	return x
+end
+assert(tc_integer(3) == 3, "result: declared type")
+assert(tc_integer(null) == null, "result: null")
+expect(function() tc_integer("a") end, "'tc_integer' must return Integer, not String", "result: another type")
+expect(function() tc_integer(2.0) end, "must return Integer, not Float", "result: a Float is not an Integer")
+function tc_no_return() as Integer
+end
+assert(tc_no_return() == null, "result: no return")
+local function tc_shape(x) as TcShape
+	return x
+end
+assert(tc_shape(TcCircle()) is TcCircle, "result: subclass")
+expect(function() tc_shape(1) end, "'tc_shape' must return TcShape, not Integer", "result: local function")
+var tc_anonymous = function(x) as String return x end
+expect(function() tc_anonymous(1) end, "this function must return String, not Integer", "result: anonymous function")
+
+# The error is that of the function: its own `catch` does not see it, and `finally` runs before.
+var tc_steps = []
+function tc_guarded(x) as Number
+	try
+		return x
+	catch e
+		return -1
+	finally
+		append(tc_steps, "finally")
+	end
+end
+expect(function() tc_guarded("a") end, "'tc_guarded' must return Number, not String", "result: return in a try")
+assert(tc_steps == ["finally"] and tc_guarded(1) == 1, "result: finally")
+
+class TcLevel
+	local field raw as Number = 1
+	field level as Number
+		get
+			return if this.raw > 0 then this.raw else "low" end
+		end
+		set(v as Number)
+			this.raw = v
+		end
+	end
+	method to_string() as String
+		return this.raw
+	end
+end
+var tc_level = TcLevel()
+expect(function() tc_level.level = "a" end, "argument 'v' of 'level' expects Number, not String", "setter")
+tc_level.level = -1
+expect(function() print(tc_level.level) end, "'level' must return Number, not String", "getter")
+expect(function() print(tc_level) end, "'to_string' must return String, not Integer", "method")
+
+# In a thread, with a class of the script.
+function tc_thread(i)
+	return tc_shape(TcCircle()) is TcCircle and tc_draw(TcCircle(), null) == "circle"
+end
+assert(parallel_map([1, 2, 3], tc_thread) == [true, true, true], "result: in a thread")
 
 print("type contracts tests passed")

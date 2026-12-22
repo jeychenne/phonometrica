@@ -107,6 +107,7 @@ Language
    api/list
    api/table
    api/json
+   api/threads
 
 Interface
 ~~~~~~~~~

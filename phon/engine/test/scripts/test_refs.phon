@@ -376,4 +376,22 @@ catch e
 end
 assert(contains(typed_error, "expects Integer") and typed_box.n == 1, "captured ref: the field keeps its type")
 
+# --- the item of a table, written after a period ------------------------------------------------------------------
+
+var settings = {"xs": [1], "sub": {"ys": [1]}}
+var settings_copy = settings
+append(settings.xs, 2)
+append(settings.sub.ys, 3)
+assert(settings.xs == [1, 2] and settings["sub"]["ys"] == [1, 3], "t.xs by reference")
+assert(settings_copy == {"xs": [1], "sub": {"ys": [1]}}, "t.xs by reference: a copy is left alone")
+bump_it(settings.sub.ys[1])
+assert(settings.sub.ys == [2, 3], "t.a.b[i] by reference")
+var missing_key = ""
+try
+    append(settings.zs, 1)
+catch e
+    missing_key = e.message
+end
+assert(contains(missing_key, "missing Table key"), "t.zs by reference: no such key")
+
 print("ref tests passed")

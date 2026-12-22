@@ -30,7 +30,7 @@ A function without ``return`` provides the value ``null``. Contrary to R, the va
 Types of the parameters
 -----------------------
 
-You can indicate the type of each parameter with the keyword ``as``. If the function is then used with a value of another type, Phonometrica displays an error immediately, instead of an obscure one later:
+Types are optional, and the functions of a short script do not need any. You can nevertheless indicate the type of each parameter with the keyword ``as``. If the function is then used with a value of another type, Phonometrica displays an error immediately, instead of an obscure one later:
 
 .. code:: phon
 
@@ -42,11 +42,28 @@ You can indicate the type of each parameter with the keyword ``as``. If the func
 
 Here, ``normalize("550", 500, 50)`` would cause the error *function 'normalize' cannot be called with (String, Integer, Integer)*: the types in parentheses are those of the arguments. A parameter without a type is of type ``Object``, the base of all the types, and therefore accepts all the values. We recommend indicating the types in the scripts that you share.
 
-It must be noted that ``null`` is only accepted by a parameter without a type. ``normalize(null, 500, 50)`` therefore causes the same error, which frequently reveals that another function returned ``null``, for example because a file or a layer was not found.
+The value ``null`` is accepted whatever the type of the parameter, since it represents the absence of a value of this type. A function that receives ``null`` must therefore take this case into account, for instance with ``if x == null then``. Otherwise, the error occurs when the value is used: ``normalize(null, 500, 50)`` causes the error *'-' expects two numbers or an Array, not null*. The functions of Phonometrica, on the other hand, refuse ``null`` unless their description indicates otherwise: ``to_upper(null)`` causes the error *argument 1 of 'to_upper' cannot be null*. Such an error frequently reveals that another function returned ``null``, for example because a file or a layer was not found.
+
+The type is checked when the function is called. In the body of the function, the parameter is an ordinary variable, which can receive a value of any type. Variables and constants have no type of their own, so that ``var n as Integer = 3`` is an error.
 
 The types are checked in the same way in a function that is local to a :doc:`module <modules>`, defined inside another function, or :ref:`without a name <closures>`. Since such a function cannot have several versions, the error indicates the parameter: *argument 'value' of 'normalize' expects Number, not String*.
 
 The type of a parameter also accepts more specific types, which are based on it (see :ref:`the hierarchy of types <type-hierarchy>`): for example, a parameter of type ``Number`` accepts an ``Integer`` or a ``Float``, and a parameter of type ``Document`` accepts an ``Annotation`` or a ``Sound``.
+
+.. _function-result-type:
+
+Type of the result
+------------------
+
+The type of the result can also be indicated, after the parentheses. This is mostly useful in a :doc:`module <modules>` that other people will use: the declaration then describes the function completely, and an error in the function is reported by the function itself, rather than later in the script that uses its result.
+
+.. code:: phon
+
+    function get_labels(annot as Annotation, layer as Integer) as List
+        return [e.text for e in get_events(annot, layer)]
+    end
+
+The type is checked each time the function returns a value, according to the same rules as for the parameters: more specific types and ``null`` are accepted, and any other value causes an error such as *'get_labels' must return List, not String*.
 
 .. _named_arguments:
 
@@ -66,7 +83,7 @@ A parameter with a default value is an option. It must come after the other para
     print(format_duration(0.0824, digits = 1))               # 82.4 ms
     print(format_duration(0.0824, unit = "s", digits = 3))   # 0.082 s
 
-An option can only be given by its name: ``format_duration(0.0824, "s")`` is an error, since the function has a single parameter without default value. Similarly, a name that is not an option of the function causes the error *no such option*, and once an argument has been given by its name, the following ones must be named too. Options play no role in the choice between :ref:`several versions <function-overloading>` of a function: the version is chosen according to the other arguments, and its options are then filled in. The type of an option is checked when the function is called, for the value given by the caller as well as for the default value: ``format_duration(0.0824, unit = 3)`` causes the error *option 'unit' expects String, not Integer*. As with a field, ``null`` is also accepted, which is a convenient default value for an option that is not always needed, as in ``label as String = null``.
+An option can only be given by its name: ``format_duration(0.0824, "s")`` is an error, since the function has a single parameter without default value. Similarly, a name that is not an option of the function causes the error *no such option*, an option cannot be given twice in the same call, and once an argument has been given by its name, the following ones must be named too. Options play no role in the choice between :ref:`several versions <function-overloading>` of a function: the version is chosen according to the other arguments, and its options are then filled in. The type of an option is checked when the function is called, for the value given by the caller as well as for the default value: ``format_duration(0.0824, unit = 3)`` causes the error *option 'unit' expects String, not Integer*. As for the other parameters, ``null`` is also accepted, which is a convenient default value for an option that is not always needed, as in ``label as String = null``.
 
 Options in a table
 ------------------
@@ -171,7 +188,7 @@ Several functions can have the same name if their parameters have different type
 
 This principle, which is called *multiple dispatch*, is used by many functions of Phonometrica: ``save``, for example, accepts an annotation, a dataset or a query.
 
-A version applies if it has as many parameters as there are arguments (options aside), and if the type of each argument is the type of the parameter or is based on it. If several versions apply, the one whose types are the most specific is chosen: a version for ``Integer`` is preferred to a version for ``Number``. If none applies, the error is *function 'describe' cannot be called with ...*, followed by the types of the arguments.
+A version applies if it has as many parameters as there are arguments (options aside), and if the type of each argument is the type of the parameter or is based on it. If several versions apply, the one whose types are the most specific is chosen: a version for ``Integer`` is preferred to a version for ``Number``. Since ``null`` corresponds to any type, an argument that is ``null`` does not help to choose: the version is chosen according to the other arguments, and a version that gives no type to this parameter is preferred. If several versions remain, as for ``describe(null)``, the error is *ambiguous call: null fits several versions of 'describe'*. If none applies, the error is *function 'describe' cannot be called with ...*, followed by the types of the arguments.
 
 Two versions that would be equally appropriate for the same arguments, such as ``f(x as Integer, y as Number)`` and ``f(x as Number, y as Integer)`` for ``f(1, 2)``, cause the error *ambiguous definition* as soon as the second one is defined, before any call. To solve the problem, first define a version whose types correspond exactly to this case (here, ``f(x as Integer, y as Integer)``), then the two others. A version whose parameters have the same types as an earlier one replaces it.
 

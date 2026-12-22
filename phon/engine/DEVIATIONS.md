@@ -2937,3 +2937,35 @@ Tests: `test_type_contracts.phon`, `test_errors.phon`.
 6. **The unit tests no longer depend on the link order**: `test_embed.cpp` registers `embed_inc` and `embed_bump`.
 
 Tests: `test_stdlib.phon`, `test_classes.phon`, `test_refs.phon`, `test_class.cpp` (leak, with ASan).
+
+## Typing contract (2026-12-22)
+
+Types stay optional, and exist only where they are always enforced. This supersedes the earlier rule that a typed
+parameter refuses `null`.
+
+1. **`null` fits every declared type** of a script function: parameters, options, fields and results. With several
+   versions, the other arguments select the version, then a version whose parameter has no type (or `Object`) is
+   preferred, and the call is ambiguous otherwise (`null_resolve` in `object/generic.cpp`, tried only if an argument is
+   null). `this` is never null. A native function still refuses `null` for a typed parameter, since its C++ code expects
+   a value; the error names the argument.
+2. **The type of a result is checked** by `CHKRET`, emitted before each return, after the `finally` blocks. It used to
+   be parsed and ignored. `init` and `set_item` cannot declare one. The parameter of a setter is checked too, as is the
+   result of a getter against the type of the field.
+3. **Variables and constants have no type.** The annotation was parsed and ignored. Enforcing it would require a check
+   on every write, references and closures included, for little benefit in a script.
+4. **The type of a parameter is checked at the call only**; afterwards the parameter is an ordinary variable.
+
+Decisions made at the same time:
+
+5. An option given twice in a call is a syntax error.
+6. A construction accepts options and `...`. A class that defines no `init` no longer gets an empty one if its base
+   accepts a construction without arguments: the synthesized one hid the `init` of the base.
+7. `print` accepts any number of values.
+8. `append(t.xs, 1)` works like `append(t["xs"], 1)`: `PROMOTEFIELD` follows the key of a table. A missing key is an
+   error, as when it is read.
+9. The class of a script takes precedence over a builtin class of the same name in annotations and as a base class, as
+   it already did in expressions. `class Error is Error` is based on the builtin class; any other loop among base
+   classes is an error (it used to hang the compiler).
+10. A missing value is always displayed as `nan`: `0 / 0` gave `-nan` on Linux.
+
+Tests: `test_type_contracts.phon`, `test_classes.phon`, `test_refs.phon`, `test_functions.phon`, `test_stdlib.phon`, `test_parser.cpp`.

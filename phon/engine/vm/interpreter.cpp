@@ -457,6 +457,18 @@ static bool join_init_ref_mask(Class *c, const GenericFunction *g, const MethodD
 	return true;
 }
 
+// Whether an instance of `c` can be created without arguments (options left aside) by an `init` among those of `g`.
+static bool accepts_no_arguments(const GenericFunction *g, const Class *c)
+{
+	for (intptr_t i = 0; i < g->methods.size(); ++i)
+	{
+		const Method &m = g->methods[i];
+		if (m.sig.size() != 0 && m.fixed_count() == 1 && is_a(c, m.sig[0]))
+			return true;
+	}
+	return false;
+}
+
 // The arguments of a construction were passed by reference where any version of `init` that the class can use, the
 // inherited ones included, has a `ref` parameter. The version that applies gets values for its other parameters.
 PHON_NOINLINE static void drop_unwanted_references(const void *code, Value *argv, int nargs)
@@ -482,8 +494,28 @@ static String class_name_of(Value v) { return String(get_class(class_of(v))->nam
 static String no_method_message(Isolate &iso, Symbol name, const Value *argv, int nargs, bool options = false)
 {
 	String msg("[Dispatch error] ");
+	const bool construction = nargs > 0 && is_instance(argv[0]) && name == init_symbol();
+	int position = 0;
+	GenericFunction *g = find_generic(name);
+	switch (g ? explain_null_failure(g, argv, nargs, &position) : NullFailure::None)
+	{
+	case NullFailure::NotNull:
+		msg.append(Substring("argument "));
+		msg.append(String::convert(static_cast<intptr_t>(position + 1)).view());
+		msg.append(Substring(" of '"));
+		msg.append(String(symbol_name(name)).view());
+		msg.append(Substring("' cannot be null"));
+		return msg;
+	case NullFailure::Ambiguous:
+		msg.append(Substring("ambiguous call: null fits several versions of '"));
+		msg.append(construction ? class_name_of(argv[0]).view() : String(symbol_name(name)).view());
+		msg.append(Substring("'"));
+		return msg;
+	case NullFailure::None:
+		break;
+	}
 	int first = 0;
-	if (nargs > 0 && is_instance(argv[0]) && name == init_symbol())
+	if (construction)
 	{
 		// `Vowel(...)` calls init with the new instance, which the user did not write.
 		msg.append(Substring("cannot create a '"));
@@ -632,7 +664,7 @@ PHON_NOINLINE void check_argument_types(Isolate &iso, const Proto *cp, const Val
 		for (int i = pc.index; i < end; ++i)
 		{
 			Value v = deref(args[i]);
-			if (value_is_a(v, c))
+			if (v.is_null() || value_is_a(v, c))
 				continue;
 			String msg("[Type error] argument '");
 			msg.append(String(symbol_name(pc.name)).view());
@@ -654,8 +686,8 @@ PHON_NOINLINE void check_argument_types(Isolate &iso, const Proto *cp, const Val
 
 // Check the arguments of a call against the parameters of the closure: their number, and
 // their types if it is a function called without dispatch. Dispatch applies the same rule
-// to the versions of a public function: an argument has the declared type or a subtype
-// (null is not an exception). Done before the arguments are staged in a new frame, so that
+// to the versions of a public function: an argument has the declared type or a subtype, or
+// is null. Done before the arguments are staged in a new frame, so that
 // a refused call leaves nothing behind.
 PHON_FORCE_INLINE void check_arguments(Isolate &iso, const Proto *cp, const Value *args, int npos, int line)
 {
@@ -677,6 +709,17 @@ PHON_NOINLINE void check_field_value(Isolate &iso, const Class *c, int32_t slot,
 		              String(c->name).view() + "' expects " + String(fi->type->name).view() + ", not " +
 		              class_name_of(v).view(),
 		          line);
+}
+
+// An operator applied to values that it does not accept. Say so if one of them is null, since the cause is then
+// elsewhere: a function that found nothing.
+[[noreturn]] PHON_NOINLINE void refuse_operands(Isolate &iso, const char *msg, Value x, Value y, int line)
+{
+	String s("[Type error] ");
+	s.append(Substring(msg));
+	if (x.is_null() || y.is_null())
+		s.append(Substring(", not null"));
+	iso.raise(s, line);
 }
 
 // Store `v` in the variable, element or field that the reference `box` stands for.
@@ -910,14 +953,19 @@ Value run(Isolate &iso)
 			if (!m)
 			{
 				// The options are not to blame if the function takes some: the other arguments are.
-				iso.raise(accepts_options(g) ? no_method_message(iso, g->name, argv, npos, true)
-				                             : String("[Argument error] '") + String(symbol_name(g->name)).view() +
-				                                   "' does not accept keyword options",
+				const bool construction = g->name == init_symbol() && npos > 0 && is_instance(argv[0]);
+				iso.raise(accepts_options(g) && !construction
+				              ? no_method_message(iso, g->name, argv, npos, true)
+				              : String("[Argument error] '") +
+				                    (construction ? class_name_of(argv[0]) : String(symbol_name(g->name))).view() +
+				                    "' does not accept keyword options",
 				          cur_line());
 			}
 		}
 		if (!m)
 			iso.raise(no_method_message(iso, g->name, argv, nargs), cur_line());
+		if (g->name == init_symbol())
+			drop_unwanted_references(m->code, argv, nargs);
 		invoke(Value::make_cell(reinterpret_cast<Cell *>(m->code)), a, nargs, nnamed);
 	};
 
@@ -1175,6 +1223,30 @@ Value run(Isolate &iso)
 		reg_copy(tgt, 0, lst.to_value());
 	};
 
+	// Replace the value of `key` in the Table of R[b] by a reference to it, in R[a]. R[b] receives the (possibly
+	// detached) Table, for write-back to its binding.
+	auto promote_table_value = [&](int a, int b, Value key) {
+		Value obj = base[b];
+		if (!reinterpret_cast<TableCell *>(obj.as_cell())->table.contains(key))
+			iso.raise(String("[Key error] cannot take a reference to a missing Table key"), cur_line());
+		base[b] = Value::make_null();
+		Table t = Table::from_value(obj);
+		release(obj.as_cell());
+		Value *slot = t.detached_value_slot(Variant(key)); // exists (checked); detaches
+		Cell *box;
+		if (slot->is_reference())
+			box = slot->as_reference_box();
+		else
+		{
+			box = reinterpret_cast<Cell *>(make_reference_box(*slot));
+			release_value(*slot);
+			*slot = Value::make_reference(box);
+		}
+		retain(box);
+		reg_move(base, a, Value::make_reference(box));
+		reg_copy(base, b, t.to_value());
+	};
+
 	// (*tgt).fname = val. The routed form goes through accessors; the raw form (used
 	// inside a field's own accessor) reaches the slot directly.
 	auto store_field = [&](Value *tgt, Symbol fname, Value val, bool raw) {
@@ -1216,7 +1288,7 @@ Value run(Isolate &iso)
 				reg_copy(tgt, 0, t.to_value());
 				return;
 			}
-			iso.raise(String("[Type error] value has no fields"), cur_line());
+			iso.raise(String(target.is_null() ? "[Type error] null has no fields" : "[Type error] value has no fields"), cur_line());
 		}
 		Cell *obj = target.as_cell();
 		Class *c = get_class(obj->class_id());
@@ -1621,7 +1693,7 @@ Value run(Isolate &iso)
 			else if (is_array(x) || is_array(y))
 				reg_move(base, a, array_arith(iso, cur_line(), '+', x, y));
 			else
-				iso.raise(String("[Type error] '+' expects two numbers, two lists, or an Array"), cur_line());
+				refuse_operands(iso, "'+' expects two numbers, two lists, or an Array", x, y, cur_line());
 			break;
 		}
 		case Opcode::SUB:
@@ -1639,7 +1711,7 @@ Value run(Isolate &iso)
 			else if (is_array(x) || is_array(y))
 				reg_move(base, a, array_arith(iso, cur_line(), '-', x, y));
 			else
-				iso.raise(String("[Type error] '-' expects two numbers or an Array"), cur_line());
+				refuse_operands(iso, "'-' expects two numbers or an Array", x, y, cur_line());
 			break;
 		}
 		case Opcode::MUL:
@@ -1657,7 +1729,7 @@ Value run(Isolate &iso)
 			else if (is_array(x) || is_array(y))
 				reg_move(base, a, array_arith(iso, cur_line(), '*', x, y));
 			else
-				iso.raise(String("[Type error] '*' expects two numbers or an Array"), cur_line());
+				refuse_operands(iso, "'*' expects two numbers or an Array", x, y, cur_line());
 			break;
 		}
 		case Opcode::DIV:
@@ -1668,7 +1740,7 @@ Value run(Isolate &iso)
 			else if (is_array(x) || is_array(y))
 				reg_move(base, a, array_arith(iso, cur_line(), '/', x, y));
 			else
-				iso.raise(String("[Type error] '/' expects two numbers or an Array"), cur_line());
+				refuse_operands(iso, "'/' expects two numbers or an Array", x, y, cur_line());
 			break;
 		}
 		case Opcode::POW:
@@ -1679,7 +1751,7 @@ Value run(Isolate &iso)
 			else if (is_array(x) || is_array(y))
 				reg_move(base, a, array_arith(iso, cur_line(), '^', x, y));
 			else
-				iso.raise(String("[Type error] '^' expects two numbers or an Array"), cur_line());
+				refuse_operands(iso, "'^' expects two numbers or an Array", x, y, cur_line());
 			break;
 		}
 		case Opcode::IDIV:
@@ -2320,26 +2392,7 @@ Value run(Isolate &iso)
 			}
 			if (is_table(obj))
 			{
-				auto *tc = reinterpret_cast<TableCell *>(obj.as_cell());
-				if (!tc->table.contains(idx))
-					iso.raise(String("[Key error] cannot take a reference to a missing Table key"),
-					          cur_line());
-				base[op_b(ins)] = Value::make_null();
-				Table t = Table::from_value(obj);
-				release(obj.as_cell());
-				Value *slot = t.detached_value_slot(Variant(idx)); // exists (checked); detaches
-				Cell *box;
-				if (slot->is_reference())
-					box = slot->as_reference_box();
-				else
-				{
-					box = reinterpret_cast<Cell *>(make_reference_box(*slot));
-					release_value(*slot);
-					*slot = Value::make_reference(box);
-				}
-				retain(box);
-				reg_move(base, a, Value::make_reference(box));
-				reg_copy(base, op_b(ins), t.to_value());
+				promote_table_value(a, op_b(ins), idx);
 				break;
 			}
 			if (is_array(obj))
@@ -2359,8 +2412,14 @@ Value run(Isolate &iso)
 			// through `this`, and the box of a typed field remembers its type.
 			const bool raw = op == Opcode::PROMOTEFIELDRAW;
 			Value obj = base[op_b(ins)];
+			if (is_table(obj)) // `t.name` is `t["name"]`
+			{
+				String key(symbol_name(base[op_c(ins)].as_symbol()));
+				promote_table_value(a, op_b(ins), key.to_value());
+				break;
+			}
 			if (!is_instance(obj))
-				iso.raise(String("[Type error] value has no fields"), cur_line());
+				iso.raise(String(obj.is_null() ? "[Type error] null has no fields" : "[Type error] value has no fields"), cur_line());
 			Symbol fname = base[op_c(ins)].as_symbol();
 			Cell *inst = obj.as_cell();
 			Class *c = get_class(inst->class_id());
@@ -2467,6 +2526,12 @@ Value run(Isolate &iso)
 					              String(symbol_name(md.name)).view() + "'",
 					          cur_line());
 				}
+			if (md.default_init && accepts_no_arguments(g, sig[0]->base))
+			{
+				release_value(base[a]);
+				base[a] = Value::make_null();
+				break;
+			}
 			Cell *clo = base[a].as_cell(); // the closure holds this register's +1
 			void *previous = method_code(g, sig, md.is_vararg); // what a redefinition replaces
 			// The methods of a class are independent of those of the other classes, so their `ref`
@@ -2607,7 +2672,7 @@ Value run(Isolate &iso)
 					reg_copy(base, a, tbl.get(key).value());
 					break;
 				}
-				iso.raise(String("[Type error] value has no fields"), cur_line());
+				iso.raise(String(obj.is_null() ? "[Type error] null has no fields" : "[Type error] value has no fields"), cur_line());
 			}
 			Symbol fname = base[op_c(ins)].as_symbol();
 			Class *c = get_class(class_of(obj));
@@ -2990,6 +3055,26 @@ Value run(Isolate &iso)
 				              String(symbol_name(proto->option_names[op_c(ins)])).view() + "' expects " +
 				              String(c->name).view() + ", not " + class_name_of(v).view(),
 				          cur_line());
+			break;
+		}
+
+		case Opcode::CHKRET:
+		{
+			Value v = deref(base[a]);
+			if (v.is_null())
+				break;
+			Class *c = class_denoted_by(base[op_b(ins)]);
+			if (!c)
+				iso.raise(String("[Type error] a type used here is not a class, or its declaration failed"), cur_line());
+			if (!value_is_a(v, c))
+			{
+				String who("this function");
+				if (proto->name != NO_SYMBOL)
+					who = String("'") + String(symbol_name(proto->name)).view() + "'";
+				iso.raise(String("[Type error] ") + who.view() + " must return " + String(c->name).view() +
+				              ", not " + class_name_of(v).view(),
+				          cur_line());
+			}
 			break;
 		}
 

@@ -152,7 +152,7 @@ TEST_CASE("ast: variadic and ref parameters, declaration modifiers")
 	CHECK(!param->by_ref);
 	CHECK(param->default_value == nullptr);
 
-	auto d = node<Declaration>(intern("cache"), AutoAst(), node<TableLiteral>(AstList(), AstList()),
+	auto d = node<Declaration>(intern("cache"), node<TableLiteral>(AstList(), AstList()),
 	                           /*is_const*/ false, DeclModifier::Local);
 	auto *decl = d->as<Declaration>();
 	REQUIRE(decl != nullptr);

@@ -97,7 +97,21 @@ void set_method_code(GenericFunction *g, const SmallVector<Class *, 4> &sig, boo
 // Resolve the method for a call. Returns the selected Method (nullptr if none is
 // applicable). Selection is by argument *types* only; a reference argument
 // dispatches on its referent (ref-ness is uniform, not a dispatch dimension).
+//
+// `null` fits any declared type of a script function. The other arguments select the
+// version; if several remain, one that declares no type for the null argument is
+// preferred, and otherwise the call is ambiguous. A native needs a value of its declared
+// type (a String &, a Handle<T>…) and never receives null in its place; nor does `this`.
 Method *resolve(GenericFunction *g, const Value *args, int argc);
+
+// Why `resolve` found nothing, if a null argument is to blame.
+enum class NullFailure
+{
+	None,      // it is not: no version accepts the other arguments
+	Ambiguous, // null fits several versions
+	NotNull,   // the version that applies is native: `position` (from 0) cannot be null
+};
+NullFailure explain_null_failure(GenericFunction *g, const Value *args, int argc, int *position);
 
 // A generic function as a first-class script value (design §6): the singleton
 // Function cell for `name`, created on first use. The cell is a native trampoline

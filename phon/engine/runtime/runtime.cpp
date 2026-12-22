@@ -109,7 +109,9 @@ Value builtin_len(Isolate &iso, NativeCell *, Value *args, int argc)
 		default: break;
 		}
 	}
-	iso.raise(String("[Type error] 'len' expects a List, String, Table, or Set"), 0);
+	iso.raise(String(v.is_null() ? "[Type error] 'len' expects a List, String, Table, or Set, not null"
+	                             : "[Type error] 'len' expects a List, String, Table, or Set"),
+	          0);
 }
 
 Value builtin_cast(Isolate &iso, NativeCell *, Value *args, int argc)
@@ -287,7 +289,15 @@ namespace {
 
 void register_builtins()
 {
-	register_native("print", builtin_print, 0, 8);
+	{
+		// print(...): any number of values.
+		Symbol s = intern("print");
+		NativeCell *nf = make_native(builtin_print, s, 0, -1);
+		native_keepalive().cells.push_back(nf);
+		SmallVector<Class *, 4> sig;
+		sig.push_back(get_class(CID_OBJECT));
+		add_method(get_or_create_generic(s), sig, 0, /*is_vararg=*/true, nf);
+	}
 	register_native("len", builtin_len, 1, 1);
 	register_native("assert", builtin_assert, 1, 2);
 	// Load-bearing despite looking unreachable: `cast` is a reserved word, so no script

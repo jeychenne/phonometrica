@@ -49,20 +49,21 @@ The keyword ``var`` creates a *variable*, i.e. a name that represents a value. I
     s03m15m1.TextGrid: 3652 phonemes
     s06f18m1.TextGrid: 3855 phonemes
 
-The events of a layer are numbered from 1. To display the first ten phonemes of an annotation and their duration, we can use a second type of loop, which counts from one number to another:
+The events of a layer are numbered from 1. To display the first phonemes of an annotation (ten at most) and their duration, we can use a second type of loop, which counts from one number to another:
 
 .. code:: phon
 
     var annot = get_annotations()[1]
+    var count = min(10, get_event_count(annot, "phoneme"))
 
-    for i = 1 to 10 do
+    for i = 1 to count do
         var label = get_event_text(annot, "phoneme", i)
         var start_time = get_event_start(annot, "phoneme", i)
         var end_time = get_event_end(annot, "phoneme", i)
         print(label, round(end_time - start_time, 3))
     end
 
-The number in square brackets selects an item in a list: here, the first annotation.
+The number in square brackets selects an item in a list: here, the first annotation. ``min`` gives the smaller of two numbers, in case the annotation contains fewer than ten phonemes.
 
 Selecting the vowels
 --------------------

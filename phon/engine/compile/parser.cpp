@@ -384,9 +384,9 @@ AutoAst Parser::parse_declaration(DeclModifier modifier)
 	advance(); // 'var' or 'const'
 
 	Symbol name = expect_identifier("a variable name");
-	AutoAst type;
-	if (accept(Lexeme::As))
-		type = parse_type();
+	if (m_tok.is(Lexeme::As))
+		error("a variable or a constant has no type: only the parameters and the result of a function and the fields "
+		      "of a class can have one");
 	AutoAst init;
 	if (accept(Lexeme::Assign))
 		init = parse_expression();
@@ -394,7 +394,7 @@ AutoAst Parser::parse_declaration(DeclModifier modifier)
 	if (is_const && !init)
 		error("a 'const' declaration must have an initializer");
 
-	return make<Declaration>(line, col, name, std::move(type), std::move(init), is_const, modifier);
+	return make<Declaration>(line, col, name, std::move(init), is_const, modifier);
 }
 
 AutoAst Parser::parse_function(DeclModifier modifier)
@@ -891,6 +891,10 @@ void Parser::parse_call_arguments(AstList &args, AstList &options)
 			Symbol name = intern(m_tok.spelling.view());
 			advance(); // identifier
 			advance(); // '='
+			for (auto &o : options)
+				if (o->as<NamedArgument>()->name == name)
+					error_at(line, col, static_cast<intptr_t>(symbol_name(name).size()),
+					         "the option '" + std::string(symbol_name(name)) + "' is given twice");
 			AutoAst value = parse_expression();
 			options.push_back(make<NamedArgument>(line, col, name, std::move(value)));
 			continue;

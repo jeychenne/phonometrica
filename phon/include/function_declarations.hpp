@@ -12,27 +12,30 @@ static std::vector<std::pair<const char*, std::vector<QString>>> function_declar
 		"len(list as List)\nReturns the number of elements in the list.\002",
 		"len(string as String)\nReturns the number of characters in the string.\001\002",
 		"len(table as Table)\nReturns the number of key/value pairs in the table.\001\002",
-		"len(set as Set)\nReturns the number of elements in the set.\001"
+		"len(set as Set)\nReturns the number of elements in the set.\001\002",
+		"len(array as Array)\nReturns the number of values in the array.\001"
 	}},
 	{ "to_string",  {
 		"to_string(object as Object)\nReturns a string representation of `object`.\002",
 		"to_string(x as Number, ndigits as Integer)\nReturns `x` with `ndigits` digits after the decimal point, rounded.\001"
 	}},
 	{ "to_int",  {
-		"to_int(string as String)\nParses `string` as an integer; raises an error if it is not a valid integer."
+		"to_int(string as String)\nParses `string` as an integer; raises an error if it is not a valid integer.\002",
+		"to_int(x as Number)\nReturns `x` without its decimals (2.7 gives 2, and -2.7 gives -2).\001"
 	}},
 	{ "to_float",  {
-		"to_float(string as String)\nParses `string` as a floating-point number; raises an error if it is not a valid number."
+		"to_float(string as String)\nParses `string` as a floating-point number; raises an error if it is not a valid number.\002",
+		"to_float(x as Number)\nReturns `x` as a floating-point number.\001"
 	}},
 	{ "cast",  {
-		"cast(object as Object, type as Class)\nChecked downcast: returns `object` viewed as `type`, or raises a type error."
+		"cast value as Type\nReturns `value` if it is of type `Type`, and raises an error otherwise. Nothing is converted."
 	}},
 	{ "assert",  {
 		"assert(condition as Boolean)\nRaises an error if `condition` is false or null.\002",
 		"assert(condition as Boolean, message as String)\nRaises an error with `message` if `condition` is false or null.\001"
 	}},
 	{ "freeze",  {
-		"freeze(object as Object)\nMakes a string or array immutable and shareable across threads (zero-copy on send). Returns the object."
+		"freeze(object as Object)\nReturns a string or an array that threads can share without copying it."
 	}},
 	{ "collect_garbage",  {
 		"collect_garbage()\nForces a garbage-collection pass over cyclic references."
@@ -40,17 +43,14 @@ static std::vector<std::pair<const char*, std::vector<QString>>> function_declar
 
 	// ── Concurrency ─────────────────────────────────────────────
 	{ "Channel",  {
-		"Channel()\nCreates a synchronous (unbuffered) channel for communication between spawned threads.\002",
-		"Channel(capacity as Integer)\nCreates a channel with an internal buffer of `capacity` elements.\001"
+		"Channel()\nCreates a channel of unlimited capacity, for communication between threads started with `spawn`.\002",
+		"Channel(capacity as Integer)\nCreates a channel that contains at most `capacity` values: `send` waits while it is full.\001"
 	}},
 	{ "send",  {
 		"send(channel as Channel, value as Object)\nSends `value` on the channel, blocking if the channel is full."
 	}},
 	{ "receive",  {
 		"receive(channel as Channel)\nReceives the next value from the channel, blocking until one is available."
-	}},
-	{ "wait",  {
-		"wait(thread as Object)\nWaits for a thread started with `spawn` to finish; re-raises any error it raised."
 	}},
 	{ "parallel_map",  {
 		"parallel_map(items as List, fn as Function)\nApplies `fn` to each element of `items` in parallel and returns the list of results."

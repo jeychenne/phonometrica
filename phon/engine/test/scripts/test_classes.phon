@@ -236,4 +236,64 @@ catch e
 end
 assert(contains(const_error, "cannot pass const 'FIXED' by reference"), "init: constant by reference")
 
+# --- options and `...` in a construction ----------------------------------------------------------------------------
+
+class Tone
+    field freq = 0
+    field gain = 0
+    method init(freq as Number = 100, gain as Number = 1)
+        this.freq = freq
+        this.gain = gain
+    end
+end
+class LowTone is Tone
+end
+class Segment2
+    field label
+    field xmin
+    field xmax
+    method init(label as String, xmin, xmax, digits = 2)
+        this.label = label
+        this.xmin = round(xmin, digits)
+        this.xmax = round(xmax, digits)
+    end
+end
+var tone = Tone()
+assert(tone.freq == 100 and tone.gain == 1, "options of init: default values")
+tone = Tone(gain = 3)
+assert(tone.freq == 100 and tone.gain == 3, "options of init: one option")
+tone = LowTone(gain = 2, freq = 50)
+assert(tone is LowTone and tone.freq == 50 and tone.gain == 2, "options of init: inherited")
+assert(LowTone().freq == 100, "init without arguments: inherited")
+var segment2 = Segment2("a", 0.1234, 0.5678, digits = 1)
+assert(segment2.xmin == 0.1 and segment2.xmax == 0.6, "options of init: with arguments")
+var bounds = [0.1234, 0.5678]
+segment2 = Segment2("b", bounds...)
+assert(segment2.label == "b" and segment2.xmin == 0.12 and segment2.xmax == 0.57, "init: '...'")
+function init_error(f) as String
+    try
+        f()
+    catch e
+        return e.message
+    end
+    return ""
+end
+assert(contains(init_error(function() Tone(pitch = 1) end), "no such option 'pitch'"), "init: unknown option")
+assert(contains(init_error(function() Tone(gain = "a") end), "option 'gain' expects Number, not String"), "init: type of an option")
+assert(contains(init_error(function() Error("a", code = 1) end), "'Error' does not accept keyword options"), "init: builtin class")
+
+# --- a class that bears the name of a builtin class -----------------------------------------------------------------
+
+class Set
+    field n = 1
+end
+class SubSet is Set
+end
+function read_set(s as Set)
+    return s.n
+end
+assert(read_set(Set()) == 1 and read_set(SubSet()) == 1, "the class of the script takes precedence")
+assert(Set() is Set and not ({1, 2} is Set), "... also in 'is'")
+assert(contains(init_error(function() read_set({1, 2}) end), "cannot be called with (Set)"), "... and the builtin class is another one")
+
 print("class tests passed")

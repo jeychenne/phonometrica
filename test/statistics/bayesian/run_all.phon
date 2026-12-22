@@ -68,6 +68,10 @@ import test_response_support
 # of the response; validation of the values.
 import test_prior_defaults
 
+# Priors of the random effects set by the user, with a random slope on a
+# predictor far from zero (a year), against dense grids (2026-12-22).
+import test_raw_priors
+
 # Models without random effects (fix batch 17, audit A5a-F5, F6, F7, F8):
 # sigma integrated out of Gaussian models, the posterior mode of binomial
 # and Poisson models (separated data included), and the priors of NB theta

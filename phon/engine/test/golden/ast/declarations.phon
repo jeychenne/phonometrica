@@ -1,7 +1,7 @@
 # Declarations, modifiers, and assignment forms.
 var x = 1
-var threshold as Float = 0.025
-const SR as Integer = 16000
+var threshold = 0.025
+const SR = 16000
 local var cache = {}
 global var session_dir = ""
 x = 1

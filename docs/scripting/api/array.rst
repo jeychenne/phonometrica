@@ -67,4 +67,4 @@ Return the smallest or the largest value. Missing values (``nan``) are ignored.
 Replaces all the values with 0.
 
 The following functions apply to each value, and return a new array: ``abs``, ``sqrt``, ``exp``, ``log``, ``sin``, ``cos``, ``floor``, ``ceil`` and the :ref:`conversions of frequencies <sound-type>`, such as ``hertz_to_bark``. Functions such as ``mean``, ``std``,
-``median`` and ``quantile`` are described in :ref:`statistics-type`.
+``median`` and ``quantile`` are described in :ref:`statistics-type`. Not all of them ignore missing values.

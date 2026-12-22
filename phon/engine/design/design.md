@@ -364,17 +364,18 @@ modifier for module-private and `global` for isolate-global (top level only).
 `local` also applies to top-level `function` and `class`. Assignment never
 declares (§11).
 
-Type annotations use `as` and are optional everywhere; an unannotated name is
-`Object`. `as` is **declarative only** — it never appears as an expression
+Type annotations use `as` and are always optional. They exist on the parameters and
+the result of a function and on the fields of a class, where they are always checked;
+an unannotated one is `Object`. A variable or a constant has no type (a parse error). `as` is **declarative only** — it never appears as an expression
 operator (conversion is `cast … as`, §7; type testing is `is`).
 
 ```
 function analyze(s as Sound)
-    var threshold as Float = 0.025   # function local (register)
+    var threshold = 0.025            # function local (register)
     ...
 end
 
-const SR as Integer = 16000          # module binding, public
+const SR = 16000                     # module binding, public
 local var cache = {}                 # module binding, private
 global var session_dir = ""          # isolate-global
 ```

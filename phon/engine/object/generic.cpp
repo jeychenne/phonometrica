@@ -4,6 +4,7 @@
 #include <phon/engine/object/generic.hpp>
 
 #include <phon/engine/core/cell.hpp>    // retain/release for cell-valued constants
+#include <phon/engine/vm/proto.hpp>
 #include <phon/engine/vm/function.hpp> // deref() reads through a first-class reference argument
 
 #include <atomic>
@@ -134,7 +135,7 @@ PHON_FORCE_INLINE uint32_t dispatch_class(Value a) noexcept
 // Full resolution: index of the most-specific applicable method, or -1. A variadic
 // method applies when argc ≥ its fixed count and every trailing argument subtypes
 // the element type (design §6); ref-ness is uniform (§4) and plays no part.
-int32_t full_resolve(GenericFunction *g, const uint32_t *arg_class, int argc)
+int32_t strict_resolve(GenericFunction *g, const uint32_t *arg_class, int argc)
 {
 	SmallVector<int32_t, 8> applicable;
 	for (intptr_t mi = 0; mi < g->methods.size(); ++mi)
@@ -174,6 +175,119 @@ int32_t full_resolve(GenericFunction *g, const uint32_t *arg_class, int argc)
 		if (more_specific_at(g->methods[applicable[k]], g->methods[best], argc))
 			best = applicable[k];
 	return best;
+}
+
+// Whether null can be passed where the method declares a type.
+enum class NullFit
+{
+	Yes,
+	No,
+	Native, // the type matches, but the C++ function needs a value
+};
+
+NullFit null_fit(const Method &m, int i)
+{
+	if (is_a(get_class(CID_NULL), eff_type(m, i)))
+		return NullFit::Yes; // no declared type (Object)
+	auto p = reinterpret_cast<uintptr_t>(m.code);
+	if (p < 4096 || (p & (alignof(void *) - 1)) != 0)
+		return NullFit::Native; // the tag of a unit test, not a cell
+	Value code = Value::make_cell(reinterpret_cast<Cell *>(m.code));
+	if (!is_closure(code))
+		return NullFit::Native;
+	if (i == 0 && reinterpret_cast<ClosureCell *>(m.code)->proto->is_method)
+		return NullFit::No; // `this`
+	return NullFit::Yes;
+}
+
+// Resolution of a call with a null argument (see `resolve`). Returns the index of the
+// method, or -1 with the reason in `why`.
+int32_t null_resolve(GenericFunction *g, const uint32_t *arg_class, int argc, NullFailure &why, int &position)
+{
+	why = NullFailure::None;
+	SmallVector<int32_t, 8> applicable;
+	for (intptr_t mi = 0; mi < g->methods.size(); ++mi)
+	{
+		const Method &m = g->methods[mi];
+		if (!applicable_at(m, argc))
+			continue;
+		bool ok = true;
+		for (int i = 0; ok && i < argc; ++i)
+			ok = arg_class[i] == CID_NULL ? null_fit(m, i) != NullFit::No
+			                              : is_a(get_class(arg_class[i]), eff_type(m, i));
+		if (ok)
+			applicable.push_back(static_cast<int32_t>(mi));
+	}
+	if (applicable.empty())
+		return -1;
+
+	// The versions that are the most specific for the other arguments.
+	SmallVector<int32_t, 8> best;
+	for (intptr_t i = 0; i < applicable.size(); ++i)
+	{
+		const Method &m = g->methods[applicable[i]];
+		bool ok = true;
+		for (intptr_t k = 0; ok && k < applicable.size(); ++k)
+			for (int j = 0; ok && j < argc; ++j)
+				ok = arg_class[j] == CID_NULL || is_a(eff_type(m, j), eff_type(g->methods[applicable[k]], j));
+		if (ok)
+			best.push_back(applicable[i]);
+	}
+
+	// Among them, the one without a type where the argument is null. The types may also be
+	// the same: a fixed parameter is then preferred to a variadic one, as in any call.
+	int32_t winner = -1;
+	for (intptr_t i = 0; i < best.size(); ++i)
+	{
+		const Method &m = g->methods[best[i]];
+		bool ok = true;
+		for (int j = 0; ok && j < argc; ++j)
+		{
+			if (arg_class[j] != CID_NULL)
+				continue;
+			const Class *t = eff_type(m, j);
+			for (intptr_t k = 0; ok && t->id != CID_OBJECT && k < best.size(); ++k)
+				ok = eff_type(g->methods[best[k]], j) == t;
+		}
+		if (ok && (winner < 0 || more_specific_at(m, g->methods[winner], argc)))
+			winner = best[i];
+	}
+
+	auto native_position = [&](int32_t mi) {
+		for (int j = 0; j < argc; ++j)
+			if (arg_class[j] == CID_NULL && null_fit(g->methods[mi], j) == NullFit::Native)
+				return j;
+		return -1;
+	};
+	if (winner >= 0 && native_position(winner) < 0)
+		return winner;
+
+	// A native function cannot take null here, or the choice is open: a version that declares
+	// no type for the null argument may still accept the call.
+	int32_t strict = strict_resolve(g, arg_class, argc);
+	if (strict >= 0)
+		return strict;
+	why = NullFailure::Ambiguous;
+	const SmallVector<int32_t, 8> &blamed = best.empty() ? applicable : best;
+	for (intptr_t i = 0; i < blamed.size() && why == NullFailure::Ambiguous; ++i)
+		if (int j = native_position(blamed[i]); j >= 0)
+		{
+			why = NullFailure::NotNull;
+			position = j;
+		}
+	return -1;
+}
+
+int32_t full_resolve(GenericFunction *g, const uint32_t *arg_class, int argc)
+{
+	for (int i = 0; i < argc; ++i)
+		if (arg_class[i] == CID_NULL)
+		{
+			NullFailure why;
+			int position = 0;
+			return null_resolve(g, arg_class, argc, why, position);
+		}
+	return strict_resolve(g, arg_class, argc);
 }
 
 } // namespace
@@ -442,6 +556,21 @@ Method *resolve(GenericFunction *g, const Value *args, int argc)
 	// full_resolve only reads the stable method set, so concurrent callers are safe.
 	int32_t idx = full_resolve(g, arg_class.data(), argc);
 	return idx < 0 ? nullptr : &g->methods[idx];
+}
+
+NullFailure explain_null_failure(GenericFunction *g, const Value *args, int argc, int *position)
+{
+	SmallVector<uint32_t, 8> arg_class;
+	bool has_null = false;
+	for (int i = 0; i < argc; ++i)
+	{
+		arg_class.push_back(dispatch_class(args[i]));
+		has_null = has_null || arg_class[i] == CID_NULL;
+	}
+	NullFailure why = NullFailure::None;
+	if (has_null)
+		null_resolve(g, arg_class.data(), argc, why, *position);
+	return why;
 }
 
 // --- global value constants (bare-name builtin bindings like PI/E) ------------

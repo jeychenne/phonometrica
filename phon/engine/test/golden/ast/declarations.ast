@@ -1,9 +1,9 @@
 Module
   Var x
     Int 1
-  Var threshold as Float
+  Var threshold
     Float 0.025
-  Const SR as Integer
+  Const SR
     Int 16000
   Var local cache
     Table

@@ -141,7 +141,7 @@ Read and modify the current folder, from which relative paths start. The functio
 .. function:: get_temp_directory()
               get_temp_name()
 
-Return the folder for temporary files, or the path of a new temporary file.
+Return the folder for temporary files, or the path of a file in this folder that does not exist yet. ``get_temp_name`` only provides the path: the file itself is neither created nor reserved, and is not deleted at the end of the script.
 
 ------------
 
@@ -161,7 +161,7 @@ Other programs
 
 .. function:: run_process(program as String, args as List [, options as Table])
 
-Runs another program, such as R or Praat, and waits until it ends. The result is a ``Table`` with the keys ``status`` (0 if there was no error), ``output`` (the text displayed by the program) and ``error`` (its error messages).
+Runs another program, such as R or Praat, and waits until it ends. The program must be installed on the computer. The function is also available in a script that is executed from the command line with ``phonometrica -r``. The result is a ``Table`` with the keys ``status`` (0 if there was no error), ``output`` (the text displayed by the program) and ``error`` (its error messages).
 
 .. list-table::
    :header-rows: 1

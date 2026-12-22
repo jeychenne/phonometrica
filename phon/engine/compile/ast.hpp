@@ -362,13 +362,13 @@ struct StatementList final : Ast
 // multiple declaration — the only multi-binding form is `for k, v in`.)
 struct Declaration final : Ast
 {
-	Declaration(int line, int col, Symbol name, AutoAst type, AutoAst init,
+	Declaration(int line, int col, Symbol name, AutoAst init,
 	            bool is_const, DeclModifier modifier)
-	    : Ast(KIND, line, col), name(name), type(std::move(type)), init(std::move(init)),
+	    : Ast(KIND, line, col), name(name), init(std::move(init)),
 	      is_const(is_const), modifier(modifier) {}
 	PHON_AST_NODE(Declaration, Declaration)
 	Symbol name;
-	AutoAst type, init;
+	AutoAst init;
 	bool is_const;
 	DeclModifier modifier;
 };

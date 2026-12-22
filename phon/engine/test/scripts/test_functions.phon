@@ -129,4 +129,10 @@ assert(text == "<3>", "multi-line function in an interpolation")
 assert(apply_twice(function(x) return x * 3 end, 2) == 18, "single-line function as an argument")
 assert(apply_twice(function(x) var y = x; return y * 3 end, 2) == 18, "single-line function with a semicolon")
 
+# --- print accepts any number of values -----------------------------------------------------------------------------
+
+print()
+print(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12)
+print([1, 2, 3]..., 4)
+
 print("function tests passed")

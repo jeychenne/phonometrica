@@ -22,11 +22,13 @@ A variable is created with the keyword ``var``, and its value can then be change
 A name may contain letters, digits and the symbol ``_``, but cannot start with a digit. Uppercase and lowercase letters are different. If you use a variable that was not created, for example because of a typo, the script is not executed and an error
 indicates the line. Likewise, an assignment such as ``n = 10`` does not create a variable in a script, and is an error if ``n`` does not exist. The console is the only exception: there, an assignment creates the variable, which is convenient to try something out.
 
-Use ``const`` instead of ``var`` if the value must not change:
+Use ``const`` instead of ``var`` if the name must always designate the same value:
 
 .. code:: phon
 
     const MAX_FORMANT = 5500
+
+Assigning another value to a constant is an error, and so is passing it to a function that modifies its argument, such as ``append``. On the other hand, the items of a list or of a table that is stored in a constant can still be modified one at a time, as in ``VOWELS[1] = "e"``.
 
 A statement usually fits on one line. It can only continue on the next line inside brackets or parentheses, or after an operator. The body of a :ref:`function <page-functions>` follows the usual rule, even if the function is written inside parentheses.
 
@@ -49,7 +51,7 @@ The operators ``/`` and ``^`` always give a ``Float``, even if both numbers are 
 
 ``^`` has the highest priority, followed by ``*``, ``/``, ``div`` and ``mod``, then by ``+`` and ``-``. The minus sign of a negative number has a lower priority than ``^``, so that ``-2 ^ 2`` is -4. Use parentheses to change the order, as in ``(3 + 5) * 10``. The other operators come after the arithmetic ones, in the following order: ``&``, the comparisons (``==``, ``<``, …), ``not``, ``and`` and finally ``or``. For example, ``"n = " & n + 1`` adds 1 before joining the texts.
 
-A measurement that failed, such as the pitch of a voiceless sound, is represented by the special value ``nan`` ("not a number").
+A measurement that failed, such as the pitch of a voiceless sound, is represented by the special value ``nan`` ("not a number"). This is the way in which the value is displayed, and not a name that can be used in a script: ``0 / 0`` gives this value, and ``x != x`` is only true if ``x`` is ``nan``.
 
 Text
 ----
@@ -189,6 +191,8 @@ The operator ``is`` tests the type of a value:
     print(12 is Object)           # true: every value is an Object
 
 The types form a hierarchy, whose root is ``Object`` (see :ref:`type-hierarchy`). A type is itself a value, which can be displayed or stored in a variable: ``print(String)`` displays *String*, and after ``var t = Integer``, ``12 is t`` is true. If the name after ``is`` does not refer to a type, the test raises an error. Avoid giving a variable or a parameter the name of a type, which would then refer to the variable.
+
+The operator ``cast`` checks the type of a value: ``cast x as Number`` is ``x`` itself if it is a number, and causes an error otherwise, ``null`` included. It does not convert anything. To convert a value, use ``to_int``, ``to_float`` or ``to_string``.
 
 A set keeps one copy of each value. Since ``{}`` is an empty table, an empty set is created with ``Set()``, and ``Set(list)`` makes a set from the items of a list:
 

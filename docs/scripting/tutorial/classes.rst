@@ -26,7 +26,9 @@ The information that a class contains is stored in its *fields*. The following c
 
 An instance only has the fields declared by its class: ``v.duration = 0.1`` causes the error *'Vowel' has no field 'duration'*. Unlike a table, an instance therefore cannot lose a field or gain one by mistake. ``print(v)`` displays ``<Vowel>``, unless the class defines the method ``to_string`` (see below).
 
-You can indicate the type of a field, as in ``field f1 as Number = 0``. The field then only accepts values of this type (or of a type based on it) and ``null``: ``v.f1 = "high"`` causes the error *field 'f1' of 'Vowel' expects Number, not String*. The rule also applies to a function that modifies the field through a parameter declared with ``ref`` (see :doc:`values_references`). As for parameters, prefer ``Number`` to ``Float`` for a field that may receive an integer.
+You can indicate the type of a field, as in ``field f1 as Number = 0``. The field then only accepts values of this type (or of a type based on it) and ``null``: ``v.f1 = "high"`` causes the error *field 'f1' of 'Vowel' expects Number, not String*. The rule also applies to a function that modifies the field through a parameter declared with ``ref`` (see :doc:`values_references`). As for parameters, types are optional, and ``Number`` is preferable to ``Float`` for a field that may receive an integer.
+
+A field that only concerns the internal functioning of the class can be declared with ``local field``. Such a field is *private*: it can only be read and modified through ``this``, in the methods of the class, which are presented below. Anywhere else, ``v.cache`` would cause the error *field 'cache' of 'Vowel' is private*.
 
 Functions and methods
 ---------------------
@@ -93,6 +95,8 @@ To provide the values of the fields when you create an instance, define the meth
     print(distance(v, Vowel("e", 400, 2050)))
 
 ``Vowel()`` without arguments then causes the error *cannot create a 'Vowel' without arguments*, unless you add a second method ``init`` without parameters. When ``init`` starts, the fields already have their default values. ``init`` cannot return a value, since the result of ``Vowel(...)`` is always the new instance; ``return`` alone leaves ``init`` early.
+
+Like any function, ``init`` can have :ref:`options <named_arguments>`, which are given by name when the instance is created. With ``method init(label as String, speaker as String = null)``, for example, both ``Vowel("i")`` and ``Vowel("i", speaker = "s03")`` are possible.
 
 The method ``to_string`` returns the text that represents the instance. Without it, an instance is displayed as ``<Vowel>``.
 
@@ -261,7 +265,7 @@ A class can be based on another one with the keyword ``is``. It then has all its
     c.label = "b"
     print(c is Segment)                # true
 
-A class has at most one base class. It inherits the methods of its base class, which it can define again; a method defined again replaces the one of the base class, which cannot be called from it. It can also declare a field of its base class again, to give it another default value. A class declared without ``is`` is based on ``Object``, the type from which all the others derive, directly or indirectly: every value, ``null`` included, is an ``Object``. The types of the language and of the application form a hierarchy of the same kind. For example, ``Integer`` and ``Float`` are based on ``Real``, which is itself based on ``Number``, and ``Annotation`` and ``Sound`` are both based on ``Document``:
+A class has at most one base class. It inherits the methods of its base class, ``init`` included, which it can define again; a method defined again replaces the one of the base class, which cannot be called from it. It can also declare a field of its base class again, to give it another default value. A class declared without ``is`` is based on ``Object``, the type from which all the others derive, directly or indirectly: every value, ``null`` included, is an ``Object``. The types of the language and of the application form a hierarchy of the same kind. For example, ``Integer`` and ``Float`` are based on ``Real``, which is itself based on ``Number``, and ``Annotation`` and ``Sound`` are both based on ``Document``:
 
 .. code:: phon
 

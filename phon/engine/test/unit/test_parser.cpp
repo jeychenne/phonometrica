@@ -46,20 +46,17 @@ bool sym_is(Symbol s, const char *name) { return symbol_name(s) == name; }
 
 TEST_CASE("parser: variable declarations with modifiers")
 {
-	auto m = parse("var x = 1\nconst SR as Integer = 16000\nlocal var cache = {}\nglobal var g = 0");
+	auto m = parse("var x = 1\nconst SR = 16000\nlocal var cache = {}\nglobal var g = 0");
 	auto *d0 = stmt(m, 0)->as<Declaration>();
 	REQUIRE(d0 != nullptr);
 	CHECK(sym_is(d0->name, "x"));
 	CHECK(!d0->is_const);
 	CHECK(d0->modifier == DeclModifier::None);
-	CHECK(d0->type == nullptr);
 	CHECK(d0->init->is<IntegerLiteral>());
 
 	auto *d1 = stmt(m, 1)->as<Declaration>();
 	CHECK(d1->is_const);
 	CHECK(sym_is(d1->name, "SR"));
-	REQUIRE(d1->type != nullptr);
-	CHECK(sym_is(d1->type->as<Variable>()->name, "Integer"));
 
 	CHECK(stmt(m, 2)->as<Declaration>()->modifier == DeclModifier::Local);
 	CHECK(stmt(m, 2)->as<Declaration>()->init->is<TableLiteral>());
@@ -585,10 +582,6 @@ TEST_CASE("parser: a condition may be a `var` declaration")
 	REQUIRE(wh != nullptr);
 	CHECK(sym_is(wh->cond->as<Declaration>()->name, "line"));
 
-	// An `as` annotation rides along, exactly as on a statement declaration.
-	auto m4 = parse("if var m as Match = f() then\nend");
-	CHECK(stmt(m4, 0)->as<IfStatement>()->conds[0]->as<Declaration>()->type != nullptr);
-
 	// A plain expression condition is untouched.
 	auto m5 = parse("if x < 10 then\nend");
 	CHECK(stmt(m5, 0)->as<IfStatement>()->conds[0]->is<BinaryExpression>());
@@ -619,4 +612,25 @@ TEST_CASE("parser: only `var` may declare in a condition")
 	// The declaration exists to bind the tested value, so it needs an initializer.
 	bad("if var m then\nend", 1, 3);
 	bad("while var m do\nend", 1, 6);
+}
+
+TEST_CASE("parser: a variable cannot have a type, and an option is given once")
+{
+	auto message = [](const char *code) -> std::string {
+		try
+		{
+			parse(code);
+		}
+		catch (const SyntaxError &e)
+		{
+			return e.what();
+		}
+		return std::string();
+	};
+	const char *no_type = "a variable or a constant has no type";
+	CHECK(message("var n as Integer = 1").find(no_type) != std::string::npos);
+	CHECK(message("const n as Integer = 1").find(no_type) != std::string::npos);
+	CHECK(message("if var n as Integer = f() then\nend").find(no_type) != std::string::npos);
+	CHECK(message("f(1, a = 1, b = 2, a = 3)").find("the option 'a' is given twice") != std::string::npos);
+	CHECK(message("f(1, a = g(a = 1), b = 2)").empty());
 }

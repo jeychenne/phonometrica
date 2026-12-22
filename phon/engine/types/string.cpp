@@ -1135,6 +1135,8 @@ String String::convert(intptr_t n)
 
 String String::convert(double x)
 {
+	if (x != x)
+		return String("nan"); // printf may write "-nan", or "-nan(ind)" on Windows
 	char buf[32];
 	// Shortest representation that round-trips cleanly for typical values.
 	int len = std::snprintf(buf, sizeof(buf), "%.15g", x);

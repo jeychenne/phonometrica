@@ -289,8 +289,6 @@ public:
 		else if (n->modifier == DeclModifier::Global)
 			h += "global ";
 		h += sym(n->name);
-		if (n->type)
-			h += " as " + render_type(n->type.get());
 		emit(h);
 		if (n->init)
 			child(n->init.get());

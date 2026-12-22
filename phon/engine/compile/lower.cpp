@@ -131,6 +131,8 @@ struct FuncState
 	// constructor's new instance; the instance `x[i] = v` writes back), so `return`
 	// takes no value. `method_name` names the method in the diagnostic.
 	bool returns_this = false;
+	// The declared type of the result, checked by every `return` that gives a value (Object: none).
+	TypeRef result_type{TypeRef::Concrete, CID_OBJECT};
 	Symbol method_name = NO_SYMBOL;
 };
 
@@ -469,6 +471,13 @@ private:
 	// Record the typed parameters of a function that is called without dispatch (local, nested or anonymous), so
 	// that its calls check them.
 	void add_param_checks(FunctionDefinition *f, Proto &child);
+	static bool is_object(const TypeRef &t) { return t.kind == TypeRef::Concrete && t.value == CID_OBJECT; }
+	// Load the class that `t` stands for into register `r`.
+	void emit_class(const TypeRef &t, int r, Ast *node);
+	// Load the keyword options of a call, as (Symbol, value) pairs, after its arguments. Returns their number.
+	int emit_options(CallExpression *c);
+	// Add the arguments of a call to the List in `listreg`, with the items of those written `xs...`.
+	void emit_splat_arguments(CallExpression *c, int listreg);
 
 	// --- statement compilation ---
 	void compile_stmt(Ast *node);
@@ -1309,11 +1318,6 @@ void Lowerer::compile_call(CallExpression *c, int dest)
 			construct(module_lookup(v->name), nullptr, c, dest);
 			return;
 		}
-		if (Class *bc = class_by_name(v->name); bc && is_a(bc, error_class()))
-		{
-			construct(-1, bc, c, dest);
-			return;
-		}
 		// A class imported bare via `for`: construct it against its own module's slot. We
 		// have no ClassDeclaration for it (it lives in another module), but construction
 		// no longer needs one — field defaults run through the class's own `@defaults`
@@ -1332,6 +1336,11 @@ void Lowerer::compile_call(CallExpression *c, int dest)
 				construct(slot, nullptr, c, dest);
 				return;
 			}
+		}
+		if (Class *bc = class_by_name(v->name); bc && is_a(bc, error_class()) && resolve(v->name).kind == NameKind::ClassObject)
+		{
+			construct(-1, bc, c, dest);
+			return;
 		}
 	}
 	// Qualified construction `M.C(args)`: same, against C's slot in M's namespace.
@@ -1417,25 +1426,10 @@ void Lowerer::compile_call(CallExpression *c, int dest)
 		// the inline cache (design §6). Ref promotion and keyword options are not
 		// supported on a splat call in M6 (see DEVIATIONS).
 		if (!c->options.empty())
-			error(c, "[Compile error] a splat call cannot also pass keyword options (M6)");
+			error(c, "[Compile error] a call cannot use both '...' and keyword options");
 		int listreg = reg_alloc(c); // == base + 1; CALLD reads the positional List here
 		emit_ABC(Opcode::NEWLIST, listreg, 0, 0, ln(c));
-		for (auto &arg : c->args)
-		{
-			int save2 = fs->free_reg;
-			int tmp = reg_alloc(arg.get());
-			if (auto *sp = arg->as<SplatExpression>())
-			{
-				expr_to(sp->expr.get(), tmp);
-				emit_ABC(Opcode::LISTEXTEND, listreg, tmp, 0, ln(arg.get()));
-			}
-			else
-			{
-				expr_to(arg.get(), tmp);
-				emit_ABC(Opcode::LISTAPPEND, listreg, tmp, 0, ln(arg.get()));
-			}
-			reg_free_to(save2);
-		}
+		emit_splat_arguments(c, listreg);
 		emit_ABC(Opcode::CALLD, base, listreg, 0, ln(c));
 		reg_free_to(save);
 		if (dest != base)
@@ -1463,17 +1457,7 @@ void Lowerer::compile_call(CallExpression *c, int dest)
 		}
 	}
 
-	// Keyword options follow the positional args as (Symbol, value) pairs; they do not
-	// dispatch — the callee matches them into its option slots by name (design §6).
-	int nnamed = static_cast<int>(c->options.size());
-	for (auto &opt : c->options)
-	{
-		auto *na = opt->as<NamedArgument>();
-		int symreg = reg_alloc(na);
-		emit_ABx(Opcode::LOADK, symreg, static_cast<uint32_t>(k_symbol(na->name)), ln(na));
-		int valreg = reg_alloc(na);
-		expr_to(na->value.get(), valreg);
-	}
+	int nnamed = emit_options(c);
 
 	if (generic)
 	{
@@ -1518,6 +1502,7 @@ int Lowerer::compile_function(FunctionDefinition *f, bool dispatched)
 	FuncState *saved = fs;
 	fs = &cfs;
 	cfs.finally_base = static_cast<int>(m_finally_stack.size());
+	cfs.result_type = type_ref(f->return_type.get());
 
 	for (auto &p : f->params)
 		declare_param(p->as<Parameter>());
@@ -2009,6 +1994,41 @@ void Lowerer::emit_inplace(const WbChain &chain, uint32_t line)
 	emit_ABC(Opcode::INPLACE, fs->free_reg, static_cast<int>(chain.size()), 0, line);
 }
 
+void Lowerer::emit_class(const TypeRef &t, int r, Ast *node)
+{
+	if (t.kind == TypeRef::Concrete)
+		emit_ABx(Opcode::LOADK, r, static_cast<uint32_t>(k_class(get_class(t.value))), ln(node));
+	else
+		emit_ABx(Opcode::GETMODULE, r, t.value, ln(node));
+}
+
+void Lowerer::emit_splat_arguments(CallExpression *c, int listreg)
+{
+	for (auto &arg : c->args)
+	{
+		int save = fs->free_reg;
+		int tmp = reg_alloc(arg.get());
+		auto *sp = arg->as<SplatExpression>();
+		expr_to(sp ? sp->expr.get() : arg.get(), tmp);
+		emit_ABC(sp ? Opcode::LISTEXTEND : Opcode::LISTAPPEND, listreg, tmp, 0, ln(arg.get()));
+		reg_free_to(save);
+	}
+}
+
+int Lowerer::emit_options(CallExpression *c)
+{
+	// They do not dispatch: the callee matches them into its option slots by name (design §6).
+	for (auto &opt : c->options)
+	{
+		auto *na = opt->as<NamedArgument>();
+		int symreg = reg_alloc(na);
+		emit_ABx(Opcode::LOADK, symreg, static_cast<uint32_t>(k_symbol(na->name)), ln(na));
+		int valreg = reg_alloc(na);
+		expr_to(na->value.get(), valreg);
+	}
+	return static_cast<int>(c->options.size());
+}
+
 void Lowerer::emit_option_prologue(AstList &params)
 {
 	// Options are declared (and therefore registered) after the fixed params and any
@@ -2031,14 +2051,11 @@ void Lowerer::emit_option_prologue(AstList &params)
 		// The type is resolved as that of any parameter, not as an expression: a parameter
 		// or a variable of the same name does not hide it.
 		TypeRef t = type_ref(param->type.get());
-		if (t.kind != TypeRef::Concrete || t.value != CID_OBJECT)
+		if (!is_object(t))
 		{
 			int save = fs->free_reg;
 			int treg = reg_alloc(param);
-			if (t.kind == TypeRef::Concrete)
-				emit_ABx(Opcode::LOADK, treg, static_cast<uint32_t>(k_class(get_class(t.value))), ln(param));
-			else
-				emit_ABx(Opcode::GETMODULE, treg, t.value, ln(param));
+			emit_class(t, treg, param);
 			int k = static_cast<int>(fs->proto.option_names.size()) - 1;
 			if (k > 255)
 				error(param, "[Compile error] too many options");
@@ -2662,6 +2679,13 @@ void Lowerer::compile_return(ReturnStatement *s)
 		int t = reg_alloc(s);
 		expr_to(s->expr.get(), t); // keep `t` live across the finallys (regs above it)
 		emit_finally_unwind(fs->finally_base);
+		if (!is_object(fs->result_type))
+		{
+			// After the `finally` blocks: the error is that of the function, not of its `try`.
+			int treg = reg_alloc(s);
+			emit_class(fs->result_type, treg, s);
+			emit_ABC(Opcode::CHKRET, t, treg, 0, ln(s));
+		}
 		emit_ABC(Opcode::RET, t, 1, 0, ln(s));
 		reg_free_to(save);
 	}
@@ -2804,12 +2828,8 @@ TypeRef Lowerer::type_ref(Ast *type_node)
 	}
 	if (auto *v = type_node->as<Variable>())
 	{
-		if (Class *c = class_by_name(v->name)) // builtins only
-		{
-			t.kind = TypeRef::Concrete;
-			t.value = c->id;
-			return t;
-		}
+		// A class of the script takes precedence over a builtin class of the same name, as in an expression: a builtin
+		// class added in a later version must not change the meaning of a script.
 		if (m_module_classes.find(v->name.id) != m_module_classes.end())
 		{
 			t.kind = TypeRef::ModuleSlot;
@@ -2828,6 +2848,12 @@ TypeRef Lowerer::type_ref(Ast *type_node)
 		{
 			t.kind = TypeRef::ModuleSlot;
 			t.value = static_cast<uint32_t>(slot);
+			return t;
+		}
+		if (Class *c = class_by_name(v->name))
+		{
+			t.kind = TypeRef::Concrete;
+			t.value = c->id;
 			return t;
 		}
 		error(type_node, "[Type error] unknown type '" + std::string(symbol_name(v->name)) + "'");
@@ -2858,7 +2884,7 @@ void Lowerer::add_param_checks(FunctionDefinition *f, Proto &child)
 		if (param->default_value)
 			continue; // an option: checked by the prologue (CHKOPT)
 		TypeRef t = type_ref(param->type.get());
-		if (t.kind != TypeRef::Concrete || t.value != CID_OBJECT)
+		if (!is_object(t))
 			child.param_checks.push_back(ParamCheck(param->name, t, pos));
 		++pos;
 	}
@@ -3028,6 +3054,7 @@ int Lowerer::compile_method(FunctionDefinition *m, bool is_init, ClassDeclaratio
 	child->num_params = 1 + num_fixed; // implicit `this` + fixed explicit (vararg/option slots are locals)
 	child->is_vararg = is_vararg;
 	child->ref_mask = compute_ref_mask(m, true);
+	child->is_method = true;
 
 	FuncState cfs(*child, fs, false);
 	FuncState *saved = fs;
@@ -3035,6 +3062,10 @@ int Lowerer::compile_method(FunctionDefinition *m, bool is_init, ClassDeclaratio
 	cfs.finally_base = static_cast<int>(m_finally_stack.size());
 	cfs.returns_this = is_init || m->name == intern("set_item");
 	cfs.method_name = m->name;
+	cfs.result_type = type_ref(m->return_type.get());
+	if (cfs.returns_this && m->return_type)
+		error(m, "[Compile error] '" + std::string(symbol_name(m->name)) + "' does not return a value: it cannot declare "
+		         "the type of its result");
 
 	(void) cls;
 	declare_local(this_symbol(), true, m); // reg 0 = this (const)
@@ -3068,12 +3099,16 @@ int Lowerer::compile_accessor(FieldDeclaration *fd, bool is_setter)
 	auto child = std::make_unique<Proto>();
 	child->name = fd->name;
 	child->num_params = is_setter ? 2 : 1;
+	if (TypeRef t = type_ref(is_setter ? fd->setter_param_type.get() : nullptr); !is_object(t))
+		child->param_checks.push_back(ParamCheck(fd->setter_param, t, 1));
 
 	FuncState cfs(*child, fs, false);
 	FuncState *saved = fs;
 	fs = &cfs;
 	cfs.finally_base = static_cast<int>(m_finally_stack.size());
 
+	if (!is_setter)
+		cfs.result_type = type_ref(fd->type.get());
 	declare_local(this_symbol(), true, fd);
 	if (is_setter)
 		declare_local(fd->setter_param, false, fd);
@@ -3102,8 +3137,10 @@ void Lowerer::compile_class(ClassDeclaration *c)
 	// Private fields reachable via `this` in this class's methods/accessors: its own
 	// `local field`s and (protected-style) those of its in-module base chain.
 	m_local_fields = FlatHashSet<uint32_t>();
+	FlatHashSet<uint32_t> visited;
 	for (ClassDeclaration *k = c; k;)
 	{
+		visited.insert(k->name.id);
 		for (auto &f : k->fields)
 		{
 			auto *fd = f->as<FieldDeclaration>();
@@ -3118,6 +3155,11 @@ void Lowerer::compile_class(ClassDeclaration *c)
 				if (it != m_module_classes.end())
 					next = it->second;
 			}
+		// `class Error is Error`: the base is the builtin class (see below).
+		if (next == c && k != c)
+			error(c->parent.get(), "[Type error] class '" + std::string(symbol_name(c->name)) + "' cannot be based on itself");
+		if (next && visited.contains(next->name.id))
+			next = nullptr; // a loop among the base classes, reported when they are compiled
 		k = next;
 	}
 
@@ -3126,6 +3168,14 @@ void Lowerer::compile_class(ClassDeclaration *c)
 	cd.name = c->name;
 	cd.is_ref = c->is_ref;
 	cd.base = c->parent ? type_ref(c->parent.get()) : TypeRef{TypeRef::Concrete, CID_OBJECT};
+	if (auto *pv = c->parent ? c->parent->as<Variable>() : nullptr; pv && pv->name == c->name)
+	{
+		// `class Error is Error`: the name can only refer to the builtin class here.
+		Class *builtin = class_by_name(c->name);
+		if (!builtin)
+			error(c->parent.get(), "[Type error] class '" + std::string(symbol_name(c->name)) + "' cannot be based on itself");
+		cd.base = TypeRef{TypeRef::Concrete, builtin->id};
+	}
 	// A builtin class other than Object and Error cannot be a base: its instances are not built from fields (a
 	// number, a list, a sound held in C++), so a subclass would yield an object that `is` the base but has none of
 	// its content, and every function on the base would fail on it.
@@ -3177,13 +3227,15 @@ void Lowerer::compile_class(ClassDeclaration *c)
 		reg_free_to(r);
 	}
 
-	// Synthesize a default constructor `init()` if none was written, so every class
-	// applies its field defaults and is constructible with no arguments.
+	// Synthesize a default constructor `init()` if none was written, so that the class is
+	// constructible with no arguments. DEFMETHOD leaves it out if the base class already
+	// accepts a construction without arguments, which is then inherited.
 	if (!has_init)
 	{
 		auto child = std::make_unique<Proto>();
 		child->name = init_name;
 		child->num_params = 1; // this
+		child->is_method = true;
 		FuncState cfs(*child, fs, false);
 		FuncState *saved = fs;
 		fs = &cfs;
@@ -3197,6 +3249,7 @@ void Lowerer::compile_class(ClassDeclaration *c)
 
 		MethodDef md;
 		md.name = init_name;
+		md.default_init = true;
 		md.sig.push_back(self);
 		int mdidx = static_cast<int>(fs->proto.method_defs.size());
 		fs->proto.method_defs.push_back(std::move(md));
@@ -3320,11 +3373,11 @@ void Lowerer::bind_imported_name(Ast *s, LoadedModule *m, Symbol modname, Symbol
 
 void Lowerer::construct(int class_slot, Class *builtin, CallExpression *call, int dest)
 {
-	if (!call->options.empty())
-		error(call, "[Compile error] named constructor options arrive later in M5");
+	bool has_splat = false;
 	for (auto &a : call->args)
-		if (a->is<SplatExpression>() || a->is<RefExpression>())
-			error(a.get(), "[Compile error] ref/splat arguments arrive later in M5");
+		has_splat = has_splat || a->is<SplatExpression>();
+	if (has_splat && !call->options.empty())
+		error(call, "[Compile error] a call cannot use both '...' and keyword options");
 
 	// NEW a fresh instance directly into the init call's `this` slot, apply the full
 	// (base→derived) field defaults via INITDEFAULTS, then dispatch init(this, args...).
@@ -3347,6 +3400,21 @@ void Lowerer::construct(int class_slot, Class *builtin, CallExpression *call, in
 	if (!builtin)
 		emit_ABC(Opcode::INITDEFAULTS, thisreg, 0, 0, ln(call));
 	int nargs = static_cast<int>(call->args.size());
+	if (has_splat)
+	{
+		// The number of arguments is only known at runtime: they are gathered in a List, the instance first.
+		int instance = reg_alloc(call);
+		emit_ABC(Opcode::MOVE, instance, thisreg, 0, ln(call));
+		emit_ABC(Opcode::NEWLIST, thisreg, 0, 0, ln(call));
+		emit_ABC(Opcode::LISTAPPEND, thisreg, instance, 0, ln(call));
+		emit_ABC(Opcode::LOADNULL, instance, 0, 0, ln(call));
+		emit_splat_arguments(call, thisreg);
+		emit_ABC(Opcode::CALLD, base, thisreg, 0, ln(call));
+		reg_free_to(save);
+		if (dest != base)
+			emit_ABC(Opcode::MOVE, dest, base, 0, ln(call));
+		return;
+	}
 	for (auto &a : call->args)
 	{
 		int r = reg_alloc(a.get());
@@ -3355,7 +3423,8 @@ void Lowerer::construct(int class_slot, Class *builtin, CallExpression *call, in
 		else // `init` may have `ref` parameters: known at runtime, from the class of the instance
 			emit_maybe_promote_arg(a.get(), r, base);
 	}
-	emit_ABC(Opcode::CALLG, base, nargs + 1, 0, ln(call));
+	int nnamed = emit_options(call);
+	emit_ABC(Opcode::CALLG, base, nargs + 1, nnamed, ln(call));
 	emit(encode_Ax(Opcode::EXTRA_ARG, static_cast<uint32_t>(P().num_ic++)), ln(call));
 	reg_free_to(save);
 	if (dest != base)
