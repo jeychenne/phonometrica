@@ -720,10 +720,13 @@ if(WITH_GUI)
     endif()
 
     # ---------------------------------------------------------------------------------
-    # Silero VAD model for the Transcribe dialog's optional "skip silences" mode.
-    # Deployed like the docs: next to the binary (build tree / Windows, picked up by
-    # Inno Setup), into Contents/Resources on macOS, and <prefix>/share on Linux.
-    # TranscribeDialog::findVadModel() searches the same places.
+    # Silero VAD model for speech/pause detection (Transcribe dialog, pause detection,
+    # find_silences() and transcribe() in scripts). Deployed like the docs: next to the
+    # binary in the build tree, into Contents/Resources on macOS, and <prefix>/share on
+    # Linux. The Windows installer does not use the build tree: setup.iss takes the model
+    # from the source directory. SpeechDetector::default_vad_model() (speech_tools.cpp)
+    # searches the same places. Keep PHON_VAD_MODEL_FILE in sync with VAD_MODEL_FILE in
+    # speech_tools.cpp and pause_detection_widget.cpp.
     # ---------------------------------------------------------------------------------
     if(WITH_WHISPER)
         set(PHON_VAD_MODEL_FILE "ggml-silero-v6.2.0.bin")

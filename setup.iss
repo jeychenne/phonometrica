@@ -1,5 +1,5 @@
 #define MyAppName          "Phonometrica"
-#define MyAppVersion       "1.0.0"
+#define MyAppVersion       "0.9.12"
 #define MyAppPublisher     "Julien Eychenne & Léa Courdès-Murphy"
 #define MyAppURL           "https://www.phonometrica-ling.org"
 #define MyAppExeName       "phonometrica.exe"
@@ -36,8 +36,18 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
-; The main executable and everything windeployqt placed next to it (Qt DLLs, plugins, platforms/, etc.)
-Source: "{#BuildDir}\*";      DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+; The main executable and everything windeployqt placed next to it (Qt DLLs, plugins, platforms/, etc.).
+; models is excluded on purpose: the VAD model below is taken from the source tree, so the installer
+; does not depend on the post-build copy having run in the build directory.
+Source: "{#BuildDir}\*";      DestDir: "{app}"; Excludes: "models"; Flags: ignoreversion recursesubdirs createallsubdirs
+
+; Silero VAD model for speech/pause detection (Transcribe dialog, pause detection, and the scripts'
+; find_silences() and transcribe()), taken straight from the source tree so that it always matches
+; the repository. SpeechDetector::default_vad_model() (speech_tools.cpp) looks for it in <app>\models.
+; The wildcard keeps the model version out of this file (it already lives in CMakeLists.txt,
+; speech_tools.cpp and pause_detection_widget.cpp): keep only the current ggml-silero-*.bin in the
+; source directory.
+Source: "{#SourceRoot}\phon\third_party\whisper\models\*.bin"; DestDir: "{app}\models"; Flags: ignoreversion
 
 ; License
 Source: "{#SourceRoot}\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
