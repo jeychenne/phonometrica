@@ -67,6 +67,12 @@ else()
     add_definitions(-DPHON_POSIX=1 -DPHON_UNIX=1 -DPHON_WINDOWS=0 -DPHON_MINGW=0)
     if(APPLE)
         add_definitions(-DPHON_MACOS=1 -DPHON_LINUX=0)
+        # Boost from Homebrew, whose folder is not on the default search path of the compiler. SYSTEM: after our own
+        # folders, so that the libraries in phon/third_party come before those of Homebrew.
+        find_path(PHON_BOOST_INCLUDE_DIR boost/math/distributions/normal.hpp PATHS /opt/homebrew/include /usr/local/include)
+        if(PHON_BOOST_INCLUDE_DIR)
+            include_directories(SYSTEM ${PHON_BOOST_INCLUDE_DIR})
+        endif()
     else()
         add_definitions(-DPHON_MACOS=0 -DPHON_LINUX=1)
     endif()

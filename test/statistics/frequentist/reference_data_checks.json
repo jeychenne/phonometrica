@@ -78,8 +78,8 @@
         0.185458043638086
       ]
     },
-    "M2_x_NaN": {
-      "data": "data_checks/M2_x_NaN.csv",
+    "M2_x_nan_mixed": {
+      "data": "data_checks/M2_x_nan_mixed.csv",
       "formula": "y ~ x + g",
       "family": "gaussian",
       "refs": null,
@@ -97,8 +97,8 @@
         0.185458043638086
       ]
     },
-    "M3_y_NaN": {
-      "data": "data_checks/M3_y_NaN.csv",
+    "M3_y_nan_mixed": {
+      "data": "data_checks/M3_y_nan_mixed.csv",
       "formula": "y ~ x + g",
       "family": "gaussian",
       "refs": null,
@@ -192,8 +192,8 @@
         0.185458043638086
       ]
     },
-    "M2_x_na": {
-      "data": "data_checks/M2_x_na.csv",
+    "M2_x_na_lower": {
+      "data": "data_checks/M2_x_na_lower.csv",
       "formula": "y ~ x + g",
       "family": "gaussian",
       "refs": null,
@@ -204,8 +204,8 @@
         "reference level"
       ]
     },
-    "M3_y_na": {
-      "data": "data_checks/M3_y_na.csv",
+    "M3_y_na_lower": {
+      "data": "data_checks/M3_y_na_lower.csv",
       "formula": "y ~ x + g",
       "family": "gaussian",
       "refs": null,
@@ -238,8 +238,8 @@
         "'N/A' (2 rows)"
       ]
     },
-    "M2_x_NAN": {
-      "data": "data_checks/M2_x_NAN.csv",
+    "M2_x_nan_upper": {
+      "data": "data_checks/M2_x_nan_upper.csv",
       "formula": "y ~ x + g",
       "family": "gaussian",
       "refs": null,
@@ -250,8 +250,8 @@
         "in 2 of the rows"
       ]
     },
-    "M3_y_NAN": {
-      "data": "data_checks/M3_y_NAN.csv",
+    "M3_y_nan_upper": {
+      "data": "data_checks/M3_y_nan_upper.csv",
       "formula": "y ~ x + g",
       "family": "gaussian",
       "refs": null,
@@ -376,8 +376,8 @@
         "'-inf' (2 rows)"
       ]
     },
-    "M2_x_Inf": {
-      "data": "data_checks/M2_x_Inf.csv",
+    "M2_x_inf_capital": {
+      "data": "data_checks/M2_x_inf_capital.csv",
       "formula": "y ~ x + g",
       "family": "gaussian",
       "refs": null,
@@ -388,8 +388,8 @@
         "in 2 of the rows"
       ]
     },
-    "M3_y_Inf": {
-      "data": "data_checks/M3_y_Inf.csv",
+    "M3_y_inf_capital": {
+      "data": "data_checks/M3_y_inf_capital.csv",
       "formula": "y ~ x + g",
       "family": "gaussian",
       "refs": null,

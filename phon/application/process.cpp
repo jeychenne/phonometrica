@@ -79,7 +79,7 @@ void initialize_process_natives(Runtime &rt)
 				auto a = args.get(i);
 				String text;
 				if (a.is<String>()) text = a.to<String>();
-				else if (a.is_number() && !a.is_bool()) text = a.is<double>() ? String::format("%.17g", a.to<double>()) : String::convert(a.to<int64_t>());
+				else if (a.is_number() && !a.is_bool()) text = a.is<double>() ? String::format("%.17g", a.to<double>()) : String::convert(intptr_t(a.to<int64_t>()));
 				else throw error("run_process: argument % must be a string or a number", i);
 				arguments << QString::fromUtf8(text.data(), int(text.size()));
 			}

@@ -23,7 +23,7 @@ import stat_assert
 var REF = load_reference(resolve_sibling("reference_data_checks.json"))
 var cases = REF["cases"]
 
-var tags = ["M2_x_NA", "M2_x_nan", "M2_x_NaN", "M2_x_undefined", "M2_x___undefined__", "M2_x_na", "M2_x_N_A", "M2_x_NAN", "M2_x_qmark", "M2_x_dash", "M2_x_null", "M2_x_inf", "M2_x__inf", "M2_x_Inf", "M2_x_1e999", "M3_y_NA", "M3_y_nan", "M3_y_NaN", "M3_y_undefined", "M3_y___undefined__", "M3_y_na", "M3_y_N_A", "M3_y_NAN", "M3_y_qmark", "M3_y_dash", "M3_y_null", "M3_y_inf", "M3_y__inf", "M3_y_Inf", "M3_y_1e999", "M2b_undefined", "M2b___undefined__", "M2b_inf", "M2b_n_a", "M4_decimal_comma", "L4_mixed_codes", "N1_numeric_labels", "N1_numeric_labels_ref", "L1_ref", "L1_ref_missing", "L1_ref_badvar", "L1_ref_numeric", "L6_ref_lost", "O3_offset_only", "O4_text_offset"]
+var tags = ["M2_x_NA", "M2_x_nan", "M2_x_nan_mixed", "M2_x_undefined", "M2_x___undefined__", "M2_x_na_lower", "M2_x_N_A", "M2_x_nan_upper", "M2_x_qmark", "M2_x_dash", "M2_x_null", "M2_x_inf", "M2_x__inf", "M2_x_inf_capital", "M2_x_1e999", "M3_y_NA", "M3_y_nan", "M3_y_nan_mixed", "M3_y_undefined", "M3_y___undefined__", "M3_y_na_lower", "M3_y_N_A", "M3_y_nan_upper", "M3_y_qmark", "M3_y_dash", "M3_y_null", "M3_y_inf", "M3_y__inf", "M3_y_inf_capital", "M3_y_1e999", "M2b_undefined", "M2b___undefined__", "M2b_inf", "M2b_n_a", "M4_decimal_comma", "L4_mixed_codes", "N1_numeric_labels", "N1_numeric_labels_ref", "L1_ref", "L1_ref_missing", "L1_ref_badvar", "L1_ref_numeric", "L6_ref_lost", "O3_offset_only", "O4_text_offset"]
 
 start_section("DATA CHECKS (A2-F5, A2-F8, A2-F11)")
 

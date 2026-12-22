@@ -68,7 +68,9 @@ lev7 <- c("b", "A", "a", "B", "é", "Z", "z")
 g <- rep(c("k", "p", "t"), length.out = n)
 yg <- mk(g)
 for (tok in c("NA", "nan", "NaN", "undefined", "--undefined--", "na", "N/A", "NAN", "?", "-", "null", "inf", "-inf", "Inf", "1e999")) {
-    tag <- switch(tok, "?" = "qmark", "-" = "dash", gsub("[^A-Za-z0-9]", "_", tok))
+    # The tag names a file: tags must not differ only by case, or the files overwrite each other on macOS and Windows.
+    tag <- switch(tok, "?" = "qmark", "-" = "dash", "na" = "na_lower", "NaN" = "nan_mixed", "NAN" = "nan_upper", "Inf" = "inf_capital",
+                  gsub("[^A-Za-z0-9]", "_", tok))
     missing <- tok %in% c("NA", "nan", "NaN", "undefined", "--undefined--")
     nonfinite <- tok %in% c("inf", "-inf", "Inf", "1e999", "NAN")
     dd <- data.frame(y = yg, x = formatC(x, digits = 17, format = "g"), g, stringsAsFactors = FALSE); dd$x[c(4, 30)] <- tok
