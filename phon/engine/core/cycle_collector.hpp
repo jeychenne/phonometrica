@@ -16,9 +16,9 @@
 //
 // Colors live in the Cell header (core/cell.hpp). GREEN cells (acyclic classes)
 // are never buffered. The candidate set is a plain Vector<Cell*> (the header has no
-// room for the intrusive list Phonometrica used), so a candidate whose refcount
-// reaches zero is not freed synchronously — it is parked (`cc_collect_deferred`)
-// and reclaimed at the next MarkRoots.
+// room for the intrusive list Phonometrica used), so the memory of a candidate whose
+// refcount reaches zero is not freed synchronously: the cell is finalized, then parked
+// (`cc_collect_deferred`) and freed at the next MarkRoots.
 
 #ifndef PHON_MEMORY_CYCLE_COLLECTOR_HPP
 #define PHON_MEMORY_CYCLE_COLLECTOR_HPP
@@ -41,8 +41,8 @@ public:
 	// it PURPLE). Idempotent — an already-purple/buffered cell is ignored.
 	void possible_root(Cell *c) noexcept;
 
-	// A buffered candidate's refcount reached zero: park it (BLACK, rc 0) for the
-	// next MarkRoots to free, instead of freeing it under the live candidate buffer.
+	// A buffered candidate's refcount reached zero: finalize it and park it (BLACK, rc 0)
+	// for the next MarkRoots to free, instead of freeing it under the live candidate buffer.
 	void collect_deferred(Cell *c) noexcept;
 
 	// A buffered candidate was reallocated (CoW growth moves a FOREIGN cell): repoint

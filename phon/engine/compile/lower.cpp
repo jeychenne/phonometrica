@@ -200,6 +200,15 @@ private:
 		return r;
 	}
 	void reg_free_to(int n) { fs->free_reg = n; }
+	// The same after taking a reference through `chain`: the registers that hold the containers of the path are cleared
+	// too. A register keeps its value until it is reused, and an old copy of a container shares the references to its
+	// elements, which would look shared once the call is over.
+	void reg_clear_to(int n, const WbChain &chain, uint32_t line)
+	{
+		if (!chain.empty() && fs->free_reg > n)
+			emit_ABC(Opcode::LOADNULL, n, fs->free_reg - n - 1, 0, line);
+		reg_free_to(n);
+	}
 
 	// --- scopes and names ---
 	void enter_block()
@@ -449,6 +458,11 @@ private:
 	// Load argument `arg` into register `r` for an *indirect* call whose callee sits
 	// in register `callee`: the callee's ref-mask is consulted at runtime (§6.2).
 	void emit_maybe_promote_arg(Ast *arg, int r, int callee);
+	// Why `arg` cannot be passed by reference although it has the form of an lvalue (a `const`, a variable of
+	// another module, an element of a slice), or an empty string. An indirect call may still pass its value.
+	std::string unwritable_reason(Ast *arg);
+	// The same for the object of a write (one level of the path; see prepare_path_levels).
+	std::string unwritable_object(Ast *obj);
 	void compile_conditional(ConditionalExpression *c, int dest);
 	int compile_function(FunctionDefinition *f);
 
@@ -1115,11 +1129,8 @@ void Lowerer::emit_promote_arg(Ast *arg, int r)
 	if (auto *v = arg->as<Variable>())
 	{
 		NameRef nr = resolve(v->name);
-		// The callee could rebind a `const` through the reference. `this`, a const
-		// local of every method, is left out: a method may still pass it by reference.
-		if (nr.is_const && v->name != this_symbol())
-			error(arg, "[Name error] cannot pass const '" + std::string(symbol_name(v->name)) +
-			               "' by reference");
+		if (std::string why = unwritable_reason(arg); !why.empty())
+			error(arg, why);
 		switch (nr.kind)
 		{
 		case NameKind::Local:
@@ -1155,7 +1166,7 @@ void Lowerer::emit_promote_arg(Ast *arg, int r)
 		int idxr = expr_any(ix->indices[0].get());
 		emit_ABC(Opcode::PROMOTEINDEX, r, cont, idxr, ln(arg));
 		emit_writeback(chain, ln(arg));
-		reg_free_to(save);
+		reg_clear_to(save, chain, ln(arg));
 		return;
 	}
 	// An object field `o.field`: as above, for a field slot.
@@ -1168,15 +1179,69 @@ void Lowerer::emit_promote_arg(Ast *arg, int r)
 		emit_ABx(Opcode::LOADK, sreg, static_cast<uint32_t>(k_symbol(fa->name)), ln(arg));
 		emit_ABC(Opcode::PROMOTEFIELD, r, obj, sreg, ln(arg));
 		emit_writeback(chain, ln(arg));
-		reg_free_to(save);
+		reg_clear_to(save, chain, ln(arg));
 		return;
 	}
 	error(arg, "[Compile error] a 'ref' parameter requires an lvalue: a variable, a list "
 	           "element, or an object field");
 }
 
+std::string Lowerer::unwritable_object(Ast *obj)
+{
+	if (auto *v = obj->as<Variable>())
+	{
+		// `M.x = v` (or `M.x[i] = v`, a `ref` argument `M.x`): a module's bindings are
+		// read-only to its importers; only the module's own code assigns them.
+		if (m_import_aliases.find(v->name.id) != m_import_aliases.end())
+			return "[Name error] the variables of module '" + std::string(symbol_name(v->name)) +
+			       "' cannot be assigned through the module's name";
+	}
+	else if (auto *ix = obj->as<IndexExpression>())
+	{
+		if (ix->indices.size() != 1)
+			return "[Index error] a multi-dimensional index cannot be the object of an "
+			       "assignment (its elements are numbers, not containers)";
+		if (ix->indices[0]->is<SliceExpression>())
+			return "[Index error] a slice cannot be the object of an assignment";
+	}
+	return std::string();
+}
+
+std::string Lowerer::unwritable_reason(Ast *arg)
+{
+	if (auto *v = arg->as<Variable>())
+	{
+		// The callee could rebind a `const` through the reference. `this`, a const
+		// local of every method, is left out: a method may still pass it by reference.
+		if (v->name != this_symbol() && resolve(v->name).is_const)
+			return "[Name error] cannot pass const '" + std::string(symbol_name(v->name)) + "' by reference";
+		return std::string();
+	}
+	// `c[i]` or `o.field`: every level of the path to the container must be writable.
+	for (Ast *obj = arg;;)
+	{
+		if (auto *ix = obj->as<IndexExpression>())
+			obj = ix->object.get();
+		else if (auto *fa = obj->as<FieldAccess>())
+			obj = fa->object.get();
+		else
+			return std::string();
+		if (std::string why = unwritable_object(obj); !why.empty())
+			return why;
+	}
+}
+
 void Lowerer::emit_maybe_promote_arg(Ast *arg, int r, int callee)
 {
+	// A constant, or a variable of another module, can be passed by value but not by reference. Which of the two this
+	// call does is only known at runtime, so the error is raised there, if the callee marks the position `ref`.
+	if (std::string why = unwritable_reason(arg); !why.empty())
+	{
+		emit_ABx(Opcode::LOADK, r, static_cast<uint32_t>(k_string(String(why))), ln(arg));
+		emit_ABC(Opcode::NOREF, r, 0, callee, ln(arg));
+		expr_to(arg, r);
+		return;
+	}
 	// The callee is only known at runtime, so we cannot decide promotion now. A local
 	// variable is a promotable lvalue: MAYBEPROMOTE forwards/boxes it iff the callee
 	// marks the position `ref`. Any other argument is computed, then MAYBEBOX gives it
@@ -1768,13 +1833,10 @@ void Lowerer::prepare_path_levels(Ast *obj, WritePath &path)
 		}
 		error(obj, "[Name error] 'this' is only valid inside a method");
 	}
+	if (std::string why = unwritable_object(obj); !why.empty())
+		error(obj, why);
 	if (auto *ov = obj->as<Variable>())
 	{
-		// `M.x = v` (or `M.x[i] = v`, a `ref` argument `M.x`): a module's bindings are
-		// read-only to its importers; only the module's own code assigns them.
-		if (m_import_aliases.find(ov->name.id) != m_import_aliases.end())
-			error(obj, "[Name error] the variables of module '" + std::string(symbol_name(ov->name)) +
-			               "' cannot be assigned through the module's name");
 		NameRef nr = resolve(ov->name);
 		if (nr.kind == NameKind::Local)
 		{
@@ -1805,11 +1867,6 @@ void Lowerer::prepare_path_levels(Ast *obj, WritePath &path)
 	// read_path adds for the level puts that copy back.
 	if (auto *ix = obj->as<IndexExpression>())
 	{
-		if (ix->indices.size() != 1)
-			error(obj, "[Index error] a multi-dimensional index cannot be the object of an "
-			           "assignment (its elements are numbers, not containers)");
-		if (ix->indices[0]->is<SliceExpression>())
-			error(obj, "[Index error] a slice cannot be the object of an assignment");
 		prepare_path_levels(ix->object.get(), path);
 		int key = expr_owned(ix->indices[0].get());
 		path.levels.push_back({WbStep::Index, 0, key, ln(obj)});
@@ -2549,8 +2606,11 @@ void Lowerer::compile_for_each_ref(ForEach *s)
 	// `base`, are still live until exit_block below). Break and continue land here;
 	// return does not, which is why it emits this itself.
 	emit_writeback(chain, ln(s));
-
 	exit_block(static_cast<uint32_t>(s->line));
+	// The loop variable still refers to the last element visited, and a register keeps its value until it is reused.
+	// Clear it with the collection, once the variables captured by a closure are closed: a reference that nothing can
+	// use must not make the element look shared.
+	emit_ABC(Opcode::LOADNULL, base, valreg - base, 0, ln(s));
 }
 
 void Lowerer::compile_return(ReturnStatement *s)
@@ -2923,6 +2983,7 @@ int Lowerer::compile_method(FunctionDefinition *m, bool is_init, ClassDeclaratio
 	child->name = m->name;
 	child->num_params = 1 + num_fixed; // implicit `this` + fixed explicit (vararg/option slots are locals)
 	child->is_vararg = is_vararg;
+	child->ref_mask = compute_ref_mask(m, true);
 
 	FuncState cfs(*child, fs, false);
 	FuncState *saved = fs;

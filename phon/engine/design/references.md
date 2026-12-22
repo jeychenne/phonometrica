@@ -52,7 +52,9 @@ single-branch `DEREF` instead.
   (no other referrer) moves the value back out and drops the box (Phonometrica's
   `resolve()` optimisation). This is what keeps a temporary borrow from *permanently*
   turning a variable or element into a reference — it avoids PHP's "reference leakage"
-  wart. We keep it.
+  wart. We keep it. Reads are not enough: a store collapses the slot first, and a copy of
+  a container takes the plain value of a spent reference (`element_for_copy`), since a
+  box that no longer serves a borrow must never be shared (§7).
 
 ## 3. The box cell — unified with `UpvalueCell`
 
@@ -143,12 +145,21 @@ window, which would sever the source link needed for write-back — so the promo
 cannot be deferred to *after* the arguments are staged. The resolution, following
 Phonometrica's ordering (evaluate callee first, then load arguments ref-aware):
 
-1. **First-class callables carry their generic's `ref_mask`** (closures and natives
-   already are cells; the mask is a field on the callable).
+1. **First-class callables carry their generic's `ref_mask`**: a closure in its proto; a
+   named function used as a value reads the mask of its generic, and the VM dispatches it
+   at the call site (`invoke_value`), so that references and options reach the version
+   that is selected.
 2. The compiler evaluates the callee into a register **before** loading arguments, then
    for each **lvalue** argument emits a **maybe-promote load** that consults the
    callable's `ref_mask` bit for that position at runtime: set → promote the source and
    pass the box; clear → plain load. Non-lvalue arguments always load plainly.
+
+An argument that has the form of an lvalue but cannot be written (a `const`, `M.x`) is
+passed by value; `NOREF` raises an error at runtime if the callee wants a reference.
+
+A caller that has no source to offer (a native callback, `spawn`, a splat call, the
+`get_item`/`set_item` hooks) passes a value: `setup_callee_frame` boxes it, so the body of
+a function always finds a reference in a `ref` parameter.
 
 So the compiler always supplies the source location for lvalue arguments; whether
 promotion happens is a compile-time constant for direct calls and a one-bit runtime
@@ -171,6 +182,16 @@ is threaded through every container's write and detach path. PHP has a mature
 implementation of exactly this (the `SEPARATE_ZVAL*` / reference-aware copy paths); the
 implementation should verify the details against `php-src` before coding. Auto-collapse
 (§2) bounds how long an element stays boxed, limiting the blast radius.
+
+This holds for a **live** reference only. A box is spent when it is closed and its
+container is its only owner; refcounts must therefore be exact once a call or a loop is
+over. The registers that held the loop variable and the containers of the path are
+cleared, those of an interrupted `try` body too, and a dead cell that waits for the cycle
+collector gives up its children at once.
+
+One case remains, as in PHP: a container copied *and* detached while a reference to one of
+its elements is live (inside the function that received it) shares this element with the
+copy for as long as both exist.
 
 ## 8. Cycle collector
 

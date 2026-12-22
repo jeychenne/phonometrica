@@ -62,8 +62,9 @@ struct UpvalueCell
 // The box an is_reference() Value points at (for writing through it; `deref`, in
 // core/reference.hpp, covers reads from any layer). RefBoxView mirrors the prefix
 // `deref` relies on, so keep the `slot` offset in agreement.
-static_assert(offsetof(UpvalueCell, slot) == offsetof(RefBoxView, slot),
-              "reference box slot offset must match RefBoxView");
+static_assert(offsetof(UpvalueCell, slot) == offsetof(RefBoxView, slot) &&
+                  offsetof(UpvalueCell, closed) == offsetof(RefBoxView, closed),
+              "reference box layout must match RefBoxView");
 PHON_FORCE_INLINE UpvalueCell *reference_box(Value v) noexcept
 {
 	return reinterpret_cast<UpvalueCell *>(v.as_reference_box());
@@ -108,14 +109,6 @@ PHON_FORCE_INLINE bool is_native(Value v) noexcept
 	return v.is_cell() && class_of(v) == native_class()->id;
 }
 PHON_FORCE_INLINE bool is_callable(Value v) noexcept { return is_closure(v) || is_native(v); }
-
-// The uniform `ref` mask of a callable Value (0 if it is not a closure with `ref`
-// parameters). Read at an *indirect* call to decide argument promotion at runtime
-// (design/references.md §6.2). Natives currently never have `ref` parameters.
-PHON_FORCE_INLINE uint64_t callable_ref_mask(Value v) noexcept
-{
-	return is_closure(v) ? reinterpret_cast<ClosureCell *>(v.as_cell())->proto->ref_mask : 0;
-}
 
 // --- construction (each returns a cell with refcount 1) ---
 

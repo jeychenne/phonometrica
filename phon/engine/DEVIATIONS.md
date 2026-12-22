@@ -2840,3 +2840,25 @@ internally, wins). Three app-parity changes so the app's call sites compile unch
    `f(x, unit = 3)` with `unit as String = "ms"` ran. The option prologue now emits `CHKOPT` after
    the default: the value, given or defaulted, must be of the declared type (or a subtype) or null,
    as for a typed field; error *option 'unit' expects String, not Integer*. Test in `test_class.cpp`.
+
+## References after the external audit (2026-12-21)
+
+1. **A copy made after a reference is independent.** The box of an element, a table value or a field outlived the call
+   or the `for ref` loop it was made for, and stores went through it before the container was detached: after
+   `for ref x in a`, `b = a; b[1] = 5` changed `a` too. Stores now collapse a spent box first, and `list_clone`,
+   `table_clone` and `instance_clone` copy its plain value. For the refcount of a box to tell whether it is spent, the
+   compiler clears the registers of a by-reference loop and of a reference path (`reg_clear_to`), `land_on_handler`
+   those of the interrupted `try` body (closing captured variables first), and the cycle collector finalizes a buffered
+   cell when its refcount reaches zero; only its memory waits for the next pass.
+2. **A named function used as a value is dispatched at the call site** (`invoke_value`), like a direct call. Its
+   trampoline hid the `ref` mask, so `var f = increment; f(n)` crashed, `var push = append` lost the change, and options
+   were packed into a table. The trampoline still serves calls from C++.
+3. **A `ref` parameter always holds a reference.** `setup_callee_frame` boxes a plain value, for `spawn`, native
+   callbacks (`parallel_map`), splat calls and `get_item`/`set_item`, which all crashed. The change is discarded.
+4. **A `const` (or `M.x`) can be passed by value in an indirect call.** The check added with `const` everywhere was made
+   at compile time, before the callee was known: `show(LIMIT)` was refused when `show` was a `local function`. The new
+   opcode `NOREF` checks at runtime, and also covers a local `const`, which such a call could rebind.
+5. **Values sent to another thread contain no reference** (`do_transfer`): a list sent after a `for ref` loop shared its
+   boxes with the receiver.
+
+Tests: `test_ref_lifetime.phon`, `test_cycle_collector.cpp`.

@@ -85,7 +85,7 @@ ListCell *list_clone(ListCell *s, intptr_t cap)
 	c->size = s->size;
 	for (intptr_t i = 0; i < s->size; ++i)
 	{
-		Value v = s->data[i];
+		Value v = element_for_copy(s->data[i]);
 		retain_value(v);
 		c->data[i] = v;
 	}

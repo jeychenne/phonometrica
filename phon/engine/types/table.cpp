@@ -83,6 +83,7 @@ TableCell *table_clone(TableCell *s)
 	::new (&m->table) TableStorage(s->table); // copies Value bits (no refcount)
 	for (auto &e : m->table)               // now claim references on the copies
 	{
+		e.second = element_for_copy(e.second);
 		retain_value(e.first);
 		retain_value(e.second);
 	}

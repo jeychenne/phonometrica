@@ -67,15 +67,23 @@ PHON_FORCE_INLINE Value deref_collapse(Value *slot) noexcept
 	Value v = *slot;
 	if (!v.is_reference())
 		return v;
-	UpvalueCell *box = reference_box(v);
-	Value inner = *box->slot;
-	if (!box->is_open() && reinterpret_cast<Cell *>(box)->refcount() == 1)
+	Value inner = deref(v);
+	if (is_spent_reference(v))
 	{
-		retain_value(inner);                     // the slot takes over the value
-		*slot = inner;                           // replace the reference in place
-		release(reinterpret_cast<Cell *>(box));  // rc 1 -> 0: drops the box and its copy
+		retain_value(inner);          // the slot takes over the value
+		*slot = inner;                // replace the reference in place
+		release(v.as_reference_box()); // rc 1 -> 0: drops the box and its copy
 	}
 	return inner;
+}
+
+// Before a store into a stored slot: whether it holds a live reference, which must be
+// written through. A spent one is collapsed, and the slot is then an ordinary one: its
+// container may be shared, and must be detached before the store.
+PHON_FORCE_INLINE bool holds_live_reference(Value *slot) noexcept
+{
+	deref_collapse(slot);
+	return slot->is_reference();
 }
 
 PHON_FORCE_INLINE bool truthy(Value v) noexcept { return !(v.is_null() || v.is_false()); }
@@ -360,7 +368,32 @@ Value list_concat(Value a, Value b)
 // generic to a user method).
 Value run(Isolate &iso);
 Value vm_call(Isolate &iso, Value callee, Value *args, int argc);
+Value generic_value_trampoline(Isolate &iso, NativeCell *self, Value *args, int argc);
 String stringify_dispatch(Isolate &iso, Value v);
+
+// The generic behind a named function used as a value (`var f = increment`), or nullptr if
+// `v` is anything else or if the function has no version left (the trampoline then says so).
+GenericFunction *wrapped_generic(Value v)
+{
+	if (!is_native(v))
+		return nullptr;
+	auto *nf = reinterpret_cast<NativeCell *>(v.as_cell());
+	if (nf->fn != &generic_value_trampoline)
+		return nullptr;
+	GenericFunction *g = find_generic(nf->name);
+	return g && g->methods.size() > 0 ? g : nullptr;
+}
+
+// The uniform `ref` mask of a callable Value. Read at an *indirect* call to decide
+// argument promotion at runtime (design/references.md §6.2). A plain native has none: a
+// native with `ref` parameters is always reached through its generic.
+uint64_t callable_ref_mask(Value v)
+{
+	if (is_closure(v))
+		return reinterpret_cast<ClosureCell *>(v.as_cell())->proto->ref_mask;
+	GenericFunction *g = wrapped_generic(v);
+	return g ? g->ref_mask : 0;
+}
 
 // The hooks a user class defines as methods (design §5.6): `x[i]` calls get_item,
 // `x[i] = v` calls set_item, and `for` calls iterate, then next. Interned once.
@@ -502,6 +535,19 @@ void setup_callee_frame(Isolate &iso, Proto *cp, Value *new_base, int npos, int 
 	if (cp->is_vararg ? npos < fixed : npos != fixed)
 		iso.raise(String("[Argument error] function called with the wrong number of arguments"),
 		          line);
+
+	// The body reads and writes a `ref` parameter through a reference. The callers that know
+	// the source of the argument pass one; the others (a native callback, `spawn`, a splat
+	// call, the hooks of a class) pass a value, which gets a box of its own: the function
+	// works, and its changes have nowhere to go.
+	if (PHON_UNLIKELY(cp->ref_mask != 0))
+		for (int i = 0; i < fixed && i < 64; ++i)
+			if (((cp->ref_mask >> i) & 1u) && !new_base[i].is_reference())
+			{
+				UpvalueCell *box = make_reference_box(new_base[i]);
+				release_value(new_base[i]); // the box owns the value now
+				new_base[i] = Value::make_reference(reinterpret_cast<Cell *>(box));
+			}
 
 	// Snapshot the keyword pairs out of the window first: the option slots we fill
 	// below overlap the region where the caller staged these pairs. Symbols are
@@ -681,6 +727,44 @@ Value run(Isolate &iso)
 		}
 	};
 
+	// Dispatch on the arguments at base[a+1..] and invoke the version of `g` they select.
+	// Keyword arguments bind to the options of a script function. Otherwise (a native, or no
+	// method for the positional arguments alone) they become one trailing options Table, and
+	// the call is dispatched with it — e.g. get_pitch(snd, 1, 0.5, min_pitch = 80) reaches the
+	// overload that takes an options Table.
+	auto invoke_generic = [&](GenericFunction *g, int a, int nargs, int nnamed) {
+		Value *argv = &base[a + 1];
+		Method *m = resolve(g, argv, nargs);
+		if (nnamed != 0 && (!m || !is_closure(Value::make_cell(reinterpret_cast<Cell *>(m->code)))))
+		{
+			const int npos = nargs;
+			nargs = pack_keyword_table(argv, nargs, nnamed);
+			nnamed = 0;
+			m = resolve(g, argv, nargs);
+			if (!m)
+			{
+				// The options are not to blame if the function takes some: the other arguments are.
+				iso.raise(accepts_options(g) ? no_method_message(iso, g->name, argv, npos, true)
+				                             : String("[Argument error] '") + String(symbol_name(g->name)).view() +
+				                                   "' does not accept keyword options",
+				          cur_line());
+			}
+		}
+		if (!m)
+			iso.raise(no_method_message(iso, g->name, argv, nargs), cur_line());
+		invoke(Value::make_cell(reinterpret_cast<Cell *>(m->code)), a, nargs, nnamed);
+	};
+
+	// Call the value in base[a]. A named function used as a value is dispatched here, as a
+	// direct call is, rather than by its trampoline: references and options reach the version
+	// that is selected.
+	auto invoke_value = [&](int a, int nargs, int nnamed) {
+		if (GenericFunction *g = wrapped_generic(base[a]))
+			invoke_generic(g, a, nargs, nnamed);
+		else
+			invoke(base[a], a, nargs, nnamed);
+	};
+
 	// Resolve the three slice parts (a null part = default, direction-dependent) to
 	// concrete 1-based bounds. Validates Integer parts and a non-zero step; raises on
 	// error. Used by GETSLICE/SETSLICE; the caller generates and bounds-checks the
@@ -755,7 +839,7 @@ Value run(Isolate &iso)
 			int64_t k = i < 0 ? l->size + i : i - 1; // 1-based, negatives from end
 			if (k < 0 || k >= l->size)
 				iso.raise(String("[Index error] List index out of range"), cur_line());
-			if (l->data[k].is_reference())
+			if (holds_live_reference(&l->data[k]))
 			{
 				store_through_box(l->data[k], val);
 				return;
@@ -769,7 +853,7 @@ Value run(Isolate &iso)
 		{
 			auto *tc = reinterpret_cast<TableCell *>(obj.as_cell());
 			auto it = tc->table.find(idx);
-			if (it != tc->table.end() && it->second.is_reference())
+			if (it != tc->table.end() && holds_live_reference(&it->second))
 			{
 				store_through_box(it->second, val);
 				return;
@@ -912,7 +996,7 @@ Value run(Isolate &iso)
 		int64_t j = 0;
 		for_each_slice_pos(s, n, [&](int64_t k) {
 			Value nv = rhs_list ? deref(rl->data[j]) : val;
-			if (slots[k].is_reference())
+			if (holds_live_reference(&slots[k]))
 				store_through_box(slots[k], nv);
 			else
 			{
@@ -1006,7 +1090,7 @@ Value run(Isolate &iso)
 		}
 		// If the field is a reference, write through its box (the shared mutable
 		// identity); the instance is not detached (design/references.md §7).
-		if (instance_fields(obj)[slot].is_reference())
+		if (holds_live_reference(&instance_fields(obj)[slot]))
 		{
 			store_through_box(instance_fields(obj)[slot], val);
 			return;
@@ -1267,6 +1351,15 @@ Value run(Isolate &iso)
 		ip = h.land_ip;
 		release_value(base[h.err_reg]);
 		base[h.err_reg] = err.error; // adopt the in-flight error's reference
+		// The registers above belong to the body that was interrupted. Close the variables a
+		// closure captured there, and drop the rest: the reference a failed call was given to an
+		// element would otherwise make this element look shared.
+		iso.close_upvalues(&base[h.err_reg + 1]);
+		for (int i = h.err_reg + 1; i < proto->num_regs; ++i)
+		{
+			release_value(base[i]);
+			base[i] = Value::make_null();
+		}
 		return true;
 	};
 
@@ -1805,7 +1898,7 @@ Value run(Isolate &iso)
 		}
 
 		case Opcode::CALL:
-			invoke(base[a], a, op_b(ins), op_c(ins));
+			invoke_value(a, op_b(ins), op_c(ins));
 			break;
 		case Opcode::CALLG:
 		{
@@ -1832,27 +1925,7 @@ Value run(Isolate &iso)
 			void *callable = nullptr;
 			if (PHON_UNLIKELY(nnamed != 0))
 			{
-				// Keyword arguments bind to the options of a script function. Otherwise (a native, or no method
-				// for the positional arguments alone) they become one trailing options Table, and the call is
-				// dispatched with it — e.g. get_pitch(snd, 1, 0.5, min_pitch = 80) reaches the overload that takes
-				// an options Table. Neither path uses the inline cache.
-				Method *m = resolve(g, argv, nargs);
-				if (!m || !is_closure(Value::make_cell(reinterpret_cast<Cell *>(m->code))))
-				{
-					const int npos = nargs;
-					nargs = pack_keyword_table(argv, nargs, nnamed);
-					nnamed = 0;
-					m = resolve(g, argv, nargs);
-					if (!m)
-					{
-						// The options are not to blame if the function takes some: the other arguments are.
-						iso.raise(accepts_options(g) ? no_method_message(iso, sym, argv, npos, true)
-						                             : String("[Argument error] '") + String(symbol_name(sym)).view() +
-						                                   "' does not accept keyword options",
-						          cur_line());
-					}
-				}
-				invoke(Value::make_cell(reinterpret_cast<Cell *>(m->code)), a, nargs, nnamed);
+				invoke_generic(g, a, nargs, nnamed); // does not use the inline cache
 				break;
 			}
 			// The inline cache keys on argument classes read directly; a reference
@@ -1929,14 +2002,11 @@ Value run(Isolate &iso)
 					iso.raise(String("[Name error] no function named '") +
 					              String(symbol_name(callee.as_symbol())).view() + "'",
 					          cur_line());
-				Method *m = resolve(g, &base[a + 1], npos);
-				if (!m)
-					iso.raise(no_method_message(iso, callee.as_symbol(), &base[a + 1], npos), cur_line());
-				invoke(Value::make_cell(reinterpret_cast<Cell *>(m->code)), a, npos, 0);
+				invoke_generic(g, a, npos, 0);
 			}
 			else
 			{
-				invoke(callee, a, npos, 0);
+				invoke_value(a, npos, 0);
 			}
 			break;
 		}
@@ -2030,6 +2100,15 @@ Value run(Isolate &iso)
 				UpvalueCell *box = make_reference_box(base[a]);
 				reg_move(base, a, Value::make_reference(reinterpret_cast<Cell *>(box)));
 			}
+			break;
+		}
+		case Opcode::NOREF:
+		{
+			// The argument that follows can only be passed by value (a constant, say): refuse it
+			// if the callee R[C] marks its position `ref`. R[A] holds the message.
+			int c_reg = op_c(ins);
+			if ((callable_ref_mask(base[c_reg]) >> (a - c_reg - 1)) & 1u)
+				iso.raise(String::from_value(base[a]), cur_line());
 			break;
 		}
 		case Opcode::PROMOTEINDEX:
@@ -2870,8 +2949,6 @@ Value vm_call(Isolate &iso, Value callee, Value *args, int argc)
 // argument types, and invokes the selected method — so the value stays correct as
 // overloads are added (or retracted by the registration journal) after it was taken.
 
-namespace {
-
 Value generic_value_trampoline(Isolate &iso, NativeCell *self, Value *args, int argc)
 {
 	GenericFunction *g = find_generic(self->name);
@@ -2884,8 +2961,6 @@ Value generic_value_trampoline(Isolate &iso, NativeCell *self, Value *args, int 
 		iso.raise(no_method_message(iso, self->name, args, argc), 0);
 	return vm_call(iso, Value::make_cell(reinterpret_cast<Cell *>(m->code)), args, argc);
 }
-
-} // namespace
 
 String stringify_dispatch(Isolate &iso, Value v)
 {

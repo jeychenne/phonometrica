@@ -7,6 +7,7 @@
 #include <phon/engine/core/cell.hpp>
 #include <phon/engine/core/flat_hash_map.hpp>
 #include <phon/engine/core/handle.hpp>
+#include <phon/engine/core/reference.hpp>
 #include <phon/engine/core/cycle_collector.hpp>
 #include <phon/engine/object/class.hpp>
 #include <phon/engine/object/instance.hpp>
@@ -148,6 +149,7 @@ Value transfer_instance(Isolate &iso, Value v, SeenMap &seen)
 
 Value do_transfer(Isolate &iso, Value v, SeenMap &seen)
 {
+	v = deref(v); // an element or a field may be a reference; the other thread gets its value
 	if (!v.is_cell())
 		return v; // Int/Float/Bool/Null/Symbol: a bit copy, no cell
 	Cell *c = v.as_cell();

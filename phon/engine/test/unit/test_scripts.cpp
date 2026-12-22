@@ -24,7 +24,7 @@ const char *SCRIPTS[] = {
     "test_scientific_notation", "test_string_interpolation", "test_compound_assignment",
     "test_upvalues",            "test_functions",           "test_generics",
     "test_classes",             "test_errors",             "test_iteration",
-    "test_refs",                "test_gc",           "test_slices",
+    "test_refs",                "test_ref_lifetime",       "test_gc",           "test_slices",
     "test_variadics",           "test_options",           "test_splat",
     "test_numeric",             "test_value_semantics",    "test_array",              "test_freeze",
     "test_channel",             "test_spawn",

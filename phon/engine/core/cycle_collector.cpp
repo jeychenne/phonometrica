@@ -89,6 +89,20 @@ void scan(Cell *s)
 	}
 }
 
+// The last reference to a buffered candidate is gone. Its memory cannot be freed (it still
+// sits in the candidate vector), so it is parked: refcount 0, color BLACK, freed by the
+// next MarkRoots. Its finalizer runs now, as for any other cell: a dead container must not
+// go on owning its elements, whose refcounts say whether they are shared (copy on write,
+// is_spent_reference).
+void park(Cell *c) noexcept
+{
+	c->set_refcount(0);
+	c->set_gc_color(Cell::COLOR_BLACK);
+	Class *k = get_class(c->class_id());
+	if (k->finalize)
+		k->finalize(c);
+}
+
 // The cells CollectWhite has condemned in the pass under way, in the order they are to
 // be freed (children before the cell that reaches them). Tracing takes a plain function
 // pointer, so the list cannot travel as an argument.
@@ -140,11 +154,7 @@ void CycleCollector::possible_root(Cell *c) noexcept
 
 void CycleCollector::collect_deferred(Cell *c) noexcept
 {
-	// The last reference to a buffered candidate is gone. We cannot free it here (it
-	// still sits in the candidate vector), so park it: refcount 0, color BLACK. The
-	// next MarkRoots sees a black, rc-0 candidate and disposes it.
-	c->set_refcount(0);
-	c->set_gc_color(Cell::COLOR_BLACK);
+	park(c); // the next MarkRoots sees a black, rc-0 candidate and frees it
 }
 
 void CycleCollector::collect()
@@ -200,11 +210,9 @@ void CycleCollector::collect()
 		cell_free(c);
 	}
 
-	// Finally dispose the parked cells. This runs their finalizers (releasing their
-	// children the ordinary way — they were never part of a traced cycle), which may
-	// buffer fresh candidates; done last so it cannot disturb the phases above.
+	// Finally free the parked cells, whose finalizers have run already (see park).
 	for (intptr_t i = 0; i < deferred.size(); ++i)
-		cell_dispose(deferred[i]);
+		cell_free(deferred[i]);
 }
 
 void CycleCollector::collect_until_stable()
@@ -261,9 +269,8 @@ void cc_collect_deferred(Cell *c) noexcept
 	// thread. The BUFFERED flag proves an owning collector still exists and holds
 	// a candidate slot pointing at this cell — ~CycleCollector clears the flag on
 	// any leftovers, so "buffered but the collector is gone" cannot occur — and
-	// parking touches only the cell itself, so it needs no collector context. The
-	// owning collector's next pass (at the latest its Isolate's final
-	// collect_until_stable) disposes the parked cell.
+	// parking needs no collector context. The owning collector's next pass (at the
+	// latest its Isolate's final collect_until_stable) frees the parked cell.
 	//
 	// The no-collector case is real, not theoretical: host code can drop the last
 	// reference outside any run — e.g. Runtime::add_global overwriting a global
@@ -275,8 +282,7 @@ void cc_collect_deferred(Cell *c) noexcept
 		g_collector->collect_deferred(c);
 		return;
 	}
-	c->set_refcount(0);
-	c->set_gc_color(Cell::COLOR_BLACK);
+	park(c);
 }
 
 } // namespace phonometrica

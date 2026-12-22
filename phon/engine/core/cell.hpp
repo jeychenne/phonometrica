@@ -199,9 +199,8 @@ void cell_dispose(Cell *cell) noexcept;
 void cc_possible_root(Cell *cell) noexcept;
 
 // A *buffered* cell's refcount just reached zero. It cannot be freed synchronously
-// (its slot in the candidate buffer would dangle), so its destruction is deferred:
-// this parks it (refcount 0, color BLACK) for the collector to free at its next
-// pass. Defined in memory/cycle_collector.cpp.
+// (its slot in the candidate buffer would dangle): this runs its finalizer and parks it
+// (refcount 0, color BLACK) for the collector to free at its next pass. Defined in memory/cycle_collector.cpp.
 void cc_collect_deferred(Cell *cell) noexcept;
 
 // A *buffered* cell was moved by a reallocation (CoW growth of a FOREIGN cell):
@@ -320,7 +319,7 @@ PHON_FORCE_INLINE void release(Cell *c) noexcept
 	{
 		// Last reference gone. A buffered cell (a live cycle-collection candidate)
 		// cannot be freed here — its slot in the candidate buffer would dangle — so
-		// its destruction is deferred to the collector (§8.2).
+		// it is finalized, and its memory is left to the collector (§8.2).
 		if (PHON_UNLIKELY(cur & Cell::FLAG_BUFFERED))
 		{
 			cc_collect_deferred(c);

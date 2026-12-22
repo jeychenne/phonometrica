@@ -329,11 +329,31 @@ TEST_CASE("gc: releasing a buffered node to zero defers its free to the collecto
 	release(b);      // b.rc 2->1, buffered as purple candidate
 	CHECK(scope.cc.candidate_count() == 1);
 	set_child(a, nullptr); // a drops its edge: b.rc 1->0 while buffered -> deferred
-	CHECK(g_live == 2);    // b not yet freed (deferred)
+	CHECK(g_live == 1);    // b is finalized at once...
+	CHECK(scope.cc.candidate_count() == 1); // ...but its memory stays, under the candidate buffer
 
-	scope.cc.collect();    // MarkRoots disposes the parked, black, rc-0 candidate
-	CHECK(g_live == 1);    // b reclaimed; a still live (our ref)
+	scope.cc.collect();    // MarkRoots frees the parked, black, rc-0 candidate
+	CHECK(g_live == 1);    // without finalizing it again; a still live (our ref)
 	release(a);
+	CHECK(g_live == 0);
+}
+
+TEST_CASE("gc: a buffered node released to zero gives up its children at once")
+{
+	// The refcount of a child says whether it is shared (copy on write, references), so a dead parent
+	// must not keep it until the next collection.
+	CollectorScope scope;
+	Cell *parent = make_node();
+	Cell *child = make_node();
+	set_child(parent, child);
+	retain(parent);
+	release(parent); // buffered candidate
+	CHECK(child->refcount() == 2);
+	release(parent); // last reference: parked
+	CHECK(child->refcount() == 1);
+	scope.cc.collect();
+	CHECK(child->refcount() == 1);
+	release(child);
 	CHECK(g_live == 0);
 }
 
