@@ -30,6 +30,9 @@ namespace {
 // Never put min-width/min-height (or max-*) on a widget selector here: Qt applies them with setMinimumSize() when the
 // widget is polished, which overrides setFixedSize() in the code and lets layouts squash fixed-size widgets (this hid
 // the IPA panel keys). Size widgets through padding instead. Sub-controls (::tab, ::handle) are not affected.
+//
+// The template is cut into several literals, which the compiler joins: before version 14.51, MSVC refuses a literal of more
+// than about 16,000 bytes (error C2026). Keep each piece below that.
 const char *QSS_TEMPLATE = R"qss(
 
 /* ---- Main window and docks ---------------------------------------------------------------------------------- */
@@ -456,7 +459,7 @@ QTableCornerButton::section {
 	border-bottom: 1px solid ${Border};
 }
 
-/* ---- Tabs ------------------------------------------------------------------------------------------------------ */
+)qss" R"qss(/* ---- Tabs ------------------------------------------------------------------------------------------------------ */
 
 QTabWidget::pane {
 	background: ${Surface};
@@ -838,7 +841,7 @@ QLineEdit#treeFilter {
 	border-color: ${Border};
 }
 
-/* ---- Scroll bars and sliders ----------------------------------------------------------------------------------- */
+)qss" R"qss(/* ---- Scroll bars and sliders ----------------------------------------------------------------------------------- */
 
 QScrollBar:vertical {
 	background: transparent;

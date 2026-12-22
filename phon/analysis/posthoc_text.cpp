@@ -33,7 +33,11 @@ namespace phonometrica::stats {
 
 namespace {
 
-std::string fmt(const char *format, ...) __attribute__((format(printf, 1, 2)));
+std::string fmt(const char *format, ...)
+#if defined(__GNUC__)
+	__attribute__((format(printf, 1, 2)))
+#endif
+	;
 
 std::string fmt(const char *format, ...)
 {

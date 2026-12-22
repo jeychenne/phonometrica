@@ -24,6 +24,7 @@
 #include <phon/application/praat.hpp>
 #include <phon/error.hpp>
 #include <phon/file.hpp>
+#include <phon/third_party/fast_float/fast_float.h>
 #include <phon/utils/file_system.hpp>
 
 namespace phonometrica { namespace praat {
@@ -251,7 +252,7 @@ private:
 
 		auto first = word.data(), last = word.data() + word.size();
 		if (first != last && *first == '+') ++first;
-		auto result = std::from_chars(first, last, tok.number);
+		auto result = fast_float::from_chars(first, last, tok.number);
 
 		if (result.ec != std::errc() || result.ptr != last || !std::isfinite(tok.number)) {
 			fail(tok.line, "invalid number \"" + std::string(word) + "\"");
@@ -323,7 +324,8 @@ std::string ordinal_of(const char *kind, intptr_t index, intptr_t tier, const St
 std::string format_number(double value)
 {
 	// Like Praat: the shortest of 15, 16 or 17 significant digits that reads back as the same double. to_chars and
-	// from_chars ignore the locale, so the decimal separator is always a dot.
+	// from_chars ignore the locale, so the decimal separator is always a dot. fast_float is used instead of
+	// std::from_chars, which older versions of macOS don't have for floating-point numbers.
 	char buf[64];
 
 	if (value == 0) {
@@ -334,7 +336,7 @@ std::string format_number(double value)
 	{
 		auto res = std::to_chars(buf, buf + sizeof buf, value, std::chars_format::general, precision);
 		double check = 0;
-		std::from_chars(buf, res.ptr, check);
+		fast_float::from_chars(buf, res.ptr, check);
 
 		if (check == value || precision == 17) {
 			return std::string(buf, res.ptr);

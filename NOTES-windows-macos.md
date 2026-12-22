@@ -1,114 +1,219 @@
-# modern-ui on Windows and macOS: what to check
+# Windows and macOS: points to check before 1.0
 
-Hand-off for the Windows and macOS sessions. Written 2026-12-08.
+Written 2026-12-08 for the `modern-ui` branch, rewritten 2026-12-22 (at `8f94598a`) now that this work is on `main`.
 
-The `modern-ui` branch (the future 1.0.0) has only been built and tested on **Linux**: Debian 13, GCC 14, Qt 6.8.2, X11, a 4K display at a fractional scale of 1.7. It is 56 commits ahead of `main`, counted from the merge base `3af132c` ("Improved intensity tracking", 0.9.12). `main` is the last state known to work on all three platforms.
+| Platform | State |
+|---|---|
+| Linux | Development platform: built and tested daily |
+| macOS | Builds and runs; the few adjustments needed were committed. Points left to check: section 9 |
+| Windows | **Nothing after 0.9.12 (`3af132c`, 4 December) has been built**: about 260 commits, with the new interface, the aligner, the tagger, speaker separation, the plugin system and most of the statistical engine |
 
-Everything below is either code that has never been compiled on your platform, or behaviour that can only be checked there. It is ordered by risk.
-
----
-
-## 1. Build first
-
-- **Qt 6.8 or later is required.** The theme calls `QStyleHints::setColorScheme()` (`phon/gui/theme/theme.cpp`), which appeared in Qt 6.8. CMake doesn't check the version, so an older Qt fails at compile time.
-- **New vendored library: espeak-ng 1.52** (`phon/third_party/espeak-ng`, about 1,800 files). It is used for text-to-phone conversion in forced alignment, through the option `WITH_ESPEAK`, which is on by default and requires `WITH_WHISPER`.
-  - Its `CMakeLists.txt` is our own and has MSVC branches (the `compat/` headers and `getopt.c`), but it has never been built with MSVC, MinGW or Apple clang.
-  - At build time it compiles a program, `espeak-ng-compiler`, and runs it to compile the language data (target `espeak-ng-data`). The first build is therefore noticeably longer.
-  - If it blocks you, configure with `-DWITH_ESPEAK=OFF`. Forced alignment then falls back to its own pronunciations.
-- **whisper.cpp is unchanged** from `main` (v1.9.6, CPU only). The new wav2vec2 aligner (`phon/application/wav2vec2.cpp`) also uses only the CPU ggml backend, so there is no Metal or BLAS.
-- **ggml's processor flags changed** (2026-12-19, only tested on Linux x86): `/arch:AVX2` with MSVC (there was no flag before), AVX2/FMA/F16C/BMI2 with MinGW and on Intel Macs, `-mcpu=apple-m1` on Apple silicon (was `-mcpu=native`). CMake prints them on the line "ggml CPU kernels". Check that it is right, that transcription works, and that the binary also runs on an older computer than the one that built it. `phon/application/speech_cpu.hpp` has an MSVC branch that has never been compiled.
-- **Bundled fonts** (Inter, JetBrains Mono NL, Noto Sans) are compiled in as Qt resources from `fonts/`. There is nothing to deploy.
-- **The app icons were regenerated** with `tools/make_app_icon.py`: `icons/phonometrica.ico`, `icons/phonometrica.icns`, and `windows.rc`, which also carries version 1.0.0.0. Check that the icon looks right in the Windows taskbar and Explorer, and in the macOS Dock and Finder.
-
-## 2. Tests
-
-Run `ctest` in the build directory. The branch adds many test targets. The GUI ones run with `QT_QPA_PLATFORM=offscreen`.
-
-| test | what it covers | platform notes |
-|---|---|---|
-| `atomic_save` | safe saving (see section 3) | **has `_WIN32` branches that have never been compiled** |
-| `textgrid` | TextGrid reading and writing, encodings | **has `_WIN32` branches**; files saved by Praat in `test/data/textgrid` |
-| `relink`, `legacy_project` | missing files, projects from before 0.9 | paths |
-| `query` | queries, including parallel scan, measurement and sound loading | threads |
-| `script_mode` | `phonometrica -r test/sound/test_script_mode.phon` | see section 7 |
-| `model_download` | downloads, against an HTTP server inside the test on `127.0.0.1` | may trigger a firewall prompt |
-| `annotation_view`, `inspector_settings`, `protocol_query` | GUI, offscreen | |
-| `elan`, `harmonics`, `time_stretch`, `alignment`, `phonetizer`, `g2p`, `eda_*` | | `g2p` and `phonetizer` need the espeak-ng data built |
-| `ui_colours` | no colour literals or `setStyleSheet()` outside the theme | needs Python 3, otherwise skipped |
-| `build_test_binaries` | builds the test programs excluded from a plain build | first test, others depend on it |
-
-## 3. Highest risk: atomic saves (`phon/utils/atomic_file.cpp`)
-
-Every save now writes a temporary file next to the target and then replaces the target with it. This covers projects, annotations, scripts, notes, queries, concordances, datasets, settings, and the TextGrid, ELAN, CSV and R exports. A failed save shows an error, and the document stays marked as modified.
-
-- **Windows** (never compiled):
-  - The temporary file is `~<name>.<random>.tmp`, created with `CreateFileW(CREATE_NEW)` and flushed with `_commit`.
-  - It replaces the target with `MoveFileExW(MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)`. On `ERROR_ACCESS_DENIED`, a sharing violation or a lock violation, it retries 20 times at 50 ms intervals, because antivirus software, indexers and sync clients briefly hold files.
-  - A read-only target is refused up front.
-- **macOS:** files are flushed with `fcntl(F_FULLFSYNC)`, falling back to `fsync`.
-- **Check by hand:**
-  - Saving in a OneDrive, iCloud or Dropbox folder, and on a network drive.
-  - Saving while the file is open in another program: an annotation in Praat, a CSV in Excel.
-  - Saving a read-only file, and saving to a full or read-only volume. You should get an error, not silence.
-  - On Windows, that no `~*.tmp` files are left behind.
-- **Known side effect, worth deciding on:**
-  - The replaced file is a new file, so whatever belonged to the old one is lost: Finder tags, extended attributes and creation date on macOS, custom ACLs and the hidden attribute on Windows.
-  - On Linux, symbolic links are followed (the file they point to is replaced). On Windows, shortcuts and symlinks are not handled specially.
-
-## 4. Theme and display
-
-- **Fusion style everywhere.** The new theme (`phon/gui/theme/`) uses Fusion plus `PhonStyle` on all three platforms, so the native look is intentionally gone. Light, dark or system mode goes through `setColorScheme()`.
-- **Things to check:**
-  - The Windows title bar follows dark mode.
-  - Switching the OS theme while the app runs updates it (`colorSchemeChanged`).
-  - On macOS, the "Automatic (system accent)" accent picks up the system accent colour (Preferences > Appearance).
-- **SVG assets.** Icons used in the stylesheet (checkbox ticks, radio dots, combo box chevrons, dock close and float buttons) are written as SVG files to a `QTemporaryDir` and referenced with `url("...")` in the generated stylesheet. If they are missing, the temporary path is the first suspect, for example a Windows user name with non-ASCII characters or spaces.
-- **High-DPI.** Selection edges, cursors and the playhead are now drawn snapped to the device-pixel grid (`SignalPainter::drawCrispVerticalLine` and `fillCrispRect`), so both edges of a selection have the same width at fractional scales. Check at 125% and 150% on Windows and on a Retina display (DPR 2). Both edges of a selection should look identical, and the waveform and spectrogram should look sharp.
-- **Rendering speed.** The sound and annotation views were made much faster (cached layers, faster pitch, intensity and formant drawing), but only measured on Linux. Scroll and zoom on a long file, and report anything sluggish.
-
-## 5. Fonts
-
-- **Concordance alignment.** The targets and their left and right contexts use a monospace font that covers IPA (`ipaMonoFont()` in `phon/gui/font_helpers.cpp`), so that contexts of N characters line up.
-- **Noto Sans Mono is now bundled** (`fonts/NotoSansMono-Regular/Bold.ttf`, OFL), so the same font is used on every platform. On Windows, it replaces Consolas, which is narrower than the other fonts of the chain and would have broken the alignment.
-- **What to check:** in a concordance, the targets and contexts should be in Noto Sans Mono, and the columns should line up with IPA characters and diacritics. If they don't, check that the font was registered at startup (`Theme::initialize()`).
-
-## 6. Keyboard, mouse and audio
-
-- **Space plays and pauses, Escape stops.** In sound and annotation views, Space plays the selection if there is one, otherwise the window; Space again pauses and resumes. Esc stops.
-  - On Linux, Esc used to produce "Ambiguous shortcut overload", caused by a window-wide Escape `QShortcut` in the file manager, now restricted to its search field. Check that Esc stops playback and that no such warning appears.
-- **Time strip.** Hovering the time strip (the axis) over the selection darkens it and shows a play button; clicking it plays the selection.
-- **Playback.** Check playback speed (time-stretched playback), pause and resume (no glitch, resumes at the right place), and stop. The backends differ by platform: WASAPI or DirectSound on Windows, CoreAudio on macOS. The ALSA path is the only one tested.
-- **Zoom with the wheel.** Ctrl+wheel zooms; on macOS Qt maps Ctrl to Cmd, so it's Cmd+wheel. The extra right-Ctrl tracking, for keyboard layouts where right Ctrl is a level-5 shift, is Linux-only and does nothing elsewhere.
-- **New shortcuts with Ctrl** (Cmd on macOS): Ctrl+K (command palette), Ctrl+E, Ctrl+[ and Ctrl+], Ctrl+\, Ctrl+0, Ctrl+Shift+E/X/7/8/9, and Ctrl+Shift+A. Check that none of them collides with a system shortcut on macOS.
-- **F5 to F9** (measurements in sound views) are unchanged from `main`. On macOS they need Fn unless the function keys are set as standard.
-
-## 7. Scripts run from the command line (text mode)
-
-- **What changed:** text mode now initializes the settings, read-only. It reads the user's preferences or the defaults, never writes them, and registers the sound formats. Before this, `get_intensity`, `get_formants`, `get_pitch` and similar functions crashed in text mode.
-- **On Windows and macOS:**
-  - `Settings::initialize` is now given `argv[0]` in text mode, and derives the resources directory from it. That directory is wrong if `argv[0]` has no path, but nothing in text mode is known to need it.
-  - The `script_mode` test redirects `HOME`, which isolates the profile on macOS but not on Windows: there the settings directory comes from `SHGetFolderPathW(CSIDL_PROFILE)`. The test then reads your real preferences, read-only.
-  - The Windows executable is a `WIN32` (GUI-subsystem) program. Under ctest its output goes through pipes and should be captured, but from a console, script output may not be visible. This hasn't changed.
-
-## 8. Forced alignment and model downloads
-
-- **Model location:** models are downloaded to `QStandardPaths::GenericDataLocation`/Phonometrica/Models. That is `%LOCALAPPDATA%\Phonometrica\Models` on Windows and `~/Library/Application Support/Phonometrica/Models` on macOS.
-- **HTTPS:** downloads need Qt's TLS plugin in the deployed app. `windeployqt` and `macdeployqt` normally include it; check one real download from the packaged app, not only the build tree.
-- **espeak-ng data:** a post-build step copies it next to the binary on Windows, and into `Phonometrica.app/Contents/Resources/espeak-ng-data` on macOS. **The Windows installer must ship the `espeak-ng-data` folder next to `phonometrica.exe`**, like the VAD model. The macOS bundle gets it from the build. The lookup order is in `espeak_data_directory()` in `phon/application/forced_aligner.cpp`.
-
-- **TIFF export:** it needs Qt's `qtiff` plugin, which belongs to the separate "Qt Image Formats" module of the Qt installer. Install the module before running `windeployqt` or `macdeployqt`. Without it, the **Save as** menus don't offer TIFF; the `figure_export` test is then reported as skipped.
-
-## 9. Other changes worth a quick look
-
-- **Threads in queries.** Acoustic queries now load sound files in parallel through the query pool (`Query::load_sounds_in_parallel`, `Sound::open_quietly`), and the search and measurements were already parallel. Run a first acoustic query on a real corpus of FLAC files. It should be several times faster than with the `parallel` setting of the `query` category turned off, and give the same results. That setting is not in the Preferences dialog: change it in the settings file, or with `Settings::set_value` in a test. On Windows, paths reach libsndfile as wide strings.
-- **Crash recovery.** A copy of unsaved changes is kept in `<settings dir>/Recovery`, updated every minute, with a `QLockFile`. Kill the app with unsaved changes, for example from Task Manager or Force Quit, then restart: it should offer to restore them.
-- **Projects from before 0.9** now open with a warning instead of being refused.
-- **ELAN import and export, and figure export** (PNG, PDF, SVG) are new: try one of each.
-- **Praat TextGrids:**
-  - Reading was rewritten: short format, scientific notation, UTF-16 with or without a byte order mark, Latin-1.
-  - Writing uses Praat's long format, with full precision and a dot as decimal separator whatever the locale. On Windows and macOS, check a file saved in a French or German locale, and that Praat opens what Phonometrica writes.
-- **Open in Praat.** On macOS a path ending in `.app` is completed with `/Contents/MacOS/Praat` (`preferences_dialog.cpp`), as before.
+The Windows points come from reading the code on Linux, not from a build. **Certain** marks an error that follows from
+the rules of the compiler or from the code itself; the others are risks. Sections are in the order of a first session on
+Windows.
 
 ---
 
-If something fails, the Linux session that wrote these notes knows the code well: report the failure, its output, and the platform details.
+## 1. Before the first build
+
+- **Line endings.** The repository has no `.gitattributes`. With `core.autocrlf=true`, the default of Git for Windows,
+  the text files are checked out with CRLF, including the espeak-ng sources and the reference files of the tests. Check
+  the setting, and use a fresh clone if it is `true`:
+
+  ```bash
+  git clone -c core.autocrlf=false https://github.com/jeychenne/phonometrica.git
+  ```
+
+- **Qt 6.8 or later**, because of `QStyleHints::setColorScheme()`. CMake doesn't check the version: an older Qt fails at
+  compile time. QScintilla must be built against the same Qt. Install the **Qt Image Formats** module as well (TIFF
+  export).
+- **Sphinx and Furo.** The manual now uses the Furo theme: `pip install -r docs/requirements.txt`. Without it, the build
+  of the manual fails, and so does the build of the application. `-DPHON_BUILD_DOCS=OFF` skips the manual.
+- **A short first build.** `-DPHON_BUILD_TESTS=OFF` leaves out about 50 test programs. Build the application alone first,
+  then turn the tests on.
+- **Build type.** Use Release or RelWithDebInfo. In Debug, model fits are very slow and the timing tests fail.
+- **Location.** Keep the clone and the build in a short path without accents or other non-ASCII characters (see
+  espeak-ng in sections 2 and 5).
+
+## 2. Compilation
+
+### Errors already fixed
+
+Two errors that MSVC was bound to give were corrected on 22 December, after the commit above. Make sure that the Windows
+checkout has these changes:
+
+- `phon/analysis/posthoc_text.cpp`: `__attribute__((format(...)))` is now only seen by GCC and Clang;
+- `phon/gui/theme/theme_qss.cpp`: the stylesheet, one literal of 28,715 bytes, is cut into three. Before version 14.51,
+  MSVC refuses a literal of more than about 16,380 bytes (error C2026, "string too big").
+
+### Risks
+
+- **Source encoding.** Targets linked to Qt get `/utf-8` from Qt; the others don't: `phon_engine`, `phon_stats`,
+  `test_alignment`, `test_g2p`, `test_markdown`, the `test_eda_*` programs. MSVC then reads their sources in the code page of the system. On a
+  Western European system, ordinary strings usually come out unchanged, with C4819 warnings at most. If IPA symbols are
+  wrong in `test_alignment` or `test_g2p`, or if there are syntax errors near accented characters, this is the first
+  suspect. Remedy: `add_compile_options(/utf-8)` next to `/bigobj`, inside `if(MSVC)`.
+- **espeak-ng 1.52** (`phon/third_party/espeak-ng`), never built with MSVC here. The sources are upstream's, but the
+  `CMakeLists.txt` is ours.
+  - First suspects: the headers in `src/include/compat`. `unistd.h`, `getopt.h` and `endian.h` use
+    `__has_include_next`, which is a GCC and Clang extension.
+  - The build compiles `espeak-ng-compiler`, then runs it to make the language data. If this step fails, read the logs
+    in `<build>/espeak` and `<build>/espeak/dictsource`. The program opens files with narrow paths: avoid non-ASCII
+    characters in the build path.
+  - To go on without it: `-DWITH_ESPEAK=OFF`. Forced alignment then uses its own pronunciations.
+- **ggml.** Compiled with `/arch:AVX2` since 19 December (no flag before). CMake must print `ggml CPU kernels: x86,
+  flags: /arch:AVX2`; if it prints `generic`, the architecture was not recognized and transcription will be very slow.
+  The MSVC branch of `phon/application/speech_cpu.hpp`, which refuses processors without AVX2, has never been compiled.
+- **Other code never compiled on Windows:** `phon/utils/atomic_file.cpp`, cmark-gfm (Markdown notes), and the `_WIN32`
+  branches of the tests.
+- **Macros of `windows.h`.** `sound.hpp` includes it, so it reaches most of the interface. A strange syntax error on a
+  variable named `near`, `far` or `small` comes from there. `plot_widget.cpp:670` has a `near`, harmless as long as that
+  file doesn't include `sound.hpp`.
+- **Memory.** `mixed_model.cpp` has more than 16,000 lines and uses Eigen heavily. If the compiler runs out of memory
+  (C1060), build with fewer parallel jobs.
+
+## 3. First run
+
+- **Missing DLLs.** Qt, QScintilla and libsndfile must be on the `PATH` or next to the executable.
+- **Folders next to `phonometrica.exe`**, copied by the build: `docs`, `models` (Silero) and `espeak-ng-data`.
+- **Theme.** Fusion with our own style, on every platform. Check:
+  - light, dark and system modes, and a change of the Windows theme while the application runs;
+  - the title bar in dark mode;
+  - the icons drawn by the stylesheet (check boxes, radio buttons, arrows of combo boxes, dock buttons). They are SVG
+    files in a temporary folder: if they are missing, suspect its path, for instance a user name with an accent.
+- **High-DPI.** At 125 % and 150 %: both edges of a selection have the same width; the waveform and the spectrogram are
+  sharp; dialogs are not cut off. Scroll and zoom in a long file: drawing speed was only measured on Linux.
+- **Fonts.** Inter, JetBrains Mono NL, Noto Sans and Noto Sans Mono are compiled in. In a concordance, the columns must
+  line up with IPA characters and diacritics.
+- **Icon** in the taskbar and Explorer. In the properties of the file, check the accents of "Léa Courdès-Murphy":
+  `windows.rc` is in UTF-8 without `#pragma code_page(65001)`, so they may be garbled.
+- **Files from Explorer.** Drop files on the icon of the application, and on its window. Try names with accents and IPA
+  characters. The installer registers no file type, so a double-click on a project doesn't open it.
+- **Help.** Open a page from the Help menu, and one that points to a section. Windows drops the `#section` part of the
+  address, so the application goes through a redirection page in the temporary folder.
+
+## 4. Saving files
+
+Every save writes a temporary file next to the target, then replaces the target with it (`atomic_file.cpp`). On Windows,
+the temporary file is `~<name>.<random>.tmp` and the replacement uses `MoveFileExW`, tried 20 times at 50 ms intervals
+when an antivirus or a sync client holds the file. This code can lose data if it is wrong, so check it early:
+
+- save in an ordinary folder, a OneDrive folder and a network drive;
+- save while the file is open in Praat or Excel;
+- save a read-only file: there must be an error, not silence, and the document must stay marked as modified;
+- check that no `~*.tmp` file is left.
+
+**Known side effect:** the target is a new file, so custom permissions and the hidden attribute are lost.
+
+**Crash recovery.** End the application from the Task Manager with unsaved changes, then restart it: it must offer to
+restore them. Copies are made every minute in the `Recovery` folder of the settings.
+
+## 5. Speech tools
+
+- **Models** are in `%LOCALAPPDATA%\Phonometrica\Models`. Download one: this tests HTTPS, the checksum and the final
+  renaming, which an antivirus can block while it scans the file.
+- **In order:** find silences (Silero), transcription, transcription with several speakers, forced alignment,
+  phonemization, part-of-speech tagging. Try a sound whose path has accents.
+- **Transcription in the background.** The window must stay usable. Cancel one, and close the application during another.
+- **Speed.** Compare with Linux on the same sound. A large difference points to the ggml flags (section 2).
+- **espeak-ng and non-ASCII folders.** espeak-ng opens its data with narrow paths. If the application is in a folder such
+  as `C:\Users\Léa\Apps`, the data are found but probably can't be read. The default folder, `Program Files`, is safe.
+
+## 6. Other features to try
+
+- **Audio.** Playback uses DirectSound. Check play, pause and resume, stop, slower playback (new time stretcher), and
+  recording. Space plays and pauses, Esc stops.
+- **Keyboard.** Ctrl+K, Ctrl+E, Ctrl+[ and Ctrl+], Ctrl+\\ and the other new shortcuts. On a Canadian or French
+  keyboard, brackets and the backslash need AltGr, so some of them may be out of reach.
+- **Plugins.** Install https://github.com/jeychenne/PFC from GitHub and from a ZIP file, then update and remove it. The
+  installer renames folders (`Plugins\.staging`, `Plugins\.backup`), which Windows refuses if a file inside is open: a
+  plugin with a page or a script open in the application, a folder open in a terminal, an antivirus scan. The renaming is
+  not tried again, unlike in atomic saves. If an update fails, check that the previous version still works.
+- **Open in Praat.** Default path: `C:\Program Files\Praat.exe`. Try with Praat closed, then already running.
+- **Acoustic queries.** Sounds are loaded on several threads. Run one on a real corpus; the results must be the same with
+  `parallel` turned off in the `query` settings.
+- **Statistics.** Many fits now run on several threads. Fit a Bayesian mixed model and compare with Linux. Results based
+  on random draws may differ slightly: some code uses `std::normal_distribution`, whose algorithm depends on the
+  compiler, so the same seed doesn't give the same draws.
+- **Export:** a figure in PDF, SVG, PNG and TIFF, a model to R, an annotation to ELAN and to TextGrid. With Windows in
+  French, numbers must keep a decimal point.
+- **`run_process()`** in scripts. Its tests use `/bin/sh` and are skipped on Windows. Try `Rscript.exe` with a path that
+  contains spaces.
+
+## 7. Scripts from the command line
+
+- **No visible output.** `phonometrica.exe` is a program without a console: redirect its output to see it
+  (`phonometrica.exe -r script.phon > out.txt 2>&1`). The output is in UTF-8, which an older console displays badly.
+- **Non-ASCII paths.** `-r` takes the path in the code page of the system and reads it as UTF-8: a script in a folder with
+  accents is probably not found. Files opened in the interface are not affected.
+- **Application found through the `PATH`.** Its folder is derived from `argv[0]`. With a bare `phonometrica`, the current
+  folder is taken instead, and scripts don't find the espeak-ng data or the Silero model. Give the full path. Linux has a
+  fix (`Settings::initialize`); Windows needs the same with `GetModuleFileNameW`.
+
+## 8. Tests
+
+Run `ctest --output-on-failure` from a developer prompt: the first test, `build_test_binaries`, calls the compiler. The
+DLLs of Qt, QScintilla and libsndfile must be on the `PATH`.
+
+**Your profile is not isolated on Windows.** The tests redirect `HOME` and the XDG variables, which Windows ignores:
+
+- `script_mode` and the other script tests read your real preferences, and may fail if you changed the defaults of the
+  analyses. They don't write them.
+- **`model_download` fails (certain)** on "models folder is under the data folder", and leaves small fake models
+  (`a.gguf`, `b.gguf`...) in your models folder. Delete them. The test runs a local server, which may raise a firewall
+  prompt.
+- **Don't run `test/gui/run_smoke_*.sh`** from Git Bash or MSYS: they would use, and write to, your real settings.
+
+Tests to look at first:
+
+| Test | Subject |
+|---|---|
+| `atomic_save` | safe saving; has `_WIN32` branches never compiled |
+| `textgrid`, `elan` | file formats, encodings, paths |
+| `relink`, `legacy_project`, `file_metadata` | paths, old projects |
+| `g2p`, `phonetizer`, `alignment` | espeak-ng data, source encoding |
+| `plugin_builder` | ZIP archives, folders; partly skipped on Windows |
+| `query`, `console_threads`, `transcription_background` | threads |
+| `sampling_streams`, `family_numerics` | same numbers as with GCC |
+| `unit` | scripting engine; its reference files are sensitive to line endings |
+
+`stats_lm_timing` and `stats_mixed_timing` have limits of 20 and 30 s, meant for a Release build. `figure_export` is
+skipped without the TIFF plugin.
+
+## 9. macOS
+
+- **Older systems.** TextGrid numbers are now read with fast_float, since older versions of macOS don't have
+  `std::from_chars` for floating-point numbers (same change as `d74dc3e9`). `praat.cpp`, `export_r.cpp` and
+  `export_stan.cpp` still write numbers with `std::to_chars`, which needs macOS 13.3. A build for the current system hides
+  such problems: build the release with the deployment target of the oldest supported version, and open a TextGrid
+  there. `docs/intro/install.rst` announces macOS 11, probably too old for `to_chars` and for the Qt used.
+- **Qt 6.11.2 or later**: earlier 6.11 versions crash with a busy cursor (see `deploy_mac.sh`).
+- **ggml** targets `-mcpu=apple-m1` on Apple silicon, and AVX2 on Intel Macs. Test the Intel build on a real Intel Mac.
+- **Files dropped on the Dock icon** (20 December), with the application closed and already running. The accepted types
+  are in `cmake/Info.plist.in`.
+- **Saving** in iCloud Drive. Finder tags and extended attributes of the replaced file are lost.
+- **Scripts from the command line** with a bare `phonometrica`: same limit as on Windows (section 7).
+- **`model_download`** should fail as on Windows, for the same reason, and leaves its files in
+  `~/Library/Application Support/Phonometrica/Models`.
+- **Packaged application:** one HTTPS download, TIFF export, forced alignment with espeak-ng.
+- **Plugins:** install, update and remove one, as in section 6.
+
+## 10. Installers
+
+**Windows** (`setup.iss`). The installer packs everything in `C:\Devel\phon-deploy` without checking that it is complete.
+Before running Inno Setup, this folder must contain:
+
+- `phonometrica.exe`, and the files added by `windeployqt`: Qt DLLs, and the `platforms`, `tls` and `imageformats` plugins,
+  with `qsvg` and `qtiff`;
+- the DLLs of QScintilla and libsndfile, and the Visual C++ runtime;
+- the folders `docs`, `models` and **`espeak-ng-data`** (new since 0.9.12).
+
+Then install it on a computer, or in a virtual machine, without Qt or Visual Studio, and check the help, one download,
+one transcription, one alignment and a TIFF export. Also install over 0.9.12: the installer doesn't delete old files, so
+pages of the former manual stay in `docs`. An `[InstallDelete]` entry for `{app}\docs` would remove them.
+
+**Both platforms.** The installers are not signed (see `dev/TODO-v1.0.md`).
+
+---
+
+To report a failure to a Linux session, give the full error, the compiler version (`cl`), the Qt version and the commit.
