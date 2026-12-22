@@ -32,6 +32,9 @@ struct Method
 	SmallVector<Class *, 4> sig; // declared parameter classes
 	void *code = nullptr;        // opaque callable identity (native fn / routine, M4+)
 	bool is_vararg = false;      // trailing variadic: sig.back() is the element type
+	// Class of the value that a native function returns: Null if it returns nothing, a null pointer if it is not known.
+	// Only used to describe the function (completion, help).
+	Class *result = nullptr;
 
 	int arity() const noexcept { return static_cast<int>(sig.size()); }
 	// Number of fixed positional parameters (dispatched exactly). For a variadic
@@ -76,9 +79,9 @@ GenericFunction *find_generic(Symbol name) noexcept;
 // Add a method. `sig` are the declared parameter classes; `ref_mask` marks `ref`
 // parameters and must agree with the generic's established (uniform) mask — the
 // first method sets it, a later disagreement is rejected (RefMaskConflict). An
-// identical `sig` redefines in place. Bumps the epoch.
+// identical `sig` redefines in place. Bumps the epoch. `result` is Method::result.
 AddMethod add_method(GenericFunction *g, const SmallVector<Class *, 4> &sig, uint64_t ref_mask,
-                     bool is_vararg, void *code);
+                     bool is_vararg, void *code, Class *result = nullptr);
 
 // Remove the method with exactly `sig` from `g` (the retraction half of add_method,
 // used by the registration journal on module unload/reload, design §11). Bumps the

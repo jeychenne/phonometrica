@@ -46,6 +46,7 @@ struct FieldInfo
 	Cell *getter = nullptr;  // `get` accessor closure, or null
 	Cell *setter = nullptr;  // `set` accessor closure, or null
 	bool is_private = false; // `local field`: reachable only through `this`
+	Class *result = nullptr; // field of a C++ class: class of its value if it is known (only used by completion and help)
 };
 
 // Per-class hooks. All may be null.
@@ -176,7 +177,7 @@ const FieldInfo *field_at(const Class *c, int32_t slot) noexcept;
 // getter — so this never touches `instance_size`, and a foreign subclass inherits its
 // base's fields by *lookup* (find_foreign_field walks the base chain), not by copy.
 // The caller keeps `getter` alive (registration keepalive); the class does not retain.
-void add_foreign_field(Class *c, Symbol name, Cell *getter);
+void add_foreign_field(Class *c, Symbol name, Cell *getter, Class *result = nullptr);
 
 // Resolve field `name` on a foreign class, walking `c` then its ancestors (a foreign
 // class may derive from another foreign class). Null if absent.

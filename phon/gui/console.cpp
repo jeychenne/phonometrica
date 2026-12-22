@@ -28,6 +28,8 @@
 #include <QApplication>
 #include <QMimeData>
 #include <QMouseEvent>
+#include <phon/application/settings.hpp>
+#include <phon/gui/completion_popup.hpp>
 #include <phon/gui/font_helpers.hpp>
 #include <phon/gui/console.hpp>
 #include <phon/runtime.hpp>
@@ -153,6 +155,11 @@ Console::Console(Runtime &rt, QWidget *parent) :
 
 void Console::keyPressEvent(QKeyEvent *e)
 {
+	if (m_popup && m_popup->handleKey(e))
+	{
+		e->accept();
+		return;
+	}
 	int key = e->key();
 	int start = inputStart();
 	int cursorPos = textCursor().position();
@@ -174,6 +181,22 @@ void Console::keyPressEvent(QKeyEvent *e)
 		if (key == Qt::Key_Backspace || key == Qt::Key_Delete)
 			return;
 	}
+
+	// --- Completion ---
+
+	const auto modifiers = e->modifiers() & ~(Qt::KeypadModifier | Qt::GroupSwitchModifier);
+	if ((key == Qt::Key_Tab && modifiers == Qt::NoModifier)
+	    || (key == Qt::Key_Space && (modifiers == Qt::ControlModifier || modifiers == Qt::MetaModifier)))
+	{
+		if (cursorPos < start)
+			goToEnd();
+		complete(true);
+		return;
+	}
+	const bool was_visible = m_popup && m_popup->isVisible();
+	const bool typed = !e->text().isEmpty() && e->text().at(0).isPrint();
+	if (!typed && key != Qt::Key_Backspace && key != Qt::Key_Delete && key != Qt::Key_Shift)
+		hidePopup();
 
 	// --- History navigation ---
 
@@ -257,11 +280,105 @@ void Console::keyPressEvent(QKeyEvent *e)
 	}
 
 	QPlainTextEdit::keyPressEvent(e);
+
+	if ((typed && Settings::get_boolean("autohints")) || (was_visible && (typed || key == Qt::Key_Backspace || key == Qt::Key_Delete)))
+		complete(false);
+}
+
+bool Console::event(QEvent *e)
+{
+	// Escape closes the list of names before anything else in the window.
+	if (e->type() == QEvent::ShortcutOverride && m_popup && m_popup->isVisible()
+	    && static_cast<QKeyEvent *>(e)->key() == Qt::Key_Escape)
+	{
+		e->accept();
+		return true;
+	}
+	return QPlainTextEdit::event(e);
+}
+
+void Console::focusOutEvent(QFocusEvent *e)
+{
+	hidePopup();
+	QPlainTextEdit::focusOutEvent(e);
+}
+
+void Console::hideEvent(QHideEvent *e)
+{
+	hidePopup();
+	QPlainTextEdit::hideEvent(e);
+}
+
+void Console::hidePopup()
+{
+	m_popup_on_demand = false;
+	if (m_popup)
+		m_popup->hide();
+}
+
+Completion Console::completion(bool on_demand) const
+{
+	const int start = inputStart();
+	const QString line = currentLine();
+	const int column = textCursor().position() - start;
+	if (column < 0 || column > line.size() || !document()->lastBlock().text().startsWith(m_prompt))
+		return {};
+	const std::string text = line.toStdString();
+	const TokenScan scan = scan_script(text);
+	ScriptCompleter::Sources sources;
+	sources.runtime = &m_runtime;
+	sources.console = true;
+	Completion result = ScriptCompleter(scan, text, sources).complete((long) line.left(column).toUtf8().size(), on_demand);
+	// Bytes of the line to positions in the document.
+	result.start = start + QString::fromUtf8(text.data(), (qsizetype) result.start).size();
+	result.end = start + QString::fromUtf8(text.data(), (qsizetype) result.end).size();
+	return result;
+}
+
+void Console::complete(bool on_demand)
+{
+	const bool wanted = on_demand || (m_popup_on_demand && m_popup && m_popup->isVisible());
+	const Completion found = completion(wanted);
+	const bool single = found.items.size() == 1;
+	if (found.items.isEmpty() || (single && found.items[0].name == found.prefix && found.items[0].insert.isEmpty()))
+	{
+		hidePopup();
+		return;
+	}
+	if (single && on_demand)
+	{
+		hidePopup();
+		acceptCompletion(found, found.items[0]);
+		return;
+	}
+	if (!m_popup)
+	{
+		m_popup = new CompletionPopup(this);
+		connect(m_popup, &CompletionPopup::accepted, this, [this](const CompletionItem &item) {
+			m_popup_on_demand = false;
+			acceptCompletion(m_popup->completion(), item);
+		});
+	}
+	QTextCursor cursor = textCursor();
+	cursor.setPosition((int) found.start);
+	const QRect line = cursorRect(cursor);
+	m_popup->showItems(found, QRect(viewport()->mapToGlobal(line.topLeft()), line.size()));
+	m_popup_on_demand = wanted;
+}
+
+void Console::acceptCompletion(const Completion &completion, const CompletionItem &item)
+{
+	QTextCursor cursor = textCursor();
+	cursor.setPosition((int) completion.start);
+	cursor.setPosition((int) completion.end, QTextCursor::KeepAnchor);
+	cursor.insertText(item.insert.isEmpty() ? item.name : item.insert, QTextCharFormat());
+	setTextCursor(cursor);
 }
 
 void Console::mousePressEvent(QMouseEvent *e)
 {
 	m_mouse_down = true;
+	hidePopup();
 	QPlainTextEdit::mousePressEvent(e);
 }
 
@@ -487,6 +604,7 @@ void Console::addPrompt()
 
 void Console::reset()
 {
+	hidePopup();
 	clear();
 
 	// runCode() appends a prompt when execution returns: adding one here too would leave two prompts stacked.

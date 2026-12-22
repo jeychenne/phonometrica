@@ -30,6 +30,7 @@
 #include <QPainter>
 #include <QScrollBar>
 #include <QSignalBlocker>
+#include <QSplitter>
 #include <QStyledItemDelegate>
 #include <QTimer>
 #include <QToolButton>
@@ -37,6 +38,7 @@
 #include <QVBoxLayout>
 #include <phon/gui/font_helpers.hpp>
 #include <phon/gui/script_editor.hpp>
+#include <phon/gui/script_help.hpp>
 #include <phon/gui/script_outline.hpp>
 #include <phon/gui/theme/theme.hpp>
 
@@ -154,8 +156,15 @@ QString toQString(const std::string &s)
 ScriptOutline::ScriptOutline(ScriptEditor *editor, QWidget *parent) :
 	QWidget(parent), m_editor(editor)
 {
-	auto *layout = new QVBoxLayout(this);
-	layout->setContentsMargins(10, 0, 10, 10);
+	auto *page = new QVBoxLayout(this);
+	page->setContentsMargins(10, 0, 10, 10);
+	page->setSpacing(0);
+	auto *splitter = new QSplitter(Qt::Vertical, this);
+	splitter->setChildrenCollapsible(false);
+	page->addWidget(splitter);
+	auto *names = new QWidget(splitter);
+	auto *layout = new QVBoxLayout(names);
+	layout->setContentsMargins(0, 0, 0, 8);
 	layout->setSpacing(8);
 
 	auto *row = new QHBoxLayout;
@@ -195,6 +204,28 @@ ScriptOutline::ScriptOutline(ScriptEditor *editor, QWidget *parent) :
 	layout->addWidget(m_empty);
 	layout->addStretch();
 
+	auto *bottom = new QWidget(splitter);
+	auto *help_layout = new QVBoxLayout(bottom);
+	help_layout->setContentsMargins(0, 8, 0, 0);
+	help_layout->setSpacing(4);
+	auto *title = new QLabel(tr("Help"), bottom);
+	title->setObjectName(QStringLiteral("scriptHelpTitle"));
+	help_layout->addWidget(title);
+	m_help = new ScriptHelpCard(bottom);
+	help_layout->addWidget(m_help, 1);
+	bottom->setMinimumHeight(90);
+	splitter->setStretchFactor(0, 3);
+	splitter->setStretchFactor(1, 2);
+	splitter->setSizes({ 300, 200 });
+
+	// The card changes when the caret stops, not at every place it goes through.
+	m_help_timer = new QTimer(this);
+	m_help_timer->setSingleShot(true);
+	m_help_timer->setInterval(200);
+	connect(m_help_timer, &QTimer::timeout, this, &ScriptOutline::updateHelp);
+	connect(editor, &QsciScintilla::cursorPositionChanged, m_help_timer, qOverload<>(&QTimer::start));
+	connect(editor, &ScriptEditor::scanChanged, m_help_timer, qOverload<>(&QTimer::start));
+
 	// A pause after the last change: names appear when they are written, not letter by letter.
 	m_timer = new QTimer(this);
 	m_timer->setSingleShot(true);
@@ -224,6 +255,18 @@ ScriptOutline::ScriptOutline(ScriptEditor *editor, QWidget *parent) :
 	connect(&Theme::instance(), &Theme::themeChanged, this, [this]() { m_tree->viewport()->update(); });
 
 	refresh();
+}
+
+void ScriptOutline::showEvent(QShowEvent *e)
+{
+	QWidget::showEvent(e);
+	m_help_timer->start();
+}
+
+void ScriptOutline::updateHelp()
+{
+	if (m_editor && isVisible())
+		m_help->setHelp(m_editor->helpAtCaret());
 }
 
 void ScriptOutline::refresh()

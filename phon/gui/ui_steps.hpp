@@ -39,6 +39,8 @@ class MainWindow;
 //                           the item
 //   type <name>=<text>      fill the field with that object name or placeholder, or the n-th field (#n, from 1)
 //                           (\n is a new line)
+//   keys <text>             type in the widget that has the focus: \n is Enter, \t Tab, \e Escape, \d and \u the arrows,
+//                           \c Ctrl+Space
 //   check <text>[|<text>]   check these items, and no others, in a list that opens from a combo box
 //   select <text>[|<text>]  select the items with these texts in a list, table or tree; the last one becomes current
 //   size <width>x<height>   resize the dialog, or the window

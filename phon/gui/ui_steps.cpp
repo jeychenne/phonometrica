@@ -30,9 +30,11 @@
 #include <QComboBox>
 #include <QDialog>
 #include <QFile>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
+#include <QPainter>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScrollBar>
@@ -334,10 +336,47 @@ bool runStep(MainWindow *window, const QString &verb, const QString &argument)
 			area->verticalScrollBar()->setValue(value.toInt());
 		return area != nullptr;
 	}
+	if (verb == QLatin1String("keys"))
+	{
+		// To the window, as the offscreen platform may have no active window.
+		QWidget *target = QApplication::focusWidget() ? QApplication::focusWidget() : window->focusWidget();
+		if (!target)
+			return false;
+		const QStringList names = { QStringLiteral("n"), QStringLiteral("t"), QStringLiteral("e"), QStringLiteral("d"), QStringLiteral("u"), QStringLiteral("c") };
+		const int codes[] = { Qt::Key_Return, Qt::Key_Tab, Qt::Key_Escape, Qt::Key_Down, Qt::Key_Up, Qt::Key_Space };
+		for (int i = 0; i < argument.size(); i++)
+		{
+			const int special = argument[i] == QLatin1Char('\\') && i + 1 < argument.size() ? (int) names.indexOf(argument.mid(i + 1, 1)) : -1;
+			QString text = argument.mid(i, 1);
+			int code = 0;
+			Qt::KeyboardModifiers modifiers;
+			if (special >= 0)
+			{
+				code = codes[special];
+				text = code == Qt::Key_Return ? QStringLiteral("\r") : code == Qt::Key_Tab ? QStringLiteral("\t") : QString();
+				if (code == Qt::Key_Space)
+					modifiers = Qt::ControlModifier;
+				i++;
+			}
+			QKeyEvent press(QEvent::KeyPress, code, modifiers, text);
+			QApplication::sendEvent(target, &press);
+			QCoreApplication::processEvents();
+		}
+		return true;
+	}
 	if (verb == QLatin1String("shot"))
 	{
 		auto *target = findTarget(window, name);
-		return target && target->grab().save(value);
+		if (!target)
+			return false;
+		QPixmap picture = target->grab();
+		// The lists of names, the signatures and the tooltips are windows of their own.
+		QPainter painter(&picture);
+		for (auto *top : QApplication::topLevelWidgets())
+			if (top != target && top->isVisible() && top->windowType() == Qt::ToolTip)
+				painter.drawPixmap(target->mapFromGlobal(top->mapToGlobal(QPoint(0, 0))), top->grab());
+		painter.end();
+		return picture.save(value);
 	}
 	if (verb == QLatin1String("wait"))
 		return true;

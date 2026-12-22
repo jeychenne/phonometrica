@@ -1289,6 +1289,27 @@ if(WITH_APPLICATION)
         set_tests_properties(script_editor PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
     endif()
 
+    # Index of the script API: the descriptions correspond to the registered functions (see tools/test_api_index.cpp) and to
+    # the manual (tools/generate_api_manual.py).
+    if(WITH_GUI)
+        add_executable(test_api_index tools/test_api_index.cpp)
+        target_link_libraries(test_api_index PRIVATE phon-gui phon-app phon_engine Qt6::Widgets)
+        add_test(NAME api_index COMMAND test_api_index ${CMAKE_CURRENT_SOURCE_DIR}/std)
+        set_tests_properties(api_index PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
+        find_package(Python3 COMPONENTS Interpreter QUIET)
+        if(Python3_FOUND)
+            add_test(NAME api_manual COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/generate_api_manual.py --check)
+        endif()
+    endif()
+
+    # Completion and help of the script editor, without the interface (see tools/test_script_completion.cpp).
+    if(WITH_GUI)
+        add_executable(test_script_completion tools/test_script_completion.cpp)
+        target_link_libraries(test_script_completion PRIVATE phon-gui phon-app phon_engine Qt6::Widgets)
+        add_test(NAME script_completion COMMAND test_script_completion)
+        set_tests_properties(script_completion PROPERTIES TIMEOUT 120)
+    endif()
+
     # Process sound dialog: the section of each command, mono sounds, refused filters, output names (see
     # tools/test_process_sound_dialog.cpp).
     if(WITH_GUI)

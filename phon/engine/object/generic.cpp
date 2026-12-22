@@ -318,7 +318,7 @@ GenericFunction *find_generic(Symbol name) noexcept
 }
 
 AddMethod add_method(GenericFunction *g, const SmallVector<Class *, 4> &sig, uint64_t ref_mask,
-                     bool is_vararg, void *code)
+                     bool is_vararg, void *code, Class *result)
 {
 	// A view of the incoming method for the effective-type comparisons below.
 	Method incoming;
@@ -350,6 +350,7 @@ AddMethod add_method(GenericFunction *g, const SmallVector<Class *, 4> &sig, uin
 		if (same)
 		{
 			e.code = code;
+			e.result = result;
 			return AddMethod::Ok;
 		}
 	}
@@ -409,6 +410,7 @@ AddMethod add_method(GenericFunction *g, const SmallVector<Class *, 4> &sig, uin
 	m.code = code;
 	m.is_vararg = is_vararg;
 	m.sig = sig;
+	m.result = result;
 	g->methods.push_back(std::move(m));
 
 	if (fixed < g->min_arity)

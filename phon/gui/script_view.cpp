@@ -243,6 +243,21 @@ void ScriptView::setupUi()
 	m_editor = new ScriptEditor(this);
 	m_editor->setRuntime(&m_runtime);
 	m_editor->setChecker([this](const String &text) { return check(text); });
+	m_editor->setCompletionSources([this]() {
+		// The same names as in check().
+		ScriptCompleter::Sources sources;
+		sources.variables = { { "concordance", "Concordance" } };
+		if (m_script->has_path())
+		{
+			const String path = m_script->path();
+			sources.directory = QFileInfo(QString(path)).absolutePath().toStdString();
+			if (m_context_provider)
+				if (auto context = m_context_provider(path))
+					for (const auto &module : *context)
+						sources.modules.emplace_back(Runtime::module_path(module).data());
+		}
+		return sources;
+	});
 	m_editor->activateHints(autohints);
 	m_editor->activateErrorChecking(error_checking);
 	layout->addWidget(m_editor, 1);

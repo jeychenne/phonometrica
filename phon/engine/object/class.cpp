@@ -165,7 +165,7 @@ const FieldInfo *field_at(const Class *c, int32_t slot) noexcept
 	return (slot >= 0 && slot < c->field_count) ? &c->fields[slot] : nullptr;
 }
 
-void add_foreign_field(Class *c, Symbol name, Cell *getter)
+void add_foreign_field(Class *c, Symbol name, Cell *getter, Class *result)
 {
 	PHON_ASSERT_MSG(c->flags & CLASS_FOREIGN, "add_foreign_field on a non-foreign class");
 	PHON_ASSERT_MSG(getter != nullptr, "add_foreign_field: null getter");
@@ -174,7 +174,7 @@ void add_foreign_field(Class *c, Symbol name, Cell *getter)
 	    sys_alloc(static_cast<intptr_t>(n + 1) * static_cast<intptr_t>(sizeof(FieldInfo))));
 	for (int32_t i = 0; i < n; ++i)
 		arr[i] = c->fields[i];
-	arr[n] = FieldInfo{name, nullptr, getter, nullptr, false};
+	arr[n] = FieldInfo{name, nullptr, getter, nullptr, false, result};
 	if (c->fields)
 		sys_free(c->fields);
 	c->fields = arr;

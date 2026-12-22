@@ -28,8 +28,10 @@
 #include <QToolTip>
 #include <QHelpEvent>
 #include <QCursor>
-#include <Qsci/qsciapis.h>
+#include <phon/gui/completion_popup.hpp>
+#include <phon/gui/help_browser.hpp>
 #include <phon/gui/script_editor.hpp>
+#include <phon/gui/script_help.hpp>
 #include <phon/gui/phon_lexer.hpp>
 #include <QPainter>
 #include <QPaintEvent>
@@ -41,8 +43,6 @@
 #include <phon/gui/font_helpers.hpp>
 #include <phon/gui/script_index.hpp>
 #include <phon/runtime.hpp>
-#include <phon/include/autocompletion_list.hpp>
-#include <phon/include/function_declarations.hpp>
 #include <phon/gui/theme/theme.hpp>
 
 namespace phonometrica {
@@ -61,11 +61,8 @@ ScriptEditor::ScriptEditor(QWidget *parent) :
 	});
 
 	setupEditor();
-	setupApis();
 
-	// Debounce timer driving the single background parse that feeds both
-	// user-symbol autocompletion and live syntax-error squiggles. Restarted
-	// on every text change, so the parse runs only once the typing settles.
+	// Restarted on every text change, so that the script is only checked once the typing settles.
 	m_parse_timer = new QTimer(this);
 	m_parse_timer->setSingleShot(true);
 	m_parse_timer->setInterval(PARSE_DEBOUNCE_MS);
@@ -117,6 +114,36 @@ ScriptEditor::ScriptEditor(QWidget *parent) :
 	connect(verticalScrollBar(), &QScrollBar::valueChanged, this, [this]() { updateCallTip(false); });
 	connect(horizontalScrollBar(), &QScrollBar::valueChanged, this, [this]() { updateCallTip(false); });
 	connect(this, &QsciScintilla::linesChanged, this, [this]() { updateGutterWidth(); });
+
+	// The list of names only follows the keys that are typed: it goes away when anything else moves the caret or the text.
+	connect(this, &QsciScintilla::textChanged, this, [this]() {
+		if (!m_in_key)
+			hidePopup();
+	});
+	// Scintilla announces the moves of the caret later, those of the keys included.
+	connect(this, &QsciScintilla::cursorPositionChanged, this, [this]() {
+		if (SendScintilla(SCI_GETCURRENTPOS) != m_popup_caret)
+			hidePopup();
+	});
+	auto follow = [this]() {
+		if (!m_in_key && m_popup && m_popup->isVisible())
+			showPopup(Completion(m_popup->completion()));
+	};
+	connect(verticalScrollBar(), &QScrollBar::valueChanged, this, follow);
+	connect(horizontalScrollBar(), &QScrollBar::valueChanged, this, follow);
+
+	connect(this, &QsciScintillaBase::SCN_MODIFIED, this,
+	        [this](int pos, int type, const char *, int length, int, int, int, int, int, int) {
+		if (type & (SC_MOD_INSERTTEXT | SC_MOD_DELETETEXT))
+			moveFields(pos, length, type & SC_MOD_INSERTTEXT);
+	});
+	connect(this, &QsciScintilla::cursorPositionChanged, this, [this](int line, int) {
+		if (m_field < 0)
+			return;
+		auto line_of = [this](long pos) { return (int) SendScintilla(SCI_LINEFROMPOSITION, (unsigned long) pos); };
+		if (line < line_of(m_fields.front().start) || line > line_of(m_fields.back().end))
+			endTemplate();
+	});
 }
 
 void ScriptEditor::setRuntime(Runtime *rt)
@@ -278,61 +305,11 @@ void ScriptEditor::applyTheme()
 	SendScintilla(SCI_INDICSETFORE, (unsigned long)ERROR_INDICATOR, Theme::color(ThemeRole::Error));
 }
 
-// Populate the QsciAPIs table with the built-in identifiers. Used both at
-// initial setup and on every debounced rebuild — m_apis is cleared first by
-// the caller in the rebuild path.
-static void populate_builtins(QsciAPIs *apis)
-{
-	// Add all autocompletion words.
-	QStringList words = QString(autocompletion_list).split(' ', Qt::SkipEmptyParts);
-	for (const auto &w : words)
-		apis->add(w);
-
-	// Add function signatures (these also provide call tips).
-	// Entries like "clear(ref table as Table)" serve as both a completion for "clear"
-	// and a call tip shown when the user types "clear(".
-	for (auto &def : function_declarations)
-	{
-		for (auto &sig : def.second)
-		{
-			// The wx version stored entries like:
-			//   "clear(ref table as Table)\nRemoves all the elements in the table.\002"
-			// We strip the description after \n and the navigation chars \001 \002.
-			auto clean = sig;
-			int nl = clean.indexOf('\n');
-			if (nl >= 0)
-				clean = clean.left(nl);
-			clean.remove(QChar('\001'));
-			clean.remove(QChar('\002'));
-
-			if (!clean.isEmpty())
-				apis->add(clean);
-		}
-	}
-}
-
-void ScriptEditor::setupApis()
-{
-	m_apis = new QsciAPIs(m_lexer);
-	populate_builtins(m_apis);
-	m_apis->prepare();
-
-	// Autocompletion settings.
-	setAutoCompletionSource(AcsAPIs);
-	setAutoCompletionThreshold(2);           // show popup after 2 characters
-	setAutoCompletionCaseSensitivity(false);
-	setAutoCompletionReplaceWord(true);
-
-	// Call tips.
-	setCallTipsStyle(CallTipsNoContext);
-	setCallTipsVisible(0);                   // show all matching tips
-}
-
 void ScriptEditor::runBackgroundParse()
 {
 	// Cheap no-op when no runtime is available yet (the editor can be
 	// instantiated before ScriptView wires the runtime in).
-	if (!m_runtime || !m_apis) return;
+	if (!m_runtime) return;
 
 	// A script that runs processes the events of the interface now and then.
 	if (m_runtime->is_running())
@@ -340,41 +317,18 @@ void ScriptEditor::runBackgroundParse()
 		m_parse_timer->start();
 		return;
 	}
-	updateCompletion();
+	updateIndex();
 	updateProblems();
 }
 
-void ScriptEditor::updateCompletion()
+void ScriptEditor::updateIndex()
 {
-	auto utf8 = text().toUtf8();
-	ScriptIndex index = index_script(String(utf8.constData(), intptr_t(utf8.size())));
+	std::string_view text = documentText();
+	ScriptIndex index = index_script(String(text.data(), intptr_t(text.size())));
 
-	// If the end of a block is missing, keep the names that were known before: they
-	// would otherwise vanish from the popup exactly when they are needed.
+	// If the end of a block is missing, keep the names that were known before.
 	if (index.complete)
 		m_last_index = index;
-
-	QStringList names;
-	for (auto &name : m_last_index.distinct_names())
-		names << QString::fromUtf8(name.data(), int(name.size()));
-	// One more entry per user-declared routine, with the formatted parameter
-	// list. QsciAPIs treats entries of the form "name(args)" as both completion
-	// candidates *and* call tips — the same shape built-ins use (see
-	// populate_builtins above). Each RoutineDefinition contributes its own entry,
-	// so overloads (multiple dispatch) naturally stack in the call tip the way
-	// they do for overloaded built-ins.
-	for (auto &sym : m_last_index.symbols())
-		names << QString::fromUtf8(sym.signature.data(), int(sym.signature.size()));
-	names.removeAll(QString());
-
-	if (names == m_user_names)
-		return;
-	m_user_names = names;
-	m_apis->clear();
-	populate_builtins(m_apis);
-	for (auto &name : names)
-		m_apis->add(name);
-	m_apis->prepare();
 }
 
 
@@ -617,7 +571,7 @@ bool ScriptEditor::correct(const ScriptProblem &problem, const ScriptCorrection 
 		return false;
 
 	const QByteArray replacement = correction.text.toUtf8();
-	SendScintilla(SCI_AUTOCCANCEL);
+	hidePopup();
 	ensureLineVisible(problem.line);
 	SendScintilla(SCI_SETTARGETSTART, (unsigned long) from);
 	SendScintilla(SCI_SETTARGETEND, (unsigned long) (from + (correction.insert ? 0 : name.size())));
@@ -1202,15 +1156,12 @@ void ScriptEditor::activateHints(bool value)
 
 	if (m_hints_active)
 	{
-		setAutoCompletionSource(AcsAPIs);
 		setCallTipsStyle(CallTipsNoContext);
 	}
 	else
 	{
-		setAutoCompletionSource(AcsNone);
 		setCallTipsStyle(CallTipsNone);
-		SendScintilla(SCI_AUTOCCANCEL);
-		SendScintilla(SCI_CALLTIPCANCEL);
+		hidePopup();
 		hideCallTip();
 	}
 }
@@ -1245,6 +1196,13 @@ bool ScriptEditor::event(QEvent *e)
 		{
 			e->ignore();
 			return false;
+		}
+		// F1 is the manual at the name at the caret, and Escape closes the list of names.
+		if ((ke->key() == Qt::Key_F1 && ke->modifiers() == Qt::NoModifier)
+		    || (ke->key() == Qt::Key_Escape && m_popup && m_popup->isVisible()))
+		{
+			e->accept();
+			return true;
 		}
 	}
 
@@ -1300,6 +1258,20 @@ bool ScriptEditor::event(QEvent *e)
 				return true;
 			}
 		}
+	}
+
+	// The description of the name under the mouse.
+	if (e->type() == QEvent::ToolTip && m_hints_active)
+	{
+		auto *he = static_cast<QHelpEvent *>(e);
+		QPoint pt = viewport()->mapFrom(this, he->pos());
+		long pos = SendScintilla(SCI_POSITIONFROMPOINTCLOSE, (unsigned long) pt.x(), (long) pt.y());
+		QString text = pos >= 0 ? helpToolTip(completer().help(pos)) : QString();
+		if (text.isEmpty())
+			QToolTip::hideText();
+		else
+			QToolTip::showText(he->globalPos(), text, this);
+		return true;
 	}
 
 	return QsciScintilla::event(e);
@@ -1393,6 +1365,13 @@ void ScriptEditor::contextMenuEvent(QContextMenuEvent *e)
 		}
 	}
 	menu->insertAction(anchor, goto_action);
+
+	const NameHelp help = pos >= 0 ? completer().help(pos) : NameHelp();
+	const QString page = help.isEmpty() ? QString() : help.versions[0].page;
+	auto *manual_action = new QAction(tr("Open manual (F1)"), menu);
+	manual_action->setEnabled(!page.isEmpty());
+	connect(manual_action, &QAction::triggered, this, [this, page]() { HelpBrowser::showPage(page, window()); });
+	menu->insertAction(anchor, manual_action);
 	menu->insertSeparator(anchor);
 
 	menu->exec(e->globalPos());
@@ -1455,59 +1434,17 @@ void ScriptEditor::updateCallTip(bool show)
 {
 	if (!show && !(m_call_tip && m_call_tip->isVisible()))
 		return;
-	if (!m_hints_active || !m_apis || !isVisible())
+	if (!m_hints_active || !isVisible())
 	{
 		hideCallTip();
 		return;
 	}
 
-	// Walk back from the caret to the '(' of the call it is in, counting the commas of that call (the argument the
-	// caret is in). Nested calls and brackets are skipped; an unmatched '[' or '{' means the caret is in a list or a
-	// table, not directly in a call. The walk stops after a few lines' worth of text.
-	long pos = SendScintilla(SCI_GETCURRENTPOS);
-	long limit = std::max(0L, pos - 2000);
-	int commas = 0;
-	bool found = false;
-	while (pos > limit)
-	{
-		char ch = (char) SendScintilla(SCI_GETCHARAT, (unsigned long) --pos);
-		if (ch == ',')
-			commas++;
-		else if (ch == ')' || ch == ']' || ch == '}')
-		{
-			int depth = 1;
-			while (pos > limit && depth > 0)
-			{
-				char c = (char) SendScintilla(SCI_GETCHARAT, (unsigned long) --pos);
-				if (c == ')' || c == ']' || c == '}')
-					depth++;
-				else if (c == '(' || c == '[' || c == '{')
-					depth--;
-			}
-		}
-		else if (ch == '(')
-		{
-			found = true;
-			break;
-		}
-		else if (ch == '[' || ch == '{')
-			break;
-	}
-
-	QStringList entries;
-	int context_start = -1;
-	if (found)
-	{
-		int last_word_start;
-		QStringList context = apiContext((int) pos, context_start, last_word_start);
-		if (!context.isEmpty())
-		{
-			// The last word (the function's name) is complete, not partial.
-			context << QString();
-			QList<int> shifts;
-			entries = m_apis->callTips(context, commas, CallTipsNoContext, shifts);
-		}
-	}
+	long open = -1;
+	int argument = 0;
+	const ScriptCompleter script = completer();
+	const std::string name = script.enclosingCall(SendScintilla(SCI_GETCURRENTPOS), &open, &argument);
+	QStringList entries = name.empty() ? QStringList() : script.signatures(open);
 	if (entries.isEmpty())
 	{
 		hideCallTip();
@@ -1516,6 +1453,10 @@ void ScriptEditor::updateCallTip(bool show)
 
 	// One signature per line, the current argument of each in the accent colour.
 	const QString accent = Theme::color(ThemeRole::AccentInk).name();
+	constexpr int MAX_SIGNATURES = 6;
+	const int others = (int) entries.size() - MAX_SIGNATURES;
+	if (others > 0)
+		entries.resize(MAX_SIGNATURES);
 	QStringList rows;
 	for (const auto &entry : entries)
 	{
@@ -1523,7 +1464,7 @@ void ScriptEditor::updateCallTip(bool show)
 		int start = -1, end = -1;
 		if (open >= 0)
 		{
-			// The bounds of argument number `commas` (0-based): after the matching comma, up to the next comma or
+			// The bounds of number `argument` (0-based): after the matching comma, up to the next comma or
 			// the closing parenthesis.
 			int arg = 0;
 			int depth = 0;
@@ -1537,7 +1478,7 @@ void ScriptEditor::updateCallTip(bool show)
 					depth--;
 				else if (depth == 0 && (c == QLatin1Char(',') || c == QLatin1Char(')')))
 				{
-					if (arg == commas)
+					if (arg == argument)
 					{
 						end = i;
 						break;
@@ -1566,6 +1507,10 @@ void ScriptEditor::updateCallTip(bool show)
 		}
 	}
 
+	if (others > 0)
+		rows << QStringLiteral("<span style=\"color:%1;\">%2</span>")
+		            .arg(Theme::color(ThemeRole::Text3).name(), others == 1 ? tr("1 other version") : tr("%1 other versions").arg(others));
+
 	if (!m_call_tip)
 	{
 		m_call_tip = new QLabel(this, Qt::ToolTip | Qt::FramelessWindowHint);
@@ -1578,8 +1523,8 @@ void ScriptEditor::updateCallTip(bool show)
 	                    + QStringLiteral("</span>"));
 	m_call_tip->adjustSize();
 
-	// Under the line of the call, aligned with the function's name; above it if there is no room below.
-	long anchor = context_start >= 0 ? context_start : pos;
+	// Above the line, aligned with the function's name, since the list of names is below; under it if there is no room.
+	long anchor = open - (long) name.size();
 	int x = (int) SendScintilla(SCI_POINTXFROMPOSITION, (unsigned long) 0, anchor);
 	int top = (int) SendScintilla(SCI_POINTYFROMPOSITION, (unsigned long) 0, SendScintilla(SCI_GETCURRENTPOS));
 	int height = (int) SendScintilla(SCI_TEXTHEIGHT, (unsigned long) 0);
@@ -1590,12 +1535,12 @@ void ScriptEditor::updateCallTip(bool show)
 	}
 	QPoint below = viewport()->mapToGlobal(QPoint(x - 8, top + height + 3));
 	QPoint above = viewport()->mapToGlobal(QPoint(x - 8, top - 3 - m_call_tip->height()));
-	QPoint where = below;
+	QPoint where = above;
 	if (auto *screen = this->screen())
 	{
 		QRect area = screen->availableGeometry();
-		if (below.y() + m_call_tip->height() > area.bottom() && above.y() >= area.top())
-			where = above;
+		if (above.y() < area.top() || (m_popup && m_popup->isVisible() && m_popup->isAbove()))
+			where = below;
 		where.setX(std::clamp(where.x(), area.left(), std::max(area.left(), area.right() - m_call_tip->width())));
 	}
 	m_call_tip->move(where);
@@ -1605,17 +1550,39 @@ void ScriptEditor::updateCallTip(bool show)
 void ScriptEditor::focusOutEvent(QFocusEvent *e)
 {
 	hideCallTip();
+	hidePopup();
 	QsciScintilla::focusOutEvent(e);
 }
 
 void ScriptEditor::hideEvent(QHideEvent *e)
 {
 	hideCallTip();
+	hidePopup();
 	QsciScintilla::hideEvent(e);
 }
 
 void ScriptEditor::keyPressEvent(QKeyEvent *e)
 {
+	if (m_popup && m_popup->handleKey(e))
+	{
+		e->accept();
+		return;
+	}
+	const auto modifiers = e->modifiers() & ~(Qt::KeypadModifier | Qt::GroupSwitchModifier);
+
+	if (e->key() == Qt::Key_Space && (modifiers == Qt::ControlModifier || modifiers == Qt::MetaModifier))
+	{
+		showCompletion();
+		e->accept();
+		return;
+	}
+	if (e->key() == Qt::Key_F1 && modifiers == Qt::NoModifier)
+	{
+		showManual();
+		e->accept();
+		return;
+	}
+
 	// Escape closes the call tip first.
 	if (e->key() == Qt::Key_Escape && m_call_tip && m_call_tip->isVisible())
 	{
@@ -1624,39 +1591,288 @@ void ScriptEditor::keyPressEvent(QKeyEvent *e)
 		return;
 	}
 
-	if (e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter)
+	if (m_field >= 0)
 	{
-		// The word is already complete (`then`): there is nothing to accept, and Enter starts a new line.
-		if (isListActive())
+		if (e->key() == Qt::Key_Escape)
 		{
-			QByteArray choice((int) SendScintilla(SCI_AUTOCGETCURRENTTEXT, (unsigned long) 0, (const char *) nullptr) + 1, '\0');
-			SendScintilla(SCI_AUTOCGETCURRENTTEXT, (unsigned long) 0, choice.data());
-			long caret = SendScintilla(SCI_GETCURRENTPOS);
-			long start = SendScintilla(SCI_WORDSTARTPOSITION, (unsigned long) caret, (long) 1);
-			std::string_view typed = documentText().substr(size_t(start), size_t(caret - start));
-			if (typed == choice.constData())
-				SendScintilla(SCI_AUTOCCANCEL);
-		}
-		// If the autocompletion popup is visible, let Scintilla accept the selection.
-		if (isListActive())
-		{
-			QsciScintilla::keyPressEvent(e);
+			endTemplate();
+			e->accept();
 			return;
 		}
-
-		if (!(e->modifiers() & (Qt::ControlModifier | Qt::AltModifier)) && !isReadOnly())
+		if ((e->key() == Qt::Key_Tab && modifiers == Qt::NoModifier) || e->key() == Qt::Key_Backtab)
 		{
-			insertNewLine();
+			goToNextField(e->key() == Qt::Key_Tab);
 			e->accept();
 			return;
 		}
 	}
 
-	QsciScintilla::keyPressEvent(e);
+	if ((e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter) && !(modifiers & (Qt::ControlModifier | Qt::AltModifier))
+	    && !isReadOnly())
+	{
+		hidePopup();
+		insertNewLine();
+		e->accept();
+		return;
+	}
 
-	if (!e->text().isEmpty() && e->text().at(0).isPrint() && !isReadOnly())
+	const bool typed = !e->text().isEmpty() && e->text().at(0).isPrint() && !isReadOnly();
+	const bool erased = e->key() == Qt::Key_Backspace || e->key() == Qt::Key_Delete;
+
+	m_in_key = typed || erased;
+	if (m_field >= 0 && m_in_key)
+		beginUndoAction();
+	const bool in_field = m_field >= 0 && m_in_key;
+	QsciScintilla::keyPressEvent(e);
+	if (typed)
 		alignTypedLine();
+	if (in_field)
+	{
+		copyField();
+		endUndoAction();
+	}
+	m_in_key = false;
+
+	if (typed)
+		updatePopup();
+	else if (erased && m_popup && m_popup->isVisible())
+		updatePopup();
+	else if (e->key() != Qt::Key_Shift && e->key() != Qt::Key_Control && e->key() != Qt::Key_Alt && e->key() != Qt::Key_AltGr
+	         && e->key() != Qt::Key_Meta)
+		hidePopup();
 }
+
+
+// ─────────────────────────────────────────────────
+//  Completion and help
+// ─────────────────────────────────────────────────
+
+ScriptCompleter ScriptEditor::completer()
+{
+	if (m_source_provider)
+		m_sources = m_source_provider();
+	m_sources.runtime = m_runtime;
+	const TokenScan &tokens = scan();
+	return ScriptCompleter(tokens, documentText(), m_sources);
+}
+
+void ScriptEditor::hidePopup()
+{
+	m_popup_on_demand = false;
+	if (m_popup)
+		m_popup->hide();
+}
+
+void ScriptEditor::updatePopup()
+{
+	const bool visible = m_popup && m_popup->isVisible();
+	if (!m_hints_active && !(visible && m_popup_on_demand))
+		return;
+	Completion found = completer().complete(SendScintilla(SCI_GETCURRENTPOS), visible && m_popup_on_demand);
+	// The word is complete.
+	if (found.items.isEmpty() || (found.items.size() == 1 && found.items[0].name == found.prefix && found.items[0].insert.isEmpty()))
+	{
+		hidePopup();
+		return;
+	}
+	showPopup(found);
+}
+
+void ScriptEditor::showCompletion()
+{
+	if (isReadOnly())
+		return;
+	const Completion found = completer().complete(SendScintilla(SCI_GETCURRENTPOS), true);
+	hidePopup();
+	if (found.items.isEmpty())
+		return;
+	showPopup(found);
+	m_popup_on_demand = true;
+}
+
+void ScriptEditor::showPopup(const Completion &completion)
+{
+	if (!m_popup)
+	{
+		m_popup = new CompletionPopup(this);
+		connect(m_popup, &CompletionPopup::accepted, this, &ScriptEditor::acceptCompletion);
+	}
+	const int x = (int) SendScintilla(SCI_POINTXFROMPOSITION, (unsigned long) 0, completion.start);
+	const int y = (int) SendScintilla(SCI_POINTYFROMPOSITION, (unsigned long) 0, completion.start);
+	const int height = (int) SendScintilla(SCI_TEXTHEIGHT, (unsigned long) 0);
+	if (y < 0 || y > viewport()->height())
+	{
+		hidePopup();
+		return;
+	}
+	m_popup_caret = SendScintilla(SCI_GETCURRENTPOS);
+	m_popup->showItems(completion, QRect(viewport()->mapToGlobal(QPoint(x, y)), QSize(1, height)));
+	updateCallTip(false); // on the other side of the line
+}
+
+void ScriptEditor::acceptCompletion(const CompletionItem &item)
+{
+	const long start = m_popup->completion().start, end = m_popup->completion().end;
+	m_popup_on_demand = false;
+	if (item.kind == CompletionKind::Template)
+	{
+		insertTemplate(start, end, item.insert);
+		return;
+	}
+	const QByteArray text = (item.insert.isEmpty() ? item.name : item.insert).toUtf8();
+	beginUndoAction();
+	SendScintilla(SCI_SETTARGETRANGE, (unsigned long) start, end);
+	SendScintilla(SCI_REPLACETARGET, (unsigned long) text.size(), text.constData());
+	SendScintilla(SCI_GOTOPOS, (unsigned long) (start + text.size()));
+	if (m_field >= 0)
+		copyField();
+	endUndoAction();
+	alignTypedLine();
+}
+
+void ScriptEditor::insertTemplate(long start, long end, const QString &text)
+{
+	endTemplate();
+	const int line = (int) SendScintilla(SCI_LINEFROMPOSITION, (unsigned long) start);
+	const QString space = indentation(line);
+	QString source = text;
+	source.replace(QLatin1Char('\t'), indentationUnit());
+	source.replace(QLatin1Char('\n'), QLatin1Char('\n') + space);
+
+	QByteArray inserted;
+	std::vector<TemplateField> fields;
+	for (int i = 0; i < source.size();)
+	{
+		const int open = (int) source.indexOf(QLatin1String("${"), i);
+		inserted += source.mid(i, open < 0 ? -1 : open - i).toUtf8();
+		if (open < 0)
+			break;
+		const int close = (int) source.indexOf(QLatin1Char('}'), open);
+		TemplateField field;
+		field.label = source.mid(open + 2, close - open - 2);
+		field.start = start + inserted.size();
+		inserted += field.label.toUtf8();
+		field.end = start + inserted.size();
+		fields.push_back(std::move(field));
+		i = close + 1;
+	}
+
+	beginUndoAction();
+	SendScintilla(SCI_SETTARGETRANGE, (unsigned long) start, end);
+	SendScintilla(SCI_REPLACETARGET, (unsigned long) inserted.size(), inserted.constData());
+	endUndoAction();
+	m_fields = std::move(fields);
+	if (!m_fields.empty())
+		selectField(0);
+}
+
+void ScriptEditor::selectField(int index)
+{
+	const TemplateField field = m_fields[size_t(index)];
+	m_field = index;
+	SendScintilla(SCI_SETSEL, (unsigned long) field.start, field.end);
+	ensureCursorVisible();
+	// The last part to write is the body: it is written like any other text.
+	if (m_field >= 0 && field.label.isEmpty() && index + 1 == (int) m_fields.size())
+		endTemplate();
+}
+
+void ScriptEditor::goToNextField(bool forward)
+{
+	const int step = forward ? 1 : -1;
+	for (int i = m_field + step; i >= 0 && i < (int) m_fields.size(); i += step)
+	{
+		bool copy = false;
+		for (int k = 0; k < i; k++)
+			copy = copy || (!m_fields[size_t(i)].label.isEmpty() && m_fields[size_t(k)].label == m_fields[size_t(i)].label);
+		if (!copy)
+		{
+			selectField(i);
+			return;
+		}
+	}
+	if (forward)
+	{
+		// There is nothing left to fill in.
+		const long end = m_fields[size_t(m_field)].end;
+		endTemplate();
+		SendScintilla(SCI_GOTOPOS, (unsigned long) end);
+	}
+}
+
+void ScriptEditor::endTemplate()
+{
+	m_field = -1;
+	m_fields.clear();
+}
+
+void ScriptEditor::copyField()
+{
+	if (m_field < 0 || m_fields[size_t(m_field)].label.isEmpty())
+		return;
+	const TemplateField current = m_fields[size_t(m_field)];
+	const std::string text(documentText().substr(size_t(current.start), size_t(current.end - current.start)));
+	for (int i = 0; i < (int) m_fields.size(); i++)
+	{
+		if (i == m_field || m_fields[size_t(i)].label != current.label)
+			continue;
+		// The replacement moves the fields that follow. The bounds of this one are set afterwards, since it may be empty.
+		const long start = m_fields[size_t(i)].start;
+		SendScintilla(SCI_SETTARGETRANGE, (unsigned long) start, m_fields[size_t(i)].end);
+		SendScintilla(SCI_REPLACETARGET, (unsigned long) text.size(), text.c_str());
+		m_fields[size_t(i)].start = start;
+		m_fields[size_t(i)].end = start + (long) text.size();
+	}
+}
+
+void ScriptEditor::moveFields(long pos, long length, bool inserted)
+{
+	if (!inserted && !m_fields.empty() && pos <= m_fields.front().start && pos + length >= m_fields.back().end)
+	{
+		endTemplate(); // it was deleted
+		return;
+	}
+	for (int i = 0; i < (int) m_fields.size(); i++)
+	{
+		auto &f = m_fields[size_t(i)];
+		if (inserted)
+		{
+			const bool current = i == m_field;
+			if (pos < f.start || (pos == f.start && !current))
+			{
+				f.start += length;
+				f.end += length;
+			}
+			else if (pos < f.end || (pos == f.end && current))
+				f.end += length;
+		}
+		else
+		{
+			auto move = [&](long &bound) { bound = bound >= pos + length ? bound - length : std::min(bound, pos); };
+			move(f.start);
+			move(f.end);
+		}
+	}
+}
+
+NameHelp ScriptEditor::helpAtCaret()
+{
+	const long pos = SendScintilla(SCI_GETCURRENTPOS);
+	const ScriptCompleter script = completer();
+	NameHelp help = script.help(pos);
+	return help.isEmpty() ? script.helpOnCall(pos) : help;
+}
+
+void ScriptEditor::showManual()
+{
+	const NameHelp help = helpAtCaret();
+	HelpBrowser::showPage(help.isEmpty() ? QString() : help.versions[0].page, window());
+}
+
+
+// ─────────────────────────────────────────────────
+//  Indentation
+// ─────────────────────────────────────────────────
 
 void ScriptEditor::insertNewLine()
 {
@@ -1787,7 +2003,7 @@ void ScriptEditor::alignTypedLine()
 	if (space != indentation(line))
 	{
 		// The list of completions would complete the word from its former place.
-		SendScintilla(SCI_AUTOCCANCEL);
+		hidePopup();
 		m_former_indentation = indentation(line);
 		m_aligned_line = line;
 		setIndentation(line, space);

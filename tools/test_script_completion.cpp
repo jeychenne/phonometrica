@@ -1,0 +1,364 @@
+/***********************************************************************************************************************
+ *                                                                                                                     *
+ * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
+ *                                                                                                                     *
+ * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
+ * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
+ * later version.                                                                                                      *
+ *                                                                                                                     *
+ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
+ * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
+ * details.                                                                                                            *
+ *                                                                                                                     *
+ * You should have received a copy of the GNU General Public License along with this program. If not, see              *
+ * <http://www.gnu.org/licenses/>.                                                                                     *
+ *                                                                                                                     *
+ * Created: 22/12/2026                                                                                                 *
+ *                                                                                                                     *
+ * Purpose: test of the completion and of the help of the script editor, without the interface: which names are        *
+ * proposed at a place of a script and in which order, the types of the values, the names of the modules, and the      *
+ * description of a name.                                                                                              *
+ *                                                                                                                     *
+ ***********************************************************************************************************************/
+
+#include <chrono>
+#include <cstdio>
+#include <string>
+#include <QCoreApplication>
+#include <QDir>
+#include <QFile>
+#include <QTemporaryDir>
+#include <phon/runtime.hpp>
+#include <phon/application/project.hpp>
+#include <phon/gui/script_completion.hpp>
+
+using namespace phonometrica;
+
+static int g_failures = 0;
+static const Runtime *g_runtime = nullptr;
+static std::string g_directory;
+static bool g_console = false;
+
+static void check(bool condition, const std::string &what)
+{
+	std::printf("%-100s %s\n", what.c_str(), condition ? "ok" : "FAILED");
+	if (!condition) g_failures++;
+}
+
+// Calls `f` with a completer for `code` and the position of the caret, which is marked with `|`.
+template<class F>
+static auto at_caret(std::string code, F &&f)
+{
+	const long pos = (long) code.find('|');
+	code.erase(size_t(pos), 1);
+	const TokenScan scan = scan_script(code);
+	ScriptCompleter::Sources sources;
+	sources.runtime = g_runtime;
+	sources.directory = g_directory;
+	sources.console = g_console;
+	sources.variables = { { "concordance", "Concordance" } };
+	ScriptCompleter completer(scan, code, sources);
+	return f(completer, pos);
+}
+
+static QStringList names(const std::string &code, bool on_demand = false)
+{
+	return at_caret(code, [&](const ScriptCompleter &c, long pos) {
+		QStringList result;
+		for (const auto &item : c.complete(pos, on_demand).items)
+			result << item.name;
+		return result;
+	});
+}
+
+static CompletionItem item(const std::string &code, const QString &name)
+{
+	return at_caret(code, [&](const ScriptCompleter &c, long pos) {
+		for (const auto &i : c.complete(pos, true).items)
+			if (i.name == name)
+				return i;
+		return CompletionItem();
+	});
+}
+
+static NameHelp help(const std::string &code)
+{
+	return at_caret(code, [&](const ScriptCompleter &c, long pos) { return c.help(pos); });
+}
+
+static QStringList signatures(const std::string &code)
+{
+	return at_caret(code, [&](const ScriptCompleter &c, long pos) {
+		long open = -1;
+		return c.enclosingCall(pos, &open).empty() ? QStringList() : c.signatures(open);
+	});
+}
+
+static void show(const QStringList &list)
+{
+	std::printf("    %s\n", qPrintable(list.mid(0, 12).join(QStringLiteral(", "))));
+}
+
+static void check_first(const std::string &code, const QStringList &expected, const std::string &what)
+{
+	auto list = names(code);
+	const bool ok = list.mid(0, expected.size()) == expected;
+	check(ok, what);
+	if (!ok) show(list);
+}
+
+static void check_has(const std::string &code, const QString &name, bool expected, const std::string &what)
+{
+	auto list = names(code, true);
+	const bool ok = list.contains(name) == expected;
+	check(ok, what);
+	if (!ok) show(list);
+}
+
+static void check_type(const std::string &expression, const std::string &expected)
+{
+	// The type of `x`, seen through its description.
+	auto h = help("var x = " + expression + "\nx|");
+	const std::string actual = h.isEmpty() ? "nothing" : h.versions[0].result.toStdString();
+	check(actual == expected, "type of " + expression + (actual == expected ? "" : ": " + actual));
+}
+
+static void test_order()
+{
+	check_first("get_event_te|", { "get_event_text" }, "prefix");
+	auto list = names("text|");
+	check(list.contains("get_event_text") && list.contains("view_text"), "match inside a name");
+	check(names("GET_EVENT_T|").contains("get_event_text"), "the case does not matter");
+	check(names("g|").isEmpty(), "no list after one letter");
+	check(names("g|", true).contains("get_event_text"), "the list on demand");
+	check(names("|", true).size() > 300, "all the names on demand");
+	check_first("var get_everything = 1\nfunction f()\n\tvar get_eval = 2\n\tget_ev|\nend\n", { "get_eval", "get_everything", "get_event" },
+	            "local names, then those of the file, then the functions of the application");
+	check_first("function len(x)\n\treturn 1\nend\nlen|", { "len" }, "a name of the script hides the function of the same name");
+	check(names("function len(x)\n\treturn 1\nend\nlen|").count("len") == 1, "only once");
+	check(!names("__ph|", true).contains("__phon_get_version"), "the internal functions are not listed");
+}
+
+static void test_scope()
+{
+	const std::string code = "var total = 1\n"
+	                         "function first(alpha_one)\n\tvar alpha_two = 1\n\t{1}\nend\n"
+	                         "function second(alpha_three)\n\tfor alpha_four in alpha_three do\n\t\t{2}\n\tend\n\t{3}\nend\n{4}\n";
+	auto at = [&](int n) {
+		std::string s = code;
+		for (int i = 1; i <= 4; i++)
+		{
+			std::string mark = "{" + std::to_string(i) + "}";
+			s.replace(s.find(mark), 3, i == n ? "alpha|" : "");
+		}
+		auto list = names(s);
+		list.sort();
+		return list.join(QStringLiteral(" "));
+	};
+	check(at(1) == "alpha_one alpha_two", "names of the function");
+	check(at(2) == "alpha_four alpha_three", "names of a loop");
+	check(at(3) == "alpha_three", "the variable of the loop is not visible after it");
+	check(at(4) == "", "local names are not visible outside the function");
+	check_has("function f(alpha)\n\tal|", "alpha", true, "a function that is not finished");
+	check_has("try\n\tprint(1)\ncatch problem\n\tpr|\nend", "problem", true, "the error of a catch");
+	check(names("var alp|").isEmpty() && names("for alp|").isEmpty() && names("function alp|").isEmpty(), "no list for a new name");
+}
+
+static void test_context()
+{
+	check(names("# get_ev|").isEmpty(), "no list in a comment");
+	check(names("print(\"get_ev|\")").isEmpty(), "no list in a text");
+	check(names("print(\"get_ev|").isEmpty(), "no list in a text that is not finished");
+	check(names("print(\"a {get_ev|} b\")").contains("get_event_text"), "a list between the braces of a text");
+	check(names("var x = 12|", true).isEmpty(), "no list after a number");
+	check_first("function f(x as Str|", { "String" }, "types after `as`");
+	check(!names("function f(x as Str|").contains("strip_extension"), "only types after `as`");
+	check_has("class Segment\nend\nif x is Seg|", "Segment", true, "classes of the script after `is`");
+	check_first("var m = fit(\"a ~ b\", data, refe|", { "reference_levels" }, "options of a function");
+	check(item("fit(\"a ~ b\", data, refe|", "reference_levels").insert == "reference_levels = ", "an option is inserted with its equal sign");
+	check(!names("fit(\"a ~ b\", data, max_iter = 3, max_|").contains("max_iter"), "an option that is already given");
+	check(!names("fit(\"a ~ b\", data, max_iter = refe|").contains("reference_levels"), "no option after an equal sign");
+	check_has("function show(x, unit as String = \"ms\")\nend\nshow(1, un|", "unit", true, "options of a function of the script");
+	check(item("fo|", "for").kind == CompletionKind::Keyword, "keywords");
+	auto list = names("fo|");
+	check(list.count("for") == 3, "templates at the start of a statement");
+	check(names("var x = fo|").count("for") == 1, "no template inside a statement");
+}
+
+static void test_fields()
+{
+	check_has("var s = get_sound(\"a.wav\")\ns.|", "sample_rate", true, "fields after a function");
+	check(names("var s = get_sound(\"a.wav\")\ns.|").contains("duration"), "the list opens after the period");
+	check_has("for s in get_sounds() do\n\ts.|\nend", "sample_rate", true, "fields of the variable of a loop");
+	check_has("function f(a as Sound)\n\ta.|\nend", "sample_rate", true, "fields before the end of a function");
+	check(names("function f(a as Sound)\n\ta.|\nend").contains("sample_rate"), "also without asking");
+	check_has("get_sounds()[1].|", "sample_rate", true, "fields of an element");
+	check_has("function f(a as Annotation)\n\ta.sound.|\nend", "sample_rate", true, "fields of a field");
+	check_has("function f(a as Annotation)\n\ta.so|und.duration\nend", "sound", true, "in the middle of an expression");
+	check(!names("function f(a as Annotation)\n\ta.|\nend", true).contains("sample_rate"), "only the fields of the type");
+	check(names("function f(a)\n\ta.|\nend").isEmpty(), "no list if the type is not known");
+	check_has("function f(a)\n\ta.|\nend", "sample_rate", true, "all the fields on demand if the type is not known");
+	const std::string code = "class Base\n\tfield origin as String\nend\nclass Vowel is Base\n\t# First formant\n\tfield f1 = 0.0\n\tmethod show()\n\t\tthis.|\n\tend\nend\n";
+	auto list = names(code);
+	list.sort();
+	check(list == QStringList({ "f1", "origin" }), "fields of a class of the script");
+	check(item(code, "f1").description == "First formant", "the comment above a field");
+	check(names("var t = { \"a\": 1 }\nt.|").isEmpty(), "a table has no fields");
+	check(names("var x = 3.|").isEmpty(), "a number that is not finished");
+}
+
+static void test_types()
+{
+	check_type("12", "Integer");
+	check_type("1.5", "Float");
+	check_type("\"a {1 + 2} b\"", "String");
+	check_type("[1, 2]", "List");
+	check_type("{ \"a\": 1 }", "Table");
+	check_type("{ 1, 2 }", "Set");
+	check_type("@[1, 2]", "Array");
+	check_type("get_annotation(\"a\").sound", "Sound");
+	check_type("get_annotations()", "List");
+	check_type("get_annotations()[1]", "Annotation");
+	check_type("[1, 2][1]", "Integer");
+	check_type("cast y as Sound", "Sound");
+	check_type("true", "Boolean");
+	check_type("(12)", "Integer");
+	check_type("1 + 2", "");
+	check_type("len([1])", "Integer");
+	check_type("pop([1])", "");
+	check_type("x", "");
+	check(help("function f() as Sound\nend\nvar s = f()\ns|").versions[0].result == "Sound", "type of the result of a function of the script");
+	check(help("var a = b\nvar b = a\na|").versions[0].result.isEmpty(), "names defined by each other");
+}
+
+static void test_modules()
+{
+	QTemporaryDir dir;
+	auto write = [&dir](const char *name, const char *text) {
+		QFile file(dir.filePath(QString::fromLatin1(name)));
+		(void) file.open(QIODevice::WriteOnly);
+		file.write(text);
+	};
+	write("vowel_tools.phon", "# Returns the duration in milliseconds.\nfunction to_ms(x as Number)\n\treturn x * 1000\nend\nlocal var hidden = 1\nconst VERSION = 2\n");
+	write("other.phon", "var x = 1\n");
+	write("not a module.phon", "var x = 1\n");
+	QDir(dir.path()).mkdir("folder_module");
+	write("folder_module/initialize.phon", "var x = 1\n");
+	g_directory = dir.path().toStdString();
+
+	auto list = names("import |");
+	check(list.contains("vowel_tools") && list.contains("folder_module") && !list.contains("not a module"), "modules after import");
+	check_first("import vow|", { "vowel_tools" }, "name of a module");
+	list = names("import vowel_tools as vt\nvt.|");
+	list.sort();
+	check(list == QStringList({ "VERSION", "to_ms" }), "names of a module");
+	check(item("import vowel_tools\nvowel_tools.to|", "to_ms").description == "Returns the duration in milliseconds.", "comment in the module");
+	check_first("import vowel_tools for to|", { "to_ms" }, "names to import");
+	check_has("import vowel_tools for *\nto_m|", "to_ms", true, "all the names of a module");
+	check_has("import vowel_tools for to_ms as ms\nm|", "ms", true, "a name with an alias");
+	check(help("import vowel_tools as vt\nvt.to_|ms(1)").versions.value(0).signature == "to_ms(x as Number)", "help on a function of a module");
+	check(signatures("import vowel_tools for *\nto_ms(|") == QStringList({ "to_ms(x as Number)" }), "signature of a function of a module");
+	g_directory.clear();
+}
+
+static void test_help()
+{
+	auto h = help("get_ev|ent_text(a, 1, 1)");
+	check(h.kind == "Function" && h.versions[0].result == "String" && h.versions[0].page == "scripting/api/annotation#get_event_text", "help on a function");
+	check(help("|get_event_text").name == "get_event_text" && help("get_event_text|").name == "get_event_text", "at both ends of the name");
+	check(help("print( | )").isEmpty(), "nothing under the caret");
+	check(help("whi|le true do end").kind == "Keyword", "help on a keyword");
+	check(help("# Speaks.\n# Loudly.\nfunction speak(x)\nend\nspe|ak(1)").versions[0].description == "Speaks. Loudly.", "the comment above a function");
+	check(help("fit(\"a\", b, max_|iter = 3)").kind == "Option of fit()", "help on an option");
+	check(help("var s = get_sound(\"a\")\ns.sample|_rate").kind == "Field of Sound", "help on a field");
+	check(help("var data = {}\nlen(data|)").versions[0].result == "Table", "help on a variable");
+	check(help("var data = {}\nle|n(data)").versions[0].signature == "len(table as Table)", "the version that accepts the argument comes first");
+	check(signatures("len(\"a\"|)").value(0).startsWith("len(string as String)"), "signature for a text");
+	check(signatures("len(|)").size() >= 4, "all the signatures");
+	check(signatures("get_sound(|").value(0) == QString::fromUtf8("get_sound(path as String) \u2192 Sound, or null"), "type of the result in the signature");
+	check(signatures("class V\n\tmethod init(a, b)\n\tend\nend\nV(|") == QStringList({ "V(a, b)" }), "signature of a class");
+	auto call = at_caret("print(len([1, |2]), 3)", [](const ScriptCompleter &c, long pos) { return c.enclosingCall(pos); });
+	check(call.empty(), "a list is not a call");
+	int argument = -1;
+	call = at_caret("left(trim(\"a, b\"), |2)", [&](const ScriptCompleter &c, long pos) { return c.enclosingCall(pos, nullptr, &argument); });
+	check(call == "left" && argument == 1, "number of the argument");
+}
+
+static void test_templates()
+{
+	bool balanced = true;
+	for (auto &t : ScriptCompleter::templates())
+	{
+		QString text = t.insert;
+		text.replace("${}", "print(1)");
+		text.remove("${");
+		// The closing braces of the fields.
+		text.remove('}');
+		auto diagnostics = const_cast<Runtime *>(g_runtime)->check(String(text.toStdString()), String());
+		for (auto &d : diagnostics)
+		{
+			std::string message(d.message.data(), size_t(d.message.size()));
+			if (message.find("yntax") != std::string::npos)
+			{
+				balanced = false;
+				std::printf("    %s: %s\n", qPrintable(t.name), message.c_str());
+			}
+		}
+	}
+	check(balanced, "the templates are correct");
+}
+
+static void test_console(Runtime &rt)
+{
+	g_console = true;
+	rt.set_interactive(true);
+	rt.do_string("var my_value = \"abc\"\nfunction my_function(x) return x end");
+	check(item("my|", "my_value").detail == "String", "variables of the console");
+	check(item("my|", "my_function").kind == CompletionKind::Function, "functions of the console");
+	check(names("fo|").count("for") == 1, "no template in the console");
+	g_console = false;
+	check_has("my|", "my_value", false, "the script does not list the names of the console");
+}
+
+static void test_speed()
+{
+	std::string code;
+	for (int i = 0; i < 1000; i++)
+	{
+		const std::string n = std::to_string(i);
+		code += "# Comment\nfunction function_" + n + "(a as Sound, b)\n\tvar value = a.duration\n\treturn value\nend\n";
+	}
+	code += "func|";
+	const auto start = std::chrono::steady_clock::now();
+	const int found = (int) names(code).size();
+	const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+	std::printf("5000 lines, %d names: %d ms\n", found, (int) ms);
+	check(found > 1000 && ms < 500, "a long script");
+}
+
+int main(int argc, char **argv)
+{
+	QCoreApplication app(argc, argv);
+	Runtime rt;
+	rt.add_global("phon", Variant::make(Table()));
+	Project::preinitialize(rt);
+	Project::create(rt);
+	Project::initialize(rt);
+	g_runtime = &rt;
+
+	test_order();
+	test_scope();
+	test_context();
+	test_fields();
+	test_types();
+	test_modules();
+	test_help();
+	test_templates();
+	test_console(rt);
+	test_speed();
+	Project::destroy();
+
+	if (g_failures == 0) std::printf("\nAll tests passed\n");
+	else std::printf("\n%d test(s) failed\n", g_failures);
+	return g_failures == 0 ? 0 : 1;
+}

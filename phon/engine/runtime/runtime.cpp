@@ -5,6 +5,7 @@
 
 #include <phon/engine/compile/disassembler.hpp>
 #include <phon/engine/concurrency/channel.hpp>
+#include <phon/engine/concurrency/parallel.hpp>
 #include <phon/engine/concurrency/spawn.hpp>
 #include <phon/engine/compile/lower.hpp>
 #include <phon/engine/compile/parser.hpp>
@@ -202,7 +203,7 @@ NativeKeepalive &native_keepalive()
 	return k;
 }
 
-void register_native(const char *name, NativeFn fn, int min_arity, int max_arity)
+void register_native(const char *name, NativeFn fn, int min_arity, int max_arity, Class *result = nullptr)
 {
 	Symbol s = intern(name);
 	GenericFunction *g = get_or_create_generic(s);
@@ -219,7 +220,7 @@ void register_native(const char *name, NativeFn fn, int min_arity, int max_arity
 		SmallVector<Class *, 4> sig;
 		for (int k = 0; k < arity; ++k)
 			sig.push_back(obj);
-		add_method(g, sig, 0, false, nf);
+		add_method(g, sig, 0, false, nf, result);
 	}
 }
 
@@ -231,13 +232,13 @@ void register_native(const char *name, NativeFn fn, int min_arity, int max_arity
 // single precisely-typed overload — C++ registration and script method definition go
 // through the same add_method path.
 void register_typed_native(const char *name, NativeFn fn, Cell *env,
-                           const SmallVector<Class *, 4> &sig, int arity, uint64_t ref_mask)
+                           const SmallVector<Class *, 4> &sig, int arity, uint64_t ref_mask, Class *result)
 {
 	Symbol s = intern(name);
 	GenericFunction *g = get_or_create_generic(s);
 	NativeCell *nf = make_native(fn, s, arity, arity, env); // adopts env's +1
 	native_keepalive().cells.push_back(nf);                 // retains via make_native's +1
-	AddMethod res = add_method(g, sig, ref_mask, false, nf);
+	AddMethod res = add_method(g, sig, ref_mask, false, nf, result);
 	if (res == AddMethod::RefMaskConflict)
 		throw std::runtime_error(std::string("[Registration error] function '") + name +
 		                         "' has `ref` parameters that disagree with an existing overload");
@@ -249,7 +250,7 @@ void register_typed_native(const char *name, NativeFn fn, Cell *env,
 // Install a read-only field on a registered foreign class (add_field<T>): the getter
 // thunk becomes a keepalive-owned NativeCell that GETFIELD invokes with the object as
 // its single argument. Duplicate names are an embedding bug, surfaced eagerly.
-void register_foreign_field(Class *cls, const char *name, NativeFn fn, Cell *env)
+void register_foreign_field(Class *cls, const char *name, NativeFn fn, Cell *env, Class *result)
 {
 	PHON_ASSERT_MSG(cls != nullptr, "register_foreign_field: null class");
 	Symbol s = intern(name);
@@ -264,7 +265,7 @@ void register_foreign_field(Class *cls, const char *name, NativeFn fn, Cell *env
 	}
 	NativeCell *nf = make_native(fn, s, 1, 1, env); // adopts env's +1
 	native_keepalive().cells.push_back(nf);         // retains via make_native's +1
-	add_foreign_field(cls, s, reinterpret_cast<Cell *>(nf));
+	add_foreign_field(cls, s, reinterpret_cast<Cell *>(nf), result);
 }
 
 // Register a C++ type as a phon class (native_traits.hpp add_class<T>). Marked
@@ -296,19 +297,19 @@ void register_builtins()
 		native_keepalive().cells.push_back(nf);
 		SmallVector<Class *, 4> sig;
 		sig.push_back(get_class(CID_OBJECT));
-		add_method(get_or_create_generic(s), sig, 0, /*is_vararg=*/true, nf);
+		add_method(get_or_create_generic(s), sig, 0, /*is_vararg=*/true, nf, get_class(CID_NULL));
 	}
-	register_native("len", builtin_len, 1, 1);
-	register_native("assert", builtin_assert, 1, 2);
+	register_native("len", builtin_len, 1, 1, get_class(CID_INTEGER));
+	register_native("assert", builtin_assert, 1, 2, get_class(CID_NULL));
 	// Load-bearing despite looking unreachable: `cast` is a reserved word, so no script
 	// can call it by name. It is reached only from the compiler, which lowers
 	// `cast x as T` to a CALLG of this global (Lowerer::compile_cast, lower.cpp).
 	register_native("cast", builtin_cast, 2, 2);
-	register_native("to_string", builtin_to_string, 1, 1);
+	register_native("to_string", builtin_to_string, 1, 1, get_class(CID_STRING));
 	register_native("collect_garbage", builtin_collect_garbage, 0, 0);
 	register_native("freeze", builtin_freeze, 1, 1);
 	register_native("Channel", builtin_channel, 0, 1);
-	register_native("send", builtin_send, 2, 2);
+	register_native("send", builtin_send, 2, 2, get_class(CID_NULL));
 	register_native("receive", builtin_receive, 1, 1);
 	register_native("wait", builtin_wait, 1, 1);
 
@@ -614,8 +615,10 @@ private:
 		drop_globals([&lm](const std::string &owner) { return owner == lm->path; });
 	}
 
-	std::string resolve(std::string_view name, const std::string &from_dir,
-	                    const std::vector<std::string> *extra_dirs = nullptr) const
+public:
+
+	// The folders where a module is looked for, in this order.
+	std::vector<std::string> search_dirs(const std::string &from_dir, const std::vector<std::string> *extra_dirs = nullptr) const
 	{
 		std::vector<std::string> dirs;
 		if (!from_dir.empty())
@@ -647,7 +650,13 @@ private:
 			if (!cur.empty())
 				dirs.push_back(cur);
 		}
-		for (const auto &d : dirs)
+		return dirs;
+	}
+
+	std::string resolve(std::string_view name, const std::string &from_dir,
+	                    const std::vector<std::string> *extra_dirs = nullptr) const
+	{
+		for (const auto &d : search_dirs(from_dir, extra_dirs))
 		{
 			fs::path base(d);
 			fs::path single = base / (std::string(name) + ".phon");
@@ -659,6 +668,16 @@ private:
 		}
 		return "";
 	}
+
+	std::vector<Symbol> global_names() const
+	{
+		std::vector<Symbol> names;
+		for (const auto &e : m_globals)
+			names.push_back(Symbol(e.first));
+		return names;
+	}
+
+private:
 
 	ModuleManager *m_session;                                // see the constructor
 	std::unordered_map<std::string, LoadedModule *> m_cache; // path -> module (null=compiling)
@@ -1557,6 +1576,77 @@ Variant Runtime::get_function(const char *name) const
 	if (!g || g->methods.size() == 0)
 		return Variant(); // null: no such function
 	return Variant(Value::make_cell(generic_function_value(s)));
+}
+
+std::vector<String> Runtime::global_names() const
+{
+	std::vector<String> names;
+	for (Symbol name : m_state->modules.global_names())
+		names.emplace_back(symbol_name(name));
+	return names;
+}
+
+std::vector<std::pair<String, String>> Runtime::session_names() const
+{
+	const auto &slots = m_state->isolate.module_slots;
+	std::vector<std::pair<String, String>> names;
+	for (auto &e : m_state->shell.name_to_slot)
+	{
+		String type;
+		if (e.second >= 0 && static_cast<intptr_t>(e.second) < slots.size())
+			type = String(class_of_desc(deref(slots[e.second].value()))->name);
+		names.emplace_back(String(symbol_name(Symbol(e.first))), std::move(type));
+	}
+	// The functions are not variables: they are those whose code was typed in the console.
+	for_each_generic([](GenericFunction *g, void *ctx) {
+		for (intptr_t i = 0; i < g->methods.size(); ++i)
+		{
+			const Proto *p = script_code(g->methods[i]);
+			if (p && p->source_path.empty() && !p->is_method)
+			{
+				static_cast<std::vector<std::pair<String, String>> *>(ctx)->emplace_back(String(symbol_name(g->name)), String("Function"));
+				break;
+			}
+		}
+	}, &names);
+	return names;
+}
+
+std::vector<String> Runtime::find_modules(const String &dir) const
+{
+	std::vector<std::string> found;
+	auto is_name = [](const std::string &s) {
+		return !s.empty() && !std::isdigit(static_cast<unsigned char>(s[0]))
+		    && std::all_of(s.begin(), s.end(), [](unsigned char c) { return c == '_' || c >= 0x80 || std::isalnum(c); });
+	};
+	for (const auto &d : m_state->modules.search_dirs(std::string(dir.data(), static_cast<size_t>(dir.size()))))
+	{
+		std::error_code error;
+		for (fs::directory_iterator it(d, error), end; !error && it != end; it.increment(error))
+		{
+			std::error_code ignored;
+			const fs::path &path = it->path();
+			const bool is_module = path.extension() == ".phon" ? it->is_regular_file(ignored)
+			                                                   : fs::is_regular_file(path / "initialize.phon", ignored);
+			std::string name = path.extension() == ".phon" ? path.stem().string() : path.filename().string();
+			if (is_module && is_name(name))
+				found.push_back(std::move(name));
+		}
+	}
+	std::sort(found.begin(), found.end());
+	found.erase(std::unique(found.begin(), found.end()), found.end());
+	return {found.begin(), found.end()};
+}
+
+String Runtime::module_path(const ModuleRef &module)
+{
+	return module.m_module ? String(module.m_module->path) : String();
+}
+
+String Runtime::find_module(const String &name, const String &dir) const
+{
+	return String(m_state->modules.resolve(std::string_view(name.data(), static_cast<size_t>(name.size())),
+	                                       std::string(dir.data(), static_cast<size_t>(dir.size()))));
 }
 
 Variant Runtime::get_global(const char *name) const

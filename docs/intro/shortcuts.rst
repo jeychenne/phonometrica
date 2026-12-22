@@ -180,6 +180,10 @@ Script editor
      - Go to the previous error
    * - ``Ctrl+.``
      - Correct the error on the current line, if there is a suggestion
+   * - ``Ctrl+Space``
+     - Display the names that can be written at the cursor
+   * - ``F1``
+     - Open the manual at the page of the function at the cursor
    * - ``Ctrl+/``
      - Turn the selected lines into comments, or back into code
    * - ``Ctrl+Shift+I``

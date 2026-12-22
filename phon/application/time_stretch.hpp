@@ -48,7 +48,7 @@ public:
 	// Allocate the buffers for a sound (its sample rate and channels). To be called before playback starts.
 	void prepare(const Sound *sound);
 
-	// Start stretching the source frames [start, end) from `start`.
+	// Start stretching the source frames [start, end) from `start`. The frames are numbered from 1, as in Sound.
 	void start(int64_t start, int64_t end);
 
 	// Speed of playback: below 1 is slower, above 1 is faster.

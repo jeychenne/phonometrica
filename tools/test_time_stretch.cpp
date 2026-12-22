@@ -63,7 +63,7 @@ static void writeWav(const fs::path &path, const std::vector<double> &samples, u
 		u16(uint16_t(int16_t(std::lround(std::clamp(s, -1.0, 1.0) * 32000))));
 }
 
-// Stretch [start, end) of a sound at a speed; also records the playhead after each block.
+// Stretch the samples [start, end) of a sound, numbered from 1, at a speed; also records the playhead after each block.
 static std::vector<double> stretch(const Sound &sound, double speed, int64_t start, int64_t end,
                                    std::vector<int64_t> *positions = nullptr)
 {
@@ -120,7 +120,7 @@ int main(int argc, char **argv)
 		auto sound = Handle<Sound>::make(nullptr, String(argv[1]));
 		sound->open();
 		double speed = std::atof(argv[2]);
-		auto out = stretch(*sound, speed, 0, sound->nframes());
+		auto out = stretch(*sound, speed, 1, sound->nframes() + 1);
 		auto path = fs::path(argv[1]);
 		auto target = path.parent_path() / (path.stem().string() + "_x" + argv[2] + ".wav");
 		writeWav(target, out, uint32_t(sound->sample_rate()));
@@ -150,7 +150,7 @@ int main(int argc, char **argv)
 	for (double speed : { 0.5, 0.75, 1.5 })
 	{
 		std::vector<int64_t> positions;
-		auto out = stretch(*sound, speed, 0, sound->nframes(), &positions);
+		auto out = stretch(*sound, speed, 1, sound->nframes() + 1, &positions);
 		double expected = tone.size() / speed;
 		char label[64];
 		std::snprintf(label, sizeof label, "speed %.2f: ", speed);
@@ -168,12 +168,12 @@ int main(int argc, char **argv)
 		bool monotonic = true;
 		for (size_t i = 1; i < positions.size(); i++)
 			monotonic &= positions[i] >= positions[i - 1];
-		check(monotonic && positions.back() == int64_t(tone.size()), at + "the playhead moves forward to the end");
+		check(monotonic && positions.back() == int64_t(tone.size()) + 1, at + "the playhead moves forward to the end");
 		// After each block, the playhead is where the output so far takes the source, within a frame (30 ms).
 		double worst = 0;
 		for (size_t i = 0; i < positions.size(); i++)
 		{
-			double expected_position = std::min(double(tone.size()), double((i + 1) * 512) * speed);
+			double expected_position = 1 + std::min(double(tone.size()), double((i + 1) * 512) * speed);
 			worst = std::max(worst, std::fabs(double(positions[i]) - expected_position));
 		}
 		check(worst <= 0.03 * rate, at + "the playhead follows the source (within " + std::to_string(int(std::lround(worst * 1000 / rate))) + " ms)");
@@ -181,7 +181,7 @@ int main(int argc, char **argv)
 
 	// A range: playback stops at its end, and nothing from outside it is heard.
 	{
-		auto out = stretch(*sound, 0.6, int64_t(0.25 * rate), int64_t(0.5 * rate));
+		auto out = stretch(*sound, 0.6, int64_t(0.25 * rate) + 1, int64_t(0.5 * rate) + 1);
 		check(std::fabs(out.size() - 0.25 * rate / 0.6) < 0.03 * rate, "range: plays only the range, slowed down");
 	}
 

@@ -247,6 +247,19 @@ public:
 	void add_import_path(const String &dir);
 	void remove_import_path(const String &dir);
 
+	// Names for completion: the globals of the session (see add_global), the variables and functions declared in the
+	// console with the types of their values (a class has its own name as type), and the modules that a file of the folder `dir` can import (none of them is
+	// read).
+	std::vector<String> global_names() const;
+	std::vector<std::pair<String, String>> session_names() const;
+	std::vector<String> find_modules(const String &dir) const;
+
+	// The file of a module.
+	static String module_path(const ModuleRef &module);
+
+	// The file of the module that `import name` gives in a file of the folder `dir`, or an empty string.
+	String find_module(const String &name, const String &dir) const;
+
 	// Cooperatively interrupt the script currently running on this session (the GUI's
 	// "stop script" button, architecture §9.4). Safe to call from another thread while
 	// do_string runs: the interpreter notices at its next safepoint and the in-flight

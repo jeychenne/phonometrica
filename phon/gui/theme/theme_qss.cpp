@@ -953,26 +953,33 @@ QToolTip {
 	border: 1px solid ${BorderStrong};
 	padding: 4px 8px;
 }
-/* The script editor's call tip (function signatures) and auto-completion list look like tooltips. */
+/* The script editor's call tip (function signatures) and its list of names look like tooltips. */
 QLabel#callTip {
 	background: ${Raised2};
 	color: ${Text};
 	border: 1px solid ${BorderStrong};
 	padding: 4px 8px;
 }
-QsciSciListBox {
+QFrame#completionPopup {
 	background: ${Raised2};
-	color: ${Text};
 	border: 1px solid ${BorderStrong};
-	padding: 3px;
+}
+QFrame#completionPopup QListView {
+	background: transparent;
+	border: none;
 	outline: none;
 }
-QsciSciListBox::item {
-	padding: 2px 8px;
-	border-radius: 4px;
+QLabel#completionDescription {
+	color: ${Text2};
+	border-top: 1px solid ${Border};
+	padding: 5px 6px 2px 6px;
 }
-QsciSciListBox::item:selected {
-	background: ${AccentSoft};
+QLabel#scriptHelpTitle {
+	font-weight: 600;
+}
+QTextBrowser#scriptHelpCard {
+	background: transparent;
+	border: none;
 	color: ${Text};
 }
 

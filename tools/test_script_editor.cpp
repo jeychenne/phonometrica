@@ -39,6 +39,7 @@
 #include <QFileInfo>
 #include <QPlainTextEdit>
 #include <QTemporaryDir>
+#include <QTextBlock>
 #include <QTextCursor>
 #include <QToolButton>
 #include <QTreeWidget>
@@ -46,11 +47,14 @@
 #include <phon/application/project.hpp>
 #include <phon/application/script.hpp>
 #include <phon/application/settings.hpp>
+#include <phon/gui/completion_popup.hpp>
+#include <phon/gui/console.hpp>
 #include <phon/gui/inspector_panel.hpp>
 #include <phon/gui/output_panel.hpp>
 #include <phon/gui/phon_lexer.hpp>
 #include <phon/gui/problems_panel.hpp>
 #include <phon/gui/script_editor.hpp>
+#include <phon/gui/script_help.hpp>
 #include <phon/gui/script_view.hpp>
 #include <phon/gui/theme/theme.hpp>
 
@@ -584,6 +588,247 @@ var s = Speaker()
 print(mean_of([1, 2, null, 4]))
 )";
 
+// The names of the list, or "" if it is not shown.
+static QString listed(const CompletionPopup *popup, int most = 3)
+{
+	if (!popup || !popup->isVisible())
+		return {};
+	QStringList names;
+	for (int i = 0; i < std::min(most, popup->count()); i++)
+		names << popup->completion().items[i].name;
+	return names.join(' ');
+}
+
+static QLabel *call_tip(ScriptEditor &e)
+{
+	auto *label = e.findChild<QLabel *>("callTip");
+	return label && label->isVisible() ? label : nullptr;
+}
+
+static void test_completion(ScriptEditor &e)
+{
+	e.activateHints(true);
+	auto text = [&e]() {
+		int line, index;
+		e.getCursorPosition(&line, &index);
+		QStringList lines = e.text().split('\n');
+		lines[line].insert(index, '|');
+		return lines.join('\n');
+	};
+
+	typed(e, "|", "g");
+	check(!e.completionPopup() || !e.completionPopup()->isVisible(), "completion: nothing after one letter");
+	typed(e, "|", "get_event_t");
+	check_text(listed(e.completionPopup()), "get_event_text", "completion: list as a name is typed");
+	press(&e, Qt::Key_Tab, "\t");
+	check_text(text(), "get_event_text|", "completion: Tab writes the name");
+	check_text(listed(e.completionPopup()), "", "completion: the list is closed");
+	typed(e, "|", "get_event_t\n");
+	check_text(text(), "get_event_text|", "completion: Enter writes the name");
+	typed(e, "x = |foo", "get_event_t");
+	check_text(listed(e.completionPopup()), "", "completion: no name corresponds");
+
+	typed(e, "|", "get_ev");
+	const QString first = e.completionPopup()->current()->name;
+	wait_ms(50);
+	check(e.completionPopup()->isVisible(), "completion: the list stays once the moves of the caret are announced");
+	press(&e, Qt::Key_Down);
+	const QString second = e.completionPopup()->current()->name;
+	check(first != second, "completion: Down goes to the next name");
+	press(&e, 0, "e");
+	check(e.completionPopup()->current()->name == second, "completion: the chosen name stays chosen as the word is typed");
+	press(&e, Qt::Key_Backspace);
+	check(e.completionPopup()->isVisible() && e.completionPopup()->completion().prefix == "get_ev", "completion: Backspace updates the list");
+	press(&e, Qt::Key_Up);
+	press(&e, Qt::Key_Up);
+	check(e.completionPopup()->current() == &e.completionPopup()->completion().items.last(), "completion: Up from the first name goes to the last");
+	press(&e, Qt::Key_Escape);
+	check(!e.completionPopup()->isVisible() && text() == "get_ev|", "completion: Escape closes the list");
+	typed(e, "|", "get_ev");
+	press(&e, Qt::Key_Left);
+	check(!e.completionPopup()->isVisible(), "completion: the list goes away when the caret moves");
+	typed(e, "|", "get_ev");
+	e.undo();
+	check(!e.completionPopup()->isVisible(), "completion: and when the text changes otherwise");
+
+	check_text(typed(e, "for x in y do\n\tprint(x)\n|", "end\n"), "for x in y do\n\tprint(x)\nend\n|", "completion: Enter after a complete word");
+	check_text(typed(e, "var endpoint = 1\nif x then\n\tprint(x)\n|", "end\n"), "var endpoint = 1\nif x then\n\tprint(x)\nend\n|",
+	           "completion: Enter after a complete word that begins another name");
+	check_text(typed(e, "function f(a as Sound)\n\ta|\nend", "."), "function f(a as Sound)\n\ta.|\nend", "completion: after a period");
+	check(e.completionPopup()->isVisible() && listed(e.completionPopup(), 50).contains("sample_rate"), "completion: the fields after a period");
+	press(&e, Qt::Key_Escape);
+
+	typed(e, "|", "");
+	e.showCompletion();
+	check(e.completionPopup()->count() > 300, "completion: on demand");
+	press(&e, 0, "g");
+	check(e.completionPopup()->isVisible() && e.completionPopup()->completion().prefix == "g", "completion: the list on demand follows the word from its first letter");
+	press(&e, Qt::Key_Escape);
+	press(&e, Qt::Key_Space, " ", Qt::ControlModifier);
+	check(e.completionPopup()->isVisible() && !e.text().contains(' '), "completion: Ctrl+Space");
+	press(&e, Qt::Key_Escape);
+
+	typed(e, "é = get_event_t|", "e");
+	press(&e, Qt::Key_Tab, "\t");
+	check_text(text(), "é = get_event_text|", "completion: after characters of several bytes");
+	typed(e, "fit(\"a ~ b\", data, |)", "max_i\t");
+	press(&e, Qt::Key_Escape);
+
+	e.setText("");
+	typed(e, "|", "get_ev");
+	e.clearFocus();
+	wait_ms(20);
+	check(!e.completionPopup()->isVisible(), "completion: the list goes away with the focus");
+	e.setFocus();
+
+	// Templates.
+	auto choose = [&e](const QString &detail) {
+		auto &items = e.completionPopup()->completion().items;
+		for (int i = 0; i < items.size(); i++)
+			if (items[i].kind == CompletionKind::Template && items[i].detail == detail)
+				e.completionPopup()->setCurrent(i);
+		press(&e, Qt::Key_Return, "\r");
+	};
+	typed(e, "\t|", "for");
+	choose("each element");
+	check(e.selectedText() == "item", "templates: the first part is selected");
+	for (QChar c : QStringLiteral("snd"))
+		press(&e, 0, QString(c));
+	check(e.text().startsWith("\tfor snd in "), "templates: typing replaces the part");
+	typed(e, "\t|", "for");
+	press(&e, Qt::Key_Tab, "\t");
+	check(e.selectedText() == "item", "templates: Tab after the word inserts the first one");
+	for (QChar c : QStringLiteral("q"))
+		press(&e, 0, QString(c));
+	press(&e, Qt::Key_Tab, "\t");
+	check(e.selectedText() == "list", "templates: Tab goes to the next part");
+	press(&e, Qt::Key_Backtab, QString(), Qt::ShiftModifier);
+	check(e.selectedText() == "q", "templates: Shift+Tab goes back");
+	press(&e, Qt::Key_Tab, "\t");
+	press(&e, 0, "z");
+	press(&e, Qt::Key_Tab, "\t");
+	check_text(text(), "\tfor q in z do\n\t\t|\n\tend", "templates: the last part is the body");
+	press(&e, Qt::Key_Tab, "\t");
+	check_text(text(), "\tfor q in z do\n\t\t\t|\n\tend", "templates: Tab then indents again");
+
+	typed(e, "|", "class");
+	choose("definition");
+	press(&e, 0, "V");
+	press(&e, Qt::Key_Tab, "\t");
+	check(e.selectedText() == "name", "templates: name of a field");
+	press(&e, 0, "f");
+	press(&e, 0, "1");
+	check_text(e.text(), "class V\n\tfield f1\n\n\tmethod init(f1)\n\t\tthis.f1 = f1\n\tend\nend", "templates: a name that is repeated is changed everywhere");
+	press(&e, Qt::Key_Backspace);
+	press(&e, Qt::Key_Backspace);
+	press(&e, 0, "g");
+	check(e.text().contains("this.g = g") && e.text().contains("init(g)"), "templates: also once it has been empty");
+	press(&e, Qt::Key_Tab, "\t");
+	check_text(text(), "class V\n\tfield g|\n\n\tmethod init(g)\n\t\tthis.g = g\n\tend\nend", "templates: nothing is left to fill in");
+	e.undo();
+	e.undo();
+	check(!e.text().contains("this.g"), "templates: a change of all the copies is undone at once");
+
+	typed(e, "|", "repeat");
+	press(&e, Qt::Key_Tab, "\t");
+	press(&e, Qt::Key_Tab, "\t");
+	check(e.selectedText() == "condition", "templates: the condition after the body");
+	e.setCursorPosition(0, 0);
+	e.setText("a\n");
+	e.setCursorPosition(1, 0);
+	press(&e, Qt::Key_Tab, "\t");
+	check_text(e.text(), "a\n\t", "templates: over when the text is replaced");
+
+	// Signatures.
+	typed(e, "\n\n|", "get_sound(");
+	auto *tip = call_tip(e);
+	check(tip && tip->text().contains("path as String") && tip->text().contains("Sound, or null"), "signatures: shown after the parenthesis");
+	typed(e, "function speak(what, times as Integer)\nend\n|", "speak(1, ");
+	tip = call_tip(e);
+	check(tip && tip->text().contains(">times as Integer</span>"), "signatures: a function of the script, with the current argument");
+	press(&e, 0, "2");
+	press(&e, 0, ")");
+	check(!call_tip(e), "signatures: hidden after the call");
+	typed(e, "\n\n\n\n|", "len(get_so");
+	tip = call_tip(e);
+	check(tip && e.completionPopup()->isVisible() && !tip->geometry().intersects(e.completionPopup()->geometry()), "signatures: do not cover the list");
+	press(&e, Qt::Key_Escape);
+
+	// Hints that are switched off.
+	e.activateHints(false);
+	typed(e, "|", "get_ev");
+	check(!e.completionPopup()->isVisible(), "hints off: no list");
+	typed(e, "|", "len(");
+	check(!call_tip(e), "hints off: no signature");
+	typed(e, "|", "get_ev");
+	press(&e, Qt::Key_Space, " ", Qt::ControlModifier);
+	check(e.completionPopup()->isVisible(), "hints off: the list on demand");
+	press(&e, 0, "e");
+	check(e.completionPopup()->isVisible() && e.completionPopup()->completion().prefix == "get_eve", "hints off: it follows the word");
+	press(&e, Qt::Key_Escape);
+	press(&e, 0, "n");
+	check(!e.completionPopup()->isVisible(), "hints off: until it is closed");
+	e.activateHints(true);
+
+	QKeyEvent f1(QEvent::ShortcutOverride, Qt::Key_F1, Qt::NoModifier);
+	f1.ignore();
+	QApplication::sendEvent(&e, &f1);
+	check(f1.isAccepted(), "F1 is for the editor");
+	e.setText("get_event_text(a, 1)");
+	e.setCursorPosition(0, 3);
+	check(e.helpAtCaret().name == "get_event_text", "help: name at the caret");
+	e.setCursorPosition(0, 18);
+	check(e.helpAtCaret().name == "get_event_text", "help: function of the call");
+	check(helpToolTip(e.helpAtCaret()).contains("String"), "help: tooltip");
+}
+
+static void test_console(Runtime &rt)
+{
+	Console console(rt);
+	console.resize(800, 300);
+	console.show();
+	console.activateWindow();
+	console.setFocus();
+	auto popup = [&console]() { return console.findChild<CompletionPopup *>(); };
+	auto line = [&console]() { return console.document()->lastBlock().text().mid(2); };
+	auto type_in = [&console](const QString &text) { for (QChar c : text) press(&console, 0, QString(c)); };
+	Settings::set_value("autohints", true);
+
+	console.runCode("var measured_values = [1, 2]");
+	type_in("print(meas");
+	check_text(listed(popup()), "measured_values", "console: names declared in the console");
+	press(&console, Qt::Key_Return, "\r");
+	check_text(line(), "print(measured_values", "console: Enter writes the name, without running the line");
+	type_in(")");
+	press(&console, Qt::Key_Return, "\r");
+	check_text(line(), "", "console: Enter runs the line once the list is closed");
+	check(console.toPlainText().contains("[1, 2]"), "console: result of the line");
+	press(&console, Qt::Key_Up);
+	check_text(line(), "print(measured_values)", "console: the history without a list");
+	press(&console, Qt::Key_Down);
+	type_in("get_ev");
+	press(&console, Qt::Key_Down);
+	check(line() == "get_ev" && popup()->isVisible(), "console: the arrow keys are for the list when it is shown");
+	press(&console, Qt::Key_Escape);
+	check(!popup()->isVisible() && line() == "get_ev", "console: Escape closes the list");
+	type_in("ent_te");
+	press(&console, Qt::Key_Escape);
+	press(&console, Qt::Key_Tab, "\t");
+	check_text(line(), "get_event_text", "console: Tab writes a name directly if there is only one");
+	console.reset();
+	type_in("get_");
+	press(&console, Qt::Key_Escape);
+	press(&console, Qt::Key_Tab, "\t");
+	check(popup()->isVisible() && line() == "get_", "console: Tab shows the list");
+	console.reset();
+	Settings::set_value("autohints", false);
+	type_in("get_ev");
+	check(!popup()->isVisible(), "console: no list if the hints are off");
+	press(&console, Qt::Key_Space, " ", Qt::ControlModifier);
+	check(popup()->isVisible(), "console: Ctrl+Space");
+	Settings::set_value("autohints", true);
+}
+
 int main(int argc, char **argv)
 {
 	QApplication app(argc, argv);
@@ -598,6 +843,7 @@ int main(int argc, char **argv)
 		phon_namespace.set(Variant::make(String("settings")), Variant::make(Table()));
 		rt.add_global("phon", Variant::make(phon_namespace));
 	}
+	Project::initialize(rt); // the functions of the application
 	Settings::initialize(&rt, String(argv[0]));
 	Settings::reset(); // the defaults, in memory only
 	Theme::instance().initialize(app);
@@ -628,6 +874,9 @@ int main(int argc, char **argv)
 	test_typing(editor);
 	test_editing(editor);
 	test_folding(editor);
+	window.activateWindow();
+	editor.setFocus();
+	test_completion(editor);
 
 	// --- Lines of the errors when a selection is run ---
 	editor.setText("var a = 1\nvar b = 2\n\tnot_declared()\n");
@@ -691,6 +940,22 @@ int main(int argc, char **argv)
 	int line, index;
 	editor.getCursorPosition(&line, &index);
 	check(line == 20, "outline: click goes to the item");
+
+	// The card.
+	auto *card = panel->findChild<ScriptHelpCard *>();
+	check(card && card->isVisible(), "help card: in the inspector");
+	const QString before_card = editor.text();
+	editor.insertAt("get_event_text(x, 1, 2)\n", 0, 0);
+	editor.setCursorPosition(0, 4);
+	wait_ms(300);
+	check(card->toPlainText().contains("get_event_text(") && card->toPlainText().contains("Open"), "help card: the function at the caret");
+	check(card->toHtml().contains("scripting/api/annotation#get_event_text"), "help card: link to the manual");
+	editor.setCursorPosition(1, 0);
+	wait_ms(300);
+	check(!card->help().isEmpty(), "help card: keeps the last name");
+	editor.setText(before_card);
+	wait_ms(250);
+	item("helper");
 
 	// Folded items stay folded while the script changes.
 	item("Speaker")->setExpanded(false);
@@ -758,6 +1023,8 @@ int main(int argc, char **argv)
 	check(problem_list->count() == 0, "errors: the list is emptied with its view");
 	check(!panel->findChild<QTreeWidget *>("scriptOutline"), "inspector: the outline is deleted with its view");
 	panel->setView(nullptr);
+
+	test_console(rt);
 
 	std::printf("\n%s\n", g_failures ? "SOME TESTS FAILED" : "All tests passed");
 	return g_failures ? 1 : 0;

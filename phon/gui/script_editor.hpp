@@ -29,17 +29,18 @@
 #include <vector>
 #include <Qsci/qsciscintilla.h>
 #include <phon/engine/language/token_scan.hpp>
+#include <phon/gui/script_completion.hpp>
 #include <phon/gui/script_index.hpp>
 #include <phon/gui/script_problem.hpp>
 
 class QTimer;
 class QLabel;
-class QsciAPIs;
 class QMouseEvent;
 class QContextMenuEvent;
 
 namespace phonometrica {
 
+class CompletionPopup;
 class PhonLexer;
 class Runtime;
 struct ScriptDiagnostic;
@@ -52,15 +53,29 @@ public:
 
 	explicit ScriptEditor(QWidget *parent = nullptr);
 
-	// Set the runtime used for background parses that feed the symbol index.
-	// Must be called once after construction; until it is, user-symbol
-	// autocompletion is disabled (the built-in completion list still works).
+	// Set the runtime used by the checks of the text. Must be called once after construction.
 	void setRuntime(Runtime *rt);
 
 	// The function that finds the errors of a script (Runtime::check, with the names that the script sees when it is run
 	// from this view). By default, those of a script that is run in the session.
 	using Checker = std::function<std::vector<ScriptDiagnostic>(const String &text)>;
 	void setChecker(Checker checker);
+
+	// Where completion finds the names that the script does not declare.
+	using SourceProvider = std::function<ScriptCompleter::Sources()>;
+	void setCompletionSources(SourceProvider provider) { m_source_provider = std::move(provider); }
+
+	// The list of the names that can be written at the caret, as when Ctrl+Space is pressed.
+	void showCompletion();
+
+	// The list of names, or nullptr if it was never shown.
+	CompletionPopup *completionPopup() const { return m_popup; }
+
+	// The name at the caret or, failing that, the function whose call contains it.
+	NameHelp helpAtCaret();
+
+	// Open the manual at the page that describes the name at the caret.
+	void showManual();
 
 	// Look for errors again soon: the names known to the script may have changed.
 	void scheduleCheck();
@@ -135,7 +150,7 @@ public:
 	// Remove text from the beginning of each selected line.
 	void removeStartCharacter(const QString &s);
 
-	// Enable or disable auto-completion and call tips.
+	// Enable or disable the list of names that opens as the user types, the signatures and the tooltips on names.
 	void activateHints(bool value);
 
 	bool hintsActive() const { return m_hints_active; }
@@ -187,8 +202,7 @@ protected:
 
 private slots:
 
-	// Read the current text again, a moment after a change: update the names suggested by autocompletion, and look for
-	// errors.
+	// Read the current text again, a moment after a change: update the names it declares, and look for errors.
 	void runBackgroundParse();
 
 private:
@@ -220,6 +234,31 @@ private:
 
 	void hideCallTip();
 
+	ScriptCompleter completer();
+
+	// Show, update or hide the list of names once a key has been typed.
+	void updatePopup();
+	void showPopup(const Completion &completion);
+	void hidePopup();
+
+	void acceptCompletion(const CompletionItem &item);
+
+	// Insert a template (see CompletionItem::insert) in place of a part of the text, and select its first field. Tab then
+	// goes from one field to the next.
+	void insertTemplate(long start, long end, const QString &text);
+
+	// Select the next or previous field that is not a copy of another one. The template is over when its last part is
+	// reached, or when the caret leaves it: Tab indents again.
+	void goToNextField(bool forward);
+	void selectField(int index);
+	void endTemplate();
+
+	// Write the text of the current field in the fields that have the same label.
+	void copyField();
+
+	// The fields follow the changes of the text.
+	void moveFields(long pos, long length, bool inserted);
+
 	// The call tip: a label in a tooltip window, styled like tooltips (QLabel#callTip).
 	QLabel *m_call_tip = nullptr;
 
@@ -227,7 +266,6 @@ private:
 
 	// Margin, caret, selection, brace and indicator colours from the active theme.
 	void applyTheme();
-	void setupApis();
 
 	// The text of the document in UTF-8, valid until it is modified.
 	std::string_view documentText() const;
@@ -261,7 +299,7 @@ private:
 	// The indentation that suits a line, given that of the lines above it.
 	QString expectedIndentation(int line);
 
-	void updateCompletion();
+	void updateIndex();
 	void updateProblems();
 
 	ScriptProblem makeProblem(const ScriptDiagnostic &d) const;
@@ -307,9 +345,23 @@ private:
 	int m_aligned_line = -1;
 	QString m_former_indentation;
 
-	// QsciAPIs is owned by the lexer (parent pointer); we keep a non-owning
-	// handle so we can clear and repopulate it on each background parse.
-	QsciAPIs *m_apis = nullptr;
+	// See setCompletionSources(). A completer refers to m_sources.
+	SourceProvider m_source_provider;
+	ScriptCompleter::Sources m_sources;
+	CompletionPopup *m_popup = nullptr;
+	bool m_in_key = false;          // the changes come from a key: the list is updated after them
+	long m_popup_caret = -1;        // the caret when the list was last updated
+	bool m_popup_on_demand = false; // the list was opened by the user
+
+	// The fields of the template that is being filled in, as ranges of the document.
+	struct TemplateField
+	{
+		QString label;
+		long start = 0;
+		long end = 0;
+	};
+	std::vector<TemplateField> m_fields;
+	int m_field = -1;
 
 	// Runtime used by the background indexer. Borrowed; never owned.
 	Runtime *m_runtime = nullptr;
@@ -318,14 +370,8 @@ private:
 	// on every textChanged signal.
 	QTimer *m_parse_timer = nullptr;
 
-	// The latest successfully-built symbol index. Used by goToDefinition for
-	// click-on-symbol navigation and by rebuildApis for completion. Kept as
-	// a member rather than a stack local so click handlers can query it
-	// without re-parsing.
+	// The names that the script declares, for goToDefinition().
 	ScriptIndex m_last_index;
-
-	// The names given to autocompletion after the built-in ones.
-	QStringList m_user_names;
 
 	Checker m_checker;
 	bool m_start_check = false;            // see showStartErrors()

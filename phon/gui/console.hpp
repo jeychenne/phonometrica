@@ -27,12 +27,14 @@
 #include <functional>
 #include <vector>
 #include <QPlainTextEdit>
+#include <phon/gui/script_completion.hpp>
 #include <phon/gui/trace_links.hpp>
 #include <phon/error.hpp>
 #include <phon/runtime.hpp>
 
 namespace phonometrica {
 
+class CompletionPopup;
 class Runtime;
 
 class Console : public QPlainTextEdit
@@ -96,6 +98,9 @@ protected:
 	void contextMenuEvent(QContextMenuEvent *e) override;
 	void mousePressEvent(QMouseEvent *e) override;
 	void mouseReleaseEvent(QMouseEvent *e) override;
+	void focusOutEvent(QFocusEvent *e) override;
+	void hideEvent(QHideEvent *e) override;
+	bool event(QEvent *e) override;
 
 	// Pasted or dropped text always goes into the input, after the prompt.
 	void insertFromMimeData(const QMimeData *source) override;
@@ -112,6 +117,20 @@ private:
 
 	// Replace the text after the prompt on the last line.
 	void replaceCurrentLine(const QString &text);
+
+	// The names that can be written at the cursor.
+	Completion completion(bool on_demand) const;
+
+	// Show the list of names, if there is one. If the user asks for it (`on_demand`) and there is a single name, it is
+	// written directly.
+	void complete(bool on_demand);
+
+	void acceptCompletion(const Completion &completion, const CompletionItem &item);
+
+	void hidePopup();
+
+	CompletionPopup *m_popup = nullptr;
+	bool m_popup_on_demand = false;
 
 	// Move the cursor to the end of the document.
 	void goToEnd();

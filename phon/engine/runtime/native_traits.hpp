@@ -79,13 +79,15 @@ enum class ClassKind
 // `sig` (the C++ parameter classes), with fixed arity. `ref_mask` marks the `ref`
 // (non-const-lvalue-reference) parameters. `env`, if non-null, is a NativeEnvCell whose
 // +1 the created NativeCell adopts. Throws std::runtime_error if the signature is
-// ambiguous against, or its ref-mask conflicts with, an existing overload.
+// ambiguous against, or its ref-mask conflicts with, an existing overload. `result` is the
+// class of the returned value (see Method::result).
 void register_typed_native(const char *name, NativeFn fn, Cell *env,
-                           const SmallVector<Class *, 4> &sig, int arity, uint64_t ref_mask);
+                           const SmallVector<Class *, 4> &sig, int arity, uint64_t ref_mask,
+                           Class *result);
 
 // Install a generated thunk as the read-only field `name` on foreign class `cls`
 // (the add_field<T> front end below). Throws std::runtime_error on a duplicate name.
-void register_foreign_field(Class *cls, const char *name, NativeFn fn, Cell *env);
+void register_foreign_field(Class *cls, const char *name, NativeFn fn, Cell *env, Class *result);
 
 // Register a C++ type as a phon class (design §11.2): records `instance_size`, wires the
 // finalizer/clone hooks, and returns the Class. The template add_class<T> below binds
@@ -690,6 +692,26 @@ struct Thunk
 	}
 };
 
+// The class of the values of type R that a callable returns: Null for void, a null pointer if the C++ type does not tell.
+template<class R>
+Class *result_class()
+{
+	if constexpr (std::is_void_v<R>)
+		return get_class(CID_NULL);
+	else
+	{
+		using D = std::decay_t<R>;
+		if constexpr (std::is_same_v<D, Variant> || std::is_same_v<D, Value>)
+			return nullptr;
+		else if constexpr (std::is_same_v<D, bool>)
+			return get_class(CID_BOOLEAN);
+		else if constexpr (std::is_floating_point_v<D>)
+			return get_class(CID_FLOAT);
+		else
+			return ArgTraits<D>::dispatch_class();
+	}
+}
+
 template<class F, class R, bool HasIso, class Tuple>
 struct Registrar;
 
@@ -703,7 +725,7 @@ struct Registrar<F, R, HasIso, std::tuple<A...>>
 		SmallVector<Class *, 4> sig;
 		(sig.push_back(ArgTraits<std::decay_t<A>>::dispatch_class()), ...);
 		register_typed_native(name, thunk, env, sig, static_cast<int>(sizeof...(A)),
-		                      compute_ref_mask<A...>());
+		                      compute_ref_mask<A...>(), result_class<R>());
 	}
 };
 
@@ -727,7 +749,7 @@ struct FieldRegistrar<T, F, R, HasIso, std::tuple<A...>>
 		              "Handle<T>)");
 		Cell *env = make_native_env<F>(std::move(f));
 		NativeFn thunk = &Thunk<F, R, HasIso, A...>::entry;
-		register_foreign_field(cls, name, thunk, env);
+		register_foreign_field(cls, name, thunk, env, result_class<R>());
 	}
 };
 

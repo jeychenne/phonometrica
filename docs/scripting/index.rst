@@ -51,12 +51,49 @@ Note the following limitations:
 Editing
 ~~~~~~~
 
-- The editor suggests names as you type, and displays the parameters of the function that you are calling. These features, as well as the errors displayed as you type, can be turned off in the menu **View**.
 - When you press ``Enter`` after the first line of a block, such as a function or a loop, the new line is indented and the corresponding ``end`` is added. Words such as ``else`` and ``end`` are aligned with their block as you type them.
 - The menu **Edit** can indent several lines at once, or turn them into comments and back into code. **Reindent** corrects the indentation of the selected lines or, if there is no selection, of the whole script.
 - ``Ctrl+F`` and ``Ctrl+H`` search and replace text, and ``Ctrl+G`` goes to a line.
 
 The keyboard shortcuts are listed in :ref:`script-editor-shortcuts`.
+
+.. _script-completion:
+
+Completion
+~~~~~~~~~~
+
+After the second letter of a word, a list displays the names that begin with these letters, followed by those that contain them: for example, ``event_t`` finds ``get_event_text``. The names of the script come first. The description of the selected name is displayed below the list. Use the arrow keys to choose a name, and press ``Enter`` or ``Tab`` to insert it, or ``Escape`` to close the list. To display the list at any time, press ``Ctrl+Space``.
+
+The content of the list depends on the position of the cursor:
+
+- after a period, the fields of the object, or the names of the module;
+- after ``as`` and ``is``, the types and the classes;
+- after ``import``, the modules that can be imported;
+- between the parentheses of a function, its options, in addition to the other names.
+
+The type of an object is not always known before the script is executed. If the list does not open after a period, press ``Ctrl+Space`` to display the fields of all types. You can also declare the type of a parameter, for example ``function describe(annot as Annotation)``.
+
+At the beginning of a line, the list also contains templates for the main structures, such as ``for``, ``if``, ``function`` and ``class``. They are indicated with the sign ≡. When you insert a template, its first part is selected: type your text, and press ``Tab`` to go to the next part or ``Shift+Tab`` to return to the previous one. If you have typed the whole word, ``Tab`` inserts the template directly.
+
+When you open the parentheses of a function, its parameters are displayed above the line, and the one that you are writing is highlighted. This display and the automatic opening of the list can be turned off in the menu **View**.
+
+The console provides the same list, which also contains the variables and functions that you defined in it. In the console, ``Tab`` displays the list, or inserts the name directly if there is only one.
+
+.. _script-help:
+
+Help on a name
+~~~~~~~~~~~~~~
+
+The section **Help** of the tab **Outline**, in the inspector, describes the function or the variable at the cursor, or the function whose arguments you are writing: its parameters, the type of its result, and its options. Hover over a name to display the same description. Click **Open manual**, or press ``F1``, to open the corresponding page of this manual.
+
+Your own functions are described too. The description is the comment that directly precedes the function:
+
+.. code-block:: phon
+
+    # Returns the difference between the largest and the smallest value.
+    function get_range(values)
+        return max(values) - min(values)
+    end
 
 Folding
 ~~~~~~~

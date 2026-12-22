@@ -38,6 +38,7 @@ class QTreeWidgetItem;
 namespace phonometrica {
 
 class ScriptEditor;
+class ScriptHelpCard;
 
 class ScriptOutline final : public QWidget
 {
@@ -46,6 +47,10 @@ class ScriptOutline final : public QWidget
 public:
 
 	explicit ScriptOutline(ScriptEditor *editor, QWidget *parent = nullptr);
+
+protected:
+
+	void showEvent(QShowEvent *e) override;
 
 private:
 
@@ -59,6 +64,9 @@ private:
 
 	// Highlight the item that contains the caret.
 	void followCaret();
+
+	// Describe the name at the caret in the card.
+	void updateHelp();
 
 	// Mark the items that contain an error.
 	void markError();
@@ -97,6 +105,8 @@ private:
 	QTreeWidget *m_tree = nullptr;
 	QLabel *m_empty = nullptr;
 	QTimer *m_timer = nullptr;
+	ScriptHelpCard *m_help = nullptr;
+	QTimer *m_help_timer = nullptr;
 };
 
 } // namespace phonometrica
