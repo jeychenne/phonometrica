@@ -179,7 +179,12 @@ int main()
 		auto msg = str(idx.error_message);
 		check(msg.rfind("Syntax error: ", 0) == 0 && msg.find('\n') == std::string::npos,
 		      "error message is one line: " + msg);
-		check(idx.empty(), "no symbols on error");
+		check(idx.complete && idx.find(String("ok")) && idx.find(String("later")), "the symbols around an error are kept");
+	}
+
+	{
+		auto idx = index_of("function f()\n\tif a then\nend\nvar b = 1\n");
+		check(idx.has_error && !idx.complete && idx.empty(), "no symbols if the end of a block is missing");
 	}
 
 	{

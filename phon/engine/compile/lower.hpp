@@ -15,6 +15,7 @@
 #define PHON_COMPILE_LOWER_HPP
 
 #include <phon/engine/compile/ast.hpp>
+#include <phon/engine/compile/diagnostic.hpp>
 #include <phon/engine/core/flat_hash_map.hpp>
 #include <phon/engine/core/flat_hash_set.hpp>
 #include <phon/engine/core/vector.hpp>
@@ -25,6 +26,14 @@
 #include <vector>
 
 namespace phonometrica {
+
+// An error of a chunk that is compiled only to be checked (CompileEnv::errors).
+struct CompileDiagnostic
+{
+	SyntaxError error;
+	std::string suggestion;       // for an unknown name: the closest name that is known, or an empty string
+	bool undeclared = false;      // an assignment to a name that was never declared: `var` is probably missing
+};
 
 // A module's persistent namespace: the name->slot map plus the slot count (design
 // §11). A REPL/editor session keeps one of these across runs so that a binding
@@ -129,6 +138,10 @@ struct CompileEnv
 	Vector<LoadedModule *> imports;     // out: modules imported (in encounter order)
 	Vector<uint32_t> public_functions;  // out: this module's public generic names
 	Vector<uint32_t> public_classes;    // out: this module's public class names
+	std::vector<CompileDiagnostic> *errors = nullptr; // when set, the chunk is only checked: all its errors are added
+	                                    // to this list instead of the first being thrown, and the code is not usable
+	bool names_lost = false;            // with `errors`: an import could not be read, so that a name that seems to be
+	                                    // undeclared may come from it: these errors are left out
 };
 
 void compile_module(Ast *module_ast, ModuleNamespace &ns, CompiledModule &out,

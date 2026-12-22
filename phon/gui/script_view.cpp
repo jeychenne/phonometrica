@@ -171,11 +171,22 @@ void ScriptView::setupUi()
 	add_shortcut(comment_action, QKeySequence(Qt::CTRL | Qt::Key_Slash));
 	connect(comment_action, &QAction::triggered, this, [this]() { m_editor->toggleComment(); });
 	edit_menu->addSeparator();
+	auto *next_action = edit_menu->addAction(tr("Next error"));
+	add_shortcut(next_action, QKeySequence(Qt::Key_F8));
+	connect(next_action, &QAction::triggered, this, [this]() { m_editor->goToNextProblem(true); });
+	auto *previous_action = edit_menu->addAction(tr("Previous error"));
+	add_shortcut(previous_action, QKeySequence(Qt::SHIFT | Qt::Key_F8));
+	connect(previous_action, &QAction::triggered, this, [this]() { m_editor->goToNextProblem(false); });
+	auto *correct_action = edit_menu->addAction(tr("Correct error"));
+	correct_action->setToolTip(tr("Apply the correction suggested for the error on the current line"));
+	add_shortcut(correct_action, QKeySequence(Qt::CTRL | Qt::Key_Period));
+	connect(correct_action, &QAction::triggered, this, [this]() { m_editor->correctAtCaret(); });
+	edit_menu->addSeparator();
 	auto *line_action = edit_menu->addAction(tr("Go to line..."));
 	add_shortcut(line_action, QKeySequence(Qt::CTRL | Qt::Key_G));
 	connect(line_action, &QAction::triggered, this, &ScriptView::onGoToLine);
 	ToolbarKit::addMenuButton(m_toolbar, QStringLiteral(":/icons/pencil-line.svg"), tr("Edit"),
-	                          tr("Indent or comment out lines, go to a line"), edit_menu);
+	                          tr("Indent or comment out lines, go to an error or to a line"), edit_menu);
 
 	// -- View menu: help while typing, and the compiled code --
 	auto *view_menu = new QMenu(this);
@@ -188,8 +199,8 @@ void ScriptView::setupUi()
 	m_hint_action->setChecked(autohints);
 	connect(m_hint_action, &QAction::toggled, this, &ScriptView::onToggleHints);
 
-	m_error_action = view_menu->addAction(tr("Highlight syntax errors"));
-	m_error_action->setToolTip(tr("Underline syntax errors as you type"));
+	m_error_action = view_menu->addAction(tr("Check for errors as you type"));
+	m_error_action->setToolTip(tr("Underline the errors of the script, such as an unknown name or a missing parenthesis"));
 	m_error_action->setCheckable(true);
 	bool error_checking = true;
 	try { error_checking = Settings::get_boolean("error_checking"); } catch (...) { }
@@ -231,6 +242,7 @@ void ScriptView::setupUi()
 
 	m_editor = new ScriptEditor(this);
 	m_editor->setRuntime(&m_runtime);
+	m_editor->setChecker([this](const String &text) { return check(text); });
 	m_editor->activateHints(autohints);
 	m_editor->activateErrorChecking(error_checking);
 	layout->addWidget(m_editor, 1);
@@ -255,9 +267,16 @@ void ScriptView::setupUi()
 	m_position_label = new QLabel(status);
 	m_position_label->setFont(SignalPainter::monoFont(11.5));
 	Theme::setTone(m_position_label, TextTone::Hint);
+	m_problem_label = new QLabel(status);
+	m_problem_label->setObjectName(QStringLiteral("scriptProblems"));
+	m_problem_label->setCursor(Qt::PointingHandCursor);
+	m_problem_label->setToolTip(tr("Click to list the errors. F8 goes to the next one."));
+	m_problem_label->installEventFilter(this);
+	Theme::setTone(m_problem_label, TextTone::Error);
 	m_run_label = new QLabel(status);
 	m_run_label->installEventFilter(this);
 	status_layout->addWidget(m_position_label);
+	status_layout->addWidget(m_problem_label);
 	status_layout->addStretch();
 	status_layout->addWidget(m_run_label);
 	layout->addWidget(status);
@@ -272,6 +291,8 @@ void ScriptView::setupUi()
 	connect(m_editor, &QsciScintilla::cursorPositionChanged, this, &ScriptView::updateCursorStatus);
 	connect(m_editor, &QsciScintilla::selectionChanged, this, &ScriptView::updateCursorStatus);
 	updateCursorStatus();
+	connect(m_editor, &ScriptEditor::problemsChanged, this, &ScriptView::updateProblemStatus);
+	updateProblemStatus();
 
 	// Intercept keyboard shortcuts before QScintilla swallows them.
 	m_editor->installEventFilter(this);
@@ -497,6 +518,7 @@ void ScriptView::execute()
 			qApp->removeEventFilter(&filter);
 			QApplication::restoreOverrideCursor();
 			view->setRunning(false);
+			view->checkAgain();
 			emit view->scriptFinished();
 		}
 	} run_guard(this, m_runtime, qobject_cast<QToolButton *>(m_toolbar->widgetForAction(m_run_action)));
@@ -623,7 +645,7 @@ void ScriptView::execute()
 		{
 			m_editor->markRunError(line, reason);
 			// Underline the token, as the live error check does.
-			m_editor->showError(line, int(e.column), int(e.length));
+			m_editor->underlineRunError(line, int(e.column), int(e.length));
 		}
 		setRunStatus(is_syntax ? RunStatus::SyntaxFailed : RunStatus::Failed, here ? line : -1, reason);
 
@@ -717,6 +739,43 @@ void ScriptView::updateCursorStatus()
 		text += tr("%n selected", nullptr, count);
 	}
 	m_position_label->setText(text);
+}
+
+void ScriptView::updateProblemStatus()
+{
+	const int count = (int) m_editor->problems().size();
+	m_problem_label->setVisible(count > 0);
+	m_problem_label->setText(count == 1 ? tr("1 error") : tr("%1 errors").arg(count));
+}
+
+void ScriptView::setContextProvider(ContextProvider provider)
+{
+	m_context_provider = std::move(provider);
+	checkAgain();
+}
+
+void ScriptView::checkAgain()
+{
+	m_editor->scheduleCheck();
+}
+
+void ScriptView::showEvent(QShowEvent *event)
+{
+	View::showEvent(event);
+	// Another script may have been run in the meantime, or a module that this one imports edited.
+	checkAgain();
+}
+
+std::vector<ScriptDiagnostic> ScriptView::check(const String &text) const
+{
+	// As in execute().
+	String path = m_script->has_path() ? m_script->path() : String();
+	std::optional<std::vector<ModuleRef>> context;
+	if (m_context_provider && !path.empty())
+		context = m_context_provider(path);
+	// A script that is run on a concordance gets it in this variable (see script_events.cpp). Nothing in the script says
+	// that it is one, so that the name is always known.
+	return m_runtime.check(text, path, context ? &*context : nullptr, { String("concordance") });
 }
 
 static QString formatDuration(qint64 ms)
@@ -944,6 +1003,13 @@ bool ScriptView::eventFilter(QObject *obj, QEvent *event)
 		}
 	}
 
+	if (obj == m_problem_label && event->type() == QEvent::MouseButtonRelease &&
+	    static_cast<QMouseEvent *>(event)->button() == Qt::LeftButton)
+	{
+		emit problemsRequested();
+		return true;
+	}
+
 	if (obj == m_editor)
 	{
 		if (event->type() == QEvent::ShortcutOverride)
@@ -964,8 +1030,9 @@ bool ScriptView::eventFilter(QObject *obj, QEvent *event)
 			QKeySequence unshifted(QKeyCombination(ke->modifiers() & ~Qt::ShiftModifier, Qt::Key(ke->key())));
 			for (auto *action : m_shortcut_actions)
 			{
-				// `/` needs Shift on some keyboards.
-				if (action->shortcut() == pressed || (ke->key() == Qt::Key_Slash && action->shortcut() == unshifted))
+				// `/` and `.` need Shift on some keyboards.
+				const bool shifted = ke->key() == Qt::Key_Slash || ke->key() == Qt::Key_Period;
+				if (action->shortcut() == pressed || (shifted && action->shortcut() == unshifted))
 				{
 					event->ignore();
 					return true;

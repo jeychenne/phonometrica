@@ -233,7 +233,7 @@ static void glm_working(const Family &fam, const Eigen::VectorXd &y, const Eigen
 	}
 }
 
-// Whether the inner solvers evaluate the family at η clamped to [−30, 30]:
+// Whether the inner solvers evaluate the family at clamped η (clamped_eta):
 // for the log and logit links of the families computed from μ, so that
 // exp(η) cannot overflow. Not for the identity link, nor for the binomial,
 // whose quantities are computed from η and are accurate for every η (audit
@@ -241,6 +241,15 @@ static void glm_working(const Family &fam, const Eigen::VectorXd &y, const Eigen
 static bool clamps_eta(const Family &fam)
 {
 	return fam.link_name != "identity" && !fam.loglik_eta;
+}
+
+// η with these bounds. The upper one keeps exp(η) from overflowing. The lower
+// one only keeps exp(η) above LOG_LINK_MU_MIN: it was −30 too, but a row with
+// a count above 0 can lie below (an offset at odds with the counts), and the
+// likelihood was then flat in η there.
+static Eigen::VectorXd clamped_eta(const Eigen::VectorXd &eta)
+{
+	return eta.cwiseMax(-690.0).cwiseMin(30.0);
 }
 
 // Result of an inner solve (β̂, û, μ̂) plus the Laplace-approximated NLL.
@@ -3986,7 +3995,7 @@ static ProfiledResult solve_u_given_beta(
 		}
 		Eigen::VectorXd mu_e = !clamps_eta(fam)
 		    ? fam.linkinv(eta_e)
-		    : fam.linkinv(eta_e.cwiseMax(-30.0).cwiseMin(30.0));
+		    : fam.linkinv(clamped_eta(eta_e));
 		double cond = -fam.loglik_at(ym, eta_e, mu_e);
 		if (!std::isfinite(cond)) return false;
 
@@ -4031,7 +4040,7 @@ static ProfiledResult solve_u_given_beta(
 
 		Eigen::VectorXd mu = !clamps_eta(fam)
 		    ? fam.linkinv(eta)
-		    : fam.linkinv(eta.cwiseMax(-30.0).cwiseMin(30.0));
+		    : fam.linkinv(clamped_eta(eta));
 
 		// Working weights and residual r = z - Xβ, and the score
 		// sc_i = ∂ℓ_i/∂η_i (= w_i (r_i − (Zu)_i) in every branch).
@@ -4359,7 +4368,7 @@ static ProfiledResult solve_u_given_beta(
 	}
 	res.mu = !clamps_eta(fam)
 	    ? fam.linkinv(eta_f)
-	    : fam.linkinv(eta_f.cwiseMax(-30.0).cwiseMin(30.0));
+	    : fam.linkinv(clamped_eta(eta_f));
 	res.eta = eta_f;
 
 	// ── Laplace NLL ──
@@ -16664,7 +16673,7 @@ EvaluationResult evaluate_at(const Model &model, const EvaluationOverrides &ov)
 	}
 	Eigen::VectorXd mu = !clamps_eta(fam)
 	    ? fam.linkinv(eta)
-	    : fam.linkinv(eta.cwiseMax(-30.0).cwiseMin(30.0));
+	    : fam.linkinv(clamped_eta(eta));
 
 	// ── cond_nll = -log p(y | β, û) ─────────────────────────────────
 	double cond_nll;
@@ -16949,7 +16958,7 @@ ConditionalVariance conditional_prediction_variance(const Model &model, const Co
 				for (intptr_t t = 0; t < q; t++) eta[i] += re.Z_design[(size_t) (i * q + t)] * re.conditional_modes[base + t];
 			}
 		}
-		Eigen::VectorXd mu = !clamps_eta(fam) ? fam.linkinv(eta) : fam.linkinv(eta.cwiseMax(-30.0).cwiseMin(30.0));
+		Eigen::VectorXd mu = !clamps_eta(fam) ? fam.linkinv(eta) : fam.linkinv(clamped_eta(eta));
 		Eigen::VectorXd w(n);
 		const bool fisher = (model.laplace_method == "fisher_info");
 		bool done = false;

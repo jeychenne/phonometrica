@@ -27,6 +27,7 @@
 
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace phonometrica {
 
@@ -384,24 +385,26 @@ ScriptIndex index_script(const String &source) noexcept
 	try
 	{
 		auto src = Source::from_string(std::string(source.data(), size_t(source.size())), "script");
-		try
+		std::vector<SyntaxError> errors;
+		Parser parser(src, &errors);
+		auto ast = parser.parse();
+		index.complete = parser.structure_ok();
+		if (index.complete)
 		{
-			Parser parser(src);
-			auto ast = parser.parse();
 			Indexer indexer(index, src);
 			indexer.walk(ast.get());
 		}
-		catch (const SyntaxError &e)
+		if (!errors.empty())
 		{
-			// The engine's message is "[Syntax error] File ... at line N", the offending line with a caret, then
-			// the description. The editor already underlines the position, so the tooltip only needs the last part.
+			// The engine's message is "[Syntax error] File ... at line N", the offending line with a caret, then the
+			// description, which is all that is needed here.
+			const SyntaxError &e = errors.front();
 			std::string_view msg(e.what());
 			auto nl = msg.rfind('\n');
 			if (nl != std::string_view::npos) msg.remove_prefix(nl + 1);
 			std::string text = "Syntax error: ";
 			text += msg;
 
-			index = ScriptIndex();
 			index.has_error = true;
 			index.error_line = int(e.line);
 			index.error_column = int(e.column);

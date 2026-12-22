@@ -398,11 +398,13 @@ void ScriptOutline::markError()
 {
 	if (!m_editor || m_nodes.size() != m_items.size())
 		return;
-	int line = m_editor->errorLine();
-	int marked = line >= 0 ? itemAt(line) : -1;
+	QVector<bool> marked(m_nodes.size(), false);
+	for (int line : m_editor->errorLines())
+		if (int item = itemAt(line); item >= 0)
+			marked[item] = true;
 	for (int i = 0; i < m_nodes.size(); i++)
-		if (m_nodes[i]->data(0, ErrorRole).toBool() != (i == marked))
-			m_nodes[i]->setData(0, ErrorRole, i == marked);
+		if (m_nodes[i]->data(0, ErrorRole).toBool() != marked[i])
+			m_nodes[i]->setData(0, ErrorRole, bool(marked[i]));
 }
 
 void ScriptOutline::goTo(int item)

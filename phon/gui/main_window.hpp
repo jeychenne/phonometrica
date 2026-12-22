@@ -29,6 +29,7 @@
 #include <phon/gui/console.hpp>
 #include <phon/gui/output_panel.hpp>
 #include <phon/gui/ipa_panel.hpp>
+#include <phon/gui/problems_panel.hpp>
 #include <phon/application/script.hpp>
 #include <phon/application/note.hpp>
 #include <phon/application/dataset.hpp>
@@ -525,6 +526,7 @@ private:
 	OutputPanel *m_output = nullptr;
 
 	// IPA symbol panel
+	ProblemsPanel *m_problems_panel = nullptr;
 	IpaPanel *m_ipa_panel = nullptr;
 
 	// Edit actions (need references for enable/disable)

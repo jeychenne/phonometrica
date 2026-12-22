@@ -83,7 +83,7 @@ inline double pointwise_loglik_binomial(double y, double mu)
 // Poisson: y log(mu) - mu - lgamma(y+1)
 inline double pointwise_loglik_poisson(double y, double mu)
 {
-	mu = std::max(mu, 1e-10);
+	mu = std::max(mu, detail::LOG_LINK_MU_MIN);
 	return y * std::log(mu) - mu - log_gamma(y + 1.0);
 }
 
@@ -91,7 +91,7 @@ inline double pointwise_loglik_poisson(double y, double mu)
 // (The density of family.hpp, accurate for every θ: audit A1-F3.)
 inline double pointwise_loglik_negbin(double y, double mu, double theta)
 {
-	return detail::negbin_logpdf(y, std::max(mu, 1e-10), theta);
+	return detail::negbin_logpdf(y, std::max(mu, detail::LOG_LINK_MU_MIN), theta);
 }
 
 // Beta: log f(y | mu, phi), as in family.hpp (μ clamped to [1e-10, 1 − 1e-10],

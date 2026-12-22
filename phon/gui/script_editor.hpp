@@ -24,9 +24,12 @@
 #ifndef PHONOMETRICA_SCRIPT_EDITOR_HPP
 #define PHONOMETRICA_SCRIPT_EDITOR_HPP
 
+#include <functional>
+#include <vector>
 #include <Qsci/qsciscintilla.h>
 #include <phon/engine/language/token_scan.hpp>
 #include <phon/gui/script_index.hpp>
+#include <phon/gui/script_problem.hpp>
 
 class QTimer;
 class QLabel;
@@ -38,6 +41,7 @@ namespace phonometrica {
 
 class PhonLexer;
 class Runtime;
+struct ScriptDiagnostic;
 
 class ScriptEditor : public QsciScintilla
 {
@@ -52,16 +56,33 @@ public:
 	// autocompletion is disabled (the built-in completion list still works).
 	void setRuntime(Runtime *rt);
 
-	// Highlight a line that contains an error (1-based line number from the runtime).
-	void showError(int lineNumber);
+	// The function that finds the errors of a script (Runtime::check, with the names that the script sees when it is run
+	// from this view). By default, those of a script that is run in the session.
+	using Checker = std::function<std::vector<ScriptDiagnostic>(const String &text)>;
+	void setChecker(Checker checker);
 
-	// Paint a narrow squiggle indicator at (line, column) spanning `length`
-	// bytes. Used by the live-error pipeline so the user sees a precise
-	// underline on the offending token rather than the entire line.
-	void showError(int line, int column, int length);
+	// Look for errors again soon: the names known to the script may have changed.
+	void scheduleCheck();
 
-	// Clear all error highlights.
-	void clearErrors();
+	// The errors that are shown in the script, in the order of the text. Those that appear while a line is being typed
+	// are only shown when the caret leaves the line, or after a pause.
+	const QVector<ScriptProblem> &problems() const { return m_problems; }
+
+	// Move the caret to the next (or previous) error, from the last to the first. Returns false if there is none.
+	bool goToNextProblem(bool forward = true);
+
+	void goToProblem(const ScriptProblem &problem);
+
+	static QVector<ScriptCorrection> corrections(const ScriptProblem &problem);
+
+	// Returns false if the text has changed since the error was found.
+	bool correct(const ScriptProblem &problem, const ScriptCorrection &correction);
+
+	// Correct the error at the caret, or the first one that can be on its line, with a menu if there are several ways.
+	void correctAtCaret();
+
+	// Underline an error found by a run (the line is 1-based). The errors shown by the live check already include it.
+	void underlineRunError(int line, int column, int length);
 
 	// Mark the line (1-based) where a run failed and move the caret to it: its number is drawn in the error colour
 	// and the line is tinted. The mark follows the line as the text is edited, and `message` is its tooltip. It stays
@@ -79,8 +100,11 @@ public:
 	// The blocks, the indentation and the outline of the script, for its current text.
 	const TokenScan &scan();
 
-	// Line (0-based) of the error that is shown in the script, or -1: that of the last run or a syntax error.
+	// Line (0-based) where the last run failed or, failing that, of the first error that is shown in the script, or -1.
 	int errorLine() const;
+
+	// All these lines.
+	QVector<int> errorLines() const;
 
 	// Turn the selected lines into comments, or back into code if they all are comments.
 	void toggleComment();
@@ -110,9 +134,8 @@ public:
 
 	bool hintsActive() const { return m_hints_active; }
 
-	// Enable or disable live syntax-error squiggles. Background parsing for
-	// autocompletion is unaffected by this toggle — only the painting of
-	// squiggles. Defaults to enabled; users who find live underlines
+	// Enable or disable the search for errors as the user types. Background parsing for
+	// autocompletion is unaffected. Defaults to enabled; users who find live underlines
 	// distracting can switch them off from the toolbar.
 	void activateErrorChecking(bool value);
 
@@ -135,8 +158,13 @@ signals:
 	// The text has changed and has been scanned again. Sent once for a series of changes.
 	void scanChanged();
 
-	// The line given by errorLine() may have changed.
+	// The lines given by errorLines() may have changed.
 	void errorLineChanged();
+
+	// The list given by problems() has changed.
+	void problemsChanged();
+
+	void errorCheckingChanged(bool active);
 
 protected:
 
@@ -153,9 +181,8 @@ protected:
 
 private slots:
 
-	// Re-parse the current text and (a) rebuild autocompletion from the
-	// resulting user symbols, (b) paint or clear the live syntax-error
-	// squiggle. Single parse drives both. Triggered on a debounced timer.
+	// Read the current text again, a moment after a change: update the names suggested by autocompletion, and look for
+	// errors.
 	void runBackgroundParse();
 
 private:
@@ -228,14 +255,23 @@ private:
 	// The indentation that suits a line, given that of the lines above it.
 	QString expectedIndentation(int line);
 
-	// Paint the whole-line error indicator without moving the caret or
-	// scrolling. Shared between the public showError(int) overload (which
-	// adds the caret jump on top, for execute()-style flows where taking
-	// the user to the error site is desired) and runBackgroundParse() (which
-	// must NOT steal focus from the user — that fires on every
-	// keystroke-after-pause and a transient parse error during typing is
-	// normal). `lineNumber` is 1-based, matching the public showError API.
-	void paintLineError(int lineNumber);
+	void updateCompletion();
+	void updateProblems();
+
+	// Show the errors that were found, those that have just appeared included if `all` is true.
+	void showProblems(bool all);
+
+	// The caret has left the line that was being typed, or the user has stopped typing.
+	void endTyping();
+
+	// Range of the text that an error covers (at least a word, if there is one), as positions in the document.
+	std::pair<long, long> problemRange(const ScriptProblem &problem) const;
+
+	void clearIndicators();
+	void underline(long from, long to);
+
+	// The errors under a position of the document, as the text of a tooltip.
+	QString problemsAt(long pos) const;
 
 	// True iff `word` names a symbol declared in the user's script (as
 	// opposed to a built-in name, an unknown name, or empty). Backs the
@@ -280,14 +316,14 @@ private:
 	// without re-parsing.
 	ScriptIndex m_last_index;
 
-	// Last live-parse error state. Populated by runBackgroundParse when a
-	// parse fails; cleared by clearErrors. The hover tooltip consults these
-	// to decide whether (and what) to show when the mouse dwells inside the
-	// squiggle range.
-	int     m_error_line = 0;        // 1-based; 0 means "no error"
-	int     m_error_column = -1;     // 0-based byte column
-	int     m_error_length = 0;
-	QString m_error_message;
+	// The names given to autocompletion after the built-in ones.
+	QStringList m_user_names;
+
+	Checker m_checker;
+	QVector<ScriptProblem> m_found;    // the errors of the text when it was last checked
+	QVector<ScriptProblem> m_problems; // those that are shown
+	int m_typed_line = -1;             // the line that is being typed: new errors are not shown yet
+	QTimer *m_typing_timer = nullptr;
 
 	// Message of the line marked by markRunError().
 	QString m_run_error_message;
@@ -298,7 +334,8 @@ private:
 	static constexpr int ERROR_INDICATOR = 8;
 	static constexpr int RUN_ERROR_MARKER = 1;
 	static constexpr int TAB_WIDTH = 4;
-	static constexpr int PARSE_DEBOUNCE_MS = 1000;
+	static constexpr int PARSE_DEBOUNCE_MS = 150;
+	static constexpr int TYPING_MS = 1000;
 };
 
 } // namespace phonometrica

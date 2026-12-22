@@ -80,7 +80,7 @@ public:
 	// The modules that the script in the file `path` runs with, if it is a plugin's: Run then does what the command of the
 	// plugin does (see Runtime::run_file). No value for another script, which runs in the session of the console.
 	using ContextProvider = std::function<std::optional<std::vector<ModuleRef>>(const String &path)>;
-	void setContextProvider(ContextProvider provider) { m_context_provider = std::move(provider); }
+	void setContextProvider(ContextProvider provider);
 
 	// True while this view's script runs.
 	bool isRunning() const { return m_running; }
@@ -95,6 +95,11 @@ public:
 	// Move the caret to a line (1-based) and focus the editor.
 	void goToLine(int line);
 
+	ScriptEditor *editor() const { return m_editor; }
+
+	// The names of the session or of a plugin may have changed: look for the errors of the script again.
+	void checkAgain();
+
 	// Crash recovery: the text in the editor, and replacing it with recovered text (the script is then modified).
 	QString text() const;
 	void restoreText(const QString &text);
@@ -104,9 +109,13 @@ signals:
 	// A run ended (normally, with an error or stopped).
 	void scriptFinished();
 
+	// The number of errors was clicked in the status strip: show their list.
+	void problemsRequested();
+
 protected:
 
 	bool eventFilter(QObject *obj, QEvent *event) override;
+	void showEvent(QShowEvent *event) override;
 
 private slots:
 
@@ -135,6 +144,12 @@ private:
 	// The status strip under the editor: the caret's line and column (and the size of the selection), and how the
 	// last run ended.
 	void updateCursorStatus();
+
+	// The number of errors, in the status strip.
+	void updateProblemStatus();
+
+	// The errors of `text`, a version of this script, with the names that it sees when it is run.
+	std::vector<ScriptDiagnostic> check(const String &text) const;
 
 	enum class RunStatus { Running, Finished, Stopped, Failed, SyntaxFailed };
 
@@ -165,6 +180,7 @@ private:
 	QList<QAction *> m_shortcut_actions; // the actions of the menus that have a shortcut
 
 	QLabel *m_position_label = nullptr;
+	QLabel *m_problem_label = nullptr;
 	QLabel *m_run_label = nullptr;
 	int m_run_status_line = 0;
 	QElapsedTimer m_run_timer;

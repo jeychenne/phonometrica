@@ -74,6 +74,17 @@ public:
 		m_interp_base = outer.interp_base;
 	}
 
+	// Recovery after an error (Parser with a list of errors). block_context() is the context at the start of a statement,
+	// which is given back to leave_block() before going on with the next one.
+	BlockContext block_context() const noexcept { return { m_bracket_depth, m_interp_base }; }
+
+	// True inside the {…} of a string, within the current block.
+	bool in_interpolation() const noexcept { return m_interp.size() > m_interp_base; }
+
+	// Go to the end of the current line, whatever it contains, and close the brackets and interpolations that are open
+	// in the current block. The next token is a newline or the end of the text.
+	void skip_line() noexcept;
+
 	// True if a newline following a token of lexeme `l` continues the statement.
 	static bool continues_line(Lexeme l) noexcept;
 

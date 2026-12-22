@@ -180,6 +180,7 @@ add_executable(phon_unit_tests
     test/unit/test_grapheme_conformance.cpp
     test/unit/test_scanner.cpp
     test/unit/test_token_scan.cpp
+    test/unit/test_check.cpp
     test/unit/test_ast.cpp
     test/unit/test_parser.cpp
     test/unit/test_golden_ast.cpp

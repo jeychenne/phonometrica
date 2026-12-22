@@ -24,7 +24,9 @@
 #include <phon/engine/types/string.hpp>
 #include <phon/engine/vm/opcode.hpp>
 
+#include <algorithm>
 #include <string> // SyntaxError messages (the M3 compiler diagnostic type)
+#include <vector>
 
 namespace phonometrica {
 
@@ -146,20 +148,159 @@ struct LoopCtx
 	int finally_base = 0;
 };
 
+// The number of edits (a letter added, removed, replaced, or two neighbours exchanged) that separate two names, without
+// regard to case. `limit + 1` stands for any larger number.
+int edit_distance(std::string_view a, std::string_view b, int limit)
+{
+	const int n = static_cast<int>(a.size()), m = static_cast<int>(b.size());
+	if (std::abs(n - m) > limit)
+		return limit + 1;
+	auto same = [](char x, char y) {
+		auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c + 32) : c; };
+		return lower(x) == lower(y);
+	};
+	std::vector<int> before(m + 1), row(m + 1), next(m + 1);
+	for (int j = 0; j <= m; ++j)
+		row[j] = j;
+	for (int i = 1; i <= n; ++i)
+	{
+		next[0] = i;
+		int best = i;
+		for (int j = 1; j <= m; ++j)
+		{
+			next[j] = std::min({row[j] + 1, next[j - 1] + 1, row[j - 1] + (same(a[i - 1], b[j - 1]) ? 0 : 1)});
+			if (i > 1 && j > 1 && same(a[i - 1], b[j - 2]) && same(a[i - 2], b[j - 1]))
+				next[j] = std::min(next[j], before[j - 2] + 1);
+			best = std::min(best, next[j]);
+		}
+		if (best > limit)
+			return limit + 1;
+		std::swap(before, row);
+		std::swap(row, next);
+	}
+	return std::min(row[m], limit + 1);
+}
+
+// Keeps the name closest to an unknown one. The candidates are given in order of preference: the first of those that
+// are equally close is kept.
+class NameSuggester
+{
+public:
+	explicit NameSuggester(std::string_view name) : m_name(name)
+	{
+		const auto n = name.size();
+		m_best = 1 + (n <= 2 ? 0 : n <= 4 ? 1 : n <= 8 ? 2 : 3);
+	}
+	void add(Symbol candidate) { add(symbol_name(candidate)); }
+	void add(std::string_view candidate)
+	{
+		if (candidate.empty() || candidate == m_name || (candidate[0] == '_' && m_name[0] != '_'))
+			return;
+		auto c = static_cast<unsigned char>(candidate[0]);
+		if (!(c == '_' || c >= 0x80 || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')))
+			return; // an operator
+		int d = edit_distance(m_name, candidate, m_best - 1);
+		if (d < m_best)
+		{
+			m_best = d;
+			m_result = candidate;
+		}
+	}
+	const std::string &result() const { return m_result; }
+
+private:
+	std::string_view m_name;
+	std::string m_result;
+	int m_best; // only a smaller distance is accepted
+};
+
 class Lowerer
 {
 public:
 	explicit Lowerer(ModuleNamespace &ns, CompileEnv *env = nullptr)
-	    : m_ns(ns), m_env(env), m_debug(env ? env->debug : true)
+	    : m_ns(ns), m_env(env), m_debug(env ? env->debug : true), m_errors(env ? env->errors : nullptr)
 	{
 	}
 	void compile_module(Ast *module_ast, CompiledModule &out);
 
 private:
 	// --- error ---
-	[[noreturn]] void error(Ast *node, const std::string &msg)
+	SyntaxError make_error(Ast *node, const std::string &msg) const
 	{
-		throw SyntaxError(msg, node ? node->line : 0, node ? node->column : 0, 1, m_env ? m_env->path : std::string());
+		// The length of the node, if it is on a single line.
+		int length = node && node->end_line == node->line && node->end_column > node->column
+		                 ? node->end_column - node->column : 1;
+		return SyntaxError(msg, node ? node->line : 0, node ? node->column : 0, length, m_env ? m_env->path : std::string());
+	}
+	[[noreturn]] void error(Ast *node, const std::string &msg) { throw make_error(node, msg); }
+
+	// --- check of a chunk that is not run (CompileEnv::errors) ---
+
+	// Which names can stand for an unknown one.
+	enum class Wanted { Nothing, Name, Type };
+
+	// An error after which the lowering can go on, with code that is not usable: added to the list when the chunk is
+	// only checked, thrown otherwise. `unknown`: the name that is not declared, for which a known name is suggested.
+	void soft_error(Ast *node, const std::string &msg, Wanted wanted = Wanted::Nothing, Symbol unknown = NO_SYMBOL,
+	                bool undeclared = false)
+	{
+		if (!m_errors)
+			error(node, msg);
+		if (wanted != Wanted::Nothing && m_env->names_lost)
+			return;
+		CompileDiagnostic d{make_error(node, msg), std::string(), undeclared};
+		if (wanted != Wanted::Nothing)
+			d.suggestion = suggest(unknown, wanted);
+		m_errors->push_back(std::move(d));
+	}
+
+	// The known name closest to `name`, or an empty string.
+	std::string suggest(Symbol name, Wanted wanted);
+
+	// Run `f`, which lowers a part of the chunk. When the chunk is only checked, an error is added to the list, the state
+	// of the lowerer is put back as it was before, and the result is false.
+	template<class F>
+	bool guarded(F &&f)
+	{
+		if (!m_errors)
+		{
+			f();
+			return true;
+		}
+		FuncState *state = fs;
+		const int free_reg = fs->free_reg;
+		const intptr_t locals = fs->locals.size(), blocks = fs->blocks.size(), writebacks = fs->ref_writebacks.size();
+		const intptr_t loops = m_loops.size(), finallys = m_finally_stack.size();
+		const Symbol accessor = m_accessor_field;
+		try
+		{
+			f();
+			return true;
+		}
+		catch (const SyntaxError &e)
+		{
+			m_errors->push_back(CompileDiagnostic{e, std::string(), false});
+			fs = state;
+			fs->free_reg = free_reg;
+			while (fs->locals.size() > locals) fs->locals.pop_back();
+			while (fs->blocks.size() > blocks) fs->blocks.pop_back();
+			while (fs->ref_writebacks.size() > writebacks) fs->ref_writebacks.pop_back();
+			while (m_loops.size() > loops) m_loops.pop_back();
+			while (m_finally_stack.size() > finallys) m_finally_stack.pop_back();
+			m_accessor_field = accessor;
+			return false;
+		}
+	}
+
+	// A function whose header has a syntax error is not lowered: its parameters are unknown. Returns the index of an
+	// empty prototype.
+	int skip_function(FunctionDefinition *f)
+	{
+		auto child = std::make_unique<Proto>();
+		child->name = f->name;
+		int idx = static_cast<int>(fs->proto.children.size());
+		fs->proto.children.push_back(std::move(child));
+		return idx;
 	}
 
 	// --- emission ---
@@ -235,7 +376,7 @@ private:
 	void check_not_const(bool is_const, Symbol name, Ast *node)
 	{
 		if (is_const)
-			error(node, "[Name error] cannot assign to const '" + std::string(symbol_name(name)) + "'");
+			soft_error(node, "[Name error] cannot assign to const '" + std::string(symbol_name(name)) + "'");
 	}
 
 	// Record whether a module-level binding is `const` (a REPL chunk may redeclare it).
@@ -481,10 +622,13 @@ private:
 
 	// --- statement compilation ---
 	void compile_stmt(Ast *node);
+	void lower_stmt(Ast *node); // compile_stmt() without the recovery after an error
 	void compile_block(StatementList *sl);
 	void compile_declaration(Declaration *d);
 	void compile_assignment(Assignment *a);
 	void assign_plain(Ast *target, Ast *value);
+	// An assignment to a name that is not a variable (`known`: it is a function or a class): an error.
+	void undeclared_target(Variable *v, bool known);
 	// Load an index target's object into a register for in-place mutation, collecting
 	// into `chain` what it takes to propagate the mutation back (see WbStep).
 	int load_index_object(IndexExpression *ix, WbChain &chain);
@@ -514,6 +658,7 @@ private:
 	// `spawn f(args…)` (design §13). `dest` receives the handle of the thread; -1 discards it.
 	void compile_spawn(SpawnExpression *s, int dest);
 	void compile_import(ImportStatement *s); // `import M` (design §11)
+	void import_clause(ImportStatement *s, const ImportClause &clause); // one of its modules
 	// Bind one `for X [as Z]` selector: make the (possibly renamed) name resolve to M's
 	// public binding. `modname` is M's display name, for diagnostics.
 	void bind_imported_name(Ast *s, LoadedModule *m, Symbol modname, Symbol name, Symbol rename);
@@ -598,6 +743,7 @@ private:
 	ModuleNamespace &m_ns; // persistent module namespace (owned by the caller)
 	CompileEnv *m_env;     // import loader + slot allocator (null: imports forbidden)
 	bool m_debug;          // whether `debug` statements are lowered in this chunk
+	std::vector<CompileDiagnostic> *m_errors; // see CompileEnv::errors
 	// Import alias -> the module it names, so `M.x` resolves to a GET_MODULE of x's
 	// session-global slot in M's namespace (design §11). Keyed by the bound name (the
 	// `as` alias if given, else the module name).
@@ -671,6 +817,51 @@ private:
 	// of its in-module base chain.
 	FlatHashSet<uint32_t> m_local_fields;
 };
+
+// --- suggestions --------------------------------------------------------------
+
+std::string Lowerer::suggest(Symbol name, Wanted wanted)
+{
+	NameSuggester s(symbol_name(name));
+	if (wanted == Wanted::Name)
+	{
+		for (FuncState *f = fs; f; f = f->prev)
+			for (intptr_t i = f->locals.size() - 1; i >= 0; --i)
+				if (f->locals[i].name != NO_SYMBOL && f->locals[i].name != this_symbol())
+					s.add(f->locals[i].name);
+		for (auto &e : m_ns.name_to_slot)
+			s.add(Symbol(e.first));
+		for (auto &e : m_imported_names)
+			s.add(Symbol(e.first));
+		for (auto &e : m_import_aliases)
+			s.add(Symbol(e.first));
+		for (auto id : m_module_generics)
+			s.add(Symbol(id));
+	}
+	else
+	{
+		for (auto &e : m_module_classes)
+			s.add(Symbol(e.first));
+		for (auto &e : m_imported_classes)
+			s.add(Symbol(e.first));
+	}
+	for (intptr_t i = 0; i < class_count(); ++i)
+	{
+		if (!has_class(static_cast<uint32_t>(i)))
+			continue;
+		Class *c = get_class(static_cast<uint32_t>(i));
+		if (c && c->name && (c->flags & CLASS_BUILTIN) && !(c->flags & CLASS_META))
+			s.add(std::string_view(c->name));
+	}
+	if (wanted == Wanted::Name)
+	{
+		for_each_generic([](GenericFunction *g, void *ctx) {
+			if (g->methods.size() > 0)
+				static_cast<NameSuggester *>(ctx)->add(g->name);
+		}, &s);
+	}
+	return s.result();
+}
 
 // --- operator mapping ---------------------------------------------------------
 
@@ -807,7 +998,8 @@ void Lowerer::expr_to(Ast *node, int dest)
 				         static_cast<uint32_t>(P().add_constant(Variant(cv))), ln(node));
 				break;
 			}
-			error(node, "[Name error] undeclared name '" + std::string(symbol_name(v->name)) + "'");
+			soft_error(node, "[Name error] undeclared name '" + std::string(symbol_name(v->name)) + "'",
+			           Wanted::Name, v->name);
 		}
 		}
 		break;
@@ -1034,7 +1226,7 @@ void Lowerer::expr_to(Ast *node, int dest)
 		else if (nr.kind == NameKind::Upvalue)
 			emit_ABC(Opcode::GETUPVAL, dest, nr.index, 0, ln(node));
 		else
-			error(node, "[Name error] 'this' is only valid inside a method");
+			soft_error(node, "[Name error] 'this' is only valid inside a method");
 		break;
 	}
 	case NodeKind::CastExpression:
@@ -1051,9 +1243,12 @@ void Lowerer::expr_to(Ast *node, int dest)
 			{
 				LoadedModule *m = it->second;
 				if (!m->ns.exported.contains(fa->name.id))
-					error(fa, "[Name error] module '" + std::string(symbol_name(mv->name)) +
-					              "' has no public member '" + std::string(symbol_name(fa->name)) +
-					              "'");
+				{
+					soft_error(fa, "[Name error] module '" + std::string(symbol_name(mv->name)) +
+					                   "' has no public member '" + std::string(symbol_name(fa->name)) +
+					                   "'");
+					break;
+				}
 				int slot = m->ns.name_to_slot.find(fa->name.id)->second;
 				emit_ABx(Opcode::GETMODULE, dest, static_cast<uint32_t>(slot), ln(fa));
 				break;
@@ -1167,8 +1362,9 @@ void Lowerer::emit_promote_arg(Ast *arg, int r)
 			emit_ABx(Opcode::PROMOTEMODULE, r, static_cast<uint32_t>(nr.index), ln(arg));
 			break;
 		case NameKind::None:
-			error(arg, "[Name error] reference to undeclared variable '" +
-			               std::string(symbol_name(v->name)) + "'");
+			soft_error(arg, "[Name error] reference to undeclared variable '" +
+			                    std::string(symbol_name(v->name)) + "'", Wanted::Name, v->name);
+			break;
 		default:
 			error(arg, "[Compile error] this variable cannot be passed by reference");
 		}
@@ -1409,12 +1605,12 @@ void Lowerer::compile_call(CallExpression *c, int dest)
 			// A registered C++ class could get a factory; a core type never will, since
 			// its values come from literals and conversions, not construction.
 			if (nr.cls->flags & CLASS_FOREIGN)
-				error(c, "[Compile error] no constructor is registered for class '" + cn + "'");
-			error(c, "[Compile error] class '" + cn + "' cannot be constructed from a script");
+				error(v, "[Compile error] no constructor is registered for class '" + cn + "'");
+			error(v, "[Compile error] class '" + cn + "' cannot be constructed from a script");
 		}
 		case NameKind::None:
-			error(c, "[Name error] call to undeclared function '" +
-			             std::string(symbol_name(v->name)) + "'");
+			soft_error(v, "[Name error] call to undeclared function '" +
+			                  std::string(symbol_name(v->name)) + "'", Wanted::Name, v->name);
 		}
 	}
 	else
@@ -1481,6 +1677,8 @@ void Lowerer::compile_call(CallExpression *c, int dest)
 
 int Lowerer::compile_function(FunctionDefinition *f, bool dispatched)
 {
+	if (f->incomplete)
+		return skip_function(f);
 	int num_fixed = 0;
 	bool is_vararg = false;
 	for (auto &p : f->params)
@@ -1539,6 +1737,24 @@ void Lowerer::compile_block(StatementList *sl)
 }
 
 void Lowerer::compile_stmt(Ast *node)
+{
+	if (guarded([&] { lower_stmt(node); }))
+		return;
+	// The name of a declaration that has an error is declared all the same: its uses are not errors.
+	if (auto *d = node->as<Declaration>())
+	{
+		if (!fs->is_module)
+			declare_local(d->name, d->is_const, d);
+		else if (module_lookup(d->name) < 0)
+			module_define(d->name);
+	}
+	else if (auto *f = node->as<FunctionDefinition>(); f && !f->is_anonymous())
+	{
+		declare_local(f->name, false, f);
+	}
+}
+
+void Lowerer::lower_stmt(Ast *node)
 {
 	switch (node->kind)
 	{
@@ -1660,6 +1876,18 @@ void Lowerer::compile_declaration(Declaration *d)
 		emit_ABC(Opcode::LOADNULL, L, 0, 0, ln(d));
 }
 
+void Lowerer::undeclared_target(Variable *v, bool known)
+{
+	soft_error(v, "[Name error] cannot assign to '" + std::string(symbol_name(v->name)) +
+	                  "' (assignment never declares — use 'var')",
+	           known ? Wanted::Nothing : Wanted::Name, v->name, true);
+	// The chunk is only checked. The error is that of the first assignment, not of the uses that follow it.
+	if (fs->is_module)
+		module_define(v->name);
+	else
+		declare_local(v->name, false, v);
+}
+
 void Lowerer::assign_plain(Ast *target, Ast *value)
 {
 	if (auto *v = target->as<Variable>())
@@ -1716,8 +1944,8 @@ void Lowerer::assign_plain(Ast *target, Ast *value)
 				reg_free_to(save);
 				break;
 			}
-			error(target, "[Name error] cannot assign to '" + std::string(symbol_name(v->name)) +
-			                  "' (assignment never declares — use 'var')");
+			undeclared_target(v, nr.kind != NameKind::None);
+			expr_any(value);
 		}
 		return;
 	}
@@ -2169,7 +2397,10 @@ void Lowerer::compile_assignment(Assignment *a)
 			break;
 		}
 		default:
-			error(a->target.get(), "[Name error] cannot assign to this target");
+			undeclared_target(v, nr.kind != NameKind::None);
+			if (m_errors)
+				m_errors->back().undeclared = false; // `var x += 1` is not a declaration
+			expr_any(a->value.get());
 		}
 		return;
 	}
@@ -2823,6 +3054,7 @@ Symbol Lowerer::this_symbol() { return intern("this"); }
 
 TypeRef Lowerer::type_ref(Ast *type_node)
 {
+	const TypeRef any{TypeRef::Concrete, CID_OBJECT}; // after an error, when the chunk is only checked
 	TypeRef t;
 	if (!type_node)
 	{
@@ -2860,7 +3092,8 @@ TypeRef Lowerer::type_ref(Ast *type_node)
 			t.value = c->id;
 			return t;
 		}
-		error(type_node, "[Type error] unknown type '" + std::string(symbol_name(v->name)) + "'");
+		soft_error(type_node, "[Type error] unknown type '" + std::string(symbol_name(v->name)) + "'", Wanted::Type, v->name);
+		return any;
 	}
 	// Qualified `M.C` (design §11): resolve C to its session-global slot in M's namespace.
 	if (auto *fa = type_node->as<FieldAccess>())
@@ -2869,14 +3102,18 @@ TypeRef Lowerer::type_ref(Ast *type_node)
 			{
 				LoadedModule *m = ai->second;
 				if (!m->classes.contains(fa->name.id))
-					error(type_node, "[Type error] module '" + std::string(symbol_name(mv->name)) +
-					                     "' has no public class '" +
-					                     std::string(symbol_name(fa->name)) + "'");
+				{
+					soft_error(type_node, "[Type error] module '" + std::string(symbol_name(mv->name)) +
+					                          "' has no public class '" +
+					                          std::string(symbol_name(fa->name)) + "'");
+					return any;
+				}
 				t.kind = TypeRef::ModuleSlot;
 				t.value = static_cast<uint32_t>(m->ns.name_to_slot.find(fa->name.id)->second);
 				return t;
 			}
-	error(type_node, "[Type error] unsupported type annotation");
+	soft_error(type_node, "[Type error] unsupported type annotation");
+	return any;
 }
 
 void Lowerer::add_param_checks(FunctionDefinition *f, Proto &child)
@@ -3040,6 +3277,8 @@ void Lowerer::check_method_signature(FunctionDefinition *m)
 
 int Lowerer::compile_method(FunctionDefinition *m, bool is_init, ClassDeclaration *cls)
 {
+	if (m->incomplete)
+		return skip_function(m);
 	int num_fixed = 0;
 	bool is_vararg = false;
 	for (auto &p : m->params)
@@ -3068,7 +3307,7 @@ int Lowerer::compile_method(FunctionDefinition *m, bool is_init, ClassDeclaratio
 	cfs.method_name = m->name;
 	cfs.result_type = type_ref(m->return_type.get());
 	if (cfs.returns_this && m->return_type)
-		error(m, "[Compile error] '" + std::string(symbol_name(m->name)) + "' does not return a value: it cannot declare "
+		soft_error(m->return_type.get(), "[Compile error] '" + std::string(symbol_name(m->name)) + "' does not return a value: it cannot declare "
 		         "the type of its result");
 
 	(void) cls;
@@ -3161,7 +3400,7 @@ void Lowerer::compile_class(ClassDeclaration *c)
 			}
 		// `class Error is Error`: the base is the builtin class (see below).
 		if (next == c && k != c)
-			error(c->parent.get(), "[Type error] class '" + std::string(symbol_name(c->name)) + "' cannot be based on itself");
+			soft_error(c->parent.get(), "[Type error] class '" + std::string(symbol_name(c->name)) + "' cannot be based on itself");
 		if (next && visited.contains(next->name.id))
 			next = nullptr; // a loop among the base classes, reported when they are compiled
 		k = next;
@@ -3177,8 +3416,8 @@ void Lowerer::compile_class(ClassDeclaration *c)
 		// `class Error is Error`: the name can only refer to the builtin class here.
 		Class *builtin = class_by_name(c->name);
 		if (!builtin)
-			error(c->parent.get(), "[Type error] class '" + std::string(symbol_name(c->name)) + "' cannot be based on itself");
-		cd.base = TypeRef{TypeRef::Concrete, builtin->id};
+			soft_error(c->parent.get(), "[Type error] class '" + std::string(symbol_name(c->name)) + "' cannot be based on itself");
+		cd.base = TypeRef{TypeRef::Concrete, builtin ? builtin->id : CID_OBJECT};
 	}
 	// A builtin class other than Object and Error cannot be a base: its instances are not built from fields (a
 	// number, a list, a sound held in C++), so a subclass would yield an object that `is` the base but has none of
@@ -3187,7 +3426,7 @@ void Lowerer::compile_class(ClassDeclaration *c)
 	{
 		Class *base = get_class(cd.base.value);
 		if (!is_a(base, get_class(CID_ERROR)))
-			error(c->parent.get(), "[Type error] class '" + std::string(symbol_name(c->name)) +
+			soft_error(c->parent.get(), "[Type error] class '" + std::string(symbol_name(c->name)) +
 			                           "' cannot be based on the builtin class '" + base->name +
 			                           "' (only Object, Error and user classes can be base classes)");
 	}
@@ -3221,14 +3460,18 @@ void Lowerer::compile_class(ClassDeclaration *c)
 	for (auto &m : c->methods)
 	{
 		auto *md = m->as<FunctionDefinition>();
-		check_method_signature(md);
+		if (md->name == NO_SYMBOL)
+			continue; // its header has a syntax error
 		bool is_init = (md->name == init_name);
 		has_init = has_init || is_init;
-		int idx = compile_method(md, is_init, c);
-		int r = reg_alloc(m.get());
-		emit_ABx(Opcode::CLOSURE, r, static_cast<uint32_t>(idx), ln(md));
-		emit_ABx(Opcode::DEFMETHOD, r, static_cast<uint32_t>(add_method_def(md, self, true)), ln(md));
-		reg_free_to(r);
+		guarded([&] { check_method_signature(md); }); // the body is checked even so
+		guarded([&] {
+			int idx = compile_method(md, is_init, c);
+			int r = reg_alloc(m.get());
+			emit_ABx(Opcode::CLOSURE, r, static_cast<uint32_t>(idx), ln(md));
+			emit_ABx(Opcode::DEFMETHOD, r, static_cast<uint32_t>(add_method_def(md, self, true)), ln(md));
+			reg_free_to(r);
+		});
 	}
 
 	// Synthesize a default constructor `init()` if none was written, so that the class is
@@ -3314,43 +3557,65 @@ void Lowerer::compile_import(ImportStatement *s)
 		error(s, "[Compile error] 'import' requires a module loader (unavailable here)");
 	for (const auto &clause : s->clauses)
 	{
-		LoadedModule *m = nullptr;
-		try
-		{
-			m = m_env->loader->load(clause.module, m_env->dir, &m_env->search_dirs);
-		}
-		catch (const SyntaxError &e)
-		{
-			// An import cycle is found by the loader, which does not know the place: it is this statement.
-			if (e.line == 0)
-				error(s, e.what());
-			throw;
-		}
-		if (!m)
-			error(s, "[Import error] module '" + std::string(symbol_name(clause.module)) +
-			             "' not found");
-		m_env->imports.push_back(m);
-		// Public functions/methods are flat-global once any importer loads M (design §11:
-		// there is no per-module function namespace), so they become callable bare here.
-		for (intptr_t i = 0; i < m->functions.size(); ++i)
-			m_module_generics.insert(m->functions[i]);
-		// Bind the module under its name (or the `as` alias) so `M.x` / `A.x` reaches
-		// M's public vars/consts/classes.
-		Symbol bound = clause.alias != NO_SYMBOL ? clause.alias : clause.module;
-		m_import_aliases.insert(bound.id, m);
+		// Without its module, the names that an import brings are unknown.
+		if (!guarded([&] { import_clause(s, clause); }))
+			m_env->names_lost = true;
+	}
+}
 
-		if (clause.for_all)
+void Lowerer::import_clause(ImportStatement *s, const ImportClause &clause)
+{
+	LoadedModule *m = nullptr;
+	try
+	{
+		m = m_env->loader->load(clause.module, m_env->dir, &m_env->search_dirs);
+	}
+	catch (const SyntaxError &e)
+	{
+		// An import cycle is found by the loader, which does not know the place: it is this statement.
+		if (e.line == 0)
+			error(s, e.what());
+		if (m_errors)
 		{
-			// `for *`: bring every public var/const/class into scope bare. Functions are
-			// already flat-global, so they need no binding here.
-			for (auto id : m->ns.exported)
-				bind_imported_name(s, m, clause.module, Symbol(id), NO_SYMBOL);
+			// The error is in another file: say where, on this statement. The reason is the last line of the message.
+			std::string why = e.what();
+			if (auto nl = why.rfind('\n'); nl != std::string::npos)
+				why.erase(0, nl + 1);
+			error(s, "[Import error] module '" + std::string(symbol_name(clause.module)) +
+			             "' does not compile. Line " + std::to_string(e.line) + ": " + why);
 		}
-		else
-		{
-			for (const auto &nm : clause.names)
-				bind_imported_name(s, m, clause.module, nm.first, nm.second);
-		}
+		throw;
+	}
+	catch (const std::runtime_error &e)
+	{
+		if (m_errors) // a file that cannot be read
+			error(s, std::string("[Import error] ") + e.what());
+		throw;
+	}
+	if (!m)
+		error(s, "[Import error] module '" + std::string(symbol_name(clause.module)) +
+		             "' not found");
+	m_env->imports.push_back(m);
+	// Public functions/methods are flat-global once any importer loads M (design §11:
+	// there is no per-module function namespace), so they become callable bare here.
+	for (intptr_t i = 0; i < m->functions.size(); ++i)
+		m_module_generics.insert(m->functions[i]);
+	// Bind the module under its name (or the `as` alias) so `M.x` / `A.x` reaches
+	// M's public vars/consts/classes.
+	Symbol bound = clause.alias != NO_SYMBOL ? clause.alias : clause.module;
+	m_import_aliases.insert(bound.id, m);
+
+	if (clause.for_all)
+	{
+		// `for *`: bring every public var/const/class into scope bare. Functions are
+		// already flat-global, so they need no binding here.
+		for (auto id : m->ns.exported)
+			bind_imported_name(s, m, clause.module, Symbol(id), NO_SYMBOL);
+	}
+	else
+	{
+		for (const auto &nm : clause.names)
+			bind_imported_name(s, m, clause.module, nm.first, nm.second);
 	}
 }
 
@@ -3367,8 +3632,11 @@ void Lowerer::bind_imported_name(Ast *s, LoadedModule *m, Symbol modname, Symbol
 		if (m->functions[i] == name.id)
 			is_func = true;
 	if (!is_slot && !is_func)
-		error(s, "[Name error] module '" + std::string(symbol_name(modname)) +
-		             "' has no public member '" + std::string(symbol_name(name)) + "'");
+	{
+		soft_error(s, "[Name error] module '" + std::string(symbol_name(modname)) +
+		                  "' has no public member '" + std::string(symbol_name(name)) + "'");
+		m_imported_names.insert(local.id, 0); // the chunk is only checked: the uses of the name are not errors
+	}
 	if (is_slot)
 	{
 		m_imported_names.insert(local.id, slot_it->second);
@@ -3493,7 +3761,7 @@ void Lowerer::compile_module(Ast *module_ast, CompiledModule &out)
 	}
 	for (auto &s : list->statements)
 		if (auto *imp = s->as<ImportStatement>())
-			compile_import(imp);
+			guarded([&] { compile_import(imp); });
 
 	// Pass 1: reserve module slots for top-level bindings, and collect the names of
 	// top-level `function`s so forward and mutually-recursive references resolve
@@ -3553,6 +3821,8 @@ void Lowerer::compile_module(Ast *module_ast, CompiledModule &out)
 			for (auto &m : cl->methods)
 			{
 				auto *mf = m->as<FunctionDefinition>();
+				if (mf->name == NO_SYMBOL)
+					continue; // its header has a syntax error
 				m_module_generics.insert(mf->name.id);
 				if (m_env)
 					m_env->public_functions.push_back(mf->name.id);
@@ -3565,7 +3835,7 @@ void Lowerer::compile_module(Ast *module_ast, CompiledModule &out)
 	// are emitted in declaration order (a base must precede its use).
 	for (auto &s : list->statements)
 		if (auto *cl = s->as<ClassDeclaration>())
-			compile_class(cl);
+			guarded([&] { compile_class(cl); });
 
 	// Pass 2a-functions: register/hoist top-level functions. Generic methods (the
 	// default) are compiled to a closure and installed via DEFMETHOD; `local`
@@ -3575,15 +3845,17 @@ void Lowerer::compile_module(Ast *module_ast, CompiledModule &out)
 		auto *f = s->as<FunctionDefinition>();
 		if (!f || f->is_anonymous())
 			continue;
-		int idx = compile_function(f, f->modifier != DeclModifier::Local);
-		int t = reg_alloc(f);
-		emit_ABx(Opcode::CLOSURE, t, static_cast<uint32_t>(idx), ln(f));
-		if (f->modifier == DeclModifier::Local)
-			emit_ABx(Opcode::SETMODULE, t, static_cast<uint32_t>(module_lookup(f->name)), ln(f));
-		else
-			emit_ABx(Opcode::DEFMETHOD, t,
-			         static_cast<uint32_t>(add_method_def(f, TypeRef{}, false)), ln(f));
-		reg_free_to(t);
+		guarded([&] {
+			int idx = compile_function(f, f->modifier != DeclModifier::Local);
+			int t = reg_alloc(f);
+			emit_ABx(Opcode::CLOSURE, t, static_cast<uint32_t>(idx), ln(f));
+			if (f->modifier == DeclModifier::Local)
+				emit_ABx(Opcode::SETMODULE, t, static_cast<uint32_t>(module_lookup(f->name)), ln(f));
+			else
+				emit_ABx(Opcode::DEFMETHOD, t,
+				         static_cast<uint32_t>(add_method_def(f, TypeRef{}, false)), ln(f));
+			reg_free_to(t);
+		});
 	}
 
 	// Pass 2b: execute statements top to bottom. The value of a trailing expression
@@ -3600,9 +3872,11 @@ void Lowerer::compile_module(Ast *module_ast, CompiledModule &out)
 			continue; // already resolved in pass 0
 		if (i == count - 1 && s->is<ExpressionStatement>())
 		{
-			int r = reg_alloc(s);
-			expr_to(s->as<ExpressionStatement>()->expr.get(), r);
-			emit_ABC(Opcode::HALT, r, 1, 0, ln(s));
+			guarded([&] {
+				int r = reg_alloc(s);
+				expr_to(s->as<ExpressionStatement>()->expr.get(), r);
+				emit_ABC(Opcode::HALT, r, 1, 0, ln(s));
+			});
 			main.num_regs = mfs.max_reg;
 			out.num_slots = m_ns.num_slots;
 			return;

@@ -91,6 +91,10 @@ struct Token final
 	intptr_t line = 0;
 	intptr_t column = 0;
 
+	// The position just after its last character (set by the scanner).
+	intptr_t end_line = 0;
+	intptr_t end_column = 0;
+
 	Lexeme id = Lexeme::Unknown;
 };
 

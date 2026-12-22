@@ -74,6 +74,10 @@ struct Ast
 	NodeKind kind;
 	int line;   // 1-based line of the node's first token
 	int column; // 0-based byte column of the node's first token
+
+	// The position just after the node's last token (set by the parser; 0 for a node made by hand).
+	int end_line = 0;
+	int end_column = 0;
 };
 
 // CRTP helper: gives each concrete node its `KIND` constant, a `visit` that
@@ -495,6 +499,7 @@ struct FunctionDefinition final : Ast
 	AutoAst return_type, body;
 	DeclModifier modifier; // None or Local
 	bool is_method;        // declared with `method` inside a class body
+	bool incomplete = false; // its header has a syntax error: its parameters are not known (Parser with a list of errors)
 };
 
 // `field name as T = default` inside a class body. `type`/`default_value` may be

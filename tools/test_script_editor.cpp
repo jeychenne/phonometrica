@@ -43,6 +43,7 @@
 #include <phon/application/settings.hpp>
 #include <phon/gui/inspector_panel.hpp>
 #include <phon/gui/phon_lexer.hpp>
+#include <phon/gui/problems_panel.hpp>
 #include <phon/gui/script_editor.hpp>
 #include <phon/gui/script_view.hpp>
 #include <phon/gui/theme/theme.hpp>
@@ -259,6 +260,164 @@ static void test_folding(ScriptEditor &e)
 	check(all, "folding: no line stays hidden when the function is removed");
 }
 
+// The errors that are shown: "line:name" (from 1), with the suggestion after a slash.
+static QString problems(ScriptEditor &e)
+{
+	QStringList out;
+	for (auto &p : e.problems())
+		out << QString::number(p.line + 1) + ':' + p.name + (p.suggestion.isEmpty() ? QString() : '/' + p.suggestion);
+	return out.join(' ');
+}
+
+// The underlined text, in brackets.
+static QString underlined(ScriptEditor &e)
+{
+	QByteArray text = e.text().toUtf8();
+	QString out;
+	QByteArray part;
+	for (int i = 0; i < text.size(); i++)
+	{
+		if (e.SendScintilla(QsciScintilla::SCI_INDICATORVALUEAT, 8ul, (long) i))
+			part += text[i];
+		else if (!part.isEmpty())
+		{
+			out += '[' + QString::fromUtf8(part) + ']';
+			part.clear();
+		}
+	}
+	return part.isEmpty() ? out : out + '[' + QString::fromUtf8(part) + ']';
+}
+
+static void type(ScriptEditor &e, const QString &keys)
+{
+	for (QChar c : keys)
+		c == '\n' ? press(&e, Qt::Key_Return, "\r") : press(&e, 0, QString(c));
+}
+
+static void test_problems(ScriptView *view, ScriptEditor &e, ProblemsPanel *panel, Runtime &rt)
+{
+	auto *label = view->findChild<QLabel *>("scriptProblems");
+	auto *list = panel->findChild<QTreeWidget *>("problemsList");
+	int count = -1;
+	QObject::connect(panel, &ProblemsPanel::countChanged, panel, [&count](int n) { count = n; });
+	auto caret = [&e]() {
+		int line, index;
+		e.getCursorPosition(&line, &index);
+		return QString("%1:%2").arg(line + 1).arg(index);
+	};
+
+	e.setText(QString::fromUtf8("var é = 1\npritn(é)\nfoo(1 2)\ntotal = 3\nvar b = é + )\nprint(b, zzz)\n"));
+	wait_ms(1300);
+	check_text(problems(e), "2:pritn/print 3:2 4:total 5:) 6:zzz", "errors: all of them");
+	check_text(underlined(e), "[pritn][2][total][)][zzz]", "errors: underlined text");
+	check(label->isVisible() && label->text() == "5 errors", "errors: number in the status strip");
+	check(count == 5 && list->topLevelItemCount() == 5, "errors: list");
+	check_text(list->topLevelItem(0)->text(0), "Line 2", "errors: line in the list");
+
+	// From one to the next.
+	e.setCursorPosition(0, 0);
+	QStringList places;
+	for (int i = 0; i < 6; i++)
+	{
+		e.goToNextProblem();
+		places << caret();
+	}
+	check_text(places.join(' '), "2:0 3:6 4:0 5:12 6:9 2:0", "errors: next one");
+	e.goToNextProblem(false);
+	check_text(caret(), "6:9", "errors: previous one");
+	emit list->itemClicked(list->topLevelItem(2), 0);
+	check_text(caret(), "4:0", "errors: click in the list");
+
+	// Corrections.
+	auto choices = ScriptEditor::corrections(e.problems().value(2));
+	check(choices.size() == 1 && choices.value(0).insert, "errors: correction of an assignment without a declaration");
+	e.correct(ScriptProblem(e.problems().value(2)), choices.value(0));
+	check_text(e.text(3), "var total = 3\n", "errors: declared with var");
+	e.setCursorPosition(1, 7);
+	e.correctAtCaret();
+	check_text(e.text(1), QString::fromUtf8("print(é)\n"), "errors: name corrected");
+	check_text(problems(e), "3:2 5:) 6:zzz", "errors: updated at once");
+	e.undo();
+	wait_ms(1300);
+	check_text(e.text(1), QString::fromUtf8("pritn(é)\n"), "errors: a correction can be undone");
+	ScriptProblem outdated = e.problems().value(0);
+	e.insertAt("  ", 1, 0);
+	check(!e.correct(outdated, ScriptEditor::corrections(outdated).value(0)), "errors: no correction if the text has changed");
+
+	// While a line is typed, it is not underlined.
+	e.setText("var a = 1\n\n");
+	wait_ms(1300);
+	e.setFocus();
+	QApplication::processEvents();
+	check(e.hasFocus(), "errors: the editor has the focus");
+	e.setCursorPosition(1, 0);
+	type(e, "prin");
+	wait_ms(300);
+	check_text(problems(e), "", "errors: not those of the line that is typed");
+	e.setCursorPosition(0, 0);
+	QApplication::processEvents();
+	check_text(problems(e), "2:prin/print", "errors: shown when the caret leaves the line");
+	e.setCursorPosition(1, 4);
+	type(e, "t");
+	wait_ms(300);
+	check_text(problems(e), "", "errors: a corrected error goes away without delay");
+	type(e, "(b");
+	wait_ms(1500);
+	check(!e.problems().isEmpty(), "errors: shown after a pause");
+
+	// The errors of the other lines stay when lines are added.
+	e.setText("var a = 1\n\npritn(a)\n");
+	wait_ms(1300);
+	e.setCursorPosition(1, 0);
+	type(e, "a = 2 ");
+	wait_ms(300);
+	check_text(problems(e), "3:pritn/print", "errors: kept while another line is typed");
+	type(e, "\n");
+	wait_ms(300);
+	check_text(problems(e), "4:pritn/print", "errors: kept when a line is added");
+
+	// The names of the session.
+	e.setText("from_console += 1\nconcordance\n");
+	wait_ms(1300);
+	check_text(problems(e), "1:from_console", "errors: unknown name of the session, name given to query scripts");
+	rt.do_string(String("var from_console = 1"));
+	view->checkAgain();
+	wait_ms(300);
+	check_text(problems(e), "", "errors: name declared in the console");
+
+	// Switched off.
+	e.setText("pritn(1)\n");
+	e.activateErrorChecking(false);
+	check(e.problems().isEmpty() && underlined(e).isEmpty() && !label->isVisible() && count == 0, "errors: switched off");
+	view->execute();
+	view->checkAgain();
+	wait_ms(300);
+	check_text(underlined(e), "[pritn]", "errors: the error of a run is underlined");
+	e.insertAt("\n", 0, 0);
+	check(underlined(e).isEmpty(), "errors: until the text is modified");
+	e.clearRunError();
+	e.activateErrorChecking(true);
+	check(e.problems().size() == 1, "errors: switched on again");
+
+	// A long script.
+	QString text;
+	for (int i = 0; i < 1000; i++)
+		text += QString("function f%1(a, b)\n\tvar c = a + b\n\tif c > 1 then print(c) end\n\treturn undefined%1\nend\n").arg(i);
+	e.setText(text);
+	wait_ms(1300);
+	QElapsedTimer timer;
+	timer.start();
+	e.activateErrorChecking(true);
+	std::printf("5000 lines, %d errors: %lld ms\n", (int) e.problems().size(), (long long) timer.elapsed());
+	check(e.problems().size() == 1000, "errors: long script");
+	e.activateErrorChecking(false);
+	timer.start();
+	e.activateErrorChecking(true);
+	std::printf("the same with the list and the outline: %lld ms\n", (long long) timer.elapsed());
+	e.setText("");
+	wait_ms(1300);
+}
+
 static const char *SAMPLE = R"(import stats
 
 ## Settings
@@ -301,6 +460,7 @@ int main(int argc, char **argv)
 {
 	QApplication app(argc, argv);
 	std::setlocale(LC_NUMERIC, "C");
+	std::setvbuf(stdout, nullptr, _IONBF, 0);
 
 	Runtime rt;
 	Project::preinitialize(rt);
@@ -351,6 +511,14 @@ int main(int argc, char **argv)
 	view->execute();
 	check(editor.errorLine() == 2, "run: so is an error at run time");
 	editor.clearRunError();
+
+	// --- Errors ---
+	auto *problem_list = new ProblemsPanel;
+	problem_list->resize(900, 170);
+	problem_list->setEditor(&editor);
+	problem_list->show();
+	window.activateWindow();
+	test_problems(view, editor, problem_list, rt);
 
 	// --- Shortcuts ---
 	for (auto *action : view->actions())
@@ -428,7 +596,7 @@ int main(int argc, char **argv)
 	wait_ms(1300);
 	check(item("mean_of")->data(0, Qt::UserRole + 4).toBool(), "outline: the function with a syntax error is marked");
 	editor.undo();
-	wait_ms(50);
+	wait_ms(300);
 	check(!item("mean_of")->data(0, Qt::UserRole + 4).toBool(), "outline: the mark goes away");
 
 	if (argc > 1)
@@ -442,6 +610,15 @@ int main(int argc, char **argv)
 		QApplication::sendEvent(editor.viewport(), &move);
 		wait_ms(300);
 		window.grab().save(QString::fromLocal8Bit(argv[1]));
+
+		QString text = QString::fromUtf8(SAMPLE);
+		text.replace("print(mean_of", "pritn(mean_fo").replace("var total", "totl").replace("import stats", "var x = (1 +").replace("describe", "to_string");
+		editor.setText(text);
+		wait_ms(1300);
+		view->execute();
+		wait_ms(400);
+		window.grab().save(QString::fromLocal8Bit(argv[1]) + ".errors.png");
+		problem_list->grab().save(QString::fromLocal8Bit(argv[1]) + ".list.png");
 	}
 
 	// The inspector goes back to its usual tabs, and the view takes its page away with it.
@@ -449,6 +626,7 @@ int main(int argc, char **argv)
 	check(tabs_outline->text() == "Selection", "inspector: usual tabs for another view");
 	panel->setView(view);
 	delete view;
+	check(problem_list->count() == 0, "errors: the list is emptied with its view");
 	check(!panel->findChild<QTreeWidget *>("scriptOutline"), "inspector: the outline is deleted with its view");
 	panel->setView(nullptr);
 

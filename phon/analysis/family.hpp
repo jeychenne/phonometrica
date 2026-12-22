@@ -406,6 +406,18 @@ inline ColVector<double> poisson_link(const ColVector<double> &mu)
 	return mu.array().max(1e-10).log();
 }
 
+// The smallest mean at which the log-likelihood and the deviance of the log
+// link are evaluated (Poisson, negative binomial): it only keeps log(0) out,
+// when exp(η) underflows (η below −690). The floor was 1e-10, which a row
+// with a count above 0 reaches when η is below −23 (an offset at odds with
+// the counts: a duration in ms not on the log scale, for instance). Below the floor,
+// y log μ no longer depends on η while the score y − μ does: the
+// log-likelihood was not that of the model, its slope at the mode was the sum
+// of the counts of these rows instead of 0, and the importance weights of
+// the Bayesian GAMs, which compare it at two values of η, were
+// meaningless (effective sample size 2.5 of 17 482, 2026-12-22).
+constexpr double LOG_LINK_MU_MIN = 1e-300;
+
 inline double poisson_loglik(const ColVector<double> &y, const ColVector<double> &mu)
 {
 	// sum( y*log(μ) - μ - lgamma(y+1) )
@@ -413,7 +425,7 @@ inline double poisson_loglik(const ColVector<double> &y, const ColVector<double>
 	double ll = 0;
 	for (intptr_t i = 0; i < n; i++)
 	{
-		double mi = std::max(mu[i], 1e-10);
+		double mi = std::max(mu[i], LOG_LINK_MU_MIN);
 		ll += y[i] * std::log(mi) - mi - log_gamma(y[i] + 1.0);
 	}
 	return ll;
@@ -436,7 +448,7 @@ inline ColVector<double> poisson_deviance_residuals(const ColVector<double> &y, 
 	for (intptr_t i = 0; i < n; i++)
 	{
 		double yi = y[i];
-		double mi = std::max(mu[i], 1e-10);
+		double mi = std::max(mu[i], LOG_LINK_MU_MIN);
 		double d = 0;
 		if (yi > 0) d += yi * std::log(yi / mi);
 		d -= (yi - mi);
@@ -557,7 +569,7 @@ inline double negbin_loglik(const ColVector<double> &y, const ColVector<double> 
 	intptr_t n = y.size();
 	double ll = 0;
 	for (intptr_t i = 0; i < n; i++)
-		ll += negbin_logpdf(y[i], std::max(mu[i], 1e-10), theta);
+		ll += negbin_logpdf(y[i], std::max(mu[i], LOG_LINK_MU_MIN), theta);
 	return ll;
 }
 
@@ -579,7 +591,7 @@ inline ColVector<double> negbin_deviance_residuals(const ColVector<double> &y, c
 	for (intptr_t i = 0; i < n; i++)
 	{
 		double yi = y[i];
-		double mi = std::max(mu[i], 1e-10);
+		double mi = std::max(mu[i], LOG_LINK_MU_MIN);
 		double d = 0;
 		if (yi > 0) {
 			d += yi * std::log(yi / mi);

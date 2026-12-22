@@ -712,7 +712,10 @@ Model glm(const Array<double> &y, const Array<double> &X, const Family &fam, boo
 			// mixed-model and GAM paths floor the weight in the same way, at
 			// 1e-10.) Correctly classified observations there have a score
 			// below 1e-15, and contribute nothing either way.
-			if (fam.derivs_eta && std::abs(me) < 1e-15) {
+			//
+			// So for a Poisson count above 0 whose μ is below 1e-15 (an offset at
+			// odds with the counts), whose score is y.
+			if ((fam.derivs_eta || (fam.name == "poisson" && ym[i] > 0)) && std::abs(me) < 1e-15) {
 				sw[i] = std::sqrt(1e-15);
 				r[i] = resid[i] / 1e-15;
 			}
@@ -3343,6 +3346,25 @@ static void hyper_integrate(Model &model, const HyperEval &eval, const HyperMode
 				for (intptr_t c = 0; c < d; c++) std::fprintf(stderr, " %.6g", mode.T(r, c));
 			}
 			std::fprintf(stderr, "\n");
+			if (std::getenv("PHON_DIAG_HYPER")[0] == '2')
+			{
+				// The posterior without and with the correction of the components.
+				for (intptr_t c = 0; c < d; c++)
+				{
+					double m1 = 0, m2 = 0;
+					for (intptr_t k = 0; k < N; k++)
+					{
+						const double v = w[k] > 0 ? std::clamp(std::exp(phis[k][c]), coords[(size_t) c].lower, coords[(size_t) c].upper) : 0.0;
+						m1 += w[k] * v;
+						m2 += w[k] * v * v;
+					}
+					std::fprintf(stderr, "hyper %ld mixture %.8g %.8g corrected %.8g %.8g\n", (long) c + 1, m1,
+					             std::sqrt(std::max(m2 - m1 * m1, 0.0)), model.hyper_posterior_mean[c], model.hyper_posterior_sd[c]);
+				}
+				for (intptr_t j = 0; j < p; j++)
+					std::fprintf(stderr, "beta %ld mixture %.8g %.8g corrected %.8g %.8g\n", (long) j + 1, mix_mean[j],
+					             std::sqrt(mix_var(j, j)), post_mean[j], std::sqrt(post_var(j, j)));
+			}
 			if (std::getenv("PHON_DIAG_HYPER")[0] == '2')
 				for (intptr_t k = 0; k < N; k++)
 				{

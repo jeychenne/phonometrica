@@ -98,13 +98,16 @@ public:
 	int     error_length = 0;    // bytes to squiggle; 0 means "use minimum"
 	String  error_message;       // formatted message
 
+	bool    complete     = true; // the symbols could be read, whether there is an error or not
+
 private:
 
 	Array<ScriptSymbol> m_symbols;
 };
 
-// Parse `source` and build a symbol index. Never throws: on a syntax error the index has no
-// symbols, and `has_error` is set with the error's position and message.
+// Parse `source` and build a symbol index. Never throws: on a syntax error, `has_error` is set with the position and the
+// message of the first one. The index has the symbols of the rest of the script, unless the end of a block is missing
+// (`complete` is then false, and there is no symbol).
 ScriptIndex index_script(const String &source) noexcept;
 
 } // namespace phonometrica

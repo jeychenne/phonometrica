@@ -57,6 +57,18 @@ private:
 // Runtime calls it on construction.
 void init_runtime();
 
+// An error found by Runtime::check.
+struct ScriptDiagnostic
+{
+	intptr_t line = 0;       // from 1
+	intptr_t column = 0;     // in bytes, from 0
+	intptr_t length = 1;     // in bytes, on the same line
+	std::string category;    // "Syntax error", "Name error", "Type error"...
+	std::string message;     // the reason, without the category
+	std::string suggestion;  // for an unknown name: the closest known name, if there is one
+	bool undeclared = false; // an assignment to a name that was never declared: `var` before it is a correction
+};
+
 class Runtime final
 {
 public:
@@ -84,6 +96,22 @@ public:
 	// on the next do_string/do_file, not here. The result is a std::string on
 	// purpose (a textual debug listing, cf. disassemble_source below).
 	std::string disassemble(const String &code);
+
+	// Compile a script WITHOUT running it and return all its errors, in the order of the text: the errors of syntax, and
+	// the unknown names and types and the other errors that prevent it from running. For an editor, which calls this
+	// function while the script is being written. It leaves no trace: the names that the script declares do not reach
+	// the session, and the modules that it imports are read for their names only, apart from those of the session (which
+	// keep their state). A line with an error of syntax has no other error, and if blocks are not closed properly, only
+	// the errors of syntax are returned.
+	// The names are resolved as in a run: with `context`, as run_file_text does (a script of a plugin); without it, as
+	// do_string(code, path) does, in the namespace of the session. `variables` are names that the host defines before
+	// it runs the script. Never throws.
+	std::vector<ScriptDiagnostic> check(const String &code, const String &path = String(),
+	                                    const std::vector<ModuleRef> *context = nullptr,
+	                                    const std::vector<String> &variables = {});
+
+	// True while a script runs (seen from the yield hook, or from a native function).
+	bool is_running() const noexcept;
 
 	// Run a script file. Unlike do_string, the chunk knows its source file: `import`
 	// resolves in the script's own directory (before any add_import_path directory

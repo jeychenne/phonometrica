@@ -857,9 +857,11 @@ void MainWindow::createDockWidgets()
 			view->goToLine(line);
 		}
 	});
+	m_problems_panel = new ProblemsPanel(tools_stack);
 	m_ipa_panel = new IpaPanel(tools_stack);
 	tools_stack->addWidget(m_console);
 	tools_stack->addWidget(m_output);
+	tools_stack->addWidget(m_problems_panel);
 	tools_stack->addWidget(m_ipa_panel);
 
 	auto *tools_tabs = new QTabBar;
@@ -869,7 +871,11 @@ void MainWindow::createDockWidgets()
 	tools_tabs->setIconSize(QSize(14, 14));
 	tools_tabs->addTab(Theme::icon(QStringLiteral(":/icons/square-terminal.svg")), tr("Console"));
 	tools_tabs->addTab(Theme::icon(QStringLiteral(":/icons/list.svg")), tr("Output"));
+	const int problems_tab = tools_tabs->addTab(Theme::icon(QStringLiteral(":/icons/list-x.svg")), tr("Problems"));
 	tools_tabs->addTab(Theme::icon(QStringLiteral(":/icons/keyboard.svg")), tr("IPA"));
+	connect(m_problems_panel, &ProblemsPanel::countChanged, tools_tabs, [tools_tabs, problems_tab](int count) {
+		tools_tabs->setTabText(problems_tab, count ? tr("Problems (%1)").arg(count) : tr("Problems"));
+	});
 	connect(tools_tabs, &QTabBar::currentChanged, tools_stack, &QStackedWidget::setCurrentIndex);
 	connect(tools_stack, &QStackedWidget::currentChanged, tools_tabs, &QTabBar::setCurrentIndex);
 
@@ -2962,6 +2968,11 @@ void MainWindow::onActiveTabChanged(int /*index*/)
 	updateStatusDetails();
 	if (m_inspector)
 		m_inspector->setView(currentView());
+	if (m_problems_panel)
+	{
+		auto *script = qobject_cast<ScriptView *>(currentView());
+		m_problems_panel->setEditor(script ? script->editor() : nullptr);
+	}
 
 	// The user has come to the annotation by themselves: no need to point to it any longer, unless there is a warning.
 	if (m_transcription_view && m_transcription_message.isEmpty() && currentPanel()
@@ -5011,6 +5022,16 @@ void MainWindow::openScript(const Handle<Script> &script)
 	connect(view, &ScriptView::scriptFinished, this, [this]() {
 		m_script_progress.reset();
 		adoptScriptLayers();
+	});
+	// The console shares its names with the scripts.
+	connect(m_console, &Console::codeExecuted, view, [view]() {
+		if (view->isVisible())
+			view->checkAgain();
+	});
+	connect(view, &ScriptView::problemsRequested, this, [this]() {
+		m_console_dock->show();
+		m_console_dock->raise();
+		m_tools_stack->setCurrentWidget(m_problems_panel);
 	});
 	addViewTab(view);
 }

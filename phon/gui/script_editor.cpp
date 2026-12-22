@@ -36,9 +36,11 @@
 #include <QLabel>
 #include <QScreen>
 #include <QScrollBar>
+#include <QSet>
 #include <algorithm>
 #include <phon/gui/font_helpers.hpp>
 #include <phon/gui/script_index.hpp>
+#include <phon/runtime.hpp>
 #include <phon/include/autocompletion_list.hpp>
 #include <phon/include/function_declarations.hpp>
 #include <phon/gui/theme/theme.hpp>
@@ -72,13 +74,27 @@ ScriptEditor::ScriptEditor(QWidget *parent) :
 	// Notify the view on text changes.
 	connect(this, &QsciScintilla::textChanged, this, &ScriptEditor::contentModified);
 
-	// Clear error indicators whenever the text is modified (keyboard, paste, undo, etc.).
-	// The next debounced parse will repaint them if the error is still present.
-	connect(this, &QsciScintilla::textChanged, this, &ScriptEditor::clearErrors);
+	m_typing_timer = new QTimer(this);
+	m_typing_timer->setSingleShot(true);
+	m_typing_timer->setInterval(TYPING_MS);
+	connect(m_typing_timer, &QTimer::timeout, this, &ScriptEditor::endTyping);
 
-	// Restart the debounce on every text change.
-	connect(this, &QsciScintilla::textChanged, this,
-	        [this]() { m_parse_timer->start(); });
+	// Restart the debounce on every text change. The underlined parts move with the text in the meantime.
+	connect(this, &QsciScintilla::textChanged, this, [this]() {
+		m_parse_timer->start();
+		if (!m_error_checking_active)
+			clearIndicators(); // that of the last run
+		if (hasFocus())
+		{
+			int index;
+			getCursorPosition(&m_typed_line, &index);
+			m_typing_timer->start();
+		}
+	});
+	connect(this, &QsciScintilla::cursorPositionChanged, this, [this](int line, int) {
+		if (m_typed_line >= 0 && line != m_typed_line)
+			endTyping();
+	});
 
 	// The mark of a failed run goes away when its line is edited.
 	connect(this, &QsciScintilla::textChanged, this, [this]() {
@@ -313,183 +329,323 @@ void ScriptEditor::runBackgroundParse()
 	// instantiated before ScriptView wires the runtime in).
 	if (!m_runtime || !m_apis) return;
 
-	auto utf8 = text().toUtf8();
-	String source(utf8.constData(), intptr_t(utf8.size()));
-	ScriptIndex index = index_script(source);
-
-	// (1) Rebuild the autocompletion table. A script is usually invalid for a
-	// moment while it is being typed (e.g. after "print(x"), so on a syntax
-	// error we keep the symbols of the last successful parse: otherwise the
-	// user's own names would vanish from the popup exactly when they are needed.
-	if (!index.has_error)
-		m_last_index = index;
-	m_apis->clear();
-	populate_builtins(m_apis);
-	for (auto &name : m_last_index.distinct_names()) {
-		QString qname = QString::fromUtf8(name.data(), int(name.size()));
-		if (!qname.isEmpty())
-			m_apis->add(qname);
+	// A script that runs processes the events of the interface now and then.
+	if (m_runtime->is_running())
+	{
+		m_parse_timer->start();
+		return;
 	}
-	// Emit one entry per user-declared routine carrying the formatted parameter
+	updateCompletion();
+	updateProblems();
+}
+
+void ScriptEditor::updateCompletion()
+{
+	auto utf8 = text().toUtf8();
+	ScriptIndex index = index_script(String(utf8.constData(), intptr_t(utf8.size())));
+
+	// If the end of a block is missing, keep the names that were known before: they
+	// would otherwise vanish from the popup exactly when they are needed.
+	if (index.complete)
+		m_last_index = index;
+
+	QStringList names;
+	for (auto &name : m_last_index.distinct_names())
+		names << QString::fromUtf8(name.data(), int(name.size()));
+	// One more entry per user-declared routine, with the formatted parameter
 	// list. QsciAPIs treats entries of the form "name(args)" as both completion
 	// candidates *and* call tips — the same shape built-ins use (see
 	// populate_builtins above). Each RoutineDefinition contributes its own entry,
 	// so overloads (multiple dispatch) naturally stack in the call tip the way
 	// they do for overloaded built-ins.
-	for (auto &sym : m_last_index.symbols()) {
-		if (sym.signature.empty()) continue;
-		QString qsig = QString::fromUtf8(sym.signature.data(), int(sym.signature.size()));
-		if (!qsig.isEmpty())
-			m_apis->add(qsig);
-	}
+	for (auto &sym : m_last_index.symbols())
+		names << QString::fromUtf8(sym.signature.data(), int(sym.signature.size()));
+	names.removeAll(QString());
+
+	if (names == m_user_names)
+		return;
+	m_user_names = names;
+	m_apis->clear();
+	populate_builtins(m_apis);
+	for (auto &name : names)
+		m_apis->add(name);
 	m_apis->prepare();
-
-	struct Notify { ScriptEditor *editor; ~Notify() { emit editor->errorLineChanged(); } } notify{ this };
-
-	// (2) Paint or clear the live-error squiggle. The toggle gates only the
-	// painting; the parse runs either way (autocompletion needs it).
-	if (m_error_checking_active && index.has_error && index.error_line > 0) {
-		// Cache the error range and message so the hover tooltip in
-		// event(QHelpEvent::ToolTip) can recognise positions inside it
-		// without re-parsing.
-		m_error_line    = index.error_line;
-		m_error_column  = index.error_column;
-		m_error_length  = index.error_length;
-		m_error_message = QString::fromUtf8(index.error_message.data(),
-		                                    int(index.error_message.size()));
-
-		if (m_error_column >= 0 && m_error_length > 0) {
-			showError(m_error_line, m_error_column, m_error_length);
-		} else {
-			// Parse-time error with no precise column (defensive fallback):
-			// highlight the whole line. Use paintLineError, NOT showError(int),
-			// because this path fires on every keystroke-after-pause during
-			// live editing — transient syntax errors are normal while typing,
-			// and the user must keep their caret where it is.
-			paintLineError(m_error_line);
-		}
-	} else {
-		clearErrors();
-	}
 }
 
 
 // ─────────────────────────────────────────────────
-//  Error highlighting
+//  Errors
 // ─────────────────────────────────────────────────
 
-void ScriptEditor::paintLineError(int lineNumber)
+void ScriptEditor::setChecker(Checker checker)
 {
-	// Pure paint: indicator only, no caret movement, no ensureLineVisible.
-	// lineNumber is 1-based to match the showError() public API; convert here
-	// so callers can keep using the parser's 1-based line numbers directly.
-	int line = lineNumber - 1;
+	m_checker = std::move(checker);
+	scheduleCheck();
+}
 
-	// Use raw Scintilla messages — QScintilla wrapper signatures vary across versions.
-	long start = SendScintilla(SCI_POSITIONFROMLINE, (unsigned long)line);
-	long end = SendScintilla(SCI_GETLINEENDPOSITION, (unsigned long)line);
-	long len = end - start;
+void ScriptEditor::scheduleCheck()
+{
+	m_parse_timer->start();
+}
 
-	if (len > 0)
+void ScriptEditor::updateProblems()
+{
+	// Nothing to remove, except the error of the last run, which stays until the text is modified.
+	if (!m_error_checking_active && m_problems.isEmpty())
 	{
-		// Wipe any previous indicator paint without touching the cached
-		// error state — that's runBackgroundParse's responsibility, and it
-		// has typically just populated it for us.
-		long total = SendScintilla(SCI_GETTEXTLENGTH);
-		SendScintilla(SCI_SETINDICATORCURRENT, (unsigned long)ERROR_INDICATOR);
-		if (total > 0) {
-			SendScintilla(SCI_INDICATORCLEARRANGE, (unsigned long)0, (unsigned long)total);
-		}
-		SendScintilla(SCI_INDICATORFILLRANGE, (unsigned long)start, (unsigned long)len);
-	}
-}
-
-void ScriptEditor::showError(int lineNumber)
-{
-	// Paint then jump-to-error. This overload is the "explicit user action"
-	// path — it's called from ScriptView::execute() after a script run has
-	// failed, where taking the user to the offending line is exactly the
-	// helpful behaviour. The live-parse pipeline must NOT use this overload;
-	// it calls paintLineError directly to avoid stealing the caret while the
-	// user is typing.
-	paintLineError(lineNumber);
-
-	int line = lineNumber - 1;
-	setCursorPosition(line, 0);
-	ensureLineVisible(line);
-}
-
-void ScriptEditor::showError(int lineNumber, int column, int length)
-{
-	// (line, column) come from the parser: line is 1-based, column is a
-	// 0-based byte offset from the start of the line. Scintilla addresses
-	// positions in document bytes, which is what we have.
-	if (lineNumber <= 0 || column < 0 || length <= 0) {
-		// Defensive fallback — should not happen given the caller's checks.
-		// Use paintLineError, NOT showError(int): this three-arg overload
-		// is exclusively the live-parse path (see comment near the end of
-		// this function), and live parse must never steal the caret.
-		paintLineError(lineNumber);
+		m_found.clear();
 		return;
 	}
-	int line = lineNumber - 1;
-
-	long line_start = SendScintilla(SCI_POSITIONFROMLINE, (unsigned long)line);
-	long line_end = SendScintilla(SCI_GETLINEENDPOSITION, (unsigned long)line);
-	long start = line_start + column;
-	long end = start + length;
-	if (start > line_end) start = line_end;
-	if (end   > line_end) end   = line_end;
-	long len = end - start;
-
-	// Wipe any previous indicator paint without touching the cached error
-	// state — that's runBackgroundParse's responsibility.
-	long total = SendScintilla(SCI_GETTEXTLENGTH);
-	SendScintilla(SCI_SETINDICATORCURRENT, (unsigned long)ERROR_INDICATOR);
-	if (total > 0) {
-		SendScintilla(SCI_INDICATORCLEARRANGE, (unsigned long)0, (unsigned long)total);
-	}
-
-	// If the resulting range is empty (e.g. the error position is past the
-	// end of the line's actual content, or the line is blank), the narrow
-	// indicator wouldn't paint anything visible. Fall back to a whole-line
-	// indicator so the user still sees that *something* is wrong — better an
-	// imprecise underline than a silent failure.
-	if (len <= 0) {
-		long whole_len = line_end - line_start;
-		if (whole_len > 0) {
-			SendScintilla(SCI_INDICATORFILLRANGE, (unsigned long)line_start, (unsigned long)whole_len);
+	m_found.clear();
+	if (m_error_checking_active)
+	{
+		auto utf8 = text().toUtf8();
+		String source(utf8.constData(), intptr_t(utf8.size()));
+		auto toQString = [](const std::string &s) { return QString::fromUtf8(s.data(), (qsizetype) s.size()); };
+		for (auto &d : m_checker ? m_checker(source) : m_runtime->check(source))
+		{
+			ScriptProblem p;
+			p.line = std::max(0, int(d.line) - 1);
+			p.column = std::max(0, int(d.column));
+			p.length = int(d.length);
+			p.category = toQString(d.category);
+			p.message = toQString(d.message);
+			p.suggestion = toQString(d.suggestion);
+			p.undeclared = d.undeclared;
+			long from = SendScintilla(SCI_POSITIONFROMLINE, (unsigned long) p.line) + p.column;
+			if (from + p.length <= (long) utf8.size())
+				p.name = QString::fromUtf8(utf8.mid(from, p.length));
+			m_found << p;
 		}
-		// Note: unlike the whole-line variant we still do NOT scroll the
-		// view here. See comment below.
-		return;
 	}
-
-	SendScintilla(SCI_INDICATORFILLRANGE, (unsigned long)start, (unsigned long)len);
-	// Note: unlike the whole-line variant we do NOT scroll the view here.
-	// This overload is called from the debounced background parse on every
-	// keystroke-after-pause; auto-scrolling would steal the caret from the
-	// user mid-edit. The whole-line variant is still called from execute()
-	// where scrolling-to-error is the desired behaviour.
+	showProblems(m_typed_line < 0);
 }
 
-void ScriptEditor::clearErrors()
+void ScriptEditor::endTyping()
 {
-	// Wipe the cached error state so the hover tooltip stops claiming the
-	// (now stale) error range. The next background parse will repopulate
-	// these if the error is still present after the user's edit.
-	m_error_line = 0;
-	m_error_column = -1;
-	m_error_length = 0;
-	m_error_message.clear();
+	m_typed_line = -1;
+	m_typing_timer->stop();
+	// Otherwise, the text will be checked in a moment.
+	if (!m_parse_timer->isActive())
+		showProblems(true);
+}
+
+void ScriptEditor::showProblems(bool all)
+{
+	QVector<ScriptProblem> shown;
+	for (auto &p : m_found)
+	{
+		// The errors that were shown stay, even if lines are added above them.
+		bool known = std::any_of(m_problems.begin(), m_problems.end(), [this, &p](const ScriptProblem &q) {
+			return q.message == p.message && (q.line == p.line || p.line != m_typed_line);
+		});
+		if (all || known)
+			shown << p;
+	}
+
+	// The text may have been replaced: the underlined parts are drawn again even if the errors are the same.
+	clearIndicators();
+	for (auto &p : shown)
+	{
+		auto [from, to] = problemRange(p);
+		underline(from, to);
+	}
+
+	if (shown == m_problems)
+		return;
+	m_problems = shown;
+	updateGutter();
 	emit errorLineChanged();
+	emit problemsChanged();
+}
 
+std::pair<long, long> ScriptEditor::problemRange(const ScriptProblem &problem) const
+{
+	const long start = SendScintilla(SCI_POSITIONFROMLINE, (unsigned long) problem.line);
+	const long end = SendScintilla(SCI_GETLINEENDPOSITION, (unsigned long) problem.line);
+	long from = std::min(start + problem.column, end);
+	long to = std::min(from + std::max(problem.length, 1), end);
+	if (problem.length <= 1 && from < end)
+		to = std::max(to, std::min(end, (long) SendScintilla(SCI_WORDENDPOSITION, (unsigned long) from, 1L)));
+	// At the end of a line, or in the space after its text: the last word of the line.
+	auto blank = [this](long pos) { long c = SendScintilla(SCI_GETCHARAT, (unsigned long) pos); return c == ' ' || c == '\t' || c == '\r'; };
+	if (from >= end)
+	{
+		to = end;
+		while (to > start && blank(to - 1))
+			to--;
+		if (to > start)
+			from = std::min(to - 1, (long) SendScintilla(SCI_WORDSTARTPOSITION, (unsigned long) to, 1L));
+		else
+			from = to;
+	}
+	return { from, to };
+}
+
+void ScriptEditor::clearIndicators()
+{
 	long total = SendScintilla(SCI_GETTEXTLENGTH);
 	if (total > 0)
 	{
-		SendScintilla(SCI_SETINDICATORCURRENT, (unsigned long)ERROR_INDICATOR);
-		SendScintilla(SCI_INDICATORCLEARRANGE, (unsigned long)0, (unsigned long)total);
+		SendScintilla(SCI_SETINDICATORCURRENT, (unsigned long) ERROR_INDICATOR);
+		SendScintilla(SCI_INDICATORCLEARRANGE, (unsigned long) 0, total);
 	}
+}
+
+void ScriptEditor::underline(long from, long to)
+{
+	if (to <= from)
+		return;
+	SendScintilla(SCI_SETINDICATORCURRENT, (unsigned long) ERROR_INDICATOR);
+	SendScintilla(SCI_INDICATORFILLRANGE, (unsigned long) from, to - from);
+}
+
+void ScriptEditor::underlineRunError(int line, int column, int length)
+{
+	if (m_error_checking_active)
+	{
+		endTyping();
+		return;
+	}
+	ScriptProblem p;
+	p.line = std::clamp(line - 1, 0, std::max(0, lines() - 1));
+	p.column = std::max(0, column);
+	p.length = length;
+	auto [from, to] = problemRange(p);
+	clearIndicators();
+	underline(from, to);
+}
+
+QString ScriptEditor::problemsAt(long pos) const
+{
+	QStringList texts;
+	for (auto &p : m_problems)
+	{
+		auto [from, to] = problemRange(p);
+		if (pos < from || pos >= to)
+			continue;
+		QString text = p.text();
+		if (!p.suggestion.isEmpty())
+			text += QLatin1Char('\n') + tr("Did you mean \u201C%1\u201D?").arg(p.suggestion);
+		if (!corrections(p).isEmpty())
+			text += QLatin1Char('\n') + tr("%1 to correct it").arg(QKeySequence(Qt::CTRL | Qt::Key_Period).toString(QKeySequence::NativeText));
+		texts << text;
+	}
+	return texts.join(QStringLiteral("\n\n"));
+}
+
+bool ScriptEditor::goToNextProblem(bool forward)
+{
+	// Those that have just appeared are included: the user asks for them.
+	if (m_typed_line >= 0)
+		endTyping();
+	if (m_problems.isEmpty())
+		return false;
+
+	const long caret = SendScintilla(SCI_GETCURRENTPOS);
+	const ScriptProblem *target = nullptr;
+	if (forward)
+	{
+		for (auto &p : m_problems)
+			if (!target && problemRange(p).first > caret)
+				target = &p;
+	}
+	else
+	{
+		for (auto &p : m_problems)
+			if (problemRange(p).first < caret)
+				target = &p;
+	}
+	goToProblem(target ? *target : forward ? m_problems.first() : m_problems.last());
+	return true;
+}
+
+void ScriptEditor::goToProblem(const ScriptProblem &problem)
+{
+	const long from = problemRange(problem).first;
+	ensureLineVisible(problem.line); // and unfold it
+	SendScintilla(SCI_GOTOPOS, (unsigned long) from);
+	ensureCursorVisible();
+	setFocus();
+}
+
+QVector<ScriptCorrection> ScriptEditor::corrections(const ScriptProblem &problem)
+{
+	QVector<ScriptCorrection> result;
+	if (!problem.suggestion.isEmpty() && !problem.name.isEmpty())
+		result << ScriptCorrection{ tr("Change to %1").arg(problem.suggestion), problem.suggestion, false };
+	if (problem.undeclared && !problem.name.isEmpty())
+		result << ScriptCorrection{ tr("Declare with var"), QStringLiteral("var "), true };
+	return result;
+}
+
+bool ScriptEditor::correct(const ScriptProblem &problem, const ScriptCorrection &correction)
+{
+	const QByteArray name = problem.name.toUtf8();
+	const long from = SendScintilla(SCI_POSITIONFROMLINE, (unsigned long) problem.line) + problem.column;
+	auto text = documentText();
+	if (name.isEmpty() || from < 0 || size_t(from + name.size()) > text.size() ||
+	    text.substr(size_t(from), size_t(name.size())) != std::string_view(name.constData(), size_t(name.size())))
+		return false;
+
+	const QByteArray replacement = correction.text.toUtf8();
+	SendScintilla(SCI_AUTOCCANCEL);
+	ensureLineVisible(problem.line);
+	SendScintilla(SCI_SETTARGETSTART, (unsigned long) from);
+	SendScintilla(SCI_SETTARGETEND, (unsigned long) (from + (correction.insert ? 0 : name.size())));
+	SendScintilla(SCI_REPLACETARGET, (unsigned long) replacement.size(), replacement.constData());
+	SendScintilla(SCI_GOTOPOS, (unsigned long) (from + replacement.size() + (correction.insert ? name.size() : 0)));
+	setFocus();
+	// Show the effect at once.
+	m_typed_line = -1;
+	m_typing_timer->stop();
+	runBackgroundParse();
+	return true;
+}
+
+void ScriptEditor::correctAtCaret()
+{
+	if (m_parse_timer->isActive())
+	{
+		m_parse_timer->stop();
+		runBackgroundParse();
+	}
+	if (m_typed_line >= 0)
+		endTyping();
+
+	int line, index;
+	getCursorPosition(&line, &index);
+	const long caret = SendScintilla(SCI_GETCURRENTPOS);
+	const ScriptProblem *target = nullptr;
+	for (auto &p : m_problems)
+	{
+		if (p.line != line || corrections(p).isEmpty())
+			continue;
+		auto [from, to] = problemRange(p);
+		if (!target || (caret >= from && caret <= to))
+			target = &p;
+	}
+	const QPoint below((int) SendScintilla(SCI_POINTXFROMPOSITION, (unsigned long) 0, caret),
+	                   (int) SendScintilla(SCI_POINTYFROMPOSITION, (unsigned long) 0, caret) +
+	                       (int) SendScintilla(SCI_TEXTHEIGHT, (unsigned long) line));
+	if (!target)
+	{
+		QToolTip::showText(viewport()->mapToGlobal(below), tr("No correction to suggest on this line"), this);
+		return;
+	}
+
+	const ScriptProblem problem = *target;
+	const auto choices = corrections(problem);
+	if (choices.size() == 1)
+	{
+		correct(problem, choices.first());
+		return;
+	}
+	QMenu menu(this);
+	for (auto &choice : choices)
+		menu.addAction(choice.label, this, [this, problem, choice]() { correct(problem, choice); });
+	menu.setActiveAction(menu.actions().first());
+	menu.exec(viewport()->mapToGlobal(below));
 }
 
 
@@ -551,14 +707,19 @@ void ScriptEditor::updateGutter()
 
 void ScriptEditor::paintEvent(QPaintEvent *e)
 {
+	// If the scale of the display is not an integer, Scintilla leaves gaps of a fraction of a pixel between the lines.
+	{
+		QPainter background(viewport());
+		background.fillRect(e->rect(), paper());
+	}
 	QsciScintilla::paintEvent(e);
 
 	const int width = marginWidth(NUMBER_MARGIN);
 	if (width <= 0 || !e->rect().intersects(QRect(0, 0, width, viewport()->height())))
 		return;
 
-	// The numbers: quiet, the current line's in the secondary text colour, and the line of a failed run's in the error
-	// colour, with a bar on the left.
+	// The numbers: quiet, the current line's in the secondary text colour, and those of the lines that have an error in
+	// the error colour, with a bar on the left for the line where a run failed.
 	QPainter painter(viewport());
 	QFont font = codeFont();
 	QFont bold = font;
@@ -568,6 +729,9 @@ void ScriptEditor::paintEvent(QPaintEvent *e)
 	int caret_line, caret_index;
 	getCursorPosition(&caret_line, &caret_index);
 	const int error_line = runErrorLine();
+	QSet<int> problem_lines;
+	for (auto &p : m_problems)
+		problem_lines << p.line;
 	const int line_count = lines();
 	const int first = (int) SendScintilla(SCI_GETFIRSTVISIBLELINE);
 	const int visible = (int) SendScintilla(SCI_LINESONSCREEN) + 2;
@@ -599,7 +763,7 @@ void ScriptEditor::paintEvent(QPaintEvent *e)
 		}
 		else
 		{
-			painter.setPen(line == caret_line ? current : quiet);
+			painter.setPen(problem_lines.contains(line) ? error : line == caret_line ? current : quiet);
 			painter.setFont(font);
 		}
 		int baseline = top + (height - metrics.height()) / 2 + metrics.ascent();
@@ -679,7 +843,17 @@ void ScriptEditor::updateFoldLevels()
 int ScriptEditor::errorLine() const
 {
 	int line = runErrorLine();
-	return line >= 0 ? line : m_error_line - 1;
+	return line >= 0 || m_problems.isEmpty() ? line : m_problems.first().line;
+}
+
+QVector<int> ScriptEditor::errorLines() const
+{
+	QVector<int> lines;
+	if (int line = runErrorLine(); line >= 0)
+		lines << line;
+	for (auto &p : m_problems)
+		lines << p.line;
+	return lines;
 }
 
 bool ScriptEditor::canFold(int line)
@@ -1017,18 +1191,10 @@ void ScriptEditor::activateErrorChecking(bool value)
 {
 	m_error_checking_active = value;
 
-	if (!m_error_checking_active) {
-		// Wipe any squiggle currently on screen. The next background parse
-		// will keep refreshing the index but won't repaint the indicator
-		// until the user turns checking back on.
-		clearErrors();
-	}
-	else {
-		// Trigger an immediate parse so the squiggle reappears right away if
-		// the script is still broken — otherwise the user would wait for the
-		// next debounced timer fire after the next keystroke.
+	m_typed_line = -1;
+	if (m_runtime)
 		runBackgroundParse();
-	}
+	emit errorCheckingChanged(value);
 }
 
 
@@ -1052,11 +1218,6 @@ bool ScriptEditor::event(QEvent *e)
 		}
 	}
 
-	// Hover tooltip for live-error squiggles: when the user lets the mouse
-	// rest over text, Qt fires a QHelpEvent::ToolTip and we get to decide
-	// whether (and what) to show. We show the cached parse-error message
-	// only when the mouse is inside the squiggle range — outside it we
-	// suppress the tooltip so QScintilla's defaults still apply.
 	if (e->type() == QEvent::Paint)
 	{
 		// The strip above the viewport (see TOP_PADDING): the gutter's colour over the margins, the paper elsewhere.
@@ -1074,48 +1235,20 @@ bool ScriptEditor::event(QEvent *e)
 		return result;
 	}
 
-	if (e->type() == QEvent::ToolTip && m_error_line > 0 && !m_error_message.isEmpty())
+	// The errors, over the underlined text.
+	if (e->type() == QEvent::ToolTip && !m_problems.isEmpty())
 	{
 		auto *he = static_cast<QHelpEvent *>(e);
 		// Scintilla positions are relative to the viewport, which sits below the top padding.
 		QPoint pt = viewport()->mapFrom(this, he->pos());
-		long doc_pos = SendScintilla(SCI_POSITIONFROMPOINT,
-		                             (unsigned long)pt.x(),
-		                             (unsigned long)pt.y());
-		if (doc_pos >= 0)
+		long pos = SendScintilla(SCI_POSITIONFROMPOINTCLOSE, (unsigned long) pt.x(), (long) pt.y());
+		QString text = pos >= 0 ? problemsAt(pos) : QString();
+		if (!text.isEmpty())
 		{
-			long mouse_line = SendScintilla(SCI_LINEFROMPOSITION, (unsigned long)doc_pos);
-			int  err_line   = m_error_line - 1;  // -> 0-based
-
-			bool over_error = false;
-			if ((int)mouse_line == err_line)
-			{
-				long line_start = SendScintilla(SCI_POSITIONFROMLINE, (unsigned long)err_line);
-				long line_end   = SendScintilla(SCI_GETLINEENDPOSITION, (unsigned long)err_line);
-				long range_start, range_end;
-				if (m_error_column >= 0 && m_error_length > 0)
-				{
-					range_start = line_start + m_error_column;
-					range_end   = range_start + m_error_length;
-					if (range_end > line_end) range_end = line_end;
-				}
-				else
-				{
-					// Whole-line fallback: any hover on the line counts.
-					range_start = line_start;
-					range_end   = line_end;
-				}
-				over_error = (doc_pos >= range_start && doc_pos < range_end);
-			}
-
-			if (over_error)
-			{
-				QToolTip::showText(he->globalPos(), m_error_message, this);
-				return true;
-			}
+			QToolTip::showText(he->globalPos(), text, this);
+			return true;
 		}
 		QToolTip::hideText();
-		// Fall through to let QScintilla provide its own tooltips if any.
 	}
 
 	// The message of a failed run, over its line (the number or the text).
@@ -1213,6 +1346,22 @@ void ScriptEditor::contextMenuEvent(QContextMenuEvent *e)
 	// Insert at the top so it's the most-prominent action.
 	auto existing = menu->actions();
 	QAction *anchor = existing.isEmpty() ? nullptr : existing.first();
+
+	// The corrections of the error under the mouse come first.
+	QPoint pt = viewport()->mapFrom(this, e->pos());
+	long pos = SendScintilla(SCI_POSITIONFROMPOINTCLOSE, (unsigned long) pt.x(), (long) pt.y());
+	for (auto &p : m_problems)
+	{
+		auto [from, to] = problemRange(p);
+		if (pos < from || pos >= to)
+			continue;
+		for (auto &choice : corrections(p))
+		{
+			auto *action = new QAction(choice.label, menu);
+			connect(action, &QAction::triggered, this, [this, p, choice]() { correct(p, choice); });
+			menu->insertAction(anchor, action);
+		}
+	}
 	menu->insertAction(anchor, goto_action);
 	menu->insertSeparator(anchor);
 

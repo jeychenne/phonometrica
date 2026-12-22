@@ -93,7 +93,21 @@ Token Scanner::make(Lexeme id, String spelling)
 	}
 	m_last2 = m_last;
 	m_last = id;
-	return Token(id, std::move(spelling), m_tok_line, m_tok_col);
+	Token tok(id, std::move(spelling), m_tok_line, m_tok_col);
+	tok.end_line = m_line;
+	tok.end_column = column();
+	return tok;
+}
+
+void Scanner::skip_line() noexcept
+{
+	if (m_interp.size() > m_interp_base)
+		m_interp.resize(m_interp_base);
+	m_bracket_depth = 0;
+	while (m_cp != U'\n' && m_cp != EOT)
+		advance();
+	// A token that neither continues the line nor follows a separator, so that the newline is returned.
+	m_last = m_last2 = Lexeme::Semicolon;
 }
 
 bool Scanner::continues_line(Lexeme l) noexcept

@@ -369,6 +369,16 @@ public:
 	// their own CompileEnv, so they do not otherwise see the chunk's env).
 	bool debug = true;
 
+	// With `session`, the modules are only read for their names (Runtime::check): this loader has the search path and
+	// the global names of the session, but its own modules, which never run.
+	explicit ModuleManager(ModuleManager *session = nullptr) : m_session(session) {}
+
+	// Whether the file of one of the modules loaded so far has been edited since.
+	bool is_outdated() const
+	{
+		return std::any_of(m_cache.begin(), m_cache.end(), [this](const auto &e) { return e.second && is_stale(e.second); });
+	}
+
 	void add_import_path(const std::string &dir) { m_paths.push_back(dir); }
 	void remove_import_path(const std::string &dir)
 	{
@@ -389,7 +399,9 @@ public:
 	int find_global(Symbol name) override
 	{
 		auto it = m_globals.find(name.id);
-		return it == m_globals.end() ? -1 : it->second;
+		if (it != m_globals.end())
+			return it->second;
+		return m_session ? m_session->find_global(name) : -1;
 	}
 	int declare_global(Symbol name, const std::string &owner) override
 	{
@@ -409,7 +421,12 @@ public:
 		else
 			m_global_consts.erase(name.id);
 	}
-	bool is_global_const(Symbol name) override { return m_global_consts.count(name.id) > 0; }
+	bool is_global_const(Symbol name) override
+	{
+		if (m_session && m_globals.find(name.id) == m_globals.end())
+			return m_session->is_global_const(name);
+		return m_global_consts.count(name.id) > 0;
+	}
 
 	// Forget the globals declared by the files that satisfy `pred`: their names no longer resolve, and their
 	// slots are listed by take_dropped_slots so that the Runtime releases their values.
@@ -605,7 +622,7 @@ private:
 			dirs.push_back(from_dir);
 		if (extra_dirs)
 			dirs.insert(dirs.end(), extra_dirs->begin(), extra_dirs->end());
-		for (const auto &p : m_paths)
+		for (const auto &p : m_session ? m_session->m_paths : m_paths)
 			dirs.push_back(p);
 		if (const char *env = std::getenv("PHON_MODULE_PATH"))
 		{
@@ -643,6 +660,7 @@ private:
 		return "";
 	}
 
+	ModuleManager *m_session;                                // see the constructor
 	std::unordered_map<std::string, LoadedModule *> m_cache; // path -> module (null=compiling)
 	std::vector<std::string> m_stale_paths;                  // see take_stale_paths
 	std::unordered_map<uint32_t, std::string> m_global_owners; // isolate globals: symbol id -> declaring file
@@ -717,6 +735,7 @@ struct Runtime::State
 	Vector<std::unique_ptr<CompiledModule>> history;
 	ModuleNamespace shell;
 	ModuleManager modules;
+	std::unique_ptr<ModuleManager> checked_modules; // the modules imported by the scripts given to Runtime::check
 	bool interactive = false;
 	bool debug = true;
 	Isolate isolate;
@@ -836,6 +855,156 @@ std::string Runtime::disassemble(const String &code)
 	compile_source_parsed(std::move(source), ns, *cm, &env);
 	return phonometrica::disassemble(*cm->main);
 }
+
+namespace {
+
+// The loader of a script that is only checked. Its global names and its slots are forgotten with it.
+class CheckLoader final : public ModuleLoader
+{
+public:
+	explicit CheckLoader(ModuleManager &modules) : m_modules(modules) {}
+
+	LoadedModule *load(Symbol name, const std::string &from_dir, const std::vector<std::string> *extra_dirs) override
+	{
+		return m_modules.load(name, from_dir, extra_dirs);
+	}
+	// The code never runs, so that these numbers only have to differ from one another.
+	int alloc_slot(Symbol) override { return m_next_slot++; }
+
+	int find_global(Symbol name) override
+	{
+		auto it = m_globals.find(name.id);
+		return it != m_globals.end() ? it->second.first : m_modules.find_global(name);
+	}
+	int declare_global(Symbol name, const std::string &) override
+	{
+		auto it = m_globals.find(name.id);
+		if (it == m_globals.end())
+			it = m_globals.emplace(name.id, std::make_pair(alloc_slot(name), false)).first;
+		return it->second.first;
+	}
+	void set_global_const(Symbol name, bool is_const) override
+	{
+		if (auto it = m_globals.find(name.id); it != m_globals.end())
+			it->second.second = is_const;
+	}
+	bool is_global_const(Symbol name) override
+	{
+		auto it = m_globals.find(name.id);
+		return it != m_globals.end() ? it->second.second : m_modules.is_global_const(name);
+	}
+
+private:
+	ModuleManager &m_modules;
+	std::unordered_map<uint32_t, std::pair<int, bool>> m_globals; // slot, const
+	int m_next_slot = 1 << 20; // above those of the session
+};
+
+// The category and the reason in the message of a SyntaxError: "[Name error] undeclared name 'x'", or for the scanner
+// and the parser, "[Syntax error] File … at line N", the line, a caret, and the reason on the last line.
+ScriptDiagnostic make_diagnostic(const SyntaxError &e)
+{
+	ScriptDiagnostic d;
+	d.line = e.line;
+	d.column = e.column;
+	d.length = e.length;
+	std::string_view text(e.what());
+	if (!text.empty() && text[0] == '[')
+	{
+		if (auto end = text.find(']'); end != std::string_view::npos)
+		{
+			d.category = text.substr(1, end - 1);
+			text.remove_prefix(std::min(end + 2, text.size()));
+		}
+	}
+	if (d.category == "Syntax error")
+	{
+		if (auto nl = text.rfind('\n'); nl != std::string_view::npos)
+			text.remove_prefix(nl + 1);
+	}
+	d.message = text;
+	return d;
+}
+
+} // namespace
+
+std::vector<ScriptDiagnostic> Runtime::check(const String &code, const String &path, const std::vector<ModuleRef> *context,
+                                             const std::vector<String> &variables)
+{
+	std::vector<ScriptDiagnostic> result;
+	State &st = *m_state;
+	try
+	{
+		std::string p(path.data(), static_cast<size_t>(path.size()));
+		Source source = Source::from_string(std::string(code.data(), static_cast<size_t>(code.size())), p);
+		std::vector<SyntaxError> syntax_errors;
+		Parser parser(source, &syntax_errors);
+		AutoAst ast = parser.parse();
+		for (const auto &e : syntax_errors)
+			result.push_back(make_diagnostic(e));
+
+		if (parser.structure_ok())
+		{
+			if (!st.checked_modules || st.checked_modules->is_outdated())
+				st.checked_modules = std::make_unique<ModuleManager>(&st.modules);
+			st.checked_modules->debug = st.debug;
+			CheckLoader loader(*st.checked_modules);
+			std::vector<CompileDiagnostic> errors;
+			CompileEnv env;
+			env.loader = &loader;
+			env.dir = fs::path(p).parent_path().string();
+			env.path = p;
+			env.debug = st.debug;
+			env.errors = &errors;
+			env.names_lost = parser.import_lost();
+			ModuleNamespace ns;
+			if (context)
+			{
+				for (const auto &ref : *context)
+					if (ref.m_module)
+						env.context.push_back(ref.m_module);
+			}
+			else
+			{
+				ns = st.shell;
+			}
+			for (const auto &name : variables)
+			{
+				Symbol sym = intern(std::string_view(name.data(), static_cast<size_t>(name.size())));
+				ns.name_to_slot.insert(sym.id, loader.alloc_slot(sym));
+			}
+			CompiledModule cm;
+			compile_module(ast.get(), ns, cm, &env);
+			for (const auto &e : errors)
+			{
+				// On a line that has an error of syntax, the names may not be those that the author meant.
+				if (std::any_of(syntax_errors.begin(), syntax_errors.end(), [&e](const SyntaxError &s) { return s.line == e.error.line; }))
+					continue;
+				ScriptDiagnostic d = make_diagnostic(e.error);
+				d.suggestion = e.suggestion;
+				d.undeclared = e.undeclared;
+				result.push_back(std::move(d));
+			}
+		}
+	}
+	catch (const std::exception &e)
+	{
+		// Not an error of the script: nothing is known beyond the errors found so far.
+		(void) e;
+	}
+
+	// The order of the text rather than that of the passes of the compiler. One error at each place: a `finally` block is
+	// compiled once for each way out of the `try`.
+	auto before = [](const ScriptDiagnostic &a, const ScriptDiagnostic &b) {
+		return a.line != b.line ? a.line < b.line : a.column < b.column;
+	};
+	std::stable_sort(result.begin(), result.end(), before);
+	result.erase(std::unique(result.begin(), result.end(), [&](const auto &a, const auto &b) { return !before(a, b); }),
+	             result.end());
+	return result;
+}
+
+bool Runtime::is_running() const noexcept { return m_state->isolate.frames.size() > 0; }
 
 Variant Runtime::do_file(const String &path)
 {

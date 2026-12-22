@@ -60,7 +60,7 @@ private:
 	// Highlight the item that contains the caret.
 	void followCaret();
 
-	// Mark the item that contains the line of the current error.
+	// Mark the items that contain an error.
 	void markError();
 
 	// The innermost item that contains a line (0-based), or -1. A variable only contains its own line.

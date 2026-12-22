@@ -6,6 +6,7 @@
 #include <phon/engine/types/atom.hpp>
 #include <phon/third_party/fast_float/fast_float.h>
 
+#include <algorithm>
 #include <charconv>
 #include <string>
 
@@ -50,7 +51,7 @@ bool is_overloadable_operator(Lexeme l) noexcept
 
 } // namespace
 
-Parser::Parser(const Source &source) : m_scanner(source) {}
+Parser::Parser(const Source &source, std::vector<SyntaxError> *errors) : m_scanner(source), m_errors(errors) {}
 
 // ---------------------------------------------------------------------------
 // Token stream
@@ -58,6 +59,11 @@ Parser::Parser(const Source &source) : m_scanner(source) {}
 
 void Parser::advance()
 {
+	if (!m_tok.is_separator())
+	{
+		m_end_line = static_cast<int>(m_tok.end_line);
+		m_end_column = static_cast<int>(m_tok.end_column);
+	}
 	if (m_has_peek)
 	{
 		m_tok = std::move(m_peek);
@@ -65,7 +71,9 @@ void Parser::advance()
 	}
 	else
 	{
+		m_scan_failed = true; // until next() returns
 		m_tok = m_scanner.next();
+		m_scan_failed = false;
 	}
 }
 
@@ -73,7 +81,9 @@ const Token &Parser::peek()
 {
 	if (!m_has_peek)
 	{
+		m_scan_failed = true;
 		m_peek = m_scanner.next();
+		m_scan_failed = false;
 		m_has_peek = true;
 	}
 	return m_peek;
@@ -108,7 +118,23 @@ Symbol Parser::expect_identifier(const char *what)
 void Parser::skip_separators()
 {
 	while (m_tok.is(Lexeme::Newline) || m_tok.is(Lexeme::Semicolon))
-		advance();
+	{
+		if (!m_errors)
+		{
+			advance();
+			continue;
+		}
+		// The first token of the next line can be invalid.
+		try
+		{
+			advance();
+		}
+		catch (const SyntaxError &e)
+		{
+			record(e);
+			resync_line();
+		}
+	}
 }
 
 bool Parser::is_block_terminator(Lexeme l) noexcept
@@ -165,6 +191,282 @@ void Parser::error_at(intptr_t line, intptr_t col, intptr_t len, const std::stri
 	throw SyntaxError(std::move(full), line, col, len, src.file());
 }
 
+// ---------------------------------------------------------------------------
+// Recovery
+// ---------------------------------------------------------------------------
+
+Parser::Mark Parser::mark() const
+{
+	return { m_scanner.block_context(), m_method_depth, m_loop_depth, m_conditionals, m_tok.line, m_tok.column };
+}
+
+void Parser::restore(const Mark &m)
+{
+	m_method_depth = m.method_depth;
+	m_loop_depth = m.loop_depth;
+	m_conditionals = m.conditionals;
+	m_scanner.leave_block(m.context);
+}
+
+void Parser::record(const SyntaxError &e)
+{
+	// The rest of the text is inside a string or a comment that is not closed: this is the only error to report.
+	if (m_text_lost)
+		return;
+	if (!m_errors->empty() && m_errors->back().line == e.line && m_errors->back().column == e.column)
+		return;
+	m_errors->push_back(e);
+}
+
+void Parser::soft_error(const std::string &message)
+{
+	soft_error_at(m_tok.line, m_tok.column, m_tok.spelling.empty() ? 1 : m_tok.spelling.size(), message);
+}
+
+void Parser::soft_error_at(intptr_t line, intptr_t col, intptr_t len, const std::string &message)
+{
+	if (!m_errors)
+		error_at(line, col, len, message);
+	try
+	{
+		error_at(line, col, len, message);
+	}
+	catch (const SyntaxError &e)
+	{
+		record(e);
+	}
+}
+
+void Parser::resync_line()
+{
+	m_scanner.skip_line();
+	m_has_peek = false;
+	m_scan_failed = false;
+	m_tok = m_scanner.next(); // a newline or the end of the text: this cannot fail
+	if (m_tok.is(Lexeme::Eot) && !m_errors->empty() && m_tok.line > m_errors->back().line)
+	{
+		m_text_lost = true;
+		m_structure_ok = false;
+	}
+}
+
+bool Parser::starts_statement(const Mark &m) const
+{
+	// The error is on a token that begins a line below the statement: a bracket was not closed, most likely, and the
+	// statement ended above. A keyword of a statement leaves no doubt. For another token, look at the indentation.
+	if (m_tok.line <= m.line || m_tok.line <= m_end_line)
+		return false;
+	switch (m_tok.id)
+	{
+	case Lexeme::Var:
+	case Lexeme::Const:
+	case Lexeme::Local:
+	case Lexeme::Global:
+	case Lexeme::Class:
+	case Lexeme::While:
+	case Lexeme::Repeat:
+	case Lexeme::Return:
+	case Lexeme::Break:
+	case Lexeme::Continue:
+	case Lexeme::Try:
+	case Lexeme::Throw:
+	case Lexeme::Import:
+	case Lexeme::Debug:
+	case Lexeme::Field:
+	case Lexeme::Method:
+		return true;
+	case Lexeme::Identifier:
+	case Lexeme::This:
+	case Lexeme::If:
+	case Lexeme::For:
+	case Lexeme::Function:
+		return m_tok.column <= m.column;
+	default:
+		return false;
+	}
+}
+
+void Parser::skip_statement(const Mark &m, Level level)
+{
+	int conditionals = m_conditionals - m.conditionals; // `if` expressions whose `end` belongs to the statement
+	restore(m);
+	if (m_scan_failed || m_scanner.in_interpolation())
+	{
+		resync_line();
+		return;
+	}
+
+	for (;;)
+	{
+		if (starts_statement(m))
+		{
+			restore(m); // the brackets that are not closed
+			return;
+		}
+		try
+		{
+			switch (m_tok.id)
+			{
+			case Lexeme::Eot:
+			case Lexeme::Newline:
+				return;
+			case Lexeme::If:
+				++conditionals;
+				advance();
+				break;
+			case Lexeme::Else:
+			case Lexeme::Elsif:
+			case Lexeme::End:
+				if (conditionals > 0)
+				{
+					if (m_tok.is(Lexeme::End))
+						--conditionals;
+					advance();
+					break;
+				}
+				if (level == Level::Block || (level == Level::Class && m_tok.is(Lexeme::End)))
+					return;
+				m_structure_ok = false;
+				advance();
+				break;
+			case Lexeme::Until:
+			case Lexeme::Catch:
+			case Lexeme::Finally:
+				if (level == Level::Block)
+					return;
+				m_structure_ok = false;
+				advance();
+				break;
+			case Lexeme::Function:
+				// An anonymous function: its lines belong to the statement.
+				if (peek().is(Lexeme::LParen))
+					parse_anonymous_function();
+				else
+					advance();
+				break;
+			default:
+				advance();
+			}
+		}
+		catch (const SyntaxError &)
+		{
+			// Only the first error of a statement is reported.
+			if (!m_scan_failed)
+				continue;
+			restore(m);
+			resync_line();
+			return;
+		}
+	}
+}
+
+void Parser::skip_header(const Mark &m, Lexeme last)
+{
+	restore(m);
+	if (m_scan_failed || m_scanner.in_interpolation())
+	{
+		resync_line();
+		return;
+	}
+	if (starts_statement(m))
+		return;
+	try
+	{
+		while (!m_tok.is(Lexeme::Newline) && !is_block_terminator(m_tok.id))
+		{
+			bool found = m_tok.is(last);
+			advance();
+			if (found)
+				return;
+		}
+	}
+	catch (const SyntaxError &)
+	{
+		restore(m);
+		resync_line();
+	}
+}
+
+template<class F>
+void Parser::recover(Level level, AstList *stmts, F &&parse)
+{
+	if (!m_errors)
+	{
+		parse();
+		return;
+	}
+	const Mark m = mark();
+	const bool import = m_tok.is(Lexeme::Import);
+	m_salvaged.reset();
+	try
+	{
+		parse();
+	}
+	catch (const SyntaxError &e)
+	{
+		record(e);
+		m_import_lost = m_import_lost || import;
+		if (m_salvaged && stmts)
+			stmts->push_back(std::move(m_salvaged));
+		m_salvaged.reset();
+		skip_statement(m, level);
+		skip_separators();
+	}
+}
+
+template<class F>
+bool Parser::header(Lexeme last, F &&parse, Scanner::BlockContext *outer)
+{
+	if (!m_errors)
+	{
+		parse();
+		return true;
+	}
+	const Mark m = mark();
+	m_salvaged.reset();
+	try
+	{
+		parse();
+		return true;
+	}
+	catch (const SyntaxError &e)
+	{
+		record(e);
+		skip_header(m, last);
+		if (outer)
+			*outer = m_scanner.enter_block();
+		return false;
+	}
+}
+
+void Parser::close_block(Lexeme l, const char *what, int line)
+{
+	if (!m_tok.is(l))
+	{
+		std::string message = std::string("expected ") + what;
+		// The end of the text says nothing about the place of the error.
+		if (m_tok.is(Lexeme::Eot))
+			message += " that starts at line " + std::to_string(line);
+		message += ", but got " + std::string(m_tok.describe().view());
+		if (m_tok.is(Lexeme::Eot) && m_suspect_line > line)
+			message += " (the block that starts at line " + std::to_string(m_suspect_line) + " is probably not closed)";
+		if (!m_errors)
+			error(message);
+		m_structure_ok = false;
+		soft_error(message);
+		throw Abandoned();
+	}
+	// A keyword that is less indented than the line of the block that it closes was meant for a block around it.
+	if (!m_suspect_line && m_tok.line > line && m_tok.line > m_end_line)
+	{
+		auto text = m_scanner.source().line(line);
+		auto indentation = static_cast<intptr_t>(std::min(text.find_first_not_of(" \t"), text.size()));
+		if (m_tok.column < indentation)
+			m_suspect_line = line;
+	}
+	advance();
+}
+
 bool Parser::is_assignment_op(Lexeme l) noexcept
 {
 	switch (l)
@@ -193,25 +495,37 @@ bool Parser::is_lvalue(const Ast *node) noexcept
 
 AutoAst Parser::parse()
 {
-	advance(); // load the first token
 	AstList stmts;
-	skip_separators();
-
-	// Compile-time directives come first, before any statement, so that a chunk's
-	// options are known before anything they govern is parsed.
-	while (m_tok.is(Lexeme::Option))
+	try
 	{
-		stmts.push_back(parse_option_statement());
-		expect_end_of_statement();
+		// Load the first token.
+		recover(Level::Top, nullptr, [this] { advance(); });
 		skip_separators();
-	}
 
-	while (!m_tok.is(Lexeme::Eot))
+		// Compile-time directives come first, before any statement, so that a chunk's
+		// options are known before anything they govern is parsed.
+		while (m_tok.is(Lexeme::Option))
+		{
+			recover(Level::Top, nullptr, [&] {
+				stmts.push_back(parse_option_statement());
+				expect_end_of_statement();
+			});
+			skip_separators();
+		}
+
+		while (!m_tok.is(Lexeme::Eot))
+		{
+			recover(Level::Top, &stmts, [&] {
+				if (m_tok.is(Lexeme::Option))
+					error("'option' must appear at the top of the file, before any statement");
+				stmts.push_back(parse_statement());
+				expect_end_of_statement();
+			});
+		}
+	}
+	catch (const Abandoned &)
 	{
-		if (m_tok.is(Lexeme::Option))
-			error("'option' must appear at the top of the file, before any statement");
-		stmts.push_back(parse_statement());
-		expect_end_of_statement();
+		// The errors found so far have been recorded.
 	}
 	return make<StatementList>(1, 0, std::move(stmts), /*scope*/ false);
 }
@@ -264,7 +578,7 @@ AutoAst Parser::parse_debug_statement()
 	if (m_tok.is_separator())
 	{
 		AutoAst body = parse_block(/*scope*/ false);
-		expect(Lexeme::End, "'end' to close the 'debug' block");
+		close_block(Lexeme::End, "'end' to close the 'debug' block", line);
 		return make<DebugStatement>(line, col, std::move(body));
 	}
 	return make<DebugStatement>(line, col, parse_statement());
@@ -305,8 +619,8 @@ AutoAst Parser::parse_statement()
 	case Lexeme::Continue:
 	{
 		if (m_loop_depth == 0)
-			error(m_tok.is(Lexeme::Break) ? "'break' outside of a loop"
-			                              : "'continue' outside of a loop");
+			soft_error(m_tok.is(Lexeme::Break) ? "'break' outside of a loop"
+			                                   : "'continue' outside of a loop");
 		Token t = m_tok;
 		advance();
 		return make<LoopControl>(t.line, t.column, t.id);
@@ -331,8 +645,10 @@ AutoAst Parser::parse_block(bool scope)
 	skip_separators();
 	while (!is_block_terminator(m_tok.id))
 	{
-		stmts.push_back(parse_statement());
-		expect_end_of_statement();
+		recover(Level::Block, &stmts, [&] {
+			stmts.push_back(parse_statement());
+			expect_end_of_statement();
+		});
 	}
 	return make<StatementList>(line, col, std::move(stmts), scope);
 }
@@ -359,17 +675,17 @@ AutoAst Parser::parse_modified_declaration()
 	case Lexeme::Var:
 	case Lexeme::Const:
 		if (is_ref)
-			error("'ref' cannot apply to a variable");
+			soft_error("'ref' cannot apply to a variable");
 		return parse_declaration(modifier);
 	case Lexeme::Function:
 		if (is_ref)
-			error("'ref' cannot apply to a function");
+			soft_error("'ref' cannot apply to a function");
 		if (modifier == DeclModifier::Global)
-			error("'global' cannot apply to a function");
+			soft_error("'global' cannot apply to a function");
 		return parse_function(modifier);
 	case Lexeme::Class:
 		if (modifier == DeclModifier::Global)
-			error("'global' cannot apply to a class");
+			soft_error("'global' cannot apply to a class");
 		return parse_class(modifier, is_ref);
 	default:
 		error("expected a declaration ('var', 'const', 'function', or 'class'); "
@@ -384,15 +700,29 @@ AutoAst Parser::parse_declaration(DeclModifier modifier)
 	advance(); // 'var' or 'const'
 
 	Symbol name = expect_identifier("a variable name");
-	if (m_tok.is(Lexeme::As))
-		error("a variable or a constant has no type: only the parameters and the result of a function and the fields "
-		      "of a class can have one");
 	AutoAst init;
-	if (accept(Lexeme::Assign))
-		init = parse_expression();
+	try
+	{
+		if (m_tok.is(Lexeme::As))
+		{
+			soft_error("a variable or a constant has no type: only the parameters and the result of a function and the "
+			           "fields of a class can have one");
+			advance();
+			parse_type();
+		}
+		if (accept(Lexeme::Assign))
+			init = parse_expression();
+	}
+	catch (const SyntaxError &)
+	{
+		// The name is declared all the same, so that its uses are not reported.
+		if (m_errors)
+			m_salvaged = make<Declaration>(line, col, name, make<NullLiteral>(line, col), is_const, modifier);
+		throw;
+	}
 
 	if (is_const && !init)
-		error("a 'const' declaration must have an initializer");
+		soft_error("a 'const' declaration must have an initializer");
 
 	return make<Declaration>(line, col, name, std::move(init), is_const, modifier);
 }
@@ -402,17 +732,23 @@ AutoAst Parser::parse_function(DeclModifier modifier)
 	int line = m_tok.line, col = m_tok.column;
 	advance(); // 'function'
 
-	Symbol name = parse_function_name();
-	AstList params = parse_parameters();
+	Symbol name = NO_SYMBOL;
+	AstList params;
 	AutoAst return_type;
-	if (accept(Lexeme::As))
-		return_type = parse_type();
+	const bool complete = header(Lexeme::Unknown, [&] {
+		name = parse_function_name();
+		params = parse_parameters();
+		if (accept(Lexeme::As))
+			return_type = parse_type();
+	});
 
 	AutoAst body = parse_block(/*scope*/ true);
-	expect(Lexeme::End, "'end' to close the function");
+	close_block(Lexeme::End, "'end' to close the function", line);
 
-	return make<FunctionDefinition>(line, col, name, std::move(params), std::move(return_type),
-	                                std::move(body), modifier, /*method*/ false);
+	auto node = make<FunctionDefinition>(line, col, name, std::move(params), std::move(return_type),
+	                                     std::move(body), modifier, /*method*/ false);
+	node->as<FunctionDefinition>()->incomplete = !complete;
+	return node;
 }
 
 AutoAst Parser::parse_class(DeclModifier modifier, bool is_ref)
@@ -420,38 +756,62 @@ AutoAst Parser::parse_class(DeclModifier modifier, bool is_ref)
 	int line = m_tok.line, col = m_tok.column;
 	expect(Lexeme::Class, "'class'");
 
-	Symbol name = expect_identifier("a class name");
+	Symbol name = NO_SYMBOL;
 	AutoAst parent;
-	if (accept(Lexeme::Is))
-		parent = parse_type();
+	header(Lexeme::Unknown, [&] {
+		name = expect_identifier("a class name");
+		if (accept(Lexeme::Is))
+			parent = parse_type();
+	});
 
 	AstList fields, methods;
 	skip_separators();
 	while (!m_tok.is(Lexeme::End) && !m_tok.is(Lexeme::Eot))
 	{
-		if (m_tok.is(Lexeme::Local))
-		{
-			// `local field` — a private field, reachable only through `this`.
-			advance();
-			if (!m_tok.is(Lexeme::Field))
-				error("only 'field' may be marked 'local' in a class body");
-			auto f = parse_field();
-			auto *fd = f->as<FieldDeclaration>();
-			fd->is_private = true;
-			if (fd->has_accessors())
-				error_at(f->line, f->column, 1, "a 'local' field cannot have get/set accessors");
-			fields.push_back(std::move(f));
-		}
-		else if (m_tok.is(Lexeme::Field))
-			fields.push_back(parse_field());
-		else if (m_tok.is(Lexeme::Method))
-			methods.push_back(parse_method());
-		else
-			error("a class body may only contain 'field' and 'method' declarations");
-		expect_end_of_statement();
+		recover(Level::Class, nullptr, [&] {
+			if (m_tok.is(Lexeme::Local))
+			{
+				// `local field` — a private field, reachable only through `this`.
+				advance();
+				if (!m_tok.is(Lexeme::Field))
+				{
+					soft_error("only 'field' may be marked 'local' in a class body");
+					if (m_tok.is(Lexeme::Method))
+						methods.push_back(parse_method());
+					expect_end_of_statement();
+					return;
+				}
+				auto f = parse_field();
+				auto *fd = f->as<FieldDeclaration>();
+				fd->is_private = true;
+				if (fd->has_accessors())
+					soft_error_at(f->line, f->column, 1, "a 'local' field cannot have get/set accessors");
+				fields.push_back(std::move(f));
+			}
+			else if (m_tok.is(Lexeme::Field))
+				fields.push_back(parse_field());
+			else if (m_tok.is(Lexeme::Method))
+				methods.push_back(parse_method());
+			else
+			{
+				soft_error("a class body may only contain 'field' and 'method' declarations");
+				if (m_tok.column <= col && m_tok.line > m_end_line)
+				{
+					// The class is not closed, most likely.
+					m_structure_ok = false;
+					throw Abandoned();
+				}
+				++m_method_depth; // a function that should be a method
+				parse_statement();
+				--m_method_depth;
+			}
+			expect_end_of_statement();
+		});
 	}
 
-	expect(Lexeme::End, "'end' to close the class");
+	close_block(Lexeme::End, "'end' to close the class", line);
+	if (name == NO_SYMBOL) // its header has an error, and its methods have been parsed
+		return make<StatementList>(line, col, AstList(), /*scope*/ false);
 	return make<ClassDeclaration>(line, col, name, std::move(parent), std::move(fields),
 	                              std::move(methods), modifier, is_ref);
 }
@@ -494,25 +854,27 @@ AutoAst Parser::parse_field()
 			if (is_get)
 			{
 				if (fd->getter)
-					error_at(aline, acol, 3, "duplicate 'get' accessor");
+					soft_error_at(aline, acol, 3, "duplicate 'get' accessor");
 				fd->getter = parse_block(/*scope*/ true);
 			}
 			else
 			{
 				if (fd->setter)
-					error_at(aline, acol, 3, "duplicate 'set' accessor");
-				expect(Lexeme::LParen, "'(' after 'set'");
-				fd->setter_param = expect_identifier("the setter's parameter name");
-				if (accept(Lexeme::As))
-					fd->setter_param_type = parse_type();
-				expect(Lexeme::RParen, "')' to close the setter parameter");
+					soft_error_at(aline, acol, 3, "duplicate 'set' accessor");
+				header(Lexeme::Unknown, [&] {
+					expect(Lexeme::LParen, "'(' after 'set'");
+					fd->setter_param = expect_identifier("the setter's parameter name");
+					if (accept(Lexeme::As))
+						fd->setter_param_type = parse_type();
+					expect(Lexeme::RParen, "')' to close the setter parameter");
+				});
 				fd->setter = parse_block(/*scope*/ true);
 			}
 			--m_method_depth;
-			expect(Lexeme::End, "'end' to close the accessor");
+			close_block(Lexeme::End, "'end' to close the accessor", aline);
 			skip_separators();
 		}
-		expect(Lexeme::End, "'end' to close the field");
+		close_block(Lexeme::End, "'end' to close the field", line);
 	}
 	return node;
 }
@@ -521,19 +883,25 @@ AutoAst Parser::parse_method()
 {
 	int line = m_tok.line, col = m_tok.column;
 	advance(); // 'method'
-	Symbol name = expect_identifier("a method name");
-	AstList params = parse_parameters();
+	Symbol name = NO_SYMBOL;
+	AstList params;
 	AutoAst return_type;
-	if (accept(Lexeme::As))
-		return_type = parse_type();
+	const bool complete = header(Lexeme::Unknown, [&] {
+		name = expect_identifier("a method name");
+		params = parse_parameters();
+		if (accept(Lexeme::As))
+			return_type = parse_type();
+	});
 
 	++m_method_depth;
 	AutoAst body = parse_block(/*scope*/ true);
 	--m_method_depth;
-	expect(Lexeme::End, "'end' to close the method");
+	close_block(Lexeme::End, "'end' to close the method", line);
 
-	return make<FunctionDefinition>(line, col, name, std::move(params), std::move(return_type),
-	                                std::move(body), DeclModifier::None, /*method*/ true);
+	auto node = make<FunctionDefinition>(line, col, name, std::move(params), std::move(return_type),
+	                                     std::move(body), DeclModifier::None, /*method*/ true);
+	node->as<FunctionDefinition>()->incomplete = !complete;
+	return node;
 }
 
 // The condition of an `if`, `elsif` or `while`: an ordinary expression, or a `var`
@@ -570,21 +938,31 @@ AutoAst Parser::parse_condition(const char *kw)
 	}
 }
 
+AutoAst Parser::parse_condition_header(const char *kw, Lexeme last, const char *what)
+{
+	AutoAst cond;
+	const int line = m_tok.line, col = m_tok.column;
+	const bool complete = header(last, [&] {
+		cond = parse_condition(kw);
+		expect(last, what);
+	});
+	if (!complete && !cond)
+		cond = m_salvaged ? std::move(m_salvaged) : make<NullLiteral>(line, col);
+	return cond;
+}
+
 AutoAst Parser::parse_if_statement()
 {
 	int line = m_tok.line, col = m_tok.column;
 	advance(); // 'if'
 
 	AstList conds, bodies;
-	AutoAst cond = parse_condition("if");
-	expect(Lexeme::Then, "'then'");
-	conds.push_back(std::move(cond));
+	conds.push_back(parse_condition_header("if", Lexeme::Then, "'then'"));
 	bodies.push_back(parse_block(/*scope*/ true));
 
 	while (accept(Lexeme::Elsif))
 	{
-		conds.push_back(parse_condition("elsif"));
-		expect(Lexeme::Then, "'then'");
+		conds.push_back(parse_condition_header("elsif", Lexeme::Then, "'then'"));
 		bodies.push_back(parse_block(/*scope*/ true));
 	}
 
@@ -592,7 +970,7 @@ AutoAst Parser::parse_if_statement()
 	if (accept(Lexeme::Else))
 		else_body = parse_block(/*scope*/ true);
 
-	expect(Lexeme::End, "'end' to close the 'if'");
+	close_block(Lexeme::End, "'end' to close the 'if'", line);
 	return make<IfStatement>(line, col, std::move(conds), std::move(bodies), std::move(else_body));
 }
 
@@ -600,12 +978,11 @@ AutoAst Parser::parse_while_statement()
 {
 	int line = m_tok.line, col = m_tok.column;
 	advance(); // 'while'
-	AutoAst cond = parse_condition("while");
-	expect(Lexeme::Do, "'do'");
+	AutoAst cond = parse_condition_header("while", Lexeme::Do, "'do'");
 	++m_loop_depth;
 	AutoAst body = parse_block(/*scope*/ true);
 	--m_loop_depth;
-	expect(Lexeme::End, "'end' to close the 'while'");
+	close_block(Lexeme::End, "'end' to close the 'while'", line);
 	return make<WhileStatement>(line, col, std::move(cond), std::move(body));
 }
 
@@ -616,7 +993,7 @@ AutoAst Parser::parse_repeat_statement()
 	++m_loop_depth;
 	AutoAst body = parse_block(/*scope*/ true);
 	--m_loop_depth;
-	expect(Lexeme::Until, "'until'");
+	close_block(Lexeme::Until, "'until' to close the 'repeat'", line);
 	AutoAst cond = parse_expression();
 	return make<RepeatStatement>(line, col, std::move(body), std::move(cond));
 }
@@ -626,67 +1003,77 @@ AutoAst Parser::parse_for_statement()
 	int line = m_tok.line, col = m_tok.column;
 	advance(); // 'for'
 
-	// An optional `ref` before the first variable is only meaningful for the
-	// single-variable iteration form (`for ref x in`). If the first variable
-	// turns out to be a key/index (pair form) or a counted-loop variable, taking
-	// it by reference is a syntax error, reported below.
-	int first_ref_line = m_tok.line, first_ref_col = m_tok.column;
-	bool first_ref = accept(Lexeme::Ref);
+	// Three forms, which start alike:
+	//     for i = start to stop [step s] do ... end
+	//     for [ref] value in collection do ... end
+	//     for key, [ref] value in collection do ... end
+	Symbol first = NO_SYMBOL, second = NO_SYMBOL; // the names, in the order in which they are written
+	bool first_ref = false, second_ref = false, counted = false;
+	AutoAst start, stop, step, coll;
 
-	Symbol first = expect_identifier("a loop variable");
+	header(Lexeme::Do, [&] {
+		// An optional `ref` before the first variable is only meaningful for the
+		// single-variable iteration form (`for ref x in`). If the first variable
+		// turns out to be a key/index (pair form) or a counted-loop variable, taking
+		// it by reference is a syntax error, reported below.
+		int first_ref_line = m_tok.line, first_ref_col = m_tok.column;
+		first_ref = accept(Lexeme::Ref);
+		first = expect_identifier("a loop variable");
 
-	if (accept(Lexeme::Comma))
-	{
-		// for key, [ref] value in collection do ... end
-		if (first_ref)
-			error_at(first_ref_line, first_ref_col, 3,
-			         "the key/index of a 'for ... in' loop cannot be taken by reference");
-		bool value_ref = accept(Lexeme::Ref);
-		Symbol value = expect_identifier("a second loop variable");
-		expect(Lexeme::In, "'in'");
-		AutoAst coll = parse_expression();
+		if (accept(Lexeme::Comma))
+		{
+			if (first_ref)
+				soft_error_at(first_ref_line, first_ref_col, 3,
+				              "the key/index of a 'for ... in' loop cannot be taken by reference");
+			second_ref = accept(Lexeme::Ref);
+			second = expect_identifier("a second loop variable");
+			expect(Lexeme::In, "'in'");
+			coll = parse_expression();
+		}
+		else if (accept(Lexeme::Assign))
+		{
+			counted = true;
+			if (first_ref)
+				soft_error_at(first_ref_line, first_ref_col, 3,
+				              "a counted-loop variable cannot be taken by reference");
+			start = parse_expression();
+			expect(Lexeme::To, "'to'");
+			stop = parse_expression();
+			if (accept(Lexeme::Step))
+				step = parse_expression();
+		}
+		else if (accept(Lexeme::In))
+		{
+			coll = parse_expression();
+		}
+		else
+		{
+			error("expected '=', 'in', or ',' after the loop variable");
+		}
 		expect(Lexeme::Do, "'do'");
-		++m_loop_depth;
-		AutoAst body = parse_block(/*scope*/ true);
-		--m_loop_depth;
-		expect(Lexeme::End, "'end' to close the 'for'");
-		return make<ForEach>(line, col, first, value, value_ref, std::move(coll), std::move(body));
-	}
+	});
 
-	if (accept(Lexeme::Assign))
+	++m_loop_depth;
+	AutoAst body = parse_block(/*scope*/ true);
+	--m_loop_depth;
+	close_block(Lexeme::End, "'end' to close the 'for'", line);
+
+	// The parts that an error left out.
+	auto complete = [&](AutoAst &part) {
+		if (!part)
+			part = make<NullLiteral>(line, col);
+	};
+	if (counted)
 	{
-		// counted: for i = start to stop [step s] do ... end
-		if (first_ref)
-			error_at(first_ref_line, first_ref_col, 3,
-			         "a counted-loop variable cannot be taken by reference");
-		AutoAst start = parse_expression();
-		expect(Lexeme::To, "'to'");
-		AutoAst stop = parse_expression();
-		AutoAst step;
-		if (accept(Lexeme::Step))
-			step = parse_expression();
-		expect(Lexeme::Do, "'do'");
-		++m_loop_depth;
-		AutoAst body = parse_block(/*scope*/ true);
-		--m_loop_depth;
-		expect(Lexeme::End, "'end' to close the 'for'");
+		complete(start);
+		complete(stop);
 		return make<ForNumeric>(line, col, first, std::move(start), std::move(stop),
 		                        std::move(step), std::move(body));
 	}
-
-	if (accept(Lexeme::In))
-	{
-		// for [ref] value in collection do ... end
-		AutoAst coll = parse_expression();
-		expect(Lexeme::Do, "'do'");
-		++m_loop_depth;
-		AutoAst body = parse_block(/*scope*/ true);
-		--m_loop_depth;
-		expect(Lexeme::End, "'end' to close the 'for'");
-		return make<ForEach>(line, col, NO_SYMBOL, first, first_ref, std::move(coll), std::move(body));
-	}
-
-	error("expected '=', 'in', or ',' after the loop variable");
+	complete(coll);
+	if (second != NO_SYMBOL)
+		return make<ForEach>(line, col, first, second, second_ref, std::move(coll), std::move(body));
+	return make<ForEach>(line, col, NO_SYMBOL, first, first_ref, std::move(coll), std::move(body));
 }
 
 AutoAst Parser::parse_return_statement()
@@ -713,13 +1100,15 @@ AutoAst Parser::parse_try_statement()
 		advance(); // 'catch'
 		Symbol name = NO_SYMBOL;
 		AutoAst type;
-		if (m_tok.is(Lexeme::Identifier))
-		{
-			name = intern(m_tok.spelling.view());
-			advance();
-			if (accept(Lexeme::As))
-				type = parse_type();
-		}
+		header(Lexeme::Unknown, [&] {
+			if (m_tok.is(Lexeme::Identifier))
+			{
+				name = intern(m_tok.spelling.view());
+				advance();
+				if (accept(Lexeme::As))
+					type = parse_type();
+			}
+		});
 		AutoAst cbody = parse_block(/*scope*/ true);
 		catches.push_back(make<CatchClause>(cline, ccol, name, std::move(type), std::move(cbody)));
 	}
@@ -728,10 +1117,10 @@ AutoAst Parser::parse_try_statement()
 	if (accept(Lexeme::Finally))
 		finally_body = parse_block(/*scope*/ true);
 
-	if (catches.empty() && !finally_body)
-		error("a 'try' needs at least one 'catch' or a 'finally'");
+	if (catches.empty() && !finally_body && m_tok.is(Lexeme::End))
+		soft_error("a 'try' needs at least one 'catch' or a 'finally'");
 
-	expect(Lexeme::End, "'end' to close the 'try'");
+	close_block(Lexeme::End, "'end' to close the 'try'", line);
 	return make<TryStatement>(line, col, std::move(body), std::move(catches), std::move(finally_body));
 }
 
@@ -829,17 +1218,17 @@ AstList Parser::parse_parameters(Scanner::BlockContext *outer)
 
 			bool is_option = param->default_value != nullptr;
 			if (seen_option && !is_option)
-				error("a required parameter cannot follow a keyword-only option");
+				soft_error("a required parameter cannot follow a keyword-only option");
 			if (seen_variadic && !is_option)
-				error("only keyword-only options may follow a variadic parameter");
+				soft_error("only keyword-only options may follow a variadic parameter");
 			if (param->variadic)
 			{
 				if (seen_variadic)
-					error("a function may have at most one variadic parameter");
+					soft_error("a function may have at most one variadic parameter");
 				if (param->by_ref)
-					error("a variadic parameter cannot be 'ref'");
+					soft_error("a variadic parameter cannot be 'ref'");
 				if (is_option)
-					error("a variadic parameter cannot have a default value");
+					soft_error("a variadic parameter cannot have a default value");
 				seen_variadic = true;
 			}
 			if (is_option)
@@ -893,7 +1282,7 @@ void Parser::parse_call_arguments(AstList &args, AstList &options)
 			advance(); // '='
 			for (auto &o : options)
 				if (o->as<NamedArgument>()->name == name)
-					error_at(line, col, static_cast<intptr_t>(symbol_name(name).size()),
+					soft_error_at(line, col, static_cast<intptr_t>(symbol_name(name).size()),
 					         "the option '" + std::string(symbol_name(name)) + "' is given twice");
 			AutoAst value = parse_expression();
 			options.push_back(make<NamedArgument>(line, col, name, std::move(value)));
@@ -901,7 +1290,7 @@ void Parser::parse_call_arguments(AstList &args, AstList &options)
 		}
 
 		if (!options.empty())
-			error("a positional argument cannot follow a keyword argument");
+			soft_error("a positional argument cannot follow a keyword argument");
 
 		int line = m_tok.line, col = m_tok.column;
 		// Call-site `ref` is gone (design/references.md §1): whether an argument is
@@ -1160,7 +1549,7 @@ AutoAst Parser::parse_primary()
 		int64_t value = 0;
 		auto [ptr, ec] = std::from_chars(digits.data(), digits.data() + digits.size(), value);
 		if (ec != std::errc() || ptr != digits.data() + digits.size())
-			error("integer literal is out of range");
+			soft_error("integer literal is out of range");
 		advance();
 		return make<IntegerLiteral>(line, col, value);
 	}
@@ -1219,7 +1608,7 @@ AutoAst Parser::parse_primary()
 		return make<NullLiteral>(line, col);
 	case Lexeme::This:
 		if (m_method_depth == 0)
-			error("'this' is only valid inside a method body");
+			soft_error("'this' is only valid inside a method body");
 		advance();
 		return make<ThisExpression>(line, col);
 	case Lexeme::Identifier:
@@ -1352,7 +1741,7 @@ AutoAst Parser::parse_array_literal()
 					nrow = 1;
 				}
 				else if (this_cols != ncol)
-					error("array rows must all have the same number of columns");
+					soft_error("array rows must all have the same number of columns");
 				else
 					++nrow;
 				row_start = static_cast<int>(elems.size());
@@ -1364,7 +1753,7 @@ AutoAst Parser::parse_array_literal()
 		{
 			int last_cols = static_cast<int>(elems.size()) - row_start;
 			if (last_cols != ncol)
-				error("array rows must all have the same number of columns");
+				soft_error("array rows must all have the same number of columns");
 			++nrow;
 		}
 	}
@@ -1426,16 +1815,21 @@ AutoAst Parser::parse_anonymous_function()
 	// The function may be inside brackets, where newlines are ignored, but its body is a block of statements: its
 	// newlines count, from the parenthesis that closes the parameters to 'end'.
 	Scanner::BlockContext outer{};
-	AstList params = parse_parameters(&outer);
+	AstList params;
 	AutoAst return_type;
-	if (accept(Lexeme::As))
-		return_type = parse_type();
+	const bool complete = header(Lexeme::Unknown, [&] {
+		params = parse_parameters(&outer);
+		if (accept(Lexeme::As))
+			return_type = parse_type();
+	}, &outer);
 	AutoAst body = parse_block(/*scope*/ true);
 	PHON_ASSERT(!m_has_peek);
 	m_scanner.leave_block(outer); // before the token that follows 'end' is read
-	expect(Lexeme::End, "'end' to close the function");
-	return make<FunctionDefinition>(line, col, NO_SYMBOL, std::move(params), std::move(return_type),
-	                                std::move(body), DeclModifier::None, /*method*/ false);
+	close_block(Lexeme::End, "'end' to close the function", line);
+	auto node = make<FunctionDefinition>(line, col, NO_SYMBOL, std::move(params), std::move(return_type),
+	                                     std::move(body), DeclModifier::None, /*method*/ false);
+	node->as<FunctionDefinition>()->incomplete = !complete;
+	return node;
 }
 
 AutoAst Parser::parse_conditional_expression()
@@ -1444,6 +1838,7 @@ AutoAst Parser::parse_conditional_expression()
 	advance(); // 'if'
 
 	AstList conds, values;
+	++m_conditionals;
 	conds.push_back(parse_expression());
 	expect(Lexeme::Then, "'then'");
 	values.push_back(parse_expression());
@@ -1458,6 +1853,7 @@ AutoAst Parser::parse_conditional_expression()
 	expect(Lexeme::Else, "'else' (an 'if' expression must have an 'else')");
 	AutoAst else_value = parse_expression();
 	expect(Lexeme::End, "'end' to close the 'if' expression");
+	--m_conditionals;
 	return make<ConditionalExpression>(line, col, std::move(conds), std::move(values), std::move(else_value));
 }
 

@@ -174,6 +174,12 @@ Script editor
      - Open the Replace bar
    * - ``Ctrl+G``
      - Go to a line
+   * - ``F8``
+     - Go to the next error
+   * - ``Shift+F8``
+     - Go to the previous error
+   * - ``Ctrl+.``
+     - Correct the error on the current line, if there is a suggestion
    * - ``Ctrl+/``
      - Turn the selected lines into comments, or back into code
    * - ``Ctrl+Shift+I``

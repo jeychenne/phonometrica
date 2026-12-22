@@ -3,7 +3,8 @@
 //
 // Recursive descent with Pratt-style precedence climbing for expressions
 // (architecture §9.1). Drives the Scanner one token at a time with a single-token
-// lookahead (`peek()`), and builds the AST (ast.hpp). Errors throw SyntaxError.
+// lookahead (`peek()`), and builds the AST (ast.hpp). Errors throw SyntaxError,
+// unless the caller asks for all of them (the script editor): see `errors` below.
 //
 // A module parses to a top-level StatementList; the two-pass top-level treatment
 // (design §11) is a lowering concern (M4) — the parser only produces the tree.
@@ -16,18 +17,66 @@
 #include <phon/engine/compile/source.hpp>
 
 #include <string>
+#include <vector>
 
 namespace phonometrica {
 
 class Parser final
 {
 public:
-	explicit Parser(const Source &source);
+	// Without `errors`, the first error is thrown. With it, parse() throws no SyntaxError: an error is added to the
+	// list, and the parser goes on after the statement that contains it (or with the block, if the error is in the
+	// first line of a loop, a function...).
+	explicit Parser(const Source &source, std::vector<SyntaxError> *errors = nullptr);
 
-	// Parse the whole source into a module-level StatementList.
+	// Parse the whole source into a module-level StatementList. With a list of errors, the tree lacks the statements
+	// that contain one, except for the names they declare.
 	AutoAst parse();
 
+	// With a list of errors: false if the end of a block is missing or unexpected. The blocks of the tree are then not
+	// those that the author meant, and the scopes of the names are unknown.
+	bool structure_ok() const noexcept { return m_structure_ok; }
+
+	// With a list of errors: true if an `import` statement has a syntax error, so that the names it brings are unknown.
+	bool import_lost() const noexcept { return m_import_lost; }
+
 private:
+	// --- recovery (only with a list of errors) ---
+	// The state of the parser at the start of a statement or of the header of a block.
+	struct Mark
+	{
+		Scanner::BlockContext context;
+		int method_depth, loop_depth, conditionals;
+		intptr_t line, column;
+	};
+	// Thrown when nothing sensible can follow (the end of a block is missing): ends parse().
+	struct Abandoned {};
+	// The kind of statements among which the parser goes on.
+	enum class Level { Top, Class, Block };
+
+	Mark mark() const;
+	void restore(const Mark &m);
+	void record(const SyntaxError &e);
+	// An error after which the parser can go on as if nothing had happened: thrown without a list of errors.
+	void soft_error(const std::string &message);
+	void soft_error_at(intptr_t line, intptr_t col, intptr_t len, const std::string &message);
+	// Go to the end of the line after an error of the scanner.
+	void resync_line();
+	// Go to the end of the statement (or of the header) that has an error.
+	void skip_statement(const Mark &m, Level level);
+	void skip_header(const Mark &m, Lexeme last);
+	bool starts_statement(const Mark &m) const;
+	// Run `parse`, which parses a statement and the separator after it. An error is recorded, and the rest of the
+	// statement is skipped.
+	template<class F>
+	void recover(Level level, AstList *stmts, F &&parse);
+	// The same for the header of a block, which ends with the keyword `last`, if any (`then`, `do`). Returns false if
+	// it has an error. `outer`: see parse_parameters().
+	template<class F>
+	bool header(Lexeme last, F &&parse, Scanner::BlockContext *outer = nullptr);
+	// The keyword that closes a block, which starts at `line`.
+	void close_block(Lexeme l, const char *what, int line);
+
 	// --- token stream (current + one lookahead) ---
 	void advance();
 	const Token &peek();
@@ -45,7 +94,10 @@ private:
 	template<class T, class... Args>
 	AutoAst make(int line, int col, Args &&...args)
 	{
-		return std::make_unique<T>(line, col, std::forward<Args>(args)...);
+		auto node = std::make_unique<T>(line, col, std::forward<Args>(args)...);
+		node->end_line = m_end_line;
+		node->end_column = m_end_column;
+		return node;
 	}
 
 	// --- statements ---
@@ -58,6 +110,8 @@ private:
 	AutoAst parse_field();
 	AutoAst parse_method();
 	AutoAst parse_condition(const char *kw);
+	// The condition and the keyword after it (`then`, `do`).
+	AutoAst parse_condition_header(const char *kw, Lexeme last, const char *what);
 	AutoAst parse_if_statement();
 	AutoAst parse_while_statement();
 	AutoAst parse_repeat_statement();
@@ -120,6 +174,24 @@ private:
 	int m_method_depth = 0;
 	// Nesting depth of enclosing loops, so break/continue outside a loop errors.
 	int m_loop_depth = 0;
+	// Nesting depth of enclosing `if` expressions.
+	int m_conditionals = 0;
+
+	// The end of the last token consumed (separators excepted): that of the node that make() creates.
+	int m_end_line = 0;
+	int m_end_column = 0;
+
+	// The first line of the first block whose end is not aligned with it: if the end of a block is missing, it is
+	// probably that of this one (0: there is none).
+	int m_suspect_line = 0;
+
+	// --- recovery ---
+	std::vector<SyntaxError> *m_errors;
+	AutoAst m_salvaged;          // the declaration of the name of a variable whose initial value has an error
+	bool m_scan_failed = false;  // the last error comes from the scanner: there is no current token
+	bool m_text_lost = false;    // the end of the text was reached inside a string or a comment
+	bool m_structure_ok = true;
+	bool m_import_lost = false;
 };
 
 } // namespace phonometrica
