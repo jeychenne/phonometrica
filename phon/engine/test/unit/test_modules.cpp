@@ -591,6 +591,44 @@ TEST_CASE("plugins: read_literal_file refuses code and names the line")
 	CHECK(literal_error_line(rt, "{ \"x\": print(\"ran\") }") == 1);
 }
 
+TEST_CASE("modules: a compile error names the file it is in, whatever its kind")
+{
+	auto dir = std::filesystem::temp_directory_path() / "phon_test_error_file";
+	std::filesystem::create_directories(dir);
+	auto write = [&dir](const char *name, const char *text) {
+		std::ofstream out(dir / name, std::ios::binary);
+		out << text;
+	};
+	write("ef_name.phon", "var a = 1\nef_undeclared(a)\n");
+	write("ef_syntax.phon", "var a = 1\n\nvar b = (\n");
+	write("ef_one.phon", "import ef_two\n");
+	write("ef_two.phon", "var a = 1\nimport ef_one\n");
+	Runtime rt;
+	rt.add_import_path(String(dir.string().c_str()));
+
+	auto check = [&rt](const char *code, const char *path, const std::string &file, int line) {
+		bool threw = false;
+		try { rt.do_string(code, path); }
+		catch (const SyntaxError &e)
+		{
+			threw = true;
+			CHECK(std::filesystem::path(e.file).filename().string() == file);
+			CHECK(e.line == line);
+		}
+		CHECK(threw);
+	};
+	check("\nef_undeclared(1)", "/x/main.phon", "main.phon", 2);
+	check("\nvar = 1", "/x/main.phon", "main.phon", 2);
+	check("\nef_undeclared(1)", "", "", 2); // code without a file
+	check("\nvar = 1", "", "", 2);
+	check("import ef_name", "/x/main.phon", "ef_name.phon", 2);
+	check("import ef_missing", "/x/main.phon", "main.phon", 1);
+	check("import ef_one", "/x/main.phon", "ef_two.phon", 2); // cycle: the import that closes it
+	try { rt.do_string("import ef_syntax", "/x/main.phon"); CHECK(false); }
+	catch (const SyntaxError &e) { CHECK(std::filesystem::path(e.file).filename().string() == "ef_syntax.phon"); }
+	std::filesystem::remove_all(dir);
+}
+
 TEST_CASE("modules: a module that fails to compile can be imported again once fixed")
 {
 	auto dir = std::filesystem::temp_directory_path() / "phon_test_refix";

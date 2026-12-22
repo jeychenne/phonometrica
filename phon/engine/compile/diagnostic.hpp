@@ -21,8 +21,8 @@ namespace phonometrica {
 class SyntaxError final : public std::runtime_error
 {
 public:
-	SyntaxError(std::string message, intptr_t line, intptr_t column, intptr_t length)
-	    : std::runtime_error(std::move(message)), line(line), column(column), length(length)
+	SyntaxError(std::string message, intptr_t line, intptr_t column, intptr_t length, std::string file = {})
+	    : std::runtime_error(std::move(message)), line(line), column(column), length(length), file(std::move(file))
 	{
 	}
 
@@ -34,6 +34,10 @@ public:
 
 	// Span length in bytes (>= 1) for the editor underline.
 	intptr_t length;
+
+	// The file that does not compile: the one being run or a module it imports. Empty for code that has no file
+	// (a string). Not every message names the file, so do not look for it there.
+	std::string file;
 };
 
 } // namespace phonometrica

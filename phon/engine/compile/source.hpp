@@ -32,6 +32,9 @@ public:
 	const std::string &text() const noexcept { return m_text; }
 	const std::string &name() const noexcept { return m_name; }
 
+	// The file the text comes from, or an empty string if it has none (see from_string).
+	std::string file() const { return m_name == "<string>" ? std::string() : m_name; }
+
 	const char *begin() const noexcept { return m_text.data(); }
 	const char *end() const noexcept { return m_text.data() + m_text.size(); }
 

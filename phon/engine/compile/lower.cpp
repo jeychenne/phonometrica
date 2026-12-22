@@ -157,7 +157,7 @@ private:
 	// --- error ---
 	[[noreturn]] void error(Ast *node, const std::string &msg)
 	{
-		throw SyntaxError(msg, node ? node->line : 0, node ? node->column : 0, 1);
+		throw SyntaxError(msg, node ? node->line : 0, node ? node->column : 0, 1, m_env ? m_env->path : std::string());
 	}
 
 	// --- emission ---
@@ -3124,7 +3124,18 @@ void Lowerer::compile_import(ImportStatement *s)
 		error(s, "[Compile error] 'import' requires a module loader (unavailable here)");
 	for (const auto &clause : s->clauses)
 	{
-		LoadedModule *m = m_env->loader->load(clause.module, m_env->dir, &m_env->search_dirs); // may throw SyntaxError
+		LoadedModule *m = nullptr;
+		try
+		{
+			m = m_env->loader->load(clause.module, m_env->dir, &m_env->search_dirs);
+		}
+		catch (const SyntaxError &e)
+		{
+			// An import cycle is found by the loader, which does not know the place: it is this statement.
+			if (e.line == 0)
+				error(s, e.what());
+			throw;
+		}
 		if (!m)
 			error(s, "[Import error] module '" + std::string(symbol_name(clause.module)) +
 			             "' not found");

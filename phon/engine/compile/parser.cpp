@@ -162,7 +162,7 @@ void Parser::error_at(intptr_t line, intptr_t col, intptr_t len, const std::stri
 	full += src.caret(line, col, len);
 	full += '\n';
 	full += message;
-	throw SyntaxError(std::move(full), line, col, len);
+	throw SyntaxError(std::move(full), line, col, len, src.file());
 }
 
 bool Parser::is_assignment_op(Lexeme l) noexcept

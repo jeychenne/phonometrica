@@ -552,7 +552,7 @@ void Scanner::error_at(intptr_t line, intptr_t col, intptr_t length, const std::
 	full += m_source.caret(line, col, length);
 	full += '\n';
 	full += message;
-	throw SyntaxError(std::move(full), line, col, length);
+	throw SyntaxError(std::move(full), line, col, length, m_source.file());
 }
 
 } // namespace phonometrica

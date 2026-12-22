@@ -38,7 +38,6 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLocale>
-#include <QRegularExpression>
 #include <QFileInfo>
 #include <phon/gui/script_view.hpp>
 #include <phon/gui/script_editor.hpp>
@@ -555,33 +554,31 @@ void ScriptView::execute()
 	}
 	catch (SyntaxError &e)
 	{
-		// The script (or a module it imports) does not compile. The message starts with the file it is in:
+		// The script (or a module it imports) does not compile. The message of a syntax error is
 		// [Syntax error] File "<name>" at line <n>, then the line with a caret under the error, then what is wrong.
+		// The other errors found by the compiler ([Name error], [Type error]...) only say what is wrong.
 		QString message = QString::fromUtf8(e.what());
-		static const QRegularExpression header(QStringLiteral("^\\[Syntax error\\] File \"(.*)\" at line \\d+"));
-		auto match = header.match(message);
-		QString source = match.hasMatch() ? match.captured(1) : QString();
-		QString this_path = QString::fromUtf8(chunk_path.data(), (int) chunk_path.size());
-		// An unsaved script has no path: its source name is not a file.
-		bool here = source == this_path || (this_path.isEmpty() && !QFileInfo(source).isFile());
+		const bool is_syntax = message.startsWith(QStringLiteral("[Syntax error]"));
+		// An unsaved script has no path, and neither has the error.
+		const bool here = e.file == std::string(chunk_path.data(), size_t(chunk_path.size()));
 		int line = here ? int(e.line) : 0;
 
 		// What is wrong, without the header and the caret lines: the last line of the message.
-		QString reason = message.section(QLatin1Char('\n'), -1).trimmed();
+		QString reason = is_syntax ? message.section(QLatin1Char('\n'), -1).trimmed() : message;
 		if (line > 0)
 		{
 			m_editor->markRunError(line, reason);
 			// Underline the token, as the live error check does.
 			m_editor->showError(line, int(e.column), int(e.length));
 		}
-		setRunStatus(RunStatus::SyntaxFailed, line > 0 ? line : -1, reason);
+		setRunStatus(is_syntax ? RunStatus::SyntaxFailed : RunStatus::Failed, here ? line : -1, reason);
 
 		if (m_console)
 		{
 			// The file and line as a link, like a frame of a run-time error's trace.
 			std::vector<TraceEntry> where;
-			if (!source.isEmpty() && e.line > 0)
-				where.push_back({here ? std::string() : source.toStdString(), e.line, std::string()});
+			if (e.line > 0)
+				where.push_back({here ? std::string() : e.file, e.line, std::string()});
 			QString name = traceName();
 			m_console->appendNewLine();
 			m_console->showError(message);
