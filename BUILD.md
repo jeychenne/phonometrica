@@ -122,3 +122,12 @@ PHON_MODULE_PATH=$PWD/test/statistics/lib \
 
 See `phon/engine/README.md` for the engine's own options (`PHON_SANITIZE`,
 `PHON_TSAN`, `PHON_WERROR`) and for configuring it without the application layer.
+
+## Build options on macOS
+
+Add the following options to CLion (or your own build environment):
+
+```bash
+-DCMAKE_PREFIX_PATH=/Users/julien/Qt/6.11.3/macos -DSPHINX_BUILD=/Users/julien/.venvs/phon-docs/bin/sphinx-build
+```
+
