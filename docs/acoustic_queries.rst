@@ -147,8 +147,8 @@ The most important settings are the **minimum** and the **maximum pitch**, which
 measurement point, the value is missing.
 
 The default algorithm is Praat's autocorrelation method [BOE1993]_. The others are Harvest [MOR2017]_, RAPT [TAL1995]_, REAPER [TAL2014]_ and SWIPE
-[CAM2007]_. Each of them has its own scale for the **voicing threshold**, whose default value is updated when you change the algorithm. The additional settings of Praat's
-algorithm (silence threshold, octave cost, octave-jump cost, voiced/unvoiced cost and **Very accurate**) have the same meaning and the same default values as in Praat.
+[CAM2007]_. Each of them has its own scale for the **voicing threshold**, whose default value is updated when you change the algorithm. Praat's
+algorithm has additional settings (**Silence threshold**, **Octave cost**, **Octave-jump cost**, **Voiced/unvoiced cost** and **Very accurate**), which are described in :ref:`praat-pitch-settings`.
 
 You can add the values in semitones, relative to the frequency that you enter, and in ERB.
 

@@ -214,9 +214,9 @@ Pitch
    * - ``voicing_threshold``
      - Voicing threshold, whose default value depends on the algorithm
    * - ``silence_threshold``, ``octave_cost``, ``octave_jump_cost``, ``voicing_cost``
-     - Settings of Praat (0.03, 0.01, 0.35 and 0.14)
+     - Additional settings of Praat's method (0.03, 0.01, 0.35 and 0.14 by default; see :ref:`praat-pitch-settings`)
    * - ``use_gaussian``
-     - ``true`` for the option *Very accurate* of Praat
+     - ``true`` for the option **Very accurate** (``false`` by default)
    * - ``output_semitones``, ``output_erb``
      - ``true`` to add F0 in semitones or in ERB. ``semitone_reference`` is the reference of the semitones (100 Hz).
 

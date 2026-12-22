@@ -113,10 +113,20 @@ The three functions have the following options, which are described in :ref:`pit
      - Interval between two frames, in seconds (not for :func:`get_pitch`)
    * - ``threshold``
      - Voicing threshold
-   * - ``silence_threshold``, ``octave_cost``, ``octave_jump_cost``, ``voicing_cost``, ``use_gaussian``
-     - Other settings of Praat's method
+   * - ``silence_threshold``
+     - Proportion of the highest amplitude below which a frame is unvoiced
+   * - ``octave_cost``
+     - Preference for high candidates, per octave
+   * - ``octave_jump_cost``
+     - Penalty for a jump of one octave between two frames
+   * - ``voicing_cost``
+     - Penalty for a transition between voiced and unvoiced frames
+   * - ``use_gaussian``
+     - ``true`` for the option **Very accurate**, which uses a longer window
    * - ``context``
      - Only for :func:`get_pitch`: duration of the signal that is analyzed on each side, in seconds (0.2 by default). With 0, the measurement is faster but less reliable.
+
+The options from ``silence_threshold`` to ``use_gaussian`` only apply to Praat's method, and are explained in :ref:`praat-pitch-settings`. If they are omitted, the values of the pitch settings of the sound view are used.
 
 ------------
 

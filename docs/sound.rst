@@ -167,7 +167,17 @@ instead, where it has its own scale: the bottom corresponds to the minimum pitch
 The default range is wide. If the contour contains sudden jumps of an octave, a range that is closer to the voice of the speaker usually
 solves the problem, for example 75 to 300 Hz for a male voice and 100 to 500 Hz for a female voice.
 
-The Praat method has additional settings, which are the same as in Praat (*To Pitch (ac)*). The default values are rarely changed.
+.. _praat-pitch-settings:
+
+Additional settings of the Praat method
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+The Praat method first looks for several **candidates** in each frame: the frequencies at which the signal best repeats itself, and the possibility that the frame is unvoiced.
+Each voiced candidate has a strength, which is close to 1 if the signal is perfectly periodic and close to 0 if it is noise. The strength of the unvoiced candidate is the voicing threshold (0.45 by default), and is higher in quiet frames.
+The method then chooses the sequence of candidates that has the highest total strength over the whole contour, once the costs below have been subtracted. A cost is therefore a penalty,
+on the same scale as the strengths.
+
+The default values are suitable for most recordings. Adjust the pitch range first, and modify these settings only if errors remain. They are the same as those of the command *To Pitch (ac)* in Praat.
 
 .. list-table::
    :header-rows: 1
@@ -176,15 +186,24 @@ The Praat method has additional settings, which are the same as in Praat (*To Pi
    * - Setting
      - Effect
    * - **Silence threshold**
-     - Frames whose amplitude is below this proportion of the highest amplitude in the file are unvoiced (0.03 by default).
+     - Frames whose amplitude is below approximately this proportion of the highest amplitude in the file are considered silent, and therefore unvoiced. With 0.03, the
+       default value, the limit is 3% of the highest amplitude. Increase it if pitch is detected in the background noise; decrease it if quiet voiced
+       sounds are missing, for example at the end of utterances or if the file contains a much louder noise.
    * - **Octave cost**
-     - The higher the cost, the more high candidates are favored (0.01 by default).
+     - A signal that repeats itself every 5 ms also does so every 10 ms: a voice at 200 Hz thus has an equally strong candidate at 100 Hz. To choose between
+       them, this cost is subtracted from a candidate for each octave between its frequency and the maximum pitch, which favors high candidates (0.01 by default).
+       Increase it if the contour is an octave too low; decrease it if it is an octave too high.
    * - **Octave-jump cost**
-     - The higher the cost, the fewer large jumps between consecutive frames (0.35 by default).
+     - The penalty for a jump of one octave between two consecutive voiced frames (0.35 by default). It is proportional to the size of the jump in octaves. Increase it if
+       the contour contains sudden jumps; decrease it if real, rapid changes of pitch are missed.
    * - **Voiced/unvoiced cost**
-     - The higher the cost, the fewer transitions between voiced and unvoiced frames (0.14 by default).
+     - The penalty for each transition between a voiced and an unvoiced frame (0.14 by default). Increase it if the contour is interrupted by short gaps, or
+       contains isolated voiced frames; decrease it if short voiceless sounds are treated as voiced, or short voiced sounds as voiceless.
    * - **Very accurate**
-     - Uses a Gaussian window, which is twice as long.
+     - Analyzes each frame with a Gaussian window that lasts 6 periods of the minimum pitch (86 ms at 70 Hz), instead of a Hanning window that lasts 3 periods (43 ms). The frequency
+       is more accurate if the voice is stable, but rapid changes are smoothed and the calculation is slower. The option is disabled by default.
+
+The octave-jump cost and the voiced/unvoiced cost are defined for a time step of 10 ms, and are adapted automatically to other time steps.
 
 Intensity
 ~~~~~~~~~

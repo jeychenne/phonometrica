@@ -276,18 +276,26 @@ Coding protocols
 
 The easiest way to create a :ref:`coding protocol <applying-coding-protocols>` is the command ``Tools > Build coding protocol...``. Save the result in the folder ``Protocols`` of the plugin: the protocol is then available in ``Analysis > Find with coding protocol``.
 
-A protocol is a text file in the JSON format. The following one is a shorter version of the protocol for schwa in the `PFC project <http://www.projet-pfc.net>`_, in which the code *12*, for example, means that a schwa is present in the initial syllable of a word:
+A protocol is a text file in the JSON format. The following one is the protocol for schwa in version 1.0 of the plugin for the `PFC project <http://www.projet-pfc.net>`_. A code consists of four digits, which follow the letter that they describe:
+the realization of the schwa, its position in the word, its left context and its right context. In *usine0412*, for example, the schwa is absent (*0*), in a final syllable (*4*), after a vowel (*1*) and before a consonant (*2*). The left context does not
+include the consonant that immediately precedes the schwa: in *usine*, it is the vowel [i]. The first field of the protocol, *Spelling*, corresponds to the letter, and the other four to the digits:
 
 .. code-block:: json
 
     {
         "type": "coding_protocol",
         "name": "Schwa coding",
-        "version": "0.1",
+        "version": "1.0",
         "separator": "",
         "layer_index": 2,
         "fields_per_row": 3,
         "fields": [
+            { "name": "Spelling", "match_all": ".",
+              "values": [
+                { "match": "e", "text": "graphical e" },
+                { "match": "[^e]", "text": "no e" }
+              ]
+            },
             { "name": "Schwa", "match_all": "[0-2]",
               "values": [
                 { "match": "0", "text": "Absent" },
@@ -295,12 +303,30 @@ A protocol is a text file in the JSON format. The following one is a shorter ver
                 { "match": "2", "text": "Uncertain" }
               ]
             },
-            { "name": "Position", "match_all": "[1-4]",
+            { "name": "Position", "match_all": "[1-5]",
               "values": [
-                { "match": "1", "text": "Monosyllable" },
-                { "match": "2", "text": "Initial syllable" },
-                { "match": "3", "text": "Median syllable" },
-                { "match": "4", "text": "Final syllable" }
+                { "match": "1", "text": "monosyllable" },
+                { "match": "2", "text": "initial syllable" },
+                { "match": "3", "text": "median syllable" },
+                { "match": "4", "text": "final syllable" },
+                { "match": "5", "text": "metathesis" }
+              ]
+            },
+            { "name": "Left", "match_all": "[1-5]",
+              "values": [
+                { "match": "1", "text": "vowel" },
+                { "match": "2", "text": "consonant" },
+                { "match": "3", "text": "start of an intonational phrase" },
+                { "match": "4", "text": "uncertain vowel" },
+                { "match": "5", "text": "simplified cluster" }
+              ]
+            },
+            { "name": "Right", "match_all": "[1-4]",
+              "values": [
+                { "match": "1", "text": "vowel" },
+                { "match": "2", "text": "consonant" },
+                { "match": "3", "text": "weak prosodic boundary" },
+                { "match": "4", "text": "strong prosodic boundary" }
               ]
             }
         ]
