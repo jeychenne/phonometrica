@@ -1622,7 +1622,11 @@ void Analysis::load()
 					else if (name == "ResponseOriginSource") m.response_unit.source = text;
 					else if (name == "ResponseOriginExpression") m.response_unit.expression = text;
 					else if (name == "ResponseOriginUnit") m.response_unit.source_unit = text;
-					else if (name == "RandomEffects")
+
+					// The chain is split in two: MSVC counts each "else if" as a nested block and
+					// stops with C1061 (blocks nested too deeply) past 128 levels. The field names
+					// are all different and nothing follows the chains, so this is the same as one chain.
+					if (name == "RandomEffects")
 					{
 						for (auto gn = field.first_child(); gn; gn = gn.next_sibling())
 						{
