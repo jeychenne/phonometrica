@@ -417,6 +417,21 @@ int main(int, char **argv)
 		check(sources.owner(S(root / "my-tools-0.1.zip")).path.empty(), "a file outside any plugin");
 		check(sources.owner(S(clones / "my-tools-2/x.phon")).path.empty(), "a folder whose name starts the same");
 		check(contains(error_of([&] { sources.remember(S(root)); }), "not a plugin"), "a folder without a description is refused");
+		auto clone = [&] {
+			for (auto &f : sources.folders())
+				if (!f.in_place) return f;
+			return PluginSources::Folder{};
+		};
+		check(clone().installed && fs::equivalent(str(sources.source_folder("my-tools")), clones / "my-tools"), "the source of an installed plugin");
+		check(sources.source_folder("runner").empty(), "a plugin that is edited in place has no other source");
+		auto aside = root / "my-tools-aside";
+		fs::rename(plugin_dir / "my-tools", aside);
+		check(sources.folders().size() == 3 && !clone().installed, "the source stays in the list when the plugin is uninstalled, marked as such");
+		sources.forget(S(clones / "my-tools/"));
+		check(sources.folders().size() == 2 && fs::exists(clones / "my-tools/description.phon"), "a source can be removed from the list, its files are kept");
+		fs::rename(aside, plugin_dir / "my-tools");
+		check(sources.folders().size() == 3 && clone().path.empty(), "the installed copy is edited again");
+		sources.remember(S(clones / "my-tools"));
 		fs::remove_all(clones);
 		check(sources.folders().size() == 3 && str(sources.source_of(S(file))) == file.string(), "a source that was deleted is ignored");
 	}

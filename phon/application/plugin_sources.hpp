@@ -40,6 +40,7 @@ public:
 		String id;        // the name of the folder if the description cannot be read
 		String name;      // same
 		bool in_place;    // edited where it is installed
+		bool installed;   // whether a copy of the plugin is installed (always true if it is edited in place)
 	};
 
 	// `plugin_dir` is the folder where the user's plugins are installed.
@@ -52,6 +53,12 @@ public:
 	// Remember that `folder` holds the source of a plugin (it must contain description.phon, otherwise an error is
 	// thrown). Nothing is remembered for an installed plugin. Another source of the same plugin is forgotten.
 	void remember(const String &folder);
+
+	// Remove a source from the list. Its files are left alone.
+	void forget(const String &folder);
+
+	// The source of the plugin `id` if it is remembered and is not the installed copy, otherwise an empty string.
+	String source_folder(const String &id) const;
 
 	// The plugin that the file belongs to, if it is one of folders() or an installed copy of one; `path` is empty if
 	// there is none.

@@ -52,13 +52,21 @@ PluginPicker::PluginPicker(PluginSources &sources, QWidget *parent) : QWidget(pa
 	other->setToolTip(tr("Choose a plugin that you develop in another folder, such as a clone of its repository"));
 	other->setAutoDefault(false);
 	layout->addWidget(other);
+	m_remove = new QPushButton(tr("Remove from list"), this);
+	m_remove->setObjectName(QStringLiteral("removePluginFolder"));
+	m_remove->setToolTip(tr("Remove this folder from the list. Its files are not deleted."));
+	m_remove->setAutoDefault(false);
+	layout->addWidget(m_remove);
 	setFocusProxy(m_combo);
 
 	fill(s_last);
+	updateButtons();
 	connect(other, &QPushButton::clicked, this, &PluginPicker::chooseFolder);
+	connect(m_remove, &QPushButton::clicked, this, &PluginPicker::removeFolder);
 	connect(m_combo, &QComboBox::currentIndexChanged, this, [this]() {
 		if (auto *folder = current())
 			s_last = folder->path;
+		updateButtons();
 		emit changed();
 	});
 }
@@ -76,6 +84,8 @@ void PluginPicker::fill(const String &selected)
 		if (!folder.in_place)
 		{
 			QString home = QDir::toNativeSeparators(QDir::homePath());
+			if (!folder.installed)
+				text = tr("%1 (not installed)").arg(text);
 			text += QStringLiteral("   —   %1").arg(path.startsWith(home) ? QLatin1Char('~') + path.mid(home.size()) : path);
 		}
 		m_combo->addItem(text);
@@ -118,7 +128,28 @@ void PluginPicker::chooseFolder()
 	}
 	if (auto *folder = current())
 		s_last = folder->path;
+	updateButtons();
 	emit changed();
+}
+
+void PluginPicker::removeFolder()
+{
+	auto *folder = current();
+	if (!folder || folder->in_place)
+		return;
+	m_sources.forget(folder->path);
+	// The installed copy of the plugin, if there is one, takes the place of its source.
+	fill(String());
+	s_last = current() ? current()->path : String();
+	updateButtons();
+	emit changed();
+}
+
+void PluginPicker::updateButtons()
+{
+	// Plugins that are edited where they are installed leave the list when they are uninstalled.
+	auto *folder = current();
+	m_remove->setVisible(folder && !folder->in_place);
 }
 
 } // namespace phonometrica

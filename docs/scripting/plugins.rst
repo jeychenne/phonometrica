@@ -68,7 +68,7 @@ its commands.
 Modification of the files
 ~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The command ``Tools > Plugins > Edit plugin files...`` displays the files of a plugin. Double-click a file to open it, or click on **New script...** to add a script. If the plugin is in another location, such as a clone of its GitHub repository, choose it once with **Other folder...**: it will then remain in the list.
+The command ``Tools > Plugins > Edit plugin files...`` displays the files of a plugin. Double-click a file to open it, or click on **New script...** to add a script. If the plugin is in another location, such as a clone of its GitHub repository, choose it once with **Other folder...**: it will then remain in the list, even if the plugin is not installed or if you uninstall it. To remove it from the list, click on **Remove from list**; its files are not deleted.
 
 The files are opened in a tab, but they are not added to your project. The button **Run** executes a script in the same way as the command of the plugin, with the variables of ``initialize.phon``.
 

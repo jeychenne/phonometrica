@@ -6564,7 +6564,11 @@ void MainWindow::onUninstallPlugin()
 		}
 		return result;
 	};
-	UninstallPluginDialog dialog(list, [this](Plugin *plugin) { uninstallPlugin(plugin); }, this);
+	auto source = [this](Plugin *plugin) {
+		auto folder = m_plugin_sources ? m_plugin_sources->source_folder(plugin->id()) : String();
+		return QString::fromUtf8(folder.data(), (int) folder.size());
+	};
+	UninstallPluginDialog dialog(list, [this](Plugin *plugin) { uninstallPlugin(plugin); }, source, this);
 	dialog.exec();
 }
 

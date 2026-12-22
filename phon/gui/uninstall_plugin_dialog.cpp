@@ -39,8 +39,8 @@ static QString qstr(const String &s)
 }
 
 UninstallPluginDialog::UninstallPluginDialog(std::function<std::vector<Plugin *>()> list, std::function<void(Plugin *)> uninstall,
-                                             QWidget *parent) :
-	QDialog(parent), m_list(std::move(list)), m_uninstall(std::move(uninstall))
+                                             std::function<QString(Plugin *)> source, QWidget *parent) :
+	QDialog(parent), m_list(std::move(list)), m_uninstall(std::move(uninstall)), m_source(std::move(source))
 {
 	setWindowTitle(tr("Uninstall plugins"));
 	resize(580, 380);
@@ -122,8 +122,13 @@ void UninstallPluginDialog::uninstallCurrent()
 
 	// The folder is deleted: it may contain files that the user wrote.
 	QMessageBox box(QMessageBox::Question, windowTitle(), tr("Uninstall \"%1\"?").arg(qstr(p->label())), QMessageBox::Cancel, this);
-	box.setInformativeText(tr("Its folder and all the files that it contains will be deleted:\n%1")
-		.arg(QDir::toNativeSeparators(qstr(p->path()))));
+	auto info = tr("Its folder and all the files that it contains will be deleted:\n%1").arg(QDir::toNativeSeparators(qstr(p->path())));
+	if (auto source = m_source(p); !source.isEmpty())
+	{
+		info += QStringLiteral("\n\n") + tr("The folder in which you develop this plugin is kept, and you can still edit its files:\n%1")
+			.arg(QDir::toNativeSeparators(source));
+	}
+	box.setInformativeText(info);
 	auto *yes = box.addButton(tr("Uninstall"), QMessageBox::DestructiveRole);
 	box.setDefaultButton(QMessageBox::Cancel);
 	box.exec();

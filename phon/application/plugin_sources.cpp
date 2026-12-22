@@ -85,7 +85,7 @@ std::vector<String> PluginSources::remembered() const
 PluginSources::Folder PluginSources::describe(const String &path, bool in_place) const
 {
 	auto base = to_string(canonical(path).filename());
-	Folder folder{path, base, base, in_place};
+	Folder folder{path, base, base, in_place, in_place};
 	try
 	{
 		auto manifest = Plugin::read_manifest(runtime, to_string(canonical(path)));
@@ -124,9 +124,12 @@ std::vector<PluginSources::Folder> PluginSources::folders() const
 	auto sources = result.size();
 	for (auto &folder : installed())
 	{
-		bool elsewhere = std::any_of(result.begin(), result.begin() + (intptr_t) sources, [&](const Folder &f) {
-			return Plugin::same_id(f.id, folder.id);
-		});
+		bool elsewhere = false;
+		for (size_t i = 0; i < sources; i++)
+		{
+			if (Plugin::same_id(result[i].id, folder.id))
+				result[i].installed = elsewhere = true;
+		}
 		if (!elsewhere)
 			result.push_back(folder);
 	}
@@ -161,6 +164,28 @@ void PluginSources::remember(const String &folder)
 	Settings::set_value(SETTING, std::move(paths));
 }
 
+void PluginSources::forget(const String &folder)
+{
+	auto path = canonical(folder);
+	Array<Variant> paths;
+	for (auto &other : remembered())
+	{
+		if (canonical(other) != path)
+			paths.append(Variant::make(other));
+	}
+	Settings::set_value(SETTING, std::move(paths));
+}
+
+String PluginSources::source_folder(const String &id) const
+{
+	for (auto &folder : folders())
+	{
+		if (!folder.in_place && Plugin::same_id(folder.id, id))
+			return folder.path;
+	}
+	return String();
+}
+
 PluginSources::Folder PluginSources::owner(const String &file) const
 {
 	auto path = canonical(file);
@@ -172,7 +197,7 @@ PluginSources::Folder PluginSources::owner(const String &file) const
 		if (!relative_to(path, canonical(folder.path)).empty())
 			return folder;
 	}
-	return Folder{String(), String(), String(), false};
+	return Folder{String(), String(), String(), false, false};
 }
 
 String PluginSources::source_of(const String &file) const

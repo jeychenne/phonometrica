@@ -30,6 +30,7 @@
 #include <phon/application/plugin_sources.hpp>
 
 class QComboBox;
+class QPushButton;
 
 namespace phonometrica {
 
@@ -55,11 +56,18 @@ private:
 
 	void chooseFolder();
 
+	// Remove the chosen folder from the list, without deleting it.
+	void removeFolder();
+
+	void updateButtons();
+
 	PluginSources &m_sources;
 
 	std::vector<PluginSources::Folder> m_folders;
 
 	QComboBox *m_combo = nullptr;
+
+	QPushButton *m_remove = nullptr;
 };
 
 } // namespace phonometrica
