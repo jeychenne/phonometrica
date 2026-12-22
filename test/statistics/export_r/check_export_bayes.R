@@ -137,31 +137,12 @@ for (p in c("rstan", "posterior", "jsonlite"))
 EXEMPT_SD <- list(bayes_negbin = "theta(NB)")
 
 # Checks expected to fail because of a gap of the engine, not of the export; they do not
-# fail the run. Evidence (2026-12-22): with a predictor far from zero in a random term
-# (year, near 1971), Phonometrica's posterior of the SDs of the term is too narrow (SD up
-# to 2 times too small; in m5, with ten SDs and correlations, two SDs are also too high);
-# Stan is right, as 80,000 draws and a refit on the centred year confirm. bayes_rs_crossed
-# is at the limit: it fails with 80,000 draws and may pass with 8,000.
-# Empty this list when the engine is fixed.
+# fail the run. A listed check that fails is printed as "known engine gap", one that passes
+# as "no longer failing". The list is empty: the 17 checks it held (posterior of the SDs of
+# a random term too narrow with a predictor far from zero, 2026-12-22) pass since the
+# engine fits such terms in the coordinates of the centered effects.
 KNOWN_GAPS <- read.table(header = TRUE, sep = ";", strip.white = TRUE, colClasses = "character", text = "
     export            ; model ; parameter         ; summary
-    bayes_rs_gaussian ; m1    ; sd(Intercept|g)   ; 97.5%
-    bayes_rs_gaussian ; m2    ; sd(Intercept|g)   ; 97.5%
-    bayes_rs_gaussian ; m3    ; sd(Intercept|g)   ; sd
-    bayes_rs_gaussian ; m3    ; sd(Intercept|g)   ; 2.5%
-    bayes_rs_gaussian ; m3    ; sd(Intercept|g)   ; 97.5%
-    bayes_rs_gaussian ; m3    ; sd(year|g)        ; 97.5%
-    bayes_rs_gaussian ; m4    ; sd(Intercept|g)   ; 97.5%
-    bayes_rs_gaussian ; m5    ; sd(Intercept|g)   ; 2.5%
-    bayes_rs_gaussian ; m5    ; sd(Intercept|g)   ; 97.5%
-    bayes_rs_gaussian ; m5    ; sd(c[lo]|g)       ; mean
-    bayes_rs_gaussian ; m5    ; sd(c[lo]|g)       ; 2.5%
-    bayes_rs_gaussian ; m5    ; sd(c[lo]|g)       ; 97.5%
-    bayes_rs_gaussian ; m5    ; sd(c[lo]:year|g)  ; mean
-    bayes_rs_gaussian ; m5    ; sd(c[lo]:year|g)  ; 2.5%
-    bayes_rs_student  ; m1    ; sd(Intercept|g)   ; 97.5%
-    bayes_rs_student  ; m1    ; sd(year|g)        ; 97.5%
-    bayes_rs_crossed  ; m1    ; sd(Intercept|g)   ; 97.5%
 ")
 
 # Sampling iterations per chain of single exports, where the 2,000 of fit_bayes.R are too

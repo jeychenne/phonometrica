@@ -126,15 +126,12 @@ Cases that are there on purpose, because nothing else would catch them:
   random intercept); `odd_names` (names that need backticks, with accents); `no_comparison`; `few`
   (6 speakers), the base of the mutations of T and of the LKJ prior. The predictors of the models
   without T are near zero: nothing centres them, and Stan mixes badly when they are far from zero.
-  With a predictor far from zero, Phonometrica's posterior of `sd(Intercept|g)` and `sd(year|g)` is too
-  narrow (its SD up to a factor of 2 too small, the bounds too tight), although the model does not depend
-  on the origin of the predictor and the same fit on a centred year agrees with Stan; with 10 variance and
-  correlation parameters, `sd(c[lo]|g)` and `sd(c[lo]:year|g)` are also overestimated. This is a gap of the
-  engine, not of the export. The checks of `gaussian`, `student` and `crossed` that fail for this reason
-  are listed in `KNOWN_GAPS` (`check_export_bayes.R`), by export, model, parameter and summary. A listed
-  check that fails is printed as "known engine gap" with its numbers; one that passes is printed as "no
-  longer failing, remove it from the list"; neither fails the run. `crossed` is at the limit: it passes
-  with the default 8,000 draws and fails with 80,000. The list must be emptied when the engine is fixed.
+  `KNOWN_GAPS` (`check_export_bayes.R`) lists checks that are expected to fail because of a gap of the
+  engine, not of the export, by export, model, parameter and summary: a listed check that fails is printed
+  as "known engine gap" with its numbers, one that passes as "no longer failing, remove it from the list",
+  and neither fails the run. The list is empty. It held 17 checks of `gaussian`, `student` and `crossed`
+  while the posterior of the SDs of a random term was too narrow with a predictor far from zero; they pass
+  since the engine fits such terms in the coordinates of the centered effects (2026-12-22).
   `gaussian` is sampled with 4,000 iterations per chain instead of 2,000 (`ITERATIONS` in
   `check_export_bayes.R`): its fourth model mixes slowly, and at 2,000 iterations R-hat is 1.0114 for two
   correlations, above the limit of 1.01 (1.0050 at 4,000). `PHON_STAN_ITER`, if set, overrides this setting.

@@ -213,65 +213,49 @@ start_section("PRIOR DEFAULTS: RANDOM SLOPES AT THE MEANS OF THE PREDICTORS")
 # The automatic priors of the SDs and the correlations of a random term with
 # numeric slopes are on the covariance of its effects with the predictors
 # centred at their means (D_c = T D T'). Two fits of the same data with the
-# predictor shifted then have the same exact posterior. They do not agree to
-# rounding: the posterior mode of the hyperparameters and the grid that
-# integrates over them are found in each model's own coordinates (log SDs and
-# the angles of its own correlation matrix), and neither is invariant under the
-# nonlinear map between the two. The farther the mean of a predictor is from 0
-# (in SDs of the predictor), the larger the gap; the tolerances below are about
-# twice the gaps measured when the test was written (in parentheses), with
-# those of the same fits under the priors on the raw covariance (fix batch 16).
+# predictor shifted then have the same exact posterior, and the same summaries:
+# the mode of the hyperparameters and the points that integrate over them are
+# found in the coordinates of D_c, whatever the origin of the predictor, and
+# carried back to D. The two fits differ by the rounding of the data and the
+# tolerance of the optimiser; the largest relative gaps measured are given for
+# each model. (Until 2026-12-22 both were found in the coordinates of D, a
+# thin ridge when the predictor is far from 0, where the scale of the points
+# was wrong: with x, a year of birth 114 SDs of x from 0, the mean of sd(x|g)
+# was 35% too high in the Gaussian model, its SD 52% too small in the binomial
+# one and 250 times too small in the Poisson one, whose log marginal
+# likelihood was 5.6 too low.)
 # x0 is x centred, xc = x - 1970 (mean 2.8, 0.16 SD of x).
-function pd_random_shift(tag as String, fa as String, fb as String, slopes as List, slope_hyper as List, rtol as Number, hyper_rtol as Number, marg_atol as Number)
-    var a = pd_fit(fa, "gaussian", Prior())
-    var b = pd_fit(fb, "gaussian", Prior())
+# same_hyper: the hyperparameters that do not depend on the origin (the SDs of
+# the slopes and the residual SD; the SD of the intercept is that at x = 0).
+function pd_random_shift(tag as String, family as String, fa as String, fb as String, slopes as List, same_hyper as List, rtol as Number, hyper_rtol as Number, marg_atol as Number)
+    var a = pd_fit(fa, family, Prior())
+    var b = pd_fit(fb, family, Prior())
     var ones = []
     for j in slopes do
         append(ones, 1.0)
     end
     pd_coefs(tag & ", shift", a, b, slopes, ones, rtol)
-    for k in slope_hyper do
-        pd_close(tag & ", shift: mean of " & a.hyper_names[k], a.hyper_posterior_mean[k], b.hyper_posterior_mean[k], hyper_rtol)
+    for k in same_hyper do
+        var nm = b.hyper_names[k]
+        pd_close(tag & ", shift: mean of " & nm, b.hyper_posterior_mean[k], a.hyper_posterior_mean[k], hyper_rtol)
+        pd_close(tag & ", shift: SD of " & nm, b.hyper_posterior_sd[k], a.hyper_posterior_sd[k], hyper_rtol)
+        pd_close(tag & ", shift: lower bound of " & nm, b.hyper_ci_lower[k], a.hyper_ci_lower[k], hyper_rtol)
+        pd_close(tag & ", shift: upper bound of " & nm, b.hyper_ci_upper[k], a.hyper_ci_upper[k], hyper_rtol)
     end
     pd_predict(tag & ", shift", a, b, rtol, 1e-9)
-    # Since fix batch 24 the log marginal likelihood is the integral that the
-    # sampling rule computes, not the Laplace value at the mode, and the two
-    # fits sample different points: their gap is then within the Monte Carlo
-    # error of the two (for (1 + x|g), measured 0.020 for SEs of 0.040 and
-    # 0.040; over 8 other seeds, gaps up to 0.097 with SEs up to 0.12, all
-    # within 2.3 combined SEs). Tolerance: 3 combined SEs, at least marg_atol.
-    var tol = marg_atol
-    var se2 = a.log_marginal_se * a.log_marginal_se + b.log_marginal_se * b.log_marginal_se
-    if se2 > 0 then
-        tol = max(marg_atol, 3 * sqrt(se2))
-    end
-    pd_marginal(tag & ", shift", a, b, 0, tol)
+    pd_marginal(tag & ", shift", a, b, 0, marg_atol)
 end
-# (1 + x|g), x0 against xc: sd(x|g) 0.84%, slope 0.11%, predictions and their
-# SE 0.09%, log marginal 0.007 (raw covariance: 1.4%, 0.13%, 0.41%, 0.025).
-# sd(x|g) is hyperparameter 2, sd(residual) 4.
-#
-# Since fix batch 21 the integration over these four (seven) hyperparameters
-# is by importance sampling (256 + 128 d points), and the two fits sample
-# different points: the means of the hyperparameters then differ by the
-# Monte Carlo error of each, which is larger than the gaps above for the SDs
-# of the slopes (8 speakers, a broad posterior). Measured over 21 seeds of
-# the rule (PHON_HYPER_SEED; the two fits with the same seed), the gap of
-# the mean of sd(x|g) is 5.0% at the median and 10.8% at most (3.5% with
-# the engine's seed), with 20 seeds giving 0.4142 and 0.4144 on average:
-# the gap is sampling error, not a difference between the posteriors.
-# Coefficients and predictions keep their tolerance (slope SD gap at most
-# 1.4%). Hyperparameter means: 0.12.
-pd_random_shift("(1 + x|g)", "y ~ x0 + (1 + x0|g)", "y ~ xc + (1 + xc|g)", [2], [2, 4], 0.02, 0.12, 0.015)
+# (1 + x|g): sd(x|g) is hyperparameter 2, sd(residual) 4. Hyperparameters
+# 3.3e-5 with xc and 2.1e-4 (the lower bound) with x, the rest below 1e-6.
+pd_random_shift("(1 + x|g)", "gaussian", "y ~ x0 + (1 + x0|g)", "y ~ xc + (1 + xc|g)", [2], [2, 4], 1e-4, 1e-3, 1e-3)
+pd_random_shift("(1 + x|g), year", "gaussian", "y ~ x0 + (1 + x0|g)", "y ~ x + (1 + x|g)", [2], [2, 4], 1e-4, 2e-3, 1e-3)
 # Two slopes (q = 3), (x0, zc) against (xc, z), z with mean 0.5 (1.7 SD of z):
-# sd(x|g) 4.7%, sd(z|g) 6.9%, slopes 3.6%, predictions 0.8%, log marginal 0.15
-# (raw covariance: 2.8%, 39%, 6.5%, 2.2%, 0.33). sd(x|g) 2, sd(z|g) 3,
-# sd(residual) 7. With the sampling rule of fix batch 21 (seven
-# hyperparameters, 1024 points), over 21 seeds: sd(x|g) 3.3% at the median
-# and 20.3% at most, sd(z|g) 7.2% and 15.6% (12.5% with the engine's
-# seed), slope SDs at most 5.0%; hyperparameter means 0.25, the rest as
-# before.
-pd_random_shift("(1 + x + z|g)", "y ~ x0 + zc + (1 + x0 + zc|g)", "y ~ xc + z + (1 + xc + z|g)", [2, 3], [2, 3, 7], 0.10, 0.25, 0.3)
+# sd(x|g) 2, sd(z|g) 3, sd(residual) 7. Hyperparameters 6.4e-5.
+pd_random_shift("(1 + x + z|g)", "gaussian", "y ~ x0 + zc + (1 + x0 + zc|g)", "y ~ xc + z + (1 + xc + z|g)", [2, 3], [2, 3, 7], 1e-4, 1e-3, 1e-3)
+# Other families. Binomial: 3.2e-3 (the bounds of sd(x|g)), slope 2.5e-5, log
+# marginal 6.6e-4. Poisson: 1.2e-4.
+pd_random_shift("binomial (1 + x|g), year", "binomial", "v ~ x0 + (1 + x0|g)", "v ~ x + (1 + x|g)", [2], [2], 1e-3, 0.02, 5e-3)
+pd_random_shift("Poisson (1 + x|g), year", "poisson", "cnt ~ x0 + (1 + x0|g)", "cnt ~ x + (1 + x|g)", [2], [2], 1e-3, 2e-3, 1e-3)
 
 # With x centred (to the rounding of the data file), T is the identity to
 # rounding: the fit is that of the priors on the raw covariance (set_lkj(p, 1)
@@ -287,14 +271,12 @@ var t2 = pd_fit("y ~ x0 + (1 + x0|g)", "gaussian", p_raw)
 pd_coefs("T = I to rounding", t1, t2, [1, 2], [1.0, 1.0], 2e-5)
 pd_hyper("T = I to rounding", t1, t2, [1.0, 1.0, 1.0, 1.0], 2e-5)
 pd_marginal("T = I to rounding", t1, t2, 0, 1e-4)
-# x as a year of birth (mean 1972, 116 SDs of x from 0): the gap is large
-# (recorded, not checked): sd(x|g) 0.59 against 0.37 with x0. With the priors
-# on the raw covariance (a variance or LKJ prior set by the user puts both
-# there), the same fit gives 0.014: the prior of the SD of the intercept at
-# x = 0 shrinks the slope SD to nothing.
+# x as a year of birth, with the priors on the raw covariance (a variance or
+# LKJ prior set by the user puts both there; recorded, not checked): sd(x|g)
+# is 0.016 against 0.39, since the prior of the SD of the intercept at x = 0
+# shrinks the slope SD to nothing.
 var t3 = pd_fit("y ~ x + (1 + x|g)", "gaussian", p_raw)
-var t4 = pd_fit("y ~ x + (1 + x|g)", "gaussian", Prior())
-record_note("sd(x|g) with x = year: " & to_string(t4.hyper_posterior_mean[2]) & " (centred covariance), " & to_string(t3.hyper_posterior_mean[2]) & " (raw covariance), " & to_string(t1.hyper_posterior_mean[2]) & " (x centred)")
+record_note("sd(x|g) with x = year: " & to_string(t3.hyper_posterior_mean[2]) & " (raw covariance), " & to_string(t1.hyper_posterior_mean[2]) & " (centred covariance)")
 end_section()
 
 

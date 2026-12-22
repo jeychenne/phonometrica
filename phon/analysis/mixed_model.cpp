@@ -10933,6 +10933,103 @@ static DiagNllBreakdown diag_eval_gaussian_breakdown(
 #endif  // PHON_INLA_BAYES_DIAG
 
 
+// The coordinates of a Bayesian fit whose random slopes have priors stated at
+// the means of the predictors (T of PriorSpec::random_centring).
+//
+// The log SDs and correlations of the covariance D of the effects of the
+// user's columns are a bad set of coordinates when zero is far from the values
+// of a predictor: the random intercept is the effect at zero, almost a
+// multiple of the slope, and the posterior is a thin ridge (for a year of
+// birth of mean 1973: ρ = −0.9999, two log SDs of posterior SD 0.15 whose
+// difference has one of 0.002). The errors of the finite differences of the
+// Hessian at the mode, whose steps are 1e-4 |θ_j|, are relative to the
+// curvature across the ridge (4e5) and exceed the curvature along it (14): the
+// scale of the integration rule along the ridge was a third of its value, and
+// the posterior SDs of the two SDs came out 19 % too small. With the origin
+// 5000 years earlier they were five times too small, and the mode search
+// stopped short of the mode.
+//
+// The whole fit (mode, Hessian, rule, WAIC and LOO) is therefore computed on
+// the columns Z̃ = Z T⁻¹, whose effects are ũ = T u: the same model (det T = 1),
+// with the hyperparameters of D_c = T D Tᵀ, on which the priors are stated and
+// which does not depend on the origin of a predictor. The covariances, the
+// conditional modes and the points of the rule are carried back to the user's
+// columns before they are reported or recorded. A term whose priors were set
+// by the user has no T, and is fitted on the columns as they are.
+struct CentredCoordinates
+{
+	bool active = false;                   // some term has T ≠ I
+	std::vector<Eigen::MatrixXd> T_inv;    // per term: u = T⁻¹ ũ (I where T = I)
+	std::vector<std::vector<double>> Z;    // per term: Z̃, row-major (empty where T = I)
+	PriorSpec priors;                      // the priors, stated on D_c
+
+	static CentredCoordinates make(const std::vector<GroupingInfo> &groups, const PriorSpec &user, intptr_t n)
+	{
+		using RowMatrix = Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>;
+		CentredCoordinates cc;
+		const size_t G = groups.size();
+		cc.T_inv.resize(G);
+		cc.Z.resize(G);
+		for (size_t g = 0; g < G; g++)
+		{
+			const intptr_t q = groups[g].nterms;
+			cc.T_inv[g] = Eigen::MatrixXd::Identity(q, q);
+			if (user.random_centring.size() != G || user.random_centring[g].size() != (size_t) (q * q)) continue;
+			cc.active = true;
+			cc.T_inv[g] = Eigen::Map<const RowMatrix>(user.random_centring[g].data(), q, q).partialPivLu().inverse();
+			cc.Z[g].resize((size_t) (n * q));
+			Eigen::Map<RowMatrix>(cc.Z[g].data(), n, q).noalias() =
+				Eigen::Map<const RowMatrix>(groups[g].Z_design.data(), n, q) * cc.T_inv[g];
+		}
+		if (cc.active)
+		{
+			cc.priors = user;
+			cc.priors.random_centring.clear();
+		}
+		return cc;
+	}
+
+	// The layout of the fit: `lay` with the columns Z̃.
+	void apply(GroupLayout &lay) const
+	{
+		for (size_t g = 0; g < Z.size(); g++)
+			if (!Z[g].empty()) lay.Z_data[g] = Z[g].data();
+	}
+
+	// The hyperparameters of the user's columns at a point of the fit. The
+	// Cholesky factor of T⁻¹ D_c T⁻ᵀ is taken from a QR decomposition of
+	// (T⁻¹ L_c)ᵀ, without forming that nearly singular matrix.
+	Eigen::VectorXd to_user(const Eigen::VectorXd &theta, const GroupLayout &lay) const
+	{
+		Eigen::VectorXd out = theta;
+		intptr_t pos = 0;
+		for (size_t g = 0; g < Z.size(); g++)
+		{
+			const intptr_t q = lay.q[g];
+			if (!Z[g].empty())
+			{
+				const Eigen::MatrixXd At = (T_inv[g] * unpack_cholesky(theta.data() + pos, q)).transpose();
+				Eigen::MatrixXd L = Eigen::HouseholderQR<Eigen::MatrixXd>(At).matrixQR()
+				                        .triangularView<Eigen::Upper>().toDenseMatrix().transpose();
+				for (intptr_t t = 0; t < q; t++)
+					if (L(t, t) < 0) L.col(t) = -L.col(t);
+				pack_chol_to_theta(L, out.data() + pos, q);
+			}
+			pos += n_chol_params(q);
+		}
+		return out;
+	}
+
+	std::vector<Eigen::VectorXd> to_user(const std::vector<Eigen::VectorXd> &thetas, const GroupLayout &lay) const
+	{
+		if (!active) return thetas;
+		std::vector<Eigen::VectorXd> out;
+		out.reserve(thetas.size());
+		for (const auto &th : thetas) out.push_back(to_user(th, lay));
+		return out;
+	}
+};
+
 // The mixture the coefficient table of a grid-integrated fit summarises
 // (audit A7-F9): one component per grid point, its weight, its mean (with
 // the SLA shift) and covariance, so that the post hoc functions and
@@ -10993,7 +11090,12 @@ struct HyperSummaryItem
 // lattice, each point spread over its cell, a normal kernel on the working
 // scale of SD step/√12 times the Laplace SD of the coordinate (the SD of θ_j
 // over a square of side `step` in z); sampling, the weighted points.
+// `thetas`: the points in the coordinates of the user's columns
+// (CentredCoordinates::to_user). They differ from the rule's only for a random
+// term with a slope, whose three hyperparameters or more give the sampling
+// rule, so that the axis and T of the other two rules are in both.
 static void write_rule_hyper_summaries(Model &model, const HyperRuleOutput &rule,
+                                       const std::vector<Eigen::VectorXd> &thetas,
                                        const std::vector<HyperSummaryItem> &items)
 {
 	const intptr_t nh = (intptr_t) items.size();
@@ -11042,7 +11144,7 @@ static void write_rule_hyper_summaries(Model &model, const HyperRuleOutput &rule
 		else
 		{
 			std::vector<double> wv((size_t) m);
-			for (intptr_t k = 0; k < m; k++) wv[k] = it.work(rule.theta[k]);
+			for (intptr_t k = 0; k < m; k++) wv[k] = it.work(thetas[(size_t) k]);
 			double h = 0;
 			if (rule.kind == 2 && it.coord >= 0) h = rule.step / std::sqrt(12.0) * rule.T.row(it.coord).norm();
 			if (h > 0)
@@ -11161,8 +11263,10 @@ static std::vector<HyperSummaryItem> mixed_hyper_items(const Model &model, const
 // Σ_k w_k m_k, covariance Σ_k w_k [S_k + (m_k − m)(m_k − m)'], interval,
 // median and pd from the CDF of the mixture. m_k = β̂(θ_k) + δ_k, the
 // conditional mode with its simplified-Laplace shift. On entry model.beta
-// is the conditional mode at θ* (the posterior mode reported).
-static void write_mixture_coefficients(Model &model, const HyperRuleOutput &rule, const GroupLayout &lay,
+// is the conditional mode at θ* (the posterior mode reported). `thetas`: see
+// write_rule_hyper_summaries.
+static void write_mixture_coefficients(Model &model, const HyperRuleOutput &rule,
+                                       const std::vector<Eigen::VectorXd> &thetas, const GroupLayout &lay,
                                        intptr_t n_chol, intptr_t p)
 {
 	const intptr_t m = (intptr_t) rule.theta.size();
@@ -11231,7 +11335,7 @@ static void write_mixture_coefficients(Model &model, const HyperRuleOutput &rule
 	}
 	for (intptr_t i = 0; i < p; i++)
 		for (intptr_t j = 0; j < p; j++) model.vcov(i, j) = mix_var(i, j);
-	record_grid_mixture(model, w, means, rule.res, rule.theta, lay, n_chol, m, p);
+	record_grid_mixture(model, w, means, rule.res, thetas, lay, n_chol, m, p);
 }
 
 // PHON_DIAG_GRID (any value but empty or 0): what the rule did, on stderr.
@@ -11298,7 +11402,6 @@ static void report_hyper_rule(Model &model, const HyperRuleOutput &rule)
 			std::fprintf(stderr, "%-34s %10.5g %10.5g %10.5g %10.5g\n", model.hyper_names[c].data(),
 			             model.hyper_posterior_mean[c], model.hyper_posterior_sd[c], model.hyper_ci_lower[c],
 			             model.hyper_ci_upper[c]);
-		for (intptr_t j = 0; j < model.posterior_mean.size(); j++) std::fprintf(stderr, "TMPCOEF %ld %.8g %.8g %.8g %.8g\n", (long) j, model.posterior_mean[j], model.posterior_sd[j], model.ci_lower[j], model.ci_upper[j]); // TMPDUMP
 		std::fprintf(stderr, "=== end PHON_DIAG_GRID ===\n\n");
 	}
 }
@@ -11357,7 +11460,8 @@ static void inla_grid_integrate_gaussian(
 	intptr_t n, intptr_t p, intptr_t n_chol,
 	const PriorSpec *priors,
 	[[maybe_unused]] const Array<String> *coef_names,
-	const Eigen::VectorXd *off_ptr = nullptr)
+	const Eigen::VectorXd *off_ptr = nullptr,
+	const CentredCoordinates *coords = nullptr)   // of θ and lay; null: those of the user's columns
 {
 	const intptr_t d = theta_star.size();
 
@@ -11418,8 +11522,9 @@ static void inla_grid_integrate_gaussian(
 	HyperRuleOutput rule = inla_hyper_rule(ev, theta_star, T, nullptr, p);
 
 	// ── 3. Summaries ─────────────────────────────────────────────
-	write_mixture_coefficients(model, rule, lay, n_chol, p);
-	write_rule_hyper_summaries(model, rule, mixed_hyper_items(model, lay, n_chol, String("gaussian")));
+	const std::vector<Eigen::VectorXd> thetas = coords ? coords->to_user(rule.theta, lay) : rule.theta;
+	write_mixture_coefficients(model, rule, thetas, lay, n_chol, p);
+	write_rule_hyper_summaries(model, rule, thetas, mixed_hyper_items(model, lay, n_chol, String("gaussian")));
 	report_hyper_rule(model, rule);
 
 	// ── 4. Log marginal likelihood ───────────────────────────────
@@ -11620,7 +11725,8 @@ static bool inla_grid_integrate_pirls(
 	const Array<String> *coef_names,
 	const Eigen::VectorXd *off_ptr = nullptr,
 	const Eigen::VectorXd &u_warm_init = Eigen::VectorXd(),
-	const Eigen::MatrixXd *H_given = nullptr)
+	const Eigen::MatrixXd *H_given = nullptr,
+	const CentredCoordinates *coords = nullptr)   // of θ and lay; null: those of the user's columns
 {
 	const intptr_t d = theta_star.size();  // n_chol + n_disp
 
@@ -11757,8 +11863,9 @@ static bool inla_grid_integrate_pirls(
 	}
 
 	// ── 4. Summaries ─────────────────────────────────────────────
-	write_mixture_coefficients(model, rule, lay, n_chol, p);
-	write_rule_hyper_summaries(model, rule, mixed_hyper_items(model, lay, n_chol, fam.name));
+	const std::vector<Eigen::VectorXd> thetas = coords ? coords->to_user(rule.theta, lay) : rule.theta;
+	write_mixture_coefficients(model, rule, thetas, lay, n_chol, p);
+	write_rule_hyper_summaries(model, rule, thetas, mixed_hyper_items(model, lay, n_chol, fam.name));
 	report_hyper_rule(model, rule);
 
 	// ── 5. Log marginal likelihood ───────────────────────────────
@@ -12566,6 +12673,8 @@ struct ModeFit
 	Eigen::VectorXd beta_hat;    // the coefficients at the mode
 	Eigen::VectorXd u;           // the random effects at the mode
 	intptr_t n_chol = 0;         // number of covariance parameters in theta
+	// Bayesian fits: the coordinates of theta and u.
+	CentredCoordinates coords;
 };
 
 static ModeFit mixed_model_mode(const Array<double> &y, const Array<double> &X,
@@ -12725,18 +12834,28 @@ static ModeFit mixed_model_mode(const Array<double> &y, const Array<double> &X,
 	// effects of each term: the likelihood, its Laplace approximation, β̂ and
 	// the covariance of β̂ are unchanged, and the covariance matrix and the
 	// conditional modes are carried back, D = T D̃ Tᵀ and u = T ũ, before
-	// they are reported. Bayesian fits are not transformed: their priors are
-	// stated on the covariance parameters of the user's columns, and only the
-	// pure rescaling of the optimiser's coordinates, which leaves the
-	// posterior unchanged, applies to them.
+	// they are reported. Bayesian fits are centred only, by the T of
+	// their priors (CentredCoordinates); from here on `priors` are those
+	// stated for the coordinates of the fit.
 	std::vector<Eigen::MatrixXd> re_T(G);       // u = T ũ, per group
 	std::vector<bool> re_centred(G, false);     // the intercept was moved to the mean of the slopes
 	std::vector<std::vector<double>> z_fit(G);  // transformed Z_design, row-major
+	CentredCoordinates coords;
+	if (priors)
+	{
+		coords = CentredCoordinates::make(groups, *priors, n);
+		coords.apply(lay);
+		if (coords.active) priors = &coords.priors;
+	}
 	for (intptr_t g = 0; g < G; g++)
 	{
 		const intptr_t q = lay.q[g];
 		re_T[g] = Eigen::MatrixXd::Identity(q, q);
-		if (priors) continue;
+		if (priors)
+		{
+			re_T[g] = coords.T_inv[g];
+			continue;
+		}
 		bool centred = false;
 		working_columns(groups[g].Z_design, n, q, re_T[g], z_fit[g], centred);
 		re_centred[g] = centred;
@@ -13248,8 +13367,11 @@ static ModeFit mixed_model_mode(const Array<double> &y, const Array<double> &X,
 				// D̃ = T⁻¹ D T⁻ᵀ.
 				if (!re_T[g].isIdentity())
 				{
-					Eigen::MatrixXd Ti = re_T[g].triangularView<Eigen::Upper>().solve(
-						Eigen::MatrixXd::Identity(qg, qg));
+					// (Triangular but for the order of the terms in a Bayesian fit.)
+					const Eigen::MatrixXd Iq = Eigen::MatrixXd::Identity(qg, qg);
+					Eigen::MatrixXd Ti = re_T[g].isUpperTriangular()
+					                     ? Eigen::MatrixXd(re_T[g].triangularView<Eigen::Upper>().solve(Iq))
+					                     : Eigen::MatrixXd(re_T[g].partialPivLu().solve(Iq));
 					Eigen::MatrixXd Dt = Ti * L_phys * L_phys.transpose() * Ti.transpose();
 					Eigen::LLT<Eigen::MatrixXd> llt_t(Dt);
 					if (llt_t.info() == Eigen::Success) L_phys = llt_t.matrixL();
@@ -15070,6 +15192,7 @@ static ModeFit mixed_model_mode(const Array<double> &y, const Array<double> &X,
 	fit.beta_hat = std::move(beta_hat);
 	fit.u = std::move(final_inner.u);
 	fit.n_chol = saved_n_chol;
+	fit.coords = std::move(coords);
 	return fit;
 }
 
@@ -15094,9 +15217,8 @@ static void mixed_model_posterior(ModeFit &fit, const Array<double> &y, const Ar
 
 	if (priors)
 	{
-		// The data as the fit saw them: a Bayesian fit works on the columns
-		// of the random effects as they are given (see mixed_model_mode), so
-		// the layout built from `groups` is the one of the fit.
+		// The data as the fit saw them: the columns of the random effects
+		// centred as in mixed_model_mode (CentredCoordinates).
 		const intptr_t n = y.size();
 		const intptr_t p = X.ncol();
 		const bool is_gaussian = (fam.name == "gaussian");
@@ -15107,7 +15229,9 @@ static void mixed_model_posterior(ModeFit &fit, const Array<double> &y, const Ar
 				Eigen::Map<const Eigen::VectorXd>(offset.data(), n));
 			off_ptr = off_storage.get();
 		}
-		const GroupLayout lay = GroupLayout::build(groups);
+		GroupLayout lay = GroupLayout::build(groups);
+		fit.coords.apply(lay);
+		const CentredCoordinates *coords = fit.coords.active ? &fit.coords : nullptr;
 		const intptr_t G = lay.G;
 		Eigen::Map<Matrix<double>> Xm(const_cast<double *>(X.data()), n, p);
 		Eigen::Map<ColVector<double>> ym(const_cast<double *>(y.data()), n);
@@ -15117,7 +15241,8 @@ static void mixed_model_posterior(ModeFit &fit, const Array<double> &y, const Ar
 		const intptr_t saved_n_chol = fit.n_chol;
 
 		model.estimation = Estimation::Bayesian;
-		model.priors = *priors;
+		model.priors = *priors;          // as the user or the defaults state them
+		if (coords) priors = &coords->priors;
 
 		if (is_gaussian && saved_theta.size() > 0 && G > 0)
 		{
@@ -15125,7 +15250,7 @@ static void mixed_model_posterior(ModeFit &fit, const Array<double> &y, const Ar
 			                                 saved_n_chol, priors, coef_names, off_ptr};
 			inla_grid_integrate_gaussian(model, gauss_obj, saved_theta,
 			                              Xm, ym, lay, n, p, saved_n_chol,
-			                              priors, coef_names, off_ptr);
+			                              priors, coef_names, off_ptr, coords);
 		}
 		else if (!is_gaussian && saved_theta.size() > 0 && G > 0)
 		{
@@ -15143,7 +15268,7 @@ static void mixed_model_posterior(ModeFit &fit, const Array<double> &y, const Ar
 			inla_grid_integrate_pirls(model, pirls_obj, saved_theta,
 			                           fam, Xm, ym, lay, n, p, saved_n_chol,
 			                           saved_beta_init, priors, coef_names, off_ptr,
-			                           fit.u);
+			                           fit.u, nullptr, coords);
 
 			// Separation by the fixed effects (audit A5b-F6): if a direction b
 			// of the coefficients separates the data (x_i'b ≥ 0 where y = 1,

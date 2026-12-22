@@ -248,6 +248,10 @@ sampling error: a few percent for the standard deviations of the coefficients, a
 limits of the intervals of the hyperparameters. The number of points and the effective sample size are displayed below the
 hyperparameters. A warning is displayed if the latter is below 15% of the number of points.
 
+For a random term with numeric slopes and default priors, the posterior mode and the points are determined for the covariance of the
+random effects at the means of the predictors, on which these priors are placed. Each point is then converted to the scale of the
+predictors in the data. The estimation therefore does not depend on the origin of a predictor, such as a year of birth.
+
 **Models without hyperparameters** (binomial and Poisson models without random effects) are approximated at the mode of the posterior
 (Tierney & Kadane, 1986), and the standard deviations, the intervals and pd are then corrected by importance sampling.
 

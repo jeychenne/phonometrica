@@ -123,8 +123,9 @@ i.e. −1.39. In a binomial GAM, the prior of the smooths is always :math:`\math
 In a Student *t* model, the residual parameter is the scale :math:`\sigma`, which is smaller than the standard deviation of the
 residuals.
 
-If the model contains a random slope for a numeric predictor, such as a year of birth, whose values are far from zero, center this
-predictor. The approximation is more accurate in this case.
+If you set the priors of the random effects yourself and the model contains a random slope for a numeric predictor whose values are far
+from zero, such as a year of birth, center this predictor. The approximation is more accurate in this case. With the default priors,
+centering is not necessary.
 
 Choice of other priors
 ~~~~~~~~~~~~~~~~~~~~~~
