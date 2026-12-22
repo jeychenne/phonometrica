@@ -52,6 +52,9 @@ static std::vector<std::pair<const char*, std::vector<QString>>> function_declar
 	{ "receive",  {
 		"receive(channel as Channel)\nReceives the next value from the channel, blocking until one is available."
 	}},
+	{ "wait",  {
+		"wait(thread as Thread)\nWaits until a thread started with `spawn` has ended, and returns the result of its function. Raises an error if the thread ended with one."
+	}},
 	{ "parallel_map",  {
 		"parallel_map(items as List, fn as Function)\nApplies `fn` to each element of `items` in parallel and returns the list of results."
 	}},
@@ -136,6 +139,9 @@ static std::vector<std::pair<const char*, std::vector<QString>>> function_declar
 	}},
 
 	// ── Array creation & inspection ─────────────────────────────
+	{ "Array",  {
+		"Array(list as List)\nCreates an array from a list of numbers (`null` gives a missing value), or from a list of rows."
+	}},
 	{ "zeros",  {
 		"zeros(n as Integer)\nCreates a one-dimensional array of size `n` filled with zeros.\002",
 		"zeros(nrow as Integer, ncol as Integer)\nCreates a two-dimensional array of size `nrow` x `ncol` filled with zeros.\001"

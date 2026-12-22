@@ -43,7 +43,7 @@ enum class NodeKind
 	StatementList, Declaration, Assignment, ExpressionStatement, IfStatement,
 	WhileStatement, RepeatStatement, ForNumeric, ForEach, LoopControl,
 	ReturnStatement, Parameter, ClassDeclaration, FieldDeclaration,
-	TryStatement, CatchClause, ThrowStatement, SpawnStatement, ImportStatement,
+	TryStatement, CatchClause, ThrowStatement, SpawnExpression, ImportStatement,
 	DebugStatement, OptionStatement
 };
 
@@ -562,12 +562,13 @@ struct ThrowStatement final : Ast
 	AutoAst expr;
 };
 
-// `spawn call(args...)` — run a call in a fresh thread/heap (§12). `call` is a
-// CallExpression.
-struct SpawnStatement final : Ast
+// `spawn call(args...)`: run a call in a fresh thread/heap (§12). `call` is a
+// CallExpression. The value is the handle of the thread, for `wait`. As a statement, the
+// node stands by itself, without an ExpressionStatement, and the handle is discarded.
+struct SpawnExpression final : Ast
 {
-	SpawnStatement(int line, int col, AutoAst call) : Ast(KIND, line, col), call(std::move(call)) {}
-	PHON_AST_NODE(SpawnStatement, SpawnStatement)
+	SpawnExpression(int line, int col, AutoAst call) : Ast(KIND, line, col), call(std::move(call)) {}
+	PHON_AST_NODE(SpawnExpression, SpawnExpression)
 	AutoAst call;
 };
 
@@ -673,7 +674,7 @@ public:
 	virtual void visit_try_statement(TryStatement *node) = 0;
 	virtual void visit_catch_clause(CatchClause *node) = 0;
 	virtual void visit_throw_statement(ThrowStatement *node) = 0;
-	virtual void visit_spawn_statement(SpawnStatement *node) = 0;
+	virtual void visit_spawn_expression(SpawnExpression *node) = 0;
 	virtual void visit_import_statement(ImportStatement *node) = 0;
 	virtual void visit_debug_statement(DebugStatement *node) = 0;
 	virtual void visit_option_statement(OptionStatement *node) = 0;

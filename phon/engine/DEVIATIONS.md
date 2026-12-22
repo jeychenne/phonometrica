@@ -2944,7 +2944,7 @@ Types stay optional, and exist only where they are always enforced. This superse
 parameter refuses `null`.
 
 1. **`null` fits every declared type** of a script function: parameters, options, fields and results. With several
-   versions, the other arguments select the version, then a version whose parameter has no type (or `Object`) is
+   versions, the other arguments select the version, then a version whose parameter is a `Null`, or else has no type, is
    preferred, and the call is ambiguous otherwise (`null_resolve` in `object/generic.cpp`, tried only if an argument is
    null). `this` is never null. A native function still refuses `null` for a typed parameter, since its C++ code expects
    a value; the error names the argument.
@@ -2969,3 +2969,24 @@ Decisions made at the same time:
 10. A missing value is always displayed as `nan`: `0 / 0` gave `-nan` on Linux.
 
 Tests: `test_type_contracts.phon`, `test_classes.phon`, `test_refs.phon`, `test_functions.phon`, `test_stdlib.phon`, `test_parser.cpp`.
+
+## Threads and arrays (2026-12-22)
+
+This supersedes items 13 and 15 of M7, stage 5, for the handle and the errors of a thread.
+
+1. **`spawn` is an expression**, whose value is a `Thread` (now a builtin class name, like `Channel`). As a statement, it
+   still gives nothing. `wait(t)` returns a copy of the result, made on the worker before its heap is destroyed, or
+   raises the error; it can be called again. A result that cannot be sent is an error of `wait` only.
+2. **Workers never call the output hooks**, which belong to the thread of the session. `print` in a worker used to
+   write to stdout, and an uncaught error to stderr when the handle was destroyed. A worker now posts its text to the
+   isolate that started it (`Isolate::post_output`), which writes it at a safepoint, while it waits for a thread, or at
+   the end of the run (`service_threads`). The bit `POLL_THREADS` of the poll word makes this free for a script
+   without threads. `Runtime::set_thread_hook` tells an idle host that something was posted.
+3. **An uncaught error is displayed once nobody can wait for it**: the script does not hold the handle, or the run is
+   over, or the script is blocked while no other thread is running.
+4. **`receive`, `send` and `wait` no longer block the session**: every 20 ms, they run the yield hook, honor an
+   interrupt and display the messages of the threads (`Isolate::idle`).
+5. **`Array(list)`** makes an array from a list of numbers or of rows (`null` gives NaN), and a `for` loop goes through an
+   array in one dimension.
+
+Tests: `test_spawn.phon`, `test_array.phon`, `test_concurrency.cpp`, `tools/test_console_threads.cpp`.

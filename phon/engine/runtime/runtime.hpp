@@ -271,6 +271,14 @@ public:
 	void set_error_output_hook(std::function<void(std::string_view)> hook);
 	void set_clear_output_hook(std::function<void()> hook);
 
+	// Threads started by scripts (`spawn`) never call the output hooks: their output and
+	// their errors are written by the thread of this session, at the next safepoint or at the
+	// end of the run. If a thread outlives the script, `hook` tells the host that there is
+	// something to write. It is called on another thread, and must only arrange for the
+	// host to call service_threads() on the thread of this session (a queued event).
+	void set_thread_hook(std::function<void()> hook);
+	void service_threads();
+
 	// Read back the currently installed hooks (null when the default sink is active),
 	// so an embedder can swap sinks temporarily and restore them (the GUI's script
 	// view redirects print/clear to its output panel for the duration of a run).

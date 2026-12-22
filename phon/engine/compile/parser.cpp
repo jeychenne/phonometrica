@@ -316,7 +316,7 @@ AutoAst Parser::parse_statement()
 	case Lexeme::Throw:
 		return parse_throw_statement();
 	case Lexeme::Spawn:
-		return parse_spawn_statement();
+		return parse_spawn();
 	case Lexeme::Import:
 		return parse_import_statement();
 	default:
@@ -743,14 +743,14 @@ AutoAst Parser::parse_throw_statement()
 	return make<ThrowStatement>(line, col, std::move(expr));
 }
 
-AutoAst Parser::parse_spawn_statement()
+AutoAst Parser::parse_spawn()
 {
 	int line = m_tok.line, col = m_tok.column;
 	advance(); // 'spawn'
-	AutoAst call = parse_expression();
+	AutoAst call = parse_postfix();
 	if (call->kind != NodeKind::CallExpression)
 		error_at(m_tok, "'spawn' must be followed by a function call");
-	return make<SpawnStatement>(line, col, std::move(call));
+	return make<SpawnExpression>(line, col, std::move(call));
 }
 
 AutoAst Parser::parse_import_statement()
@@ -1152,6 +1152,8 @@ AutoAst Parser::parse_primary()
 	int line = m_tok.line, col = m_tok.column;
 	switch (m_tok.id)
 	{
+	case Lexeme::Spawn:
+		return parse_spawn();
 	case Lexeme::Integer:
 	{
 		std::string digits = strip_underscores(m_tok.spelling.view());

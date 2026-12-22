@@ -77,3 +77,43 @@ catch e
     rejected = true
 end
 assert(rejected, "a reference-type instance cannot be sent to a worker")
+
+# --- the handle of a thread --------------------------------------------------------------------------------------
+
+function power(x, n as Integer)
+    if n < 0 then
+        throw Error("negative exponent")
+    end
+    return {"x": x, "result": x ^ n}
+end
+
+var tasks = [spawn power(x, 2) for x in [1, 2, 3]]
+assert([wait(t).result for t in tasks] == [1, 4, 9], "wait returns the result of the function")
+assert(wait(tasks[3]).x == 3, "wait can be called again")
+assert(tasks[1] is Thread and not (1 is Thread), "Thread is a type")
+
+function wait_error(t) as String
+    try
+        wait(t)
+    catch e
+        return e.message
+    end
+    return ""
+end
+var failed = spawn power(2, -1)
+assert(wait_error(failed) == "negative exponent", "wait raises the error of the thread")
+assert(wait_error(failed) == "negative exponent", "... each time")
+assert(contains(wait_error(12), "'wait' expects a Thread"), "wait needs a thread")
+
+function make_widget()
+    return Widget()
+end
+assert(contains(wait_error(spawn make_widget()), "cannot be sent"), "a result that cannot be sent")
+spawn make_widget()
+
+function start_tasks()
+    var first = spawn power(3, 3)
+    var second = spawn power(wait(first).result, 2)
+    return wait(second).result
+end
+assert(wait(spawn start_tasks()) == 729, "a thread started by a thread")

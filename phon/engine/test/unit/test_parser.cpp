@@ -453,8 +453,10 @@ TEST_CASE("parser: try / catch / finally, throw, spawn, import")
 
 	auto m2 = parse("throw MyError(\"boom\")");
 	CHECK(stmt(m2, 0)->is<ThrowStatement>());
+	auto m0 = parse("var t = spawn worker(jobs, out)");
+	CHECK(stmt(m0, 0)->as<Declaration>()->init->is<SpawnExpression>());
 	auto m3 = parse("spawn worker(jobs, out)");
-	CHECK(stmt(m3, 0)->as<SpawnStatement>()->call->is<CallExpression>());
+	CHECK(stmt(m3, 0)->as<SpawnExpression>()->call->is<CallExpression>());
 	auto m4 = parse("import textgrid");
 	auto *imp = stmt(m4, 0)->as<ImportStatement>();
 	REQUIRE(imp->clauses.size() == 1);

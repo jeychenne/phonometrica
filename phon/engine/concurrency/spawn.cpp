@@ -9,12 +9,15 @@
 #include <phon/engine/object/generic.hpp> // dispatch_enter_thread/exit (memo concurrency guard)
 #include <phon/engine/core/cycle_collector.hpp>
 #include <phon/engine/object/class.hpp>
+#include <phon/engine/types/atom.hpp>
 #include <phon/engine/types/string.hpp>
 #include <phon/engine/vm/function.hpp>
 #include <phon/engine/vm/interpreter.hpp>
 #include <phon/engine/vm/isolate.hpp>
 
-#include <cstdio>
+#include <chrono>
+#include <condition_variable>
+#include <mutex>
 #include <string>
 #include <thread>
 
@@ -22,9 +25,9 @@ namespace phonometrica {
 
 namespace {
 
-// The worker thread and its result. `callee`/`error_msg`/`errored` are written by the
-// worker before it exits and read by the joiner after join(), which provides the
-// happens-before edge — no atomics needed. `callee` carries a +1 taken on the spawner and
+// The worker thread and its result. `result`, `errored` and the texts are written by the
+// worker before it sets `done`, and read by the spawner once it has seen `done` or joined,
+// which provides the happens-before edge. `callee` carries a +1 taken on the spawner and
 // released here at finalize (also on the spawner), so the closure is never refcounted
 // across threads; the worker only *reads* it.
 struct ThreadState
@@ -33,9 +36,17 @@ struct ThreadState
 	Value callee = Value::make_null();
 	Vector<Variant> slots; // the worker's copy of the module values, until it takes it
 	std::shared_ptr<const ThreadModuleInfo> module;
-	bool joined = false;
+	Isolate *parent = nullptr; // joins the thread before it is destroyed
+	Value result = Value::make_null(); // a copy that belongs to the spawner (+1)
+	std::string result_type; // the type of a result that cannot be sent
 	bool errored = false;
+	bool seen = false; // the error was raised by `wait`, or displayed (spawner only)
 	std::string error_msg;
+	int error_line = 0;
+
+	std::mutex mtx;
+	std::condition_variable ended;
+	bool done = false; // under `mtx`
 };
 
 struct ThreadCell
@@ -58,15 +69,13 @@ bool is_thread_handle(Value v) noexcept
 
 void thread_finalize(Cell *c)
 {
+	// The Isolate holds a reference until the thread has ended and its error is displayed
+	// (service_threads), so this does not block.
 	ThreadState *st = state_of(c);
-	// Structured concurrency: block until the worker finishes if nobody waited on it.
 	if (st->thr.joinable())
 		st->thr.join();
-	// A worker that died with an uncaught error and was never wait()ed on would otherwise
-	// fail silently; surface it on stderr so the failure is at least visible. (Once the
-	// handle reaches scripts via an expression-form spawn, wait() re-raises it instead.)
-	if (st->errored && !st->joined)
-		std::fprintf(stderr, "[spawn] uncaught error in worker: %s\n", st->error_msg.c_str());
+	if (st->result.is_cell())
+		release(st->result.as_cell());
 	// Release the +1 on the callee (taken on the spawner in vm_spawn); this runs on the
 	// spawner too — the handle is confined to it — so the closure's refcount stays
 	// single-threaded.
@@ -77,9 +86,10 @@ void thread_finalize(Cell *c)
 
 // The worker thread's entry: a fresh Isolate runs `callee`(args) to completion. `args`
 // are the transferred copies (each +1), owned and released here.
-void worker_main(Value callee, Value *args, int nargs, ThreadState *st)
+void run_worker(Value callee, Value *args, int nargs, ThreadState *st)
 {
 	Isolate iso;
+	iso.forward_output_to(*st->parent);
 	set_current_isolate(&iso);
 	set_current_collector(&iso.collector());
 	// Mark dispatch as multi-threaded for this worker's lifetime, so the shared per-
@@ -89,6 +99,9 @@ void worker_main(Value callee, Value *args, int nargs, ThreadState *st)
 	try
 	{
 		Value r = run_callable(iso, callee, args, nargs);
+		// Only `wait` reads the result: one that cannot be sent is not an error by itself.
+		if (const Class *k = try_transfer_across_threads(iso, r, st->result))
+			st->result_type = k->name;
 		if (r.is_cell())
 			release(r.as_cell());
 	}
@@ -96,6 +109,7 @@ void worker_main(Value callee, Value *args, int nargs, ThreadState *st)
 	{
 		st->errored = true;
 		st->error_msg.assign(e.message.data(), static_cast<size_t>(e.message.size()));
+		st->error_line = e.line;
 		if (e.error.is_cell())
 			release(e.error.as_cell());
 		iso.unwind_on_error();
@@ -115,16 +129,27 @@ void worker_main(Value callee, Value *args, int nargs, ThreadState *st)
 	// iso destructs here: releases its own heap, joins any threads *it* spawned.
 }
 
+void worker_main(Value callee, Value *args, int nargs, ThreadState *st)
+{
+	run_worker(callee, args, nargs, st);
+	{
+		std::lock_guard<std::mutex> lock(st->mtx);
+		st->done = true;
+		st->ended.notify_all();
+	}
+	st->parent->post_thread_end();
+}
+
 } // namespace
 
 void register_thread_class()
 {
 	if (g_thread)
 		return;
-	// Not CLASS_BUILTIN (invisible to the name resolver; created only by SPAWN, never
-	// `Thread(...)`). Acyclic: a handle is confined to the spawner and holds no script
-	// values, so it never joins a reference cycle.
-	g_thread = add_class("Thread", get_class(CID_OBJECT), CLASS_REF | CLASS_ACYCLIC);
+	// CLASS_BUILTIN, so that `x is Thread` and `x as Thread` work; without a factory, only
+	// `spawn` makes one. Acyclic: a handle is confined to the spawner, and its result is a
+	// transferred copy, made of values.
+	g_thread = add_class("Thread", get_class(CID_OBJECT), CLASS_BUILTIN | CLASS_REF | CLASS_ACYCLIC);
 	g_thread->finalize = &thread_finalize;
 }
 
@@ -134,16 +159,61 @@ Value builtin_wait(Isolate &iso, NativeCell *, Value *args, int argc)
 {
 	(void) argc;
 	if (!is_thread_handle(args[0]))
-		iso.raise(String("[Type error] 'wait' expects a thread handle"), 0);
+		iso.raise(String("[Type error] 'wait' expects a Thread, the value of 'spawn'"), 0);
 	ThreadState *st = state_of(args[0].as_cell());
-	if (!st->joined)
+	for (;;)
 	{
-		st->thr.join();
-		st->joined = true;
+		{
+			std::unique_lock<std::mutex> lock(st->mtx);
+			if (st->ended.wait_for(lock, std::chrono::milliseconds(20), [st] { return st->done; }))
+				break;
+		}
+		iso.idle();
 	}
+	iso.service_posts(); // the thread's output comes before that of the lines that follow
 	if (st->errored)
-		iso.raise(String(st->error_msg), 0); // re-raise the worker's error on the waiter
-	return Value::make_null();
+	{
+		st->seen = true;
+		iso.raise(String(st->error_msg), 0); // on the waiter
+	}
+	if (!st->result_type.empty())
+		iso.raise(String("[Type error] the result of the function is of type '") + String(st->result_type).view() +
+		              "', which cannot be sent from a thread to another",
+		          0);
+	if (st->result.is_cell())
+		retain(st->result.as_cell());
+	return st->result;
+}
+
+bool vm_thread_finished(Cell *handle) noexcept
+{
+	ThreadState *st = state_of(handle);
+	std::lock_guard<std::mutex> lock(st->mtx);
+	return st->done;
+}
+
+void vm_thread_join(Cell *handle)
+{
+	ThreadState *st = state_of(handle);
+	if (st->thr.joinable())
+		st->thr.join();
+}
+
+bool vm_thread_error(Cell *handle, bool take, std::string &text)
+{
+	ThreadState *st = state_of(handle); // it has ended
+	if (!st->errored || st->seen)
+		return false;
+	if (take)
+	{
+		st->seen = true;
+		text = "Error in a thread";
+		if (is_closure(st->callee))
+			if (Symbol name = reinterpret_cast<ClosureCell *>(st->callee.as_cell())->proto->name; name != NO_SYMBOL)
+				text += " (function '" + std::string(symbol_name(name)) + "', line " + std::to_string(st->error_line) + ")";
+		text += ": " + st->error_msg + "\n";
+	}
+	return true;
 }
 
 Cell *vm_spawn(Isolate &iso, Value callee, Value *args, int nargs, int line)
@@ -195,6 +265,7 @@ Cell *vm_spawn(Isolate &iso, Value callee, Value *args, int nargs, int line)
 		retain(callee.as_cell());
 
 	auto *st = new ThreadState();
+	st->parent = &iso;
 	st->callee = callee;
 	st->slots = snapshot.copy();
 	st->module = snapshot.info();

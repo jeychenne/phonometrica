@@ -798,7 +798,8 @@ so no separate `rethrow` construct is needed.
 
 ### Concurrency surface
 
-One keyword (`spawn`); channels are ordinary values and `send` / `receive` are
+One keyword (`spawn`), which gives the handle of the thread: `wait(handle)` returns the
+result of the function, or raises the error that ended it. Channels are ordinary values and `send` / `receive` are
 generic functions:
 
 ```
@@ -875,7 +876,7 @@ sort(ref results)
   bracket-only and the counted loop is its own form, so `..` is unspent and a
   Range type (constructed by `seq()` or by reintroducing `a..b` as an
   expression) can be added compatibly if a need materializes.
-- Iteration over Array (elements? columns?) — decide before M6; masks and
-  slices may make explicit element iteration rare.
+- Iteration over an Array goes through the elements in one dimension. It is an error in
+  two dimensions, where rows, columns and elements are equally plausible.
 - C++ embedding API: template-based registration of C++ functions with automatic
   unboxing; where embeddability meets dispatch.

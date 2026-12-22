@@ -11,6 +11,8 @@
 #include <phon/engine/lib/lib.hpp>
 #include <phon/engine/runtime/native_traits.hpp>
 #include <phon/engine/types/array.hpp>
+#include <phon/engine/types/list.hpp>
+#include <phon/engine/vm/function.hpp> // deref
 #include <phon/engine/vm/isolate.hpp> // Isolate::raise
 
 #include <cmath>
@@ -59,6 +61,53 @@ double reduce_sum(const NumArray &a)
 	return s;
 }
 
+bool is_list(Value v) noexcept { return class_of(v) == CID_LIST; }
+
+// The number that an item of a List gives in an Array: null is a missing value (NaN).
+double number_of(Isolate &iso, const Variant &item, intptr_t position)
+{
+	Value v = deref(item.value());
+	if (v.is_null())
+		return std::nan("");
+	if (v.is_int())
+		return static_cast<double>(v.as_int());
+	if (v.is_double())
+		return v.as_double();
+	iso.raise(String("[Type error] an Array contains numbers: item ") + String::convert(position).view() +
+	              " of the List is of type " + String(get_class(class_of(v))->name).view(),
+	          0);
+}
+
+NumArray array_from_list(Isolate &iso, const List &items)
+{
+	const intptr_t n = items.size();
+	if (n == 0 || !is_list(deref(items.get(1).value())))
+	{
+		NumArray a = NumArray::make_1d(n);
+		double *d = a.detach();
+		for (intptr_t i = 1; i <= n; ++i)
+			d[i - 1] = number_of(iso, items.get(i), i);
+		return a;
+	}
+	// A list of lists: one row each, as in `@[1, 2; 3, 4]`.
+	const intptr_t ncol = List::from_value(deref(items.get(1).value())).size();
+	NumArray a = NumArray::make_2d(n, ncol);
+	double *d = a.detach(); // column-major
+	for (intptr_t i = 1; i <= n; ++i)
+	{
+		Variant item = items.get(i);
+		Value row = deref(item.value());
+		if (!is_list(row) || List::from_value(row).size() != ncol)
+			iso.raise(String("[Value error] the rows of an Array must be Lists of the same length: see row ") +
+			              String::convert(i).view(),
+			          0);
+		List cells = List::from_value(row);
+		for (intptr_t j = 1; j <= ncol; ++j)
+			d[(j - 1) * n + i - 1] = number_of(iso, cells.get(j), j);
+	}
+	return a;
+}
+
 // Apply `f` elementwise, returning a fresh contiguous array of the same shape.
 NumArray map(const NumArray &a, double (*f)(double))
 {
@@ -81,6 +130,8 @@ NumArray map(const NumArray &a, double (*f)(double))
 void register_array_lib()
 {
 	// --- constructors ---
+	register_function("Array", [](Isolate &iso, const List &items) { return array_from_list(iso, items); });
+	register_function("Array", [](const NumArray &a) { return a; });
 	register_function("zeros", [](Isolate &iso, int64_t n) {
 		if (n < 0)
 			iso.raise(String("[Value error] array size must be non-negative"), 0);

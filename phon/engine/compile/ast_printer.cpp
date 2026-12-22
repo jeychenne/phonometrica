@@ -471,7 +471,7 @@ public:
 		child(n->expr.get());
 	}
 
-	void visit_spawn_statement(SpawnStatement *n) override
+	void visit_spawn_expression(SpawnExpression *n) override
 	{
 		emit("Spawn");
 		child(n->call.get());

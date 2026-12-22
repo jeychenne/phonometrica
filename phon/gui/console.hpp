@@ -51,6 +51,7 @@ class Console : public QPlainTextEdit
 public:
 
 	explicit Console(Runtime &rt, QWidget *parent = nullptr);
+	~Console() override;
 
 	// Append an error message (displayed in red).
 	void showError(const QString &msg);

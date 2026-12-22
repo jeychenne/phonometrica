@@ -1987,8 +1987,17 @@ Value run(Isolate &iso)
 				reg_copy(base, a, gs.to_value());
 				reg_move(base, a + 2, Value::make_null());
 			}
+			else if (is_array(coll))
+			{
+				if (NumArray::from_value(coll).rank() != 1)
+					iso.raise(String("[Type error] a loop cannot go through an Array with two dimensions: use the "
+					                 "positions of its rows and columns"),
+					          cur_line());
+				reg_move(base, a + 2, Value::make_null());
+			}
 			else
-				iso.raise(String("[Type error] value is not iterable"), cur_line());
+				iso.raise(String(coll.is_null() ? "[Type error] null is not iterable" : "[Type error] value is not iterable"),
+				          cur_line());
 			// reg_move: R[A+1] may still hold a temporary from the collection expression.
 			reg_move(base, a + 1, Value::make_int(0));
 			break;
@@ -2032,6 +2041,19 @@ Value run(Isolate &iso)
 					reg_copy(base, ib + 3, vv.value());
 					if (arity == 2)
 						reg_copy(base, ib + 4, kv.value());
+				}
+			}
+			else if (is_array(src))
+			{
+				NumArray arr = NumArray::from_value(src);
+				const intptr_t at = static_cast<intptr_t>(cursor);
+				if (cursor >= arr.size())
+					exhausted = true;
+				else
+				{
+					reg_move(base, ib + 3, Value::make(arr.get(&at)));
+					if (arity == 2)
+						reg_move(base, ib + 4, Value::make_int(cursor + 1));
 				}
 			}
 			else // List (a materialized Set is a List)
@@ -3083,8 +3105,8 @@ Value run(Isolate &iso)
 			// base[a] holds the generic name symbol; base[a+1..a+B] the arguments. Resolve
 			// the method here (arg classes are unchanged by transfer), then hand the
 			// callable + args to the concurrency seam, which transfers the args and launches
-			// the worker. The resulting handle is owned by the Isolate (async; joined at
-			// teardown), so the statement leaves no live register.
+			// the worker. The Isolate owns the resulting handle (async; joined at teardown);
+			// C tells whether R[A] receives it too.
 			int nargs = op_b(ins);
 			Symbol sym = base[a].as_symbol();
 			Value *argv = &base[a + 1];
@@ -3104,6 +3126,8 @@ Value run(Isolate &iso)
 				release_value(base[a + i]);
 				base[a + i] = Value::make_null();
 			}
+			if (op_c(ins)) // the script uses the handle
+				reg_copy(base, a, Value::make_cell(handle));
 			break;
 		}
 

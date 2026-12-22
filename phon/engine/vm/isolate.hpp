@@ -26,6 +26,7 @@
 #include <exception>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -214,6 +215,11 @@ public:
 	std::function<void(std::string_view)> error_output_hook;
 	std::function<void()> clear_output_hook;
 
+	// Whether this Isolate runs a thread of a script. Its output hooks then post to the
+	// Isolate that started it.
+	bool is_worker = false;
+	void forward_output_to(Isolate &parent);
+
 	// Route formatted text to the installed sink, or to stdout/stderr when none is set.
 	void write_output(std::string_view s);
 	void write_error_output(std::string_view s);
@@ -280,6 +286,34 @@ public:
 	// SPAWN opcode.
 	void adopt_thread(Cell *handle);
 
+	// --- messages from the threads that this Isolate started ---
+	//
+	// The output hooks belong to this Isolate's thread (the GUI's draw in a window), so a
+	// worker never calls them: it posts its text here, and this Isolate writes it at the
+	// next safepoint, while it waits for a thread, or at the end of the run.
+
+	// Called by a worker: text to write (to the error output if `is_error`).
+	void post_output(std::string_view text, bool is_error);
+	// Called by a worker: it has ended.
+	void post_thread_end();
+	// Write the posted texts, and display the errors that ended threads. An error is left
+	// alone as long as a running script holds the handle, since `wait` can still raise it;
+	// `blocked` says that the script waits for a value: it is then displayed if no other
+	// thread is running, as the value may never come.
+	void service_threads(bool blocked = false);
+	// Service them only if a worker posted something. Cheap.
+	void service_posts()
+	{
+		if (m_poll.load(std::memory_order_relaxed) & POLL_THREADS)
+			service_threads();
+	}
+	// Called by a native that waits for a thread, every few milliseconds: keep the host
+	// alive (the yield hook), and honour an interrupt.
+	void idle();
+	// `hook` is called on a worker thread when there is something to service, so that a
+	// host whose session is idle calls service_threads() on the right thread.
+	void set_thread_hook(std::function<void()> hook);
+
 	// --- safepoints & cooperative interruption (architecture §9.4) ---
 
 	// Service the periodic obligations the interpreter defers to safepoints (function
@@ -296,7 +330,7 @@ public:
 
 	// Clear any pending interrupt. Called before a fresh run so a stale request from a
 	// previous run does not abort the next one.
-	void clear_interrupt() noexcept { m_poll.store(0, std::memory_order_relaxed); }
+	void clear_interrupt() noexcept { m_poll.fetch_and(~POLL_INTERRUPT, std::memory_order_relaxed); }
 
 	// Host yield hook: called from safepoints at most every `interval_ms` milliseconds
 	// while a script runs, so an embedder can keep its user interface alive (process
@@ -332,6 +366,7 @@ public:
 	// Isolate runs. Bit0 = interrupt requested; more reasons (registry rendezvous)
 	// can be folded in later without touching the fast path.
 	static constexpr uint32_t POLL_INTERRUPT = 1u << 0;
+	static constexpr uint32_t POLL_THREADS = 1u << 1; // a worker posted something
 
 private:
 	std::unique_ptr<Value[]> m_stack;
@@ -348,6 +383,12 @@ private:
 	std::vector<std::pair<Class *, std::string>> m_classes; // user classes and the files that declared them
 	Vector<Cell *> m_kept;    // cells owned for the Isolate's lifetime (accessor closures)
 	Vector<Cell *> m_threads; // spawned thread handles (+1 each); joined at teardown
+	std::mutex m_post_mutex;  // guards the two members below
+	std::vector<std::pair<bool, std::string>> m_posts; // (is_error, text)
+	std::function<void()> m_thread_hook;
+	bool m_servicing = false;
+	void post(uint32_t reason);
+	void yield_if_due();
 };
 
 // The Isolate executing on this thread (M4: process-global). Set while a run is in

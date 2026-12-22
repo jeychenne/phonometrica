@@ -314,6 +314,18 @@ end
 assert(tc_count_local(1, null, 2) == 3, "null: variadic parameter of a local function")
 expect(function() tc_draw("a", null) end, "cannot be called with (String, null)", "null: another argument is wrong")
 
+function tc_null(x as Null)
+	return "null"
+end
+function tc_null(x as String)
+	return "text"
+end
+assert(tc_null(null) == "null", "null: a version for Null")
+function tc_null(x)
+	return "any"
+end
+assert(tc_null(null) == "null" and tc_null(1) == "any" and tc_null("a") == "text", "null: ... is preferred to one without a type")
+
 # A builtin function needs a value, also when a script adds a version to it.
 expect(function() to_upper(null) end, "argument 1 of 'to_upper' cannot be null", "null: builtin function")
 expect(function() contains("a", null) end, "argument 2 of 'contains' cannot be null", "null: second argument")

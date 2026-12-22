@@ -8,6 +8,7 @@
 #include <phon/engine/types/atom.hpp>
 #include <phon/engine/types/list.hpp>
 #include <phon/engine/types/table.hpp>
+#include <phon/engine/vm/interpreter.hpp> // the thread seam
 
 #include <chrono>
 #include <cstdio>
@@ -29,6 +30,13 @@ void Isolate::write_error_output(std::string_view s)
 		error_output_hook(s);
 	else if (!s.empty())
 		std::fwrite(s.data(), 1, s.size(), stderr);
+}
+
+void Isolate::forward_output_to(Isolate &parent)
+{
+	is_worker = true;
+	output_hook = [&parent](std::string_view s) { parent.post_output(s, false); };
+	error_output_hook = [&parent](std::string_view s) { parent.post_output(s, true); };
 }
 
 void Isolate::clear_output()
@@ -91,6 +99,11 @@ Isolate::~Isolate()
 	// Releasing a thread handle runs its finalizer, which joins the OS thread (structured
 	// concurrency, architecture §13).
 	for (intptr_t i = 0; i < m_threads.size(); ++i)
+		vm_thread_join(m_threads[i]);
+	if (!is_worker)
+		output_hook = error_output_hook = nullptr; // the windows behind the hooks may be gone
+	service_threads();
+	for (intptr_t i = 0; i < m_threads.size(); ++i)
 		release(m_threads[i]);
 	m_threads.clear();
 
@@ -138,6 +151,92 @@ const std::string *Isolate::retired_class_file(const Class *c) const
 }
 
 void Isolate::adopt_thread(Cell *handle) { m_threads.push_back(handle); }
+
+void Isolate::post(uint32_t reason)
+{
+	// The hook is only needed for the first of several posts. It is called under the lock,
+	// so that it is no longer in use once set_thread_hook() has replaced it.
+	std::lock_guard<std::mutex> lock(m_post_mutex);
+	if (!(m_poll.fetch_or(reason, std::memory_order_release) & reason) && m_thread_hook)
+		m_thread_hook();
+}
+
+void Isolate::post_output(std::string_view text, bool is_error)
+{
+	{
+		std::lock_guard<std::mutex> lock(m_post_mutex);
+		m_posts.emplace_back(is_error, std::string(text));
+	}
+	post(POLL_THREADS);
+}
+
+void Isolate::post_thread_end() { post(POLL_THREADS); }
+
+void Isolate::set_thread_hook(std::function<void()> hook)
+{
+	std::lock_guard<std::mutex> lock(m_post_mutex);
+	m_thread_hook = std::move(hook);
+}
+
+void Isolate::service_threads(bool blocked)
+{
+	if (m_servicing)
+		return; // an output hook let the host process its events
+	struct Guard
+	{
+		bool &flag;
+		explicit Guard(bool &f) : flag(f) { flag = true; }
+		~Guard() { flag = false; }
+	} guard(m_servicing);
+
+	m_poll.fetch_and(~POLL_THREADS, std::memory_order_acquire);
+
+	// Which threads have ended is read first: all that they posted is then written below,
+	// before their errors.
+	Vector<Cell *> ended;
+	bool running = false;
+	for (intptr_t i = 0; i < m_threads.size(); ++i)
+	{
+		if (vm_thread_finished(m_threads[i]))
+			ended.push_back(m_threads[i]);
+		else
+			running = true;
+	}
+
+	std::vector<std::pair<bool, std::string>> posts;
+	{
+		std::lock_guard<std::mutex> lock(m_post_mutex);
+		posts.swap(m_posts);
+	}
+	for (auto &[is_error, text] : posts)
+	{
+		if (is_error)
+			write_error_output(text);
+		else
+			write_output(text);
+	}
+
+	for (intptr_t i = 0; i < ended.size(); ++i)
+	{
+		Cell *handle = ended[i];
+		const bool held = handle->refcount() > 1; // by the script
+		const bool take = !held || frames.empty() || (blocked && !running);
+		std::string text;
+		if (vm_thread_error(handle, take, text))
+		{
+			if (!take)
+				continue;
+			write_error_output(text);
+		}
+		for (intptr_t k = 0; k < m_threads.size(); ++k)
+			if (m_threads[k] == handle)
+			{
+				m_threads.erase_unordered(k);
+				break;
+			}
+		release(handle);
+	}
+}
 
 void Isolate::record_method(GenericFunction *g, SmallVector<Class *, 4> sig, bool is_vararg,
                             Cell *closure, void *previous)
@@ -442,21 +541,35 @@ void Isolate::set_yield_hook(std::function<void()> hook, int interval_ms)
 	m_yield_countdown = YIELD_STRIDE;
 }
 
+void Isolate::yield_if_due()
+{
+	m_yield_countdown = YIELD_STRIDE;
+	int64_t now = monotonic_ns();
+	if (now - m_last_yield_ns >= m_yield_interval_ns)
+	{
+		m_yield_hook();
+		m_last_yield_ns = monotonic_ns();
+	}
+}
+
+void Isolate::idle()
+{
+	if (m_yield_hook)
+		yield_if_due();
+	service_threads(true);
+	if (m_poll.load(std::memory_order_relaxed) & POLL_INTERRUPT)
+		safepoint(0);
+}
+
 void Isolate::safepoint(int line)
 {
 	// Give the host a chance to run (it may request an interrupt, honoured just below).
 	if (PHON_UNLIKELY(m_yield_hook) && --m_yield_countdown <= 0)
-	{
-		m_yield_countdown = YIELD_STRIDE;
-		int64_t now = monotonic_ns();
-		if (now - m_last_yield_ns >= m_yield_interval_ns)
-		{
-			m_yield_hook();
-			m_last_yield_ns = monotonic_ns();
-		}
-	}
+		yield_if_due();
 
 	uint32_t poll = m_poll.load(std::memory_order_relaxed);
+	if (PHON_UNLIKELY(poll & POLL_THREADS))
+		service_threads();
 	if (PHON_UNLIKELY(poll & POLL_INTERRUPT))
 	{
 		// Consume the request so a caught interrupt does not immediately re-fire, then

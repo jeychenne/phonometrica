@@ -65,7 +65,7 @@ private:
 	AutoAst parse_return_statement();
 	AutoAst parse_try_statement();
 	AutoAst parse_throw_statement();
-	AutoAst parse_spawn_statement();
+	AutoAst parse_spawn();
 	AutoAst parse_import_statement();
 	AutoAst parse_expression_or_assignment();
 

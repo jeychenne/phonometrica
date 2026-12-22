@@ -267,7 +267,7 @@ Finally, a condition can also provide a value:
 Loops
 -----
 
-A ``for`` loop goes through the items of a list, a table, a set or a text. With two variables, the first one is the position of the item, or its key in the case of a table:
+A ``for`` loop goes through the items of a list, a table, a set, a text or an array in one dimension. With two variables, the first one is the position of the item, or its key in the case of a table:
 
 .. code:: phon
 

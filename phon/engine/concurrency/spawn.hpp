@@ -9,10 +9,10 @@
 //
 // The SPAWN opcode calls `vm_spawn` (declared in vm/interpreter.hpp as a seam and defined
 // here, mirroring the cc_* collector seams) — vm sits below concurrency, so the
-// dependency is inverted through that declaration. `wait(handle)` joins a worker and
-// re-raises an error it died with; it is registered for completeness (join-only
-// semantics), though the statement form of `spawn` does not yet surface the handle to
-// scripts (see DEVIATIONS).
+// dependency is inverted through that declaration. `var t = spawn f(x)` gives the handle
+// to the script, and `wait(t)` returns the result of the function, or raises the error that
+// ended it. An error that no `wait` raises is displayed by the Isolate that started the
+// thread (Isolate::service_threads).
 
 #ifndef PHON_CONCURRENCY_SPAWN_HPP
 #define PHON_CONCURRENCY_SPAWN_HPP
@@ -29,8 +29,8 @@ struct Class;
 void register_thread_class();
 Class *thread_class() noexcept;
 
-// wait(handle): block until the worker finishes; re-raise (join-only) an error it died
-// with. Returns null.
+// wait(handle): block until the worker finishes; raise the error that ended it, or return
+// a copy of its result.
 Value builtin_wait(Isolate &iso, NativeCell *, Value *args, int argc);
 
 } // namespace phonometrica

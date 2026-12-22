@@ -29,24 +29,15 @@ These functions take an ``Array``, such as the content of a numeric column (see 
 
 Return the mean, the standard deviation or the sum of ``x``. For a two-dimensional array, ``dim`` applies the function separately over rows (1) or columns (2), and the result is an ``Array``.
 
-If ``x`` contains a missing value (``nan``), the result is ``nan``: contrary to ``min``, ``max``, :func:`median` and :func:`quantile`, these functions and :func:`variance` do not ignore missing values. For example, the following function calculates the mean of the known values:
+If ``x`` contains a missing value (``nan``), the result is ``nan``: contrary to ``min``, ``max``, :func:`median` and :func:`quantile`, these functions and :func:`variance` do not ignore missing values. To leave them out, select the other values first:
 
 .. code:: phon
 
-   function mean_known(x as Array)
-       var total = 0
-       var count = 0
-       for i = 1 to len(x) do
-           if x[i] == x[i] then            # false for a missing value
-               total += x[i]
-               count += 1
-           end
-       end
-       return total / count
-   end
-
    var f1 = @[300, 0 / 0, 500]
-   print(mean(f1), median(f1), mean_known(f1))     # nan 400 400
+   print(mean(f1), median(f1))              # nan 400
+
+   var known = Array([x for x in f1 if x == x])
+   print(mean(known))                       # 400
 
 ------------
 

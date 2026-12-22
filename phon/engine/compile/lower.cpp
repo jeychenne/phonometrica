@@ -511,7 +511,8 @@ private:
 	void compile_for_numeric(ForNumeric *s);
 	void compile_for_each(ForEach *s);
 	void compile_for_each_ref(ForEach *s); // `for ref v in …` (design §12)
-	void compile_spawn(SpawnStatement *s);   // `spawn f(args…)` (design §13)
+	// `spawn f(args…)` (design §13). `dest` receives the handle of the thread; -1 discards it.
+	void compile_spawn(SpawnExpression *s, int dest);
 	void compile_import(ImportStatement *s); // `import M` (design §11)
 	// Bind one `for X [as Z]` selector: make the (possibly renamed) name resolve to M's
 	// public binding. `modname` is M's display name, for diagnostics.
@@ -1006,6 +1007,9 @@ void Lowerer::expr_to(Ast *node, int dest)
 	}
 	case NodeKind::CallExpression:
 		compile_call(node->as<CallExpression>(), dest);
+		break;
+	case NodeKind::SpawnExpression:
+		compile_spawn(node->as<SpawnExpression>(), dest);
 		break;
 	case NodeKind::ConditionalExpression:
 		compile_conditional(node->as<ConditionalExpression>(), dest);
@@ -1598,8 +1602,8 @@ void Lowerer::compile_stmt(Ast *node)
 		break;
 	case NodeKind::ClassDeclaration:
 		error(node, "[Compile error] classes may only be declared at the top level of a module");
-	case NodeKind::SpawnStatement:
-		compile_spawn(node->as<SpawnStatement>());
+	case NodeKind::SpawnExpression:
+		compile_spawn(node->as<SpawnExpression>(), -1);
 		break;
 	case NodeKind::ImportStatement:
 		// Top-level imports are consumed in pass 0; reaching here means a nested one.
@@ -3261,7 +3265,7 @@ void Lowerer::compile_class(ClassDeclaration *c)
 	}
 }
 
-void Lowerer::compile_spawn(SpawnStatement *s)
+void Lowerer::compile_spawn(SpawnExpression *s, int dest)
 {
 	// `spawn f(args…)` (design §13): the parser guarantees the operand is a call. Only a
 	// named-function (generic) target is supported; a bound closure/local would need its
@@ -3289,8 +3293,14 @@ void Lowerer::compile_spawn(SpawnStatement *s)
 		int r = reg_alloc(a.get());
 		expr_to(a.get(), r);
 	}
-	emit_ABC(Opcode::SPAWN, base, nargs, 0, ln(call));
+	emit_ABC(Opcode::SPAWN, base, nargs, dest < 0 ? 0 : 1, ln(call));
 	reg_free_to(save);
+	if (dest >= 0 && dest != base)
+	{
+		// Leave no copy in the temporary: a handle that the script no longer holds lets the thread report its error.
+		emit_ABC(Opcode::MOVE, dest, base, 0, ln(call));
+		emit_ABC(Opcode::LOADNULL, base, 0, 0, ln(call));
+	}
 }
 
 void Lowerer::compile_import(ImportStatement *s)

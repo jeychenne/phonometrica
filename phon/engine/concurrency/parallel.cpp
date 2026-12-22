@@ -88,6 +88,7 @@ struct MapWorker
 	Value callee = Value::make_null();
 	Vector<Variant> slots;    // its copy of the module values it may use
 	std::shared_ptr<const ThreadModuleInfo> module;
+	Isolate *parent = nullptr;
 	Value *inputs = nullptr;  // shared; this worker owns [lo, hi)
 	Value *results = nullptr; // shared; this worker writes [lo, hi)
 	intptr_t lo = 0;
@@ -102,6 +103,7 @@ struct MapWorker
 void map_worker_main(MapWorker *w)
 {
 	Isolate iso;
+	iso.forward_output_to(*w->parent);
 	set_current_isolate(&iso);
 	set_current_collector(&iso.collector());
 	dispatch_enter_thread(); // bypass the single-threaded dispatch memo while we run
@@ -240,6 +242,7 @@ List vm_parallel_map(Isolate &main_iso, Value callee, const List &input, int lin
 		intptr_t len = chunk + (j < rem ? 1 : 0);
 		MapWorker &w = workers[static_cast<size_t>(j)];
 		w.callee = callee;
+		w.parent = &main_iso;
 		w.slots = snapshot.copy();
 		w.inputs = inputs;
 		w.results = results;
@@ -254,6 +257,7 @@ List vm_parallel_map(Isolate &main_iso, Value callee, const List &input, int lin
 	}
 	for (auto &t : threads)
 		t.join();
+	main_iso.service_posts();
 
 	// The workers released the inputs; free the backing array.
 	delete[] inputs;

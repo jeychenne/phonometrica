@@ -177,4 +177,35 @@ catch e as Error
 end
 assert(badshape, "shape mismatch raises")
 
+# --- an array from a list, and loops -------------------------------------------------------------------------------
+
+function array_error(f) as String
+    try
+        f()
+    catch e
+        return e.message
+    end
+    return ""
+end
+var from_list = Array([1, null, 2.5])
+assert(len(from_list) == 3 and from_list[1] == 1 and from_list[2] != from_list[2] and from_list[3] == 2.5, "Array(list)")
+assert(Array([[1, 2, 3], [4, 5, 6]]) == @[1, 2, 3; 4, 5, 6], "Array(list of rows)")
+assert(len(Array([])) == 0 and Array(@[1, 2]) == @[1, 2], "Array(empty list), Array(array)")
+assert(contains(array_error(function() Array([1, "a"]) end), "item 2 of the List is of type String"), "Array: a text")
+assert(contains(array_error(function() Array([[1, 2], [3]]) end), "same length: see row 2"), "Array: uneven rows")
+assert(contains(array_error(function() Array([[1, 2], 3]) end), "same length: see row 2"), "Array: a number among the rows")
+assert(contains(array_error(function() Array([1, [2]]) end), "item 2 of the List is of type List"), "Array: a row among the numbers")
+
+var measures = @[300, 0 / 0, 500]
+var visited_values = []
+for i, x in measures do
+    append(visited_values, [i, x])
+end
+assert(len(visited_values) == 3 and visited_values[3] == [3, 500], "a loop with positions")
+assert(Array([x for x in measures if x == x]) == @[300, 500], "missing values left out")
+assert([x for x in Array([])] == [], "a loop over an empty array")
+var matrix2 = @[1, 2; 3, 4]
+assert([x for x in matrix2[1, :]] == [1, 2], "a loop over a row")
+assert(contains(array_error(function() return [x for x in @[1, 2; 3, 4]] end), "two dimensions"), "a loop over a matrix")
+
 print("array tests passed")

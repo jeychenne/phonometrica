@@ -40,6 +40,15 @@
 
 namespace phonometrica {
 
+Console::~Console()
+{
+	// The runtime outlives the window, and a thread of a script may still be running.
+	m_runtime.set_thread_hook(nullptr);
+	m_runtime.set_output_hook(nullptr);
+	m_runtime.set_error_output_hook(nullptr);
+	m_runtime.set_clear_output_hook(nullptr);
+}
+
 Console::Console(Runtime &rt, QWidget *parent) :
 	QPlainTextEdit(parent), m_runtime(rt), m_prompt(QString::fromUtf8("\u00BB "))
 {
@@ -123,6 +132,12 @@ Console::Console(Runtime &rt, QWidget *parent) :
 		// the OutputPanel instead.
 		rt.set_clear_output_hook([this] {
 			clear();
+		});
+
+		// Called on the thread of a script (`spawn`), possibly once the script has ended: its output and its errors
+		// are written on the thread of the window.
+		rt.set_thread_hook([this, &rt] {
+			QMetaObject::invokeMethod(this, [&rt] { rt.service_threads(); }, Qt::QueuedConnection);
 		});
 	}
 

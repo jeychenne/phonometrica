@@ -1196,6 +1196,14 @@ if(WITH_APPLICATION)
         set_tests_properties(plot_script PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 300)
     endif()
 
+    # Texts and errors of the threads of a script in the console (see tools/test_console_threads.cpp).
+    if(WITH_GUI)
+        add_executable(test_console_threads tools/test_console_threads.cpp)
+        target_link_libraries(test_console_threads PRIVATE phon-gui phon-app phon_engine Qt6::Widgets)
+        add_test(NAME console_threads COMMAND test_console_threads)
+        set_tests_properties(console_threads PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
+    endif()
+
     # Palettes and colours of groups in plots, chosen in the interface or by a script (see tools/test_plot_colors.cpp).
     if(WITH_GUI)
         add_executable(test_plot_colors tools/test_plot_colors.cpp)

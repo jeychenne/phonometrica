@@ -12,18 +12,37 @@ An ``Array`` contains numbers in one or two dimensions. The numeric columns of a
     print(m[2, 1])                   # 3 (second row, first column)
     f0[-1] = 125                     # modifies the last value
 
-Positions start at 1, and negative numbers count from the end. An array cannot be used directly in a ``for`` loop: go through the positions instead.
+Positions start at 1, and negative numbers count from the end. A ``for`` loop goes through the values of an array in one dimension. With two variables, the first one is the position:
 
 .. code:: phon
 
     var f0 = @[112, 118, 121]
-    for i = 1 to len(f0) do
-        print(f0[i])
+    for i, x in f0 do
+        print(i, x)
     end
+
+An array in two dimensions cannot be used directly in a loop. Go through the positions of its rows, for instance, and take each row with ``m[i, :]``.
 
 
 Creation
 --------
+
+.. function:: Array(list as List)
+
+Creates an array from a list of numbers. The value ``null`` becomes a missing value (``nan``), and any other value causes an error. A list of lists of the same length gives an array in two dimensions, in which each list is a row.
+
+.. code:: phon
+
+    print(Array([112, null, 121]))        # [112, nan, 121]
+    print(Array([[1, 2], [3, 4]]))        # [1, 2; 3, 4]
+
+Together with a list between square brackets, this function selects or transforms the values of an array. For example, the following line leaves out the missing values, since ``nan`` is the only value that is different from itself:
+
+.. code:: phon
+
+    var known = Array([x for x in @[300, 0 / 0, 500] if x == x])
+
+------------
 
 .. function:: zeros(m [, n])
               ones(m [, n])

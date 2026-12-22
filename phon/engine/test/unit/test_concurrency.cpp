@@ -24,6 +24,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -753,6 +754,110 @@ TEST_CASE("concurrency: concurrent pooled kernels are race-free")
 	t2.join();
 	CHECK(ok1.load());
 	CHECK(ok2.load());
+}
+
+// --- Output and errors of the threads of a script ------------------------------
+
+struct Sinks
+{
+	std::string out, err;
+	std::thread::id thread;
+	bool same_thread = true;
+
+	explicit Sinks(Runtime &rt) : thread(std::this_thread::get_id())
+	{
+		rt.set_output_hook([this](std::string_view s) { add(out, s); });
+		rt.set_error_output_hook([this](std::string_view s) { add(err, s); });
+	}
+	void add(std::string &sink, std::string_view s)
+	{
+		same_thread = same_thread && std::this_thread::get_id() == thread;
+		sink.append(s);
+	}
+};
+
+bool has(const std::string &text, const char *part) { return text.find(part) != std::string::npos; }
+
+const char *FAILING = "function fail(ch)\n"
+                      "    print(\"started\")\n"
+                      "    throw Error(\"broken\")\n"
+                      "end\n";
+
+TEST_CASE("concurrency: threads print and fail through the hooks of the session")
+{
+	Runtime rt;
+	Sinks sinks(rt);
+	rt.do_string("function hello(ch)\n    print(\"hello\")\n    send(ch, 1)\nend\n"
+	             "var ch = Channel()\nspawn hello(ch)\nreceive(ch)\nprint(\"after\")\n");
+	CHECK(sinks.out == "hello\nafter\n");
+	rt.do_string("print(parallel_map([1, 1], function(x)\n print(\"m\")\n return x\nend))");
+	CHECK(sinks.out == "hello\nafter\nm\nm\n[1, 1]\n");
+
+	// An error raised by `wait` belongs to the script; one that nobody can wait for is displayed.
+	rt.do_string(FAILING);
+	rt.do_string("var t = spawn fail(null)\ntry\n wait(t)\ncatch e\n print(e.message)\nend");
+	CHECK(sinks.err.empty());
+	CHECK(has(sinks.out, "started\nbroken\n"));
+	rt.do_string("spawn fail(null)\nvar q = Channel()\nfunction ok(c)\n send(c, 1)\nend\nspawn ok(q)\nreceive(q)");
+	for (int i = 0; i < 2000 && sinks.err.empty(); ++i)
+	{
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		rt.service_threads();
+	}
+	CHECK(sinks.err == "Error in a thread (function 'fail', line 3): broken\n");
+	CHECK(sinks.same_thread);
+}
+
+TEST_CASE("concurrency: the error of a thread is displayed while the script waits for its value")
+{
+	// The script holds the handle but waits for a value that will never come. The host still
+	// runs (yield hook), and can interrupt it.
+	Runtime rt;
+	Sinks sinks(rt);
+	rt.set_yield_hook(
+	    [&] {
+		    if (!sinks.err.empty())
+			    rt.request_interrupt();
+	    },
+	    1);
+	for (const char *blocking : {"receive(ch)", "send(ch, 2)"})
+	{
+		sinks.err.clear();
+		std::string message;
+		try
+		{
+			rt.do_string(String(std::string(FAILING) + "var ch = Channel(1)\n" +
+			                    (blocking[0] == 's' ? "send(ch, 1)\n" : "") + "var t = spawn fail(ch)\n" + blocking));
+		}
+		catch (const RuntimeError &e)
+		{
+			message = e.what();
+		}
+		CHECK(has(sinks.err, "broken"));
+		CHECK(has(message, "[Interrupt]"));
+	}
+	rt.set_yield_hook(nullptr);
+	CHECK(rt.do_string("1 + 1").as_int() == 2);
+}
+
+TEST_CASE("concurrency: a thread that outlives the script tells the host")
+{
+	Runtime rt;
+	Sinks sinks(rt);
+	std::atomic<int> calls{0};
+	rt.set_thread_hook([&calls] { ++calls; });
+	rt.do_string("function late(ch)\n    receive(ch)\n    throw Error(\"too late\")\nend\n"
+	             "var ch = Channel()\nvar t = spawn late(ch)\n");
+	CHECK(sinks.err.empty());
+	rt.do_string("send(ch, 1)");
+	for (int i = 0; i < 2000 && calls.load() == 0; ++i)
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	CHECK(calls.load() > 0);
+	rt.service_threads();
+	CHECK(has(sinks.err, "(function 'late', line 3): too late"));
+	rt.service_threads();
+	CHECK(sinks.err.find("too late") == sinks.err.rfind("too late")); // displayed once
+	rt.set_thread_hook(nullptr);
 }
 
 } // namespace

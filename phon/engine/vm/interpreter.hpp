@@ -52,6 +52,15 @@ Value call_from_host(Isolate &iso, Value callee, Value *args, int argc);
 // captures upvalues or an argument is not sendable.
 Cell *vm_spawn(Isolate &iso, Value callee, Value *args, int nargs, int line);
 
+// The same seam for the threads that an Isolate owns (Isolate::service_threads).
+// Whether the thread has ended.
+bool vm_thread_finished(Cell *handle) noexcept;
+// Join the thread, which blocks if it is running.
+void vm_thread_join(Cell *handle);
+// The error that ended the thread, if no `wait` raised it and it was not taken yet: true, with
+// the text to display. `take` marks it as displayed.
+bool vm_thread_error(Cell *handle, bool take, std::string &text);
+
 // Stringify a value the way `&`, print, and interpolation do. The Isolate overload
 // dispatches a user-class `to_string` method (design §12); the plain overload is the
 // builtin representation only (no script dispatch), for contexts without an Isolate.

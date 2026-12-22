@@ -1193,6 +1193,7 @@ Variant Runtime::State::execute_main(Proto *main_proto, const std::string &path)
 		if (e.error.is_cell())
 			release(e.error.as_cell());
 		e.error = Value::make_null();
+		st.isolate.service_threads();
 		set_current_isolate(prev);
 		set_current_collector(prev_cc);
 		throw;
@@ -1208,6 +1209,7 @@ Variant Runtime::State::execute_main(Proto *main_proto, const std::string &path)
 		set_current_collector(prev_cc);
 		throw;
 	}
+	st.isolate.service_threads();
 	set_current_isolate(prev);
 	set_current_collector(prev_cc);
 	return out;
@@ -1399,6 +1401,23 @@ void Runtime::set_error_output_hook(std::function<void(std::string_view)> hook)
 void Runtime::set_clear_output_hook(std::function<void()> hook)
 {
 	m_state->isolate.clear_output_hook = std::move(hook);
+}
+
+void Runtime::set_thread_hook(std::function<void()> hook)
+{
+	m_state->isolate.set_thread_hook(std::move(hook));
+}
+
+void Runtime::service_threads()
+{
+	// As in a run: releasing a handle releases script values.
+	Isolate *prev = current_isolate();
+	CycleCollector *prev_cc = current_collector();
+	set_current_isolate(&m_state->isolate);
+	set_current_collector(&m_state->isolate.collector());
+	m_state->isolate.service_threads();
+	set_current_isolate(prev);
+	set_current_collector(prev_cc);
 }
 
 std::function<void(std::string_view)> Runtime::output_hook() const

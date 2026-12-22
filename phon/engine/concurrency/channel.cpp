@@ -60,6 +60,9 @@ struct ChannelCell
 
 Class *g_channel = nullptr;
 
+// A native that waits returns to its Isolate at this interval (see Isolate::idle).
+constexpr std::chrono::milliseconds WAIT_STEP(20);
+
 PHON_FORCE_INLINE ChannelState *state_of(Cell *c) noexcept
 {
 	return reinterpret_cast<ChannelCell *>(c)->state;
@@ -129,11 +132,27 @@ Value builtin_send(Isolate &iso, NativeCell *, Value *args, int argc)
 	Value item = transfer_across_threads(iso, args[1]); // +1, safe to hand off
 
 	ChannelState *st = state_of(args[0].as_cell());
+	for (bool sent = false; !sent;)
 	{
-		std::unique_lock<std::mutex> lock(st->mtx);
-		if (st->cap > 0)
-			st->not_full.wait(lock, [st] { return st->count() < st->cap; });
-		st->push(item); // the queue takes the +1
+		{
+			std::unique_lock<std::mutex> lock(st->mtx);
+			sent = st->cap <= 0 ||
+			       st->not_full.wait_for(lock, WAIT_STEP, [st] { return st->count() < st->cap; });
+			if (sent)
+				st->push(item); // the queue takes the +1
+		}
+		if (sent)
+			break;
+		try
+		{
+			iso.idle();
+		}
+		catch (...) // interrupted
+		{
+			if (item.is_cell())
+				release(item.as_cell());
+			throw;
+		}
 	}
 	st->not_empty.notify_one();
 	return Value::make_null();
@@ -147,15 +166,24 @@ Value builtin_receive(Isolate &iso, NativeCell *, Value *args, int argc)
 
 	ChannelState *st = state_of(args[0].as_cell());
 	Value v;
-	bool was_bounded;
+	bool was_bounded = false;
+	for (bool received = false; !received;)
 	{
-		std::unique_lock<std::mutex> lock(st->mtx);
-		st->not_empty.wait(lock, [st] { return st->count() > 0; });
-		v = st->pop(); // moves the +1 out of the queue to us
-		was_bounded = st->cap > 0;
+		{
+			std::unique_lock<std::mutex> lock(st->mtx);
+			received = st->not_empty.wait_for(lock, WAIT_STEP, [st] { return st->count() > 0; });
+			if (received)
+			{
+				v = st->pop(); // moves the +1 out of the queue to us
+				was_bounded = st->cap > 0;
+			}
+		}
+		if (!received)
+			iso.idle();
 	}
 	if (was_bounded)
 		st->not_full.notify_one();
+	iso.service_posts(); // a text printed before the value was sent comes first
 	return v; // +1 handed to the caller
 }
 

@@ -234,8 +234,10 @@ int32_t null_resolve(GenericFunction *g, const uint32_t *arg_class, int argc, Nu
 			best.push_back(applicable[i]);
 	}
 
-	// Among them, the one without a type where the argument is null. The types may also be
-	// the same: a fixed parameter is then preferred to a variadic one, as in any call.
+	// Among them, the one that declares `Null` where the argument is null, else the one without
+	// a type. The types may also be the same: a fixed parameter is then preferred to a variadic
+	// one, as in any call.
+	auto rank = [](const Class *t) { return t->id == CID_NULL ? 0 : t->id == CID_OBJECT ? 1 : 2; };
 	int32_t winner = -1;
 	for (intptr_t i = 0; i < best.size(); ++i)
 	{
@@ -246,8 +248,11 @@ int32_t null_resolve(GenericFunction *g, const uint32_t *arg_class, int argc, Nu
 			if (arg_class[j] != CID_NULL)
 				continue;
 			const Class *t = eff_type(m, j);
-			for (intptr_t k = 0; ok && t->id != CID_OBJECT && k < best.size(); ++k)
-				ok = eff_type(g->methods[best[k]], j) == t;
+			for (intptr_t k = 0; ok && k < best.size(); ++k)
+			{
+				const Class *other = eff_type(g->methods[best[k]], j);
+				ok = other == t || rank(t) < rank(other);
+			}
 		}
 		if (ok && (winner < 0 || more_specific_at(m, g->methods[winner], argc)))
 			winner = best[i];

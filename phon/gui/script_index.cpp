@@ -269,7 +269,7 @@ public:
 			break;
 		}
 		case NodeKind::ThrowStatement:      walk(node->as<ThrowStatement>()->expr.get()); break;
-		case NodeKind::SpawnStatement:      walk(node->as<SpawnStatement>()->call.get()); break;
+		case NodeKind::SpawnExpression:      walk(node->as<SpawnExpression>()->call.get()); break;
 		case NodeKind::DebugStatement:      walk(node->as<DebugStatement>()->body.get()); break;
 
 		// ── Leaves ──
