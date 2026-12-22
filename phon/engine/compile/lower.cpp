@@ -2701,7 +2701,8 @@ void Lowerer::compile_try(TryStatement *s)
 	//   LAND:                      ; err holds the thrown value
 	//     for each `catch e as T`: if err is-a T -> bind e, run handler, pending=null, -> FINALLY
 	//     pending = err            ; no clause matched
-	//   FINALLY:
+	//   FINALLY:                   ; if there is a finally, a second handler covers LAND, so
+	//                              ; that an error raised by a clause runs it too
 	//     <finally> ; if pending -> THROW pending
 	int save = fs->free_reg;
 	int err_reg = reg_alloc(s);     // receives the thrown error at LAND
@@ -2718,10 +2719,13 @@ void Lowerer::compile_try(TryStatement *s)
 	emit_ABC(Opcode::LOADNULL, pending_reg, 0, 0, ln(s));
 	intptr_t jnormal = emit_jump(Opcode::JMP, 0, ln(s)); // -> FINALLY
 
-	// LAND: the catch-dispatch block. The handler is no longer on the stack here, so
-	// an early exit from a catch clause runs the finally but must not POPTRY it.
+	// LAND: the catch-dispatch block. The handler of the body is no longer on the stack
+	// here. If there is a finally, another one stores the error of a clause in `pending`;
+	// otherwise, an early exit from a clause has nothing to POPTRY.
 	patch_jump(jpush);
-	m_finally_stack.back().handler_active = false;
+	const bool guarded = s->finally_body && s->catches.size() > 0;
+	intptr_t jguard = guarded ? emit_jump(Opcode::PUSHTRY, pending_reg, ln(s)) : -1; // -> FINALLY
+	m_finally_stack.back().handler_active = guarded;
 	Vector<intptr_t> to_finally;
 	for (auto &cl : s->catches)
 	{
@@ -2747,12 +2751,16 @@ void Lowerer::compile_try(TryStatement *s)
 		}
 		compile_block(cc->body->as<StatementList>());
 		exit_block(static_cast<uint32_t>(cc->line));
+		if (guarded)
+			emit(encode_ABC(Opcode::POPTRY, 0, 0, 0), ln(cc));
 		emit_ABC(Opcode::LOADNULL, pending_reg, 0, 0, ln(cc)); // handled: nothing pending
 		to_finally.push_back(emit_jump(Opcode::JMP, 0, ln(cc)));
 		if (jnext >= 0)
 			patch_jump(jnext);
 	}
 	// No clause matched: carry the error through finally, then re-raise.
+	if (guarded)
+		emit(encode_ABC(Opcode::POPTRY, 0, 0, 0), ln(s));
 	emit_ABC(Opcode::MOVE, pending_reg, err_reg, 0, ln(s));
 
 	// The try is exited via one of the paths below; its context leaves the stack so
@@ -2761,6 +2769,8 @@ void Lowerer::compile_try(TryStatement *s)
 
 	// FINALLY: reached from normal completion, a handled catch, or the unmatched path.
 	patch_jump(jnormal);
+	if (guarded)
+		patch_jump(jguard);
 	for (intptr_t j : to_finally)
 		patch_jump(j);
 	if (s->finally_body)

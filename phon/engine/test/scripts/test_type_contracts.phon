@@ -197,6 +197,28 @@ expect(function() shadowed_option(1, 2, u = 3) end, "option 'u' expects String, 
 expect(function() shadowed_option(1, 2, m = 3) end, "option 'm' expects Measure, not Integer", "shadowed option")
 assert(shadowed_option(1, 2, m = Fine(3)) == "ms", "shadowed option")
 
+# After `is` and `catch`, the name may be a variable that holds a type, but not anything else.
+var some_type = Integer
+assert(12 is some_type and not ("a" is some_type), "a type in a variable")
+local function is_of_type(x, T)
+	return x is T
+end
+assert(is_of_type(Fine(3), Measure) and not is_of_type(3, Measure), "a type as an argument")
+expect(function() is_of_type(3, 4) end, "'is' and 'catch' expect a type, not a value of type Integer", "is")
+expect(function() is_of_type(3, null) end, "expect a type, not a value of type Null", "is null")
+local function hidden_type(String)
+	return "a" is String
+end
+expect(function() hidden_type(1) end, "expect a type, not a value of type Integer", "is, hidden type")
+local function hidden_error(Error)
+	try
+		get_item([], 1)
+	catch e as Error
+		return "caught"
+	end
+end
+expect(function() hidden_error("x") end, "expect a type, not a value of type String", "catch, hidden type")
+
 # Called by the engine, and in threads, where the variables of the module are out of reach.
 var words = ["bb", "a"]
 expect(function() sort(words, function(a as Integer, b) return a < b end) end, "argument 'a' expects Integer", "sort")

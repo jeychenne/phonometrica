@@ -49,7 +49,7 @@ The variable after ``catch`` contains the error, and only exists between ``catch
 
 Errors that occur inside the functions called in ``try`` are also caught, however deep the call.
 
-The optional keyword ``finally`` introduces instructions that are always executed, whether there was an error or not, and even if ``return``, ``break`` or ``continue`` leaves the ``try`` block early:
+The optional keyword ``finally`` introduces instructions that are always executed, whether there was an error or not, even if ``return``, ``break`` or ``continue`` leaves the ``try`` block early, or if another error occurs after ``catch``:
 
 .. code:: phon
 

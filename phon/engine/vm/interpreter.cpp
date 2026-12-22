@@ -2893,7 +2893,13 @@ Value run(Isolate &iso)
 		case Opcode::IS:
 		{
 			Class *c = class_denoted_by(base[op_c(ins)]);
-			bool r = c && value_is_a(base[op_b(ins)], c);
+			// The name is an ordinary one (a type can be stored in a variable), so it may stand
+			// for anything. `false` would hide the mistake, and a `catch` would miss the error.
+			if (PHON_UNLIKELY(!c))
+				iso.raise(String("[Type error] 'is' and 'catch' expect a type, not a value of type ") +
+				              class_name_of(deref(base[op_c(ins)])).view(),
+				          cur_line());
+			bool r = value_is_a(base[op_b(ins)], c);
 			reg_move(base, a, Value::make_bool(r));
 			break;
 		}

@@ -188,7 +188,7 @@ The operator ``is`` tests the type of a value:
     print(12 is Number)           # true: Integer and Float are types of Number
     print(12 is Object)           # true: every value is an Object
 
-The types form a hierarchy, whose root is ``Object`` (see :ref:`type-hierarchy`). A type is itself a value, which can be displayed or stored in a variable: ``print(String)`` displays *String*, and after ``var t = Integer``, ``12 is t`` is true.
+The types form a hierarchy, whose root is ``Object`` (see :ref:`type-hierarchy`). A type is itself a value, which can be displayed or stored in a variable: ``print(String)`` displays *String*, and after ``var t = Integer``, ``12 is t`` is true. If the name after ``is`` does not refer to a type, the test raises an error. Avoid giving a variable or a parameter the name of a type, which would then refer to the variable.
 
 A set keeps one copy of each value. Since ``{}`` is an empty table, an empty set is created with ``Set()``, and ``Set(list)`` makes a set from the items of a list:
 

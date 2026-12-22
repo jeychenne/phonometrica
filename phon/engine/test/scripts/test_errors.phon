@@ -129,4 +129,46 @@ end
 assert(tr == "  at level_two (line 118)\n  at level_one (line 121)\n  at <module> (line 125)\n",
        "backtrace records the call chain")
 
+# finally runs when a catch clause raises an error, or leaves the block early.
+var steps = ""
+function clause(action as String)
+    for i = 1 to 2 do
+        try
+            throw IOError("first")
+        catch e as ParseError
+            steps = steps & "P"
+        catch e as IOError
+            steps = steps & "c"
+            if action == "throw" then
+                throw Error("second")
+            elsif action == "return" then
+                return "returned"
+            elsif action == "break" then
+                break
+            elsif action == "continue" then
+                continue
+            end
+        finally
+            steps = steps & "f"
+        end
+        steps = steps & "-"
+    end
+    return "done"
+end
+function steps_of(action as String)
+    steps = ""
+    var res = ""
+    try
+        res = clause(action)
+    catch e as Error
+        res = e.message
+    end
+    return "{res} {steps}"
+end
+assert(steps_of("throw") == "second cf", "finally ran after an error in a catch clause")
+assert(steps_of("return") == "returned cf", "finally ran once after a return in a catch clause")
+assert(steps_of("break") == "done cf", "finally ran once after a break in a catch clause")
+assert(steps_of("continue") == "done cfcf", "finally ran once after a continue in a catch clause")
+assert(steps_of("none") == "done cf-cf-", "finally ran once after a catch clause")
+
 print("error tests passed")

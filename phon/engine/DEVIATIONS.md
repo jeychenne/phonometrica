@@ -637,6 +637,8 @@ architecture §10.5).
    `pending = error`. All paths fall into one `finally` block, after which a non-null
    `pending` is re-`THROW`n. Catch clauses are tried in order; a bare `catch` / `catch
    e` (no type) matches anything. `throw` of a non-`Error` is a `[Type error]`.
+   When there is a `finally`, a second handler covers the clauses and stores the error that one of them raises in
+   `pending` (2026-12-22): the `finally` was skipped in this case.
    Re-raising a caught error is just `throw e` — the design doc's `rethrow(e)` function
    was dropped (owner decision): control flow dressed as a function is a wart, and it
    was redundant with `throw e` (backtraces are captured once at first raise and
@@ -2907,3 +2909,12 @@ class, local function): the Isolate of a worker had no module slots. `concurrenc
 `spawn` still requires a public function as its target (item 14 of M7).
 
 Tests: `test_thread_names.phon`, `test_modules.cpp`.
+
+## Names after `is` and `catch` (2026-12-22)
+
+`x is T` was `false`, and `catch e as T` missed the error, if `T` was not a type, for instance because a parameter had
+the name of the type. Both now raise *'is' and 'catch' expect a type, not a value of type Integer*, as `cast` already
+did. Unlike the type of a parameter or an option, `T` is still an ordinary name, looked up among the variables first: a
+type is a value, and `x is t` with `var t = Integer` is documented.
+
+Tests: `test_type_contracts.phon`, `test_errors.phon`.
