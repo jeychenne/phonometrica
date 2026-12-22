@@ -366,10 +366,8 @@ namespace fs = std::filesystem;
 class ModuleManager final : public ModuleLoader
 {
 public:
-	// Session default for `debug` statements, mirrored from Runtime::set_debug so that
-	// imported modules honour the host's setting too (they are compiled here, with
-	// their own CompileEnv, so they do not otherwise see the chunk's env).
-	bool debug = true;
+	// Debug mode (Runtime::set_debug), for the modules, which are compiled here with their own CompileEnv.
+	bool debug = false;
 
 	// With `session`, the modules are only read for their names (Runtime::check): this loader has the search path and
 	// the global names of the session, but its own modules, which never run.
@@ -568,7 +566,7 @@ private:
 		env.dir = lm->dir;
 		env.path = path;
 		env.search_dirs = search_dirs;
-		env.debug = debug; // the host's session-wide setting reaches imported modules too
+		env.debug = debug;
 		CompiledModule cm;
 		compile_module(ast.get(), lm->ns, cm, &env); // recursively loads this module's imports
 		lm->functions = std::move(env.public_functions);
@@ -576,6 +574,8 @@ private:
 			lm->classes.insert(env.public_classes[i]);
 		lm->main = std::move(cm.main);
 		lm->deps = std::move(env.imports);
+		lm->has_debug = env.has_debug;
+		lm->debug = debug;
 		lm->file_time = file_time;
 		lm->file_size = file_size;
 		stamp_source_path(lm->main.get(), path);
@@ -595,11 +595,14 @@ private:
 		return {static_cast<int64_t>(time.time_since_epoch().count()), static_cast<int64_t>(size)};
 	}
 
-	// True if the module's file changed since it was compiled, or if one of the modules it imports is stale.
+	// True if the module's file changed since it was compiled, if its `debug` statements are not those of the current mode,
+	// or if one of the modules it imports is stale.
 	bool is_stale(LoadedModule *lm) const
 	{
 		auto [file_time, file_size] = file_stamp(lm->path);
 		if (file_time != lm->file_time || file_size != lm->file_size)
+			return true;
+		if (lm->has_debug && lm->debug != debug)
 			return true;
 		for (intptr_t i = 0; i < lm->deps.size(); ++i)
 			if (is_stale(lm->deps[i]))
@@ -766,7 +769,7 @@ struct Runtime::State
 	ModuleManager modules;
 	std::unique_ptr<ModuleManager> checked_modules; // the modules imported by the scripts given to Runtime::check
 	bool interactive = false;
-	bool debug = true;
+	bool debug = false;
 	Isolate isolate;
 
 	// Compile `source` against the namespace `ns` and run it: the common body behind
@@ -985,36 +988,48 @@ std::vector<ScriptDiagnostic> Runtime::check(const String &code, const String &p
 		{
 			if (!st.checked_modules || st.checked_modules->is_outdated())
 				st.checked_modules = std::make_unique<ModuleManager>(&st.modules);
-			st.checked_modules->debug = st.debug;
-			CheckLoader loader(*st.checked_modules);
 			std::vector<CompileDiagnostic> errors;
-			CompileEnv env;
-			env.loader = &loader;
-			env.dir = fs::path(p).parent_path().string();
-			env.path = p;
-			env.debug = st.debug;
-			env.errors = &errors;
-			env.names_lost = parser.import_lost();
-			ModuleNamespace ns;
-			if (context)
+			// Compile the script as for a run, or for a run in debug mode. Returns whether it has `debug` statements.
+			auto compile = [&](Ast *tree, bool debug) {
+				CheckLoader loader(*st.checked_modules);
+				CompileEnv env;
+				env.loader = &loader;
+				env.dir = fs::path(p).parent_path().string();
+				env.path = p;
+				env.debug = debug;
+				env.errors = &errors;
+				env.names_lost = parser.import_lost();
+				ModuleNamespace ns;
+				if (context)
+				{
+					for (const auto &ref : *context)
+						if (ref.m_module)
+							env.context.push_back(ref.m_module);
+				}
+				else
+				{
+					ns = st.shell;
+				}
+				for (const auto &name : variables)
+				{
+					Symbol sym = intern(std::string_view(name.data(), static_cast<size_t>(name.size())));
+					ns.name_to_slot.insert(sym.id, loader.alloc_slot(sym));
+				}
+				CompiledModule cm;
+				compile_module(tree, ns, cm, &env);
+				if (statement_lines)
+					add_statement_lines(*cm.main, *statement_lines);
+				return env.has_debug;
+			};
+			// The errors in the `debug` statements would go unnoticed until the script is debugged. The first pass finds the
+			// names that only these statements declare. An error that both passes find is only kept once (see below).
+			if (compile(ast.get(), false))
 			{
-				for (const auto &ref : *context)
-					if (ref.m_module)
-						env.context.push_back(ref.m_module);
+				std::vector<SyntaxError> same_errors;
+				Parser again(source, &same_errors);
+				AutoAst tree = again.parse();
+				compile(tree.get(), true);
 			}
-			else
-			{
-				ns = st.shell;
-			}
-			for (const auto &name : variables)
-			{
-				Symbol sym = intern(std::string_view(name.data(), static_cast<size_t>(name.size())));
-				ns.name_to_slot.insert(sym.id, loader.alloc_slot(sym));
-			}
-			CompiledModule cm;
-			compile_module(ast.get(), ns, cm, &env);
-			if (statement_lines)
-				add_statement_lines(*cm.main, *statement_lines);
 			for (const auto &e : errors)
 			{
 				// On a line that has an error of syntax, the names may not be those that the author meant.
@@ -1525,7 +1540,7 @@ void Runtime::set_interactive(bool on) noexcept
 void Runtime::set_debug(bool on) noexcept
 {
 	m_state->debug = on;
-	m_state->modules.debug = on; // imported modules are compiled by the loader, not here
+	m_state->modules.debug = on; // imported modules are compiled by the loader, again if they have `debug` statements
 }
 
 bool Runtime::debug() const noexcept

@@ -1,15 +1,10 @@
-option debug = false
 # =====================================================================
 # test_debug_off.phon
 # =====================================================================
-# The complement of test_debug.phon: the same constructs with
-# `option debug = false` at the top of the file, so every debug body is
-# stripped at compile time.
-#
-# `option` must be the first thing in the file, before any statement —
-# hence the directive above this banner. Because the directive is
-# per-file, this module being compiled with debug off does not affect
-# any other test file in the suite.
+# The complement of test_debug.phon: the same constructs in a script that
+# is not debugged, so that every debug body is skipped by the compiler.
+# That the names of a skipped body are not resolved is tested in
+# test_embed.cpp, since such a script has an error for the editor.
 # =====================================================================
 
 print("==== debug statement (disabled) ====")
@@ -17,7 +12,7 @@ print("==== debug statement (disabled) ====")
 print("--- 1. one-line form is stripped ---")
 var ran1 = 0
 debug ran1 = 1
-assert(ran1 == 0, "T1: one-line debug statement ran despite 'option debug = false'")
+assert(ran1 == 0, "T1: one-line debug statement ran in a script that is not debugged")
 
 print("--- 2. block form is stripped ---")
 var ran2 = 0
@@ -25,7 +20,7 @@ debug
     ran2 = ran2 + 1
     ran2 = ran2 + 1
 end
-assert(ran2 == 0, "T2: debug block ran despite 'option debug = false'")
+assert(ran2 == 0, "T2: debug block ran in a script that is not debugged")
 
 print("--- 3. inside a function ---")
 local function traced(n)
@@ -42,20 +37,12 @@ for i = 1 to 3 do
 end
 assert(count4 == 0, "T4: debug statement inside a loop ran")
 
-print("--- 5. a stripped body is never name-resolved ---")
-# The body below references a name that does not exist anywhere. Because
-# the body is never lowered, this file still compiles — which is the
-# whole point of compile-time inclusion, and would be a [Name error] if
-# `debug` were merely a runtime test.
-debug print(a_name_that_does_not_exist_anywhere)
-print("     (this file compiled, so the stripped body was never resolved)")
-
-print("--- 6. nested debug is stripped as a whole ---")
-var ran6 = 0
+print("--- 5. nested debug is stripped as a whole ---")
+var ran5 = 0
 debug
-    debug ran6 = 1
+    debug ran5 = 1
 end
-assert(ran6 == 0, "T6: nested debug ran")
+assert(ran5 == 0, "T5: nested debug ran")
 
 print("")
 print("==== ALL debug (disabled) tests passed ====")

@@ -230,6 +230,22 @@ TEST_CASE("check: no trace in the session")
 	CHECK_EQ(rt.check(String("print(concordance)"), String(), &none, {String("concordance")}).size(), size_t(0));
 }
 
+TEST_CASE("check: debug statements")
+{
+	Runtime rt;
+	// A run ignores them, but their errors are found.
+	CHECK_EQ(errors(rt, "var n = 1\ndebug print(m)\nprint(n)"), "2:12+1 undeclared name 'm'");
+	CHECK_EQ(errors(rt, "debug\n\tprint(m)\nend\nprint(k)"), "2:7+1 undeclared name 'm'; 4:6+1 undeclared name 'k'");
+	CHECK_EQ(errors(rt, "debug\n\tvar t = 1\nend\ndebug print(t)"), "");
+	// A name that only exists when the script is debugged.
+	CHECK_EQ(errors(rt, "debug var t = 1\nprint(t)"), "2:6+1 undeclared name 't'");
+	CHECK_EQ(lines(rt, "debug = 1\nvar x = 1"), "1");
+	// A breakpoint can be placed on them.
+	std::set<int> statements;
+	rt.check(str("var n = 1\ndebug print(n)\ndebug\n\tprint(n)\nend"), String(), nullptr, {}, &statements);
+	CHECK(statements == std::set<int>({1, 2, 4}));
+}
+
 TEST_CASE("check: imported modules")
 {
 	fs::path dir = fs::temp_directory_path() / ("phon_check_" + std::to_string(std::random_device{}()));

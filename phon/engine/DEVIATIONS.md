@@ -2275,7 +2275,8 @@ internally, wins). Three app-parity changes so the app's call sites compile unch
     with the explicit loops the comprehensions replace). Suite: 407 cases green.
 
 30. **`debug` statement + `option debug` directive — restored on purpose
-    (2026-07-25).** Both words were dropped by entry 2 as part of following
+    (2026-07-25).** *The directive and the preference were removed on 2026-12-22,
+    see "Debug statements" at the end of this file.* Both words were dropped by entry 2 as part of following
     design/design.md; the design docs describe no conditional-compilation
     mechanism at all. Restored at the owner's request, since the feature is
     genuinely useful and has no equivalent: the keyword set goes 44 -> 46.
@@ -3007,3 +3008,21 @@ Tests: `test_spawn.phon`, `test_array.phon`, `test_concurrency.cpp`, `tools/test
    architecture §9.4: it also services the collector and the yield hook.
 
 Tests: `test_debugger.cpp`, which also steps through all the acceptance scripts and compares their output.
+
+## Debug statements (2026-12-22)
+
+This supersedes the parts of entry 30 of "Deviations" on the switch: `debug` is still compile-time inclusion, but it
+depends on the way in which the script is started, and on nothing else.
+
+1. **Debug mode** (`Runtime::set_debug`, `CompileEnv::debug`) is off by default. The script editor turns it on for the time
+   of a run with the debugger (`ScriptDebugger::begin` and `end`). The preference `script_debug` is gone.
+2. **`option debug` is gone**, with the tree node of directives. The word `option` stays reserved, and a statement that
+   starts with it is an error whose message explains the change.
+3. **Modules** remember whether they have `debug` statements and the mode in which they were compiled
+   (`LoadedModule::has_debug`, `debug`). A module that has some is compiled again, as a new instance, at its next import in
+   the other mode, in the same way as a module that was edited. The others keep their state.
+4. **`Runtime::check` compiles a script that has `debug` statements twice**, in each mode: a run ignores these statements,
+   so that their errors would go unnoticed, and a name that only they declare is unknown to the rest of the script when it
+   is run. The errors of the `debug` statements of an imported module are only found in this module.
+
+Tests: `test_embed.cpp`, `test_check.cpp`, `test_debug.phon`, `test_debug_off.phon`, `tools/test_script_editor.cpp`.

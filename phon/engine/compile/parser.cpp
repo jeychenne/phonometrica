@@ -502,22 +502,9 @@ AutoAst Parser::parse()
 		recover(Level::Top, nullptr, [this] { advance(); });
 		skip_separators();
 
-		// Compile-time directives come first, before any statement, so that a chunk's
-		// options are known before anything they govern is parsed.
-		while (m_tok.is(Lexeme::Option))
-		{
-			recover(Level::Top, nullptr, [&] {
-				stmts.push_back(parse_option_statement());
-				expect_end_of_statement();
-			});
-			skip_separators();
-		}
-
 		while (!m_tok.is(Lexeme::Eot))
 		{
 			recover(Level::Top, &stmts, [&] {
-				if (m_tok.is(Lexeme::Option))
-					error("'option' must appear at the top of the file, before any statement");
 				stmts.push_back(parse_statement());
 				expect_end_of_statement();
 			});
@@ -528,32 +515,6 @@ AutoAst Parser::parse()
 		// The errors found so far have been recorded.
 	}
 	return make<StatementList>(1, 0, std::move(stmts), /*scope*/ false);
-}
-
-AutoAst Parser::parse_option_statement()
-{
-	int line = m_tok.line, col = m_tok.column;
-	advance(); // 'option'
-
-	// `debug` is the only option so far; the statement is shaped to take more.
-	if (!m_tok.is(Lexeme::Debug))
-		error("unknown option " + std::string(m_tok.describe().data()) +
-		      " (the only option is 'debug')");
-	Lexeme name = m_tok.id;
-	advance();
-
-	// A bare `option debug` means `= true`.
-	bool value = true;
-	if (accept(Lexeme::Assign))
-	{
-		if (accept(Lexeme::True))
-			value = true;
-		else if (accept(Lexeme::False))
-			value = false;
-		else
-			error("an option's value must be 'true' or 'false'");
-	}
-	return make<OptionStatement>(line, col, name, value);
 }
 
 AutoAst Parser::parse_debug_statement()
@@ -598,6 +559,9 @@ AutoAst Parser::parse_statement()
 		return parse_modified_declaration();
 	case Lexeme::Debug:
 		return parse_debug_statement();
+	case Lexeme::Option:
+		// The word is reserved. The only option that ever existed was `option debug`.
+		error("'option debug' no longer exists: debug statements are only executed when the script is debugged. Delete this line");
 	case Lexeme::Var:
 	case Lexeme::Const:
 		return parse_declaration(DeclModifier::None);

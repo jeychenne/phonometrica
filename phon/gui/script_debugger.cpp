@@ -119,12 +119,14 @@ void ScriptDebugger::begin(Runtime &rt, const QString &script, const ScriptScope
 	if (!hasBreakpoints())
 		m_debugger.pause_at_start();
 	rt.set_debugger(&m_debugger);
+	rt.set_debug(true); // the `debug` statements are executed
 	emit started();
 }
 
 void ScriptDebugger::end()
 {
 	m_runtime->set_debugger(nullptr);
+	m_runtime->set_debug(false);
 	m_runtime = nullptr;
 	m_scope = nullptr;
 	m_script.clear();

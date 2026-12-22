@@ -1286,6 +1286,20 @@ static void test_debugger(ScriptView *view, ScriptEditor &e, Runtime &rt)
 	e.clearRunError();
 	debugger.removeAllBreakpoints();
 
+	// Debug statements are only executed in debug mode.
+	e.setText("var n = 1\ndebug n = 2\ndebug\n\tprint(\"debugging\")\nend\nprint(n)\n");
+	QApplication::processEvents();
+	printed();
+	view->runScript();
+	check_text(printed(), "1", "debug statements: ignored by a run");
+	e.toggleBreakpoint(4);
+	debug_with(view, { [&]() { check(e.pausedLine() == 4, "debug statements: a breakpoint inside"); return Action::Continue; } }, "debug statements");
+	check_text(printed(), "debugging\n2", "debug statements: executed when the script is debugged");
+	check(!rt.debug(), "debug statements: the mode ends with the run");
+	view->runScript();
+	check_text(printed(), "1", "debug statements: ignored again");
+	debugger.removeAllBreakpoints();
+
 	// A script with an error keeps its breakpoints where they are.
 	e.setText("var a = 1\n\nvar b = = 2\n");
 	QApplication::processEvents();

@@ -22,6 +22,9 @@
 #include "test_framework.hpp"
 
 #include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <random>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -908,57 +911,83 @@ TEST_CASE("embed: host-side release of a buffered cycle candidate parks it")
 	CHECK(true);
 }
 
-// --- the `debug` switch (Runtime::set_debug + the `option debug` directive) ---------
+// --- debug mode (Runtime::set_debug) -----------------------------------------------
 
-TEST_CASE("debug: statements are included by default, stripped by the host switch")
+TEST_CASE("debug: statements are only executed in debug mode")
 {
-	{
-		Runtime rt;
-		CHECK(rt.debug()); // on by default
-		Variant v = rt.do_string("var n = 0\ndebug n = 1\nn");
-		CHECK(v.as_int() == 1);
-	}
-	{
-		Runtime rt;
-		rt.set_debug(false);
-		CHECK(!rt.debug());
-		Variant v = rt.do_string("var n = 0\ndebug n = 1\nn");
-		CHECK(v.as_int() == 0);
-	}
+	Runtime rt;
+	CHECK(!rt.debug()); // off by default
+	const char *code = "var n = 0\ndebug n = 1\nn";
+	CHECK(rt.do_string(code).as_int() == 0);
+	rt.set_debug(true);
+	CHECK(rt.do_string(code).as_int() == 1);
+	rt.set_debug(false);
+	CHECK(rt.do_string(code).as_int() == 0);
 }
 
-TEST_CASE("debug: a file's option narrows the host setting but never widens it")
+TEST_CASE("debug: all the forms of the statement, in debug mode")
 {
-	{
-		// A file may switch its own debug code off.
-		Runtime rt;
-		Variant v = rt.do_string("option debug = false\nvar n = 0\ndebug n = 1\nn");
-		CHECK(v.as_int() == 0);
-	}
-	{
-		// But it cannot switch it back on once the host has disabled it: that is the
-		// guarantee an embedder shipping scripts relies on.
-		Runtime rt;
-		rt.set_debug(false);
-		Variant v = rt.do_string("option debug = true\nvar n = 0\ndebug n = 1\nn");
-		CHECK(v.as_int() == 0);
-	}
-	{
-		// A bare `option debug` means `= true`, so it is a no-op under a debug host.
-		Runtime rt;
-		Variant v = rt.do_string("option debug\nvar n = 0\ndebug n = 1\nn");
-		CHECK(v.as_int() == 1);
-	}
+	// test_debug_off.phon, which contains the same statements outside debug mode, is a part of run_all.phon.
+	Runtime rt;
+	rt.set_output_hook([](std::string_view) {});
+	rt.set_debug(true);
+	rt.do_file(String(PHON_REPOSITORY_DIR "/test/engine/test_debug.phon"));
 }
 
-TEST_CASE("debug: a stripped body is never lowered, so its names are never resolved")
+TEST_CASE("debug: a skipped body is never lowered, so its names are never resolved")
 {
-	// `no_such_name` does not exist. With debug off the body is not compiled at all,
+	// `no_such_name` does not exist. Outside debug mode the body is not compiled at all,
 	// so this must compile and run rather than raising a name error.
 	Runtime rt;
+	CHECK(rt.do_string("var n = 7\ndebug print(no_such_name)\nn").as_int() == 7);
+	rt.set_debug(true);
+	bool failed = false;
+	try { rt.do_string("var n = 7\ndebug print(no_such_name)\nn"); }
+	catch (const SyntaxError &) { failed = true; }
+	CHECK(failed);
+}
+
+TEST_CASE("debug: the option of the earlier versions is an error that says why")
+{
+	Runtime rt;
+	for (const char *code : {"option debug = false\nvar n = 0", "option debug", "var n = 0\nif n == 0 then\n\toption debug\nend"})
+	{
+		std::string message;
+		try { rt.do_string(code); }
+		catch (const SyntaxError &e) { message = e.what(); }
+		CHECK(message.find("'option debug' no longer exists") != std::string::npos);
+	}
+}
+
+TEST_CASE("debug: a module that has debug statements is compiled again in the other mode")
+{
+	namespace fs = std::filesystem;
+	fs::path dir = fs::temp_directory_path() / ("phon_debug_" + std::to_string(std::random_device{}()));
+	fs::create_directories(dir);
+	auto write = [&](const char *name, const char *text) { std::ofstream(dir / name, std::ios::binary) << text; };
+	write("dbgmod.phon", "var count = 0\nfunction dbgmod_f()\n\tcount += 1\n\tdebug count += 100\n\treturn count\nend\n");
+	write("plainmod.phon", "var count = 0\nfunction plainmod_f()\n\tcount += 1\n\treturn count\nend\n");
+	write("outermod.phon", "import dbgmod\nfunction outermod_f() return dbgmod_f() end\n");
+	Runtime rt;
+	const String path((dir / "main.phon").string().c_str());
+	auto run = [&](const char *code) { return rt.do_string(code, path).as_int(); };
+	const char *direct = "import dbgmod\ndbgmod_f()", *plain = "import plainmod\nplainmod_f()", *outer = "import outermod\noutermod_f()";
+	CHECK(run(direct) == 1);
+	CHECK(run(direct) == 2); // the same instance as long as the mode is the same
+	CHECK(run(plain) == 1);
+	rt.set_debug(true);
+	CHECK(run(direct) == 101);
+	CHECK(run(direct) == 202);
+	CHECK(run(plain) == 2); // no debug statement: it keeps its state
 	rt.set_debug(false);
-	Variant v = rt.do_string("var n = 7\ndebug print(no_such_name)\nn");
-	CHECK(v.as_int() == 7);
+	CHECK(run(outer) == 1); // through another module
+	rt.set_debug(true);
+	CHECK(run(outer) == 101);
+	rt.set_debug(false);
+	CHECK(run(outer) == 1);
+	CHECK(run(plain) == 3);
+	std::error_code ec;
+	fs::remove_all(dir, ec);
 }
 
 TEST_CASE("embed: Runtime::from_json parses data without running it as a script")

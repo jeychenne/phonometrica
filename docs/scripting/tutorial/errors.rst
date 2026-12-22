@@ -109,12 +109,14 @@ To distinguish your own errors from the others, create a :doc:`class <classes>` 
 
 A ``try`` block can have several ``catch`` clauses. The first one that matches the type of the error is executed, and a ``catch`` without a type, at the end, handles all the others. An error that matches no clause continues to the enclosing ``try``, or stops the script. Note that the errors detected by Phonometrica are all of type ``Error``: only your own classes can be distinguished in this way.
 
+.. _debug-statements:
+
 Debugging
 ---------
 
-If the result of a script is unexpected, display the intermediate values with ``print``, and try the script on a single file first.
+If the result of a script is unexpected, try it on a single file first. You can then follow its execution with the :ref:`debugger <script-debugger>`, which executes it line by line and displays the variables at each step.
 
-Temporary instructions can be preceded with ``debug``, or placed in a block:
+It is sometimes more convenient to display the intermediate values, for example in a long loop. Precede these instructions with ``debug``, or place them in a block:
 
 .. code:: phon
 
@@ -126,15 +128,13 @@ Temporary instructions can be preceded with ``debug``, or placed in a block:
         print("last item: {durations[-1]}")
     end
 
-They are executed as usual, but you can turn all of them off by adding the following line at the beginning of the script, before any other instruction:
+These instructions are only executed when you start the script with **Debug script** (``F5``), and those of the modules that it imports are executed too. They are ignored in all the other cases: **Run**, the console, the commands of a plugin, and scripts that are executed :ref:`without the interface <command-line>`. You can therefore leave them in a script that you share.
 
-.. code:: phon
+If there is no breakpoint, the script pauses at its first statement: press ``F5`` again to execute the rest.
 
-    option debug = false
+A ``debug`` block does not create a block of variables: a variable created inside it remains available in the next ``debug`` blocks, which is useful to measure the duration of an operation, for example. The rest of the script cannot use this variable, since it does not exist when the script is run normally. For the same reason, only use ``debug`` to display or check values: if these instructions modify the variables of the script, its result will not be the same with **Run** and with **Debug script**.
 
-The instructions are then removed when the script is read, as if they did not exist. As a consequence, they are not checked either: a misspelled name in a ``debug`` line goes unnoticed until debug instructions are turned on again. A ``debug`` block does not create a block of variables: a variable created inside it remains available after it, which is useful to measure the duration of an operation, for example. The option only applies to the file in which it appears, and not to the modules that it imports.
-
-To turn them off in all the scripts and plugins, untick **Run debug statements in scripts** in the :ref:`preferences <preferences>`. This setting takes precedence over ``option debug = true``. It applies to the scripts that are read after the change: restart Phonometrica to apply it to the modules that have already been loaded.
+The editor also looks for errors in these instructions, although **Run** ignores them.
 
 .. _command-line:
 

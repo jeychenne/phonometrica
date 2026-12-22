@@ -18,7 +18,6 @@ throwaway profile and checks the probe's result file:
 
 ```
 test/gui/run_smoke_formants.sh build/phonometrica
-test/gui/run_smoke_script_debug.sh build/phonometrica
 test/gui/run_smoke_figure.sh build/phonometrica
 test/gui/run_smoke_plot.sh build/phonometrica
 test/gui/run_smoke_split_speakers.sh build/phonometrica ~/Devel/plugins/PFC   # a clone of github.com/jeychenne/PFC
@@ -27,13 +26,6 @@ test/gui/run_smoke_plugin_reload.sh build/phonometrica
 test/gui/run_smoke_plugin_install.sh build/phonometrica
 test/gui/run_smoke_plugin_authoring.sh build/phonometrica
 ```
-
-`run_smoke_script_debug.sh` covers the other reason a check has to
-drive the real app: the `debug` statement is compiled away using a flag
-the *application* sets from a preference, so the engine suite can test
-the language but not the wiring. It runs the app twice, with the
-preference on and off, and checks whether a startup script's `debug`
-line executed.
 
 The engine suite is pure phon — every test is self-contained and
 aborts on the first failure via the built-in `assert` statement.

@@ -714,7 +714,7 @@ private:
 		switch (node->kind)
 		{
 		case NodeKind::NullLiteral: case NodeKind::BoolLiteral: case NodeKind::IntegerLiteral: case NodeKind::FloatLiteral:
-		case NodeKind::StringLiteral: case NodeKind::LoopControl: case NodeKind::OptionStatement:
+		case NodeKind::StringLiteral: case NodeKind::LoopControl:
 		case NodeKind::ImportStatement: // see declare_import()
 			break;
 		case NodeKind::ThisExpression: m_this[node] = m_class; break;

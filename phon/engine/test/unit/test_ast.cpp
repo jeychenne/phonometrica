@@ -77,7 +77,6 @@ struct KindRecorder final : AstVisitor
 	void visit_spawn_expression(SpawnExpression *n) override { rec(n); }
 	void visit_import_statement(ImportStatement *n) override { rec(n); }
 	void visit_debug_statement(DebugStatement *n) override { rec(n); }
-	void visit_option_statement(OptionStatement *n) override { rec(n); }
 };
 
 } // namespace

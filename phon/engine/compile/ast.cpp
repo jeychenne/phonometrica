@@ -61,7 +61,6 @@ PHON_AST_VISIT(ThrowStatement, visit_throw_statement)
 PHON_AST_VISIT(SpawnExpression, visit_spawn_expression)
 PHON_AST_VISIT(ImportStatement, visit_import_statement)
 PHON_AST_VISIT(DebugStatement, visit_debug_statement)
-PHON_AST_VISIT(OptionStatement, visit_option_statement)
 
 #undef PHON_AST_VISIT
 

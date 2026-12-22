@@ -115,6 +115,8 @@ struct LoadedModule
 	Vector<LoadedModule *> deps;  // the modules it imports (set by the loader)
 	int64_t file_time = 0;        // the file's modification time and size when it was compiled, so that
 	int64_t file_size = -1;       // the loader can tell when it has been edited since (set by the loader)
+	bool has_debug = false;       // it has `debug` statements, which were compiled if `debug` is true: the loader compiles
+	bool debug = false;           // it again in the other mode (set by the loader)
 };
 
 // Compile a parsed chunk (the top-level StatementList from Parser::parse()) against
@@ -131,15 +133,14 @@ struct CompileEnv
 	std::vector<std::string> search_dirs; // more directories where its imports are looked for, after `dir`
 	bool interactive = false;           // REPL leniencies (design §11): bare assignment
 	                                    // to an unresolved name auto-declares a binding
-	bool debug = true;                  // session default for `debug` statements. A file's
-	                                    // `option debug = ...` can only narrow it, so a
-	                                    // host that sets false strips debug code outright
+	bool debug = false;                 // debug mode: the `debug` statements are compiled (Runtime::set_debug)
 	Vector<LoadedModule *> context;     // in: modules imported implicitly, as if the chunk began
 	                                    // with `import M for *` (a plugin's module, seen by the
 	                                    // plugin's scripts). They must already have run.
 	Vector<LoadedModule *> imports;     // out: modules imported (in encounter order)
 	Vector<uint32_t> public_functions;  // out: this module's public generic names
 	Vector<uint32_t> public_classes;    // out: this module's public class names
+	bool has_debug = false;             // out: the chunk has `debug` statements, compiled or not
 	std::vector<CompileDiagnostic> *errors = nullptr; // when set, the chunk is only checked: all its errors are added
 	                                    // to this list instead of the first being thrown, and the code is not usable
 	bool names_lost = false;            // with `errors`: an import could not be read, so that a name that seems to be

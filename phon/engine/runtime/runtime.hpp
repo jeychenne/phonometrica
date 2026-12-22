@@ -127,7 +127,7 @@ public:
 	// function while the script is being written. It leaves no trace: the names that the script declares do not reach
 	// the session, and the modules that it imports are read for their names only, apart from those of the session (which
 	// keep their state). A line with an error of syntax has no other error, and if blocks are not closed properly, only
-	// the errors of syntax are returned.
+	// the errors of syntax are returned. The `debug` statements are checked too, although a run ignores them.
 	// The names are resolved as in a run: with `context` (which may be empty), as run_scoped and run_file_text do; without
 	// it, as do_string(code, path) does, in the namespace of the session. `variables` are names that the host defines before
 	// it runs the script. Never throws.
@@ -229,12 +229,9 @@ public:
 	// binding. Off by default; never applies to do_file.
 	void set_interactive(bool on) noexcept;
 
-	// Session-wide switch for `debug` statements, on by default. `debug` is
-	// compile-time inclusion: with this off, a `debug` body is never lowered, so it
-	// emits no code at all. A file's own `option debug = ...` can only narrow this,
-	// never widen it — so an embedder shipping scripts can set false here and be sure
-	// no debug code runs, whatever the individual files say. Applies to chunks and
-	// modules compiled after the call.
+	// Debug mode, off by default: the `debug` statements are only compiled, and executed, in this mode. The host turns it
+	// on for the time of a run with a debugger. It applies to the chunks compiled after the call, and to the modules that
+	// they import: a module that has `debug` statements is compiled again, as a new instance, when the mode has changed.
 	void set_debug(bool on) noexcept;
 	bool debug() const noexcept;
 

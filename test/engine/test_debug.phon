@@ -1,15 +1,17 @@
 # =====================================================================
 # test_debug.phon
 # =====================================================================
-# The `debug` statement with debug ENABLED (this file has no `option`
-# directive, and debug is on by default).
+# The `debug` statement in debug mode, i.e. when the script is debugged.
+# This file is not a part of run_all.phon, since scripts are normally
+# executed outside this mode: the unit test "debug: all the forms of the
+# statement, in debug mode" (test_embed.cpp) runs it.
 #
 #     debug <statement>          one-line form
 #     debug ... end              block form
 #
-# `debug` is compile-time inclusion, not a runtime test: when it is off
-# the body is never lowered at all. The complementary file
-# test_debug_off.phon pins the off state.
+# `debug` is compile-time inclusion, not a runtime test: outside debug
+# mode the body is never lowered at all. The complementary file
+# test_debug_off.phon pins the other mode.
 # =====================================================================
 
 print("==== debug statement (enabled) ====")

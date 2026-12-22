@@ -59,7 +59,7 @@ The variables that you declared in the console are listed under **Console**, or 
 Debugging
 ~~~~~~~~~
 
-If a script runs but gives an unexpected result, you can execute it line by line and look at its variables at each step. Press ``F5``, or choose **Debug script** in the menu opened by the arrow of **Run**. The script pauses at its first statement, or at the first breakpoint if there is one.
+If a script runs but gives an unexpected result, you can execute it line by line and look at its variables at each step. Press ``F5``, or choose **Debug script** in the menu opened by the arrow of **Run**. The script pauses at its first statement, or at the first breakpoint if there is one. The instructions that are preceded with ``debug`` are only executed in this mode (see :ref:`debug-statements`).
 
 A breakpoint is a line at which the script must pause. To add one, click on the left of the line number, where a red dot is then displayed, or press ``F9`` to add it at the line of the cursor. The same command removes it. If no statement starts on this line, the breakpoint is placed on the next one. Breakpoints have no effect when you use **Run**. They also work in the modules that the script imports, and they are kept until you quit Phonometrica.
 
