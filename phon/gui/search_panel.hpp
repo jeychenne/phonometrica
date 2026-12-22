@@ -56,9 +56,15 @@ signals:
 
 	void locationActivated(const ScriptLocation &location);
 
+	// The user wants to search the annotations, not the scripts.
+	void annotationSearchRequested();
+
 private:
 
 	void showLocations(const QVector<ScriptLocation> &locations);
+
+	// Empty the list, and explain the search instead.
+	void clearResults();
 
 	QString m_file;
 	QLineEdit *m_edit;
@@ -67,6 +73,7 @@ private:
 	QLabel *m_summary;
 	QLabel *m_empty;
 	MatchList *m_list;
+	bool m_uses = false; // the list shows the uses of a name, not the matches of the text
 };
 
 } // namespace phonometrica

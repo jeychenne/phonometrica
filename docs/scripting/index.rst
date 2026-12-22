@@ -134,7 +134,7 @@ Search
 
 ``Ctrl+F`` opens the search bar, and ``Ctrl+H`` also displays the field for the replacement. All the matches are highlighted as you type, and their number is displayed next to the field, for example *3 of 12*. Press ``Enter`` or ``F3`` to go to the next match, and ``Shift+Enter`` or ``Shift+F3`` to go to the previous one. If some text is selected when you open the bar, this text is searched. **Regex** enables regular expressions; in this case, ``$1`` stands for the first group in the replacement.
 
-To search several scripts at once, choose **Find in scripts** in the menu **Edit**, or press ``Ctrl+Alt+F``. The tab **Search** of the **Utilities** panel lists the matches; click one of them to open the script at this place. The search includes the scripts of the project, those that are open, and those that are in the same folder or in the same plugin as the current script.
+To search several scripts at once, choose **Find in scripts** in the menu **Edit**, or press ``Ctrl+Alt+F``. The tab **Script search** of the **Utilities** panel lists the matches; click one of them to open the script at this place. The search includes the scripts of the project, those that are open, and those that are in the same folder or in the same plugin as the current script. It does not include annotations, which are searched with a :ref:`text query <text-queries>`.
 
 .. _script-names:
 
@@ -146,7 +146,7 @@ When the cursor is on a name, its other uses in the script are highlighted. Only
 The following commands are in the menu **Edit** and in the context menu of the editor:
 
 - **Go to definition** (``F12``, or ``Ctrl`` and a click on the name) goes to the place where the name is declared, even if it is in another script. If a function has several versions, a list lets you choose one of them. To return to the place where you were, press ``Alt+Left``.
-- **Find uses** (``Shift+F12``) lists all the places where the name is used, in the same scripts as **Find in scripts**, in the tab **Search**.
+- **Find uses** (``Shift+F12``) lists all the places where the name is used, in the same scripts as **Find in scripts**, in the tab **Script search**.
 - **Rename** (``F2``) changes the name in all these places. Type the new name and press ``Enter``. A name that is already taken, or that would change the meaning of the script, is refused.
 
 If the new name affects several scripts, the list of the changes is displayed first, and you can clear the ones that you do not want. The scripts that are open are modified in the editor, where you can undo the change and must save it; the others are saved directly.

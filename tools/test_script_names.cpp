@@ -361,6 +361,24 @@ static void test_editor(Runtime &rt, const QString &dir, const QString &picture)
 	panel->setScript(main);
 	panel->startSearch("limit");
 	check_text(panel->findChild<QLabel *>("searchSummary")->text(), "4 matches in 2 scripts", "search page: text");
+	auto *search_field = panel->findChild<QLineEdit *>("scriptSearch");
+	auto *search_summary = panel->findChild<QLabel *>("searchSummary");
+	auto *search_hint = panel->findChild<QLabel *>("searchHint");
+	search_field->setText("lim");
+	check(list->topLevelItemCount() == 2, "search page: the matches stay while the text is edited");
+	search_field->clear();
+	check(list->topLevelItemCount() == 0 && list->isHidden() && search_summary->text().isEmpty() && search_hint->text().startsWith("Find a text"),
+	      "search page: clearing the field clears the matches");
+	panel->startSearch("<b>nowhere");
+	check(search_hint->text().contains("&lt;b>nowhere") || search_hint->text().contains("&lt;b&gt;nowhere"), "search page: the text that was not found");
+	bool annotations = false;
+	QObject::connect(panel, &SearchPanel::annotationSearchRequested, [&]() { annotations = true; });
+	emit search_hint->linkActivated("annotations");
+	check(annotations, "search page: link to the search in annotations");
+	e.findUses(position(MAIN, "limit"));
+	search_field->setText("x");
+	search_field->clear();
+	check_text(search_summary->text(), "4 uses of limit in 2 scripts", "search page: the uses of a name stay when the field is cleared");
 
 	// --- Renaming ---
 	auto field = [&]() { return e.findChild<RenameField *>(); };

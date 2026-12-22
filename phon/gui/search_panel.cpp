@@ -30,6 +30,13 @@
 
 namespace phonometrica {
 
+// This page only searches scripts: the search in the corpus is elsewhere.
+static QString annotation_hint()
+{
+	return QStringLiteral("<br><br>") + SearchPanel::tr("To search annotations, use %1.")
+		.arg(QStringLiteral("<a href=\"annotations\">%1</a>").arg(SearchPanel::tr("Analysis &gt; Find in annotations")));
+}
+
 SearchPanel::SearchPanel(QWidget *parent) :
 	QWidget(parent)
 {
@@ -63,6 +70,9 @@ SearchPanel::SearchPanel(QWidget *parent) :
 	layout->addWidget(m_list, 1);
 	m_empty = new QLabel(this);
 	m_empty->setAlignment(Qt::AlignCenter);
+	m_empty->setObjectName(QStringLiteral("searchHint"));
+	m_empty->setTextFormat(Qt::RichText);
+	m_empty->setTextInteractionFlags(Qt::LinksAccessibleByMouse | Qt::LinksAccessibleByKeyboard);
 	m_empty->setWordWrap(true);
 	m_empty->setContentsMargins(12, 12, 12, 12);
 	Theme::setTone(m_empty, TextTone::Hint);
@@ -72,9 +82,21 @@ SearchPanel::SearchPanel(QWidget *parent) :
 	connect(m_case, &QCheckBox::toggled, this, &SearchPanel::search);
 	connect(m_regex, &QCheckBox::toggled, this, &SearchPanel::search);
 	connect(m_list, &MatchList::locationActivated, this, &SearchPanel::locationActivated);
+	connect(m_empty, &QLabel::linkActivated, this, &SearchPanel::annotationSearchRequested);
+	// Matches of a text that is not there anymore would be misleading. The uses of a name do not depend on the field.
+	connect(m_edit, &QLineEdit::textChanged, this, [this](const QString &text) {
+		if (text.isEmpty() && !m_uses)
+			clearResults();
+	});
+	clearResults();
+}
+
+void SearchPanel::clearResults()
+{
 	showLocations({});
+	m_summary->clear();
 	m_empty->setText(tr("Find a text in the scripts of the project, or in those that are in the same folder or plugin as the current one. "
-	                    "The uses of a name are listed here too (Shift+F12)."));
+	                    "The uses of a name are listed here too (Shift+F12).") + annotation_hint());
 }
 
 void SearchPanel::startSearch(const QString &text)
@@ -92,6 +114,7 @@ void SearchPanel::search()
 {
 	if (m_edit->text().isEmpty())
 		return;
+	m_uses = false;
 	QString error;
 	const auto found = ScriptWorkspace::instance().search(m_file, m_edit->text(), m_case->isChecked(), m_regex->isChecked(), &error);
 	showLocations(found);
@@ -105,12 +128,13 @@ void SearchPanel::search()
 	const QString matches = found.size() == 1 ? tr("1 match") : tr("%1 matches").arg(found.size());
 	m_summary->setText(found.isEmpty() ? QString() : m_list->fileCount() == 1 ? tr("%1 in 1 script").arg(matches)
 	                                                                         : tr("%1 in %2 scripts").arg(matches).arg(m_list->fileCount()));
-	m_empty->setText(tr("\u201C%1\u201D was not found in the scripts.").arg(m_edit->text()));
+	m_empty->setText(tr("\u201C%1\u201D was not found in the scripts.").arg(m_edit->text().toHtmlEscaped()) + annotation_hint());
 }
 
 void SearchPanel::showUses(const QString &name, const QVector<ScriptLocation> &uses)
 {
 	m_edit->clear();
+	m_uses = true;
 	showLocations(uses);
 	Theme::setTone(m_summary, TextTone::Hint);
 	const QString count = uses.size() == 1 ? tr("1 use of %1").arg(name) : tr("%1 uses of %2").arg(uses.size()).arg(name);

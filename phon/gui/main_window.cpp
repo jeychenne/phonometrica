@@ -829,6 +829,7 @@ void MainWindow::createDockWidgets()
 	m_problems_panel = new ProblemsPanel(tools_stack);
 	connect(m_problems_panel, &ProblemsPanel::locationActivated, this, &MainWindow::showScriptLine);
 	m_search_panel = new SearchPanel(tools_stack);
+	connect(m_search_panel, &SearchPanel::annotationSearchRequested, this, &MainWindow::onFindInAnnotations);
 	connect(m_search_panel, &SearchPanel::locationActivated, this, [this](const ScriptLocation &location) {
 		if (auto *view = qobject_cast<ScriptView *>(currentView()))
 			view->editor()->rememberPlace();
@@ -881,7 +882,7 @@ void MainWindow::createDockWidgets()
 	tools_tabs->addTab(Theme::icon(QStringLiteral(":/icons/list.svg")), tr("Output"));
 	tools_tabs->addTab(Theme::icon(QStringLiteral(":/icons/braces.svg")), tr("Variables"));
 	const int problems_tab = tools_tabs->addTab(Theme::icon(QStringLiteral(":/icons/list-x.svg")), tr("Problems"));
-	tools_tabs->addTab(Theme::icon(QStringLiteral(":/icons/search.svg")), tr("Search"));
+	tools_tabs->addTab(Theme::icon(QStringLiteral(":/icons/search.svg")), tr("Script search"));
 	tools_tabs->addTab(Theme::icon(QStringLiteral(":/icons/keyboard.svg")), tr("IPA"));
 	connect(m_problems_panel, &ProblemsPanel::countChanged, tools_tabs, [tools_tabs, problems_tab](int count) {
 		tools_tabs->setTabText(problems_tab, count ? tr("Problems (%1)").arg(count) : tr("Problems"));
