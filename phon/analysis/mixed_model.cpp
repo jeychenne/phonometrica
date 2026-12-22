@@ -9760,6 +9760,611 @@ struct GroupPass
 	}
 };
 
+// =====================================================================
+// The Laplace error of the target with several random terms (binomial,
+// Poisson and negative binomial mixed models)
+// =====================================================================
+//
+// With several random terms the effects of one term are still independent
+// across its levels given the rest, x = (β, the effects of the other terms):
+//
+//   p(y, θ) ∝ ∫ exp F(x) dx,   F(x) = log p(x | θ) + Σ_j log L_j(x),
+//   L_j(x) = ∫ p(y_j | x, u) N(u; 0, D_a) du   (level j of term a),
+//
+// and the target p̃(y, θ), the Laplace approximation in (x, u) at the joint
+// mode, is the Laplace approximation in x of exp F̃, F̃ with the Laplace value
+// L̃_j of each L_j: exp F̃(x̂) (2π)^{m/2} |S|^{-1/2}, S the negative Hessian of
+// the log posterior in x with the effects of term a profiled out (the Schur
+// complement of their block). TermPass keeps the Laplace approximation in x
+// and replaces each L̃_j by L_j, computed with the adaptive Gauss–Hermite rule
+// of GroupIntegrator:
+//
+//   c = [F(x̃) − ½ log|P|] − [F̃(x̂) − ½ log|S|],   x̃ = argmax F,  P = −∇²F(x̃),
+//
+// so that p(y, θ) ≈ p̃(y, θ) e^c. The derivatives of log L_j are moments under
+// the posterior of u given x, on the nodes of the rule (π_c their normalised
+// weights, a_i the row of the design of x, s(u) = Σ_i ℓ'_i a_i):
+//
+//   ∇ log L_j = E[s],   −∇² log L_j = E[Σ_i (−ℓ''_i) a_i a_i'] − Var(s);
+//
+// under the normal approximation of u these are the terms of S. What is left
+// of the Laplace error is that of the integral over x: the coefficients and
+// the effects of the other terms, whose levels hold more rows. Term a is the
+// term whose correction is the largest at the mode of θ (in a corpus, the
+// words: many levels of a few rows, where the Laplace value of a binary
+// level is the furthest off).
+// The points where c is computed (see TermPass::corrections), the largest x
+// (the matrices of TermPass are dense: m = 1,200 takes 0.3 s per point) and
+// the memory of the points computed at the same time.
+static constexpr intptr_t TERM_POINTS_FEW = 60;
+static constexpr intptr_t TERM_POINTS_MAX = 300;
+static constexpr double TERM_RMS_MAX = 0.05;
+static constexpr intptr_t TERM_X_MAX = 1500;
+static constexpr double TERM_PASS_BYTES = 512.0 * 1024.0 * 1024.0;
+
+struct TermPass
+{
+	const HyperRuleOutput &rule;
+	const String &family;
+	const Eigen::Map<Matrix<double>> &Xm;
+	const Eigen::Map<ColVector<double>> &ym;
+	const GroupLayout &lay;
+	intptr_t n, p, n_chol;
+	const Eigen::VectorXd *off_ptr;
+	intptr_t a;                   // the term integrated over numerically
+	intptr_t m = 0;               // size of x
+	std::vector<intptr_t> col0;   // first column in x of the effects of each other term
+	std::vector<intptr_t> chol0;  // first Cholesky parameter of each term in θ
+	std::vector<std::vector<intptr_t>> members;   // the rows of each level of term a
+	std::vector<double> lgy;
+	FixedEffectPrior fp;
+	Eigen::MatrixXd Lam;          // precision of the prior of β, and Λμ
+	Eigen::VectorXd Lam_mu;
+
+	TermPass(const HyperRuleOutput &rule_, const String &family_, const Eigen::Map<Matrix<double>> &Xm_,
+	         const Eigen::Map<ColVector<double>> &ym_, const GroupLayout &lay_, intptr_t n_, intptr_t p_, intptr_t n_chol_,
+	         const PriorSpec &priors, const Array<String> &coef_names, const Eigen::VectorXd *off_ptr_, intptr_t term)
+		: rule(rule_), family(family_), Xm(Xm_), ym(ym_), lay(lay_), n(n_), p(p_), n_chol(n_chol_), off_ptr(off_ptr_),
+		  a(term), fp(resolve_fixed_prior(priors, coef_names, p_))
+	{
+		Lam = Eigen::MatrixXd::Zero(p, p);
+		Lam_mu = Eigen::VectorXd::Zero(p);
+		fp.add_to(Lam, &Lam_mu);
+		col0.assign((size_t) lay.G, -1);
+		chol0.assign((size_t) lay.G, 0);
+		m = p;
+		intptr_t pos = 0;
+		for (intptr_t g = 0; g < lay.G; g++)
+		{
+			chol0[(size_t) g] = pos;
+			pos += n_chol_params(lay.q[g]);
+			if (g == a) continue;
+			col0[(size_t) g] = m;
+			m += lay.J[g] * lay.q[g];
+		}
+		members.resize((size_t) lay.J[a]);
+		const auto &idx = *lay.group_indices[a];
+		for (intptr_t i = 0; i < n; i++) members[(size_t) idx[i]].push_back(i);
+		lgy.assign((size_t) n, 0.0);
+		if (family == "poisson")
+			for (intptr_t i = 0; i < n; i++) lgy[(size_t) i] = log_gamma(ym[i] + 1.0);
+	}
+
+	static bool eligible(const GroupLayout &lay, const String &family, const PriorSpec *priors, const Array<String> *coef_names)
+	{
+		return lay.G >= 2 && lay.J_total > 0 && priors && coef_names
+		       && (family == "binomial" || family == "poisson" || family == "negbin");
+	}
+
+	// What a point θ fixes: the precision of each term's effects, the
+	// likelihood and the nodes of the rule over the effects of a level.
+	struct At
+	{
+		std::vector<Eigen::MatrixXd> D_inv;
+		EtaLoglik lik;
+		intptr_t n_nodes = 1;
+		Eigen::MatrixXd U;            // the nodes, one per column
+		std::vector<double> lgw;      // the logs of their weights
+		At(const TermPass &tp, const Eigen::VectorXd &theta) : lik(EtaLoglik::at(tp.family, theta, tp.n_chol))
+		{
+			D_inv.resize((size_t) tp.lay.G);
+			for (intptr_t g = 0; g < tp.lay.G; g++)
+				D_inv[(size_t) g] = cholesky_to_precision(unpack_cholesky(theta.data() + tp.chol0[(size_t) g], tp.lay.q[g]));
+			const intptr_t q = tp.lay.q[tp.a];
+			const int m1 = group_gh_nodes(q, false);
+			std::vector<double> gx1, glw1;
+			gauss_hermite_prob(m1, gx1, glw1);
+			for (intptr_t t = 0; t < q; t++) n_nodes *= m1;
+			U.resize(q, n_nodes);
+			lgw.assign((size_t) n_nodes, 0.0);
+			for (intptr_t c = 0; c < n_nodes; c++)
+			{
+				intptr_t rest = c;
+				for (intptr_t t = 0; t < q; t++)
+				{
+					const int j = (int) (rest % m1);
+					rest /= m1;
+					U(t, c) = gx1[(size_t) j];
+					lgw[(size_t) c] += glw1[(size_t) j];
+				}
+			}
+		}
+	};
+
+	// F at x (false if it cannot be computed), its gradient and P = −∇²F;
+	// with `laplace`, F̃ and S instead (no gradient). `modes` (q × levels):
+	// where the search of each level's mode starts, and the modes found.
+	bool eval(const At &at, const Eigen::VectorXd &x, Eigen::MatrixXd &modes, bool laplace, double &F,
+	          Eigen::VectorXd *grad, Eigen::MatrixXd &P) const
+	{
+		static const double log_2pi = std::log(2.0 * M_PI);
+		const intptr_t q = lay.q[a], J = lay.J[a];
+		const Eigen::MatrixXd &Da = at.D_inv[(size_t) a];
+		// The prior of x.
+		F = -fp.nll(x.head(p));
+		P = Eigen::MatrixXd::Zero(m, m);
+		P.topLeftCorner(p, p) = Lam;
+		if (grad)
+		{
+			*grad = Eigen::VectorXd::Zero(m);
+			grad->head(p) = Lam_mu - Lam * x.head(p);
+		}
+		for (intptr_t g = 0; g < lay.G; g++)
+		{
+			if (g == a) continue;
+			const intptr_t qg = lay.q[g];
+			const Eigen::MatrixXd &Dg = at.D_inv[(size_t) g];
+			for (intptr_t j = 0; j < lay.J[g]; j++)
+			{
+				const intptr_t c0 = col0[(size_t) g] + j * qg;
+				const Eigen::VectorXd du = Dg * x.segment(c0, qg);
+				F -= 0.5 * x.segment(c0, qg).dot(du);
+				if (grad) grad->segment(c0, qg) -= du;
+				P.block(c0, c0, qg, qg) += Dg;
+			}
+		}
+		// The part of the linear predictor that x gives.
+		Eigen::VectorXd eta0 = Xm * x.head(p);
+		if (off_ptr) eta0 += *off_ptr;
+		for (intptr_t g = 0; g < lay.G; g++)
+		{
+			if (g == a) continue;
+			const auto &idx = *lay.group_indices[g];
+			const intptr_t qg = lay.q[g];
+			for (intptr_t i = 0; i < n; i++)
+			{
+				const intptr_t c0 = col0[(size_t) g] + idx[i] * qg;
+				for (intptr_t t = 0; t < qg; t++) eta0[i] += lay.Z(g, i, t) * x[c0 + t];
+			}
+		}
+		// The columns of x that the rows of a level touch: those of β, then
+		// those of the other terms' levels in the order met.
+		std::vector<intptr_t> local((size_t) m, -1), cols;
+		for (intptr_t b = 0; b < p; b++) local[(size_t) b] = b;
+		Eigen::VectorXd u(q), g_u(q), step(q), un(q);
+		Eigen::MatrixXd M(q, q);
+		std::vector<double> sc_at, info_at, av;
+		for (intptr_t j = 0; j < J; j++)
+		{
+			const auto &rows = members[(size_t) j];
+			const intptr_t nr = (intptr_t) rows.size();
+			auto eta_at = [&](intptr_t i, const Eigen::VectorXd &uu) {
+				double e = eta0[i];
+				for (intptr_t t = 0; t < q; t++) e += lay.Z(a, i, t) * uu[t];
+				return e;
+			};
+			// h, its gradient and M = −∇²h at uu.
+			auto h_eval = [&](const Eigen::VectorXd &uu) {
+				double v = -0.5 * uu.dot(Da * uu);
+				g_u.noalias() = -Da * uu;
+				M = Da;
+				for (intptr_t i : rows)
+				{
+					double l, sc, wi;
+					at.lik.all(ym[i], eta_at(i, uu), lgy[(size_t) i], l, sc, wi);
+					v += l;
+					for (intptr_t t1 = 0; t1 < q; t1++)
+					{
+						const double z1 = lay.Z(a, i, t1);
+						g_u[t1] += sc * z1;
+						for (intptr_t t2 = 0; t2 < q; t2++) M(t1, t2) += wi * z1 * lay.Z(a, i, t2);
+					}
+				}
+				return v;
+			};
+			// The mode of h: Newton with step halving (h is concave in u).
+			u = modes.col(j);
+			double hu = h_eval(u);
+			Eigen::LLT<Eigen::MatrixXd> lm(M);
+			for (int it = 0; it < 100; it++)
+			{
+				if (lm.info() != Eigen::Success || !std::isfinite(hu)) return false;
+				step = lm.solve(g_u);
+				const double dec = g_u.dot(step);
+				if (!(dec >= 0.0) || !std::isfinite(dec)) return false;
+				if (dec < 1e-10) break;
+				double al = 1.0, hn = -std::numeric_limits<double>::infinity();
+				for (int k = 0; k < 60; k++)
+				{
+					un = u + al * step;
+					hn = h_eval(un);
+					if (hn >= hu - 1e-12 * std::abs(hu)) break;
+					al *= 0.5;
+				}
+				if (!(hn >= hu - 1e-12 * std::abs(hu))) return false;
+				u = un;
+				hu = hn;
+				lm.compute(M);
+			}
+			if (lm.info() != Eigen::Success) return false;
+			modes.col(j) = u;
+			double value = hu + 0.5 * double(q) * log_2pi;
+			for (intptr_t t = 0; t < q; t++) value -= std::log(lm.matrixLLT()(t, t));
+
+			// The columns of this level.
+			cols.clear();
+			for (intptr_t i : rows)
+				for (intptr_t g = 0; g < lay.G; g++)
+				{
+					if (g == a) continue;
+					const intptr_t c0 = col0[(size_t) g] + (*lay.group_indices[g])[i] * lay.q[g];
+					for (intptr_t t = 0; t < lay.q[g]; t++)
+						if (local[(size_t) (c0 + t)] < 0)
+						{
+							local[(size_t) (c0 + t)] = p + (intptr_t) cols.size();
+							cols.push_back(c0 + t);
+						}
+				}
+			const intptr_t ns = p + (intptr_t) cols.size();
+			// Row i of the design of x in these columns: v += f · a_i.
+			auto add_row = [&](intptr_t i, double f, Eigen::Ref<Eigen::VectorXd> v) {
+				for (intptr_t b = 0; b < p; b++) v[b] += f * Xm(i, b);
+				for (intptr_t g = 0; g < lay.G; g++)
+				{
+					if (g == a) continue;
+					const intptr_t c0 = col0[(size_t) g] + (*lay.group_indices[g])[i] * lay.q[g];
+					for (intptr_t t = 0; t < lay.q[g]; t++) v[local[(size_t) (c0 + t)]] += f * lay.Z(g, i, t);
+				}
+			};
+			Eigen::MatrixXd Pl = Eigen::MatrixXd::Zero(ns, ns);
+			Eigen::VectorXd gl = Eigen::VectorXd::Zero(ns), ai(ns);
+			if (laplace)
+			{
+				// Σ_i w_i a_i a_i' − K'M⁻¹K, K = Σ_i w_i z_i a_i'.
+				Eigen::MatrixXd K = Eigen::MatrixXd::Zero(q, ns);
+				for (intptr_t i : rows)
+				{
+					const double wi = at.lik.info(ym[i], eta_at(i, u));
+					ai.setZero();
+					add_row(i, 1.0, ai);
+					Pl.noalias() += wi * ai * ai.transpose();
+					for (intptr_t t = 0; t < q; t++) K.row(t) += (wi * lay.Z(a, i, t)) * ai.transpose();
+				}
+				Pl.noalias() -= K.transpose() * lm.solve(K);
+			}
+			else
+			{
+				// The nodes u_c = û + L'⁻¹ x_c and their weights π_c.
+				const intptr_t nc = at.n_nodes;
+				const Eigen::MatrixXd Uc = lm.matrixU().solve(at.U);
+				sc_at.assign((size_t) (nr * nc), 0.0);
+				info_at.assign((size_t) (nr * nc), 0.0);
+				av.assign((size_t) nc, 0.0);
+				double amax = -std::numeric_limits<double>::infinity();
+				for (intptr_t c = 0; c < nc; c++)
+				{
+					un = u + Uc.col(c);
+					double h = -0.5 * un.dot(Da * un);
+					for (intptr_t r = 0; r < nr; r++)
+					{
+						const intptr_t i = rows[(size_t) r];
+						double l;
+						at.lik.all(ym[i], eta_at(i, un), lgy[(size_t) i], l, sc_at[(size_t) (r * nc + c)], info_at[(size_t) (r * nc + c)]);
+						h += l;
+					}
+					av[(size_t) c] = at.lgw[(size_t) c] + h - hu + 0.5 * at.U.col(c).squaredNorm();
+					amax = std::max(amax, av[(size_t) c]);
+				}
+				if (!std::isfinite(amax)) return false;
+				double sum = 0.0;
+				for (intptr_t c = 0; c < nc; c++) { av[(size_t) c] = std::exp(av[(size_t) c] - amax); sum += av[(size_t) c]; }
+				value += amax + std::log(sum);
+				for (intptr_t c = 0; c < nc; c++) av[(size_t) c] /= sum;
+				// E[s], E[Σ_i (−ℓ''_i) a_i a_i'] and Var(s).
+				Eigen::MatrixXd Sn = Eigen::MatrixXd::Zero(ns, nc);
+				for (intptr_t r = 0; r < nr; r++)
+				{
+					const intptr_t i = rows[(size_t) r];
+					ai.setZero();
+					add_row(i, 1.0, ai);
+					double wbar = 0.0;
+					for (intptr_t c = 0; c < nc; c++)
+					{
+						wbar += av[(size_t) c] * info_at[(size_t) (r * nc + c)];
+						Sn.col(c).noalias() += sc_at[(size_t) (r * nc + c)] * ai;
+					}
+					Pl.noalias() += wbar * ai * ai.transpose();
+				}
+				for (intptr_t c = 0; c < nc; c++) gl.noalias() += av[(size_t) c] * Sn.col(c);
+				for (intptr_t c = 0; c < nc; c++)
+				{
+					ai = Sn.col(c) - gl;
+					Pl.noalias() -= av[(size_t) c] * ai * ai.transpose();
+				}
+			}
+			F += value;
+			// Into x.
+			auto col_of = [&](intptr_t l) { return l < p ? l : cols[(size_t) (l - p)]; };
+			for (intptr_t l1 = 0; l1 < ns; l1++)
+			{
+				const intptr_t c1 = col_of(l1);
+				if (grad) (*grad)[c1] += gl[l1];
+				for (intptr_t l2 = 0; l2 < ns; l2++) P(c1, col_of(l2)) += Pl(l1, l2);
+			}
+			for (intptr_t c : cols) local[(size_t) c] = -1;
+		}
+		return std::isfinite(F);
+	}
+
+	// c at point k (NaN if it cannot be computed).
+	double run(intptr_t k) const
+	{
+		const double nan = std::numeric_limits<double>::quiet_NaN();
+		const GridPointResult &r = rule.res[(size_t) k];
+		if (r.beta.size() != p || r.u_mode.size() != lay.J_total) return nan;
+		const At at(*this, rule.theta[(size_t) k]);
+		const intptr_t q = lay.q[a], J = lay.J[a];
+		// x̂ and the modes of the levels at the joint mode.
+		Eigen::VectorXd x(m);
+		x.head(p) = r.beta;
+		for (intptr_t g = 0; g < lay.G; g++)
+			if (g != a) x.segment(col0[(size_t) g], lay.J[g] * lay.q[g]) = r.u_mode.segment(lay.offset[g], lay.J[g] * lay.q[g]);
+		Eigen::MatrixXd modes(q, J);
+		for (intptr_t j = 0; j < J; j++) modes.col(j) = r.u_mode.segment(lay.offset[a] + j * q, q);
+		// The reference: F̃(x̂) − ½ log|S|.
+		double f_ref = 0.0, f = 0.0;
+		Eigen::MatrixXd S, P, Pn;
+		if (!eval(at, x, modes, true, f_ref, nullptr, S)) return nan;
+		Eigen::LLT<Eigen::MatrixXd> ls(S);
+		if (ls.info() != Eigen::Success) return nan;
+		for (intptr_t t = 0; t < m; t++) f_ref -= std::log(ls.matrixLLT()(t, t));
+		// The maximum of F: Newton with step halving from x̂. The gradient and P
+		// are moments on the nodes of the rule, not the derivatives of the
+		// rule's own value of F: near the maximum a step may fail to raise F by
+		// the error of the rule (about 1e-5 in the decrement). The search ends
+		// there, as it does on a decrement below 1e-8.
+		Eigen::VectorXd grad, gn, step, xn;
+		if (!eval(at, x, modes, false, f, &grad, P)) return nan;
+		Eigen::LLT<Eigen::MatrixXd> lp(P);
+		Eigen::MatrixXd modes_n;
+		for (int it = 0; it < 50; it++)
+		{
+			if (lp.info() != Eigen::Success) return nan;
+			step = lp.solve(grad);
+			const double dec = grad.dot(step);
+			if (!(dec >= 0.0) || !std::isfinite(dec)) return nan;
+			if (dec < 1e-8) break;
+			double al = 1.0, fn = -std::numeric_limits<double>::infinity();
+			bool ok = false;
+			for (int h = 0; h < 30 && !ok; h++, al *= 0.5)
+			{
+				xn = x + al * step;
+				modes_n = modes;
+				ok = eval(at, xn, modes_n, false, fn, &gn, Pn) && fn >= f + 1e-4 * al * dec;
+				if (!ok && dec < 1e-3) break;
+			}
+			if (!ok)
+			{
+				if (dec < 1e-3) break;
+				return nan;
+			}
+			x = xn;
+			f = fn;
+			grad = gn;
+			P = Pn;
+			modes = modes_n;
+			lp.compute(P);
+		}
+		if (lp.info() != Eigen::Success) return nan;
+		for (intptr_t t = 0; t < m; t++) f -= std::log(lp.matrixLLT()(t, t));
+		return f - f_ref;
+	}
+
+	// The coordinates z of point k in the frame of the rule.
+	Eigen::VectorXd zcoord(const Eigen::PartialPivLU<Eigen::MatrixXd> &lu, intptr_t k) const
+	{
+		return lu.solve(rule.theta[(size_t) k] - rule.theta_star);
+	}
+
+	// A polynomial in z fitted by least squares to c where it is finite (of
+	// degree 2 with enough points for its coefficients, else 1, else the
+	// mean), at every point. It may leave the range of the values it was
+	// fitted to by the width of that range at most (c keeps its trend in the
+	// tails, which hold the upper bound of an SD, but a polynomial far from
+	// its points gives no weight back to a point far in a tail). Empty without
+	// a finite value. `rms`: the root mean square of its residuals.
+	std::vector<double> fitted(const std::vector<double> &c, double *rms = nullptr) const
+	{
+		const intptr_t K = (intptr_t) rule.w.size(), d = rule.theta_star.size();
+		const Eigen::PartialPivLU<Eigen::MatrixXd> lu(rule.T);
+		std::vector<intptr_t> known;
+		for (intptr_t k = 0; k < K; k++)
+			if (std::isfinite(c[(size_t) k])) known.push_back(k);
+		if (known.empty()) return {};
+		const intptr_t n2 = 1 + d + d * (d + 1) / 2, n1 = 1 + d, nk = (intptr_t) known.size();
+		const int degree = nk >= n2 + 2 ? 2 : nk >= n1 + 1 ? 1 : 0;
+		const intptr_t nf = degree == 2 ? n2 : degree == 1 ? n1 : 1;
+		auto features = [&](intptr_t k) {
+			Eigen::VectorXd f(nf);
+			f[0] = 1.0;
+			if (degree == 0) return f;
+			const Eigen::VectorXd z = zcoord(lu, k);
+			intptr_t t = 1;
+			for (intptr_t i = 0; i < d; i++) f[t++] = z[i];
+			if (degree == 2)
+				for (intptr_t i = 0; i < d; i++)
+					for (intptr_t j = i; j < d; j++) f[t++] = z[i] * z[j];
+			return f;
+		};
+		Eigen::MatrixXd Fm(nk, nf);
+		Eigen::VectorXd v(nk);
+		double lo = HUGE_VAL, hi = -HUGE_VAL;
+		for (intptr_t r = 0; r < nk; r++)
+		{
+			Fm.row(r) = features(known[(size_t) r]).transpose();
+			v[r] = c[(size_t) known[(size_t) r]];
+			lo = std::min(lo, v[r]);
+			hi = std::max(hi, v[r]);
+		}
+		const Eigen::VectorXd coef = Fm.colPivHouseholderQr().solve(v);
+		if (!coef.allFinite()) return {};
+		if (rms) *rms = std::sqrt((Fm * coef - v).squaredNorm() / double(nk));
+		std::vector<double> out((size_t) K);
+		for (intptr_t k = 0; k < K; k++) out[(size_t) k] = std::clamp(features(k).dot(coef), lo - (hi - lo), hi + (hi - lo));
+		return out;
+	}
+
+	// What corrections() did, for PHON_DIAG_GRID.
+	struct Report
+	{
+		intptr_t computed = 0, failed = 0;
+		double rms = std::numeric_limits<double>::quiet_NaN();   // of the polynomial over the computed points
+	};
+
+	// c at every point of the rule (empty if it cannot be computed). c varies
+	// by several units over the points (it moves the posterior of an SD by up
+	// to a posterior SD), so that the points which carry the weight after the
+	// correction are not those which carry it before; it is also smooth, close
+	// to a polynomial of degree 2 in z where the posterior of θ is narrow. So:
+	// run() at the points of largest weight, enough to fit the polynomial of
+	// fitted(); then at the points of largest weight once it is multiplied by
+	// e^c (c from the polynomial where it is not computed yet), among those
+	// that carry 99.9 % of it, up to 4 points per coefficient of the
+	// polynomial (TERM_POINTS_FEW at least); and, if the polynomial is more
+	// than TERM_RMS_MAX off at the computed points (a wide posterior), up to
+	// TERM_POINTS_MAX points. The other points take the value of the
+	// polynomial fitted to all the computed ones.
+	//
+	// The points are independent: `threads` at a time.
+	std::vector<double> corrections(int threads, Report *report = nullptr) const
+	{
+		const double nan = std::numeric_limits<double>::quiet_NaN();
+		const intptr_t K = (intptr_t) rule.w.size(), d = rule.theta_star.size();
+		std::vector<double> c((size_t) K, nan);
+		std::vector<char> tried((size_t) K, 0);
+		intptr_t n_tried = 0;
+		// Points by decreasing key, then by index (near ties between points
+		// placed symmetrically are broken the same way whatever the rounding).
+		auto ordered = [&](const std::vector<double> &logw) {
+			std::vector<intptr_t> v;
+			for (intptr_t k = 0; k < K; k++)
+				if (rule.w[(size_t) k] > 0.0) v.push_back(k);
+			auto key = [&](intptr_t k) { return (long long) std::floor(logw[(size_t) k] * 1e6); };
+			std::sort(v.begin(), v.end(), [&](intptr_t x, intptr_t y) {
+				const long long kx = key(x), ky = key(y);
+				return kx != ky ? kx > ky : x < y;
+			});
+			return v;
+		};
+		auto compute = [&](const std::vector<intptr_t> &at) {
+			for_each_index(threads, (intptr_t) at.size(), [&](intptr_t i) { c[(size_t) at[(size_t) i]] = run(at[(size_t) i]); });
+			for (intptr_t k : at) tried[(size_t) k] = 1;
+			n_tried += (intptr_t) at.size();
+		};
+		std::vector<double> logw((size_t) K, -HUGE_VAL);
+		for (intptr_t k = 0; k < K; k++)
+			if (rule.w[(size_t) k] > 0.0) logw[(size_t) k] = std::log(rule.w[(size_t) k]);
+		const std::vector<intptr_t> order = ordered(logw);
+		if (order.empty()) return {};
+		// The first points.
+		const intptr_t n_coef = 1 + d + d * (d + 1) / 2;
+		compute(std::vector<intptr_t>(order.begin(),
+		                              order.begin() + std::min<intptr_t>((intptr_t) order.size(), std::max<intptr_t>(2 * n_coef, 12))));
+		if (!std::isfinite(c[(size_t) order[0]])) return {};
+		double rms = nan;
+		std::vector<double> fit = fitted(c, &rms);
+		if (fit.empty()) return {};
+		// The points that carry the weight after the correction.
+		for (intptr_t n_max : {std::clamp<intptr_t>(4 * n_coef, TERM_POINTS_FEW, TERM_POINTS_MAX), TERM_POINTS_MAX})
+		{
+			std::vector<double> lw2 = logw;
+			double top = -HUGE_VAL, total = 0.0;
+			for (intptr_t k : order)
+			{
+				lw2[(size_t) k] += std::isfinite(c[(size_t) k]) ? c[(size_t) k] : fit[(size_t) k];
+				top = std::max(top, lw2[(size_t) k]);
+			}
+			for (intptr_t k : order) total += std::exp(lw2[(size_t) k] - top);
+			std::vector<intptr_t> more;
+			double covered = 0.0;
+			for (intptr_t k : ordered(lw2))
+			{
+				if (covered >= 0.999 * total || n_tried + (intptr_t) more.size() >= n_max) break;
+				covered += std::exp(lw2[(size_t) k] - top);
+				if (!tried[(size_t) k]) more.push_back(k);
+			}
+			if (more.empty()) break;
+			compute(more);
+			fit = fitted(c, &rms);
+			if (fit.empty()) return {};
+			if (rms <= TERM_RMS_MAX) break;
+		}
+		if (report) report->rms = rms;
+		for (intptr_t k = 0; k < K; k++)
+		{
+			if (report && tried[(size_t) k]) (std::isfinite(c[(size_t) k]) ? report->computed : report->failed)++;
+			if (!std::isfinite(c[(size_t) k])) c[(size_t) k] = fit[(size_t) k];
+		}
+		return c;
+	}
+
+	// The threads that may run at once: each holds a few m × m matrices.
+	int lanes(int threads) const
+	{
+		const double bytes = 6.0 * 8.0 * double(m) * double(m);
+		return (int) std::clamp<double>(std::floor(TERM_PASS_BYTES / bytes), 1.0, (double) std::max(threads, 1));
+	}
+};
+
+// c at every point of the rule from TermPass (empty: none), for the term
+// whose correction is the largest at the point of largest weight, among those
+// that leave an x of TERM_X_MAX values at most (the matrices of TermPass are
+// dense). `term`: the term chosen (−1: none); `at_mode`: the correction of
+// each term there (NaN: not computed).
+static std::vector<double> term_pass_corrections(const HyperRuleOutput &rule, const String &family,
+                                                 const Eigen::Map<Matrix<double>> &Xm, const Eigen::Map<ColVector<double>> &ym,
+                                                 const GroupLayout &lay, intptr_t n, intptr_t p, intptr_t n_chol,
+                                                 const PriorSpec &priors, const Array<String> &coef_names,
+                                                 const Eigen::VectorXd *off_ptr, int threads, intptr_t &term,
+                                                 std::vector<double> &at_mode, TermPass::Report &report)
+{
+	term = -1;
+	at_mode.assign((size_t) lay.G, std::numeric_limits<double>::quiet_NaN());
+	const intptr_t K = (intptr_t) rule.w.size();
+	intptr_t kmax = -1;
+	for (intptr_t k = 0; k < K; k++)
+		if (rule.w[(size_t) k] > 0.0 && (kmax < 0 || rule.w[(size_t) k] > rule.w[(size_t) kmax])) kmax = k;
+	if (kmax < 0) return {};
+	std::vector<std::unique_ptr<TermPass>> passes((size_t) lay.G);
+	for (intptr_t g = 0; g < lay.G; g++)
+	{
+		intptr_t m = p;
+		for (intptr_t h = 0; h < lay.G; h++)
+			if (h != g) m += lay.J[h] * lay.q[h];
+		if (m > TERM_X_MAX) continue;
+		passes[(size_t) g] = std::make_unique<TermPass>(rule, family, Xm, ym, lay, n, p, n_chol, priors, coef_names, off_ptr, g);
+	}
+	for_each_index(threads, lay.G, [&](intptr_t g) {
+		if (passes[(size_t) g]) at_mode[(size_t) g] = passes[(size_t) g]->run(kmax);
+	});
+	for (intptr_t g = 0; g < lay.G; g++)
+		if (std::isfinite(at_mode[(size_t) g]) && (term < 0 || std::abs(at_mode[(size_t) g]) > std::abs(at_mode[(size_t) term])))
+			term = g;
+	if (term < 0) return {};
+	const TermPass &tp = *passes[(size_t) term];
+	return tp.corrections(tp.lanes(threads), &report);
+}
+
 // Fills WAIC, LOO and their diagnostics from the points of the rule (see
 // above). False, with the model untouched, if a point with a weight has no
 // moments of η (the caller then draws).
@@ -11110,11 +11715,34 @@ static bool inla_grid_integrate_pirls(
 	// p(y, θ_k) = p̃(y, θ_k) e^{c_k} (GroupPass), so that the weights of the
 	// points become w_k e^{c_k} for everything the fit reports (fix batch
 	// 25b); the log marginal likelihood gains log Σ_k w_k e^{c_k} (with the
-	// weights before).
+	// weights before). With several random terms, c_k comes from TermPass:
+	// the effects of one term integrated over level by level, the Laplace
+	// approximation kept for the coefficients and the other terms. The
+	// moments of β given θ_k, WAIC and LOO keep the normal approximation and
+	// the cavity there, with the new weights.
 	std::optional<GroupPass> gp;
 	if (GroupPass::eligible(lay, fam.name, priors, coef_names))
 		gp.emplace(rule, fam.name, Xm, ym, lay, n, p, n_chol, *priors, *coef_names, off_ptr);
 	double lml_correction = std::numeric_limits<double>::quiet_NaN();
+	if (TermPass::eligible(lay, fam.name, priors, coef_names))
+	{
+		const auto t_c = std::chrono::steady_clock::now();
+		intptr_t term = -1;
+		std::vector<double> at_mode;
+		TermPass::Report report;
+		const std::vector<double> c = term_pass_corrections(rule, fam.name, Xm, ym, lay, n, p, n_chol, *priors, *coef_names,
+		                                                    off_ptr, ev.threads, term, at_mode, report);
+		if (!c.empty()) lml_correction = reweight_rule(rule, c);
+		if (diag_grid_on())
+		{
+			for (intptr_t g = 0; g < lay.G; g++)
+				std::fprintf(stderr, "PHON_DIAG_GRID term %ld: Laplace correction at the mode %.6f\n", (long) g, at_mode[(size_t) g]);
+			std::fprintf(stderr, "PHON_DIAG_GRID Laplace correction of the log marginal (term %ld; %ld points computed, %ld failed, "
+			                     "rms of the polynomial %.4f): %.6f (%.3f s)\n",
+			             (long) term, (long) report.computed, (long) report.failed, report.rms, lml_correction,
+			             std::chrono::duration<double>(std::chrono::steady_clock::now() - t_c).count());
+		}
+	}
 	if (gp)
 	{
 		const auto t_c = std::chrono::steady_clock::now();

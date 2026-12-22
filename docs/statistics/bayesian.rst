@@ -46,8 +46,9 @@ The accuracy of the approximation, however, depends on the model.
        up to two correlated effects per term
    * - **Confirm important results**
      - Models with a more complex random structure; GAMs with random smooths or difference smooths; Student *t* models with
-       :math:`\nu` close to 2; separated data; standard deviations of crossed random effects in non-Gaussian models, and
-       comparisons of such models
+       :math:`\nu` close to 2; separated data; standard deviations of crossed random effects in beta and Student *t* models,
+       and in models of binary data or counts in which two terms both have few observations per level; comparisons of
+       non-Gaussian models with crossed random effects
    * - **Use another program**
      - Models with many correlated random effects per speaker (more than four or so)
 

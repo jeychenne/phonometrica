@@ -219,6 +219,9 @@ from the coefficients, whose posterior distribution is close to a normal distrib
 1. **Posterior of the hyperparameters.** The coefficients and the random effects are integrated out, exactly for a Gaussian model and
    with the Laplace approximation for the other families. For binomial, Poisson and negative binomial models with one random
    term, the approximation is then corrected with the integral for each speaker, calculated by adaptive Gauss–Hermite quadrature.
+   If such a model has several random terms, the correction applies to one of them, namely the term for which it is the
+   largest (usually the term with the fewest observations per level, such as the words of a corpus): its random effects are
+   integrated by quadrature, level by level, and the Laplace approximation is kept for the coefficients and the other terms.
 2. **Posterior of the coefficients, given the hyperparameters.** It is a normal distribution, which is exact for a Gaussian model. For the
    other families, its mean is adjusted to take skewness into account (the *simplified Laplace* correction).
 3. **Integration.** The distributions of the second step are averaged over a set of values of the hyperparameters, weighted by their
@@ -320,10 +323,10 @@ contribute more than 0.4 to :math:`p_{\text{WAIC}}`; their number is displayed.
   binomial, Poisson and negative binomial models with one random term, the random effects are integrated by quadrature.
 
 **Log marginal likelihood.** It is the integral over the hyperparameters that is computed for the estimation. With three or more
-hyperparameters, and in GAMs, it contains a Monte Carlo error, which is displayed. For non-Gaussian models with one random term, the
-Laplace approximation is corrected by quadrature. With several random terms, or in the beta and Student *t* families, it is
-not: with binary data or counts and few observations per speaker, the value may be a few tenths too low. Writing the random intercepts as
-``s(Speaker, bs=re) + s(Word, bs=re)`` provides a more accurate value.
+hyperparameters, and in GAMs, it contains a Monte Carlo error, which is displayed. For binomial, Poisson and negative binomial models,
+the Laplace approximation is corrected by quadrature for one random term (see :ref:`stat-bayesian-estimation-method`). It is not
+corrected for the other terms, nor in the beta and Student *t* families: if several terms have few observations per level, the value
+may remain too low. Writing the random intercepts as ``s(Speaker, bs=re) + s(Word, bs=re)`` may then provide a more accurate value.
 
 The straight-line component of a smooth has a flat prior. The marginal likelihoods of models with different components of this type are
 thus not comparable, which is why no Bayes factor is given.
