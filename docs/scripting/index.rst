@@ -25,7 +25,7 @@ are the only ones that are executed.
 
    A script and its output.
 
-While a script is running, **Run** is replaced with **Stop**; you can also press ``Escape``. The status bar of the editor then displays the result, for example *Finished in 0.42 s*.
+While a script is running, **Run** is replaced with **Stop**; you can also press ``Escape``. The status bar of the editor then displays the result, for example *Finished in 0.42 s*. This message disappears after a few seconds, or as soon as you edit the script.
 
 Errors
 ~~~~~~

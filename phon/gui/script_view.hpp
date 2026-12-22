@@ -29,6 +29,7 @@
 #include <QAction>
 #include <QElapsedTimer>
 #include <QLabel>
+#include <QTimer>
 #include <phon/runtime.hpp>
 #include <phon/gui/view.hpp>
 #include <phon/application/script.hpp>
@@ -134,6 +135,10 @@ private:
 	// another file and 0 that its place is unknown. `details` goes in the tooltip.
 	void setRunStatus(RunStatus status, int line = 0, const QString &details = QString());
 
+	// Remove the message of a successful run, after a while or when the script is edited. Errors and the line where a
+	// script was stopped stay until the next run: they link to the line to fix.
+	void clearFinishedStatus();
+
 	Runtime &m_runtime;
 	Console *m_console;
 	Handle<Script> m_script;
@@ -153,6 +158,8 @@ private:
 	QLabel *m_run_label = nullptr;
 	int m_run_status_line = 0;
 	QElapsedTimer m_run_timer;
+	QTimer *m_run_status_timer = nullptr;
+	bool m_run_finished = false;
 };
 
 } // namespace phonometrica

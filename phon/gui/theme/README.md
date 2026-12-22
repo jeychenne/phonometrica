@@ -116,7 +116,8 @@ Reuse these rather than building a look again:
 - **View toolbars** — `ToolbarKit::setupViewToolbar` (52 px, 18 px icons, not movable). Groups are separated by
   `addGap`, never by separator lines; `addSpacer` pushes the rest to the right. `addMenuButton` (icon, label, ▾ menu:
   Edit, View, Display, Transform...), `addTextToggle` (Filter), `addPrimary` (the view's main command: Analyze, Run).
-  Order: **Save** first; the view's commands; then on the right the primary button and **Help** last.
+  Order: **Save** first; the view's commands; then on the right the primary button and **Help** last. Exception: in the
+  script editor, **Run** comes right after **Save**, since it is used all the time.
 - **Strips** under a toolbar or a table, on `Chrome` with a border: `makeCountStrip` (the "148 of 2,164 matches"
   chip, `ToolbarKit::styleChip`), the script status strip.
 - **Data tables** (`data_table_display.*`, dataset and concordance views): `setupDataTableView`, `ColumnDisplay`

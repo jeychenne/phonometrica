@@ -102,6 +102,29 @@ void ScriptView::setupUi()
 
 	ToolbarKit::addGap(m_toolbar);
 
+	// Run, the view's main command, next to Save so that it is close at hand. While the script runs it becomes a Stop
+	// button (see setRunning).
+	m_run_action = new QAction(this);
+	auto *run_button = ToolbarKit::addPrimary(m_toolbar, m_run_action, QStringLiteral(":/icons/play-filled.svg"));
+	connect(m_run_action, &QAction::triggered, this, [this]() {
+		if (m_running)
+			stop();
+		else
+			execute();
+	});
+	// Same width for both labels: the menus on its right must not move when a run starts or ends.
+	if (run_button)
+	{
+		run_button->ensurePolished();
+		setRunning(true);
+		int width = run_button->sizeHint().width();
+		setRunning(false);
+		run_button->setMinimumWidth(std::max(width, run_button->sizeHint().width()));
+	}
+	setRunning(false);
+
+	ToolbarKit::addGap(m_toolbar);
+
 	// -- Edit menu: indentation and comments of the current line or the selected lines --
 	auto *edit_menu = new QMenu(this);
 	edit_menu->setToolTipsVisible(true);
@@ -147,19 +170,8 @@ void ScriptView::setupUi()
 	ToolbarKit::addMenuButton(m_toolbar, QStringLiteral(":/icons/display.svg"), tr("View"),
 	                          tr("Editor options and bytecode"), view_menu);
 
-	// ── Right: Run, Help ──────────────────────────────
+	// ── Right: Help ───────────────────────────────────
 	ToolbarKit::addSpacer(m_toolbar);
-
-	// Run, the view's main command. While the script runs it becomes a Stop button (see setRunning).
-	m_run_action = new QAction(this);
-	ToolbarKit::addPrimary(m_toolbar, m_run_action, QStringLiteral(":/icons/play-filled.svg"));
-	connect(m_run_action, &QAction::triggered, this, [this]() {
-		if (m_running)
-			stop();
-		else
-			execute();
-	});
-	setRunning(false);
 
 	auto *help_action = m_toolbar->addAction(Theme::icon(":/icons/circle-help.svg"),
 		tr("Help"));
@@ -203,6 +215,13 @@ void ScriptView::setupUi()
 	status_layout->addStretch();
 	status_layout->addWidget(m_run_label);
 	layout->addWidget(status);
+
+	m_run_status_timer = new QTimer(this);
+	m_run_status_timer->setSingleShot(true);
+	m_run_status_timer->setInterval(10000);
+	connect(m_run_status_timer, &QTimer::timeout, this, &ScriptView::clearFinishedStatus);
+	// Not in onModification(), which is only about the script's modified state.
+	connect(m_editor, &ScriptEditor::contentModified, this, &ScriptView::clearFinishedStatus);
 
 	connect(m_editor, &QsciScintilla::cursorPositionChanged, this, &ScriptView::updateCursorStatus);
 	connect(m_editor, &QsciScintilla::selectionChanged, this, &ScriptView::updateCursorStatus);
@@ -694,6 +713,13 @@ void ScriptView::setRunStatus(RunStatus status, int line, const QString &details
 			break;
 	}
 
+	// A successful run is only reported for a while (see clearFinishedStatus).
+	m_run_finished = status == RunStatus::Finished;
+	if (m_run_finished)
+		m_run_status_timer->start();
+	else
+		m_run_status_timer->stop();
+
 	line = std::max(line, 0);
 	m_run_status_line = line;
 	m_run_label->setText(text);
@@ -709,6 +735,16 @@ void ScriptView::setRunStatus(RunStatus status, int line, const QString &details
 		tip += QStringLiteral("\n") + tr("Click to go to line %1.").arg(line);
 	m_run_label->setToolTip(tip);
 	m_run_label->setCursor(line > 0 ? Qt::PointingHandCursor : Qt::ArrowCursor);
+}
+
+void ScriptView::clearFinishedStatus()
+{
+	if (!m_run_finished)
+		return;
+	m_run_finished = false;
+	m_run_status_timer->stop();
+	m_run_label->clear();
+	m_run_label->setToolTip(QString());
 }
 
 void ScriptView::setRunning(bool running)
