@@ -2831,8 +2831,9 @@ void AnalysisView::updateExportRButton()
 	}
 	else {
 		m_export_r_action->setEnabled(true);
-		m_export_r_action->setToolTip(tr("Write the data and an R script that fits every frequentist model "
-		                                 "and compares the estimates with Phonometrica's"));
+		m_export_r_action->setToolTip(tr("Write the data and the R scripts that refit the models and compare the "
+		                                 "estimates with Phonometrica's: fit.R for the frequentist models, "
+		                                 "fit_bayes.R (with Stan) for the Bayesian models"));
 	}
 }
 
@@ -2880,7 +2881,7 @@ void AnalysisView::onExportToR()
 	auto *layout = new QVBoxLayout(&dialog);
 	auto *intro = new QLabel(n_ok == 1
 		? tr("Phonometrica will write the data, an R script that fits the model, and a README to a new folder.")
-		: tr("Phonometrica will write the data, an R script that fits the %1 models, and a README to a new "
+		: tr("Phonometrica will write the data, the R code that fits the %1 models, and a README to a new "
 		     "folder.").arg(n_ok));
 	intro->setWordWrap(true);
 	layout->addWidget(intro);
@@ -2982,8 +2983,24 @@ void AnalysisView::onExportToR()
 		return;
 	}
 
-	QString info = tr("Open fit.R in R or RStudio and run it with this folder as the working directory. "
-	                  "README.txt explains the files and the comparison.");
+	// The scripts written: fit.R (frequentist models), fit_bayes.R (Bayesian models), or both.
+	bool has_fit = false, has_fit_bayes = false;
+	for (auto &f : result.files) {
+		const QString name = QFileInfo(to_q(f)).fileName();
+		has_fit = has_fit || name == QLatin1String("fit.R");
+		has_fit_bayes = has_fit_bayes || name == QLatin1String("fit_bayes.R");
+	}
+	QString info;
+	if (has_fit && has_fit_bayes)
+		info = tr("Open fit.R (frequentist models) or fit_bayes.R (Bayesian models, refitted with Stan) in R or "
+		          "RStudio and run it with this folder as the working directory. The two scripts are independent. "
+		          "README.txt explains the files.");
+	else if (has_fit_bayes)
+		info = tr("Open fit_bayes.R in R or RStudio and run it with this folder as the working directory. It refits "
+		          "the Bayesian models with Stan and needs the R package rstan. README.txt explains the files.");
+	else
+		info = tr("Open fit.R in R or RStudio and run it with this folder as the working directory. "
+		          "README.txt explains the files.");
 	if (!result.skipped.empty()) {
 		QStringList lines;
 		for (auto &sk : result.skipped)

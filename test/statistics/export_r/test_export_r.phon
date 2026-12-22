@@ -49,6 +49,13 @@
 #     both spellings with child labels reused under different parents, group
 #     codes "1", "01" and "001", a prior of the SDs set by the user, a single
 #     random slope without an intercept, and the export without the
+#     comparison; random terms of several columns (step 4, bayes_rs_*): an
+#     intercept and a slope in each family with a predictor far from zero, two
+#     numeric slopes, the slopes of a factor, a factor with a numeric slope,
+#     their interaction (10 variance and correlation parameters), a model
+#     that also needs the fixed-effect matrix C, slopes without an
+#     intercept, an LKJ prior and a prior of the SDs set by the user,
+#     crossed terms, names that need backticks, and the export without the
 #     comparison;
 #     the refusal of the structures not covered yet; a folder with a
 #     frequentist model, a supported and an unsupported Bayesian model; and
@@ -120,6 +127,24 @@ function export_bayes(tag as String, model as Object, data as Object)
     end
     expect_file(tag, "fit.R", false)
     expect_file(tag, "phonometrica_estimates.csv", false)
+end
+
+# Several Bayesian models in one folder: stan/m1/, stan/m2/, ...
+function export_bayes_list(tag as String, models as List, data as Object)
+    try
+        export_r(models, data, join_path(OUT, tag))
+        record_pass()
+    catch e
+        record_fail(tag & ": export_r() raised: " & e.message)
+        return
+    end
+    for i = 1 to len(models) do
+        for name in ["model.stan", "data.json", "priors.txt"] do
+            expect_file(tag, "stan/m" & i & "/" & name, true)
+        end
+    end
+    expect_file(tag, "fit_bayes.R", true)
+    expect_file(tag, "fit.R", false)
 end
 
 function export_path(tag as String, name as String)
@@ -688,8 +713,119 @@ expect_file("bayes_re_no_comparison", "bayesian_estimates.csv", false)
 expect_in_file("bayes_re_no_comparison", "fit_bayes.R", "params = c(\"Intercept\", \"x\", \"sd(Intercept|g)\", \"sd(Intercept|item)\", \"sd(residual)\")")
 expect_in_file("bayes_re_no_comparison", "fit_bayes.R", "stan = c(\"beta[1]\", \"beta[2]\", \"sd_1[1]\", \"sd_2[1]\", \"sigma\")")
 
+# ── Bayesian models with random slopes and correlations (Stan, step 4) ──
+# year (1940-2000) and dur (60-180 ms) are far from zero, so that the matrix T
+# of the default priors of a random term matters. One folder per group of
+# models with the same Stan program (compiled once by fit_bayes.R).
+var rs = load(data_path("export_stan/slopes.tsv"))
+# m1: an intercept and a slope; m2: with the fixed-effect matrix C too;
+# m3: two numeric slopes; m4: a factor and a numeric slope; m5: a factor, a
+# numeric predictor and their interaction (10 variances and correlations).
+var rs_list = []
+append(rs_list, fit("y ~ year + (1 + year | g)", rs, "gaussian", Prior()))
+append(rs_list, fit("y ~ f * year + (1 + year | g)", rs, "gaussian", Prior()))
+append(rs_list, fit("y ~ year + dur + (1 + year + dur | g)", rs, "gaussian", Prior()))
+append(rs_list, fit("y ~ c + year + (1 + c + year | g)", rs, "gaussian", Prior()))
+append(rs_list, fit("y ~ c * year + (1 + c * year | g)", rs, "gaussian", Prior()))
+export_bayes_list("bayes_rs_gaussian", rs_list, rs)
+expect_in_file("bayes_rs_gaussian", "stan/m1/model.stan", "int<lower=2> M_1;")
+expect_in_file("bayes_rs_gaussian", "stan/m1/model.stan", "matrix[N, M_1] Z_1;")
+expect_in_file("bayes_rs_gaussian", "stan/m1/model.stan", "matrix[M_1, M_1] T_1;")
+expect_in_file("bayes_rs_gaussian", "stan/m1/model.stan", "vector<lower=0>[M_1] sdc_1;")
+expect_in_file("bayes_rs_gaussian", "stan/m1/model.stan", "cholesky_factor_corr[M_1] Lc_1;")
+expect_in_file("bayes_rs_gaussian", "stan/m1/model.stan", "sdc_1 ~ exponential(sdc_1_rate);")
+expect_in_file("bayes_rs_gaussian", "stan/m1/model.stan", "Lc_1 ~ lkj_corr_cholesky(lkj_eta);")
+expect_in_file("bayes_rs_gaussian", "stan/m1/model.stan", "to_vector(z_1) ~ std_normal();")
+expect_in_file("bayes_rs_gaussian", "stan/m1/model.stan", "alpha += rows_dot_product(Z_1, b_1[idx_1]);")
+expect_in_file("bayes_rs_gaussian", "stan/m1/model.stan", "cor_1 = quad_form_diag(D, inv(sd_1));")
+expect_in_file("bayes_rs_gaussian", "stan/m1/data.json", "\"lkj_eta\": 1")
+expect_in_file("bayes_rs_gaussian", "stan/m1/priors.txt", "* year|g) [Stan: sdc_1[1]] ~ PC prior with P(sd > ")
+expect_in_file("bayes_rs_gaussian", "stan/m1/priors.txt", "sd(year|g) [Stan: sdc_1[2]] ~ PC prior with P(sd > ")
+expect_in_file("bayes_rs_gaussian", "stan/m1/priors.txt", "correlation matrix of these effects [Stan: Lc_1, its Cholesky factor] ~ LKJ(eta = 1); default")
+expect_in_file("bayes_rs_gaussian", "stan/m1/priors.txt", "on the covariance of these effects at the means of the predictors")
+expect_in_file("bayes_rs_gaussian", "bayesian_estimates.csv", "\"m1\",\"sd(Intercept|g)\",\"sd_1[1]\",")
+expect_in_file("bayes_rs_gaussian", "bayesian_estimates.csv", "\"m1\",\"cor(Intercept,year|g)\",\"cor_1[1,2]\",")
+expect_in_file("bayes_rs_gaussian", "bayesian_estimates.csv", "\"m3\",\"cor(Intercept,dur|g)\",\"cor_1[1,3]\",")
+expect_in_file("bayes_rs_gaussian", "bayesian_estimates.csv", "\"m3\",\"cor(year,dur|g)\",\"cor_1[2,3]\",")
+expect_in_file("bayes_rs_gaussian", "bayesian_estimates.csv", "\"m4\",\"sd(c[lo]|g)\",\"sd_1[2]\",")
+expect_in_file("bayes_rs_gaussian", "stan/m5/priors.txt", "sd(c[lo] + ")
+expect_in_file("bayes_rs_gaussian", "fit_bayes.R", "Z = model.matrix(~ 1 + year, d1),")
+expect_in_file("bayes_rs_gaussian", "fit_bayes.R", "numeric = list(character(0), c(\"year\"), c(\"dur\")),")
+expect_in_file("bayes_rs_gaussian", "fit_bayes.R", "init = .init(sdat)")
+expect_not_in_file("bayes_re_slope", "fit_bayes.R", ".init(sdat)")
+expect_in_file("bayes_rs_gaussian", "fit_bayes.R", "have 10 variance and correlation parameters")
+expect_in_file("bayes_rs_gaussian", "README.txt", "T_k has ones on")
+# The other families: (1 + year | g).
+export_bayes("bayes_rs_binomial", fit("v ~ year + (1 + year | g)", rs, "binomial", Prior()), rs)
+export_bayes("bayes_rs_poisson", fit("cnt ~ year + (1 + year | g)", rs, "poisson", Prior()), rs)
+export_bayes("bayes_rs_negbin", fit("nb ~ year + (1 + year | g)", rs, "negbin", Prior()), rs)
+export_bayes("bayes_rs_beta", fit("b ~ year + (1 + year | g)", rs, "beta", Prior()), rs)
+export_bayes("bayes_rs_student", fit("yt ~ year + (1 + year | g)", rs, "student", Prior()), rs)
+for tag in ["binomial", "poisson", "negbin", "beta", "student"] do
+    expect_in_file("bayes_rs_" & tag, "stan/m1/model.stan", "Lc_1 ~ lkj_corr_cholesky(lkj_eta);")
+    expect_in_file("bayes_rs_" & tag, "stan/m1/data.json", "\"T_1\": [")
+    expect_in_file("bayes_rs_" & tag, "bayesian_estimates.csv", "\"cor(Intercept,year|g)\",\"cor_1[1,2]\",")
+end
+# Priors on the effects as written (no T): slopes of a factor alone (m1),
+# several slopes without an intercept (m2), an LKJ prior set by the user (m3).
+# The predictors of m2 and m3 are near zero, since nothing centres them.
+var p_lkj = Prior()
+set_lkj(p_lkj, 2)
+var raw_list = []
+append(raw_list, fit("y ~ f + (1 + f | g)", rs, "gaussian", Prior()))
+append(raw_list, fit("y ~ decade + durz + (0 + decade + durz | g)", rs, "gaussian", Prior()))
+append(raw_list, fit("y ~ decade + (1 + decade | g)", rs, "gaussian", p_lkj))
+export_bayes_list("bayes_rs_raw", raw_list, rs)
+expect_in_file("bayes_rs_raw", "stan/m1/model.stan", "vector<lower=0>[M_1] sd_1;")
+expect_in_file("bayes_rs_raw", "stan/m1/model.stan", "cholesky_factor_corr[M_1] L_1;")
+expect_in_file("bayes_rs_raw", "stan/m1/model.stan", "cor_1 = multiply_lower_tri_self_transpose(L_1);")
+expect_in_file("bayes_rs_raw", "stan/m1/priors.txt", "on the covariance of the effects of the columns as written")
+expect_in_file("bayes_rs_raw", "bayesian_estimates.csv", "\"m1\",\"cor(f[b],f[c]|g)\",\"cor_1[2,3]\",")
+expect_in_file("bayes_rs_raw", "fit_bayes.R", "Z = model.matrix(~ 0 + decade + durz, d2),")
+expect_in_file("bayes_rs_raw", "stan/m3/priors.txt", "LKJ(eta = 2); set by the user")
+expect_in_file("bayes_rs_raw", "stan/m3/priors.txt", "(the prior of the correlations was set by the user)")
+expect_in_file("bayes_rs_raw", "stan/m3/data.json", "\"lkj_eta\": 2")
+for id in ["m1", "m2", "m3"] do
+    expect_not_in_file("bayes_rs_raw", "stan/" & id & "/data.json", "\"T_1\"")
+end
+# A prior of the SDs set by the user.
+var p_var = Prior()
+set_variance(p_var, "half_normal", 50)
+export_bayes("bayes_rs_prior", fit("y ~ decade + (1 + decade | g)", rs, "gaussian", p_var), rs)
+expect_in_file("bayes_rs_prior", "stan/m1/model.stan", "sd_1 ~ normal(0, sd_1_scale);")
+expect_in_file("bayes_rs_prior", "stan/m1/data.json", "\"sd_1_scale\": [50, 50]")
+expect_in_file("bayes_rs_prior", "stan/m1/priors.txt", "(the prior of the SDs was set by the user)")
+expect_in_file("bayes_rs_prior", "stan/m1/priors.txt", "sd(decade|g) [Stan: sd_1[2]] ~ half-normal(scale = 50); set by the user")
+expect_not_in_file("bayes_rs_prior", "stan/m1/data.json", "\"T_1\"")
+# Crossed terms, one of them with slopes: the other keeps its one-column form.
+export_bayes("bayes_rs_crossed", fit("y ~ year + (1 | item) + (1 + year | g)", rs, "gaussian", Prior()), rs)
+expect_in_file("bayes_rs_crossed", "stan/m1/model.stan", "alpha += sd_1[1] * z_1[idx_1];")
+expect_in_file("bayes_rs_crossed", "stan/m1/model.stan", "alpha += rows_dot_product(Z_2, b_2[idx_2]);")
+expect_in_file("bayes_rs_crossed", "stan/m1/priors.txt", "sd(Intercept|item) [Stan: sd_1[1]]")
+expect_in_file("bayes_rs_crossed", "bayesian_estimates.csv", "\"cor(Intercept,year|g)\",\"cor_2[1,2]\",")
+# Names that R cannot read without backticks, with accents, numeric and
+# categorical: the design check uses syntactic copies.
+export_bayes("bayes_rs_odd_names", fit("y ~ 'durée (ms)' + 'voix (type)' + (1 + 'durée (ms)' + 'voix (type)' | g)", rs, "gaussian", Prior()), rs)
+expect_in_file("bayes_rs_odd_names", "bayesian_estimates.csv", "\"cor(Intercept,durée (ms)|g)\"")
+expect_in_file("bayes_rs_odd_names", "fit_bayes.R", "# model.matrix() builds the design columns from a formula.")
+expect_not_in_file("bayes_rs_odd_names", "fit_bayes.R", "glmmTMB")
+expect_in_file("bayes_rs_odd_names", "README.txt", "memory: 4 to 5 GB with R's default compiler flags")
+# Six speakers of ten tokens. check_export_bayes.R changes T (m1) and the LKJ
+# prior (m2) in copies of this folder.
+var few = load(data_path("export_stan/few.tsv"))
+export_bayes_list("bayes_rs_few", [fit("y ~ year + (1 + year | g)", few, "gaussian", Prior()), fit("y ~ decade + (1 + decade | g)", few, "gaussian", Prior())], few)
+# Without the comparison.
+try
+    export_r(fit("y ~ year + (1 + year | g)", few, "gaussian", Prior()), few, join_path(OUT, "bayes_rs_no_comparison"), {"comparison": false})
+    record_pass()
+catch e
+    record_fail("bayes_rs_no_comparison: export_r() raised: " & e.message)
+end
+expect_file("bayes_rs_no_comparison", "bayesian_estimates.csv", false)
+expect_in_file("bayes_rs_no_comparison", "fit_bayes.R", "\"cor(Intercept,year|g)\"")
+expect_in_file("bayes_rs_no_comparison", "fit_bayes.R", "\"cor_1[1,2]\"")
+
 # The structures not covered yet are refused, with their reason.
-expect_blocked("bayesian_random_slope", fit("y ~ x + (1 + x | g)", g40, "gaussian", Prior()), g40, "a random term of two columns or more")
 var g200 = load(data_path("fixed_posterior/gauss_n200.tsv"))
 expect_blocked("bayesian_smooth", fit("y ~ s(x, k=5)", g200, "gaussian", Prior()), g200, "smooth terms")
 
@@ -697,7 +833,7 @@ expect_blocked("bayesian_smooth", fit("y ~ s(x, k=5)", g200, "gaussian", Prior()
 # unsupported one: the first two are written, the third is listed with its reason.
 var mix_freq = fit("y ~ f + year", lev)
 var mix_bayes = fit("y ~ f", lev, "gaussian", Prior())
-var mix_refused = fit("y ~ x + (1 + x | f)", lev, "gaussian", Prior())
+var mix_refused = fit("y ~ s(x, k=5)", lev, "gaussian", Prior())
 try
     export_r([mix_freq, mix_bayes, mix_refused], lev, join_path(OUT, "bayes_mixed_folder"))
     record_pass()
@@ -709,8 +845,8 @@ expect_file("bayes_mixed_folder", "phonometrica_estimates.csv", true)
 expect_file("bayes_mixed_folder", "fit_bayes.R", true)
 expect_file("bayes_mixed_folder", "stan/m2/model.stan", true)
 expect_file("bayes_mixed_folder", "stan/m3", false)
-expect_in_file("bayes_mixed_folder", "README.txt", "Model 3: Bayesian models with a random term of two columns or more")
-expect_in_file("bayes_mixed_folder", "fit_bayes.R", "#   Model 3: Bayesian models with a random term of two columns or more")
+expect_in_file("bayes_mixed_folder", "README.txt", "Model 3: Bayesian models with smooth terms")
+expect_in_file("bayes_mixed_folder", "fit_bayes.R", "#   Model 3: Bayesian models with smooth terms")
 expect_not_in_file("bayes_mixed_folder", "fit.R", "Model 3")
 expect_not_in_file("bayes_mixed_folder", "fit.R", "Model 2")
 

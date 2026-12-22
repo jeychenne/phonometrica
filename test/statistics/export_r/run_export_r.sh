@@ -15,9 +15,9 @@
 #    minutes; run it under a memory cap, one heavy job at a time).
 #
 # 4. With --long only: runs export_bayes_references.phon (the brms
-#    references of the Bayesian suite whose random terms have one column
-#    each) and the long half of check_export_bayes.R on its exports (an
-#    hour or more; same precautions).
+#    references of the Bayesian suite that have random effects) and the
+#    long half of check_export_bayes.R on its exports (several hours; same
+#    precautions).
 #
 # Requirements: R with glmmTMB (>= 1.1.8) and mgcv (>= 1.9); for --bayes,
 # rstan (>= 2.32), posterior and jsonlite. phon_stats defaults to
@@ -90,7 +90,7 @@ fi
 
 if [ "$long" -eq 1 ]; then
     echo
-    echo "== Phonometrica: export the brms references with random intercepts"
+    echo "== Phonometrica: export the brms references with random effects"
     "$phon_stats" -I "$lib" "$here/export_bayes_references.phon" | tee "$log"
     if [ "${PIPESTATUS[0]}" -ne 0 ] || ! grep -q "Results: .* 0 failed" "$log"; then
         echo "FAIL: export_bayes_references.phon failed" >&2

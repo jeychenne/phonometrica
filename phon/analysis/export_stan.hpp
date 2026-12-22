@@ -23,7 +23,7 @@
  * numbers is the fitted Model only. See dev/PLAN-bayesian-stan-export.md.                                            *
  *                                                                                                                     *
  * Covered so far: the six families with their default links (Gaussian, binomial, Poisson, negative binomial, beta,  *
- * Student t), without smooth terms, with random terms of one column each (random intercepts, single random slopes;  *
+ * Student t), without smooth terms, with any random terms (random intercepts and slopes with their correlations,    *
  * crossed and nested terms).                                                                                          *
  *                                                                                                                     *
  ***********************************************************************************************************************/

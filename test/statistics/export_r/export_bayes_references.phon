@@ -4,16 +4,20 @@
 #
 # Fits, with the data and default priors of the Bayesian suite
 # (test/statistics/bayesian/test_<family>.phon, test_real_schwa.phon),
-# every model of the brms references whose random terms each have one
-# column, and exports each to out/bayes_refmix_<family>_<model>/:
-#   - M2 and M4 of reference_<family>.json for the Gaussian, binomial,
-#     Poisson, negative binomial and beta families ((1|g), and crossed
-#     intercepts);
-#   - M2 and M5 of reference_student.json;
-#   - M1, M2 and M4 of reference_real_schwa.json (M1 has no random
-#     effects: the step-2 exports did not cover it).
-# Out of scope (a random term with two columns or more): M3 and M5 of the
-# five families, M3 and M4 of the Student t, M3 and M5 of real_schwa.
+# the models of the brms references that have random terms, and exports each
+# to out/bayes_refmix_<reference>_<model>/:
+#   - M2 to M5 of reference_<family>.json for the Gaussian, binomial,
+#     Poisson, negative binomial and beta families (M2 and M4: one and two
+#     random intercepts; M3 and M5: a random slope, alone and with a crossed
+#     intercept), and of reference_student.json;
+#   - M1 to M5 of reference_real_schwa.json (M1 has no random effects:
+#     test_export_r.phon does not cover it);
+#   - M3 and M5 of reference_negbin_owls.json, G7, G8 and P7 of
+#     reference_highdim.json (slopes of a factor with three levels) and
+#     crossed_seconds_hz of reference_mixed_units.json (two terms with
+#     numeric slopes: the only reference with a matrix T of the default
+#     priors that is not the identity; the slopes of all the others are
+#     those of a factor).
 #
 # check_export_bayes.R runs the exported fit_bayes.R and compares Stan's
 # posterior with the reference. The datasets have thousands of rows, so
@@ -39,31 +43,43 @@ function export_ref(tag as String, model as Object, data as Object)
     end
 end
 
-start_section("EXPORT TO STAN: BRMS REFERENCES WITH RANDOM INTERCEPTS")
+start_section("EXPORT TO STAN: BRMS REFERENCES WITH RANDOM EFFECTS")
 
 var gauss = load(resolve_data_path("inst_eval.csv"))
 export_ref("bayes_refmix_gaussian_M2", fit("y ~ studage + lectage + service + (1|s)", gauss, Prior()), gauss)
 export_ref("bayes_refmix_gaussian_M4", fit("y ~ studage + lectage + service + (1|s) + (1|d)", gauss, Prior()), gauss)
+export_ref("bayes_refmix_gaussian_M3", fit("y ~ studage + lectage + service + (1+service|s)", gauss, Prior()), gauss)
+export_ref("bayes_refmix_gaussian_M5", fit("y ~ studage + lectage + service + (1+service|s) + (1|d)", gauss, Prior()), gauss)
 
 var bin = load(resolve_data_path("binomial_schwa.csv"))
 export_ref("bayes_refmix_binomial_M2", fit("realized ~ position + style + (1|speaker)", bin, "binomial", Prior()), bin)
 export_ref("bayes_refmix_binomial_M4", fit("realized ~ position + style + (1|speaker) + (1|word)", bin, "binomial", Prior()), bin)
+export_ref("bayes_refmix_binomial_M3", fit("realized ~ position + style + (1+style|speaker)", bin, "binomial", Prior()), bin)
+export_ref("bayes_refmix_binomial_M5", fit("realized ~ position + style + (1+style|speaker) + (1|word)", bin, "binomial", Prior()), bin)
 
 var pois = load(resolve_data_path("poisson_disfluency.csv"))
 export_ref("bayes_refmix_poisson_M2", fit("count ~ task + age + (1|speaker)", pois, "poisson", Prior()), pois)
 export_ref("bayes_refmix_poisson_M4", fit("count ~ task + age + (1|speaker) + (1|word)", pois, "poisson", Prior()), pois)
+export_ref("bayes_refmix_poisson_M3", fit("count ~ task + age + (1+task|speaker)", pois, "poisson", Prior()), pois)
+export_ref("bayes_refmix_poisson_M5", fit("count ~ task + age + (1+task|speaker) + (1|word)", pois, "poisson", Prior()), pois)
 
 var nb = load(resolve_data_path("negbin_counts.csv"))
 export_ref("bayes_refmix_negbin_M2", fit("count ~ condition + context + (1|subject)", nb, "negbin", Prior()), nb)
 export_ref("bayes_refmix_negbin_M4", fit("count ~ condition + context + (1|subject) + (1|item)", nb, "negbin", Prior()), nb)
+export_ref("bayes_refmix_negbin_M3", fit("count ~ condition + context + (1+condition|subject)", nb, "negbin", Prior()), nb)
+export_ref("bayes_refmix_negbin_M5", fit("count ~ condition + context + (1+condition|subject) + (1|item)", nb, "negbin", Prior()), nb)
 
 var be = load(resolve_data_path("beta_accuracy.csv"))
 export_ref("bayes_refmix_beta_M2", fit("accuracy ~ difficulty + domain + (1|subject)", be, "beta", Prior()), be)
 export_ref("bayes_refmix_beta_M4", fit("accuracy ~ difficulty + domain + (1|subject) + (1|item)", be, "beta", Prior()), be)
+export_ref("bayes_refmix_beta_M3", fit("accuracy ~ difficulty + domain + (1+difficulty|subject)", be, "beta", Prior()), be)
+export_ref("bayes_refmix_beta_M5", fit("accuracy ~ difficulty + domain + (1+difficulty|subject) + (1|item)", be, "beta", Prior()), be)
 
 var stu = load(resolve_data_path("monophtongues.csv"))
 export_ref("bayes_refmix_student_M2", fit("E1 ~ Voyelle * Condition + Sexe * Age + (1|Sujet) + (1|Mot)", stu, "student", Prior()), stu)
 export_ref("bayes_refmix_student_M5", fit("E2 ~ Voyelle * Condition + Sexe + Age + (1|Sujet)", stu, "student", Prior()), stu)
+export_ref("bayes_refmix_student_M3", fit("E1 ~ Voyelle * Condition + Sexe * Age + (1+Voyelle|Sujet) + (1|Mot)", stu, "student", Prior()), stu)
+export_ref("bayes_refmix_student_M4", fit("E2 ~ Voyelle * Condition + Sexe * Age + (1+Voyelle|Sujet) + (1|Mot)", stu, "student", Prior()), stu)
 
 # The real schwa corpus, its response recoded as in test_real_schwa.phon
 # (present = 1, absent and uncertain = 0).
@@ -81,6 +97,21 @@ add_column(schwa, schwa01, "schwa01")
 export_ref("bayes_refmix_real_schwa_M1", fit("schwa01 ~ dialect * gender + task", schwa, "binomial", Prior()), schwa)
 export_ref("bayes_refmix_real_schwa_M2", fit("schwa01 ~ dialect + gender + task + (1|subject)", schwa, "binomial", Prior()), schwa)
 export_ref("bayes_refmix_real_schwa_M4", fit("schwa01 ~ dialect + gender + task + (1|subject) + (1|word)", schwa, "binomial", Prior()), schwa)
+export_ref("bayes_refmix_real_schwa_M3", fit("schwa01 ~ dialect + gender + task + (1+task|subject)", schwa, "binomial", Prior()), schwa)
+export_ref("bayes_refmix_real_schwa_M5", fit("schwa01 ~ dialect + gender + task + (1+task|subject) + (1|word)", schwa, "binomial", Prior()), schwa)
+
+var units = load(resolve_data_path("mixed_units/crossed_seconds_hz.tsv"))
+export_ref("bayes_refmix_mixed_units_crossed_seconds_hz", fit("y ~ x1 + x2 + (1 + x1 + x2 | speaker) + (1 + x1 | item)", units, Prior()), units)
+
+var hd = load(resolve_data_path("highdim_synthetic.csv"))
+export_ref("bayes_refmix_highdim_G7", fit("f1 ~ vowel + (1 + vowel | speaker)", hd, "gaussian", Prior()), hd)
+export_ref("bayes_refmix_highdim_G8", fit("f1 ~ vowel + (1 + vowel | speaker) + (1 | word)", hd, "gaussian", Prior()), hd)
+export_ref("bayes_refmix_highdim_P7", fit("count ~ vowel + (1 + vowel | speaker) + (1 | word)", hd, "poisson", Prior()), hd)
+
+var owls = load(resolve_data_path("owls.csv"))
+export_ref("bayes_refmix_negbin_owls_M3", fit("calls ~ food + sex + (1+food|nest)", owls, "negbin", Prior()), owls)
+export_ref("bayes_refmix_negbin_owls_M5", fit("calls ~ food + sex + arrival + (1+food|nest)", owls, "negbin", Prior()), owls)
+
 
 end_section()
 report()

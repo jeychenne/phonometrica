@@ -1204,7 +1204,13 @@ std::string make_rows_block(const Export &ex, size_t k)
 		if (!v.alias.empty()) aliases += col_ref(df, v.alias) + " <- " + col_ref(df, v.name) + "\n";
 	if (!aliases.empty())
 	{
-		if (plan.engine == Engine::Gam)
+		if (ex.is_bayesian(k))
+		{
+			// fit_bayes.R fits nothing in R: its formulas only go to model.matrix().
+			out += "# model.matrix() builds the design columns from a formula. A column whose name is not\n";
+			out += "# a syntactic R name is copied under a syntactic name, so that it can be built.\n";
+		}
+		else if (plan.engine == Engine::Gam)
 		{
 			out += "# mgcv cannot read a formula with smooth terms that refers to a column whose name\n";
 			out += "# is not a syntactic R name, so the formula uses a copy under a syntactic name.\n";
