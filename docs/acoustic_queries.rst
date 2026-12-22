@@ -94,7 +94,7 @@ You can add the bandwidths of the formants, and their values in ERB or in Bark.
 Automatic settings
 ~~~~~~~~~~~~~~~~~~
 
-No single maximum frequency is suitable for all speakers and all vowels: if it is wrong, the analysis tends to merge two formants or to split one. In the mode
+No single maximum frequency is suitable for all speakers and all vowels: if it is wrong, the analysis tends to produce tracking errors, such as merging two formants or missing one. In the mode
 **Semi-parametric (automatic)**, Phonometrica analyzes each event with several maximum frequencies and selects the one that yields the smoothest formant tracks. This is
 the method of Fast Track [BAR2021]_. The maximum frequency that was selected is added to the concordance.
 

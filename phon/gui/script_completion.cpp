@@ -644,6 +644,21 @@ std::string ScriptCompleter::typeOf(int start, int *end, bool element, int depth
 
 std::string ScriptCompleter::typeOfName(int token, bool element, int depth) const
 {
+	auto type = declaredTypeOfName(token, element, depth);
+	if (!type.empty() || element)
+		return type;
+	// The value of the variable after the last run.
+	const std::string_view name = word(token);
+	const Name *n = find(name, m_scan.tokens[size_t(token)].line);
+	if (n && !n->local && n->kind == CompletionKind::Variable)
+		for (const auto &v : m_sources.values)
+			if (v.first == name)
+				return v.second;
+	return type;
+}
+
+std::string ScriptCompleter::declaredTypeOfName(int token, bool element, int depth) const
+{
 	const std::string_view name = word(token);
 	const auto &t = m_scan.tokens[size_t(token)];
 	if (const Name *n = find(name, t.line))

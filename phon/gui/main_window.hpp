@@ -79,6 +79,7 @@ class ViewPanel;
 class InfoPanel;
 class ScriptView;
 class SearchPanel;
+class VariablesPanel;
 struct ScriptLocation;
 class ConcordanceView;
 class AnnotationView;
@@ -187,6 +188,7 @@ private slots:
 
 	// File menu
 	void onNewScript();
+	void newScriptFromTemplate(Directory *folder, const QString &text);
 	void onNewNote();
 	void onNewAnnotation();
 	void onOpenProject();
@@ -380,6 +382,9 @@ private:
 	ScriptView *showScript(const QString &location);
 
 	void showSearchPanel();
+
+	// Run a script that is not open in an editor. Its errors go to the console.
+	void runScriptFile(const QString &path);
 	void openNote(const Handle<Note> &note);
 
 	void openDataset(Handle<Dataset> ds);
@@ -543,6 +548,7 @@ private:
 	// IPA symbol panel
 	ProblemsPanel *m_problems_panel = nullptr;
 	SearchPanel *m_search_panel = nullptr;
+	VariablesPanel *m_variables_panel = nullptr;
 	IpaPanel *m_ipa_panel = nullptr;
 
 	// Edit actions (need references for enable/disable)

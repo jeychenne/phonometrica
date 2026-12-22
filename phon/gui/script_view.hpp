@@ -28,12 +28,17 @@
 #include <QToolBar>
 #include <QAction>
 #include <QElapsedTimer>
+#include <QFileSystemWatcher>
+#include <QHash>
 #include <QPointer>
 #include <QLabel>
 #include <QTimer>
 #include <phon/runtime.hpp>
 #include <phon/gui/view.hpp>
 #include <phon/application/script.hpp>
+
+class QMenu;
+class QToolButton;
 
 namespace phonometrica {
 
@@ -77,7 +82,7 @@ public:
 	Handle<Script> script() const { return m_script; }
 
 	// The modules that the script in the file `path` runs with, if it is a plugin's: Run then does what the command of the
-	// plugin does (see Runtime::run_file). No value for another script, which runs in the session of the console.
+	// plugin does (see Runtime::run_file). No value for another script.
 	using ContextProvider = std::function<std::optional<std::vector<ModuleRef>>(const String &path)>;
 	void setContextProvider(ContextProvider provider);
 
@@ -90,6 +95,28 @@ public:
 	// What the frames of this view's code are attributed to in error traces: the script's path, or for a script
 	// that was never saved, a key unique to this view (see Console::locationActivated).
 	QString runKey() const;
+
+	// A run of the whole script starts afresh: it sees neither the console nor the earlier runs. The selection, a section
+	// or a function runs with the variables that the script has at this point (see Runtime::run_scoped). execute() runs
+	// the selection if there is one.
+	void runScript();
+	void runSelection();
+	void runSection();
+	// Ask for the arguments of the function at the caret, and call it.
+	void runFunction();
+	// Run the selection or the script in the session of the console, where its variables remain.
+	void runInConsole();
+
+	// The first and the last line (0-based) of the section at `line`, i.e. those between two comments that start with
+	// `##`, or {-1, -1} if the script has no sections.
+	std::pair<int, int> sectionAt(int line) const;
+
+	// The variables of the script after its last run. The last run may have used those of the console instead.
+	const ScriptScope &scope() const { return m_scope; }
+	bool ranInConsole() const { return m_ran_in_console; }
+
+	// The name of the file, or that of a script that was never saved, without the mark of the modified scripts.
+	QString name() const;
 
 	// Move the caret to a line (1-based) and focus the editor.
 	void goToLine(int line);
@@ -151,8 +178,13 @@ private:
 
 	void setRunning(bool running);
 
-	// How this script is named in the rows of an error trace.
-	QString traceName() const;
+	// Read the file of the script again if another program has modified it (see m_disk_text). If the script has changes that
+	// were not saved, the user is asked first, once the view is visible.
+	void watchFile();
+	void checkFile();
+
+	// The script in its file is the one in the editor.
+	void setUnmodified();
 
 	// The status strip under the editor: the caret's line and column (and the size of the selection), and how the
 	// last run ended.
@@ -160,6 +192,23 @@ private:
 
 	// The number of errors and hints, in the status strip.
 	void updateProblemStatus();
+
+	// Script: a new run. Part: a part of the script, with its variables. Console: in the session of the console.
+	enum class RunMode { Script, Part, Console };
+
+	// Run `chunks`, one after the other. If `call` is not empty, the last one is this call, and its result is displayed.
+	void run(RunMode mode, const QStringList &chunks, const QString &call = QString());
+
+	// The selection, or the lines in [first, last], preceded by blank lines and spaces that stand for the text before it,
+	// so that an error is reported at its line and column in the script.
+	QString selectedCode() const;
+	QString codeOfLines(int first, int last) const;
+
+	// The modules of the plugin of the script, if there is one.
+	std::vector<ModuleRef> context() const;
+
+	// Tell the user why a command does nothing, next to the caret.
+	void showNearCaret(const QString &message);
 
 	// The errors of `text`, a version of this script, with the names that it sees when it is run.
 	std::vector<ScriptDiagnostic> check(const String &text) const;
@@ -186,7 +235,12 @@ private:
 
 	QAction *m_save_action = nullptr;
 	QAction *m_run_action = nullptr;
+	QToolButton *m_run_button = nullptr;
+	QMenu *m_run_menu = nullptr;
 	bool m_running = false;
+	ScriptScope m_scope;
+	bool m_ran_in_console = false;
+	QHash<QString, QStringList> m_arguments; // of the functions that were run alone, by name
 	QAction *m_hint_action = nullptr;
 	QAction *m_error_action = nullptr;
 	QAction *m_script_hint_action = nullptr;
@@ -199,6 +253,12 @@ private:
 	int m_run_status_line = 0;
 	QElapsedTimer m_run_timer;
 	QTimer *m_run_status_timer = nullptr;
+
+	// The file of the script as it was last read, written, or left aside by the user.
+	String m_disk_text;
+	QFileSystemWatcher m_watcher;
+	QTimer *m_watch_timer = nullptr; // programs often write a file in several steps
+	bool m_asking = false;
 	bool m_run_finished = false;
 };
 

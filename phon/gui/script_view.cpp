@@ -40,8 +40,11 @@
 #include <QLabel>
 #include <QLocale>
 #include <QFileInfo>
+#include <QPushButton>
 #include <QRegularExpression>
+#include <QToolTip>
 #include <phon/gui/script_view.hpp>
+#include <phon/gui/run_function_dialog.hpp>
 #include <phon/gui/script_editor.hpp>
 #include <phon/gui/script_outline.hpp>
 #include <phon/gui/search_bar.hpp>
@@ -52,6 +55,7 @@
 #include <phon/application/settings.hpp>
 #include <phon/application/project.hpp>
 #include <phon/application/macros.hpp>
+#include <phon/engine/vm/interpreter.hpp> // stringify()
 #include <phon/file.hpp>
 #include <phon/utils/file_system.hpp>
 #include <phon/error.hpp>
@@ -81,6 +85,8 @@ ScriptView::ScriptView(Runtime &rt, const Handle<Script> &script, QWidget *paren
 		// Start at the top of the script.
 		m_editor->setCursorPosition(0, 0);
 		updateCursorStatus();
+		m_disk_text = content;
+		watchFile();
 	}
 
 	connect(m_editor, &ScriptEditor::contentModified, this, &ScriptView::onModification);
@@ -90,6 +96,7 @@ ScriptView::~ScriptView()
 {
 	// It may belong to the inspector.
 	delete m_outline;
+	m_runtime.release_scope(m_scope);
 }
 
 QWidget *ScriptView::inspectorPage()
@@ -106,6 +113,14 @@ QString ScriptView::inspectorPageTitle() const
 
 void ScriptView::setupUi()
 {
+	m_watch_timer = new QTimer(this);
+	m_watch_timer->setSingleShot(true);
+	m_watch_timer->setInterval(200);
+	connect(m_watch_timer, &QTimer::timeout, this, &ScriptView::checkFile);
+	connect(&m_watcher, &QFileSystemWatcher::fileChanged, m_watch_timer, qOverload<>(&QTimer::start));
+	// Most editors replace the file, which is then no longer watched: the change of its folder says that it is back.
+	connect(&m_watcher, &QFileSystemWatcher::directoryChanged, m_watch_timer, qOverload<>(&QTimer::start));
+
 	auto *layout = new QVBoxLayout(this);
 	layout->setContentsMargins(0, 0, 0, 0);
 	layout->setSpacing(0);
@@ -125,21 +140,23 @@ void ScriptView::setupUi()
 	// Run, the view's main command, next to Save so that it is close at hand. While the script runs it becomes a Stop
 	// button (see setRunning).
 	m_run_action = new QAction(this);
-	auto *run_button = ToolbarKit::addPrimary(m_toolbar, m_run_action, QStringLiteral(":/icons/play-filled.svg"));
+	m_run_button = ToolbarKit::addPrimary(m_toolbar, m_run_action, QStringLiteral(":/icons/play-filled.svg"));
 	connect(m_run_action, &QAction::triggered, this, [this]() {
 		if (m_running)
 			stop();
 		else
 			execute();
 	});
+	m_run_menu = new QMenu(this);
+	m_run_menu->setToolTipsVisible(true);
 	// Same width for both labels: the menus on its right must not move when a run starts or ends.
-	if (run_button)
+	if (m_run_button)
 	{
-		run_button->ensurePolished();
+		m_run_button->ensurePolished();
 		setRunning(true);
-		int width = run_button->sizeHint().width();
+		int width = m_run_button->sizeHint().width();
 		setRunning(false);
-		run_button->setMinimumWidth(std::max(width, run_button->sizeHint().width()));
+		m_run_button->setMinimumWidth(std::max(width, m_run_button->sizeHint().width()));
 	}
 	setRunning(false);
 
@@ -152,6 +169,29 @@ void ScriptView::setupUi()
 		addAction(action);
 		m_shortcut_actions << action;
 	};
+
+	// -- Run menu, opened by the arrow of the Run button --
+	auto *run_script_action = m_run_menu->addAction(Theme::icon(":/icons/play.svg"), tr("Run whole script"));
+	run_script_action->setToolTip(tr("Run the script even if some text is selected. Its variables start afresh."));
+	connect(run_script_action, &QAction::triggered, this, &ScriptView::runScript);
+	auto *run_selection_action = m_run_menu->addAction(tr("Run selection"));
+	run_selection_action->setToolTip(tr("Run the selected text with the variables of the last run"));
+	connect(run_selection_action, &QAction::triggered, this, &ScriptView::runSelection);
+	auto *run_section_action = m_run_menu->addAction(tr("Run section"));
+	run_section_action->setToolTip(tr("Run the lines between the two comments starting with ## that surround the caret, with the variables of the last run"));
+	add_shortcut(run_section_action, QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Return));
+	connect(run_section_action, &QAction::triggered, this, &ScriptView::runSection);
+	auto *run_function_action = m_run_menu->addAction(tr("Run function..."));
+	run_function_action->setToolTip(tr("Call the function at the caret and display its result"));
+	add_shortcut(run_function_action, QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_Return));
+	connect(run_function_action, &QAction::triggered, this, &ScriptView::runFunction);
+	m_run_menu->addSeparator();
+	auto *run_console_action = m_run_menu->addAction(Theme::icon(":/icons/square-terminal.svg"), tr("Run in console"));
+	run_console_action->setToolTip(tr("Run the script or the selection with the variables of the console, where those of the script remain available"));
+	connect(run_console_action, &QAction::triggered, this, &ScriptView::runInConsole);
+	connect(m_run_menu, &QMenu::aboutToShow, this, [this, run_selection_action]() {
+		run_selection_action->setEnabled(m_editor->hasSelectedText());
+	});
 
 	// -- Edit menu: indentation and comments of the current line or the selected lines --
 	auto *edit_menu = new QMenu(this);
@@ -296,11 +336,12 @@ void ScriptView::setupUi()
 		{
 			const String path = m_script->path();
 			sources.directory = QFileInfo(QString(path)).absolutePath().toStdString();
-			if (m_context_provider)
-				if (auto context = m_context_provider(path))
-					for (const auto &module : *context)
-						sources.modules.emplace_back(Runtime::module_path(module).data());
+			for (const auto &module : context())
+				sources.modules.emplace_back(Runtime::module_path(module).data());
 		}
+		for (const auto &v : m_runtime.scope_variables(m_scope))
+			if (!v.second.is_null())
+				sources.values.emplace_back(v.first.data(), class_of_desc(v.second.value())->name);
 		return sources;
 	});
 	m_editor->activateHints(autohints);
@@ -430,10 +471,112 @@ bool ScriptView::save()
 		emit addedToProject();
 	}
 
+	setUnmodified();
+	m_disk_text = m_script->content();
+	watchFile();
+	return true;
+}
+
+void ScriptView::setUnmodified()
+{
 	m_save_action->setEnabled(false);
 	m_script->discard_changes();
 	emit titleChanged(label());
-	return true;
+}
+
+
+// ─────────────────────────────────────────────────
+//  Changes by another program
+// ─────────────────────────────────────────────────
+
+void ScriptView::watchFile()
+{
+	const QString path = QString(m_script->path());
+	const QString folder = QFileInfo(path).absolutePath();
+	if (m_watcher.directories() != QStringList(folder))
+	{
+		if (const auto watched = m_watcher.files() + m_watcher.directories(); !watched.isEmpty())
+			m_watcher.removePaths(watched);
+		m_watcher.addPath(folder);
+	}
+	if (!m_watcher.files().contains(path) && QFileInfo::exists(path))
+		m_watcher.addPath(path);
+}
+
+void ScriptView::checkFile()
+{
+	if (!m_script->has_path() || m_asking)
+		return;
+	// Not under a script that is running, nor behind a dialog.
+	if (m_running || QApplication::activeModalWidget() || QApplication::activePopupWidget())
+	{
+		m_watch_timer->start();
+		return;
+	}
+	watchFile();
+	// The file may be absent for a moment while it is replaced. If it was removed, the script stays in the editor.
+	String content;
+	try
+	{
+		if (!filesystem::is_file(m_script->path()))
+			return;
+		content = File::read_all(m_script->path());
+	}
+	catch (std::exception &)
+	{
+		return; // it will be read after its next change
+	}
+	if (content == m_disk_text)
+		return;
+
+	const QString text = QString::fromUtf8(content.data(), (int) content.size());
+	const QString current = m_editor->text();
+	if (text != current && m_script->modified())
+	{
+		if (!isVisible())
+			return; // see showEvent()
+		m_asking = true;
+		QMessageBox box(QMessageBox::Question, tr("Script modified"),
+			tr("\"%1\" was modified by another program. Do you want to load the new version?").arg(name()), QMessageBox::NoButton, this);
+		box.setInformativeText(tr("The script also has changes that you have not saved. If you load the new version, you can get them back with Undo."));
+		auto *load = box.addButton(tr("Load"), QMessageBox::AcceptRole);
+		box.addButton(tr("Keep my changes"), QMessageBox::RejectRole);
+		box.exec();
+		m_asking = false;
+		if (box.clickedButton() != static_cast<QAbstractButton *>(load))
+		{
+			m_disk_text = content; // do not ask again for this version
+			return;
+		}
+	}
+	m_disk_text = content;
+
+	if (text != current)
+	{
+		// Only what differs is replaced, so that the caret, the folds and the view stay where they are.
+		const QByteArray before = current.toUtf8(), after = text.toUtf8();
+		const auto common = std::min(before.size(), after.size());
+		auto inside_character = [](const QByteArray &s, qsizetype i) { return i < s.size() && (uchar(s[i]) & 0xC0) == 0x80; };
+		qsizetype start = 0, end = 0;
+		while (start < common && before[start] == after[start])
+			start++;
+		while (start > 0 && (inside_character(before, start) || inside_character(after, start)))
+			start--;
+		while (end < common - start && before[before.size() - 1 - end] == after[after.size() - 1 - end])
+			end++;
+		while (end > 0 && (inside_character(before, before.size() - end) || inside_character(after, after.size() - end)))
+			end--;
+		m_editor->replaceRanges({ { long(start), long(before.size() - start - end) } },
+		                        QString::fromUtf8(after.mid(start, after.size() - start - end)));
+	}
+	setUnmodified();
+	m_run_finished = true; // removed after a while, as the message of a run
+	m_run_status_timer->start();
+	m_run_status_line = 0;
+	m_run_label->setText(tr("Loaded again: modified by another program"));
+	m_run_label->setToolTip(QString());
+	m_run_label->setCursor(Qt::ArrowCursor);
+	Theme::setTone(m_run_label, TextTone::Hint);
 }
 
 
@@ -442,7 +585,7 @@ bool ScriptView::save()
 // ─────────────────────────────────────────────────
 
 // While a script runs: let the Stop button and the windows of the script's own dialogs receive input, stop the script
-// on Escape, and ignore every other input to the application's windows (see ScriptView::execute).
+// on Escape, and ignore every other input to the application's windows (see ScriptView::run).
 class ScriptRunFilter final : public QObject
 {
 public:
@@ -532,19 +675,120 @@ private:
 
 void ScriptView::execute()
 {
-	QString code;
 	if (m_editor->hasSelectedText())
-	{
-		// Blank lines and spaces stand for the text before the selection, so that an error is reported at its line and
-		// column in the script.
-		int line_from, index_from, line_to, index_to;
-		m_editor->getSelection(&line_from, &index_from, &line_to, &index_to);
-		int column = (int) m_editor->text(line_from).left(index_from).toUtf8().size();
-		code = QString(line_from, QLatin1Char('\n')) + QString(column, QLatin1Char(' ')) + m_editor->selectedText();
-	}
+		runSelection();
 	else
-		code = m_editor->text();
+		runScript();
+}
 
+void ScriptView::runScript()
+{
+	run(RunMode::Script, { m_editor->text() });
+}
+
+void ScriptView::runSelection()
+{
+	if (m_editor->hasSelectedText())
+		run(RunMode::Part, { selectedCode() });
+}
+
+void ScriptView::runInConsole()
+{
+	run(RunMode::Console, { m_editor->hasSelectedText() ? selectedCode() : m_editor->text() });
+}
+
+std::pair<int, int> ScriptView::sectionAt(int line) const
+{
+	int first = 0, last = m_editor->lines() - 1;
+	bool found = false;
+	for (const auto &item : m_editor->scan().outline)
+	{
+		if (item.kind != OutlineKind::Section)
+			continue;
+		found = true;
+		if (item.line <= line)
+			first = item.line;
+		else
+		{
+			last = item.line - 1;
+			break;
+		}
+	}
+	return found ? std::make_pair(first, last) : std::make_pair(-1, -1);
+}
+
+void ScriptView::runSection()
+{
+	int line, index;
+	m_editor->getCursorPosition(&line, &index);
+	auto [first, last] = sectionAt(line);
+	if (first < 0)
+		showNearCaret(tr("The script has no sections. A comment that starts with ## begins one."));
+	else
+		run(RunMode::Part, { codeOfLines(first, last) });
+}
+
+void ScriptView::runFunction()
+{
+	int line, index;
+	m_editor->getCursorPosition(&line, &index);
+	const OutlineItem *function = nullptr;
+	const auto &outline = m_editor->scan().outline;
+	for (const auto &item : outline)
+	{
+		const bool top_level = item.parent < 0 || outline[size_t(item.parent)].kind == OutlineKind::Section;
+		if (item.kind == OutlineKind::Function && top_level && item.line <= line && line <= item.end_line)
+			function = &item;
+	}
+	const QString name = function ? QString::fromStdString(function->name) : QString();
+	if (name.isEmpty() || !(name[0].isLetter() || name[0] == QLatin1Char('_')))
+	{
+		showNearCaret(tr("The caret is not in a function"));
+		return;
+	}
+	const int first = function->line, last = function->end_line;
+	RunFunctionDialog dialog(name, QString::fromStdString(function->detail), m_arguments.value(name), this);
+	if (dialog.exec() != QDialog::Accepted)
+		return;
+	m_arguments[name] = dialog.arguments();
+	// An error in the arguments is reported on the first line of the function.
+	run(RunMode::Part, { codeOfLines(first, last), QString(first, QLatin1Char('\n')) + dialog.call() }, dialog.call());
+}
+
+QString ScriptView::selectedCode() const
+{
+	int line_from, index_from, line_to, index_to;
+	m_editor->getSelection(&line_from, &index_from, &line_to, &index_to);
+	int column = (int) m_editor->text(line_from).left(index_from).toUtf8().size();
+	return QString(line_from, QLatin1Char('\n')) + QString(column, QLatin1Char(' ')) + m_editor->selectedText();
+}
+
+QString ScriptView::codeOfLines(int first, int last) const
+{
+	QString code(first, QLatin1Char('\n'));
+	for (int i = first; i <= last; i++)
+		code += m_editor->text(i);
+	return code;
+}
+
+void ScriptView::showNearCaret(const QString &message)
+{
+	const long pos = m_editor->caret();
+	const int x = (int) m_editor->SendScintilla(QsciScintilla::SCI_POINTXFROMPOSITION, 0ul, pos);
+	const int y = (int) m_editor->SendScintilla(QsciScintilla::SCI_POINTYFROMPOSITION, 0ul, pos);
+	QToolTip::showText(m_editor->viewport()->mapToGlobal(QPoint(x, y + m_editor->fontMetrics().height())), message, m_editor);
+}
+
+std::vector<ModuleRef> ScriptView::context() const
+{
+	if (m_context_provider && m_script->has_path())
+		if (auto modules = m_context_provider(m_script->path()))
+			return *modules;
+	return {};
+}
+
+void ScriptView::run(RunMode mode, const QStringList &chunks, const QString &call)
+{
 	// A second Run while a script is running (from code: the run blocks user input) stops it instead.
 	if (m_running)
 	{
@@ -552,6 +796,7 @@ void ScriptView::execute()
 		return;
 	}
 
+	m_ran_in_console = mode == RunMode::Console;
 	m_editor->clearRunError();
 	m_editor->clearStartErrors();
 	setRunStatus(RunStatus::Running);
@@ -635,28 +880,30 @@ void ScriptView::execute()
 		});
 	}
 
-	auto bytes = code.toUtf8();
-
-	// If the script has a saved path, pass it through so get_script_path()
-	// inside the chunk returns the file's location and import-relative
-	// resolution works. For an unsaved buffer we pass an empty path, which
-	// matches the legacy do_string(code) behaviour.
+	// The path of a saved script is what get_script_path() returns, the place from which its imports are resolved, and the
+	// file of its frames in an error trace. It is empty for a script that was never saved.
 	String chunk_path = m_script->has_path() ? m_script->path() : String();
 
 	try
 	{
-		// The two-argument do_string attributes the in-memory buffer to its
-		// saved file: get_script_path() returns it, imports resolve relative
-		// to it, and error frames carry it. Empty path (unsaved buffer)
-		// behaves like plain do_string.
-		String text(bytes.constData(), bytes.size());
-		std::optional<std::vector<ModuleRef>> context;
-		if (m_context_provider && !chunk_path.empty())
-			context = m_context_provider(chunk_path);
-		if (context)
-			m_runtime.run_file_text(text, chunk_path, *context);
-		else
-			m_runtime.do_string(text, chunk_path);
+		const auto modules = context();
+		for (int i = 0; i < chunks.size(); i++)
+		{
+			const auto bytes = chunks[i].toUtf8();
+			const String text(bytes.constData(), bytes.size());
+			Variant result;
+			if (mode == RunMode::Console)
+				result = m_runtime.do_string(text, chunk_path);
+			else if (mode == RunMode::Script)
+				result = m_runtime.run_scoped(m_scope, text, chunk_path, modules);
+			else
+				result = m_runtime.run_part(m_scope, text, chunk_path, modules);
+			if (!call.isEmpty() && i == chunks.size() - 1 && output)
+			{
+				const String s = stringify(result.value());
+				output->appendText(QStringLiteral("%1 = %2\n").arg(call, QString::fromUtf8(s.data(), (int) s.size())));
+			}
+		}
 		setRunStatus(RunStatus::Finished);
 	}
 	catch (RuntimeError &e)
@@ -704,7 +951,7 @@ void ScriptView::execute()
 			// Without a trace, the message alone would not say where the error is.
 			if (trace.empty() && e.line > 0)
 				trace.push_back({std::string(), e.line, std::string()});
-			output->appendError(message, trace, runKey(), traceName());
+			output->appendError(message, trace, runKey(), name());
 		}
 	}
 	catch (SyntaxError &e)
@@ -720,12 +967,33 @@ void ScriptView::execute()
 
 		// What is wrong, without the header and the caret lines: the last line of the message.
 		QString reason = is_syntax ? message.section(QLatin1Char('\n'), -1).trimmed() : message;
+		auto error = make_diagnostic(e);
+		QString advice;
+		if (line > 0 && error.category == "Name error")
+		{
+			if (message.contains(QLatin1String("'concordance'")))
+			{
+				advice = tr("this variable only exists when the script is run by a query or on a concordance");
+			}
+			else if (mode == RunMode::Part)
+			{
+				// A name that the whole script declares, but not the parts that were run.
+				const auto text = m_editor->text().toUtf8();
+				const auto errors = check(String(text.constData(), text.size()));
+				if (std::none_of(errors.begin(), errors.end(), [line](const ScriptDiagnostic &d) { return d.line == line; }))
+					advice = tr("run the part of the script that declares it first");
+			}
+		}
+		if (!advice.isEmpty())
+		{
+			reason += QStringLiteral(" (%1)").arg(advice);
+			error.message += QStringLiteral(" (%1)").arg(advice).toStdString();
+		}
 		if (line > 0)
 			m_editor->markRunError(line, reason);
 		setRunStatus(is_syntax ? RunStatus::SyntaxFailed : RunStatus::Failed, here ? line : -1, reason);
 
 		// The script did not start: this error is one of those that the user can see and correct in the Problems page.
-		auto error = make_diagnostic(e);
 		if (!here)
 		{
 			error.module_file = e.file;
@@ -740,7 +1008,7 @@ void ScriptView::execute()
 			std::vector<TraceEntry> where;
 			if (e.line > 0)
 				where.push_back({e.file, e.line, std::string()});
-			output->appendError(message, where, runKey(), traceName());
+			output->appendError(message, where, runKey(), name());
 		}
 	}
 	catch (std::exception &e)
@@ -768,7 +1036,7 @@ QString ScriptView::runKey() const
 	return QStringLiteral("untitled:%1").arg(quintptr(this));
 }
 
-QString ScriptView::traceName() const
+QString ScriptView::name() const
 {
 	// The file's name, as in the trace rows of other files; an unsaved script's label.
 	if (m_script->has_path())
@@ -843,18 +1111,18 @@ void ScriptView::showEvent(QShowEvent *event)
 	View::showEvent(event);
 	// Another script may have been run in the meantime, or a module that this one imports edited.
 	checkAgain();
+	if (m_script->has_path())
+		m_watch_timer->start();
 }
 
 std::vector<ScriptDiagnostic> ScriptView::check(const String &text) const
 {
-	// As in execute().
-	String path = m_script->has_path() ? m_script->path() : String();
-	std::optional<std::vector<ModuleRef>> context;
-	if (m_context_provider && !path.empty())
-		context = m_context_provider(path);
+	// As in runScript().
+	const String path = m_script->has_path() ? m_script->path() : String();
+	const auto modules = context();
 	// A script that is run on a concordance gets it in this variable (see script_events.cpp). Nothing in the script says
 	// that it is one, so that the name is always known.
-	return m_runtime.check(text, path, context ? &*context : nullptr, { String("concordance") });
+	return m_runtime.check(text, path, &modules, { String("concordance") });
 }
 
 static QString formatDuration(qint64 ms)
@@ -946,6 +1214,11 @@ void ScriptView::setRunning(bool running)
 		m_run_action->setIconText(tr("Stop"));
 		m_run_action->setToolTip(tr("Stop script (Esc)"));
 		m_run_action->setProperty("paletteIcon", QVariant::fromValue(Theme::icon(QStringLiteral(":/icons/square.svg"))));
+		if (m_run_button)
+		{
+			m_run_button->setMenu(nullptr);
+			m_run_button->setPopupMode(QToolButton::DelayedPopup);
+		}
 	}
 	else
 	{
@@ -954,6 +1227,11 @@ void ScriptView::setRunning(bool running)
 		m_run_action->setIconText(tr("Run"));
 		m_run_action->setToolTip(tr("Run script or selection (" CTRL_KEY RETURN_KEY ")"));
 		m_run_action->setProperty("paletteIcon", QVariant::fromValue(Theme::icon(QStringLiteral(":/icons/play.svg"))));
+		if (m_run_button)
+		{
+			m_run_button->setMenu(m_run_menu);
+			m_run_button->setPopupMode(QToolButton::MenuButtonPopup);
+		}
 	}
 }
 

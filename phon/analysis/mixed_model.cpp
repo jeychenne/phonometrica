@@ -3558,9 +3558,9 @@ static ProfiledResult solve_pirls(const std::vector<Eigen::MatrixXd> &D_inv,
 	std::vector<Eigen::Triplet<double>> H_triplets;
 	std::vector<int> H_slot;
 	double prev_decrement = std::numeric_limits<double>::infinity();
-	// Families of the log link: a count above 0 whose mean is far below 1 (a row
-	// at odds with the offset) has a score of about y and next to no expected
-	// information, so that the step of the working weights can be many
+	// Counts and binary responses: a count above 0 whose mean is far below 1, or
+	// a response whose probability is nearly nil (a row at odds with the
+	// offset), has a score of about y or ±1 and next to no information, so that the step of the working weights can be many
 	// orders of magnitude too long for MAX_HALVINGS. The iteration then goes on
 	// with Newton steps on the observed information (the log-likelihood is
 	// concave in η), without the floor of the weights, and as many halvings
@@ -3623,8 +3623,9 @@ static ProfiledResult solve_pirls(const std::vector<Eigen::MatrixXd> &D_inv,
 			if (newton)
 			{
 				const Eigen::VectorXd score = w.cwiseProduct(zr);
-				w = (fam.observed_weights ? Eigen::VectorXd(fam.observed_weights(ym, mu)) : mu)
-				        .cwiseMax(detail::LOG_LINK_MU_MIN);
+				if (fam.derivs_eta) fam.derivs_eta(ym, eta_full, nullptr, &w);
+				else w = fam.observed_weights ? Eigen::VectorXd(fam.observed_weights(ym, mu)) : mu;
+				w = w.cwiseMax(detail::LOG_LINK_MU_MIN).eval();
 				zr = score.cwiseQuotient(w);
 			}
 			z = eta + zr;
@@ -3775,7 +3776,8 @@ static ProfiledResult solve_pirls(const std::vector<Eigen::MatrixXd> &D_inv,
 			    dev_curr, dev_try, decrement, (int)accepted);
 		}
 
-		if (!accepted && !newton && (fam.name == "poisson" || fam.name == "negbin") && std::isfinite(dev_curr)) {
+		if (!accepted && !newton && (fam.name == "poisson" || fam.name == "negbin" || fam.name == "binomial")
+		    && std::isfinite(dev_curr)) {
 			newton = true;
 			prev_decrement = std::numeric_limits<double>::infinity();
 			continue;

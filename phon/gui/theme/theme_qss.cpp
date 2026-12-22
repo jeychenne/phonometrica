@@ -1207,6 +1207,24 @@ QToolButton[primary="true"]:disabled {
 	background: ${Raised2};
 	color: ${Text3};
 }
+/* With a menu, opened by an arrow at its right edge (e.g. Run). */
+QToolButton[primary="true"][popupMode="1"] {
+	padding-right: 27px;
+}
+QToolButton[primary="true"]::menu-button {
+	border: none;
+	border-top-right-radius: 7px;
+	border-bottom-right-radius: 7px;
+	width: 21px;
+}
+QToolButton[primary="true"]::menu-button:hover {
+	background: ${AccentHover};
+}
+QToolButton[primary="true"]::menu-arrow {
+	image: url("${assets}/chevron-down-on-accent.svg");
+	width: 11px;
+	height: 11px;
+}
 
 /* Counts in toolbars ("148 of 412 rows"). */
 QLabel#countChip {

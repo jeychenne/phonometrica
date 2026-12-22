@@ -760,11 +760,10 @@ struct Runtime::State
 	Isolate isolate;
 
 	// Compile `source` against the namespace `ns` and run it: the common body behind
-	// do_string (`dir`/`path` empty), do_file (the file's directory feeds import
-	// resolution; its path feeds get_script_path()) and run_file (a fresh namespace and
-	// implicit `context` imports). `interactive` gates the REPL leniencies.
+	// do_string (`dir`/`path` empty) and do_file (the file's directory feeds import
+	// resolution; its path feeds get_script_path()). `interactive` gates the REPL leniencies.
 	Variant run(Source source, const std::string &dir, const std::string &path,
-	            ModuleNamespace &ns, bool interactive, const Vector<LoadedModule *> &context = {});
+	            ModuleNamespace &ns, bool interactive);
 
 	// Run the top level of every imported module that has not run yet (dependency
 	// order), then `main` with `path` as the running script. Sets and restores the
@@ -1121,29 +1120,236 @@ Variant Runtime::run_file_text(const String &code, const String &path, const std
 Variant Runtime::run_source(Source source, const std::string &path, const std::vector<ModuleRef> &context,
                             const Variables &variables)
 {
+	// A namespace for this run only. Its slots come from the session allocator, so closures created by the run stay
+	// valid after it returns (the compiled chunk is kept in `history`), but nothing else can name them.
+	ScriptScope scope;
+	struct Release
+	{
+		Runtime &rt;
+		ScriptScope &scope;
+		~Release() { rt.release_scope(scope); }
+	} release{*this, scope};
+	return run_in_scope(scope, std::move(source), path, context, variables, true);
+}
+
+struct ScriptScope::Data
+{
+	ModuleNamespace ns;                     // the names of the last run
+	std::unordered_map<uint32_t, int> slots; // those of all the runs: a name always has the same slot
+	std::vector<const Proto *> chunks;      // the code of the last run, owned by the history of the session
+};
+
+ScriptScope::ScriptScope() : m_data(std::make_unique<Data>()) {}
+ScriptScope::~ScriptScope() = default;
+ScriptScope::ScriptScope(ScriptScope &&) noexcept = default;
+ScriptScope &ScriptScope::operator=(ScriptScope &&) noexcept = default;
+
+namespace {
+
+// Gives a name of a script the slot that it had in the earlier runs.
+class ScopeLoader final : public ModuleLoader
+{
+public:
+	ScopeLoader(ModuleLoader &loader, std::unordered_map<uint32_t, int> &slots) : m_loader(loader), m_slots(slots) {}
+
+	LoadedModule *load(Symbol name, const std::string &from_dir, const std::vector<std::string> *extra_dirs) override
+	{
+		return m_loader.load(name, from_dir, extra_dirs);
+	}
+	int alloc_slot(Symbol name) override
+	{
+		auto it = m_slots.find(name.id);
+		if (it == m_slots.end())
+			it = m_slots.emplace(name.id, m_loader.alloc_slot(name)).first;
+		return it->second;
+	}
+	int find_global(Symbol name) override { return m_loader.find_global(name); }
+	int declare_global(Symbol name, const std::string &owner) override { return m_loader.declare_global(name, owner); }
+	void set_global_const(Symbol name, bool is_const) override { m_loader.set_global_const(name, is_const); }
+	bool is_global_const(Symbol name) override { return m_loader.is_global_const(name); }
+
+private:
+	ModuleLoader &m_loader;
+	std::unordered_map<uint32_t, int> &m_slots;
+};
+
+// Releasing values needs the isolate and its collector, as a run does.
+struct IsolateScope
+{
+	Isolate *isolate = current_isolate();
+	CycleCollector *collector = current_collector();
+	explicit IsolateScope(Isolate &iso)
+	{
+		set_current_isolate(&iso);
+		set_current_collector(&iso.collector());
+	}
+	~IsolateScope()
+	{
+		set_current_isolate(isolate);
+		set_current_collector(collector);
+	}
+};
+
+void collect_protos(const Proto *p, std::unordered_set<const Proto *> &protos)
+{
+	protos.insert(p);
+	for (intptr_t i = 0; i < p->children.size(); ++i)
+		collect_protos(p->children[i].get(), protos);
+}
+
+// The slots that the functions defined in `p` may use, once `p` has run.
+void collect_slots(const Proto *p, bool is_function, std::unordered_set<int> &slots)
+{
+	if (is_function)
+	{
+		for (intptr_t i = 0; i < p->code.size(); ++i)
+		{
+			const Instruction ins = p->code[i];
+			const Opcode op = op_of(ins);
+			if (op == Opcode::GETMODULE || op == Opcode::SETMODULE || op == Opcode::PROMOTEMODULE)
+				slots.insert(static_cast<int>(op_bx(ins)));
+		}
+	}
+	for (intptr_t i = 0; i < p->children.size(); ++i)
+		collect_slots(p->children[i].get(), true, slots);
+}
+
+std::vector<std::pair<String, Variant>> list_variables(const ModuleNamespace &ns, const Isolate &iso)
+{
+	std::vector<std::pair<int, Symbol>> names;
+	for (auto &e : ns.name_to_slot)
+		names.emplace_back(e.second, Symbol(e.first));
+	std::sort(names.begin(), names.end(), [](const auto &a, const auto &b) { return a.first < b.first; });
+	std::vector<std::pair<String, Variant>> result;
+	for (auto &[slot, name] : names)
+	{
+		if (slot < 0 || static_cast<intptr_t>(slot) >= iso.module_slots.size())
+			continue;
+		const Value v = deref(iso.module_slots[slot].value());
+		if (class_denoted_by(v))
+			continue;
+		if (is_closure(v) && reinterpret_cast<const ClosureCell *>(v.as_cell())->proto->name == name)
+			continue; // a local function
+		result.emplace_back(String(symbol_name(name)), Variant(v));
+	}
+	return result;
+}
+
+} // namespace
+
+Variant Runtime::run_in_scope(ScriptScope &scope, Source source, const std::string &path, const std::vector<ModuleRef> &context,
+                              const Variables &variables, bool fresh)
+{
 	State &st = *m_state;
-	Vector<LoadedModule *> mods;
-	for (const auto &ref : context)
-		if (ref.m_module)
-			mods.push_back(ref.m_module);
-	// A fresh namespace for this run only. Its slots come from the session allocator,
-	// so closures created by the run stay valid after it returns (the compiled chunk is
-	// kept in `history`), but nothing else can name them.
+	ScriptScope::Data &data = *scope.m_data;
+	ScopeLoader loader(st.modules, data.slots);
 	ModuleNamespace ns;
-	// A predefined variable is a binding of the namespace that already holds its value when the chunk is compiled,
-	// as a variable of an earlier chunk at the console: the lowerer resolves the name to its slot.
+	if (!fresh)
+		ns = data.ns;
+
+	// A predefined variable is a binding of the namespace that already holds its value when the chunk runs, as a
+	// variable of an earlier chunk at the console: the lowerer resolves the name to its slot.
+	std::vector<int> predefined;
 	for (const auto &[name, value] : variables)
 	{
-		std::string key(name.data(), static_cast<size_t>(name.size()));
-		Symbol sym = intern(key);
-		int slot = st.modules.alloc_slot(sym);
+		Symbol sym = intern(std::string_view(name.data(), static_cast<size_t>(name.size())));
+		int slot = loader.alloc_slot(sym);
 		ns.name_to_slot.insert(sym.id, slot);
-		if (slot + 1 > ns.num_slots)
-			ns.num_slots = slot + 1;
-		st.grow_slots(slot + 1);
-		st.isolate.module_slots[slot] = value;
+		ns.num_slots = std::max(ns.num_slots, slot + 1);
+		predefined.push_back(slot);
 	}
-	return st.run(std::move(source), fs::path(path).parent_path().string(), path, ns, false, mods);
+
+	auto cm = std::make_unique<CompiledModule>();
+	CompileEnv env;
+	env.loader = &loader;
+	env.dir = fs::path(path).parent_path().string();
+	env.path = path;
+	env.debug = st.debug;
+	for (const auto &ref : context)
+		if (ref.m_module)
+			env.context.push_back(ref.m_module);
+	compile_source_parsed(std::move(source), ns, *cm, &env);
+	st.grow_slots(ns.num_slots);
+
+	{
+		IsolateScope isolate(st.isolate);
+		if (fresh)
+		{
+			if (!data.chunks.empty())
+			{
+				std::unordered_set<const Proto *> protos;
+				for (const Proto *p : data.chunks)
+					collect_protos(p, protos);
+				st.isolate.retract_methods([&protos](Cell *closure) {
+					auto *c = reinterpret_cast<ClosureCell *>(closure);
+					return c && protos.count(c->proto) > 0;
+				});
+				data.chunks.clear();
+			}
+			for (auto &[name, slot] : data.slots)
+			{
+				if (static_cast<intptr_t>(slot) >= st.isolate.module_slots.size())
+					continue;
+				// The class of a function of the earlier run may be read again when this function is called.
+				if (class_denoted_by(deref(st.isolate.module_slots[slot].value())) && !ns.name_to_slot.contains(name))
+					continue;
+				st.isolate.module_slots[slot] = Variant();
+			}
+		}
+		for (size_t i = 0; i < predefined.size(); ++i)
+			st.isolate.module_slots[predefined[i]] = variables[i].second;
+	}
+
+	Proto *main_proto = cm->main.get();
+	if (!path.empty())
+		stamp_source_path(main_proto, path);
+	st.history.push_back(std::move(cm));
+	data.ns = std::move(ns);
+	data.chunks.push_back(main_proto);
+	return st.execute_main(main_proto, path);
+}
+
+Variant Runtime::run_scoped(ScriptScope &scope, const String &code, const String &path, const std::vector<ModuleRef> &context,
+                            const Variables &variables)
+{
+	std::string p(path.data(), static_cast<size_t>(path.size()));
+	std::string text(code.data(), static_cast<size_t>(code.size()));
+	return run_in_scope(scope, Source::from_string(std::move(text), p), p, context, variables, true);
+}
+
+Variant Runtime::run_part(ScriptScope &scope, const String &code, const String &path, const std::vector<ModuleRef> &context)
+{
+	std::string p(path.data(), static_cast<size_t>(path.size()));
+	std::string text(code.data(), static_cast<size_t>(code.size()));
+	return run_in_scope(scope, Source::from_string(std::move(text), p), p, context, {}, false);
+}
+
+void Runtime::release_scope(ScriptScope &scope)
+{
+	State &st = *m_state;
+	ScriptScope::Data &data = *scope.m_data;
+	std::unordered_set<int> used;
+	for (const Proto *p : data.chunks)
+		collect_slots(p, false, used);
+	IsolateScope isolate(st.isolate);
+	for (auto &[name, slot] : data.slots)
+	{
+		if (static_cast<intptr_t>(slot) >= st.isolate.module_slots.size() || used.count(slot))
+			continue;
+		if (!class_denoted_by(deref(st.isolate.module_slots[slot].value()))) // see run_in_scope
+			st.isolate.module_slots[slot] = Variant();
+	}
+	data = ScriptScope::Data();
+}
+
+std::vector<std::pair<String, Variant>> Runtime::scope_variables(const ScriptScope &scope) const
+{
+	return list_variables(scope.m_data->ns, m_state->isolate);
+}
+
+std::vector<std::pair<String, Variant>> Runtime::session_variables() const
+{
+	return list_variables(m_state->shell, m_state->isolate);
 }
 
 namespace {
@@ -1327,8 +1533,7 @@ void Runtime::State::grow_slots(int at_least)
 }
 
 Variant Runtime::State::run(Source source, const std::string &dir, const std::string &path,
-                            ModuleNamespace &ns, bool interactive_mode,
-                            const Vector<LoadedModule *> &context)
+                            ModuleNamespace &ns, bool interactive_mode)
 {
 	State &st = *this;
 
@@ -1339,7 +1544,6 @@ Variant Runtime::State::run(Source source, const std::string &dir, const std::st
 	env.path = path;
 	env.interactive = interactive_mode;
 	env.debug = st.debug;
-	env.context = context;
 	compile_source_parsed(std::move(source), ns, *cm, &env);
 
 	st.grow_slots(ns.num_slots);

@@ -146,6 +146,7 @@ signals:
 
 	// Emitted when the user requests to create a new script in a directory.
 	void scriptRequested(Directory *dir);
+	void scriptTemplateRequested(Directory *dir, const QString &text);
 
 	// Emitted when the user requests to run a script from the context menu.
 	void scriptRunRequested(const QString &path);

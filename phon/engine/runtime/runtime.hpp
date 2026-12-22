@@ -73,6 +73,22 @@ struct ScriptDiagnostic
 	intptr_t module_line = 0;
 };
 
+// The variables of a script that is run several times, from an editor (see Runtime::run_scoped). It must not be used
+// after the Runtime is gone.
+class ScriptScope final
+{
+public:
+	ScriptScope();
+	~ScriptScope();
+	ScriptScope(ScriptScope &&) noexcept;
+	ScriptScope &operator=(ScriptScope &&) noexcept;
+
+private:
+	friend class Runtime;
+	struct Data;
+	std::unique_ptr<Data> m_data;
+};
+
 // The place and the text of an error raised by a run, as Runtime::check would give them.
 ScriptDiagnostic make_diagnostic(const SyntaxError &e);
 
@@ -110,8 +126,8 @@ public:
 	// the session, and the modules that it imports are read for their names only, apart from those of the session (which
 	// keep their state). A line with an error of syntax has no other error, and if blocks are not closed properly, only
 	// the errors of syntax are returned.
-	// The names are resolved as in a run: with `context`, as run_file_text does (a script of a plugin); without it, as
-	// do_string(code, path) does, in the namespace of the session. `variables` are names that the host defines before
+	// The names are resolved as in a run: with `context` (which may be empty), as run_scoped and run_file_text do; without
+	// it, as do_string(code, path) does, in the namespace of the session. `variables` are names that the host defines before
 	// it runs the script. Never throws.
 	std::vector<ScriptDiagnostic> check(const String &code, const String &path = String(),
 	                                    const std::vector<ModuleRef> *context = nullptr,
@@ -151,6 +167,27 @@ public:
 	// Same as run_file, for `code`, the text of the file `path` as it is in an editor (the file is not read).
 	Variant run_file_text(const String &code, const String &path, const std::vector<ModuleRef> &context = {},
 	                      const Variables &variables = {});
+
+	// Run a script as run_file_text does (`path` is empty for a script that has no file), but keep its variables in
+	// `scope`, where they can be read and used by run_part. If the scope comes from an earlier run of the script, that
+	// run is forgotten first: its variables are released, and the functions that it defined are retracted (a function
+	// gets back the code that it had replaced, or no longer exists). The variables that have the same names keep the same
+	// place, so that a function of the earlier run that is still held somewhere, such as a handler connected to a signal,
+	// sees those of the new run. Nothing changes if the script does not compile.
+	Variant run_scoped(ScriptScope &scope, const String &code, const String &path, const std::vector<ModuleRef> &context = {},
+	                   const Variables &variables = {});
+
+	// Run a part of a script with the variables of `scope`, to which it adds those that it declares.
+	Variant run_part(ScriptScope &scope, const String &code, const String &path, const std::vector<ModuleRef> &context = {});
+
+	// Release the variables of a script that will not be run again, apart from those that its functions use: these
+	// functions can still be called.
+	void release_scope(ScriptScope &scope);
+
+	// The variables of a script, or those of the session (the console), with their values, in the order of their
+	// declarations. The functions and the classes are left out.
+	std::vector<std::pair<String, Variant>> scope_variables(const ScriptScope &scope) const;
+	std::vector<std::pair<String, Variant>> session_variables() const;
 
 	// Forget what the files inside `dir` (a plugin's folder) contributed to the session,
 	// so that their code can be loaded again from scratch (Reload all plugins):
@@ -359,6 +396,10 @@ private:
 	// Run `source` as the file `path`, in a new namespace, with the modules of `context` (see run_file).
 	Variant run_source(Source source, const std::string &path, const std::vector<ModuleRef> &context,
 	                   const Variables &variables);
+
+	// Run a script (`fresh`) or a part of it in `scope`.
+	Variant run_in_scope(ScriptScope &scope, Source source, const std::string &path, const std::vector<ModuleRef> &context,
+	                     const Variables &variables, bool fresh);
 
 	struct State;
 	std::unique_ptr<State> m_state;

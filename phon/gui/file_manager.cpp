@@ -35,6 +35,7 @@
 #include <QStyledItemDelegate>
 #include <phon/gui/properties_card.hpp>
 #include <phon/gui/file_manager.hpp>
+#include <phon/gui/script_templates.hpp>
 #include <phon/application/elan.hpp>
 #include <phon/gui/project_model.hpp>
 #include <phon/gui/extract_layers_dialog.hpp>
@@ -1060,6 +1061,11 @@ void FileManager::buildRootContextMenu(QMenu &menu, const QModelIndex &sourceInd
 			auto *dir = dynamic_cast<Directory *>(m_model->elementFromIndex(sourceIndex));
 			if (dir)
 				emit scriptRequested(dir);
+		});
+		add_template_menu(&menu, [this, sourceIndex](const QString &text) {
+			auto *dir = dynamic_cast<Directory *>(m_model->elementFromIndex(sourceIndex));
+			if (dir)
+				emit scriptTemplateRequested(dir, text);
 		});
 
 		menu.addAction(tr("Add files..."), [this, sourceIndex]() {

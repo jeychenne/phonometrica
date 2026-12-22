@@ -27,8 +27,10 @@
 #include <clocale>
 #include <cstdio>
 #include <string>
+#include <QAbstractButton>
 #include <QAction>
 #include <QApplication>
+#include <QDialog>
 #include <QElapsedTimer>
 #include <QHBoxLayout>
 #include <QKeyEvent>
@@ -41,6 +43,7 @@
 #include <QTemporaryDir>
 #include <QTextBlock>
 #include <QTextCursor>
+#include <QTimer>
 #include <QToolButton>
 #include <QTreeWidget>
 #include <phon/runtime.hpp>
@@ -55,7 +58,10 @@
 #include <phon/gui/problems_panel.hpp>
 #include <phon/gui/script_editor.hpp>
 #include <phon/gui/script_help.hpp>
+#include <phon/gui/run_function_dialog.hpp>
+#include <phon/gui/script_templates.hpp>
 #include <phon/gui/script_view.hpp>
+#include <phon/gui/variables_panel.hpp>
 #include <phon/gui/theme/theme.hpp>
 
 using namespace phonometrica;
@@ -390,11 +396,14 @@ static void test_problems(ScriptView *view, ScriptEditor &e, ProblemsPanel *pane
 	// The names of the session.
 	e.setText("from_console += 1\nconcordance\n");
 	wait_ms(1300);
-	check_text(problems(e), "1:from_console", "errors: unknown name of the session, name given to query scripts");
-	rt.do_string(String("var from_console = 1"));
+	check_text(problems(e), "1:from_console", "errors: unknown name, name given to query scripts");
+	rt.do_string(String("var from_console = 1\nfunction function_of_console() end"));
 	view->checkAgain();
 	wait_ms(300);
-	check_text(problems(e), "", "errors: name declared in the console");
+	check_text(problems(e), "1:from_console", "errors: a script does not see the variables of the console");
+	e.setText("function_of_console()\n");
+	wait_ms(1300);
+	check_text(problems(e), "", "errors: but it sees its functions");
 
 	// Switched off.
 	e.setText("pritn(1)\n");
@@ -829,6 +838,366 @@ static void test_console(Runtime &rt)
 	Settings::set_value("autohints", true);
 }
 
+// A row of the page Variables: its name, its type and its value.
+static QString row_text(QTreeWidgetItem *item)
+{
+	return item->text(0) + ' ' + item->text(1) + ' ' + item->text(2);
+}
+
+static QString rows(QTreeWidget *tree)
+{
+	QStringList result;
+	for (int i = 0; i < tree->topLevelItemCount(); i++)
+		result << row_text(tree->topLevelItem(i));
+	return result.join('|');
+}
+
+static QTreeWidgetItem *row_of(QTreeWidget *tree, const QString &name)
+{
+	auto found = tree->findItems(name, Qt::MatchExactly, 0);
+	return found.isEmpty() ? nullptr : found.first();
+}
+
+static QAction *action_of(ScriptView *view, const QString &text)
+{
+	for (auto *action : view->findChildren<QAction *>())
+		if (action->text() == text)
+			return action;
+	return nullptr;
+}
+
+// Answer the next dialog: fill its fields and press the button `button`, or close it if the text is empty.
+static void answer(const QStringList &values, const QString &button, QString *seen = nullptr, int tries = 40)
+{
+	QTimer::singleShot(100, qApp, [=]() {
+		auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+		if (!dialog)
+		{
+			if (tries > 0)
+				answer(values, button, seen, tries - 1);
+			else
+				check(false, "dialog expected");
+			return;
+		}
+		if (seen)
+			for (auto *label : dialog->findChildren<QLabel *>())
+				*seen += label->text() + '\n';
+		auto edits = dialog->findChildren<QLineEdit *>();
+		for (int i = 0; i < values.size() && i < edits.size(); i++)
+			edits[i]->setText(values[i]);
+		for (auto *b : dialog->findChildren<QAbstractButton *>())
+		{
+			if (b->text().remove('&') == button)
+			{
+				if (!b->isEnabled() && seen)
+					*seen += "(disabled)";
+				b->click();
+				if (dialog->isVisible())
+					dialog->reject();
+				return;
+			}
+		}
+		check(false, "button expected");
+		dialog->reject();
+	});
+}
+
+static void test_runs(ScriptView *view, ScriptEditor &e, Runtime &rt)
+{
+	OutputPanel output;
+	output.show();
+	auto *text = output.findChild<QPlainTextEdit *>("outputText");
+	auto printed = [&]() {
+		QString s = text->toPlainText().trimmed();
+		output.clear();
+		return s;
+	};
+	VariablesPanel panel(rt);
+	panel.resize(800, 300);
+	panel.show();
+	auto *tree = panel.findChild<QTreeWidget *>("variablesTree");
+	panel.setScript(view);
+	view->setContextProvider({});
+
+	// A run starts afresh.
+	e.setText("var a = 1\nprint(a)\n");
+	view->execute();
+	check_text(printed(), "1", "runs: output");
+	check_text(rows(tree), "a Integer 1|Console  1 variable", "variables: after a run");
+	check(!tree->topLevelItem(1)->isExpanded(), "variables: those of the console are folded");
+	e.setText("print(a)\n");
+	view->execute();
+	check(printed().isEmpty() && e.errorLine() == 0, "runs: a variable whose declaration was removed is an error");
+	e.setText("print(from_console)\n");
+	view->execute();
+	check(printed().isEmpty() && e.errorLine() == 0, "runs: a script does not see the variables of the console");
+
+	e.setText(script_templates()[1].text);
+	view->execute();
+	check(e.problems().size() == 1 && e.problems()[0].text().contains("only exists when the script is run by a query"), "runs: script for a query");
+
+	// The selection, a section.
+	const QString sections = "var a = 1\n## First\nvar b = a + 1\nprint(b)\n## Second ##\nb += 10\nprint(b)\nthrow \"oops\"\n";
+	e.setText(sections);
+	view->execute();
+	check_text(printed().left(5), "2\n12\n", "runs: whole script");
+	e.setCursorPosition(6, 0);
+	check(view->sectionAt(0) == std::make_pair(0, 0) && view->sectionAt(1) == std::make_pair(1, 3) && view->sectionAt(6) == std::make_pair(4, 8),
+	      "runs: sections");
+	action_of(view, "Run section")->trigger();
+	check(printed().startsWith("22\n") && e.errorLine() == 7, "runs: a section continues the last run, its errors are at their lines");
+	e.setSelection(2, 0, 3, 8);
+	view->execute();
+	check_text(printed(), "2", "runs: selection");
+	action_of(view, "Run whole script")->trigger();
+	check_text(printed().left(5), "2\n12\n", "runs: whole script in spite of the selection");
+	e.setSelection(2, 4, 2, 5);
+	view->execute();
+	wait_ms(1300);
+	check_text(printed() + QString::number(e.errorLine()), "-1", "runs: a selected name");
+	auto *other_script = new ScriptView(rt, Handle<Script>::make(Project::get()->scripts().get()));
+	auto *other = other_script->findChild<ScriptEditor *>();
+	other->setText(sections);
+	other->setCursorPosition(3, 0);
+	other_script->runSection();
+	auto problems_now = other->problems();
+	check(problems_now.size() == 1 && problems_now[0].line == 2 && problems_now[0].text().contains("run the part of the script that declares it first"),
+	      "runs: a section that needs an earlier one");
+	delete other_script;
+	e.setText("var a = 1\n");
+	view->runSection();
+	check(printed().isEmpty(), "runs: no section");
+
+	// A function.
+	e.setText("var factor = 3 # not a section\nfunction scale(x as Number, unit as String = \"s\", add = [1, 2])\n\treturn \"{x * factor} {unit} {len(add)}\"\nend\n\nlocal function broken(x)\n\treturn x.no_such_field\nend\n");
+	view->execute();
+	e.setCursorPosition(2, 3);
+	QString seen;
+	answer({ "2.5" }, "Run", &seen);
+	view->runFunction();
+	check(seen.contains("scale(x as Number, unit as String = \"s\", add = [1, 2])"), "function: its declaration in the dialog");
+	check_text(printed(), "scale(2.5) = 7.5 s 2", "function: result");
+	answer({ "1 + 1", "\"ms\"", "[]" }, "Run");
+	view->runFunction();
+	check_text(printed(), "scale(1 + 1, unit = \"ms\", add = []) = 6 ms 0", "function: options");
+	seen.clear();
+	answer({ "" }, "Run", &seen);
+	view->runFunction();
+	check(seen.endsWith("(disabled)") && printed().isEmpty(), "function: an argument is missing");
+	e.setCursorPosition(6, 3);
+	answer({ "{}" }, "Run");
+	view->runFunction();
+	check(printed().contains("no_such_field") && e.errorLine() == 6, "function: error at its line");
+	e.setCursorPosition(4, 0);
+	view->runFunction();
+	check(printed().isEmpty(), "function: none at the caret");
+	e.setText("## Section\nfunction in_section()\n\tfunction inner() return 1 end\n\treturn 5\nend\n");
+	e.setCursorPosition(2, 12);
+	answer({}, "Run");
+	view->runFunction();
+	check_text(printed(), "in_section() = 5", "function: in a section, with a function inside");
+	const auto parameters = script_parameters("(a, ref b as List, c = f(1, \",)\"), d as String = \"x = y\") as Float");
+	check(parameters.size() == 4 && parameters[1].name == "b" && parameters[1].type == "List" && parameters[2].default_value == "f(1, \",)\")"
+	      && parameters[3].type == "String" && parameters[3].default_value == "\"x = y\"", "function: parameters");
+
+	// In the console.
+	e.setText("var kept = from_console + 1\n");
+	action_of(view, "Run in console")->trigger();
+	check(printed().isEmpty() && rt.do_string(String("kept")).value().as_int() == 2, "console: the variables remain there");
+	auto *console = row_of(tree, "Console");
+	check(console->isExpanded() && console->childCount() == 2 && row_text(console->child(1)) == "kept Integer 2", "variables: those of the console");
+	e.setText("var own = 1\n");
+	view->execute();
+	check_text(rows(tree), "own Integer 1|Console  2 variables", "variables: those of the script again");
+	rt.do_string(String("var list_of_console = [[1, 2]]"));
+	panel.refresh();
+	auto *nested_list = row_of(tree, "Console")->child(2);
+	nested_list->setExpanded(true);
+	nested_list->child(0)->setExpanded(true);
+	panel.refresh();
+	nested_list = row_of(tree, "Console")->child(2);
+	check(nested_list->isExpanded() && nested_list->child(0)->isExpanded() && row_text(nested_list->child(0)->child(1)) == "[2] Integer 2",
+	      "variables: values of the console");
+
+	// The values.
+	e.setText(QString::fromUtf8(
+		"class PointOfTest\n\tfield x = 1.5\n\tfield name = \"p\"\n\tmethod to_string() return \"never\" end\nend\n"
+		"local function unlisted() end\n"
+		"var text = \"a\\n\\\"é\\\"\"\nvar numbers = [1, 2.5, null, true]\nvar long = []\nfor i = 1 to 250 do append(long, i) end\n"
+		"var info = { \"b\": [1, [2, [3, [4]]]], \"a\": 2, 3: \"c\" }\nvar empty = []\nvar p = PointOfTest()\n"
+		"var nested = [p]\nvar f = unlisted\nvar vector = Array([1, 2, 3])\nvar matrix = Array([[1, 2], [3, 4]])\nvar pattern = Regex(\"a+\")\n"
+		"var data = create_dataset([\"V\", \"F1\"], [[\"a\", \"i\"], [750, null]], label = \"Means\")\n"));
+	view->execute();
+	auto expected = [&](const char *name, const QString &value) {
+		auto *row = row_of(tree, name);
+		check_text(row ? row_text(row) : QString(), QString(name) + ' ' + value, (std::string("variables: ") + name).c_str());
+	};
+	check_text(printed(), "", "variables: the script runs");
+	check(!row_of(tree, "PointOfTest") && !row_of(tree, "unlisted"), "variables: neither classes nor functions");
+	expected("text", QString::fromUtf8("String \"a\\n\\\"é\\\"\""));
+	expected("numbers", "List 4 items  [1, 2.5, null, true]");
+	expected("empty", "List 0 items  []");
+	expected("info", QString::fromUtf8("Table 3 items  {3: \"c\", \"a\": 2, \"b\": [1, [2, […]]]}"));
+	expected("p", "PointOfTest (x: 1.5, name: \"p\")");
+	expected("nested", QString::fromUtf8("List 1 item  [PointOfTest(…)]"));
+	expected("f", "Function function");
+	expected("vector", "Array 3 items  [1, 2, 3]");
+	expected("matrix", QString::fromUtf8("Array 2 × 2"));
+	expected("data", "Dataset Means (2 rows, 2 columns)");
+	check(row_of(tree, "long") && row_of(tree, "long")->text(2).startsWith("250 items  [1, 2, 3") && row_of(tree, "long")->text(2).endsWith(QString::fromUtf8("…]")),
+	      "variables: long list");
+	auto children = [](QTreeWidgetItem *item) {
+		QStringList result;
+		for (int i = 0; i < item->childCount(); i++)
+			result << row_text(item->child(i)).trimmed();
+		return result.join('|');
+	};
+	auto open = [&](const char *name) {
+		auto *row = row_of(tree, name);
+		row->setExpanded(true);
+		return children(row);
+	};
+	check_text(open("numbers"), "[1] Integer 1|[2] Float 2.5|[3] Null null|[4] Boolean true", "variables: elements of a list");
+	check_text(open("p"), "x Float 1.5|name String \"p\"", "variables: fields");
+	check_text(open("matrix"), "Row 1  [1, 2]|Row 2  [3, 4]", "variables: rows of an array");
+	check_text(open("data"), "V Column [a, i]|F1 Column [750, null]", "variables: columns");
+	open("info");
+	auto *b = row_of(tree, "info")->child(2);
+	b->setExpanded(true);
+	check_text(children(b), QString::fromUtf8("[1] Integer 1|[2] List 2 items  [2, [3, [4]]]"), "variables: nested values");
+	open("long");
+	auto *list = row_of(tree, "long");
+	check(list->childCount() == 101 && list->child(100)->text(0) == "150 more...", "variables: first elements of a long list");
+	emit tree->itemActivated(list->child(100), 0);
+	check(list->childCount() == 201 && list->child(200)->text(0) == "50 more..." && row_text(list->child(199)) == "[200] Integer 200", "variables: the following ones");
+	view->execute();
+	check(row_of(tree, "info")->isExpanded() && row_of(tree, "info")->child(2)->isExpanded() && !row_of(tree, "nested")->isExpanded(),
+	      "variables: what was open stays open after a run");
+	Document *opened = nullptr;
+	QObject::connect(&panel, &VariablesPanel::documentActivated, &panel, [&opened](Document *d) { opened = d; });
+	emit tree->itemActivated(row_of(tree, "data"), 0);
+	check(opened && opened->label() == String("Means"), "variables: a table is opened");
+
+	// The types of the values help the completion.
+	e.setText("class WithFields\n\tfield alpha_field = 1\nend\nfunction make_unknown(x) return x end\nvar w = make_unknown(WithFields())\n\n");
+	auto fields_of_w = [&]() {
+		ScriptCompleter::Sources sources;
+		sources.runtime = &rt;
+		for (const auto &v : rt.scope_variables(view->scope()))
+			sources.values.emplace_back(v.first.data(), class_of_desc(v.second.value())->name);
+		const std::string code = (e.text() + "w.").toStdString();
+		const TokenScan scan = scan_script(code);
+		return ScriptCompleter(scan, code, sources).complete(long(code.size()), true).items;
+	};
+	view->execute();
+	const auto fields = fields_of_w();
+	check(fields.size() == 1 && fields[0].name == "alpha_field", "completion: fields of a variable after a run");
+	printed();
+	panel.setScript(nullptr);
+	check_text(rows(tree), "from_console Integer 1|kept Integer 2|list_of_console List 1 item  [[1, 2]]", "variables: no script");
+	e.setText("");
+}
+
+static void write_file(const QString &path, const QByteArray &text)
+{
+	QFile file(path);
+	check(file.open(QIODevice::WriteOnly) && file.write(text) == text.size(), "file written");
+}
+
+// The file of the script is modified by another program.
+static void test_external_changes(Runtime &rt)
+{
+	QTemporaryDir dir;
+	const QString path = dir.filePath("external.phon");
+	write_file(path, "var a = 1\nvar b = 2\nvar c = 3\n");
+	auto script = Handle<Script>::make(Project::get()->scripts().get(), String(path.toUtf8().constData()));
+	ScriptView view(rt, script);
+	view.resize(700, 400);
+	view.show();
+	auto &e = *view.editor();
+	wait_ms(400);
+	e.setCursorPosition(2, 4);
+	write_file(path, "var a = 1\nvar inserted = 0\nvar b = 2\nvar c = 3\n");
+	wait_ms(500);
+	int line, index;
+	e.getCursorPosition(&line, &index);
+	check(view.text().contains("inserted") && !view.isModified() && line == 3 && index == 4, "external: new version loaded, the caret stays on its line");
+	e.undo();
+	check(!view.text().contains("inserted") && view.isModified(), "external: undo");
+	e.redo();
+	view.save();
+	wait_ms(500);
+	check(!view.isModified(), "external: its own file is not a change");
+
+	// The file is replaced, as many editors do.
+	write_file(path + ".new", QByteArray("var é = 1\n"));
+	QFile::remove(path);
+	QFile::rename(path + ".new", path);
+	wait_ms(500);
+	check_text(view.text(), QString::fromUtf8("var é = 1\n"), "external: file replaced");
+	write_file(path, QByteArray("var è = 1\n"));
+	wait_ms(500);
+	check_text(view.text(), QString::fromUtf8("var è = 1\n"), "external: it is still watched, characters are not cut");
+
+	// With changes that are not saved.
+	e.append("# mine\n");
+	QString seen;
+	answer({}, "Keep my changes", &seen);
+	write_file(path, "var theirs = 1\n");
+	wait_ms(700);
+	if (!seen.contains("external"))
+		std::printf("%s\n", qPrintable(seen));
+	check(seen.contains("\"external") && view.text().contains("# mine") && view.isModified(), "external: changes kept");
+	view.hide();
+	view.show();
+	wait_ms(500);
+	check(!QApplication::activeModalWidget() && view.text().contains("# mine"), "external: the question is only asked once");
+	answer({}, "Load");
+	write_file(path, "var theirs = 2\n");
+	wait_ms(700);
+	check(view.text() == "var theirs = 2\n" && !view.isModified(), "external: new version loaded");
+	view.hide();
+	e.append("# mine again\n");
+	write_file(path, "var theirs = 3\n");
+	wait_ms(500);
+	check(view.text().contains("# mine again"), "external: nothing is asked while the script is not visible");
+	answer({}, "Load");
+	view.show();
+	wait_ms(700);
+	check_text(view.text(), "var theirs = 3\n", "external: but when it is shown");
+	QFile::remove(path);
+	wait_ms(500);
+	check_text(view.text(), "var theirs = 3\n", "external: file removed");
+}
+
+static void test_templates(Runtime &rt)
+{
+	// Functions of the main window.
+	rt.add_function("view", [](Document &) { });
+	rt.add_function("get_current_annotation", []() { return Variant(); });
+	rt.add_function("info", [](const String &) { });
+	rt.add_function("alert", [](const String &) { });
+	for (const auto &t : script_templates())
+	{
+		const auto text = t.text.toUtf8();
+		const std::vector<ModuleRef> none;
+		auto errors = rt.check(String(text.constData(), text.size()), String(), &none, { String("concordance") });
+		check(errors.empty() && !t.text.isEmpty(), qPrintable("template: " + t.title));
+		for (const auto &error : errors)
+			std::printf("line %d: %s\n", (int) error.line, error.message.c_str());
+	}
+	ScriptScope scope;
+	const auto text = script_templates()[0].text.toUtf8();
+	try
+	{
+		rt.run_scoped(scope, String(text.constData(), text.size()), String());
+	}
+	catch (std::exception &e)
+	{
+		check(false, e.what());
+	}
+}
+
 int main(int argc, char **argv)
 {
 	QApplication app(argc, argv);
@@ -897,6 +1266,9 @@ int main(int argc, char **argv)
 	window.activateWindow();
 	test_problems(view, editor, problem_list, rt);
 	test_run_errors(view, editor, problem_list, rt, script);
+	test_runs(view, editor, rt);
+	test_external_changes(rt);
+	test_templates(rt);
 
 	// --- Shortcuts ---
 	for (auto *action : view->actions())

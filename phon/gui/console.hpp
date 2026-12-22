@@ -66,10 +66,6 @@ public:
 	// Scroll to the end of the console.
 	void scrollToEnd();
 
-	// Run a script file in the console, as if its text had been typed at the prompt (REPL leniencies, variables
-	// stay in the console).
-	void runScript(const QString &path);
-
 	// Run a script file as a module of its own (Runtime::run_file): its top-level variables do not reach the
 	// console, and errors name the file and line. Each module in `context` is imported implicitly (a plugin's
 	// module, for the plugin's scripts). Output and errors go to the console.

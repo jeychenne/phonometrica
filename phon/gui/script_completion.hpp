@@ -95,6 +95,7 @@ public:
 		std::string file;                                            // the script (see ScriptView::runKey)
 		std::string directory;                                       // the folder of the script, for its modules
 		std::vector<std::pair<std::string, std::string>> variables;  // predefined variables with their types
+		std::vector<std::pair<std::string, std::string>> values;     // variables of the script with their types, after a run
 		std::vector<std::string> modules;                            // files of the modules whose names are all visible
 		bool console = false;                                        // the names declared in the console are visible
 	};
@@ -181,6 +182,7 @@ private:
 	// `element`, the type of the elements of the list that it gives.
 	std::string typeOf(int start, int *end, bool element, int depth) const;
 	std::string typeOfName(int token, bool element, int depth) const;
+	std::string declaredTypeOfName(int token, bool element, int depth) const;
 	std::string typeOfField(const std::string &type, std::string_view field) const;
 	std::string resultOf(std::string_view function, int open, bool element, int depth) const;
 

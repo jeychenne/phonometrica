@@ -453,14 +453,6 @@ void Console::runCode(const QString &code)
 	}, true, String());
 }
 
-void Console::runScript(const QString &path)
-{
-	auto bytes = path.toUtf8();
-	auto content = File::read_all(String(bytes.constData(), bytes.size()));
-	auto qcontent = QString::fromUtf8(content.data(), (int) content.size());
-	runCode(qcontent);
-}
-
 void Console::runFile(const QString &path, const std::vector<ModuleRef> &context)
 {
 	auto bytes = path.toUtf8();

@@ -62,6 +62,8 @@
 #include <QFileInfo>
 #include <phon/gui/properties_card.hpp>
 #include <phon/gui/main_window.hpp>
+#include <phon/gui/script_templates.hpp>
+#include <phon/gui/variables_panel.hpp>
 #include <phon/application/script_events.hpp>
 #include <phon/application/bindings.hpp>
 #include <QCoreApplication>
@@ -268,6 +270,7 @@ QMenu *MainWindow::createFileMenu()
 	new_menu->addAction(tr("New annotation..."), this, &MainWindow::onNewAnnotation);
 	new_menu->addSeparator();
 	new_menu->addAction(tr("New script"), QKeySequence::New, this, &MainWindow::onNewScript);
+	add_template_menu(new_menu, [this](const QString &text) { newScriptFromTemplate(Project::get()->scripts().get(), text); });
 	new_menu->addAction(tr("New note"), this, &MainWindow::onNewNote);
 	menu->addSeparator();
 
@@ -758,6 +761,7 @@ void MainWindow::createDockWidgets()
 		openScript(script);
 		statusBar()->showMessage(tr("New script"), 2000);
 	});
+	connect(m_file_manager, &FileManager::scriptTemplateRequested, this, &MainWindow::newScriptFromTemplate);
 	connect(m_file_manager, &FileManager::analysisRequested, this, [this](DataTable *dt) {
 		openAnalysis(Handle<DataTable>(dt));
 	});
@@ -790,7 +794,7 @@ void MainWindow::createDockWidgets()
 	connect(m_file_manager, &FileManager::phonetizeRequested, this, &MainWindow::phonetizeTranscriptions);
 	connect(m_file_manager, &FileManager::alignRequested, this, &MainWindow::alignTranscriptions);
 	connect(m_file_manager, &FileManager::scriptRunRequested, this, [this](const QString &path) {
-		m_console->runScript(path);
+		runScriptFile(path);
 	});
 	connect(m_file_manager, &FileManager::protocolEditRequested, this, [this](const QString &path) {
 		openProtocolBuilder(String(path.toUtf8().constData()));
@@ -829,9 +833,18 @@ void MainWindow::createDockWidgets()
 			view->editor()->rememberPlace();
 		showScriptLocation(location);
 	});
+	m_variables_panel = new VariablesPanel(m_runtime, tools_stack);
+	connect(m_variables_panel, &VariablesPanel::documentActivated, this, [this](Document *doc) {
+		if (doc->parent())
+			onDocumentRequested(doc);
+		else
+			statusBar()->showMessage(tr("This document is not in the project, so it cannot be opened"), 4000);
+	});
+	connect(m_console, &Console::codeExecuted, m_variables_panel, &VariablesPanel::refresh);
 	m_ipa_panel = new IpaPanel(tools_stack);
 	tools_stack->addWidget(m_console);
 	tools_stack->addWidget(m_output);
+	tools_stack->addWidget(m_variables_panel);
 	tools_stack->addWidget(m_problems_panel);
 	tools_stack->addWidget(m_search_panel);
 	tools_stack->addWidget(m_ipa_panel);
@@ -843,6 +856,7 @@ void MainWindow::createDockWidgets()
 	tools_tabs->setIconSize(QSize(14, 14));
 	tools_tabs->addTab(Theme::icon(QStringLiteral(":/icons/square-terminal.svg")), tr("Console"));
 	tools_tabs->addTab(Theme::icon(QStringLiteral(":/icons/list.svg")), tr("Output"));
+	tools_tabs->addTab(Theme::icon(QStringLiteral(":/icons/braces.svg")), tr("Variables"));
 	const int problems_tab = tools_tabs->addTab(Theme::icon(QStringLiteral(":/icons/list-x.svg")), tr("Problems"));
 	tools_tabs->addTab(Theme::icon(QStringLiteral(":/icons/search.svg")), tr("Search"));
 	tools_tabs->addTab(Theme::icon(QStringLiteral(":/icons/keyboard.svg")), tr("IPA"));
@@ -1195,6 +1209,14 @@ void MainWindow::onNewScript()
 {
 	auto script = Handle<Script>::make(Project::get()->scripts().get());
 	openScript(script);
+	statusBar()->showMessage(tr("New script"), 2000);
+}
+
+void MainWindow::newScriptFromTemplate(Directory *folder, const QString &text)
+{
+	openScript(Handle<Script>::make(folder));
+	if (auto *view = qobject_cast<ScriptView *>(currentView()))
+		view->restoreText(text);
 	statusBar()->showMessage(tr("New script"), 2000);
 }
 
@@ -2945,6 +2967,7 @@ void MainWindow::onActiveTabChanged(int /*index*/)
 	{
 		auto *script = qobject_cast<ScriptView *>(currentView());
 		m_problems_panel->setEditor(script ? script->editor() : nullptr);
+		m_variables_panel->setScript(script);
 		if (script)
 			m_search_panel->setScript(script->runKey());
 	}
@@ -5057,7 +5080,7 @@ void MainWindow::openScript(const Handle<Script> &script)
 		m_script_progress.reset();
 		adoptScriptLayers();
 	});
-	// The console shares its names with the scripts.
+	// The functions defined in the console can be called in the scripts.
 	connect(m_console, &Console::codeExecuted, view, [view]() {
 		if (view->isVisible())
 			view->checkAgain();
@@ -6164,6 +6187,7 @@ void MainWindow::postInitialize()
 	createPluginUpdater(filesystem::join(user_dir, "Plugins"));
 	runStartupScripts(resources_dir);
 	runStartupScripts(user_dir);
+	m_variables_panel->ignoreConsoleVariables();
 
 	// Open the most recent project, then offer the unsaved changes kept by a session that crashed, once the window is
 	// shown.
@@ -6451,7 +6475,14 @@ void MainWindow::onRunScript()
 		return;
 
 	setLastDirectory(path);
-	m_console->runScript(path);
+	runScriptFile(path);
+}
+
+void MainWindow::runScriptFile(const QString &path)
+{
+	auto bytes = path.toUtf8();
+	auto context = pluginContext(String(bytes.constData(), bytes.size()));
+	m_console->runFile(path, context ? *context : std::vector<ModuleRef>());
 }
 
 void MainWindow::onInstallPlugin()

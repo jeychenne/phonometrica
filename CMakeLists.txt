@@ -431,6 +431,7 @@ if(WITH_GUI)
         icons/search.svg
         icons/file-text.svg
         icons/square-terminal.svg
+        icons/braces.svg
         icons/sheet.svg
         icons/book-marked.svg
         icons/file-search-corner.svg

@@ -96,6 +96,7 @@ const AssetIcon ASSET_ICONS[] = {
 	{"chevron-down", "<path d=\"M6 9l6 6 6-6\"/>", ThemeRole::Text2},
 	{"chevron-up", "<path d=\"M18 15l-6-6-6 6\"/>", ThemeRole::Text2},
 	{"chevron-down-disabled", "<path d=\"M6 9l6 6 6-6\"/>", ThemeRole::Text3},
+	{"chevron-down-on-accent", "<path d=\"M6 9l6 6 6-6\"/>", ThemeRole::OnAccent},
 	{"chevron-up-disabled", "<path d=\"M18 15l-6-6-6 6\"/>", ThemeRole::Text3},
 	{"branch-closed", "<path d=\"M9 6l6 6-6 6\"/>", ThemeRole::Text3},
 	{"branch-open", "<path d=\"M6 9l6 6 6-6\"/>", ThemeRole::Text3},

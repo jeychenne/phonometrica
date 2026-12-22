@@ -168,6 +168,10 @@ Script editor
      - Action
    * - ``Ctrl+Return``
      - Run the current script (or the selected portion)
+   * - ``Ctrl+Shift+Return``
+     - Run the section that contains the cursor
+   * - ``Ctrl+Alt+Return``
+     - Run the function that contains the cursor
    * - ``Ctrl+F``
      - Open the Find bar
    * - ``Ctrl+H``
@@ -207,7 +211,7 @@ Script editor
    * - ``Ctrl+Shift+U``
      - Unfold the whole script
 
-These commands, as well as indent and unindent, are also in the menus **Edit** and **View** of the script view's toolbar.
+These commands, as well as indent and unindent, are also in the toolbar of the script view: in the menu that the arrow of **Run** opens, and in the menus **Edit** and **View**.
 
 
 Note editor

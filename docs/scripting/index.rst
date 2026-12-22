@@ -17,8 +17,9 @@ Scripts can be used in three ways:
 Script editor
 -------------
 
-To write a script, choose ``File > New > New script`` (``Ctrl+N``). To open an existing one, double-click it in the file manager. Click **Run** or press ``Ctrl+Return`` to execute it. If some lines are selected, they
-are the only ones that are executed.
+To write a script, choose ``File > New > New script`` (``Ctrl+N``). To open an existing one, double-click it in the file manager. Click **Run** or press ``Ctrl+Return`` to execute it. If some text is selected, only this text is executed.
+
+The submenu ``File > New > New script from template`` provides a starting point for three common tasks: measuring the events of all the annotations of the project, adding measurements to the results of a :ref:`query <query-script>`, and writing a command of a :ref:`plugin <page-plugins>`.
 
 .. screenshot:: script
    :alt: A script that computes the mean duration of each vowel, and its result in the Output panel
@@ -26,6 +27,32 @@ are the only ones that are executed.
    A script and its output.
 
 While a script is running, **Run** is replaced with **Stop**; you can also press ``Escape``. The status bar of the editor then displays the result, for example *Finished in 0.42 s*. This message disappears after a few seconds, or as soon as you edit the script.
+
+.. _script-runs:
+
+Execution
+~~~~~~~~~
+
+Each time you run a script, it starts afresh: it does not see the variables of its previous run, nor those of the console or of another script. Its result therefore does not depend on the commands that you executed before. Only the variables of the :ref:`modules <modules>` that it imports keep their value from one run to the next. The functions of a script, on the other hand, can be called in the console and in the other scripts once it has been executed, unless they are declared with ``local``. If you remove a function from the script, it no longer exists after the next run.
+
+Once a script has been executed, you can run a part of it again with the variables of the last run. This is useful if the beginning of the script takes a long time, for instance because it reads many files. The arrow on the right of **Run** opens a menu with the following commands:
+
+- **Run whole script** executes the script even if some text is selected.
+- **Run selection** executes the selected text.
+- **Run section** (``Ctrl+Shift+Return``) executes the :ref:`section <script-sections>` that contains the cursor.
+- **Run function** (``Ctrl+Alt+Return``) calls the function that contains the cursor. A dialog asks for the value of each parameter, and the result is displayed in the tab **Output**.
+- **Run in console** executes the script, or the selected text, with the variables of the console. Those of the script then remain available in the console, where you can continue to work with them.
+
+If a part of the script uses a variable that has not been declared yet, an error indicates that you must first run the part that declares it.
+
+.. _script-variables:
+
+Variables
+~~~~~~~~~
+
+After a run, the tab **Variables** of the **Utilities** panel lists the main variables of the script with their type and their value. Click the arrow on the left of a list, a table, an array or an object to display its elements, and that of a dataset to display its columns. Double-click a dataset, a concordance, an annotation or a sound to open it, provided that it is in the project.
+
+The variables that you declared in the console are listed under **Console**, or alone if the current tab is not a script.
 
 Errors
 ~~~~~~
@@ -44,7 +71,7 @@ When a name is unknown, the editor looks for a similar one, for example ``print`
 Note the following limitations:
 
 - Only errors that do not depend on the values are found. For instance, a file that does not exist or a function that is called with a value of the wrong type will only cause an error when you run the script.
-- A script shares its names with the console and with the other scripts that you run. If you remove the declaration of a variable after running the script, the variable still exists until you quit Phonometrica, and no error is displayed.
+- The variables of the console are unknown in a script, even if you intend to use **Run in console**.
 - If an imported module cannot be found, unknown names are not underlined, since they might come from this module.
 - ``concordance`` is always accepted, because this variable is defined in the scripts that are run on a concordance.
 
@@ -59,7 +86,7 @@ Hints indicate code that is most likely a mistake, although it does not prevent 
 - the result of a function is used, but this function does not return a value;
 - a variable of a function is never used. If this is intentional, start its name with ``_``;
 - some code is never executed, for example because it follows ``return``;
-- a function has the same name and the same types of parameters as a function of Phonometrica. It then replaces this function in all the scripts, until you quit Phonometrica. To avoid this, declare it with ``local``.
+- a function has the same name and the same types of parameters as a function of Phonometrica. It then replaces this function in all the scripts, until you quit Phonometrica or run the script again without it. To avoid this, declare it with ``local``.
 
 No hint is displayed if the script has syntax errors, or for a function that might come from a module that cannot be read. To turn hints off, use **Show hints** in the menu **View**.
 
@@ -112,7 +139,7 @@ The content of the list depends on the position of the cursor:
 - after ``import``, the modules that can be imported;
 - between the parentheses of a function, its options, in addition to the other names.
 
-The type of an object is not always known before the script is executed. If the list does not open after a period, press ``Ctrl+Space`` to display the fields of all types. You can also declare the type of a parameter, for example ``function describe(annot as Annotation)``.
+The type of an object is not always known before the script is executed; after a run, the types of the main variables are those of their values. If the list does not open after a period, press ``Ctrl+Space`` to display the fields of all types. You can also declare the type of a parameter, for example ``function describe(annot as Annotation)``.
 
 At the beginning of a line, the list also contains templates for the main structures, such as ``for``, ``if``, ``function`` and ``class``. They are indicated with the sign ≡. When you insert a template, its first part is selected: type your text, and press ``Tab`` to go to the next part or ``Shift+Tab`` to return to the previous one. If you have typed the whole word, ``Tab`` inserts the template directly.
 
@@ -152,6 +179,8 @@ While you edit a script, the tab **Outline** of the :ref:`inspector <inspector>`
 
 Type a few letters in the field **Filter** to find a name. The button **A–Z** sorts the names alphabetically instead of following the order of the script. Right-click an item to find its uses, rename it, copy its name or its parameters, or fold it. You can also press ``Ctrl+K`` and type ``@`` followed by a few letters to find a function or a class, or ``:`` followed by a number to go to a line.
 
+.. _script-sections:
+
 To organize a long script, you can divide it into sections. A section starts with a comment that has two ``#`` signs, followed by a title:
 
 .. code-block:: phon
@@ -164,7 +193,12 @@ To organize a long script, you can divide it into sections. A section starts wit
         return max(values) - min(values)
     end
 
-The sections group the items of the outline, and they can be folded like blocks. They have no effect on the execution of the script.
+The sections group the items of the outline, they can be folded like blocks, and they can be :ref:`executed separately <script-runs>`. They have no effect when the whole script is executed.
+
+Changes by another program
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+If you modify a script in another editor while it is open in Phonometrica, the new version is loaded automatically. **Undo** restores the previous one. If the script has changes that you have not saved, you are asked whether to load the new version or keep your changes.
 
 .. _tutorials:
 
