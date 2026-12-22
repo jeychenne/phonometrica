@@ -62,10 +62,9 @@ DEFS = '''<linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0" stop-color="#262B33"/>
       <stop offset="1" stop-color="#0B0D10"/>
     </linearGradient>
-    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.20"/>
-      <stop offset="0.5" stop-color="#FFFFFF" stop-opacity="0.03"/>
-      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0.07"/>
+    <linearGradient id="border" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#747E8E"/>
+      <stop offset="1" stop-color="#4A5361"/>
     </linearGradient>
     <linearGradient id="ice" gradientUnits="userSpaceOnUse" x1="0" y1="100" x2="0" y2="412">
       <stop offset="0" stop-color="#F2F6FB"/>
@@ -77,15 +76,27 @@ DEFS = '''<linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
     </linearGradient>'''
 
 
+# Border width in the 512 box: about 1 px at the sizes each variant is used for.
+BORDER = {"full": 8, "px16": 24, "px32": 16}
+
+
+def body(width, attrs=""):
+    """Dark squircle with a border that keeps its outline visible on dark themes.
+
+    The border is the rim left between two filled shapes, so that none of it is
+    clipped by the view box (QtSvg has no clipPath for an inner stroke).
+    """
+    return (f'<path d="{squircle(256, 256)}" fill="url(#border)"{attrs}/>\n'
+            f'  <path d="{squircle(256, 256 - width)}" fill="url(#bg)"/>')
+
+
 def icon(variant="full"):
-    sq = squircle(256, 256)
     return f'''<svg width="512" height="512" viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg">
   <defs>
     {DEFS}
   </defs>
-  <path d="{sq}" fill="url(#bg)"/>
+  {body(BORDER[variant])}
   {mark(variant)}
-  <path d="{sq}" fill="none" stroke="url(#rim)" stroke-width="3"/>
 </svg>
 '''
 
@@ -93,7 +104,7 @@ def icon(variant="full"):
 def mac_icon():
     # macOS app icon grid: 1024 canvas, 824 body offset 100, soft drop shadow.
     s = 824 / 512
-    sq = squircle(256, 256)
+    shadow = ' filter="url(#shadow)"'
     return f'''<svg width="1024" height="1024" viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg">
   <defs>
     {DEFS}
@@ -105,9 +116,8 @@ def mac_icon():
     </filter>
   </defs>
   <g transform="translate(100 100) scale({s:g})">
-    <path d="{sq}" fill="url(#bg)" filter="url(#shadow)"/>
+    {body(BORDER["full"], shadow)}
     {mark("full")}
-    <path d="{sq}" fill="none" stroke="url(#rim)" stroke-width="2"/>
   </g>
 </svg>
 '''
@@ -138,6 +148,19 @@ def write_icns(path, entries):
         f.write(b"icns" + struct.pack(">I", 8 + len(chunks)) + chunks)
 
 
+def store_last_frame_as_png(path, png):
+    """Some ImageMagick versions write the 256 px frame of an .ico uncompressed
+    (three times the file size): replace it, the last one, with its PNG."""
+    with open(path, "rb") as f:
+        data = bytearray(f.read())
+    entry = 6 + 16 * (struct.unpack_from("<H", data, 4)[0] - 1)
+    offset = struct.unpack_from("<I", data, entry + 12)[0]
+    struct.pack_into("<I", data, entry + 8, len(png))
+    data[offset:] = png
+    with open(path, "wb") as f:
+        f.write(data)
+
+
 def main():
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     icons = os.path.join(root, "icons")
@@ -157,7 +180,10 @@ def main():
         for src, n in zip(ico_pngs, (16, 24, 32)):
             shutil.copyfile(src, os.path.join(icons, f"phonometrica-{n}.png"))
         ico_pngs += [png(full, n, "w") for n in (48, 64, 128, 256)]
-        subprocess.run(["magick", *ico_pngs, os.path.join(icons, "phonometrica.ico")], check=True)
+        ico = os.path.join(icons, "phonometrica.ico")
+        subprocess.run(["magick", *ico_pngs, ico], check=True)
+        with open(ico_pngs[-1], "rb") as f:
+            store_last_frame_as_png(ico, f.read())
 
         # macOS
         mac_png = {n: png(mac, n, "m") for n in (16, 32, 64, 128, 256, 512, 1024)}
