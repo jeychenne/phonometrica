@@ -57,8 +57,11 @@ fraction of a posterior standard deviation, and the standard deviations by a few
 One exception should be noted: if the response is binary and there are only two or three observations per speaker, the intervals of the
 coefficients are slightly too narrow. Writing the random intercept as ``s(Speaker, bs=re)`` reduces this problem.
 
-To confirm a result with ``brms``, export the frequentist version of the model :ref:`to R <stat-exporting-an-analysis-to-r>`, then use
-the exported data and formula with ``brm()``, along with the priors listed in the summary.
+If an important conclusion depends on a model of the second group, confirm it with Stan: Phonometrica can export the model along with a
+script that refits it and compares the two results (see :ref:`stat-verification-with-stan`). This is not possible yet for models with
+smooth terms. For these models, export the frequentist version :ref:`to R <stat-exporting-an-analysis-to-r>`, then use the exported data
+and formula with ``brm()``. The results will not be identical, however, since ``brms`` defines the standard deviations of the smooths,
+and thus their priors, on a different scale.
 
 Always read the warnings in the summary. They indicate, among other things, that the data are separated, that the random structure is
 too complex, or that the numerical integration is imprecise. If a model is likely to take more than two minutes, a message is
@@ -230,6 +233,128 @@ Posterior densities
 This plot displays the posterior distribution of each coefficient. A narrow curve corresponds to a precise estimate. If the curve lies
 almost entirely on one side of zero, the direction of the effect is well established. Use the list above the plot to select the
 coefficients.
+
+.. _stat-verification-with-stan:
+
+Verification with Stan
+----------------------
+
+Phonometrica approximates the posterior distribution, whereas Stan estimates it by simulation. **Export to R…** writes a script that
+refits a Bayesian model with Stan and compares the two results. Since Stan receives the same rows, the same design matrix and the same
+priors as Phonometrica, you can use it to measure the accuracy of the approximation on your own model and data.
+
+Export and requirements
+~~~~~~~~~~~~~~~~~~~~~~~
+
+Click **Export to R…** in the toolbar, as for a :ref:`frequentist analysis <stat-exporting-an-analysis-to-r>`, or use the function
+:func:`export_r` in a script. If the analysis contains Bayesian models, the folder includes the following files, in addition to
+``data.csv`` and ``README.txt``:
+
+- ``fit_bayes.R``: the script, which is independent of ``fit.R``;
+- ``stan/m1/model.stan``: the Stan program of the first model of the analysis (``m2`` for the second one, and so on);
+- ``stan/m1/data.json``: the data given to Stan, and the values of the priors;
+- ``stan/m1/priors.txt``: the list of the priors, with an indication of whether each of them is automatic or was set by the user;
+- ``bayesian_estimates.csv``: the estimates obtained in Phonometrica.
+
+The script requires R with the packages ``rstan`` (2.32 or later), ``posterior`` and ``jsonlite``, as well as a C++ compiler, since each
+Stan program must be compiled. It does not install anything. The compilation takes about a minute and several gigabytes of memory
+(4 to 5 GB if the model contains random slopes).
+
+Open ``fit_bayes.R`` in RStudio, set the working directory to its folder and click **Source**, or run ``Rscript fit_bayes.R`` from the
+folder. Stan is much slower than Phonometrica: depending on the model and on the number of observations, sampling takes from a few
+seconds to several hours. The number of chains, iterations and processor cores can be changed at the top of the script.
+
+Stages of the script
+~~~~~~~~~~~~~~~~~~~~
+
+For each model, the script goes through three stages. If a model fails, the error is reported and the script moves on to the next one.
+
+1. **Design check.** The design matrix and the groups of the random effects are rebuilt in R from ``data.csv``, and compared with the
+   data given to Stan. The result is *passed*, *failed*, in which case the model is not sampled, or *not run*, with the reason. In the last
+   case, the model is sampled, but its design has not been verified.
+2. **Sampling.** Stan draws samples from the posterior distribution: by default, 4 chains of 2,000 iterations each, after 2,000
+   warmup iterations. The script then reports the problems that it detects: divergent transitions, transitions that reached the maximum
+   tree depth, values of R-hat above 1.01 (the chains do not agree with each other), and effective sample sizes below 400 (the samples
+   contain too little information).
+3. **Comparison.** The estimates of the two programs are displayed side by side and saved to ``bayesian_comparison.csv``.
+
+Comparison table
+~~~~~~~~~~~~~~~~
+
+The following output was obtained with 5,400 simulated observations of the realization of schwa by 20 speakers. The model is
+``realized ~ position + (1 | speaker)``, with a binary response and the default priors. Phonometrica fitted it in less than a second; in
+Stan, sampling took 81 seconds on a single core, in addition to the compilation. The notes and the legend are omitted here.
+
+.. code:: text
+
+   Design check: passed (5400 rows and 3 columns; design, response and offset equal to data.json; grouping of the random term as in data.json)
+   Sampling: 4 chains of 2000 warmup and 2000 sampling iterations, 80.8 s.
+   No divergent transitions, none at the maximum tree depth; R-hat <= 1.01 and ESS >= 400.
+
+                parameter P.mean S.mean    P.sd    S.sd          d     r       u
+                Intercept 0.4992 0.5046 0.16554 0.16154 -0.0330342 1.025 0.03470
+        position[initial] 0.7937 0.7953 0.07663 0.07647 -0.0214085 1.002 0.01354
+         position[medial] 0.2803 0.2814 0.07252 0.07238 -0.0152907 1.002 0.01363
+    sd(Intercept|speaker) 0.6929 0.6928 0.12931 0.12366  0.0009991 1.046 0.02938
+
+                parameter P.lower S.lower P.upper S.upper  Rhat ESS.bulk ESS.tail
+                Intercept  0.1725  0.1873  0.8275  0.8243 1.005    832.1     1574
+        position[initial]  0.6435  0.6472  0.9439  0.9452 1.001   5455.2     5365
+         position[medial]  0.1382  0.1409  0.4224  0.4207 1.000   5383.8     5187
+    sd(Intercept|speaker)  0.4900  0.4946  0.9935  0.9700 1.002   1206.6     2259
+
+The prefix ``P`` refers to Phonometrica and ``S`` to Stan. The first table contains the means and the standard deviations of the
+posterior distributions, along with three measures:
+
+- **d** is the difference between the two means, in posterior standard deviations:
+  :math:`d = (\mathrm{mean}_P - \mathrm{mean}_S) / \mathrm{SD}_S`. If it is close to 0, the two estimates are the same for practical
+  purposes.
+- **r** is the ratio of the standard deviations: :math:`r = \mathrm{SD}_P / \mathrm{SD}_S`. If it is below 1, the posterior distribution
+  is narrower in Phonometrica than in Stan, i.e. Phonometrica underestimates the uncertainty.
+- **u** is the Monte Carlo error of the mean in Stan, on the same scale as d:
+  :math:`u = \mathrm{MCSE}(\mathrm{mean}_S) / \mathrm{SD}_S`. The results of Stan are based on a finite number of samples, and would change
+  slightly with another seed.
+
+The second table contains the bounds of the 95% credible intervals (``lower`` and ``upper``), followed by R-hat and the effective sample
+sizes.
+
+A difference d that is not several times larger than u cannot be told apart from Monte Carlo error. In this example, d is at most
+1.6 times as large as u, so that no difference between the means can be attributed to the approximation. The standard deviations
+differ by less than 5%, and they are also subject to Monte Carlo error: the file ``bayesian_comparison.csv`` contains the error of
+the mean, of the standard deviation and of each bound in Stan.
+
+The script does not give any verdict, since the importance of a difference depends on your conclusions. A d of 0.1, for instance, is a
+shift of a tenth of a posterior standard deviation: it may be clearly larger than u, and yet have no effect on the interpretation of the
+results.
+
+Precautions
+~~~~~~~~~~~
+
+- **Sampler warnings.** If the script reports a problem during the second stage, the results of Stan are not reliable either, and the
+  table should not be used to assess the approximation.
+- **Weakly constrained parameters.** The data sometimes provide little information about a parameter, such as :math:`\theta`,
+  :math:`\varphi` or :math:`\nu`, or the standard deviation or a correlation of a random effect with few levels. The standard
+  deviation of its posterior distribution is then poorly estimated from a few thousand samples. Compare the bounds of the intervals
+  instead of r, or increase the number of iterations.
+- **Scope of the comparison.** If the two programs agree, they have calculated the same posterior distribution. This does not show
+  that the model is appropriate for your data or for your research question (see :ref:`stat-posterior-predictive-check`).
+
+Supported models and other uses
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+All the families are supported, with or without random intercepts, random slopes and correlations. Models with smooth terms, including
+random effects written ``s(Speaker, bs=re)``, cannot be exported to Stan yet. The dialog lists the models that are left out, with the
+reason.
+
+If you uncheck **Include comparison with Phonometrica's estimates** in the dialog, the script checks the design, samples the model
+and displays the results of Stan alone.
+
+The files ``priors.txt`` and ``model.stan`` are also useful if you do not run the script. The former can help you to report the priors in a
+publication, and the latter is a complete description of the model, with comments. The data are in the format of CmdStan, so that the
+model can be used with this program as well.
+
+Before you share the folder, keep in mind that ``data.csv`` and ``data.json`` contain your data and may make it possible to identify the
+speakers.
 
 .. _stat-comparison-of-bayesian-models:
 

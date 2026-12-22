@@ -3,7 +3,7 @@
 Export to R
 ===========
 
-The frequentist models of an analysis can be exported to R. This allows you to check your results with another program, or to
+The models of an analysis can be exported to R. This allows you to check your results with another program, or to
 continue your work in R from a script that already reads the data and fits the models.
 
 Creation of the script
@@ -15,6 +15,10 @@ Click **Export to R…** in the toolbar and choose a name for the folder. It con
 - ``data.csv``: the rows and columns used by the models;
 - ``phonometrica_estimates.csv``: the estimates obtained in Phonometrica;
 - ``README.txt``: instructions.
+
+Bayesian models are refitted with Stan by a separate script, ``fit_bayes.R``, which has its own files. It is described in
+:ref:`stat-verification-with-stan`; the rest of this page is about frequentist models. If all the models of an analysis are Bayesian,
+the folder contains neither ``fit.R`` nor ``phonometrica_estimates.csv``.
 
 Open ``fit.R`` in RStudio and click **Source**, or run ``Rscript fit.R`` from the folder. If you only need a script, uncheck
 **Include comparison with Phonometrica's estimates** in the dialog.
@@ -38,20 +42,21 @@ Supported models
      - ``glmmTMB``
    * - Models with smooth terms
      - ``mgcv::gam`` or ``mgcv::bam``
+   * - Bayesian models without smooth terms
+     - ``rstan::sampling`` (Stan)
 
-The script requires ``glmmTMB`` 1.1.8 and ``mgcv`` 1.9 or later. If ``lmerTest`` is installed, it is also used for Gaussian mixed
-models, in order to compare the *t* tests.
+The script ``fit.R`` requires ``glmmTMB`` 1.1.8 and ``mgcv`` 1.9 or later. If ``lmerTest`` is installed, it is also used for Gaussian
+mixed models, in order to compare the *t* tests.
 
-Bayesian models are not exported, since no R package uses the same approximation with the same priors. The dialog lists the models
-that are left out.
+Bayesian models with smooth terms cannot be exported yet. The dialog lists the models that are left out, with the reason.
 
 .. _stat-reading-the-comparison:
 
 Comparison of the estimates
 ---------------------------
 
-For each model, the script prints the estimates of Phonometrica and those of R side by side, followed by a summary of all the models.
-The **status** column contains one of the following values:
+For each frequentist model, the script prints the estimates of Phonometrica and those of R side by side, followed by a summary of
+all the models. The **status** column contains one of the following values:
 
 - ``ok``: the two values agree, given the precision expected for this type of model;
 - ``CHECK``: the two values differ;

@@ -37,7 +37,8 @@ Scope of the comparisons
        models listed in :ref:`bayesian-range`
 
 Optimizers and convergence criteria differ between programs, so that results are never identical to the last digit. To compare the two
-programs on your own data, use :ref:`Export to R <stat-exporting-an-analysis-to-r>`.
+programs on your own data, use :ref:`Export to R <stat-exporting-an-analysis-to-r>`. For Bayesian
+models, see :ref:`stat-verification-with-stan`.
 
 .. _validation-gam:
 

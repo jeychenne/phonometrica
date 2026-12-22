@@ -443,6 +443,13 @@ Returns the list of the models of an analysis.
 
 :ref:`Exports <stat-exporting-an-analysis-to-r>` a model, or a list of models, to R, and returns the path of the folder. The latter is created if necessary, and its files are replaced.
 
+Frequentist models are written to the script ``fit.R``, and Bayesian models to ``fit_bayes.R``, which refits them with Stan (see :ref:`stat-verification-with-stan`). Bayesian models with smooth terms cannot be exported yet.
+
+.. code:: phon
+
+   var m = fit("F1 ~ Vowel + (1 | Speaker)", data, Prior())
+   export_r(m, data, "/home/ana/F1_R")
+
 .. list-table::
    :header-rows: 1
    :widths: 25 75
@@ -450,19 +457,19 @@ Returns the list of the models of an analysis.
    * - Option
      - Value
    * - ``comparison``
-     - ``false`` to omit the comparison with the estimates of Phonometrica
+     - ``false`` to omit the comparison with the estimates of Phonometrica. For Bayesian models, ``fit_bayes.R`` then displays the results of Stan alone.
    * - ``reference_levels``
      - Table that was given to :func:`fit`. It is only necessary for a categorical variable that is used in a random slope but not in the fixed effects.
    * - ``analysis``
      - Name of the analysis in the header of the script
 
-Models that cannot be exported are left out of a list, with a message. If there is none left, an error occurs.
+Models that cannot be exported are left out of a list, with a message. If there is none left, or if a single model cannot be exported, an error occurs.
 
 ------------
 
 .. function:: r_export_blocker(model)
 
-Returns an empty text if a model can be exported to R, and the reason otherwise.
+Returns an empty text if a model can be exported to R, and the reason otherwise, for example if a Bayesian model contains smooth terms.
 
 
 .. _scripting-bayesian:
@@ -491,7 +498,7 @@ The default priors are calculated from the data and described in :ref:`stat-prio
 All the priors are expressed on the scale of the link, i.e. in the unit of the response for a Gaussian or Student *t* model, and in log-odds or logarithms for the others. The field ``prior_warning`` contains a message if a prior seems to be
 :ref:`on the wrong scale <prior-scale-mismatch>`.
 
-The method is approximate. Its limits are described in :ref:`bayesian-range`: in particular, models with many correlated random effects can be slow, and their results should be confirmed with a sampler.
+The method is approximate. Its limits are described in :ref:`bayesian-range`: in particular, models with many correlated random effects can be slow, and their results should be confirmed with a sampler. :func:`export_r` writes a script that refits a model with Stan for this purpose.
 
 .. function:: Prior()
 
