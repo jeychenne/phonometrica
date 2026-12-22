@@ -28,6 +28,7 @@
 #include <QToolBar>
 #include <QAction>
 #include <QElapsedTimer>
+#include <QPointer>
 #include <QLabel>
 #include <QTimer>
 #include <phon/runtime.hpp>
@@ -37,6 +38,7 @@
 namespace phonometrica {
 
 class ScriptEditor;
+class ScriptOutline;
 class SearchBar;
 class Console;
 
@@ -47,6 +49,8 @@ class ScriptView : public View
 public:
 
 	ScriptView(Runtime &rt, Console *console, const Handle<Script> &script, QWidget *parent = nullptr);
+
+	~ScriptView() override;
 
 	// ── View interface ─────────────────────────────────
 
@@ -62,6 +66,10 @@ public:
 	void escape() override;
 	void undo() override;
 	void redo() override;
+
+	// The outline of the script.
+	QWidget *inspectorPage() override;
+	QString inspectorPageTitle() const override;
 
 	QString helpAnchor() const override { return QStringLiteral("scripting/index"); }
 
@@ -103,8 +111,7 @@ protected:
 private slots:
 
 	void onModification();
-	void onCommentSelection();
-	void onUncommentSelection();
+	void onGoToLine();
 	void onIndentSelection();
 	void onUnindentSelection();
 	void onViewBytecode();
@@ -145,6 +152,8 @@ private:
 	ContextProvider m_context_provider;
 
 	ScriptEditor *m_editor = nullptr;
+	// Created when the inspector first asks for it, and then a child of the inspector.
+	QPointer<ScriptOutline> m_outline;
 	SearchBar *m_searchbar = nullptr;
 	QToolBar *m_toolbar = nullptr;
 
@@ -153,6 +162,7 @@ private:
 	bool m_running = false;
 	QAction *m_hint_action = nullptr;
 	QAction *m_error_action = nullptr;
+	QList<QAction *> m_shortcut_actions; // the actions of the menus that have a shortcut
 
 	QLabel *m_position_label = nullptr;
 	QLabel *m_run_label = nullptr;

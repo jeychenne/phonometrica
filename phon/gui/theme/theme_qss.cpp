@@ -406,7 +406,12 @@ QTreeView#projectTree {
 	background: ${Chrome};
 	border: none;
 }
-QTreeView#projectTree::item:selected, QTreeView#projectTree::item:hover {
+QTreeView#scriptOutline {
+	background: transparent;
+	border: none;
+}
+QTreeView#projectTree::item:selected, QTreeView#projectTree::item:hover,
+QTreeView#scriptOutline::item:selected, QTreeView#scriptOutline::item:hover {
 	background: transparent;
 }
 QTreeView::item:hover, QListView::item:hover {

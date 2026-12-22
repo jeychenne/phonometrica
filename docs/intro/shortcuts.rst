@@ -155,6 +155,8 @@ Annotation editing
    bold; inside an annotation, it opens the bookmark editor.
 
 
+.. _script-editor-shortcuts:
+
 Script editor
 -------------
 
@@ -170,8 +172,20 @@ Script editor
      - Open the Find bar
    * - ``Ctrl+H``
      - Open the Replace bar
+   * - ``Ctrl+G``
+     - Go to a line
+   * - ``Ctrl+/``
+     - Turn the selected lines into comments, or back into code
+   * - ``Ctrl+Shift+I``
+     - Reindent the selected lines or the whole script
+   * - ``Ctrl+M``
+     - Fold or unfold the block that contains the cursor
+   * - ``Ctrl+Shift+M``
+     - Fold all functions
+   * - ``Ctrl+Shift+U``
+     - Unfold the whole script
 
-Indent, unindent, comment out and uncomment are in the **Edit** menu of the script view's toolbar.
+These commands, as well as indent and unindent, are also in the menus **Edit** and **View** of the script view's toolbar.
 
 
 Note editor

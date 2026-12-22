@@ -865,10 +865,22 @@ TEST_CASE("embed: Runtime::disassemble compiles against the session without runn
 	CHECK(listing.find("proto #0") != std::string::npos);
 	CHECK(listing.find("ADD") != std::string::npos);
 
-	// The chunk did NOT run: dis_probe's slot exists (compile-time binding)
-	// but holds null — had the chunk executed it would be 6.
-	auto probe = rt.do_string(String("dis_probe"));
-	CHECK(probe.is_null());
+	// The chunk did NOT run, and the names it declares do not reach the session.
+	auto resolves = [&rt](const char *code) {
+		try { rt.do_string(String(code)); return true; }
+		catch (const SyntaxError &) { return false; }
+	};
+	CHECK(!resolves("dis_probe"));
+	rt.disassemble(String("global var dis_global = 1\nglobal const DIS_CONST = 2\nfunction dis_f()\n\treturn dis_global\nend\n"
+	                      "class DisClass\n\tfield x = 1\nend\nprint(dis_f(), DIS_CONST, DisClass())\n"));
+	CHECK(!resolves("dis_global"));
+	CHECK(!resolves("DIS_CONST"));
+	CHECK(!resolves("dis_f()"));
+	CHECK(!resolves("DisClass()"));
+
+	// A chunk that declares a global of the session again uses it, and leaves it as it was.
+	rt.disassemble(String("global const dis_x = 1\n"));
+	rt.do_string(String("dis_x = 5"));
 
 	// The session is still usable.
 	auto v = rt.do_string(String("dis_x + 2"));

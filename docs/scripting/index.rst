@@ -37,8 +37,41 @@ Editing
 ~~~~~~~
 
 - The editor suggests names as you type, and displays the parameters of the function that you are calling. Syntax errors are underlined. These features can be turned off in the menu **View**.
-- The menu **Edit** can indent several lines at once, or turn them into comments.
-- ``Ctrl+F`` and ``Ctrl+H`` search and replace text.
+- When you press ``Enter`` after the first line of a block, such as a function or a loop, the new line is indented and the corresponding ``end`` is added. Words such as ``else`` and ``end`` are aligned with their block as you type them.
+- The menu **Edit** can indent several lines at once, or turn them into comments and back into code. **Reindent** corrects the indentation of the selected lines or, if there is no selection, of the whole script.
+- ``Ctrl+F`` and ``Ctrl+H`` search and replace text, and ``Ctrl+G`` goes to a line.
+
+The keyboard shortcuts are listed in :ref:`script-editor-shortcuts`.
+
+Folding
+~~~~~~~
+
+In a long script, you can hide the content of the blocks that you are not working on. Move the mouse over the line numbers to display the arrows, and click an arrow to fold or unfold the block that starts on this line. The number of hidden lines is displayed after the first line. The menu **View** can also fold all the functions at once, and unfold the whole script.
+
+A folded block is still part of the script, and is executed as usual. It is unfolded automatically if it contains an error or the result of a search.
+
+.. _script-outline:
+
+Outline
+~~~~~~~
+
+While you edit a script, the tab **Outline** of the :ref:`inspector <inspector>` lists its functions, classes, imported modules and main variables. Click a name to go to the corresponding line. The item that contains the cursor is highlighted, and a red dot indicates the item that contains an error. Items declared with ``local`` are displayed in a lighter color.
+
+Type a few letters in the field **Filter** to find a name. The button **A–Z** sorts the names alphabetically instead of following the order of the script. Right-click an item to copy its name or its parameters, or to fold it.
+
+To organize a long script, you can divide it into sections. A section starts with a comment that has two ``#`` signs, followed by a title:
+
+.. code-block:: phon
+
+    ## Settings
+    var min_pitch = 75
+
+    ## Measurements
+    function get_range(values)
+        return max(values) - min(values)
+    end
+
+The sections group the items of the outline, and they can be folded like blocks. They have no effect on the execution of the script.
 
 .. _tutorials:
 

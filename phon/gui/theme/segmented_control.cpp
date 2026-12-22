@@ -79,6 +79,23 @@ void SegmentedControl::setSegmentEnabled(int index, bool enabled)
 		button->setEnabled(enabled);
 }
 
+void SegmentedControl::setSegmentText(int index, const QString &text)
+{
+	auto *button = m_group->button(index);
+	if (!button || button->text() == text)
+		return;
+	// The tooltip repeats the text unless it was set to something else.
+	if (button->toolTip() == button->text())
+		button->setToolTip(text);
+	button->setText(text);
+}
+
+void SegmentedControl::setSegmentVisible(int index, bool visible)
+{
+	if (auto *button = m_group->button(index))
+		button->setVisible(visible);
+}
+
 void SegmentedControl::setSegmentToolTip(int index, const QString &tooltip)
 {
 	if (auto *button = m_group->button(index))

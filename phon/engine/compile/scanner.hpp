@@ -74,6 +74,9 @@ public:
 		m_interp_base = outer.interp_base;
 	}
 
+	// True if a newline following a token of lexeme `l` continues the statement.
+	static bool continues_line(Lexeme l) noexcept;
+
 private:
 	// Sentinel code point meaning "end of text" (not a valid Unicode scalar).
 	static constexpr char32_t EOT = 0xFFFFFFFFu;
@@ -102,9 +105,6 @@ private:
 
 	Token make(Lexeme id, String spelling);
 	Token make(Lexeme id, const char *spelling) { return make(id, String(spelling)); }
-
-	// True if a newline following a token of lexeme `l` continues the statement.
-	static bool continues_line(Lexeme l) noexcept;
 
 	[[noreturn]] void error(const std::string &message);
 	[[noreturn]] void error_at(intptr_t line, intptr_t column, intptr_t length,

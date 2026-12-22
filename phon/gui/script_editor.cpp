@@ -48,6 +48,16 @@ namespace phonometrica {
 ScriptEditor::ScriptEditor(QWidget *parent) :
 	QsciScintilla(parent)
 {
+	m_scan_timer = new QTimer(this);
+	m_scan_timer->setSingleShot(true);
+	m_scan_timer->setInterval(0);
+	connect(m_scan_timer, &QTimer::timeout, this, &ScriptEditor::refreshScan);
+	// Connected first: whatever else a change triggers can rely on scan().
+	connect(this, &QsciScintilla::textChanged, this, [this]() {
+		m_scan_outdated = true;
+		m_scan_timer->start();
+	});
+
 	setupEditor();
 	setupApis();
 
@@ -107,7 +117,11 @@ void ScriptEditor::setRuntime(Runtime *rt)
 void ScriptEditor::setupEditor()
 {
 	// Lexer (must be set before configuring styles).
-	m_lexer = new PhonLexer(this);
+	m_lexer = new PhonLexer([this](std::string_view &text) -> const TokenScan & {
+		const TokenScan &result = scan();
+		text = documentText();
+		return result;
+	}, this);
 
 	// Set the editor font on the lexer so all styles inherit it.
 	auto editorFont = codeFont();
@@ -115,16 +129,15 @@ void ScriptEditor::setupEditor()
 	m_lexer->setDefaultFont(editorFont);
 	setLexer(m_lexer);
 
-	// QsciLexerPython defines per-style fonts that override setDefaultFont().
-	// We must explicitly set our font on every style so the editor looks uniform.
-	for (int style = 0; style < 128; style++)
+	for (int style = 0; style < PhonLexer::StyleCount; style++)
 		m_lexer->setFont(editorFont, style);
 
-	// Now make keywords and type names bold.
+	// Keywords, class names and section titles are bold.
 	auto boldFont = editorFont;
 	boldFont.setBold(true);
-	m_lexer->setFont(boldFont, QsciLexerPython::Keyword);
-	m_lexer->setFont(boldFont, QsciLexerPython::HighlightedIdentifier);
+	m_lexer->setFont(boldFont, PhonLexer::Keyword);
+	m_lexer->setFont(boldFont, PhonLexer::Type);
+	m_lexer->setFont(boldFont, PhonLexer::Section);
 
 	// Tabs.
 	setTabWidth(TAB_WIDTH);
@@ -150,6 +163,13 @@ void ScriptEditor::setupEditor()
 	SendScintilla(SCI_SETMARGINLEFT, (unsigned long) 0, (long) TEXT_PADDING);
 	SendScintilla(SCI_MARKERDEFINE, (unsigned long) RUN_ERROR_MARKER, (long) SC_MARK_BACKGROUND);
 	updateGutterWidth();
+
+	// Folding. QScintilla's own is left off: it would need a lexer of Scintilla and a margin of its own. The levels come
+	// from the scan (updateFoldLevels). Lines that are hidden are shown again when something needs them (the caret, a
+	// search, a change of the blocks).
+	SendScintilla(SCI_SETAUTOMATICFOLD, (unsigned long) (SC_AUTOMATICFOLD_SHOW | SC_AUTOMATICFOLD_CHANGE));
+	SendScintilla(SCI_FOLDDISPLAYTEXTSETSTYLE, (unsigned long) SC_FOLDDISPLAYTEXT_STANDARD);
+	SendScintilla(SCI_SETFOLDFLAGS, (unsigned long) 0);
 
 	// Some room between the toolbar and the first line. Scintilla has no top padding: the text area (the viewport) is
 	// moved down instead, and event() paints the strip above it like the gutter and the page.
@@ -195,6 +215,15 @@ void ScriptEditor::applyTheme()
 		            int(surface.green() * (1 - t) + error.green() * t),
 		            int(surface.blue() * (1 - t) + error.blue() * t));
 		SendScintilla(SCI_MARKERSETBACK, (unsigned long) RUN_ERROR_MARKER, tint);
+	}
+
+	// The number of hidden lines after a closed fold.
+	SendScintilla(SCI_STYLESETFORE, (unsigned long) STYLE_FOLDDISPLAYTEXT, Theme::color(ThemeRole::Text3));
+	SendScintilla(SCI_STYLESETBACK, (unsigned long) STYLE_FOLDDISPLAYTEXT, surface);
+	{
+		QFont font = codeFont();
+		SendScintilla(SCI_STYLESETFONT, (unsigned long) STYLE_FOLDDISPLAYTEXT, font.family().toUtf8().constData());
+		SendScintilla(SCI_STYLESETSIZEFRACTIONAL, (unsigned long) STYLE_FOLDDISPLAYTEXT, (long) (font.pointSizeF() * 100));
 	}
 
 	// Caret and current line.
@@ -314,6 +343,8 @@ void ScriptEditor::runBackgroundParse()
 			m_apis->add(qsig);
 	}
 	m_apis->prepare();
+
+	struct Notify { ScriptEditor *editor; ~Notify() { emit editor->errorLineChanged(); } } notify{ this };
 
 	// (2) Paint or clear the live-error squiggle. The toggle gates only the
 	// painting; the parse runs either way (autocompletion needs it).
@@ -451,6 +482,7 @@ void ScriptEditor::clearErrors()
 	m_error_column = -1;
 	m_error_length = 0;
 	m_error_message.clear();
+	emit errorLineChanged();
 
 	long total = SendScintilla(SCI_GETTEXTLENGTH);
 	if (total > 0)
@@ -469,6 +501,7 @@ void ScriptEditor::markRunError(int lineNumber, const QString &message)
 
 	SendScintilla(SCI_MARKERADD, (unsigned long) (lineNumber - 1), (long) RUN_ERROR_MARKER);
 	m_run_error_message = message;
+	emit errorLineChanged();
 	goToLine(lineNumber);
 	updateGutter();
 }
@@ -480,6 +513,7 @@ void ScriptEditor::clearRunError()
 
 	SendScintilla(SCI_MARKERDELETEALL, (unsigned long) RUN_ERROR_MARKER);
 	m_run_error_message.clear();
+	emit errorLineChanged();
 	updateGutter();
 }
 
@@ -505,7 +539,7 @@ void ScriptEditor::updateGutterWidth()
 {
 	int digits = std::max(3, (int) QString::number(std::max(1, lines())).size());
 	QFontMetrics metrics(codeFont());
-	int width = 2 * GUTTER_PADDING + digits * metrics.horizontalAdvance(QLatin1Char('0'));
+	int width = GUTTER_PADDING + FOLD_WIDTH + digits * metrics.horizontalAdvance(QLatin1Char('0'));
 	if (marginWidth(NUMBER_MARGIN) != width)
 		setMarginWidth(NUMBER_MARGIN, width);
 }
@@ -570,9 +604,342 @@ void ScriptEditor::paintEvent(QPaintEvent *e)
 		}
 		int baseline = top + (height - metrics.height()) / 2 + metrics.ascent();
 		QString number = QString::number(line + 1);
-		int x = width - GUTTER_PADDING - painter.fontMetrics().horizontalAdvance(number);
+		int x = width - FOLD_WIDTH - painter.fontMetrics().horizontalAdvance(number);
 		painter.drawText(x, baseline, number);
+
+		// The fold sign, when the mouse is over the gutter, and always for a closed fold.
+		const bool folded = isFolded(line);
+		if ((folded || m_gutter_hovered) && canFold(line))
+		{
+			painter.save();
+			painter.setRenderHint(QPainter::Antialiasing);
+			painter.setPen(QPen(line == m_hovered_fold ? Theme::color(ThemeRole::Text) : folded ? current : quiet, 1.4,
+			                    Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+			const qreal cx = width - FOLD_WIDTH / 2.0, cy = top + height / 2.0;
+			if (folded)
+				painter.drawPolyline(QPolygonF({ { cx - 1.7, cy - 3.5 }, { cx + 1.8, cy }, { cx - 1.7, cy + 3.5 } }));
+			else
+				painter.drawPolyline(QPolygonF({ { cx - 3.5, cy - 1.7 }, { cx, cy + 1.8 }, { cx + 3.5, cy - 1.7 } }));
+			painter.restore();
+		}
 	}
+}
+
+
+// ─────────────────────────────────────────────────
+//  Structure of the script and folding
+// ─────────────────────────────────────────────────
+
+std::string_view ScriptEditor::documentText() const
+{
+	auto length = (size_t) SendScintilla(SCI_GETLENGTH);
+	auto *data = static_cast<const char *>(SendScintillaPtrResult(SCI_GETCHARACTERPOINTER));
+	return data ? std::string_view(data, length) : std::string_view();
+}
+
+const TokenScan &ScriptEditor::scan()
+{
+	if (m_scan_outdated)
+	{
+		m_scan = scan_script(documentText());
+		m_scan_outdated = false;
+		m_levels_outdated = true;
+	}
+	return m_scan;
+}
+
+void ScriptEditor::refreshScan()
+{
+	m_scan_timer->stop();
+	updateFoldLevels();
+	// A class that is new or has been renamed: its name may appear anywhere.
+	if (m_lexer->setDeclaredClasses(scan()))
+		recolor();
+	updateGutter();
+	emit scanChanged();
+}
+
+void ScriptEditor::updateFoldLevels()
+{
+	const auto &lines = scan().lines;
+	if (!m_levels_outdated)
+		return;
+	m_levels_outdated = false;
+	int count = std::min((int) lines.size(), this->lines());
+	for (int i = 0; i < count; i++)
+	{
+		long level = SC_FOLDLEVELBASE + std::min(lines[size_t(i)].level, 1000);
+		if (lines[size_t(i)].header)
+			level |= SC_FOLDLEVELHEADERFLAG;
+		if (SendScintilla(SCI_GETFOLDLEVEL, (unsigned long) i) != level)
+			SendScintilla(SCI_SETFOLDLEVEL, (unsigned long) i, level);
+	}
+}
+
+int ScriptEditor::errorLine() const
+{
+	int line = runErrorLine();
+	return line >= 0 ? line : m_error_line - 1;
+}
+
+bool ScriptEditor::canFold(int line)
+{
+	const auto &lines = scan().lines;
+	return line >= 0 && line < (int) lines.size() && lines[size_t(line)].header;
+}
+
+bool ScriptEditor::isFolded(int line) const
+{
+	return !SendScintilla(SCI_GETFOLDEXPANDED, (unsigned long) line);
+}
+
+void ScriptEditor::setFolded(int line, bool folded)
+{
+	updateFoldLevels();
+	if (!canFold(line) || isFolded(line) == folded)
+		return;
+	if (folded)
+	{
+		int last = (int) SendScintilla(SCI_GETLASTCHILD, (unsigned long) line, (long) -1);
+		// The caret does not stay in lines that cannot be seen.
+		int caret_line, caret_index;
+		getCursorPosition(&caret_line, &caret_index);
+		if (caret_line > line && caret_line <= last)
+			SendScintilla(SCI_GOTOPOS, (unsigned long) SendScintilla(SCI_GETLINEENDPOSITION, (unsigned long) line));
+		int count = last - line;
+		QByteArray label = (count == 1 ? tr("\u2026 1 line") : tr("\u2026 %1 lines").arg(count)).toUtf8();
+		SendScintilla(SCI_TOGGLEFOLDSHOWTEXT, (unsigned long) line, label.constData());
+	}
+	else
+	{
+		SendScintilla(SCI_FOLDLINE, (unsigned long) line, (long) SC_FOLDACTION_EXPAND);
+	}
+	updateGutter();
+}
+
+void ScriptEditor::toggleFoldAtCaret()
+{
+	updateFoldLevels();
+	int line, index;
+	getCursorPosition(&line, &index);
+	if (!canFold(line))
+		line = (int) SendScintilla(SCI_GETFOLDPARENT, (unsigned long) line);
+	if (line >= 0)
+		setFolded(line, !isFolded(line));
+}
+
+void ScriptEditor::foldFunctions()
+{
+	// The methods too, but not the classes, whose methods would be hidden.
+	const TokenScan current = scan();
+	for (const auto &item : current.outline)
+	{
+		if (item.kind == OutlineKind::Function || item.kind == OutlineKind::Method)
+			setFolded(item.line, true);
+	}
+	SendScintilla(SCI_SCROLLCARET);
+}
+
+void ScriptEditor::unfoldAll()
+{
+	SendScintilla(SCI_FOLDALL, (unsigned long) SC_FOLDACTION_EXPAND);
+	SendScintilla(SCI_SCROLLCARET);
+	updateGutter();
+}
+
+int ScriptEditor::foldSignAt(const QPoint &pos)
+{
+	const int width = marginWidth(NUMBER_MARGIN);
+	if (pos.x() < width - FOLD_WIDTH || pos.x() >= width || pos.y() < 0)
+		return -1;
+	int height = std::max(1, (int) SendScintilla(SCI_TEXTHEIGHT, (unsigned long) 0));
+	long visible = SendScintilla(SCI_GETFIRSTVISIBLELINE) + pos.y() / height;
+	int line = (int) SendScintilla(SCI_DOCLINEFROMVISIBLE, (unsigned long) visible);
+	// Below the last line, Scintilla gives the last one.
+	if (SendScintilla(SCI_VISIBLEFROMDOCLINE, (unsigned long) line) != visible)
+		return -1;
+	return canFold(line) ? line : -1;
+}
+
+void ScriptEditor::mouseMoveEvent(QMouseEvent *e)
+{
+	QPoint pos = e->position().toPoint();
+	bool hovered = pos.x() < marginWidth(NUMBER_MARGIN) && !(e->buttons() & Qt::LeftButton);
+	int fold = hovered ? foldSignAt(pos) : -1;
+	if (hovered != m_gutter_hovered || fold != m_hovered_fold)
+	{
+		m_gutter_hovered = hovered;
+		m_hovered_fold = fold;
+		updateGutter();
+	}
+	QsciScintilla::mouseMoveEvent(e);
+}
+
+bool ScriptEditor::viewportEvent(QEvent *e)
+{
+	if (e->type() == QEvent::Leave && m_gutter_hovered)
+	{
+		m_gutter_hovered = false;
+		m_hovered_fold = -1;
+		updateGutter();
+	}
+	return QsciScintilla::viewportEvent(e);
+}
+
+void ScriptEditor::mouseDoubleClickEvent(QMouseEvent *e)
+{
+	// Two quick clicks on a fold sign are two clicks.
+	if (e->button() == Qt::LeftButton && foldSignAt(e->position().toPoint()) >= 0)
+	{
+		mousePressEvent(e);
+		return;
+	}
+	QsciScintilla::mouseDoubleClickEvent(e);
+}
+
+
+// ─────────────────────────────────────────────────
+//  Comments and indentation
+// ─────────────────────────────────────────────────
+
+QString ScriptEditor::indentation(int line) const
+{
+	QString s = text(line);
+	int n = 0;
+	while (n < s.size() && (s[n] == QLatin1Char('\t') || s[n] == QLatin1Char(' ')))
+		n++;
+	return s.left(n);
+}
+
+void ScriptEditor::setIndentation(int line, const QString &space)
+{
+	QString current = indentation(line);
+	if (current == space)
+		return;
+	// Replacing the target leaves the caret where it is in the text.
+	long start = SendScintilla(SCI_POSITIONFROMLINE, (unsigned long) line);
+	SendScintilla(SCI_SETTARGETSTART, (unsigned long) start);
+	SendScintilla(SCI_SETTARGETEND, (unsigned long) (start + current.size()));
+	QByteArray bytes = space.toLatin1();
+	SendScintilla(SCI_REPLACETARGET, (unsigned long) bytes.size(), bytes.constData());
+}
+
+QString ScriptEditor::indentationUnit(const QString &reference) const
+{
+	// The sign that starts the line of reference or, if it is not indented, most lines of the script.
+	int spaces = reference.startsWith(QLatin1Char(' ')) ? 1 : 0;
+	if (reference.isEmpty())
+	{
+		for (int i = 0; i < lines() && i < (int) m_scan.lines.size(); i++)
+		{
+			if (m_scan.lines[size_t(i)].verbatim)
+				continue;
+			char first = (char) SendScintilla(SCI_GETCHARAT, SendScintilla(SCI_POSITIONFROMLINE, (unsigned long) i));
+			spaces += first == ' ' ? 1 : first == '\t' ? -1 : 0;
+		}
+	}
+	return spaces > 0 ? QString(TAB_WIDTH, QLatin1Char(' ')) : QStringLiteral("\t");
+}
+
+QString ScriptEditor::shifted(const QString &space, int steps) const
+{
+	QString result = space;
+	for (; steps > 0; steps--)
+		result += indentationUnit(space);
+	for (; steps < 0 && !result.isEmpty(); steps++)
+	{
+		if (result.endsWith(QLatin1Char('\t')))
+			result.chop(1);
+		else
+			for (int i = 0; i < TAB_WIDTH && result.endsWith(QLatin1Char(' ')); i++)
+				result.chop(1);
+	}
+	return result;
+}
+
+QString ScriptEditor::expectedIndentation(int line)
+{
+	const auto &current = scan().lines;
+	// Aligned with the line where its block starts.
+	int block = current[size_t(line)].closes;
+	if (block >= 0)
+		return indentation(m_scan.blocks[size_t(block)].first_line);
+	// Otherwise relative to the line above, so that a script that is indented differently stays as it is.
+	for (int i = line - 1; i >= 0; i--)
+	{
+		if (!current[size_t(i)].verbatim && !text(i).trimmed().isEmpty())
+			return shifted(indentation(i), current[size_t(line)].indent - current[size_t(i)].indent);
+	}
+	return shifted(QString(), current[size_t(line)].indent);
+}
+
+void ScriptEditor::reindent()
+{
+	auto [first, last] = selectedLines();
+	if (!hasSelectedText())
+	{
+		first = 0;
+		last = lines() - 1;
+	}
+	const TokenScan current = scan();
+	const QString unit = indentationUnit();
+	beginUndoAction();
+	for (int i = first; i <= last && i < (int) current.lines.size(); i++)
+	{
+		const auto &line = current.lines[size_t(i)];
+		if (!line.verbatim)
+			setIndentation(i, text(i).trimmed().isEmpty() ? QString() : unit.repeated(line.indent));
+	}
+	endUndoAction();
+}
+
+void ScriptEditor::toggleComment()
+{
+	auto [first, last] = selectedLines();
+	int line_from, index_from, line_to, index_to;
+	getSelection(&line_from, &index_from, &line_to, &index_to);
+	// A selection of whole lines ends at the start of the next one.
+	if (last > first && index_to == 0)
+		last--;
+
+	bool all_comments = true, blank = true;
+	QString common;
+	for (int i = first; i <= last; i++)
+	{
+		QString s = text(i).trimmed();
+		if (s.isEmpty())
+			continue;
+		all_comments = all_comments && s.startsWith(QLatin1Char('#'));
+		QString space = indentation(i);
+		if (blank)
+			common = space;
+		int n = 0;
+		while (n < common.size() && n < space.size() && common[n] == space[n])
+			n++;
+		common.truncate(n);
+		blank = false;
+	}
+	if (blank)
+		return;
+
+	beginUndoAction();
+	for (int i = first; i <= last; i++)
+	{
+		QString s = text(i);
+		if (s.trimmed().isEmpty())
+			continue;
+		long start = SendScintilla(SCI_POSITIONFROMLINE, (unsigned long) i);
+		if (all_comments)
+		{
+			int n = (int) indentation(i).size();
+			SendScintilla(SCI_DELETERANGE, (unsigned long) (start + n), (long) (s.mid(n).startsWith(QLatin1String("# ")) ? 2 : 1));
+		}
+		else
+		{
+			SendScintilla(SCI_INSERTTEXT, (unsigned long) (start + common.size()), "# ");
+		}
+	}
+	endUndoAction();
 }
 
 
@@ -777,6 +1144,17 @@ bool ScriptEditor::event(QEvent *e)
 
 void ScriptEditor::mousePressEvent(QMouseEvent *e)
 {
+	if (e->button() == Qt::LeftButton)
+	{
+		int line = foldSignAt(e->position().toPoint());
+		if (line >= 0)
+		{
+			setFolded(line, !isFolded(line));
+			e->accept();
+			return;
+		}
+	}
+
 	// Ctrl+left-click on a USER-DEFINED identifier jumps to its definition.
 	// We intentionally do NOT also move the caret to the click position
 	// first: the act of Ctrl-clicking is unambiguously "I want to go there",
@@ -1069,6 +1447,17 @@ void ScriptEditor::keyPressEvent(QKeyEvent *e)
 
 	if (e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter)
 	{
+		// The word is already complete (`then`): there is nothing to accept, and Enter starts a new line.
+		if (isListActive())
+		{
+			QByteArray choice((int) SendScintilla(SCI_AUTOCGETCURRENTTEXT, (unsigned long) 0, (const char *) nullptr) + 1, '\0');
+			SendScintilla(SCI_AUTOCGETCURRENTTEXT, (unsigned long) 0, choice.data());
+			long caret = SendScintilla(SCI_GETCURRENTPOS);
+			long start = SendScintilla(SCI_WORDSTARTPOSITION, (unsigned long) caret, (long) 1);
+			std::string_view typed = documentText().substr(size_t(start), size_t(caret - start));
+			if (typed == choice.constData())
+				SendScintilla(SCI_AUTOCCANCEL);
+		}
 		// If the autocompletion popup is visible, let Scintilla accept the selection.
 		if (isListActive())
 		{
@@ -1076,134 +1465,154 @@ void ScriptEditor::keyPressEvent(QKeyEvent *e)
 			return;
 		}
 
-		// Get the current line BEFORE inserting the newline.
-		int line, index;
-		getCursorPosition(&line, &index);
-
-		// Insert the newline.
-		QsciScintilla::keyPressEvent(e);
-
-		// Smart indent based on the previous line.
-		handleSmartIndent();
-		return;
+		if (!(e->modifiers() & (Qt::ControlModifier | Qt::AltModifier)) && !isReadOnly())
+		{
+			insertNewLine();
+			e->accept();
+			return;
+		}
 	}
 
 	QsciScintilla::keyPressEvent(e);
+
+	if (!e->text().isEmpty() && e->text().at(0).isPrint() && !isReadOnly())
+		alignTypedLine();
 }
 
-void ScriptEditor::handleSmartIndent()
+void ScriptEditor::insertNewLine()
 {
-	int curLine, curIndex;
-	getCursorPosition(&curLine, &curIndex);
-
-	if (curLine == 0)
-		return;
-
-	// Get the previous line's text.
-	auto prevText = text(curLine - 1);
-	// Remove trailing newline if present.
-	if (prevText.endsWith('\n'))
-		prevText.chop(1);
-	if (prevText.endsWith('\r'))
-		prevText.chop(1);
-
-	// Count leading tabs.
-	int indent = 0;
-	for (auto c : prevText)
-	{
-		if (c == '\t')
-			indent++;
-		else
-			break;
-	}
-
-	auto trimmed = prevText.trimmed();
-
-	// Declaration modifiers may be combined, in the order 'local'/'global', 'open', 'ref'
-	// (see Parser::parse_modified_declaration). Strip them so the block test below only
-	// has to look at the head keyword, instead of enumerating every combination.
-	auto head = trimmed;
-	for (auto mod : {QStringLiteral("local "), QStringLiteral("global "),
-	                 QStringLiteral("open "), QStringLiteral("ref ")})
-	{
-		if (head.startsWith(mod))
-			head = head.mid(mod.size()).trimmed();
-	}
-
-	bool needsBlock = false;
-	bool needsExtraIndent = false;
-
-	// Patterns that open a block (need "end" / "until" / "}" / "]" inserted).
-	if ((head.startsWith("if ") && head.endsWith(" then")) ||
-		head.endsWith(" do") ||
-		head == "try" || head == "repeat" ||
-		head.startsWith("class ") ||
-		head.startsWith("method ") ||
-		head.startsWith("function "))
-	{
-		needsBlock = true;
-		needsExtraIndent = true;
-	}
-	// Clauses that continue an open block: they indent, but the block's terminator has
-	// already been inserted by the line that opened it.
-	else if (head == "else" || (head.startsWith("elsif ") && head.endsWith(" then")) ||
-		head == "catch" || head.startsWith("catch ") || head == "finally")
-	{
-		needsExtraIndent = true;
-	}
-	else if (trimmed.endsWith("{"))
-	{
-		needsBlock = true;
-		needsExtraIndent = true;
-	}
-	else if (trimmed.endsWith("[") || trimmed.endsWith("@["))
-	{
-		needsBlock = true;
-		needsExtraIndent = true;
-	}
-
+	m_aligned_line = -1;
 	beginUndoAction();
+	if (hasSelectedText())
+		removeSelectedText();
 
-	// Insert base indentation (+ extra indent if needed).
-	QString tabs;
-	for (int i = 0; i < indent; i++)
-		tabs += '\t';
-	if (needsExtraIndent)
-		tabs += '\t';
+	int line, index;
+	getCursorPosition(&line, &index);
+	const QString before = text(line).left(index);
+	const QString after = text(line).mid(index).trimmed();
 
-	insert(tabs);
-	setCursorPosition(curLine, tabs.length());
-
-	if (needsBlock)
+	// At the start of a line, the line moves down as it is.
+	if (before.trimmed().isEmpty() && !after.isEmpty())
 	{
-		// Determine the closing construct.
-		QString closing;
-		if (trimmed.endsWith("{"))
-			closing = "}";
-		else if (trimmed.endsWith("[") || trimmed.endsWith("@["))
-			closing = "]";
-		else if (head == "repeat")
-			// 'repeat' is closed by 'until <condition>', so this one is a scaffold: the
-			// trailing space is where the user types the condition.
-			closing = "until ";
-		else
-			closing = "end";
-
-		// Build the closing line.
-		QString closingLine = "\n";
-		for (int i = 0; i < indent; i++)
-			closingLine += '\t';
-		closingLine += closing;
-
-		// Insert after the current cursor position.
-		int posAfterTabs = tabs.length();
-		insertAt(closingLine, curLine, posAfterTabs);
-
-		// Keep cursor on the current line at the indentation point.
-		setCursorPosition(curLine, posAfterTabs);
+		insertAt(QStringLiteral("\n"), line, 0);
+		setCursorPosition(line + 1, index);
+		ensureCursorVisible();
+		endUndoAction();
+		return;
 	}
 
+	SendScintilla(SCI_NEWLINE);
+	const int next = line + 1;
+	scan();
+	if (m_scan.lines[size_t(next)].verbatim)
+	{
+		// In a string or a comment that spans several lines.
+		if (after.isEmpty() || !before.trimmed().isEmpty())
+			setIndentation(next, indentation(line));
+		SendScintilla(SCI_GOTOPOS, (unsigned long) (SendScintilla(SCI_POSITIONFROMLINE, (unsigned long) next)
+		                                            + indentation(next).size()));
+		endUndoAction();
+		return;
+	}
+
+	// White space alone on a line is of no use.
+	if (before.trimmed().isEmpty())
+	{
+		QString expected = expectedIndentation(next);
+		setIndentation(line, QString());
+		setIndentation(next, expected);
+		setCursorPosition(next, (int) expected.size());
+		ensureCursorVisible();
+		endUndoAction();
+		return;
+	}
+
+	const int opened = m_scan.lines[size_t(line)].opens;
+	QString closing; // the lines to add after the new one
+	bool split = false;
+	if (opened >= 0)
+	{
+		const auto &blocks = m_scan.blocks;
+		const ScanBlock &block = blocks[size_t(opened)];
+		const QString space = indentation(block.first_line);
+		if (after.isEmpty() && !block.closed)
+		{
+			auto closer = [](char bracket) { return QString(QLatin1Char(bracket == '(' ? ')' : bracket == '[' ? ']' : '}')); };
+			// `until` is followed by a condition, which is left to write.
+			QString word = block.kind == BlockKind::Bracket ? closer(block.bracket)
+			             : block.kind == BlockKind::Repeat ? QStringLiteral("until ") : QStringLiteral("end");
+			// The brackets that contain the block: `apply(function(x)` is closed by `end)`.
+			for (int i = opened - 1; i >= 0 && blocks[size_t(i)].line == block.line; i--)
+			{
+				if (blocks[size_t(i)].kind == BlockKind::Bracket && !blocks[size_t(i)].closed)
+					word += closer(blocks[size_t(i)].bracket);
+			}
+			// A bracket that is not the last sign of the line is more likely to be closed on it later.
+			if (block.kind != BlockKind::Bracket || before.trimmed().endsWith(QLatin1Char(block.bracket)))
+				closing = space + word;
+		}
+		else if (!after.isEmpty() && m_scan.lines[size_t(next)].closes == opened)
+		{
+			split = true;
+		}
+	}
+
+	if (split)
+	{
+		// Enter between `[` and `]`, or before `end`: the closing sign goes on a line of its own.
+		QString closing_space = indentation(m_scan.blocks[size_t(opened)].first_line);
+		setIndentation(next, closing_space);
+		insertAt(QStringLiteral("\n"), next, 0);
+		scan();
+	}
+
+	QString space = expectedIndentation(next);
+	setIndentation(next, space);
+	if (!closing.isEmpty())
+		insertAt(QStringLiteral("\n") + closing, next, (int) space.size());
+	setCursorPosition(next, (int) space.size());
+	ensureCursorVisible();
 	endUndoAction();
+}
+
+void ScriptEditor::alignTypedLine()
+{
+	int line, index;
+	getCursorPosition(&line, &index);
+	const QString before = text(line).left(index);
+	const QString word = before.trimmed();
+
+	// The word goes on: it did not close anything.
+	if (line == m_aligned_line && !word.isEmpty())
+	{
+		if (word.back().isLetterOrNumber() || word.back() == QLatin1Char('_'))
+		{
+			m_aligned_line = -1;
+			if (scan().lines[size_t(line)].closes < 0)
+			{
+				setIndentation(line, m_former_indentation);
+				return;
+			}
+		}
+	}
+
+	static const QStringList WORDS = { QStringLiteral("end"), QStringLiteral("else"), QStringLiteral("elsif"),
+		QStringLiteral("catch"), QStringLiteral("finally"), QStringLiteral("until"), QStringLiteral(")"), QStringLiteral("]"),
+		QStringLiteral("}") };
+	if (!WORDS.contains(word) || !before.endsWith(word))
+		return;
+	const auto &lines = scan().lines;
+	if (line >= (int) lines.size() || lines[size_t(line)].closes < 0 || lines[size_t(line)].verbatim)
+		return;
+	QString space = expectedIndentation(line);
+	if (space != indentation(line))
+	{
+		// The list of completions would complete the word from its former place.
+		SendScintilla(SCI_AUTOCCANCEL);
+		m_former_indentation = indentation(line);
+		m_aligned_line = line;
+		setIndentation(line, space);
+	}
 }
 
 } // namespace phonometrica

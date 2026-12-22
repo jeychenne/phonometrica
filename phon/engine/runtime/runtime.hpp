@@ -79,7 +79,7 @@ public:
 	Variant do_string(const String &code, const String &path);
 
 	// Compile a chunk against this session's namespace and return its bytecode
-	// listing WITHOUT running it. Imports referenced by the chunk are resolved
+	// listing WITHOUT running it: the names it declares do not reach the session. Imports referenced by the chunk are resolved
 	// (and compiled) through the session's module loader; their top-levels run
 	// on the next do_string/do_file, not here. The result is a std::string on
 	// purpose (a textual debug listing, cf. disassemble_source below).

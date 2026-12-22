@@ -918,6 +918,13 @@ if(WITH_APPLICATION)
     add_test(NAME smoothing_search COMMAND test_smoothing_search ${CMAKE_CURRENT_SOURCE_DIR}/test/data)
     set_tests_properties(smoothing_search PROPERTIES TIMEOUT 300)
 
+    # Export to R and Stan of a reloaded analysis (see tools/test_stan_export.cpp): the same files as before the save, and
+    # a refit asked for when the penalties of a Bayesian GAM were not saved.
+    add_executable(test_stan_export tools/test_stan_export.cpp)
+    target_link_libraries(test_stan_export PRIVATE phon-app phon_engine)
+    add_test(NAME stan_export COMMAND test_stan_export ${CMAKE_CURRENT_SOURCE_DIR}/test/data)
+    set_tests_properties(stan_export PROPERTIES TIMEOUT 300)
+
     # Headless test of the import of CSV columns into a concordance (see tools/test_column_import.cpp).
     add_executable(test_column_import tools/test_column_import.cpp)
     target_link_libraries(test_column_import PRIVATE phon-app phon_engine)
@@ -1272,6 +1279,14 @@ if(WITH_APPLICATION)
         target_link_libraries(test_sound_view PRIVATE phon-gui phon-app phon_engine Qt6::Widgets)
         add_test(NAME sound_view COMMAND test_sound_view ${CMAKE_CURRENT_SOURCE_DIR}/test/data)
         set_tests_properties(sound_view PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
+    endif()
+
+    # Script editor: colours, indentation, folding, and the outline in the inspector (see tools/test_script_editor.cpp).
+    if(WITH_GUI)
+        add_executable(test_script_editor tools/test_script_editor.cpp)
+        target_link_libraries(test_script_editor PRIVATE phon-gui phon-app phon_engine Qt6::Widgets)
+        add_test(NAME script_editor COMMAND test_script_editor)
+        set_tests_properties(script_editor PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
     endif()
 
     # Process sound dialog: the section of each command, mono sounds, refused filters, output names (see

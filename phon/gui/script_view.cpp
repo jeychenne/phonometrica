@@ -34,6 +34,7 @@
 #include <QToolButton>
 #include <QDialog>
 #include <QPointer>
+#include <QInputDialog>
 #include <QMenu>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -41,6 +42,7 @@
 #include <QFileInfo>
 #include <phon/gui/script_view.hpp>
 #include <phon/gui/script_editor.hpp>
+#include <phon/gui/script_outline.hpp>
 #include <phon/gui/search_bar.hpp>
 #include <phon/gui/console.hpp>
 #include <phon/gui/font_helpers.hpp>
@@ -81,6 +83,24 @@ ScriptView::ScriptView(Runtime &rt, Console *console, const Handle<Script> &scri
 	}
 
 	connect(m_editor, &ScriptEditor::contentModified, this, &ScriptView::onModification);
+}
+
+ScriptView::~ScriptView()
+{
+	// It may belong to the inspector.
+	delete m_outline;
+}
+
+QWidget *ScriptView::inspectorPage()
+{
+	if (!m_outline)
+		m_outline = new ScriptOutline(m_editor, this);
+	return m_outline;
+}
+
+QString ScriptView::inspectorPageTitle() const
+{
+	return tr("Outline");
 }
 
 void ScriptView::setupUi()
@@ -124,6 +144,14 @@ void ScriptView::setupUi()
 
 	ToolbarKit::addGap(m_toolbar);
 
+	// The shortcuts work wherever the focus is in the view (see also eventFilter).
+	auto add_shortcut = [this](QAction *action, const QKeySequence &shortcut) {
+		action->setShortcut(shortcut);
+		action->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+		addAction(action);
+		m_shortcut_actions << action;
+	};
+
 	// -- Edit menu: indentation and comments of the current line or the selected lines --
 	auto *edit_menu = new QMenu(this);
 	edit_menu->setToolTipsVisible(true);
@@ -133,15 +161,21 @@ void ScriptView::setupUi()
 	auto *unindent_action = edit_menu->addAction(Theme::icon(":/icons/arrow-left-to-line.svg"), tr("Unindent"));
 	unindent_action->setToolTip(tr("Unindent the current line or the selected lines"));
 	connect(unindent_action, &QAction::triggered, this, &ScriptView::onUnindentSelection);
+	auto *reindent_action = edit_menu->addAction(tr("Reindent"));
+	reindent_action->setToolTip(tr("Indent the selected lines, or the whole script, according to its blocks"));
+	add_shortcut(reindent_action, QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_I));
+	connect(reindent_action, &QAction::triggered, this, [this]() { m_editor->reindent(); });
 	edit_menu->addSeparator();
-	auto *comment_action = edit_menu->addAction(Theme::icon(":/icons/hash.svg"), tr("Comment out"));
-	comment_action->setToolTip(tr("Turn the current line or the selected lines into comments"));
-	connect(comment_action, &QAction::triggered, this, &ScriptView::onCommentSelection);
-	auto *uncomment_action = edit_menu->addAction(Theme::icon(":/icons/eraser.svg"), tr("Uncomment"));
-	uncomment_action->setToolTip(tr("Remove the comment sign of the current line or the selected lines"));
-	connect(uncomment_action, &QAction::triggered, this, &ScriptView::onUncommentSelection);
+	auto *comment_action = edit_menu->addAction(Theme::icon(":/icons/hash.svg"), tr("Toggle comment"));
+	comment_action->setToolTip(tr("Turn the current line or the selected lines into comments, or back into code"));
+	add_shortcut(comment_action, QKeySequence(Qt::CTRL | Qt::Key_Slash));
+	connect(comment_action, &QAction::triggered, this, [this]() { m_editor->toggleComment(); });
+	edit_menu->addSeparator();
+	auto *line_action = edit_menu->addAction(tr("Go to line..."));
+	add_shortcut(line_action, QKeySequence(Qt::CTRL | Qt::Key_G));
+	connect(line_action, &QAction::triggered, this, &ScriptView::onGoToLine);
 	ToolbarKit::addMenuButton(m_toolbar, QStringLiteral(":/icons/pencil-line.svg"), tr("Edit"),
-	                          tr("Indent or comment out lines"), edit_menu);
+	                          tr("Indent or comment out lines, go to a line"), edit_menu);
 
 	// -- View menu: help while typing, and the compiled code --
 	auto *view_menu = new QMenu(this);
@@ -163,11 +197,24 @@ void ScriptView::setupUi()
 	connect(m_error_action, &QAction::toggled, this, &ScriptView::onToggleErrorChecking);
 
 	view_menu->addSeparator();
+	auto *fold_action = view_menu->addAction(tr("Fold or unfold block"));
+	fold_action->setToolTip(tr("Hide or show the lines of the block that contains the caret"));
+	add_shortcut(fold_action, QKeySequence(Qt::CTRL | Qt::Key_M));
+	connect(fold_action, &QAction::triggered, this, [this]() { m_editor->toggleFoldAtCaret(); });
+	auto *fold_functions_action = view_menu->addAction(Theme::icon(":/icons/chevrons-down-up.svg"), tr("Fold all functions"));
+	fold_functions_action->setToolTip(tr("Hide the lines of all functions and methods"));
+	add_shortcut(fold_functions_action, QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_M));
+	connect(fold_functions_action, &QAction::triggered, this, [this]() { m_editor->foldFunctions(); });
+	auto *unfold_action = view_menu->addAction(Theme::icon(":/icons/chevrons-up-down.svg"), tr("Unfold all"));
+	add_shortcut(unfold_action, QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_U));
+	connect(unfold_action, &QAction::triggered, this, [this]() { m_editor->unfoldAll(); });
+
+	view_menu->addSeparator();
 	auto *bytecode_action = view_menu->addAction(Theme::icon(":/icons/binary.svg"), tr("View bytecode..."));
 	bytecode_action->setToolTip(tr("Show the instructions the script compiles to"));
 	connect(bytecode_action, &QAction::triggered, this, &ScriptView::onViewBytecode);
 	ToolbarKit::addMenuButton(m_toolbar, QStringLiteral(":/icons/display.svg"), tr("View"),
-	                          tr("Editor options and bytecode"), view_menu);
+	                          tr("Editor options, folding and bytecode"), view_menu);
 
 	// ── Right: Help ───────────────────────────────────
 	ToolbarKit::addSpacer(m_toolbar);
@@ -394,7 +441,14 @@ void ScriptView::execute()
 {
 	QString code;
 	if (m_editor->hasSelectedText())
-		code = m_editor->selectedText();
+	{
+		// Blank lines and spaces stand for the text before the selection, so that an error is reported at its line and
+		// column in the script.
+		int line_from, index_from, line_to, index_to;
+		m_editor->getSelection(&line_from, &index_from, &line_to, &index_to);
+		int column = (int) m_editor->text(line_from).left(index_from).toUtf8().size();
+		code = QString(line_from, QLatin1Char('\n')) + QString(column, QLatin1Char(' ')) + m_editor->selectedText();
+	}
 	else
 		code = m_editor->text();
 
@@ -813,14 +867,15 @@ String ScriptView::path() const
 //  Toolbar actions
 // ─────────────────────────────────────────────────
 
-void ScriptView::onCommentSelection()
+void ScriptView::onGoToLine()
 {
-	m_editor->addStartCharacter(QStringLiteral("# "));
-}
-
-void ScriptView::onUncommentSelection()
-{
-	m_editor->removeStartCharacter(QStringLiteral("# "));
+	int line, index;
+	m_editor->getCursorPosition(&line, &index);
+	bool ok = false;
+	int target = QInputDialog::getInt(this, tr("Go to line"), tr("Line (1 to %1):").arg(m_editor->lines()), line + 1, 1,
+	                                  m_editor->lines(), 1, &ok);
+	if (ok)
+		m_editor->goToLine(target);
 }
 
 void ScriptView::onIndentSelection()
@@ -903,6 +958,18 @@ bool ScriptView::eventFilter(QObject *obj, QEvent *event)
 			{
 				event->accept();
 				return true;
+			}
+			// The shortcuts of the menus: refused here, the key goes to the action.
+			QKeySequence pressed(ke->keyCombination());
+			QKeySequence unshifted(QKeyCombination(ke->modifiers() & ~Qt::ShiftModifier, Qt::Key(ke->key())));
+			for (auto *action : m_shortcut_actions)
+			{
+				// `/` needs Shift on some keyboards.
+				if (action->shortcut() == pressed || (ke->key() == Qt::Key_Slash && action->shortcut() == unshifted))
+				{
+					event->ignore();
+					return true;
+				}
 			}
 		}
 		else if (event->type() == QEvent::KeyPress)

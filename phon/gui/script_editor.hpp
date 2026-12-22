@@ -25,6 +25,7 @@
 #define PHONOMETRICA_SCRIPT_EDITOR_HPP
 
 #include <Qsci/qsciscintilla.h>
+#include <phon/engine/language/token_scan.hpp>
 #include <phon/gui/script_index.hpp>
 
 class QTimer;
@@ -75,6 +76,29 @@ public:
 	// Get the pair of (first, last) selected line numbers (0-based).
 	std::pair<int,int> selectedLines() const;
 
+	// The blocks, the indentation and the outline of the script, for its current text.
+	const TokenScan &scan();
+
+	// Line (0-based) of the error that is shown in the script, or -1: that of the last run or a syntax error.
+	int errorLine() const;
+
+	// Turn the selected lines into comments, or back into code if they all are comments.
+	void toggleComment();
+
+	// Indent the selected lines, or the whole script, according to the blocks they are in.
+	void reindent();
+
+	// Folding: lines are 0-based.
+	bool isFolded(int line) const;
+	bool canFold(int line);
+	void setFolded(int line, bool folded);
+
+	// Fold or unfold the innermost block that contains the caret.
+	void toggleFoldAtCaret();
+
+	void foldFunctions();
+	void unfoldAll();
+
 	// Insert text at the beginning of each selected line.
 	void addStartCharacter(const QString &s);
 
@@ -108,6 +132,12 @@ signals:
 
 	void contentModified();
 
+	// The text has changed and has been scanned again. Sent once for a series of changes.
+	void scanChanged();
+
+	// The line given by errorLine() may have changed.
+	void errorLineChanged();
+
 protected:
 
 	bool event(QEvent *e) override;
@@ -116,6 +146,9 @@ protected:
 	void focusOutEvent(QFocusEvent *e) override;
 	void hideEvent(QHideEvent *e) override;
 	void mousePressEvent(QMouseEvent *e) override;
+	void mouseDoubleClickEvent(QMouseEvent *e) override;
+	void mouseMoveEvent(QMouseEvent *e) override;
+	bool viewportEvent(QEvent *e) override;
 	void contextMenuEvent(QContextMenuEvent *e) override;
 
 private slots:
@@ -130,11 +163,12 @@ private:
 	// Space above the first line, in pixels.
 	static constexpr int TOP_PADDING = 6;
 
-	// The gutter: the line numbers (margin 0, painted by paintEvent, with GUTTER_PADDING on both sides), a one-pixel
-	// line (margin 1), then TEXT_PADDING before the text.
+	// The gutter: the line numbers after GUTTER_PADDING, and the signs of the folds in FOLD_WIDTH (margin 0, painted by
+	// paintEvent), a one-pixel line (margin 1), then TEXT_PADDING before the text.
 	static constexpr int NUMBER_MARGIN = 0;
 	static constexpr int SEPARATOR_MARGIN = 1;
 	static constexpr int GUTTER_PADDING = 10;
+	static constexpr int FOLD_WIDTH = 18;
 	static constexpr int TEXT_PADDING = 8;
 
 	// Width of the line numbers' margin for the current number of lines.
@@ -161,7 +195,38 @@ private:
 	// Margin, caret, selection, brace and indicator colours from the active theme.
 	void applyTheme();
 	void setupApis();
-	void handleSmartIndent();
+
+	// The text of the document in UTF-8, valid until it is modified.
+	std::string_view documentText() const;
+
+	// Bring the folds up to date with the scan, and tell the outline.
+	void refreshScan();
+
+	void updateFoldLevels();
+
+	// The line of the gutter's fold sign under a point of the viewport, or -1.
+	int foldSignAt(const QPoint &pos);
+
+	// The block that a new line opens is closed, and the new line indented.
+	void insertNewLine();
+
+	// Align a line with its block when its first word closes or continues it (`end`, `else`, `]`…), and undo that if the
+	// word turns out to be another one (`endpoint`).
+	void alignTypedLine();
+
+	// The white space at the start of a line.
+	QString indentation(int line) const;
+
+	void setIndentation(int line, const QString &space);
+
+	// One step of indentation: a tab, or four spaces in a script that is indented with spaces.
+	QString indentationUnit(const QString &reference = QString()) const;
+
+	// `space` with `steps` more steps of indentation, or fewer if it is negative.
+	QString shifted(const QString &space, int steps) const;
+
+	// The indentation that suits a line, given that of the lines above it.
+	QString expectedIndentation(int line);
 
 	// Paint the whole-line error indicator without moving the caret or
 	// scrolling. Shared between the public showError(int) overload (which
@@ -183,6 +248,20 @@ private:
 	bool hasUserDefinition(const QString &word) const;
 
 	PhonLexer *m_lexer = nullptr;
+
+	// See scan(). It is computed when it is needed, and at the latest when the control returns to the event loop.
+	TokenScan m_scan;
+	bool m_scan_outdated = true;
+	bool m_levels_outdated = true;
+	QTimer *m_scan_timer = nullptr;
+
+	// The line whose fold sign is under the mouse, and whether the mouse is over the gutter.
+	int m_hovered_fold = -1;
+	bool m_gutter_hovered = false;
+
+	// The last line that alignTypedLine() has aligned, and its former indentation.
+	int m_aligned_line = -1;
+	QString m_former_indentation;
 
 	// QsciAPIs is owned by the lexer (parent pointer); we keep a non-owning
 	// handle so we can clear and repopulate it on each background parse.

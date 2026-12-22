@@ -556,8 +556,8 @@ void InspectorPanel::showFileForSelection()
 
 void InspectorPanel::onViewActivity()
 {
-	// Only views with something to show in the Selection tab: sound and annotation views, data tables.
-	if (!m_auto_file || !m_view || (!m_sound_view && !m_view->dataTableView()))
+	// Only views with something to show in the Selection tab: sound and annotation views, data tables, scripts.
+	if (!m_auto_file || !m_view || (!m_sound_view && !m_view->dataTableView() && !m_view->inspectorPage()))
 		return;
 	m_auto_file = false;
 	showPage(SelectionPage);
@@ -576,9 +576,13 @@ void InspectorPanel::setView(View *view)
 	QTableView *table = view ? view->dataTableView() : nullptr;
 
 	bool has_signal = !m_sound_view.isNull();
-	bool has_selection = has_signal || table;
+	// A page of the view itself (the outline of a script) takes the place of the selection, under its own name.
+	QWidget *view_page = view ? view->inspectorPage() : nullptr;
+	bool has_selection = has_signal || table || view_page;
 	// The Signal settings only concern a sound: not an annotation shown without one.
 	bool has_sound = has_signal && m_sound_view->hasSound();
+	m_tabs->setSegmentText(SelectionPage, view_page ? view->inspectorPageTitle() : tr("Selection"));
+	m_tabs->setSegmentVisible(SignalPage, !view_page);
 	m_tabs->setSegmentEnabled(SelectionPage, has_selection);
 	m_tabs->setSegmentEnabled(SignalPage, has_sound);
 	m_tabs->setSegmentToolTip(SignalPage, has_signal && !has_sound
@@ -587,11 +591,21 @@ void InspectorPanel::setView(View *view)
 		showPage(SelectionPage);
 
 	// A data table: the Selection tab summarizes its current column.
-	m_selection_stack->setCurrentIndex(table ? 1 : 0);
+	if (view_page)
+	{
+		// It stays in the stack until the view deletes it.
+		if (m_selection_stack->indexOf(view_page) < 0)
+			m_selection_stack->addWidget(view_page);
+		m_selection_stack->setCurrentWidget(view_page);
+	}
+	else
+	{
+		m_selection_stack->setCurrentIndex(table ? 1 : 0);
+	}
 	m_column_summary->setTable(table);
 	m_match_panel->setView(qobject_cast<ConcordanceView *>(view));
 
-	if (table)
+	if (table || view_page)
 	{
 		// Back to Selection if File was only shown for another document or for a picked file.
 		if (m_pages->currentIndex() == FilePage && (property("forcedFile").toBool() || m_auto_file))

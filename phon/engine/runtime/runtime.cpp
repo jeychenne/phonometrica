@@ -761,18 +761,79 @@ Variant Runtime::do_string(const String &code, const String &path)
 	                    m_state->interactive);
 }
 
+namespace {
+
+// Compiles a chunk without leaving anything in the session: what it declares `global` is kept here rather than in the
+// session's table. Everything else goes through the session's loader. Slots are never reused, so those that are
+// allocated here stay unused.
+class DryLoader final : public ModuleLoader
+{
+public:
+	explicit DryLoader(ModuleLoader &loader) : m_loader(loader) {}
+
+	LoadedModule *load(Symbol name, const std::string &from_dir, const std::vector<std::string> *extra_dirs) override
+	{
+		return m_loader.load(name, from_dir, extra_dirs);
+	}
+	int alloc_slot(Symbol name) override { return m_loader.alloc_slot(name); }
+
+	int find_global(Symbol name) override
+	{
+		auto it = m_globals.find(name.id);
+		return it != m_globals.end() ? it->second.slot : m_loader.find_global(name);
+	}
+	int declare_global(Symbol name, const std::string &) override
+	{
+		auto it = m_globals.find(name.id);
+		if (it != m_globals.end())
+			return it->second.slot;
+		int slot = m_loader.find_global(name);
+		bool is_const = slot >= 0 && m_loader.is_global_const(name);
+		if (slot < 0)
+			slot = m_loader.alloc_slot(name);
+		m_globals[name.id] = {slot, is_const};
+		return slot;
+	}
+	void set_global_const(Symbol name, bool is_const) override
+	{
+		auto it = m_globals.find(name.id);
+		if (it != m_globals.end())
+			it->second.is_const = is_const;
+	}
+	bool is_global_const(Symbol name) override
+	{
+		auto it = m_globals.find(name.id);
+		return it != m_globals.end() ? it->second.is_const : m_loader.is_global_const(name);
+	}
+
+private:
+	struct Global
+	{
+		int slot = -1;
+		bool is_const = false;
+	};
+
+	ModuleLoader &m_loader;
+	std::unordered_map<uint32_t, Global> m_globals;
+};
+
+} // namespace
+
 std::string Runtime::disassemble(const String &code)
 {
 	State &st = *m_state;
 	Source source =
 	    Source::from_string(std::string(code.data(), static_cast<size_t>(code.size())));
 	auto cm = std::make_unique<CompiledModule>();
+	// The chunk does not run: the names it declares must not reach the session, where they would resolve to null.
+	DryLoader loader(st.modules);
+	ModuleNamespace ns = st.shell;
 	CompileEnv env;
-	env.loader = &st.modules;
+	env.loader = &loader;
 	env.dir = "";
 	env.interactive = st.interactive;
 	env.debug = st.debug;
-	compile_source_parsed(std::move(source), st.shell, *cm, &env);
+	compile_source_parsed(std::move(source), ns, *cm, &env);
 	return phonometrica::disassemble(*cm->main);
 }
 

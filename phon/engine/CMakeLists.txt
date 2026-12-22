@@ -99,6 +99,7 @@ add_library(phon_engine STATIC
     compile/ast_printer.cpp
     compile/disassembler.cpp
     compile/lower.cpp
+    language/token_scan.cpp
     vm/opcode.cpp
     vm/function.cpp
     vm/isolate.cpp
@@ -178,6 +179,7 @@ add_executable(phon_unit_tests
     test/unit/test_generic_array.cpp
     test/unit/test_grapheme_conformance.cpp
     test/unit/test_scanner.cpp
+    test/unit/test_token_scan.cpp
     test/unit/test_ast.cpp
     test/unit/test_parser.cpp
     test/unit/test_golden_ast.cpp
@@ -203,6 +205,8 @@ target_compile_definitions(phon_unit_tests PRIVATE
 # Path to the .phon acceptance scripts (test/scripts).
 target_compile_definitions(phon_unit_tests PRIVATE
     PHON_SCRIPTS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/test/scripts")
+# The repository, for the scripts that the editor's token scan is checked against.
+target_compile_definitions(phon_unit_tests PRIVATE PHON_REPOSITORY_DIR="${CMAKE_SOURCE_DIR}")
 
 add_test(NAME unit COMMAND phon_unit_tests)
 

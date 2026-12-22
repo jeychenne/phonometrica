@@ -80,6 +80,13 @@ public:
 	// column. Null for other views.
 	virtual QTableView *dataTableView() const { return nullptr; }
 
+	// The page that the inspector shows for this view in place of the selection (the outline of a script). It belongs to
+	// the view. Null for other views.
+	virtual QWidget *inspectorPage() { return nullptr; }
+
+	// The label of the inspector's tab with this page.
+	virtual QString inspectorPageTitle() const { return {}; }
+
 	// Whether this view supports find (and find & replace).
 	virtual bool supportsFind() const { return false; }
 

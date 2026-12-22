@@ -22,6 +22,8 @@ It consists of three tabs:
    * - **Signal**
      - The settings of the spectrogram and of the pitch, formant and intensity analyses
 
+In a script, the first tab is called **Outline**. It lists the functions and the classes of the script (see :ref:`script-outline`).
+
 The inspector displays the most relevant tab automatically: **File** when you click a file in the file manager, and **Selection** when you
 return to an annotation, a sound or a table. You can also choose a tab yourself at any time.
 

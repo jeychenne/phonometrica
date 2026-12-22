@@ -15,81 +15,119 @@
  *                                                                                                                     *
  * Created: 22/03/2026                                                                                                 *
  *                                                                                                                     *
- * Purpose: see header.                                                                                                *
+ * Purpose: Syntax colours of the script editor, taken from the token scan of the script (see token_scan.hpp).         *
  *                                                                                                                     *
  ***********************************************************************************************************************/
 
-#include <QFont>
+#include <algorithm>
+#include <phon/engine/object/class.hpp>
 #include <phon/gui/phon_lexer.hpp>
 #include <phon/gui/theme/theme.hpp>
 
 namespace phonometrica {
 
-PhonLexer::PhonLexer(QObject *parent) :
-	QsciLexerPython(parent)
+PhonLexer::PhonLexer(Source source, QObject *parent) :
+	QsciLexerCustom(parent), m_source(std::move(source))
 {
 	applyTheme();
 
-	// Note: fonts are set by ScriptEditor::setupEditor() after the lexer is
-	// attached, because the editor font must be applied to ALL styles and
-	// the lexer's built-in per-style fonts would otherwise override it.
+	// Note: fonts are set by ScriptEditor::setupEditor() after the lexer is attached.
+}
+
+QString PhonLexer::description(int style) const
+{
+	switch (style)
+	{
+		case Default:       return tr("Default");
+		case Comment:       return tr("Comment");
+		case Section:       return tr("Section title");
+		case Keyword:       return tr("Keyword");
+		case Identifier:    return tr("Name");
+		case Number:        return tr("Number");
+		case String:        return tr("String");
+		case Escape:        return tr("Escape sequence");
+		case Interpolation: return tr("Braces of an expression in a string");
+		case Operator:      return tr("Operator");
+		case Type:          return tr("Class");
+		default:            return {};
+	}
 }
 
 void PhonLexer::applyTheme()
 {
-	// Every style first gets the plain text colour on the editor background; then the highlighted ones.
 	const QColor text = Theme::color(ThemeRole::Text);
 	const QColor paper = Theme::color(ThemeRole::Surface);
 	setDefaultColor(text);
 	setDefaultPaper(paper);
-	for (int style = 0; style < 128; style++)
+	for (int style = 0; style < StyleCount; style++)
 	{
 		setColor(text, style);
 		setPaper(paper, style);
 	}
 
 	setColor(Theme::color(ThemeRole::SyntaxKeyword), Keyword);
-	setColor(Theme::color(ThemeRole::SyntaxType), HighlightedIdentifier);
-	setColor(Theme::color(ThemeRole::SyntaxString), DoubleQuotedString);
-	setColor(Theme::color(ThemeRole::SyntaxString), SingleQuotedString);
-	setColor(Theme::color(ThemeRole::SyntaxString), UnclosedString);
+	setColor(Theme::color(ThemeRole::SyntaxType), Type);
+	setColor(Theme::color(ThemeRole::SyntaxString), String);
+	setColor(Theme::color(ThemeRole::SyntaxNumber), Escape);
+	setColor(Theme::color(ThemeRole::SyntaxKeyword), Interpolation);
 	setColor(Theme::color(ThemeRole::SyntaxNumber), Number);
 	setColor(Theme::color(ThemeRole::SyntaxComment), Comment);
-	setColor(Theme::color(ThemeRole::SyntaxComment), CommentBlock);
+	setColor(Theme::color(ThemeRole::SyntaxComment), Section);
 }
 
-const char *PhonLexer::keywords(int set) const
+bool PhonLexer::setDeclaredClasses(const TokenScan &scan)
 {
-	// Set 1 mirrors the engine's reserved words exactly. The authoritative list is the
-	// Lexeme range FIRST_KEYWORD..LAST_KEYWORD in phon/engine/compile/token.hpp, spelled
-	// by lexeme_name() in token.cpp; the scanner builds its keyword table from that same
-	// range, so any word added there must be added here (and to the docs' Pygments lexer
-	// in docs/phon_lexer/phon/lexer.py, which carries the same list).
-	if (set == 1)
-	{
-		return "and as break cast catch class const continue debug div do else elsif end false field finally for "
-		       "function global if import in is local method mod not null option or ref repeat return spawn step "
-		       "then this throw to true try until var while";
-	}
+	std::unordered_set<std::string> names;
+	for (const auto &item : scan.outline)
+		if (item.kind == OutlineKind::Class)
+			names.insert(item.name);
+	if (names == m_declared)
+		return false;
+	m_declared = std::move(names);
+	return true;
+}
 
-	// Set 2 is HighlightedIdentifier: type names, i.e. anything usable after `is`/`as` or
-	// in a type annotation, plus the `phon` global table. Builtin engine classes come from
-	// runtime/bootstrap.cpp and the register_*_class hooks; the application classes from
-	// application/project.cpp. Purely internal classes (NativeEnv, Upvalue) are omitted,
-	// as is Counter, which only exists in the engine's REPL example.
-	if (set == 2)
-	{
-		return "Array Boolean Class Error File Float Function Integer List Match Null Number Object Real Regex Set "
-		       "String Symbol Table "
-		       "Channel Thread "
-		       "Analysis Annotation Bookmark Concordance Dataset DataTable Directory Document Element Note Query "
-		       "Script Sound Spectrum TimeStamp "
-		       "FormantQuery IntensityQuery PitchQuery SpectralMomentsQuery VoiceQualityQuery "
-		       "Model PriorSpec "
-		       "phon";
-	}
+bool PhonLexer::isType(std::string_view name)
+{
+	// The `phon` table is a module of the application, and is coloured like its classes.
+	std::string key(name);
+	if (key == "phon" || m_declared.count(key))
+		return true;
+	// Classes begin with a capital letter, so other names are not looked up.
+	if (key.empty() || key[0] < 'A' || key[0] > 'Z')
+		return false;
+	auto [it, inserted] = m_known.try_emplace(std::move(key), false);
+	if (inserted)
+		it->second = find_class(it->first.c_str()) != nullptr;
+	return it->second;
+}
 
-	return nullptr;
+void PhonLexer::styleText(int start, int end)
+{
+	std::string_view text;
+	const TokenScan &scan = m_source(text);
+	end = std::min(end, (int) text.size());
+	if (start >= end)
+		return;
+
+	auto token = std::partition_point(scan.tokens.begin(), scan.tokens.end(),
+	                                  [start](const ScanToken &t) { return t.pos + t.length <= start; });
+	startStyling(start);
+	int pos = start;
+	for (; token != scan.tokens.end() && token->pos < end; ++token)
+	{
+		int from = std::max(pos, (int) token->pos);
+		int to = std::min(end, (int) (token->pos + token->length));
+		if (from > pos)
+			setStyling(from - pos, Default);
+		int style = static_cast<int>(token->style);
+		if (token->style == ScanStyle::Identifier && isType(text.substr(size_t(token->pos), size_t(token->length))))
+			style = Type;
+		setStyling(to - from, style);
+		pos = to;
+	}
+	if (pos < end)
+		setStyling(end - pos, Default);
 }
 
 } // namespace phonometrica

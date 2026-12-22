@@ -50,6 +50,10 @@ public:
 
 	void setSegmentEnabled(int index, bool enabled);
 
+	void setSegmentText(int index, const QString &text);
+
+	void setSegmentVisible(int index, bool visible);
+
 	// The tooltip of a segment (for instance, why it is disabled).
 	void setSegmentToolTip(int index, const QString &tooltip);
 
