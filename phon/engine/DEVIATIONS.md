@@ -2840,6 +2840,9 @@ internally, wins). Three app-parity changes so the app's call sites compile unch
    `f(x, unit = 3)` with `unit as String = "ms"` ran. The option prologue now emits `CHKOPT` after
    the default: the value, given or defaulted, must be of the declared type (or a subtype) or null,
    as for a typed field; error *option 'unit' expects String, not Integer*. Test in `test_class.cpp`.
+   The type is resolved by `type_ref`, like that of any parameter (2026-12-22, F4 of the external audit). It was
+   evaluated as an expression, so a parameter named like the type (`f(String, u as String = "ms")`) or a variable used
+   as a type switched the check off. A name that is not a type is now a compile error.
 
 ## References after the external audit (2026-12-21)
 

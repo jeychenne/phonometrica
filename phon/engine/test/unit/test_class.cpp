@@ -364,3 +364,43 @@ TEST_CASE("options: a typed option is checked, given or defaulted; null is allow
 	CHECK(runtime_error_contains("class A\nend\nclass B\nend\nfunction f(x, a as A = null)\n return 0\nend\nf(1, a = B())",
 	                             "option 'a' expects A, not B"));
 }
+
+TEST_CASE("options: the type of an option is a type, whatever the names of the parameters and variables")
+{
+	// A parameter with the name of the type does not hide it.
+	CHECK(runtime_error_contains("function f(String, u as String = \"ms\")\n return u\nend\nf(1, u = 2)",
+	                             "option 'u' expects String, not Integer"));
+	CHECK(runtime_error_contains("class Seg\nend\nfunction f(Seg, s as Seg = null)\n return s\nend\nf(1, s = 2)",
+	                             "option 's' expects Seg, not Integer"));
+	CHECK(runtime_error_contains("function f(String, u as String = String)\n return u\nend\nf(1)",
+	                             "option 'u' expects String, not Integer"));
+	// A nested function, where the type has the name of a captured variable.
+	CHECK(runtime_error_contains("function o(String)\n var g = function(x, u as String = \"ms\") return u end\n"
+	                             " return g(String, u = 2)\nend\no(1)",
+	                             "option 'u' expects String, not Integer"));
+	Runtime rt;
+	const char *ok = "class Seg\nend\nclass Cons is Seg\nend\n"
+	                 "function f(Seg, String, s as Seg = null, u as String = \"ms\", v as Object = 1)\n"
+	                 " return [Seg, String, s is Cons, u, v]\nend\n"
+	                 "f(1, 2) == [1, 2, false, \"ms\", 1]"
+	                 " and f(1, 2, s = Cons(), u = \"s\", v = \"x\") == [1, 2, true, \"s\", \"x\"]";
+	CHECK(rt.do_string(ok).value().as_bool());
+
+	// Anything else than a type is an error, even if the function is not called or the default is null.
+	auto rejects = [](const char *code, const char *type) {
+		Runtime r;
+		try
+		{
+			r.do_string(code);
+		}
+		catch (const std::exception &e)
+		{
+			return std::string(e.what()).find(std::string("unknown type '") + type + "'") != std::string::npos;
+		}
+		return false;
+	};
+	CHECK(rejects("var Bad = 1\nfunction f(x, u as Bad = 1)\n return u\nend", "Bad"));
+	CHECK(rejects("var Bad = 1\nfunction f(x, u as Bad = null)\n return u\nend", "Bad"));
+	CHECK(rejects("function f(x, u as u = 2)\n return u\nend", "u"));
+	CHECK(rejects("local function f(x, u as Strng = null)\n return u\nend", "Strng"));
+}

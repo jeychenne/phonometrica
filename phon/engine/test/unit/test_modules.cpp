@@ -341,6 +341,35 @@ TEST_CASE("modules: defaults of a base in ANOTHER module resolve in that base's 
 	CHECK(rt.do_string(code).to<String>() == String("geo/1/big/100"));
 }
 
+TEST_CASE("modules: an option can have the type of an imported class")
+{
+	auto run = [](const std::string &code) {
+		Runtime rt;
+		rt.add_import_path(String(MODDIR.c_str()));
+		try
+		{
+			Variant r = rt.do_string(code.c_str());
+			return std::string(r.value().is_true() ? "true" : "other");
+		}
+		catch (const RuntimeError &e)
+		{
+			return std::string(e.message.data(), static_cast<size_t>(e.message.size()));
+		}
+		catch (const std::exception &e)
+		{
+			return std::string(e.what());
+		}
+	};
+	const std::string qualified = "import geometry\nfunction f(geometry, p as geometry.Point = null)\n return p\nend\n";
+	const std::string bare = "import geometry for Point\nfunction f(Point, p as Point = null)\n return p\nend\n";
+	CHECK(run(qualified + "f(1) == null and f(1, p = origin()) is geometry.Point") == "true");
+	CHECK(run(bare + "f(1) == null and f(1, p = origin()) is Point") == "true");
+	CHECK(run(qualified + "f(1, p = 2)").find("option 'p' expects Point, not Integer") != std::string::npos);
+	CHECK(run(bare + "f(1, p = 2)").find("option 'p' expects Point, not Integer") != std::string::npos);
+	CHECK(run("import geometry\nfunction f(x, p as geometry.Nope = null)\n return p\nend")
+	          .find("has no public class 'Nope'") != std::string::npos);
+}
+
 TEST_CASE("modules: `for *` brings an imported class into scope for `is`")
 {
 	Runtime rt;

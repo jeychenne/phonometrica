@@ -2028,12 +2028,17 @@ void Lowerer::emit_option_prologue(AstList &params)
 		// A typed option is checked like a typed field, whether the caller gave it or the
 		// default supplied it: a value of the declared type (or of a subtype), or null.
 		// Options do not dispatch, so nothing else would check them.
-		if (param->type && !(param->type->is<Variable>() &&
-		                     param->type->as<Variable>()->name == intern("Object")))
+		// The type is resolved as that of any parameter, not as an expression: a parameter
+		// or a variable of the same name does not hide it.
+		TypeRef t = type_ref(param->type.get());
+		if (t.kind != TypeRef::Concrete || t.value != CID_OBJECT)
 		{
 			int save = fs->free_reg;
 			int treg = reg_alloc(param);
-			expr_to(param->type.get(), treg);
+			if (t.kind == TypeRef::Concrete)
+				emit_ABx(Opcode::LOADK, treg, static_cast<uint32_t>(k_class(get_class(t.value))), ln(param));
+			else
+				emit_ABx(Opcode::GETMODULE, treg, t.value, ln(param));
 			int k = static_cast<int>(fs->proto.option_names.size()) - 1;
 			if (k > 255)
 				error(param, "[Compile error] too many options");

@@ -190,6 +190,12 @@ local function shadowed(String, x as String)
 	return x
 end
 expect(function() shadowed(1, 2) end, "expects String, not Integer", "shadowed")
+local function shadowed_option(String, Measure, u as String = "ms", m as Measure = null)
+	return u
+end
+expect(function() shadowed_option(1, 2, u = 3) end, "option 'u' expects String, not Integer", "shadowed option")
+expect(function() shadowed_option(1, 2, m = 3) end, "option 'm' expects Measure, not Integer", "shadowed option")
+assert(shadowed_option(1, 2, m = Fine(3)) == "ms", "shadowed option")
 
 # Called by the engine, and in threads, where the variables of the module are out of reach.
 var words = ["bb", "a"]
@@ -198,6 +204,9 @@ assert(parallel_map([Fine(3), Measure(4)], function(x as Measure) return x.f1 en
 expect(function() parallel_map([1], function(x as Measure) return 1 end) end, "expects Measure, not Integer", "thread")
 expect(function() parallel_map([1], function(x) return (function(y as Measure) return 1 end)(x) end) end,
 	"expects Measure, not Integer", "nested, in a thread")
+
+expect(function() parallel_map([1], x -> shadowed_option(1, 2, m = x)) end, "expects Measure, not Integer",
+	"option, in a thread")
 
 # --- range of Integer -------------------------------------------------------------
 
