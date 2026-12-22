@@ -128,6 +128,10 @@ import test_posterior_density
 # functions that need others (fix batch 23b).
 import test_posterior_storage
 
+# The correction of Bayesian GAMs by weighted draws: offsets at odds with the
+# counts, and the warning when too few draws count.
+import test_gam_correction
+
 # Post hoc tables and predictions of Bayesian fits: pd, credible
 # intervals, no adjustment in the printed tables; the offset in predict()
 # (audit A7-F2, F3).

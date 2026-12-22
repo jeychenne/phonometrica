@@ -291,6 +291,14 @@ test with 83 binary observations and three smooths, it changed the posterior sta
 within 5% of those of Stan. As a result, the credible intervals may be asymmetric. Post-hoc tests and predictions use the normal
 approximation, adjusted to the corrected means and standard deviations.
 
+If the posterior is too far from the approximation, the correction rests on a small number of values. A warning is displayed if their
+effective sample size is below 1,000, and the correction is not applied at all if it is below 10. This happens in particular if a small
+binary sample has to support several smooths with a wide prior on their standard deviations. The estimates and the intervals are then
+unreliable: simplify the model, choose a narrower prior, or confirm the results :ref:`with Stan <stat-verification-with-stan>`. The same
+rule applies to binomial and Poisson models without random effects, in particular if the data are separated. Another warning is
+displayed if the approximation is much wider than the posterior, which can happen when an offset is not on the scale of the link, such
+as a duration instead of its logarithm in a model of counts: the intervals of the curves and predictions are then less accurate.
+
 .. _binomial-gam-priors:
 
 Default priors of binomial GAMs

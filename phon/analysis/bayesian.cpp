@@ -454,7 +454,7 @@ static void legacy_adjust(Model &model, const PriorSpec &priors)
 				for (intptr_t i = 0; i < n; i++)
 				{
 					double mu_i = linkinv_fn(eta[i]);
-					loglik_matrix[i * S + s] = pointwise_loglik(ym[i], mu_i, model);
+					loglik_matrix[i * S + s] = pointwise_loglik_at(ym[i], eta[i], mu_i, model);
 				}
 			}
 
@@ -1335,6 +1335,31 @@ void bayesian_adjust(Model &model, const PriorSpec &priors)
 				ess = draw(m, A);
 				adapted = true;
 			}
+			// Diagnostic (PHON_DIAG_HYPER, as for the GAMs in regression.cpp).
+			if (const char *diag = std::getenv("PHON_DIAG_HYPER"); diag && diag[0] && diag[0] != '0')
+				std::fprintf(stderr, "[PHON_DIAG_HYPER] weighted draws: effective sample size %.1f of %ld%s\n", ess, (long) T,
+				             adapted ? " (adapted)" : "");
+			// Too few draws that count (separated data with many predictors,
+			// and a wide prior): say so. Against Stan on six separated models
+			// with 8 or 15 predictors, the SDs of the draws are within 2 % (one
+			// at 5 %) from an effective size of 1100 on, and up to 15 % off
+			// with the bounds 0.2 to 0.3 SD off at 44; at 1, the bounds are 2 to
+			// 3 SDs off and the normal approximation, which is then kept, is
+			// all there is (2026-12-22).
+			if (ess < RELIABLE_DRAWS_ESS)
+			{
+				const bool dropped = ess < USABLE_DRAWS_ESS;
+				String warn = String::format(
+					"The posterior of the coefficients is far from normal, and the weighted draws that give its standard "
+					"deviations and credible intervals are too few (effective sample size %.0f of %ld)%s: these are "
+					"unreliable. This happens when there are few observations for the number of predictors, in "
+					"particular if the data are separated. Remove predictors, set a narrower prior on the coefficients, or "
+					"confirm the results with Stan (Export to R).",
+					ess, (long) T, dropped ? ", so that a normal approximation was used instead" : "");
+				if (!model.fit_warning.empty()) model.fit_warning.append(String("\n"));
+				model.fit_warning.append(warn);
+				if (dropped) ess = 0.0;
+			}
 			if (ess > 0.0)
 			{
 				W = W.cwiseMin(std::sqrt((double) T) / (double) T);
@@ -1445,7 +1470,7 @@ void bayesian_adjust(Model &model, const PriorSpec &priors)
 				ColVector<double> eta = Xm * beta_s;
 				if (off.size() == n) eta += off;
 				const ColVector<double> mu = fam.linkinv(eta);
-				for (intptr_t i = 0; i < n; i++) loglik[(size_t) i * S + s] = pointwise_loglik(ym[i], mu[i], model);
+				for (intptr_t i = 0; i < n; i++) loglik[(size_t) i * S + s] = pointwise_loglik_at(ym[i], eta[i], mu[i], model);
 			}
 			compute_waic_from_loglik(model, loglik, n, S);
 			compute_loo_from_loglik(model, loglik, n, S);

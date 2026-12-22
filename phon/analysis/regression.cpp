@@ -3023,6 +3023,25 @@ static void hyper_integrate(Model &model, const HyperEval &eval, const HyperMode
 	// test/statistics/bayesian/test_gam.phon, M_K). A proposal with heavier
 	// tails (multivariate t) and radii stratified over the candidates were
 	// tried and did no better.
+	//
+	// Too few candidates that count. The second pass does not always help: on
+	// 40 to 60 binary observations with three to five smooths and a wide prior
+	// on their standard deviations, the effective sample size stays between
+	// 10 and 600 of 80 000 to 256 000. Against Stan on nine such models
+	// (2026-12-22; root mean square error of the means of the coefficients, then of the
+	// hyperparameters, in posterior SDs, without and with the correction):
+	//   effective size   10        174       371       405       558       1602      4178
+	//   coefficients   2.67 0.81 0.68 0.33 0.60 0.27 1.60 0.50 1.42 0.43 0.26 0.02 0.39 0.14
+	//   hyperpar.      0.21 1.23 0.24 0.60 0.31 0.58 0.18 0.90 0.20 0.68 0.09 0.06 0.21 0.21
+	// The correction always brings the coefficients closer, although not close
+	// enough below 1000 (their SDs are off by up to a factor of 2); that of
+	// the hyperparameters, which gives each component the weight of its few
+	// candidates, is then worse than none. Below RELIABLE_DRAWS_ESS (1000), the
+	// hyperparameters keep the weights of the components and the fit carries a
+	// warning; below USABLE_DRAWS_ESS (10), a handful of candidates says nothing
+	// (rounding noise in the weights of counts near 1e14 gives 1 or 2) and the
+	// correction is dropped altogether. The Pareto k of the weights is not
+	// the criterion: it is 0.7 to 0.9 for models whose correction is accurate.
 	VectorXd post_mean = mix_mean;
 	MatrixXd post_var = mix_var;
 	MatrixXd cand_beta;                  // T × p
@@ -3045,7 +3064,10 @@ static void hyper_integrate(Model &model, const HyperEval &eval, const HyperMode
 			if (has_off) eta += off;
 			VectorXd mu = fam.linkinv(eta);
 			double ll = 0;
-			for (intptr_t i = 0; i < n; i++) ll += pointwise_loglik(y[i], mu[i], model.family, pts[k].disp);
+			// Binomial: from η, as the fit computes it (Family::loglik_eta): the
+			// log-likelihood of a mean kept above 1e-10 is flat in η beyond −23.
+			if (fam.loglik_eta) ll = fam.loglik_eta(y, eta);
+			else for (intptr_t i = 0; i < n; i++) ll += pointwise_loglik(y[i], mu[i], model.family, pts[k].disp);
 			return ll + beta_prior(phis[k], b);
 		};
 
@@ -3113,6 +3135,72 @@ static void hyper_integrate(Model &model, const HyperEval &eval, const HyperMode
 			double budget = std::min({1e9 / cost, LARGEST_PASS, 3e7 / (double) p});
 			if (budget > 1.5 * FIRST_PASS) ok = draw(budget);
 		}
+		if (ok && cand_ess < RELIABLE_DRAWS_ESS)
+		{
+			const bool dropped = cand_ess < USABLE_DRAWS_ESS;
+			String warn = String::format(
+				"The posterior of the coefficients is far from normal, and its correction by importance sampling rests on "
+				"too few draws (effective sample size %.0f of %ld)%s: the estimates and the credible intervals are "
+				"unreliable. This happens when few observations, binary ones in particular, have to support several "
+				"smooths. Reduce the number of smooths or their k, set a narrower prior on their standard deviations "
+				"(variance components), or confirm the results with Stan (Export to R).",
+				cand_ess, (long) cand_w.size(), dropped ? ", so that it was not applied" : "");
+			if (!model.fit_warning.empty()) model.fit_warning.append(String("\n"));
+			model.fit_warning.append(warn);
+			if (dropped) ok = false;
+		}
+		// A mixture that is no reference. The mode of a component can lie where
+		// the likelihood has next to no curvature (a negative binomial model
+		// whose offset is at odds with the counts: a log-likelihood made of
+		// straight lines, with their kinks away from the mode), and its Laplace
+		// approximation is then arbitrarily wide: SDs of 1e7, with a weight to match, for
+		// coefficients near 1. The candidates of such a component have no
+		// weight, but the control variates below start from the moments of the
+		// mixture, and cannot come back from there. When the weighted
+		// candidates are enough and one of their SDs is less than half that of the
+		// mixture, the components take the weights that their candidates give
+		// them, here and in the posterior that is stored, before the correction.
+		if (ok && cand_ess >= RELIABLE_DRAWS_ESS)
+		{
+			const VectorXd m = cand_beta.transpose() * cand_w;
+			const VectorXd v = (cand_beta.rowwise() - m.transpose()).cwiseAbs2().transpose() * cand_w;
+			bool too_wide = false;
+			for (intptr_t j = 0; j < p; j++) too_wide = too_wide || v[j] < 0.25 * mix_var(j, j);
+			if (too_wide)
+			{
+				std::vector<double> share((size_t) N, 0.0);
+				std::vector<intptr_t> count((size_t) N, 0);
+				for (intptr_t t = 0; t < cand_w.size(); t++)
+				{
+					share[(size_t) cand_comp[(size_t) t]] += cand_w[t];
+					count[(size_t) cand_comp[(size_t) t]]++;
+				}
+				for (intptr_t t = 0; t < cand_w.size(); t++)
+				{
+					const size_t k = (size_t) cand_comp[(size_t) t];
+					cand_base[t] = share[k] / (double) count[k];
+				}
+				cand_base /= cand_base.sum();
+				w = share;
+				mix_mean.setZero();
+				for (intptr_t k = 0; k < N; k++) if (w[(size_t) k] > 0) mix_mean += w[(size_t) k] * means[(size_t) k];
+				mix_var.setZero();
+				for (intptr_t k = 0; k < N; k++)
+				{
+					if (!(w[(size_t) k] > 0)) continue;
+					const VectorXd diff = means[(size_t) k] - mix_mean;
+					mix_var += w[(size_t) k] * (pts[(size_t) k].covariance() + diff * diff.transpose());
+				}
+				post_mean = mix_mean;
+				post_var = mix_var;
+				if (!model.fit_warning.empty()) model.fit_warning.append(String("\n"));
+				model.fit_warning.append(String(
+					"The normal approximation of the coefficients is much wider than their posterior, which comes from "
+					"weighted draws instead: the intervals of the curves and of the predictions are less accurate than "
+					"usual. This can happen when an offset is at odds with the response: check its scale (that of the "
+					"link)."));
+			}
+		}
 		if (ok)
 		{
 			VectorXd mean_W = cand_beta.transpose() * cand_w;
@@ -3152,9 +3240,9 @@ static void hyper_integrate(Model &model, const HyperEval &eval, const HyperMode
 	}
 
 	// Weights of the components for the hyperparameters: corrected ones if
-	// there are candidates.
+	// there are enough candidates that count (see "Too few candidates that count").
 	std::vector<double> w_hyper = w;
-	if (cand_w.size() > 0)
+	if (cand_w.size() > 0 && cand_ess >= RELIABLE_DRAWS_ESS)
 	{
 		std::fill(w_hyper.begin(), w_hyper.end(), 0.0);
 		for (intptr_t t = 0; t < cand_w.size(); t++) w_hyper[(size_t) cand_comp[(size_t) t]] += cand_w[t];
@@ -3559,7 +3647,7 @@ static void hyper_integrate(Model &model, const HyperEval &eval, const HyperMode
 			if (has_off) eta += off;
 			VectorXd mu = fam.linkinv(eta);
 			for (intptr_t i = 0; i < n; i++)
-				loglik_matrix[(size_t) i * S + s] = pointwise_loglik(y[i], mu[i], model.family, pts[k].disp);
+				loglik_matrix[(size_t) i * S + s] = pointwise_loglik_at(y[i], eta[i], mu[i], model.family, pts[k].disp);
 		};
 		bool ok = true;
 		int s = 0;
@@ -6519,8 +6607,10 @@ static Model penalized_glm_core(const Array<double> &y, const Array<double> &X,
 			// previous β while the penalized deviance is non-finite or rises.
 			VectorXd eta_new, mu_new;
 			double dev_new = 0, pdev_new = 0;
+			bool too_long = false;   // negative binomial: left to Newton's method below
 			for (int half = 0; half < 30; half++)
 			{
+				if (F.name == "negbin" && have_beta && f.iter > 0 && half == 10) { too_long = true; break; }
 				eta_new = Xm * beta_new;
 				mu_new = F.linkinv(full_eta(eta_new));
 				dev_new = -2.0 * F.loglik_at(ym, full_eta(eta_new), mu_new);
@@ -6530,6 +6620,7 @@ static Model penalized_glm_core(const Array<double> &y, const Array<double> &X,
 				if (!bad || !have_beta) break;
 				beta_new = 0.5 * (beta_new + f.beta);
 			}
+			if (too_long) break;
 			if (!std::isfinite(pdev_new)) return f;   // diverged: score stays +inf
 
 			f.beta = beta_new;
@@ -6551,6 +6642,69 @@ static Model penalized_glm_core(const Array<double> &y, const Array<double> &X,
 			{
 				f.converged = true;
 				break;
+			}
+		}
+
+		// Negative binomial: is this the mode? The step above uses the
+		// expected information, which vanishes for a count above 0 whose mean
+		// is far below 1 (a row at odds with the offset) while its score is
+		// about y: the step is then many orders of magnitude too long, 30
+		// halvings do not bring it back, and the deviance stops changing far
+		// from the mode, where the curvature can be nil in some direction
+		// (posterior SDs of 1e7 for coefficients near 1). The log-likelihood
+		// is concave in η, so Newton's method on the observed information,
+		// with a line search that ends on a decrease in proportion to the
+		// slope, reaches the mode from anywhere. It is not used where the
+		// iteration above has converged, that is, if the Newton decrement
+		// (twice the gain the quadratic model expects) is negligible.
+		if (F.name == "negbin")
+		{
+			constexpr double DECREMENT_START = 1e-5, DECREMENT_END = 1e-11;
+			constexpr int NEWTON_MAX_ITER = 200, NEWTON_MAX_HALVINGS = 100;
+			double pdev = -2.0 * f.ll + pen.quad(ll_lambda, f.beta) + (pr ? pr->quad(f.beta) : 0.0);
+			for (int it = 0; it < NEWTON_MAX_ITER; it++)
+			{
+				eta_derivs(F, ym, f.mu, full_eta(f.eta), dv);
+				// The step solves H d = g, g the gradient of the penalized
+				// log-likelihood. (Not as least squares on a working response: its
+				// entries d1/w reach 1e30 and more here.)
+				VectorXd g = Xm.transpose() * dv.d1;
+				for (size_t m = 0; m < pen.penalties.size(); m++)
+				{
+					auto &pm = pen.penalties[m];
+					g.segment(pm.col_start, pm.col_count) -=
+						std::pow(10.0, ll_lambda[m]) * (pm.E.transpose() * (pm.E * f.beta.segment(pm.col_start, pm.col_count)));
+				}
+				if (pr) pr->fp.for_each_term([&](intptr_t k, intptr_t l, double v) { g[k] -= v * f.beta[l]; },
+				                             [&](intptr_t k, double v) { g[k] += v; });
+				MatrixXd Rw;
+				design_qr(VectorXd(dv.w_obs.cwiseMax(0.0).cwiseSqrt()), nullptr, Rw, nullptr);
+				HouseholderQR<MatrixXd> qr;
+				if (!stacked_qr(Rw, pen, ll_lambda, qr, nullptr, nullptr, pr)) break;
+				const MatrixXd Rh = qr.matrixQR().topRows(p).triangularView<Upper>();
+				const VectorXd half = Rh.triangularView<Upper>().transpose().solve(g);
+				const VectorXd d = Rh.triangularView<Upper>().solve(half);
+				if (!d.allFinite()) break;
+				const double dec = half.squaredNorm();
+				if (!(dec > (it == 0 ? DECREMENT_START : DECREMENT_END))) break;
+				bool moved = false;
+				double alpha = 1.0;
+				for (int h = 0; h < NEWTON_MAX_HALVINGS && !moved; h++, alpha *= 0.5)
+				{
+					const VectorXd b = f.beta + alpha * d;
+					const VectorXd e = Xm * b, m = F.linkinv(full_eta(e));
+					const double dev = -2.0 * F.loglik_at(ym, full_eta(e), m);
+					const double pd = dev + pen.quad(ll_lambda, b) + (pr ? pr->quad(b) : 0.0);
+					if (!std::isfinite(pd) || pd > pdev - 2e-4 * alpha * dec) continue;
+					f.beta = b;
+					f.eta = e;
+					f.mu = m;
+					f.ll = -0.5 * dev;
+					pdev = pd;
+					moved = true;
+				}
+				if (!moved) break;   // rounding: no decrease left
+				f.converged = true;
 			}
 		}
 

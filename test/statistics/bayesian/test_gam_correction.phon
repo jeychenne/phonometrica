@@ -1,0 +1,195 @@
+# =====================================================================
+# test_gam_correction.phon — the correction of Bayesian GAMs by weighted draws
+# =====================================================================
+# The posterior of the coefficients of a non-Gaussian GAM is corrected by
+# importance sampling (hyper_integrate in phon/analysis/regression.cpp).
+# Checked here, against reference_gam_correction.json (Stan, glm, glmmTMB):
+#
+#   * Poisson models whose offset is at odds with the counts. The
+#     log-likelihood used to put a floor of 1e-10 on the mean, which a row
+#     with a count above 0 reached: the weights of the correction were
+#     meaningless (2 to 140 effective draws of 17 000), the posterior SDs were
+#     halved, without a warning, and frequentist models converged to
+#     another point than the maximum. offset05 has no such row, offset_ms has
+#     a duration in ms as an offset instead of its logarithm, binary_offset a
+#     binary response;
+#   * the warning of a correction that rests on too few draws: 60 binary
+#     observations with five smooths and a wide prior on their SDs. The
+#     coefficients are corrected all the same (closer to Stan than without the
+#     correction, but not close), the SDs of the smooths are not;
+#   * a correction that a handful of draws would make (counts near 1e14, whose
+#     log-likelihoods differ by less than their rounding error) is not applied;
+#   * the same for the draws of a binomial model without smooths (separated
+#     data, 15 predictors).
+#   * negative binomial models with such offsets. Counts above 0 with a mean far
+#     below 1 have next to no expected information, and the iterations stopped
+#     away from the mode: posterior SDs of 1e7 in GAMs, without a warning. In
+#     models without smooths, the linear predictor was kept below 30, and the fit
+#     was that of another likelihood. durations_ms has a duration in ms as an
+#     offset, durations_log its logarithm.
+# The ordinary models of test_gam.phon must not have the warning (checked there).
+# =====================================================================
+
+import stat_assert
+
+var refs = load_reference(resolve_sibling("reference_gam_correction.json"))
+var TOO_FEW = "too few"
+var TOO_WIDE = "much wider than their posterior"
+# 5% on the SDs, but for durations_ms (a fit that carries a warning), whose posterior has heavy
+# tails that the weighted draws miss in part: the SD of the intercept is 10% low (1.65 for 1.84).
+var SD_TOL = {"offset05": 0.05, "offset06": 0.05, "offset10": 0.05, "offset_ms": 0.05, "binary_offset": 0.05, "negbin_offset": 0.05, "durations_log": 0.05, "durations_ms": 0.15}
+
+function expect_warning(label as String, m as Object, fragment as String, present as Boolean)
+    if contains(m.warning, fragment) == present then
+        record_pass()
+    else
+        record_fail(label & ": unexpected warning: [" & m.warning & "]")
+    end
+end
+
+var d = load(resolve_data_path("gam_test.csv"))
+var age = get_column(d, "age")
+for k in [5, 6, 10] do
+    var cells = []
+    for i = 1 to d.nrow do
+        append(cells, "{(age[i] - 45) * k / 10}")
+    end
+    add_column(d, cells, "offset" & k)
+end
+
+start_section("BAYESIAN GAM: CORRECTION BY WEIGHTED DRAWS")
+
+function check_gam_on(name as String, formula as String, d as Object, family as String)
+    var reference = refs["gam"][name]
+    var m = fit(formula, d, family, Prior())
+    var b = get_coef(m)
+    var bm = reference["beta_mean"]
+    var bs = reference["beta_sd"]
+    for j = 1 to len(bm) do
+        check(name & " beta mean[" & j & "]", b[j], bm[j], 0.0, 0.10 * bs[j])
+        check(name & " beta sd[" & j & "]", m.se[j], bs[j], 0.0, SD_TOL[name] * bs[j])
+    end
+    for j = 1 to len(m.hyper_names) do
+        check(name & " " & m.hyper_names[j] & ": mean", m.hyper_posterior_mean[j], reference["hyper_mean"][j], 0.0, 0.10 * reference["hyper_sd"][j])
+        check(name & " " & m.hyper_names[j] & ": sd", m.hyper_posterior_sd[j], reference["hyper_sd"][j], 0.0, 0.10 * reference["hyper_sd"][j])
+    end
+    expect_warning(name, m, TOO_FEW, false)
+    return m
+end
+
+function check_gam(name as String, formula as String, family as String)
+    return check_gam_on(name, formula, d, family)
+end
+check_gam("offset05", "y_count ~ s(duration, k=8) + offset(offset5)", "poisson")
+check_gam("offset06", "y_count ~ s(duration, k=8) + offset(offset6)", "poisson")
+check_gam("offset10", "y_count ~ s(duration, k=8) + offset(offset10)", "poisson")
+check_gam("offset_ms", "y_count ~ s(age, k=8) + offset(duration)", "poisson")
+check_gam("binary_offset", "y_bin ~ s(duration, k=8) + offset(offset10)", "binomial")
+
+var durations = load(resolve_data_path("gam_correction/durations.tsv"))
+expect_warning("negbin_offset", check_gam("negbin_offset", "y_nb ~ s(duration, k=8) + offset(offset10)", "negbin"), TOO_WIDE, false)
+expect_warning("durations_log", check_gam_on("durations_log", "n ~ s(age, k=8) + offset(logdur)", durations, "negbin"), TOO_WIDE, false)
+expect_warning("durations_ms", check_gam_on("durations_ms", "n ~ s(age, k=8) + offset(dur)", durations, "negbin"), TOO_WIDE, true)
+
+# ── The same likelihood without smooths ──────────────────────────────
+function check_glm(label as String, m as Object, reference as Object)
+    var b = get_coef(m)
+    for j = 1 to 2 do
+        check(label & " beta[" & j & "]", b[j], reference["beta"][j], 0.0, 0.001 * reference["se"][j])
+        check(label & " se[" & j & "]", m.se[j], reference["se"][j], 0.0, 0.0002 * reference["se"][j])
+    end
+    check(label & " log-likelihood", m.loglik, reference["loglik"], 0.0, 0.001)
+    if m.converged then
+        record_pass()
+    else
+        record_fail(label & ": not converged")
+    end
+end
+check_glm("glm offset05", fit("y_count ~ duration + offset(offset5)", d, "poisson"), refs["glm"]["offset05"])
+check_glm("glm offset06", fit("y_count ~ duration + offset(offset6)", d, "poisson"), refs["glm"]["offset06"])
+check_glm("glm offset10", fit("y_count ~ duration + offset(offset10)", d, "poisson"), refs["glm"]["offset10"])
+check_glm("glmm offset06", fit("y_count ~ duration + (1 | speaker) + offset(offset6)", d, "poisson"), refs["glmm"]["offset06"])
+check_glm("glmm offset10", fit("y_count ~ duration + (1 | speaker) + offset(offset10)", d, "poisson"), refs["glmm"]["offset10"])
+check_glm("glmm binary_offset", fit("y_bin ~ duration + (1 | speaker) + offset(offset10)", d, "binomial"), refs["glmm"]["binary_offset"])
+
+# A mixed model that cannot be fitted with such an offset: the error names it.
+try
+    fit("y_count ~ age + (1 | speaker) + offset(duration)", d, "poisson")
+    record_fail("glmm, duration in ms: fit() was expected to fail")
+catch e
+    if contains(e.message, "The offset 'duration' spans 259 units on the scale of the link") then
+        record_pass()
+    else
+        record_fail("glmm, duration in ms: " & e.message)
+    end
+end
+
+# The beta family is evaluated at a mean kept in [1e-10, 1 - 1e-10]: a warning.
+var small = load(resolve_data_path("fixed_posterior/beta_n40.tsv"))
+var wide_offset = []
+for i = 1 to small.nrow do
+    append(wide_offset, "{2 * i - 40}")
+end
+add_column(small, wide_offset, "wide")
+expect_warning("beta", fit("y ~ 1 + offset(wide)", small, "beta"), "than the beta family can be evaluated", true)
+
+# Negative binomial: direct maximization (the standard errors of the fit come from
+# the expected information, those of the reference from the observed one).
+function check_negbin(label as String, formula as String, data as Object)
+    var reference = refs["negbin"][label]
+    var m = fit(formula, data, "negbin")
+    var b = get_coef(m)
+    var bm = reference["beta"]
+    for j = 1 to len(bm) do
+        check("negbin " & label & " beta[" & j & "]", b[j], bm[j], 0.0, 0.001 * abs(bm[j]))
+    end
+    check("negbin " & label & " log-likelihood", m.loglik, reference["loglik"], 0.0, 0.001)
+    if m.converged and m.warning == "" then
+        record_pass()
+    else
+        record_fail("negbin " & label & ": not converged, or a warning: " & m.warning)
+    end
+end
+check_negbin("durations_log", "n ~ sex + age + offset(logdur)", durations)
+check_negbin("durations_ms", "n ~ sex + age + offset(dur)", durations)
+check_negbin("offset10", "y_nb ~ duration + offset(offset10)", d)
+check_negbin("offset10_speaker", "y_nb ~ duration + (1 | speaker) + offset(offset10)", d)
+
+# ── Too few draws that count ─────────────────────────────────────────
+var wide = Prior()
+set_variance(wide, "half_normal", 20)
+var binary = load(resolve_data_path("gam_correction/binary60.tsv"))
+var m60 = fit("y ~ s(x1) + s(x2) + s(x3) + s(x4) + s(x5)", binary, "binomial", wide)
+expect_warning("binary60", m60, "rests on too few draws (effective sample size ", true)
+expect_warning("binary60", m60, "not applied", false)
+var r60 = refs["gam"]["binary60"]
+for j = 1 to 5 do
+    check("binary60 sd(s)[" & j & "]", m60.hyper_posterior_mean[j], r60["hyper_mean"][j], 0.0, 0.5 * r60["hyper_sd"][j])
+end
+# With the default prior, the correction rests on thousands of draws.
+expect_warning("binary60, default prior", fit("y ~ s(x1) + s(x2) + s(x3) + s(x4) + s(x5)", binary, "binomial", Prior()), TOO_FEW, false)
+
+# Counts near 1e14: the SD of the intercept is that of the data, 1e7 times
+# smaller than for the counts themselves (0.0117).
+var counts = get_column(d, "y_count")
+var huge = []
+for i = 1 to d.nrow do
+    append(huge, "{counts[i] * 100000000000000}")
+end
+add_column(d, huge, "huge")
+var mh = fit("huge ~ s(duration, k=8)", d, "poisson", Prior())
+expect_warning("huge counts", mh, "so that it was not applied", true)
+var sd1 = fit("y_count ~ s(duration, k=8)", d, "poisson", Prior()).posterior_sd[1]
+check("huge counts: SD of the intercept", mh.posterior_sd[1] * 10000000, sd1, 0.0, 0.01 * sd1)
+
+# ── A binomial model without smooths ─────────────────────────────────
+var separated = load(resolve_data_path("gam_correction/separated40.tsv"))
+var f15 = "y ~ x1"
+for j = 2 to 15 do
+    f15 = f15 & " + x" & j
+end
+var p100 = Prior()
+set_fixed(p100, 0, 100)
+expect_warning("separated40", fit(f15, separated, "binomial", p100), "so that a normal approximation was used instead", true)
+expect_warning("separated40, narrow prior", fit("y ~ x1 + x3 + x4", separated, "binomial", Prior()), TOO_FEW, false)
+end_section()

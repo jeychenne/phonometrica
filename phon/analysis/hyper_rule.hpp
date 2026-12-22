@@ -215,6 +215,16 @@ inline double weighted_quantile(const std::vector<std::pair<double, double>> &so
 	return sorted.back().first;
 }
 
+// The effective sample size of the weighted draws of a posterior (the
+// candidates of the correction of Bayesian GAMs, the draws of Bayesian
+// binomial and Poisson models without random effects) below which their
+// estimates are not reliable: the fit then carries a warning. Below the second
+// value a handful of draws makes the sums, and the draws are not used at all.
+// See hyper_integrate in regression.cpp and bayesian_adjust in bayesian.cpp for
+// the comparisons with Stan (2026-12-22).
+constexpr double RELIABLE_DRAWS_ESS = 1000.0;
+constexpr double USABLE_DRAWS_ESS = 10.0;
+
 // Quantiles and P(x > 0) of a posterior from weighted draws, by control
 // variates (fix batch 26, audit A5b-F7 and F11): draws x_t whose weights are W
 // under the posterior and U under a reference distribution whose quantiles

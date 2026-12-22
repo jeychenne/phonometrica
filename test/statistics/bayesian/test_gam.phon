@@ -89,6 +89,12 @@ function gam_case(tag as String, formula as String, data as Object, family as St
         return
     end
     bayes_check_fit(tag, m, reference, fit_tol)
+    # The warning of a correction that rests on too few draws (test_gam_correction.phon).
+    if contains(m.warning, "too few draws") then
+        record_fail(tag & ": unexpected warning: " & m.warning)
+    else
+        record_pass()
+    end
     check_hyper(tag, m, reference, tol["hyper_mean_sd"], tol["hyper_sd_rel"], tol["hyper_ci_sd"], tol["hyper_ci_rel"])
     check_beta(tag, m, reference, tol["beta_mean_sd"], tol["beta_sd_rel"])
 end
