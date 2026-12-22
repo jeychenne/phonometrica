@@ -40,6 +40,7 @@
 #include <QLabel>
 #include <QLocale>
 #include <QFileInfo>
+#include <QRegularExpression>
 #include <phon/gui/script_view.hpp>
 #include <phon/gui/script_editor.hpp>
 #include <phon/gui/script_outline.hpp>
@@ -171,6 +172,37 @@ void ScriptView::setupUi()
 	add_shortcut(comment_action, QKeySequence(Qt::CTRL | Qt::Key_Slash));
 	connect(comment_action, &QAction::triggered, this, [this]() { m_editor->toggleComment(); });
 	edit_menu->addSeparator();
+	auto *definition_action = edit_menu->addAction(tr("Go to definition"));
+	definition_action->setToolTip(tr("Show the place where the name at the caret is declared, in this script or another one"));
+	add_shortcut(definition_action, QKeySequence(Qt::Key_F12));
+	connect(definition_action, &QAction::triggered, this, [this]() { m_editor->goToDefinition(m_editor->caret()); });
+	auto *back_action = edit_menu->addAction(tr("Go back"));
+	back_action->setToolTip(tr("Return to the place where you were before going to a definition or a use"));
+	add_shortcut(back_action, QKeySequence(Qt::ALT | Qt::Key_Left));
+	connect(back_action, &QAction::triggered, this, [this]() { m_editor->goBack(); });
+	auto *uses_action = edit_menu->addAction(tr("Find uses"));
+	uses_action->setToolTip(tr("List the places where the name at the caret is used, in all the scripts of the project or the plugin"));
+	add_shortcut(uses_action, QKeySequence(Qt::SHIFT | Qt::Key_F12));
+	connect(uses_action, &QAction::triggered, this, [this]() { m_editor->findUses(m_editor->caret()); });
+	auto *rename_action = edit_menu->addAction(tr("Rename..."));
+	rename_action->setToolTip(tr("Change the name at the caret in all the places where it is used"));
+	add_shortcut(rename_action, QKeySequence(Qt::Key_F2));
+	connect(rename_action, &QAction::triggered, this, [this]() { m_editor->rename(m_editor->caret()); });
+	edit_menu->addSeparator();
+	auto *find_action = edit_menu->addAction(Theme::icon(":/icons/search.svg"), tr("Find next"));
+	add_shortcut(find_action, QKeySequence(Qt::Key_F3));
+	connect(find_action, &QAction::triggered, this, [this]() { onFind(true); });
+	auto *find_previous_action = edit_menu->addAction(tr("Find previous"));
+	add_shortcut(find_previous_action, QKeySequence(Qt::SHIFT | Qt::Key_F3));
+	connect(find_previous_action, &QAction::triggered, this, [this]() { onFind(false); });
+	auto *find_scripts_action = edit_menu->addAction(tr("Find in scripts..."));
+	find_scripts_action->setToolTip(tr("Find a text in all the scripts of the project or the plugin"));
+	add_shortcut(find_scripts_action, QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_F));
+	connect(find_scripts_action, &QAction::triggered, this, [this]() {
+		const QString text = m_editor->selectedText();
+		emit scriptSearchRequested(text.contains(QLatin1Char('\n')) ? QString() : text);
+	});
+	edit_menu->addSeparator();
 	auto *next_action = edit_menu->addAction(tr("Next error"));
 	add_shortcut(next_action, QKeySequence(Qt::Key_F8));
 	connect(next_action, &QAction::triggered, this, [this]() { m_editor->goToNextProblem(true); });
@@ -186,7 +218,7 @@ void ScriptView::setupUi()
 	add_shortcut(line_action, QKeySequence(Qt::CTRL | Qt::Key_G));
 	connect(line_action, &QAction::triggered, this, &ScriptView::onGoToLine);
 	ToolbarKit::addMenuButton(m_toolbar, QStringLiteral(":/icons/pencil-line.svg"), tr("Edit"),
-	                          tr("Indent or comment out lines, go to an error or to a line"), edit_menu);
+	                          tr("Indent or comment out lines, rename, go to a definition, an error or a line"), edit_menu);
 
 	// -- View menu: help while typing, and the compiled code --
 	auto *view_menu = new QMenu(this);
@@ -206,6 +238,18 @@ void ScriptView::setupUi()
 	try { error_checking = Settings::get_boolean("error_checking"); } catch (...) { }
 	m_error_action->setChecked(error_checking);
 	connect(m_error_action, &QAction::toggled, this, &ScriptView::onToggleErrorChecking);
+
+	m_script_hint_action = view_menu->addAction(tr("Show hints"));
+	m_script_hint_action->setToolTip(tr("Underline what is probably a mistake, such as a variable that is never used"));
+	m_script_hint_action->setCheckable(true);
+	bool script_hints = true;
+	try { script_hints = Settings::get_boolean("script_hints"); } catch (...) { }
+	m_script_hint_action->setChecked(script_hints);
+	m_script_hint_action->setEnabled(error_checking);
+	connect(m_script_hint_action, &QAction::toggled, this, [this](bool checked) {
+		m_editor->activateScriptHints(checked);
+		Settings::set_value("script_hints", Variant::make(checked));
+	});
 
 	view_menu->addSeparator();
 	auto *fold_action = view_menu->addAction(tr("Fold or unfold block"));
@@ -247,6 +291,7 @@ void ScriptView::setupUi()
 		// The same names as in check().
 		ScriptCompleter::Sources sources;
 		sources.variables = { { "concordance", "Concordance" } };
+		sources.file = runKey().toStdString();
 		if (m_script->has_path())
 		{
 			const String path = m_script->path();
@@ -260,6 +305,7 @@ void ScriptView::setupUi()
 	});
 	m_editor->activateHints(autohints);
 	m_editor->activateErrorChecking(error_checking);
+	m_editor->activateScriptHints(script_hints);
 	layout->addWidget(m_editor, 1);
 
 	// ── Search bar ─────────────────────────────────
@@ -267,7 +313,11 @@ void ScriptView::setupUi()
 	m_searchbar = new SearchBar(this);
 	layout->addWidget(m_searchbar);
 
-	connect(m_searchbar, &SearchBar::findRequested, this, &ScriptView::onFind);
+	m_searchbar->setLive();
+	connect(m_searchbar, &SearchBar::searchChanged, this, &ScriptView::updateSearch);
+	connect(m_searchbar, &SearchBar::findRequested, this, [this]() { onFind(true); });
+	connect(m_searchbar, &SearchBar::previousRequested, this, [this]() { onFind(false); });
+	connect(m_editor, &ScriptEditor::searchChanged, this, &ScriptView::showMatches);
 	connect(m_searchbar, &SearchBar::replaceRequested, this, &ScriptView::onReplace);
 	connect(m_searchbar, &SearchBar::replaceAllRequested, this, &ScriptView::onReplaceAll);
 
@@ -288,10 +338,17 @@ void ScriptView::setupUi()
 	m_problem_label->setToolTip(tr("Click to list the errors. F8 goes to the next one."));
 	m_problem_label->installEventFilter(this);
 	Theme::setTone(m_problem_label, TextTone::Error);
+	m_hint_label = new QLabel(status);
+	m_hint_label->setObjectName(QStringLiteral("scriptHints"));
+	m_hint_label->setCursor(Qt::PointingHandCursor);
+	m_hint_label->setToolTip(tr("Click to list the hints. F8 goes to the next one."));
+	m_hint_label->installEventFilter(this);
+	Theme::setTone(m_hint_label, TextTone::Hint);
 	m_run_label = new QLabel(status);
 	m_run_label->installEventFilter(this);
 	status_layout->addWidget(m_position_label);
 	status_layout->addWidget(m_problem_label);
+	status_layout->addWidget(m_hint_label);
 	status_layout->addStretch();
 	status_layout->addWidget(m_run_label);
 	layout->addWidget(status);
@@ -763,9 +820,11 @@ void ScriptView::updateCursorStatus()
 
 void ScriptView::updateProblemStatus()
 {
-	const int count = (int) m_editor->problems().size();
+	const int count = m_editor->errorCount(), hints = m_editor->hintCount();
 	m_problem_label->setVisible(count > 0);
 	m_problem_label->setText(count == 1 ? tr("1 error") : tr("%1 errors").arg(count));
+	m_hint_label->setVisible(hints > 0);
+	m_hint_label->setText(hints == 1 ? tr("1 hint") : tr("%1 hints").arg(hints));
 }
 
 void ScriptView::setContextProvider(ContextProvider provider)
@@ -975,6 +1034,7 @@ void ScriptView::onToggleHints(bool checked)
 void ScriptView::onToggleErrorChecking(bool checked)
 {
 	m_editor->activateErrorChecking(checked);
+	m_script_hint_action->setEnabled(checked);
 }
 
 void ScriptView::onViewBytecode()
@@ -1023,7 +1083,7 @@ bool ScriptView::eventFilter(QObject *obj, QEvent *event)
 		}
 	}
 
-	if (obj == m_problem_label && event->type() == QEvent::MouseButtonRelease &&
+	if ((obj == m_problem_label || obj == m_hint_label) && event->type() == QEvent::MouseButtonRelease &&
 	    static_cast<QMouseEvent *>(event)->button() == Qt::LeftButton)
 	{
 		emit problemsRequested();
@@ -1079,12 +1139,16 @@ bool ScriptView::eventFilter(QObject *obj, QEvent *event)
 
 void ScriptView::find()
 {
+	startSearch();
 	m_searchbar->setSearch();
+	updateSearch();
 }
 
 void ScriptView::replace()
 {
+	startSearch();
 	m_searchbar->setSearchAndReplace();
+	updateSearch();
 }
 
 void ScriptView::escape()
@@ -1103,27 +1167,42 @@ void ScriptView::redo()
 	m_editor->redo();
 }
 
-void ScriptView::onFind()
+void ScriptView::startSearch()
 {
-	auto needle = m_searchbar->searchText();
-	if (needle.isEmpty())
-		return;
-
-	bool isRegex = m_searchbar->usesRegex();
-	bool caseSensitive = m_searchbar->isCaseSensitive();
-
-	// findFirst: expr, re, cs, wo, wrap, forward
-	bool found = m_editor->findFirst(needle, isRegex, caseSensitive,
-		false /*wholeWord*/, true /*wrap*/, true /*forward*/);
-
-	if (!found)
-		QMessageBox::information(this, tr("Find"), tr("Text not found!"));
+	// The word or the part of a line that is selected is what the user looks for.
+	if (const QString text = m_editor->selectedText(); !text.isEmpty() && !text.contains(QLatin1Char('\n')) && text != m_searchbar->searchText()
+	    && !(m_searchbar->isVisible() && m_editor->currentMatch() >= 0))
+		m_searchbar->setSearchText(m_searchbar->usesRegex() ? QRegularExpression::escape(text) : text);
 }
 
-// The text that replaces the current match. With a regular expression, $1...$9, ${n}, $0 and $$ are expanded by the
-// application (SearchBar::expandReplacement), and the backslashes of the result are escaped, since QScintilla reads
-// \1, \n... in the replacement of a regex search. False, after a message, if it cannot be made.
-bool ScriptView::replacementForSelection(QString &result)
+void ScriptView::updateSearch()
+{
+	const QString text = m_searchbar->isHidden() ? QString() : m_searchbar->searchText();
+	m_editor->setSearch(text, m_searchbar->isCaseSensitive(), m_searchbar->usesRegex());
+}
+
+void ScriptView::showMatches()
+{
+	if (m_searchbar->isHidden())
+		return;
+	m_searchbar->showMatches(m_editor->currentMatch(), m_editor->matchCount());
+	if (m_searchbar->usesRegex() && !QRegularExpression(m_searchbar->searchText()).isValid())
+		m_searchbar->showMessage(tr("Invalid expression"), true);
+}
+
+void ScriptView::onFind(bool forward)
+{
+	if (m_searchbar->isHidden() || m_searchbar->searchText().isEmpty())
+	{
+		find();
+		return;
+	}
+	m_editor->findMatch(forward);
+}
+
+// The text that replaces `matched`. With a regular expression, $1...$9, ${n}, $0 and $$ are expanded
+// (SearchBar::expandReplacement). False, after a message, if it cannot be made.
+bool ScriptView::replacementFor(const QString &matched, QString &result)
 {
 	auto replacement = m_searchbar->replacementText();
 	if (!m_searchbar->usesRegex())
@@ -1132,64 +1211,47 @@ bool ScriptView::replacementForSelection(QString &result)
 		return true;
 	}
 	QString error;
-	if (!SearchBar::expandReplacement(m_searchbar->searchText(), m_searchbar->isCaseSensitive(),
-	                                  m_editor->selectedText(), replacement, result, error))
+	if (!SearchBar::expandReplacement(m_searchbar->searchText(), m_searchbar->isCaseSensitive(), matched, replacement, result, error))
 	{
 		QMessageBox::warning(this, tr("Replace"), error);
 		return false;
 	}
-	result.replace(QLatin1Char('\\'), QStringLiteral("\\\\"));
 	return true;
 }
 
 void ScriptView::onReplace()
 {
-	auto needle = m_searchbar->searchText();
-	if (needle.isEmpty())
-		return;
-
-	// If there is a current match (selection), replace it first.
-	if (m_editor->hasSelectedText())
+	// The current match, if there is one, then on to the next.
+	if (int current = m_editor->currentMatch(); current >= 0)
 	{
 		QString text;
-		if (!replacementForSelection(text)) return;
-		m_editor->replace(text);
+		if (!replacementFor(m_editor->selectedText(), text))
+			return;
+		m_editor->replaceRanges({ m_editor->matches()[size_t(current)] }, text);
+		updateSearch();
 	}
-
-	// Then find the next occurrence.
-	onFind();
+	onFind(true);
 }
 
 void ScriptView::onReplaceAll()
 {
-	auto needle = m_searchbar->searchText();
-	if (needle.isEmpty())
-		return;
-
-	bool isRegex = m_searchbar->usesRegex();
-	bool caseSensitive = m_searchbar->isCaseSensitive();
-
-	int count = 0;
-
-	// Start from the beginning of the document.
-	bool found = m_editor->findFirst(needle, isRegex, caseSensitive,
-		false /*wholeWord*/, false /*wrap*/, true /*forward*/,
-		0 /*line*/, 0 /*index*/);
-
-	while (found)
+	const auto matches = m_editor->matches();
+	const QByteArray content = m_editor->text().toUtf8();
+	m_editor->beginUndoAction();
+	bool done = true;
+	for (auto it = matches.rbegin(); it != matches.rend() && done; ++it)
 	{
 		// The groups depend on the pattern only: a replacement that cannot be made fails on the first match.
 		QString text;
-		if (!replacementForSelection(text)) break;
-		m_editor->replace(text);
-		count++;
-		found = m_editor->findNext();
+		done = replacementFor(QString::fromUtf8(content.mid(it->first, it->second)), text);
+		if (done)
+			m_editor->replaceRanges({ *it }, text);
 	}
-
-	if (count == 0)
-		QMessageBox::information(this, tr("Replace"), tr("Text not found!"));
-	else
-		onModification();
+	m_editor->endUndoAction();
+	if (!done || matches.empty())
+		return;
+	updateSearch();
+	m_searchbar->showMessage(matches.size() == 1 ? tr("1 replaced") : tr("%1 replaced").arg(matches.size()));
 }
 
 } // namespace phonometrica

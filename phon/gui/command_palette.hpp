@@ -37,6 +37,7 @@ class QMenu;
 namespace phonometrica {
 
 class Document;
+class ScriptEditor;
 class View;
 
 class CommandPalette final : public QFrame
@@ -47,7 +48,8 @@ public:
 
 	explicit CommandPalette(QMainWindow *window);
 
-	// Gather the commands available now (menu bar, `view`, project files) and show the palette.
+	// Gather the commands available now (menu bar, `view`, project files) and show the palette. If the view is a script, `@name`
+	// gives its functions and `:120` its lines.
 	void popup(View *view);
 
 signals:
@@ -69,6 +71,8 @@ private:
 		QIcon icon;
 		QPointer<QAction> action;
 		QString path;        // for files: the document's path in the project
+		int line = -1;       // for `@name` and `:120`: a line of the script, from 0
+		int column = -1;     // for `@name`: the place of the name in the line (in bytes)
 		bool checkable = false;
 		bool checked = false;
 	};
@@ -80,6 +84,10 @@ private:
 	void collectFiles();
 
 	void addAction(QAction *action, const QString &context, std::vector<QAction *> &seen);
+
+	// The functions and classes of the script (`@`), and one of its lines (`:`).
+	void collectOutline(const QString &query);
+	void collectLine(const QString &query);
 
 	void refilter();
 
@@ -94,6 +102,10 @@ private:
 	QListWidget *m_list;
 
 	std::vector<Entry> m_entries;
+
+	// The script of the current view, and the entries of `@` and `:`, which take the place of m_entries.
+	QPointer<ScriptEditor> m_editor;
+	std::vector<Entry> m_places;
 };
 
 } // namespace phonometrica

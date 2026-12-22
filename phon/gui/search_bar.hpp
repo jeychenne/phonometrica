@@ -26,6 +26,7 @@
 
 class QLineEdit;
 class QCheckBox;
+class QLabel;
 class QComboBox;
 class QPushButton;
 
@@ -38,6 +39,18 @@ class SearchBar : public QWidget
 public:
 
 	explicit SearchBar(QWidget *parent = nullptr);
+
+	// The view highlights the matches as the text is typed (searchChanged), shows their number (showMatches), and goes from
+	// one to the next with two buttons in place of Find.
+	void setLive();
+
+	// The number of matches, and the one that is selected (from 0, or -1).
+	void showMatches(int current, int count);
+
+	void showMessage(const QString &text, bool error = false);
+
+	// The text that is looked for at the next setSearch().
+	void setSearchText(const QString &text);
 
 	// Show only the search field.
 	void setSearch();
@@ -67,13 +80,27 @@ public:
 
 signals:
 
+	// The text or an option has changed, or the bar has been closed.
+	void searchChanged();
+
+	void previousRequested();
+
 	void findRequested();
 	void replaceRequested();
 	void replaceAllRequested();
 
+protected:
+
+	bool eventFilter(QObject *watched, QEvent *event) override;
+	void hideEvent(QHideEvent *event) override;
+
 private:
 
 	void setupUi();
+
+	QPushButton *m_previous_btn = nullptr;
+	QPushButton *m_next_btn = nullptr;
+	QLabel *m_matches = nullptr;
 
 	QLineEdit *m_search_edit = nullptr;
 	QLineEdit *m_replace_edit = nullptr;

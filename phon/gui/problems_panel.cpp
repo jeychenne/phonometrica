@@ -118,7 +118,9 @@ void ProblemsPanel::refresh()
 		row->setText(LineColumn, tr("Line %1").arg(p.line + 1));
 		row->setTextAlignment(LineColumn, Qt::AlignRight | Qt::AlignVCenter);
 		row->setForeground(LineColumn, Theme::color(ThemeRole::Text2));
-		row->setText(MessageColumn, p.text());
+		row->setText(MessageColumn, p.hint ? tr("Hint: %1").arg(p.text()) : p.text());
+		if (p.hint)
+			row->setForeground(MessageColumn, Theme::color(ThemeRole::Text2));
 		row->setToolTip(MessageColumn, p.text());
 
 		QStringList links;

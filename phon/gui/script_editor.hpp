@@ -27,11 +27,13 @@
 #include <functional>
 #include <optional>
 #include <vector>
+#include <QPointer>
 #include <Qsci/qsciscintilla.h>
+#include <phon/engine/language/name_resolver.hpp>
 #include <phon/engine/language/token_scan.hpp>
 #include <phon/gui/script_completion.hpp>
-#include <phon/gui/script_index.hpp>
 #include <phon/gui/script_problem.hpp>
+#include <phon/gui/script_workspace.hpp>
 
 class QTimer;
 class QLabel;
@@ -42,6 +44,7 @@ namespace phonometrica {
 
 class CompletionPopup;
 class PhonLexer;
+class RenameField;
 class Runtime;
 struct ScriptDiagnostic;
 
@@ -52,6 +55,8 @@ class ScriptEditor : public QsciScintilla
 public:
 
 	explicit ScriptEditor(QWidget *parent = nullptr);
+
+	~ScriptEditor() override;
 
 	// Set the runtime used by the checks of the text. Must be called once after construction.
 	void setRuntime(Runtime *rt);
@@ -80,11 +85,14 @@ public:
 	// Look for errors again soon: the names known to the script may have changed.
 	void scheduleCheck();
 
-	// The errors that are shown in the script, in the order of the text. Those that appear while a line is being typed
+	// The errors and the hints that are shown in the script, in the order of the text. Those that appear while a line is being typed
 	// are only shown when the caret leaves the line, or after a pause.
 	const QVector<ScriptProblem> &problems() const { return m_problems; }
 
-	// Move the caret to the next (or previous) error, from the last to the first. Returns false if there is none.
+	int errorCount() const;
+	int hintCount() const { return int(m_problems.size()) - errorCount(); }
+
+	// Move the caret to the next (or previous) error or hint, from the last to the first. Returns false if there is none.
 	bool goToNextProblem(bool forward = true);
 
 	void goToProblem(const ScriptProblem &problem);
@@ -120,6 +128,51 @@ public:
 
 	// The blocks, the indentation and the outline of the script, for its current text.
 	const TokenScan &scan();
+
+	// The names of the script for its current text (see resolve_names).
+	const ScriptNames &names();
+
+	// It changes with the text.
+	long revision() const { return m_revision; }
+
+	// The script (see ScriptView::runKey), or an empty text.
+	QString file() const;
+
+	// The position of the caret, in bytes.
+	long caret() const { return SendScintilla(SCI_GETCURRENTPOS); }
+
+	// Select a part of the script and scroll to it. Positions and lengths are in bytes.
+	void showRange(long pos, long length);
+
+	// Write `text` in place of several parts (position and length), which can be undone at once.
+	void replaceRanges(std::vector<std::pair<long, long>> ranges, const QString &text);
+
+	// Go to the place where the name at `pos` is declared, in this script or another one; if there are several, they are
+	// listed in a menu. `quiet`: do nothing if there is none. Returns true if there is one.
+	bool goToDefinition(long pos, bool quiet = false);
+
+	// Go back to the place that the last goToDefinition() left (or another jump, see rememberPlace).
+	void goBack();
+	void rememberPlace();
+
+	// List all the uses of the name at `pos` (see usesFound).
+	void findUses(long pos);
+
+	// Let the user type another name for the thing at `pos`, then change all its uses.
+	void rename(long pos);
+
+	// The search of a text: all the matches are highlighted until the text is empty.
+	void setSearch(const QString &text, bool case_sensitive, bool regex);
+	int matchCount() const { return int(m_matches.size()); }
+
+	// The number of the match that is selected, from 0, or -1.
+	int currentMatch() const;
+
+	// Select the next or previous match, from the last to the first. Returns false if there is none.
+	bool findMatch(bool forward);
+
+	// The matches, as positions and lengths in bytes.
+	const std::vector<std::pair<long, long>> &matches() const { return m_matches; }
 
 	// Line (0-based) where the last run failed or, failing that, of the first error that is shown in the script, or -1.
 	int errorLine() const;
@@ -162,11 +215,10 @@ public:
 
 	bool errorCheckingActive() const { return m_error_checking_active; }
 
-	// Jump the caret to the first declaration of `word` in the most recent
-	// script index. If `word` is empty or no declaration is recorded, shows
-	// a brief "Definition not found" tooltip near the cursor and does
-	// nothing. Used by the Ctrl+click handler and the context-menu action.
-	void goToDefinition(const QString &word);
+	// Show the hints (see script_hints.hpp) with the errors. On by default.
+	void activateScriptHints(bool value);
+
+	bool scriptHintsActive() const { return m_script_hints_active; }
 
 	// Show the signatures of the function whose call the caret is in. QScintilla calls this when '(' is typed. It
 	// replaces Scintilla's call tip, whose bevelled box cannot be styled, with a themed popup (see updateCallTip).
@@ -186,6 +238,14 @@ signals:
 	void problemsChanged();
 
 	void errorCheckingChanged(bool active);
+
+	// Another script must be shown.
+	void locationRequested(const ScriptLocation &location);
+
+	void usesFound(const QString &name, const QVector<ScriptLocation> &uses);
+
+	// The matches of the search, or the current one, may have changed.
+	void searchChanged();
 
 protected:
 
@@ -299,8 +359,19 @@ private:
 	// The indentation that suits a line, given that of the lines above it.
 	QString expectedIndentation(int line);
 
-	void updateIndex();
 	void updateProblems();
+
+	// Highlight the uses of the name at the caret.
+	void updateOccurrences();
+
+	// Find the matches of the search again.
+	void updateMatches();
+
+	// Tint the parts of the text that have an indicator.
+	void highlight(int indicator, const std::vector<std::pair<long, long>> &ranges);
+
+	// A point of the viewport under the line of a position.
+	QPoint pointBelow(long pos) const;
 
 	ScriptProblem makeProblem(const ScriptDiagnostic &d) const;
 
@@ -314,20 +385,10 @@ private:
 	std::pair<long, long> problemRange(const ScriptProblem &problem) const;
 
 	void clearIndicators();
-	void underline(long from, long to);
+	void underline(long from, long to, bool hint);
 
 	// The errors under a position of the document, as the text of a tooltip.
 	QString problemsAt(long pos) const;
-
-	// True iff `word` names a symbol declared in the user's script (as
-	// opposed to a built-in name, an unknown name, or empty). Backs the
-	// Ctrl+click and "Go to definition" context-menu entry-point checks:
-	// goToDefinition itself can only navigate to user symbols, so the entry
-	// points should not even offer the action for anything else. Consults
-	// the most recent successful background-parse index. Const + lightweight
-	// (one hash lookup) so it is safe to call from event handlers and from
-	// the context-menu builder.
-	bool hasUserDefinition(const QString &word) const;
 
 	PhonLexer *m_lexer = nullptr;
 
@@ -370,8 +431,19 @@ private:
 	// on every textChanged signal.
 	QTimer *m_parse_timer = nullptr;
 
-	// The names that the script declares, for goToDefinition().
-	ScriptIndex m_last_index;
+	// See names().
+	ScriptNames m_names;
+	bool m_names_outdated = true;
+	long m_revision = 0;
+
+	QTimer *m_occurrence_timer = nullptr;
+	std::vector<std::pair<long, long>> m_occurrences;
+
+	QString m_search;
+	bool m_search_case = false, m_search_regex = false;
+	std::vector<std::pair<long, long>> m_matches;
+
+	QPointer<RenameField> m_rename_field;
 
 	Checker m_checker;
 	bool m_start_check = false;            // see showStartErrors()
@@ -386,12 +458,18 @@ private:
 
 	bool m_hints_active = false;
 	bool m_error_checking_active = true;
+	bool m_script_hints_active = true;
 
 	static constexpr int ERROR_INDICATOR = 8;
+	static constexpr int HINT_INDICATOR = 9;
+	static constexpr int OCCURRENCE_INDICATOR = 10;
+	static constexpr int MATCH_INDICATOR = 11;
 	static constexpr int RUN_ERROR_MARKER = 1;
 	static constexpr int TAB_WIDTH = 4;
 	static constexpr int PARSE_DEBOUNCE_MS = 150;
 	static constexpr int TYPING_MS = 1000;
+	static constexpr int OCCURRENCE_MS = 120;
+	static constexpr int MAX_MATCHES = 20000;
 };
 
 } // namespace phonometrica

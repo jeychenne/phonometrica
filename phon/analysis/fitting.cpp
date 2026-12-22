@@ -3459,6 +3459,26 @@ static Model fit_impl(const DataTable &data, const Formula &formula_in, const St
 		}
 	}
 
+	// ── A beta model beyond the bounds of its mean ──────────────────
+	// The likelihood of the beta family and its derivatives are evaluated at a
+	// mean kept in [1e-10, 1 − 1e-10] (family.hpp), beyond which they no longer
+	// depend on η: a fit with rows there is not that of the model. It takes an
+	// offset at odds with the response.
+	if (family == "beta")
+	{
+		intptr_t beyond = 0;
+		for (intptr_t i = 0; i < model.fitted.size(); i++)
+			if (model.fitted[i] <= 1e-10 || model.fitted[i] >= 1.0 - 1e-10) beyond++;
+		if (beyond > 0)
+		{
+			String msg = String::format("The fitted mean of %ld observations is closer to 0 or 1 than the beta family can be "
+			                            "evaluated: the estimates, standard errors and intervals are unreliable. Check the "
+			                            "scale of the predictors and of the offset, if there is one.", (long) beyond);
+			if (!model.fit_warning.empty()) model.fit_warning.append(String("\n"));
+			model.fit_warning.append(msg);
+		}
+	}
+
 	// ── Separation in a GAM (audit A4-F3) ───────────────────────────
 	// The rule of the fixed-effects models, on the fitted values of the
 	// penalized fit and the whole design (parametric and basis columns): a
@@ -4361,7 +4381,7 @@ static void bayesian_summaries(Model &model, const PriorSpec &priors)
 				for (intptr_t i = 0; i < n; i++)
 				{
 					double mu_i = linkinv_fn(eta[i]);
-					loglik_matrix[i * S + s] = pointwise_loglik(ym[i], mu_i, model);
+					loglik_matrix[i * S + s] = pointwise_loglik_at(ym[i], eta[i], mu_i, model);
 				}
 			}
 

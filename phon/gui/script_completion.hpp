@@ -92,6 +92,7 @@ public:
 	struct Sources
 	{
 		const Runtime *runtime = nullptr;
+		std::string file;                                            // the script (see ScriptView::runKey)
 		std::string directory;                                       // the folder of the script, for its modules
 		std::vector<std::pair<std::string, std::string>> variables;  // predefined variables with their types
 		std::vector<std::string> modules;                            // files of the modules whose names are all visible

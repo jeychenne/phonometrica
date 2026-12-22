@@ -37,6 +37,7 @@ struct ScriptProblem
 	QString message;
 	QString name;       // the text at that place
 	QString suggestion; // the known name closest to `name`, or an empty string
+	bool hint = false;  // probably a mistake, but the script can be run (see script_hints.hpp): there is no category
 	bool undeclared = false; // `name` is assigned but never declared
 
 	QString module_file; // for an import, the file that does not compile
@@ -44,7 +45,7 @@ struct ScriptProblem
 
 	bool operator==(const ScriptProblem &) const = default;
 
-	QString text() const { return category + QStringLiteral(": ") + message; }
+	QString text() const { return hint ? message : category + QStringLiteral(": ") + message; }
 };
 
 // A correction: `text` replaces the name, or is inserted before it.

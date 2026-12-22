@@ -27,11 +27,13 @@
 #include <QContextMenuEvent>
 #include <QToolTip>
 #include <QHelpEvent>
-#include <QCursor>
+#include <QRegularExpression>
 #include <phon/gui/completion_popup.hpp>
 #include <phon/gui/help_browser.hpp>
+#include <phon/gui/rename_dialog.hpp>
 #include <phon/gui/script_editor.hpp>
 #include <phon/gui/script_help.hpp>
+#include <phon/gui/script_hints.hpp>
 #include <phon/gui/phon_lexer.hpp>
 #include <QPainter>
 #include <QPaintEvent>
@@ -41,7 +43,6 @@
 #include <QSet>
 #include <algorithm>
 #include <phon/gui/font_helpers.hpp>
-#include <phon/gui/script_index.hpp>
 #include <phon/runtime.hpp>
 #include <phon/gui/theme/theme.hpp>
 
@@ -57,6 +58,8 @@ ScriptEditor::ScriptEditor(QWidget *parent) :
 	// Connected first: whatever else a change triggers can rely on scan().
 	connect(this, &QsciScintilla::textChanged, this, [this]() {
 		m_scan_outdated = true;
+		m_names_outdated = true;
+		m_revision++;
 		m_scan_timer->start();
 	});
 
@@ -67,6 +70,16 @@ ScriptEditor::ScriptEditor(QWidget *parent) :
 	m_parse_timer->setSingleShot(true);
 	m_parse_timer->setInterval(PARSE_DEBOUNCE_MS);
 	connect(m_parse_timer, &QTimer::timeout, this, &ScriptEditor::runBackgroundParse);
+
+	m_occurrence_timer = new QTimer(this);
+	m_occurrence_timer->setSingleShot(true);
+	m_occurrence_timer->setInterval(OCCURRENCE_MS);
+	connect(m_occurrence_timer, &QTimer::timeout, this, &ScriptEditor::updateOccurrences);
+	connect(this, &QsciScintilla::cursorPositionChanged, m_occurrence_timer, qOverload<>(&QTimer::start));
+	connect(this, &QsciScintilla::selectionChanged, this, [this]() {
+		if (!m_matches.empty())
+			emit searchChanged();
+	});
 
 	// Notify the view on text changes.
 	connect(this, &QsciScintilla::textChanged, this, &ScriptEditor::contentModified);
@@ -146,9 +159,16 @@ ScriptEditor::ScriptEditor(QWidget *parent) :
 	});
 }
 
+ScriptEditor::~ScriptEditor()
+{
+	ScriptWorkspace::instance().remove(this);
+}
+
 void ScriptEditor::setRuntime(Runtime *rt)
 {
 	m_runtime = rt;
+	ScriptWorkspace::instance().setRuntime(rt);
+	ScriptWorkspace::instance().add(this);
 	// Trigger one immediate parse so symbols declared in a freshly-loaded
 	// script are available without waiting for the first edit, and any
 	// pre-existing syntax error is surfaced right away.
@@ -225,6 +245,12 @@ void ScriptEditor::setupEditor()
 
 	// Error indicator (squiggly red underline, same as the wx version).
 	SendScintilla(SCI_INDICSETSTYLE, (unsigned long)ERROR_INDICATOR, (unsigned long)INDIC_SQUIGGLE);
+	SendScintilla(SCI_INDICSETSTYLE, (unsigned long) HINT_INDICATOR, (unsigned long) INDIC_DOTS);
+	for (int indicator : { OCCURRENCE_INDICATOR, MATCH_INDICATOR })
+	{
+		SendScintilla(SCI_INDICSETSTYLE, (unsigned long) indicator, (unsigned long) INDIC_STRAIGHTBOX);
+		SendScintilla(SCI_INDICSETUNDER, (unsigned long) indicator, 1l);
+	}
 
 	// A horizontal scroll bar only when a line is wider than the editor.
 	SendScintilla(SCI_SETSCROLLWIDTH, (unsigned long) 1);
@@ -303,6 +329,15 @@ void ScriptEditor::applyTheme()
 
 	// Error indicator (squiggly underline).
 	SendScintilla(SCI_INDICSETFORE, (unsigned long)ERROR_INDICATOR, Theme::color(ThemeRole::Error));
+	SendScintilla(SCI_INDICSETFORE, (unsigned long) HINT_INDICATOR, Theme::color(ThemeRole::Text2));
+
+	// The uses of the name at the caret, and the matches of a search.
+	SendScintilla(SCI_INDICSETFORE, (unsigned long) OCCURRENCE_INDICATOR, text);
+	SendScintilla(SCI_INDICSETALPHA, (unsigned long) OCCURRENCE_INDICATOR, Theme::isDark() ? 34l : 22l);
+	SendScintilla(SCI_INDICSETOUTLINEALPHA, (unsigned long) OCCURRENCE_INDICATOR, Theme::isDark() ? 60l : 45l);
+	SendScintilla(SCI_INDICSETFORE, (unsigned long) MATCH_INDICATOR, Theme::color(ThemeRole::Warning));
+	SendScintilla(SCI_INDICSETALPHA, (unsigned long) MATCH_INDICATOR, 60l);
+	SendScintilla(SCI_INDICSETOUTLINEALPHA, (unsigned long) MATCH_INDICATOR, 130l);
 }
 
 void ScriptEditor::runBackgroundParse()
@@ -317,18 +352,7 @@ void ScriptEditor::runBackgroundParse()
 		m_parse_timer->start();
 		return;
 	}
-	updateIndex();
 	updateProblems();
-}
-
-void ScriptEditor::updateIndex()
-{
-	std::string_view text = documentText();
-	ScriptIndex index = index_script(String(text.data(), intptr_t(text.size())));
-
-	// If the end of a block is missing, keep the names that were known before.
-	if (index.complete)
-		m_last_index = index;
 }
 
 
@@ -364,6 +388,26 @@ void ScriptEditor::updateProblems()
 			m_found.insert(next, *m_start_error);
 		}
 	}
+	if (m_error_checking_active && m_script_hints_active)
+	{
+		QVector<ScriptProblem> hints;
+		for (auto &h : script_hints(ScriptWorkspace::instance(), names(), documentText(), file()))
+		{
+			ScriptProblem p;
+			p.hint = true;
+			p.line = (int) SendScintilla(SCI_LINEFROMPOSITION, (unsigned long) h.pos);
+			p.column = int(h.pos - SendScintilla(SCI_POSITIONFROMLINE, (unsigned long) p.line));
+			p.length = int(h.length);
+			p.message = h.message;
+			// A line that has an error may not be what the author meant.
+			if (std::none_of(m_found.begin(), m_found.end(), [&p](const ScriptProblem &e) { return e.line == p.line; }))
+				hints << p;
+		}
+		m_found << hints;
+		std::stable_sort(m_found.begin(), m_found.end(), [](const ScriptProblem &a, const ScriptProblem &b) {
+			return a.line != b.line ? a.line < b.line : a.column < b.column;
+		});
+	}
 	showProblems(m_typed_line < 0);
 }
 
@@ -398,7 +442,7 @@ bool ScriptEditor::showStartErrors(const ScriptDiagnostic &error)
 	const ScriptProblem problem = makeProblem(error);
 	const bool found = std::any_of(m_problems.begin(), m_problems.end(), [&problem](const ScriptProblem &p) {
 		if (problem.module_file.isEmpty())
-			return p.line == problem.line && p.column == problem.column;
+			return !p.hint && p.line == problem.line && p.column == problem.column;
 		return p.module_file == problem.module_file && p.module_line == problem.module_line;
 	});
 	if (found)
@@ -446,7 +490,7 @@ void ScriptEditor::showProblems(bool all)
 	for (auto &p : shown)
 	{
 		auto [from, to] = problemRange(p);
-		underline(from, to);
+		underline(from, to, p.hint);
 	}
 
 	if (shown == m_problems)
@@ -485,16 +529,19 @@ void ScriptEditor::clearIndicators()
 	long total = SendScintilla(SCI_GETTEXTLENGTH);
 	if (total > 0)
 	{
-		SendScintilla(SCI_SETINDICATORCURRENT, (unsigned long) ERROR_INDICATOR);
-		SendScintilla(SCI_INDICATORCLEARRANGE, (unsigned long) 0, total);
+		for (int indicator : { ERROR_INDICATOR, HINT_INDICATOR })
+		{
+			SendScintilla(SCI_SETINDICATORCURRENT, (unsigned long) indicator);
+			SendScintilla(SCI_INDICATORCLEARRANGE, (unsigned long) 0, total);
+		}
 	}
 }
 
-void ScriptEditor::underline(long from, long to)
+void ScriptEditor::underline(long from, long to, bool hint)
 {
 	if (to <= from)
 		return;
-	SendScintilla(SCI_SETINDICATORCURRENT, (unsigned long) ERROR_INDICATOR);
+	SendScintilla(SCI_SETINDICATORCURRENT, (unsigned long) (hint ? HINT_INDICATOR : ERROR_INDICATOR));
 	SendScintilla(SCI_INDICATORFILLRANGE, (unsigned long) from, to - from);
 }
 
@@ -713,7 +760,8 @@ void ScriptEditor::paintEvent(QPaintEvent *e)
 	const int error_line = runErrorLine();
 	QSet<int> problem_lines;
 	for (auto &p : m_problems)
-		problem_lines << p.line;
+		if (!p.hint)
+			problem_lines << p.line;
 	const int line_count = lines();
 	const int first = (int) SendScintilla(SCI_GETFIRSTVISIBLELINE);
 	const int visible = (int) SendScintilla(SCI_LINESONSCREEN) + 2;
@@ -802,6 +850,9 @@ void ScriptEditor::refreshScan()
 	if (m_lexer->setDeclaredClasses(scan()))
 		recolor();
 	updateGutter();
+	if (!m_search.isEmpty())
+		updateMatches();
+	m_occurrence_timer->start();
 	emit scanChanged();
 }
 
@@ -824,8 +875,8 @@ void ScriptEditor::updateFoldLevels()
 
 int ScriptEditor::errorLine() const
 {
-	int line = runErrorLine();
-	return line >= 0 || m_problems.isEmpty() ? line : m_problems.first().line;
+	const auto lines = errorLines();
+	return lines.isEmpty() ? -1 : lines.first();
 }
 
 QVector<int> ScriptEditor::errorLines() const
@@ -834,8 +885,14 @@ QVector<int> ScriptEditor::errorLines() const
 	if (int line = runErrorLine(); line >= 0)
 		lines << line;
 	for (auto &p : m_problems)
-		lines << p.line;
+		if (!p.hint)
+			lines << p.line;
 	return lines;
+}
+
+int ScriptEditor::errorCount() const
+{
+	return int(std::count_if(m_problems.begin(), m_problems.end(), [](const ScriptProblem &p) { return !p.hint; }));
 }
 
 bool ScriptEditor::canFold(int line)
@@ -1290,22 +1347,13 @@ void ScriptEditor::mousePressEvent(QMouseEvent *e)
 		}
 	}
 
-	// Ctrl+left-click on a USER-DEFINED identifier jumps to its definition.
-	// We intentionally do NOT also move the caret to the click position
-	// first: the act of Ctrl-clicking is unambiguously "I want to go there",
-	// and a brief caret stop at the click site would be jarring.
-	//
-	// For built-in names (or anything else the script index doesn't know
-	// about) we fall through to the default click handler — there is
-	// nothing in the user's script to navigate to, and silently leaving the
-	// click acting as a normal click is preferable to popping a "Definition
-	// not found" tooltip on every Ctrl+click of `print`, `assert`, etc.
+	// Ctrl+click goes to the definition of a name. It is an ordinary click on a name that has none in a script, such as `print`.
 	if (e->button() == Qt::LeftButton && (e->modifiers() & Qt::ControlModifier))
 	{
-		QString word = wordAtPoint(e->pos());
-		if (hasUserDefinition(word))
+		const QPoint pt = e->position().toPoint();
+		const long pos = SendScintilla(SCI_POSITIONFROMPOINTCLOSE, (unsigned long) pt.x(), (long) pt.y());
+		if (pos >= 0 && goToDefinition(pos, true))
 		{
-			goToDefinition(word);
 			e->accept();
 			return;
 		}
@@ -1326,32 +1374,18 @@ void ScriptEditor::contextMenuEvent(QContextMenuEvent *e)
 		return;
 	}
 
-	QString word = wordAtPoint(e->pos());
-
-	// Mouse-modifier hint sits inline as a parenthetical rather than using
-	// the `\t`-as-right-aligned-shortcut trick: that idiom is Qt's rendering
-	// of QAction::shortcut(), and Ctrl+Click is not a QKeySequence-shaped
-	// keyboard shortcut. The parenthetical form is portable across styles
-	// and doesn't masquerade as a real keyboard binding.
-	auto *goto_action = new QAction(tr("Go to definition (Ctrl+Click)"), menu);
-	// Disable rather than hide when there's nothing to navigate to — keeps
-	// the feature discoverable. We additionally gate on
-	// hasUserDefinition() so the action is greyed out for built-ins and
-	// undeclared names; goToDefinition can only navigate to symbols in the
-	// user's script, and exposing the entry only when it would succeed
-	// avoids the misleading "Definition not found" toast.
-	goto_action->setEnabled(hasUserDefinition(word));
-	connect(goto_action, &QAction::triggered, this, [this, word]() {
-		goToDefinition(word);
-	});
+	// With the keyboard, at the caret.
+	QPoint pt = viewport()->mapFrom(this, e->pos());
+	long pos = SendScintilla(SCI_POSITIONFROMPOINTCLOSE, (unsigned long) pt.x(), (long) pt.y());
+	if (e->reason() == QContextMenuEvent::Keyboard)
+		pos = caret();
+	const NameUse *use = pos >= 0 ? names().at(pos) : nullptr;
 
 	// Insert at the top so it's the most-prominent action.
 	auto existing = menu->actions();
 	QAction *anchor = existing.isEmpty() ? nullptr : existing.first();
 
 	// The corrections of the error under the mouse come first.
-	QPoint pt = viewport()->mapFrom(this, e->pos());
-	long pos = SendScintilla(SCI_POSITIONFROMPOINTCLOSE, (unsigned long) pt.x(), (long) pt.y());
 	for (auto &p : m_problems)
 	{
 		auto [from, to] = problemRange(p);
@@ -1364,7 +1398,18 @@ void ScriptEditor::contextMenuEvent(QContextMenuEvent *e)
 			menu->insertAction(anchor, action);
 		}
 	}
+	auto add = [&](const QString &text, void (ScriptEditor::*slot)(long)) {
+		auto *action = new QAction(text, menu);
+		action->setEnabled(use != nullptr);
+		connect(action, &QAction::triggered, this, [this, pos, slot]() { (this->*slot)(pos); });
+		menu->insertAction(anchor, action);
+	};
+	auto *goto_action = new QAction(tr("Go to definition (F12)"), menu);
+	goto_action->setEnabled(use != nullptr);
+	connect(goto_action, &QAction::triggered, this, [this, pos]() { goToDefinition(pos); });
 	menu->insertAction(anchor, goto_action);
+	add(tr("Find uses (Shift+F12)"), &ScriptEditor::findUses);
+	add(tr("Rename... (F2)"), &ScriptEditor::rename);
 
 	const NameHelp help = pos >= 0 ? completer().help(pos) : NameHelp();
 	const QString page = help.isEmpty() ? QString() : help.versions[0].page;
@@ -1378,41 +1423,312 @@ void ScriptEditor::contextMenuEvent(QContextMenuEvent *e)
 	delete menu;
 }
 
-bool ScriptEditor::hasUserDefinition(const QString &word) const
+
+// ─────────────────────────────────────────────────
+//  Names: definition, uses, renaming
+// ─────────────────────────────────────────────────
+
+QString ScriptEditor::file() const
 {
-	if (word.isEmpty()) return false;
-	QByteArray utf8 = word.toUtf8();
-	String name(utf8.constData(), intptr_t(utf8.size()));
-	return m_last_index.find(name) != nullptr;
+	return m_source_provider ? QString::fromStdString(m_source_provider().file) : QString();
 }
 
-void ScriptEditor::goToDefinition(const QString &word)
+const ScriptNames &ScriptEditor::names()
 {
-	if (word.isEmpty()) return;
-
-	QByteArray utf8 = word.toUtf8();
-	String name(utf8.constData(), intptr_t(utf8.size()));
-	const ScriptSymbol *sym = m_last_index.find(name);
-	if (!sym)
+	if (m_names_outdated)
 	{
-		// Entry points (Ctrl+click, context menu) already gate on
-		// hasUserDefinition, so we expect to reach this branch only when
-		// the index changed between the check and the navigation — e.g.
-		// the user deleted the declaration in the milliseconds between
-		// opening the context menu and selecting the item. The toast is
-		// the safety net for that race; in steady state it should not be
-		// reachable.
-		QToolTip::showText(QCursor::pos(), tr("Definition not found"), this);
-		return;
+		m_names = resolve_names(documentText(), scan());
+		m_names_outdated = false;
+	}
+	return m_names;
+}
+
+QPoint ScriptEditor::pointBelow(long pos) const
+{
+	const long line = SendScintilla(SCI_LINEFROMPOSITION, (unsigned long) pos);
+	return { (int) SendScintilla(SCI_POINTXFROMPOSITION, (unsigned long) 0, pos),
+	         (int) SendScintilla(SCI_POINTYFROMPOSITION, (unsigned long) 0, pos) + (int) SendScintilla(SCI_TEXTHEIGHT, (unsigned long) line) };
+}
+
+void ScriptEditor::showRange(long pos, long length)
+{
+	pos = std::min(pos, (long) SendScintilla(SCI_GETLENGTH));
+	ensureLineVisible((int) SendScintilla(SCI_LINEFROMPOSITION, (unsigned long) pos)); // and unfold it
+	SendScintilla(SCI_GOTOPOS, (unsigned long) pos);
+	SendScintilla(SCI_SETSEL, (unsigned long) pos, pos + length);
+	ensureCursorVisible();
+	setFocus();
+}
+
+void ScriptEditor::replaceRanges(std::vector<std::pair<long, long>> ranges, const QString &text)
+{
+	const QByteArray utf8 = text.toUtf8();
+	std::sort(ranges.begin(), ranges.end());
+	const long position = caret();
+	long shift = 0; // of the caret
+	beginUndoAction();
+	for (auto it = ranges.rbegin(); it != ranges.rend(); ++it)
+	{
+		SendScintilla(SCI_SETTARGETSTART, (unsigned long) it->first);
+		SendScintilla(SCI_SETTARGETEND, (unsigned long) (it->first + it->second));
+		SendScintilla(SCI_REPLACETARGET, (unsigned long) utf8.size(), utf8.constData());
+		if (it->first + it->second <= position)
+			shift += utf8.size() - it->second;
+		else if (it->first < position)
+			shift += it->first + std::min(position - it->first, (long) utf8.size()) - position;
+	}
+	endUndoAction();
+	SendScintilla(SCI_GOTOPOS, (unsigned long) (position + shift));
+}
+
+bool ScriptEditor::goToDefinition(long pos, bool quiet)
+{
+	auto &workspace = ScriptWorkspace::instance();
+	const NameUse *use = names().at(pos);
+	auto locations = workspace.definitions(file(), pos);
+	const int count = int(locations.size());
+	// From one version of a function, the others.
+	if (use && count > 1)
+		locations.erase(std::remove_if(locations.begin(), locations.end(), [&](const ScriptLocation &l) {
+			return l.pos == long(use->pos) && workspace.editor(l.file) == this;
+		}), locations.end());
+
+	auto go = [this](const ScriptLocation &l) {
+		rememberPlace();
+		if (ScriptWorkspace::instance().editor(l.file) == this)
+			showRange(l.pos, 0);
+		else
+			emit locationRequested(l);
+	};
+	if (locations.isEmpty())
+	{
+		if (quiet)
+			return false;
+		QString message = tr("There is no name at the caret");
+		if (!names().complete)
+			message = tr("The end of a block is missing");
+		else if (use)
+		{
+			const QString name = QString::fromStdString(names().names[size_t(use->name)].name);
+			const bool documented = !completer().help(pos).isEmpty();
+			message = documented ? tr("%1 is part of Phonometrica: F1 opens its description").arg(name)
+			                     : tr("The declaration of %1 was not found").arg(name);
+		}
+		QToolTip::showText(viewport()->mapToGlobal(pointBelow(pos)), message, this);
+		return false;
+	}
+	if (locations.size() == 1)
+	{
+		go(locations.first());
+		return true;
 	}
 
-	int target_line = sym->line - 1;        // -> 0-based for Scintilla
-	long line_start = SendScintilla(SCI_POSITIONFROMLINE, (unsigned long)target_line);
-	long target_pos = line_start + sym->column;
+	QMenu menu(this);
+	menu.setObjectName(QStringLiteral("definitions"));
+	for (auto &l : locations)
+	{
+		QString text = l.text.simplified();
+		if (text.size() > 80)
+			text = text.left(79) + QChar(0x2026);
+		text.replace(QLatin1Char('&'), QStringLiteral("&&"));
+		const QString where = workspace.editor(l.file) == this ? tr("line %1").arg(l.line + 1)
+		                                                       : tr("%1, line %2").arg(ScriptWorkspace::label(l.file)).arg(l.line + 1);
+		menu.addAction(text + QStringLiteral("   \u2013   ") + where, this, [go, l]() { go(l); });
+	}
+	menu.setActiveAction(menu.actions().first());
+	menu.exec(viewport()->mapToGlobal(pointBelow(pos)));
+	return true;
+}
 
-	SendScintilla(SCI_GOTOPOS, (unsigned long)target_pos);
-	ensureLineVisible(target_line);
-	setFocus();
+void ScriptEditor::rememberPlace()
+{
+	ScriptLocation here;
+	here.file = file();
+	here.pos = caret();
+	here.line = (int) SendScintilla(SCI_LINEFROMPOSITION, (unsigned long) here.pos);
+	here.column = int(here.pos - SendScintilla(SCI_POSITIONFROMLINE, (unsigned long) here.line));
+	auto &history = ScriptWorkspace::instance().history();
+	history.push_back(here);
+	if (history.size() > 100)
+		history.erase(history.begin());
+}
+
+void ScriptEditor::goBack()
+{
+	auto &history = ScriptWorkspace::instance().history();
+	if (history.empty())
+	{
+		QToolTip::showText(viewport()->mapToGlobal(pointBelow(caret())), tr("There is no earlier place to go back to"), this);
+		return;
+	}
+	const ScriptLocation place = history.back();
+	history.pop_back();
+	if (place.file == file())
+		showRange(place.pos, 0);
+	else
+		emit locationRequested(place);
+}
+
+void ScriptEditor::findUses(long pos)
+{
+	QString name;
+	const auto uses = ScriptWorkspace::instance().uses(file(), pos, &name);
+	if (uses.isEmpty())
+		QToolTip::showText(viewport()->mapToGlobal(pointBelow(pos)),
+		                   names().complete ? tr("There is no name at the caret") : tr("The end of a block is missing"), this);
+	else
+		emit usesFound(name, uses);
+}
+
+void ScriptEditor::rename(long pos)
+{
+	auto &workspace = ScriptWorkspace::instance();
+	const RenamePlan plan = workspace.planRename(file(), pos);
+	if (!plan.problem.isEmpty() || plan.locations.isEmpty())
+	{
+		QToolTip::showText(viewport()->mapToGlobal(pointBelow(pos)), plan.problem.isEmpty() ? tr("There is no name at the caret") : plan.problem, this);
+		return;
+	}
+	hidePopup();
+	hideCallTip();
+	const NameUse *use = names().at(pos);
+	if (m_rename_field)
+		m_rename_field->deleteLater();
+	m_rename_field = new RenameField(plan.name, this);
+	m_rename_field->setFont(font());
+	m_rename_field->show(viewport()->mapTo(this, pointBelow(use ? long(use->pos) : pos)));
+	connect(m_rename_field, &RenameField::accepted, this, [this, plan](const QString &name) {
+		QString error;
+		if (plan.severalFiles() || plan.hasUncertain())
+		{
+			RenameDialog dialog(plan, name, window());
+			if (dialog.exec() != QDialog::Accepted)
+				return;
+		}
+		else
+			error = ScriptWorkspace::instance().rename(plan, plan.locations, name);
+		if (!m_rename_field)
+			return;
+		if (!error.isEmpty())
+		{
+			m_rename_field->showError(error);
+			return;
+		}
+		m_rename_field->hide();
+		m_rename_field->deleteLater();
+		m_rename_field = nullptr;
+		setFocus();
+	});
+}
+
+void ScriptEditor::highlight(int indicator, const std::vector<std::pair<long, long>> &ranges)
+{
+	SendScintilla(SCI_SETINDICATORCURRENT, (unsigned long) indicator);
+	SendScintilla(SCI_INDICATORCLEARRANGE, 0ul, SendScintilla(SCI_GETLENGTH));
+	for (auto [pos, length] : ranges)
+		SendScintilla(SCI_INDICATORFILLRANGE, (unsigned long) pos, length);
+}
+
+void ScriptEditor::updateOccurrences()
+{
+	std::vector<std::pair<long, long>> ranges;
+	const NameUse *use = names().at(caret());
+	const bool selection = hasSelectedText() && !(use && selectedText() == QString::fromStdString(m_names.names[size_t(use->name)].name));
+	if (use && !selection)
+		for (auto &u : m_names.uses)
+			if (u.name == use->name)
+				ranges.emplace_back(long(u.pos), long(u.length));
+	if (ranges.size() < 2)
+		ranges.clear();
+	// They are drawn again even if they are the same: the text may have been replaced.
+	if (ranges.empty() && m_occurrences.empty())
+		return;
+	m_occurrences = ranges;
+	highlight(OCCURRENCE_INDICATOR, m_occurrences);
+}
+
+
+// ─────────────────────────────────────────────────
+//  Search
+// ─────────────────────────────────────────────────
+
+void ScriptEditor::setSearch(const QString &text, bool case_sensitive, bool regex)
+{
+	m_search = text;
+	m_search_case = case_sensitive;
+	m_search_regex = regex;
+	updateMatches();
+}
+
+void ScriptEditor::updateMatches()
+{
+	std::vector<std::pair<long, long>> ranges;
+	if (!m_search.isEmpty())
+	{
+		QRegularExpression::PatternOptions options = QRegularExpression::MultilineOption | QRegularExpression::UseUnicodePropertiesOption;
+		if (!m_search_case)
+			options |= QRegularExpression::CaseInsensitiveOption;
+		const QRegularExpression pattern(m_search_regex ? m_search : QRegularExpression::escape(m_search), options);
+		const QString content = text();
+		// Positions are in characters there, and in bytes here.
+		qsizetype read = 0;
+		long bytes = 0;
+		auto position = [&](qsizetype index) {
+			bytes += (long) QStringView(content).mid(read, index - read).toUtf8().size();
+			read = index;
+			return bytes;
+		};
+		if (pattern.isValid())
+			for (auto it = pattern.globalMatch(content); it.hasNext() && ranges.size() < size_t(MAX_MATCHES);)
+			{
+				const auto match = it.next();
+				if (match.capturedLength() == 0)
+					continue;
+				const long start = position(match.capturedStart());
+				ranges.emplace_back(start, position(match.capturedEnd()) - start);
+			}
+	}
+	if (!ranges.empty() || !m_matches.empty())
+		highlight(MATCH_INDICATOR, ranges);
+	m_matches = std::move(ranges);
+	emit searchChanged();
+}
+
+int ScriptEditor::currentMatch() const
+{
+	const std::pair<long, long> selection(SendScintilla(SCI_GETSELECTIONSTART),
+	                                      SendScintilla(SCI_GETSELECTIONEND) - SendScintilla(SCI_GETSELECTIONSTART));
+	auto it = std::lower_bound(m_matches.begin(), m_matches.end(), selection);
+	return it != m_matches.end() && *it == selection ? int(it - m_matches.begin()) : -1;
+}
+
+bool ScriptEditor::findMatch(bool forward)
+{
+	if (m_matches.empty())
+		return false;
+	const long start = SendScintilla(SCI_GETSELECTIONSTART);
+	const int current = currentMatch(), count = matchCount();
+	int target = 0;
+	if (current >= 0)
+		target = (current + (forward ? 1 : count - 1)) % count;
+	else
+	{
+		auto it = std::lower_bound(m_matches.begin(), m_matches.end(), std::pair<long, long>(start, 0));
+		target = int(it - m_matches.begin());
+		target = forward ? target % count : (target + count - 1) % count;
+	}
+	auto *focused = QApplication::focusWidget();
+	showRange(m_matches[size_t(target)].first, m_matches[size_t(target)].second);
+	if (focused) // the search field, most of the time
+		focused->setFocus();
+	return true;
+}
+
+void ScriptEditor::activateScriptHints(bool value)
+{
+	m_script_hints_active = value;
+	if (m_runtime)
+		runBackgroundParse();
 }
 
 // ─────────────────────────────────────────────────

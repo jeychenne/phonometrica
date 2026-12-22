@@ -228,7 +228,8 @@ static void glm_working(const Family &fam, const Eigen::VectorXd &y, const Eigen
 	{
 		const double v = std::max(V[i], 1e-10);
 		const double d = std::max(me[i], 1e-10);
-		w[i] = d * d / v;
+		// The negative binomial weight tends to θ; d² overflows from 1e154 on.
+		w[i] = (d > 1e100 && fam.name == "negbin") ? fam.theta : d * d / v;
 		if (zres) (*zres)[i] = (y[i] - mu[i]) / d;
 	}
 }
@@ -243,13 +244,17 @@ static bool clamps_eta(const Family &fam)
 	return fam.link_name != "identity" && !fam.loglik_eta;
 }
 
-// η with these bounds. The upper one keeps exp(η) from overflowing. The lower
+// η with these bounds. The upper one keeps exp(η) from overflowing. For the
+// negative binomial, whose log-likelihood only falls as −θη in a row with a
+// mean far above its count, a row at odds with the offset can lie above 30 at
+// the maximum, and the bound is that of exp(); a Poisson mean above exp(30)
+// would need a count of that size. The lower
 // one only keeps exp(η) above LOG_LINK_MU_MIN: it was −30 too, but a row with
 // a count above 0 can lie below (an offset at odds with the counts), and the
 // likelihood was then flat in η there.
-static Eigen::VectorXd clamped_eta(const Eigen::VectorXd &eta)
+static Eigen::VectorXd clamped_eta(const Family &fam, const Eigen::VectorXd &eta)
 {
-	return eta.cwiseMax(-690.0).cwiseMin(30.0);
+	return eta.cwiseMax(-690.0).cwiseMin(fam.name == "negbin" ? 690.0 : 30.0);
 }
 
 // Result of an inner solve (β̂, û, μ̂) plus the Laplace-approximated NLL.
@@ -3553,8 +3558,16 @@ static ProfiledResult solve_pirls(const std::vector<Eigen::MatrixXd> &D_inv,
 	std::vector<Eigen::Triplet<double>> H_triplets;
 	std::vector<int> H_slot;
 	double prev_decrement = std::numeric_limits<double>::infinity();
+	// Families of the log link: a count above 0 whose mean is far below 1 (a row
+	// at odds with the offset) has a score of about y and next to no expected
+	// information, so that the step of the working weights can be many
+	// orders of magnitude too long for MAX_HALVINGS. The iteration then goes on
+	// with Newton steps on the observed information (the log-likelihood is
+	// concave in η), without the floor of the weights, and as many halvings
+	// as the step needs.
+	bool newton = false;
 
-	for (int pirls_iter = 0; pirls_iter < 100; pirls_iter++)
+	for (int pirls_iter = 0; pirls_iter < (newton ? 500 : 100); pirls_iter++)
 	{
 		// ── η = Xβ + Zu (without offset for working response) ──
 		Eigen::VectorXd eta = Xm * res.beta;
@@ -3607,6 +3620,13 @@ static ProfiledResult solve_pirls(const std::vector<Eigen::MatrixXd> &D_inv,
 			// Generalized IWLS weight and working response (glm_working).
 			Eigen::VectorXd zr;
 			glm_working(fam, ym, eta_full, mu, w, &zr);
+			if (newton)
+			{
+				const Eigen::VectorXd score = w.cwiseProduct(zr);
+				w = (fam.observed_weights ? Eigen::VectorXd(fam.observed_weights(ym, mu)) : mu)
+				        .cwiseMax(detail::LOG_LINK_MU_MIN);
+				zr = score.cwiseQuotient(w);
+			}
 			z = eta + zr;
 		}
 
@@ -3706,7 +3726,7 @@ static ProfiledResult solve_pirls(const std::vector<Eigen::MatrixXd> &D_inv,
 		bool accepted = false;
 		double dev_try = 0;
 		Eigen::VectorXd beta_try, u_try;
-		for (; halvings <= MAX_HALVINGS; halvings++)
+		for (; halvings <= (newton ? 100 : MAX_HALVINGS); halvings++)
 		{
 			beta_try = res.beta + alpha * d_beta;
 			u_try = (J > 0) ? Eigen::VectorXd(res.u + alpha * d_u)
@@ -3755,6 +3775,12 @@ static ProfiledResult solve_pirls(const std::vector<Eigen::MatrixXd> &D_inv,
 			    dev_curr, dev_try, decrement, (int)accepted);
 		}
 
+		if (!accepted && !newton && (fam.name == "poisson" || fam.name == "negbin") && std::isfinite(dev_curr)) {
+			newton = true;
+			prev_decrement = std::numeric_limits<double>::infinity();
+			continue;
+		}
+
 		if (!accepted) {
 			// 10 halvings exhausted — solver stuck. res.beta / res.u
 			// remain at the last accepted iterate; the post-loop
@@ -3787,8 +3813,12 @@ static ProfiledResult solve_pirls(const std::vector<Eigen::MatrixXd> &D_inv,
 		// (β, u) IS at the MAP but whose α happens to be 0.5.
 		const bool at_floor = decrement < PIRLS_FLOOR_TOL && !(decrement < 0.5 * prev_decrement);
 		if (decrement < PIRLS_STEP_TOL || at_floor) break;
+		// The expected information of the negative binomial is far from the
+		// curvature in rows at odds with the offset, and the steps then shrink
+		// by a few per cent each. (An ordinary fit takes fewer than 20.)
+		if (!newton && fam.name == "negbin" && pirls_iter >= 30 && decrement > 1e-3) newton = true;
 		prev_decrement = decrement;
-		if (pirls_iter == 99) break;
+		if (pirls_iter == (newton ? 499 : 99)) break;
 	}
 
 	// ── Final η, μ ──────────────────────────────────────────────────
@@ -3995,7 +4025,7 @@ static ProfiledResult solve_u_given_beta(
 		}
 		Eigen::VectorXd mu_e = !clamps_eta(fam)
 		    ? fam.linkinv(eta_e)
-		    : fam.linkinv(clamped_eta(eta_e));
+		    : fam.linkinv(clamped_eta(fam, eta_e));
 		double cond = -fam.loglik_at(ym, eta_e, mu_e);
 		if (!std::isfinite(cond)) return false;
 
@@ -4040,7 +4070,7 @@ static ProfiledResult solve_u_given_beta(
 
 		Eigen::VectorXd mu = !clamps_eta(fam)
 		    ? fam.linkinv(eta)
-		    : fam.linkinv(clamped_eta(eta));
+		    : fam.linkinv(clamped_eta(fam, eta));
 
 		// Working weights and residual r = z - Xβ, and the score
 		// sc_i = ∂ℓ_i/∂η_i (= w_i (r_i − (Zu)_i) in every branch).
@@ -4368,7 +4398,7 @@ static ProfiledResult solve_u_given_beta(
 	}
 	res.mu = !clamps_eta(fam)
 	    ? fam.linkinv(eta_f)
-	    : fam.linkinv(clamped_eta(eta_f));
+	    : fam.linkinv(clamped_eta(fam, eta_f));
 	res.eta = eta_f;
 
 	// ── Laplace NLL ──
@@ -8692,8 +8722,7 @@ static void compute_grid_waic(
 				if (off_ptr) eta_i += (*off_ptr)[i];
 
 				double mu_i = linkinv_scalar(eta_i);
-				loglik_matrix[i * WAIC_S + s] = pointwise_loglik(ym[i], mu_i,
-				                                                   model.family, disp);
+				loglik_matrix[i * WAIC_S + s] = pointwise_loglik_at(ym[i], eta_i, mu_i, model.family, disp);
 			}
 		}
 	}
@@ -12103,7 +12132,7 @@ static std::function<double(double)> grid_linkinv(const String &family)
 	if (family == "student")
 		return [](double eta) { return eta; };
 	// Poisson, NB: log link
-	return [](double eta) { return std::exp(std::clamp(eta, -30.0, 30.0)); };
+	return [](double eta) { return std::exp(std::clamp(eta, -690.0, 690.0)); };
 }
 
 static std::function<void(const Eigen::VectorXd &, double *)> grid_dispersion(const String &family, intptr_t n_chol)
@@ -12515,6 +12544,10 @@ static void no_re_bayesian_laplace(
 		// downstream bayesian_summaries fallback runs. WAIC will then
 		// have the documented dispersion-fixed bug for this fit, but
 		// at least β posterior is still reported.
+		if (!model.fit_warning.empty()) model.fit_warning.append(String("\n"));
+		model.fit_warning.append(String("The posterior could not be integrated over the dispersion parameters: a normal "
+		                                "approximation at the last point of the search is reported, and the estimates and "
+		                                "the credible intervals are unreliable."));
 		return;
 	}
 
@@ -14044,6 +14077,25 @@ static ModeFit mixed_model_mode(const Array<double> &y, const Array<double> &X,
 		const bool nb_bounded = is_nb && !priors;
 		if (nb_bounded) frame1.box.hi[n_chol] = LOG_NB_THETA_MAX;
 		FramedObjective<PirlsObjective> framed_pirls{pirls_obj, frame1};
+
+		// The starting value of θ above comes from the counts alone. With an
+		// offset that spans many orders of magnitude and is at odds with them,
+		// θ̂ is far smaller, and the search can leave for θ → 0, where the
+		// likelihood is flat in β: start from the best of a few values.
+		if (is_nb && off_ptr && off_ptr->size() > 0 && off_ptr->maxCoeff() - off_ptr->minCoeff() > 10.0)
+		{
+			const Eigen::VectorXd keep_u = pirls_obj.last_u;
+			Eigen::VectorXd trial = theta;
+			double best = pirls_obj.eval(trial);
+			for (double t : {1.0, 0.3, 0.1, 0.03, 0.01, 0.003})
+			{
+				pirls_obj.last_u = keep_u;
+				trial[n_chol] = std::log(t);
+				const double f = pirls_obj.eval(trial);
+				if (objective_valid(f) && !(objective_valid(best) && best <= f)) { best = f; theta = trial; }
+			}
+			pirls_obj.last_u = keep_u;
+		}
 
 		auto newton_res = run_checked(framed_pirls, frame1, theta, max_iter,
 		                              pirls_grad_tol, progress, pirls_h_scale,
@@ -16673,7 +16725,7 @@ EvaluationResult evaluate_at(const Model &model, const EvaluationOverrides &ov)
 	}
 	Eigen::VectorXd mu = !clamps_eta(fam)
 	    ? fam.linkinv(eta)
-	    : fam.linkinv(clamped_eta(eta));
+	    : fam.linkinv(clamped_eta(fam, eta));
 
 	// ── cond_nll = -log p(y | β, û) ─────────────────────────────────
 	double cond_nll;
@@ -16958,7 +17010,7 @@ ConditionalVariance conditional_prediction_variance(const Model &model, const Co
 				for (intptr_t t = 0; t < q; t++) eta[i] += re.Z_design[(size_t) (i * q + t)] * re.conditional_modes[base + t];
 			}
 		}
-		Eigen::VectorXd mu = !clamps_eta(fam) ? fam.linkinv(eta) : fam.linkinv(clamped_eta(eta));
+		Eigen::VectorXd mu = !clamps_eta(fam) ? fam.linkinv(eta) : fam.linkinv(clamped_eta(fam, eta));
 		Eigen::VectorXd w(n);
 		const bool fisher = (model.laplace_method == "fisher_info");
 		bool done = false;

@@ -1,0 +1,525 @@
+/***********************************************************************************************************************
+ *                                                                                                                     *
+ * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
+ *                                                                                                                     *
+ * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
+ * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
+ * later version.                                                                                                      *
+ *                                                                                                                     *
+ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
+ * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
+ * details.                                                                                                            *
+ *                                                                                                                     *
+ * You should have received a copy of the GNU General Public License along with this program. If not, see              *
+ * <http://www.gnu.org/licenses/>.                                                                                     *
+ *                                                                                                                     *
+ * Created: 22/12/2026                                                                                                 *
+ *                                                                                                                     *
+ * Purpose: test of the names of scripts (ScriptWorkspace, script_hints, phon/gui): definition and uses in several     *
+ * files, renaming, search, hints, and their use in the editor, offscreen. Usage: test_script_names [folder of the     *
+ * repository [picture.png [dark]]]: with the folder, the hints given for all its scripts are listed.                  *
+ *                                                                                                                     *
+ ***********************************************************************************************************************/
+
+#include <clocale>
+#include <cstdio>
+#include <functional>
+#include <string>
+#include <QApplication>
+#include <QCheckBox>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QDir>
+#include <QDirIterator>
+#include <QElapsedTimer>
+#include <QFile>
+#include <QKeyEvent>
+#include <QLabel>
+#include <QLineEdit>
+#include <QMenu>
+#include <QPushButton>
+#include <QTemporaryDir>
+#include <QTimer>
+#include <QVBoxLayout>
+#include <phon/runtime.hpp>
+#include <phon/application/project.hpp>
+#include <phon/application/script.hpp>
+#include <phon/application/settings.hpp>
+#include <phon/gui/match_list.hpp>
+#include <phon/gui/rename_dialog.hpp>
+#include <phon/gui/script_editor.hpp>
+#include <phon/gui/script_hints.hpp>
+#include <phon/gui/script_view.hpp>
+#include <phon/gui/script_workspace.hpp>
+#include <phon/gui/search_bar.hpp>
+#include <phon/gui/search_panel.hpp>
+#include <phon/gui/theme/theme.hpp>
+
+using namespace phonometrica;
+
+static int g_failures = 0;
+
+static void check(bool condition, const std::string &what)
+{
+	std::printf("%-100s %s\n", what.c_str(), condition ? "ok" : "FAILED");
+	if (!condition) g_failures++;
+}
+
+static void check_text(const QString &actual, const QString &expected, const std::string &what)
+{
+	check(actual == expected, what);
+	if (actual != expected)
+		std::printf("--- got\n%s\n--- expected\n%s\n---\n", qPrintable(actual), qPrintable(expected));
+}
+
+static void wait_ms(int ms)
+{
+	QElapsedTimer t;
+	t.start();
+	while (t.elapsed() < ms)
+		QApplication::processEvents(QEventLoop::AllEvents, 20);
+}
+
+static void press(QWidget *w, int key, const QString &text = QString(), Qt::KeyboardModifiers mods = Qt::NoModifier)
+{
+	QKeyEvent event(QEvent::KeyPress, key, mods, text);
+	QApplication::sendEvent(w, &event);
+}
+
+static void write(const QString &path, const QByteArray &text)
+{
+	QFile file(path);
+	if (file.open(QIODevice::WriteOnly))
+		file.write(text);
+}
+
+static QString read(const QString &path)
+{
+	QFile file(path);
+	return file.open(QIODevice::ReadOnly) ? QString::fromUtf8(file.readAll()) : QString();
+}
+
+// "main:3 tools:1? …": the file and the line (from 1) of each place, `*` for a declaration, `?` if it is uncertain, `@` for an alias.
+static QString show(const QVector<ScriptLocation> &locations)
+{
+	QStringList out;
+	for (auto &l : locations)
+		out << QFileInfo(l.file).completeBaseName() + ":" + QString::number(l.line + 1) + (l.declaration ? "*" : "") + (l.uncertain ? "?" : "") + (l.alias ? "@" : "");
+	return out.join(' ');
+}
+
+static const char *TOOLS = R"(var limit = 10
+local var hidden = 1
+function mean_of(values, trim = 0)
+	return values.sum() / limit + trim
+end
+function mean_of(values, other)
+	return mean_of(values)
+end
+class Vowel
+	field f0
+	method describe()
+		return this.f0
+	end
+end
+)";
+
+static const char *MAIN = R"(import tools
+import tools as t for Vowel, mean_of as average
+var v = Vowel()
+v.f0 = 120
+print(mean_of([1, 2], trim = 1))
+print(tools.limit, t.limit)
+print(average([1]))
+for x in list do
+	print(x.f0)
+end
+function local_one(mean)
+	return mean + get_event_text(mean)
+end
+)";
+
+static const char *OTHER = R"(print(mean_of([3]))
+print(get_event_text(1))
+)";
+
+static long position(const QString &text, const QString &what, int nth = 0)
+{
+	qsizetype pos = -1;
+	for (int i = 0; i <= nth; i++)
+		pos = text.indexOf(what, pos + 1);
+	return (long) text.left(pos).toUtf8().size();
+}
+
+static void test_workspace(const QString &dir)
+{
+	auto &w = ScriptWorkspace::instance();
+	const QString main = dir + "/main.phon", tools = dir + "/tools.phon", other = dir + "/other.phon";
+	write(main, MAIN);
+	write(tools, TOOLS);
+	write(other, OTHER);
+
+	auto definitions = [&](const QString &file, const char *text, const char *what, int nth = 0) { return show(w.definitions(file, position(text, what, nth))); };
+	check_text(definitions(main, MAIN, "mean_of(["), "tools:3* tools:6*", "definition: all the versions of a function of a module");
+	check_text(definitions(main, MAIN, "limit"), "tools:1*", "definition: variable of a module");
+	check_text(definitions(main, MAIN, "average(["), "tools:3* tools:6*", "definition: under another name");
+	check_text(definitions(main, MAIN, "Vowel()"), "tools:9*", "definition: class of a module");
+	check_text(definitions(main, MAIN, "tools"), "tools:1", "definition: a module");
+	check_text(definitions(main, MAIN, "t.limit"), "tools:1", "definition: the alias of a module");
+	check_text(definitions(main, MAIN, "x.f0"), "main:8*", "definition: variable of a loop");
+	check_text(definitions(main, MAIN, "f0", 1), "tools:10*", "definition: field of an object whose type is not known");
+	check_text(definitions(main, MAIN, "trim = 1"), "tools:3*", "definition: option");
+	check_text(definitions(main, MAIN, "print"), "", "definition: none for a function of the application");
+	check_text(definitions(other, OTHER, "mean_of"), "tools:3* tools:6*", "definition: function of a script that is not imported");
+
+	auto uses = [&](const QString &file, const char *text, const char *what, int nth = 0) { return show(w.uses(file, position(text, what, nth))); };
+	const QString mean_uses = "main:2 main:2*@ main:5 main:7@ other:1? tools:3* tools:6* tools:7";
+	check_text(uses(main, MAIN, "mean_of(["), mean_uses, "uses: function, from the script that calls it");
+	QString from_tools = uses(tools, TOOLS, "mean_of");
+	check(from_tools.startsWith("tools:3* tools:6* tools:7") && from_tools.split(' ').size() == mean_uses.split(' ').size(), "uses: the same from the module");
+	check_text(uses(tools, TOOLS, "limit"), "tools:1* tools:4 main:6 main:6", "uses: variable of a module");
+	check_text(uses(tools, TOOLS, "hidden"), "tools:2*", "uses: a local name stays in its script");
+	check_text(uses(tools, TOOLS, "values"), "tools:3* tools:4", "uses: a parameter stays in its function");
+	check_text(uses(tools, TOOLS, "trim"), "tools:3* tools:4 main:5", "uses: an option is used in the calls");
+	check_text(uses(tools, TOOLS, "f0"), "tools:10* tools:12 main:4? main:9?", "uses: field");
+	check_text(uses(main, MAIN, "get_event_text"), "main:12 other:2", "uses: function of the application");
+	check_text(uses(main, MAIN, "mean)"), "main:11* main:12 main:12", "uses: parameter");
+
+	// Renaming.
+	auto plan = [&](const QString &file, const char *text, const char *what, int nth = 0) { return w.planRename(file, position(text, what, nth)); };
+	check(!plan(main, MAIN, "get_event_text").problem.isEmpty(), "rename: not a function of the application");
+	check(!plan(main, MAIN, "tools").problem.isEmpty(), "rename: not a module");
+	RenamePlan p = plan(main, MAIN, "mean_of([");
+	check_text(p.problem, "", "rename: a function of a module");
+	check_text(show(p.locations), "main:2 main:5 other:1? tools:3* tools:6* tools:7", "rename: the name that another script chose is kept");
+	check(p.severalFiles() && p.hasUncertain(), "rename: needs a confirmation");
+	auto certain = p.locations;
+	certain.removeIf([](const ScriptLocation &l) { return l.uncertain; });
+	check(!w.rename(p, certain, "2x").isEmpty() && !w.rename(p, certain, "while").isEmpty() && !w.rename(p, certain, "a b").isEmpty(), "rename: a valid name");
+	check(!w.rename(p, certain, "print").isEmpty(), "rename: not the name of a function of the application");
+	check(!w.rename(p, certain, "average").isEmpty(), "rename: not a name that is taken in one of the scripts");
+	check_text(read(main) + read(tools), QString(MAIN) + TOOLS, "rename: nothing has changed until then");
+	check_text(w.rename(p, certain, QString::fromUtf8("médiane")), "", "rename: done");
+	check_text(read(main), QString(MAIN).replace("mean_of", QString::fromUtf8("médiane")), "rename: script");
+	check_text(read(tools), QString(TOOLS).replace("mean_of", QString::fromUtf8("médiane")), "rename: module");
+	check_text(read(other), OTHER, "rename: the uncertain use was left out");
+	write(main, MAIN);
+	write(tools, TOOLS);
+
+	// A name that another one would hide.
+	const char *code = "var total = 1\nfunction f(x)\n\tvar y = total + x\n\treturn y\nend\n";
+	write(other, code);
+	p = plan(other, code, "total");
+	check(!w.rename(p, p.locations, "x").isEmpty() && !w.rename(p, p.locations, "f").isEmpty(), "rename: not a name that would be hidden");
+	check_text(w.rename(p, p.locations, "sum_of"), "", "rename: a variable");
+	check_text(read(other), QString(code).replace("total", "sum_of"), "rename: all its uses");
+	write(other, "var x = = 1\n");
+	check(!w.planRename(other, 4).problem.isEmpty(), "rename: not in a script with errors");
+	write(other, OTHER);
+
+	QString error;
+	check_text(show(w.search(main, "MEAN_of", false, false)), "main:2 main:5 other:1 tools:3 tools:6 tools:7", "search: all the scripts");
+	check_text(show(w.search(main, "MEAN_of", true, false)), "", "search: case");
+	check_text(show(w.search(main, "^function \\w+", true, true)), "main:11 tools:3 tools:6", "search: regular expression");
+	w.search(main, "(", true, true, &error);
+	check(!error.isEmpty(), "search: invalid expression");
+}
+
+static QString hints(const QString &file, const QByteArray &code)
+{
+	const TokenScan scan = scan_script(std::string_view(code.constData(), size_t(code.size())));
+	const ScriptNames names = resolve_names(std::string_view(code.constData(), size_t(code.size())), scan);
+	QStringList out;
+	for (auto &h : script_hints(ScriptWorkspace::instance(), names, std::string_view(code.constData(), size_t(code.size())), file))
+		out << QString::fromUtf8(code.mid(h.pos, h.length)) + ": " + h.message;
+	return out.join('\n');
+}
+
+static void test_hints(const QString &dir)
+{
+	const QString file = dir + "/hints.phon";
+	check_text(hints(file, "var a = to_upper(1, 2, 3)\n"), "to_upper: to_upper takes 1 argument, not 3", "hints: number of arguments");
+	check_text(hints(file, "function f(x, y)\n\treturn x\nend\nfunction f(x, y, z, size = 1)\n\treturn x\nend\nf(1)\nf(1, 2)\nf(1, 2, 3, size = 1)\nf(1, 2, sise = 1)\nf(l...)\n"),
+	           "f: f takes 2 or 3 arguments, not 1\nsise: f has no option called sise", "hints: functions of the script");
+	check_text(hints(file, "function f(x as Object...)\nend\nvar a = f(1)\nf()\n"), "f: f does not return a value", "hints: result of a function that has none");
+	check_text(hints(file, "class C\n\tmethod area(x)\n\t\treturn x\n\tend\nend\nvar c = C()\nprint(area(c, 1))\nprint(area(c))\n"),
+	           "area: area takes 2 arguments, not 1", "hints: method");
+	check_text(hints(file, "function f()\n\tvar a = 1\n\tvar b = 2\n\ta = 3\n\tfor i = 1 to 3 do\n\t\tprint(b)\n\tend\n\tif var c = b then\n\t\tprint(1)\n\tend\n\treturn b\n\tprint(1)\nend\n"),
+	           "a: The variable a is never used\nprint(1): This code is never run", "hints: variable that is not used, code that is not run");
+	check_text(hints(file, "function to_upper(s as String)\n\treturn s\nend\nfunction to_upper(s as Table)\n\treturn s\nend\n"),
+	           "to_upper: This function replaces to_upper(string as String), also for the other scripts", "hints: function that replaces another one");
+	check_text(hints(file, "import tools\nmean_of(1, 2, 3)\ntools.mean_of(1)\nmean_of(1, trimm = 2)\n"),
+	           "mean_of: mean_of takes 1 or 2 arguments, not 3\ntrimm: mean_of has no option called trimm", "hints: functions of a module");
+	check_text(hints(file, "import missing\nto_upper(1, 2, 3)\nunknown(1)\n"), "", "hints: none if a module is not known");
+	check_text(hints(file, "to_upper(1, 2, 3)\nvar x = = 1\n"), "", "hints: none in a script with errors");
+}
+
+// The scripts of the repository run without error: a hint there would most likely be wrong.
+static void test_repository(const QString &root)
+{
+	int count = 0, calls = 0;
+	QStringList found;
+	for (const char *folder : { "std", "test", "docs", "phon/engine/test", "phon/engine/examples" })
+	{
+		QDirIterator it(root + "/" + folder, { "*.phon" }, QDir::Files, QDirIterator::Subdirectories);
+		while (it.hasNext())
+		{
+			const QString path = it.next();
+			QFile file(path);
+			if (!file.open(QIODevice::ReadOnly))
+				continue;
+			const QByteArray code = file.readAll();
+			count++;
+			calls += int(code.count('('));
+			for (auto &line : hints(path, code).split('\n', Qt::SkipEmptyParts))
+				found << path.mid(root.size() + 1) + ": " + line;
+		}
+	}
+	std::printf("%d scripts, %d parentheses, %d hints\n", count, calls, int(found.size()));
+	for (auto &line : found)
+		std::printf("   %s\n", qPrintable(line));
+}
+
+static void test_editor(Runtime &rt, const QString &dir, const QString &picture)
+{
+	const QString main = dir + "/main.phon", tools = dir + "/tools.phon", other = dir + "/other.phon";
+	write(other, OTHER);
+	QWidget window;
+	window.resize(900, 640);
+	auto *layout = new QVBoxLayout(&window);
+	layout->setContentsMargins(0, 0, 0, 0);
+	auto *view = new ScriptView(rt, Handle<Script>::make(Project::get()->scripts().get(), String(main.toUtf8().constData())), &window);
+	layout->addWidget(view);
+	auto *panel = new SearchPanel(&window);
+	panel->setMaximumHeight(200);
+	layout->addWidget(panel);
+	window.show();
+	window.activateWindow();
+	auto &e = *view->editor();
+	e.setFocus();
+	wait_ms(300);
+
+	auto indicator = [&e](int number) {
+		// The parts of the text that have it.
+		QStringList out;
+		const QByteArray text = e.text().toUtf8();
+		for (long pos = 0; pos < text.size();)
+		{
+			const long end = e.SendScintilla(QsciScintilla::SCI_INDICATOREND, (unsigned long) number, pos);
+			if (e.SendScintilla(QsciScintilla::SCI_INDICATORVALUEAT, (unsigned long) number, pos))
+				out << QString::fromUtf8(text.mid(pos, end - pos)) + "@" + QString::number(text.left(pos).count('\n') + 1);
+			if (end <= pos)
+				break;
+			pos = end;
+		}
+		return out.join(' ');
+	};
+	auto go = [&](const QString &what, int nth = 0) { e.SendScintilla(QsciScintilla::SCI_GOTOPOS, (unsigned long) position(e.text(), what, nth)); };
+
+	// --- Uses of the name at the caret ---
+	go("mean)");
+	wait_ms(200);
+	check_text(indicator(10), "mean@11 mean@12 mean@12", "editor: the uses of the name at the caret are highlighted");
+	go("local_one");
+	wait_ms(200);
+	check_text(indicator(10), "", "editor: not if there is only one");
+
+	// --- Definition ---
+	ScriptLocation requested;
+	QObject::connect(&e, &ScriptEditor::locationRequested, [&](const ScriptLocation &l) { requested = l; });
+	go("x.f0");
+	const long start = e.caret();
+	check(e.goToDefinition(e.caret()) && e.caret() == position(MAIN, "x in list"), "editor: go to definition");
+	e.goBack();
+	check(e.caret() == start, "editor: go back");
+	check(e.goToDefinition(position(MAIN, "tools.limit") + 7), "editor: definition in another script");
+	check_text(show({ requested }), "tools:1*", "editor: the other script is asked for");
+	check(!e.goToDefinition(position(MAIN, "print"), true), "editor: nothing for a function of the application");
+	QStringList choices;
+	QTimer::singleShot(100, [&]() {
+		if (auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget()))
+		{
+			for (auto *a : menu->actions())
+				choices << a->text();
+			menu->actions().last()->trigger();
+			menu->close();
+		}
+	});
+	e.goToDefinition(position(MAIN, "mean_of(["));
+	check(choices.size() == 2 && choices[0].contains("function mean_of(values, trim = 0)") && choices[0].contains("tools.phon, line 3"), "editor: the versions of a function are listed");
+	check_text(show({ requested }), "tools:6*", "editor: the version that was chosen");
+
+	// --- Uses ---
+	QObject::connect(&e, &ScriptEditor::usesFound, panel, &SearchPanel::showUses);
+	e.findUses(position(MAIN, "limit"));
+	check_text(panel->findChild<QLabel *>("searchSummary")->text(), "4 uses of limit in 2 scripts", "search page: uses");
+	auto *list = panel->findChild<MatchList *>();
+	ScriptLocation clicked;
+	QObject::connect(panel, &SearchPanel::locationActivated, [&](const ScriptLocation &l) { clicked = l; });
+	emit list->itemClicked(list->topLevelItem(1)->child(0), 0);
+	check_text(show({ clicked }), "tools:1*", "search page: a click shows the place");
+	panel->setScript(main);
+	panel->startSearch("limit");
+	check_text(panel->findChild<QLabel *>("searchSummary")->text(), "4 matches in 2 scripts", "search page: text");
+
+	// --- Renaming ---
+	auto field = [&]() { return e.findChild<RenameField *>(); };
+	auto rename = [&](const QString &name) {
+		auto *edit = field()->findChild<QLineEdit *>();
+		edit->setText(name);
+		press(edit, Qt::Key_Return);
+		wait_ms(50);
+	};
+	go("mean)");
+	e.rename(e.caret());
+	check(field() && field()->isVisible() && field()->findChild<QLineEdit *>()->text() == "mean", "rename: field");
+	if (!picture.isEmpty())
+	{
+		wait_ms(200);
+		window.grab().save(picture + ".field.png");
+	}
+	rename("get_event_text");
+	check(field() && field()->isVisible() && e.text() == MAIN, "rename: a name that is taken is refused");
+	rename("average_f0");
+	check(!field(), "rename: the field goes away");
+	check_text(e.text(), QString(MAIN).replace("(mean)", "(average_f0)").replace("return mean ", "return average_f0 "), "rename: done in the text");
+	e.undo();
+	check_text(e.text(), MAIN, "rename: undone at once");
+
+	QString labels;
+	QTimer::singleShot(200, [&]() {
+		auto *dialog = qobject_cast<RenameDialog *>(QApplication::activeModalWidget());
+		if (!dialog)
+			return;
+		if (!picture.isEmpty())
+			dialog->grab().save(picture + ".dialog.png");
+		labels = show(dialog->findChild<MatchList *>()->checkedLocations());
+		dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();
+	});
+	e.rename(position(MAIN, "mean_of(["));
+	rename("mean_value");
+	check_text(labels, "main:2 main:5 tools:3* tools:6* tools:7", "rename: the uncertain uses are not checked");
+	check_text(e.text(), QString(MAIN).replace("mean_of", "mean_value"), "rename: the script that is open");
+	check_text(read(main), MAIN, "rename: which is not saved");
+	check_text(read(tools), QString(TOOLS).replace("mean_of", "mean_value"), "rename: the module that is not");
+	// The text of an open script is that of its editor.
+	check_text(show(ScriptWorkspace::instance().uses(tools, position(TOOLS, "mean_of"))),
+	           "tools:3* tools:6* tools:7 main:2 main:2*@ main:5 main:7@", "uses: in the text that is not saved");
+	e.undo();
+	write(tools, TOOLS);
+
+	// --- Search bar ---
+	auto *bar = view->findChild<SearchBar *>();
+	auto *matches = bar->findChild<QLabel *>("searchMatches");
+	auto *text = bar->findChildren<QLineEdit *>().first();
+	e.setText(QString::fromUtf8("ə mean\nMean mean\nother\n"));
+	e.setCursorPosition(0, 0);
+	view->find();
+	text->setText("mean");
+	check_text(matches->text(), "3 matches", "search bar: number of matches");
+	check_text(indicator(11), "mean@1 Mean@2 mean@2", "search bar: they are highlighted");
+	press(text, Qt::Key_Return);
+	check_text(matches->text(), "1 of 3", "search bar: the current one");
+	press(text, Qt::Key_Return, {}, Qt::ShiftModifier);
+	check_text(matches->text(), "3 of 3", "search bar: backwards, from the first to the last");
+	check_text(e.selectedText(), "mean", "search bar: the match is selected");
+	e.SendScintilla(QsciScintilla::SCI_INSERTTEXT, (unsigned long) e.text().toUtf8().indexOf("other"), "mean ");
+	wait_ms(50);
+	check_text(matches->text(), "4 matches", "search bar: follows the text"); // Scintilla drops the selection
+	press(text, Qt::Key_Return, {}, Qt::ShiftModifier);
+	check_text(matches->text(), "3 of 4", "search bar: from the caret");
+	text->setText("absent");
+	check_text(matches->text(), "Not found", "search bar: nothing");
+	bar->findChildren<QCheckBox *>()[1]->setChecked(true);
+	text->setText("(m)(ean)|(");
+	check_text(matches->text(), "Invalid expression", "search bar: invalid expression");
+	text->setText("(m)(ean)");
+	check_text(matches->text(), "3 of 4", "search bar: regular expression");
+	view->replace();
+	bar->findChildren<QLineEdit *>()[1]->setText("$2$1");
+	e.setCursorPosition(0, 0);
+	press(bar->findChildren<QLineEdit *>()[1], Qt::Key_Return);
+	press(bar->findChildren<QLineEdit *>()[1], Qt::Key_Return);
+	check_text(e.text(), QString::fromUtf8("ə eanm\nMean mean\nmean other\n"), "search bar: replace");
+	for (auto *b : bar->findChildren<QPushButton *>())
+		if (b->text() == "Replace all")
+			b->click();
+	check_text(e.text(), QString::fromUtf8("ə eanm\neanM eanm\neanm other\n"), "search bar: replace all");
+	check_text(matches->text(), "3 replaced", "search bar: number of replacements");
+	e.undo();
+	check_text(e.text(), QString::fromUtf8("ə eanm\nMean mean\nmean other\n"), "search bar: undone at once");
+	view->escape();
+	check_text(indicator(11), "", "search bar: closed");
+
+	// --- Hints ---
+	e.setText("function f()\n\tvar unused = 1\n\treturn to_upper(1, 2, 3)\nend\nprnt(1)\n");
+	wait_ms(1300);
+	check(e.errorCount() == 1 && e.hintCount() == 2, "hints: counted apart from the errors");
+	check(view->findChild<QLabel *>("scriptProblems")->text() == "1 error" && view->findChild<QLabel *>("scriptHints")->text() == "2 hints", "hints: status strip");
+	check_text(indicator(9), "unused@2 to_upper@3", "hints: underlined");
+	check(e.errorLine() == 4, "hints: are not errors");
+	if (!picture.isEmpty())
+	{
+		e.setText(MAIN + QByteArray("function extra()\n\tvar unused = 1\n\treturn to_upper(1, 2, 3)\nend\nprnt(1)\n"));
+		go("mean)");
+		view->find();
+		text->setText("average");
+		bar->findChildren<QCheckBox *>()[1]->setChecked(false);
+		e.goToLine(1);
+		go("mean_of([");
+		wait_ms(1300);
+		window.grab().save(picture);
+	}
+	const int errors = e.errorCount();
+	e.activateScriptHints(false);
+	check(e.hintCount() == 0 && e.errorCount() == errors && errors > 0, "hints: can be turned off");
+	e.activateScriptHints(true);
+
+	// Speed.
+	QByteArray big;
+	for (int i = 0; big.count('\n') < 5000; i++)
+		big += QByteArray("function f") + QByteArray::number(i) + "(x, y)\n\tvar total = x + y\n\tfor i = 1 to 10 do\n\t\ttotal = total + i\n\tend\n\tprint(\"{total}\")\n\treturn total\nend\n";
+	const TokenScan scan = scan_script(std::string_view(big.constData(), size_t(big.size())));
+	QElapsedTimer timer;
+	timer.start();
+	const ScriptNames names = resolve_names(std::string_view(big.constData(), size_t(big.size())), scan);
+	const double resolve = timer.nsecsElapsed() / 1e6;
+	timer.restart();
+	script_hints(ScriptWorkspace::instance(), names, std::string_view(big.constData(), size_t(big.size())), main);
+	std::printf("5,000 lines: names %.1f ms, hints %.1f ms\n", resolve, timer.nsecsElapsed() / 1e6);
+	delete view;
+	check(!ScriptWorkspace::instance().editor(main), "editor: forgotten once it is closed");
+}
+
+int main(int argc, char **argv)
+{
+	QApplication app(argc, argv);
+	std::setlocale(LC_NUMERIC, "C");
+	std::setvbuf(stdout, nullptr, _IONBF, 0);
+
+	Runtime rt;
+	Project::preinitialize(rt);
+	Project::create(rt);
+	{
+		Table phon_namespace;
+		phon_namespace.set(Variant::make(String("settings")), Variant::make(Table()));
+		rt.add_global("phon", Variant::make(phon_namespace));
+	}
+	Project::initialize(rt);
+	Settings::initialize(&rt, String(argv[0]));
+	Settings::reset();
+	Theme::instance().initialize(app);
+	Theme::instance().setMode(argc > 3 ? ThemeMode::Dark : ThemeMode::Light);
+	ScriptWorkspace::instance().setRuntime(&rt);
+
+	QTemporaryDir temp;
+	const QString dir = QFileInfo(temp.path()).canonicalFilePath();
+	test_workspace(dir);
+	test_hints(dir);
+	if (argc > 1)
+		test_repository(QString::fromLocal8Bit(argv[1]));
+	test_editor(rt, dir, argc > 2 ? QString::fromLocal8Bit(argv[2]) : QString());
+
+	std::printf("\n%s\n", g_failures ? "SOME TESTS FAILED" : "All tests passed");
+	return g_failures ? 1 : 0;
+}

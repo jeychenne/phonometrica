@@ -108,8 +108,11 @@ signals:
 	// A run ended (normally, with an error or stopped).
 	void scriptFinished();
 
-	// The number of errors was clicked in the status strip: show their list.
+	// The number of errors or hints was clicked in the status strip: show their list.
 	void problemsRequested();
+
+	// Search all the scripts for a text (which may be empty).
+	void scriptSearchRequested(const QString &text);
 
 	// The script that was run has errors that prevent it from starting (see ScriptEditor::showStartErrors).
 	void startFailed();
@@ -128,13 +131,21 @@ private slots:
 	void onViewBytecode();
 	void onToggleHints(bool checked);
 	void onToggleErrorChecking(bool checked);
-	void onFind();
+	void onFind(bool forward);
 	void onReplace();
 	void onReplaceAll();
 
 private:
 
-	bool replacementForSelection(QString &result);
+	bool replacementFor(const QString &matched, QString &result);
+
+	void startSearch();
+
+	// The search bar has changed: give its text to the editor.
+	void updateSearch();
+
+	// Show the number of matches.
+	void showMatches();
 
 	void setupUi();
 
@@ -147,7 +158,7 @@ private:
 	// last run ended.
 	void updateCursorStatus();
 
-	// The number of errors, in the status strip.
+	// The number of errors and hints, in the status strip.
 	void updateProblemStatus();
 
 	// The errors of `text`, a version of this script, with the names that it sees when it is run.
@@ -178,10 +189,12 @@ private:
 	bool m_running = false;
 	QAction *m_hint_action = nullptr;
 	QAction *m_error_action = nullptr;
+	QAction *m_script_hint_action = nullptr;
 	QList<QAction *> m_shortcut_actions; // the actions of the menus that have a shortcut
 
 	QLabel *m_position_label = nullptr;
 	QLabel *m_problem_label = nullptr;
+	QLabel *m_hint_label = nullptr;
 	QLabel *m_run_label = nullptr;
 	int m_run_status_line = 0;
 	QElapsedTimer m_run_timer;

@@ -80,6 +80,14 @@ inline double pointwise_loglik_binomial(double y, double mu)
 	return y * std::log(mu) + (1.0 - y) * std::log(1.0 - mu);
 }
 
+// The same from the linear predictor, accurate for every eta: an observation at
+// odds with an offset can have log(mu) or log(1-mu) far below the -23 of the
+// bounds above.
+inline double pointwise_loglik_binomial_eta(double y, double eta)
+{
+	return y * eta - (eta > 0 ? eta + std::log1p(std::exp(-eta)) : std::log1p(std::exp(eta)));
+}
+
 // Poisson: y log(mu) - mu - lgamma(y+1)
 inline double pointwise_loglik_poisson(double y, double mu)
 {
@@ -148,6 +156,18 @@ inline double pointwise_loglik(double y, double mu, const String &family,
 	if (family == "student")
 		return pointwise_loglik_student(y, mu, std::max(disp[0], 1e-10), std::max(disp[1], NU_MIN));
 	return 0.0;
+}
+
+// Both at a linear predictor eta whose mean mu is given too: the binomial
+// family from eta, the others from mu.
+inline double pointwise_loglik_at(double y, double eta, double mu, const Model &m)
+{
+	return m.family == "binomial" ? pointwise_loglik_binomial_eta(y, eta) : pointwise_loglik(y, mu, m);
+}
+
+inline double pointwise_loglik_at(double y, double eta, double mu, const String &family, const double *disp)
+{
+	return family == "binomial" ? pointwise_loglik_binomial_eta(y, eta) : pointwise_loglik(y, mu, family, disp);
 }
 
 

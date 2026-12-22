@@ -43,6 +43,8 @@
 #include <phon/application/project.hpp>
 #include <phon/application/protocol_file.hpp>
 #include <phon/gui/command_palette.hpp>
+#include <phon/gui/script_editor.hpp>
+#include <phon/gui/script_view.hpp>
 #include <phon/gui/view.hpp>
 #include <phon/gui/theme/signal_painter.hpp>
 #include <phon/gui/theme/theme.hpp>
@@ -239,6 +241,11 @@ void CommandPalette::popup(View *view)
 	m_entries.clear();
 	std::vector<QAction *> seen;
 
+	auto *script = qobject_cast<ScriptView *>(view);
+	m_editor = script ? script->editor() : nullptr;
+	m_input->setPlaceholderText(m_editor ? tr("Search commands and files, @ for a function, : for a line")
+	                                     : tr("Search commands and files"));
+
 	// The current view's commands first: they are the most specific.
 	if (view)
 		collectView(view, seen);
@@ -414,9 +421,81 @@ void CommandPalette::collectFiles()
 	}
 }
 
+void CommandPalette::collectOutline(const QString &query)
+{
+	std::vector<std::pair<int, Entry>> found;
+	const auto &outline = m_editor->scan().outline;
+	for (auto &item : outline)
+	{
+		if (item.kind != OutlineKind::Function && item.kind != OutlineKind::Method && item.kind != OutlineKind::Class)
+			continue;
+		Entry e;
+		e.title = QString::fromStdString(item.name);
+		const int score = fuzzyScore(query, e.title);
+		if (score <= 0)
+			continue;
+		e.context = QString::fromStdString(item.detail);
+		if (item.parent >= 0 && outline[size_t(item.parent)].kind != OutlineKind::Section)
+			e.context += QStringLiteral(" \u00B7 ") + QString::fromStdString(outline[size_t(item.parent)].name);
+		else if (item.kind == OutlineKind::Class)
+			e.context = tr("class");
+		e.shortcut = QString::number(item.line + 1);
+		e.icon = Theme::icon(QStringLiteral(":/icons/code.svg"));
+		e.line = item.line;
+		e.column = item.column;
+		found.emplace_back(score, std::move(e));
+	}
+	if (!query.isEmpty())
+		std::stable_sort(found.begin(), found.end(), [](auto &a, auto &b) { return a.first > b.first; });
+	for (auto &f : found)
+		m_places.push_back(std::move(f.second));
+}
+
+void CommandPalette::collectLine(const QString &query)
+{
+	bool ok = false;
+	const int line = query.toInt(&ok);
+	if (!ok || line < 1)
+		return;
+	Entry e;
+	e.line = std::min(line, m_editor->lines()) - 1;
+	e.title = tr("Go to line %1").arg(e.line + 1);
+	e.context = m_editor->text(e.line).trimmed();
+	m_places.push_back(std::move(e));
+}
+
 void CommandPalette::refilter()
 {
 	const QString query = m_input->text().trimmed();
+
+	m_places.clear();
+	if (m_editor && (query.startsWith(QLatin1Char('@')) || query.startsWith(QLatin1Char(':'))))
+	{
+		const bool line = query.startsWith(QLatin1Char(':'));
+		if (line)
+			collectLine(query.mid(1).trimmed());
+		else
+			collectOutline(query.mid(1).trimmed());
+		m_list->clear();
+		for (int i = 0; i < (int) m_places.size() && i < MAX_RESULTS; i++)
+		{
+			auto &e = m_places[size_t(i)];
+			auto *item = new QListWidgetItem(e.icon, e.title, m_list);
+			item->setData(Qt::ToolTipRole, e.context);
+			item->setData(Qt::UserRole + 2, e.shortcut);
+			item->setData(ENTRY_ROLE, i);
+		}
+		if (m_places.empty())
+		{
+			auto *item = new QListWidgetItem(line ? tr("Type the number of a line") : tr("No function matches \"%1\"").arg(query.mid(1)), m_list);
+			item->setFlags(Qt::NoItemFlags);
+			item->setData(ENTRY_ROLE, -1);
+		}
+		else
+			m_list->setCurrentRow(0);
+		place();
+		return;
+	}
 
 	std::vector<std::pair<int, int>> ranked; // (score, entry index)
 	for (int i = 0; i < (int) m_entries.size(); i++)
@@ -470,6 +549,21 @@ void CommandPalette::activate(int row)
 	auto *item = m_list->item(row);
 	if (!item || item->data(ENTRY_ROLE).toInt() < 0)
 		return;
+	if (!m_places.empty())
+	{
+		const Entry e = m_places[size_t(item->data(ENTRY_ROLE).toInt())];
+		hide();
+		if (m_editor)
+		{
+			m_editor->rememberPlace();
+			if (e.column < 0)
+				m_editor->goToLine(e.line + 1);
+			else // the name is selected
+				m_editor->showRange(m_editor->SendScintilla(QsciScintilla::SCI_POSITIONFROMLINE, (unsigned long) e.line) + e.column,
+				                    e.title.toUtf8().size());
+		}
+		return;
+	}
 	const Entry &e = m_entries[item->data(ENTRY_ROLE).toInt()];
 	hide();
 

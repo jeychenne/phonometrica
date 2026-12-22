@@ -848,7 +848,7 @@ inline ColVector<double> negbin_d3(const ColVector<double> &y, const ColVector<d
 	{
 		// As a product of ratios, which do not overflow for large θ (the
 		// Poisson limit, where the value tends to −μ).
-		double m = std::max(mu[i], 1e-10);
+		double m = std::max(mu[i], detail::LOG_LINK_MU_MIN);
 		double mt = m + theta;
 		d3[i] = -m * (theta / mt) * ((theta + y[i]) / mt) * ((theta - m) / mt);
 	}
@@ -1018,7 +1018,7 @@ inline Family Family::negbin(double theta)
 		{
 			// m · θ/(m + θ) · (y + θ)/(m + θ): no overflow for large θ (the
 			// Poisson limit, where both ratios tend to 1).
-			const double m = std::max(mu[i], 1e-10);
+			const double m = std::max(mu[i], detail::LOG_LINK_MU_MIN);
 			w[i] = m * (theta / (m + theta)) * ((y[i] + theta) / (m + theta));
 		}
 		return w;

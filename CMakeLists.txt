@@ -1146,12 +1146,6 @@ if(WITH_APPLICATION)
     target_compile_definitions(test_sound_processing PRIVATE PHON_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
     add_test(NAME sound_processing COMMAND test_sound_processing)
 
-    # Headless test of the script editor's symbol index (see tools/test_script_index.cpp). The indexer only needs
-    # the engine's parser, so its source is compiled in directly rather than linking the whole GUI library.
-    add_executable(test_script_index tools/test_script_index.cpp phon/gui/script_index.cpp)
-    target_link_libraries(test_script_index PRIVATE phon-app phon_engine)
-    add_test(NAME script_index COMMAND test_script_index)
-
     # Headless test of the core of forced alignment with synthetic posteriors (see tools/test_alignment.cpp).
     # The core has no Qt or ggml dependency, so its sources are compiled in directly.
     add_executable(test_alignment tools/test_alignment.cpp phon/application/alignment.cpp
@@ -1287,6 +1281,14 @@ if(WITH_APPLICATION)
         target_link_libraries(test_script_editor PRIVATE phon-gui phon-app phon_engine Qt6::Widgets)
         add_test(NAME script_editor COMMAND test_script_editor)
         set_tests_properties(script_editor PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
+    endif()
+
+    # Names of scripts in several files: definition, uses, renaming, search, hints (see tools/test_script_names.cpp).
+    if(WITH_GUI)
+        add_executable(test_script_names tools/test_script_names.cpp)
+        target_link_libraries(test_script_names PRIVATE phon-gui phon-app phon_engine Qt6::Widgets)
+        add_test(NAME script_names COMMAND test_script_names)
+        set_tests_properties(script_names PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
     endif()
 
     # Index of the script API: the descriptions correspond to the registered functions (see tools/test_api_index.cpp) and to

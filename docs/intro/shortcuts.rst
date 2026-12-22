@@ -172,12 +172,24 @@ Script editor
      - Open the Find bar
    * - ``Ctrl+H``
      - Open the Replace bar
+   * - ``F3``, ``Shift+F3``
+     - Go to the next or previous match
+   * - ``Ctrl+Alt+F``
+     - Find a text in the scripts of the project
    * - ``Ctrl+G``
      - Go to a line
+   * - ``F12``
+     - Go to the definition of the name at the cursor
+   * - ``Alt+Left``
+     - Return to the previous place
+   * - ``Shift+F12``
+     - Find the uses of the name at the cursor
+   * - ``F2``
+     - Rename the variable, function, etc. at the cursor
    * - ``F8``
-     - Go to the next error
+     - Go to the next error or hint
    * - ``Shift+F8``
-     - Go to the previous error
+     - Go to the previous error or hint
    * - ``Ctrl+.``
      - Correct the error on the current line, if there is a suggestion
    * - ``Ctrl+Space``

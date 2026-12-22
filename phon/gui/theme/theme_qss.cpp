@@ -960,7 +960,7 @@ QLabel#callTip {
 	border: 1px solid ${BorderStrong};
 	padding: 4px 8px;
 }
-QFrame#completionPopup {
+QFrame#completionPopup, QFrame#renameField {
 	background: ${Raised2};
 	border: 1px solid ${BorderStrong};
 }

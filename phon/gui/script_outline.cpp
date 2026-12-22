@@ -467,6 +467,16 @@ void ScriptOutline::showMenu(const QPoint &pos)
 	QMenu menu(this);
 	menu.addAction(tr("Go to"), this, [this, index]() { goTo(index); });
 	const auto kind = static_cast<OutlineKind>(item.kind);
+	if (kind != OutlineKind::Section && kind != OutlineKind::Import)
+	{
+		const long pos = m_editor->SendScintilla(QsciScintilla::SCI_POSITIONFROMLINE, (unsigned long) item.line) + item.column;
+		menu.addAction(tr("Find uses"), this, [this, pos]() { if (m_editor) m_editor->findUses(pos); });
+		menu.addAction(tr("Rename..."), this, [this, pos, index]() {
+			goTo(index); // the new name is typed there
+			if (m_editor)
+				m_editor->rename(pos);
+		});
+	}
 	if (kind == OutlineKind::Function || kind == OutlineKind::Method)
 		menu.addAction(tr("Copy signature"), this, [item]() { QApplication::clipboard()->setText(item.name + item.detail); });
 	else if (kind != OutlineKind::Section)

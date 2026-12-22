@@ -77,6 +77,9 @@ class Annotation;
 class View;
 class ViewPanel;
 class InfoPanel;
+class ScriptView;
+class SearchPanel;
+struct ScriptLocation;
 class ConcordanceView;
 class AnnotationView;
 class SoundView;
@@ -369,6 +372,14 @@ private:
 	// Show a line (1-based) of a script, opening the script if needed. `location` is its path, or the key of an unsaved
 	// script (ScriptView::runKey).
 	void showScriptLine(const QString &location, int line);
+
+	// The same for a part of a script, which is selected.
+	void showScriptLocation(const ScriptLocation &location);
+
+	// The view of a script, brought to the front and opened if necessary, or null.
+	ScriptView *showScript(const QString &location);
+
+	void showSearchPanel();
 	void openNote(const Handle<Note> &note);
 
 	void openDataset(Handle<Dataset> ds);
@@ -531,6 +542,7 @@ private:
 
 	// IPA symbol panel
 	ProblemsPanel *m_problems_panel = nullptr;
+	SearchPanel *m_search_panel = nullptr;
 	IpaPanel *m_ipa_panel = nullptr;
 
 	// Edit actions (need references for enable/disable)

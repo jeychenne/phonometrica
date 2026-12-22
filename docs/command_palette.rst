@@ -21,6 +21,8 @@ The results include:
 - the commands of the menu bar;
 - the files of the project.
 
+While you edit a :ref:`script <script-editor>`, type ``@`` followed by a few letters to go to one of its functions or classes, or ``:`` followed by a number to go to a line.
+
 Only the commands that are currently available are listed: *Play selection*, for instance, requires a selection. The location of each
 command is indicated next to its name, as well as its keyboard shortcut, which makes the palette a convenient way of learning the
 shortcuts that you need most often.

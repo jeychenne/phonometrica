@@ -72,7 +72,9 @@
 #include <phon/gui/file_manager.hpp>
 #include <phon/gui/view.hpp>
 #include <phon/gui/view_panel.hpp>
+#include <phon/gui/script_editor.hpp>
 #include <phon/gui/script_view.hpp>
+#include <phon/gui/search_panel.hpp>
 #include <phon/gui/recovery_manager.hpp>
 #include <phon/application/elan.hpp>
 #include <phon/gui/missing_files_dialog.hpp>
@@ -821,10 +823,17 @@ void MainWindow::createDockWidgets()
 	connect(m_output, &OutputPanel::locationActivated, this, &MainWindow::showScriptLine);
 	m_problems_panel = new ProblemsPanel(tools_stack);
 	connect(m_problems_panel, &ProblemsPanel::locationActivated, this, &MainWindow::showScriptLine);
+	m_search_panel = new SearchPanel(tools_stack);
+	connect(m_search_panel, &SearchPanel::locationActivated, this, [this](const ScriptLocation &location) {
+		if (auto *view = qobject_cast<ScriptView *>(currentView()))
+			view->editor()->rememberPlace();
+		showScriptLocation(location);
+	});
 	m_ipa_panel = new IpaPanel(tools_stack);
 	tools_stack->addWidget(m_console);
 	tools_stack->addWidget(m_output);
 	tools_stack->addWidget(m_problems_panel);
+	tools_stack->addWidget(m_search_panel);
 	tools_stack->addWidget(m_ipa_panel);
 
 	auto *tools_tabs = new QTabBar;
@@ -835,6 +844,7 @@ void MainWindow::createDockWidgets()
 	tools_tabs->addTab(Theme::icon(QStringLiteral(":/icons/square-terminal.svg")), tr("Console"));
 	tools_tabs->addTab(Theme::icon(QStringLiteral(":/icons/list.svg")), tr("Output"));
 	const int problems_tab = tools_tabs->addTab(Theme::icon(QStringLiteral(":/icons/list-x.svg")), tr("Problems"));
+	tools_tabs->addTab(Theme::icon(QStringLiteral(":/icons/search.svg")), tr("Search"));
 	tools_tabs->addTab(Theme::icon(QStringLiteral(":/icons/keyboard.svg")), tr("IPA"));
 	connect(m_problems_panel, &ProblemsPanel::countChanged, tools_tabs, [tools_tabs, problems_tab](int count) {
 		tools_tabs->setTabText(problems_tab, count ? tr("Problems (%1)").arg(count) : tr("Problems"));
@@ -2935,6 +2945,8 @@ void MainWindow::onActiveTabChanged(int /*index*/)
 	{
 		auto *script = qobject_cast<ScriptView *>(currentView());
 		m_problems_panel->setEditor(script ? script->editor() : nullptr);
+		if (script)
+			m_search_panel->setScript(script->runKey());
 	}
 
 	// The user has come to the annotation by themselves: no need to point to it any longer, unless there is a warning.
@@ -4977,7 +4989,7 @@ ViewPanel *MainWindow::addViewTab(View *view, bool activate)
 	return panel;
 }
 
-void MainWindow::showScriptLine(const QString &location, int line)
+ScriptView *MainWindow::showScript(const QString &location)
 {
 	// A script of a plugin that is developed in another folder: its source, not the installed copy.
 	QString file = location;
@@ -5013,10 +5025,27 @@ void MainWindow::showScriptLine(const QString &location, int line)
 		std::tie(index, view) = findView();
 	}
 	if (view)
-	{
 		m_viewer->setCurrentIndex(index);
+	return view;
+}
+
+void MainWindow::showScriptLine(const QString &location, int line)
+{
+	if (auto *view = showScript(location))
 		view->goToLine(line);
-	}
+}
+
+void MainWindow::showScriptLocation(const ScriptLocation &location)
+{
+	if (auto *view = showScript(location.file))
+		view->editor()->showRange(location.pos, location.length);
+}
+
+void MainWindow::showSearchPanel()
+{
+	m_console_dock->show();
+	m_console_dock->raise();
+	m_tools_stack->setCurrentWidget(m_search_panel);
 }
 
 void MainWindow::openScript(const Handle<Script> &script)
@@ -5038,6 +5067,15 @@ void MainWindow::openScript(const Handle<Script> &script)
 		m_console_dock->show();
 		m_console_dock->raise();
 		m_tools_stack->setCurrentWidget(m_problems_panel);
+	});
+	connect(view->editor(), &ScriptEditor::locationRequested, this, &MainWindow::showScriptLocation);
+	connect(view->editor(), &ScriptEditor::usesFound, this, [this](const QString &name, const QVector<ScriptLocation> &uses) {
+		m_search_panel->showUses(name, uses);
+		showSearchPanel();
+	});
+	connect(view, &ScriptView::scriptSearchRequested, this, [this](const QString &text) {
+		showSearchPanel();
+		m_search_panel->startSearch(text);
 	});
 	addViewTab(view);
 }

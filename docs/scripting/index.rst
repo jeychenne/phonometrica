@@ -48,14 +48,55 @@ Note the following limitations:
 - If an imported module cannot be found, unknown names are not underlined, since they might come from this module.
 - ``concordance`` is always accepted, because this variable is defined in the scripts that are run on a concordance.
 
+.. _script-hints:
+
+Hints
+~~~~~
+
+Hints indicate code that is most likely a mistake, although it does not prevent the script from starting. They are underlined with dots, counted separately in the status bar, and listed in the tab **Problems** after the word *Hint*. ``F8`` and ``Shift+F8`` also go through them. The following cases are detected:
+
+- a function is called with a number of arguments that it does not accept, or with an option that it does not have. For the functions of Phonometrica that have options, the names of the options are only checked when the script is executed;
+- the result of a function is used, but this function does not return a value;
+- a variable of a function is never used. If this is intentional, start its name with ``_``;
+- some code is never executed, for example because it follows ``return``;
+- a function has the same name and the same types of parameters as a function of Phonometrica. It then replaces this function in all the scripts, until you quit Phonometrica. To avoid this, declare it with ``local``.
+
+No hint is displayed if the script has syntax errors, or for a function that might come from a module that cannot be read. To turn hints off, use **Show hints** in the menu **View**.
+
 Editing
 ~~~~~~~
 
 - When you press ``Enter`` after the first line of a block, such as a function or a loop, the new line is indented and the corresponding ``end`` is added. Words such as ``else`` and ``end`` are aligned with their block as you type them.
 - The menu **Edit** can indent several lines at once, or turn them into comments and back into code. **Reindent** corrects the indentation of the selected lines or, if there is no selection, of the whole script.
-- ``Ctrl+F`` and ``Ctrl+H`` search and replace text, and ``Ctrl+G`` goes to a line.
+- ``Ctrl+G`` goes to a line.
 
 The keyboard shortcuts are listed in :ref:`script-editor-shortcuts`.
+
+.. _script-search:
+
+Search
+~~~~~~
+
+``Ctrl+F`` opens the search bar, and ``Ctrl+H`` also displays the field for the replacement. All the matches are highlighted as you type, and their number is displayed next to the field, for example *3 of 12*. Press ``Enter`` or ``F3`` to go to the next match, and ``Shift+Enter`` or ``Shift+F3`` to go to the previous one. If some text is selected when you open the bar, this text is searched. **Regex** enables regular expressions; in this case, ``$1`` stands for the first group in the replacement.
+
+To search several scripts at once, choose **Find in scripts** in the menu **Edit**, or press ``Ctrl+Alt+F``. The tab **Search** of the **Utilities** panel lists the matches; click one of them to open the script at this place. The search includes the scripts of the project, those that are open, and those that are in the same folder or in the same plugin as the current script.
+
+.. _script-names:
+
+Definition, uses and renaming
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+When the cursor is on a name, its other uses in the script are highlighted. Only the uses of the same variable are taken into account: two functions can each have a variable called ``total``, and these are different variables.
+
+The following commands are in the menu **Edit** and in the context menu of the editor:
+
+- **Go to definition** (``F12``, or ``Ctrl`` and a click on the name) goes to the place where the name is declared, even if it is in another script. If a function has several versions, a list lets you choose one of them. To return to the place where you were, press ``Alt+Left``.
+- **Find uses** (``Shift+F12``) lists all the places where the name is used, in the same scripts as **Find in scripts**, in the tab **Search**.
+- **Rename** (``F2``) changes the name in all these places. Type the new name and press ``Enter``. A name that is already taken, or that would change the meaning of the script, is refused.
+
+If the new name affects several scripts, the list of the changes is displayed first, and you can clear the ones that you do not want. The scripts that are open are modified in the editor, where you can undo the change and must save it; the others are saved directly.
+
+Some uses are uncertain, and are indicated as such. For example, the class of the object is not always known when a field is read, and a script can call a function of another script without importing it. These uses are not checked in the list: read them before you include them.
 
 .. _script-completion:
 
@@ -109,7 +150,7 @@ Outline
 
 While you edit a script, the tab **Outline** of the :ref:`inspector <inspector>` lists its functions, classes, imported modules and main variables. Click a name to go to the corresponding line. The item that contains the cursor is highlighted, and a red dot indicates the item that contains an error. Items declared with ``local`` are displayed in a lighter color.
 
-Type a few letters in the field **Filter** to find a name. The button **A–Z** sorts the names alphabetically instead of following the order of the script. Right-click an item to copy its name or its parameters, or to fold it.
+Type a few letters in the field **Filter** to find a name. The button **A–Z** sorts the names alphabetically instead of following the order of the script. Right-click an item to find its uses, rename it, copy its name or its parameters, or fold it. You can also press ``Ctrl+K`` and type ``@`` followed by a few letters to find a function or a class, or ``:`` followed by a number to go to a line.
 
 To organize a long script, you can divide it into sections. A section starts with a comment that has two ``#`` signs, followed by a title:
 

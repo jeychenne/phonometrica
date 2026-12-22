@@ -99,6 +99,7 @@ add_library(phon_engine STATIC
     compile/ast_printer.cpp
     compile/disassembler.cpp
     compile/lower.cpp
+    language/name_resolver.cpp
     language/token_scan.cpp
     vm/opcode.cpp
     vm/function.cpp
@@ -179,6 +180,7 @@ add_executable(phon_unit_tests
     test/unit/test_generic_array.cpp
     test/unit/test_grapheme_conformance.cpp
     test/unit/test_scanner.cpp
+    test/unit/test_name_resolver.cpp
     test/unit/test_token_scan.cpp
     test/unit/test_check.cpp
     test/unit/test_ast.cpp

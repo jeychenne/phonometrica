@@ -71,6 +71,28 @@ void SearchBar::setupUi()
 	layout->addWidget(m_find_btn);
 	connect(m_find_btn, &QPushButton::clicked, this, &SearchBar::findRequested);
 
+	// With setLive().
+	auto add_button = [this, layout](const QString &icon, const QString &tooltip) {
+		auto *button = new QPushButton(this);
+		button->setIcon(Theme::icon(icon));
+		button->setIconSize(QSize(14, 14));
+		button->setFixedSize(26, 24);
+		button->setToolTip(tooltip);
+		button->setFocusPolicy(Qt::NoFocus);
+		button->hide();
+		layout->addWidget(button);
+		return button;
+	};
+	m_previous_btn = add_button(QStringLiteral(":/icons/arrow-up.svg"), tr("Previous match (Shift+F3)"));
+	m_next_btn = add_button(QStringLiteral(":/icons/arrow-down.svg"), tr("Next match (F3)"));
+	connect(m_previous_btn, &QPushButton::clicked, this, &SearchBar::previousRequested);
+	connect(m_next_btn, &QPushButton::clicked, this, &SearchBar::findRequested);
+	m_matches = new QLabel(this);
+	m_matches->setObjectName(QStringLiteral("searchMatches"));
+	m_matches->setMinimumWidth(fontMetrics().horizontalAdvance(tr("%1 of %2").arg(1000).arg(1000)));
+	m_matches->hide();
+	layout->addWidget(m_matches);
+
 	// Replace field
 	m_replace_edit = new QLineEdit(this);
 	m_replace_edit->setPlaceholderText(tr("Replace with"));
@@ -100,6 +122,65 @@ void SearchBar::setupUi()
 
 	// Enter in the replace field triggers replace
 	connect(m_replace_edit, &QLineEdit::returnPressed, this, &SearchBar::replaceRequested);
+}
+
+void SearchBar::setLive()
+{
+	m_find_btn->hide();
+	m_previous_btn->show();
+	m_next_btn->show();
+	m_matches->show();
+	connect(m_search_edit, &QLineEdit::textChanged, this, &SearchBar::searchChanged);
+	connect(m_case_check, &QCheckBox::toggled, this, &SearchBar::searchChanged);
+	connect(m_regex_check, &QCheckBox::toggled, this, &SearchBar::searchChanged);
+	m_search_edit->installEventFilter(this);
+}
+
+void SearchBar::showMatches(int current, int count)
+{
+	QString text;
+	if (count == 0)
+		text = searchText().isEmpty() ? QString() : tr("Not found");
+	else if (current >= 0)
+		text = tr("%1 of %2").arg(current + 1).arg(count);
+	else
+		text = count == 1 ? tr("1 match") : tr("%1 matches").arg(count);
+	showMessage(text, count == 0);
+	m_previous_btn->setEnabled(count > 0);
+	m_next_btn->setEnabled(count > 0);
+}
+
+void SearchBar::showMessage(const QString &text, bool error)
+{
+	m_matches->setText(text);
+	Theme::setTone(m_matches, error ? TextTone::Error : TextTone::Hint);
+}
+
+void SearchBar::setSearchText(const QString &text)
+{
+	m_search_edit->setText(text);
+}
+
+bool SearchBar::eventFilter(QObject *watched, QEvent *event)
+{
+	if (watched == m_search_edit && event->type() == QEvent::KeyPress)
+	{
+		auto *key = static_cast<QKeyEvent *>(event);
+		if ((key->key() == Qt::Key_Return || key->key() == Qt::Key_Enter) && (key->modifiers() & Qt::ShiftModifier))
+		{
+			emit previousRequested();
+			return true;
+		}
+	}
+	return QWidget::eventFilter(watched, event);
+}
+
+void SearchBar::hideEvent(QHideEvent *event)
+{
+	QWidget::hideEvent(event);
+	// Not when the whole view is hidden.
+	if (isHidden())
+		emit searchChanged();
 }
 
 void SearchBar::setSearch()
