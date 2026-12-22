@@ -55,6 +55,10 @@ struct UpvalueCell
 	Value *slot;         // -> stack register (open) or -> closed (closed)
 	Value closed;        // the captured value once closed
 	UpvalueCell *next;   // intrusive open-upvalue list (Isolate)
+	// For the box of a field with a declared type: its class and slot, so that a store
+	// through the reference is checked like an assignment to the field. Null otherwise.
+	Class *field_class;
+	int32_t field_slot;
 
 	bool is_open() const noexcept { return slot != &closed; }
 };

@@ -87,6 +87,7 @@ using Instruction = uint32_t;
 	_(NOREF)       /* A C    : if R[C].ref[A-C-1], raise the message in R[A]   */ \
 	_(PROMOTEINDEX)/* A B C  : R[A] = ref to element R[C] of list R[B] (boxed) */ \
 	_(PROMOTEFIELD)/* A B C  : R[A] = ref to field R[C] of instance R[B]       */ \
+	_(PROMOTEFIELDRAW)/* A B C : same, through `this` (raw slot, no accessor) */ \
 	_(PROMOTEUPVAL)/* A B    : R[A] = reference to upvalue B (already a box)    */ \
 	_(PROMOTEMODULE)/*A Bx   : R[A] = reference to module slot Bx (boxed)       */ \
 	/* aggregate construction & indexing */                                     \

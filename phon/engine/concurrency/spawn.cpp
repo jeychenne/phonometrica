@@ -162,7 +162,7 @@ Cell *vm_spawn(Isolate &iso, Value callee, Value *args, int nargs, int line)
 	// path: the worker (and any sibling worker, or the main thread) may LOADK-retain the
 	// same constant concurrently, and a non-frozen cell's refcount is a relaxed load+store
 	// that loses updates under contention (a use-after-free). Same guard parallel_map uses.
-	freeze_reachable_constants(callee);
+	freeze_reachable_constants(iso, callee);
 
 	// Transfer the arguments on THIS (the spawner's) thread. May raise on a non-sendable
 	// payload; clean up whatever was already transferred before propagating.

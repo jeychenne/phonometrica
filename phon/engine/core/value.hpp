@@ -102,9 +102,16 @@ public:
 		return from_bits(SIG_IMMEDIATE | IMM_MISSING);
 	}
 
+	// Whether `i` is an Integer. make_int assumes so: a value that is not known to be in range
+	// is checked first, and reported as an error.
+	static constexpr bool is_int_range(int64_t i) noexcept
+	{
+		return i >= INT_MIN_VALUE && i <= INT_MAX_VALUE;
+	}
+
 	static PHON_FORCE_INLINE Value make_int(int64_t i) noexcept
 	{
-		PHON_ASSERT_MSG(i >= INT_MIN_VALUE && i <= INT_MAX_VALUE, "integer out of 48-bit range");
+		PHON_ASSERT_MSG(is_int_range(i), "integer out of 48-bit range");
 		return from_bits(SIG_INTEGER | (static_cast<uint64_t>(i) & PAYLOAD_MASK));
 	}
 

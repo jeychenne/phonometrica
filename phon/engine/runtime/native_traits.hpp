@@ -454,6 +454,34 @@ struct RefMarshal<NumArray, void> : WrapperRefMarshal<NumArray>
 {
 };
 
+// The checks of what a native gives back to a script, which raise an error: an integer result
+// beyond the range of an Integer, and a number written back through `box` (the same, or a
+// number of the wrong type for a typed field).
+[[noreturn]] void raise_integer_overflow(Isolate &iso);
+void check_native_store(Isolate &iso, UpvalueCell *box, Value v);
+
+template<class T>
+constexpr bool fits_integer(const T &x) noexcept
+{
+	if constexpr (std::is_integral_v<T> && !std::is_same_v<T, bool>)
+	{
+		if constexpr (std::is_unsigned_v<T> && sizeof(T) >= sizeof(int64_t))
+			return x <= static_cast<T>(Value::INT_MAX_VALUE);
+		else
+			return Value::is_int_range(static_cast<int64_t>(x));
+	}
+	else
+		return true;
+}
+
+template<class T>
+Value box_result(Isolate &iso, T &&x)
+{
+	if (!fits_integer(x))
+		raise_integer_overflow(iso);
+	return RetTraits<std::decay_t<T>>::box(std::forward<T>(x));
+}
+
 // One stack-local binder per argument, constructed before the call and destroyed after
 // (so a ref binder writes back once the callable returns). Built as a chain of locals
 // by Thunk::bind — never copied or moved. Three kinds:
@@ -509,6 +537,20 @@ struct Binder<A, BindKind::WriteRef>
 	Binder(const Binder &) = delete;
 	Binder &operator=(const Binder &) = delete;
 	T &get() noexcept { return storage; }
+	// Before a number is written back (by the destructor, which cannot raise): refuse one that
+	// the caller's variable cannot hold. The variable then keeps its value.
+	void check(Isolate &iso)
+	{
+		if constexpr (std::is_arithmetic_v<T>)
+			if (UpvalueCell *b = box)
+			{
+				box = nullptr;
+				if (!fits_integer(storage))
+					raise_integer_overflow(iso);
+				check_native_store(iso, b, RetTraits<T>::box(storage));
+				box = b;
+			}
+	}
 	~Binder()
 	{
 		if (box)
@@ -617,15 +659,26 @@ struct Thunk
 				return Value::make_null();
 			}
 			else if constexpr (HasIso)
-				return RetTraits<std::decay_t<R>>::box(f(iso, std::forward<Bound>(bound)...));
+				return box_result(iso, f(iso, std::forward<Bound>(bound)...));
 			else
-				return RetTraits<std::decay_t<R>>::box(f(std::forward<Bound>(bound)...));
+				return box_result(iso, f(std::forward<Bound>(bound)...));
 		}
 		else
 		{
 			using A_Next = std::tuple_element_t<Next, std::tuple<A...>>;
 			Binder<A_Next> b(iso, args[Next]);
-			return bind<Next + 1>(iso, f, args, std::forward<Bound>(bound)..., b.get());
+			if constexpr (bind_kind<A_Next>() == BindKind::WriteRef)
+			{
+				Variant result = Variant::adopt(
+				    bind<Next + 1>(iso, f, args, std::forward<Bound>(bound)..., b.get()));
+				b.check(iso);
+				Value r = result.value();
+				if (r.owns_cell())
+					retain(r.cell_ptr()); // the caller adopts it
+				return r;
+			}
+			else
+				return bind<Next + 1>(iso, f, args, std::forward<Bound>(bound)..., b.get());
 		}
 	}
 

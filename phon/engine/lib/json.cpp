@@ -281,9 +281,7 @@ struct Parser
 			long long n = std::strtoll(text.c_str(), &tail, 10);
 			// The engine's Integer is a signed 48-bit NaN-boxed payload; anything wider
 			// (or a strtoll overflow) falls through to a Float below.
-			constexpr long long kIntMax = (1LL << 47) - 1;
-			constexpr long long kIntMin = -(1LL << 47);
-			if (errno == 0 && tail == text.c_str() + text.size() && n >= kIntMin && n <= kIntMax)
+			if (errno == 0 && tail == text.c_str() + text.size() && Value::is_int_range(n))
 				return Variant::from_int(static_cast<int64_t>(n));
 		}
 		char *tail = nullptr;

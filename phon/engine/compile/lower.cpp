@@ -464,7 +464,11 @@ private:
 	// The same for the object of a write (one level of the path; see prepare_path_levels).
 	std::string unwritable_object(Ast *obj);
 	void compile_conditional(ConditionalExpression *c, int dest);
-	int compile_function(FunctionDefinition *f);
+	// `dispatched`: the function is a version of a generic, which has checked the types of its arguments.
+	int compile_function(FunctionDefinition *f, bool dispatched = false);
+	// Record the typed parameters of a function that is called without dispatch (local, nested or anonymous), so
+	// that its calls check them.
+	void add_param_checks(FunctionDefinition *f, Proto &child);
 
 	// --- statement compilation ---
 	void compile_stmt(Ast *node);
@@ -728,8 +732,8 @@ void Lowerer::expr_to(Ast *node, int dest)
 	case NodeKind::IntegerLiteral:
 	{
 		int64_t v = node->as<IntegerLiteral>()->value;
-		if (v < Value::INT_MIN_VALUE || v > Value::INT_MAX_VALUE)
-			error(node, "[Value error] integer literal out of range (47-bit)");
+		if (!Value::is_int_range(v))
+			error(node, "[Value error] integer literal out of range (from -140737488355328 to 140737488355327)");
 		if (v >= -32768 && v <= 32767)
 			emit_AsBx(Opcode::LOADI, dest, static_cast<int>(v), ln(node));
 		else
@@ -804,6 +808,12 @@ void Lowerer::expr_to(Ast *node, int dest)
 		if (u->op == Lexeme::Plus)
 		{
 			expr_to(u->operand.get(), dest);
+		}
+		else if (auto *lit = u->operand->as<IntegerLiteral>();
+		         lit && u->op == Lexeme::Minus && lit->value == -Value::INT_MIN_VALUE)
+		{
+			// The smallest Integer: its magnitude alone is out of range.
+			emit_ABx(Opcode::LOADK, dest, static_cast<uint32_t>(k_int(Value::INT_MIN_VALUE)), ln(node));
 		}
 		else
 		{
@@ -1177,7 +1187,8 @@ void Lowerer::emit_promote_arg(Ast *arg, int r)
 		int obj = load_object_for_write(fa->object.get(), chain);
 		int sreg = reg_alloc(fa);
 		emit_ABx(Opcode::LOADK, sreg, static_cast<uint32_t>(k_symbol(fa->name)), ln(arg));
-		emit_ABC(Opcode::PROMOTEFIELD, r, obj, sreg, ln(arg));
+		emit_ABC(this_raw_field(fa->object.get(), fa->name) ? Opcode::PROMOTEFIELDRAW : Opcode::PROMOTEFIELD,
+		         r, obj, sreg, ln(arg));
 		emit_writeback(chain, ln(arg));
 		reg_clear_to(save, chain, ln(arg));
 		return;
@@ -1480,7 +1491,7 @@ void Lowerer::compile_call(CallExpression *c, int dest)
 		emit_ABC(Opcode::MOVE, dest, base, 0, ln(c));
 }
 
-int Lowerer::compile_function(FunctionDefinition *f)
+int Lowerer::compile_function(FunctionDefinition *f, bool dispatched)
 {
 	int num_fixed = 0;
 	bool is_vararg = false;
@@ -1500,6 +1511,8 @@ int Lowerer::compile_function(FunctionDefinition *f)
 	child->num_params = num_fixed; // fixed positional count; vararg/option slots are locals
 	child->is_vararg = is_vararg;
 	child->ref_mask = compute_ref_mask(f, false); // for indirect-call promotion (§6.2)
+	if (!dispatched)
+		add_param_checks(f, *child);
 
 	FuncState cfs(*child, fs, false);
 	FuncState *saved = fs;
@@ -2821,6 +2834,21 @@ TypeRef Lowerer::type_ref(Ast *type_node)
 	error(type_node, "[Type error] unsupported type annotation");
 }
 
+void Lowerer::add_param_checks(FunctionDefinition *f, Proto &child)
+{
+	int pos = 0;
+	for (auto &p : f->params)
+	{
+		auto *param = p->as<Parameter>();
+		if (param->default_value)
+			continue; // an option: checked by the prologue (CHKOPT)
+		TypeRef t = type_ref(param->type.get());
+		if (t.kind != TypeRef::Concrete || t.value != CID_OBJECT)
+			child.param_checks.push_back(ParamCheck(param->name, t, pos));
+		++pos;
+	}
+}
+
 int Lowerer::add_method_def(FunctionDefinition *f, TypeRef self, bool have_self)
 {
 	MethodDef md;
@@ -3450,7 +3478,7 @@ void Lowerer::compile_module(Ast *module_ast, CompiledModule &out)
 		auto *f = s->as<FunctionDefinition>();
 		if (!f || f->is_anonymous())
 			continue;
-		int idx = compile_function(f);
+		int idx = compile_function(f, f->modifier != DeclModifier::Local);
 		int t = reg_alloc(f);
 		emit_ABx(Opcode::CLOSURE, t, static_cast<uint32_t>(idx), ln(f));
 		if (f->modifier == DeclModifier::Local)

@@ -21,6 +21,7 @@
 #include <phon/engine/core/vector.hpp>
 #include <phon/engine/vm/opcode.hpp>
 
+#include <atomic>
 #include <memory>
 #include <string>
 
@@ -90,6 +91,24 @@ struct ClassDef
 	int32_t defaults_proto = -1;
 };
 
+// A typed parameter of a function that is called without dispatch (a `local`, nested or anonymous function): its
+// calls check the argument, by the rule dispatch applies to the versions of a public function.
+struct ParamCheck
+{
+	Symbol name;
+	TypeRef type;
+	int32_t index = 0; // position of the argument (the first of the trailing ones for a variadic parameter)
+	// The class `type` stands for, for the calls made in a worker thread: its Isolate has no module slots. Set by the
+	// spawner before the worker starts (freeze_reachable_constants), possibly while other workers read it.
+	std::atomic<Class *> pinned{nullptr};
+
+	ParamCheck(Symbol name, TypeRef type, int32_t index) : name(name), type(type), index(index) {}
+	ParamCheck(ParamCheck &&o) noexcept
+	    : name(o.name), type(o.type), index(o.index), pinned(o.pinned.load(std::memory_order_relaxed))
+	{
+	}
+};
+
 struct Proto final
 {
 	Proto() = default;
@@ -104,6 +123,7 @@ struct Proto final
 	Vector<MethodDef> method_defs;             // DEFMETHOD targets (generic registrations)
 	Vector<ClassDef> class_defs;               // DEFCLASS targets (class registrations)
 	Vector<Symbol> option_names;               // keyword-only options, in slot order (design §6)
+	Vector<ParamCheck> param_checks;           // typed parameters, if the function is not dispatched
 
 	Symbol name = NO_SYMBOL; // function name (NO_SYMBOL for anonymous / module)
 	// Source file this proto was compiled from ("" for a path-less <string> chunk).

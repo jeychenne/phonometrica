@@ -521,20 +521,89 @@ static int pack_keyword_table(Value *argv, int npos, int nnamed)
 	return npos + 1;
 }
 
+// The class that types the parameter `pc`.
+static Class *param_class(Isolate &iso, const ParamCheck &pc, int line)
+{
+	if (pc.type.kind == TypeRef::Concrete || static_cast<intptr_t>(pc.type.value) < iso.module_slots.size())
+		return resolve_type_ref(pc.type, iso, line);
+	Class *c = pc.pinned.load(std::memory_order_relaxed); // in a worker thread
+	if (!c)
+		iso.raise(String("[Type error] the type of the parameter '") + String(symbol_name(pc.name)).view() +
+		              "' is not available in a thread",
+		          line);
+	return c;
+}
+
+// The types of the arguments of a function called without dispatch (see check_arguments).
+PHON_NOINLINE void check_argument_types(Isolate &iso, const Proto *cp, const Value *args, int npos, int line)
+{
+	const int fixed = cp->num_params;
+	for (intptr_t k = 0; k < cp->param_checks.size(); ++k)
+	{
+		const ParamCheck &pc = cp->param_checks[k];
+		Class *c = param_class(iso, pc, line);
+		const int end = pc.index < fixed ? pc.index + 1 : npos; // a variadic parameter types each argument
+		for (int i = pc.index; i < end; ++i)
+		{
+			Value v = deref(args[i]);
+			if (value_is_a(v, c))
+				continue;
+			String msg("[Type error] argument '");
+			msg.append(String(symbol_name(pc.name)).view());
+			msg.append(Substring("'"));
+			if (cp->name != NO_SYMBOL)
+			{
+				msg.append(Substring(" of '"));
+				msg.append(String(symbol_name(cp->name)).view());
+				msg.append(Substring("'"));
+			}
+			msg.append(Substring(" expects "));
+			msg.append(String(c->name).view());
+			msg.append(Substring(", not "));
+			msg.append(class_name_of(v).view());
+			iso.raise(msg, line);
+		}
+	}
+}
+
+// Check the arguments of a call against the parameters of the closure: their number, and
+// their types if it is a function called without dispatch. Dispatch applies the same rule
+// to the versions of a public function: an argument has the declared type or a subtype
+// (null is not an exception). Done before the arguments are staged in a new frame, so that
+// a refused call leaves nothing behind.
+PHON_FORCE_INLINE void check_arguments(Isolate &iso, const Proto *cp, const Value *args, int npos, int line)
+{
+	const int fixed = cp->num_params; // fixed positional slots (this + fixed explicit)
+	if (cp->is_vararg ? npos < fixed : npos != fixed)
+		iso.raise(String("[Argument error] function called with the wrong number of arguments"),
+		          line);
+	if (PHON_UNLIKELY(cp->param_checks.size() != 0))
+		check_argument_types(iso, cp, args, npos, line);
+}
+
+// A field with a declared type (`field f as Number`) holds a value of this type, or null.
+PHON_NOINLINE void check_field_value(Isolate &iso, const Class *c, int32_t slot, Value val, int line)
+{
+	const FieldInfo *fi = field_at(c, slot);
+	Value v = deref(val);
+	if (fi->type && !v.is_null() && !value_is_a(v, fi->type))
+		iso.raise(String("[Type error] field '") + String(symbol_name(fi->name)).view() + "' of '" +
+		              String(c->name).view() + "' expects " + String(fi->type->name).view() + ", not " +
+		              class_name_of(v).view(),
+		          line);
+}
+
 // Adapt the arguments already staged in a callee's register window to the closure's
 // parameter layout, then null its non-parameter locals. Shared by the inline `invoke`
 // path and the re-entrant `vm_call`. Layout of the staged window: `npos` positional
 // args at new_base[0..npos), then `nnamed` keyword (Symbol,value) pairs. A variadic
 // callee packs its trailing positional args into a List at the vararg slot; keyword
 // options are matched by name into their slots (unmatched → the missing sentinel, so
-// the prologue evaluates the default) — design §6. Raises on an arity or unknown-option
-// error. `new_base` addresses register 0 of the callee frame.
+// the prologue evaluates the default) — design §6. The caller has run check_arguments;
+// this raises on an unknown option. `new_base` addresses register 0 of the callee frame.
 void setup_callee_frame(Isolate &iso, Proto *cp, Value *new_base, int npos, int nnamed, int line)
 {
 	const int fixed = cp->num_params; // fixed positional slots (this + fixed explicit)
-	if (cp->is_vararg ? npos < fixed : npos != fixed)
-		iso.raise(String("[Argument error] function called with the wrong number of arguments"),
-		          line);
 
 	// The body reads and writes a `ref` parameter through a reference. The callers that know
 	// the source of the argument pass one; the others (a native callback, `spawn`, a splat
@@ -712,6 +781,7 @@ Value run(Isolate &iso)
 				span = cp->num_regs;
 			if (new_base + span > stack_end)
 				iso.raise(String("[Runtime error] stack overflow"), cur_line());
+			check_arguments(iso, cp, new_base, nargs, cur_line());
 			setup_callee_frame(iso, cp, new_base, nargs, nnamed, cur_line());
 			iso.frames.push_back(CallFrame{callee_cl, new_base, ip, &base[a]});
 			cl = callee_cl;
@@ -1077,17 +1147,8 @@ Value run(Isolate &iso)
 			iso.raise(String("[Name error] field '") + String(symbol_name(fname)).view() +
 			              "' of '" + String(c->name).view() + "' is read-only",
 			          cur_line());
-		// A typed field (`field f as Number`) holds a value of that type, or null.
 		if (fi->type)
-		{
-			Value dv = deref(val);
-			if (!dv.is_null() && !value_is_a(dv, fi->type))
-				iso.raise(String("[Type error] field '") + String(symbol_name(fname)).view() +
-				              "' of '" + String(c->name).view() + "' expects " +
-				              String(fi->type->name).view() + ", not " +
-				              String(get_class(class_of(dv))->name).view(),
-				          cur_line());
-		}
+			check_field_value(iso, c, slot, val, cur_line());
 		// If the field is a reference, write through its box (the shared mutable
 		// identity); the instance is not detached (design/references.md §7).
 		if (holds_live_reference(&instance_fields(obj)[slot]))
@@ -1437,8 +1498,7 @@ Value run(Isolate &iso)
 			if (x.is_int() && y.is_int())
 			{
 				int64_t r;
-				if (add_overflow(x.as_int(), y.as_int(), &r) || r < Value::INT_MIN_VALUE ||
-				    r > Value::INT_MAX_VALUE)
+				if (add_overflow(x.as_int(), y.as_int(), &r) || !Value::is_int_range(r))
 					iso.raise(String("[Math error] integer overflow"), cur_line());
 				reg_move(base, a, Value::make_int(r));
 			}
@@ -1458,8 +1518,7 @@ Value run(Isolate &iso)
 			if (x.is_int() && y.is_int())
 			{
 				int64_t r;
-				if (sub_overflow(x.as_int(), y.as_int(), &r) || r < Value::INT_MIN_VALUE ||
-				    r > Value::INT_MAX_VALUE)
+				if (sub_overflow(x.as_int(), y.as_int(), &r) || !Value::is_int_range(r))
 					iso.raise(String("[Math error] integer overflow"), cur_line());
 				reg_move(base, a, Value::make_int(r));
 			}
@@ -1477,8 +1536,7 @@ Value run(Isolate &iso)
 			if (x.is_int() && y.is_int())
 			{
 				int64_t r;
-				if (mul_overflow(x.as_int(), y.as_int(), &r) || r < Value::INT_MIN_VALUE ||
-				    r > Value::INT_MAX_VALUE)
+				if (mul_overflow(x.as_int(), y.as_int(), &r) || !Value::is_int_range(r))
 					iso.raise(String("[Math error] integer overflow"), cur_line());
 				reg_move(base, a, Value::make_int(r));
 			}
@@ -1519,6 +1577,8 @@ Value run(Isolate &iso)
 			{
 				if (y.as_int() == 0)
 					iso.raise(String("[Math error] division by zero"), cur_line());
+				if (x.as_int() == Value::INT_MIN_VALUE && y.as_int() == -1)
+					iso.raise(String("[Math error] integer overflow"), cur_line());
 				reg_move(base, a, Value::make_int(x.as_int() / y.as_int()));
 			}
 			else
@@ -1624,7 +1684,11 @@ Value run(Isolate &iso)
 			{
 				if (step.as_int() == 0)
 					iso.raise(String("[Value error] 'for' step must not be zero"), cur_line());
-				reg_move(base, a, Value::make_int(start.as_int() - step.as_int()));
+				// FORLOOP adds the step before the first iteration. Close to the ends of the
+				// range, the value before `start` is not an Integer: a Float holds it exactly.
+				int64_t before = start.as_int() - step.as_int();
+				reg_move(base, a, Value::is_int_range(before) ? Value::make_int(before)
+				                                              : Value::make(static_cast<double>(before)));
 			}
 			else
 			{
@@ -1642,16 +1706,18 @@ Value run(Isolate &iso)
 			Value idx = base[a], limit = base[a + 1], step = base[a + 2];
 			bool cont;
 			Value next;
-			if (idx.is_int() && step.is_int())
+			if (PHON_LIKELY(idx.is_int() && step.is_int())) // then the limit is one too (FORPREP)
 			{
-				int64_t ni;
-				if (add_overflow(idx.as_int(), step.as_int(), &ni))
-					cont = false, next = idx;
-				else
-				{
+				// A sum of two Integers fits in 64 bits; within the limit, it is an Integer.
+				int64_t ni = idx.as_int() + step.as_int();
+				cont = step.as_int() > 0 ? ni <= limit.as_int() : ni >= limit.as_int();
+				if (cont)
 					next = Value::make_int(ni);
-					cont = step.as_int() > 0 ? ni <= limit.to_double() : ni >= limit.to_double();
-				}
+			}
+			else if (step.is_int()) // the first iteration, after FORPREP had to use a Float
+			{
+				next = Value::make_int(static_cast<int64_t>(idx.as_double()) + step.as_int());
+				cont = step.as_int() > 0 ? next.as_int() <= limit.as_int() : next.as_int() >= limit.as_int();
 			}
 			else
 			{
@@ -2054,6 +2120,8 @@ Value run(Isolate &iso)
 			// Write through the reference in R[A] into the box's slot.
 			UpvalueCell *box = reference_box(base[a]);
 			Value nv = base[op_b(ins)];
+			if (PHON_UNLIKELY(box->field_class != nullptr)) // the box of a typed field
+				check_field_value(iso, box->field_class, box->field_slot, nv, cur_line());
 			retain_value(nv);
 			release_value(*box->slot);
 			*box->slot = nv;
@@ -2176,8 +2244,12 @@ Value run(Isolate &iso)
 			break;
 		}
 		case Opcode::PROMOTEFIELD:
+		case Opcode::PROMOTEFIELDRAW:
 		{
 			// Promote an instance field to a reference (as PROMOTEINDEX, for a field slot).
+			// The rules of GETFIELD and SETFIELD apply: a private field is only reachable
+			// through `this`, and the box of a typed field remembers its type.
+			const bool raw = op == Opcode::PROMOTEFIELDRAW;
 			Value obj = base[op_b(ins)];
 			if (!is_instance(obj))
 				iso.raise(String("[Type error] value has no fields"), cur_line());
@@ -2190,7 +2262,11 @@ Value run(Isolate &iso)
 				              String(symbol_name(fname)).view() + "'",
 				          cur_line());
 			const FieldInfo *fi = field_at(c, slotno);
-			if (fi->getter || fi->setter)
+			if (!raw && fi->is_private)
+				iso.raise(String("[Name error] field '") + String(symbol_name(fname)).view() +
+				              "' of '" + String(c->name).view() + "' is private",
+				          cur_line());
+			if (!raw && (fi->getter || fi->setter))
 				iso.raise(String("[Type error] a computed field cannot be passed by reference"),
 				          cur_line());
 			// Detach a shared value-class instance so aliases keep the plain field value.
@@ -2209,7 +2285,13 @@ Value run(Isolate &iso)
 			}
 			else
 			{
-				box = reinterpret_cast<Cell *>(make_reference_box(*slot));
+				UpvalueCell *fresh = make_reference_box(*slot);
+				if (fi->type)
+				{
+					fresh->field_class = c;
+					fresh->field_slot = slotno;
+				}
+				box = reinterpret_cast<Cell *>(fresh);
 				release_value(*slot);
 				*slot = Value::make_reference(box);
 			}
@@ -2928,6 +3010,7 @@ Value vm_call(Isolate &iso, Value callee, Value *args, int argc)
 	int span = argc > cp->num_regs ? argc : cp->num_regs;
 	if (nb + span > stack_end)
 		iso.raise(String("[Runtime error] stack overflow"), 0);
+	check_arguments(iso, cp, args, argc, 0);
 	for (int i = 0; i < argc; ++i)
 	{
 		nb[i] = args[i];
@@ -3065,6 +3148,7 @@ Value run_callable(Isolate &iso, Value callee, Value *args, int argc)
 	Value *base = stack + 1;
 	int span = argc > cp->num_regs ? argc : cp->num_regs;
 	PHON_CHECK(base + span <= stack_end, "[Runtime error] stack overflow");
+	check_arguments(iso, cp, args, argc, 0);
 	for (int i = 0; i < argc; ++i)
 	{
 		base[i] = args[i];
@@ -3090,5 +3174,28 @@ Value call_from_host(Isolate &iso, Value callee, Value *args, int argc)
 
 // Stringify dispatching a user to_string (for print and the string library).
 String stringify(Isolate &iso, Value v) { return stringify_dispatch(iso, v); }
+
+// Declared in runtime/native_traits.hpp, for the thunks of the native functions.
+namespace detail {
+
+void raise_integer_overflow(Isolate &iso) { iso.raise(String("[Math error] integer overflow"), 0); }
+
+void check_native_store(Isolate &iso, UpvalueCell *box, Value v)
+{
+	if (box->field_class)
+		check_field_value(iso, box->field_class, box->field_slot, v, 0);
+}
+
+} // namespace detail
+
+void pin_param_classes(Isolate &iso, Proto *p)
+{
+	for (intptr_t i = 0; i < p->param_checks.size(); ++i)
+	{
+		ParamCheck &pc = p->param_checks[i];
+		if (pc.type.kind == TypeRef::ModuleSlot && static_cast<intptr_t>(pc.type.value) < iso.module_slots.size())
+			pc.pinned.store(class_denoted_by(iso.module_slots[pc.type.value].value()), std::memory_order_relaxed);
+	}
+}
 
 } // namespace phonometrica

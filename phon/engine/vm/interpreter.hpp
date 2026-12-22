@@ -58,6 +58,11 @@ Cell *vm_spawn(Isolate &iso, Value callee, Value *args, int nargs, int line);
 String stringify(Value v);
 String stringify(Isolate &iso, Value v);
 
+// Before a worker thread starts: resolve the classes that type the parameters of `p`, since the worker has no access to
+// the module variables that hold them. Only what the slots of `iso` can tell is updated.
+struct Proto;
+void pin_param_classes(Isolate &iso, Proto *p);
+
 } // namespace phonometrica
 
 #endif // PHON_VM_INTERPRETER_HPP

@@ -53,12 +53,14 @@ void freeze_constant(Value v)
 	}
 }
 
-void freeze_proto_tree(Proto *p)
+// Also resolves the classes of its typed parameters, which a worker cannot look up.
+void freeze_proto_tree(Isolate &iso, Proto *p)
 {
+	pin_param_classes(iso, p);
 	for (intptr_t i = 0; i < p->constants.size(); ++i)
 		freeze_constant(p->constants[i].value());
 	for (intptr_t i = 0; i < p->children.size(); ++i)
-		freeze_proto_tree(p->children[i].get());
+		freeze_proto_tree(iso, p->children[i].get());
 }
 
 // A method's `code` is an executable body only when it is a real heap cell (a ClosureCell
@@ -72,7 +74,7 @@ bool is_cell_code(void *code) noexcept
 	return p >= 4096 && (p & (alignof(void *) - 1)) == 0;
 }
 
-void freeze_generic_constants(GenericFunction *g, void *)
+void freeze_generic_constants(GenericFunction *g, void *iso)
 {
 	for (intptr_t i = 0; i < g->methods.size(); ++i)
 	{
@@ -81,7 +83,7 @@ void freeze_generic_constants(GenericFunction *g, void *)
 			continue;
 		Value cv = Value::make_cell(reinterpret_cast<Cell *>(code));
 		if (is_closure(cv)) // native methods have no proto to walk
-			freeze_proto_tree(reinterpret_cast<ClosureCell *>(code)->proto);
+			freeze_proto_tree(*static_cast<Isolate *>(iso), reinterpret_cast<ClosureCell *>(code)->proto);
 	}
 }
 
@@ -146,11 +148,11 @@ void map_worker_main(MapWorker *w)
 // A non-capturing callee can only reach: builtins (natives, no constants), other global
 // generics (covered by the registry walk), and functions nested in its own proto tree —
 // so this coverage is complete.
-void freeze_reachable_constants(Value callee)
+void freeze_reachable_constants(Isolate &iso, Value callee)
 {
-	for_each_generic(&freeze_generic_constants, nullptr);
+	for_each_generic(&freeze_generic_constants, &iso);
 	if (is_closure(callee))
-		freeze_proto_tree(reinterpret_cast<ClosureCell *>(callee.as_cell())->proto);
+		freeze_proto_tree(iso, reinterpret_cast<ClosureCell *>(callee.as_cell())->proto);
 }
 
 List vm_parallel_map(Isolate &main_iso, Value callee, const List &input, int line)
@@ -175,7 +177,7 @@ List vm_parallel_map(Isolate &main_iso, Value callee, const List &input, int lin
 		return List(0);
 
 	// Make every constant the workers might touch cross-thread-safe.
-	freeze_reachable_constants(callee);
+	freeze_reachable_constants(main_iso, callee);
 
 	// Transfer each input into an independent copy on this (the main) thread. Raises on a
 	// non-sendable element (a reference type); undo the copies already built first.

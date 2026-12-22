@@ -28,8 +28,9 @@ class List;
 // relaxed load+store — thread-confined by design). Constants are immutable, so this is
 // semantically free; it must run on the spawner thread before any worker starts. Both
 // `spawn` and `parallel_map` call this — otherwise concurrent workers corrupt the shared
-// constants' refcounts (a use-after-free ASan catches but TSan does not).
-void freeze_reachable_constants(Value callee);
+// constants' refcounts (a use-after-free ASan catches but TSan does not). It also resolves,
+// from the module slots of `iso`, the classes of the typed parameters the workers check.
+void freeze_reachable_constants(Isolate &iso, Value callee);
 
 // Apply `callee` to each element of `input` on worker threads, returning a List of the
 // results in the original order. Raises (on `iso`) if `callee` is not a spawnable

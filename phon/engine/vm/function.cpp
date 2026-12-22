@@ -153,6 +153,8 @@ UpvalueCell *make_upvalue(Value *slot)
 	uv->slot = slot;
 	uv->closed = Value::make_null();
 	uv->next = nullptr;
+	uv->field_class = nullptr;
+	uv->field_slot = -1;
 	return uv;
 }
 
@@ -165,6 +167,8 @@ UpvalueCell *make_reference_box(Value initial)
 		retain(initial.cell_ptr()); // the box owns the value
 	uv->slot = &uv->closed; // closed: not tracking any stack slot
 	uv->next = nullptr;
+	uv->field_class = nullptr;
+	uv->field_slot = -1;
 	return uv;
 }
 

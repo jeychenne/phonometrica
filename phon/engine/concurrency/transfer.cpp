@@ -6,7 +6,7 @@
 #include <phon/engine/concurrency/channel.hpp>
 #include <phon/engine/core/cell.hpp>
 #include <phon/engine/core/flat_hash_map.hpp>
-#include <phon/engine/core/handle.hpp>
+#include <phon/engine/core/variant.hpp>
 #include <phon/engine/core/reference.hpp>
 #include <phon/engine/core/cycle_collector.hpp>
 #include <phon/engine/object/class.hpp>
@@ -136,13 +136,14 @@ Value transfer_instance(Isolate &iso, Value v, SeenMap &seen)
 	Cell *src = v.as_cell();
 	Class *k = get_class(src->class_id());
 	// RAII: if a field transfer raises, dst is released (and its filled fields with it).
-	Handle<Cell> dst = Handle<Cell>::adopt(make_instance(k));
-	seen.insert(src, Value::make_cell(dst.get()));
+	// (Not a Handle: it is for the payload of a cell, not for a bare one.)
+	Variant dst = Variant::adopt(Value::make_cell(make_instance(k)));
+	seen.insert(src, dst.value());
 	Value *sf = instance_fields(src);
-	Value *df = instance_fields(dst.get());
+	Value *df = instance_fields(dst.value().as_cell());
 	for (int32_t i = 0; i < k->field_count; ++i)
 		df[i] = do_transfer(iso, sf[i], seen); // +1 into the (null) field slot
-	Cell *out = dst.get();
+	Cell *out = dst.value().as_cell();
 	retain(out);
 	return Value::make_cell(out);
 }

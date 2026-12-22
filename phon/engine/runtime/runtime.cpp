@@ -890,6 +890,12 @@ Variant literal_value(Ast *node)
 		                              "booleans, null, lists and tables), not ") + what,
 		                  node->line, node->column, 1);
 	};
+	auto integer = [node](int64_t v) {
+		if (!Value::is_int_range(v))
+			throw SyntaxError("[Value error] integer literal out of range (from -140737488355328 to 140737488355327)",
+			                  node->line, node->column, 1);
+		return Variant::from_int(v);
+	};
 	switch (node->kind)
 	{
 		case NodeKind::NullLiteral:
@@ -897,7 +903,7 @@ Variant literal_value(Ast *node)
 		case NodeKind::BoolLiteral:
 			return Variant(Value::make_bool(node->as<BoolLiteral>()->value));
 		case NodeKind::IntegerLiteral:
-			return Variant::from_int(node->as<IntegerLiteral>()->value);
+			return integer(node->as<IntegerLiteral>()->value);
 		case NodeKind::FloatLiteral:
 			return Variant::from_double(node->as<FloatLiteral>()->value);
 		case NodeKind::StringLiteral:
@@ -909,7 +915,7 @@ Variant literal_value(Ast *node)
 			if (sign && u->operand->is<IntegerLiteral>())
 			{
 				int64_t v = u->operand->as<IntegerLiteral>()->value;
-				return Variant::from_int(u->op == Lexeme::Minus ? -v : v);
+				return integer(u->op == Lexeme::Minus ? -v : v);
 			}
 			if (sign && u->operand->is<FloatLiteral>())
 			{

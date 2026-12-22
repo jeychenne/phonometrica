@@ -77,6 +77,8 @@ void register_string_lib()
 		intptr_t v = s.to_int(&ok);
 		if (!ok)
 			iso.raise(String("[Value error] cannot convert '") + s + "' to Integer", 0);
+		if (!Value::is_int_range(v)) // a number beyond 64 bits gives the nearest end of their range
+			iso.raise(String("[Value error] cannot convert '") + s + "' to Integer: out of range", 0);
 		return static_cast<int64_t>(v);
 	});
 	register_function("to_float", [](Isolate &iso, const String &s) -> double {
@@ -89,10 +91,10 @@ void register_string_lib()
 	// Numbers: to_int truncates towards zero (as Python's int()), so that a Float computed for an index can be used
 	// as one; to_float makes a Float of any number. An Integer argument selects the Integer method.
 	register_function("to_int", [](Isolate &iso, double x) -> int64_t {
-		// 2^63 is exactly representable; any double below it in magnitude truncates into the int64 range.
-		constexpr double limit = 9223372036854775808.0;
-		if (!std::isfinite(x) || std::trunc(x) >= limit || std::trunc(x) < -limit)
+		if (!std::isfinite(x))
 			iso.raise(String::format("[Value error] cannot convert %g to Integer", x), 0);
+		if (std::trunc(x) > double(Value::INT_MAX_VALUE) || std::trunc(x) < double(Value::INT_MIN_VALUE))
+			iso.raise(String("[Value error] cannot convert ") + String::convert(x) + " to Integer: out of range", 0);
 		return static_cast<int64_t>(std::trunc(x));
 	});
 	register_function("to_int", [](int64_t n) -> int64_t { return n; });
