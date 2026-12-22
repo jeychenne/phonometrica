@@ -4,7 +4,7 @@ Upstream-Contact: Julien Eychenne <julien.eychenne@usherbrooke.ca>
 Source: https://github.com/jeychenne/phonometrica
 
 Files: *
-Copyright: 2019-2026 Julien Eychenne
+Copyright: 2019-2027 Julien Eychenne
 License: GPL-3+
 
 Files: phon/third_party/Eigen/*
