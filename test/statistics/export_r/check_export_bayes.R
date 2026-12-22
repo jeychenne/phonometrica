@@ -63,6 +63,13 @@
 #      store (NA) is skipped. One SD is exempted, for one export: see
 #      EXEMPT_SD below. nu of two Student t models of the long half has the
 #      tolerance of test_student.phon: see SUITE_OVERRIDE.
+#    - models with smooth terms, in every family: the tolerances that
+#      test_gam.phon applies to the same models against the reference, plus
+#      the Monte Carlo term. For a coefficient, 0.10 SD_S on the mean and 5% on
+#      the SD; for the SD of a smooth or a dispersion parameter, 0.10 SD_S and
+#      10%; for the bounds of both, 0.10 SD_S + 5% of the bound (10% for the SDs of
+#      the smooths of bayes_gam_M_K, as in that file). The penalty check of
+#      these models must have passed too.
 #    The failures listed in KNOWN_GAPS are printed and do not fail the run.
 # 2. Mutations, on copies of exported folders:
 #      - a column of X in data.json shifted by one row: the design check
@@ -89,8 +96,20 @@
 #      - eta of the LKJ prior of bayes_rs_few (6 groups) changed from 1 to
 #        100, which holds the correlation near 0: the comparison of its
 #        second model must fail the tolerances above.
+#    On the models with smooth terms:
+#      - a column of the smooth of bayes_gam_M_BIN shifted by one row in
+#        data.json, and the knots of that smooth moved in the call of mgcv: the
+#        design check must fail;
+#      - an entry of its penalty S_1 changed by 1%, and its reference SD c_1
+#        multiplied by 3: the penalty check must fail;
+#      - without the two checks, as when mgcv is not installed (they must then be
+#        reported as "not run"): c_1 multiplied by 3, the two penalties of the
+#        tensor product of bayes_gam_M_TE swapped, and the log-determinant of its
+#        prior precision taken out (the non-centered program contains it
+#        implicitly: the mutation subtracts it): Stan's posterior must differ
+#        from the reference (4.).
 # 3. The exports without the comparison (bayes_no_comparison,
-#    bayes_re_no_comparison, bayes_rs_no_comparison): fit_bayes.R must exit with status 0, pass its
+#    bayes_re_no_comparison, bayes_rs_no_comparison, bayes_gam_no_comparison): fit_bayes.R must exit with status 0, pass its
 #    design check, print Stan's summary table and write no
 #    bayesian_comparison.csv.
 # 4. The independent references: for each bayes_ref_<family> export (the
@@ -105,6 +124,14 @@
 #    applies the same rule to the bayes_refmix_* exports. The references
 #    do not hold the correlations of random terms: these are compared with
 #    Phonometrica only (1.).
+#    The bayes_gam_M_* exports are compared in the same way with
+#    reference_gam.json, and bayes_gam_A_hz with
+#    reference_student_gam_units.json: the mean and SD of every coefficient,
+#    those of the smooths included, the bounds of the parametric ones, and
+#    every hyperparameter. These references come from the Stan program written by
+#    hand in gen_reference_gam.R, on the design and penalties of mgcv.
+#    bayes_gam_student_nu is compared with reference_student_gam_nu.json (nu
+#    and sigma of four models).
 # =====================================================================
 
 args <- commandArgs(trailingOnly = TRUE)
@@ -138,11 +165,19 @@ EXEMPT_SD <- list(bayes_negbin = "theta(NB)")
 
 # Checks expected to fail because of a gap of the engine, not of the export; they do not
 # fail the run. A listed check that fails is printed as "known engine gap", one that passes
-# as "no longer failing". The list is empty: the 17 checks it held (posterior of the SDs of
-# a random term too narrow with a predictor far from zero, 2026-12-22) pass since the
-# engine fits such terms in the coordinates of the centered effects.
+# as "no longer failing". The 17 checks it held first (posterior of the SDs of a random term
+# too narrow with a predictor far from zero, 2026-12-22) pass since the engine fits such
+# terms in the coordinates of the centered effects.
+#  - bayes_gam_M_K, bounds of s(NumVert).9 (83 binary observations): the bounds of the
+#    coefficients of a smooth come from the stored mixture, rescaled to the corrected mean and
+#    SD (as in predict()), which does not have all the skewness of the posterior; those of the
+#    parametric coefficients come from the candidates of the importance sampling
+#    (hyper_integrate in regression.cpp). Phonometrica [1.48, 14.56], Stan [0.44, 17.57], with
+#    a posterior SD of 4.5; the means (6.06, 6.14) and SDs (4.43, 4.51) agree (2026-12-22).
 KNOWN_GAPS <- read.table(header = TRUE, sep = ";", strip.white = TRUE, colClasses = "character", text = "
     export            ; model ; parameter         ; summary
+    bayes_gam_M_K     ; m1    ; s(NumVert).9      ; 2.5%
+    bayes_gam_M_K     ; m1    ; s(NumVert).9      ; 97.5%
 ")
 
 # Sampling iterations per chain of single exports, where the 2,000 of fit_bayes.R are too
@@ -171,15 +206,19 @@ SUITE_STUDENT <- modifyList(SUITE, list(hyper_mean = c(0.30, 0.05), hyper_sd = c
 # 0.6 posterior SD above brms on these two models).
 NU_SLOPES <- list(`nu(student)` = list(hyper_mean = c(0.75, 0.05), hyper_ci = c(1.10, 0.15)))
 SUITE_OVERRIDE <- list(bayes_refmix_student_M3 = NU_SLOPES, bayes_refmix_student_M4 = NU_SLOPES)
+# The tolerances of test_gam.phon (gam_tolerance()): in units of Stan's SD for the means and
+# the bounds, relative for the SDs, with a share of the bound itself for the bounds.
+GAM <- list(mean = 0.10, sd = 0.05, hyper_sd = 0.10, ci = 0.10, ci_rel = 0.05)
+GAM_CI_REL <- c(bayes_gam_M_K = 0.10)   # gam_tolerance_small_sample(), hyperparameters only
 suite_tol <- function(rel_abs, sd) pmax(rel_abs[[1]] * pmax(abs(sd), 1), rel_abs[[2]])
 
 # The family of each model of an export, from the header of its program,
-# with "+re" for a model with random terms ("gaussian+re").
+# with "+re" for a model with random terms ("gaussian+re") and "+gam" for one with smooths.
 model_families <- function(dir, ids) {
     vapply(ids, function(id) {
         head <- readLines(file.path(dir, "stan", id, "model.stan"), n = 6, encoding = "UTF-8")
         line <- grep("^// Family:", head, value = TRUE)[1]
-        paste0(sub("^// Family: ([a-z]+),.*$", "\\1", line), if (grepl("; random terms ", line)) "+re" else "")
+        paste0(sub("^// Family: ([a-z]+),.*$", "\\1", line), if (grepl("; random terms ", line)) "+re" else if (grepl("; smooth terms ", line)) "+gam" else "")
     }, "")
 }
 
@@ -214,13 +253,18 @@ run_fit_bayes <- function(dir) {
 # the reason; attribute "ratio": the largest |difference| / tolerance of each
 # row; attribute "failed": one row per failed check, with its numbers. `fam` is
 # the family of each row, `override` the tolerances of single parameters.
-outside <- function(cmp, fam, skip_sd = rep(FALSE, nrow(cmp)), override = NULL) {
+outside <- function(cmp, fam, skip_sd = rep(FALSE, nrow(cmp)), override = NULL, tag = "") {
     sd_s <- cmp$stan_sd
+    gam <- grepl("[+]gam$", fam)
     hyper <- !grepl("^beta\\[", cmp$stan)
     gauss <- fam == "gaussian"   # without random effects: exact up to quadrature
-    tol <- function(mcse, coef, hyp) {
+    tol <- function(mcse, coef, hyp, bound = 0) {
         out <- TOL_MC * mcse + TOL_FLOOR * sd_s
-        for (i in which(!gauss)) {
+        ci_rel <- ifelse(hyper & tag %in% names(GAM_CI_REL), GAM_CI_REL[tag], GAM$ci_rel)
+        of_gam <- switch(coef, mean = GAM$mean, sd = ifelse(hyper, GAM$hyper_sd, GAM$sd), ci = GAM$ci) * sd_s +
+            if (coef == "ci") ci_rel * abs(bound) else 0
+        out[gam] <- (TOL_MC * mcse + of_gam)[gam]
+        for (i in which(!gauss & !gam)) {
             s <- if (sub("[+]re$", "", fam[i]) == "student") SUITE_STUDENT else SUITE
             s <- modifyList(s, as.list(override[[cmp$parameter[i]]]))
             out[i] <- TOL_MC * mcse[i] + suite_tol(s[[if (hyper[i]) hyp else coef]], sd_s[i])
@@ -241,8 +285,8 @@ outside <- function(cmp, fam, skip_sd = rep(FALSE, nrow(cmp)), override = NULL) 
     }
     check(cmp$phon_mean, cmp$stan_mean, tol(cmp$mcse_mean, "mean", "hyper_mean"), "mean")
     check(cmp$phon_sd, cmp$stan_sd, tol(cmp$mcse_sd, "sd", "hyper_sd"), "sd", rows = !skip_sd)
-    check(cmp$phon_lower, cmp$stan_lower, tol(cmp$mcse_lower, "ci", "hyper_ci"), "2.5%")
-    check(cmp$phon_upper, cmp$stan_upper, tol(cmp$mcse_upper, "ci", "hyper_ci"), "97.5%")
+    check(cmp$phon_lower, cmp$stan_lower, tol(cmp$mcse_lower, "ci", "hyper_ci", cmp$stan_lower), "2.5%")
+    check(cmp$phon_upper, cmp$stan_upper, tol(cmp$mcse_upper, "ci", "hyper_ci", cmp$stan_upper), "97.5%")
     check(cmp$phon_median, cmp$stan_median, tol(cmp$mcse_median, "mean", "hyper_mean"), "median",
           rows = gauss & !is.na(cmp$phon_median))
     attr(why, "ratio") <- ratio
@@ -305,6 +349,8 @@ for (dir in dirs) {
     if (n_passed != r$n_models) { fail(tag, sprintf("design check passed for %d of %d models", n_passed, r$n_models)); next }
     if (is.null(r$cmp)) { fail(tag, "no bayesian_comparison.csv"); next }
     cmp <- r$cmp
+    # Models with smooth terms: the penalty check (NA for the others).
+    if (!is.null(cmp$penalty_check) && !all(cmp$penalty_check %in% c("passed", NA))) { fail(tag, "penalty check not passed"); next }
     ran[[tag]] <- cmp
     fam <- model_families(dir, unique(cmp$model))[cmp$model]
     bad <- character(0)
@@ -314,7 +360,8 @@ for (dir in dirs) {
     if (n_div > MAX_DIVERGENT * n_trans) bad <- c(bad, sprintf("%d of %.0f transitions divergent", n_div, n_trans))
     if (any(cmp$max_treedepth > 0.01 * n_trans))
         bad <- c(bad, sprintf("%d of %.0f transitions at the maximum tree depth", max(cmp$max_treedepth), n_trans))
-    why <- outside(cmp, fam, skip_sd = cmp$parameter %in% EXEMPT_SD[[tag]], override = SUITE_OVERRIDE[[tag]])
+    why <- outside(cmp, fam, skip_sd = cmp$parameter %in% EXEMPT_SD[[tag]], override = SUITE_OVERRIDE[[tag]], tag = tag)
+    if (any(grepl("[+]gam$", fam) & is.na(cmp$penalty_check))) { fail(tag, "a model with smooth terms has no penalty check"); next }
     tol_kind <- paste(unique(ifelse(fam == "gaussian", "Monte Carlo", paste0("suite (", fam, ")"))), collapse = ", ")
     new <- unexpected(tag, cmp, why)
     if (length(new) > 0)
@@ -336,8 +383,38 @@ for (dir in dirs) {
     show(cmp, why)
 }
 
+# The reference of an export with smooth terms: the largest |difference| / tolerance of each
+# parameter (4. in the header), with the differences in SDs of the reference.
+GAM_REFS <- c(setNames(lapply(c("M_A", "M_RE", "M_BY", "M_TE", "M_BIN", "M_POIS", "M_NB", "M_T", "M_K"),
+                              function(m) c("gam", m)), paste0("bayes_gam_", c("M_A", "M_RE", "M_BY", "M_TE", "M_BIN",
+                                                                               "M_POIS", "M_NB", "M_T", "M_K"))),
+              list(bayes_gam_A_hz = c("student_gam_units", "A_hz")))
+ref_dir <- normalizePath(file.path(here, "..", "bayesian"))
+against_gam_reference <- function(cmp, tag) {
+    ref <- jsonlite::fromJSON(file.path(ref_dir, paste0("reference_", GAM_REFS[[tag]][1], ".json")),
+                              simplifyVector = TRUE)$models[[GAM_REFS[[tag]][2]]]
+    n_beta <- length(ref$beta$post_mean); n_par <- length(ref$fixef$names)
+    basis <- rep(NA_real_, n_beta - n_par)   # the references have no bounds for these coefficients
+    # The reference writes "voweli" for "vowel[i]"; the brackets of "sd(te(x*z))[x]" stay.
+    names_cmp <- ifelse(seq_len(nrow(cmp)) <= n_par, gsub("[][]", "", cmp$parameter), cmp$parameter)
+    if (nrow(cmp) != n_beta + length(ref$hyper$names) || !identical(names_cmp[seq_len(n_par)], ref$fixef$names) ||
+        !identical(cmp$parameter[-seq_len(n_beta)], ref$hyper$names))
+        return("the parameters do not match those of the reference")
+    lim <- function(mcse) 2 * (TOL_MC * mcse + TOL_FLOOR * cmp$stan_sd)
+    x <- data.frame(parameter = cmp$parameter,
+                    mean = cmp$stan_mean - c(ref$beta$post_mean, ref$hyper$post_mean),
+                    sd = cmp$stan_sd - c(ref$beta$post_sd, ref$hyper$post_sd),
+                    lower = cmp$stan_lower - c(ref$fixef$ci_lower, basis, ref$hyper$ci_lower),
+                    upper = cmp$stan_upper - c(ref$fixef$ci_upper, basis, ref$hyper$ci_upper))
+    rsd <- c(ref$beta$post_sd, ref$hyper$post_sd)
+    ratio <- pmax(abs(x$mean) / lim(cmp$mcse_mean), abs(x$sd) / lim(cmp$mcse_sd), abs(x$lower) / lim(cmp$mcse_lower),
+                  abs(x$upper) / lim(cmp$mcse_upper), na.rm = TRUE)
+    data.frame(parameter = cmp$parameter, d.ref = x$mean / rsd, r.ref = cmp$stan_sd / rsd, lower.ref = x$lower / rsd,
+               upper.ref = x$upper / rsd, u = cmp$u, `diff/tol` = ratio, check.names = FALSE)
+}
+
 # ── 2. Mutations ─────────────────────────────────────────────────────
-mutate <- function(from, to, edit, edit_script = NULL) {
+mutate <- function(from, to, edit = identity, edit_script = NULL, edit_model = NULL) {
     src <- file.path(out_dir, from)
     dst <- file.path(out_dir, to)
     unlink(dst, recursive = TRUE)
@@ -348,6 +425,13 @@ mutate <- function(from, to, edit, edit_script = NULL) {
         f <- file.path(dst, "fit_bayes.R")
         old <- paste(readLines(f, encoding = "UTF-8", warn = FALSE), collapse = "\n")
         new <- edit_script(old)
+        stopifnot(!identical(old, new))
+        writeLines(new, f, useBytes = TRUE)
+    }
+    if (!is.null(edit_model)) {
+        f <- file.path(dst, "stan", "m1", "model.stan")
+        old <- paste(readLines(f, encoding = "UTF-8", warn = FALSE), collapse = "\n")
+        new <- edit_model(old)
         stopifnot(!identical(old, new))
         writeLines(new, f, useBytes = TRUE)
     }
@@ -503,10 +587,65 @@ if (dir.exists(file.path(out_dir, "bayes_rs_few"))) {
                   edit_script = function(x) gsub("numeric = list\\(character\\(0\\), c\\(\"[a-z]+\"\\)\\),", "", x))
     in_comparison("mutation_lkj", function(j) { j$lkj_eta <- 100; j }, what = "the changed LKJ prior")
 } else fail("mutation_identity_T", "no bayes_rs_few export")
+
+if (all(dir.exists(file.path(out_dir, c("bayes_gam_M_BIN", "bayes_gam_M_TE"))))) {
+    # Caught by a check: the model is not sampled.
+    in_check <- function(tag, pattern, ...) {
+        r <- run_fit_bayes(mutate("bayes_gam_M_BIN", tag, ...))
+        line <- grep("^(Design|Penalty) check:", r$out, value = TRUE)
+        if (r$status != 0 && is.null(r$cmp) && length(line) >= 1 && grepl(pattern, line[length(line)]))
+            cat(sprintf("ok   %-28s %s; exit status %d\n", tag, line[length(line)], r$status))
+        else
+            fail(tag, sprintf("expected \"%s\" and a non-zero status, got: %s (status %d)", pattern,
+                              paste(line, collapse = " | "), r$status))
+    }
+    in_check("mutation_smooth_column", "^Design check: failed .*coefficient s\\(duration\\)[.]2", function(j) {
+        col <- vapply(j$X, function(row) row[[5]], numeric(1))
+        col <- c(col[length(col)], col[-length(col)])
+        for (i in seq_along(j$X)) j$X[[i]][[5]] <- col[i]
+        j
+    })
+    # The knots of mgcv are at quantiles of the predictor, as Phonometrica's: here, equally spaced.
+    in_check("mutation_knots", "^Design check: failed .*coefficient s\\(duration\\)", edit_script = function(x)
+        sub("data = d1, fit = FALSE", paste("data = d1, fit = FALSE, knots = list(duration =",
+                                            "seq(min(d1$duration), max(d1$duration), length.out = 8))"), x, fixed = TRUE))
+    in_check("mutation_penalty", "^Penalty check: failed .*S_1\\[(2, 3|3, 2)\\]", function(j) {
+        j$S_1[[2]][[3]] <- j$S_1[[3]][[2]] <- 1.01 * j$S_1[[2]][[3]]
+        j
+    })
+    times_3 <- function(j) { j$c_1 <- list(3 * j$c_1[[1]]); j }
+    in_check("mutation_reference_sd", "^Penalty check: failed .*c_1\\[1\\]", times_3)
+
+    # Not caught by the checks, which do not run without mgcv: the posterior must differ from the reference.
+    no_mgcv <- function(x) sub("\n.has_mgcv <- [^\n]*", "\n.has_mgcv <- FALSE", x)
+    in_reference <- function(from, tag, what, ...) {
+        r <- run_fit_bayes(mutate(from, tag, edit_script = no_mgcv, ...))
+        not_run <- sum(grepl("^(Design|Penalty) check: not run .*mgcv, which is not installed", r$out))
+        x <- if (!is.null(r$cmp)) against_gam_reference(r$cmp, from)
+        if (r$status == 0 && not_run == 2 && is.data.frame(x) && any(x$`diff/tol` > 1)) {
+            bad <- x[order(-x$`diff/tol`), ][seq_len(min(4, sum(x$`diff/tol` > 1))), ]
+            cat(sprintf("ok   %-28s checks not run; %d of %d parameters differ from the reference: %s\n", tag,
+                        sum(x$`diff/tol` > 1), nrow(x),
+                        paste(sprintf("%s (d %.2f, r %.2f, diff/tol %.1f)", bad$parameter, bad$d.ref, bad$r.ref,
+                                      bad$`diff/tol`), collapse = ", ")))
+        } else fail(tag, sprintf("%s was not detected by the reference (status %d, %d of 2 checks not run)", what,
+                                 r$status, not_run))
+    }
+    in_reference("bayes_gam_M_BIN", "mutation_reference_sd_unchecked", "the changed reference SD", edit = times_3)
+    in_reference("bayes_gam_M_TE", "mutation_swapped_penalties", "the swap of the penalties", edit = function(j) {
+        S <- j$S_1_1
+        j$S_1_1 <- j$S_1_2
+        j$S_1_2 <- S
+        j
+    })
+    in_reference("bayes_gam_M_TE", "mutation_no_determinant", "the missing log-determinant", edit_model = function(x)
+        sub("\n  z_1 ~ std_normal();", paste0("\n  z_1 ~ std_normal();\n  target += -0.5 * log_determinant_spd(A_1_1 / ",
+                                                "square(tau_1[1]) + A_1_2 / square(tau_1[2]));"), x, fixed = TRUE))
+} else fail("mutation_smooth_column", "no bayes_gam_M_BIN or bayes_gam_M_TE export")
 }
 
 # ── 3. Without the comparison ────────────────────────────────────────
-for (tag in c("bayes_no_comparison", "bayes_re_no_comparison", "bayes_rs_no_comparison")) {
+for (tag in c("bayes_no_comparison", "bayes_re_no_comparison", "bayes_rs_no_comparison", "bayes_gam_no_comparison")) {
     if (!selected(tag)) next
     cat("\n== Export without the comparison\n")
     dir <- file.path(out_dir, tag)
@@ -541,7 +680,6 @@ if (long) {
         if (length(m) == 3) REFS[[tag]] <- m[2:3]
     }
 }
-ref_dir <- normalizePath(file.path(here, "..", "bayesian"))
 todo <- REFS[vapply(names(REFS), function(t) long || is.null(only) || t %in% only || "references" %in% only, logical(1))]
 if (length(todo) > 0) cat("\n== Stan's posterior of the exported programs against the brms references\n")
 for (tag in names(todo)) {
@@ -583,6 +721,54 @@ for (tag in names(todo)) {
     else
         cat(sprintf("ok   %-28s %s\n", paste0("reference_", fam), stats))
     print(format(x, digits = 3), row.names = FALSE)
+}
+
+# The references of the models with smooth terms.
+from_run <- function(tag) {
+    csv <- file.path(out_dir, tag, "bayesian_comparison.csv")
+    if (!is.null(ran[[tag]])) ran[[tag]]
+    else if (file.exists(csv)) read.csv(csv, check.names = FALSE, fileEncoding = "UTF-8")
+}
+wanted <- function(tag) !long && (is.null(only) || tag %in% only || "references" %in% only)
+gam_todo <- Filter(wanted, names(GAM_REFS))
+if (length(gam_todo) > 0) cat("\n== Stan's posterior of the exported programs against the references with smooth terms\n")
+for (tag in gam_todo) {
+    name <- paste("reference_", paste(GAM_REFS[[tag]], collapse = " "), sep = "")
+    cmp <- from_run(tag)
+    if (is.null(cmp)) { fail(name, paste("no comparison table for", tag)); next }
+    x <- against_gam_reference(cmp, tag)
+    if (!is.data.frame(x)) { fail(name, x); next }
+    k <- which.max(abs(x$d.ref))
+    stats <- sprintf("%d parameters, max |d| = %.3f (u = %.3f), SD ratios %.3f to %.3f, max diff/tol = %.2f", nrow(x),
+                     abs(x$d.ref[k]), x$u[k], min(x$r.ref), max(x$r.ref), max(x$`diff/tol`))
+    bad <- x$`diff/tol` > 1
+    if (any(bad))
+        fail(name, paste0("Stan differs from the reference beyond 2 (4 MCSE + 0.01 SD): ",
+                          paste(x$parameter[bad], collapse = ", "), "; ", stats))
+    else
+        cat(sprintf("ok   %-28s %s\n", name, stats))
+    print(format(x[bad | !grepl("[.][0-9]+$", x$parameter), ], digits = 3), row.names = FALSE)
+}
+tag <- "bayes_gam_student_nu"
+if (wanted(tag)) {
+    cmp <- from_run(tag)
+    ref <- jsonlite::fromJSON(file.path(ref_dir, "reference_student_gam_nu.json"), simplifyVector = TRUE)$models
+    if (is.null(cmp)) fail("reference_student_gam_nu", paste("no comparison table for", tag))
+    else for (k in seq_along(ref)) {   # the models are in the order of the reference
+        x <- cmp[cmp$model == paste0("m", k), ]
+        nu <- x[x$parameter == "nu(student)", ]; sigma <- x[x$parameter == "sigma(student)", ]
+        lim <- function(row, mcse) 2 * (TOL_MC * row[[mcse]] + TOL_FLOOR * row$stan_sd)
+        r <- ref[[k]]
+        ratio <- c(nu.mean = abs(nu$stan_mean - r$nu_mean) / lim(nu, "mcse_mean"), nu.sd = abs(nu$stan_sd - r$nu_sd) / lim(nu, "mcse_sd"),
+                   nu.lower = abs(nu$stan_lower - r$nu_lower) / lim(nu, "mcse_lower"),
+                   nu.upper = abs(nu$stan_upper - r$nu_upper) / lim(nu, "mcse_upper"),
+                   sigma.mean = abs(sigma$stan_mean - r$sigma_mean) / lim(sigma, "mcse_mean"),
+                   sigma.sd = abs(sigma$stan_sd - r$sigma_sd) / lim(sigma, "mcse_sd"))
+        name <- paste("reference_student_gam_nu", names(ref)[k])
+        stats <- sprintf("nu %.3f / %.3f, reference %.3f / %.3f; max diff/tol = %.2f (%s)", nu$stan_mean, nu$stan_sd,
+                         r$nu_mean, r$nu_sd, max(ratio), names(ratio)[which.max(ratio)])
+        if (any(ratio > 1)) fail(name, stats) else cat(sprintf("ok   %-28s %s\n", name, stats))
+    }
 }
 
 cat(sprintf("\nStan export check: %d failure(s), %.0f s\n", failures, proc.time()[["elapsed"]] - t_start))

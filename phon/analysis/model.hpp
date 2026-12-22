@@ -784,6 +784,35 @@ struct Model
 	// Total number of smoothing parameters (the expected size of smooth_log_lambda).
 	intptr_t smooth_lambda_count() const { return smooth_lambda_offset(smooth_terms.size()); }
 
+	// The Gaussian prior of the smooths of a Bayesian GAM (see "Bayesian GAMs"
+	// in regression.cpp): one entry per penalty, in the order of
+	// smooth_log_lambda, which is also that of the first hyper_names. The
+	// coefficients β_s of a smooth (columns col_start to col_start + col_count
+	// − 1 of X) have the prior N(0, (Σ_m (ref_sd_m / τ_m)² S_m)⁻), τ_m being the
+	// reported standard deviation. The export to Stan states it from these
+	// numbers. Empty for frequentist fits and for models saved before they
+	// were recorded.
+	struct SmoothPenalty
+	{
+		intptr_t col_start = 0;   // 0-based first column in X
+		intptr_t col_count = 0;
+		// S_m as the fit used it (mgcv's scaling included), col_count ×
+		// col_count; for a diagonal penalty (random effects, random smooths:
+		// thousands of columns), its diagonal, a vector.
+		Array<double> S;
+		double ref_sd = 1.0;      // c_m: the reference standard deviation (Sørbye & Rue 2014); 1 for bs = re
+
+		bool diagonal() const { return S.ndim() == 1; }
+		double at(intptr_t i, intptr_t j) const { return diagonal() ? (i == j ? S.data()[i] : 0.0) : S(i, j); }
+		bool valid() const
+		{
+			return col_start >= 0 && col_count > 0 && ref_sd > 0 && std::isfinite(ref_sd)
+			       && (diagonal() ? S.size() == col_count
+			                      : S.ndim() == 2 && S.nrow() == col_count && S.ncol() == col_count);
+		}
+	};
+	std::vector<SmoothPenalty> smooth_penalties;
+
 	// Smoothing-parameter selection criterion at the optimum: mgcv's
 	// m$gcv.ubre (the GCV score, or the negative REML or ML log-likelihood,
 	// which includes the AR(1) log-determinant). NaN for non-GAM models and for

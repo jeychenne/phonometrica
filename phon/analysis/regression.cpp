@@ -2371,6 +2371,37 @@ static std::vector<double> penalty_reference_sd(const Eigen::Ref<const Eigen::Ma
 	return c;
 }
 
+static bool penalty_is_diagonal(const Eigen::MatrixXd &S);
+
+// Keep on the model the penalties of a Bayesian fit and their reference
+// standard deviations (Model::smooth_penalties): the export to Stan states the
+// priors of the smooths from them.
+static void store_smooth_penalties(Model &model, const PenaltySet &pen, const std::vector<double> &ref_sd)
+{
+	model.smooth_penalties.clear();
+	for (size_t m = 0; m < pen.penalties.size(); m++)
+	{
+		auto &pm = pen.penalties[m];
+		const intptr_t q = pm.col_count;
+		Model::SmoothPenalty sp;
+		sp.col_start = pm.col_start;
+		sp.col_count = q;
+		sp.ref_sd = ref_sd[m];
+		if (penalty_is_diagonal(pm.S))
+		{
+			sp.S = Array<double>(q, 0.0);
+			for (intptr_t i = 0; i < q; i++) sp.S[i] = pm.S(i, i);
+		}
+		else
+		{
+			sp.S = Array<double>(q, q, 0.0);
+			for (intptr_t i = 0; i < q; i++)
+				for (intptr_t j = 0; j < q; j++) sp.S(i, j) = 0.5 * (pm.S(i, j) + pm.S(j, i));
+		}
+		model.smooth_penalties.push_back(std::move(sp));
+	}
+}
+
 // One reported hyperparameter: coordinate k of φ is its logarithm. lower and
 // upper are the bounds of its support (they only matter for Student's ν).
 struct HyperCoord
@@ -6133,6 +6164,7 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
 	// ── Bayesian fit: integration over the hyperparameters ───────
 	if (bayes)
 	{
+		store_smooth_penalties(model, pen, ref_sd);
 		std::vector<HyperCoord> coords = smooth_sd_coords(smooth_ranges);
 		HyperCoord residual;
 		residual.name = "sd(residual)";
@@ -7610,6 +7642,7 @@ static Model penalized_glm_core(const Array<double> &y, const Array<double> &X,
 	// ── Bayesian fit: integration over the hyperparameters ───────
 	if (bayes)
 	{
+		store_smooth_penalties(model, pen, ref_sd);
 		std::vector<HyperCoord> coords = smooth_sd_coords(smooth_ranges);
 		auto add = [&](const char *name, double lower, double upper) {
 			HyperCoord hc;

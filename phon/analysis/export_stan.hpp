@@ -22,9 +22,10 @@
  * diagnostics, comparison) and bayesian_estimates.csv (Phonometrica's posterior summaries). The source of the        *
  * numbers is the fitted Model only. See dev/PLAN-bayesian-stan-export.md.                                            *
  *                                                                                                                     *
- * Covered so far: the six families with their default links (Gaussian, binomial, Poisson, negative binomial, beta,  *
- * Student t), without smooth terms, with any random terms (random intercepts and slopes with their correlations,    *
- * crossed and nested terms).                                                                                          *
+ * Covered: the six families with their default links (Gaussian, binomial, Poisson, negative binomial, beta,           *
+ * Student t), with any random terms (random intercepts and slopes with their correlations, crossed and nested         *
+ * terms), or with smooth terms: s(), by-factor, numeric-by and difference smooths, te(), ti() and s(g, bs=re);        *
+ * not the random smooths s(x, g, bs=fs).                                                                              *
  *                                                                                                                     *
  ***********************************************************************************************************************/
 

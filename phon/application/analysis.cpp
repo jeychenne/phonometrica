@@ -968,6 +968,20 @@ void Analysis::write()
 		// compares them with mgcv's). Not saved before fix batch 13b, although model.hpp said it was.
 		if (!m.smooth_log_lambda.empty())
 			add_data_node(mn, "SmoothLogLambda", doubles_to_string(m.smooth_log_lambda));
+		// Bayesian GAMs: the penalty of each smooth and its reference standard deviation, from which the export to
+		// Stan states the priors (Model::smooth_penalties). A file without them opens; the export asks for a refit.
+		if (!m.smooth_penalties.empty())
+		{
+			auto sp_node = mn.append_child("SmoothPenalties");
+			for (auto &sp : m.smooth_penalties)
+			{
+				auto pn = sp_node.append_child("Penalty");
+				add_data_node(pn, "ColStart", String::convert(sp.col_start));
+				add_data_node(pn, "ColCount", String::convert(sp.col_count));
+				add_data_node(pn, "RefSd", format_scalar(sp.ref_sd));
+				add_array_node(pn, sp.diagonal() ? "Diagonal" : "S", sp.S);
+			}
+		}
 		// The criterion at the optimum (GAMs): compare() tests ML scores.
 		if (std::isfinite(m.smoothing_score))
 			add_data_node(mn, "SmoothingScore", format_scalar(m.smoothing_score));
@@ -1504,6 +1518,34 @@ void Analysis::load()
 					else if (name == "OffsetMean") m.offset_mean = parse_double_safe(text);
 					else if (name == "SmoothLogLambda") m.smooth_log_lambda = parse_doubles(text);
 					else if (name == "SmoothingScore") m.smoothing_score = parse_double_safe(text);
+					else if (name == "SmoothPenalties")
+					{
+						for (auto pn = field.first_child(); pn; pn = pn.next_sibling())
+						{
+							if (pn.name() != str("Penalty")) continue;
+							stats::Model::SmoothPenalty sp;
+							for (auto pf = pn.first_child(); pf; pf = pf.next_sibling())
+							{
+								auto pfn = str(pf.name());
+								if (pfn == "ColStart") sp.col_start = String(pf.text().get()).to_int();
+								else if (pfn == "ColCount") sp.col_count = String(pf.text().get()).to_int();
+								else if (pfn == "RefSd") sp.ref_sd = parse_double_safe(pf.text().get());
+								else if (pfn == "Diagonal") sp.S = read_array_values(pf);
+								else if (pfn == "S")
+								{
+									std::vector<double> values;
+									intptr_t nr, nc;
+									if (read_array_node(pf, values, nr, nc) && nr > 0 && nc > 0
+									    && nr * nc == (intptr_t) values.size())
+									{
+										sp.S = Array<double>(nr, nc, 0.0);
+										std::copy(values.begin(), values.end(), sp.S.data());
+									}
+								}
+							}
+							m.smooth_penalties.push_back(std::move(sp));
+						}
+					}
 					else if (name == "X")
 					{
 						std::vector<double> values;

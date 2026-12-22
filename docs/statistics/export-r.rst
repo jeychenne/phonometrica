@@ -42,13 +42,13 @@ Supported models
      - ``glmmTMB``
    * - Models with smooth terms
      - ``mgcv::gam`` or ``mgcv::bam``
-   * - Bayesian models without smooth terms
+   * - Bayesian models, except those with random smooths
      - ``rstan::sampling`` (Stan)
 
 The script ``fit.R`` requires ``glmmTMB`` 1.1.8 and ``mgcv`` 1.9 or later. If ``lmerTest`` is installed, it is also used for Gaussian
 mixed models, in order to compare the *t* tests.
 
-Bayesian models with smooth terms cannot be exported yet. The dialog lists the models that are left out, with the reason.
+Bayesian models with random smooths, ``s(Time, Speaker, bs=fs)``, cannot be exported yet. The dialog lists the models that are left out, with the reason.
 
 .. _stat-reading-the-comparison:
 

@@ -238,6 +238,11 @@ std::string make_data_section(const Export &ex);
 // the columns whose type differs between models and add the syntactic aliases.
 std::string make_rows_block(const Export &ex, size_t k);
 
+// The lines of an R script that add to the data frame `df` the ordered copy of
+// each by-factor of difference smooths, for which mgcv builds no smooth for the
+// reference level (empty without such smooths).
+std::string make_ordered_by_block(const Plan &plan, const std::string &df);
+
 } // namespace phonometrica::stats::export_detail
 
 #endif // PHONOMETRICA_EXPORT_R_INTERNAL_HPP

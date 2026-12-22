@@ -1226,6 +1226,24 @@ std::string make_rows_block(const Export &ex, size_t k)
 	return out;
 }
 
+// See export_r_internal.hpp.
+std::string make_ordered_by_block(const Plan &plan, const std::string &df)
+{
+	std::string out;
+	for (auto &o : plan.ordered_by)
+	{
+		out += "# Difference smooths: another smooth of the same variable comes first, so Phonometrica builds\n";
+		out += "# s(..., by = " + o.by + ") for every level of '" + o.by + "' but its reference level, as mgcv does for an\n";
+		out += "# ordered factor.\n";
+		{
+			std::string head = col_ref(df, o.rname) + " <- factor(" + col_ref(df, o.by) + ", levels = ";
+			out += head + r_char_vector(o.levels, head.size()) + ", ordered = TRUE)\n";
+		}
+		out += "contrasts(" + col_ref(df, o.rname) + ") <- \"contr.treatment\"\n";
+	}
+	return out;
+}
+
 // The block of fit.R for one model.
 std::string make_model_block(const Export &ex, size_t k, const ExportROptions &opts)
 {
@@ -1276,17 +1294,7 @@ std::string make_model_block(const Export &ex, size_t k, const ExportROptions &o
 	}
 	if (!knots_arg.empty()) out += "\n";
 
-	for (auto &o : plan.ordered_by)
-	{
-		out += "# Difference smooths: another smooth of the same variable comes first, so Phonometrica builds\n";
-		out += "# s(..., by = " + o.by + ") for every level of '" + o.by + "' but its reference level, as mgcv does for an\n";
-		out += "# ordered factor.\n";
-		{
-			std::string head = col_ref(df, o.rname) + " <- factor(" + col_ref(df, o.by) + ", levels = ";
-			out += head + r_char_vector(o.levels, head.size()) + ", ordered = TRUE)\n";
-		}
-		out += "contrasts(" + col_ref(df, o.rname) + ") <- \"contr.treatment\"\n";
-	}
+	out += make_ordered_by_block(plan, df);
 	out += "\n";
 
 	std::string r_formula = str(plan.r_formula.to_r_string());

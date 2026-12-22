@@ -180,7 +180,7 @@ Their degree of maturity depends on the type of model:
 In order to check a frequentist model, click **Export to R…** in the toolbar: Phonometrica writes a script that fits the same
 models in R and displays both sets of estimates side by side (see
 :ref:`Exporting an analysis to R <stat-exporting-an-analysis-to-r>`). If you notice a discrepancy, please report it, if possible
-with the data and the formula. The same command also exports Bayesian models without smooth terms, which are refitted with Stan (see
+with the data and the formula. The same command also exports Bayesian models, which are refitted with Stan (see
 :ref:`stat-verification-with-stan`).
 
 

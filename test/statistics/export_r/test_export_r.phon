@@ -56,6 +56,13 @@
 #     that also needs the fixed-effect matrix C, slopes without an
 #     intercept, an LKJ prior and a prior of the SDs set by the user,
 #     crossed terms, names that need backticks, and the export without the
+#     comparison; models with smooth terms (step 5, bayes_gam_*): the models of
+#     the Stan references of the Bayesian suite (reference_gam.json,
+#     reference_student_gam_units.json, reference_student_gam_nu.json), the
+#     beta family, tensor product interactions, tensor products by a factor,
+#     difference smooths, a numeric by-variable, random slopes as smooths, an
+#     offset with a prior of the smooths set by the user and no intercept, names
+#     that need aliases with a text response, and the export without the
 #     comparison;
 #     the refusal of the structures not covered yet; a folder with a
 #     frequentist model, a supported and an unsupported Bayesian model; and
@@ -825,15 +832,164 @@ expect_file("bayes_rs_no_comparison", "bayesian_estimates.csv", false)
 expect_in_file("bayes_rs_no_comparison", "fit_bayes.R", "\"cor(Intercept,year|g)\"")
 expect_in_file("bayes_rs_no_comparison", "fit_bayes.R", "\"cor_1[1,2]\"")
 
+# ── Bayesian models with smooth terms (Stan, step 5) ─────────────────
+# The models of reference_gam.json, with the data and default priors of
+# test_gam.phon: check_export_bayes.R compares Stan's posterior of each
+# exported program with the reference.
+var gam_sim = load(data_path("gam_sim_brinla.csv"))
+var gam_k = load(data_path("kyphosis_brinla.csv"))
+export_bayes("bayes_gam_M_A", fit("y ~ s(x0) + s(x1) + s(x2) + s(x3)", gam_sim, "gaussian", Prior()), gam_sim)
+export_bayes("bayes_gam_M_RE", fit("y_gauss ~ vowel + s(duration, k=8) + s(speaker, bs=re)", gam, "gaussian", Prior()), gam)
+export_bayes("bayes_gam_M_BY", fit("y_gauss ~ vowel + s(duration, by=vowel, k=6)", gam, "gaussian", Prior()), gam)
+export_bayes("bayes_gam_M_TE", fit("y_gauss ~ vowel + te(duration, age)", gam, "gaussian", Prior()), gam)
+export_bayes("bayes_gam_M_BIN", fit("y_bin ~ vowel + s(duration, k=8)", gam, "binomial", Prior()), gam)
+export_bayes("bayes_gam_M_POIS", fit("y_count ~ vowel + s(duration, k=8) + s(speaker, bs=re)", gam, "poisson", Prior()), gam)
+export_bayes("bayes_gam_M_NB", fit("y_nb ~ vowel + s(duration, k=8)", gam, "negbin", Prior()), gam)
+export_bayes("bayes_gam_M_T", fit("y_gauss ~ vowel + s(duration, k=8)", gam, "student", Prior()), gam)
+export_bayes("bayes_gam_M_K", fit("Kyphosis ~ s(Age) + s(StartVert) + s(NumVert)", gam_k, "binomial", Prior()), gam_k)
+# One penalty: sampled non-centered, with S and c in data.json.
+expect_in_file("bayes_gam_M_RE", "stan/m1/model.stan", "// Family: gaussian, identity link; smooth terms s(duration), s(speaker)")
+expect_in_file("bayes_gam_M_RE", "stan/m1/model.stan", "vector<lower=0>[1] tau_1;         // sd(s(duration))")
+expect_in_file("bayes_gam_M_RE", "stan/m1/model.stan", "beta[from_1:to_1] = tau_1[1] * (B_1 * z_1) + N_1 * segment(a, K + 1, free_1);")
+expect_in_file("bayes_gam_M_RE", "stan/m1/model.stan", "tau_1 ~ exponential(tau_rate);")
+expect_in_file("bayes_gam_M_RE", "stan/m1/model.stan", "y ~ normal_id_glm(X, eta_offset, beta, sigma);")
+expect_in_file("bayes_gam_M_RE", "stan/m1/data.json", "\"P\": 40,")
+expect_in_file("bayes_gam_M_RE", "stan/m1/data.json", "\"rank_1\": 6,")
+expect_in_file("bayes_gam_M_RE", "stan/m1/data.json", "\"c_1\": [3.97")
+# A random-effect smooth: the SD of the effects, and no penalty matrix.
+expect_in_file("bayes_gam_M_RE", "stan/m1/model.stan", "beta[from_2:to_2] = tau_2[1] * z_2;")
+expect_not_in_file("bayes_gam_M_RE", "stan/m1/data.json", "\"S_2\"")
+expect_in_file("bayes_gam_M_RE", "stan/m1/priors.txt", "sd(Intercept|speaker) [Stan: tau_2[1]] ~ PC prior with P(sd > 136.5) = 0.05")
+expect_in_file("bayes_gam_M_RE", "stan/m1/priors.txt", "coefficients of s(duration) [Stan: beta[4:10]] ~ normal(mean = 0, precision = (c_1[1] / tau_1[1])^2 * S_1), with c_1[1] = 3.974; flat in 1 of 7 directions")
+expect_in_file("bayes_gam_M_RE", "bayesian_estimates.csv", "\"m1\",\"s(duration).1\",\"beta[4]\",")
+expect_in_file("bayes_gam_M_RE", "bayesian_estimates.csv", "\"m1\",\"sd(s(duration))\",\"tau_1[1]\",")
+expect_in_file("bayes_gam_M_RE", "bayesian_estimates.csv", "\"m1\",\"sd(Intercept|speaker)\",\"tau_2[1]\",")
+expect_in_file("bayes_gam_M_RE", "fit_bayes.R", "G <- mgcv::gam(.y ~ vowel + s(duration, bs = \"cr\", k = 8) + s(speaker, bs = \"re\"),")
+expect_in_file("bayes_gam_M_RE", "fit_bayes.R", ".check_penalties <- function(design, sdat, labels)")
+expect_in_file("bayes_gam_M_RE", "fit_bayes.R", "Phonometrica approximates the posterior of this model with smooth terms")
+expect_in_file("bayes_gam_M_RE", "README.txt", "it rebuilds the columns of the smooths with mgcv")
+expect_in_file("bayes_gam_M_RE", "README.txt", "In a model with smooth terms, the coefficients of smooth k have a normal prior")
+expect_not_in_file("bayes_gam_M_RE", "README.txt", "S_k_m")
+# By-factor smooths: one block per level.
+expect_in_file("bayes_gam_M_BY", "stan/m1/model.stan", "// Smooth 3: s(duration):vowel[u]")
+expect_in_file("bayes_gam_M_BY", "bayesian_estimates.csv", "\"m1\",\"sd(s(duration:u))\",\"tau_3[1]\",")
+# A tensor product: two penalties on the same coefficients, sampled through the Cholesky factor of
+# the precision matrix.
+expect_in_file("bayes_gam_M_TE", "stan/m1/model.stan", "vector<lower=0>[2] tau_1;")
+expect_in_file("bayes_gam_M_TE", "stan/m1/model.stan", "matrix[rank_1, rank_1] L_1 = cholesky_decompose(A_1_1 / square(tau_1[1]) + A_1_2 / square(tau_1[2]));")
+expect_in_file("bayes_gam_M_TE", "stan/m1/model.stan", "beta[from_1:to_1] = B_1 * mdivide_right_tri_low(z_1', L_1)' + N_1 * segment(a, K + 1, free_1);")
+expect_in_file("bayes_gam_M_TE", "stan/m1/data.json", "\"S_1_2\": [")
+expect_in_file("bayes_gam_M_TE", "stan/m1/data.json", "\"rank_1\": 21,")
+expect_in_file("bayes_gam_M_TE", "bayesian_estimates.csv", "\"m1\",\"sd(te(duration*age))[age]\",\"tau_1[2]\",")
+expect_in_file("bayes_gam_M_TE", "README.txt", "S_k_m")
+# The likelihoods of the other families.
+expect_in_file("bayes_gam_M_BIN", "stan/m1/model.stan", "y ~ bernoulli_logit_glm(X, eta_offset, beta);")
+expect_in_file("bayes_gam_M_BIN", "stan/m1/priors.txt", "sd(s(duration)) [Stan: tau_1[1]] ~ PC prior with P(sd > 2.5) = 0.05")
+expect_in_file("bayes_gam_M_BIN", "fit_bayes.R", "by the Laplace approximation, corrected by importance sampling")
+expect_in_file("bayes_gam_M_POIS", "stan/m1/model.stan", "y ~ poisson_log_glm(X, eta_offset, beta);")
+expect_in_file("bayes_gam_M_NB", "stan/m1/model.stan", "y ~ neg_binomial_2_log_glm(X, eta_offset, beta, nb_theta);")
+expect_in_file("bayes_gam_M_NB", "bayesian_estimates.csv", "\"m1\",\"theta(NB)\",\"nb_theta\",")
+expect_in_file("bayes_gam_M_T", "stan/m1/model.stan", "y ~ student_t(nu, eta_offset + X * beta, sigma);")
+expect_in_file("bayes_gam_M_T", "bayesian_estimates.csv", "\"m1\",\"nu(student)\",\"nu\",")
+# The beta family, which has no reference.
+export_bayes("bayes_gam_beta", fit("y_beta ~ s(duration, k=8) + s(age, k=8)", gam_ext, "beta", Prior()), gam_ext)
+expect_in_file("bayes_gam_beta", "stan/m1/model.stan", "vector[N] mu = inv_logit(eta_offset + X * beta);")
+# The Student t references: a response in Hz with 10 speakers, and the four
+# posteriors of nu, in one table so that the program is compiled once ("heavy"
+# has 300 rows, the others 400: its last cells are empty).
+var cog = load(data_path("student_gam_units/cog.tsv"))
+export_bayes("bayes_gam_A_hz", fit("y_hz ~ s(time) + s(spk, bs=re)", cog, "student", Prior()), cog)
+var nus = load(data_path("student_nu_bound/d07.csv"))
+var nu_models = []
+for name in ["d07", "d04", "d22", "heavy"] do
+    var one_nu = load(data_path("student_nu_bound/" & name & ".csv"))
+    for column in ["x", "y"] do
+        var values = get_column(one_nu, column)
+        var cells = []
+        for i = 1 to nus.nrow do
+            if i <= len(values) then
+                append(cells, "{values[i]}")
+            else
+                append(cells, "")
+            end
+        end
+        add_column(nus, cells, column & "_" & name)
+    end
+    append(nu_models, fit("y_" & name & " ~ s(x_" & name & ")", nus, "student", Prior()))
+end
+export_bayes_list("bayes_gam_student_nu", nu_models, nus)
+# The other structures: main effects with an interaction ti(), difference smooths,
+# a numeric by-variable (not centered: two free directions), random slopes.
+var gam_list = []
+append(gam_list, fit("y_gauss ~ s(duration, k=8) + s(age, k=8) + ti(duration, age, k=4)", gam, "gaussian", Prior()))
+append(gam_list, fit("y_gauss ~ vowel + s(duration, k=8) + s(duration, by=vowel, k=8)", gam, "gaussian", Prior()))
+append(gam_list, fit("y_gauss ~ vowel + s(duration, by=age, k=6)", gam, "gaussian", Prior()))
+append(gam_list, fit("y_gauss ~ duration + s(speaker, bs=re) + s(speaker, by=duration, bs=re)", gam, "gaussian", Prior()))
+export_bayes_list("bayes_gam_structures", gam_list, gam)
+expect_in_file("bayes_gam_structures", "bayesian_estimates.csv", "\"m1\",\"sd(ti(duration*age))[duration]\",\"tau_3[1]\",")
+expect_in_file("bayes_gam_structures", "bayesian_estimates.csv", "\"m2\",\"sd(s(duration):vowel[i-a])\",\"tau_2[1]\",")
+expect_in_file("bayes_gam_structures", "fit_bayes.R", "d2[[\"vowel.ord\"]] <- factor(d2[[\"vowel\"]], levels = c(\"a\", \"i\", \"u\"), ordered = TRUE)")
+expect_in_file("bayes_gam_structures", "stan/m3/priors.txt", "flat in 2 of 6 directions")
+expect_in_file("bayes_gam_structures", "bayesian_estimates.csv", "\"m4\",\"sd(duration|speaker)\",\"tau_2[1]\",")
+# One tensor product per level of a factor, on counts.
+export_bayes("bayes_gam_te_by", fit("y_count ~ vowel + te(duration, age, by=vowel, k=4)", gam, "poisson", Prior()), gam)
+expect_in_file("bayes_gam_te_by", "stan/m1/data.json", "\"S_3_2\": [")
+# No intercept, an offset, and a prior of the SDs of the smooths set by the user.
+var gam_age = get_column(gam, "age")
+var gam_expo = []
+for i = 1 to gam.nrow do
+    append(gam_expo, "{log(gam_age[i] / 40)}")
+end
+add_column(gam, gam_expo, "log_age")
+var p_gam = Prior()
+set_variance(p_gam, "half_normal", 0.5)
+export_bayes("bayes_gam_prior", fit("y_count ~ 0 + vowel + s(duration, k=8) + offset(log_age)", gam, "poisson", p_gam), gam)
+expect_in_file("bayes_gam_prior", "stan/m1/model.stan", "tau_1 ~ normal(0, tau_scale);")
+expect_in_file("bayes_gam_prior", "stan/m1/data.json", "\"tau_scale\": 0.5,")
+expect_in_file("bayes_gam_prior", "stan/m1/priors.txt", "sd(s(duration)) [Stan: tau_1[1]] ~ half-normal(scale = 0.5); set by the user")
+expect_in_file("bayes_gam_prior", "fit_bayes.R", "offset = d1[[\"log_age\"]])")
+# Names that mgcv cannot read, with accents, and a response given as text.
+var odd_bin = get_column(gam_odd, "y_bin")
+var odd_text = []
+for i = 1 to gam_odd.nrow do
+    if odd_bin[i] == 1 then
+        append(odd_text, "réalisé")
+    else
+        append(odd_text, "absent")
+    end
+end
+add_column(gam_odd, odd_text, "réponse (texte)")
+var odd_list = []
+append(odd_list, fit("'y (Hz)' ~ 'voyelle prononcée' + s('durée (ms)', by='voyelle prononcée', k=6)", gam_odd, "gaussian", Prior()))
+append(odd_list, fit("'réponse (texte)' ~ s('durée (ms)', k=8) + s('locuteur id', bs=re)", gam_odd, "binomial", Prior()))
+export_bayes_list("bayes_gam_odd_names", odd_list, gam_odd)
+expect_in_file("bayes_gam_odd_names", "bayesian_estimates.csv", "\"m1\",\"sd(s(durée (ms):a))\",\"tau_1[1]\",")
+expect_in_file("bayes_gam_odd_names", "bayesian_estimates.csv", "\"m2\",\"sd(Intercept|locuteur id)\",\"tau_2[1]\",")
+# Without the comparison.
+try
+    export_r(fit("y_gauss ~ vowel + s(duration, k=8)", gam, "gaussian", Prior()), gam, join_path(OUT, "bayes_gam_no_comparison"), {"comparison": false})
+    record_pass()
+catch e
+    record_fail("bayes_gam_no_comparison: export_r() raised: " & e.message)
+end
+expect_file("bayes_gam_no_comparison", "bayesian_estimates.csv", false)
+expect_in_file("bayes_gam_no_comparison", "fit_bayes.R", "\"tau_1[1]\"")
+expect_in_file("bayes_gam_no_comparison", "fit_bayes.R", "\"s(duration).7\"")
+# The files of a model without smooth terms do not mention them.
+expect_not_in_file("bayes_default", "fit_bayes.R", "mgcv")
+expect_in_file("bayes_default", "fit_bayes.R", ".adapt_delta <- .setting(\"adapt_delta\", 0.95)")
+expect_in_file("bayes_gam_M_RE", "fit_bayes.R", ".adapt_delta <- .setting(\"adapt_delta\", 0.99)")
+expect_not_in_file("bayes_default", "README.txt", "mgcv")
+
 # The structures not covered yet are refused, with their reason.
-var g200 = load(data_path("fixed_posterior/gauss_n200.tsv"))
-expect_blocked("bayesian_smooth", fit("y ~ s(x, k=5)", g200, "gaussian", Prior()), g200, "smooth terms")
+expect_blocked("bayesian_random_smooth", fit("y ~ c + s(t) + s(t, spk, bs=fs, m=1, k=5)", tj, "gaussian", Prior()), tj, "random smooths, s(x, g, bs=fs)")
+expect_blocked("bayesian_random_smooth_cr", fit("y ~ s(t, spk, bs=fs, xt=cr, k=5)", tj, "gaussian", Prior()), tj, "random smooths, s(x, g, bs=fs)")
 
 # One folder with a frequentist model, a supported Bayesian model and an
 # unsupported one: the first two are written, the third is listed with its reason.
 var mix_freq = fit("y ~ f + year", lev)
 var mix_bayes = fit("y ~ f", lev, "gaussian", Prior())
-var mix_refused = fit("y ~ s(x, k=5)", lev, "gaussian", Prior())
+var mix_refused = fit("y ~ s(x, f, bs=fs, k=4)", lev, "gaussian", Prior())
 try
     export_r([mix_freq, mix_bayes, mix_refused], lev, join_path(OUT, "bayes_mixed_folder"))
     record_pass()
@@ -845,8 +1001,8 @@ expect_file("bayes_mixed_folder", "phonometrica_estimates.csv", true)
 expect_file("bayes_mixed_folder", "fit_bayes.R", true)
 expect_file("bayes_mixed_folder", "stan/m2/model.stan", true)
 expect_file("bayes_mixed_folder", "stan/m3", false)
-expect_in_file("bayes_mixed_folder", "README.txt", "Model 3: Bayesian models with smooth terms")
-expect_in_file("bayes_mixed_folder", "fit_bayes.R", "#   Model 3: Bayesian models with smooth terms")
+expect_in_file("bayes_mixed_folder", "README.txt", "Model 3: Bayesian models with random smooths")
+expect_in_file("bayes_mixed_folder", "fit_bayes.R", "#   Model 3: Bayesian models with random smooths")
 expect_not_in_file("bayes_mixed_folder", "fit.R", "Model 3")
 expect_not_in_file("bayes_mixed_folder", "fit.R", "Model 2")
 

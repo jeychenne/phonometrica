@@ -59,9 +59,9 @@ coefficients are slightly too narrow. Writing the random intercept as ``s(Speake
 
 If an important conclusion depends on a model of the second group, confirm it with Stan: Phonometrica can export the model along with a
 script that refits it and compares the two results (see :ref:`stat-verification-with-stan`). This is not possible yet for models with
-smooth terms. For these models, export the frequentist version :ref:`to R <stat-exporting-an-analysis-to-r>`, then use the exported data
-and formula with ``brm()``. The results will not be identical, however, since ``brms`` defines the standard deviations of the smooths,
-and thus their priors, on a different scale.
+random smooths, ``s(Time, Speaker, bs=fs)``. For these models, export the frequentist version
+:ref:`to R <stat-exporting-an-analysis-to-r>`, then use the exported data and formula with ``brm()``. The results will not be identical,
+however, since ``brms`` defines the standard deviations of the smooths, and thus their priors, on a different scale.
 
 Always read the warnings in the summary. They indicate, among other things, that the data are separated, that the random structure is
 too complex, or that the numerical integration is imprecise. If a model is likely to take more than two minutes, a message is
@@ -261,8 +261,9 @@ Click **Export to R…** in the toolbar, as for a :ref:`frequentist analysis <st
 - ``bayesian_estimates.csv``: the estimates obtained in Phonometrica.
 
 The script requires R with the packages ``rstan`` (2.32 or later), ``posterior`` and ``jsonlite``, as well as a C++ compiler, since each
-Stan program must be compiled. It does not install anything. The compilation takes about a minute and several gigabytes of memory
-(4 to 5 GB if the model contains random slopes).
+Stan program must be compiled. It does not install anything. The compilation takes about a minute and several gigabytes of memory (4 to
+5 GB if the model contains random slopes or smooth terms). If the model contains smooth terms, the package ``mgcv``, which is installed
+with R, is also used to verify the smooths.
 
 Open ``fit_bayes.R`` in RStudio, set the working directory to its folder and click **Source**, or run ``Rscript fit_bayes.R`` from the
 folder. Stan is much slower than Phonometrica: depending on the model and on the number of observations, sampling takes from a few
@@ -275,7 +276,9 @@ For each model, the script goes through three stages. If a model fails, the erro
 
 1. **Design check.** The design matrix and the groups of the random effects are rebuilt in R from ``data.csv``, and compared with the
    data given to Stan. The result is *passed*, *failed*, in which case the model is not sampled, or *not run*, with the reason. In the last
-   case, the model is sampled, but its design has not been verified.
+   case, the model is sampled, but its design has not been verified. If the model contains smooth terms, their columns are rebuilt with
+   ``mgcv``, and a second line, the *penalty check*, gives the result of the same verification for the penalties of the smooths, on which
+   their priors are based.
 2. **Sampling.** Stan draws samples from the posterior distribution: by default, 4 chains of 2,000 iterations each, after 2,000
    warmup iterations. The script then reports the problems that it detects: divergent transitions, transitions that reached the maximum
    tree depth, values of R-hat above 1.01 (the chains do not agree with each other), and effective sample sizes below 400 (the samples
@@ -337,18 +340,22 @@ Precautions
 - **Sampler warnings.** If the script reports a problem during the second stage, the results of Stan are not reliable either, and the
   table should not be used to assess the approximation.
 - **Weakly constrained parameters.** The data sometimes provide little information about a parameter, such as :math:`\theta`,
-  :math:`\varphi` or :math:`\nu`, or the standard deviation or a correlation of a random effect with few levels. The standard
-  deviation of its posterior distribution is then poorly estimated from a few thousand samples. Compare the bounds of the intervals
-  instead of r, or increase the number of iterations.
+  :math:`\varphi` or :math:`\nu`, the standard deviation or a correlation of a random effect with few levels, or the standard deviation
+  of a smooth that is close to a straight line. The standard deviation of its posterior distribution is then poorly estimated from a few
+  thousand samples. Compare the bounds of the intervals instead of r, or increase the number of iterations.
 - **Scope of the comparison.** If the two programs agree, they have calculated the same posterior distribution. This does not show
   that the model is appropriate for your data or for your research question (see :ref:`stat-posterior-predictive-check`).
 
 Supported models and other uses
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-All the families are supported, with or without random intercepts, random slopes and correlations. Models with smooth terms, including
-random effects written ``s(Speaker, bs=re)``, cannot be exported to Stan yet. The dialog lists the models that are left out, with the
-reason.
+All the families are supported, with or without random intercepts, random slopes and correlations, or with smooth terms: ``s()``, smooths
+by a factor or a numeric variable, ``te()``, ``ti()`` and random effects written ``s(Speaker, bs=re)``. Models with random smooths,
+``s(Time, Speaker, bs=fs)``, cannot be exported to Stan yet. The dialog lists the models that are left out, with the reason.
+
+If the model contains smooth terms, the table also includes the coefficients of each smooth, such as ``s(Time).1``, and its standard
+deviation, such as ``sd(s(Time))``. The coefficients have no simple interpretation on their own, but the shape of the curve depends on all of
+them: if they agree, so do the curves.
 
 If you uncheck **Include comparison with Phonometrica's estimates** in the dialog, the script checks the design, samples the model
 and displays the results of Stan alone.
