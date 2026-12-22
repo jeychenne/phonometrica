@@ -414,6 +414,11 @@ QTreeView#problemsList {
 	background: ${Chrome};
 	border: none;
 }
+QListWidget#callStack {
+	background: ${Chrome};
+	border: none;
+	border-right: 1px solid ${Border};
+}
 QTreeView#projectTree::item:selected, QTreeView#projectTree::item:hover,
 QTreeView#scriptOutline::item:selected, QTreeView#scriptOutline::item:hover {
 	background: transparent;

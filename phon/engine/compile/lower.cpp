@@ -41,6 +41,7 @@ struct Local
 	bool is_const;
 	bool captured;
 	bool is_ref = false; // a `ref` parameter: its register holds a reference (§7)
+	int start = 0;       // the instruction from which it has a value (for the debugger)
 };
 
 struct BlockInfo
@@ -118,6 +119,17 @@ struct FuncState
 	FuncState(Proto &proto, FuncState *prev, bool is_module)
 	    : proto(proto), prev(prev), is_module(is_module)
 	{
+	}
+	~FuncState() { end_locals(0); }
+
+	// The scope of the locals from `first` ends here: note where they were, for the debugger.
+	void end_locals(intptr_t first)
+	{
+		const auto end = static_cast<int32_t>(proto.code.size());
+		for (intptr_t i = first; i < locals.size(); ++i)
+			if (locals[i].name != NO_SYMBOL && locals[i].start < end)
+				proto.local_vars.push_back({locals[i].name, locals[i].reg, locals[i].start, end});
+		locals.resize(first);
 	}
 
 	Proto &proto;
@@ -369,7 +381,7 @@ private:
 			captured = captured || fs->locals[i].captured;
 		if (captured)
 			emit_ABC(Opcode::CLOSE, b.free_reg, 0, 0, line);
-		fs->locals.resize(b.locals_count);
+		fs->end_locals(b.locals_count);
 		fs->free_reg = b.free_reg;
 	}
 
@@ -395,8 +407,13 @@ private:
 	int declare_local(Symbol name, bool is_const, Ast *node)
 	{
 		int r = reg_alloc(node);
-		fs->locals.push_back({name, r, is_const, false});
+		push_local({name, r, is_const, false});
 		return r;
+	}
+	void push_local(Local local)
+	{
+		local.start = static_cast<int>(P().code.size());
+		fs->locals.push_back(local);
 	}
 
 	// Declare a function parameter; a `ref` parameter's register holds a reference (§7).
@@ -474,12 +491,12 @@ private:
 		return -1;
 	}
 
-	static int add_upvalue(FuncState &f, bool in_stack, int index)
+	static int add_upvalue(FuncState &f, bool in_stack, int index, Symbol name)
 	{
 		for (intptr_t i = 0; i < f.proto.upvals.size(); ++i)
 			if (f.proto.upvals[i].in_stack == in_stack && f.proto.upvals[i].index == index)
 				return static_cast<int>(i);
-		f.proto.upvals.push_back(UpvalDesc{in_stack, static_cast<uint8_t>(index)});
+		f.proto.upvals.push_back(UpvalDesc{in_stack, static_cast<uint8_t>(index), name});
 		return static_cast<int>(f.proto.upvals.size() - 1);
 	}
 
@@ -493,11 +510,11 @@ private:
 		{
 			f.prev->locals[li].captured = true;
 			is_const = f.prev->locals[li].is_const;
-			return add_upvalue(f, true, f.prev->locals[li].reg);
+			return add_upvalue(f, true, f.prev->locals[li].reg, name);
 		}
 		int u = resolve_upvalue(*f.prev, name, is_const);
 		if (u >= 0)
-			return add_upvalue(f, false, u);
+			return add_upvalue(f, false, u, name);
 		return -1;
 	}
 
@@ -625,6 +642,7 @@ private:
 	// --- statement compilation ---
 	void compile_stmt(Ast *node);
 	void lower_stmt(Ast *node); // compile_stmt() without the recovery after an error
+	void lower_statement(Ast *node); // lower_stmt() without the mark for the debugger
 	void compile_block(StatementList *sl);
 	void compile_declaration(Declaration *d);
 	void compile_assignment(Assignment *a);
@@ -1760,6 +1778,23 @@ void Lowerer::compile_stmt(Ast *node)
 
 void Lowerer::lower_stmt(Ast *node)
 {
+	const intptr_t start = P().code.size();
+	lower_statement(node);
+	switch (node->kind)
+	{
+	case NodeKind::StatementList:
+	case NodeKind::DebugStatement:
+	case NodeKind::RepeatStatement:
+	case NodeKind::TryStatement:
+	case NodeKind::FunctionDefinition:
+		break; // nothing to see before the statements that they contain
+	default:
+		P().mark_statement(start, ln(node));
+	}
+}
+
+void Lowerer::lower_statement(Ast *node)
+{
 	switch (node->kind)
 	{
 	case NodeKind::StatementList:
@@ -1878,6 +1913,7 @@ void Lowerer::compile_declaration(Declaration *d)
 		expr_to(d->init.get(), L);
 	else
 		emit_ABC(Opcode::LOADNULL, L, 0, 0, ln(d));
+	fs->locals.back().start = static_cast<int>(P().code.size()); // until then, the register has an older value
 }
 
 void Lowerer::undeclared_target(Variable *v, bool known)
@@ -2496,12 +2532,14 @@ void Lowerer::compile_if(IfStatement *s)
 		// next branch is compiled.
 		auto *decl = s->conds[i]->as<Declaration>();
 		int save = fs->free_reg;
+		const intptr_t start = P().code.size();
 		intptr_t jf;
 		if (decl)
 		{
 			enter_block();
 			int L = declare_condition_local(decl);
 			expr_to(decl->init.get(), L);
+			fs->locals.back().start = static_cast<int>(P().code.size());
 			jf = emit_jump(Opcode::JMPF, L, ln(s));
 			// Deliberately no reg_free_to here: L holds the binding the body reads.
 			// exit_block below reclaims it, after the body has been compiled.
@@ -2512,6 +2550,7 @@ void Lowerer::compile_if(IfStatement *s)
 			jf = emit_jump(Opcode::JMPF, cr, ln(s));
 			reg_free_to(save);
 		}
+		P().mark_statement(start, ln(i == 0 ? static_cast<Ast *>(s) : s->conds[i].get()));
 		compile_stmt(s->bodies[i].get());
 		// Closing before the branch's exit jump keeps any CLOSE on the taken path only;
 		// the false path never created a closure over the binding, so it can skip it.
@@ -2547,6 +2586,7 @@ void Lowerer::compile_while(WhileStatement *s)
 	if (decl)
 	{
 		expr_to(decl->init.get(), cond_reg);
+		fs->locals.back().start = static_cast<int>(P().code.size());
 		exit = emit_jump(Opcode::JMPF, cond_reg, ln(s));
 	}
 	else
@@ -2580,6 +2620,7 @@ void Lowerer::compile_repeat(RepeatStatement *s)
 	intptr_t cont_target = P().code.size();
 	int save = fs->free_reg;
 	int cr = expr_any(s->cond.get());
+	P().mark_statement(cont_target, ln(s->cond.get()));
 	// repeat … until c: loop back while c is false.
 	emit_AsBx(Opcode::JMPF, cr, static_cast<int>(top - (P().code.size() + 1)), ln(s));
 	reg_free_to(save);
@@ -2605,7 +2646,7 @@ void Lowerer::compile_for_numeric(ForNumeric *s)
 		emit_AsBx(Opcode::LOADI, step, 1, ln(s));
 	// The loop variable is a fresh local at base+3, visible in the body.
 	int var = reg_alloc(s);
-	fs->locals.push_back({s->var, var, false, false});
+	push_local({s->var, var, false, false});
 
 	m_loops.emplace_back();
 	m_loops.back().finally_base = static_cast<int>(m_finally_stack.size());
@@ -2646,12 +2687,12 @@ void Lowerer::compile_for_each(ForEach *s)
 	reg_alloc(s);                       // base+1 cursor
 	reg_alloc(s);                       // base+2 aux
 	int valreg = reg_alloc(s);          // base+3 value
-	fs->locals.push_back({s->value, valreg, false, false});
+	push_local({s->value, valreg, false, false});
 	bool pair = (s->key != NO_SYMBOL);
 	if (pair)
 	{
 		int keyreg = reg_alloc(s); // base+4 key
-		fs->locals.push_back({s->key, keyreg, false, false});
+		push_local({s->key, keyreg, false, false});
 	}
 	int done = reg_alloc(s); // ITER_NEXT's exhausted flag
 
@@ -2699,12 +2740,12 @@ void Lowerer::compile_list_comprehension(ListComprehension *c, int dest)
 	reg_alloc(c);                       // base+1 cursor
 	reg_alloc(c);                       // base+2 aux (table keys)
 	int valreg = reg_alloc(c);          // base+3 value
-	fs->locals.push_back({c->value, valreg, false, false});
+	push_local({c->value, valreg, false, false});
 	bool pair = (c->key != NO_SYMBOL);
 	if (pair)
 	{
 		int keyreg = reg_alloc(c); // base+4 key
-		fs->locals.push_back({c->key, keyreg, false, false});
+		push_local({c->key, keyreg, false, false});
 	}
 	int done = reg_alloc(c); // ITER_NEXT's exhausted flag
 
@@ -2850,9 +2891,9 @@ void Lowerer::compile_for_each_ref(ForEach *s)
 
 	// The loop's own names are declared only now: `for ref x in x` must resolve its
 	// collection in the enclosing scope.
-	fs->locals.push_back({s->value, valreg, false, false, /*is_ref=*/true});
+	push_local({s->value, valreg, false, false, /*is_ref=*/true});
 	if (pair)
-		fs->locals.push_back({s->key, keyreg, false, false});
+		push_local({s->key, keyreg, false, false});
 
 	emit_ABC(Opcode::ITER_INITREF, base, 0, 0, ln(s));
 
@@ -3880,8 +3921,10 @@ void Lowerer::compile_module(Ast *module_ast, CompiledModule &out)
 		{
 			guarded([&] {
 				int r = reg_alloc(s);
+				const intptr_t start = P().code.size();
 				expr_to(s->as<ExpressionStatement>()->expr.get(), r);
 				emit_ABC(Opcode::HALT, r, 1, 0, ln(s));
+				P().mark_statement(start, ln(s));
 			});
 			main.num_regs = mfs.max_reg;
 			out.num_slots = m_ns.num_slots;

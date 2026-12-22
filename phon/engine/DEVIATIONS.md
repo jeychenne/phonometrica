@@ -858,8 +858,8 @@ objects; this reclaims those. Files: `phon/engine/core/cycle_collector.{hpp,cpp}
    safepoint where all live values sit in counted registers. `collect_garbage()` forces a
    pass (for scripts/tests). The Isolate destructor releases its roots (journal, kept
    cells, register stack, then module slots) and runs `collect_until_stable()` so a run's
-   cyclic garbage is reclaimed before teardown (verified leak-clean under ASan). Function
-   call/return safepoints and byte-based thresholds (§8.2/§9.4) are deferred.
+   cyclic garbage is reclaimed before teardown (verified leak-clean under ASan). Byte-based
+   thresholds (§8.2/§9.4) are deferred; the safepoint at function calls was added later (see "Debugger").
 
 7. **The current collector is a process-global, save/restored around a run** (mirroring
    the process-global current Isolate). `do_string` and the Isolate destructor set/restore
@@ -868,8 +868,8 @@ objects; this reclaims those. Files: `phon/engine/core/cycle_collector.{hpp,cpp}
 
 8. **Deferred / limitations.** MarkGray/Scan/CollectWhite recurse over the object graph
    (as in Phonometrica), so a pathologically deep graph can overflow the C++ stack — an
-   explicit work-stack is a later hardening. Byte-count collection thresholds, the
-   function-call safepoint, incremental/concurrent collection, and the freeze/transfer
+   explicit work-stack is a later hardening. Byte-count collection thresholds,
+   incremental/concurrent collection, and the freeze/transfer
    interplay (§8.3) are all future work.
 
 ## M6 — Variadic/default/named parameters, splat & named args, slices (design §6/§9)
@@ -2990,3 +2990,20 @@ This supersedes items 13 and 15 of M7, stage 5, for the handle and the errors of
    array in one dimension.
 
 Tests: `test_spawn.phon`, `test_array.phon`, `test_concurrency.cpp`, `tools/test_console_threads.cpp`.
+
+## Debugger (2026-12-22)
+
+1. **The bytecode is the same with and without the debugger.** The instruction at which each statement starts
+   (`Proto::statements`, parallel to `code`), the local variables (`Proto::local_vars`: name, register, range of
+   instructions) and the names of the captured variables (`UpvalDesc::name`) are recorded beside it.
+2. **Two versions of the interpreter loop** come from one template, `run_loop<bool Debug>`. The version that calls
+   `Debugger::at_statement` is used if the isolate has a `Debugger` (`Runtime::set_debugger`), which cannot change while a
+   script is running. `setup_callee_frame` is forced inline: since it is called from two loops, the compiler stopped
+   inlining it, and calls were 11 % slower.
+3. **`Debugger`** decides when to pause (breakpoint, step, request, error that nothing catches) and calls `on_pause`, which
+   returns when the script must go on. The threads of a script have no debugger.
+4. **Interrupts are also honored at function entry**, every 256 calls (`Isolate::count_call`), so that a function that
+   calls itself without a loop can be stopped. This is the safepoint for calls of
+   architecture §9.4: it also services the collector and the yield hook.
+
+Tests: `test_debugger.cpp`, which also steps through all the acceptance scripts and compares their output.

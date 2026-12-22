@@ -17,6 +17,7 @@
 #include <phon/engine/types/set.hpp>
 #include <phon/engine/types/string.hpp>
 #include <phon/engine/types/table.hpp>
+#include <phon/engine/vm/debugger.hpp>
 #include <phon/engine/vm/function.hpp>
 #include <phon/engine/vm/isolate.hpp>
 #include <phon/engine/vm/opcode.hpp>
@@ -740,7 +741,7 @@ PHON_FORCE_INLINE void store_through(Isolate &iso, UpvalueCell *box, Value v, in
 // options are matched by name into their slots (unmatched → the missing sentinel, so
 // the prologue evaluates the default) — design §6. The caller has run check_arguments;
 // this raises on an unknown option. `new_base` addresses register 0 of the callee frame.
-void setup_callee_frame(Isolate &iso, Proto *cp, Value *new_base, int npos, int nnamed, int line)
+PHON_FORCE_INLINE void setup_callee_frame(Isolate &iso, Proto *cp, Value *new_base, int npos, int nnamed, int line)
 {
 	const int fixed = cp->num_params; // fixed positional slots (this + fixed explicit)
 
@@ -865,7 +866,9 @@ void apply_default_chain(Isolate &iso, Value *base, int a)
 // The interpreter loop. Executes from the current top frame until the frame stack
 // unwinds to the depth it had on entry, then returns that frame's result (+1).
 // execute() drives the module root; vm_call() drives a nested re-entrant call.
-Value run(Isolate &iso)
+// The loop with `Debug` tells the debugger of the session about each statement (see vm/debugger.hpp).
+template<bool Debug>
+Value run_loop(Isolate &iso)
 {
 	Value *stack_end = iso.stack() + iso.stack_capacity();
 	intptr_t stop_depth = iso.frames.size() - 1;
@@ -921,8 +924,10 @@ Value run(Isolate &iso)
 			if (new_base + span > stack_end)
 				iso.raise(String("[Runtime error] stack overflow"), cur_line());
 			check_arguments(iso, cp, new_base, nargs, cur_line());
-			setup_callee_frame(iso, cp, new_base, nargs, nnamed, cur_line());
+			const int line = cur_line();
+			setup_callee_frame(iso, cp, new_base, nargs, nnamed, line);
 			iso.frames.push_back(CallFrame{callee_cl, new_base, ip, &base[a]});
+			iso.count_call(line);
 			cl = callee_cl;
 			proto = cp;
 			base = new_base;
@@ -1607,6 +1612,16 @@ Value run(Isolate &iso)
 
 	for (;;)
 	{
+		if constexpr (Debug)
+		{
+			if (const uint32_t line = proto->statements[ip - proto->code.data()]; line != 0)
+			{
+				if (iso.debugger)
+					iso.debugger->at_statement(iso, proto, ip, static_cast<int>(line));
+				iso.safepoint(static_cast<int>(line)); // the user may have stopped the script
+			}
+		}
+
 		Instruction ins = *ip++;
 		Opcode op = op_of(ins);
 		int a = op_a(ins);
@@ -3192,6 +3207,9 @@ Value run(Isolate &iso)
 		}
 		catch (RuntimeError &err)
 		{
+			if constexpr (Debug)
+				if (iso.debugger)
+					iso.debugger->at_error(iso, err);
 			// No handler belongs to this run -> propagate to the caller / do_string.
 			if (!land_on_handler(err))
 				throw;
@@ -3214,10 +3232,18 @@ Value run(Isolate &iso)
 			Cell *ec = make_error(msg);
 			capture_error_trace(iso, ec, cur_line());
 			RuntimeError err{std::move(msg), cur_line(), Value::make_cell(ec)};
+			if constexpr (Debug)
+				if (iso.debugger)
+					iso.debugger->at_error(iso, err);
 			if (!land_on_handler(err))
 				throw err;
 		}
 	}
+}
+
+Value run(Isolate &iso)
+{
+	return PHON_UNLIKELY(iso.debugger != nullptr) ? run_loop<true>(iso) : run_loop<false>(iso);
 }
 
 // Call `callee` with `argc` borrowed args and run it to completion, returning its

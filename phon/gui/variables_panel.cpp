@@ -23,12 +23,16 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QHeaderView>
+#include <QFileInfo>
 #include <QLabel>
+#include <QListWidget>
 #include <QLocale>
 #include <QMenu>
+#include <QSplitter>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 #include <phon/application/vfs.hpp>
+#include <phon/gui/script_debugger.hpp>
 #include <phon/gui/script_view.hpp>
 #include <phon/gui/theme/signal_painter.hpp>
 #include <phon/gui/theme/theme.hpp>
@@ -42,8 +46,9 @@ namespace {
 enum Column { NameColumn, TypeColumn, ValueColumn, ColumnCount };
 
 // The number of an element in its parent, and for the item that stands for the elements that are not listed yet, the first
-// of them. The variables of the console are under an item that has the last role.
-enum Role { ElementRole = Qt::UserRole, MoreRole, ConsoleRole };
+// of them. The variables of the console, or those of the script during a pause in a function, are under an item that has the
+// last role.
+enum Role { ElementRole = Qt::UserRole, MoreRole, GroupRole };
 
 constexpr intptr_t PageSize = 100;
 
@@ -56,7 +61,17 @@ VariablesPanel::VariablesPanel(Runtime &rt, QWidget *parent) :
 	layout->setContentsMargins(0, 0, 0, 4);
 	layout->setSpacing(0);
 
-	m_tree = new QTreeWidget(this);
+	m_splitter = new QSplitter(Qt::Horizontal, this);
+	m_splitter->setChildrenCollapsible(false);
+	m_stack = new QListWidget(m_splitter);
+	m_stack->setObjectName(QStringLiteral("callStack"));
+	m_stack->setFrameShape(QFrame::NoFrame);
+	m_stack->setUniformItemSizes(true);
+	m_stack->setTextElideMode(Qt::ElideRight);
+	m_stack->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+	m_stack->hide();
+
+	m_tree = new QTreeWidget(m_splitter);
 	m_tree->setObjectName(QStringLiteral("variablesTree"));
 	m_tree->setColumnCount(ColumnCount);
 	m_tree->setHeaderLabels({ tr("Name"), tr("Type"), tr("Value") });
@@ -71,7 +86,10 @@ VariablesPanel::VariablesPanel(Runtime &rt, QWidget *parent) :
 	header->setSectionsMovable(false);
 	header->resizeSection(NameColumn, 220);
 	header->resizeSection(TypeColumn, 120);
-	layout->addWidget(m_tree, 1);
+	m_splitter->setStretchFactor(0, 0);
+	m_splitter->setStretchFactor(1, 1);
+	m_splitter->setSizes({ 260, 600 });
+	layout->addWidget(m_splitter, 1);
 
 	m_empty = new QLabel(this);
 	m_empty->setAlignment(Qt::AlignCenter);
@@ -79,6 +97,20 @@ VariablesPanel::VariablesPanel(Runtime &rt, QWidget *parent) :
 	m_empty->setContentsMargins(12, 12, 12, 12);
 	Theme::setTone(m_empty, TextTone::Hint);
 	layout->addWidget(m_empty, 1);
+
+	auto &debugger = ScriptDebugger::instance();
+	connect(m_stack, &QListWidget::currentRowChanged, this, [](int row) {
+		if (row >= 0 && row != ScriptDebugger::instance().frame())
+			ScriptDebugger::instance().selectFrame(row);
+	});
+	connect(&debugger, &ScriptDebugger::paused, this, &VariablesPanel::updateStack);
+	connect(&debugger, &ScriptDebugger::frameSelected, this, [this]() {
+		// The items stay: one of them may have been clicked.
+		m_stack->setCurrentRow(ScriptDebugger::instance().frame());
+		refresh();
+	});
+	// Between two steps, the last variables stay, so that the panel does not blink.
+	connect(&debugger, &ScriptDebugger::ended, this, &VariablesPanel::updateStack);
 
 	connect(m_tree, &QTreeWidget::itemExpanded, this, &VariablesPanel::expand);
 	connect(m_tree, &QTreeWidget::itemActivated, this, &VariablesPanel::activate);
@@ -113,7 +145,53 @@ void VariablesPanel::ignoreConsoleVariables()
 	refresh();
 }
 
-std::vector<std::pair<String, Variant>> VariablesPanel::consoleVariables() const
+VariablesPanel::Variables VariablesPanel::ownVariables() const
+{
+	const auto &debugger = ScriptDebugger::instance();
+	if (debugger.isPaused())
+		return debugger.localVariables();
+	return m_script ? m_runtime.scope_variables(m_script->scope()) : consoleVariables();
+}
+
+VariablesPanel::Variables VariablesPanel::groupVariables() const
+{
+	const auto &debugger = ScriptDebugger::instance();
+	if (debugger.isPaused())
+		return debugger.scriptVariables();
+	return m_script ? consoleVariables() : Variables();
+}
+
+void VariablesPanel::updateStack()
+{
+	const auto &debugger = ScriptDebugger::instance();
+	{
+		const QSignalBlocker blocker(m_stack);
+		m_stack->clear();
+		if (debugger.isPaused())
+		{
+			for (const auto &frame : debugger.frames())
+			{
+				QString text = frame.function.isEmpty() ? tr("Script") : frame.function + QStringLiteral("()");
+				if (frame.visible)
+				{
+					text += tr(", line %1").arg(frame.line);
+					// The file, for a function of another script than the one that was started.
+					if (!ScriptDebugger::isSameScript(frame.script, debugger.frames().last().script))
+						text += QStringLiteral(" (%1)").arg(QFileInfo(frame.script).fileName());
+				}
+				auto *item = new QListWidgetItem(text, m_stack);
+				item->setToolTip(text);
+				if (!frame.visible)
+					item->setFlags(Qt::NoItemFlags);
+			}
+			m_stack->setCurrentRow(debugger.frame());
+		}
+		m_stack->setVisible(debugger.isPaused());
+	}
+	refresh();
+}
+
+VariablesPanel::Variables VariablesPanel::consoleVariables() const
 {
 	auto result = m_runtime.session_variables();
 	std::erase_if(result, [this](const auto &v) { return m_ignored.count(std::string(v.first.data(), size_t(v.first.size()))) > 0; });
@@ -126,7 +204,7 @@ static void fill_item(QTreeWidgetItem *item, const ValueElement &element)
 	item->setText(TypeColumn, element.type);
 	item->setForeground(TypeColumn, Theme::color(ThemeRole::Text2));
 	item->setText(ValueColumn, element.summary);
-	item->setToolTip(ValueColumn, element.summary.toHtmlEscaped());
+	item->setToolTip(ValueColumn, QStringLiteral("<qt>%1</qt>").arg(element.summary.toHtmlEscaped()));
 	item->setFont(ValueColumn, SignalPainter::monoFont(12));
 	if (element_count(element.value) > 0)
 		item->setChildIndicatorPolicy(QTreeWidgetItem::ShowIndicator);
@@ -162,26 +240,20 @@ void VariablesPanel::refresh()
 		}
 		return items;
 	};
-	const auto console = add_variables(consoleVariables());
-	if (!m_script)
+	const bool paused = ScriptDebugger::instance().isPaused();
+	m_tree->addTopLevelItems(add_variables(ownVariables()));
+	if (const auto group = add_variables(groupVariables()); !group.isEmpty())
 	{
-		m_tree->addTopLevelItems(console);
-	}
-	else
-	{
-		m_tree->addTopLevelItems(add_variables(m_runtime.scope_variables(m_script->scope())));
-		if (!console.isEmpty())
-		{
-			auto *item = new QTreeWidgetItem(m_tree);
-			item->setText(NameColumn, tr("Console"));
-			item->setForeground(NameColumn, Theme::color(ThemeRole::Text2));
-			item->setData(NameColumn, ConsoleRole, true);
-			item->setText(ValueColumn, console.size() == 1 ? tr("1 variable") : tr("%1 variables").arg(console.size()));
-			item->setForeground(ValueColumn, Theme::color(ThemeRole::Text2));
-			item->setToolTip(NameColumn, tr("Variables of the console. A script only uses them with Run in console."));
-			item->addChildren(console);
-			item->setExpanded(m_script->ranInConsole());
-		}
+		auto *item = new QTreeWidgetItem(m_tree);
+		item->setText(NameColumn, paused ? tr("Script") : tr("Console"));
+		item->setForeground(NameColumn, Theme::color(ThemeRole::Text2));
+		item->setData(NameColumn, GroupRole, true);
+		item->setText(ValueColumn, group.size() == 1 ? tr("1 variable") : tr("%1 variables").arg(group.size()));
+		item->setForeground(ValueColumn, Theme::color(ThemeRole::Text2));
+		item->setToolTip(NameColumn, paused ? tr("Variables that are declared outside the functions of the script")
+		                                    : tr("Variables of the console. A script only uses them with Run in console."));
+		item->addChildren(group);
+		item->setExpanded(paused || m_script->ranInConsole());
 	}
 
 	std::function<void(QTreeWidgetItem *, const QStringList &)> reopen = [&](QTreeWidgetItem *item, const QStringList &parents) {
@@ -195,8 +267,8 @@ void VariablesPanel::refresh()
 	for (int i = 0; i < m_tree->topLevelItemCount(); i++)
 		reopen(m_tree->topLevelItem(i), {});
 
-	const bool empty = m_tree->topLevelItemCount() == 0;
-	m_tree->setVisible(!empty);
+	const bool empty = m_tree->topLevelItemCount() == 0 && !paused;
+	m_splitter->setVisible(!empty);
 	m_empty->setVisible(empty);
 	m_empty->setText(!m_script ? tr("The variables that you declare in the console are listed here.")
 	                                : tr("The variables of the script are listed here after a run."));
@@ -204,17 +276,17 @@ void VariablesPanel::refresh()
 
 Variant VariablesPanel::valueOf(QTreeWidgetItem *item) const
 {
-	if (item->data(NameColumn, ConsoleRole).isValid())
+	if (item->data(NameColumn, GroupRole).isValid())
 		return Variant();
 	auto *parent = item->parent();
-	const bool in_console = !m_script || (parent && parent->data(NameColumn, ConsoleRole).isValid());
-	if (parent && !parent->data(NameColumn, ConsoleRole).isValid())
+	const bool in_group = parent && parent->data(NameColumn, GroupRole).isValid();
+	if (parent && !in_group)
 	{
 		auto elements = value_elements(valueOf(parent), item->data(NameColumn, ElementRole).toLongLong(), 1);
 		// The value may have changed since the item was added.
 		return elements.empty() || elements[0].name != item->text(NameColumn) ? Variant() : elements[0].value;
 	}
-	for (const auto &v : in_console ? consoleVariables() : m_runtime.scope_variables(m_script->scope()))
+	for (const auto &v : in_group ? groupVariables() : ownVariables())
 		if (QString::fromUtf8(v.first.data(), int(v.first.size())) == item->text(NameColumn))
 			return v.second;
 	return Variant();
@@ -260,7 +332,9 @@ void VariablesPanel::activate(QTreeWidgetItem *item)
 		return;
 	}
 	const Variant value = valueOf(item);
-	if (auto *document = value_document(value))
+	// The window is blocked during a pause.
+	const bool can_open = !ScriptDebugger::instance().isActive();
+	if (auto *document = can_open ? value_document(value) : nullptr)
 	{
 		emit documentActivated(document);
 		return;
@@ -272,10 +346,10 @@ void VariablesPanel::activate(QTreeWidgetItem *item)
 void VariablesPanel::showMenu(const QPoint &pos)
 {
 	auto *item = m_tree->itemAt(pos);
-	if (!item || item->data(NameColumn, MoreRole).isValid() || item->data(NameColumn, ConsoleRole).isValid())
+	if (!item || item->data(NameColumn, MoreRole).isValid() || item->data(NameColumn, GroupRole).isValid())
 		return;
 	QMenu menu(this);
-	if (value_document(valueOf(item)))
+	if (!ScriptDebugger::instance().isActive() && value_document(valueOf(item)))
 		menu.addAction(tr("Open"), this, [this, item]() { activate(item); });
 	const QString name = item->text(NameColumn), text = item->text(ValueColumn);
 	menu.addAction(tr("Copy name"), this, [name]() { QApplication::clipboard()->setText(name); });

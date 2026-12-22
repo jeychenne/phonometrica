@@ -54,6 +54,34 @@ After a run, the tab **Variables** of the **Utilities** panel lists the main var
 
 The variables that you declared in the console are listed under **Console**, or alone if the current tab is not a script.
 
+.. _script-debugger:
+
+Debugging
+~~~~~~~~~
+
+If a script runs but gives an unexpected result, you can execute it line by line and look at its variables at each step. Press ``F5``, or choose **Debug script** in the menu opened by the arrow of **Run**. The script pauses at its first statement, or at the first breakpoint if there is one.
+
+A breakpoint is a line at which the script must pause. To add one, click on the left of the line number, where a red dot is then displayed, or press ``F9`` to add it at the line of the cursor. The same command removes it. If no statement starts on this line, the breakpoint is placed on the next one. Breakpoints have no effect when you use **Run**. They also work in the modules that the script imports, and they are kept until you quit Phonometrica.
+
+During a pause, the line that is about to be executed is highlighted, and the following commands are displayed in the toolbar:
+
+- **Continue** (``F5``) resumes the execution until the next breakpoint.
+- **Step over** (``F10``) executes the line and pauses at the next one.
+- **Step into** (``F11``) pauses at the first line of the function that is called on the line. If there is none, it is equivalent to **Step over**.
+- **Step out** (``Shift+F11``) finishes the current function, and pauses in the function that called it.
+
+While the script is running, **Continue** is replaced by **Pause**, which interrupts it at the next line. This is useful to find out where a script spends its time. **Stop** or ``Escape`` ends the script.
+
+The tab **Variables** displays the functions that are being executed on the left, starting with the innermost one, and the variables of the selected function on the right, followed by those of the script. Click another function to display its variables and the line that it has reached. You can also hover over the name of a variable in the script to display its value.
+
+If an error is about to end the script, the script pauses at the line of the error, so that you can look at the values that caused it. The execution cannot be resumed from this point: **Continue** ends the script and displays the error as usual. To turn this off, clear **Pause on errors** in the menu of **Run**.
+
+Note the following limitations:
+
+- During a pause, the script cannot be modified, the value of the variables cannot be changed, and the rest of the window is blocked.
+- Breakpoints are ignored in the functions that are executed in a :ref:`thread <threads-type>`.
+- The script cannot pause while one of its dialogs is open. In this case, a message is displayed in the tab **Output**.
+
 Errors
 ~~~~~~
 

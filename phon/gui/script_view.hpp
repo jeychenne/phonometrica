@@ -24,6 +24,7 @@
 
 #include <functional>
 #include <optional>
+#include <set>
 #include <vector>
 #include <QToolBar>
 #include <QAction>
@@ -107,6 +108,10 @@ public:
 	// Run the selection or the script in the session of the console, where its variables remain.
 	void runInConsole();
 
+	// Run the whole script with the debugger (see ScriptDebugger): it pauses at the breakpoints, or at its first statement
+	// if there are none, and at the error that would end it.
+	void debug();
+
 	// The first and the last line (0-based) of the section at `line`, i.e. those between two comments that start with
 	// `##`, or {-1, -1} if the script has no sections.
 	std::pair<int, int> sectionAt(int line) const;
@@ -178,6 +183,11 @@ private:
 
 	void setRunning(bool running);
 
+	// Debugger.
+	void setupDebugger();
+	void continueOrDebug();
+	void updateDebugger();
+
 	// Read the file of the script again if another program has modified it (see m_disk_text). If the script has changes that
 	// were not saved, the user is asked first, once the view is visible.
 	void watchFile();
@@ -197,7 +207,7 @@ private:
 	enum class RunMode { Script, Part, Console };
 
 	// Run `chunks`, one after the other. If `call` is not empty, the last one is this call, and its result is displayed.
-	void run(RunMode mode, const QStringList &chunks, const QString &call = QString());
+	void run(RunMode mode, const QStringList &chunks, const QString &call = QString(), bool debug = false);
 
 	// The selection, or the lines in [first, last], preceded by blank lines and spaces that stand for the text before it,
 	// so that an error is reported at its line and column in the script.
@@ -211,9 +221,9 @@ private:
 	void showNearCaret(const QString &message);
 
 	// The errors of `text`, a version of this script, with the names that it sees when it is run.
-	std::vector<ScriptDiagnostic> check(const String &text) const;
+	std::vector<ScriptDiagnostic> check(const String &text, std::set<int> *statement_lines = nullptr) const;
 
-	enum class RunStatus { Running, Finished, Stopped, Failed, SyntaxFailed };
+	enum class RunStatus { Running, Paused, Finished, Stopped, Failed, SyntaxFailed };
 
 	// `line` (1-based) makes the status a link to that line of the script; for a failed run, -1 says the error is in
 	// another file and 0 that its place is unknown. `details` goes in the tooltip.
@@ -237,6 +247,11 @@ private:
 	QAction *m_run_action = nullptr;
 	QToolButton *m_run_button = nullptr;
 	QMenu *m_run_menu = nullptr;
+	QAction *m_debug_action = nullptr;    // Debug, then Continue
+	QAction *m_continue_action = nullptr; // Pause while the script runs
+	QList<QAction *> m_step_actions;
+	QAction *m_stop_action = nullptr;     // in the scripts other than the one that runs
+	QString m_breakpoint_key;             // the name under which the debugger has the breakpoints of the script
 	bool m_running = false;
 	ScriptScope m_scope;
 	bool m_ran_in_console = false;

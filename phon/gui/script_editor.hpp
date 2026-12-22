@@ -26,6 +26,7 @@
 
 #include <functional>
 #include <optional>
+#include <set>
 #include <vector>
 #include <QPointer>
 #include <Qsci/qsciscintilla.h>
@@ -119,6 +120,29 @@ public:
 	void markRunError(int lineNumber, const QString &message);
 
 	void clearRunError();
+
+	// The breakpoints: the lines (1-based) where the script pauses when it is debugged. They follow the changes of the text.
+	std::set<int> breakpoints() const;
+	void setBreakpoints(const std::set<int> &breakpoints);
+
+	// Add a breakpoint, or remove it. If no statement starts on this line, the breakpoint is on the next one that does.
+	void toggleBreakpoint(int lineNumber);
+
+	// Move the breakpoints that are on a line where no statement starts.
+	void adjustBreakpoints();
+
+	// The lines (1-based) on which a statement starts, or no value if they are not known, because the script has errors.
+	using StatementLines = std::function<std::optional<std::set<int>>()>;
+	void setStatementLines(StatementLines lines) { m_statement_lines = std::move(lines); }
+
+	// Mark the line (1-based) that is being executed during a pause and go to it, or remove the mark if it is 0.
+	// `innermost`: false for the line of a function that has called another one.
+	void showPausedLine(int lineNumber, bool innermost = true);
+	int pausedLine() const;
+
+	// During a pause, the text that shows the value of a name when the mouse is over it, or an empty text.
+	using ValueProvider = std::function<QString(const QString &name)>;
+	void setValueProvider(ValueProvider provider) { m_value_provider = std::move(provider); }
 
 	// Move the caret to the start of a line (1-based), scroll to it and focus the editor.
 	void goToLine(int lineNumber);
@@ -231,6 +255,8 @@ signals:
 	// The text has changed and has been scanned again. Sent once for a series of changes.
 	void scanChanged();
 
+	void breakpointsChanged();
+
 	// The lines given by errorLines() may have changed.
 	void errorLineChanged();
 
@@ -270,11 +296,11 @@ private:
 	// Space above the first line, in pixels.
 	static constexpr int TOP_PADDING = 6;
 
-	// The gutter: the line numbers after GUTTER_PADDING, and the signs of the folds in FOLD_WIDTH (margin 0, painted by
-	// paintEvent), a one-pixel line (margin 1), then TEXT_PADDING before the text.
+	// The gutter: the breakpoints in GUTTER_PADDING, the line numbers, and the signs of the folds in FOLD_WIDTH (margin 0,
+	// painted by paintEvent), a one-pixel line (margin 1), then TEXT_PADDING before the text.
 	static constexpr int NUMBER_MARGIN = 0;
 	static constexpr int SEPARATOR_MARGIN = 1;
-	static constexpr int GUTTER_PADDING = 10;
+	static constexpr int GUTTER_PADDING = 20;
 	static constexpr int FOLD_WIDTH = 18;
 	static constexpr int TEXT_PADDING = 8;
 
@@ -335,8 +361,17 @@ private:
 
 	void updateFoldLevels();
 
+	// The line of the text at the height of a point of the viewport, or -1 below the last one.
+	int lineAt(const QPoint &pos) const;
+
 	// The line of the gutter's fold sign under a point of the viewport, or -1.
 	int foldSignAt(const QPoint &pos);
+
+	// The line whose breakpoint is under a point of the viewport, or would be there, or -1.
+	int breakpointAt(const QPoint &pos) const;
+
+	// The breakpoints may have moved with the text.
+	void followBreakpoints();
 
 	// The block that a new line opens is closed, and the new line indented.
 	void insertNewLine();
@@ -400,6 +435,7 @@ private:
 
 	// The line whose fold sign is under the mouse, and whether the mouse is over the gutter.
 	int m_hovered_fold = -1;
+	int m_hovered_breakpoint = -1; // the same for the breakpoints
 	bool m_gutter_hovered = false;
 
 	// The last line that alignTypedLine() has aligned, and its former indentation.
@@ -445,6 +481,10 @@ private:
 
 	QPointer<RenameField> m_rename_field;
 
+	std::set<int> m_breakpoints; // as they were last announced
+	StatementLines m_statement_lines;
+	ValueProvider m_value_provider;
+
 	Checker m_checker;
 	bool m_start_check = false;            // see showStartErrors()
 	std::optional<ScriptProblem> m_start_error; // that of the last run, if the check does not find it
@@ -465,6 +505,9 @@ private:
 	static constexpr int OCCURRENCE_INDICATOR = 10;
 	static constexpr int MATCH_INDICATOR = 11;
 	static constexpr int RUN_ERROR_MARKER = 1;
+	static constexpr int BREAKPOINT_MARKER = 2;
+	static constexpr int PAUSED_MARKER = 3; // the line that is executed
+	static constexpr int CALLER_MARKER = 4; // that of a function that has called another one
 	static constexpr int TAB_WIDTH = 4;
 	static constexpr int PARSE_DEBOUNCE_MS = 150;
 	static constexpr int TYPING_MS = 1000;

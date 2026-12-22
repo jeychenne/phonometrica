@@ -431,7 +431,11 @@ if(WITH_GUI)
         icons/search.svg
         icons/file-text.svg
         icons/square-terminal.svg
+        icons/arrow-down-to-dot.svg
+        icons/arrow-up-from-dot.svg
         icons/braces.svg
+        icons/bug.svg
+        icons/redo-dot.svg
         icons/sheet.svg
         icons/book-marked.svg
         icons/file-search-corner.svg

@@ -36,6 +36,7 @@
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QMouseEvent>
 #include <QFile>
 #include <QFileInfo>
@@ -56,6 +57,7 @@
 #include <phon/gui/output_panel.hpp>
 #include <phon/gui/phon_lexer.hpp>
 #include <phon/gui/problems_panel.hpp>
+#include <phon/gui/script_debugger.hpp>
 #include <phon/gui/script_editor.hpp>
 #include <phon/gui/script_help.hpp>
 #include <phon/gui/run_function_dialog.hpp>
@@ -1105,6 +1107,272 @@ static void write_file(const QString &path, const QByteArray &text)
 }
 
 // The file of the script is modified by another program.
+// Run the script with the debugger, and call one of the functions at each pause. A function returns how to go on.
+using Step = std::function<ScriptDebugger::Action()>;
+
+static void debug_with(ScriptView *view, const std::vector<Step> &steps, const std::string &what)
+{
+	auto &debugger = ScriptDebugger::instance();
+	size_t next = 0;
+	QObject context;
+	QObject::connect(&debugger, &ScriptDebugger::paused, &context, [&]() {
+		// From the loop of the pause, as for a click.
+		QTimer::singleShot(0, &context, [&]() {
+			const auto action = next < steps.size() ? steps[next]() : ScriptDebugger::Action::Continue;
+			next++;
+			debugger.resume(action);
+		});
+	});
+	view->debug();
+	check(next == steps.size(), what + ": " + std::to_string(next) + " pauses");
+	check(!debugger.isActive() && !debugger.isPaused() && !view->isRunning(), what + ": the run has ended");
+}
+
+static void test_debugger(ScriptView *view, ScriptEditor &e, Runtime &rt)
+{
+	using Action = ScriptDebugger::Action;
+	auto &debugger = ScriptDebugger::instance();
+	using Lines = std::set<int>;
+
+	OutputPanel output;
+	auto *text = output.findChild<QPlainTextEdit *>("outputText");
+	auto printed = [&]() {
+		QString s = text->toPlainText().trimmed();
+		output.clear();
+		return s;
+	};
+	VariablesPanel panel(rt);
+	panel.resize(800, 300);
+	panel.show();
+	panel.setScript(view);
+	auto *tree = panel.findChild<QTreeWidget *>("variablesTree");
+	auto *stack = panel.findChild<QListWidget *>("callStack");
+	auto stack_rows = [&]() {
+		QStringList rows;
+		for (int i = 0; i < stack->count(); i++)
+			rows << stack->item(i)->text();
+		return rows.join('|');
+	};
+	auto action_named = [&](const QString &name) -> QAction * {
+		for (auto *action : view->findChildren<QAction *>())
+			if (action->text() == name)
+				return action;
+		return nullptr;
+	};
+
+	const QString code = "# comment\n\nfunction twice(n)\n\tvar result = n * 2\n\treturn result\nend\n\nvar total = 0\nfor i = 1 to 3 do\n\ttotal = total + twice(i)\nend\nprint(total)\n";
+	e.setText(code);
+	QApplication::processEvents();
+
+	// Places of the breakpoints.
+	e.toggleBreakpoint(1);
+	check(e.breakpoints() == Lines{ 4 } || e.breakpoints() == Lines{ 3 }, "breakpoints: on the next line that has a statement");
+	debugger.removeAllBreakpoints();
+	check(e.breakpoints().empty(), "breakpoints: all removed");
+	e.toggleBreakpoint(5);
+	check(e.breakpoints() == Lines{ 5 } && debugger.breakpoints(view->runKey()) == Lines{ 5 }, "breakpoints: added");
+	e.insertAt("\n\n", 0, 0);
+	check(e.breakpoints() == Lines{ 7 } && debugger.breakpoints(view->runKey()) == Lines{ 7 }, "breakpoints: they follow the text");
+	e.undo();
+	check(e.breakpoints() == Lines{ 5 }, "breakpoints: they follow it back");
+	e.toggleBreakpoint(5);
+	check(e.breakpoints().empty() && !debugger.hasBreakpoints(), "breakpoints: removed");
+	e.toggleBreakpoint(200 > e.lines() ? e.lines() : 200);
+	check(e.breakpoints().empty(), "breakpoints: none after the last statement");
+	{
+		// A click at the left of a line number.
+		const int height = (int) e.SendScintilla(QsciScintilla::SCI_TEXTHEIGHT, 0ul);
+		e.goToLine(1);
+		e.SendScintilla(QsciScintilla::SCI_SETFIRSTVISIBLELINE, 0ul);
+		const QPointF pos(6, height * 4.5);
+		QMouseEvent click(QEvent::MouseButtonPress, pos, e.viewport()->mapToGlobal(pos), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+		QApplication::sendEvent(e.viewport(), &click);
+		check(e.breakpoints() == Lines{ 5 }, "breakpoints: a click in the gutter adds one");
+		QApplication::sendEvent(e.viewport(), &click);
+		check(e.breakpoints().empty(), "breakpoints: another click removes it");
+	}
+
+	// No breakpoint: the script pauses at its first statement.
+	printed();
+	std::vector<int> lines;
+	auto here = [&](Action action) { return [&lines, &debugger, action]() { lines.push_back(debugger.frames()[debugger.frame()].line); return action; }; };
+	debug_with(view, { here(Action::StepOver), here(Action::StepOver), here(Action::StepOver), here(Action::Continue) }, "debug without a breakpoint");
+	check(lines.size() == 4 && lines[0] <= 8 && lines[1] > lines[0], "debug: it pauses at the first statement, then at the next ones");
+	check_text(printed(), "12", "debug: the script runs to its end");
+	check(e.pausedLine() == 0 && !e.isReadOnly(), "debug: the mark is removed and the script can be edited again");
+
+	// Breakpoint in a function.
+	e.toggleBreakpoint(5);
+	debug_with(view, {
+		[&]() {
+			check(e.pausedLine() == 5 && e.isReadOnly(), "pause: the line is marked and the script is read-only");
+			check_text(stack_rows(), "twice(), line 5|Script, line 10", "pause: call stack");
+			check_text(rows(tree), "n Integer 1|result Integer 2|Script  1 variable", "pause: variables");
+			check(tree->topLevelItem(2)->isExpanded(), "pause: the variables of the script are visible");
+			check_text(debugger.describe("result", view->runKey()), "result = 2", "pause: value of a local variable");
+			check_text(debugger.describe("total", view->runKey()), "total = 0", "pause: value of a variable of the script");
+			check(debugger.describe("nothing", view->runKey()).isEmpty(), "pause: no value for another name");
+			auto *step = action_named("Step over"), *resume = action_named("Continue"), *stop = action_named("Stop");
+			check(step && step->isVisible() && step->isEnabled() && resume && resume->isVisible() && stop && !stop->isVisible(), "pause: commands in the toolbar");
+			stack->setCurrentRow(1);
+			check(e.pausedLine() == 10, "pause: the line of the caller is marked");
+			check(rows(tree).startsWith("i Integer 1"), "pause: variables of the caller: " + rows(tree).toStdString());
+			// The rest of the window does not react, and the script does not change.
+			const QString before = e.text();
+			press(&e, 0, "x");
+			check(e.text() == before, "pause: the script cannot be changed");
+			view->runScript();
+			return Action::StepOut;
+		},
+	}, "a second run is a stop");
+	check_text(printed(), "Script stopped at line 5.", "pause: running the script again stops it");
+
+	debug_with(view, {
+		[&]() { return Action::StepOut; },
+		[&]() { check(debugger.frames().size() == 1 && e.pausedLine() >= 9, "step out: back in the caller, line " + std::to_string(e.pausedLine())); return Action::Continue; },
+		[&]() { check_text(debugger.describe("total", view->runKey()), "total = 2", "continue: next pause at the breakpoint"); return Action::Continue; },
+		[&]() {
+			// Breakpoints can be changed during a pause.
+			debugger.removeAllBreakpoints();
+			e.toggleBreakpoint(12);
+			return Action::Continue;
+		},
+		[&]() { check(e.pausedLine() == 12, "breakpoints: added during a pause"); return Action::StepInto; },
+	}, "steps");
+	check_text(printed(), "12", "steps: output");
+	check(!stack->isVisible() && rows(tree).contains("total Integer 12"), "end: the variables of the script");
+
+	// Keys, wherever the focus is; Escape stops the script.
+	debugger.removeAllBreakpoints();
+	{
+		QObject context;
+		int pauses = 0;
+		std::vector<int> at;
+		QObject::connect(&debugger, &ScriptDebugger::paused, &context, [&]() {
+			at.push_back(debugger.frames()[debugger.frame()].line);
+			const int n = pauses++;
+			QTimer::singleShot(0, &context, [&, n]() {
+				QWidget other; // of the window, but not one that the debugger allows
+				if (n < 2)
+					press(n == 0 ? static_cast<QWidget *>(tree) : &other, Qt::Key_F10);
+				else
+					press(&e, Qt::Key_Escape);
+			});
+		});
+		view->debug();
+		check(at.size() == 3 && at[2] > at[1] && at[1] > at[0], "keys: F10 goes to the next line");
+		check(!view->isRunning(), "keys: Escape stops the script");
+		check_text(printed(), "Script stopped at line 10.", "keys: where it stopped");
+	}
+
+	// Errors.
+	e.setText("function f(x)\n\tvar y = x\n\treturn y.missing\nend\nvar a = 1\nf(a)\n");
+	QApplication::processEvents();
+	e.toggleBreakpoint(6);
+	debug_with(view, {
+		[&]() { return Action::Continue; },
+		[&]() {
+			check(debugger.reason() == ScriptDebugger::Reason::Error && !debugger.message().isEmpty(), "errors: pause, " + debugger.message().toStdString());
+			check(e.pausedLine() == 3, "errors: at the line");
+			check_text(debugger.describe("y", view->runKey()), "y = 1", "errors: the variables are still there");
+			check(!action_named("Step over")->isEnabled(), "errors: no steps after an error");
+			return Action::Continue;
+		},
+	}, "errors");
+	check(e.errorLine() == 2, "errors: the line is marked after the run");
+	debugger.setPauseOnErrors(false);
+	debug_with(view, { [&]() { return Action::Continue; } }, "errors without a pause");
+	debugger.setPauseOnErrors(true);
+	e.clearRunError();
+	debugger.removeAllBreakpoints();
+
+	// A script with an error keeps its breakpoints where they are.
+	e.setText("var a = 1\n\nvar b = = 2\n");
+	QApplication::processEvents();
+	e.toggleBreakpoint(2);
+	check(e.breakpoints() == Lines{ 2 }, "breakpoints: in a script that has an error");
+	e.setText("var a = 1\n\nvar b = 2\nprint(b)\n");
+	debugger.removeAllBreakpoints();
+	e.toggleBreakpoint(3);
+	debug_with(view, { [&]() { check(e.pausedLine() == 3, "breakpoints: adjusted"); return Action::Continue; } }, "adjusted");
+	debugger.removeAllBreakpoints();
+
+	// Another script, imported by this one.
+	QTemporaryDir folder;
+	auto write = [&](const QString &name, const QByteArray &content) {
+		QFile file(folder.filePath(name));
+		(void) file.open(QIODevice::WriteOnly);
+		file.write(content);
+		return file.fileName();
+	};
+	const QString module = write("helper.phon", "var factor = 10\nfunction scale(v)\n\tvar w = v * factor\n\treturn w\nend\n");
+	const QString main_file = write("main.phon", "import helper\nvar r = scale(4)\nprint(r)\n");
+	QWidget window;
+	auto *layout = new QHBoxLayout(&window);
+	auto open = [&](const QString &path) {
+		auto script = Handle<Script>::make(Project::get()->scripts().get(), String(path.toUtf8().constData()));
+		script->open();
+		auto *v = new ScriptView(rt, script, &window);
+		layout->addWidget(v);
+		return v;
+	};
+	auto *main_view = open(main_file), *module_view = open(module);
+	window.show();
+	QApplication::processEvents();
+	auto &main_editor = *main_view->findChild<ScriptEditor *>(), &module_editor = *module_view->findChild<ScriptEditor *>();
+	module_editor.toggleBreakpoint(4);
+	printed();
+	debug_with(main_view, {
+		[&]() {
+			check(module_editor.pausedLine() == 4 && main_editor.pausedLine() == 0, "module: pause in an imported script");
+			check(module_editor.isReadOnly() && main_editor.isReadOnly(), "module: both are read-only");
+			check_text(stack_rows(), "scale(), line 4 (helper.phon)|Script, line 2", "module: call stack");
+			check(rows(tree).startsWith("v Integer 4|w Integer 40|Script") && tree->topLevelItem(2)->child(0)->text(0) == "factor" && tree->topLevelItem(2)->child(0)->text(2) == "10", "module: variables: " + rows(tree).toStdString());
+			check_text(debugger.describe("w", module_view->runKey()), "w = 40", "module: value");
+			check(debugger.describe("w", main_view->runKey()).isEmpty(), "module: no value in the other script");
+			stack->setCurrentRow(1);
+			check(module_editor.pausedLine() == 0 && main_editor.pausedLine() == 2, "module: line of the caller");
+			return Action::Continue;
+		},
+	}, "module");
+	check_text(printed(), "40", "module: output");
+
+	// The breakpoints stay when the script is closed.
+	delete module_view;
+	module_view = open(module);
+	check(module_view->findChild<ScriptEditor *>()->breakpoints() == Lines{ 4 }, "breakpoints: kept when the script is closed and opened again");
+	debugger.removeAllBreakpoints();
+
+	// The button that pauses a script that is running, and a script that ends without a pause.
+	e.setText("var n = 0\nwhile n < 100000000 do\n\tn = n + 1\nend\n");
+	QApplication::processEvents();
+	e.toggleBreakpoint(1);
+	QTimer pause_timer;
+	pause_timer.setInterval(100);
+	QObject::connect(&pause_timer, &QTimer::timeout, [&]() {
+		auto *button = action_named("Pause");
+		if (button && !debugger.isPaused())
+			button->trigger();
+	});
+	debug_with(view, {
+		[&]() { pause_timer.start(); return Action::Continue; },
+		[&]() {
+			pause_timer.stop();
+			check(debugger.reason() == ScriptDebugger::Reason::Request && (e.pausedLine() == 2 || e.pausedLine() == 3), "Pause: the script pauses while it runs");
+			debugger.stop();
+			return Action::Continue;
+		},
+	}, "Pause");
+	debugger.removeAllBreakpoints();
+	e.setText("var n = 0\nif n > 1 then\n\tprint(n)\nend\n");
+	QApplication::processEvents();
+	e.toggleBreakpoint(3);
+	printed();
+	debug_with(view, {}, "no pause");
+	check(printed().contains("without reaching a breakpoint"), "no pause: a message in the Output");
+	debugger.removeAllBreakpoints();
+}
+
 static void test_external_changes(Runtime &rt)
 {
 	QTemporaryDir dir;
@@ -1267,6 +1535,7 @@ int main(int argc, char **argv)
 	test_problems(view, editor, problem_list, rt);
 	test_run_errors(view, editor, problem_list, rt, script);
 	test_runs(view, editor, rt);
+	test_debugger(view, editor, rt);
 	test_external_changes(rt);
 	test_templates(rt);
 

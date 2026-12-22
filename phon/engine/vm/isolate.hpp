@@ -38,6 +38,7 @@ class List; // types/list.hpp (backtrace_frames returns one)
 
 struct Class;
 struct GenericFunction;
+class Debugger; // vm/debugger.hpp
 
 // One inline-cache slot for a CALLG site (architecture §10.4). Monomorphic in M4:
 // caches the last argument-class tuple and the method it resolved to, guarded by
@@ -164,6 +165,9 @@ public:
 	CycleCollector &collector() noexcept { return m_collector; }
 
 	Vector<CallFrame> frames;
+
+	// The debugger of the session, during a run that has one (see vm/debugger.hpp).
+	Debugger *debugger = nullptr;
 
 	// Active `try` handlers (design §12 / architecture §10.5). `PUSHTRY` records where
 	// to resume — the frame depth to unwind to, the frame base, the catch-dispatch ip,
@@ -322,6 +326,18 @@ public:
 	// is the current source line, used as the origin of a raised interrupt error.
 	void safepoint(int line);
 
+	// A function was called from `line`: as a safepoint, but only once in a while, since calls are frequent. A function
+	// that calls itself can run for a long time without any loop.
+	PHON_FORCE_INLINE void count_call(int line)
+	{
+		if (PHON_UNLIKELY(--m_call_countdown <= 0))
+		{
+			m_call_countdown = CALL_STRIDE;
+			m_yield_countdown = 1; // read the clock now: these calls may be slow
+			safepoint(line);
+		}
+	}
+
 	// Request cooperative interruption of the script running on this Isolate (the GUI's
 	// "stop script" button, architecture §9.4). Safe to call from another thread: the
 	// poll word is atomic, and the target notices at its next safepoint and raises an
@@ -376,6 +392,8 @@ private:
 	int64_t m_yield_interval_ns = 0;
 	int64_t m_last_yield_ns = 0;
 	int m_yield_countdown = 0;
+	static constexpr int CALL_STRIDE = 256;
+	int m_call_countdown = CALL_STRIDE;
 	CycleCollector m_collector;
 	UpvalueCell *m_open = nullptr; // head of the open-upvalue list
 	FlatHashMap<uint64_t, int> m_ic_base;

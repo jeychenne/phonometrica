@@ -25,6 +25,7 @@
 #include <phon/engine/types/set.hpp>
 #include <phon/engine/types/string.hpp>
 #include <phon/engine/types/table.hpp>
+#include <phon/engine/vm/debugger.hpp>
 #include <phon/engine/vm/function.hpp>
 #include <phon/engine/vm/interpreter.hpp>
 
@@ -669,6 +670,15 @@ public:
 		return "";
 	}
 
+	// The last version of the module in the file `path` (a canonical path), or null.
+	const LoadedModule *find_file(const std::string &path) const
+	{
+		for (auto it = m_owned.rbegin(); it != m_owned.rend(); ++it)
+			if ((*it)->path == path)
+				return it->get();
+		return nullptr;
+	}
+
 	std::vector<Symbol> global_names() const
 	{
 		std::vector<Symbol> names;
@@ -918,6 +928,15 @@ private:
 	int m_next_slot = 1 << 20; // above those of the session
 };
 
+void add_statement_lines(const Proto &p, std::set<int> &lines)
+{
+	for (intptr_t i = 0; i < p.statements.size(); ++i)
+		if (p.statements[i])
+			lines.insert(static_cast<int>(p.statements[i]));
+	for (intptr_t i = 0; i < p.children.size(); ++i)
+		add_statement_lines(*p.children[i], lines);
+}
+
 // The category and the reason in the message of a SyntaxError: "[Name error] undeclared name 'x'", or for the scanner
 // and the parser, "[Syntax error] File … at line N", the line, a caret, and the reason on the last line.
 
@@ -948,7 +967,7 @@ ScriptDiagnostic make_diagnostic(const SyntaxError &e)
 }
 
 std::vector<ScriptDiagnostic> Runtime::check(const String &code, const String &path, const std::vector<ModuleRef> *context,
-                                             const std::vector<String> &variables)
+                                             const std::vector<String> &variables, std::set<int> *statement_lines)
 {
 	std::vector<ScriptDiagnostic> result;
 	State &st = *m_state;
@@ -994,6 +1013,8 @@ std::vector<ScriptDiagnostic> Runtime::check(const String &code, const String &p
 			}
 			CompiledModule cm;
 			compile_module(ast.get(), ns, cm, &env);
+			if (statement_lines)
+				add_statement_lines(*cm.main, *statement_lines);
 			for (const auto &e : errors)
 			{
 				// On a line that has an error of syntax, the names may not be those that the author meant.
@@ -1306,6 +1327,8 @@ Variant Runtime::run_in_scope(ScriptScope &scope, Source source, const std::stri
 	st.history.push_back(std::move(cm));
 	data.ns = std::move(ns);
 	data.chunks.push_back(main_proto);
+	if (st.isolate.debugger)
+		st.isolate.debugger->start_code(st.isolate, main_proto);
 	return st.execute_main(main_proto, path);
 }
 
@@ -1351,6 +1374,14 @@ std::vector<std::pair<String, Variant>> Runtime::session_variables() const
 {
 	return list_variables(m_state->shell, m_state->isolate);
 }
+
+std::vector<std::pair<String, Variant>> Runtime::module_variables(const String &path) const
+{
+	const LoadedModule *module = m_state->modules.find_file(canonical_path(path));
+	return module ? list_variables(module->ns, m_state->isolate) : std::vector<std::pair<String, Variant>>();
+}
+
+void Runtime::set_debugger(Debugger *debugger) noexcept { m_state->isolate.debugger = debugger; }
 
 namespace {
 

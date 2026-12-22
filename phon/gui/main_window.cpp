@@ -75,6 +75,7 @@
 #include <phon/gui/view.hpp>
 #include <phon/gui/view_panel.hpp>
 #include <phon/gui/script_editor.hpp>
+#include <phon/gui/script_debugger.hpp>
 #include <phon/gui/script_view.hpp>
 #include <phon/gui/search_panel.hpp>
 #include <phon/gui/recovery_manager.hpp>
@@ -841,6 +842,27 @@ void MainWindow::createDockWidgets()
 			statusBar()->showMessage(tr("This document is not in the project, so it cannot be opened"), 4000);
 	});
 	connect(m_console, &Console::codeExecuted, m_variables_panel, &VariablesPanel::refresh);
+	// During a pause of the debugger, the call stack, the variables, and the line in its script.
+	auto show_paused_line = [this]() {
+		const auto &debugger = ScriptDebugger::instance();
+		showScript(debugger.frames()[debugger.frame()].script);
+	};
+	connect(&ScriptDebugger::instance(), &ScriptDebugger::paused, this, [this, show_paused_line]() {
+		// Only once: the user may prefer to follow the Output.
+		if (ScriptDebugger::instance().pauseCount() == 1)
+		{
+			m_console_dock->show();
+			m_console_dock->raise();
+			m_tools_stack->setCurrentWidget(m_variables_panel);
+		}
+		show_paused_line();
+	});
+	connect(&ScriptDebugger::instance(), &ScriptDebugger::frameSelected, this, show_paused_line);
+	connect(&ScriptDebugger::instance(), &ScriptDebugger::notified, m_output, [this](const QString &message) {
+		m_output->appendText(message + QLatin1Char('\n'));
+	});
+	ScriptDebugger::allowInput(m_variables_panel);
+	ScriptDebugger::allowInput(m_output);
 	m_ipa_panel = new IpaPanel(tools_stack);
 	tools_stack->addWidget(m_console);
 	tools_stack->addWidget(m_output);
@@ -851,6 +873,7 @@ void MainWindow::createDockWidgets()
 
 	auto *tools_tabs = new QTabBar;
 	tools_tabs->setObjectName(QStringLiteral("toolsTabBar"));
+	ScriptDebugger::allowInput(tools_tabs);
 	tools_tabs->setDrawBase(false);
 	tools_tabs->setExpanding(false);
 	tools_tabs->setIconSize(QSize(14, 14));
@@ -871,6 +894,7 @@ void MainWindow::createDockWidgets()
 	tools_bar->addStretch();
 	// The current page's own buttons (only the Output panel has some) sit in the strip, right of the tabs.
 	auto *output_tools = m_output->headerTools();
+	ScriptDebugger::allowInput(output_tools);
 	tools_bar->addWidget(output_tools);
 	auto update_page_tools = [=](int) { output_tools->setVisible(tools_stack->currentWidget() == m_output); };
 	connect(tools_stack, &QStackedWidget::currentChanged, output_tools, update_page_tools);

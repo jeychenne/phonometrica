@@ -61,6 +61,7 @@ ScriptEditor::ScriptEditor(QWidget *parent) :
 		m_names_outdated = true;
 		m_revision++;
 		m_scan_timer->start();
+		followBreakpoints();
 	});
 
 	setupEditor();
@@ -229,7 +230,9 @@ void ScriptEditor::setupEditor()
 	setMarginWidth(SEPARATOR_MARGIN, 1);
 	setMarginWidth(2, 0);
 	SendScintilla(SCI_SETMARGINLEFT, (unsigned long) 0, (long) TEXT_PADDING);
-	SendScintilla(SCI_MARKERDEFINE, (unsigned long) RUN_ERROR_MARKER, (long) SC_MARK_BACKGROUND);
+	for (int marker : { RUN_ERROR_MARKER, PAUSED_MARKER, CALLER_MARKER })
+		SendScintilla(SCI_MARKERDEFINE, (unsigned long) marker, (long) SC_MARK_BACKGROUND);
+	SendScintilla(SCI_MARKERDEFINE, (unsigned long) BREAKPOINT_MARKER, (long) SC_MARK_EMPTY);
 	updateGutterWidth();
 
 	// Folding. QScintilla's own is left off: it would need a lexer of Scintilla and a margin of its own. The levels come
@@ -281,15 +284,16 @@ void ScriptEditor::applyTheme()
 	SendScintilla(SCI_SETMARGINBACKN, (unsigned long) NUMBER_MARGIN, Theme::color(ThemeRole::Chrome));
 	SendScintilla(SCI_SETMARGINBACKN, (unsigned long) SEPARATOR_MARGIN, Theme::color(ThemeRole::Border));
 
-	// The line where a run failed: the error colour, faint, over the page.
-	{
-		QColor error = Theme::color(ThemeRole::Error);
-		const double t = Theme::isDark() ? 0.20 : 0.12;
-		QColor tint(int(surface.red() * (1 - t) + error.red() * t),
-		            int(surface.green() * (1 - t) + error.green() * t),
-		            int(surface.blue() * (1 - t) + error.blue() * t));
-		SendScintilla(SCI_MARKERSETBACK, (unsigned long) RUN_ERROR_MARKER, tint);
-	}
+	// The line where a run failed, and those of a script that is paused: a colour, faint, over the page.
+	auto set_tint = [&](int marker, ThemeRole role, double t) {
+		const QColor c = Theme::color(role);
+		SendScintilla(SCI_MARKERSETBACK, (unsigned long) marker, QColor(int(surface.red() * (1 - t) + c.red() * t),
+		                                                              int(surface.green() * (1 - t) + c.green() * t),
+		                                                              int(surface.blue() * (1 - t) + c.blue() * t)));
+	};
+	set_tint(RUN_ERROR_MARKER, ThemeRole::Error, Theme::isDark() ? 0.20 : 0.12);
+	set_tint(PAUSED_MARKER, ThemeRole::Accent, Theme::isDark() ? 0.26 : 0.24);
+	set_tint(CALLER_MARKER, ThemeRole::Text2, Theme::isDark() ? 0.20 : 0.13);
 
 	// The number of hidden lines after a closed fold.
 	SendScintilla(SCI_STYLESETFORE, (unsigned long) STYLE_FOLDDISPLAYTEXT, Theme::color(ThemeRole::Text3));
@@ -702,6 +706,92 @@ void ScriptEditor::clearRunError()
 	updateGutter();
 }
 
+std::set<int> ScriptEditor::breakpoints() const
+{
+	std::set<int> result;
+	for (long line = 0;; line++)
+	{
+		line = SendScintilla(SCI_MARKERNEXT, (unsigned long) line, (long) (1 << BREAKPOINT_MARKER));
+		if (line < 0)
+			return result;
+		result.insert(int(line) + 1);
+	}
+}
+
+void ScriptEditor::setBreakpoints(const std::set<int> &breakpoints)
+{
+	if (breakpoints != this->breakpoints())
+	{
+		SendScintilla(SCI_MARKERDELETEALL, (unsigned long) BREAKPOINT_MARKER);
+		for (int line : breakpoints)
+			if (line >= 1 && line <= lines())
+				SendScintilla(SCI_MARKERADD, (unsigned long) (line - 1), (long) BREAKPOINT_MARKER);
+	}
+	followBreakpoints();
+}
+
+void ScriptEditor::followBreakpoints()
+{
+	auto current = breakpoints();
+	if (current == m_breakpoints)
+		return;
+	m_breakpoints = std::move(current);
+	updateGutter();
+	emit breakpointsChanged();
+}
+
+void ScriptEditor::toggleBreakpoint(int lineNumber)
+{
+	auto points = breakpoints();
+	if (points.erase(lineNumber) == 0)
+	{
+		if (const auto statements = m_statement_lines ? m_statement_lines() : std::nullopt)
+		{
+			auto next = statements->lower_bound(lineNumber);
+			if (next == statements->end())
+			{
+				const long pos = SendScintilla(SCI_POSITIONFROMLINE, (unsigned long) (lineNumber - 1));
+				QToolTip::showText(viewport()->mapToGlobal(pointBelow(pos)), tr("There is no statement at this line or after it"), this);
+				return;
+			}
+			lineNumber = *next;
+		}
+		// The next statement may already have one.
+		points.insert(lineNumber);
+	}
+	setBreakpoints(points);
+}
+
+void ScriptEditor::adjustBreakpoints()
+{
+	const auto points = breakpoints();
+	const auto statements = !points.empty() && m_statement_lines ? m_statement_lines() : std::nullopt;
+	if (!statements)
+		return;
+	std::set<int> result;
+	for (int line : points)
+		if (auto next = statements->lower_bound(line); next != statements->end())
+			result.insert(*next);
+	setBreakpoints(result);
+}
+
+void ScriptEditor::showPausedLine(int lineNumber, bool innermost)
+{
+	SendScintilla(SCI_MARKERDELETEALL, (unsigned long) PAUSED_MARKER);
+	SendScintilla(SCI_MARKERDELETEALL, (unsigned long) CALLER_MARKER);
+	if (lineNumber >= 1 && lineNumber <= lines())
+	{
+		SendScintilla(SCI_MARKERADD, (unsigned long) (lineNumber - 1), (long) (innermost ? PAUSED_MARKER : CALLER_MARKER));
+		goToLine(lineNumber);
+	}
+	updateGutter();
+}
+
+int ScriptEditor::pausedLine() const
+{
+	return (int) SendScintilla(SCI_MARKERNEXT, (unsigned long) 0, (long) (1 << PAUSED_MARKER | 1 << CALLER_MARKER)) + 1;
+}
+
 int ScriptEditor::runErrorLine() const
 {
 	return (int) SendScintilla(SCI_MARKERNEXT, (unsigned long) 0, (long) (1 << RUN_ERROR_MARKER));
@@ -768,6 +858,8 @@ void ScriptEditor::paintEvent(QPaintEvent *e)
 	const QColor quiet = Theme::color(ThemeRole::Text3);
 	const QColor current = Theme::color(ThemeRole::Text2);
 	const QColor error = Theme::color(ThemeRole::Error);
+	const int paused_line = pausedLine() - 1;
+	const bool innermost = paused_line >= 0 && SendScintilla(SCI_MARKERGET, (unsigned long) paused_line) & (1 << PAUSED_MARKER);
 
 	int previous = -1;
 	for (int v = first; v < first + visible; v++)
@@ -800,6 +892,32 @@ void ScriptEditor::paintEvent(QPaintEvent *e)
 		QString number = QString::number(line + 1);
 		int x = width - FOLD_WIDTH - painter.fontMetrics().horizontalAdvance(number);
 		painter.drawText(x, baseline, number);
+
+		// The breakpoint, or a pale one under the mouse, and the arrow of the line that is executed.
+		const bool breakpoint = SendScintilla(SCI_MARKERGET, (unsigned long) line) & (1 << BREAKPOINT_MARKER);
+		if (breakpoint || line == m_hovered_breakpoint || line == paused_line)
+		{
+			painter.save();
+			painter.setRenderHint(QPainter::Antialiasing);
+			painter.setPen(Qt::NoPen);
+			const qreal cx = 4 + (GUTTER_PADDING - 4) / 2.0, cy = top + height / 2.0;
+			if (breakpoint || line == m_hovered_breakpoint)
+			{
+				QColor dot = error;
+				dot.setAlphaF(breakpoint ? 1.0f : 0.35f);
+				painter.setBrush(dot);
+				painter.drawEllipse(QPointF(cx, cy), 5, 5);
+			}
+			if (line == paused_line)
+			{
+				const QPolygonF arrow({ { cx - 6, cy - 2.2 }, { cx, cy - 2.2 }, { cx, cy - 5.5 }, { cx + 7, cy },
+				                        { cx, cy + 5.5 }, { cx, cy + 2.2 }, { cx - 6, cy + 2.2 } });
+				painter.setPen(QPen(Theme::color(ThemeRole::Chrome), 1.2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+				painter.setBrush(innermost ? Theme::color(ThemeRole::AccentInk) : current);
+				painter.drawPolygon(arrow);
+			}
+			painter.restore();
+		}
 
 		// The fold sign, when the mouse is over the gutter, and always for a closed fold.
 		const bool folded = isFolded(line);
@@ -960,18 +1078,29 @@ void ScriptEditor::unfoldAll()
 	updateGutter();
 }
 
-int ScriptEditor::foldSignAt(const QPoint &pos)
+int ScriptEditor::lineAt(const QPoint &pos) const
 {
-	const int width = marginWidth(NUMBER_MARGIN);
-	if (pos.x() < width - FOLD_WIDTH || pos.x() >= width || pos.y() < 0)
+	if (pos.y() < 0)
 		return -1;
 	int height = std::max(1, (int) SendScintilla(SCI_TEXTHEIGHT, (unsigned long) 0));
 	long visible = SendScintilla(SCI_GETFIRSTVISIBLELINE) + pos.y() / height;
 	int line = (int) SendScintilla(SCI_DOCLINEFROMVISIBLE, (unsigned long) visible);
 	// Below the last line, Scintilla gives the last one.
-	if (SendScintilla(SCI_VISIBLEFROMDOCLINE, (unsigned long) line) != visible)
+	return SendScintilla(SCI_VISIBLEFROMDOCLINE, (unsigned long) line) == visible ? line : -1;
+}
+
+int ScriptEditor::foldSignAt(const QPoint &pos)
+{
+	const int width = marginWidth(NUMBER_MARGIN);
+	if (pos.x() < width - FOLD_WIDTH || pos.x() >= width)
 		return -1;
+	const int line = lineAt(pos);
 	return canFold(line) ? line : -1;
+}
+
+int ScriptEditor::breakpointAt(const QPoint &pos) const
+{
+	return pos.x() >= 0 && pos.x() < GUTTER_PADDING ? lineAt(pos) : -1;
 }
 
 void ScriptEditor::mouseMoveEvent(QMouseEvent *e)
@@ -979,10 +1108,12 @@ void ScriptEditor::mouseMoveEvent(QMouseEvent *e)
 	QPoint pos = e->position().toPoint();
 	bool hovered = pos.x() < marginWidth(NUMBER_MARGIN) && !(e->buttons() & Qt::LeftButton);
 	int fold = hovered ? foldSignAt(pos) : -1;
-	if (hovered != m_gutter_hovered || fold != m_hovered_fold)
+	int breakpoint = hovered ? breakpointAt(pos) : -1;
+	if (hovered != m_gutter_hovered || fold != m_hovered_fold || breakpoint != m_hovered_breakpoint)
 	{
 		m_gutter_hovered = hovered;
 		m_hovered_fold = fold;
+		m_hovered_breakpoint = breakpoint;
 		updateGutter();
 	}
 	QsciScintilla::mouseMoveEvent(e);
@@ -994,6 +1125,7 @@ bool ScriptEditor::viewportEvent(QEvent *e)
 	{
 		m_gutter_hovered = false;
 		m_hovered_fold = -1;
+		m_hovered_breakpoint = -1;
 		updateGutter();
 	}
 	return QsciScintilla::viewportEvent(e);
@@ -1001,8 +1133,9 @@ bool ScriptEditor::viewportEvent(QEvent *e)
 
 void ScriptEditor::mouseDoubleClickEvent(QMouseEvent *e)
 {
-	// Two quick clicks on a fold sign are two clicks.
-	if (e->button() == Qt::LeftButton && foldSignAt(e->position().toPoint()) >= 0)
+	// Two quick clicks on a fold sign or a breakpoint are two clicks.
+	const QPoint pos = e->position().toPoint();
+	if (e->button() == Qt::LeftButton && (foldSignAt(pos) >= 0 || breakpointAt(pos) >= 0))
 	{
 		mousePressEvent(e);
 		return;
@@ -1280,6 +1413,35 @@ bool ScriptEditor::event(QEvent *e)
 		return result;
 	}
 
+	// The place of the breakpoints, and during a pause, the value of the variable under the mouse.
+	if (e->type() == QEvent::ToolTip)
+	{
+		auto *he = static_cast<QHelpEvent *>(e);
+		const QPoint pt = viewport()->mapFrom(this, he->pos());
+		if (breakpointAt(pt) >= 0)
+		{
+			QToolTip::showText(he->globalPos(), tr("Click to add or remove a breakpoint: the script pauses at this line when it is debugged"), this);
+			return true;
+		}
+		const long pos = SendScintilla(SCI_POSITIONFROMPOINTCLOSE, (unsigned long) pt.x(), (long) pt.y());
+		if (m_value_provider && pos >= 0)
+		{
+			const long start = SendScintilla(SCI_WORDSTARTPOSITION, (unsigned long) pos, 1l);
+			const long end = SendScintilla(SCI_WORDENDPOSITION, (unsigned long) pos, 1l);
+			const auto text = documentText();
+			// The field of an object is not a variable.
+			if (start < end && (start == 0 || text[size_t(start) - 1] != '.'))
+			{
+				const QString value = m_value_provider(QString::fromUtf8(text.data() + start, end - start));
+				if (!value.isEmpty())
+				{
+					QToolTip::showText(he->globalPos(), QStringLiteral("<qt>%1</qt>").arg(value.toHtmlEscaped()), this);
+					return true;
+				}
+			}
+		}
+	}
+
 	// The errors, over the underlined text.
 	if (e->type() == QEvent::ToolTip && !m_problems.isEmpty())
 	{
@@ -1342,6 +1504,13 @@ void ScriptEditor::mousePressEvent(QMouseEvent *e)
 		if (line >= 0)
 		{
 			setFolded(line, !isFolded(line));
+			e->accept();
+			return;
+		}
+		line = breakpointAt(e->position().toPoint());
+		if (line >= 0)
+		{
+			toggleBreakpoint(line + 1);
 			e->accept();
 			return;
 		}

@@ -34,6 +34,16 @@ struct UpvalDesc
 {
 	bool in_stack = false; // true: capture parent register; false: parent upvalue
 	uint8_t index = 0;
+	Symbol name = NO_SYMBOL; // for the debugger
+};
+
+// A local variable, for the debugger: its register, and the instructions [start, end) where it has a value.
+struct LocalVar
+{
+	Symbol name;
+	int32_t reg = 0;
+	int32_t start = 0;
+	int32_t end = 0;
 };
 
 // How a compile-time type annotation names a class. A builtin (or `Object`) is a
@@ -121,6 +131,9 @@ struct Proto final
 	Vector<Variant> constants;                 // constant pool (KBx addressing); retains cells
 	Vector<std::unique_ptr<Proto>> children;   // nested prototypes (owned)
 	Vector<uint32_t> lines;                    // source line per instruction (parallel to code)
+	Vector<uint32_t> statements;               // the line of the statement that starts at each instruction, or 0
+	                                           // (parallel to code; only read by the debugger)
+	Vector<LocalVar> local_vars;               // in the order of the ends of their scopes (for the debugger)
 	Vector<UpvalDesc> upvals;                  // upvalue capture descriptors
 	Vector<MethodDef> method_defs;             // DEFMETHOD targets (generic registrations)
 	Vector<ClassDef> class_defs;               // DEFCLASS targets (class registrations)
@@ -151,6 +164,7 @@ struct Proto final
 	{
 		code.push_back(ins);
 		lines.push_back(line);
+		statements.push_back(0);
 		return code.size() - 1;
 	}
 
@@ -165,6 +179,14 @@ struct Proto final
 				return static_cast<int>(i);
 		constants.push_back(std::move(v));
 		return static_cast<int>(constants.size() - 1);
+	}
+
+	// A statement of the source starts at the instruction `ip`, if there is one. The innermost statement is marked first
+	// (`repeat` and the first statement of its body start at the same place), and keeps the mark.
+	void mark_statement(intptr_t ip, uint32_t line)
+	{
+		if (ip < code.size() && statements[ip] == 0)
+			statements[ip] = line;
 	}
 
 	uint32_t line_at(intptr_t ip) const noexcept

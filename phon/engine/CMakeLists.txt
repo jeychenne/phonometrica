@@ -103,6 +103,7 @@ add_library(phon_engine STATIC
     language/token_scan.cpp
     vm/opcode.cpp
     vm/function.cpp
+    vm/debugger.cpp
     vm/isolate.cpp
     vm/interpreter.cpp
     runtime/bootstrap.cpp
@@ -182,6 +183,7 @@ add_executable(phon_unit_tests
     test/unit/test_scanner.cpp
     test/unit/test_name_resolver.cpp
     test/unit/test_script_scope.cpp
+    test/unit/test_debugger.cpp
     test/unit/test_token_scan.cpp
     test/unit/test_check.cpp
     test/unit/test_ast.cpp

@@ -26,6 +26,7 @@
 
 #include <functional>
 #include <memory>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -58,6 +59,7 @@ private:
 void init_runtime();
 
 class SyntaxError;
+class Debugger;
 
 // An error found by Runtime::check.
 struct ScriptDiagnostic
@@ -129,9 +131,11 @@ public:
 	// The names are resolved as in a run: with `context` (which may be empty), as run_scoped and run_file_text do; without
 	// it, as do_string(code, path) does, in the namespace of the session. `variables` are names that the host defines before
 	// it runs the script. Never throws.
+	// `statement_lines` receives the lines where a statement starts, i.e. those where a breakpoint has an effect. If the
+	// script has errors, some may be missing.
 	std::vector<ScriptDiagnostic> check(const String &code, const String &path = String(),
 	                                    const std::vector<ModuleRef> *context = nullptr,
-	                                    const std::vector<String> &variables = {});
+	                                    const std::vector<String> &variables = {}, std::set<int> *statement_lines = nullptr);
 
 	// True while a script runs (seen from the yield hook, or from a native function).
 	bool is_running() const noexcept;
@@ -188,6 +192,13 @@ public:
 	// declarations. The functions and the classes are left out.
 	std::vector<std::pair<String, Variant>> scope_variables(const ScriptScope &scope) const;
 	std::vector<std::pair<String, Variant>> session_variables() const;
+
+	// Those of the module in the file `path`, if it has been imported or loaded (see load_module).
+	std::vector<std::pair<String, Variant>> module_variables(const String &path) const;
+
+	// Run the next scripts under the control of `debugger` (see vm/debugger.hpp), or normally if it is null. It must not
+	// change while a script runs.
+	void set_debugger(Debugger *debugger) noexcept;
 
 	// Forget what the files inside `dir` (a plugin's folder) contributed to the session,
 	// so that their code can be loaded again from scratch (Reload all plugins):

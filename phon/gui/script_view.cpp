@@ -45,6 +45,7 @@
 #include <QToolTip>
 #include <phon/gui/script_view.hpp>
 #include <phon/gui/run_function_dialog.hpp>
+#include <phon/gui/script_debugger.hpp>
 #include <phon/gui/script_editor.hpp>
 #include <phon/gui/script_outline.hpp>
 #include <phon/gui/search_bar.hpp>
@@ -77,6 +78,7 @@ ScriptView::ScriptView(Runtime &rt, const Handle<Script> &script, QWidget *paren
 			QMessageBox::critical(this, tr("Invalid script"),
 				tr("This file doesn't exist: %1").arg(
 					QString::fromUtf8(script->path().data(), (int) script->path().size())));
+			setupDebugger();
 			return;
 		}
 
@@ -88,6 +90,7 @@ ScriptView::ScriptView(Runtime &rt, const Handle<Script> &script, QWidget *paren
 		m_disk_text = content;
 		watchFile();
 	}
+	setupDebugger(); // the breakpoints need the lines
 
 	connect(m_editor, &ScriptEditor::contentModified, this, &ScriptView::onModification);
 }
@@ -96,6 +99,11 @@ ScriptView::~ScriptView()
 {
 	// It may belong to the inspector.
 	delete m_outline;
+	// The breakpoints of a script that has no file are not kept.
+	auto &debugger = ScriptDebugger::instance();
+	disconnect(&debugger, nullptr, this, nullptr);
+	if (!m_script->has_path())
+		debugger.setBreakpoints(m_breakpoint_key, {});
 	m_runtime.release_scope(m_scope);
 }
 
@@ -185,13 +193,38 @@ void ScriptView::setupUi()
 	run_function_action->setToolTip(tr("Call the function at the caret and display its result"));
 	add_shortcut(run_function_action, QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_Return));
 	connect(run_function_action, &QAction::triggered, this, &ScriptView::runFunction);
+	m_debug_action = new QAction(Theme::icon(":/icons/bug.svg"), tr("Debug script"), this);
+	auto *breakpoint_action = new QAction(tr("Toggle breakpoint"), this);
+	auto *remove_breakpoints_action = new QAction(tr("Remove all breakpoints"), this);
+	auto *pause_errors_action = new QAction(tr("Pause on errors"), this);
 	m_run_menu->addSeparator();
 	auto *run_console_action = m_run_menu->addAction(Theme::icon(":/icons/square-terminal.svg"), tr("Run in console"));
 	run_console_action->setToolTip(tr("Run the script or the selection with the variables of the console, where those of the script remain available"));
 	connect(run_console_action, &QAction::triggered, this, &ScriptView::runInConsole);
-	connect(m_run_menu, &QMenu::aboutToShow, this, [this, run_selection_action]() {
-		run_selection_action->setEnabled(m_editor->hasSelectedText());
+	m_run_menu->addSeparator();
+	m_debug_action->setToolTip(tr("Run the script and pause at the breakpoints, or at its first statement if there are none, to follow its execution"));
+	add_shortcut(m_debug_action, QKeySequence(Qt::Key_F5));
+	connect(m_debug_action, &QAction::triggered, this, &ScriptView::continueOrDebug);
+	breakpoint_action->setToolTip(tr("Make the script pause at the line of the caret when it is debugged. You can also click on the left of the line number."));
+	add_shortcut(breakpoint_action, QKeySequence(Qt::Key_F9));
+	connect(breakpoint_action, &QAction::triggered, this, [this]() {
+		int line, index;
+		m_editor->getCursorPosition(&line, &index);
+		m_editor->toggleBreakpoint(line + 1);
 	});
+	remove_breakpoints_action->setToolTip(tr("Remove the breakpoints of all the scripts"));
+	connect(remove_breakpoints_action, &QAction::triggered, this, []() { ScriptDebugger::instance().removeAllBreakpoints(); });
+	pause_errors_action->setToolTip(tr("When the script is debugged, pause at the error that would end it, to see the variables"));
+	pause_errors_action->setCheckable(true);
+	connect(pause_errors_action, &QAction::toggled, this, [](bool checked) { ScriptDebugger::instance().setPauseOnErrors(checked); });
+	m_run_menu->addActions({ m_debug_action, breakpoint_action, remove_breakpoints_action, pause_errors_action });
+	connect(m_run_menu, &QMenu::aboutToShow, this, [this, run_selection_action, remove_breakpoints_action, pause_errors_action]() {
+		run_selection_action->setEnabled(m_editor->hasSelectedText());
+		remove_breakpoints_action->setEnabled(ScriptDebugger::instance().hasBreakpoints());
+		pause_errors_action->setChecked(ScriptDebugger::instance().pauseOnErrors());
+	});
+	ScriptDebugger::allowInput(m_debug_action);
+	ScriptDebugger::allowInput(breakpoint_action);
 
 	// -- Edit menu: indentation and comments of the current line or the selected lines --
 	auto *edit_menu = new QMenu(this);
@@ -310,6 +343,39 @@ void ScriptView::setupUi()
 	connect(bytecode_action, &QAction::triggered, this, &ScriptView::onViewBytecode);
 	ToolbarKit::addMenuButton(m_toolbar, QStringLiteral(":/icons/display.svg"), tr("View"),
 	                          tr("Editor options, folding and bytecode"), view_menu);
+
+	// ── Debugger: shown while a script is debugged ────
+	ToolbarKit::addGap(m_toolbar);
+	auto add_step = [&](const char *icon, const QString &text, const QString &tooltip, ScriptDebugger::Action step, const QKeySequence &shortcut) {
+		auto *action = m_toolbar->addAction(Theme::icon(QString::fromLatin1(icon)), text);
+		action->setToolTip(QStringLiteral("%1 (%2)").arg(tooltip, shortcut.toString(QKeySequence::NativeText)));
+		add_shortcut(action, shortcut);
+		connect(action, &QAction::triggered, this, [step]() { ScriptDebugger::instance().resume(step); });
+		m_step_actions << action;
+	};
+	m_continue_action = m_toolbar->addAction(QString());
+	connect(m_continue_action, &QAction::triggered, this, []() {
+		auto &debugger = ScriptDebugger::instance();
+		if (debugger.isPaused())
+			debugger.resume(ScriptDebugger::Action::Continue);
+		else
+			debugger.requestPause();
+	});
+	add_step(":/icons/redo-dot.svg", tr("Step over"), tr("Execute this line, and pause at the next one"), ScriptDebugger::Action::StepOver, QKeySequence(Qt::Key_F10));
+	add_step(":/icons/arrow-down-to-dot.svg", tr("Step into"), tr("Pause in the function that this line calls"), ScriptDebugger::Action::StepInto, QKeySequence(Qt::Key_F11));
+	add_step(":/icons/arrow-up-from-dot.svg", tr("Step out"), tr("Finish this function, and pause where it was called"), ScriptDebugger::Action::StepOut, QKeySequence(Qt::SHIFT | Qt::Key_F11));
+	// In the script that runs, Run is Stop.
+	m_stop_action = m_toolbar->addAction(Theme::icon(QStringLiteral(":/icons/square.svg")), tr("Stop"));
+	m_stop_action->setToolTip(tr("Stop script (Esc)"));
+	connect(m_stop_action, &QAction::triggered, this, []() { ScriptDebugger::instance().stop(); });
+	for (auto *action : m_step_actions + QList<QAction *>{ m_continue_action, m_stop_action })
+	{
+		// Pause and Stop are for a script that is running.
+		const bool always = action == m_continue_action || action == m_stop_action;
+		ScriptDebugger::allowInput(action, always);
+		if (auto *button = m_toolbar->widgetForAction(action))
+			ScriptDebugger::allowInput(button, always);
+	}
 
 	// ── Right: Help ───────────────────────────────────
 	ToolbarKit::addSpacer(m_toolbar);
@@ -474,6 +540,7 @@ bool ScriptView::save()
 	setUnmodified();
 	m_disk_text = m_script->content();
 	watchFile();
+	emit m_editor->breakpointsChanged(); // the script may have a file now
 	return true;
 }
 
@@ -508,7 +575,7 @@ void ScriptView::checkFile()
 	if (!m_script->has_path() || m_asking)
 		return;
 	// Not under a script that is running, nor behind a dialog.
-	if (m_running || QApplication::activeModalWidget() || QApplication::activePopupWidget())
+	if (m_running || ScriptDebugger::instance().isActive() || QApplication::activeModalWidget() || QApplication::activePopupWidget())
 	{
 		m_watch_timer->start();
 		return;
@@ -622,6 +689,26 @@ protected:
 				return false;
 		}
 
+		auto &debugger = ScriptDebugger::instance();
+		if (debugger.isPaused())
+		{
+			// The keys of the debugger, wherever the focus is: the actions only have them in the script. As below, the
+			// key is claimed first.
+			if (event->type() == QEvent::ShortcutOverride || event->type() == QEvent::KeyPress)
+			{
+				if (const auto step = stepOf(static_cast<QKeyEvent *>(event)))
+				{
+					event->accept();
+					if (event->type() == QEvent::KeyPress)
+						debugger.resume(*step);
+					return true;
+				}
+			}
+			// The menu of the editor has commands that change scripts.
+			if (event->type() == QEvent::ContextMenu && isInside(obj, m_view->metaObject()))
+				return true;
+		}
+
 		// Escape is a shortcut of the window: Qt turns the key press into a ShortcutOverride for the focus widget, then
 		// a Shortcut for the action. Shortcuts of the window's actions (Ctrl+Q, Ctrl+K...) go to QAction objects.
 		bool escape = false;
@@ -630,17 +717,25 @@ protected:
 		else if (event->type() == QEvent::Shortcut)
 			escape = static_cast<QShortcutEvent *>(event)->key() == QKeySequence(Qt::Key_Escape);
 
+		// It closes a menu or the search bar first.
+		if (escape && debugger.isPaused() && (QApplication::activePopupWidget() || isInside(QApplication::focusWidget(), &SearchBar::staticMetaObject)))
+			escape = false;
+
 		if (!obj->isWidgetType())
 		{
 			if (event->type() != QEvent::Shortcut)
 				return false;
 			if (escape)
 				m_view->stop();
-			return true;
+			return escape || !debugger.acceptsInput(obj);
 		}
 
 		auto *widget = static_cast<QWidget *>(obj);
 		if (widget == m_stop_button)
+			return false;
+
+		// The commands of the debugger, and during a pause, the scripts and the variables.
+		if (!escape && event->type() != QEvent::Close && debugger.acceptsInput(widget))
 			return false;
 
 		// Only the user closes windows; other widgets get Close when code closes them.
@@ -669,6 +764,31 @@ protected:
 
 private:
 
+	static std::optional<ScriptDebugger::Action> stepOf(const QKeyEvent *event)
+	{
+		const QKeyCombination key = event->keyCombination();
+		const bool on_error = ScriptDebugger::instance().reason() == ScriptDebugger::Reason::Error;
+		if (key == QKeyCombination(Qt::Key_F5))
+			return ScriptDebugger::Action::Continue;
+		if (on_error)
+			return std::nullopt;
+		if (key == QKeyCombination(Qt::Key_F10))
+			return ScriptDebugger::Action::StepOver;
+		if (key == QKeyCombination(Qt::Key_F11))
+			return ScriptDebugger::Action::StepInto;
+		if (key == QKeyCombination(Qt::SHIFT, Qt::Key_F11))
+			return ScriptDebugger::Action::StepOut;
+		return std::nullopt;
+	}
+
+	static bool isInside(const QObject *object, const QMetaObject *type)
+	{
+		for (; object; object = object->parent())
+			if (object->metaObject()->inherits(type))
+				return true;
+		return false;
+	}
+
 	ScriptView *m_view;
 	QPointer<QToolButton> m_stop_button;
 };
@@ -684,6 +804,12 @@ void ScriptView::execute()
 void ScriptView::runScript()
 {
 	run(RunMode::Script, { m_editor->text() });
+}
+
+void ScriptView::debug()
+{
+	m_editor->adjustBreakpoints();
+	run(RunMode::Script, { m_editor->text() }, QString(), true);
 }
 
 void ScriptView::runSelection()
@@ -787,7 +913,7 @@ std::vector<ModuleRef> ScriptView::context() const
 	return {};
 }
 
-void ScriptView::run(RunMode mode, const QStringList &chunks, const QString &call)
+void ScriptView::run(RunMode mode, const QStringList &chunks, const QString &call, bool debug)
 {
 	// A second Run while a script is running (from code: the run blocks user input) stops it instead.
 	if (m_running)
@@ -795,6 +921,9 @@ void ScriptView::run(RunMode mode, const QStringList &chunks, const QString &cal
 		stop();
 		return;
 	}
+	// Nor another script during a pause of the debugger.
+	if (ScriptDebugger::instance().isActive())
+		return;
 
 	m_ran_in_console = mode == RunMode::Console;
 	m_editor->clearRunError();
@@ -880,6 +1009,22 @@ void ScriptView::run(RunMode mode, const QStringList &chunks, const QString &cal
 		});
 	}
 
+	struct DebugGuard
+	{
+		bool active = false;
+		~DebugGuard()
+		{
+			if (active)
+				ScriptDebugger::instance().end();
+		}
+	} debug_guard;
+	auto &debugger = ScriptDebugger::instance();
+	if (debug)
+	{
+		debugger.begin(m_runtime, runKey(), m_scope);
+		debug_guard.active = true;
+	}
+
 	// The path of a saved script is what get_script_path() returns, the place from which its imports are resolved, and the
 	// file of its frames in an error trace. It is empty for a script that was never saved.
 	String chunk_path = m_script->has_path() ? m_script->path() : String();
@@ -905,6 +1050,8 @@ void ScriptView::run(RunMode mode, const QStringList &chunks, const QString &cal
 			}
 		}
 		setRunStatus(RunStatus::Finished);
+		if (debug && debugger.pauseCount() == 0 && output)
+			output->appendText(tr("The script has ended without reaching a breakpoint.") + QLatin1Char('\n'));
 	}
 	catch (RuntimeError &e)
 	{
@@ -1025,8 +1172,112 @@ void ScriptView::run(RunMode mode, const QStringList &chunks, const QString &cal
 
 void ScriptView::stop()
 {
-	if (m_running)
-		m_runtime.request_interrupt();
+	if (!m_running)
+		return;
+	m_runtime.request_interrupt();
+	ScriptDebugger::instance().stop(); // if it is paused
+}
+
+
+// ─────────────────────────────────────────────────
+//  Debugger
+// ─────────────────────────────────────────────────
+
+void ScriptView::setupDebugger()
+{
+	auto &debugger = ScriptDebugger::instance();
+	m_editor->setStatementLines([this]() -> std::optional<std::set<int>> {
+		std::set<int> lines;
+		const auto text = m_editor->text().toUtf8();
+		// The errors of the compiler are found after the statements; in a script that cannot be read, some may be missing.
+		for (const auto &d : check(String(text.constData(), text.size()), &lines))
+			if (d.category == "Syntax error")
+				return std::nullopt;
+		return lines;
+	});
+	m_editor->setValueProvider([this](const QString &name) { return ScriptDebugger::instance().describe(name, runKey()); });
+
+	m_breakpoint_key = runKey();
+	m_editor->setBreakpoints(debugger.breakpoints(m_breakpoint_key));
+	connect(m_editor, &ScriptEditor::breakpointsChanged, this, [this]() {
+		auto &debugger = ScriptDebugger::instance();
+		const auto points = m_editor->breakpoints();
+		if (m_breakpoint_key != runKey())
+		{
+			debugger.setBreakpoints(m_breakpoint_key, {});
+			m_breakpoint_key = runKey();
+		}
+		debugger.setBreakpoints(m_breakpoint_key, points);
+	});
+	connect(&debugger, &ScriptDebugger::breakpointsChanged, this, [this]() {
+		if (m_breakpoint_key == runKey())
+			m_editor->setBreakpoints(ScriptDebugger::instance().breakpoints(m_breakpoint_key));
+	});
+
+	ScriptDebugger::allowInput(m_editor);
+	ScriptDebugger::allowInput(m_searchbar);
+	for (auto signal : { &ScriptDebugger::started, &ScriptDebugger::paused, &ScriptDebugger::frameSelected, &ScriptDebugger::resumed, &ScriptDebugger::ended })
+		connect(&debugger, signal, this, &ScriptView::updateDebugger);
+	updateDebugger();
+}
+
+void ScriptView::continueOrDebug()
+{
+	auto &debugger = ScriptDebugger::instance();
+	if (debugger.isPaused())
+		debugger.resume(ScriptDebugger::Action::Continue);
+	else if (!m_running)
+		debug();
+}
+
+void ScriptView::updateDebugger()
+{
+	auto &debugger = ScriptDebugger::instance();
+	const bool active = debugger.isActive(), paused = debugger.isPaused();
+	const bool on_error = paused && debugger.reason() == ScriptDebugger::Reason::Error;
+
+	// All the scripts, since the one that is executed may have imported them.
+	m_continue_action->setVisible(active);
+	m_stop_action->setVisible(active && !m_running);
+	m_continue_action->setIcon(Theme::icon(paused || !active ? QStringLiteral(":/icons/play.svg") : QStringLiteral(":/icons/pause.svg")));
+	m_continue_action->setText(paused || !active ? tr("Continue") : tr("Pause"));
+	m_continue_action->setToolTip(paused || !active ? tr("Continue to the next breakpoint (F5)") : tr("Pause at the next line"));
+	for (auto *action : m_step_actions)
+	{
+		action->setVisible(active);
+		action->setEnabled(paused && !on_error); // the script ends after an error
+	}
+	m_editor->setReadOnly(active);
+
+	int line = 0;
+	bool innermost = true;
+	if (paused)
+	{
+		const auto &frame = debugger.frames()[debugger.frame()];
+		if (ScriptDebugger::isSameScript(frame.script, runKey()))
+			line = frame.line;
+		for (int i = 0; i < debugger.frame(); i++)
+			innermost = innermost && !debugger.frames()[i].visible;
+	}
+	if (line || m_editor->pausedLine() > 0)
+		m_editor->showPausedLine(line, innermost);
+
+	if (!m_running || !active)
+		return;
+	if (!paused)
+	{
+		setRunStatus(RunStatus::Running);
+		return;
+	}
+	const auto &frame = debugger.frames()[debugger.frame()];
+	const bool here = line > 0;
+	setRunStatus(RunStatus::Paused, here ? line : 0, on_error ? debugger.message() : QString());
+	QString text = on_error ? tr("Paused at an error, line %1").arg(frame.line) : tr("Paused at line %1").arg(frame.line);
+	if (!here)
+		text += tr(" of %1").arg(QFileInfo(frame.script).fileName());
+	m_run_label->setText(text);
+	if (on_error)
+		Theme::setTone(m_run_label, TextTone::Error);
 }
 
 QString ScriptView::runKey() const
@@ -1115,14 +1366,14 @@ void ScriptView::showEvent(QShowEvent *event)
 		m_watch_timer->start();
 }
 
-std::vector<ScriptDiagnostic> ScriptView::check(const String &text) const
+std::vector<ScriptDiagnostic> ScriptView::check(const String &text, std::set<int> *statement_lines) const
 {
 	// As in runScript().
 	const String path = m_script->has_path() ? m_script->path() : String();
 	const auto modules = context();
 	// A script that is run on a concordance gets it in this variable (see script_events.cpp). Nothing in the script says
 	// that it is one, so that the name is always known.
-	return m_runtime.check(text, path, &modules, { String("concordance") });
+	return m_runtime.check(text, path, &modules, { String("concordance") }, statement_lines);
 }
 
 static QString formatDuration(qint64 ms)
@@ -1145,6 +1396,10 @@ void ScriptView::setRunStatus(RunStatus status, int line, const QString &details
 	{
 		case RunStatus::Running:
 			text = tr("Running\u2026");
+			break;
+		case RunStatus::Paused:
+			text = tr("Paused at line %1").arg(line);
+			tone = TextTone::Warning;
 			break;
 		case RunStatus::Finished:
 			text = tr("Finished in %1").arg(formatDuration(m_run_timer.elapsed()));
@@ -1183,7 +1438,7 @@ void ScriptView::setRunStatus(RunStatus status, int line, const QString &details
 	Theme::setTone(m_run_label, tone);
 
 	QString tip = details;
-	if (status != RunStatus::Running)
+	if (status != RunStatus::Running && status != RunStatus::Paused)
 	{
 		QString when = tr("Ran at %1").arg(QLocale().toString(QTime::currentTime(), QLocale::ShortFormat));
 		tip = tip.isEmpty() ? when : tip + QStringLiteral("\n\n") + when;
@@ -1499,6 +1754,8 @@ bool ScriptView::replacementFor(const QString &matched, QString &result)
 
 void ScriptView::onReplace()
 {
+	if (m_editor->isReadOnly())
+		return; // during a pause of the debugger
 	// The current match, if there is one, then on to the next.
 	if (int current = m_editor->currentMatch(); current >= 0)
 	{
@@ -1513,6 +1770,8 @@ void ScriptView::onReplace()
 
 void ScriptView::onReplaceAll()
 {
+	if (m_editor->isReadOnly())
+		return;
 	const auto matches = m_editor->matches();
 	const QByteArray content = m_editor->text().toUtf8();
 	m_editor->beginUndoAction();

@@ -30,6 +30,8 @@
 #include <phon/runtime.hpp>
 
 class QLabel;
+class QListWidget;
+class QSplitter;
 class QTreeWidget;
 class QTreeWidgetItem;
 
@@ -50,6 +52,9 @@ public:
 	// after those of the script, under an item of their own, or alone if there is no script.
 	void setScript(ScriptView *view);
 
+	// During a pause of the debugger, the panel shows the functions that are being executed, and the variables of the one
+	// that is selected, then those of its script.
+
 	// The variables may have changed. The items that the user opened stay open.
 	void refresh();
 
@@ -63,7 +68,15 @@ signals:
 
 private:
 
-	std::vector<std::pair<String, Variant>> consoleVariables() const;
+	using Variables = std::vector<std::pair<String, Variant>>;
+
+	Variables consoleVariables() const;
+
+	// The variables at the top of the list, and those that are under an item of their own (see refresh).
+	Variables ownVariables() const;
+	Variables groupVariables() const;
+
+	void updateStack();
 
 	// The panel does not keep the values: a list that it kept would be copied when the script modifies it, and a table that
 	// is no longer used would stay in memory. They are read again from the variable at the root of the item.
@@ -81,6 +94,8 @@ private:
 	Runtime &m_runtime;
 	QPointer<ScriptView> m_script;
 	std::set<std::string> m_ignored;
+	QSplitter *m_splitter = nullptr;
+	QListWidget *m_stack = nullptr;
 	QTreeWidget *m_tree = nullptr;
 	QLabel *m_empty = nullptr;
 };

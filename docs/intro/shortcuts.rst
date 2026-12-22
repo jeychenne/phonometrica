@@ -172,6 +172,16 @@ Script editor
      - Run the section that contains the cursor
    * - ``Ctrl+Alt+Return``
      - Run the function that contains the cursor
+   * - ``F5``
+     - Debug the script, or continue after a pause
+   * - ``F9``
+     - Add or remove a breakpoint at the line of the cursor
+   * - ``F10``
+     - Execute the current line and pause at the next one
+   * - ``F11``
+     - Pause in the function that is called on the current line
+   * - ``Shift+F11``
+     - Finish the current function and pause in the one that called it
    * - ``Ctrl+F``
      - Open the Find bar
    * - ``Ctrl+H``

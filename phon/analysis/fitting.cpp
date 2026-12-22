@@ -1879,6 +1879,35 @@ FitNoticeScope::~FitNoticeScope()
 	fit_notice_hook = std::move(m_previous);
 }
 
+// Run a fit of the mixed-model engine. When it cannot be made and the model has an
+// offset that spans more than 10 units on a log or logit scale (a factor of
+// 20 000), its message, which looks for the cause in the random effects or the
+// priors, comes after one about the offset.
+template <class Fit>
+static Model with_offset_hint(const Formula &formula, const String &family, const Array<double> &off, Fit &&run)
+{
+	double lo = std::numeric_limits<double>::infinity(), hi = -lo;
+	for (intptr_t i = 0; i < off.size(); i++)
+	{
+		lo = std::min(lo, off[i]);
+		hi = std::max(hi, off[i]);
+	}
+	if (!(hi - lo > 10.0) || family == "gaussian" || family == "student") return run();
+	try
+	{
+		return run();
+	}
+	catch (const std::runtime_error &e)
+	{
+		const std::string msg = e.what();
+		if (msg.find("The model could not be fitted") != 0 && msg.find("Bayesian integration over the hyperparameters failed") != 0)
+			throw;
+		throw error("%", String((std::string("The offset '") + formula.offset.data() + "' spans " + String::format("%.3g", hi - lo).data()
+		                         + " units on the scale of the link, which may be the cause of this error: check that it is on that scale "
+		                         "(the logarithm of a duration, for example, not the duration itself). " + msg).c_str()));
+	}
+}
+
 // `resolve`, for a Bayesian fit: the prior specification whose automatic
 // priors are set from the design once it is built (resolve_default_priors),
 // before any engine runs. When `priors` is given it points to the same
@@ -3299,9 +3328,10 @@ static Model fit_impl(const DataTable &data, const Formula &formula_in, const St
 			notice.append(at_zero);
 			if (!notice.empty() && !fit_notice_hook(notice)) throw FitCancelled();
 		}
-		model = mixed_model_multistart(dm.y, dm.X, groups, fam, progress,
-		                                priors, &dm.coef_names, max_iter, off,
-		                                effective_opts);
+		model = with_offset_hint(formula, family, off, [&] {
+			return mixed_model_multistart(dm.y, dm.X, groups, fam, progress, priors, &dm.coef_names, max_iter, off,
+			                              effective_opts);
+		});
 		went_through_mixed_model = true;
 		if (priors)
 		{
@@ -3325,9 +3355,10 @@ static Model fit_impl(const DataTable &data, const Formula &formula_in, const St
 		std::vector<GroupingInfo> groups;
 		auto fam = Family::from_name(family);
 		FitOptions effective_opts = opts ? *opts : FitOptions{};
-		model = mixed_model_multistart(dm.y, dm.X, groups, fam, progress,
-		                                priors, &dm.coef_names, max_iter, off,
-		                                effective_opts);
+		model = with_offset_hint(formula, family, off, [&] {
+			return mixed_model_multistart(dm.y, dm.X, groups, fam, progress, priors, &dm.coef_names, max_iter, off,
+			                              effective_opts);
+		});
 		went_through_mixed_model = true;
 	}
 	else
