@@ -41,6 +41,8 @@ struct ModuleNamespace
 	FlatHashMap<uint32_t, int> name_to_slot; // Symbol id -> session-global slot index
 	FlatHashSet<uint32_t> exported;          // Symbol ids visible to importers
 	FlatHashSet<uint32_t> constants;         // Symbol ids of `const` bindings (never reassigned)
+	FlatHashSet<uint32_t> classes;           // Symbol ids bound to a class, so that a later chunk of the session
+	                                         // can create instances, annotate with it and derive from it
 	int num_slots = 0;                       // high-water slot count (session-global)
 };
 

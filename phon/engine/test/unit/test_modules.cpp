@@ -935,6 +935,77 @@ TEST_CASE("dispatch: the message of a failed call gives the types of the argumen
 	      "[Dispatch error] function 'de_norm' cannot be called with (DeVowel, Integer)");
 }
 
+TEST_CASE("dispatch: a call with keyword options blames the right argument")
+{
+	Runtime rt;
+	rt.do_string("function kw_opt(x as Number, scale = 1)\n  return x * scale\nend\n"
+	             "function kw_none(x as Number)\n  return x\nend\n");
+	auto message = [&rt](const char *code) {
+		try { rt.do_string(code); }
+		catch (const RuntimeError &e) { return std::string(e.what()); }
+		return std::string();
+	};
+	CHECK(rt.do_string("kw_opt(2, scale = 3)").value().as_int() == 6);
+	CHECK(message("kw_opt(\"a\", scale = 2)") ==
+	      "[Dispatch error] function 'kw_opt' cannot be called with (String) and keyword options");
+	CHECK(message("kw_opt(scale = 2)") == "[Dispatch error] function 'kw_opt' cannot be called with keyword options only");
+	CHECK(message("kw_none(\"a\", scale = 2)") == "[Argument error] 'kw_none' does not accept keyword options");
+	CHECK(message("len([1], scale = 2)") == "[Argument error] 'len' does not accept keyword options");
+}
+
+TEST_CASE("session: a class can be used by the chunks that follow its declaration")
+{
+	Runtime rt;
+	auto run = [&rt](const char *code) { return rt.do_string(code).value().as_int(); };
+	rt.do_string("class SeV\n  field a = 1\n  method init(a as Number)\n    this.a = a\n  end\nend");
+	CHECK(run("SeV(5).a") == 5);
+	CHECK(run("function se_get(x as SeV)\n  return x.a\nend\nse_get(SeV(6))") == 6);
+	CHECK(run("class SeW is SeV\n  field b = 2\nend\nSeW(3).a + SeW(3).b") == 5);
+	CHECK(run("SeW(4).a") == 4);
+	CHECK(run("function se_make()\n  return SeV(7)\nend\nse_make().a") == 7);
+	// A local variable hides it.
+	CHECK(run("function se_hide(SeV)\n  return SeV(7)\nend\nse_hide(function(x) return x * 2 end)") == 14);
+	// It can be replaced by another class, a variable or a function.
+	CHECK(run("class SeV\n  field c = 9\nend\nSeV().c") == 9);
+	CHECK(run("SeV().c") == 9);
+	rt.do_string("SeV = function(x) return 40 + x end");
+	CHECK(run("SeV(1)") == 41);
+	rt.do_string("var SeW = function(x) return 50 + x end");
+	CHECK(run("SeW(1)") == 51);
+	rt.do_string("class SeF\n  field a = 1\nend");
+	CHECK(run("function SeF(x)\n  return 60 + x\nend\nSeF(1)") == 61);
+	CHECK(run("SeF(2)") == 62);
+	// The class of a chunk that does not compile does not exist, and a class it would have replaced stays.
+	CHECK(compile_error(rt, "class SeBad\n  field a = 1\nend\nse_undeclared(1)"));
+	CHECK(compile_error(rt, "SeBad()"));
+	CHECK(compile_error(rt, "function se_bad(x as SeBad)\n  return 1\nend"));
+	rt.do_string("class SeKeep\n  field a = 3\nend");
+	CHECK(compile_error(rt, "function SeKeep(x)\n  return se_undeclared(x)\nend"));
+	CHECK(run("SeKeep().a") == 3);
+	// Its declaration did not run, because a module that the chunk imports failed.
+	TempPlugin failing("phon_test_session_failing");
+	failing.write("se_raises.phon", "assert(false, \"no\")\n");
+	rt.add_import_path(failing.path());
+	CHECK(throws(rt, "import se_raises\nclass SeLost\n  field a = 1\nend"));
+	CHECK(throws(rt, "function se_lost(x as SeLost)\n  return 1\nend"));
+	CHECK(throws(rt, "SeLost()"));
+	// A class declared in a run namespace of its own does not leak into the session.
+	TempPlugin tp("phon_test_session_class");
+	rt.run_file(tp.write("Scripts/own.phon", "class SeOwn\n  field a = 1\nend\nSeOwn().a\n"));
+	CHECK(throws(rt, "SeOwn()"));
+}
+
+TEST_CASE("session: an imported class comes before a class of an earlier chunk")
+{
+	TempPlugin tp("phon_test_session_import");
+	tp.write("se_mod.phon", "class SeI\n  field a = 2\nend\n");
+	Runtime rt;
+	rt.add_import_path(tp.path());
+	rt.do_string("class SeI\n  field a = 1\nend");
+	CHECK(rt.do_string("import se_mod for SeI\nSeI().a").value().as_int() == 2);
+	CHECK(rt.do_string("SeI().a").value().as_int() == 1);
+}
+
 TEST_CASE("unload: using an object of an unloaded class says so")
 {
 	TempPlugin tp("phon_test_unload_class");

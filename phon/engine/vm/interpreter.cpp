@@ -219,12 +219,14 @@ bool is_instance(Value v) noexcept
 // Resolve a compile-time type annotation to its Class* at module-load time. A
 // builtin/`Object` is a concrete id; a user class is read from the module slot
 // holding its class object (registered by the preceding DEFCLASS).
-Class *resolve_type_ref(const TypeRef &t, Isolate &iso)
+Class *resolve_type_ref(const TypeRef &t, Isolate &iso, uint32_t line)
 {
 	if (t.kind == TypeRef::Concrete)
 		return get_class(t.value);
 	Class *c = class_denoted_by(iso.module_slots[t.value].value());
-	PHON_ASSERT_MSG(c != nullptr, "TypeRef module slot does not hold a class object");
+	// The class was never registered: the chunk that declares it failed before (an imported module raised an error).
+	if (!c)
+		iso.raise(String("[Type error] a type used here is not a class, or its declaration failed"), line);
 	return c;
 }
 
@@ -394,7 +396,8 @@ static String class_name_of(Value v) { return String(get_class(class_of(v))->nam
 // engine calls the methods of a generic function are versions of a function, and the message must not say "method".
 // When an argument is an object of a retired class (its file was unloaded or reloaded, design §11), say so: the
 // functions defined for it are gone, which is otherwise puzzling.
-static String no_method_message(Isolate &iso, Symbol name, const Value *argv, int nargs)
+// `options` says that the call also passed keyword options.
+static String no_method_message(Isolate &iso, Symbol name, const Value *argv, int nargs, bool options = false)
 {
 	String msg("[Dispatch error] ");
 	int first = 0;
@@ -413,7 +416,7 @@ static String no_method_message(Isolate &iso, Symbol name, const Value *argv, in
 		msg.append(Substring("' cannot be called "));
 	}
 	if (nargs == first)
-		msg.append(Substring("without arguments"));
+		msg.append(Substring(options ? "with keyword options only" : "without arguments"));
 	for (int i = first; i < nargs; ++i)
 	{
 		Value v = argv[i].is_reference() ? deref(argv[i]) : argv[i];
@@ -422,7 +425,7 @@ static String no_method_message(Isolate &iso, Symbol name, const Value *argv, in
 		msg.append(Substring(v.is_null() ? "null" : c && c->name ? c->name : "?"));
 	}
 	if (nargs > first)
-		msg.append(Substring(")"));
+		msg.append(Substring(options ? ") and keyword options" : ")"));
 	for (int i = first; i < nargs; ++i)
 	{
 		Class *c = get_class(class_of(argv[i]));
@@ -439,6 +442,26 @@ static String no_method_message(Isolate &iso, Symbol name, const Value *argv, in
 		}
 	}
 	return msg;
+}
+
+// Whether a version of the function takes keyword options: a script function that declares some, or a native whose last
+// parameter is the options Table (see pack_keyword_table).
+static bool accepts_options(const GenericFunction *g)
+{
+	for (intptr_t i = 0; i < g->methods.size(); ++i)
+	{
+		const Method &m = g->methods[i];
+		Value code = Value::make_cell(reinterpret_cast<Cell *>(m.code));
+		if (is_closure(code))
+		{
+			auto *proto = reinterpret_cast<ClosureCell *>(code.as_cell())->proto;
+			if (proto && !proto->option_names.empty())
+				return true;
+		}
+		else if (m.sig.size() > 0 && m.sig[m.sig.size() - 1] == get_class(CID_TABLE))
+			return true;
+	}
+	return false;
 }
 
 // Natives have no keyword-only options: a call that passes keyword arguments to one hands them over as a single
@@ -1816,13 +1839,18 @@ Value run(Isolate &iso)
 				Method *m = resolve(g, argv, nargs);
 				if (!m || !is_closure(Value::make_cell(reinterpret_cast<Cell *>(m->code))))
 				{
+					const int npos = nargs;
 					nargs = pack_keyword_table(argv, nargs, nnamed);
 					nnamed = 0;
 					m = resolve(g, argv, nargs);
 					if (!m)
-						iso.raise(String("[Argument error] '") + String(symbol_name(sym)).view() +
-						              "' does not accept keyword options",
+					{
+						// The options are not to blame if the function takes some: the other arguments are.
+						iso.raise(accepts_options(g) ? no_method_message(iso, sym, argv, npos, true)
+						                             : String("[Argument error] '") + String(symbol_name(sym)).view() +
+						                                   "' does not accept keyword options",
 						          cur_line());
+					}
 				}
 				invoke(Value::make_cell(reinterpret_cast<Cell *>(m->code)), a, nargs, nnamed);
 				break;
@@ -2152,7 +2180,7 @@ Value run(Isolate &iso)
 			GenericFunction *g = get_or_create_generic(md.name);
 			SmallVector<Class *, 4> sig;
 			for (intptr_t i = 0; i < md.sig.size(); ++i)
-				sig.push_back(resolve_type_ref(md.sig[i], iso));
+				sig.push_back(resolve_type_ref(md.sig[i], iso, cur_line()));
 			// `ref` is meaningful only for value types; a `ref` on a reference-class
 			// parameter would be a silent no-op, so it is rejected (§4).
 			for (intptr_t i = 0; i < sig.size(); ++i)
@@ -2188,14 +2216,14 @@ Value run(Isolate &iso)
 			// layout, and place the class object in R[A] (the caller SETMODULEs it into
 			// the class's binding). Its methods register via the following DEFMETHODs.
 			const ClassDef &cd = proto->class_defs[op_bx(ins)];
-			Class *base_cls = resolve_type_ref(cd.base, iso);
+			Class *base_cls = resolve_type_ref(cd.base, iso, cur_line());
 			SmallVector<FieldInfo, 4> fields;
 			for (intptr_t i = 0; i < cd.fields.size(); ++i)
 			{
 				const FieldDef &fdef = cd.fields[i];
 				FieldInfo fi;
 				fi.name = fdef.name;
-				fi.type = resolve_type_ref(fdef.type, iso);
+				fi.type = resolve_type_ref(fdef.type, iso, cur_line());
 				fi.is_private = fdef.is_private;
 				// Accessor closures capture nothing (top-level protos), so make_closure
 				// is complete; the Isolate owns them for its lifetime.

@@ -271,6 +271,10 @@ private:
 		return it == m_ns.name_to_slot.end() ? -1 : it->second;
 	}
 
+	// The slot of a class declared by an earlier chunk of the session (the console, or a script run before this one in
+	// the same namespace), or -1. The classes of this chunk and those it imports are looked up first.
+	int session_class_slot(Symbol name) const { return m_ns.classes.contains(name.id) ? module_lookup(name) : -1; }
+
 	// Only builtin classes are looked up by name globally; user classes are
 	// module-scoped bindings (resolved via the namespace), so a stale user class
 	// from a prior run in the process-global registry can never be matched here.
@@ -1243,6 +1247,16 @@ void Lowerer::compile_call(CallExpression *c, int dest)
 			construct(imp->second, nullptr, c, dest);
 			return;
 		}
+		// A class of an earlier chunk, unless a local variable of the same name hides it.
+		if (int slot = session_class_slot(v->name); slot >= 0)
+		{
+			NameRef nr = resolve(v->name);
+			if (nr.kind == NameKind::Module && nr.index == slot)
+			{
+				construct(slot, nullptr, c, dest);
+				return;
+			}
+		}
 	}
 	// Qualified construction `M.C(args)`: same, against C's slot in M's namespace.
 	if (auto *fa = c->callee->as<FieldAccess>())
@@ -1610,6 +1624,8 @@ void Lowerer::assign_plain(Ast *target, Ast *value)
 		case NameKind::Module:
 		{
 			check_not_const(nr.is_const, v->name, target);
+			if (nr.index == module_lookup(v->name))
+				m_ns.classes.erase(v->name.id); // the name no longer stands for a class in later chunks
 			int save = fs->free_reg;
 			int t = reg_alloc(target);
 			expr_to(value, t);
@@ -2720,6 +2736,12 @@ TypeRef Lowerer::type_ref(Ast *type_node)
 			t.value = static_cast<uint32_t>(it->second);
 			return t;
 		}
+		if (int slot = session_class_slot(v->name); slot >= 0)
+		{
+			t.kind = TypeRef::ModuleSlot;
+			t.value = static_cast<uint32_t>(slot);
+			return t;
+		}
 		error(type_node, "[Type error] unknown type '" + std::string(symbol_name(v->name)) + "'");
 	}
 	// Qualified `M.C` (design §11): resolve C to its session-global slot in M's namespace.
@@ -3305,12 +3327,19 @@ void Lowerer::compile_module(Ast *module_ast, CompiledModule &out)
 				continue;
 			}
 			module_define(d->name);
+			m_ns.classes.erase(d->name.id); // it may replace a class of an earlier chunk
 			mark_module_const(d, false);
 			if (d->modifier == DeclModifier::None) // public var/const: visible as M.name
 				m_ns.exported.insert(d->name.id);
 		}
 		else if (auto *f = s->as<FunctionDefinition>(); f && !f->is_anonymous())
 		{
+			// A function that replaces a class of an earlier chunk: the class's binding would hide a generic.
+			if (m_ns.classes.erase(f->name.id))
+			{
+				m_ns.name_to_slot.erase(f->name.id);
+				m_ns.exported.erase(f->name.id);
+			}
 			if (f->modifier == DeclModifier::Local)
 				module_define(f->name);
 			else
@@ -3324,6 +3353,7 @@ void Lowerer::compile_module(Ast *module_ast, CompiledModule &out)
 		else if (auto *cl = s->as<ClassDeclaration>())
 		{
 			module_define(cl->name); // the class object lives in a module binding
+			m_ns.classes.insert(cl->name.id);
 			if (cl->modifier == DeclModifier::None) // public class: visible as M.Name
 			{
 				m_ns.exported.insert(cl->name.id);
@@ -3402,8 +3432,20 @@ void Lowerer::compile_module(Ast *module_ast, CompiledModule &out)
 
 void compile_module(Ast *module_ast, ModuleNamespace &ns, CompiledModule &out, CompileEnv *env)
 {
-	Lowerer lw(ns, env);
-	lw.compile_module(module_ast, out);
+	// A chunk that does not compile never runs: forget the names it declared, so that later chunks of the session do
+	// not find a class that was never registered. The slots it reserved stay unused.
+	ModuleNamespace before = ns;
+	try
+	{
+		Lowerer lw(ns, env);
+		lw.compile_module(module_ast, out);
+	}
+	catch (...)
+	{
+		before.num_slots = ns.num_slots;
+		ns = std::move(before);
+		throw;
+	}
 }
 
 void compile_module(Ast *module_ast, CompiledModule &out)
