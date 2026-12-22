@@ -144,7 +144,9 @@ function check_negbin(label as String, formula as String, data as Object)
         check("negbin " & label & " beta[" & j & "]", b[j], bm[j], 0.0, 0.001 * abs(bm[j]))
     end
     check("negbin " & label & " log-likelihood", m.loglik, reference["loglik"], 0.0, 0.001)
-    if m.converged and m.warning == "" then
+    # No warning but the one about the offset (see below).
+    var offset_only = find(m.warning, "The offset '") == 1 and find(m.warning, "\n") == 0
+    if m.converged and (m.warning == "" or offset_only) then
         record_pass()
     else
         record_fail("negbin " & label & ": not converged, or a warning: " & m.warning)
@@ -154,6 +156,71 @@ check_negbin("durations_log", "n ~ sex + age + offset(logdur)", durations)
 check_negbin("durations_ms", "n ~ sex + age + offset(dur)", durations)
 check_negbin("offset10", "y_nb ~ duration + offset(offset10)", d)
 check_negbin("offset10_speaker", "y_nb ~ duration + (1 | speaker) + offset(offset10)", d)
+
+# ── The warning about the offset ─────────────────────────────────────
+#
+# On a log or logit link, an offset that spans more than 20 units has a warning,
+# in every engine, before the others.
+function expect_offset_warning(label as String, m as Object, present as Boolean)
+    var position = find(m.warning, "The offset '")
+    if (present and position == 1) or (not present and position == 0) then
+        record_pass()
+    else
+        record_fail(label & ": warning [" & m.warning & "]")
+    end
+end
+
+var OFF_LOG = "The offset 'dur' spans 79.8 units on the scale of the link (log), so that the expected counts differ between observations by a factor of up to 10^35 before any predictor is considered."
+var plain = fit("n ~ sex + age + offset(dur)", durations, "poisson")
+expect_offset_warning("glm", plain, true)
+expect_warning("glm", plain, OFF_LOG, true)
+expect_offset_warning("Bayesian glm", fit("n ~ sex + age + offset(dur)", durations, "poisson", Prior()), true)
+expect_offset_warning("negbin", fit("n ~ sex + age + offset(dur)", durations, "negbin"), true)
+expect_offset_warning("Bayesian negbin", fit("n ~ sex + age + offset(dur)", durations, "negbin", Prior()), true)
+expect_offset_warning("gam", fit("n ~ s(age, k=8) + offset(dur)", durations, "poisson"), true)
+# With another warning (the mixture much wider than the posterior): the offset first.
+var both = fit("n ~ s(age, k=8) + offset(dur)", durations, "negbin", Prior())
+expect_offset_warning("Bayesian gam", both, true)
+expect_warning("Bayesian gam", both, TOO_WIDE, true)
+expect_offset_warning("glmm", fit("y_count ~ duration + (1 | speaker) + offset(offset10)", d, "poisson"), true)
+expect_offset_warning("Bayesian glmm", fit("y_count ~ duration + (1 | speaker) + offset(offset10)", d, "poisson", Prior()), true)
+var odds = fit("y_bin ~ duration + (1 | speaker) + offset(offset10)", d, "binomial")
+expect_offset_warning("binomial glmm", odds, true)
+expect_warning("binomial glmm", odds, "units on the scale of the link (logit), so that the odds of the expected response differ", true)
+expect_offset_warning("beta", fit("y ~ 1 + offset(wide)", small, "beta"), true)
+
+# The logarithm of the duration, and an identity link: no warning.
+expect_offset_warning("glm, log", fit("n ~ sex + age + offset(logdur)", durations, "poisson"), false)
+expect_offset_warning("Bayesian glm, log", fit("n ~ sex + age + offset(logdur)", durations, "poisson", Prior()), false)
+expect_offset_warning("gam, log", fit("n ~ s(age, k=8) + offset(logdur)", durations, "poisson"), false)
+expect_offset_warning("gaussian", fit("n ~ sex + age + offset(dur)", durations), false)
+expect_offset_warning("student", fit("n ~ sex + age + offset(dur)", durations, "student"), false)
+
+# On both sides of the threshold: offsets from 0 to 19.9 and to 20.1. The span is
+# that of the rows of the fit: the response is missing where "gap" is 1000.
+var below = []
+var above = []
+var gap = []
+var partial = []
+var n_counts = get_column(durations, "n")
+for i = 1 to durations.nrow do
+    append(below, "{19.9 * (i - 1) / (durations.nrow - 1)}")
+    append(above, "{20.1 * (i - 1) / (durations.nrow - 1)}")
+    if i == 1 then
+        append(gap, "1000")
+        append(partial, "")
+    else
+        append(gap, "1")
+        append(partial, "{n_counts[i]}")
+    end
+end
+add_column(durations, below, "below")
+add_column(durations, above, "above")
+add_column(durations, gap, "gap")
+add_column(durations, partial, "partial")
+expect_offset_warning("span 19.9", fit("n ~ age + offset(below)", durations, "poisson"), false)
+expect_offset_warning("span 20.1", fit("n ~ age + offset(above)", durations, "poisson"), true)
+expect_offset_warning("row left out", fit("partial ~ age + offset(gap)", durations, "poisson"), false)
 
 # ── Too few draws that count ─────────────────────────────────────────
 var wide = Prior()

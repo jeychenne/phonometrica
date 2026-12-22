@@ -1879,20 +1879,80 @@ FitNoticeScope::~FitNoticeScope()
 	fit_notice_hook = std::move(m_previous);
 }
 
-// Run a fit of the mixed-model engine. When it cannot be made and the model has an
-// offset that spans more than 10 units on a log or logit scale (a factor of
-// 20 000), its message, which looks for the cause in the random effects or the
-// priors, comes after one about the offset.
-template <class Fit>
-static Model with_offset_hint(const Formula &formula, const String &family, const Array<double> &off, Fit &&run)
+// Units that an offset spans over the rows of the fit, on the log or logit scale
+// of the link. 0 without an offset, and for the families with an identity link
+// (Gaussian, Student t), whose offset is in the units of the response.
+static double offset_link_span(const String &family, const Array<double> &off)
 {
+	if (off.empty() || family == "gaussian" || family == "student") return 0.0;
 	double lo = std::numeric_limits<double>::infinity(), hi = -lo;
 	for (intptr_t i = 0; i < off.size(); i++)
 	{
 		lo = std::min(lo, off[i]);
 		hi = std::max(hi, off[i]);
 	}
-	if (!(hi - lo > 10.0) || family == "gaussian" || family == "student") return run();
+	return hi - lo;
+}
+
+// An offset that spans more than this carries a warning, whatever the engine: it
+// is most likely not on the scale of the link. The logarithms of legitimate
+// exposures can span more than 10 units (populations from 100 to 10 million:
+// 11.5), but 20 units are a factor of 5e8 between two exposures, while a
+// duration in ms whose logarithm was not taken spans tens or hundreds.
+constexpr double OFFSET_SPAN_WARNING = 20.0;
+
+// The same for a fit that has failed (with_offset_hint). It can be lower: the
+// sentence only points to a possible cause of an error, and no valid fit gets it.
+constexpr double OFFSET_SPAN_HINT = 10.0;
+
+static bool is_logit_family(const String &family);
+
+// The start of the warning, by which fit() finds it again.
+static const char *const OFFSET_WARNING_START = "The offset '";
+
+static void add_offset_warning(Model &model, const Formula &formula, const String &family, const Array<double> &off)
+{
+	const double span = offset_link_span(family, off);
+	if (!(span > OFFSET_SPAN_WARNING)) return;
+	const bool logit = is_logit_family(family);
+	String msg(OFFSET_WARNING_START);
+	msg.append(formula.offset);
+	msg.append(String::format(
+		"' spans %.3g units on the scale of the link (%s), so that %s differ between observations by a factor of up to "
+		"10^%.0f before any predictor is considered. Check that it is on this scale%s",
+		span, logit ? "logit" : "log", logit ? "the odds of the expected response" : "the expected counts", span / M_LN10,
+		logit ? ", and not in the units of a measurement such as a duration."
+		      : ": the logarithm of a duration or of a number of words, for example, and not the value itself."));
+	if (!model.fit_warning.empty())
+		msg.append(String("\n") + model.fit_warning);
+	else if (!model.converged)
+		// The report and the post hoc functions only say it when there is no warning.
+		msg.append("\nThe fit did not converge: the estimates may be unreliable.");
+	model.fit_warning = std::move(msg);
+}
+
+// Put the warning about the offset before the others again, once the posterior of
+// a Bayesian fit has added its own (bayesian_adjust can put one first): it
+// names the likely cause of the others.
+static void offset_warning_first(Model &model)
+{
+	const std::string w = str_of(model.fit_warning);
+	const size_t start = w.find(std::string("\n") + OFFSET_WARNING_START);
+	if (start == std::string::npos) return;
+	const size_t end = std::min(w.find('\n', start + 1), w.size());
+	const std::string moved = w.substr(start + 1, end - start - 1) + "\n" + w.substr(0, start) + w.substr(end);
+	model.fit_warning = String(moved.data(), (intptr_t) moved.size());
+}
+
+// Run a fit of the mixed-model engine. When it cannot be made and the model has
+// an offset that spans more than OFFSET_SPAN_HINT units, its message, which looks
+// for the cause in the random effects or the priors, comes after one about the
+// offset.
+template <class Fit>
+static Model with_offset_hint(const Formula &formula, const String &family, const Array<double> &off, Fit &&run)
+{
+	const double span = offset_link_span(family, off);
+	if (!(span > OFFSET_SPAN_HINT)) return run();
 	try
 	{
 		return run();
@@ -1902,7 +1962,7 @@ static Model with_offset_hint(const Formula &formula, const String &family, cons
 		const std::string msg = e.what();
 		if (msg.find("The model could not be fitted") != 0 && msg.find("Bayesian integration over the hyperparameters failed") != 0)
 			throw;
-		throw error("%", String((std::string("The offset '") + formula.offset.data() + "' spans " + String::format("%.3g", hi - lo).data()
+		throw error("%", String((std::string("The offset '") + formula.offset.data() + "' spans " + String::format("%.3g", span).data()
 		                         + " units on the scale of the link, which may be the cause of this error: check that it is on that scale "
 		                         "(the logarithm of a duration, for example, not the duration itself). " + msg).c_str()));
 	}
@@ -3865,6 +3925,9 @@ static Model fit_impl(const DataTable &data, const Formula &formula_in, const St
 	model.source_rows = rows;
 	model.source_row_count = data.row_count();
 
+	// Last, so that it comes before the warnings of the engines.
+	add_offset_warning(model, formula, family, off);
+
 	return model;
 }
 
@@ -4658,6 +4721,7 @@ Model fit(const DataTable &data, const Formula &formula, const String &family,
 	// Post-fit diagnostic: flag suspected prior-scale mismatch for identity-link fits.
 	check_prior_scale_mismatch(model, data, formula, family);
 
+	offset_warning_first(model);
 
 	return model;
 }
