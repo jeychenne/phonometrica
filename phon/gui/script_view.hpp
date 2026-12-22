@@ -40,7 +40,6 @@ namespace phonometrica {
 class ScriptEditor;
 class ScriptOutline;
 class SearchBar;
-class Console;
 
 class ScriptView : public View
 {
@@ -48,7 +47,7 @@ class ScriptView : public View
 
 public:
 
-	ScriptView(Runtime &rt, Console *console, const Handle<Script> &script, QWidget *parent = nullptr);
+	ScriptView(Runtime &rt, const Handle<Script> &script, QWidget *parent = nullptr);
 
 	~ScriptView() override;
 
@@ -112,6 +111,9 @@ signals:
 	// The number of errors was clicked in the status strip: show their list.
 	void problemsRequested();
 
+	// The script that was run has errors that prevent it from starting (see ScriptEditor::showStartErrors).
+	void startFailed();
+
 protected:
 
 	bool eventFilter(QObject *obj, QEvent *event) override;
@@ -162,7 +164,6 @@ private:
 	void clearFinishedStatus();
 
 	Runtime &m_runtime;
-	Console *m_console;
 	Handle<Script> m_script;
 	ContextProvider m_context_provider;
 

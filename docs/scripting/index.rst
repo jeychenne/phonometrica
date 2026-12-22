@@ -30,12 +30,14 @@ While a script is running, **Run** is replaced with **Stop**; you can also press
 Errors
 ~~~~~~
 
-If an error occurs while a script is running, its line is highlighted. Hover over this line to display the message, which is also in the console with the list of the functions that were being executed. Click a line of this list to go to
+If an error occurs while a script is running, its line is highlighted. Hover over this line to display the message, which is also in the tab **Output**, after the text printed by the script, with the list of the functions that were being executed. Click a line of this list to go to
 the corresponding line of the script.
 
 Many errors are found before you run the script, as you write it: missing parentheses, unknown names, values assigned to variables that were not declared, etc. They are underlined, and the number of their line is displayed in red. While you are typing a line, new errors are only displayed after a short pause, or when you move to another line. Hover over the underlined text to display the message.
 
 The status bar of the editor displays the number of errors. Click it to open the tab **Problems** of the **Utilities** panel, which lists them; click an error in the list to go to it. You can also press ``F8`` to go to the next error, and ``Shift+F8`` to go to the previous one.
+
+These errors prevent a script from starting. If you run the script before correcting them, the tab **Problems** is displayed and nothing is executed. If the error is in a module that the script imports, a link in the list opens this module.
 
 When a name is unknown, the editor looks for a similar one, for example ``print`` if you wrote ``pritn``. To accept the suggestion, press ``Ctrl+.`` on the line of the error, click the link in the tab **Problems**, or right-click the underlined text. If you assign a value to a variable that was not declared, the same commands can add the missing ``var``.
 

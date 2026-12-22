@@ -39,6 +39,9 @@ struct ScriptProblem
 	QString suggestion; // the known name closest to `name`, or an empty string
 	bool undeclared = false; // `name` is assigned but never declared
 
+	QString module_file; // for an import, the file that does not compile
+	int module_line = 0; // from 1
+
 	bool operator==(const ScriptProblem &) const = default;
 
 	QString text() const { return category + QStringLiteral(": ") + message; }

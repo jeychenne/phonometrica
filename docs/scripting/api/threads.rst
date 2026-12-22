@@ -23,7 +23,7 @@ The keyword ``spawn`` starts the call of a function in a separate *thread*, and 
 
 ``spawn`` must be followed by the call of a public function of the script, without options. The rules of :func:`parallel_map` apply to the values that the function receives and to the variables of the script that it uses: each thread works on its own copy, and objects that cannot be copied, such as sounds and annotations, are not available.
 
-If you do not need the result, ``spawn`` can be used alone, as in ``spawn add_up([1, 2, 3])``. The texts that a thread displays with ``print`` appear in the same place as those of the script. An error that is not caught in a thread ends this thread only: it is raised in the script by :func:`wait`, or displayed in the console if the script does not wait for the thread. A thread can continue after the end of the script; Phonometrica then waits for it before it closes.
+If you do not need the result, ``spawn`` can be used alone, as in ``spawn add_up([1, 2, 3])``. The texts that a thread displays with ``print`` appear in the same place as those of the script. An error that is not caught in a thread ends this thread only: it is raised in the script by :func:`wait`, or displayed if the script does not wait for the thread, in the same place as the texts while the script is running, and in the console after its end. A thread can continue after the end of the script; Phonometrica then waits for it before it closes.
 
 .. function:: wait(thread as Thread)
 

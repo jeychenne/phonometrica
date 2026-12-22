@@ -33,6 +33,8 @@ struct CompileDiagnostic
 	SyntaxError error;
 	std::string suggestion;       // for an unknown name: the closest name that is known, or an empty string
 	bool undeclared = false;      // an assignment to a name that was never declared: `var` is probably missing
+	std::string module_file;      // for an import, the file that does not compile, and its line
+	intptr_t module_line = 0;
 };
 
 // A module's persistent namespace: the name->slot map plus the slot count (design

@@ -57,6 +57,8 @@ private:
 // Runtime calls it on construction.
 void init_runtime();
 
+class SyntaxError;
+
 // An error found by Runtime::check.
 struct ScriptDiagnostic
 {
@@ -67,7 +69,12 @@ struct ScriptDiagnostic
 	std::string message;     // the reason, without the category
 	std::string suggestion;  // for an unknown name: the closest known name, if there is one
 	bool undeclared = false; // an assignment to a name that was never declared: `var` before it is a correction
+	std::string module_file; // for an import, the file that does not compile (which may be imported by the module)
+	intptr_t module_line = 0;
 };
+
+// The place and the text of an error raised by a run, as Runtime::check would give them.
+ScriptDiagnostic make_diagnostic(const SyntaxError &e);
 
 class Runtime final
 {

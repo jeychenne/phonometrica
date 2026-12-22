@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <QApplication>
 #include <QClipboard>
+#include <QFileInfo>
 #include <QHeaderView>
 #include <QLabel>
 #include <QMenu>
@@ -44,8 +45,7 @@ ProblemsPanel::ProblemsPanel(QWidget *parent) :
 	QWidget(parent)
 {
 	auto *layout = new QVBoxLayout(this);
-	// The same margin as the console: the title bar of the dock covers the first pixels of its content.
-	layout->setContentsMargins(0, 10, 0, 4);
+	layout->setContentsMargins(0, 4, 0, 4);
 	layout->setSpacing(0);
 
 	m_list = new QTreeWidget(this);
@@ -125,14 +125,21 @@ void ProblemsPanel::refresh()
 		const auto corrections = ScriptEditor::corrections(p);
 		for (int k = 0; k < corrections.size(); k++)
 			links << QStringLiteral("<a href=\"%1\" style=\"text-decoration: none\">%2</a>").arg(k).arg(corrections[k].label.toHtmlEscaped());
+		if (!p.module_file.isEmpty())
+			links << QStringLiteral("<a href=\"module\" style=\"text-decoration: none\">%1</a>")
+			             .arg(tr("Open %1").arg(moduleName(p)).toHtmlEscaped());
 		if (!links.isEmpty())
 		{
 			auto *label = new QLabel(links.join(QStringLiteral("&nbsp;&nbsp;\u00B7&nbsp;&nbsp;")));
 			label->setTextFormat(Qt::RichText);
 			label->setContentsMargins(12, 0, 12, 0);
 			// Queued: the correction changes the list, and with it this label.
-			connect(label, &QLabel::linkActivated, this, [this, i](const QString &link) { applyCorrection(i, link.toInt()); },
-			        Qt::QueuedConnection);
+			connect(label, &QLabel::linkActivated, this, [this, i](const QString &link) {
+				if (link == QLatin1String("module"))
+					openModule(i);
+				else
+					applyCorrection(i, link.toInt());
+			}, Qt::QueuedConnection);
 			m_list->setItemWidget(row, CorrectionColumn, label);
 			width = std::max(width, label->sizeHint().width());
 		}
@@ -163,6 +170,20 @@ void ProblemsPanel::goTo(QTreeWidgetItem *row)
 		m_editor->goToProblem(ScriptProblem(m_editor->problems()[index]));
 }
 
+QString ProblemsPanel::moduleName(const ScriptProblem &problem)
+{
+	return QFileInfo(problem.module_file).fileName();
+}
+
+void ProblemsPanel::openModule(int problem)
+{
+	if (!m_editor || problem >= m_editor->problems().size())
+		return;
+	const ScriptProblem p = m_editor->problems()[problem];
+	if (!p.module_file.isEmpty())
+		emit locationActivated(p.module_file, p.module_line);
+}
+
 void ProblemsPanel::applyCorrection(int problem, int correction)
 {
 	if (!m_editor || problem >= m_editor->problems().size())
@@ -184,7 +205,9 @@ void ProblemsPanel::showMenu(const QPoint &pos)
 	const auto corrections = ScriptEditor::corrections(p);
 	for (int k = 0; k < corrections.size(); k++)
 		menu.addAction(corrections[k].label, this, [this, index, k]() { applyCorrection(index, k); });
-	if (!corrections.isEmpty())
+	if (!p.module_file.isEmpty())
+		menu.addAction(tr("Open %1").arg(moduleName(p)), this, [this, index]() { openModule(index); });
+	if (!menu.isEmpty())
 		menu.addSeparator();
 	menu.addAction(tr("Go to line %1").arg(p.line + 1), this, [this, p]() { if (m_editor) m_editor->goToProblem(p); });
 	menu.addAction(tr("Copy message"), this, [p]() { QApplication::clipboard()->setText(p.text()); });

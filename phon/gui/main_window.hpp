@@ -365,6 +365,10 @@ private:
 	void replaceAnnotationView(AnnotationView *old_view, const Handle<Annotation> &annot);
 
 	void openScript(const Handle<Script> &script);
+
+	// Show a line (1-based) of a script, opening the script if needed. `location` is its path, or the key of an unsaved
+	// script (ScriptView::runKey).
+	void showScriptLine(const QString &location, int line);
 	void openNote(const Handle<Note> &note);
 
 	void openDataset(Handle<Dataset> ds);

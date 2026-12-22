@@ -26,6 +26,7 @@
 
 #include <QWidget>
 #include <QPlainTextEdit>
+#include <phon/gui/trace_links.hpp>
 
 namespace phonometrica {
 
@@ -47,12 +48,21 @@ public:
 	// Append raw text (for scripting integration or freeform output).
 	void appendText(const QString &text);
 
+	// Append the error that ended a script, on a new line, and the functions that were being executed (see insertTrace).
+	void appendError(const QString &message, const std::vector<TraceEntry> &trace = {}, const QString &buffer_key = {},
+	                 const QString &buffer_label = {});
+
 	// Clear all output.
 	void clear();
 
 	// The panel's buttons (copy, save, clear), for the Utilities panel's tab strip, which shows them while the Output
 	// page is current. The panel has no toolbar of its own.
 	QWidget *headerTools() const { return m_header_tools; }
+
+signals:
+
+	// A line of a trace was clicked (see TraceLinks::activated).
+	void locationActivated(const QString &file, int line);
 
 private:
 

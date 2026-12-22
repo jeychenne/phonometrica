@@ -35,7 +35,7 @@ DockTitleBar::DockTitleBar(QDockWidget *dock, bool show_title) :
 	// Background and bottom border come from the stylesheet (QWidget#dockTitleBar).
 	setObjectName(QStringLiteral("dockTitleBar"));
 	setAttribute(Qt::WA_StyledBackground, true);
-	setFixedHeight(38);
+	setFixedHeight(HEIGHT);
 
 	m_layout->setContentsMargins(show_title ? 14 : 8, 0, 6, 0);
 	m_layout->setSpacing(2);
@@ -70,6 +70,16 @@ void DockTitleBar::addWidget(QWidget *widget, int stretch)
 void DockTitleBar::addStretch()
 {
 	m_layout->insertStretch(m_insert_pos++, 1);
+}
+
+QSize DockTitleBar::sizeHint() const
+{
+	return QSize(QWidget::sizeHint().width(), HEIGHT);
+}
+
+QSize DockTitleBar::minimumSizeHint() const
+{
+	return QSize(QWidget::minimumSizeHint().width(), HEIGHT);
 }
 
 } // namespace phonometrica

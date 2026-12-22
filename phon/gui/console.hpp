@@ -27,22 +27,13 @@
 #include <functional>
 #include <vector>
 #include <QPlainTextEdit>
+#include <phon/gui/trace_links.hpp>
 #include <phon/error.hpp>
 #include <phon/runtime.hpp>
 
 namespace phonometrica {
 
 class Runtime;
-
-// One frame of a call-stack trace displayed under an error message. Populated from
-// RuntimeError::frames — the engine copies the script-side Error value's `frames`
-// field onto the exception at the do_string boundary (innermost frame first).
-struct TraceEntry
-{
-	std::string file;    // empty for in-memory chunks
-	intptr_t    line = 0;
-	std::string routine; // "<chunk>" for top-level code
-};
 
 class Console : public QPlainTextEdit
 {
@@ -56,15 +47,8 @@ public:
 	// Append an error message (displayed in red).
 	void showError(const QString &msg);
 
-	// Append a call-stack trace under an error message. Each entry is rendered
-	// on its own indented line in muted red as "  at <file>:<line> in <func>".
-	// Entries are displayed innermost-first (the throw site is the topmost
-	// line of the trace block); empty traces produce no output. Intended to be
+	// Append a call-stack trace under an error message (see insertTrace); empty traces produce no output. Intended to be
 	// called between `showError(e.what())` and `addPrompt()`.
-	//
-	// Each row is a link to its line (see locationActivated). Frames of an in-memory chunk (empty file) are only linked
-	// when `buffer_key` is given: a script view passes the key of its unsaved text, and `buffer_label` (its name) is
-	// shown instead of "<inline>". Code typed in the console has no key, and its rows are plain text.
 	void showTrace(const std::vector<TraceEntry> &trace, const QString &buffer_key = {},
 	               const QString &buffer_label = {});
 
@@ -112,7 +96,6 @@ protected:
 	void contextMenuEvent(QContextMenuEvent *e) override;
 	void mousePressEvent(QMouseEvent *e) override;
 	void mouseReleaseEvent(QMouseEvent *e) override;
-	void mouseMoveEvent(QMouseEvent *e) override;
 
 	// Pasted or dropped text always goes into the input, after the prompt.
 	void insertFromMimeData(const QMimeData *source) override;
@@ -141,10 +124,6 @@ private:
 	void keepCursorInInput();
 
 	bool m_mouse_down = false;
-
-	// The trace link under the mouse when the button was pressed: a click (press and release on the same link, with
-	// no text selected) activates it.
-	QString m_pressed_link;
 
 	// Append text at the end (used by the print callback).
 	void appendOutput(const QString &text);

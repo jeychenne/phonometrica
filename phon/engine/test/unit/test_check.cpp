@@ -268,6 +268,9 @@ TEST_CASE("check: imported modules")
 	CHECK_EQ(check("import chkmissing\nprint(whatever)\nvar x = )\n"), "1 module 'chkmissing' not found; 3 expected an expression, but got ')'");
 	CHECK_EQ(check("import chkbad\nprint(whatever)\n"),
 	         "1 module 'chkbad' does not compile. Line 2: expected an expression, but got ')'");
+	auto broken = rt.check(str("import chkbad\n"), path);
+	CHECK(broken.size() == 1 && broken[0].module_line == 2 && fs::path(broken[0].module_file).filename() == "chkbad.phon");
+	CHECK(rt.check(str("import chkmissing\n"), path).at(0).module_file.empty());
 	CHECK_EQ(check("import chkmod fr Box\nprint(Box())\n").substr(0, 2), "1 ");
 	CHECK_EQ(rt.check(str("import chkmod fr Box\nprint(Box())\n"), path).size(), size_t(1));
 	std::error_code ec;

@@ -25,6 +25,7 @@
 #define PHONOMETRICA_SCRIPT_EDITOR_HPP
 
 #include <functional>
+#include <optional>
 #include <vector>
 #include <Qsci/qsciscintilla.h>
 #include <phon/engine/language/token_scan.hpp>
@@ -81,8 +82,13 @@ public:
 	// Correct the error at the caret, or the first one that can be on its line, with a menu if there are several ways.
 	void correctAtCaret();
 
-	// Underline an error found by a run (the line is 1-based). The errors shown by the live check already include it.
-	void underlineRunError(int line, int column, int length);
+	// The script could not start because of `error`. Show all its errors, even if they are not checked as the user types:
+	// in that case, they stay until the text is modified or the script is run again. The check may not find this one, if
+	// only a part of the script was run. Returns false if the error has no place in the list: it is in another file, and
+	// no import of this script accounts for it.
+	bool showStartErrors(const ScriptDiagnostic &error);
+
+	void clearStartErrors();
 
 	// Mark the line (1-based) where a run failed and move the caret to it: its number is drawn in the error colour
 	// and the line is tinted. The mark follows the line as the text is edited, and `message` is its tooltip. It stays
@@ -258,6 +264,8 @@ private:
 	void updateCompletion();
 	void updateProblems();
 
+	ScriptProblem makeProblem(const ScriptDiagnostic &d) const;
+
 	// Show the errors that were found, those that have just appeared included if `all` is true.
 	void showProblems(bool all);
 
@@ -320,6 +328,8 @@ private:
 	QStringList m_user_names;
 
 	Checker m_checker;
+	bool m_start_check = false;            // see showStartErrors()
+	std::optional<ScriptProblem> m_start_error; // that of the last run, if the check does not find it
 	QVector<ScriptProblem> m_found;    // the errors of the text when it was last checked
 	QVector<ScriptProblem> m_problems; // those that are shown
 	int m_typed_line = -1;             // the line that is being typed: new errors are not shown yet

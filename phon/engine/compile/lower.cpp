@@ -248,7 +248,7 @@ private:
 			error(node, msg);
 		if (wanted != Wanted::Nothing && m_env->names_lost)
 			return;
-		CompileDiagnostic d{make_error(node, msg), std::string(), undeclared};
+		CompileDiagnostic d{make_error(node, msg), std::string(), undeclared, std::string(), 0};
 		if (wanted != Wanted::Nothing)
 			d.suggestion = suggest(unknown, wanted);
 		m_errors->push_back(std::move(d));
@@ -279,7 +279,9 @@ private:
 		}
 		catch (const SyntaxError &e)
 		{
-			m_errors->push_back(CompileDiagnostic{e, std::string(), false});
+			m_errors->push_back(CompileDiagnostic{e, std::string(), false, std::move(m_module_file), m_module_line});
+			m_module_file.clear();
+			m_module_line = 0;
 			fs = state;
 			fs->free_reg = free_reg;
 			while (fs->locals.size() > locals) fs->locals.pop_back();
@@ -744,6 +746,8 @@ private:
 	CompileEnv *m_env;     // import loader + slot allocator (null: imports forbidden)
 	bool m_debug;          // whether `debug` statements are lowered in this chunk
 	std::vector<CompileDiagnostic> *m_errors; // see CompileEnv::errors
+	std::string m_module_file;                // see CompileDiagnostic: set just before the error is raised
+	intptr_t m_module_line = 0;
 	// Import alias -> the module it names, so `M.x` resolves to a GET_MODULE of x's
 	// session-global slot in M's namespace (design §11). Keyed by the bound name (the
 	// `as` alias if given, else the module name).
@@ -3581,6 +3585,8 @@ void Lowerer::import_clause(ImportStatement *s, const ImportClause &clause)
 			std::string why = e.what();
 			if (auto nl = why.rfind('\n'); nl != std::string::npos)
 				why.erase(0, nl + 1);
+			m_module_file = e.file;
+			m_module_line = e.line;
 			error(s, "[Import error] module '" + std::string(symbol_name(clause.module)) +
 			             "' does not compile. Line " + std::to_string(e.line) + ": " + why);
 		}

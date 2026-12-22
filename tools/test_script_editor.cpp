@@ -35,6 +35,11 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMouseEvent>
+#include <QFile>
+#include <QFileInfo>
+#include <QPlainTextEdit>
+#include <QTemporaryDir>
+#include <QTextCursor>
 #include <QToolButton>
 #include <QTreeWidget>
 #include <phon/runtime.hpp>
@@ -42,6 +47,7 @@
 #include <phon/application/script.hpp>
 #include <phon/application/settings.hpp>
 #include <phon/gui/inspector_panel.hpp>
+#include <phon/gui/output_panel.hpp>
 #include <phon/gui/phon_lexer.hpp>
 #include <phon/gui/problems_panel.hpp>
 #include <phon/gui/script_editor.hpp>
@@ -299,7 +305,8 @@ static void test_problems(ScriptView *view, ScriptEditor &e, ProblemsPanel *pane
 	auto *label = view->findChild<QLabel *>("scriptProblems");
 	auto *list = panel->findChild<QTreeWidget *>("problemsList");
 	int count = -1;
-	QObject::connect(panel, &ProblemsPanel::countChanged, panel, [&count](int n) { count = n; });
+	QObject scope; // the connections end with this function
+	QObject::connect(panel, &ProblemsPanel::countChanged, &scope, [&count](int n) { count = n; });
 	auto caret = [&e]() {
 		int line, index;
 		e.getCursorPosition(&line, &index);
@@ -418,6 +425,127 @@ static void test_problems(ScriptView *view, ScriptEditor &e, ProblemsPanel *pane
 	wait_ms(1300);
 }
 
+// Click the row of a trace that contains `text`.
+static void click_text(QPlainTextEdit *output, const QString &text)
+{
+	QTextCursor cursor = output->document()->find(text);
+	output->setTextCursor(QTextCursor(output->document()));
+	cursor.setPosition(cursor.selectionStart() + 1);
+	QPointF pos = output->cursorRect(cursor).center() + QPointF(2, 0);
+	auto global = output->viewport()->mapToGlobal(pos);
+	QMouseEvent down(QEvent::MouseButtonPress, pos, global, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+	QMouseEvent up(QEvent::MouseButtonRelease, pos, global, Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+	QApplication::sendEvent(output->viewport(), &down);
+	QApplication::sendEvent(output->viewport(), &up);
+	QApplication::processEvents();
+}
+
+// The errors of a run: those that prevent it from starting are in the list of problems, the others in the output.
+static void test_run_errors(ScriptView *view, ScriptEditor &e, ProblemsPanel *panel, Runtime &rt, const Handle<Script> &script)
+{
+	OutputPanel output;
+	output.resize(700, 300);
+	output.show();
+	auto *text = output.findChild<QPlainTextEdit *>("outputText");
+	int failed = 0;
+	QObject::connect(view, &ScriptView::startFailed, &output, [&failed]() { failed++; });
+	QStringList places;
+	auto note = [&places](const QString &file, int line) { places << QFileInfo(file).fileName() + ':' + QString::number(line); };
+	QObject::connect(&output, &OutputPanel::locationActivated, &output, note);
+	QObject::connect(panel, &ProblemsPanel::locationActivated, &output, note);
+
+	// During the run.
+	e.setText("function half(x)\n\treturn x / no_such_field.z\nend\nvar no_such_field = null\nprint(\"before\")\nhalf(1)\n");
+	view->execute();
+	QString shown = text->toPlainText();
+	check(shown.startsWith("before\n["), "run: the error comes after the printed text, on a new line");
+	check(shown.count("  at ") == 2 && shown.contains(":2 in half"), "run: list of the functions");
+	if (!shown.contains(":2 in half"))
+		std::printf("%s\n", qPrintable(shown));
+	check(failed == 0 && e.problems().isEmpty(), "run: it is not a problem of the text");
+	click_text(text, "in half");
+	check(places.size() == 1 && places[0].endsWith(":2"), "run: click in the list of functions");
+	places.clear();
+	e.setText("print(\"after\")\n");
+	view->execute();
+	auto end = text->textCursor();
+	end.movePosition(QTextCursor::End);
+	end.movePosition(QTextCursor::Left);
+	check(text->toPlainText().trimmed().endsWith("after") && end.charFormat().foreground() == QTextCharFormat().foreground(),
+	      "run: the text that follows is not in red");
+
+	// Before the run.
+	output.clear();
+	e.setText("print(1)\npritn(2)\nvar x = )\n");
+	view->execute();
+	check(text->toPlainText().isEmpty() && failed == 1, "start: nothing in the output");
+	check_text(problems(e), "2:pritn/print 3:)", "start: the errors are listed at once");
+
+	// A part of the script, which needs a name that is declared outside it.
+	e.setText("var apples = 3\n\nprint(apples)\n");
+	wait_ms(300);
+	e.setSelection(2, 0, 2, 13);
+	view->execute();
+	check_text(problems(e), "3:apples", "start: an error that is only that of the selection");
+	wait_ms(400);
+	check_text(problems(e), "3:apples", "start: it stays after the next check");
+	e.insertAt("\n", 0, 0);
+	wait_ms(400);
+	check_text(problems(e), "", "start: until the text is modified");
+
+	// Errors are not checked as the user types.
+	e.activateErrorChecking(false);
+	e.setText("pritn(1)\nvar x = )\n");
+	wait_ms(300);
+	check_text(problems(e), "", "start, no live check: nothing before the run");
+	view->execute();
+	wait_ms(300);
+	check_text(problems(e), "1:pritn/print 2:)", "start, no live check: errors listed by the run");
+	e.setText("print(1)\n");
+	check_text(problems(e), "", "start, no live check: until the text is modified");
+	e.activateErrorChecking(true);
+
+	// A module that does not compile.
+	QTemporaryDir dir;
+	auto write = [&dir](const char *name, const char *code) {
+		QFile file(dir.filePath(name));
+		if (file.open(QIODevice::WriteOnly))
+			file.write(code);
+	};
+	write("brokenmod.phon", "var a = 1\nvar b = )\n");
+	write("failingmod.phon", "var a = null\nprint(a.b)\n");
+	auto path = dir.filePath("main.phon").toUtf8();
+	script->set_path(String(path.constData(), path.size()), false);
+	output.clear();
+	failed = 0;
+	e.setText("var z = 1\nimport brokenmod\n");
+	view->execute();
+	check(failed == 1 && text->toPlainText().isEmpty() && e.problems().size() == 1 && e.problems()[0].line == 1,
+	      "module: listed once, at the line of the import");
+	check(QFileInfo(e.problems().value(0).module_file).fileName() == "brokenmod.phon" && e.problems()[0].module_line == 2,
+	      "module: place of the error");
+	auto *list = panel->findChild<QTreeWidget *>("problemsList");
+	auto *link = qobject_cast<QLabel *>(list->itemWidget(list->topLevelItem(0), 2));
+	check(link && link->text().contains("Open brokenmod.phon"), "module: link in the list");
+	if (link)
+		emit link->linkActivated("module");
+	QApplication::processEvents();
+	check_text(places.join(' '), "brokenmod.phon:2", "module: the link opens it");
+	places.clear();
+
+	e.setText("import failingmod\n");
+	view->execute();
+	check(text->toPlainText().contains("failingmod.phon:2") && failed == 1, "module: an error while it runs is in the output");
+	click_text(text, "failingmod.phon");
+	check_text(places.join(' '), "failingmod.phon:2", "module: click in the output");
+	script->set_path(String(), false);
+
+	check(!rt.output_hook() && !rt.error_output_hook(), "run: the runtime no longer writes to the panel");
+	e.clearRunError();
+	e.setText("");
+	wait_ms(400);
+}
+
 static const char *SAMPLE = R"(import stats
 
 ## Settings
@@ -479,7 +607,7 @@ int main(int argc, char **argv)
 	auto *layout = new QHBoxLayout(&window);
 	layout->setContentsMargins(0, 0, 0, 0);
 	auto script = Handle<Script>::make(Project::get()->scripts().get());
-	auto *view = new ScriptView(rt, nullptr, script, &window);
+	auto *view = new ScriptView(rt, script, &window);
 	InspectorPanel *panel = new InspectorPanel(new QWidget, &window);
 	panel->setFixedWidth(320);
 	layout->addWidget(view, 1);
@@ -519,6 +647,7 @@ int main(int argc, char **argv)
 	problem_list->show();
 	window.activateWindow();
 	test_problems(view, editor, problem_list, rt);
+	test_run_errors(view, editor, problem_list, rt, script);
 
 	// --- Shortcuts ---
 	for (auto *action : view->actions())

@@ -82,8 +82,13 @@ ScriptEditor::ScriptEditor(QWidget *parent) :
 	// Restart the debounce on every text change. The underlined parts move with the text in the meantime.
 	connect(this, &QsciScintilla::textChanged, this, [this]() {
 		m_parse_timer->start();
-		if (!m_error_checking_active)
-			clearIndicators(); // that of the last run
+		m_start_error.reset();
+		if (m_start_check)
+		{
+			m_start_check = false;
+			if (!m_error_checking_active)
+				updateProblems();
+		}
 		if (hasFocus())
 		{
 			int index;
@@ -390,35 +395,74 @@ void ScriptEditor::scheduleCheck()
 
 void ScriptEditor::updateProblems()
 {
-	// Nothing to remove, except the error of the last run, which stays until the text is modified.
-	if (!m_error_checking_active && m_problems.isEmpty())
-	{
-		m_found.clear();
-		return;
-	}
 	m_found.clear();
-	if (m_error_checking_active)
+	if (m_error_checking_active || m_start_check)
 	{
 		auto utf8 = text().toUtf8();
 		String source(utf8.constData(), intptr_t(utf8.size()));
-		auto toQString = [](const std::string &s) { return QString::fromUtf8(s.data(), (qsizetype) s.size()); };
 		for (auto &d : m_checker ? m_checker(source) : m_runtime->check(source))
+			m_found << makeProblem(d);
+		if (m_start_error)
 		{
-			ScriptProblem p;
-			p.line = std::max(0, int(d.line) - 1);
-			p.column = std::max(0, int(d.column));
-			p.length = int(d.length);
-			p.category = toQString(d.category);
-			p.message = toQString(d.message);
-			p.suggestion = toQString(d.suggestion);
-			p.undeclared = d.undeclared;
-			long from = SendScintilla(SCI_POSITIONFROMLINE, (unsigned long) p.line) + p.column;
-			if (from + p.length <= (long) utf8.size())
-				p.name = QString::fromUtf8(utf8.mid(from, p.length));
-			m_found << p;
+			auto next = std::find_if(m_found.begin(), m_found.end(), [this](const ScriptProblem &p) {
+				return p.line > m_start_error->line || (p.line == m_start_error->line && p.column > m_start_error->column);
+			});
+			m_found.insert(next, *m_start_error);
 		}
 	}
 	showProblems(m_typed_line < 0);
+}
+
+ScriptProblem ScriptEditor::makeProblem(const ScriptDiagnostic &d) const
+{
+	auto toQString = [](const std::string &s) { return QString::fromUtf8(s.data(), (qsizetype) s.size()); };
+	ScriptProblem p;
+	p.line = std::max(0, int(d.line) - 1);
+	p.column = std::max(0, int(d.column));
+	p.length = int(d.length);
+	p.category = toQString(d.category);
+	p.message = toQString(d.message);
+	p.suggestion = toQString(d.suggestion);
+	p.undeclared = d.undeclared;
+	p.module_file = toQString(d.module_file);
+	p.module_line = int(d.module_line);
+	auto text = documentText();
+	long from = SendScintilla(SCI_POSITIONFROMLINE, (unsigned long) p.line) + p.column;
+	if (from >= 0 && p.length > 0 && size_t(from + p.length) <= text.size())
+		p.name = QString::fromUtf8(text.data() + from, p.length);
+	return p;
+}
+
+bool ScriptEditor::showStartErrors(const ScriptDiagnostic &error)
+{
+	m_typed_line = -1;
+	m_typing_timer->stop();
+	m_start_check = true;
+	m_start_error.reset();
+	updateProblems();
+
+	const ScriptProblem problem = makeProblem(error);
+	const bool found = std::any_of(m_problems.begin(), m_problems.end(), [&problem](const ScriptProblem &p) {
+		if (problem.module_file.isEmpty())
+			return p.line == problem.line && p.column == problem.column;
+		return p.module_file == problem.module_file && p.module_line == problem.module_line;
+	});
+	if (found)
+		return true;
+	if (!problem.module_file.isEmpty() || error.line <= 0)
+		return false;
+	m_start_error = problem;
+	updateProblems();
+	return true;
+}
+
+void ScriptEditor::clearStartErrors()
+{
+	if (!m_start_check)
+		return;
+	m_start_check = false;
+	m_start_error.reset();
+	updateProblems();
 }
 
 void ScriptEditor::endTyping()
@@ -498,22 +542,6 @@ void ScriptEditor::underline(long from, long to)
 		return;
 	SendScintilla(SCI_SETINDICATORCURRENT, (unsigned long) ERROR_INDICATOR);
 	SendScintilla(SCI_INDICATORFILLRANGE, (unsigned long) from, to - from);
-}
-
-void ScriptEditor::underlineRunError(int line, int column, int length)
-{
-	if (m_error_checking_active)
-	{
-		endTyping();
-		return;
-	}
-	ScriptProblem p;
-	p.line = std::clamp(line - 1, 0, std::max(0, lines() - 1));
-	p.column = std::max(0, column);
-	p.length = length;
-	auto [from, to] = problemRange(p);
-	clearIndicators();
-	underline(from, to);
 }
 
 QString ScriptEditor::problemsAt(long pos) const
@@ -1192,6 +1220,8 @@ void ScriptEditor::activateErrorChecking(bool value)
 	m_error_checking_active = value;
 
 	m_typed_line = -1;
+	m_start_check = false;
+	m_start_error.reset();
 	if (m_runtime)
 		runBackgroundParse();
 	emit errorCheckingChanged(value);

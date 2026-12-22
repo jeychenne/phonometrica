@@ -45,7 +45,13 @@ public:
 
 	void addStretch();
 
+	// QDockWidget places its content below the height given by these hints, whatever the actual height of the bar.
+	QSize sizeHint() const override;
+	QSize minimumSizeHint() const override;
+
 private:
+
+	static constexpr int HEIGHT = 38;
 
 	QHBoxLayout *m_layout;
 

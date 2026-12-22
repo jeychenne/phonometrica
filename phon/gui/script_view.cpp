@@ -60,8 +60,8 @@
 
 namespace phonometrica {
 
-ScriptView::ScriptView(Runtime &rt, Console *console, const Handle<Script> &script, QWidget *parent) :
-	View(parent), m_runtime(rt), m_console(console), m_script(script)
+ScriptView::ScriptView(Runtime &rt, const Handle<Script> &script, QWidget *parent) :
+	View(parent), m_runtime(rt), m_script(script)
 {
 	setupUi();
 
@@ -481,6 +481,7 @@ void ScriptView::execute()
 	}
 
 	m_editor->clearRunError();
+	m_editor->clearStartErrors();
 	setRunStatus(RunStatus::Running);
 	m_run_timer.start();
 
@@ -523,24 +524,26 @@ void ScriptView::execute()
 		}
 	} run_guard(this, m_runtime, qobject_cast<QToolButton *>(m_toolbar->widgetForAction(m_run_action)));
 
-	// Redirect `print` output and the scripting `clear()` target to the
-	// OutputPanel while running a script. Console output (typed
-	// interactively) is unaffected because it goes through Console::runCode.
-	//
-	// Both callbacks are saved and restored together. A lightweight scope
-	// guard ensures restoration even if an unexpected exception escapes
-	// the catch blocks below — otherwise the runtime would be left with
-	// dangling lambdas capturing the OutputPanel pointer.
-	auto oldPrint = m_runtime.output_hook();
-	auto oldClear = m_runtime.clear_output_hook();
+	// While the script runs, the texts that it prints, the errors and the warnings go to the Output panel, and `clear()`
+	// empties it. The console, which has its own hooks, is only for the commands that are typed there. The hooks are
+	// restored whatever way the run ends, so that the runtime is not left with a pointer to the panel.
+	auto old_print = m_runtime.output_hook();
+	auto old_error = m_runtime.error_output_hook();
+	auto old_clear = m_runtime.clear_output_hook();
 
 	struct Restore
 	{
 		Runtime &rt;
-		decltype(oldPrint) &p;
-		decltype(oldClear) &c;
-		~Restore() { rt.set_output_hook(std::move(p)); rt.set_clear_output_hook(std::move(c)); }
-	} restore{ m_runtime, oldPrint, oldClear };
+		decltype(old_print) &print;
+		decltype(old_error) &error;
+		decltype(old_clear) &clear;
+		~Restore()
+		{
+			rt.set_output_hook(std::move(print));
+			rt.set_error_output_hook(std::move(error));
+			rt.set_clear_output_hook(std::move(clear));
+		}
+	} restore{ m_runtime, old_print, old_error, old_clear };
 
 	auto *output = OutputPanel::instance();
 	if (output)
@@ -548,6 +551,12 @@ void ScriptView::execute()
 		m_runtime.set_output_hook([output](std::string_view s) {
 			auto qs = QString::fromUtf8(s.data(), (int) s.size());
 			output->appendText(qs);
+		});
+		m_runtime.set_error_output_hook([output](std::string_view s) {
+			auto qs = QString::fromUtf8(s.data(), (int) s.size());
+			while (qs.endsWith(QLatin1Char('\n')))
+				qs.chop(1);
+			output->appendError(qs);
 		});
 		m_runtime.set_clear_output_hook([output] {
 			output->clear();
@@ -582,8 +591,8 @@ void ScriptView::execute()
 	{
 		// Pick the deepest frame whose file is this editor's buffer: the line to show in the editor. Frames of the
 		// buffer carry its saved path, or no file at all for an unsaved script; frames of imported modules carry
-		// their own path. If no frame is in this buffer, the error is in another file: the console's trace says
-		// where, and nothing is marked here rather than a random line of this script.
+		// their own path. If no frame is in this buffer, the error is in another file: the trace says where
+		// (in the Output panel), and nothing is marked here rather than a random line of this script.
 		std::vector<TraceEntry> trace;
 		trace.reserve(e.frames.size());
 		for (const auto &fr : e.frames) {
@@ -618,14 +627,12 @@ void ScriptView::execute()
 		// No line in this script: the error is in another file (an imported module).
 		setRunStatus(RunStatus::Failed, line > 0 ? line : -1, message);
 
-		if (m_console)
+		if (output)
 		{
-			QString name = traceName();
-			m_console->appendNewLine();
-			m_console->showError(QString("Error at line %1").arg(e.line));
-			m_console->showError(message);
-			m_console->showTrace(trace, runKey(), name);
-			m_console->addPrompt();
+			// Without a trace, the message alone would not say where the error is.
+			if (trace.empty() && e.line > 0)
+				trace.push_back({std::string(), e.line, std::string()});
+			output->appendError(message, trace, runKey(), traceName());
 		}
 	}
 	catch (SyntaxError &e)
@@ -642,35 +649,33 @@ void ScriptView::execute()
 		// What is wrong, without the header and the caret lines: the last line of the message.
 		QString reason = is_syntax ? message.section(QLatin1Char('\n'), -1).trimmed() : message;
 		if (line > 0)
-		{
 			m_editor->markRunError(line, reason);
-			// Underline the token, as the live error check does.
-			m_editor->underlineRunError(line, int(e.column), int(e.length));
-		}
 		setRunStatus(is_syntax ? RunStatus::SyntaxFailed : RunStatus::Failed, here ? line : -1, reason);
 
-		if (m_console)
+		// The script did not start: this error is one of those that the user can see and correct in the Problems page.
+		auto error = make_diagnostic(e);
+		if (!here)
 		{
-			// The file and line as a link, like a frame of a run-time error's trace.
+			error.module_file = e.file;
+			error.module_line = e.line;
+		}
+		if (m_editor->showStartErrors(error))
+		{
+			emit startFailed();
+		}
+		else if (output)
+		{
 			std::vector<TraceEntry> where;
 			if (e.line > 0)
-				where.push_back({here ? std::string() : e.file, e.line, std::string()});
-			QString name = traceName();
-			m_console->appendNewLine();
-			m_console->showError(message);
-			m_console->showTrace(where, runKey(), name);
-			m_console->addPrompt();
+				where.push_back({e.file, e.line, std::string()});
+			output->appendError(message, where, runKey(), traceName());
 		}
 	}
 	catch (std::exception &e)
 	{
 		setRunStatus(RunStatus::Failed, 0, QString::fromUtf8(e.what()));
-		if (m_console)
-		{
-			m_console->appendNewLine();
-			m_console->showError(e.what());
-			m_console->addPrompt();
-		}
+		if (output)
+			output->appendError(QString::fromUtf8(e.what()));
 	}
 
 	// `restore` and `run_guard` destructors put the output callbacks, the yield hook, the event filter, the cursor

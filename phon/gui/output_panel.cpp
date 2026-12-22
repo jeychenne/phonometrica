@@ -75,6 +75,7 @@ OutputPanel::OutputPanel(QWidget *parent) :
 
 	// Use a monospace font for aligned columns.
 	m_text->setFont(consoleFont());
+	connect(new TraceLinks(m_text), &TraceLinks::activated, this, &OutputPanel::locationActivated);
 
 	layout->addWidget(m_text);
 }
@@ -103,7 +104,7 @@ void OutputPanel::appendText(const QString &text)
 {
 	auto cursor = m_text->textCursor();
 	cursor.movePosition(QTextCursor::End);
-	cursor.insertText(text);
+	cursor.insertText(text, QTextCharFormat()); // not in red after an error
 
 	cursor = m_text->textCursor();
 	cursor.movePosition(QTextCursor::End);
@@ -111,6 +112,26 @@ void OutputPanel::appendText(const QString &text)
 	m_text->ensureCursorVisible();
 
 	// Auto-switch to the Output tab.
+	showInToolsPanel(this);
+}
+
+void OutputPanel::appendError(const QString &message, const std::vector<TraceEntry> &trace, const QString &buffer_key,
+                              const QString &buffer_label)
+{
+	auto cursor = m_text->textCursor();
+	cursor.movePosition(QTextCursor::End);
+	if (!cursor.atBlockStart())
+		cursor.insertText(QStringLiteral("\n"), QTextCharFormat());
+
+	QTextCharFormat format;
+	format.setForeground(Theme::color(ThemeRole::Error));
+	cursor.insertText(message, format);
+	cursor.insertText(QStringLiteral("\n"), QTextCharFormat());
+	insertTrace(cursor, trace, buffer_key, buffer_label);
+
+	cursor.movePosition(QTextCursor::End);
+	m_text->setTextCursor(cursor);
+	m_text->ensureCursorVisible();
 	showInToolsPanel(this);
 }
 

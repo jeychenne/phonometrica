@@ -33,6 +33,7 @@ class QTreeWidgetItem;
 namespace phonometrica {
 
 class ScriptEditor;
+struct ScriptProblem;
 
 class ProblemsPanel final : public QWidget
 {
@@ -51,12 +52,20 @@ signals:
 
 	void countChanged(int count);
 
+	// The user wants to see a line (1-based) of a module that the script imports.
+	void locationActivated(const QString &file, int line);
+
 private:
 
 	void refresh();
 
 	// Move the caret to the error of a row.
 	void goTo(QTreeWidgetItem *row);
+
+	// The file name of a module that does not compile, for the link that opens it.
+	static QString moduleName(const ScriptProblem &problem);
+
+	void openModule(int problem);
 
 	void applyCorrection(int problem, int correction);
 

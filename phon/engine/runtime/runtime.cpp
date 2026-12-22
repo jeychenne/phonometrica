@@ -902,6 +902,9 @@ private:
 
 // The category and the reason in the message of a SyntaxError: "[Name error] undeclared name 'x'", or for the scanner
 // and the parser, "[Syntax error] File … at line N", the line, a caret, and the reason on the last line.
+
+} // namespace
+
 ScriptDiagnostic make_diagnostic(const SyntaxError &e)
 {
 	ScriptDiagnostic d;
@@ -925,8 +928,6 @@ ScriptDiagnostic make_diagnostic(const SyntaxError &e)
 	d.message = text;
 	return d;
 }
-
-} // namespace
 
 std::vector<ScriptDiagnostic> Runtime::check(const String &code, const String &path, const std::vector<ModuleRef> *context,
                                              const std::vector<String> &variables)
@@ -983,6 +984,8 @@ std::vector<ScriptDiagnostic> Runtime::check(const String &code, const String &p
 				ScriptDiagnostic d = make_diagnostic(e.error);
 				d.suggestion = e.suggestion;
 				d.undeclared = e.undeclared;
+				d.module_file = e.module_file;
+				d.module_line = e.module_line;
 				result.push_back(std::move(d));
 			}
 		}

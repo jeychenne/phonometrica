@@ -816,48 +816,11 @@ void MainWindow::createDockWidgets()
 	// Code run from the console, the Run script menu or a plugin action may have added layers to an open annotation.
 	connect(m_console, &Console::codeExecuted, this, &MainWindow::adoptScriptLayers);
 
-	// A line of an error trace was clicked: show it in its script, opening the script if needed.
-	connect(m_console, &Console::locationActivated, this, [this](const QString &location, int line) {
-		// A script of a plugin that is developed in another folder: its source, not the installed copy.
-		QString file = location;
-		if (m_plugin_sources && QFileInfo::exists(location))
-		{
-			auto source = m_plugin_sources->source_of(String(location.toUtf8().constData()));
-			file = QString::fromUtf8(source.data(), (int) source.size());
-		}
-		auto findView = [this, &file]() -> std::pair<int, ScriptView *> {
-			QFileInfo info(file);
-			for (int i = 0; i < m_viewer->count(); i++)
-			{
-				auto *panel = qobject_cast<ViewPanel *>(m_viewer->widget(i));
-				if (!panel)
-					continue;
-				for (auto *v : panel->views())
-				{
-					auto *sv = qobject_cast<ScriptView *>(v);
-					if (!sv)
-						continue;
-					QString key = sv->runKey();
-					if (key == file || (info.exists() && QFileInfo(key) == info))
-						return {i, sv};
-				}
-			}
-			return {-1, nullptr};
-		};
-
-		auto [index, view] = findView();
-		if (!view && QFileInfo::exists(file))
-		{
-			openDocument(file);
-			std::tie(index, view) = findView();
-		}
-		if (view)
-		{
-			m_viewer->setCurrentIndex(index);
-			view->goToLine(line);
-		}
-	});
+	// A line of an error trace was clicked: show it in its script.
+	connect(m_console, &Console::locationActivated, this, &MainWindow::showScriptLine);
+	connect(m_output, &OutputPanel::locationActivated, this, &MainWindow::showScriptLine);
 	m_problems_panel = new ProblemsPanel(tools_stack);
+	connect(m_problems_panel, &ProblemsPanel::locationActivated, this, &MainWindow::showScriptLine);
 	m_ipa_panel = new IpaPanel(tools_stack);
 	tools_stack->addWidget(m_console);
 	tools_stack->addWidget(m_output);
@@ -5014,9 +4977,51 @@ ViewPanel *MainWindow::addViewTab(View *view, bool activate)
 	return panel;
 }
 
+void MainWindow::showScriptLine(const QString &location, int line)
+{
+	// A script of a plugin that is developed in another folder: its source, not the installed copy.
+	QString file = location;
+	if (m_plugin_sources && QFileInfo::exists(location))
+	{
+		auto source = m_plugin_sources->source_of(String(location.toUtf8().constData()));
+		file = QString::fromUtf8(source.data(), (int) source.size());
+	}
+	auto findView = [this, &file]() -> std::pair<int, ScriptView *> {
+		QFileInfo info(file);
+		for (int i = 0; i < m_viewer->count(); i++)
+		{
+			auto *panel = qobject_cast<ViewPanel *>(m_viewer->widget(i));
+			if (!panel)
+				continue;
+			for (auto *v : panel->views())
+			{
+				auto *sv = qobject_cast<ScriptView *>(v);
+				if (!sv)
+					continue;
+				QString key = sv->runKey();
+				if (key == file || (info.exists() && QFileInfo(key) == info))
+					return {i, sv};
+			}
+		}
+		return {-1, nullptr};
+	};
+
+	auto [index, view] = findView();
+	if (!view && QFileInfo::exists(file))
+	{
+		openDocument(file);
+		std::tie(index, view) = findView();
+	}
+	if (view)
+	{
+		m_viewer->setCurrentIndex(index);
+		view->goToLine(line);
+	}
+}
+
 void MainWindow::openScript(const Handle<Script> &script)
 {
-	auto *view = new ScriptView(m_runtime, m_console, script);
+	auto *view = new ScriptView(m_runtime, script);
 	view->setContextProvider([this](const String &path) { return pluginContext(path); });
 	// A progress dialog the script opened must not outlive the run (a stopped script never closes it).
 	connect(view, &ScriptView::scriptFinished, this, [this]() {
@@ -5028,6 +5033,7 @@ void MainWindow::openScript(const Handle<Script> &script)
 		if (view->isVisible())
 			view->checkAgain();
 	});
+	connect(view, &ScriptView::startFailed, this, [this]() { m_tools_stack->setCurrentWidget(m_problems_panel); });
 	connect(view, &ScriptView::problemsRequested, this, [this]() {
 		m_console_dock->show();
 		m_console_dock->raise();
