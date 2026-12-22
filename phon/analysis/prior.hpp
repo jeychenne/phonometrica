@@ -472,6 +472,10 @@ struct PriorSpec
 	// for a term where T = I, and for every term when the variance or the
 	// LKJ prior was set by the user (one parameterisation per term).
 	std::vector<std::vector<double>> random_centring;
+	// Internal to the mode search of mixed models (second_mode in
+	// mixed_model.cpp): random_term_log_prior is then the density of the
+	// parameters of T D Tᵀ, without the Jacobian of the change to those of D.
+	bool density_of_centred = false;
 	bool has_random_effects = false;
 	bool has_smooths = false;       // the variance prior is also that of the smooths' SDs
 	bool has_correlations = false;  // a random term with two columns or more (LKJ prior)
@@ -857,6 +861,7 @@ inline double random_term_log_prior(const Eigen::MatrixXd &D, const PriorSpec &p
 {
 	if (!T) return raw_term_log_prior(D, priors, k0, n_comp, lp);
 	const Eigen::MatrixXd Dc = (*T) * D * T->transpose();
+	if (priors.density_of_centred) return lp + raw_term_log_prior(Dc, priors, k0, n_comp);
 	return lp + (raw_term_log_prior(Dc, priors, k0, n_comp) - term_param_log_jacobian(Dc) + term_param_log_jacobian(D));
 }
 

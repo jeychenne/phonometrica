@@ -1,0 +1,105 @@
+# =====================================================================
+# test_raw_priors.phon — random slopes on a predictor far from zero, with
+# a variance or LKJ prior set by the user (2026-12-22).
+#
+# Such priors are on the covariance of the effects of the columns as
+# written: the SD of the intercept is that of the effect at year 0. The
+# posterior can be a thin ridge (that SD nearly 1968 times the SD of the
+# slope), a regular region at small SDs, or both. The fit used to search the
+# mode and place its points in the coordinates of these SDs only, and
+# stopped in a minor mode or missed most of the posterior. It now searches in
+# the coordinates of the centered predictor too, and takes points from both
+# (second_mode and inla_hyper_rule_two in mixed_model.cpp).
+#
+# References: reference_raw_priors.json, dense grids over the four
+# hyperparameters (gen_reference_raw_priors.R, which describes the cases).
+#
+# Tolerances, in posterior SDs: means 0.1, bounds 0.25; SDs 7 %; log marginal
+# likelihood 0.1. Over 30 seeds of the rule (PHON_HYPER_SEED) the largest
+# gaps are 0.08, 0.23, 5.2 % and 0.08. Before: "lkj", in a minor mode, log
+# marginal 39 too low and sd(year|g) 0.011 for 1.134; "variance", sd(year|g)
+# 0.445 for 0.043; "regular", nearly right (means of the SDs 0.11 posterior SD
+# too high, an upper bound 0.35 too high).
+#
+# Such priors pull the SD of the slope toward zero, which is a property of the
+# model: the fit warns about them, and only about them.
+# =====================================================================
+
+import stat_assert
+
+var RP_REF = load_reference(resolve_sibling("reference_raw_priors.json"))["models"]
+
+function rp_check(label as String, got as Number, expected as Number, scale as Number, tol as Number)
+    if abs(got - expected) <= tol * scale then
+        record_pass()
+    else
+        record_fail(label & ": got " & to_string(got) & ", expected " & to_string(expected) & " (" & to_string(abs(got - expected) / scale) & " for a tolerance of " & to_string(tol) & ")")
+    end
+end
+
+# The warning about these priors, with the name of the predictor, and neither of
+# those of a posterior that is not covered or of a failed second search.
+function rp_warning(tag as String, m as Object, predictor as String)
+    var parts = ["The priors of the random effects were set by the user and apply to the effects at zero, but the predictor '" & predictor & "' of the random slopes of 'g' is far from zero."]
+    append(parts, "Center this predictor, or use the default priors")
+    for part in parts do
+        if contains(m.warning, part) then
+            record_pass()
+        else
+            record_fail(tag & ": the warning does not contain '" & part & "': " & m.warning)
+        end
+    end
+    for part in ["ended in different places", "could not be checked by a second search", "hard to integrate"] do
+        if contains(m.warning, part) then
+            record_fail(tag & ": unexpected warning: " & m.warning)
+        else
+            record_pass()
+        end
+    end
+end
+
+function rp_no_warning(tag as String, m as Object)
+    if m.warning == "" then
+        record_pass()
+    else
+        record_fail(tag & ": unexpected warning: " & m.warning)
+    end
+end
+
+function rp_compare(tag as String, m as Object, predictor as String)
+    var r = RP_REF[tag]
+    rp_check(tag & ": log marginal likelihood", m.log_marginal, r["log_marginal"], 1, 0.1)
+    for k = 1 to 4 do
+        var nm = tag & ": " & m.hyper_names[k]
+        var s = r["sd"][k]
+        rp_check(nm & ", mean", m.hyper_posterior_mean[k], r["mean"][k], s, 0.1)
+        rp_check(nm & ", SD", m.hyper_posterior_sd[k], s, s, 0.07)
+        rp_check(nm & ", lower bound", m.hyper_ci_lower[k], r["ci_lower"][k], s, 0.25)
+        rp_check(nm & ", upper bound", m.hyper_ci_upper[k], r["ci_upper"][k], s, 0.25)
+    end
+    rp_warning(tag, m, predictor)
+end
+
+start_section("BAYESIAN RANDOM SLOPES: PRIORS SET BY THE USER, PREDICTOR FAR FROM ZERO")
+
+var rp_lkj2 = Prior()
+set_lkj(rp_lkj2, 2)
+rp_compare("lkj", fit("y ~ year + (1 + year | g)", load(resolve_data_path("raw_priors/lkj.tsv")), rp_lkj2), "year")
+
+var rp_hn = Prior()
+set_variance(rp_hn, "half_normal", 3000)
+rp_compare("variance", fit("y ~ year + (1 + year | g)", load(resolve_data_path("raw_priors/variance.tsv")), rp_hn), "year")
+
+var rp_lkj1 = Prior()
+set_lkj(rp_lkj1, 1)
+rp_compare("regular", fit("y ~ x + (1 + x | g)", load(resolve_data_path("prior_defaults/main.tsv")), rp_lkj1), "x")
+
+# No warning where the priors do not depend on a distant origin: the predictor
+# centered (x0) with the same priors, the default priors, and priors set by the
+# user on a term without a numeric slope.
+var rp_main = load(resolve_data_path("prior_defaults/main.tsv"))
+rp_no_warning("centered predictor", fit("y ~ x0 + (1 + x0 | g)", rp_main, rp_lkj1))
+rp_no_warning("default priors", fit("y ~ x + (1 + x | g)", rp_main, Prior()))
+rp_no_warning("no numeric slope", fit("y ~ x + (1 | g)", rp_main, rp_hn))
+
+end_section()

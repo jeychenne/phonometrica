@@ -7024,6 +7024,8 @@ struct HyperRuleOutput
 	double ess = std::numeric_limits<double>::quiet_NaN();   // sampling rule: effective sample size
 	double nlp_star = 0;                     // −log p̃(θ* | y) + const, the reference of the weights
 	bool open = false;                       // more than 1 % of the mass beyond the range (hyper_tail_mass)
+	intptr_t n_expected = 0;                 // points that the effective sample size is judged against (0: n_points)
+	bool unsettled = false;                  // two modes, not both shown to be covered (inla_hyper_rule_two)
 	// log ∫ p̃(θ | y) / p̃(θ* | y) dθ over the box, the sum that the weights
 	// are divided by (see "The log marginal likelihood" below); NaN when the
 	// rule fell back on the mode alone. Its Monte Carlo standard error: 0 for
@@ -7155,6 +7157,71 @@ static double hyper_tail_mass(double last, double prev, double total)
 	return std::exp(last) * q / (1.0 - q) / total;
 }
 static constexpr double HYPER_TAIL_MASS_MAX = 0.01;
+
+// The weights of the points kept by a rule, from the logarithms of their
+// ratios target / proposal.
+static void finish_hyper_rule(HyperRuleOutput &out, const std::vector<double> &log_w)
+{
+	constexpr double inf = std::numeric_limits<double>::infinity();
+	// ── Weights ─────────────────────────────────────────────────
+	const intptr_t m = (intptr_t) out.theta.size();
+	if (m == 0)
+	{
+		throw error("Bayesian integration over the hyperparameters failed: no point around the mode of the "
+		            "hyperparameters could be evaluated (%ld tried). This typically happens when the model is too "
+		            "complex for the data, for example a random-slope specification whose variance cannot be "
+		            "estimated reliably. Consider simplifying the random-effects structure.", (long) out.n_eval);
+	}
+	double mx = -inf;
+	for (double v : log_w) mx = std::max(mx, v);
+	out.w.assign((size_t) m, 0.0);
+	double sum = 0;
+	for (intptr_t k = 0; k < m; k++)
+	{
+		out.w[k] = std::isfinite(log_w[k]) ? std::exp(log_w[k] - mx) : 0.0;
+		sum += out.w[k];
+	}
+	for (auto &v : out.w) v /= sum;
+	if (out.kind == 3)
+	{
+		// Truncated at the mean weight times √N, N counting the points that
+		// got no weight (failed, or outside the box), then the effective
+		// sample size of the weights used.
+		const double N = (double) out.n_points, cap = std::sqrt(N) / N;
+		double s2 = 0;
+		sum = 0;
+		for (auto &v : out.w) { v = std::min(v, cap); sum += v; }
+		for (auto &v : out.w) { v /= sum; s2 += v * v; }
+		out.ess = 1.0 / s2;
+	}
+
+	// ── Components of negligible weight are dropped ─────────────
+	// (below 1e-8 of the largest; what they would add to any summary is
+	// below 1e-5 of it, and they would weigh on memory and on a saved
+	// analysis.)
+	{
+		double wmax = 0;
+		for (double v : out.w) wmax = std::max(wmax, v);
+		intptr_t kk = 0;
+		double s = 0;
+		for (intptr_t k = 0; k < m; k++)
+		{
+			if (!(out.w[k] >= 1e-8 * wmax)) continue;
+			if (kk != k)
+			{
+				out.theta[kk] = std::move(out.theta[k]);
+				out.res[kk] = std::move(out.res[k]);
+				out.w[kk] = out.w[k];
+			}
+			s += out.w[kk];
+			kk++;
+		}
+		out.theta.resize((size_t) kk);
+		out.res.resize((size_t) kk);
+		out.w.resize((size_t) kk);
+		for (auto &v : out.w) v /= s;
+	}
+}
 
 static HyperRuleOutput inla_hyper_rule(const HyperRuleEval &ev, const Eigen::VectorXd &theta_star,
                                        const Eigen::MatrixXd &T, const Box *box, intptr_t p)
@@ -7748,64 +7815,7 @@ static HyperRuleOutput inla_hyper_rule(const HyperRuleEval &ev, const Eigen::Vec
 		out.log_integral_k = im.k;
 	}
 
-	// ── Weights ─────────────────────────────────────────────────
-	const intptr_t m = (intptr_t) out.theta.size();
-	if (m == 0)
-	{
-		throw error("Bayesian integration over the hyperparameters failed: no point around the mode of the "
-		            "hyperparameters could be evaluated (%ld tried). This typically happens when the model is too "
-		            "complex for the data, for example a random-slope specification whose variance cannot be "
-		            "estimated reliably. Consider simplifying the random-effects structure.", (long) out.n_eval);
-	}
-	double mx = -inf;
-	for (double v : log_w) mx = std::max(mx, v);
-	out.w.assign((size_t) m, 0.0);
-	double sum = 0;
-	for (intptr_t k = 0; k < m; k++)
-	{
-		out.w[k] = std::isfinite(log_w[k]) ? std::exp(log_w[k] - mx) : 0.0;
-		sum += out.w[k];
-	}
-	for (auto &v : out.w) v /= sum;
-	if (out.kind == 3)
-	{
-		// Truncated at the mean weight times √N, N counting the points that
-		// got no weight (failed, or outside the box), then the effective
-		// sample size of the weights used.
-		const double N = (double) out.n_points, cap = std::sqrt(N) / N;
-		double s2 = 0;
-		sum = 0;
-		for (auto &v : out.w) { v = std::min(v, cap); sum += v; }
-		for (auto &v : out.w) { v /= sum; s2 += v * v; }
-		out.ess = 1.0 / s2;
-	}
-
-	// ── Components of negligible weight are dropped ─────────────
-	// (below 1e-8 of the largest; what they would add to any summary is
-	// below 1e-5 of it, and they would weigh on memory and on a saved
-	// analysis.)
-	{
-		double wmax = 0;
-		for (double v : out.w) wmax = std::max(wmax, v);
-		intptr_t kk = 0;
-		double s = 0;
-		for (intptr_t k = 0; k < m; k++)
-		{
-			if (!(out.w[k] >= 1e-8 * wmax)) continue;
-			if (kk != k)
-			{
-				out.theta[kk] = std::move(out.theta[k]);
-				out.res[kk] = std::move(out.res[k]);
-				out.w[kk] = out.w[k];
-			}
-			s += out.w[kk];
-			kk++;
-		}
-		out.theta.resize((size_t) kk);
-		out.res.resize((size_t) kk);
-		out.w.resize((size_t) kk);
-		for (auto &v : out.w) v /= s;
-	}
+	finish_hyper_rule(out, log_w);
 	return out;
 }
 
@@ -10954,8 +10964,18 @@ static DiagNllBreakdown diag_eval_gaussian_breakdown(
 // with the hyperparameters of D_c = T D Tᵀ, on which the priors are stated and
 // which does not depend on the origin of a predictor. The covariances, the
 // conditional modes and the points of the rule are carried back to the user's
-// columns before they are reported or recorded. A term whose priors were set
-// by the user has no T, and is fitted on the columns as they are.
+// columns before they are reported or recorded.
+//
+// Priors set by the user are on D itself, and have no T. Where a predictor of
+// such a term is far from zero (far_from_zero), neither set of coordinates is
+// right in general. The likelihood favours large SDs at zero, on the thin ridge
+// above; the prior of the SD of the intercept favours small ones, where the
+// posterior is regular in the coordinates of D and a ridge in those of D_c. The
+// posterior can have a mode in each region, and mass in both. Such a fit
+// searches the mode in both sets of coordinates (second_mode) and integrates
+// with points from both (inla_hyper_rule_two): `of_user_priors` gives the
+// coordinates of D_c for it, with the prior on D stated in them
+// (random_term_log_prior with T⁻¹).
 struct CentredCoordinates
 {
 	bool active = false;                   // some term has T ≠ I
@@ -10963,9 +10983,10 @@ struct CentredCoordinates
 	std::vector<std::vector<double>> Z;    // per term: Z̃, row-major (empty where T = I)
 	PriorSpec priors;                      // the priors, stated on D_c
 
+	using RowMatrix = Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>;
+
 	static CentredCoordinates make(const std::vector<GroupingInfo> &groups, const PriorSpec &user, intptr_t n)
 	{
-		using RowMatrix = Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>;
 		CentredCoordinates cc;
 		const size_t G = groups.size();
 		cc.T_inv.resize(G);
@@ -10989,6 +11010,116 @@ struct CentredCoordinates
 		return cc;
 	}
 
+	// The first pair (k, j) of columns such that the predictor centred by
+	// T(k, j) (random_term_centring) has a mean farther from zero than its SD:
+	// the mean w = T(k, j) against the SD of the ratio of columns j and k (the
+	// predictor itself for the intercept k) over the rows where column k is not
+	// zero.
+	static std::optional<std::pair<intptr_t, intptr_t>> far_from_zero(const GroupingInfo &g, const std::vector<double> &T, intptr_t n)
+	{
+		const intptr_t q = g.nterms;
+		for (intptr_t k = 0; k < q; k++)
+			for (intptr_t j = 0; j < q; j++)
+			{
+				const double w = T[(size_t) (k * q + j)];
+				if (j == k || w == 0.0) continue;
+				double m = 0.0, ss = 0.0;
+				intptr_t c = 0;
+				for (intptr_t i = 0; i < n; i++)
+				{
+					const double zk = g.Z_design[(size_t) (i * q + k)];
+					if (zk == 0.0) continue;
+					const double r = g.Z_design[(size_t) (i * q + j)] / zk, d = r - m;
+					m += d / (double) ++c;
+					ss += d * (r - m);
+				}
+				if (c > 1 && std::abs(w) > std::sqrt(ss / (double) c)) return std::make_pair(k, j);
+			}
+		return std::nullopt;
+	}
+
+	// The coordinates of D_c for the terms whose priors are on D (inactive if
+	// there is none with a predictor far from zero).
+	static CentredCoordinates of_user_priors(const std::vector<GroupingInfo> &groups, const PriorSpec &user, intptr_t n)
+	{
+		CentredCoordinates cc;
+		if (!user.random_centring.empty()) return cc;
+		PriorSpec stated = user;
+		std::vector<std::vector<double>> prior_T;
+		for (const auto &g : groups)
+		{
+			std::vector<double> T = random_term_centring(g);
+			if (!T.empty() && !far_from_zero(g, T, n)) T.clear();
+			stated.random_centring.push_back(std::move(T));
+		}
+		cc = make(groups, stated, n);
+		if (!cc.active) return cc;
+		for (size_t g = 0; g < groups.size(); g++)
+		{
+			const RowMatrix Ti = cc.T_inv[g];
+			if (cc.Z[g].empty()) prior_T.emplace_back();
+			else prior_T.emplace_back(Ti.data(), Ti.data() + Ti.size());
+		}
+		cc.priors.random_centring = std::move(prior_T);
+		return cc;
+	}
+
+	// The parameters of M D Mᵀ from those of D (n_chol_params(q) values each).
+	// The Cholesky factor is taken from a QR decomposition, without forming
+	// that nearly singular matrix, and the ω without the cancellation of
+	// 1 − z² for a correlation close to ±1: with t_j the sum of the squares of
+	// row i from column j on, z = L_ij/√t_j and atanh z = asinh(L_ij/√t_{j+1}).
+	static void map_term(const double *from, double *to, const Eigen::MatrixXd &M)
+	{
+		const intptr_t q = M.rows();
+		const Eigen::MatrixXd At = (M * unpack_cholesky(from, q)).transpose();
+		Eigen::MatrixXd L = Eigen::HouseholderQR<Eigen::MatrixXd>(At).matrixQR()
+		                        .triangularView<Eigen::Upper>().toDenseMatrix().transpose();
+		for (intptr_t t = 0; t < q; t++)
+			if (L(t, t) < 0) L.col(t) = -L.col(t);
+		for (intptr_t t = 0; t < q; t++) to[t] = std::log(std::max(L.row(t).head(t + 1).norm(), 1e-300));
+		intptr_t k = q;
+		for (intptr_t i = 1; i < q; i++)
+			for (intptr_t j = 0; j < i; j++)
+				to[k++] = std::asinh(L(i, j) / std::max(L.row(i).segment(j + 1, i - j).norm(), 1e-300));
+	}
+
+	// K(θ_g) of term_param_log_jacobian (prior.hpp), from the parameters: the
+	// log Jacobian of the covariance, without the constant.
+	static double log_jacobian(const double *theta_g, intptr_t q)
+	{
+		double k = 0.0;
+		for (intptr_t t = 0; t < q; t++) k += double(q + 1) * theta_g[t];
+		intptr_t c = q;
+		for (intptr_t i = 1; i < q; i++)
+		{
+			double half_log_rem = 0.0;   // ½ log of what the columns before j leave of row i
+			for (intptr_t j = 0; j < i; j++)
+			{
+				const double a = std::abs(theta_g[c++]);
+				const double log_cosh = a + std::log1p(std::exp(-2.0 * a)) - std::log(2.0);
+				k += half_log_rem - 2.0 * log_cosh;
+				half_log_rem -= log_cosh;
+			}
+			k += double(q - i - 1) * half_log_rem;   // log L_R(i, i)
+		}
+		return k;
+	}
+
+	// log |∂θ̃/∂θ|, θ̃ the parameters of D_c and θ those of D (det T = 1).
+	double log_jacobian(const Eigen::VectorXd &user, const Eigen::VectorXd &own, const GroupLayout &lay) const
+	{
+		double v = 0.0;
+		intptr_t pos = 0;
+		for (size_t g = 0; g < Z.size(); g++)
+		{
+			const intptr_t q = lay.q[g];
+			if (!Z[g].empty()) v += log_jacobian(user.data() + pos, q) - log_jacobian(own.data() + pos, q);
+			pos += n_chol_params(q);
+		}
+		return v;
+	}
+
 	// The layout of the fit: `lay` with the columns Z̃.
 	void apply(GroupLayout &lay) const
 	{
@@ -10996,10 +11127,13 @@ struct CentredCoordinates
 			if (!Z[g].empty()) lay.Z_data[g] = Z[g].data();
 	}
 
-	// The hyperparameters of the user's columns at a point of the fit. The
-	// Cholesky factor of T⁻¹ D_c T⁻ᵀ is taken from a QR decomposition of
-	// (T⁻¹ L_c)ᵀ, without forming that nearly singular matrix.
-	Eigen::VectorXd to_user(const Eigen::VectorXd &theta, const GroupLayout &lay) const
+	// The hyperparameters of the user's columns at a point of the fit.
+	Eigen::VectorXd to_user(const Eigen::VectorXd &theta, const GroupLayout &lay) const { return mapped(theta, lay, false); }
+
+	// Those of D_c at a point given in the user's columns.
+	Eigen::VectorXd from_user(const Eigen::VectorXd &theta, const GroupLayout &lay) const { return mapped(theta, lay, true); }
+
+	Eigen::VectorXd mapped(const Eigen::VectorXd &theta, const GroupLayout &lay, bool inverse) const
 	{
 		Eigen::VectorXd out = theta;
 		intptr_t pos = 0;
@@ -11007,17 +11141,25 @@ struct CentredCoordinates
 		{
 			const intptr_t q = lay.q[g];
 			if (!Z[g].empty())
-			{
-				const Eigen::MatrixXd At = (T_inv[g] * unpack_cholesky(theta.data() + pos, q)).transpose();
-				Eigen::MatrixXd L = Eigen::HouseholderQR<Eigen::MatrixXd>(At).matrixQR()
-				                        .triangularView<Eigen::Upper>().toDenseMatrix().transpose();
-				for (intptr_t t = 0; t < q; t++)
-					if (L(t, t) < 0) L.col(t) = -L.col(t);
-				pack_chol_to_theta(L, out.data() + pos, q);
-			}
+				map_term(theta.data() + pos, out.data() + pos,
+				         inverse ? Eigen::MatrixXd(T_inv[g].partialPivLu().inverse()) : T_inv[g]);
 			pos += n_chol_params(q);
 		}
 		return out;
+	}
+
+	// Whether a point lies on the ridge, where the SDs at zero (of the user's
+	// columns) are more than three times those at the means.
+	bool on_ridge(const Eigen::VectorXd &user, const Eigen::VectorXd &own, const GroupLayout &lay) const
+	{
+		double excess = 0.0;
+		intptr_t pos = 0;
+		for (size_t g = 0; g < Z.size(); g++)
+		{
+			for (intptr_t t = 0; t < lay.q[g]; t++) excess += std::max(0.0, user[pos + t] - own[pos + t]);
+			pos += n_chol_params(lay.q[g]);
+		}
+		return excess > std::log(3.0);
 	}
 
 	std::vector<Eigen::VectorXd> to_user(const std::vector<Eigen::VectorXd> &thetas, const GroupLayout &lay) const
@@ -11029,6 +11171,335 @@ struct CentredCoordinates
 		return out;
 	}
 };
+
+static bool diag_grid_on();
+
+// The largest |ω| at which a correlation is computed (1 − ρ² = 3e-12): beyond
+// it the target is not the density it stands for, and the posterior has no mass.
+static constexpr double RULE_OMEGA_MAX = 14.0;
+
+// The rule for random terms whose priors were set by the user and whose
+// predictors are far from zero (CentredCoordinates): the points come from two
+// proposals, one built at the mode found in the coordinates θ of the user's
+// columns, one at the mode found in those of the centred effects, θ̃. Each
+// proposal is that of the sampling rule (N points: 70 % from the densities
+// along the axes of its Hessian, 30 % from a multivariate t), in its own
+// coordinates, where the target has the Jacobian of the change of coordinates.
+// Three later stages add up to two proposals each (N/2 points): a multivariate
+// t with the mean and covariance of the weighted points so far, one for the
+// region where θ is regular and one for the ridge, where θ̃ is (adaptive
+// multiple importance sampling, Cornuet et al. 2012). All the points are taken
+// in θ and weighted against the mixture of all the proposals q_j, n_j points
+// each,
+//
+//   w ∝ p̃(θ | y) / Σ_j n_j q_j(θ),   a density in θ̃ having the factor |∂θ̃/∂θ|
+//
+// (the balance heuristic, Veach & Guibas 1995). No choice is made between the
+// two sets of coordinates: a proposal that misses a region where another finds
+// mass costs points, not accuracy, and a posterior with mass in both regions
+// gets it from both. (On 6 speakers with a half-normal prior, 82 % of the
+// posterior has SDs near zero and the rest is on the ridge, where the mode is:
+// a dense grid gives 0.066 for the mean of the SD of the slope, this rule 0.066,
+// and the points of the mode alone 0.45, even with an accurate Hessian.)
+struct RuleFrame
+{
+	Eigen::VectorXd star;               // the mode, in the coordinates of the frame
+	Eigen::MatrixXd T;                  // θ̃ = star + T z
+	const CentredCoordinates *coords;   // null: the coordinates of the user's columns
+	const GroupLayout *lay;
+
+	Eigen::VectorXd to_user(const Eigen::VectorXd &own) const { return coords ? coords->to_user(own, *lay) : own; }
+	Eigen::VectorXd from_user(const Eigen::VectorXd &th) const { return coords ? coords->from_user(th, *lay) : th; }
+	// log |∂own/∂θ|
+	double log_jacobian(const Eigen::VectorXd &th, const Eigen::VectorXd &own) const
+	{
+		return coords ? coords->log_jacobian(th, own, *lay) : 0.0;
+	}
+};
+
+static HyperRuleOutput inla_hyper_rule_two(const HyperRuleEval &ev, const std::array<RuleFrame, 2> &frames, int best,
+                                           bool apart, const Box *box, intptr_t p)
+{
+	constexpr double inf = std::numeric_limits<double>::infinity();
+	const intptr_t d = frames[0].star.size();
+	HyperRuleOutput out;
+	out.kind = 3;
+	out.theta_star = frames[(size_t) best].to_user(frames[(size_t) best].star);
+	// Which hyperparameters describe correlations.
+	std::vector<char> is_omega((size_t) d, 0);
+	{
+		size_t pos = 0;
+		for (intptr_t q : frames[0].lay->q)
+			for (intptr_t j = 0; j < n_chol_params(q); j++, pos++) is_omega[pos] = j >= q;
+	}
+	auto inside = [&](const Eigen::VectorXd &th) {
+		if (!th.allFinite()) return false;
+		for (intptr_t j = 0; j < d; j++)
+			if (is_omega[(size_t) j] && std::abs(th[j]) > RULE_OMEGA_MAX) return false;
+		if (!box) return true;
+		for (intptr_t j = 0; j < d; j++)
+			if (th[j] < box->lo[j] - 1e-12 || th[j] > box->hi[j] + 1e-12) return false;
+		return true;
+	};
+	GridPointResult r0 = ev.point(out.theta_star, nullptr);
+	out.n_eval++;
+	const intptr_t batch = hyper_rule_batch(ev.threads, r0);
+	const double nlp0 = grid_point_valid(r0, p) ? r0.neg_log_posterior : ev.target(out.theta_star);
+	if (!objective_valid(nlp0))
+		throw error("Bayesian integration over the hyperparameters failed: the posterior of the hyperparameters "
+		            "cannot be evaluated at its mode. This typically happens when the model is too complex for the "
+		            "data, for example a random-slope specification whose variance cannot be estimated reliably. "
+		            "Consider simplifying the random-effects structure.");
+	out.nlp_star = nlp0;
+	std::vector<HyperRuleEval::Lane> lanes;
+	auto each = [&](intptr_t count, auto &&f) {
+		const int n_lanes = for_each_index_lanes(ev.threads, count);
+		while ((int) lanes.size() < n_lanes)
+		{
+			if (ev.lane && !lanes.empty()) lanes.push_back(ev.lane());
+			else lanes.push_back(HyperRuleEval::Lane{ev.point, ev.target});
+		}
+		for_each_index_on(ev.threads, count, [&](int t, intptr_t i) { f(lanes[(size_t) t], i); });
+	};
+
+	// ── The densities along the axes of each frame ──────────────
+	const intptr_t N = std::min<intptr_t>(256 + 128 * d, 1024);
+	const intptr_t n_t = (intptr_t) std::llround(0.3 * (double) N), n_a = N - n_t;
+	constexpr double T_DF = 5.0, T_SCALE = 1.6, T_SHARE = 0.3;
+	std::vector<AxisDensity> axes((size_t) (2 * d));
+	std::vector<intptr_t> axis_evals((size_t) (2 * d), 0);
+	std::vector<char> axis_open((size_t) (2 * d), 0);
+	each(2 * d, [&](const HyperRuleEval::Lane &lane, intptr_t a) {
+		const RuleFrame &fr = frames[(size_t) (a / d)];
+		auto nlp_own = [&](const Eigen::VectorXd &own) -> double {
+			const Eigen::VectorXd th = fr.to_user(own);
+			if (!inside(th)) return inf;
+			axis_evals[(size_t) a]++;
+			const double f = lane.target(th);
+			return objective_valid(f) ? f + fr.log_jacobian(th, own) : inf;
+		};
+		const double at_star = nlp_own(fr.star);
+		bool stopped[2] = {false, false};
+		double last_lp[2] = {-inf, -inf}, prev_lp[2] = {0.0, 0.0}, total = 1.0;
+		auto logdens = [&](double z) -> double {
+			const int s = z > 0 ? 1 : 0;
+			const double f = nlp_own(fr.star + z * fr.T.col(a % d));
+			if (!std::isfinite(f)) { stopped[s] = true; return -inf; }
+			if (std::isfinite(last_lp[s])) prev_lp[s] = last_lp[s];
+			last_lp[s] = at_star - f;
+			total += std::exp(std::min(last_lp[s], 50.0));
+			return last_lp[s];
+		};
+		if (!std::isfinite(at_star) || !axes[(size_t) a].tabulate(logdens, 0.25, 10.0, 15.0, box != nullptr))
+			axes[(size_t) a].tabulate([](double z) { return -0.5 * z * z; }, 0.25, 10.0, 15.0);
+		for (int s = 0; s < 2; s++)
+			if (!stopped[s] && last_lp[s] >= -10.0 && hyper_tail_mass(last_lp[s], prev_lp[s], total) > HYPER_TAIL_MASS_MAX)
+				axis_open[(size_t) a] = 1;
+	});
+	for (intptr_t v : axis_evals) out.n_eval += v;
+	// (Judged where the mode is: the other frame may stand in a tail.)
+	for (intptr_t c = 0; c < d; c++)
+		if (axis_open[(size_t) (best * d + c)]) out.open = true;
+
+	// ── The points ──────────────────────────────────────────────
+	// The proposals: the two of the modes, then those of the later stages, a
+	// multivariate t each.
+	struct Proposal
+	{
+		size_t frame = 0;
+		bool axes = false;        // the axis densities of the frame, and a t with 5 degrees of freedom
+		Eigen::VectorXd centre;   // own = centre + L z
+		Eigen::MatrixXd L;
+		Eigen::PartialPivLU<Eigen::MatrixXd> lu;
+		double log_det = 0.0;
+		intptr_t n = 0;
+	};
+	constexpr double S_DF = 4.0;
+	std::vector<Proposal> proposals;
+	struct Point
+	{
+		std::array<Eigen::VectorXd, 2> own;   // its coordinates in each frame (own[0]: θ)
+		double log_jac = 0.0;                 // log |∂own[1]/∂θ|
+		double lp = 0.0;
+	};
+	std::vector<Point> points;
+	auto log_q = [&](const Proposal &pr, const Point &pt) {
+		const Eigen::VectorXd z = pr.lu.solve(pt.own[pr.frame] - pr.centre);
+		const double jac = pr.frame == 0 ? 0.0 : pt.log_jac;
+		if (!pr.axes) return mvt_log_density(z, S_DF, 1.0) - pr.log_det + jac;
+		double q_axes = 1.0;
+		for (intptr_t c = 0; c < d; c++) q_axes *= axes[pr.frame * (size_t) d + (size_t) c].density(z[c]);
+		return std::log((1.0 - T_SHARE) * q_axes + T_SHARE * std::exp(mvt_log_density(z, T_DF, T_SCALE))) - pr.log_det + jac;
+	};
+	intptr_t n_drawn = 0;
+	// Adds a proposal and evaluates its points.
+	auto add = [&](Proposal &&pr, const std::vector<Eigen::VectorXd> &zs) {
+		pr.lu.compute(pr.L);
+		pr.log_det = pr.lu.matrixLU().diagonal().cwiseAbs().array().log().sum();
+		pr.n = (intptr_t) zs.size();
+		n_drawn += pr.n;
+		std::vector<Eigen::VectorXd> own, ths;
+		for (const auto &z : zs)
+		{
+			own.push_back(pr.centre + pr.L * z);
+			ths.push_back(frames[pr.frame].to_user(own.back()));
+		}
+		std::vector<GridPointResult> batch_res;
+		for (intptr_t k0 = 0; k0 < pr.n; k0 += batch)
+		{
+			const intptr_t k1 = std::min(pr.n, k0 + batch);
+			batch_res.assign((size_t) (k1 - k0), GridPointResult());
+			each(k1 - k0, [&](const HyperRuleEval::Lane &lane, intptr_t i) {
+				if (inside(ths[(size_t) (k0 + i)])) batch_res[(size_t) i] = lane.point(ths[(size_t) (k0 + i)], nullptr);
+			});
+			for (intptr_t k = k0; k < k1; k++)
+			{
+				const Eigen::VectorXd &th = ths[(size_t) k];
+				if (!inside(th)) continue;
+				GridPointResult r = std::move(batch_res[(size_t) (k - k0)]);
+				out.n_eval++;
+				const double lp = grid_point_valid(r, p) && objective_valid(r.neg_log_posterior) ? nlp0 - r.neg_log_posterior : -inf;
+				if (!std::isfinite(lp))
+				{
+					out.n_failed++;
+					if (0.5 * zs[(size_t) k].squaredNorm() <= 5.0) out.n_failed_bulk++;
+					continue;
+				}
+				Point pt;
+				pt.lp = lp;
+				pt.own[0] = th;
+				pt.own[1] = pr.frame == 1 ? own[(size_t) k] : frames[1].from_user(th);
+				pt.log_jac = frames[1].log_jacobian(th, pt.own[1]);
+				points.push_back(std::move(pt));
+				if (ev.strip) ev.strip(r);
+				out.theta.push_back(th);
+				out.res.push_back(std::move(r));
+			}
+		}
+		proposals.push_back(std::move(pr));
+	};
+	// The log ratios of all the points against the mixture of the proposals,
+	// each in proportion to its number of points.
+	auto ratios = [&]() {
+		std::vector<double> log_w(points.size());
+		std::vector<double> lq(proposals.size());
+		for (size_t k = 0; k < points.size(); k++)
+		{
+			double top = -inf;
+			for (size_t j = 0; j < proposals.size(); j++)
+			{
+				lq[j] = std::log((double) proposals[j].n / (double) n_drawn) + log_q(proposals[j], points[k]);
+				top = std::max(top, lq[j]);
+			}
+			double sum = 0;
+			for (double v : lq) sum += std::exp(v - top);
+			log_w[k] = std::isfinite(top) ? points[k].lp - top - std::log(sum) : -inf;
+		}
+		return log_w;
+	};
+	auto draw_t = [&](NormalStream &normal, double df, double scale) {
+		Eigen::VectorXd g(d);
+		for (intptr_t c = 0; c < d; c++) g[c] = normal();
+		double chi2 = 0;
+		for (int c = 0; c < (int) df; c++) { const double e = normal(); chi2 += e * e; }
+		return Eigen::VectorXd(g * (scale / std::sqrt(chi2 / df)));
+	};
+	for (size_t f = 0; f < 2; f++)
+	{
+		const unsigned int seed = hyper_rule_seed() + 10u * (unsigned int) f;
+		std::vector<Eigen::VectorXd> zs = axis_latin_hypercube(
+			std::vector<AxisDensity>(axes.begin() + (intptr_t) f * d, axes.begin() + ((intptr_t) f + 1) * d), n_a, seed);
+		NormalStream normal(seed + 1u);
+		for (intptr_t k = 0; k < n_t; k++) zs.push_back(draw_t(normal, T_DF, T_SCALE));
+		Proposal pr;
+		pr.frame = f;
+		pr.axes = true;
+		pr.centre = frames[f].star;
+		pr.L = frames[f].T;
+		add(std::move(pr), zs);
+	}
+
+	// ── Later stages ────────────────────────────────────────────
+	// The points found so far are divided between the region where the
+	// coordinates of the user's columns are regular and that of the ridge
+	// (CentredCoordinates::on_ridge); the weighted mean and covariance of the
+	// points of each region, in its coordinates, give one more proposal.
+	// Three stages, the scale of the t inflated by 1.5: over 12 random data sets
+	// and 8 seeds, the 97.5 % bound of the SD of the slope is off by 0.13
+	// posterior SD (root mean square), and by 0.24 with two stages and no
+	// inflation; the bias is below 0.01.
+	constexpr double S_INFLATE = 1.5;
+	for (int stage = 0; stage < 3; stage++)
+	{
+		std::vector<double> lw = ratios(), w(lw.size(), 0.0);
+		double top = -inf, sum = 0;
+		for (double v : lw) top = std::max(top, v);
+		if (!std::isfinite(top)) break;
+		for (size_t k = 0; k < lw.size(); k++) { w[k] = std::exp(lw[k] - top); sum += w[k]; }
+		const double cap = sum / std::sqrt((double) n_drawn);
+		sum = 0;
+		for (auto &v : w) { v = std::min(v, cap); sum += v; }
+		for (size_t f = 0; f < 2; f++)
+		{
+			double share = 0, s2 = 0;
+			Eigen::VectorXd mean = Eigen::VectorXd::Zero(d);
+			Eigen::MatrixXd second = Eigen::MatrixXd::Zero(d, d);
+			std::vector<size_t> members;
+			for (size_t k = 0; k < w.size(); k++)
+			{
+				if (!(w[k] > 0)) continue;
+				if (frames[1].coords->on_ridge(points[k].own[0], points[k].own[1], *frames[1].lay) != (f == 1)) continue;
+				members.push_back(k);
+				share += w[k];
+				s2 += w[k] * w[k];
+			}
+			if (!(share > 1e-3 * sum) || share * share / s2 < 2.0 * (double) d) continue;
+			for (size_t k : members) mean += w[k] / share * points[k].own[f];
+			for (size_t k : members)
+				second += w[k] / share * (points[k].own[f] - mean) * (points[k].own[f] - mean).transpose();
+			Eigen::LLT<Eigen::MatrixXd> llt(second);
+			if (llt.info() != Eigen::Success) continue;
+			Proposal pr;
+			pr.frame = f;
+			pr.centre = mean;
+			pr.L = S_INFLATE * Eigen::MatrixXd(llt.matrixL());
+			NormalStream normal(hyper_rule_seed() + 100u + 10u * (unsigned int) stage + (unsigned int) f);
+			std::vector<Eigen::VectorXd> zs;
+			for (intptr_t k = 0; k < N / 2; k++) zs.push_back(draw_t(normal, S_DF, 1.0));
+			add(std::move(pr), zs);
+		}
+	}
+	const std::vector<double> log_w = ratios();
+	out.n_points = n_drawn;
+	out.n_expected = N;
+	const ImportanceMean im = importance_log_mean(log_w, n_drawn);
+	out.log_integral = im.log_mean;
+	out.log_integral_se = im.se;
+	out.log_integral_k = im.k;
+	finish_hyper_rule(out, log_w);
+
+	// Two modes, and weights that do not show the points to cover the
+	// posterior.
+	out.unsettled = apart && (out.ess < 0.15 * (double) N || !(im.k <= 0.7));
+	if (diag_grid_on())
+		std::fprintf(stderr, "PHON_DIAG_GRID two frames: %ld proposals, mode of frame %d reported, Pareto k %.3f\n",
+		             (long) proposals.size(), best, im.k);
+
+	// The scale of the coordinates z that the corrections of the target use
+	// to tell near points from far ones (GroupPass, TermPass): the covariance
+	// of the weighted points.
+	{
+		Eigen::VectorXd mean = Eigen::VectorXd::Zero(d);
+		Eigen::MatrixXd second = Eigen::MatrixXd::Zero(d, d);
+		for (size_t k = 0; k < out.w.size(); k++) mean += out.w[k] * out.theta[k];
+		for (size_t k = 0; k < out.w.size(); k++)
+			second += out.w[k] * (out.theta[k] - mean) * (out.theta[k] - mean).transpose();
+		Eigen::SelfAdjointEigenSolver<Eigen::MatrixXd> es(second);
+		const double top = std::max(es.eigenvalues().maxCoeff(), 1e-12);
+		out.T = es.eigenvectors() * es.eigenvalues().cwiseMax(1e-12 * top).cwiseSqrt().asDiagonal();
+	}
+	return out;
+}
 
 // The mixture the coefficient table of a grid-integrated fit summarises
 // (audit A7-F9): one component per grid point, its weight, its mean (with
@@ -11368,10 +11839,16 @@ static void report_hyper_rule(Model &model, const HyperRuleOutput &rule)
 		                   "%ld of them within about three standard deviations of the mode: the posterior summaries may "
 		                   "be inaccurate.", (long) rule.n_failed, (long) rule.n_failed_bulk));
 	}
-	if (rule.kind == 3 && rule.ess < 0.15 * (double) rule.n_points)
+	if (rule.kind == 3 && rule.ess < 0.15 * (double) (rule.n_expected > 0 ? rule.n_expected : rule.n_points))
 	{
 		add(String::format("The posterior of the hyperparameters was hard to integrate (effective sample size %.0f of "
 		                   "%ld): credible intervals are less accurate than usual.", rule.ess, (long) rule.n_points));
+	}
+	if (rule.unsettled)
+	{
+		add(String("Two searches for the mode of the standard deviations and correlations of the random effects ended in "
+		           "different places, and the integration does not show which one holds the posterior: the posterior "
+		           "summaries may describe a part of it only. Center the numeric predictors of the random slopes."));
 	}
 	if (rule.open)
 	{
@@ -11450,6 +11927,41 @@ static bool write_rule_log_marginal(Model &model, const HyperRuleOutput &rule, d
 // those its draws fall on.
 static constexpr double GRID_VECTOR_BUDGET = 256.0 * 1024.0 * 1024.0;
 
+// The two frames of inla_hyper_rule_two, from the searches of second_mode.
+struct SecondMode
+{
+	CentredCoordinates coords;    // of the frame of the ridge
+	Eigen::VectorXd star;         // its origin, in these coordinates
+	Eigen::VectorXd regular;      // the origin of the frame of the user's columns
+	int best = 0;                 // the frame whose origin is the mode reported
+	bool apart = false;           // the two searches ended in different places
+};
+
+// The target in the coordinates of a frame, for its Hessian.
+template<typename Objective>
+struct FrameObjective
+{
+	const Objective &obj;
+	const CentredCoordinates &coords;
+	const GroupLayout &lay;
+	double eval(const Eigen::VectorXd &own) const
+	{
+		const Eigen::VectorXd th = coords.to_user(own, lay);
+		return obj.eval(th) + coords.log_jacobian(th, own, lay);
+	}
+};
+
+template<typename Objective>
+static std::array<RuleFrame, 2> two_frames(const Objective &obj, const SecondMode &second, const GroupLayout &lay,
+                                           const Box *box)
+{
+	const FrameObjective<Objective> own{obj, second.coords, lay};
+	const Eigen::MatrixXd H0 = compute_fd_hessian(obj, second.regular, 1e-4, box);
+	const Eigen::MatrixXd H1 = compute_fd_hessian(own, second.star, 1e-4, box);
+	return {RuleFrame{second.regular, hyper_rule_transform(H0, second.regular, box), nullptr, &lay},
+	        RuleFrame{second.star, hyper_rule_transform(H1, second.star, box), &second.coords, &lay}};
+}
+
 static void inla_grid_integrate_gaussian(
 	Model &model,
 	const GaussianCholObjective &obj,
@@ -11461,7 +11973,8 @@ static void inla_grid_integrate_gaussian(
 	const PriorSpec *priors,
 	[[maybe_unused]] const Array<String> *coef_names,
 	const Eigen::VectorXd *off_ptr = nullptr,
-	const CentredCoordinates *coords = nullptr)   // of θ and lay; null: those of the user's columns
+	const CentredCoordinates *coords = nullptr,   // of θ and lay; null: those of the user's columns
+	const SecondMode *second = nullptr)
 {
 	const intptr_t d = theta_star.size();
 
@@ -11519,7 +12032,8 @@ static void inla_grid_integrate_gaussian(
 		r.eta_mean = Eigen::VectorXd();
 		r.eta_var = Eigen::VectorXd();
 	};
-	HyperRuleOutput rule = inla_hyper_rule(ev, theta_star, T, nullptr, p);
+	HyperRuleOutput rule = second ? inla_hyper_rule_two(ev, two_frames(obj, *second, lay, nullptr), second->best, second->apart, nullptr, p)
+	                              : inla_hyper_rule(ev, theta_star, T, nullptr, p);
 
 	// ── 3. Summaries ─────────────────────────────────────────────
 	const std::vector<Eigen::VectorXd> thetas = coords ? coords->to_user(rule.theta, lay) : rule.theta;
@@ -11726,7 +12240,8 @@ static bool inla_grid_integrate_pirls(
 	const Eigen::VectorXd *off_ptr = nullptr,
 	const Eigen::VectorXd &u_warm_init = Eigen::VectorXd(),
 	const Eigen::MatrixXd *H_given = nullptr,
-	const CentredCoordinates *coords = nullptr)   // of θ and lay; null: those of the user's columns
+	const CentredCoordinates *coords = nullptr,   // of θ and lay; null: those of the user's columns
+	const SecondMode *second = nullptr)
 {
 	const intptr_t d = theta_star.size();  // n_chol + n_disp
 
@@ -11814,7 +12329,9 @@ static bool inla_grid_integrate_pirls(
 		r.site_w = Eigen::VectorXd();
 	};
 	const auto t_rule = std::chrono::steady_clock::now();
-	HyperRuleOutput rule = inla_hyper_rule(ev, theta_star, T, nu_box ? &*nu_box : nullptr, p);
+	const Box *const boxp = nu_box ? &*nu_box : nullptr;
+	HyperRuleOutput rule = second ? inla_hyper_rule_two(ev, two_frames(obj, *second, lay, boxp), second->best, second->apart, boxp, p)
+	                              : inla_hyper_rule(ev, theta_star, T, boxp, p);
 	const auto t_waic = std::chrono::steady_clock::now();
 
 	// ── 3. The posterior of θ without the Laplace error in (β, u) ──
@@ -12685,7 +13202,10 @@ static ModeFit mixed_model_mode(const Array<double> &y, const Array<double> &X,
                                 int max_iter,
                                 const Array<double> &offset,
                                 const InitOverrides *init_overrides,
-                                Method method)
+                                Method method,
+                                // The coordinates of the centred effects for the terms with priors set by the
+                                // user (CentredCoordinates::of_user_priors): null for the usual ones.
+                                const CentredCoordinates *user_centring = nullptr)
 {
 
 	if (y.ndim() != 1) {
@@ -12843,7 +13363,7 @@ static ModeFit mixed_model_mode(const Array<double> &y, const Array<double> &X,
 	CentredCoordinates coords;
 	if (priors)
 	{
-		coords = CentredCoordinates::make(groups, *priors, n);
+		coords = user_centring ? *user_centring : CentredCoordinates::make(groups, *priors, n);
 		coords.apply(lay);
 		if (coords.active) priors = &coords.priors;
 	}
@@ -13108,6 +13628,8 @@ static ModeFit mixed_model_mode(const Array<double> &y, const Array<double> &X,
 		theta.setZero();
 		theta.head(n_chol) = chol_start;
 		theta[n_chol] = phi[p + G]; // log σ
+		if (init_overrides && (intptr_t) init_overrides->theta_start.size() == outer_dim_gauss)
+			theta = Eigen::Map<const Eigen::VectorXd>(init_overrides->theta_start.data(), outer_dim_gauss);
 
 		// Optimiser coordinates (see OuterFrame); log σ is left free.
 		const OuterFrame frame = make_outer_frame(lay, z_rms, Eigen::VectorXd(), chol_start, 1);
@@ -13334,7 +13856,8 @@ static ModeFit mixed_model_mode(const Array<double> &y, const Array<double> &X,
 		// use its converged Cholesky parameters.  This applies to all NB
 		// mixed models (intercepts and/or slopes), not just slope models.
 
-		if (is_nb && G > 0)
+		const bool given_start = init_overrides && (intptr_t) init_overrides->theta_start.size() == outer_dim_pirls;
+		if (is_nb && G > 0 && !given_start)
 		{
 			auto pois_model = mixed_model(y, X, groups, Family::poisson());
 
@@ -13476,6 +13999,8 @@ static ModeFit mixed_model_mode(const Array<double> &y, const Array<double> &X,
 			theta[n_chol] = std::log(sigma_init);
 			theta[n_chol + 1] = std::log(nu_init);
 		}
+
+		if (given_start) theta = Eigen::Map<const Eigen::VectorXd>(init_overrides->theta_start.data(), outer_dim_pirls);
 
 		// Create PirlsObjective after beta_init is finalized
 
@@ -15197,14 +15722,125 @@ static ModeFit mixed_model_mode(const Array<double> &y, const Array<double> &X,
 }
 
 
+// For a term with priors set by the user and a predictor far from zero: a
+// second search for the mode, in the coordinates of D_c, and the two frames of
+// the integration (inla_hyper_rule_two). Empty for every other model.
+//
+//   1. The mode under the same priors stated on D_c: a posterior that is
+//      regular in these coordinates and lies where the likelihood puts the
+//      ridge.
+//   2. From there, the mode of the posterior density of θ, the user's
+//      hyperparameters: the function that the first search maximises, seen in
+//      the coordinates of D_c. (Not the density of the parameters of D_c, which
+//      is unbounded where an SD at zero vanishes.)
+//
+// Both searches maximise one function, so that the better of the two is the
+// mode, and takes the place of `fit` if it is the second. The frame of the
+// ridge stands at the mode of step 2 if it is still on the ridge, otherwise at
+// that of step 1, so that the ridge is explored in any case.
+static std::optional<SecondMode> second_mode(ModeFit &fit, const Array<double> &y, const Array<double> &X,
+                                             const std::vector<GroupingInfo> &groups, const Family &fam,
+                                             const PriorSpec *priors, const Array<String> *coef_names,
+                                             int max_iter, const Array<double> &offset)
+{
+	const intptr_t n = y.size(), p = X.ncol();
+	if (groups.empty() || fit.theta.size() == 0 || fit.coords.active) return std::nullopt;
+	SecondMode sm;
+	sm.coords = CentredCoordinates::of_user_priors(groups, *priors, n);
+	if (!sm.coords.active) return std::nullopt;
+
+	const GroupLayout lay = GroupLayout::build(groups);
+	InitOverrides ov;
+	if (fam.name == "student") { ov.has_nu_init = true; ov.nu_init = std::exp(fit.theta[fit.n_chol + 1]); }
+	ModeFit ridge, other;
+	try
+	{
+		CentredCoordinates stated = sm.coords;
+		stated.priors.random_centring.clear();
+		ridge = mixed_model_mode(y, X, groups, fam, nullptr, priors, coef_names, max_iter, offset, &ov, Method::ML, &stated);
+		ov.theta_start.assign(ridge.theta.data(), ridge.theta.data() + ridge.theta.size());
+		stated = sm.coords;
+		stated.priors.density_of_centred = true;
+		other = mixed_model_mode(y, X, groups, fam, nullptr, priors, coef_names, max_iter, offset, &ov, Method::ML, &stated);
+	}
+	catch (const std::exception &)
+	{
+		if (!fit.model.fit_warning.empty()) fit.model.fit_warning.append(String("\n"));
+		fit.model.fit_warning.append(String(
+			"The mode of the standard deviations and correlations of the random effects could not be checked by a second "
+			"search, although a numeric predictor of the random slopes is far from zero: the posterior summaries may be "
+			"wrong. Center this predictor."));
+		return std::nullopt;
+	}
+	const Eigen::VectorXd theta = sm.coords.to_user(other.theta, lay);
+	Eigen::VectorXd u = other.u;
+	for (intptr_t g = 0; g < lay.G; g++)
+		for (intptr_t j = 0; j < lay.J[g]; j++)
+		{
+			const intptr_t at = lay.offset[g] + j * lay.q[g];
+			u.segment(at, lay.q[g]) = sm.coords.T_inv[(size_t) g] * other.u.segment(at, lay.q[g]);
+		}
+
+	Eigen::Map<Matrix<double>> Xm(const_cast<double *>(X.data()), n, p);
+	Eigen::Map<ColVector<double>> ym(const_cast<double *>(y.data()), n);
+	Eigen::VectorXd off;
+	if (!offset.empty()) off = Eigen::Map<const Eigen::VectorXd>(offset.data(), n);
+	const Eigen::VectorXd *off_ptr = offset.empty() ? nullptr : &off;
+	double f0, f1;
+	if (fam.name == "gaussian")
+	{
+		GaussianCholObjective obj{Xm, ym, lay, n, p, fit.n_chol, priors, coef_names, off_ptr};
+		f0 = obj.eval(fit.theta);
+		f1 = obj.eval(theta);
+	}
+	else
+	{
+		PirlsObjective obj{fam, Xm, ym, lay, n, p, fit.beta_init, fit.n_chol, priors, coef_names, off_ptr};
+		obj.last_u = fit.u;
+		f0 = obj.eval(fit.theta);
+		obj.last_u = u;
+		f1 = obj.eval(theta);
+	}
+	bool usable = theta.allFinite() && objective_valid(f1);
+	{
+		intptr_t pos = 0;
+		for (intptr_t q : lay.q)
+		{
+			for (intptr_t j = q; j < n_chol_params(q); j++) usable = usable && std::abs(theta[pos + j]) <= RULE_OMEGA_MAX;
+			pos += n_chol_params(q);
+		}
+	}
+	const bool still_on_ridge = usable && sm.coords.on_ridge(theta, other.theta, lay);
+	const bool better = usable && !(f0 <= f1);
+	sm.apart = !usable || !((theta - fit.theta).cwiseAbs().maxCoeff() <= 1.0);
+	sm.star = still_on_ridge ? other.theta : ridge.theta;
+	sm.regular = better && !still_on_ridge ? theta : fit.theta;
+	sm.best = better && still_on_ridge ? 1 : 0;
+	if (diag_grid_on())
+		std::fprintf(stderr, "PHON_DIAG_GRID two searches: -log posterior %.4f (coordinates of the user's columns), %.4f "
+		             "(centred effects, %s the ridge); %s\n", f0, f1, still_on_ridge ? "on" : "off", sm.apart ? "apart" : "agree");
+	if (better)
+	{
+		fit = std::move(other);
+		fit.theta = theta;
+		fit.u = std::move(u);
+		fit.coords = CentredCoordinates();
+		if (fam.name != "gaussian") fit.model.mode_objective = f1;
+	}
+	return sm;
+}
+
 // The second step of mixed_model(): the posterior of a Bayesian fit, from the
 // mode that mixed_model_mode() found, with the same data. Without priors
 // there is nothing to integrate, and only the offset is attached.
 static void mixed_model_posterior(ModeFit &fit, const Array<double> &y, const Array<double> &X,
                                   const std::vector<GroupingInfo> &groups, const Family &fam,
                                   const PriorSpec *priors, const Array<String> *coef_names,
-                                  const Array<double> &offset)
+                                  int max_iter, const Array<double> &offset)
 {
+	std::optional<SecondMode> second;
+	if (priors) second = second_mode(fit, y, X, groups, fam, priors, coef_names, max_iter, offset);
+	const SecondMode *const secondp = second ? &*second : nullptr;
 	Model &model = fit.model;
 
 	// ── Bayesian posterior ──────────────────────────────────────────
@@ -15250,7 +15886,7 @@ static void mixed_model_posterior(ModeFit &fit, const Array<double> &y, const Ar
 			                                 saved_n_chol, priors, coef_names, off_ptr};
 			inla_grid_integrate_gaussian(model, gauss_obj, saved_theta,
 			                              Xm, ym, lay, n, p, saved_n_chol,
-			                              priors, coef_names, off_ptr, coords);
+			                              priors, coef_names, off_ptr, coords, secondp);
 		}
 		else if (!is_gaussian && saved_theta.size() > 0 && G > 0)
 		{
@@ -15268,7 +15904,7 @@ static void mixed_model_posterior(ModeFit &fit, const Array<double> &y, const Ar
 			inla_grid_integrate_pirls(model, pirls_obj, saved_theta,
 			                           fam, Xm, ym, lay, n, p, saved_n_chol,
 			                           saved_beta_init, priors, coef_names, off_ptr,
-			                           fit.u, nullptr, coords);
+			                           fit.u, nullptr, coords, secondp);
 
 			// Separation by the fixed effects (audit A5b-F6): if a direction b
 			// of the coefficients separates the data (x_i'b ≥ 0 where y = 1,
@@ -15344,6 +15980,75 @@ static void mixed_model_posterior(ModeFit &fit, const Array<double> &y, const Ar
 // Public entry point
 // =====================================================================
 
+std::vector<double> random_term_centring(const GroupingInfo &g)
+{
+	const intptr_t q = g.nterms;
+	std::vector<double> T((size_t) (q * q), 0.0);
+	bool identity = true;
+	for (intptr_t k = 0; k < q; k++)
+	{
+		T[(size_t) (k * q + k)] = 1.0;
+		if ((intptr_t) g.term_numeric.size() != q || (intptr_t) g.term_factor.size() != q) continue;
+		auto fk = g.term_factor[(size_t) k];
+		std::sort(fk.begin(), fk.end());
+		std::vector<std::string> nk;
+		for (auto &x : g.term_numeric[(size_t) k]) nk.push_back(x.first);
+		std::sort(nk.begin(), nk.end());
+		for (intptr_t j = 0; j < q; j++)
+		{
+			if (j == k) continue;
+			auto fj = g.term_factor[(size_t) j];
+			std::sort(fj.begin(), fj.end());
+			if (fj != fk) continue;
+			std::vector<std::string> nj;
+			for (auto &x : g.term_numeric[(size_t) j]) nj.push_back(x.first);
+			std::sort(nj.begin(), nj.end());
+			if (nj.size() <= nk.size() || !std::includes(nj.begin(), nj.end(), nk.begin(), nk.end())) continue;
+			std::vector<std::string> left = nk;
+			double w = 1.0;
+			for (auto &[var, mean] : g.term_numeric[(size_t) j])
+			{
+				auto it = std::find(left.begin(), left.end(), var);
+				if (it != left.end()) left.erase(it);
+				else w *= mean;
+			}
+			if (std::isfinite(w) && w != 0.0)
+			{
+				T[(size_t) (k * q + j)] = w;
+				identity = false;
+			}
+		}
+	}
+	return identity ? std::vector<double>() : T;
+}
+
+std::optional<FarPredictor> far_predictor_of_user_priors(const std::vector<GroupingInfo> &groups, const PriorSpec &priors,
+                                                         intptr_t n)
+{
+	// (The condition of CentredCoordinates::of_user_priors.)
+	if (!priors.random_centring.empty()) return std::nullopt;
+	for (const auto &g : groups)
+	{
+		const std::vector<double> T = random_term_centring(g);
+		if (T.empty()) continue;
+		const auto pair = CentredCoordinates::far_from_zero(g, T, n);
+		if (!pair) continue;
+		// The variables of column j that are not in column k.
+		std::vector<std::string> of_k;
+		for (auto &x : g.term_numeric[(size_t) pair->first]) of_k.push_back(x.first);
+		FarPredictor out;
+		for (auto &x : g.term_numeric[(size_t) pair->second])
+		{
+			auto it = std::find(of_k.begin(), of_k.end(), x.first);
+			if (it != of_k.end()) of_k.erase(it);
+			else out.predictor += (out.predictor.empty() ? "" : ":") + x.first;
+		}
+		out.group = std::string(g.name.data(), (size_t) g.name.size());
+		return out;
+	}
+	return std::nullopt;
+}
+
 Model mixed_model(const Array<double> &y, const Array<double> &X,
                   const std::vector<GroupingInfo> &groups, const Family &fam,
                   FittingCallback progress,
@@ -15358,7 +16063,7 @@ Model mixed_model(const Array<double> &y, const Array<double> &X,
 	ModeFit fit = mixed_model_mode(y, X, groups, fam, progress, priors, coef_names, max_iter, offset,
 	                               init_overrides, method);
 	const auto t_posterior = std::chrono::steady_clock::now();
-	mixed_model_posterior(fit, y, X, groups, fam, priors, coef_names, offset);
+	mixed_model_posterior(fit, y, X, groups, fam, priors, coef_names, max_iter, offset);
 	if (diag_grid_on())
 		std::fprintf(stderr, "PHON_DIAG_GRID timing: mode %.3f s, posterior step %.3f s\n",
 		             std::chrono::duration<double>(t_posterior - t_mode).count(),
@@ -15526,7 +16231,7 @@ Model mixed_model_multistart(const Array<double> &y, const Array<double> &X,
 		bool completed = false;
 		try {
 			const auto t_posterior = std::chrono::steady_clock::now();
-			mixed_model_posterior(results[best_k].fit, y, X, groups, fam, priors, coef_names, offset);
+			mixed_model_posterior(results[best_k].fit, y, X, groups, fam, priors, coef_names, max_iter, offset);
 			if (diag_grid_on())
 				std::fprintf(stderr, "PHON_DIAG_GRID timing: start %d selected, posterior step %.3f s\n", best_k,
 				             std::chrono::duration<double>(std::chrono::steady_clock::now() - t_posterior).count());

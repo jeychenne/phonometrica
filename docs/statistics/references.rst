@@ -16,6 +16,8 @@ References
 - Chung, Y., Rabe-Hesketh, S., Dorie, V., Gelman, A. & Liu, J. (2013). A nondegenerate
   penalized likelihood estimator for variance parameters in multilevel models.
   *Psychometrika*, 78(4), 685–709.
+- Cornuet, J.-M., Marin, J.-M., Mira, A. & Robert, C.P. (2012). Adaptive multiple importance sampling.
+  *Scandinavian Journal of Statistics*, 39(4), 798–812.
 - Crainiceanu, C.M. & Ruppert, D. (2004). Likelihood ratio tests in linear mixed models with
   one variance component. *Journal of the Royal Statistical Society: Series B*, 66(1), 165–185.
 - Davison, A.C. & Hinkley, D.V. (1997). *Bootstrap Methods and their Application*. Cambridge

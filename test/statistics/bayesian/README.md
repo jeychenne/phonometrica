@@ -25,7 +25,7 @@ bayesian/
 - **Exact calculations** (closed forms, quadrature or grid integration)
   where they exist: `test_fixed_posterior`, `test_mixed_posterior`,
   `test_integration_rule`, `test_log_marginal`, `test_loo_sparse`,
-  `test_posthoc_mixture`.
+  `test_raw_priors`, `test_posthoc_mixture`.
 - **Other R packages**: `emmeans` for marginal means (`test_posthoc`) and
   `loo` for the comparison of models (`test_comparison`).
 

@@ -83,7 +83,8 @@ struct FitCancelled : public std::runtime_error
 };
 
 //! While an object of this class lives, a Bayesian fit on the calling thread whose integration over the
-//! hyperparameters is likely to take long (many correlated random effects, fix batch 30) passes a notice
+//! hyperparameters is likely to take long (many correlated random effects, fix batch 30), or whose priors of
+//! the random effects, set by the user, meet a predictor far from zero, passes a notice
 //! to `hook` before that integration starts; the hook returns false to cancel the fit, and fit() then
 //! throws FitCancelled. Scripts print the notice; the analysis view asks whether to go on. Without a hook,
 //! nothing is said before the fit (the model's warning still tells).

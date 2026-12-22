@@ -123,9 +123,12 @@ i.e. −1.39. In a binomial GAM, the prior of the smooths is always :math:`\math
 In a Student *t* model, the residual parameter is the scale :math:`\sigma`, which is smaller than the standard deviation of the
 residuals.
 
-If you set the priors of the random effects yourself and the model contains a random slope for a numeric predictor whose values are far
-from zero, such as a year of birth, center this predictor. The approximation is more accurate in this case. With the default priors,
-centering is not necessary.
+The default priors of a random term with numeric slopes apply to the effects at the mean of the predictors. If you set the priors of the
+random effects yourself, they apply to the effects at zero. For a predictor whose values are far from zero, such as a year of birth, the
+intercept of a speaker is then the value in the year 0: its standard deviation is usually very large, and it is almost perfectly
+correlated with the slope. Priors on the effects at zero make such values unlikely, and pull the standard deviation of the slope toward
+zero. This holds even for a wide prior on the standard deviations, or a uniform prior on the correlations. In this case, center the
+predictor. Phonometrica displays a warning if the mean of such a predictor is greater than its standard deviation.
 
 Choice of other priors
 ~~~~~~~~~~~~~~~~~~~~~~

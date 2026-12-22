@@ -252,6 +252,14 @@ For a random term with numeric slopes and default priors, the posterior mode and
 random effects at the means of the predictors, on which these priors are placed. Each point is then converted to the scale of the
 predictors in the data. The estimation therefore does not depend on the origin of a predictor, such as a year of birth.
 
+If the priors of the random effects are set by the user, they are placed on the covariance of the effects at zero. When a predictor with a
+random slope is far from zero (mean greater than its standard deviation), the posterior mode is searched twice, for this covariance and
+for the covariance at the means. The points are then drawn in both parametrizations, and in three additional stages from the points
+already obtained (adaptive multiple importance sampling; Cornuet et al., 2012). They are weighted by the ratio of the posterior density
+to the mixture of all the distributions from which they were drawn. There are at most five times as many points as in the table above.
+Besides the warning about these priors, another one is displayed if the two searches find different modes and the points do not cover
+the posterior reliably.
+
 **Models without hyperparameters** (binomial and Poisson models without random effects) are approximated at the mode of the posterior
 (Tierney & Kadane, 1986), and the standard deviations, the intervals and pd are then corrected by importance sampling.
 

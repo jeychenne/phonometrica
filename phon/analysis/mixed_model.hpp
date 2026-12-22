@@ -101,6 +101,24 @@ struct GroupingInfo
 	std::vector<std::vector<std::string>> term_factor;
 };
 
+// The matrix T (q × q, row-major, determinant 1) that carries the effects of
+// the columns of a random term to those of the columns with the numeric
+// predictors centred at their means, u_c = T u. The automatic priors are on
+// D_c = T D Tᵀ (PriorSpec::random_centring). Empty when T = I.
+std::vector<double> random_term_centring(const GroupingInfo &g);
+
+// A numeric predictor of the random slopes whose mean is farther from zero
+// than its SD, in a term whose variance or LKJ prior was set by the user (and
+// is then on the effects at zero): the first one, with its grouping factor.
+// Empty if there is none. `n`: the number of observations.
+struct FarPredictor
+{
+	std::string predictor;
+	std::string group;
+};
+std::optional<FarPredictor> far_predictor_of_user_priors(const std::vector<GroupingInfo> &groups, const PriorSpec &priors,
+                                                         intptr_t n);
+
 
 //─────────────────────────────────────────────────────────────────────
 // Multi-start support for Student-t (and any family with non-convex
@@ -177,6 +195,10 @@ struct InitOverrides
 	// Run Phase 2 (joint β/θ/σ/ν optimization) for Student-t models.
 	// Mirrors FitOptions.phase2_student (default true).
 	bool phase2_student = true;
+
+	// Start of the search over the hyperparameters, in the coordinates of the
+	// fit (empty: the usual start).
+	std::vector<double> theta_start;
 };
 
 //! Fit a mixed-effects model via Laplace approximation.

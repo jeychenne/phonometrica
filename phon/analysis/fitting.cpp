@@ -1791,6 +1791,29 @@ static String bayesian_range_warning(const Formula &formula, const std::vector<G
 	return String(msg.data(), (intptr_t) msg.size());
 }
 
+// The warning of a Bayesian mixed model whose random-effect priors were set by
+// the user, with a random slope on a predictor far from zero
+// (far_predictor_of_user_priors), or an empty string. The posterior is that of
+// the model, but such a prior is on the effects at zero and says much more than
+// it seems to: on 30 speakers and a year near 1962, with a true SD of 0.04 for
+// the slope, the default priors give 0.043 and an LKJ(1) prior set by the user
+// 0.0008. `notice`: the shorter text shown before the fit.
+static String user_priors_at_zero_warning(const std::vector<GroupingInfo> &groups, const PriorSpec &priors, intptr_t n,
+                                          bool notice)
+{
+	const auto far = far_predictor_of_user_priors(groups, priors, n);
+	if (!far) return String();
+	const std::string where = "the predictor '" + far->predictor + "' of the random slopes of '" + far->group +
+	                          "' is far from zero";
+	const std::string msg = notice
+		? "The priors of the random effects were set by the user and apply to the effects at zero, but " + where +
+		  ". Such priors pull the standard deviation of the slope toward zero unless this predictor is centered."
+		: "The priors of the random effects were set by the user and apply to the effects at zero, but " + where +
+		  ". Such priors pull the standard deviation of the slope toward zero, even if they are wide. Center this "
+		  "predictor, or use the default priors, which apply to the effects at the mean of the predictors.";
+	return String(msg.data(), (intptr_t) msg.size());
+}
+
 // The order of the time of a Bayesian mixed fit, in seconds, from its family,
 // the number d of its hyperparameters and the number n of its rows. The
 // Gaussian fit has closed forms given the hyperparameters and stays within
@@ -3266,10 +3289,14 @@ static Model fit_impl(const DataTable &data, const Formula &formula_in, const St
 			effective_opts.method = (family == "gaussian" && !priors) ? Method::REML : Method::ML;
 		if (resolve) resolve_random_effect_priors(*resolve, groups);
 		// A Bayesian fit that is likely to take long says so before it starts
-		// (fix batch 30), to the hook of the caller, which may cancel it.
+		// (fix batch 30), to the hook of the caller, which may cancel it; so
+		// does one whose priors do not suit the origin of a predictor.
 		if (priors && fit_notice_hook)
 		{
 			String notice = bayesian_cost_notice(family, groups, dm.nobs);
+			const String at_zero = user_priors_at_zero_warning(groups, *priors, dm.nobs, true);
+			if (!notice.empty() && !at_zero.empty()) notice.append(String(" "));
+			notice.append(at_zero);
 			if (!notice.empty() && !fit_notice_hook(notice)) throw FitCancelled();
 		}
 		model = mixed_model_multistart(dm.y, dm.X, groups, fam, progress,
@@ -3278,9 +3305,10 @@ static Model fit_impl(const DataTable &data, const Formula &formula_in, const St
 		went_through_mixed_model = true;
 		if (priors)
 		{
-			String w = bayesian_range_warning(formula, groups);
-			if (!w.empty())
+			for (const String &w : {bayesian_range_warning(formula, groups),
+			                        user_priors_at_zero_warning(groups, *priors, dm.nobs, false)})
 			{
+				if (w.empty()) continue;
 				if (!model.fit_warning.empty()) model.fit_warning.append(String("\n"));
 				model.fit_warning.append(w);
 			}
@@ -4127,47 +4155,7 @@ static void resolve_random_effect_priors(PriorSpec &priors, const std::vector<Gr
 	// the LKJ prior was set by the user: one parameterisation per term.
 	if (priors.lkj_auto)
 	{
-		for (auto &g : groups)
-		{
-			const intptr_t q = g.nterms;
-			std::vector<double> T((size_t) (q * q), 0.0);
-			bool identity = true;
-			for (intptr_t k = 0; k < q; k++)
-			{
-				T[(size_t) (k * q + k)] = 1.0;
-				if ((intptr_t) g.term_numeric.size() != q || (intptr_t) g.term_factor.size() != q) continue;
-				auto fk = g.term_factor[(size_t) k];
-				std::sort(fk.begin(), fk.end());
-				std::vector<std::string> nk;
-				for (auto &x : g.term_numeric[(size_t) k]) nk.push_back(x.first);
-				std::sort(nk.begin(), nk.end());
-				for (intptr_t j = 0; j < q; j++)
-				{
-					if (j == k) continue;
-					auto fj = g.term_factor[(size_t) j];
-					std::sort(fj.begin(), fj.end());
-					if (fj != fk) continue;
-					std::vector<std::string> nj;
-					for (auto &x : g.term_numeric[(size_t) j]) nj.push_back(x.first);
-					std::sort(nj.begin(), nj.end());
-					if (nj.size() <= nk.size() || !std::includes(nj.begin(), nj.end(), nk.begin(), nk.end())) continue;
-					std::vector<std::string> left = nk;
-					double w = 1.0;
-					for (auto &[var, mean] : g.term_numeric[(size_t) j])
-					{
-						auto it = std::find(left.begin(), left.end(), var);
-						if (it != left.end()) left.erase(it);
-						else w *= mean;
-					}
-					if (std::isfinite(w) && w != 0.0)
-					{
-						T[(size_t) (k * q + j)] = w;
-						identity = false;
-					}
-				}
-			}
-			priors.random_centring.push_back(identity ? std::vector<double>() : T);
-		}
+		for (auto &g : groups) priors.random_centring.push_back(random_term_centring(g));
 	}
 	const double scale = priors.variance_components.param1;
 	for (auto &g : groups)

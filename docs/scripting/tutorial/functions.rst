@@ -40,7 +40,9 @@ Types are optional, and the functions of a short script do not need any. You can
 
     print(normalize(550, 500, 50))     # 1
 
-Here, ``normalize("550", 500, 50)`` would cause the error *function 'normalize' cannot be called with (String, Integer, Integer)*: the types in parentheses are those of the arguments. A parameter without a type is of type ``Object``, the base of all the types, and therefore accepts all the values. We recommend indicating the types in the scripts that you share.
+Here, ``normalize("550", 500, 50)`` would cause the error *function 'normalize' cannot be called with (String, Integer, Integer)*: the types in parentheses are those of the arguments. We recommend indicating the types in the scripts that you share.
+
+If no type is indicated, the type is ``Object``. Since all the types derive from ``Object`` (see :ref:`the hierarchy of types <type-hierarchy>`), such a parameter accepts any value: ``function f(x)`` and ``function f(x as Object)`` are equivalent. The same rule applies wherever a type can be indicated, namely to the parameters, the options and the result of a function, and to the fields of a :doc:`class <classes>`.
 
 The value ``null`` is accepted whatever the type of the parameter, since it represents the absence of a value of this type. A function that receives ``null`` must therefore take this case into account, for instance with ``if x == null then``. Otherwise, the error occurs when the value is used: ``normalize(null, 500, 50)`` causes the error *'-' expects two numbers or an Array, not null*. The functions of Phonometrica, on the other hand, refuse ``null`` unless their description indicates otherwise: ``to_upper(null)`` causes the error *argument 1 of 'to_upper' cannot be null*. Such an error frequently reveals that another function returned ``null``, for example because a file or a layer was not found.
 
@@ -63,7 +65,7 @@ The type of the result can also be indicated, after the parentheses. This is mos
         return [e.text for e in get_events(annot, layer)]
     end
 
-The type is checked each time the function returns a value, according to the same rules as for the parameters: more specific types and ``null`` are accepted, and any other value causes an error such as *'get_labels' must return List, not String*.
+The type is checked each time the function returns a value, according to the same rules as for the parameters: more specific types and ``null`` are accepted, and any other value causes an error such as *'get_labels' must return List, not String*. A function whose result has no type can return any value, as if its result were of type ``Object``.
 
 .. _named_arguments:
 
