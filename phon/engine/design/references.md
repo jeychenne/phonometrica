@@ -189,6 +189,11 @@ over. The registers that held the loop variable and the containers of the path a
 cleared, those of an interrupted `try` body too, and a dead cell that waits for the cycle
 collector gives up its children at once.
 
+A reference gives no more rights than the field it stands for. Taking one follows the rules
+of an access (`PROMOTEFIELD` refuses a private or computed field, `PROMOTEFIELDRAW` serves
+`this`), and the box of a field with a declared type records the class and the slot, so
+that `SETREF`, wherever the reference was forwarded, checks the value like an assignment.
+
 One case remains, as in PHP: a container copied *and* detached while a reference to one of
 its elements is live (inside the function that received it) shares this element with the
 copy for as long as both exist.

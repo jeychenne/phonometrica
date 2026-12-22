@@ -26,7 +26,7 @@ The information that a class contains is stored in its *fields*. The following c
 
 An instance only has the fields declared by its class: ``v.duration = 0.1`` causes the error *'Vowel' has no field 'duration'*. Unlike a table, an instance therefore cannot lose a field or gain one by mistake. ``print(v)`` displays ``<Vowel>``, unless the class defines the method ``to_string`` (see below).
 
-You can indicate the type of a field, as in ``field f1 as Number = 0``. The field then only accepts values of this type (or of a type based on it) and ``null``: ``v.f1 = "high"`` causes the error *field 'f1' of 'Vowel' expects Number, not String*. As for parameters, prefer ``Number`` to ``Float`` for a field that may receive an integer.
+You can indicate the type of a field, as in ``field f1 as Number = 0``. The field then only accepts values of this type (or of a type based on it) and ``null``: ``v.f1 = "high"`` causes the error *field 'f1' of 'Vowel' expects Number, not String*. The rule also applies to a function that modifies the field through a parameter declared with ``ref`` (see :doc:`values_references`). As for parameters, prefer ``Number`` to ``Float`` for a field that may receive an integer.
 
 Functions and methods
 ---------------------

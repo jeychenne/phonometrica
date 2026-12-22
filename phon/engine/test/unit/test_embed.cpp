@@ -196,6 +196,48 @@ TEST_CASE("embed: a non-const T& parameter is a ref (scalar write-back)")
 	CHECK(y.as_double() == 4.5);
 }
 
+// The message of the error that `src` raises, or "" if it raises none.
+static std::string error_message(Runtime &rt, const char *src)
+{
+	try { rt.do_string(src); }
+	catch (RuntimeError &e)
+	{
+		std::string m(e.message.data(), static_cast<size_t>(e.message.size()));
+		if (e.error.is_cell())
+			release(e.error.as_cell());
+		return m;
+	}
+	return std::string();
+}
+
+TEST_CASE("embed: an integer that a native gives back must be in the range of Integer")
+{
+	Runtime rt;
+	rt.add_function("big", [](int64_t shift) { return int64_t(1) << shift; });
+	rt.add_function("big_unsigned", []() { return UINT64_MAX; });
+	rt.add_function("double_it", [](int64_t &n) { n *= 2; });
+
+	CHECK(rt.do_string("big(46)").as_int() == int64_t(1) << 46);
+	CHECK(error_message(rt, "big(47)").find("integer overflow") != std::string::npos);
+	CHECK(error_message(rt, "big(48)").find("integer overflow") != std::string::npos); // would wrap to 0
+	CHECK(error_message(rt, "big_unsigned()").find("integer overflow") != std::string::npos);
+
+	rt.do_string("var n = 140737488355327");
+	CHECK(error_message(rt, "double_it(n)").find("integer overflow") != std::string::npos);
+	CHECK(rt.do_string("n").as_int() == Value::INT_MAX_VALUE); // unchanged
+}
+
+TEST_CASE("embed: a number written back to a typed field keeps to its type")
+{
+	Runtime rt;
+	rt.add_function("halve", [](double &x) { x /= 2.0; return String("done"); });
+	rt.do_string("class C\n field n as Integer = 3\n field x as Number = 3\nend\nvar c = C()");
+	CHECK(error_message(rt, "halve(c.n)").find("field 'n' of 'C' expects Integer, not Float") != std::string::npos);
+	CHECK(rt.do_string("c.n").as_int() == 3);
+	CHECK(str_of(rt.do_string("halve(c.x)")) == "done");
+	CHECK(rt.do_string("c.x").as_double() == 1.5);
+}
+
 TEST_CASE("embed: a String& ref mutates the caller's variable")
 {
 	Runtime rt;

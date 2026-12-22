@@ -74,7 +74,7 @@ Details:
   ARM 52/56-bit VA). All cells are allocated through the engine's own arenas;
   payloads store offsets from a heap base (or low-address allocations are
   requested), never raw high-half pointers.
-- **Integers:** inline integers are **47-bit**. Sample counts and byte offsets in
+- **Integers:** inline integers are signed and **48-bit** (±2^47). Sample counts and byte offsets in
   long audio files exceed 2^31; 2^47 covers all realistic indexing. Integer
   overflow is a runtime **error** — no silent promotion to double.
 - **Division:** `/` always produces a Float; `div` and `mod` provide integer

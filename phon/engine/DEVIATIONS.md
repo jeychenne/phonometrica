@@ -2862,3 +2862,23 @@ internally, wins). Three app-parity changes so the app's call sites compile unch
    boxes with the receiver.
 
 Tests: `test_ref_lifetime.phon`, `test_cycle_collector.cpp`.
+
+## Types, private fields and integer range after the external audit (2026-12-22)
+
+1. **A reference does not bypass the type or the privacy of a field** (F3). See `design/references.md` §7. In an
+   accessor and for a private field, `this.f` can be passed by reference (`PROMOTEFIELDRAW`), as it can be assigned.
+2. **The types of the parameters are checked in every function** (F5). A `local`, nested or anonymous function is not
+   dispatched, and its annotations were ignored. Its proto now lists its typed parameters (`param_checks`), which
+   `check_arguments` verifies when it is called, whoever the caller is, with the rule of dispatch: the declared type or
+   a subtype, and `null` only for a parameter without type (an option or a field accepts it). An unknown type name in
+   such a function is now a compile error. The check comes before the arguments are staged: a refused call used to leak
+   them. A worker thread has no module slots, so `freeze_reachable_constants` resolves the classes beforehand.
+   Not covered, as before: the types of variables and of results.
+3. **No integer wraps around** (F7). `Value::is_int_range` is the single test. Checked: `div`, the results of natives
+   and the numbers they write back (`box_result`, `Binder::check`, hence `abs`), `to_int`, and literals, including those
+   of `read_literal_file`. `-140737488355328` is accepted as a literal. A counted `for` that starts at the smallest
+   Integer did not run at all: `FORPREP` keeps the value before the first one as a Float when it is out of range.
+4. **An object can be sent to another thread.** `transfer_instance` held the copy in a `Handle<Cell>`, which releases
+   the address before the cell: `parallel_map` or `spawn` with an instance of a class corrupted the heap.
+
+Tests: `test_type_contracts.phon`, `test_embed.cpp`, `test_modules.cpp`.

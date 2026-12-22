@@ -587,6 +587,9 @@ TEST_CASE("plugins: read_literal_file refuses code and names the line")
 	CHECK(literal_error_line(rt, "var t = {}\nt") == 1);                 // statement
 	CHECK(literal_error_line(rt, "{}\n{}") == 2);                        // two values
 	CHECK(literal_error_line(rt, "# nothing\n") == 1);                    // empty
+	CHECK(literal_error_line(rt, "{\n\"id\": 281474976710656\n}") == 2); // beyond the range of Integer
+	CHECK(literal_error_line(rt, "[-140737488355329]") == 1);
+	CHECK(read_literal(rt, "-140737488355328").value().as_int() == Value::INT_MIN_VALUE);
 	// Nothing ran: a call inside the manifest never executed.
 	CHECK(literal_error_line(rt, "{ \"x\": print(\"ran\") }") == 1);
 }

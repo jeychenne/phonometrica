@@ -1,0 +1,243 @@
+# The rules that hold however a value reaches its destination: the declared type and the privacy of a field when it is
+# passed by reference, the declared types of the parameters of a local, nested or anonymous function, and the range of
+# Integer.
+
+function error_of(f)
+	try
+		f()
+	catch e
+		return e.message
+	end
+	return "no error"
+end
+
+function expect(f, text, label)
+	var m = error_of(f)
+	assert(contains(m, text), label & ": got " & m)
+end
+
+# --- fields passed by reference -----------------------------------------------
+
+class Measure
+	field f1 as Number = 0
+	field labels as List = []
+	field note
+	local field secret = 7
+	local field items as List = []
+	field level as Number
+		get
+			return this.level
+		end
+		set(v)
+			this.level = v
+		end
+	end
+	method init(f1 as Number)
+		this.f1 = f1
+	end
+	method to_string()
+		add_one(this.secret)
+		append(this.items, this.secret)
+		return "{this.secret}/{len(this.items)}"
+	end
+	method set_item(i, v)
+		put_value(this.items, v)
+	end
+	method get_item(i)
+		return this.items
+	end
+end
+
+class Fine is Measure
+end
+
+function set_to(ref x, v)
+	x = v
+end
+
+function forward(ref x, v)
+	set_to(x, v)
+end
+
+function peek(ref x)
+	return x
+end
+
+function add_one(ref x)
+	x += 1
+end
+
+function put_value(ref x, v)
+	x = v
+end
+
+local function local_set(ref x, v)
+	x = v
+end
+
+var m = Measure(500)
+const TYPE_ERROR = "field 'f1' of 'Measure' expects Number, not String"
+expect(function() set_to(m.f1, "high") end, TYPE_ERROR, "direct")
+assert(m.f1 == 500, "a refused value leaves the field unchanged")
+expect(function() forward(m.f1, "high") end, TYPE_ERROR, "forwarded")
+expect(function() local_set(m.f1, "high") end, TYPE_ERROR, "local function")
+var setter = set_to
+expect(function() setter(m.f1, "high") end, TYPE_ERROR, "function value")
+expect(function() add_one(m.f1); set_to(m.labels, 3) end, "field 'labels' of 'Measure' expects List, not Integer", "list")
+assert(m.f1 == 501, "valid change")
+set_to(m.f1, 2.5)
+assert(m.f1 == 2.5, "a Float is a Number")
+set_to(m.f1, null)
+assert(m.f1 == null, "null is accepted")
+set_to(m.note, "any")
+set_to(m.note, 3)
+assert(m.note == 3, "a field without type")
+append(m.labels, "a")
+set_to(m.labels[1], 12)
+assert(m.labels == [12], "the elements of a typed field have no type")
+var fine = Fine(1)
+expect(function() set_to(fine.f1, "high") end, "expects Number, not String", "inherited field")
+
+# Two references to the same field, and a copy made meanwhile.
+function twice(ref a, ref b)
+	a = 1
+	try
+		b = "x"
+	catch e
+		a = 2
+	end
+	return b
+end
+assert(twice(m.f1, m.f1) == 2 and m.f1 == 2, "shared reference")
+var copy = m
+set_to(m.f1, 9)
+assert(copy.f1 == 2 and m.f1 == 9, "copy")
+expect(function() set_to(copy.f1, "x") end, TYPE_ERROR, "copy")
+
+# A list of objects.
+var all = [Measure(1), Measure(2)]
+expect(function() set_to(all[2].f1, "x") end, TYPE_ERROR, "nested path")
+set_to(all[2].f1, 5)
+assert(all[2].f1 == 5 and all[1].f1 == 1, "nested path")
+
+# Private fields: only through `this`.
+expect(function() peek(m.secret) end, "field 'secret' of 'Measure' is private", "read")
+expect(function() add_one(m.secret) end, "is private", "write")
+expect(function() setter(m.secret, 1) end, "is private", "function value")
+expect(function() append(m.items, 1) end, "is private", "native function")
+expect(function() set_to(m.items[1], 1) end, "is private", "element")
+expect(function() set_to(m.level, 1) end, "computed field", "computed")
+assert(to_string(m) == "8/1", "through this")
+m[1] = [1, 2]
+assert(m[1] == [1, 2], "through this, in set_item")
+expect(function() m[1] = 3 end, "field 'items' of 'Measure' expects List, not Integer", "through this")
+assert(m[1] == [1, 2], "unchanged")
+
+# --- parameters of functions called without dispatch ----------------------------
+
+local function half(x as Number)
+	return x / 2
+end
+
+expect(function() half("a") end, "argument 'x' of 'half' expects Number, not String", "local function")
+expect(function() half(null) end, "expects Number, not Null", "null, as for a public function")
+assert(half(3) == 1.5 and half(3.0) == 1.5, "a subtype")
+
+function outer(v)
+	function inner(x as Integer, y)
+		return x
+	end
+	return inner(v, "anything")
+end
+assert(outer(1) == 1, "nested")
+expect(function() outer("a") end, "argument 'x' of 'inner' expects Integer, not String", "nested")
+
+var anonymous = function(a, b as String) return a & b end
+assert(anonymous(1, "x") == "1x", "anonymous")
+expect(function() anonymous(1, 2) end, "argument 'b' expects String, not Integer", "anonymous")
+
+local function total(label as String, xs as Number...)
+	var s = 0
+	for x in xs do
+		s += x
+	end
+	return label & s
+end
+assert(total("n = ") == "n = 0" and total("n = ", 1, 2.5) == "n = 3.5", "variadic")
+expect(function() total("n = ", 1, "2") end, "argument 'xs' of 'total' expects Number, not String", "variadic")
+var three = ["n = ", 1, "2"]
+expect(function() total(three...) end, "argument 'xs' of 'total' expects Number, not String", "splat")
+
+local function grow(ref xs as List, x)
+	append(xs, x)
+end
+var grown = []
+grow(grown, 1)
+assert(grown == [1], "ref")
+var word = "a"
+expect(function() grow(word, 1) end, "argument 'xs' of 'grow' expects List, not String", "ref")
+assert(word == "a", "ref")
+
+local function f1_of(x as Measure, scale as Number = 1)
+	return x.f1 * scale
+end
+assert(f1_of(Fine(3), scale = 2) == 6, "class and subclass")
+expect(function() f1_of([]) end, "argument 'x' of 'f1_of' expects Measure, not List", "class")
+expect(function() f1_of(Fine(3), scale = "2") end, "option 'scale' expects Number, not String", "option")
+
+# The name of a type is not looked up among the variables.
+local function shadowed(String, x as String)
+	return x
+end
+expect(function() shadowed(1, 2) end, "expects String, not Integer", "shadowed")
+
+# Called by the engine, and in threads, where the variables of the module are out of reach.
+var words = ["bb", "a"]
+expect(function() sort(words, function(a as Integer, b) return a < b end) end, "argument 'a' expects Integer", "sort")
+assert(parallel_map([Fine(3), Measure(4)], function(x as Measure) return x.f1 end) == [3, 4], "thread")
+expect(function() parallel_map([1], function(x as Measure) return 1 end) end, "expects Measure, not Integer", "thread")
+expect(function() parallel_map([1], function(x) return (function(y as Measure) return 1 end)(x) end) end,
+	"expects Measure, not Integer", "nested, in a thread")
+
+# --- range of Integer -------------------------------------------------------------
+
+const LO = -140737488355328
+const HI = 140737488355327
+assert(LO == -140737488355327 - 1 and LO is Integer, "smallest literal")
+assert(-140_737_488_355_328 == LO and - 2 ^ 2 == -4, "minus sign")
+expect(function() return abs(LO) end, "integer overflow", "abs")
+assert(abs(LO + 1) == HI and abs(-3) == 3, "abs")
+expect(function() return LO div -1 end, "integer overflow", "div")
+assert(LO div 1 == LO and (LO + 1) div -1 == HI and LO mod -1 == 0, "div")
+expect(function() return -LO end, "integer overflow", "negation")
+expect(function() return HI + 1 end, "integer overflow", "sum")
+expect(function() return LO - 1 end, "integer overflow", "difference")
+expect(function() return HI * 2 end, "integer overflow", "product")
+
+assert(to_int("140737488355327") == HI and to_int("-140737488355328") == LO, "text")
+for s in ["140737488355328", "-140737488355329", "281474976710656", "9223372036854775808", "99999999999999999999999"] do
+	expect(function() return to_int(s) end, "cannot convert '" & s & "' to Integer: out of range", s)
+end
+assert(to_int(140737488355327.0) == HI and to_int(140737488355327.5) == HI, "float")
+assert(to_int(-140737488355328.0) == LO and to_int(-140737488355328.5) == LO, "float")
+for x in [140737488355328.0, -140737488355329.0, 281474976710656.0, 1e300] do
+	expect(function() return to_int(x) end, "out of range", "{x}")
+end
+
+# Counted loops that reach the ends of the range.
+function visited(a, b, step_)
+	var out = []
+	for i = a to b step step_ do
+		append(out, i)
+	end
+	return out
+end
+assert(visited(LO, LO + 2, 1) == [LO, LO + 1, LO + 2], "from the smallest")
+assert(visited(HI - 1, HI, 1) == [HI - 1, HI], "to the largest")
+assert(visited(HI, HI - 1, -1) == [HI, HI - 1], "from the largest")
+assert(visited(LO + 1, LO, -1) == [LO + 1, LO], "to the smallest")
+assert(visited(LO, HI, HI) == [LO, -1, HI - 1], "large steps")
+assert(visited(LO, LO, 1) == [LO] and visited(HI, HI, HI) == [HI] and visited(HI, LO, 1) == [], "one or no value")
+assert(visited(LO, LO + 1, 1)[1] is Integer, "the values are integers")
+
+print("type contracts tests passed")

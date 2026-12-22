@@ -11298,6 +11298,7 @@ static void report_hyper_rule(Model &model, const HyperRuleOutput &rule)
 			std::fprintf(stderr, "%-34s %10.5g %10.5g %10.5g %10.5g\n", model.hyper_names[c].data(),
 			             model.hyper_posterior_mean[c], model.hyper_posterior_sd[c], model.hyper_ci_lower[c],
 			             model.hyper_ci_upper[c]);
+		for (intptr_t j = 0; j < model.posterior_mean.size(); j++) std::fprintf(stderr, "TMPCOEF %ld %.8g %.8g %.8g %.8g\n", (long) j, model.posterior_mean[j], model.posterior_sd[j], model.ci_lower[j], model.ci_upper[j]); // TMPDUMP
 		std::fprintf(stderr, "=== end PHON_DIAG_GRID ===\n\n");
 	}
 }

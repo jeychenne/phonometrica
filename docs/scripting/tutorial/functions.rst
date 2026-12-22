@@ -44,6 +44,8 @@ Here, ``normalize("550", 500, 50)`` would cause the error *function 'normalize' 
 
 It must be noted that ``null`` is only accepted by a parameter without a type. ``normalize(null, 500, 50)`` therefore causes the same error, which frequently reveals that another function returned ``null``, for example because a file or a layer was not found.
 
+The types are checked in the same way in a function that is local to a :doc:`module <modules>`, defined inside another function, or :ref:`without a name <closures>`. Since such a function cannot have several versions, the error indicates the parameter: *argument 'value' of 'normalize' expects Number, not String*.
+
 The type of a parameter also accepts more specific types, which are based on it (see :ref:`the hierarchy of types <type-hierarchy>`): for example, a parameter of type ``Number`` accepts an ``Integer`` or a ``Float``, and a parameter of type ``Document`` accepts an ``Annotation`` or a ``Sound``.
 
 .. _named_arguments:
