@@ -21,7 +21,7 @@ In both cases, the message indicates the line, which is also highlighted in the 
      - The variable was not created with ``var``.
    * - *call to undeclared function 'f'*
      - The name of the function is misspelled.
-   * - *no applicable method for 'f'*
+   * - *function 'f' cannot be called with (...)*
      - The function exists, but not for this number or these types of arguments. The result of another function may for example be ``null``.
    * - *index out of range*
      - The list has fewer items than the requested position.

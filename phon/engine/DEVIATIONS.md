@@ -905,8 +905,8 @@ convention, and the List/String runtime were extended to execute them.
 
 4. **Options are keyword-only and do not dispatch.** A method's dispatch signature is its
    fixed params plus (if present) the vararg element type; options are excluded. So an option
-   can never be filled positionally — `box(3, 2)` where `h` is an option is "no applicable
-   method", not `h = 2`. An unknown keyword at a call is an `[Argument error]`. Natives have no
+   can never be filled positionally — `box(3, 2)` where `h` is an option is a
+   dispatch error, not `h = 2`. An unknown keyword at a call is an `[Argument error]`. Natives have no
    keyword options: since 1.0, keyword arguments to a native are collected into one trailing
    options `Table` (name → value), restoring the old engine's sugar — `CALLG` resolves the
    positional arguments first, keeps the keyword binding when that reaches a script function,

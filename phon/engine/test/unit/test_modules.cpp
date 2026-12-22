@@ -914,6 +914,27 @@ TEST_CASE("modules: a global variable removed from an edited module is dropped")
 	CHECK(throws(rt, "edit_glob_value"));
 }
 
+TEST_CASE("dispatch: the message of a failed call gives the types of the arguments")
+{
+	Runtime rt;
+	rt.do_string("function de_norm(x as Number, sd as Number)\n  return x / sd\nend\n");
+	const std::string cls = "class DeVowel\n  field f1 = 0\n  method init(f1 as Number)\n    this.f1 = f1\n  end\nend\n";
+	auto message = [&rt](const std::string &code) {
+		try { rt.do_string(String(code.c_str())); }
+		catch (const RuntimeError &e) { return std::string(e.what()); }
+		return std::string();
+	};
+	CHECK(message("de_norm(\"550\", 50)") == "[Dispatch error] function 'de_norm' cannot be called with (String, Integer)");
+	CHECK(message("de_norm(null, 0.5, true)") ==
+	      "[Dispatch error] function 'de_norm' cannot be called with (null, Float, Boolean)");
+	CHECK(message("de_norm()") == "[Dispatch error] function 'de_norm' cannot be called without arguments");
+	CHECK(message("var f = de_norm\nf([1])") == "[Dispatch error] function 'de_norm' cannot be called with (List)");
+	CHECK(message(cls + "DeVowel(\"a\")") == "[Dispatch error] cannot create a 'DeVowel' with (String)");
+	CHECK(message(cls + "DeVowel()") == "[Dispatch error] cannot create a 'DeVowel' without arguments");
+	CHECK(message(cls + "de_norm(DeVowel(1), 2)") ==
+	      "[Dispatch error] function 'de_norm' cannot be called with (DeVowel, Integer)");
+}
+
 TEST_CASE("unload: using an object of an unloaded class says so")
 {
 	TempPlugin tp("phon_test_unload_class");

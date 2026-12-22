@@ -40,7 +40,7 @@ You can indicate the type of each parameter with the keyword ``as``. If the func
 
     print(normalize(550, 500, 50))     # 1
 
-Here, ``normalize("550", 500, 50)`` would cause the error *no applicable method for 'normalize'*. A parameter without a type is of type ``Object``, the base of all the types, and therefore accepts all the values. We recommend indicating the types in the scripts that you share.
+Here, ``normalize("550", 500, 50)`` would cause the error *function 'normalize' cannot be called with (String, Integer, Integer)*: the types in parentheses are those of the arguments. A parameter without a type is of type ``Object``, the base of all the types, and therefore accepts all the values. We recommend indicating the types in the scripts that you share.
 
 It must be noted that ``null`` is only accepted by a parameter without a type. ``normalize(null, 500, 50)`` therefore causes the same error, which frequently reveals that another function returned ``null``, for example because a file or a layer was not found.
 
@@ -169,7 +169,7 @@ Several functions can have the same name if their parameters have different type
 
 This principle, which is called *multiple dispatch*, is used by many functions of Phonometrica: ``save``, for example, accepts an annotation, a dataset or a query.
 
-A version applies if it has as many parameters as there are arguments (options aside), and if the type of each argument is the type of the parameter or is based on it. If several versions apply, the one whose types are the most specific is chosen: a version for ``Integer`` is preferred to a version for ``Number``. If none applies, the error is *no applicable method*.
+A version applies if it has as many parameters as there are arguments (options aside), and if the type of each argument is the type of the parameter or is based on it. If several versions apply, the one whose types are the most specific is chosen: a version for ``Integer`` is preferred to a version for ``Number``. If none applies, the error is *function 'describe' cannot be called with ...*, followed by the types of the arguments.
 
 Two versions that would be equally appropriate for the same arguments, such as ``f(x as Integer, y as Number)`` and ``f(x as Number, y as Integer)`` for ``f(1, 2)``, cause the error *ambiguous definition* as soon as the second one is defined, before any call. To solve the problem, first define a version whose types correspond exactly to this case (here, ``f(x as Integer, y as Integer)``), then the two others. A version whose parameters have the same types as an earlier one replaces it.
 

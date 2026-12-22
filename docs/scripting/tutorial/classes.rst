@@ -92,7 +92,7 @@ To provide the values of the fields when you create an instance, define the meth
     print(v)                           # [i] F1 = 280, F2 = 2250
     print(distance(v, Vowel("e", 400, 2050)))
 
-``Vowel()`` without arguments is then no longer possible, unless you add a second method ``init`` without parameters. When ``init`` starts, the fields already have their default values. ``init`` cannot return a value, since the result of ``Vowel(...)`` is always the new instance; ``return`` alone leaves ``init`` early.
+``Vowel()`` without arguments then causes the error *cannot create a 'Vowel' without arguments*, unless you add a second method ``init`` without parameters. When ``init`` starts, the fields already have their default values. ``init`` cannot return a value, since the result of ``Vowel(...)`` is always the new instance; ``return`` alone leaves ``init`` early.
 
 The method ``to_string`` returns the text that represents the instance. Without it, an instance is displayed as ``<Vowel>``.
 

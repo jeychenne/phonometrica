@@ -237,10 +237,10 @@ void register_typed_native(const char *name, NativeFn fn, Cell *env,
 	native_keepalive().cells.push_back(nf);                 // retains via make_native's +1
 	AddMethod res = add_method(g, sig, ref_mask, false, nf);
 	if (res == AddMethod::RefMaskConflict)
-		throw std::runtime_error(std::string("[Registration error] method '") + name +
+		throw std::runtime_error(std::string("[Registration error] function '") + name +
 		                         "' has `ref` parameters that disagree with an existing overload");
 	if (res != AddMethod::Ok)
-		throw std::runtime_error(std::string("[Registration error] method '") + name +
+		throw std::runtime_error(std::string("[Registration error] function '") + name +
 		                         "' is ambiguous against an existing overload");
 }
 

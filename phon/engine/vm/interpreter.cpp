@@ -29,29 +29,6 @@
 
 namespace phonometrica {
 
-// The message of a failed dispatch. When an argument is an object of a retired class (its file was unloaded or
-// reloaded, design §11), say so: its methods are gone, which is otherwise a puzzling "no applicable method".
-static String no_method_message(Isolate &iso, Symbol name, const Value *argv, int nargs)
-{
-	String msg = String("[Dispatch error] no applicable method for '") + String(symbol_name(name)).view() + "'";
-	for (int i = 0; i < nargs; ++i)
-	{
-		Class *c = get_class(class_of(argv[i]));
-		if (const std::string *file = iso.retired_class_file(c))
-		{
-			msg.append(Substring(": argument "));
-			msg.append(String::convert(static_cast<intptr_t>(i + 1)).view());
-			msg.append(Substring(" is an object of class '"));
-			msg.append(Substring(c->name ? c->name : "?"));
-			msg.append(Substring("' from a previous version of "));
-			msg.append(Substring(file->data(), static_cast<intptr_t>(file->size())));
-			msg.append(Substring(", which has been reloaded or unloaded since. Create the object again."));
-			break;
-		}
-	}
-	return msg;
-}
-
 namespace {
 
 PHON_FORCE_INLINE void retain_value(Value v) noexcept
@@ -412,6 +389,57 @@ static Value user_method(Symbol name, const Value *args, int argc)
 }
 
 static String class_name_of(Value v) { return String(get_class(class_of(v))->name); }
+
+// The message of a failed dispatch, with the types of the arguments. For users, a method is defined in a class: what the
+// engine calls the methods of a generic function are versions of a function, and the message must not say "method".
+// When an argument is an object of a retired class (its file was unloaded or reloaded, design §11), say so: the
+// functions defined for it are gone, which is otherwise puzzling.
+static String no_method_message(Isolate &iso, Symbol name, const Value *argv, int nargs)
+{
+	String msg("[Dispatch error] ");
+	int first = 0;
+	if (nargs > 0 && is_instance(argv[0]) && name == intern("init"))
+	{
+		// `Vowel(...)` calls init with the new instance, which the user did not write.
+		msg.append(Substring("cannot create a '"));
+		msg.append(Substring(get_class(class_of(argv[0]))->name));
+		msg.append(Substring("' "));
+		first = 1;
+	}
+	else
+	{
+		msg.append(Substring("function '"));
+		msg.append(String(symbol_name(name)).view());
+		msg.append(Substring("' cannot be called "));
+	}
+	if (nargs == first)
+		msg.append(Substring("without arguments"));
+	for (int i = first; i < nargs; ++i)
+	{
+		Value v = argv[i].is_reference() ? deref(argv[i]) : argv[i];
+		Class *c = get_class(class_of(v));
+		msg.append(Substring(i == first ? "with (" : ", "));
+		msg.append(Substring(v.is_null() ? "null" : c && c->name ? c->name : "?"));
+	}
+	if (nargs > first)
+		msg.append(Substring(")"));
+	for (int i = first; i < nargs; ++i)
+	{
+		Class *c = get_class(class_of(argv[i]));
+		if (const std::string *file = iso.retired_class_file(c))
+		{
+			msg.append(Substring(": argument "));
+			msg.append(String::convert(static_cast<intptr_t>(i - first + 1)).view());
+			msg.append(Substring(" is an object of class '"));
+			msg.append(Substring(c->name ? c->name : "?"));
+			msg.append(Substring("' from a previous version of "));
+			msg.append(Substring(file->data(), static_cast<intptr_t>(file->size())));
+			msg.append(Substring(", which has been reloaded or unloaded since. Create the object again."));
+			break;
+		}
+	}
+	return msg;
+}
 
 // Natives have no keyword-only options: a call that passes keyword arguments to one hands them over as a single
 // trailing Table (name → value), as Phonometrica 0.9 did, e.g. `get_pitch(snd, 1, 0.5, min_pitch = 80)` calls the
@@ -2145,7 +2173,7 @@ Value run(Isolate &iso)
 				release_value(base[a]);
 				base[a] = Value::make_null();
 				const char *why = res == AddMethod::RefMaskConflict
-				    ? "[Type error] overloads must agree on 'ref' parameters: '"
+				    ? "[Type error] all the versions of a function must have the same 'ref' parameters: '"
 				    : "[Type error] ambiguous definition of '";
 				iso.raise(String(why) + String(symbol_name(md.name)).view() + "'", cur_line());
 			}
