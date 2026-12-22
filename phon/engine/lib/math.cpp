@@ -19,14 +19,17 @@ namespace phonometrica {
 
 namespace {
 
-// The old engine's round: half-up, NaN-preserving, sign-preserving zero.
-double round_half_up(double x)
+// Ties are rounded away from zero, with or without a number of decimals: round(-1.5) is -2,
+// as round(1.5) is 2. NaN and infinities are returned unchanged.
+double round_to(double x, int64_t ndigits)
 {
 	if (!std::isfinite(x))
-		return std::nan("");
-	if (x == 0.0)
 		return x;
-	return std::floor(x + 0.5);
+	double p = std::pow(10.0, static_cast<double>(ndigits));
+	double y = x * p;
+	if (!std::isfinite(y)) // more decimals than a Float has
+		return x;
+	return p == 0.0 ? 0.0 : std::round(y) / p;
 }
 
 } // namespace
@@ -53,14 +56,9 @@ void register_math_lib()
 	// (more specific than Real); a Float argument falls to the double method.
 	register_function("abs", [](double x) { return std::fabs(x); });
 	register_function("abs", [](int64_t n) { return n < 0 ? -n : n; });
-	register_function("round", [](double x) { return round_half_up(x); });
+	register_function("round", [](double x) { return std::round(x); });
 	register_function("round", [](int64_t n) { return n; });
-	register_function("round", [](double x, int64_t ndigits) {
-		if (!std::isfinite(x) || x == 0.0)
-			return x;
-		double p = std::pow(10.0, static_cast<double>(ndigits));
-		return std::round(x * p) / p;
-	});
+	register_function("round", [](double x, int64_t ndigits) { return round_to(x, ndigits); });
 	register_function("min", [](double a, double b) { return a < b ? a : b; });
 	register_function("min", [](int64_t a, int64_t b) { return a < b ? a : b; });
 	register_function("max", [](double a, double b) { return a > b ? a : b; });

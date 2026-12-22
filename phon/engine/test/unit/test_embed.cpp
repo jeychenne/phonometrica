@@ -84,7 +84,7 @@ TEST_CASE("embed: scalar box/unbox round-trips through a script call")
 {
 	Runtime rt;
 	rt.add_function("dbl", [](double x) { return x * 2.0; });
-	rt.add_function("inc", [](int64_t n) { return n + 1; });
+	rt.add_function("embed_inc", [](int64_t n) { return n + 1; });
 	rt.add_function("negate", [](bool b) { return !b; });
 
 	Variant d = rt.do_string("dbl(2.5)");
@@ -96,7 +96,7 @@ TEST_CASE("embed: scalar box/unbox round-trips through a script call")
 	CHECK(di.is_double());
 	CHECK(di.as_double() == 6.0);
 
-	Variant i = rt.do_string("inc(41)");
+	Variant i = rt.do_string("embed_inc(41)");
 	CHECK(i.is_int());
 	CHECK(i.as_int() == 42);
 
@@ -276,13 +276,13 @@ TEST_CASE("embed: a List& ref mutates in place")
 TEST_CASE("embed: a ref parameter coexists with a value return and Isolate&")
 {
 	Runtime rt;
-	rt.add_function("bump", [](Isolate &iso, int64_t &n) {
+	rt.add_function("embed_bump", [](Isolate &iso, int64_t &n) {
 		(void) iso;
 		n += 1;
 		return n * 10;
 	});
 	rt.do_string("var k = 4");
-	Variant r = rt.do_string("bump(k)");
+	Variant r = rt.do_string("embed_bump(k)");
 	CHECK(r.is_int());
 	CHECK(r.as_int() == 50);
 	Variant k = rt.do_string("k");

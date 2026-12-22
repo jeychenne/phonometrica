@@ -2918,3 +2918,22 @@ did. Unlike the type of a parameter or an option, `T` is still an ordinary name,
 type is a value, and `x is t` with `var t = Integer` is documented.
 
 Tests: `test_type_contracts.phon`, `test_errors.phon`.
+
+## Six smaller fixes (2026-12-22)
+
+1. **`to_int("")` and `to_float("")` are errors.** They gave 0. The check is in `lib/string.cpp`: the C++ functions
+   `String::to_int` and `String::to_float` still accept the empty string, which the application relies on.
+2. **`round` rounds ties away from zero** in both forms, like the `round` of column formulas. `round(-1.5)` gave -1.
+3. **`init` may have `ref` parameters.** The mask of a generic function is uniform, and the native `init` of `Error` had
+   fixed that of `init` to 0 for all classes. The mask of the methods of a class is now left out of the generic.
+   `Class::init_ref_mask` joins those of all the versions of `init` that an instance can use, and a construction
+   promotes its arguments accordingly at runtime. A version that expects a value where another one has a `ref` gets a
+   value. The versions defined in one class must still agree on the positions they share.
+4. **A nested function can use a `ref` parameter of the function that contains it**, or the variable of a `for ref`
+   loop. The captured variable holds a reference, which `GETUPVAL`, `SETUPVAL`, `PROMOTEUPVAL` and the in-place
+   operations now follow. The cycle collector follows it as well.
+5. **An uncaught error releases all the registers.** `Isolate::unwind_on_error` stopped at the end of the innermost
+   frame, but a caller may have more registers than its callee.
+6. **The unit tests no longer depend on the link order**: `test_embed.cpp` registers `embed_inc` and `embed_bump`.
+
+Tests: `test_stdlib.phon`, `test_classes.phon`, `test_refs.phon`, `test_class.cpp` (leak, with ASan).

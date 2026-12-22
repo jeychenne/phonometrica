@@ -30,7 +30,7 @@ The operators are described in :doc:`/scripting/tutorial/language`. The function
 
 .. function:: round(x as Number [, ndigits as Integer])
 
-Rounds a number to the nearest integer, or to ``ndigits`` decimals: ``round(3.14159, 2)`` is 3.14.
+Rounds a number to the nearest integer, or to ``ndigits`` decimals: ``round(3.14159, 2)`` is 3.14. A number that is exactly halfway between two values is rounded away from zero: ``round(2.5)`` is 3, and ``round(-2.5)`` is -3.
 
 ------------
 

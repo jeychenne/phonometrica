@@ -2875,6 +2875,7 @@ int Lowerer::add_method_def(FunctionDefinition *f, TypeRef self, bool have_self)
 	if (have_self)
 	{
 		md.sig.push_back(self);
+		md.of_class = true;
 		pos = 1;
 	}
 	for (auto &p : f->params)
@@ -3349,7 +3350,10 @@ void Lowerer::construct(int class_slot, Class *builtin, CallExpression *call, in
 	for (auto &a : call->args)
 	{
 		int r = reg_alloc(a.get());
-		expr_to(a.get(), r);
+		if (builtin)
+			expr_to(a.get(), r);
+		else // `init` may have `ref` parameters: known at runtime, from the class of the instance
+			emit_maybe_promote_arg(a.get(), r, base);
 	}
 	emit_ABC(Opcode::CALLG, base, nargs + 1, 0, ln(call));
 	emit(encode_Ax(Opcode::EXTRA_ARG, static_cast<uint32_t>(P().num_ic++)), ln(call));
@@ -3471,7 +3475,6 @@ void Lowerer::compile_module(Ast *module_ast, CompiledModule &out)
 			{
 				auto *mf = m->as<FunctionDefinition>();
 				m_module_generics.insert(mf->name.id);
-				m_generic_ref_mask.insert(mf->name.id, compute_ref_mask(mf, true));
 				if (m_env)
 					m_env->public_functions.push_back(mf->name.id);
 			}

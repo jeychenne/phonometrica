@@ -61,6 +61,7 @@ struct MethodDef
 	SmallVector<TypeRef, 4> sig;    // per-parameter declared type (last = vararg elem if variadic)
 	uint64_t ref_mask = 0;          // bit i set => parameter i is `ref`
 	bool is_vararg = false;         // trailing variadic parameter (design §6)
+	bool of_class = false;          // a `method` of a class
 };
 
 // One field of a class-def (name + declared type). `getter_proto`/`setter_proto`

@@ -52,8 +52,8 @@ void closure_trace(Cell *c, void (*visit)(Cell *))
 void upvalue_trace(Cell *c, void (*visit)(Cell *))
 {
 	auto *uv = reinterpret_cast<UpvalueCell *>(c);
-	if (!uv->is_open() && uv->closed.is_cell())
-		visit(uv->closed.as_cell());
+	if (!uv->is_open() && uv->closed.owns_cell()) // a captured `ref` parameter is a reference
+		visit(uv->closed.cell_ptr());
 }
 
 // A NativeCell that carries a captured C++ callable (typed registration, M8)

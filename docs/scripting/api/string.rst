@@ -169,10 +169,10 @@ Converts a value into text. For a number, ``ndigits`` is the number of decimals:
 
 .. function:: to_float(x)
 
-Converts a text into a number, for example ``to_float("3.5")``. An error occurs if the text does not represent a number.
+Converts a text into a number, for example ``to_float("3.5")``. An error occurs if the text is empty or does not represent a number.
 
 ------------
 
 .. function:: to_int(x)
 
-Converts a text, or a number with decimals, into an integer. The decimals are removed: ``to_int(3.9)`` is 3. To round a number, use :func:`round` first. An error occurs if the text does not represent an integer, or if the number is outside the range of integers (see :doc:`../tutorial/language`).
+Converts a text, or a number with decimals, into an integer. The decimals are removed: ``to_int(3.9)`` is 3. To round a number, use :func:`round` first. An error occurs if the text is empty or does not represent an integer, or if the number is outside the range of integers (see :doc:`../tutorial/language`).

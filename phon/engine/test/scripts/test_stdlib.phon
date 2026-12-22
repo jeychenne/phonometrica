@@ -244,4 +244,28 @@ assert(to_string(2.5, 0) == "2" or to_string(2.5, 0) == "3", "to_string with 0 d
 assert(to_string(7, 1) == "7.0", "to_string of an integer with 1 digit")
 assert(to_string(1.0) == "1" or to_string(1.0) == "1.0", "to_string without digits is unchanged")
 
+# round: ties are rounded away from zero, with or without a number of decimals.
+assert(round(-1.5) == -2.0, "round: negative tie")
+assert(round(-1.5, 0) == -2.0, "round: negative tie, no decimals")
+assert(round(2.5) == 3.0 and round(-2.5) == -3.0, "round: ties away from zero")
+assert(round(0.49999999999999994) == 0.0, "round: just below a half")
+assert(round(1234, -2) == 1200.0, "round: tens")
+assert(round(1e300, 20) == 1e300, "round: more decimals than a Float has")
+assert(round(1/0) == 1/0, "round: infinity")
+
+# to_int / to_float: a text that is not a number is an error, the empty text included.
+function conversion_error(f, text as String) as String
+    try
+        f(text)
+    catch e
+        return e.message
+    end
+    return ""
+end
+for text in ["", " ", "x", "3x"] do
+    assert(contains(conversion_error(to_int, text), "to Integer"), "to_int: not a number")
+    assert(contains(conversion_error(to_float, text), "to Float"), "to_float: not a number")
+end
+assert(to_int("0") == 0 and to_float("0") == 0.0, "zero is a number")
+
 print("stdlib tests passed")

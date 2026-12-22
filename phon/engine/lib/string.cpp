@@ -70,12 +70,13 @@ void register_string_lib()
 	});
 
 	// --- conversions ---
-	// to_int / to_float parse the whole (whitespace-trimmed) string; an unparseable
-	// string raises a [Value error] rather than yielding a silent 0.
+	// to_int / to_float parse the whole string; an unparseable string raises a [Value error]
+	// rather than yielding a silent 0. The empty string is one, although String::to_int and
+	// String::to_float accept it (their callers in the application rely on it for empty cells).
 	register_function("to_int", [](Isolate &iso, const String &s) -> int64_t {
 		bool ok = false;
 		intptr_t v = s.to_int(&ok);
-		if (!ok)
+		if (!ok || s.empty())
 			iso.raise(String("[Value error] cannot convert '") + s + "' to Integer", 0);
 		if (!Value::is_int_range(v)) // a number beyond 64 bits gives the nearest end of their range
 			iso.raise(String("[Value error] cannot convert '") + s + "' to Integer: out of range", 0);
@@ -84,7 +85,7 @@ void register_string_lib()
 	register_function("to_float", [](Isolate &iso, const String &s) -> double {
 		bool ok = false;
 		double v = s.to_float(&ok);
-		if (!ok)
+		if (!ok || s.empty())
 			iso.raise(String("[Value error] cannot convert '") + s + "' to Float", 0);
 		return v;
 	});

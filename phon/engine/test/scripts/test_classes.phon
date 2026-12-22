@@ -181,4 +181,59 @@ end
 var sav = Savings(10.0)
 assert(sav["solvent"], "subclass reaches base private (protected)")
 
+# --- `ref` parameters of init -----------------------------------------------------------------------------------------
+
+class RefTally
+    field total as Integer = 0
+    method init(ref n as Integer)
+        n += 1
+        this.total = n
+    end
+    method init(ref n as Integer, amount as Integer)
+        n += amount
+        this.total = n
+    end
+end
+class RefSub is RefTally
+end
+class RefNamed is RefTally
+    method init(name as Table)
+        name["x"] = 1
+    end
+    method init(a, b, ref c)
+        c = a + b
+    end
+end
+class RefError is Error
+    method init(ref k as Integer)
+        k = 9
+        this.message = "nine"
+    end
+end
+var counted = 1
+assert(RefTally(counted).total == 2 and counted == 2, "init: ref parameter")
+RefTally(counted, 5)
+assert(counted == 7, "init: ref parameter, another version")
+assert(RefSub(counted).total == 8 and counted == 8, "init: inherited ref parameter")
+assert(RefTally(3).total == 4, "init: a literal is accepted")
+var counted_list = [1, 2]
+RefTally(counted_list[2])
+assert(counted_list == [1, 3], "init: item of a list by reference")
+var named = {"y": 2}
+RefNamed(named)
+assert(len(named) == 1, "init: the ref parameter of the base class does not affect another version")
+var third = 0
+RefNamed(1, 2, third)
+assert(third == 3, "init: ref parameter of a subclass at another position")
+assert(RefError(counted).message == "nine" and counted == 9, "init: ref parameter of an error")
+assert(RefError("plain").message == "plain", "init: inherited init of Error")
+const FIXED = 4
+var const_error = ""
+try
+    RefTally(FIXED)
+catch e
+    const_error = e.message
+end
+assert(contains(const_error, "cannot pass const 'FIXED' by reference"), "init: constant by reference")
+
 print("class tests passed")

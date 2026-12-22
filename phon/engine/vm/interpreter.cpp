@@ -384,11 +384,20 @@ GenericFunction *wrapped_generic(Value v)
 	return g && g->methods.size() > 0 ? g : nullptr;
 }
 
+static Symbol init_symbol()
+{
+	static const Symbol s = intern("init");
+	return s;
+}
+
 // The uniform `ref` mask of a callable Value. Read at an *indirect* call to decide
 // argument promotion at runtime (design/references.md §6.2). A plain native has none: a
 // native with `ref` parameters is always reached through its generic.
-uint64_t callable_ref_mask(Value v)
+uint64_t callable_ref_mask(const Value *callee)
 {
+	Value v = *callee;
+	if (v.is_symbol()) // `init`, followed by the new instance (Lowerer::construct)
+		return v.as_symbol() != init_symbol() ? 0 : get_class(class_of(callee[1]))->init_ref_mask;
 	if (is_closure(v))
 		return reinterpret_cast<ClosureCell *>(v.as_cell())->proto->ref_mask;
 	GenericFunction *g = wrapped_generic(v);
@@ -423,6 +432,46 @@ static Value user_method(Symbol name, const Value *args, int argc)
 	return is_closure(code) ? code : Value::make_null();
 }
 
+static uint64_t code_ref_mask(const void *code)
+{
+	Value v = Value::make_cell(reinterpret_cast<Cell *>(const_cast<void *>(code)));
+	return is_closure(v) ? reinterpret_cast<ClosureCell *>(v.as_cell())->proto->ref_mask : 0;
+}
+
+// Record the `ref` parameters of an `init` that the class defines. As for a function, the versions of `init` in a class
+// must agree on the positions they share. Returns false if they do not.
+static bool join_init_ref_mask(Class *c, const GenericFunction *g, const MethodDef &md)
+{
+	const int fixed = static_cast<int>(md.sig.size()) - (md.is_vararg ? 1 : 0);
+	for (intptr_t i = 0; i < g->methods.size(); ++i)
+	{
+		const Method &m = g->methods[i];
+		if (m.sig.size() == 0 || m.sig[0] != c)
+			continue;
+		const uint64_t differs = code_ref_mask(m.code) ^ md.ref_mask;
+		for (int k = 1; k < fixed && k < m.fixed_count() && k < 64; ++k)
+			if ((differs >> k) & 1u)
+				return false;
+	}
+	c->init_ref_mask |= md.ref_mask;
+	return true;
+}
+
+// The arguments of a construction were passed by reference where any version of `init` that the class can use, the
+// inherited ones included, has a `ref` parameter. The version that applies gets values for its other parameters.
+PHON_NOINLINE static void drop_unwanted_references(const void *code, Value *argv, int nargs)
+{
+	const uint64_t mask = code_ref_mask(code);
+	for (int i = 1; i < nargs; ++i)
+		if (argv[i].is_reference() && !(i < 64 && ((mask >> i) & 1u)))
+		{
+			Value v = deref(argv[i]);
+			retain_value(v);
+			release_value(argv[i]);
+			argv[i] = v;
+		}
+}
+
 static String class_name_of(Value v) { return String(get_class(class_of(v))->name); }
 
 // The message of a failed dispatch, with the types of the arguments. For users, a method is defined in a class: what the
@@ -434,7 +483,7 @@ static String no_method_message(Isolate &iso, Symbol name, const Value *argv, in
 {
 	String msg("[Dispatch error] ");
 	int first = 0;
-	if (nargs > 0 && is_instance(argv[0]) && name == intern("init"))
+	if (nargs > 0 && is_instance(argv[0]) && name == init_symbol())
 	{
 		// `Vowel(...)` calls init with the new instance, which the user did not write.
 		msg.append(Substring("cannot create a '"));
@@ -628,6 +677,16 @@ PHON_NOINLINE void check_field_value(Isolate &iso, const Class *c, int32_t slot,
 		              String(c->name).view() + "' expects " + String(fi->type->name).view() + ", not " +
 		              class_name_of(v).view(),
 		          line);
+}
+
+// Store `v` in the variable, element or field that the reference `box` stands for.
+PHON_FORCE_INLINE void store_through(Isolate &iso, UpvalueCell *box, Value v, int line)
+{
+	if (PHON_UNLIKELY(box->field_class != nullptr)) // the box of a typed field
+		check_field_value(iso, box->field_class, box->field_slot, v, line);
+	retain_value(v);
+	release_value(*box->slot);
+	*box->slot = v;
 }
 
 // Adapt the arguments already staged in a callee's register window to the closure's
@@ -1337,6 +1396,8 @@ Value run(Isolate &iso)
 				case Opcode::SETUPVAL:
 					src = op_a(w);
 					home = cl->upvals[op_b(w)]->slot;
+					if (home->is_reference()) // a captured `ref` parameter
+						home = reference_box(*home)->slot;
 					break;
 				case Opcode::SETREF:
 					src = op_b(w);
@@ -1500,11 +1561,17 @@ Value run(Isolate &iso)
 			break;
 		}
 		case Opcode::GETUPVAL:
-			reg_copy(base, a, *cl->upvals[op_b(ins)]->slot);
+			// A captured `ref` parameter (or by-ref loop variable) holds a reference.
+			reg_copy(base, a, deref(*cl->upvals[op_b(ins)]->slot));
 			break;
 		case Opcode::SETUPVAL:
 		{
 			Value *slot = cl->upvals[op_b(ins)]->slot;
+			if (PHON_UNLIKELY(slot->is_reference()))
+			{
+				store_through(iso, reference_box(*slot), base[a], cur_line());
+				break;
+			}
 			retain_value(base[a]);
 			release_value(*slot);
 			*slot = base[a];
@@ -2072,6 +2139,8 @@ Value run(Isolate &iso)
 				if (!m)
 					iso.raise(no_method_message(iso, sym, argv, nargs), cur_line());
 				callable = m->code;
+				if (sym == init_symbol())
+					drop_unwanted_references(callable, argv, nargs);
 			}
 			invoke(Value::make_cell(reinterpret_cast<Cell *>(callable)), a, nargs, nnamed);
 			break;
@@ -2163,13 +2232,7 @@ Value run(Isolate &iso)
 		case Opcode::SETREF:
 		{
 			// Write through the reference in R[A] into the box's slot.
-			UpvalueCell *box = reference_box(base[a]);
-			Value nv = base[op_b(ins)];
-			if (PHON_UNLIKELY(box->field_class != nullptr)) // the box of a typed field
-				check_field_value(iso, box->field_class, box->field_slot, nv, cur_line());
-			retain_value(nv);
-			release_value(*box->slot);
-			*box->slot = nv;
+			store_through(iso, reference_box(base[a]), base[op_b(ins)], cur_line());
 			break;
 		}
 		case Opcode::MAYBEPROMOTE:
@@ -2182,7 +2245,7 @@ Value run(Isolate &iso)
 			int c_reg = op_c(ins);
 			int argpos = a - c_reg - 1;
 			Value src = base[op_b(ins)];
-			if ((callable_ref_mask(base[c_reg]) >> argpos) & 1u)
+			if ((callable_ref_mask(&base[c_reg]) >> argpos) & 1u)
 			{
 				if (src.is_reference())
 				{
@@ -2208,7 +2271,7 @@ Value run(Isolate &iso)
 			// callee still receives a reference; else leave it a plain value.
 			int c_reg = op_c(ins);
 			int argpos = a - c_reg - 1;
-			if ((callable_ref_mask(base[c_reg]) >> argpos) & 1u)
+			if ((callable_ref_mask(&base[c_reg]) >> argpos) & 1u)
 			{
 				UpvalueCell *box = make_reference_box(base[a]);
 				reg_move(base, a, Value::make_reference(reinterpret_cast<Cell *>(box)));
@@ -2220,7 +2283,7 @@ Value run(Isolate &iso)
 			// The argument that follows can only be passed by value (a constant, say): refuse it
 			// if the callee R[C] marks its position `ref`. R[A] holds the message.
 			int c_reg = op_c(ins);
-			if ((callable_ref_mask(base[c_reg]) >> (a - c_reg - 1)) & 1u)
+			if ((callable_ref_mask(&base[c_reg]) >> (a - c_reg - 1)) & 1u)
 				iso.raise(String::from_value(base[a]), cur_line());
 			break;
 		}
@@ -2350,8 +2413,11 @@ Value run(Isolate &iso)
 		{
 			// An upvalue *is* a reference box (design/references.md §3), so a reference
 			// to a captured variable is simply a reference to that box — writes through
-			// it reach the captured variable's storage.
-			Cell *box = reinterpret_cast<Cell *>(cl->upvals[op_b(ins)]);
+			// it reach the captured variable's storage. A captured `ref` parameter already
+			// holds a reference, which is forwarded.
+			Value captured = *cl->upvals[op_b(ins)]->slot;
+			Cell *box = captured.is_reference() ? captured.as_reference_box()
+			                                    : reinterpret_cast<Cell *>(cl->upvals[op_b(ins)]);
 			retain(box);
 			reg_move(base, a, Value::make_reference(box));
 			break;
@@ -2403,7 +2469,13 @@ Value run(Isolate &iso)
 				}
 			Cell *clo = base[a].as_cell(); // the closure holds this register's +1
 			void *previous = method_code(g, sig, md.is_vararg); // what a redefinition replaces
-			AddMethod res = add_method(g, sig, md.ref_mask, md.is_vararg, clo);
+			// The methods of a class are independent of those of the other classes, so their `ref`
+			// parameters are left out of the mask of the generic function, which is uniform. The
+			// engine calls them with values, which setup_callee_frame boxes as the code requires;
+			// a construction consults the class (Class::init_ref_mask).
+			AddMethod res = md.of_class && md.name == init_symbol() && !join_init_ref_mask(sig[0], g, md)
+			    ? AddMethod::RefMaskConflict
+			    : add_method(g, sig, md.of_class ? 0 : md.ref_mask, md.is_vararg, clo);
 			if (res != AddMethod::Ok)
 			{
 				release_value(base[a]);
@@ -2454,6 +2526,7 @@ Value run(Isolate &iso)
 			std::string name(symbol_name(cd.name));
 			Class *c = add_user_class(name.c_str(), base_cls, cd.is_ref,
 			                          fields.data(), static_cast<int32_t>(fields.size()));
+			c->init_ref_mask = base_cls->init_ref_mask; // it can use the inits of its base class
 			iso.record_class(c, proto->source_path); // retired if this file is unloaded or reloaded
 			// The field-defaults thunk (like the accessors, a nothing-capturing top-level
 			// proto): compiled in this module, invoked at every construction site via

@@ -203,9 +203,16 @@ void Isolate::unwind_on_error() noexcept
 	if (frames.empty())
 		return;
 	// The live registers form one contiguous span from the root frame's base to the
-	// innermost frame's end (overlapping call windows are covered exactly once).
+	// furthest frame end (overlapping call windows are covered exactly once). This may not
+	// be the end of the innermost frame: a caller can have more registers than its callee.
 	Value *lo = frames.front().base;
-	Value *hi = frames.back().base + frames.back().cl->proto->num_regs;
+	Value *hi = lo;
+	for (intptr_t i = 0; i < frames.size(); ++i)
+	{
+		Value *end = frames[i].base + frames[i].cl->proto->num_regs;
+		if (end > hi)
+			hi = end;
+	}
 	close_upvalues(lo); // detach open upvalues from the dying stack
 	for (Value *p = lo; p < hi; ++p)
 	{

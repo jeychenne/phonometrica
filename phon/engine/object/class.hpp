@@ -102,6 +102,9 @@ struct Class
 	// (chaining to the base's first) — compiled in the class's defining module, so it is
 	// correct to run from any module's construction site. Null when the class needs none.
 	Cell *defaults = nullptr;
+	// The `ref` parameters of the versions of `init` that an instance of this class can use
+	// (bit i: parameter i, `this` being parameter 0).
+	uint64_t init_ref_mask = 0;
 
 	// User-class instance layout (design §5.6): a heap array of `field_count`
 	// descriptors (owned; base fields first, then own), null for builtins.

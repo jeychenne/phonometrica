@@ -318,4 +318,62 @@ function count_through_upvalue() as Integer
 end
 assert(count_through_upvalue() == 2, "indirect call: a captured variable is written back")
 
+# --- captured `ref` parameters ----------------------------------------------------------------------------------------
+
+function make_doubler(ref x)
+    var double = function()
+        x += 1
+        x = x * 2
+        return x
+    end
+    var nested = function()
+        var inner = function(f)
+            f(x)
+            return x
+        end
+        return inner(function(ref q) q += 100 end)
+    end
+    double()
+    assert(nested() == 108, "captured ref: nested function, passed on by reference")
+    return double
+end
+var captured = 3
+var doubler = make_doubler(captured)
+assert(captured == 108, "captured ref: the caller's variable is modified")
+doubler()
+assert(captured == 218, "captured ref: still linked after the call")
+
+function edit_list(ref l)
+    var edit = function()
+        append(l, 1)
+        l[1] = 50
+        for ref v in l do
+            var bump_item = function() v += 1 end
+            bump_item()
+        end
+    end
+    edit()
+end
+var edited = [1, 2]
+var not_edited = edited
+edit_list(edited)
+assert(edited == [51, 3, 2], "captured ref: list and by-ref loop variable")
+assert(not_edited == [1, 2], "captured ref: a copy of the list is left alone")
+
+class TypedBox
+    field n as Integer = 1
+end
+function set_text(ref v)
+    var set = function() v = "text" end
+    set()
+end
+var typed_box = TypedBox()
+var typed_error = ""
+try
+    set_text(typed_box.n)
+catch e
+    typed_error = e.message
+end
+assert(contains(typed_error, "expects Integer") and typed_box.n == 1, "captured ref: the field keeps its type")
+
 print("ref tests passed")
