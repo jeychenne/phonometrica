@@ -614,13 +614,24 @@ static String thread_variable(Isolate &iso, uint32_t slot)
 	return String("the variable '") + String(symbol_name(names[slot])).view() + "'";
 }
 
+// A function uses a variable of the console that has been removed since (Runtime::remove_session_variable).
+[[noreturn]] PHON_NOINLINE void refuse_removed_variable(Isolate &iso, uint32_t slot, int line)
+{
+	String name = static_cast<size_t>(slot) < iso.slot_names.size() ? String(symbol_name(iso.slot_names[slot])) : String();
+	iso.raise(String("[Name error] the variable '") + name.view() + "' has been removed from the console", line);
+}
+
 // The value of such a slot. A worker thread has a copy, unless the value cannot be copied.
 PHON_NOINLINE Value read_boxed_slot(Isolate &iso, uint32_t slot, int line)
 {
 	auto *home = reinterpret_cast<Value *>(&iso.module_slots[slot]);
-	if (!iso.thread_module)
-		return deref_collapse(home); // passed by `ref`: a spent reference collapses (§2)
 	Value v = deref(*home);
+	if (!iso.thread_module)
+	{
+		if (v.is_missing())
+			refuse_removed_variable(iso, slot, line);
+		return deref_collapse(home); // passed by `ref`: a spent reference collapses (§2)
+	}
 	if (v.is_missing())
 	{
 		String msg = String("[Runtime error] ") + thread_variable(iso, slot).view() + " is not available in a thread";
@@ -2535,6 +2546,8 @@ Value run_loop(Isolate &iso)
 			Cell *box;
 			if (slot->is_reference())
 			{
+				if (PHON_UNLIKELY(deref(*slot).is_missing()))
+					refuse_removed_variable(iso, op_bx(ins), cur_line());
 				box = slot->as_reference_box();
 			}
 			else

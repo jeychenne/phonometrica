@@ -766,6 +766,7 @@ struct Runtime::State
 {
 	Vector<std::unique_ptr<CompiledModule>> history;
 	ModuleNamespace shell;
+	std::unordered_map<uint32_t, int> removed; // the variables removed from `shell`, with their slot
 	ModuleManager modules;
 	std::unique_ptr<ModuleManager> checked_modules; // the modules imported by the scripts given to Runtime::check
 	bool interactive = false;
@@ -1183,7 +1184,7 @@ ScriptScope &ScriptScope::operator=(ScriptScope &&) noexcept = default;
 namespace {
 
 // Gives a name of a script the slot that it had in the earlier runs.
-class ScopeLoader final : public ModuleLoader
+class ScopeLoader : public ModuleLoader
 {
 public:
 	ScopeLoader(ModuleLoader &loader, std::unordered_map<uint32_t, int> &slots) : m_loader(loader), m_slots(slots) {}
@@ -1204,9 +1205,23 @@ public:
 	void set_global_const(Symbol name, bool is_const) override { m_loader.set_global_const(name, is_const); }
 	bool is_global_const(Symbol name) override { return m_loader.is_global_const(name); }
 
-private:
+protected:
 	ModuleLoader &m_loader;
 	std::unordered_map<uint32_t, int> &m_slots;
+};
+
+// Gives a variable of the console that was removed, then declared again, the slot that it had: the functions that use it
+// see the new one.
+class SessionLoader final : public ScopeLoader
+{
+public:
+	using ScopeLoader::ScopeLoader;
+
+	int alloc_slot(Symbol name) override
+	{
+		auto it = m_slots.find(name.id);
+		return it != m_slots.end() ? it->second : m_loader.alloc_slot(name);
+	}
 };
 
 // Releasing values needs the isolate and its collector, as a run does.
@@ -1388,6 +1403,27 @@ std::vector<std::pair<String, Variant>> Runtime::scope_variables(const ScriptSco
 std::vector<std::pair<String, Variant>> Runtime::session_variables() const
 {
 	return list_variables(m_state->shell, m_state->isolate);
+}
+
+bool Runtime::remove_session_variable(const String &name)
+{
+	State &st = *m_state;
+	if (is_running())
+		return false;
+	const auto variables = session_variables();
+	if (std::none_of(variables.begin(), variables.end(), [&name](const auto &v) { return v.first == name; }))
+		return false;
+	const Symbol sym = intern(std::string_view(name.data(), static_cast<size_t>(name.size())));
+	const int slot = st.shell.name_to_slot.find(sym.id)->second;
+	st.shell.name_to_slot.erase(sym.id);
+	st.shell.exported.erase(sym.id);
+	st.shell.constants.erase(sym.id);
+	st.removed[sym.id] = slot;
+	// A box without a value: reading it is an error (see read_boxed_slot), at no cost for the other variables.
+	IsolateScope isolate(st.isolate);
+	st.isolate.module_slots[slot] =
+	    Variant::adopt(Value::make_reference(reinterpret_cast<Cell *>(make_reference_box(Value::make_missing()))));
+	return true;
 }
 
 std::vector<std::pair<String, Variant>> Runtime::module_variables(const String &path) const
@@ -1585,7 +1621,8 @@ Variant Runtime::State::run(Source source, const std::string &dir, const std::st
 
 	auto cm = std::make_unique<CompiledModule>();
 	CompileEnv env;
-	env.loader = &st.modules; // resolves `import`, allocates session-global slots
+	SessionLoader loader(st.modules, st.removed);
+	env.loader = &loader;     // resolves `import`, allocates session-global slots
 	env.dir = dir;            // "" for a <string> chunk: no file directory
 	env.path = path;
 	env.interactive = interactive_mode;
@@ -1593,6 +1630,15 @@ Variant Runtime::State::run(Source source, const std::string &dir, const std::st
 	compile_source_parsed(std::move(source), ns, *cm, &env);
 
 	st.grow_slots(ns.num_slots);
+
+	// The removed variables that this chunk declares again are like new ones, null until they get a value.
+	std::erase_if(st.removed, [&](const auto &e) {
+		if (!ns.name_to_slot.contains(e.first))
+			return false;
+		IsolateScope scope(st.isolate);
+		st.isolate.module_slots[e.second] = Variant();
+		return true;
+	});
 
 	// Keep the Proto tree alive: module-slot closures created by this chunk outlive
 	// the call and borrow their Proto.

@@ -5101,10 +5101,12 @@ void MainWindow::openScript(const Handle<Script> &script)
 		adoptScriptLayers();
 	});
 	// The functions defined in the console can be called in the scripts.
-	connect(m_console, &Console::codeExecuted, view, [view]() {
+	auto check_again = [view]() {
 		if (view->isVisible())
 			view->checkAgain();
-	});
+	};
+	connect(m_console, &Console::codeExecuted, view, check_again);
+	connect(m_variables_panel, &VariablesPanel::consoleVariablesRemoved, view, check_again);
 	connect(view, &ScriptView::startFailed, this, [this]() { m_tools_stack->setCurrentWidget(m_problems_panel); });
 	connect(view, &ScriptView::problemsRequested, this, [this]() {
 		m_console_dock->show();

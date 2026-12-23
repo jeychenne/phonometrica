@@ -66,6 +66,9 @@ signals:
 
 	void documentActivated(Document *document);
 
+	// The user removed variables of the console.
+	void consoleVariablesRemoved();
+
 private:
 
 	using Variables = std::vector<std::pair<String, Variant>>;
@@ -90,6 +93,12 @@ private:
 	void activate(QTreeWidgetItem *item);
 
 	void showMenu(const QPoint &pos);
+
+	// Whether an item is a variable of the console, rather than one of a script or an element of a value.
+	bool isConsoleVariable(const QTreeWidgetItem *item) const;
+
+	void removeVariable(const QString &name);
+	void removeAllVariables();
 
 	Runtime &m_runtime;
 	QPointer<ScriptView> m_script;

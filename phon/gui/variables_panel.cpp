@@ -28,6 +28,7 @@
 #include <QListWidget>
 #include <QLocale>
 #include <QMenu>
+#include <QMessageBox>
 #include <QSplitter>
 #include <QTreeWidget>
 #include <QVBoxLayout>
@@ -346,15 +347,62 @@ void VariablesPanel::activate(QTreeWidgetItem *item)
 void VariablesPanel::showMenu(const QPoint &pos)
 {
 	auto *item = m_tree->itemAt(pos);
-	if (!item || item->data(NameColumn, MoreRole).isValid() || item->data(NameColumn, GroupRole).isValid())
+	if (!item || item->data(NameColumn, MoreRole).isValid())
 		return;
 	QMenu menu(this);
+	auto add_remove_all = [&]() {
+		menu.addAction(tr("Remove all variables..."), this, &VariablesPanel::removeAllVariables)->setEnabled(!m_runtime.is_running());
+	};
+	if (item->data(NameColumn, GroupRole).isValid())
+	{
+		// During a pause, this item has the variables of the script.
+		if (ScriptDebugger::instance().isPaused())
+			return;
+		add_remove_all();
+		menu.exec(m_tree->viewport()->mapToGlobal(pos));
+		return;
+	}
 	if (!ScriptDebugger::instance().isActive() && value_document(valueOf(item)))
 		menu.addAction(tr("Open"), this, [this, item]() { activate(item); });
 	const QString name = item->text(NameColumn), text = item->text(ValueColumn);
 	menu.addAction(tr("Copy name"), this, [name]() { QApplication::clipboard()->setText(name); });
 	menu.addAction(tr("Copy value"), this, [text]() { QApplication::clipboard()->setText(text); });
+	if (isConsoleVariable(item))
+	{
+		menu.addSeparator();
+		menu.addAction(tr("Remove"), this, [this, name]() { removeVariable(name); })->setEnabled(!m_runtime.is_running());
+		add_remove_all();
+	}
 	menu.exec(m_tree->viewport()->mapToGlobal(pos));
+}
+
+bool VariablesPanel::isConsoleVariable(const QTreeWidgetItem *item) const
+{
+	if (ScriptDebugger::instance().isPaused())
+		return false;
+	const auto *parent = item->parent();
+	return parent ? parent->data(NameColumn, GroupRole).isValid() : !m_script;
+}
+
+void VariablesPanel::removeVariable(const QString &name)
+{
+	if (!m_runtime.remove_session_variable(String(name.toUtf8().constData())))
+		return;
+	refresh();
+	emit consoleVariablesRemoved();
+}
+
+void VariablesPanel::removeAllVariables()
+{
+	const auto answer = QMessageBox::question(this, tr("Remove variables"),
+		tr("Remove all the variables of the console? Their values will be lost, unless they are saved in a file or in the project."));
+	if (answer != QMessageBox::Yes)
+		return;
+	// Not those that are not listed (see ignoreConsoleVariables).
+	for (const auto &v : consoleVariables())
+		m_runtime.remove_session_variable(v.first);
+	refresh();
+	emit consoleVariablesRemoved();
 }
 
 } // namespace phonometrica

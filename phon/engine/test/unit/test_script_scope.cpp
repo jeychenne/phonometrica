@@ -120,6 +120,58 @@ TEST_CASE("script scope: a function that is still held sees the variables of the
 	CHECK(rt.do_string("handlers[2]()").value().as_int() == 3);
 }
 
+TEST_CASE("session: variables can be removed")
+{
+	Runtime rt;
+	add_probe(rt);
+	rt.do_string("var a = 1\nconst k = 2\nvar big = make_probe()\nvar l = [1]\nfunction rm_f() return 1 end");
+	rt.do_string("function rm_get() return a end\nfunction rm_set(x) a = x end\n"
+	             "function rm_append() append(l, 2); return len(l) end\nfunction rm_item() l[1] = 5; return l[1] end");
+	CHECK(names(rt.session_variables()) == "a k big l ");
+	const int probes = g_probes;
+	CHECK(rt.remove_session_variable("big"));
+	CHECK(g_probes == probes - 1);
+	CHECK(rt.remove_session_variable("a"));
+	CHECK(rt.remove_session_variable("k"));
+	CHECK(rt.remove_session_variable("l"));
+	CHECK(rt.session_variables().empty());
+	CHECK(!rt.remove_session_variable("a"));
+	CHECK(!rt.remove_session_variable("rm_f"));
+	CHECK(!rt.remove_session_variable("never_declared"));
+
+	// The names are unknown, and the functions that use them say so rather than use null.
+	CHECK(error_of([&] { rt.do_string("print(a)"); }).find("undeclared name 'a'") != std::string::npos);
+	for (const char *code : {"rm_get()", "rm_get()", "rm_append()", "rm_append()", "rm_item()"})
+		CHECK(error_of([&] { rt.do_string(code); }).find("has been removed from the console") != std::string::npos);
+	CHECK(rt.do_string("rm_f()").value().as_int() == 1);
+
+	// A chunk that does not compile does not declare the variable.
+	CHECK(!error_of([&] { rt.do_string("var a = 3\nprint(unknown_name)"); }).empty());
+	CHECK(rt.session_variables().empty());
+	CHECK(!error_of([&] { rt.do_string("rm_get()"); }).empty());
+
+	// A variable that is declared again is the one that the functions use, and a constant can become a variable.
+	rt.do_string("var a = 10\nvar k = 1\nk = 3\nvar l = [7, 8]");
+	CHECK(names(rt.session_variables()) == "a k l ");
+	CHECK(rt.do_string("rm_get()").value().as_int() == 10);
+	CHECK(rt.do_string("rm_set(4)\na").value().as_int() == 4);
+	CHECK(rt.do_string("rm_append()").value().as_int() == 3);
+	CHECK(rt.do_string("rm_item()").value().as_int() == 5);
+	CHECK(rt.do_string("k").value().as_int() == 3);
+	CHECK(rt.remove_session_variable("a"));
+	CHECK(!error_of([&] { rt.do_string("rm_get()"); }).empty());
+	// If its first value cannot be computed, it is null, like any other variable.
+	CHECK(!error_of([&] { rt.do_string("var a = [1][5]"); }).empty());
+	CHECK(rt.do_string("rm_get()").is_null());
+
+	// Not while some code is running.
+	bool removed = true;
+	rt.add_function("rm_now", [&]() { removed = rt.remove_session_variable("k"); });
+	rt.do_string("rm_now()");
+	CHECK(!removed);
+	CHECK(rt.do_string("k").value().as_int() == 3);
+}
+
 TEST_CASE("script scope: values are released")
 {
 	Runtime rt;

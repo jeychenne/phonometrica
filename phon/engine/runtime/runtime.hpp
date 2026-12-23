@@ -193,6 +193,11 @@ public:
 	std::vector<std::pair<String, Variant>> scope_variables(const ScriptScope &scope) const;
 	std::vector<std::pair<String, Variant>> session_variables() const;
 
+	// Remove a variable of the session and release its value: its name can no longer be used, and a function of the
+	// session that uses it gets an error, unless a variable of the same name is declared again. Returns false if there
+	// is no such variable, or if some code is running.
+	bool remove_session_variable(const String &name);
+
 	// Those of the module in the file `path`, if it has been imported or loaded (see load_module).
 	std::vector<std::pair<String, Variant>> module_variables(const String &path) const;
 

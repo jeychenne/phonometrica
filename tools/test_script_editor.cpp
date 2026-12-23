@@ -34,6 +34,8 @@
 #include <QElapsedTimer>
 #include <QHBoxLayout>
 #include <QKeyEvent>
+#include <QMenu>
+#include <QMessageBox>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -1097,6 +1099,56 @@ static void test_runs(ScriptView *view, ScriptEditor &e, Runtime &rt)
 	printed();
 	panel.setScript(nullptr);
 	check_text(rows(tree), "from_console Integer 1|kept Integer 2|list_of_console List 1 item  [[1, 2]]", "variables: no script");
+
+	// The variables of the console can be removed, one by one or all at once.
+	auto menu_of = [&](QTreeWidgetItem *item, const QString &chosen, QMessageBox::StandardButton answer = QMessageBox::NoButton) {
+		QStringList actions;
+		QTimer::singleShot(30, [&]() {
+			auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+			check(menu != nullptr, "variables: menu");
+			if (!menu)
+				return;
+			for (auto *action : menu->actions())
+				if (!action->isSeparator())
+				{
+					actions << action->text() + (action->isEnabled() ? "" : " (disabled)");
+					if (action->text() == chosen)
+						menu->setActiveAction(action);
+				}
+			if (answer != QMessageBox::NoButton)
+				QTimer::singleShot(50, [answer]() {
+					auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget());
+					check(box != nullptr, "variables: confirmation");
+					if (box)
+						box->button(answer)->click();
+				});
+			QKeyEvent key(QEvent::KeyPress, chosen.isEmpty() ? Qt::Key_Escape : Qt::Key_Return, Qt::NoModifier);
+			QApplication::sendEvent(menu, &key);
+		});
+		tree->scrollToItem(item);
+		emit tree->customContextMenuRequested(tree->visualItemRect(item).center());
+		return actions.join('|');
+	};
+	int removals = 0;
+	QObject::connect(&panel, &VariablesPanel::consoleVariablesRemoved, &panel, [&removals]() { removals++; });
+	const QString console_menu = "Copy name|Copy value|Remove|Remove all variables...";
+	check_text(menu_of(row_of(tree, "kept"), "Remove"), console_menu, "variables: menu of a variable of the console");
+	check_text(rows(tree), "from_console Integer 1|list_of_console List 1 item  [[1, 2]]", "variables: removed");
+	row_of(tree, "list_of_console")->setExpanded(true);
+	check_text(menu_of(row_of(tree, "list_of_console")->child(0), ""), "Copy name|Copy value", "variables: an element cannot be removed");
+	e.setText("var own = 1\n");
+	view->execute();
+	panel.setScript(view);
+	check_text(menu_of(row_of(tree, "own"), ""), "Copy name|Copy value", "variables: nor can a variable of a script");
+	auto *group = tree->topLevelItem(1);
+	group->setExpanded(true);
+	check_text(menu_of(group->child(0), "Remove"), console_menu, "variables: menu under Console");
+	check_text(rows(tree), "own Integer 1|Console  1 variable", "variables: removed under Console");
+	check_text(menu_of(tree->topLevelItem(1), "Remove all variables...", QMessageBox::No), "Remove all variables...", "variables: menu of Console");
+	check_text(rows(tree), "own Integer 1|Console  1 variable", "variables: not removed without confirmation");
+	menu_of(tree->topLevelItem(1), "Remove all variables...", QMessageBox::Yes);
+	check_text(rows(tree), "own Integer 1", "variables: all removed");
+	check(removals == 3, "variables: signal");
 	e.setText("");
 }
 

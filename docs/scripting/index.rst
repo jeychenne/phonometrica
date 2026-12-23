@@ -54,6 +54,8 @@ After a run, the tab **Variables** of the **Utilities** panel lists the main var
 
 The variables that you declared in the console are listed under **Console**, or alone if the current tab is not a script.
 
+Contrary to those of a script, the variables of the console are kept until you quit Phonometrica. If you no longer need one of them, right-click it and choose **Remove**; to start afresh, choose **Remove all variables**, which is also available when you right-click **Console**. This releases the memory that their values occupy, and the names can be declared again. A function that uses a variable that was removed stops with an error, until you declare this variable again.
+
 .. _script-debugger:
 
 Debugging

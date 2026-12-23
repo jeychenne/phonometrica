@@ -208,10 +208,44 @@ A set keeps one copy of each value. Since ``{}`` is an empty table, an empty set
 
 ``is_empty`` and ``clear`` also apply to sets (see the :ref:`reference <sets>`). A set has no positions: to sort its values, copy them into a list with ``[x for x in seen]``.
 
+.. _blocks:
+
+Blocks
+------
+
+The instructions of a script are executed one after the other, from top to bottom. The conditions and the loops described below change this order: they apply to a group of instructions, called a *block*, which is executed only in some cases, or several times. A block starts after a keyword such as ``then`` or ``do``, and the keyword ``end`` indicates where it stops:
+
+.. code:: phon
+
+    for vowel in ["i", "a", "u"] do
+        print(vowel)
+        print("---")
+    end
+    print("finished")
+
+The two lines between ``do`` and ``end`` form the block of the loop, and are executed for each vowel. The last line comes after ``end``: it does not belong to the loop, and is executed only once.
+
+A block can itself contain conditions and loops, which have their own block. Each ``end`` closes the last block that is still open:
+
+.. code:: phon
+
+    for speaker in ["s01", "s02"] do
+        for vowel in ["i", "a", "u"] do
+            if vowel != "i" then
+                print("{speaker}: {vowel}")
+            end                          # end of the condition
+        end                              # end of the loop on the vowels
+        print("{speaker} is done")
+    end                                  # end of the loop on the speakers
+
+The same keyword closes all the constructions that contain instructions: ``if``, ``for`` and ``while``, but also :ref:`functions <page-functions>`, :doc:`classes <classes>` and the :ref:`handling of errors <page-errors>`. The only exception is the ``repeat`` loop, which is closed by ``until`` and its condition.
+
+The spaces at the beginning of the lines have no effect on the execution, contrary to Python: only the keywords determine the limits of a block. It is nevertheless strongly recommended to indent the content of each block, as in these examples, since the structure of the script is then visible at a glance. The script editor does it for you, and adds ``end`` when you press ``Enter`` after the first line of a block. If an ``end`` is missing, the script is not executed, and the error indicates which block is probably not closed.
+
 Conditions
 ----------
 
-The keyword ``if`` executes some lines only if a condition is true. ``elsif`` and ``else`` are optional:
+The keyword ``if`` executes a block only if a condition is true. ``elsif`` and ``else`` are optional. Each of them closes the block that precedes it and starts another one, so that a single ``end`` is needed, after the last block:
 
 .. code:: phon
 
@@ -335,7 +369,7 @@ Scope of variables
 
 The rules depend on the place where a variable is created.
 
-**Inside a function**, a variable only exists until the end of the block in which it is created (the function itself, a loop or a condition). A variable created in an inner block hides a variable of the same name until the end of this block:
+**Inside a function**, a variable only exists until the end of the :ref:`block <blocks>` in which it is created (that of the function itself, of a loop or of a branch of a condition). A variable created in an inner block hides a variable of the same name until the end of this block:
 
 .. code:: phon
 
@@ -347,6 +381,8 @@ The rules depend on the place where a variable is created.
         end
         print(label)         # outer
     end
+
+It follows that a variable created in the block of a ``repeat`` loop cannot be used in the condition that comes after ``until``: create it before the loop.
 
 **Outside any function**, ``var`` and ``const`` create a variable of the script, which exists until the end of the script, even if it is created inside a loop or a condition. A second ``var`` with the same name designates the same variable, and does not hide it:
 
