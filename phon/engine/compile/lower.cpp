@@ -666,6 +666,9 @@ private:
 	// Emit a slice's start/stop/step into the three consecutive registers base,
 	// base+1, base+2 (an absent part becomes null → the runtime default).
 	void emit_slice_parts(SliceExpression *sl, int base);
+	// The indices of a multi-dimensional access with a slice: a block of 3 registers per axis from the first free one, as
+	// GETVIEW and SETVIEW take it. Returns the mask of the axes that have an index instead of a slice.
+	uint32_t emit_axis_parts(IndexExpression *ix, Ast *node);
 	// Record the keyword-only options (params with a default) on the proto and emit the
 	// prologue that fills each unsupplied slot (the missing sentinel) with its default.
 	void emit_option_prologue(AstList &params);
@@ -1109,21 +1112,8 @@ void Lowerer::expr_to(Ast *node, int dest)
 			int save = fs->free_reg;
 			int objbase = reg_alloc(node);
 			expr_to(e->object.get(), objbase);
-			uint32_t scalar_mask = 0;
 			int rank = static_cast<int>(e->indices.size());
-			for (int k = 0; k < rank; ++k)
-			{
-				int pbase = reg_alloc(node); // 3 regs per axis (start, stop, step)
-				reg_alloc(node);
-				reg_alloc(node);
-				if (auto *sl = e->indices[k]->as<SliceExpression>())
-					emit_slice_parts(sl, pbase);
-				else
-				{
-					expr_to(e->indices[k].get(), pbase); // scalar axis: index in the first reg
-					scalar_mask |= (1u << k);
-				}
-			}
+			uint32_t scalar_mask = emit_axis_parts(e, node);
 			emit_ABC(Opcode::GETVIEW, dest, objbase, rank, ln(node));
 			emit(encode_Ax(Opcode::EXTRA_ARG, scalar_mask), ln(node));
 			reg_free_to(save);
@@ -2010,23 +2000,8 @@ void Lowerer::assign_plain(Ast *target, Ast *value)
 		{
 			// Part of a multi-dimensional Array (`m[:, j] = v`): a 3-register block per axis, as for GETVIEW.
 			int rank = static_cast<int>(ix->indices.size());
-			int pbase = -1;
-			uint32_t scalar_mask = 0;
-			for (int k = 0; k < rank; ++k)
-			{
-				int r = reg_alloc(target);
-				reg_alloc(target);
-				reg_alloc(target);
-				if (k == 0)
-					pbase = r;
-				if (auto *sl = ix->indices[k]->as<SliceExpression>())
-					emit_slice_parts(sl, r);
-				else
-				{
-					expr_to(ix->indices[k].get(), r);
-					scalar_mask |= (1u << k);
-				}
-			}
+			int pbase = fs->free_reg;
+			uint32_t scalar_mask = emit_axis_parts(ix, target);
 			int val = expr_any(value);
 			int o = read_path(path, chain);
 			emit_inplace(chain, ln(target));
@@ -2385,6 +2360,25 @@ void Lowerer::emit_slice_parts(SliceExpression *sl, int base)
 	part(sl->step.get(), base + 2);
 }
 
+uint32_t Lowerer::emit_axis_parts(IndexExpression *ix, Ast *node)
+{
+	uint32_t scalar_mask = 0;
+	for (size_t k = 0; k < static_cast<size_t>(ix->indices.size()); ++k)
+	{
+		int r = reg_alloc(node); // start, stop, step
+		reg_alloc(node);
+		reg_alloc(node);
+		if (auto *sl = ix->indices[k]->as<SliceExpression>())
+			emit_slice_parts(sl, r);
+		else
+		{
+			expr_to(ix->indices[k].get(), r); // scalar axis: the index is in the first register
+			scalar_mask |= (1u << k);
+		}
+	}
+	return scalar_mask;
+}
+
 void Lowerer::compile_assignment(Assignment *a)
 {
 	if (a->op == Lexeme::Assign)
@@ -2481,11 +2475,13 @@ void Lowerer::compile_assignment(Assignment *a)
 	}
 	if (auto *ix = a->target->as<IndexExpression>())
 	{
-		if (ix->indices.size() != 1)
-			error(a->target.get(),
-			      "[Index error] compound assignment to a multi-dimensional index is not supported");
-		if (ix->indices[0]->is<SliceExpression>())
-			error(a->target.get(), "[Index error] compound assignment to a slice is not supported");
+		const int rank = static_cast<int>(ix->indices.size());
+		bool has_slice = false;
+		for (auto &ixx : ix->indices)
+			if (ixx->is<SliceExpression>())
+				has_slice = true;
+		if (has_slice && rank > PHON_MAX_RANK)
+			error(a->target.get(), "[Index error] an Array cannot have so many dimensions");
 		// The element is read before the value is evaluated (left to right), and the
 		// container is read again for the store, so that whatever the value's own
 		// evaluation stored into it is kept (see WritePath). The path is not held in
@@ -2494,10 +2490,34 @@ void Lowerer::compile_assignment(Assignment *a)
 		int save = fs->free_reg;
 		WbChain chain;
 		WritePath path = prepare_path(ix->object.get());
-		int i = expr_owned(ix->indices[0].get());
+		// The indices are evaluated once, into the block that both the read and the store take. With several of them,
+		// the read also needs the object in the register before the block, which is emptied after it: a second owner
+		// would make the store copy the array.
+		int objbase = rank > 1 ? reg_alloc(a) : -1;
+		int i = fs->free_reg;
+		uint32_t scalar_mask = 0;
+		if (rank == 1 && !has_slice)
+			i = expr_owned(ix->indices[0].get());
+		else if (has_slice)
+			scalar_mask = emit_axis_parts(ix, a);
+		else
+			for (auto &ixx : ix->indices)
+			{
+				int r = reg_alloc(a);
+				expr_to(ixx.get(), r);
+			}
 		int t = reg_alloc(a);
 		int o = read_path(path, chain);
-		emit_ABC(Opcode::GETINDEX, t, o, i, ln(a));
+		if (rank == 1)
+			emit_ABC(has_slice ? Opcode::GETSLICE : Opcode::GETINDEX, t, o, i, ln(a));
+		else
+		{
+			emit_ABC(Opcode::MOVE, objbase, o, 0, ln(a));
+			emit_ABC(has_slice ? Opcode::GETVIEW : Opcode::GETIDXN, t, objbase, rank, ln(a));
+			if (has_slice)
+				emit(encode_Ax(Opcode::EXTRA_ARG, scalar_mask), ln(a));
+			emit_ABC(Opcode::LOADNULL, objbase, 0, 0, ln(a));
+		}
 		if (is_inert(a->value.get()) || path.levels.empty())
 			emit_combine(t, t, a->value.get());
 		else
@@ -2509,7 +2529,13 @@ void Lowerer::compile_assignment(Assignment *a)
 			o = read_path(path, chain);
 		}
 		emit_inplace(chain, ln(a));
-		emit_ABC(Opcode::SETINDEX, o, i, t, ln(a));
+		if (rank == 1)
+			emit_ABC(has_slice ? Opcode::SETSLICE : Opcode::SETINDEX, o, i, t, ln(a));
+		else
+		{
+			emit_ABC(has_slice ? Opcode::SETVIEW : Opcode::SETIDXN, o, i, t, ln(a));
+			emit(encode_Ax(Opcode::EXTRA_ARG, static_cast<uint32_t>(rank) | (scalar_mask << 8)), ln(a));
+		}
 		emit_writeback(chain, ln(a));
 		reg_free_to(save);
 		return;

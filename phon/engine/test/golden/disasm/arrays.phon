@@ -20,3 +20,8 @@ var sub = v[1:2]
 # Assignment to a part of the array: SETVIEW, with the same 3-register block per axis; EXTRA_ARG holds the rank and the
 # scalar-axis bitmask.
 m[:, 2] = v[1:2]
+
+# Compound assignment: the element or the part is read (with the array in the register before the indices, emptied
+# afterwards) and stored with the same registers for the indices.
+m[1, 2] += 5
+m[:, 2] *= 2

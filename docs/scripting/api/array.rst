@@ -43,6 +43,10 @@ Such a part can be modified, either with a single number, which replaces all its
     m[2, 2:3] = 0                    # modifies two values of the second row
     print(m)                         # [10, 2, 3; 40, 0, 0]
 
+    m[1, 2] += 5                     # adds 5 to one value
+    m[:, 3] *= 10                    # multiplies the third column by 10
+    print(m)                         # [10, 7, 30; 40, 0, 0]
+
 
 Creation
 --------

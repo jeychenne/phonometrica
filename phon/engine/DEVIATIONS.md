@@ -1025,7 +1025,7 @@ The `Number → Real → {Integer, Float}` class hierarchy and the numeric `Arra
 boolean masks + logical indexing; multi-dimensional slice assignment (`m[:,j] = …`, done on 2026-12-23, see the end);
 `Array` as a structural Table/Set key (identity hashing for now, parity with List — it has
 an `equals` hook but no `hash` hook); floored `div`/`mod` and unary `-` on arrays;
-compound assignment to a multi-dimensional index; freeze/transfer (M7).
+compound assignment to a multi-dimensional index (done on 2026-12-23, see the end); freeze/transfer (M7).
 
 ## M7 — Concurrency (architecture §8.3, §9.4, §13)
 
@@ -3080,6 +3080,9 @@ Tests: `test_stdlib.phon`.
    an Array with one dimension. As for the other stores, everything is checked before the target is modified.
 2. **An array or a list assigned to a slice of itself** (`x[n:1 step -1] = x`) read elements that had just been overwritten,
    when `x` was a local variable. The value is now held during the store, so that the target detaches from it.
-3. Compound assignment (`m[i, j] += x`, `m[:, j] += x`) is still refused.
+3. **Compound assignment** accepts several indices and slices: `m[i, j] += x`, `m[:, j] *= v`, `a[2:3] -= 1`, and `x[i, j] += v` on
+   an object with `get_item` and `set_item`. The indices are evaluated once, then the element is read, then the value is
+   evaluated. The read needs the array in the register before its indices: it is emptied before the store, which would
+   otherwise copy the array.
 
 Tests: `test_array.phon`, `golden/disasm/arrays.phon`.

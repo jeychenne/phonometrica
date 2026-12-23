@@ -296,4 +296,85 @@ assert(contains(array_error(function() square[1:2] = 0 end), "one index or slice
 assert(contains(array_error(function() order[:, 1] = 0 end), "requires an Array"), "a list indexed as an array")
 assert(square == before_errors, "the array is unchanged after an error")
 
+# --- Compound assignment with several indices and with slices -----------------------------------------------------------
+var tally = @[1, 2, 3; 4, 5, 6]
+tally[1, 2] += 10
+tally[-1, -1] -= 1
+tally[2, 1] *= 3
+tally[1, 1] /= 4
+assert(tally == @[0.25, 12, 3; 12, 5, 5], "one element")
+tally[:, 1] += 1
+tally[2, :] *= @[1, 10, 100]
+tally[1:2, 2:3] -= @[1, 2; 3, 4]
+assert(tally == @[1.25, 11, 1; 13, 47, 496], "a column, a row and a block")
+tally[:, 3] += tally[:, 1]
+assert(tally[:, 3] == @[2.25, 509], "a column of the same array")
+var line1 = @[1, 2, 3, 4]
+line1[2:3] *= 10
+line1[4:1 step -1] += line1
+assert(line1 == @[5, 50, 50, 5], "a slice in one dimension, got " & to_string(line1))
+
+local function compound_local()
+	var m = zeros(2, 2)
+	var copy = m
+	for i = 1 to 2 do
+		for j = 1 to 2 do
+			m[i, j] += 10 * i + j
+		end
+	end
+	m[:, 1] += 100
+	return m == @[111, 12; 121, 22] and copy == zeros(2, 2)
+end
+assert(compound_local(), "a local array, and its copy")
+local function compound_ref(ref m)
+	m[1, 1] += 1
+	m[2, :] += 1
+end
+compound_ref(tally)
+assert(tally[1, 1] == 2.25 and tally[2, 2] == 48, "through a reference")
+var boxes = [{"m": zeros(2, 2)}]
+boxes[1]["m"][2, 1] += 3
+boxes[1]["m"][:, 2] -= 1
+holder.m[1, 1] *= 2
+holder.m[:, 2] += 1
+assert(boxes[1]["m"] == @[0, -1; 3, -1] and holder.m == @[6, 1; 4, 1], "in a table and in a field")
+
+# The indices are evaluated once; the element is read before the value is calculated, and the store keeps the changes
+# that this calculation made to the rest of the array.
+order = []
+tally[noted(1, "row"), noted(2, "column")] += noted(1, "value")
+tally[noted(1, "row"), noted(1, "from"):2] += noted(1, "value")
+assert(order == ["row", "column", "value", "row", "from", "value"], "evaluated once, got " & to_string(order))
+var shared = zeros(2, 2)
+local function change_shared()
+	shared[1, 1] = 5
+	shared[2, 2] = 7
+	return 1
+end
+shared[1, 1] += change_shared()
+assert(shared == @[1, 0; 0, 7], "the value modifies the array, got " & to_string(shared))
+shared[:, 1] += change_shared()
+assert(shared == @[2, 0; 1, 7], "the value modifies the array, with a slice")
+
+# Objects with several indices.
+class Grid
+	field cells = {}
+	method get_item(i, j)
+		return get(this.cells, "{i},{j}", 0)
+	end
+	method set_item(i, j, v)
+		this.cells["{i},{j}"] = v
+	end
+end
+var sparse = Grid()
+sparse[2, 3] += 4
+sparse[2, 3] += 4
+assert(sparse[2, 3] == 8 and sparse[1, 1] == 0, "get_item and set_item with two indices")
+
+before_errors = square
+assert(contains(array_error(function() square[4, 1] += 1 end), "out of range"), "compound: index out of range")
+assert(contains(array_error(function() square[:, 1] += @[1, 2] end), "must have the same shape"), "compound: length mismatch")
+assert(contains(array_error(function() square[1, 1] &= "a" end), "must be numbers"), "compound: a text")
+assert(square == before_errors, "the array is unchanged after an error in a compound assignment")
+
 print("array tests passed")
