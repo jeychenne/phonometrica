@@ -34,6 +34,11 @@ void register_set_class();
 class Set final
 {
 public:
+	// The items are read-only. With these names and insert(), std::inserter() can add items to a set.
+	using value_type = Variant;
+	using const_iterator = SetTable::const_iterator;
+	using iterator = const_iterator;
+
 	Set();
 
 	Set(const Set &) = default;
@@ -47,9 +52,13 @@ public:
 	bool unique() const noexcept { return m_impl.unique(); }
 
 	bool add(const Variant &v); // true if newly inserted
+	const_iterator insert(const_iterator hint, const Variant &v); // the item of the set; the hint is not used
 	bool contains(const Variant &v) const;
 	bool remove(const Variant &v);
 	void clear();
+
+	const_iterator begin() const noexcept { return std::as_const(m_impl->table).begin(); }
+	const_iterator end() const noexcept { return std::as_const(m_impl->table).end(); }
 
 	// Elements as a List (iteration order unspecified).
 	List to_list() const;
@@ -64,6 +73,7 @@ public:
 private:
 	explicit Set(Handle<SetCell> h) noexcept : m_impl(std::move(h)) {}
 	SetCell *detach();
+	std::pair<SetTable::iterator, bool> insert_value(Value v);
 
 	Handle<SetCell> m_impl;
 };

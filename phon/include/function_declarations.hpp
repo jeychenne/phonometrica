@@ -340,14 +340,17 @@ static std::vector<std::pair<const char*, std::vector<const char *>>> function_d
 	}},
 	{ "intersect",  {
 		"intersect(list1 as List, list2 as List)\nReturns a new list which contains all the elements that are in both lists.",
+		"intersect(set1 as Set, set2 as Set)\nReturns a new set which contains the items that are in both sets.",
 		"intersect(table1 as DataTable, table2 as DataTable [, options as Table])\nReturns a new table with the rows that are in both tables."
 	}},
 	{ "unite",  {
 		"unite(list1 as List, list2 as List)\nReturns a new list which contains all the elements that are in either list.",
+		"unite(set1 as Set, set2 as Set)\nReturns a new set which contains the items that are in either set.",
 		"unite(table1 as DataTable, table2 as DataTable [, options as Table])\nReturns a new table with the rows that are in either table (both datasets or both concordances)."
 	}},
 	{ "subtract",  {
 		"subtract(list1 as List, list2 as List)\nReturns a new list which contains all the elements that are in `list1` but not in `list2`.",
+		"subtract(set1 as Set, set2 as Set)\nReturns a new set which contains the items that are in `set1` but not in `set2`.",
 		"subtract(table1 as DataTable, table2 as DataTable [, options as Table])\nReturns a new table with the rows of table1 that are not in table2."
 	}},
 

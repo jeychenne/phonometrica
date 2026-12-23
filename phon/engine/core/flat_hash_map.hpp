@@ -164,6 +164,8 @@ public:
 			return *this;
 		}
 
+		operator Iter<true>() const noexcept requires(!Const) { return Iter<true>(m_ctrl, m_slot, m_end); }
+
 		bool operator==(const Iter &o) const noexcept { return m_ctrl == o.m_ctrl; }
 		bool operator!=(const Iter &o) const noexcept { return m_ctrl != o.m_ctrl; }
 

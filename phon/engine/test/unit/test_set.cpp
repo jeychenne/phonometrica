@@ -6,8 +6,11 @@
 #include <phon/engine/types/string.hpp>
 #include "test_framework.hpp"
 
+#include <algorithm>
+#include <iterator>
 #include <random>
 #include <set>
+#include <string>
 
 using namespace phonometrica;
 
@@ -111,4 +114,32 @@ TEST_CASE("Set fuzz vs std::set")
 	}
 	for (int64_t k : ref)
 		CHECK(mine.contains(vi(k)));
+}
+
+TEST_CASE("Set with the algorithms of the standard library")
+{
+	static_assert(std::forward_iterator<Set::const_iterator>);
+	Set a, b;
+	for (int64_t i = 0; i < 100; ++i)
+		a.add(vs(std::to_string(i).c_str()));
+	for (int64_t i = 50; i < 150; ++i)
+		b.add(vs(std::to_string(i).c_str()));
+	CHECK(std::distance(a.begin(), a.end()) == 100);
+
+	// The set grows during the copy, and is first detached from the one it shares its items with.
+	Set both = a;
+	std::copy(b.begin(), b.end(), std::inserter(both, both.end()));
+	CHECK(both.size() == 150);
+	CHECK(a.size() == 100);
+	CHECK(std::all_of(a.begin(), a.end(), [&](const Value &v) { return both.contains(v); }));
+
+	Set common;
+	std::copy_if(a.begin(), a.end(), std::inserter(common, common.end()), [&](const Value &v) { return b.contains(v); });
+	CHECK(common.size() == 50);
+
+	// Insertion of an item that is already present.
+	auto it = common.insert(common.end(), vs("60"));
+	CHECK(it != common.end());
+	CHECK(value_equals(*it, vs("60").value()));
+	CHECK(common.size() == 50);
 }

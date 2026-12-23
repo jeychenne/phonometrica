@@ -353,14 +353,22 @@ SetCell *Set::detach()
 	return clone;
 }
 
+std::pair<SetTable::iterator, bool> Set::insert_value(Value v)
+{
+	auto r = detach()->table.insert(v);
+	if (r.second)
+		retain_value(v);
+	return r;
+}
+
 bool Set::add(const Variant &v)
 {
-	SetCell *s = detach();
-	Value k = v.value();
-	auto r = s->table.insert(k);
-	if (r.second)
-		retain_value(k);
-	return r.second;
+	return insert_value(v.value()).second;
+}
+
+Set::const_iterator Set::insert(const_iterator, const Variant &v)
+{
+	return insert_value(v.value()).first;
 }
 
 bool Set::contains(const Variant &v) const

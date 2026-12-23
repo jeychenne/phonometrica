@@ -9,6 +9,8 @@
 
 #include <phon/engine/base/definitions.hpp>
 #include <phon/engine/core/flat_hash_map.hpp>
+#include <cstddef>
+#include <iterator>
 #include <utility>
 
 namespace phonometrica {
@@ -31,6 +33,12 @@ public:
 	public:
 		using map_iter = std::conditional_t<Const, typename Map::const_iterator,
 		                                    typename Map::iterator>;
+		// Forward iterator, for the algorithms of the standard library.
+		using iterator_category = std::forward_iterator_tag;
+		using value_type = K;
+		using difference_type = std::ptrdiff_t;
+		using pointer = const K *;
+		using reference = const K &;
 
 		Iter() = default;
 		explicit Iter(map_iter it) noexcept : m_it(it) {}
@@ -43,6 +51,15 @@ public:
 			++m_it;
 			return *this;
 		}
+
+		Iter operator++(int) noexcept
+		{
+			Iter previous = *this;
+			++m_it;
+			return previous;
+		}
+
+		operator Iter<true>() const noexcept requires(!Const) { return Iter<true>(m_it); }
 
 		bool operator==(const Iter &o) const noexcept { return m_it == o.m_it; }
 		bool operator!=(const Iter &o) const noexcept { return m_it != o.m_it; }

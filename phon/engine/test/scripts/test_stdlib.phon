@@ -191,6 +191,32 @@ assert(len(inter) == 2 and inter[1] == 2 and inter[2] == 4, "intersect")
 var diff = subtract([1, 2, 3, 4], [2, 4])
 assert(len(diff) == 2 and diff[1] == 1 and diff[2] == 3, "subtract")
 
+# --- set: set operations ----------------------------------------------------------
+var front = {"i", "e", "a"}
+var high = {"i", "u"}
+assert(unite(front, high) == {"i", "e", "a", "u"}, "unite on sets")
+assert(intersect(front, high) == {"i"}, "intersect on sets")
+assert(subtract(front, high) == {"e", "a"}, "subtract on sets")
+assert(subtract(high, front) == {"u"}, "subtract on sets, the other way")
+assert(unite(front, high) is Set and intersect(front, high) is Set and subtract(front, high) is Set, "the result is a set")
+assert(front == {"i", "e", "a"} and high == {"i", "u"}, "the operands are not modified")
+assert(unite(front, front) == front and intersect(front, front) == front, "a set with itself")
+assert(is_empty(subtract(front, front)), "a set minus itself")
+assert(unite(front, Set()) == front and unite(Set(), front) == front, "union with an empty set")
+assert(is_empty(intersect(front, Set())) and is_empty(intersect(Set(), front)), "intersection with an empty set")
+assert(subtract(front, Set()) == front and is_empty(subtract(Set(), front)), "difference with an empty set")
+assert(len(unite({1, 2}, {2.0, 3})) == 3 and len(intersect({1, 2}, {2.0, 3})) == 1, "2 and 2.0 are the same item")
+var united = unite(front, Set())
+insert(united, "y")
+assert(not contains(front, "y"), "the result is independent of the operands")
+var mixed_refused = false
+try
+    unite(front, ["u"])
+catch
+    mixed_refused = true
+end
+assert(mixed_refused, "a set and a list cannot be combined")
+
 # --- array: constructors, reductions, elementwise math ----------------------------
 var z = zeros(3)
 assert(len(z) == 3, "zeros length")

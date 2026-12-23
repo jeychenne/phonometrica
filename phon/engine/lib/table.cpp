@@ -13,6 +13,9 @@
 #include <phon/engine/types/set.hpp>
 #include <phon/engine/types/table.hpp>
 
+#include <algorithm>
+#include <iterator>
+
 namespace phonometrica {
 
 void register_table_lib()
@@ -41,6 +44,24 @@ void register_table_lib()
 	register_function("insert", [](Set &s, Variant item) { s.add(item); });
 	register_function("remove", [](Set &s, Variant item) { s.remove(item); });
 	register_function("clear", [](Set &s) { s.clear(); });
+
+	// Set operations: a new set. An item that is in both sets is that of the first one ({2} and {2.0}). The items have no
+	// order, so std::set_union() and the like, which need sorted ranges, cannot be used.
+	register_function("unite", [](const Set &a, const Set &b) {
+		Set out = a;
+		std::copy(b.begin(), b.end(), std::inserter(out, out.end()));
+		return out;
+	});
+	register_function("intersect", [](const Set &a, const Set &b) {
+		Set out;
+		std::copy_if(a.begin(), a.end(), std::inserter(out, out.end()), [&b](const Value &item) { return b.contains(item); });
+		return out;
+	});
+	register_function("subtract", [](const Set &a, const Set &b) {
+		Set out;
+		std::copy_if(a.begin(), a.end(), std::inserter(out, out.end()), [&b](const Value &item) { return !b.contains(item); });
+		return out;
+	});
 }
 
 } // namespace phonometrica

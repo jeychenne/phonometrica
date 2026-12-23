@@ -206,7 +206,7 @@ A set keeps one copy of each value. Since ``{}`` is an empty table, an empty set
     print(contains(seen, "i"))         # true
     remove(seen, "i")
 
-``is_empty`` and ``clear`` also apply to sets (see the :ref:`reference <sets>`). A set has no positions: to sort its values, copy them into a list with ``[x for x in seen]``.
+``is_empty`` and ``clear`` also apply to sets, and ``unite``, ``intersect`` and ``subtract`` combine two sets (see the :ref:`reference <sets>`). A set has no positions: to sort its values, copy them into a list with ``[x for x in seen]``.
 
 .. _blocks:
 
