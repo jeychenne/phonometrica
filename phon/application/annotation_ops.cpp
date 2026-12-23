@@ -113,6 +113,17 @@ int pick_subtype_for_convert(Sound::Format format, int src_subtype)
 }
 
 
+bool format_is_mpeg(Sound::Format format)
+{
+#ifdef SF_FORMAT_MPEG
+	return format == Sound::Format::MP3;
+#else
+	(void) format;
+	return false;
+#endif
+}
+
+
 // Open a SndfileHandle for reading from a path, with the appropriate wide-path
 // dance on Windows. Returns a closed/invalid handle on failure; the caller is
 // expected to check via the bool conversion.
@@ -127,15 +138,30 @@ SndfileHandle open_reader(const String &path)
 }
 
 
-// Open a SndfileHandle for writing.
+// Open a SndfileHandle for writing. Samples beyond full scale are clipped: by default, libsndfile wraps them around when
+// it converts them to integers, which turns a slight overshoot into a loud click.
 SndfileHandle open_writer(const String &path, int format, int channels, int sample_rate)
 {
 #if PHON_WINDOWS
 	auto wpath = path.to_wide();
-	return SndfileHandle(wpath.data(), SFM_WRITE, format, channels, sample_rate);
+	SndfileHandle writer(wpath.data(), SFM_WRITE, format, channels, sample_rate);
 #else
-	return SndfileHandle(path.data(), SFM_WRITE, format, channels, sample_rate);
+	SndfileHandle writer(path.data(), SFM_WRITE, format, channels, sample_rate);
 #endif
+	if (writer) writer.command(SFC_SET_CLIPPING, nullptr, SF_TRUE);
+	return writer;
+}
+
+
+// Add the samples written to a file whose samples are integers (or compressed) to a report.
+void scan_samples(SoundProcessingReport &report, const float *samples, size_t count)
+{
+	for (size_t i = 0; i < count; i++)
+	{
+		double a = std::abs(double(samples[i]));
+		if (a > report.peak) report.peak = a;
+		if (a > 1.0) report.clipped_samples++;
+	}
 }
 
 
@@ -862,7 +888,8 @@ Handle<Sound>
 extract_sound_slice(Sound &src,
                     double t_start, double t_end,
                     const String &out_path,
-                    Sound::Format format)
+                    Sound::Format format,
+                    SoundProcessingReport *report)
 {
 	if (!(t_start >= 0 && t_start < t_end && t_end <= src.duration() + 1e-9)) {
 		throw error("[Argument error] Invalid sound slice [% s, % s]: require "
@@ -909,6 +936,7 @@ extract_sound_slice(Sound &src,
 		auto got = reader.readf(buf.data(), to_read);
 		if (got <= 0) break;
 		writer.writef(buf.data(), got);
+		if (report) scan_samples(*report, buf.data(), size_t(got * channels));
 		frames_left -= got;
 	}
 
@@ -922,7 +950,8 @@ extract_sound_slice(Sound &src,
 Handle<Sound>
 concatenate_sounds(std::span<const Handle<Sound>> sources,
                    const String &out_path,
-                   Sound::Format format)
+                   Sound::Format format,
+                   SoundProcessingReport *report)
 {
 	if (sources.empty())
 		throw error("[Argument error] concatenate: empty source list");
@@ -967,6 +996,7 @@ concatenate_sounds(std::span<const Handle<Sound>> sources,
 			auto got = reader.readf(buf.data(), to_read);
 			if (got <= 0) break;
 			writer.writef(buf.data(), got);
+			if (report) scan_samples(*report, buf.data(), size_t(got * channels));
 			frames_left -= got;
 		}
 	}
@@ -980,11 +1010,12 @@ Handle<Sound>
 convert_sound(Sound &src,
               const String &out_path,
               Sound::Format format,
-              int target_sample_rate)
+              int target_sample_rate,
+              SoundProcessingReport *report)
 {
 	SoundProcessing processing;
 	processing.sample_rate = target_sample_rate;
-	return process_sound(src, out_path, format, processing);
+	return process_sound(src, out_path, format, processing, report);
 }
 
 
@@ -1221,9 +1252,6 @@ process_sound(Sound &src,
 		throw error("[I/O error] Cannot open sound file for writing: %. Reason: %",
 		            out_path, String(writer.strError()));
 	}
-	// Without this, libsndfile wraps samples beyond full scale around when it converts them to integers, which turns
-	// a slight overshoot into a loud click.
-	writer.command(SFC_SET_CLIPPING, nullptr, SF_TRUE);
 
 	SoundProcessingReport stats;
 	const intptr_t total_in_frames = (intptr_t) reader.frames();
@@ -1380,6 +1408,120 @@ process_sound(Sound &src,
 
 	writer = SndfileHandle();  // flush via RAII
 
+	if (report) *report = stats;
+
+	return Handle<Sound>::make(nullptr, out_path);
+}
+
+
+Handle<Sound>
+write_samples(const Array<double> &samples,
+              int sample_rate,
+              const String &out_path,
+              Sound::Format format,
+              int bit_depth,
+              SoundProcessingReport *report)
+{
+	const bool matrix = (samples.ndim() == 2);
+	const intptr_t frames = matrix ? samples.nrow() : samples.size();
+	const intptr_t channels = matrix ? samples.ncol() : 1;
+	if (frames < 1 || channels < 1) {
+		throw error("[Argument error] There are no samples to write");
+	}
+	if (channels > 1 && channels > frames) {
+		throw error("[Argument error] The array has % row(s) and % columns: a sound has one row per frame and one column per "
+		            "channel (see transpose)", frames, channels);
+	}
+	if (sample_rate <= 0) {
+		throw error("[Argument error] Invalid sample rate: %", intptr_t(sample_rate));
+	}
+
+	const bool compressed = (default_subtype_for(format) == SF_FORMAT_VORBIS || format_is_mpeg(format));
+	if (compressed && bit_depth != 0) {
+		throw error("[Argument error] The bit depth does not apply to a compressed format: %", out_path);
+	}
+	if (bit_depth != 0 && bit_depth != 16 && bit_depth != 24 && bit_depth != 32) {
+		throw error("[Argument error] The bit depth must be 16, 24 or 32, got %", intptr_t(bit_depth));
+	}
+	if (bit_depth == 32 && format != Sound::Format::WAV) {
+		throw error("[Argument error] Only WAV files can have a bit depth of 32");
+	}
+	const int depth = (bit_depth == 0) ? 16 : bit_depth;
+	const bool integer_output = !compressed && depth != 32;
+	int subtype = default_subtype_for(format);
+	if (!compressed)
+	{
+		subtype = (depth == 16) ? SF_FORMAT_PCM_16 : (depth == 24) ? SF_FORMAT_PCM_24 : SF_FORMAT_FLOAT;
+	}
+
+	SoundProcessingReport stats;
+	for (intptr_t c = 0; c < channels; c++)
+	{
+		for (intptr_t f = 0; f < frames; f++)
+		{
+			double x = samples[c * frames + f];   // column-major
+			if (!std::isfinite(x)) {
+				throw error("[Argument error] Sample % of channel % is not a finite number", f + 1, c + 1);
+			}
+			double a = std::abs(x);
+			if (a > stats.peak) stats.peak = a;
+			if (a > 1.0 && (integer_output || compressed)) stats.clipped_samples++;
+		}
+	}
+
+	int out_format = static_cast<int>(format) | subtype;
+	SF_INFO info {};
+	info.format = out_format;
+	info.channels = int(channels);
+	info.samplerate = sample_rate;
+	if (channels > 1024 || !sf_format_check(&info)) {
+		throw error("[I/O error] This format cannot store % channel(s) at % Hz: \"%\"", channels, intptr_t(sample_rate),
+		            out_path);
+	}
+	auto writer = open_writer(out_path, out_format, int(channels), sample_rate);
+	if (!writer) {
+		throw error("[I/O error] Cannot open sound file for writing: %. Reason: %", out_path, String(writer.strError()));
+	}
+
+	// Integer samples are scaled here by the factor with which libsndfile reads them (2^15 or 2^23), so that a sound can be
+	// read and written back unchanged; libsndfile keeps the high bits of a 32-bit integer.
+	const double scale = std::ldexp(1.0, depth - 1);
+	const int shift = 32 - depth;
+	std::vector<double> buffer;
+	std::vector<int> integers;
+	bool ok = true;
+
+	for (intptr_t first = 0; ok && first < frames; first += IO_BUFFER_FRAMES)
+	{
+		const intptr_t n = std::min<intptr_t>(IO_BUFFER_FRAMES, frames - first);
+		buffer.resize(size_t(n * channels));
+		for (intptr_t f = 0; f < n; f++)
+		{
+			for (intptr_t c = 0; c < channels; c++)
+				buffer[size_t(f * channels + c)] = samples[c * frames + first + f];
+		}
+		if (integer_output)
+		{
+			integers.resize(buffer.size());
+			for (size_t i = 0; i < buffer.size(); i++)
+			{
+				double y = std::clamp(std::round(buffer[i] * scale), -scale, scale - 1);
+				integers[i] = int(int64_t(y) * (int64_t(1) << shift));
+			}
+			ok = writer.writef(integers.data(), n) == n;
+		}
+		else
+		{
+			ok = writer.writef(buffer.data(), n) == n;
+		}
+	}
+	String reason = ok ? String() : String(writer.strError());
+	writer = SndfileHandle();  // flush via RAII
+	if (!ok)
+	{
+		filesystem::remove_file(out_path);
+		throw error("[I/O error] Cannot write sound file: %. Reason: %", out_path, reason);
+	}
 	if (report) *report = stats;
 
 	return Handle<Sound>::make(nullptr, out_path);
@@ -1644,7 +1786,6 @@ anonymize_sound(Sound &src,
 	if (!writer) {
 		throw error("[I/O error] Cannot open sound file for writing: %. Reason: %", out_path, String(writer.strError()));
 	}
-	writer.command(SFC_SET_CLIPPING, nullptr, SF_TRUE);
 
 	SoundProcessingReport stats;
 

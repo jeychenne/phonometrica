@@ -260,6 +260,44 @@ Voice quality is measured over the whole match. The limits of F0 are ``f0_min`` 
 - Harmonics: ``output_h1h2``, ``output_h1h2_corrected``. For the latter, ``max_formant``, ``formant_window`` and ``lpc_order`` determine the measurement of the formants.
 
 
+.. _query-overrides:
+
+Settings adjusted to the speakers
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+For formants, pitch and voice quality, some settings can depend on a property of the files, such as the speaker (see :ref:`setting-by-speaker`).
+
+.. list-table::
+   :header-rows: 1
+   :widths: 25 75
+
+   * - Key
+     - Value
+   * - ``overrides``
+     - Table with two keys: ``property``, the name of the property, and ``values``, a table that associates the values of this property with their settings
+   * - ``show_params``
+     - ``false`` to hide the settings of each match in the concordance. They can be displayed again in the **Display** menu.
+
+The settings are ``max_frequency`` for formants, or ``max_freq_low`` and ``max_freq_high`` with ``automatic``; ``min_pitch`` and ``max_pitch`` for pitch; and ``f0_min`` and ``f0_max`` for voice quality. A setting that is not given, and a file whose value is not in the table, keep the setting of the query. An error occurs if no file of the project has
+the property or one of the values.
+
+.. code:: phon
+
+   var query = Query({
+       "measure": "pitch",
+       "layer": "phoneme",
+       "op": "equals",
+       "text": "aa",
+       "overrides": {
+           "property": "Speaker",
+           "values": {
+               "s01": { "min_pitch": 100, "max_pitch": 500 },
+               "s02": { "max_pitch": 300 }
+           }
+       }
+   })
+
+
 Examples
 --------
 
@@ -267,19 +305,19 @@ Formants of the vowels at three points, with a different maximum frequency for w
 
 .. code:: phon
 
-   for sex in ["female", "male"] do
-       var query = Query({
-           "measure": "formants",
-           "layer": "phoneme",
-           "op": "matches",
-           "text": '^(aa|ii|uu)$',
-           "max_frequency": if sex == "female" then 5500 else 5000 end,
-           "measurement_points": [25, 50, 75],
-           "include_duration": true,
-           "properties": { "Sex": sex }
-       })
-       to_csv(run(query), "/home/ana/vowels_{sex}.csv")
-   end
+   var query = Query({
+       "measure": "formants",
+       "layer": "phoneme",
+       "op": "matches",
+       "text": '^(aa|ii|uu)$',
+       "overrides": {
+           "property": "Sex",
+           "values": { "female": { "max_frequency": 5500 }, "male": { "max_frequency": 5000 } }
+       },
+       "measurement_points": [25, 50, 75],
+       "include_duration": true
+   })
+   to_csv(run(query), "/home/ana/vowels.csv")
 
 Pitch contours of the words of one speaker, with one measurement every 10% of the duration:
 

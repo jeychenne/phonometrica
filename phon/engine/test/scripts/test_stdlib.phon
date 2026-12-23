@@ -188,8 +188,8 @@ var uni = unite([1, 2, 3], [3, 4, 5])
 assert(len(uni) == 5, "unite dedups the overlap")
 var inter = intersect([1, 2, 3, 4], [2, 4, 6])
 assert(len(inter) == 2 and inter[1] == 2 and inter[2] == 4, "intersect")
-var diff = subtract([1, 2, 3, 4], [2, 4])
-assert(len(diff) == 2 and diff[1] == 1 and diff[2] == 3, "subtract")
+var remaining = subtract([1, 2, 3, 4], [2, 4])
+assert(len(remaining) == 2 and remaining[1] == 1 and remaining[2] == 3, "subtract")
 
 # --- set: set operations ----------------------------------------------------------
 var front = {"i", "e", "a"}
@@ -320,5 +320,45 @@ assert(to_int("0") == 0 and to_float("0") == 0.0, "zero is a number")
 var missing = 0 / 0
 assert(to_string(missing) == "nan" and "{-missing}" == "nan" and to_string([missing]) == "[nan]", "display of nan")
 assert(to_string(missing, 2) == "nan" and not contains(to_string(@[1, missing]), "-"), "display of nan in an array")
+
+# --- find_back: the last occurrence, or the last one that starts at or before a position ------------------------------
+assert(find_back("a.b.c", ".") == 4 and find_back("abc", ".") == 0, "find_back in a string")
+assert(find_back("a.b.c", ".", 3) == 2 and find_back("a.b.c", ".", 4) == 4 and find_back("a.b.c", ".", 1) == 0, "find_back with a position")
+assert(find_back("a.b.c", ".", 99) == 4 and find_back("a.b.c", ".", 0) == 0 and find_back("", "a", 1) == 0, "find_back: position outside the string")
+assert(find_back("banana", "ana", 3) == 2, "find_back: an occurrence may extend after the position")
+assert(find_back("ʃɔ̃ʃɔ̃", "ʃ") == 3 and find_back("ʃɔ̃ʃɔ̃", "ʃ", 2) == 1, "find_back counts characters, not bytes")
+
+# --- is_nan ----------------------------------------------------------------------------------------------------------
+assert(is_nan(missing) and not is_nan(1 / 0) and not is_nan(0) and not is_nan(2.5), "is_nan")
+
+# --- get: the default only replaces a missing key ----------------------------------------------------------------------
+var opts = { "wait": false, "none": null, 2: "two" }
+assert(get(opts, "wait", true) == false and get(opts, "none", 5) == null, "get: a stored false or null is kept")
+assert(get(opts, "rate", 5) == 5 and get(opts, 2.0, "x") == "two" and len(opts) == 3, "get: default value")
+
+# --- elementwise functions, linspace, diff and transpose ----------------------------------------------------------------
+var lg = log10(@[1, 10; 100, 1000])
+assert(lg[1, 2] == 1 and lg[2, 1] == 2 and lg[2, 2] == 3 and log2(@[8])[1] == 3, "log10 and log2 of an array")
+assert(round(@[1.26, -2.5])[2] == -3 and round(@[1.26, -2.5], 1)[1] == 1.3, "round of an array")
+assert(tan(@[0.5])[1] == tan(0.5) and asin(@[0.5])[1] == asin(0.5) and acos(@[0.5])[1] == acos(0.5) and atan(@[0.5])[1] == atan(0.5), "trigonometric functions of an array")
+var grid = linspace(0, 1, 11)
+assert(len(grid) == 11 and grid[1] == 0 and grid[11] == 1 and abs(grid[4] - 0.3) < 1e-15, "linspace")
+assert(linspace(5, 1, 3)[2] == 3, "linspace in descending order")
+var steps = diff(@[1, 4, 9, 16])
+assert(len(steps) == 3 and steps[1] == 3 and steps[3] == 7 and len(diff(@[5])) == 0, "diff")
+var table2 = @[1, 2, 3; 10, 20, 40]
+var down = diff(table2)
+assert(nrow(down) == 1 and ncol(down) == 3 and down[1, 3] == 37, "diff of the rows of a matrix")
+var turned = transpose(table2)
+assert(nrow(turned) == 3 and ncol(turned) == 2 and turned[3, 1] == 3 and turned[1, 2] == 10, "transpose")
+assert(diff(table2[2, :])[2] == 20 and transpose(table2[:, 2:3])[2, 1] == 3, "diff and transpose of a slice")
+assert(nrow(transpose(@[1, 2, 3])) == 1 and ncol(transpose(@[1, 2, 3])) == 3, "transpose of one dimension gives a row")
+var few = ""
+try
+	linspace(0, 1, 1)
+catch e
+	few = e.message
+end
+assert(contains(few, "at least 2"), "linspace with one value")
 
 print("stdlib tests passed")

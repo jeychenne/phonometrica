@@ -92,9 +92,26 @@
  * T[k,j] is the product of the means of the numeric variables that column j has in addition to those of column k,     *
  * for the columns with the same factor levels (none included). (1 + x | g): T[0,1] = mean(x). (1 + f + x | g): the   *
  * same, the columns of f untouched; (1 + f * x | g): also T[f, f:x] = mean(x). It is empty (I) for a term without     *
- * such a pair (factors alone, (0 + x + z | g)) or with zero means, and for every term when the variance or the LKJ    *
- * prior was set by the user. The export writes the stored T. The mode search of the engine keeps det R ≥ 1e-8        *
- * (OuterFrame::correlations_ok), the integration does not: the target has no such limit.                             *
+ * such a pair (factors alone, (0 + x + z | g)) or with zero means. The export writes the stored T. The mode search    *
+ * of the engine keeps det R ≥ 1e-8 (OuterFrame::correlations_ok), the integration does not: the target has no such    *
+ * limit.                                                                                                              *
+ *                                                                                                                     *
+ * Priors set by the user (added 2026-12-23). When the variance or the LKJ prior was set by the user, the fit stores   *
+ * no T, and the priors of every random term are on D. The SDs and correlations of D are bad coordinates for the       *
+ * sampler when a predictor is far from zero: the posterior is a thin ridge, on which the chains do not mix (R-hat     *
+ * 2.66 on bayes_rs_raw_far of test_export_r.phon). re_centring() therefore rebuilds the T that the default priors     *
+ * would have, for the sampling only: the parameters are the SDs σ_c and the Cholesky factor L_c of the correlations   *
+ * of D_c = T D T', with the priors on (σ, R) of D and the Jacobian. As D_tt = σ_t² and D_ij = σ_i σ_j R_ij, |∂D/∂(σ,  *
+ * R)| = 2^q Π σ_t^q; with |∂D/∂D_c| = 1,                                                                              *
+ *                                                                                                                     *
+ *     |∂(σ, R)/∂(σ_c, R_c)| = p^q,    p = Π σ_c,t / Π σ_t,    |R| = |D| / Π σ_t² = |R_c| p²,                          *
+ *                                                                                                                     *
+ * so that the LKJ density |R|^(η − 1) times the Jacobian is |R_c|^(η − 1) p^(q + 2(η − 1)). The first factor, with the*
+ * Jacobian of R_c = L_c L_c', is lkj_corr_cholesky(η) on L_c; the program adds (q + 2(η − 1)) log p. The T of the     *
+ * sampling has no effect on the target (any unit triangular matrix would do), so it is used for every term that has   *
+ * one, whether or not the predictor is far from zero; the fit itself changes coordinates only if the mean of the      *
+ * predictor exceeds its SD (far_from_zero() in mixed_model.cpp). A term with T = I keeps the direct program. Checked  *
+ * against raw_term_log_prior() in tools/test_prior_density.cpp.                                                       *
  *                                                                                                                     *
  * Stored for a term: sd(<column>|<group>) for each column, then cor(<column_j>,<column_i>|<group>) for the pairs      *
  * (0,1), (0,2), (1,2), ..., of D, on their natural scale; the bounds of a correlation on the scale of Fisher's z,    *
@@ -142,6 +159,7 @@
 
 #include <phon/analysis/emmeans.hpp>
 #include <phon/analysis/export_stan.hpp>
+#include <phon/analysis/mixed_model.hpp>
 #include <phon/analysis/student_bounds.hpp>
 #include <phon/utils/file_system.hpp>
 #include <phon/utils/matrix.hpp>
@@ -462,7 +480,7 @@ struct Spec
 	// (Model::random_effects, that of the formula; (1 | a/b) gives the terms a
 	// and b:a). The Stan variables are numbered from 1. A term with one column
 	// (step 3) uses phon, z and prior; a term with q >= 2 columns (step 4) uses
-	// cols, Z, T and priors.
+	// cols, Z, T, at_zero and priors.
 	struct Re
 	{
 		std::string label;                  // "(1 | speaker)"
@@ -479,10 +497,14 @@ struct Spec
 		std::vector<std::string> cols;      // their names, "Intercept", "duration", "vowel[i]"
 		std::vector<double> Z;              // N x q, row-major
 		std::vector<double> T;              // q x q, row-major; empty when T is the identity
-		std::vector<VariancePrior> priors;  // of the SDs of D_c = T D T' (of D when T is empty)
+		bool at_zero = false;               // the priors are on D, even with a T (see re_centring)
+		std::vector<VariancePrior> priors;  // of the SDs of D_c = T D T', or of D (prior_centred)
 
 		bool multi() const { return q >= 2; }
+		// The program samples the SDs and correlations of D_c = T D T', not those of D.
 		bool centred() const { return !T.empty(); }
+		// The priors are on D_c, not on D.
+		bool prior_centred() const { return centred() && !at_zero; }
 		// Phonometrica's names, as in hyper_names.
 		std::string sd_name(intptr_t t) const { return "sd(" + cols[(size_t) t] + "|" + group + ")"; }
 		std::string cor_name(intptr_t j, intptr_t i) const
@@ -497,7 +519,8 @@ struct Spec
 	bool mixed() const { return !re.empty(); }
 	bool multi() const { return std::any_of(re.begin(), re.end(), [](const Re &r) { return r.multi(); }); }
 	bool single() const { return std::any_of(re.begin(), re.end(), [](const Re &r) { return !r.multi(); }); }
-	bool centred() const { return std::any_of(re.begin(), re.end(), [](const Re &r) { return r.centred(); }); }
+	bool prior_centred() const { return std::any_of(re.begin(), re.end(), [](const Re &r) { return r.prior_centred(); }); }
+	bool at_zero() const { return std::any_of(re.begin(), re.end(), [](const Re &r) { return r.centred() && r.at_zero; }); }
 
 	// One smooth of a GAM (step 5), in the order of Model::smooth_terms (one per
 	// level of a by-factor). A GAM has no random terms: fit() refuses the two
@@ -574,6 +597,42 @@ std::vector<Spec::Smooth> read_smooths(const Model &m)
 		out.push_back(std::move(sm));
 	}
 	return out;
+}
+
+// The matrix T of random term k, such that the program samples the SDs and the
+// correlations of D_c = T D T', D the covariance of the effects of the columns
+// as written. It is empty when T is the identity.
+struct ReCentring
+{
+	std::vector<double> T;   // q x q, row-major
+	bool at_zero = false;    // the priors are on D (set by the user), not on D_c
+};
+
+ReCentring re_centring(const Plan &plan, intptr_t k)
+{
+	const Model &m = *plan.model;
+	const intptr_t G = m.random_effects.size(), q = m.random_effects[k].nterms;
+	ReCentring c;
+	if (q < 2) return c;
+	// The stored T, with the engine's own conditions (variance_prior_log_density).
+	if (m.priors.random_centring.size() == (size_t) G)
+	{
+		if (m.priors.random_centring[(size_t) k].size() == (size_t) (q * q)) c.T = m.priors.random_centring[(size_t) k];
+		return c;
+	}
+	// The fit stores no T when a prior of the random terms was set by the user:
+	// the T that the default priors would have, here for the sampling only.
+	c.at_zero = true;
+	GroupingInfo g;
+	g.nterms = q;
+	for (auto &col : plan.re_terms[(size_t) k])
+	{
+		g.term_numeric.emplace_back();
+		for (auto &name : col.numeric) g.term_numeric.back().emplace_back(name, plan.var(name)->mean);
+		g.term_factor.push_back(col.factor);
+	}
+	c.T = random_term_centring(g);
+	return c;
 }
 
 Spec read_spec(const Plan &plan)
@@ -662,10 +721,9 @@ Spec read_spec(const Plan &plan)
 		{
 			for (intptr_t i = 0; i < s.n; i++) r.idx.push_back((double) (grp.indices[(size_t) i] + 1));
 			r.Z = grp.Z_design;
-			// The stored T, with the engine's own conditions (variance_prior_log_density).
-			if (m.priors.random_centring.size() == (size_t) G &&
-			    m.priors.random_centring[(size_t) k].size() == (size_t) (r.q * r.q))
-				r.T = m.priors.random_centring[(size_t) k];
+			ReCentring c = re_centring(plan, k);
+			r.T = std::move(c.T);
+			r.at_zero = c.at_zero;
 			for (intptr_t t = 0; t < r.q; t++) r.priors.push_back(m.priors.variance_prior_at(k_comp + (size_t) t, n_comp));
 			k_comp += (size_t) r.q;
 			s.re.push_back(std::move(r));
@@ -738,7 +796,7 @@ std::string prior_quantity(const Spec &s, intptr_t j)
 std::string re_quantity(const Spec::Re &r, intptr_t t)
 {
 	std::string q = r.cols[(size_t) t];
-	if (!r.centred()) return q;
+	if (!r.prior_centred()) return q;
 	for (intptr_t j = 0; j < r.q; j++)
 	{
 		const double w = r.T[(size_t) (t * r.q + j)];
@@ -1197,7 +1255,7 @@ std::string make_program(const Plan &plan, const Spec &s, const std::string &id,
 		out += "// A term with M_k columns (an intercept and slopes) has correlated effects: sd_k and cor_k\n";
 		out += "// are the SDs and the correlation matrix of the effects of the columns, the quantities of\n";
 		out += "// Phonometrica's table.\n";
-		if (s.centred())
+		if (s.prior_centred())
 		{
 			out += "// When its data include a matrix T_k, the priors of the term are on the covariance of its\n";
 			out += "// effects at the means of the predictors, D_c = T_k * D * T_k', where D is the covariance of\n";
@@ -1205,6 +1263,18 @@ std::string make_program(const Plan &plan, const Spec &s, const std::string &id,
 			out += "// Lc_k of the correlations of D_c, so that the priors need no Jacobian; the effects of the\n";
 			out += "// columns are T_k^-1 times those of D_c, and sd_k and cor_k are computed from\n";
 			out += "// D = T_k^-1 * D_c * T_k^-T in the generated quantities.\n";
+		}
+		if (s.at_zero())
+		{
+			out += "// The priors of a term are on D, the covariance of the effects of its columns as written. When\n";
+			out += "// its data include a matrix T_k, the term is sampled in other coordinates: the parameters are\n";
+			out += "// the SDs sdc_k and the Cholesky factor Lc_k of the correlations of D_c = T_k * D * T_k', the\n";
+			out += "// covariance of the effects at the means of the predictors, whose design columns are\n";
+			out += "// Zc_k = Z_k * T_k^-1. With a predictor far from zero, the posterior of the SDs and correlations\n";
+			out += "// of D is a thin ridge (correlations near -1 or 1), which is hard to sample. sd_k and cor_k are\n";
+			out += "// computed from D = T_k^-1 * D_c * T_k^-T. The model block adds the log Jacobian of the change\n";
+			out += "// from the SDs and correlations of D_c to those of D, so that the priors and the posterior are\n";
+			out += "// unchanged.\n";
 		}
 	}
 	else if (s.mixed())
@@ -1237,7 +1307,7 @@ std::string make_program(const Plan &plan, const Spec &s, const std::string &id,
 		out += decl("array[N] int<lower=1, upper=J_" + i + "> idx_" + i + ";", "level of each observation");
 		if (r.multi())
 		{
-			const std::string sd = (r.centred() ? "sdc_" : "sd_") + i;
+			const std::string sd = (r.prior_centred() ? "sdc_" : "sd_") + i;
 			out += decl("int<lower=2> M_" + i + ";", "columns: " + comment_text(join(r.cols, ", ")));
 			out += decl("matrix[N, M_" + i + "] Z_" + i + ";", "design columns of the term");
 			if (r.centred())
@@ -1263,6 +1333,12 @@ std::string make_program(const Plan &plan, const Spec &s, const std::string &id,
 	out += "transformed data {\n";
 	out += "  matrix[N, K] Q = qr_thin_Q(X) * sqrt(N);\n";
 	out += "  matrix[K, K] R_inv = inverse(qr_thin_R(X) / sqrt(N));\n";
+	for (size_t k = 0; k < s.re.size(); k++)
+	{
+		if (!s.re[k].centred() || !s.re[k].at_zero) continue;
+		const std::string i = std::to_string(k + 1);
+		out += decl("matrix[N, M_" + i + "] Zc_" + i + " = Z_" + i + " / T_" + i + ";", "design columns with the predictors centered");
+	}
 	out += "}\n";
 	out += "parameters {\n";
 	out += "  vector[K] theta;                  // coefficients of the orthogonalized design Q\n";
@@ -1285,6 +1361,13 @@ std::string make_program(const Plan &plan, const Spec &s, const std::string &id,
 	out += "}\n";
 	out += "transformed parameters {\n";
 	out += "  vector[K] beta = R_inv * theta;   // coefficients of X, as in Phonometrica's table\n";
+	for (size_t k = 0; k < s.re.size(); k++)
+	{
+		if (!s.re[k].centred() || !s.re[k].at_zero) continue;
+		const std::string i = std::to_string(k + 1);
+		out += "  // SDs of the effects of the columns of term " + i + ": the diagonal of D\n";
+		out += "  vector[M_" + i + "] sd_" + i + " = sqrt(rows_dot_self(T_" + i + " \\ diag_pre_multiply(sdc_" + i + ", Lc_" + i + ")));\n";
+	}
 	out += "}\n";
 	out += "model {\n";
 	out += "  // Coefficients: independent normal priors on the rows of C * beta (det C = 1, no Jacobian).\n";
@@ -1297,9 +1380,9 @@ std::string make_program(const Plan &plan, const Spec &s, const std::string &id,
 		const std::string i = std::to_string(k + 1);
 		if (r.multi())
 		{
-			const std::string sd = (r.centred() ? "sdc_" : "sd_") + i, L = (r.centred() ? "Lc_" : "L_") + i;
+			const std::string sd = (r.prior_centred() ? "sdc_" : "sd_") + i, L = (r.centred() ? "Lc_" : "L_") + i;
 			out += "  // Term " + i + ", " + comment_text(r.label) + ": priors on the covariance of the effects " +
-			       (r.centred() ? "at the means of the\n  // predictors, D_c = T_" + i + " * D * T_" + i + "'\n"
+			       (r.prior_centred() ? "at the means of the\n  // predictors, D_c = T_" + i + " * D * T_" + i + "'\n"
 			                    : std::string("of its columns, D\n"));
 			for (intptr_t t = 0; t < r.q; t++)
 				out += "  //   " + sd + "[" + std::to_string(t + 1) + "]: " + comment_text(re_prior_quantity(r, t)) + " ~ " +
@@ -1310,8 +1393,17 @@ std::string make_program(const Plan &plan, const Spec &s, const std::string &id,
 				case VariancePriorType::HalfCauchy: out += "  " + sd + " ~ cauchy(0, " + sd + "_scale);\n"; break;
 				case VariancePriorType::HalfNormal: out += "  " + sd + " ~ normal(0, " + sd + "_scale);\n"; break;
 			}
-			out += "  //   correlation matrix of " + std::string(r.centred() ? "D_c" : "D") + " ~ LKJ(eta = " +
+			out += "  //   correlation matrix of " + std::string(r.prior_centred() ? "D_c" : "D") + " ~ LKJ(eta = " +
 			       fmt_round(s.lkj_eta) + "), " + s.lkj_source + "\n";
+			if (r.centred() && r.at_zero)
+			{
+				// See "Priors set by the user" in the header of this file.
+				out += "  // With R and R_c the correlation matrices of D and D_c, and p = prod(sdc_" + i + ") / prod(sd_" + i + "):\n";
+				out += "  // |R| = |R_c| * p^2 (T_" + i + " has determinant 1), and the Jacobian of the change from the SDs and\n";
+				out += "  // correlations of D_c to those of D is p^M_" + i + ". The LKJ density of R times this Jacobian is the\n";
+				out += "  // LKJ density of R_c, below, times p^(M_" + i + " + 2 * (eta - 1)).\n";
+				out += "  target += (M_" + i + " + 2 * (lkj_eta - 1)) * (sum(log(sdc_" + i + ")) - sum(log(sd_" + i + ")));\n";
+			}
 			out += "  " + L + " ~ lkj_corr_cholesky(lkj_eta);\n";
 			out += "  to_vector(z_" + i + ") ~ std_normal();\n";
 			continue;
@@ -1364,6 +1456,14 @@ std::string make_program(const Plan &plan, const Spec &s, const std::string &id,
 			if (const Spec::Re &r = s.re[k]; r.multi())
 			{
 				out += "    {\n";
+				if (r.centred() && r.at_zero)
+				{
+					out += "      // " + comment_text(r.label) + ": effects at the means of the predictors, one row per level\n";
+					out += "      matrix[J_" + i + ", M_" + i + "] b_" + i + " = (diag_pre_multiply(sdc_" + i + ", Lc_" + i + ") * z_" + i + ")';\n";
+					out += "      alpha += rows_dot_product(Zc_" + i + ", b_" + i + "[idx_" + i + "]);\n";
+					out += "    }\n";
+					continue;
+				}
 				out += "      // " + comment_text(r.label) + ": effects of the columns, one row per level\n";
 				out += "      matrix[J_" + i + ", M_" + i + "] b_" + i + " = (" +
 				       (r.centred() ? "T_" + i + " \\ (diag_pre_multiply(sdc_" + i + ", Lc_" + i + ") * z_" + i + ")"
@@ -1392,7 +1492,7 @@ std::string make_program(const Plan &plan, const Spec &s, const std::string &id,
 		{
 			out += "generated quantities {\n";
 			out += "  // The SDs and correlations of the effects of the columns, as in Phonometrica's table.\n";
-			// The declarations first: SDs that are parameters (T_k absent) are not repeated.
+			// The declarations first: SDs computed before (parameters, or priors on D) are not repeated.
 			for (size_t k = 0; k < s.re.size(); k++)
 			{
 				const Spec::Re &r = s.re[k];
@@ -1400,7 +1500,7 @@ std::string make_program(const Plan &plan, const Spec &s, const std::string &id,
 				if (!r.multi()) continue;
 				if (r.centred())
 				{
-					out += decl("vector[M_" + i + "] sd_" + i + ";", "");
+					if (!r.at_zero) out += decl("vector[M_" + i + "] sd_" + i + ";", "");
 					out += decl("matrix[M_" + i + ", M_" + i + "] cor_" + i + ";", "");
 				}
 				else
@@ -1416,7 +1516,7 @@ std::string make_program(const Plan &plan, const Spec &s, const std::string &id,
 				out += "  {\n";
 				out += "    matrix[M_" + i + ", M_" + i + "] B = T_" + i + " \\ diag_pre_multiply(sdc_" + i + ", Lc_" + i + ");\n";
 				out += "    matrix[M_" + i + ", M_" + i + "] D = tcrossprod(B);   // T_" + i + "^-1 * D_c * T_" + i + "^-T\n";
-				out += "    sd_" + i + " = sqrt(diagonal(D));\n";
+				if (!r.at_zero) out += "    sd_" + i + " = sqrt(diagonal(D));\n";
 				out += "    cor_" + i + " = quad_form_diag(D, inv(sd_" + i + "));\n";
 				out += "  }\n";
 			}
@@ -1519,7 +1619,7 @@ std::string make_data_json(const Spec &s, const std::string &what)
 		j.int_vector("idx_" + i, r.idx);
 		if (r.multi())
 		{
-			const std::string sd = (r.centred() ? "sdc_" : "sd_") + i;
+			const std::string sd = (r.prior_centred() ? "sdc_" : "sd_") + i;
 			j.integer("M_" + i, r.q);
 			j.matrix("Z_" + i, s.n, r.q, [&](intptr_t a, intptr_t b) { return r.Z[(size_t) (a * r.q + b)]; });
 			if (r.centred())
@@ -1629,9 +1729,12 @@ std::string make_priors_txt(const Plan &plan, const Spec &s, const std::string &
 			out += r.phon + " [Stan: sd_" + i + "[1]] ~ " + sigma_prior_text(r.prior, "sd") + "; " + r.source + "\n";
 			continue;
 		}
-		const std::string sd = (r.centred() ? "sdc_" : "sd_") + i, L = (r.centred() ? "Lc_" : "L_") + i;
+		const std::string sd = (r.prior_centred() ? "sdc_" : "sd_") + i;
+		const std::string L = r.prior_centred() ? "Lc_" + i + ", its Cholesky factor"
+		                      : r.centred()     ? "cor_" + i
+		                                        : "L_" + i + ", its Cholesky factor";
 		out += "# Term " + i + ", " + one_line(r.label) + ", with the correlated effects of " + one_line(join(r.cols, ", ")) + ".\n";
-		if (r.centred())
+		if (r.prior_centred())
 		{
 			out += "# Its priors are on the covariance of these effects at the means of the predictors:\n";
 			out += "# D_c = T_" + i + " * D * T_" + i + "', where D is the covariance of the effects of the columns as written\n";
@@ -1646,11 +1749,17 @@ std::string make_priors_txt(const Plan &plan, const Spec &s, const std::string &
 			else if (s.variance_user) out += " (the prior of the SDs was set by the user)";
 			else if (s.lkj_user) out += " (the prior of the correlations was set by the user)";
 			out += ".\n";
+			if (r.centred())
+			{
+				out += "# Stan samples the SDs and the correlations of the effects at the means of the predictors\n";
+				out += "# (T_" + i + " in data.json relates the two). The program adds the Jacobian of this change of\n";
+				out += "# variables, so that the priors remain those stated here.\n";
+			}
 		}
 		for (intptr_t t = 0; t < r.q; t++)
 			out += re_prior_quantity(r, t) + " [Stan: " + sd + "[" + std::to_string(t + 1) + "]] ~ " +
 			       sigma_prior_text(r.priors[(size_t) t], "sd") + "; " + r.source + "\n";
-		out += "correlation matrix of these effects [Stan: " + L + ", its Cholesky factor] ~ LKJ(eta = " + fmt_round(s.lkj_eta) +
+		out += "correlation matrix of these effects [Stan: " + L + "] ~ LKJ(eta = " + fmt_round(s.lkj_eta) +
 		       "); " + s.lkj_source + "\n";
 	}
 	for (size_t k = 0; k < s.smooths.size(); k++)
@@ -2092,7 +2201,7 @@ std::string make_fit_bayes_r(const Export &ex, const std::vector<const StanModel
 	// Notes above the comparison, and summaries left empty: the code that
 	// handles them is written only when a model has them, so that the script
 	// of Gaussian models stays as it was.
-	bool any_notes = false, any_missing = false, any_mixed = false, any_multi = false, any_gam = false;
+	bool any_notes = false, any_missing = false, any_mixed = false, any_multi = false, any_gam = false, any_at_zero = false;
 	for (auto *sm : models)
 	{
 		any_notes = any_notes || !sm->notes.empty();
@@ -2104,6 +2213,11 @@ std::string make_fit_bayes_r(const Export &ex, const std::vector<const StanModel
 		any_mixed = any_mixed || plan.model->has_random_effects();
 		any_multi = any_multi || has_multi_terms(*plan.model);
 		any_gam = any_gam || plan.model->has_smooth_terms();
+		for (intptr_t g = 0; g < plan.model->random_effects.size(); g++)
+		{
+			const ReCentring c = re_centring(plan, g);
+			any_at_zero = any_at_zero || (c.at_zero && !c.T.empty());
+		}
 	}
 
 	// ── Header ───────────────────────────────────────────────────────
@@ -2358,8 +2472,8 @@ std::string make_fit_bayes_r(const Export &ex, const std::vector<const StanModel
 		if (any_multi)
 		{
 			out += "# The matrix T_<k> of random term k, which turns the effects of its columns into the effects\n";
-			out += "# at the means of the predictors (absent when the priors are on the effects as written). It\n";
-			out += "# must be unit triangular, up to the order of the columns, so that its determinant is 1.\n";
+			out += "# at the means of the predictors (absent when there is nothing to center). It must be unit\n";
+			out += "# triangular, up to the order of the columns, so that its determinant is 1.\n";
 			out += "# When the term has numeric columns only, T_<k> is rebuilt from the means of the predictors\n";
 			out += "# in data.csv: the entry (a, b) is the product of the means of the variables that column b\n";
 			out += "# has in addition to those of column a. Returns \"failed\" or \"\", and a remark.\n";
@@ -2512,6 +2626,19 @@ std::string make_fit_bayes_r(const Export &ex, const std::vector<const StanModel
 		out += "    if (length(keys) == 0) return(\"random\")\n";
 		out += "    scales <- lapply(keys, function(k) if (grepl(\"_rate$\", k)) 1 / sdat[[k]] else sdat[[k]])\n";
 		out += "    names(scales) <- sub(\"_(rate|scale)$\", \"\", keys)\n";
+		if (any_at_zero)
+		{
+			out += "    # Priors on the effects as written, for a term sampled at the means of the predictors: the\n";
+			out += "    # starting values are those of sdc_<k>. The scale of a prior set by the user is common to\n";
+			out += "    # all the columns, so it is divided by the size of the centered column when that is smaller.\n";
+			out += "    for (i in grep(\"^sd_\", names(scales))) {\n";
+			out += "        k <- sub(\"^sd_\", \"\", names(scales)[i])\n";
+			out += "        if (is.null(sdat[[paste0(\"T_\", k)]])) next\n";
+			out += "        Zc <- sdat[[paste0(\"Z_\", k)]] %*% solve(sdat[[paste0(\"T_\", k)]])\n";
+			out += "        scales[[i]] <- pmin(scales[[i]], max(scales[[i]]) / sqrt(colMeans(Zc^2)))\n";
+			out += "        names(scales)[i] <- paste0(\"sdc_\", k)\n";
+			out += "    }\n";
+		}
 		out += "    spread <- exp(seq(-1, 1, length.out = .chains))   # one multiple of the scales per chain\n";
 		out += "    lapply(seq_len(.chains), function(chain) lapply(scales, function(x) as.array(x * spread[chain])))\n";
 		out += "}\n\n";
@@ -2745,7 +2872,7 @@ std::string make_fit_bayes_r(const Export &ex, const std::vector<const StanModel
 				out += "             list(label = " + r_string(str(rt.to_string())) + ", cells = list(" + cells + ")";
 				if (m.random_effects[g].nterms >= 2)
 				{
-					// The design columns of the term and, when T is stored for a term
+					// The design columns of the term and, when data.json has a T for a term
 					// with numeric columns only, the variables of each column.
 					std::string rhs = rt.intercept ? "1" : "0";
 					for (auto &t : rt.slopes)
@@ -2759,8 +2886,7 @@ std::string make_fit_bayes_r(const Export &ex, const std::vector<const StanModel
 					}
 					std::vector<std::string> keys, vars;
 					std::string numeric;
-					bool all_numeric = m.priors.random_centring.size() == (size_t) G &&
-					                   !m.priors.random_centring[(size_t) g].empty();
+					bool all_numeric = !re_centring(plan, g).T.empty();
 					for (auto &c : plan.re_terms[(size_t) g])
 					{
 						keys.push_back(canon_key(c.r));
@@ -3187,9 +3313,12 @@ std::string stan_readme_section(const Export &ex, bool comparison)
 		                 "the diagonal that is not zero is the mean of x. Stan samples the standard deviations and "
 		                 "the correlations of D_c, and the program computes from them those of D, which are the ones that " +
 		                 std::string(comparison ? "Phonometrica reports and the table compares." : "fit_bayes.R prints.") +
-		                 " T_k is absent, and the priors are on D itself, when the prior of the standard deviations or "
-		                 "that of the correlations was set by the user, or when the term has nothing to centre (the "
-		                 "effects of a factor alone, for instance). priors.txt says which case applies to each term. "
+		                 " When the prior of the standard deviations or that of the correlations was set by the user, the "
+		                 "priors are on D itself. Stan samples D_c in this case too, since the standard deviations and the "
+		                 "correlations of D are hard to sample when a predictor is far from zero, and the program adds the "
+		                 "Jacobian of this change of variables, so that the priors and the posterior are the same. T_k is "
+		                 "absent when the term has nothing to center (the effects of a factor alone, for instance): the "
+		                 "priors are then on D, which Stan samples directly. priors.txt says which case applies to each term. "
 		                 "fit_bayes.R checks T_k against the means of the predictors in data.csv when the term has "
 		                 "numeric columns only; otherwise it prints that T_k was taken from the fit and not rebuilt.") + "\n";
 		out += wrap_text("fit_bayes.R starts the standard deviations of such terms near the scale of their priors (one "

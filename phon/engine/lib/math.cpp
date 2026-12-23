@@ -17,8 +17,6 @@
 
 namespace phonometrica {
 
-namespace {
-
 // Ties are rounded away from zero, with or without a number of decimals: round(-1.5) is -2,
 // as round(1.5) is 2. NaN and infinities are returned unchanged.
 double round_to(double x, int64_t ndigits)
@@ -31,8 +29,6 @@ double round_to(double x, int64_t ndigits)
 		return x;
 	return p == 0.0 ? 0.0 : std::round(y) / p;
 }
-
-} // namespace
 
 void register_math_lib()
 {
@@ -51,6 +47,9 @@ void register_math_lib()
 	register_function("sqrt", [](double x) { return std::sqrt(x); });
 	register_function("ceil", [](double x) { return std::ceil(x); });
 	register_function("floor", [](double x) { return std::floor(x); });
+
+	// nan is the only value that is different from itself; infinities are not nan.
+	register_function("is_nan", [](double x) { return std::isnan(x); });
 
 	// Integer-preserving overloads: an integer argument selects the Integer method
 	// (more specific than Real); a Float argument falls to the double method.

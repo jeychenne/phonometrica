@@ -36,11 +36,11 @@ Creates an array from a list of numbers. The value ``null`` becomes a missing va
     print(Array([112, null, 121]))        # [112, nan, 121]
     print(Array([[1, 2], [3, 4]]))        # [1, 2; 3, 4]
 
-Together with a list between square brackets, this function selects or transforms the values of an array. For example, the following line leaves out the missing values, since ``nan`` is the only value that is different from itself:
+Together with a list between square brackets, this function selects or transforms the values of an array. For example, the following line leaves out the missing values:
 
 .. code:: phon
 
-    var known = Array([x for x in @[300, 0 / 0, 500] if x == x])
+    var known = Array([x for x in @[300, 0 / 0, 500] if not is_nan(x)])
 
 ------------
 
@@ -48,6 +48,12 @@ Together with a list between square brackets, this function selects or transform
               ones(m [, n])
 
 Create an array with ``m`` values, or with ``m`` rows and ``n`` columns, that contains only 0 or only 1.
+
+------------
+
+.. function:: linspace(first as Number, last as Number, n as Integer)
+
+Creates an array of ``n`` equally spaced values from ``first`` to ``last``, which are both included. For example, ``linspace(0, 1, 5)`` is ``@[0, 0.25, 0.5, 0.75, 1]``.
 
 
 Dimensions
@@ -70,6 +76,12 @@ Returns the number of dimensions (1 or 2).
 
 Return the number of rows and of columns. If there is only one dimension, the number of columns is 1.
 
+------------
+
+.. function:: transpose(array as Array)
+
+Returns the array in which the rows have become the columns. An array in one dimension gives a single row.
+
 
 Calculation
 -----------
@@ -81,9 +93,15 @@ Return the smallest or the largest value. Missing values (``nan``) are ignored.
 
 ------------
 
+.. function:: diff(array as Array)
+
+Returns the differences between successive values, for example ``@[3, 5]`` for ``@[1, 4, 9]``. In two dimensions, the differences are calculated between successive rows.
+
+------------
+
 .. function:: clear(ref array as Array)
 
 Replaces all the values with 0.
 
-The following functions apply to each value, and return a new array: ``abs``, ``sqrt``, ``exp``, ``log``, ``sin``, ``cos``, ``floor``, ``ceil`` and the :ref:`conversions of frequencies <sound-type>`, such as ``hertz_to_bark``. Functions such as ``mean``, ``std``,
+The following functions apply to each value, and return a new array: ``abs``, ``sqrt``, ``exp``, ``log``, ``log2``, ``log10``, ``sin``, ``cos``, ``tan``, ``asin``, ``acos``, ``atan``, ``round``, ``floor``, ``ceil`` and the :ref:`conversions of frequencies <sound-type>`, such as ``hertz_to_bark``. Functions such as ``mean``, ``std``,
 ``median`` and ``quantile`` are described in :ref:`statistics-type`. Not all of them ignore missing values.

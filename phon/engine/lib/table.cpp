@@ -23,6 +23,11 @@ void register_table_lib()
 	// --- queries ---
 	register_function("contains", [](const Table &t, Variant key) { return t.contains(key); });
 	register_function("is_empty", [](const Table &t) { return t.empty(); });
+	// get(t, key, default): the default replaces a missing key only. A stored false or null is returned as it is, contrary
+	// to `t[key] or default`.
+	register_function("get", [](const Table &t, Variant key, Variant fallback) {
+		return t.contains(key) ? t.get(key) : fallback;
+	});
 	register_function("keys", [](const Table &t) { return t.keys(); });
 	register_function("values", [](const Table &t) { return t.values(); });
 

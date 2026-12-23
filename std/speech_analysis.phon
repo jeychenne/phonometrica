@@ -83,7 +83,7 @@ function report_pitch(time as Number)
             var f0 = get_pitch(sound, channel, time)
             var label = ""
 
-            if f0 then
+            if f0 > 0 then
                 label = f0 & "Hz"
             else
                 label = "undefined"
@@ -111,7 +111,7 @@ function report_mean_pitch(t1 as Number, t2 as Number)
             var f0 = get_mean_pitch(sound, channel, t1, t2)
             var label = ""
 
-            if f0 then
+            if f0 > 0 then
                 label = f0 & "Hz"
             else
                 label = "undefined"

@@ -36,7 +36,7 @@ If ``x`` contains a missing value (``nan``), the result is ``nan``: contrary to 
    var f1 = @[300, 0 / 0, 500]
    print(mean(f1), median(f1))              # nan 400
 
-   var known = Array([x for x in f1 if x == x])
+   var known = Array([x for x in f1 if not is_nan(x)])
    print(mean(known))                       # 400
 
 ------------

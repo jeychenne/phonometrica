@@ -144,7 +144,7 @@ Handle<Concordance> VoiceQualityQuery::execute()
 	{
 		auto &rt = Project::get()->runtime();
 		auto emit_msg = [&](const String &msg) {
-			rt.print_error(msg);
+			rt.print_error(String::format("%s\n", msg.data()));
 		};
 
 		auto known = Property::get_values(m_override_category);

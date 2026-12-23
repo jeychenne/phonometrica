@@ -16,13 +16,13 @@ The following script measures the mean pitch and the formants of a stretch of so
    print("F0 = {round(f0)} Hz, F1 = {round(formants[1, 1])} Hz, F2 = {round(formants[2, 1])} Hz")
 
 The second argument of the measurement functions is the channel. Channels are numbered from 1, and 0 represents the average of all the channels. Times are in seconds, and frequencies in Hertz. A measurement that is not possible, for example the jitter of a voiceless
-sound, has the value ``nan``, which can be detected as follows, since ``nan`` is different from itself:
+sound, has the value ``nan``, which can be detected with :func:`is_nan`:
 
 .. code:: phon
 
    var sound = get_sounds()[1]
    var h1h2 = get_h1h2(sound, 1, 12.6)
-   if h1h2 != h1h2 then
+   if is_nan(h1h2) then
        print("undefined")
    end
 
@@ -63,7 +63,7 @@ Fields
 
 .. function:: get_samples(sound as Sound, channel as Integer [, t1 as Number, t2 as Number])
 
-Returns the samples of a channel, or of a part of it, as an ``Array`` of numbers between -1 and 1.
+Returns the samples of a channel, or of a part of it, as an ``Array`` of numbers between -1 and 1. They can be analyzed or modified with the functions for :doc:`signal processing <sound_processing>`, and saved with :func:`write_sound`.
 
 
 Pitch
@@ -71,19 +71,19 @@ Pitch
 
 .. function:: get_pitch(sound as Sound, channel as Integer, time as Number [, options as Table])
 
-Returns F0 at a given time, or 0 if the sound is voiceless.
+Returns F0 at a given time, or ``nan`` if the sound is voiceless.
 
 ------------
 
 .. function:: get_mean_pitch(sound as Sound, channel as Integer, t1 as Number, t2 as Number [, options as Table])
 
-Returns the mean F0 of the voiced frames between two times.
+Returns the mean F0 of the voiced frames between two times, or ``nan`` if there are none.
 
 ------------
 
 .. function:: get_pitch_contour(sound as Sound, channel as Integer, t1 as Number, t2 as Number [, options as Table])
 
-Returns the pitch contour between two times. The result is a ``Table`` with two arrays: ``times``, and ``values``, in which 0 indicates a voiceless frame. If you need many values, this function is much faster than repeated calls of :func:`get_pitch`.
+Returns the pitch contour between two times. The result is a ``Table`` with two arrays: ``times``, and ``values``, in which ``nan`` indicates a voiceless frame. If you need many values, this function is much faster than repeated calls of :func:`get_pitch`.
 
 .. code:: phon
 
@@ -424,7 +424,7 @@ Several windows should be averaged (option ``frames``): with a single one, even 
 
 .. function:: get_spectrogram(sound as Sound, channel as Integer, t1 as Number, t2 as Number [, options as Table])
 
-Returns the spectrogram between two times as a ``Table``, with the arrays ``times``, ``frequencies`` and ``power``. The latter contains the levels in dB, with one row per time and one column per frequency.
+Returns the spectrogram between two times as a ``Table``, with the arrays ``times``, ``frequencies`` and ``levels``. The latter contains the levels in dB, with one row per time and one column per frequency.
 
 The options are ``time_step`` (0.002 s by default), ``window_size`` (for example 0.005 s for a wideband spectrogram and 0.03 s for a narrowband one), ``max_frequency``, ``preemphasis`` and ``window_type``.
 
@@ -435,12 +435,14 @@ The options are ``time_step`` (0.002 s by default), ``window_size`` (for example
 Returns the time of the zero crossing that is closest to ``time``.
 
 
+.. _modified-copies:
+
 Modified copies
 ---------------
 
 The following functions write a new sound file and return it, except :func:`convert`, which returns nothing. The original is not modified, and the new sound is not added to the project: use ``phon.project.add_file(path)`` for this purpose.
 
-The extension of ``path`` determines the format: ``.wav``, ``.aiff``, ``.flac``, ``.ogg`` or ``.mp3`` (if it is available on your system). Samples that exceed the maximum amplitude are clipped.
+The extension of ``path`` determines the format: ``.wav``, ``.aiff``, ``.flac``, ``.ogg`` or ``.mp3`` (if it is available on your system). Samples that exceed the maximum amplitude are clipped, and a warning is displayed in the console.
 
 .. code:: phon
 

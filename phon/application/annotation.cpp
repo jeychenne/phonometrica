@@ -26,6 +26,7 @@
 #include <phon/regex.hpp>
 #include <phon/application/annotation_ops.hpp>
 #include <phon/application/script_layers.hpp>
+#include <phon/application/signal_functions.hpp>
 #include <phon/application/constants.hpp>
 #include <phon/runtime.hpp>
 
@@ -680,7 +681,9 @@ void Annotation::initialize(Runtime &rt)
 			if (spans.empty()) throw error("anonymize: no label of layer % marks a stretch to anonymize", k + 1);
 			if (filesystem::nativize(sound_path) == filesystem::nativize(sound->path()))
 				throw error("anonymize: the output sound would replace the original");
-			auto result = anonymize_sound(*sound, spans, spec, sound_path, sound_format_from_path(sound_path));
+			SoundProcessingReport report;
+			auto result = anonymize_sound(*sound, spans, spec, sound_path, sound_format_from_path(sound_path), {}, &report);
+			warn_if_clipped(iso, report, sound_path);
 			auto key = [](const char *name) { return Variant::make(String(name)); };
 			Table out;
 			out.set(key("sound"), Variant::make(result));
@@ -928,7 +931,10 @@ void Annotation::initialize(Runtime &rt)
 			for (intptr_t n = 1; n <= items.size(); n++) srcs.push_back(items.get(n).to<Handle<Sound>>());
 			return guarded(iso, [&] {
 				auto fmt = sound_format_from_path(path);
-				return Variant::make(concatenate_sounds(std::span<const Handle<Sound>>(srcs.data(), srcs.size()), path, fmt));
+				SoundProcessingReport report;
+				auto result = concatenate_sounds(std::span<const Handle<Sound>>(srcs.data(), srcs.size()), path, fmt, &report);
+				warn_if_clipped(iso, report, path);
+				return Variant::make(result);
 			});
 		}
 		auto srcs = to_annotations(iso, items);
@@ -950,7 +956,10 @@ void Annotation::initialize(Runtime &rt)
 	                [](Isolate &iso, Sound &snd, double t1, double t2, const String &path) -> Handle<Sound> {
 		return guarded(iso, [&] {
 			auto fmt = sound_format_from_path(path);
-			return extract_sound_slice(snd, t1, t2, path, fmt);
+			SoundProcessingReport report;
+			auto result = extract_sound_slice(snd, t1, t2, path, fmt, &report);
+			warn_if_clipped(iso, report, path);
+			return result;
 		});
 	});
 }

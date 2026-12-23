@@ -47,6 +47,18 @@ Returns ``true`` if the table contains this key.
 
 ------------
 
+.. function:: get(table as Table, key, default)
+
+Returns the value of a key, or ``default`` if the table does not contain this key. This is useful for the options of a function:
+
+.. code:: phon
+
+    var options = { "verbose": false }
+    print(get(options, "verbose", true))      # false
+    print(get(options, "rate", 16000))        # 16000
+
+------------
+
 .. function:: keys(table as Table)
               values(table as Table)
 

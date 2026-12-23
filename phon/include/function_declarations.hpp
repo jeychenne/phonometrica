@@ -70,13 +70,16 @@ static std::vector<std::pair<const char*, std::vector<const char *>>> function_d
 		"abs(x as Array)\nReturns a copy of the array in which `abs` has been applied to each element."
 	}},
 	{ "acos",  {
-		"acos(x as Number)\nReturns the arccosine of `x`."
+		"acos(x as Number)\nReturns the arccosine of `x`.",
+		"acos(x as Array)\nReturns a copy of the array in which `acos` has been applied to each element."
 	}},
 	{ "asin",  {
-		"asin(x as Number)\nReturns the arcsine of `x`."
+		"asin(x as Number)\nReturns the arcsine of `x`.",
+		"asin(x as Array)\nReturns a copy of the array in which `asin` has been applied to each element."
 	}},
 	{ "atan",  {
-		"atan(x as Number)\nReturns the arctangent of `x`."
+		"atan(x as Number)\nReturns the arctangent of `x`.",
+		"atan(x as Array)\nReturns a copy of the array in which `atan` has been applied to each element."
 	}},
 	{ "atan2",  {
 		"atan2(y as Number, x as Number)\nReturns the four-quadrant inverse tangent of `y` and `x`."
@@ -102,10 +105,12 @@ static std::vector<std::pair<const char*, std::vector<const char *>>> function_d
 		"log(x as Array)\nReturns a copy of the array in which `log` has been applied to each element."
 	}},
 	{ "log2",  {
-		"log2(x as Number)\nReturns the logarithm of `x` in base 2."
+		"log2(x as Number)\nReturns the logarithm of `x` in base 2.",
+		"log2(x as Array)\nReturns a copy of the array in which `log2` has been applied to each element."
 	}},
 	{ "log10",  {
-		"log10(x as Number)\nReturns the logarithm of `x` in base 10."
+		"log10(x as Number)\nReturns the logarithm of `x` in base 10.",
+		"log10(x as Array)\nReturns a copy of the array in which `log10` has been applied to each element."
 	}},
 	{ "max",  {
 		"max(x as Number, y as Number)\nReturns the larger value between `x` and `y`.",
@@ -115,12 +120,17 @@ static std::vector<std::pair<const char*, std::vector<const char *>>> function_d
 		"min(x as Number, y as Number)\nReturns the smaller value between `x` and `y`.",
 		"min(x as Array)\nReturns the minimum value in the array (raises an error on an empty array)."
 	}},
+	{ "is_nan",  {
+		"is_nan(x as Number)\nReturns true if `x` is nan (a missing or undefined value)."
+	}},
 	{ "random",  {
 		"random()\nReturns a pseudo-random value in the interval [0, 1[ according to a uniform distribution."
 	}},
 	{ "round",  {
 		"round(x as Number)\nRounds `x` to the nearest integer.",
-		"round(x as Number, n as Integer)\nRounds `x` to `n` decimal places."
+		"round(x as Number, n as Integer)\nRounds `x` to `n` decimal places.",
+		"round(x as Array)\nReturns a copy of the array whose elements are rounded to the nearest integer.",
+		"round(x as Array, n as Integer)\nReturns a copy of the array whose elements are rounded to `n` decimal places."
 	}},
 	{ "sin",  {
 		"sin(x as Number)\nReturns the sine of `x`.",
@@ -131,13 +141,23 @@ static std::vector<std::pair<const char*, std::vector<const char *>>> function_d
 		"sqrt(x as Array)\nReturns a copy of the array in which `sqrt` has been applied to each element."
 	}},
 	{ "tan",  {
-		"tan(x as Number)\nReturns the tangent of `x`."
+		"tan(x as Number)\nReturns the tangent of `x`.",
+		"tan(x as Array)\nReturns a copy of the array in which `tan` has been applied to each element."
 	}},
 
 	// ── Array creation & inspection ─────────────────────────────
 	{ "Array",  {
 		"Array(list as List)\nCreates an array from a list of numbers (`null` gives a missing value), or from a list of rows.",
 		"Array(array as Array)\nReturns the array itself."
+	}},
+	{ "linspace",  {
+		"linspace(first as Number, last as Number, n as Integer)\nCreates an array of `n` equally spaced values from `first` to `last`, both included."
+	}},
+	{ "diff",  {
+		"diff(array as Array)\nReturns the differences between successive values (between successive rows in two dimensions)."
+	}},
+	{ "transpose",  {
+		"transpose(array as Array)\nReturns the array in which the rows have become the columns."
 	}},
 	{ "zeros",  {
 		"zeros(n as Integer)\nCreates a one-dimensional array of size `n` filled with zeros.",
@@ -216,7 +236,9 @@ static std::vector<std::pair<const char*, std::vector<const char *>>> function_d
 		"find(string as String, substring as String, pos as Integer)\nReturns the start position of `substring` in `string`, starting at `pos`."
 	}},
 	{ "find_back",  {
-		"find_back(list as List, item as Object)\nReturns the index of `item` in the list, starting the search from the end."
+		"find_back(list as List, item as Object)\nReturns the index of `item` in the list, starting the search from the end.",
+		"find_back(string as String, substring as String)\nReturns the position of the last occurrence of `substring`, or 0 if it is not found.",
+		"find_back(string as String, substring as String, pos as Integer)\nReturns the position of the last occurrence of `substring` that starts at or before `pos`, or 0."
 	}},
 	{ "left",  {
 		"left(string as String, n as Integer)\nGet the substring corresponding to the `n` first characters of the string.",
@@ -358,6 +380,9 @@ static std::vector<std::pair<const char*, std::vector<const char *>>> function_d
 	}},
 
 	// ── Table functions ─────────────────────────────────────────
+	{ "get",  {
+		"get(table as Table, key as Object, default as Object)\nReturns the value of `key`, or `default` if the table does not contain this key."
+	}},
 	{ "keys",  {
 		"keys(table as Table)\nReturns the keys of the table as a List (in unspecified order)."
 	}},
@@ -889,7 +914,8 @@ static std::vector<std::pair<const char*, std::vector<const char *>>> function_d
 	}},
 	{ "get_formants",  {
 		"get_formants(sound as Sound, channel as Integer, time as Number)\nReturns an array of formant values (Hz) at the given time, using the global formant settings.",
-		"get_formants(sound as Sound, channel as Integer, time as Number, options as Table)\nReturns formant values at the given time. Options keys (any subset, named-argument syntax supported): \"nformant\", \"max_frequency\" (or \"nyquist\"), \"window_size\", \"lpc_order\". Unspecified keys fall back to the global formant settings."
+		"get_formants(sound as Sound, channel as Integer, time as Number, options as Table)\nReturns formant values at the given time. Options keys (any subset, named-argument syntax supported): \"nformant\", \"max_frequency\" (or \"nyquist\"), \"window_size\", \"lpc_order\". Unspecified keys fall back to the global formant settings.",
+		"get_formants(coefficients as Array, sample_rate as Number)\nReturns the resonances given by LPC coefficients, one per row: frequency and bandwidth."
 	}},
 	{ "get_mean_formants",  {
 		"get_mean_formants(sound as Sound, channel as Integer, t1 as Number, t2 as Number)\nReturns the mean formants between t1 and t2 (nformant rows: frequency, bandwidth), from frames every time_step.",
@@ -1020,7 +1046,7 @@ static std::vector<std::pair<const char*, std::vector<const char *>>> function_d
 		"get_spectrum(sound as Sound, channel as Integer, t1 as Number, t2 as Number, options as Table)\nAs above. Options: \"window_type\", \"zero_padding\", \"preemphasis\", \"max_frequency\", \"dynamic_range\", \"lpc_order\"."
 	}},
 	{ "get_pitch_contour",  {
-		"get_pitch_contour(sound as Sound, channel as Integer, t1 as Number, t2 as Number)\nReturns a Table with \"times\" and \"values\" (Hz, 0 if voiceless): the pitch frames between t1 and t2.",
+		"get_pitch_contour(sound as Sound, channel as Integer, t1 as Number, t2 as Number)\nReturns a Table with \"times\" and \"values\" (Hz, nan if voiceless): the pitch frames between t1 and t2.",
 		"get_pitch_contour(sound as Sound, channel as Integer, t1 as Number, t2 as Number, options as Table)\nAs above. Options: those of get_pitch."
 	}},
 	{ "report_pitch",  {
@@ -1046,7 +1072,7 @@ static std::vector<std::pair<const char*, std::vector<const char *>>> function_d
 		"get_intensity_contour(sound as Sound, channel as Integer, t1 as Number, t2 as Number, options as Table)\nAs above. Options: \"min_pitch\", \"time_step\"."
 	}},
 	{ "get_spectrogram",  {
-		"get_spectrogram(sound as Sound, channel as Integer, t1 as Number, t2 as Number)\nReturns a Table with \"times\", \"frequencies\" and \"power\" (dB, times x frequencies).",
+		"get_spectrogram(sound as Sound, channel as Integer, t1 as Number, t2 as Number)\nReturns a Table with \"times\", \"frequencies\" and \"levels\" (dB, times x frequencies).",
 		"get_spectrogram(sound as Sound, channel as Integer, t1 as Number, t2 as Number, options as Table)\nAs above. Options: \"time_step\", \"window_size\", \"max_frequency\", \"preemphasis\", \"window_type\"."
 	}},
 	{ "get_glottal_pulses",  {
@@ -1056,6 +1082,35 @@ static std::vector<std::pair<const char*, std::vector<const char *>>> function_d
 	{ "get_samples",  {
 		"get_samples(sound as Sound, channel as Integer)\nReturns the samples of a channel (0 = average) as an Array of numbers between -1 and 1.",
 		"get_samples(sound as Sound, channel as Integer, t1 as Number, t2 as Number)\nReturns the samples from t1 to t2."
+	}},
+	{ "write_sound",  {
+		"write_sound(samples as Array, sample_rate as Number, path as String)\nWrites samples (between -1 and 1; one column per channel) to a sound file, and returns the sound.",
+		"write_sound(channels as List, sample_rate as Number, path as String)\nWrites a sound file with several channels, from a list of arrays of the same length.",
+		"write_sound(channels as List, sample_rate as Number, path as String, options as Table)\nAs above. Options: \"bit_depth\", \"overwrite\".",
+		"write_sound(samples as Array, sample_rate as Number, path as String, options as Table)\nAs above. Options: \"bit_depth\", \"overwrite\"."
+	}},
+	{ "window_function",  {
+		"window_function(type as String, n as Integer)\nReturns a window of `n` values (\"gaussian\", \"hann\", \"hamming\", \"blackman\", \"bartlett\", \"kaiser\" or \"rectangular\")."
+	}},
+	{ "preemphasis",  {
+		"preemphasis(samples as Array, sample_rate as Number, frequency as Number)\nReturns the signal with a pre-emphasis of 6 dB per octave above `frequency`."
+	}},
+	{ "get_lpc_coefficients",  {
+		"get_lpc_coefficients(samples as Array, order as Integer)\nReturns the coefficients of the linear prediction (Burg's method): 1, a1, a2..."
+	}},
+	{ "fft",  {
+		"fft(samples as Array)\nReturns the Fourier transform of a signal: a Table with \"real\", \"imag\" and \"length\".",
+		"fft(samples as Array, n as Integer)\nReturns the Fourier transform of a signal, extended to `n` samples with zeros."
+	}},
+	{ "inverse_fft",  {
+		"inverse_fft(spectrum as Table)\nReturns the signal that corresponds to a Fourier transform (see fft)."
+	}},
+	{ "cross_correlation",  {
+		"cross_correlation(x as Array, y as Array)\nReturns a Table with \"lags\" (in samples, positive if `x` is late) and \"values\" (between -1 and 1).",
+		"cross_correlation(x as Array, y as Array, options as Table)\nAs above. Options: \"max_lag\", \"normalize\"."
+	}},
+	{ "median_filter",  {
+		"median_filter(x as Array, n as Integer)\nReplaces each value with the median of the `n` values around it (`n` is odd). Missing values stay missing."
 	}},
 	{ "export_figure",  {
 		"export_figure(sound as Sound, path as String)\nWrites a figure of the sound (waveform and spectrogram) to a PDF, SVG, PNG or TIFF file.",

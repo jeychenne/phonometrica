@@ -3058,3 +3058,16 @@ Tests: `test_class.cpp`.
 4. Ordinary functions are unchanged: only their options have names.
 
 Tests: `test_classes.phon`, `tools/test_script_names.cpp`, `tools/test_script_completion.cpp`.
+
+## Array helpers and small additions (2026-12-23)
+
+1. **Elementwise `log2`, `log10`, `tan`, `asin`, `acos`, `atan`, `round(array [, ndigits])`**, which existed for numbers only.
+2. **`linspace(first, last, n)`** (n >= 2, both ends exact), **`diff(array)`** (successive rows in two dimensions) and
+   **`transpose(array)`** (one dimension counts as a column, and gives one row).
+3. **`is_nan(x)`**: `x != x` still works.
+4. **`get(table, key, default)`**: the default replaces a missing key only, not a stored `null` or `false`, contrary to
+   `table[key] or default`.
+5. **`find_back(string, substring [, pos])`**, as on lists. `pos` is the last position at which the occurrence can start
+   (`String::rfind` with a position).
+
+Tests: `test_stdlib.phon`.

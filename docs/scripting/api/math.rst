@@ -17,11 +17,11 @@ The operators are described in :doc:`/scripting/tutorial/language`. The function
      - Exponential
    * - ``log(x)``\ \*
      - Natural logarithm
-   * - ``log2(x)``, ``log10(x)``
+   * - ``log2(x)``\ \*, ``log10(x)``\ \*
      - Logarithm in base 2 and in base 10
-   * - ``sin(x)``\ \*, ``cos(x)``\ \*, ``tan(x)``
+   * - ``sin(x)``\ \*, ``cos(x)``\ \*, ``tan(x)``\ \*
      - Trigonometric functions (angle in radians)
-   * - ``asin(x)``, ``acos(x)``, ``atan(x)``
+   * - ``asin(x)``\ \*, ``acos(x)``\ \*, ``atan(x)``\ \*
      - Inverse trigonometric functions
    * - ``atan2(y, x)``
      - Angle of the point (*x*, *y*)
@@ -30,7 +30,7 @@ The operators are described in :doc:`/scripting/tutorial/language`. The function
 
 .. function:: round(x as Number [, ndigits as Integer])
 
-Rounds a number to the nearest integer, or to ``ndigits`` decimals: ``round(3.14159, 2)`` is 3.14. A number that is exactly halfway between two values is rounded away from zero: ``round(2.5)`` is 3, and ``round(-2.5)`` is -3.
+Rounds a number to the nearest integer, or to ``ndigits`` decimals: ``round(3.14159, 2)`` is 3.14. A number that is exactly halfway between two values is rounded away from zero: ``round(2.5)`` is 3, and ``round(-2.5)`` is -3. It also accepts an array.
 
 ------------
 
@@ -55,5 +55,8 @@ Constants
 Special values
 --------------
 
-The division of a number by zero yields ``inf`` (infinity), or ``nan`` if both are zero, whereas an integer division (``div``) by zero is an error. ``nan`` represents an undefined result or a missing value in a column. It is the only value that is different from itself, so the condition
-``x != x`` determines whether ``x`` is undefined. ``inf`` and ``nan`` are the texts displayed for these values, and not names that a script can use: write ``1 / 0`` and ``0 / 0`` to obtain them.
+The division of a number by zero yields ``inf`` (infinity), or ``nan`` if both are zero, whereas an integer division (``div``) by zero is an error. ``nan`` represents an undefined result or a missing value in a column. ``inf`` and ``nan`` are the texts displayed for these values, and not names that a script can use: write ``1 / 0`` and ``0 / 0`` to obtain them.
+
+.. function:: is_nan(x as Number)
+
+Returns ``true`` if ``x`` is ``nan``. Note that ``x == 0 / 0`` is always false, since ``nan`` is different from all values, including itself.

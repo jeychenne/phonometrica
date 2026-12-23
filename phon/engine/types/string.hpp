@@ -285,6 +285,8 @@ public:
 
 	intptr_t find(Substring needle, intptr_t from = 1) const;
 	intptr_t rfind(Substring needle) const;
+	// The last occurrence that starts at or before `from`.
+	intptr_t rfind(Substring needle, intptr_t from) const;
 
 	// Iterator-based search (old Phonometrica parity): first occurrence at or after
 	// `from`; end() when not found.

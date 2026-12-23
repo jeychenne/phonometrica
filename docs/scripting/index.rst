@@ -320,6 +320,7 @@ Corpus and files
 
    api/annotation
    api/sound
+   api/sound_processing
    api/document
    api/query
    api/concordance

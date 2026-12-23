@@ -24,6 +24,11 @@ void register_string_lib()
 	register_function("find", [](const String &s, const String &needle, int64_t from) {
 		return s.find(needle, from);
 	});
+	// find_back(s, needle [, from]): the last occurrence, or the last one that starts at or before `from`.
+	register_function("find_back", [](const String &s, const String &needle) { return s.rfind(needle); });
+	register_function("find_back", [](const String &s, const String &needle, int64_t from) {
+		return s.rfind(needle, from);
+	});
 	register_function("count", [](const String &s, const String &needle) { return s.count(needle); });
 	register_function("contains", [](const String &s, const String &needle) { return s.contains(needle); });
 	register_function("starts_with",

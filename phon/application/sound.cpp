@@ -44,6 +44,7 @@
 #include <phon/application/signal_analysis.hpp>
 #include <phon/application/resampler.hpp>
 #include <phon/application/annotation_ops.hpp>
+#include <phon/application/signal_functions.hpp>
 #include <phon/analysis/speech_utils.hpp>
 #include <phon/analysis/fast_track.hpp>
 #include <phon/analysis/statistics.hpp>
@@ -1573,7 +1574,7 @@ void Sound::initialize(Runtime &rt)
 
 	// get_spectrogram(sound, channel, t1, t2 [, options]): the spectrogram as data, analysed as the sound view's: a
 	// Table with "times" (frames every time_step from t1 to t2), "frequencies" (the FFT bins from 0 Hz to the
-	// ceiling) and "power" (dB, one row per time and one column per frequency; NaN where the window does not fit).
+	// ceiling) and "levels" (dB, one row per time and one column per frequency; NaN where the window does not fit).
 	// Options: "time_step" (0.002 s), "window_size", "max_frequency", "preemphasis", "window_type" (spectrogram
 	// settings by default).
 	auto spectrogram = [check_window](Isolate &iso, Sound &sound, intptr_t channel, double t1, double t2,
@@ -1616,7 +1617,7 @@ void Sound::initialize(Runtime &rt)
 
 		SpectrogramKernel kernel;
 		std::vector<double> freqs;
-		auto power = kernel.compute_frames(sound, int(channel), params, times, freqs);
+		auto levels = kernel.compute_frames(sound, int(channel), params, times, freqs);
 		auto vec = [](const std::vector<double> &v) {
 			NumArray a = NumArray::make_1d(intptr_t(v.size()));
 			double *p = a.detach();
@@ -1626,7 +1627,7 @@ void Sound::initialize(Runtime &rt)
 		Table table;
 		table.set(Variant::make(String("times")), Variant::make(vec(times)));
 		table.set(Variant::make(String("frequencies")), Variant::make(vec(freqs)));
-		table.set(Variant::make(String("power")), Variant::make(to_numarray(power)));
+		table.set(Variant::make(String("levels")), Variant::make(to_numarray(levels)));
 		return table;
 	};
 	rt.add_function("get_spectrogram", [spectrogram](Isolate &iso, Sound &sound, intptr_t channel, double t1, double t2) -> Table {
@@ -1720,22 +1721,27 @@ void Sound::initialize(Runtime &rt)
 
 	// ── Pitch ───────────────────────────────────────────────────────────
 
-	rt.add_function("get_pitch", [](Isolate &iso, Sound &sound, intptr_t channel, double time) -> double {
+	// A voiceless frame is a missing value (NaN) in scripts, as an undefined formant and as in the pitch queries. The
+	// trackers and the methods of Sound represent it by 0.
+	auto voiced_or_nan = [](double f0) -> double { return f0 > 0 ? f0 : std::nan(""); };
+
+	rt.add_function("get_pitch", [voiced_or_nan](Isolate &iso, Sound &sound, intptr_t channel, double time) -> double {
 		return guarded(iso, [&] {
-			return sound.get_pitch((int) channel, time, PitchParams::from_settings());
+			return voiced_or_nan(sound.get_pitch((int) channel, time, PitchParams::from_settings()));
 		});
 	});
 	rt.add_function("get_pitch",
-	                [parse_pitch_options](Isolate &iso, Sound &sound, intptr_t channel, double time, const Table &options) -> double {
+	                [parse_pitch_options, voiced_or_nan](Isolate &iso, Sound &sound, intptr_t channel, double time,
+	                                                     const Table &options) -> double {
 		auto o = parse_pitch_options(iso, options, /*allow_time_step*/ false);
 		return guarded(iso, [&] {
 			auto m = Sound::get_pitch_tracker(o.method);
 			if (!(o.context >= 0)) {
 				throw error("Invalid pitch context: % s (must be 0 or more)", o.context);
 			}
-			return sound.get_pitch((int) channel, m, time, o.min_pitch, o.max_pitch, o.threshold,
-			                       o.octave_jump_cost, o.voicing_cost, o.silence_threshold,
-			                       o.octave_cost, o.use_gaussian, o.context);
+			return voiced_or_nan(sound.get_pitch((int) channel, m, time, o.min_pitch, o.max_pitch, o.threshold,
+			                                     o.octave_jump_cost, o.voicing_cost, o.silence_threshold,
+			                                     o.octave_cost, o.use_gaussian, o.context));
 		});
 	});
 	rt.add_function("get_mean_pitch",
@@ -1756,8 +1762,8 @@ void Sound::initialize(Runtime &rt)
 		});
 	});
 
-	// Table with "times" and "values" (0 = unvoiced), two Arrays of the same length.
-	auto pack_pitch_contour = [](const Sound::PitchContour &c) -> Table {
+	// Table with "times" and "values" (NaN = voiceless), two Arrays of the same length.
+	auto pack_pitch_contour = [voiced_or_nan](const Sound::PitchContour &c) -> Table {
 		auto n = intptr_t(c.values.size());
 		NumArray times = NumArray::make_1d(n);
 		NumArray values = NumArray::make_1d(n);
@@ -1766,7 +1772,7 @@ void Sound::initialize(Runtime &rt)
 		for (intptr_t k = 0; k < n; k++)
 		{
 			pt[k] = c.first_time + double(k) * c.time_step;
-			pv[k] = c.values[size_t(k)];
+			pv[k] = voiced_or_nan(c.values[size_t(k)]);
 		}
 		Table table;
 		table.set(Variant::make(String("times")), Variant::make(std::move(times)));
@@ -2126,7 +2132,9 @@ void Sound::initialize(Runtime &rt)
 	rt.add_function("convert", [](Isolate &iso, Sound &sound, const String &format_str, const String &out_path) {
 		guarded(iso, [&] {
 			auto fmt = Sound::parse_format(format_str);
-			convert_sound(sound, out_path, fmt, /*target_sample_rate=*/0);
+			SoundProcessingReport report;
+			convert_sound(sound, out_path, fmt, /*target_sample_rate=*/0, &report);
+			warn_if_clipped(iso, report, out_path);
 			return 0;
 		});
 	});
@@ -2148,7 +2156,9 @@ void Sound::initialize(Runtime &rt)
 				throw error("[Argument error] Sample rate must be a positive integer, got %", sr_d);
 			}
 			auto fmt = Sound::parse_format(format_str);
-			convert_sound(sound, out_path, fmt, (int) sr_d);
+			SoundProcessingReport report;
+			convert_sound(sound, out_path, fmt, (int) sr_d, &report);
+			warn_if_clipped(iso, report, out_path);
 			return 0;
 		});
 	});
@@ -2157,7 +2167,8 @@ void Sound::initialize(Runtime &rt)
 	//
 	// Each function writes a new file at `out_path` (format from its
 	// extension) and returns it as a Sound, which is not added to the
-	// project. See process_sound() in annotation_ops.hpp.
+	// project. See process_sound() in annotation_ops.hpp. If samples are
+	// clipped, a warning is printed in the console.
 	//
 	//   resample(sound, rate, out_path)
 	//   convert_to_mono(sound, out_path)            mean of the channels
@@ -2174,9 +2185,12 @@ void Sound::initialize(Runtime &rt)
 	// default 100 Hz, narrowed to fit) and "attenuation" (in the stopband,
 	// in dB; default 80).
 
-	auto run_processing = [](Sound &sound, const String &out_path, const SoundProcessing &processing) -> Handle<Sound> {
+	auto run_processing = [](Isolate &iso, Sound &sound, const String &out_path, const SoundProcessing &processing) -> Handle<Sound> {
 		auto fmt = sound_format_from_path(out_path);
-		return process_sound(sound, out_path, fmt, processing);
+		SoundProcessingReport report;
+		auto result = process_sound(sound, out_path, fmt, processing, &report);
+		warn_if_clipped(iso, report, out_path);
+		return result;
 	};
 
 	rt.add_function("resample", [run_processing](Isolate &iso, Sound &sound, double rate, const String &out_path) -> Handle<Sound> {
@@ -2186,7 +2200,7 @@ void Sound::initialize(Runtime &rt)
 			}
 			SoundProcessing processing;
 			processing.sample_rate = int(rate);
-			return run_processing(sound, out_path, processing);
+			return run_processing(iso, sound, out_path, processing);
 		});
 	});
 
@@ -2194,7 +2208,7 @@ void Sound::initialize(Runtime &rt)
 		return guarded(iso, [&] {
 			SoundProcessing processing;
 			processing.channels = SoundProcessing::Channels::Average;
-			return run_processing(sound, out_path, processing);
+			return run_processing(iso, sound, out_path, processing);
 		});
 	});
 
@@ -2203,7 +2217,7 @@ void Sound::initialize(Runtime &rt)
 			SoundProcessing processing;
 			processing.channels = SoundProcessing::Channels::Select;
 			processing.channel = int(std::clamp<intptr_t>(channel, -1, 1 << 20));
-			return run_processing(sound, out_path, processing);
+			return run_processing(iso, sound, out_path, processing);
 		});
 	});
 
@@ -2225,7 +2239,7 @@ void Sound::initialize(Runtime &rt)
 
 	auto add_filter_function = [&rt, run_processing, parse_filter_options](const char *name, speech::FilterType type) {
 		const bool band = (type == speech::FilterType::BandPass || type == speech::FilterType::BandStop);
-		auto filter = [run_processing, type](Sound &sound, const String &out_path, double f1, double f2,
+		auto filter = [run_processing, type](Isolate &iso, Sound &sound, const String &out_path, double f1, double f2,
 		                                     const speech::FilterSpec &options) {
 			speech::FilterSpec spec = options;
 			spec.type = type;
@@ -2233,31 +2247,31 @@ void Sound::initialize(Runtime &rt)
 			spec.f2 = f2;
 			SoundProcessing processing;
 			processing.filters.push_back(spec);
-			return run_processing(sound, out_path, processing);
+			return run_processing(iso, sound, out_path, processing);
 		};
 
 		if (band)
 		{
 			rt.add_function(name, [filter](Isolate &iso, Sound &sound, double f1, double f2, const String &out_path) -> Handle<Sound> {
-				return guarded(iso, [&] { return filter(sound, out_path, f1, f2, speech::FilterSpec()); });
+				return guarded(iso, [&] { return filter(iso, sound, out_path, f1, f2, speech::FilterSpec()); });
 			});
 			rt.add_function(name, [filter, parse_filter_options, name](Isolate &iso, Sound &sound, double f1, double f2,
 			                                                           const String &out_path, const Table &opts) -> Handle<Sound> {
 				speech::FilterSpec options;
 				parse_filter_options(iso, opts, options, name);
-				return guarded(iso, [&] { return filter(sound, out_path, f1, f2, options); });
+				return guarded(iso, [&] { return filter(iso, sound, out_path, f1, f2, options); });
 			});
 		}
 		else
 		{
 			rt.add_function(name, [filter](Isolate &iso, Sound &sound, double cutoff, const String &out_path) -> Handle<Sound> {
-				return guarded(iso, [&] { return filter(sound, out_path, cutoff, 0, speech::FilterSpec()); });
+				return guarded(iso, [&] { return filter(iso, sound, out_path, cutoff, 0, speech::FilterSpec()); });
 			});
 			rt.add_function(name, [filter, parse_filter_options, name](Isolate &iso, Sound &sound, double cutoff,
 			                                                           const String &out_path, const Table &opts) -> Handle<Sound> {
 				speech::FilterSpec options;
 				parse_filter_options(iso, opts, options, name);
-				return guarded(iso, [&] { return filter(sound, out_path, cutoff, 0, options); });
+				return guarded(iso, [&] { return filter(iso, sound, out_path, cutoff, 0, options); });
 			});
 		}
 	};
@@ -2279,7 +2293,7 @@ void Sound::initialize(Runtime &rt)
 				SoundProcessing processing;
 				processing.gain.mode = mode;
 				processing.gain.value = value;
-				return run_processing(sound, out_path, processing);
+				return run_processing(iso, sound, out_path, processing);
 			});
 		});
 	};

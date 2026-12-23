@@ -25,6 +25,7 @@
 #include <set>
 #include <phon/application/transcriber.hpp>
 #include <phon/application/project.hpp>
+#include <phon/application/signal_functions.hpp>
 #include <phon/application/conc/column_import.hpp>
 #include <phon/application/relink.hpp>
 #include <phon/application/settings.hpp>
@@ -1714,6 +1715,7 @@ void Project::initialize(Runtime &rt)
 	initialize_process_natives(rt); // run_process()
 	Sound::initialize(rt);
 	Spectrum::initialize(rt);
+	initialize_signal_functions(rt); // fft(), write_sound()...
 	DataTable::initialize(rt);
 	Dataset::initialize(rt);
 	Document::initialize(rt);

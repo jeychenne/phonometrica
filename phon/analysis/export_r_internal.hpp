@@ -89,6 +89,7 @@ struct VarDesc
 	std::string alias;                 // syntactic alias column, if any (see make_plan)
 	intptr_t col = -1;
 	bool numeric = true;
+	double mean = 0;                   // numeric predictors only: over the rows of the fit
 	std::vector<std::string> levels;   // categorical only, reference first
 	bool predictor = false;            // used in the fixed part or as a random slope
 	bool grouping = false;             // a (component of a) random-effects grouping factor
@@ -101,6 +102,9 @@ struct NamedColumn
 {
 	std::string phon;  // "vowel[e]:sex[m]"
 	std::string r;     // "vowele:sexm" (with backticks where R puts them)
+	// The components of the column, as in GroupingInfo (mixed_model.hpp): its
+	// numeric variables, and its levels of factors ("vowel[e]", "sex[m]").
+	std::vector<std::string> numeric = {}, factor = {};
 };
 
 // One smooth of a GAM, as mgcv counts them: one per s() term, or one per level

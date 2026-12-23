@@ -19,6 +19,8 @@
 
 namespace phonometrica {
 
+double round_to(double x, int64_t ndigits); // math.cpp
+
 namespace {
 
 // Contiguous element origin of a view: after contiguous(), elements are flat at
@@ -109,7 +111,8 @@ NumArray array_from_list(Isolate &iso, const List &items)
 }
 
 // Apply `f` elementwise, returning a fresh contiguous array of the same shape.
-NumArray map(const NumArray &a, double (*f)(double))
+template<typename F>
+NumArray map(const NumArray &a, F f)
 {
 	NumArray src = a.contiguous();
 	int rank = src.rank();
@@ -122,6 +125,38 @@ NumArray map(const NumArray &a, double (*f)(double))
 	intptr_t n = out.size();
 	for (intptr_t i = 0; i < n; ++i)
 		d[i] = f(s[i]);
+	return out;
+}
+
+// Differences between successive values: the rows of a 2-D array are successive, so each column gives one.
+NumArray differences(Isolate &iso, const NumArray &a)
+{
+	NumArray src = a.contiguous();
+	const intptr_t m = src.dim(0);
+	const intptr_t n = src.rank() >= 2 ? src.dim(1) : 1;
+	if (m == 0)
+		iso.raise(String("[Value error] 'diff' of an empty Array"), 0);
+	NumArray out = src.rank() >= 2 ? NumArray::make_2d(m - 1, n) : NumArray::make_1d(m - 1);
+	const double *s = origin(src);
+	double *d = out.detach();
+	for (intptr_t j = 0; j < n; ++j)
+		for (intptr_t i = 0; i < m - 1; ++i)
+			d[j * (m - 1) + i] = s[j * m + i + 1] - s[j * m + i];
+	return out;
+}
+
+// The rows become the columns. A 1-D array, which acts as one column, gives one row.
+NumArray transposed(const NumArray &a)
+{
+	NumArray src = a.contiguous();
+	const intptr_t m = src.dim(0);
+	const intptr_t n = src.rank() >= 2 ? src.dim(1) : 1;
+	NumArray out = NumArray::make_2d(n, m);
+	const double *s = origin(src);
+	double *d = out.detach();
+	for (intptr_t j = 0; j < n; ++j)
+		for (intptr_t i = 0; i < m; ++i)
+			d[i * n + j] = s[j * m + i];
 	return out;
 }
 
@@ -152,6 +187,21 @@ void register_array_lib()
 			iso.raise(String("[Value error] array size must be non-negative"), 0);
 		return filled_2d(nrow, ncol, 1.0);
 	});
+
+	// linspace(first, last, n): n equally spaced values, both ends included and exact.
+	register_function("linspace", [](Isolate &iso, double first, double last, int64_t n) {
+		if (n < 2)
+			iso.raise(String("[Value error] linspace: the number of values must be at least 2"), 0);
+		NumArray a = NumArray::make_1d(n);
+		double *d = a.detach();
+		const double step = (last - first) / static_cast<double>(n - 1);
+		for (int64_t i = 0; i < n; ++i)
+			d[i] = first + static_cast<double>(i) * step;
+		d[n - 1] = last;
+		return a;
+	});
+	register_function("diff", [](Isolate &iso, const NumArray &a) { return differences(iso, a); });
+	register_function("transpose", [](const NumArray &a) { return transposed(a); });
 
 	// --- shape ---
 	register_function("nrow", [](const NumArray &a) { return a.dim(0); });
@@ -208,6 +258,16 @@ void register_array_lib()
 	register_function("log", [](const NumArray &a) { return map(a, [](double x) { return std::log(x); }); });
 	register_function("sin", [](const NumArray &a) { return map(a, [](double x) { return std::sin(x); }); });
 	register_function("cos", [](const NumArray &a) { return map(a, [](double x) { return std::cos(x); }); });
+	register_function("log2", [](const NumArray &a) { return map(a, [](double x) { return std::log2(x); }); });
+	register_function("log10", [](const NumArray &a) { return map(a, [](double x) { return std::log10(x); }); });
+	register_function("tan", [](const NumArray &a) { return map(a, [](double x) { return std::tan(x); }); });
+	register_function("asin", [](const NumArray &a) { return map(a, [](double x) { return std::asin(x); }); });
+	register_function("acos", [](const NumArray &a) { return map(a, [](double x) { return std::acos(x); }); });
+	register_function("atan", [](const NumArray &a) { return map(a, [](double x) { return std::atan(x); }); });
+	register_function("round", [](const NumArray &a) { return map(a, [](double x) { return std::round(x); }); });
+	register_function("round", [](const NumArray &a, int64_t ndigits) {
+		return map(a, [ndigits](double x) { return round_to(x, ndigits); });
+	});
 	register_function("floor", [](const NumArray &a) { return map(a, [](double x) { return std::floor(x); }); });
 	register_function("ceil", [](const NumArray &a) { return map(a, [](double x) { return std::ceil(x); }); });
 }

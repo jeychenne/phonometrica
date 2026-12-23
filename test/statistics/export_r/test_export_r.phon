@@ -54,8 +54,9 @@
 #     numeric slopes, the slopes of a factor, a factor with a numeric slope,
 #     their interaction (10 variance and correlation parameters), a model
 #     that also needs the fixed-effect matrix C, slopes without an
-#     intercept, an LKJ prior and a prior of the SDs set by the user,
-#     crossed terms, names that need backticks, and the export without the
+#     intercept, an LKJ prior and a prior of the SDs set by the user (with a
+#     predictor far from zero too: bayes_rs_raw_far), crossed terms, names
+#     that need backticks, and the export without the
 #     comparison; models with smooth terms (step 5, bayes_gam_*): the models of
 #     the Stan references of the Bayesian suite (reference_gam.json,
 #     reference_student_gam_units.json, reference_student_gam_nu.json), the
@@ -814,9 +815,11 @@ for tag in ["binomial", "poisson", "negbin", "beta", "student"] do
     expect_in_file("bayes_rs_" & tag, "stan/m1/data.json", "\"T_1\": [")
     expect_in_file("bayes_rs_" & tag, "bayesian_estimates.csv", "\"cor(Intercept,year|g)\",\"cor_1[1,2]\",")
 end
-# Priors on the effects as written (no T): slopes of a factor alone (m1),
-# several slopes without an intercept (m2), an LKJ prior set by the user (m3).
-# The predictors of m2 and m3 are near zero, since nothing centres them.
+# Priors on the effects as written: slopes of a factor alone (m1), several
+# slopes without an intercept (m2), an LKJ prior set by the user (m3). In m1 and
+# m2 there is nothing to center: no T, the program samples the SDs of the columns
+# themselves. In m3 it samples the effects at the means of the predictors, with
+# the Jacobian (T_1 is in data.json, but the priors stay on sd_1).
 var p_lkj = Prior()
 set_lkj(p_lkj, 2)
 var raw_list = []
@@ -833,9 +836,13 @@ expect_in_file("bayes_rs_raw", "fit_bayes.R", "Z = model.matrix(~ 0 + decade + d
 expect_in_file("bayes_rs_raw", "stan/m3/priors.txt", "LKJ(eta = 2); set by the user")
 expect_in_file("bayes_rs_raw", "stan/m3/priors.txt", "(the prior of the correlations was set by the user)")
 expect_in_file("bayes_rs_raw", "stan/m3/data.json", "\"lkj_eta\": 2")
-for id in ["m1", "m2", "m3"] do
+for id in ["m1", "m2"] do
     expect_not_in_file("bayes_rs_raw", "stan/" & id & "/data.json", "\"T_1\"")
+    expect_not_in_file("bayes_rs_raw", "stan/" & id & "/model.stan", "sdc_1")
 end
+expect_in_file("bayes_rs_raw", "stan/m3/data.json", "\"T_1\": [")
+expect_in_file("bayes_rs_raw", "stan/m3/data.json", "\"sd_1_rate\": [")
+expect_in_file("bayes_rs_raw", "stan/m3/model.stan", "sd_1 ~ exponential(sd_1_rate);")
 # A prior of the SDs set by the user.
 var p_var = Prior()
 set_variance(p_var, "half_normal", 50)
@@ -844,7 +851,27 @@ expect_in_file("bayes_rs_prior", "stan/m1/model.stan", "sd_1 ~ normal(0, sd_1_sc
 expect_in_file("bayes_rs_prior", "stan/m1/data.json", "\"sd_1_scale\": [50, 50]")
 expect_in_file("bayes_rs_prior", "stan/m1/priors.txt", "(the prior of the SDs was set by the user)")
 expect_in_file("bayes_rs_prior", "stan/m1/priors.txt", "sd(decade|g) [Stan: sd_1[2]] ~ half-normal(scale = 50); set by the user")
-expect_not_in_file("bayes_rs_prior", "stan/m1/data.json", "\"T_1\"")
+expect_in_file("bayes_rs_prior", "stan/m1/data.json", "\"T_1\": [")
+expect_in_file("bayes_rs_prior", "stan/m1/priors.txt", "# Stan samples the SDs and the correlations of the effects at the means of the predictors")
+expect_in_file("bayes_rs_prior", "stan/m1/priors.txt", "correlation matrix of these effects [Stan: cor_1] ~ LKJ(eta = 1); default")
+# A prior set by the user with a predictor far from zero (year). In the SDs and correlations of
+# the effects as written, Stan did not sample this model: of 16,000 transitions, 2,580 diverged
+# and 11,998 reached the maximum tree depth, with R-hat up to 2.66.
+export_bayes("bayes_rs_raw_far", fit("cnt ~ year + (1 + year | g)", rs, "poisson", p_lkj), rs)
+expect_in_file("bayes_rs_raw_far", "stan/m1/model.stan", "matrix[N, M_1] Zc_1 = Z_1 / T_1;")
+expect_in_file("bayes_rs_raw_far", "stan/m1/model.stan", "vector<lower=0>[M_1] sdc_1;")
+expect_in_file("bayes_rs_raw_far", "stan/m1/model.stan", "vector[M_1] sd_1 = sqrt(rows_dot_self(T_1 \\ diag_pre_multiply(sdc_1, Lc_1)));")
+expect_in_file("bayes_rs_raw_far", "stan/m1/model.stan", "sd_1 ~ exponential(sd_1_rate);")
+expect_in_file("bayes_rs_raw_far", "stan/m1/model.stan", "target += (M_1 + 2 * (lkj_eta - 1)) * (sum(log(sdc_1)) - sum(log(sd_1)));")
+expect_in_file("bayes_rs_raw_far", "stan/m1/model.stan", "Lc_1 ~ lkj_corr_cholesky(lkj_eta);")
+expect_in_file("bayes_rs_raw_far", "stan/m1/model.stan", "alpha += rows_dot_product(Zc_1, b_1[idx_1]);")
+expect_in_file("bayes_rs_raw_far", "stan/m1/priors.txt", "on the covariance of the effects of the columns as written")
+expect_in_file("bayes_rs_raw_far", "stan/m1/priors.txt", "sd(Intercept|g) [Stan: sd_1[1]] ~ PC prior with P(sd > ")
+expect_in_file("bayes_rs_raw_far", "bayesian_estimates.csv", "\"cor(Intercept,year|g)\",\"cor_1[1,2]\",")
+expect_in_file("bayes_rs_raw_far", "fit_bayes.R", "numeric = list(character(0), c(\"year\")),")
+expect_in_file("bayes_rs_raw_far", "fit_bayes.R", "names(scales)[i] <- paste0(\"sdc_\", k)")
+expect_not_in_file("bayes_rs_gaussian", "fit_bayes.R", "names(scales)[i] <- paste0(\"sdc_\", k)")
+expect_in_file("bayes_rs_raw_far", "README.txt", "the priors are on D itself. Stan samples D_c in this")
 # Crossed terms, one of them with slopes: the other keeps its one-column form.
 export_bayes("bayes_rs_crossed", fit("y ~ year + (1 | item) + (1 + year | g)", rs, "gaussian", Prior()), rs)
 expect_in_file("bayes_rs_crossed", "stan/m1/model.stan", "alpha += sd_1[1] * z_1[idx_1];")

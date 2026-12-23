@@ -325,17 +325,23 @@ std::vector<NamedColumn> term_columns(const std::vector<const VarDesc *> &vars, 
 		std::vector<NamedColumn> one;
 		if (v->numeric)
 		{
-			one.push_back({v->name, v->rname});
+			one.push_back({v->name, v->rname, {v->name}, {}});
 		}
 		else
 		{
 			for (size_t k = full[i] ? 0 : 1; k < v->levels.size(); k++)
-				one.push_back({v->name + "[" + v->levels[k] + "]", v->rname + v->levels[k]});
+				one.push_back({v->name + "[" + v->levels[k] + "]", v->rname + v->levels[k], {},
+				               {v->name + "[" + v->levels[k] + "]"}});
 		}
 		std::vector<NamedColumn> crossed;
 		for (auto &l : result)
 			for (auto &o : one)
-				crossed.push_back({first ? o.phon : l.phon + ":" + o.phon, first ? o.r : l.r + ":" + o.r});
+			{
+				NamedColumn c{first ? o.phon : l.phon + ":" + o.phon, first ? o.r : l.r + ":" + o.r, l.numeric, l.factor};
+				c.numeric.insert(c.numeric.end(), o.numeric.begin(), o.numeric.end());
+				c.factor.insert(c.factor.end(), o.factor.begin(), o.factor.end());
+				crossed.push_back(std::move(c));
+			}
 		result = std::move(crossed);
 		first = false;
 	}
@@ -570,6 +576,14 @@ Plan make_plan(const Model &model, const DataTable &data, const ExportROptions &
 			continue;
 		}
 		describe(v, data, rows, opts.reference_levels);
+		if (v.numeric && v.predictor && !rows.empty())
+		{
+			// As in expand_variable() (fitting.cpp). A missing cell is refused below.
+			double sum = 0, x = 0;
+			for (intptr_t r : rows)
+				if (read_number(data, r, v.col, &x)) sum += x;
+			v.mean = sum / double(rows.size());
+		}
 	}
 
 	// R names (aliases for non-syntactic random-slope names are decided

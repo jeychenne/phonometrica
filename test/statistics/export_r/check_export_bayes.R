@@ -105,6 +105,10 @@
 #      - the same change with the design check told that T_1 cannot be
 #        rebuilt (as for a term that mixes a factor and a numeric
 #        predictor): the comparison must fail the tolerances above;
+#      - the matrix T_1 of bayes_rs_raw_far (priors set by the user, on the
+#        effects as written: T_1 gives the coordinates of the sampling)
+#        replaced by the identity, with a mean changed by 0.1%, and with a
+#        determinant of 2: the design check must fail;
 #      - eta of the LKJ prior of bayes_rs_few (6 groups) changed from 1 to
 #        100, which holds the correlation near 0: the comparison of its
 #        second model must fail the tolerances above.
@@ -768,6 +772,17 @@ if (!long && (is.null(only) || any(grepl("^mutation", only)))) {
                   edit_script = function(x) gsub("numeric = list\\(character\\(0\\), c\\(\"[a-z]+\"\\)\\),", "", x))
     in_comparison("bayes_rs_few", "mutation_lkj", "gaussian+re", "the changed LKJ prior",
                   function(j) { j$lkj_eta <- 100; j })
+    # The same matrix for priors set by the user, where it only gives the coordinates of the
+    # sampling. The program takes its determinant to be 1.
+    in_check("bayes_rs_raw_far", "mutation_raw_identity_T", "^Design check: failed .*T_1\\[1, 2\\]", identity_T)
+    in_check("bayes_rs_raw_far", "mutation_raw_mean", "^Design check: failed .*T_1\\[1, 2\\]", function(j) {
+        j$T_1[[1]][[2]] <- 1.001 * j$T_1[[1]][[2]]
+        j
+    })
+    in_check("bayes_rs_raw_far", "mutation_raw_determinant", "^Design check: failed .*T_1 is not unit triangular", function(j) {
+        j$T_1[[2]][[2]] <- 2
+        j
+    })
 
     # Models with smooth terms.
     in_check("bayes_gam_M_BIN", "mutation_smooth_column", "^Design check: failed .*coefficient s\\(duration\\)[.]2",

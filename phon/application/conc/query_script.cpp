@@ -741,6 +741,75 @@ void parse_location(SpecReader &r, Q &q)
 	}
 }
 
+// ── Settings adjusted by property ───────────────────────────────────────
+
+// "overrides": {"property": "Speaker", "values": {"s01": {"max_frequency": 5000}}}: settings that replace those of the query
+// in the files with a given value of a property, as in the editor's section "Adjust ... by property". `settings` are the
+// two settings accepted, with their value in the query: a missing one keeps this value. If the second one is null, there is
+// only one. `apply` receives the value of the property and the settings, 0 for a missing one. "show_params" shows the
+// settings of each match in the concordance.
+struct AdjustableSetting
+{
+	const char *key;
+	double value;
+};
+
+template<class Q, class F>
+void parse_overrides(SpecReader &r, Q &q, AdjustableSetting low, AdjustableSetting high, F &&apply)
+{
+	q.set_override_category(String());
+	q.set_show_params(false);
+	bool has_show = r.has("show_params");
+	if (!r.has("overrides"))
+	{
+		if (has_show) r.fail("\"show_params\" applies only with \"overrides\"");
+		return;
+	}
+	const char *expected = "a Table with \"property\" and \"values\"";
+	auto v = r.get("overrides");
+	if (!v.is<Table>()) r.bad("overrides", expected);
+	Table spec = v.to<Table>();
+	SpecReader o{ r.iso, spec, r.fn, {} };
+	auto property = o.string("property", String());
+	if (property.empty() || !o.has("values") || !o.get("values").is<Table>()) r.bad("overrides", expected);
+	o.check_keys(String(" in \"overrides\""));
+	check_category(r, property);
+
+	auto known = Property::get_values(property);
+	Table values = o.get("values").to<Table>();
+	List keys = values.keys();
+	if (keys.empty()) r.fail("overrides: \"values\" is empty");
+	for (intptr_t i = 1; i <= keys.size(); i++)
+	{
+		auto k = keys.get(i);
+		if (!k.is<String>()) {
+			r.fail(String::format("overrides: the values of the property \"%s\" must be written as strings", property.data()));
+		}
+		auto name = k.to<String>();
+		if (known.count(name) == 0)
+		{
+			r.fail(String::format("overrides: no file in the project has the value \"%s\" for the property \"%s\"", name.data(),
+			                      property.data()));
+		}
+		auto item = values.get(k);
+		if (!item.is<Table>()) r.fail(String::format("overrides: expected a Table of settings for \"%s\"", name.data()));
+		Table settings = item.to<Table>();
+		SpecReader s{ r.iso, settings, r.fn, {} };
+		double a = s.positive(low.key, low.value);
+		double b = high.key ? s.positive(high.key, high.value) : 0;
+		s.check_keys(String::format(" in \"overrides\", for \"%s\"", name.data()));
+		if (settings.empty()) r.fail(String::format("overrides: there is no setting for \"%s\"", name.data()));
+		if (high.key && !(b > a))
+		{
+			r.fail(String::format("overrides: for \"%s\", \"%s\" (%g) must be greater than \"%s\" (%g)", name.data(), high.key, b,
+			                      low.key, a));
+		}
+		apply(name, s.given(low.key) ? a : 0, high.key && s.given(high.key) ? b : 0);
+	}
+	q.set_override_category(property);
+	q.set_show_params(r.boolean("show_params", true));   // the editor's default
+}
+
 // ── Measures ────────────────────────────────────────────────────────────
 
 void parse_formants(SpecReader &r, FormantQuery &q)
@@ -791,8 +860,26 @@ void parse_formants(SpecReader &r, FormantQuery &q)
 	q.set_output_erb(r.boolean("output_erb", false));
 	q.set_output_bark(r.boolean("output_bark", false));
 	q.set_output_time(r.boolean("output_time", false));
-	q.set_override_category(String());
-	q.set_show_params(false);
+
+	if (automatic)
+	{
+		parse_overrides(r, q, { "max_freq_low", q.max_freq_low() }, { "max_freq_high", q.max_freq_high() },
+		                [&q](const String &value, double low, double high) {
+			FormantQuery::LevelOverride o;
+			o.max_freq_low = low;
+			o.max_freq_high = high;
+			q.set_override_level(value, o);
+		});
+	}
+	else
+	{
+		parse_overrides(r, q, { "max_frequency", q.max_frequency() }, { nullptr, 0 },
+		                [&q](const String &value, double ceiling, double) {
+			FormantQuery::LevelOverride o;
+			o.max_freq = ceiling;
+			q.set_override_level(value, o);
+		});
+	}
 }
 
 void parse_pitch(SpecReader &r, PitchQuery &q)
@@ -841,8 +928,13 @@ void parse_pitch(SpecReader &r, PitchQuery &q)
 	q.set_semitone_reference(r.positive("semitone_reference", q.semitone_reference()));
 	q.set_output_erb(r.boolean("output_erb", false));
 	q.set_output_time(r.boolean("output_time", false));
-	q.set_override_category(String());
-	q.set_show_params(false);
+	parse_overrides(r, q, { "min_pitch", min_pitch }, { "max_pitch", max_pitch },
+	                [&q](const String &value, double low, double high) {
+		PitchQuery::LevelOverride o;
+		o.min_pitch = low;
+		o.max_pitch = high;
+		q.set_override_level(value, o);
+	});
 }
 
 void parse_intensity(SpecReader &r, IntensityQuery &q)
@@ -924,8 +1016,13 @@ void parse_voice_quality(SpecReader &r, VoiceQualityQuery &q)
 	q.set_max_formant(r.positive("max_formant", formant.max_formant));
 	q.set_formant_window(r.positive("formant_window", formant.formant_window));
 	q.set_lpc_order(r.integer("lpc_order", formant.lpc_order, 2, 50));
-	q.set_override_category(String());
-	q.set_show_params(false);
+	parse_overrides(r, q, { "f0_min", f0_min }, { "f0_max", f0_max },
+	                [&q](const String &value, double low, double high) {
+		VoiceQualityQuery::LevelOverride o;
+		o.f0_min = low;
+		o.f0_max = high;
+		q.set_override_level(value, o);
+	});
 }
 
 // ── Construction ────────────────────────────────────────────────────────

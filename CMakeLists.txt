@@ -1133,6 +1133,16 @@ if(WITH_APPLICATION)
                              PASS_REGULAR_EXPRESSION "transform: all tests passed")
     endif()
 
+    # Signal processing functions of scripts: fft(), get_lpc_coefficients(), write_sound()... (see
+    # test/sound/test_signal.phon).
+    if(WITH_GUI)
+        add_test(NAME signal COMMAND phonometrica -r test/sound/test_signal.phon
+                 WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+        set_tests_properties(signal PROPERTIES
+                             ENVIRONMENT "HOME=${CMAKE_BINARY_DIR}/script_mode_home;XDG_CONFIG_HOME=${CMAKE_BINARY_DIR}/script_mode_home/.config"
+                             PASS_REGULAR_EXPRESSION "signal: all tests passed")
+    endif()
+
     # Headless test of projects saved by versions older than 0.9 (see tools/test_legacy_project.cpp).
     add_executable(test_legacy_project tools/test_legacy_project.cpp)
     target_link_libraries(test_legacy_project PRIVATE phon-app phon_engine)

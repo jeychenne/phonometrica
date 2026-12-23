@@ -66,10 +66,12 @@ struct Failure
 	std::string message;
 };
 
-// The error that the script gives when it is run: it is compiled, which finds all the errors that check() looks for.
-Failure compile(Runtime &rt, const std::string &code)
+// The error that the script gives when it is run, or when it is debugged: it is compiled, which finds all the errors that
+// check() looks for.
+Failure compile(Runtime &rt, const std::string &code, bool debug)
 {
 	Failure f;
+	rt.set_debug(debug);
 	try
 	{
 		rt.disassemble(str(code));
@@ -78,6 +80,7 @@ Failure compile(Runtime &rt, const std::string &code)
 	{
 		f = {true, e.line, e.column, e.what()};
 	}
+	rt.set_debug(false);
 	return f;
 }
 
@@ -105,7 +108,10 @@ std::vector<std::pair<std::string, std::string>> all_scripts()
 // The error of the compiler is one of those that check() returns, and check() returns none for a script that compiles.
 bool agrees(Runtime &rt, const std::string &code, std::string &why)
 {
-	Failure f = compile(rt, code);
+	// A run ignores the `debug` statements, but check() reports their errors too, as they appear when the script is debugged.
+	Failure f = compile(rt, code, false);
+	if (!f.failed)
+		f = compile(rt, code, true);
 	auto found = rt.check(str(code));
 	if (!f.failed)
 	{

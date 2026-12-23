@@ -54,6 +54,17 @@ Returns the position of ``substring``, or 0 if it is not found. The search start
 
 ------------
 
+.. function:: find_back(string as String, substring as String [, pos as Integer])
+
+Returns the position of the last occurrence of ``substring``, or 0 if it is not found. If ``pos`` is given, the occurrences that start after this position are ignored.
+
+.. code:: phon
+
+    print(find_back("banana", "an"))       # 4
+    print(find_back("banana", "an", 3))    # 2
+
+------------
+
 .. function:: count(string as String, substring as String)
 
 Returns the number of occurrences of ``substring``, which do not overlap.

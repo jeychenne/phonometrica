@@ -51,7 +51,7 @@ The operators ``/`` and ``^`` always give a ``Float``, even if both numbers are 
 
 ``^`` has the highest priority, followed by ``*``, ``/``, ``div`` and ``mod``, then by ``+`` and ``-``. The minus sign of a negative number has a lower priority than ``^``, so that ``-2 ^ 2`` is -4. Use parentheses to change the order, as in ``(3 + 5) * 10``. The other operators come after the arithmetic ones, in the following order: ``&``, the comparisons (``==``, ``<``, …), ``not``, ``and`` and finally ``or``. For example, ``"n = " & n + 1`` adds 1 before joining the texts.
 
-A measurement that failed, such as the pitch of a voiceless sound, is represented by the special value ``nan`` ("not a number"). This is the way in which the value is displayed, and not a name that can be used in a script: ``0 / 0`` gives this value, and ``x != x`` is only true if ``x`` is ``nan``.
+A measurement that failed, such as the pitch of a voiceless sound, is represented by the special value ``nan`` ("not a number"). This is the way in which the value is displayed, and not a name that can be used in a script: ``0 / 0`` gives this value, and ``is_nan(x)`` determines whether ``x`` is ``nan``.
 
 Text
 ----

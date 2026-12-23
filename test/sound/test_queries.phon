@@ -404,5 +404,69 @@ assert(len(get_annotations()) == n_annot - 1, "T20: removing a folder removes it
 phon.project.remove(a1)
 assert(len(get_annotations()) == n_annot - 2, "T20: remove a document")
 
+# T25: settings adjusted by property. The query gives the values of one query per group, and shows the settings used.
+var b1 = make_annotation(join_path(dir, "f2.phon-annot"), vowel, [[0, 1, "le"]], [[0.4, 0.6, "a"]], "F")
+var b2 = make_annotation(join_path(dir, "m2.phon-annot"), voiced, [[0, 1, "la"]], [[0.45, 0.55, "a"]], "M")
+local function merged(base, extra)
+	for k, v in extra do
+		base[k] = v
+	end
+	return base
+end
+local function measure_a(options)
+	return run(Query(merged({"layer": 2, "op": "equals", "text": "a", "files": [b1, b2]}, options)))
+end
+local function same_columns(a, b, names, row)
+	for name in names do
+		var x = get_column(a, name)[row]
+		var y = get_column(b, name)[row]
+		assert(x == y or is_nan(x) and is_nan(y), "T25: {name}, row {row}: {x} and {y}")
+	end
+end
+var by_sex = measure_a({"measure": "formants", "max_frequency": 5000, "overrides": {"property": "Sex", "values": {"F": {"max_frequency": 6000}}}})
+var at_5000 = measure_a({"measure": "formants", "max_frequency": 5000})
+var at_6000 = measure_a({"measure": "formants", "max_frequency": 6000})
+same_columns(by_sex, at_6000, ["F1", "F2", "F3"], 1)
+same_columns(by_sex, at_5000, ["F1", "F2", "F3"], 2)
+assert(get_column(at_5000, "F1")[1] != get_column(at_6000, "F1")[1], "T25: the maximum frequency matters")
+var shown = get_column(by_sex, "Max freq")
+assert(shown[1] == 6000 and shown[2] == 5000, "T25: the settings are shown, got " & to_string(shown))
+var hidden = measure_a({"measure": "formants", "show_params": false, "overrides": {"property": "Sex", "values": {"F": {"max_frequency": 6000}}}})
+assert(hidden.ncol == by_sex.ncol - 1, "T25: show_params")
+var automatic = {"measure": "formants", "automatic": true, "fast_track_steps": 5}
+var auto_by_sex = measure_a(merged(automatic, {"overrides": {"property": "Sex", "values": {"F": {"max_freq_low": 5500}, "M": {"max_freq_low": 4000, "max_freq_high": 4800}}}}))
+var ceilings = get_column(auto_by_sex, "Max freq")
+assert(ceilings[1] >= 5500 and ceilings[1] <= 7000 and ceilings[2] >= 4000 and ceilings[2] <= 4800, "T25: Fast Track in the range of each value, got " & to_string(ceilings))
+var pitch_by_sex = measure_a({"measure": "pitch", "overrides": {"property": "Sex", "values": {"M": {"max_pitch": 300}, "F": {"min_pitch": 100}}}})
+assert(get_column(pitch_by_sex, "Min pitch")[1] == 100 and get_column(pitch_by_sex, "Max pitch")[1] == 600, "T25: pitch, a missing setting is that of the query")
+assert(get_column(pitch_by_sex, "Min pitch")[2] == 75 and get_column(pitch_by_sex, "Max pitch")[2] == 300, "T25: pitch range of the second file")
+same_columns(pitch_by_sex, measure_a({"measure": "pitch", "max_pitch": 300}), ["F0"], 2)
+var voice_by_sex = measure_a({"measure": "voice_quality", "overrides": {"property": "Sex", "values": {"M": {"f0_min": 80, "f0_max": 200}}}})
+same_columns(voice_by_sex, measure_a({"measure": "voice_quality", "f0_min": 80, "f0_max": 200}), ["Pulses", "Jitter(%)", "HNR(dB)"], 2)
+# The saved query keeps the settings.
+var q21 = Query({"measure": "formants", "layer": 2, "op": "equals", "text": "a", "files": [b1, b2], "max_frequency": 5000, "overrides": {"property": "Sex", "values": {"F": {"max_frequency": 6000}}}})
+var path21 = join_path(dir, "by_sex.phon-query")
+save(q21, path21)
+same_columns(run(load(path21)), by_sex, ["F1", "F2", "F3", "Max freq"], 1)
+local function override_error(overrides)
+	return error_of({"measure": "pitch", "text": "a", "overrides": overrides})
+end
+m = override_error({"property": "Speaker", "values": {"x": {"min_pitch": 80}}})
+assert(contains(m, "no file in the project has the property \"Speaker\""), "T25: unknown property, got: " & m)
+m = override_error({"property": "Sex", "values": {"female": {"min_pitch": 80}}})
+assert(contains(m, "value \"female\""), "T25: unknown value, got: " & m)
+m = override_error({"property": "Sex", "values": {"F": {"max_frequency": 5000}}})
+assert(contains(m, "unknown key \"max_frequency\" in \"overrides\", for \"F\""), "T25: setting of another measure, got: " & m)
+m = override_error({"property": "Sex", "values": {"F": {"min_pitch": 700}}})
+assert(contains(m, "must be greater than"), "T25: the range is checked with the setting of the query, got: " & m)
+m = override_error({"property": "Sex", "values": {"F": {}}})
+assert(contains(m, "no setting"), "T25: no setting, got: " & m)
+m = override_error({"property": "Sex"})
+assert(contains(m, "\"property\" and \"values\""), "T25: no values, got: " & m)
+m = error_of({"measure": "pitch", "text": "a", "show_params": true})
+assert(contains(m, "applies only with \"overrides\""), "T25: show_params alone, got: " & m)
+m = error_of({"measure": "intensity", "text": "a", "overrides": {}})
+assert(contains(m, "unknown key \"overrides\""), "T25: not for intensity, got: " & m)
+
 remove_directory(dir, recursive = true)
 print("queries: all tests passed")

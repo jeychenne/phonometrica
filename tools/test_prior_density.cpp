@@ -16,11 +16,13 @@
  * random points; and, for two coefficients with a C far from the identity, that exp(−nll) integrates to 1.           *
  * Also the prior of the covariance of a random term on the centred covariance T D Tᵀ (fix batch 16b): equal to the  *
  * prior on D when T = I, a change of variables of the centred density when T is far from I, and its mass.          *
+ * And the density of the exported Stan program of a term with priors set by the user (export_stan.cpp).              *
  *                                                                                                                    *
  **********************************************************************************************************************/
 
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <random>
 #include <vector>
 #include <boost/math/quadrature/gauss.hpp>
@@ -268,6 +270,55 @@ int main()
 				}
 		const double mass = sum * ht * ht * hw, want = (eta == 1.0) ? 2.0 : 4.0 / 3.0;
 		expect(std::abs(mass - want) < 2e-3 * want, "mass of the random-term prior (q = 2)", mass, want);
+	}
+
+	// The Stan program of a term with priors set by the user (make_program in export_stan.cpp) samples the SDs σ_c and
+	// the Cholesky factor L_c of the correlations of D_c = T D Tᵀ, with the priors on D and
+	//   target += (q + 2(η − 1)) (Σ log σ_c − Σ log σ),   L_c ~ lkj_corr_cholesky(η).
+	// With the Jacobian of (σ_c, L_c) → θ_c, this must be the density of the engine on θ_c, up to a constant (the priors
+	// on D stated in the coordinates of D_c: random_term_log_prior with T⁻¹, itself checked in (c) above).
+	{
+		std::mt19937_64 rng(2312);
+		std::uniform_real_distribution<double> ut(-2.0, 1.0), uw(-1.2, 1.2);
+		for (intptr_t q : {2, 3, 4})
+		{
+			const intptr_t d = q + q * (q - 1) / 2;
+			Eigen::MatrixXd T = Eigen::MatrixXd::Identity(q, q);
+			for (intptr_t i = 0; i < q; i++)
+				for (intptr_t j = i + 1; j < q; j++) T(i, j) = (i + j) % 2 ? 3.0 + double(i) : -1.5;
+			const Eigen::MatrixXd Ti = T.inverse();
+			for (double eta : {0.5, 1.0, 2.0})
+				for (auto type : {VariancePriorType::PC, VariancePriorType::HalfNormal, VariancePriorType::HalfCauchy})
+				{
+					PriorSpec r;
+					r.variance_components = VariancePrior{type, 1.3, 0.05};
+					r.lkj_eta = eta;
+					double lo = std::numeric_limits<double>::infinity(), hi = -lo;
+					for (int rep = 0; rep < 100; rep++)
+					{
+						Eigen::VectorXd th(d);
+						for (intptr_t t = 0; t < q; t++) th[t] = ut(rng);
+						for (intptr_t t = q; t < d; t++) th[t] = uw(rng);
+						const Eigen::MatrixXd Dc = theta_to_D(th, q), D = Ti * Dc * Ti.transpose();
+						Eigen::VectorXd sdc, sd;
+						Eigen::MatrixXd Lc, L;
+						bool ok;
+						covariance_factors(Dc, sdc, Lc, ok);
+						covariance_factors(D, sd, L, ok);
+						double program = (double(q) + 2.0 * (eta - 1.0)) * (sdc.array().log().sum() - sd.array().log().sum());
+						for (intptr_t t = 0; t < q; t++) program += r.variance_prior_at((size_t) t, (size_t) q).log_density(sd[t]);
+						for (intptr_t i = 1; i < q; i++) program += (double(q - i - 1) + 2.0 * (eta - 1.0)) * std::log(Lc(i, i));
+						program += sdc.array().log().sum() + stick_breaking_log_jacobian(Lc);
+						const double diff = program - random_term_log_prior(Dc, r, 0, (size_t) q, &Ti);
+						lo = std::min(lo, diff);
+						hi = std::max(hi, diff);
+					}
+					char what[96];
+					std::snprintf(what, sizeof what, "density of the exported program, priors on D, q = %ld, eta = %g", (long) q, eta);
+					// Rounding errors only: they grow where a correlation is close to ±1 (2e-7 at ω = ±2 for q = 4).
+					expect(hi - lo < 1e-7, what, hi - lo, 0.0);
+				}
+		}
 	}
 
 	// (c) The LKJ constant (fix batch 24, audit A6-F6): with every σ_t = 1,

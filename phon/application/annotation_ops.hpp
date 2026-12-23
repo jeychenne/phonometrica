@@ -183,6 +183,9 @@ concatenate_annotations(std::span<const Handle<Annotation>> sources,
 //----------------------------------------------------------------------------------------------------------------------
 
 
+// The peak and the clipped samples of a sound that was written (defined below, with process_sound()).
+struct SoundProcessingReport;
+
 // Extract samples in [t_start, t_end] from `src` into a new sound file at
 // `out_path`. Times must satisfy 0 <= t_start < t_end <= duration. Sample
 // rate and channel count are preserved; the format follows `format`. The
@@ -192,7 +195,8 @@ Handle<Sound>
 extract_sound_slice(Sound &src,
                     double t_start, double t_end,
                     const String &out_path,
-                    Sound::Format format);
+                    Sound::Format format,
+                    SoundProcessingReport *report = nullptr);
 
 
 // Concatenate `sources` end-to-end into a new sound file. Strict mode:
@@ -205,7 +209,8 @@ extract_sound_slice(Sound &src,
 Handle<Sound>
 concatenate_sounds(std::span<const Handle<Sound>> sources,
                    const String &out_path,
-                   Sound::Format format);
+                   Sound::Format format,
+                   SoundProcessingReport *report = nullptr);
 
 
 // Convert `src` to a new sound file at `out_path`, in the chosen `format`,
@@ -216,7 +221,8 @@ Handle<Sound>
 convert_sound(Sound &src,
               const String &out_path,
               Sound::Format format,
-              int target_sample_rate = 0);
+              int target_sample_rate = 0,
+              SoundProcessingReport *report = nullptr);
 
 
 // A change of level, the last step of process_sound().
@@ -318,6 +324,20 @@ process_sound(Sound &src,
               const String &out_path,
               Sound::Format format,
               const SoundProcessing &processing,
+              SoundProcessingReport *report = nullptr);
+
+
+// Write samples (full scale: -1 to 1) to a new sound file: one row per frame and one column per channel, or a
+// one-dimensional array for a mono sound. `bit_depth` is 16, 24 or 32 (floating point, WAV only); 0 stands for 16 and is
+// the only value for the compressed formats (OGG, MP3). A 16-bit or 24-bit sound that was read and written with its own
+// depth keeps its exact samples. Samples beyond full scale are clipped, unless the file is in floating point. Throws if a
+// sample is not finite.
+Handle<Sound>
+write_samples(const Array<double> &samples,
+              int sample_rate,
+              const String &out_path,
+              Sound::Format format,
+              int bit_depth = 0,
               SoundProcessingReport *report = nullptr);
 
 

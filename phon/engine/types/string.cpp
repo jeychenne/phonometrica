@@ -1029,6 +1029,21 @@ intptr_t String::rfind(Substring needle) const
 	       1;
 }
 
+intptr_t String::rfind(Substring needle, intptr_t from) const
+{
+	if (from < 1)
+		return 0;
+	if (from > length())
+		return rfind(needle);
+	StringCell *s = m_impl.get();
+	size_t pos = view().rfind(needle, static_cast<size_t>(index_to_iter(from) - s->data));
+	if (pos == Substring::npos)
+		return 0;
+	return static_cast<intptr_t>(
+	           unicode::byte_to_grapheme(s->data, static_cast<size_t>(s->byte_size), pos)) +
+	       1;
+}
+
 String::const_iterator String::find(Substring needle, const_iterator from) const
 {
 	PHON_ASSERT(from >= begin() && from <= end());
