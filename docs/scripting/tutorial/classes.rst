@@ -22,7 +22,7 @@ The information that a class contains is stored in its *fields*. The following c
     v.f1 = 280
     print(v.label, v.f1)               # i 280
 
-``Vowel()`` creates an *instance* of the class, whose fields have the default values. By convention, the name of a class starts with an uppercase letter. A field without default value is ``null``. The default value is calculated again for each instance, so that two instances never share the list of a field such as ``field labels = []``.
+``Vowel()`` creates an *instance* of the class, whose fields have the default values. By convention, the name of a class starts with an uppercase letter. A field without default value is ``null``, unless its type is indicated (see below). The default value is calculated again for each instance, so that two instances never share the list of a field such as ``field labels = []``.
 
 The values of the fields can also be given when the instance is created. Each value is preceded by the name of its field:
 
@@ -36,6 +36,32 @@ The order of the fields does not matter, and those that you leave out keep their
 An instance only has the fields declared by its class: ``v.duration = 0.1`` causes the error *'Vowel' has no field 'duration'*. Unlike a table, an instance therefore cannot lose a field or gain one by mistake. ``print(v)`` displays ``<Vowel>``, unless the class defines the method ``to_string`` (see below).
 
 You can indicate the type of a field, as in ``field f1 as Number = 0``. The field then only accepts values of this type (or of a type based on it) and ``null``: ``v.f1 = "high"`` causes the error *field 'f1' of 'Vowel' expects Number, not String*. The rule also applies to a function that modifies the field through a parameter declared with ``ref`` (see :doc:`values_references`). As for parameters, types are optional: a field without a type is of type ``Object``, and accepts any value. ``Number`` is preferable to ``Float`` for a field that may receive an integer.
+
+If a field has one of the following types and no default value, it starts with an empty value of this type rather than with ``null``:
+
+.. list-table::
+    :header-rows: 1
+
+    * - Type
+      - Initial value
+    * - ``Boolean``
+      - ``false``
+    * - ``Integer``
+      - ``0``
+    * - ``Float``, ``Number``
+      - ``0.0``
+    * - ``String``
+      - ``""``
+    * - ``List``
+      - ``[]``
+    * - ``Table``
+      - ``{}``
+    * - ``Set``
+      - ``Set()``
+    * - ``Array``
+      - ``@[]``
+
+A field of any other type, such as ``Sound`` or ``Vowel``, starts with ``null``. If zero could be mistaken for a measurement, write the default value explicitly, as in ``field f1 as Number = null``.
 
 A field that only concerns the internal functioning of the class can be declared with ``local field``. Such a field is *private*: it can only be read and modified through ``this``, in the methods of the class, which are presented below. Anywhere else, ``v.cache`` would cause the error *field 'cache' of 'Vowel' is private*, and so would ``Vowel(cache = 1)``.
 

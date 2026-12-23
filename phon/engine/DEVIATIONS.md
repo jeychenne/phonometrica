@@ -514,7 +514,7 @@ copy-on-write, a `ref class` has identity.
    design §6), yet the subclass's own fields are still defaulted. A synthesized
    `init()` is emitted only when the class writes none, so defining any `init`
    removes the implicit no-arg constructor. An uninitialized field is `null` (owner
-   decision — annotations are advisory). Defaults are arbitrary runtime expressions
+   decision; superseded for the basic types, see "Initial values of typed fields"). Defaults are arbitrary runtime expressions
    evaluated at the construction site's scope; they may not reference `this` or
    other fields. Defaults for an **imported** base are still deferred with imports.
 
@@ -3058,6 +3058,21 @@ Tests: `test_class.cpp`.
 4. Ordinary functions are unchanged: only their options have names.
 
 Tests: `test_classes.phon`, `tools/test_script_names.cpp`, `tools/test_script_completion.cpp`.
+
+## Initial values of typed fields (2026-12-23)
+
+This supersedes the rule that a field without a default value is always `null`.
+
+1. **A field declared with a basic type starts with the empty value of this type**: `false` (`Boolean`), `0` (`Integer`), `0.0`
+   (`Float`, `Real`, `Number`), `""` (`String`), `[]` (`List`), `{}` (`Table`), an empty `Set` or `Array`. The other fields still
+   start with `null`: those without a type, and those whose type is `Object`, `Function`, a class of a script or a class of the
+   application. `NEW` gives these values (`init_typed_fields`), before the default values and `init`.
+2. `null` is still accepted when it is given explicitly. The fields of `Error` itself still start with `null`.
+3. A field declared again in a derived class without a default value keeps that of the base class, as before.
+4. The signatures in the script editor show these values (`initial_value` in `class_init.cpp`, to be kept in step with the
+   function of the same name in `interpreter.cpp`).
+
+Tests: `test_classes.phon`, `tools/test_script_completion.cpp`.
 
 ## Array helpers and small additions (2026-12-23)
 

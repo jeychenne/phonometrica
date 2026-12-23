@@ -639,10 +639,14 @@ std::vector<ScriptCompleter::ClassField> ScriptCompleter::namedFields(const std:
 	for (auto c = chain.rbegin(); c != chain.rend(); ++c)
 		for (const auto &f : class_fields(*c->scan, c->text, *c->item))
 		{
-			const ClassField field{ f, commentOf(c->declaration(f.item)).description };
+			ClassField field{ f, commentOf(c->declaration(f.item)).description };
 			auto it = std::find_if(result.begin(), result.end(), [&f](const ClassField &known) { return known.field.name == f.name; });
 			if (it != result.end())
+			{
+				if (!f.has_default) // the first declaration still gives the value
+					field.field.default_value = it->field.default_value;
 				*it = field;
+			}
 			else
 				result.push_back(field);
 		}

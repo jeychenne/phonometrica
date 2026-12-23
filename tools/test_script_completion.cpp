@@ -288,7 +288,7 @@ static void test_modules()
 	check(options(v + "Vowel(|)").isEmpty() && options(v + "s.Hidden(|)").isEmpty(), "class of a module: neither without the name of the module nor private");
 	check(options("import vowels\nclass Nasal is vowels.Vowel\n\tfield place\nend\nNasal(|)") == QStringList({ "formants", "label", "place", "rounded" }), "class based on a class of a module");
 	check(item(v + "vowels.Vowel(la|)", "label").description == "String. The symbol.", "class of a module: description of a field");
-	check(signatures(v + "vowels.Vowel(|)") == QStringList({ "Vowel(label as String = null, formants as Formants = null, rounded = false)" }), "class of a module: signature");
+	check(signatures(v + "vowels.Vowel(|)") == QStringList({ "Vowel(label as String = \"\", formants as Formants = null, rounded = false)" }), "class of a module: signature");
 	check(signatures(v + "vowels.Word(|)") == QStringList({ "Word(text as String, size = 1)" }) && signatures(w + "W(|)") == QStringList({ "W(text as String, size = 1)" }), "class of a module: signature of init");
 	check(help(v + "vowels.Vowel(la|bel = 1)").kind == "Field of Vowel" && help(v + "vowels.Word(te|xt = 1)").versions.value(0).description == "the word", "class of a module: help on an argument");
 	check(help(v + "vowels.Vow|el()").kind == "Class", "class of a module: help on the class");
@@ -541,7 +541,14 @@ static void test_fields_by_name()
 	check(!names(v + "V(|)", true).contains("cache") && !names(v + "V(|)", true).contains("r"), "fields by name: neither private nor read-only");
 	first(v + "V(label = 1, |)", { "f1", "notes", "s" }, "fields by name: without those that are given");
 	check(item(v + "V(la|)", "label").insert == "label = " && item(v + "V(la|)", "label").description == "String. The vowel.", "fields by name: item");
-	check(signatures(v + "V(|)") == QStringList({ "V(label as String = null, f1 as Number = null, notes = [1, 2], s = null)" }), "fields by name: signature");
+	check(signatures(v + "V(|)") == QStringList({ "V(label as String = \"\", f1 as Number = 0.0, notes = [1, 2], s = null)" }), "fields by name: signature");
+	check(signatures("class V\n\tfield a as Boolean\n\tfield b as Integer\n\tfield c as Float\n\tfield d as List\n\tfield e as Table\n\tfield f as Set\n"
+	                 "\tfield g as Array\n\tfield h as Sound\n\tfield i\nend\nV(|)")
+	          == QStringList({ "V(a as Boolean = false, b as Integer = 0, c as Float = 0.0, d as List = [], e as Table = {}, f as Set = Set(), "
+	                           "g as Array = @[], h as Sound = null, i = null)" }), "fields by name: values given by the types");
+	check(signatures("class V\n\tfield a as Number = 1\nend\nclass W is V\n\tfield a as Number\nend\nW(|)") == QStringList({ "W(a as Number = 1)" }),
+	      "fields by name: declared again without a default value");
+	check(signatures("class Set\nend\nclass V\n\tfield a as Set\nend\nV(|)") == QStringList({ "V(a as Set = null)" }), "fields by name: class with the name of a basic type");
 	const auto h = help(v + "V(la|bel = 1)");
 	check(h.kind == "Field of V" && h.versions.size() == 1 && h.versions[0].description == "The vowel.", "fields by name: help");
 	first(v + "class W is V\n\tfield n = 0\nend\nW(|)", { "f1", "label", "n", "notes", "s" }, "fields by name: base class");

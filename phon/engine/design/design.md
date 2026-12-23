@@ -528,8 +528,9 @@ end
 
 A field declaration may omit its type (defaulting to `Object`) and/or its
 initializer: `field xmin as Float`, `field text`, and `field label = ""` are all
-valid. A field with **no initializer defaults to `null`** (the annotation is
-declarative only — the engine does not synthesize a per-type zero value). A field
+valid. A field with **no initializer** starts with the empty value of its declared
+type if this is a basic type (`false`, `0`, `0.0`, `""`, `[]`, `{}`, an empty `Set` or
+`Array`), and is `null` otherwise. A field
 with an initializer runs that expression **once per construction**; the
 initializer is an ordinary runtime expression (not restricted to constants) and
 may reference module bindings, but not `this` or other fields, since the instance

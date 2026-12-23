@@ -271,6 +271,12 @@ assert(visited(LO, HI, HI) == [LO, -1, HI - 1], "large steps")
 assert(visited(LO, LO, 1) == [LO] and visited(HI, HI, HI) == [HI] and visited(HI, LO, 1) == [], "one or no value")
 assert(visited(LO, LO + 1, 1)[1] is Integer, "the values are integers")
 
+# --- a typed field starts with an empty value ----------------------------------------------
+class TcSeen
+	field names as Set
+end
+assert(TcSeen().names is Set and len(TcSeen().names) == 0, "typed field: empty set")
+
 # --- null as an argument ------------------------------------------------------------------
 
 class TcShape

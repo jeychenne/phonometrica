@@ -307,8 +307,8 @@ var formants = Formants(label = "i", f1 = 280)
 assert(formants.label == "i" and formants.f1 == 280 and len(formants.notes) == 0, "fields by name")
 formants = Formants(f1 = 2 * 140, notes = ["x"], label = "i" & "ː")
 assert(formants.label == "iː" and formants.f1 == 280 and formants.notes == ["x"], "fields by name: any order, a default value replaced")
-assert(len(Formants().notes) == 0 and Formants().label == null, "fields by name: the default values are not shared")
-assert(Formants(f1 = 280).label == null and Formants(label = null).label == null, "fields by name: missing or null")
+assert(len(Formants().notes) == 0 and Formants().label == "", "fields by name: the default values are not shared")
+assert(Formants(f1 = 280).label == "" and Formants(label = null).label == null, "fields by name: missing or null")
 assert(Formants(bark = 3).f1 == 300, "fields by name: set by an accessor")
 var kept = ["a"]
 formants = Formants(notes = kept)
@@ -323,6 +323,48 @@ assert(contains(init_error(function() Formants(cache = 1) end), "is private"), "
 assert(contains(init_error(function() Formants(rounded = true) end), "is read-only"), "fields by name: read-only")
 assert(contains(init_error(function() Formants("i", 280) end), "cannot create a 'Formants' with (String, Integer): the class has no method 'init'"), "fields by name: by position")
 assert(contains(init_error(function() Formants("i", f1 = 280) end), "with (String) and keyword options: the class has no method 'init'"), "fields by name: both")
+
+# --- a typed field without a default value starts with the empty value of its type ------------------------------------
+
+class Blank
+    field yes as Boolean
+    field count as Integer
+    field level as Float
+    field ratio as Number
+    field label as String
+    field items as List
+    field codes as Table
+    field samples as Array
+    field other as Formants
+    field action as Function
+    field any as Object
+    field free
+end
+var blank = Blank()
+assert(blank.yes == false and blank.count == 0 and blank.level == 0.0 and blank.ratio == 0.0 and blank.label == "", "typed fields: simple types")
+assert(blank.count is Integer and blank.level is Float and blank.ratio is Float, "typed fields: numbers")
+assert(blank.items == [] and len(blank.codes) == 0 and len(blank.samples) == 0, "typed fields: collections")
+assert(blank.other == null and blank.action == null and blank.any == null and blank.free == null, "typed fields: null for the other types")
+append(blank.items, 1)
+blank.codes["a"] = 1
+assert(len(blank.items) == 1 and len(Blank().items) == 0 and len(Blank().codes) == 0, "typed fields: the values are not shared")
+assert(Blank(count = 2).count == 2 and Blank(count = null).count == null, "typed fields: given by name")
+
+class BlankChild is Blank
+    field count as Integer = 5
+    field extra as String
+    method init()
+        this.extra = this.extra & this.label & "x"
+        this.ratio += 1
+    end
+end
+var blank_child = BlankChild()
+assert(blank_child.count == 5 and blank_child.extra == "x" and blank_child.ratio == 1 and blank_child.level == 0, "typed fields: base class and init")
+
+class BlankError is Error
+    field path as String
+end
+assert(BlankError(path = "a").message == null and BlankError("a").path == "", "typed fields: class of errors")
 
 class Nasal is Formants
     field place as String = "alveolar"

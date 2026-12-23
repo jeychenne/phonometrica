@@ -66,9 +66,10 @@ struct NamedField
 {
 	QString name;
 	QString type;            // or empty
-	QString default_value;   // as it is written, or `null`
+	QString default_value;   // as it is written, or else the value that the type gives, such as `0.0` or `null`
 	const OutlineItem *item; // null for that of a class of Phonometrica
 	bool settable = true;    // false for a private or a read-only field, whose value cannot be given
+	bool has_default = false; // the declaration gives the default value
 };
 
 // The members that a class declares itself, without those of the class that it is based on.

@@ -21,6 +21,7 @@
 
 #include <algorithm>
 #include <set>
+#include <QHash>
 #include <phon/gui/class_init.hpp>
 
 namespace phonometrica {
@@ -304,6 +305,19 @@ QString parameters(const QVector<Field> &fields)
 	return list.join(QStringLiteral(", "));
 }
 
+// The value of a field without default value, which depends on its type (as in the interpreter: see initial_value() there).
+QString initial_value(const QString &type)
+{
+	static const QHash<QString, QString> values = {
+		{ QStringLiteral("Boolean"), QStringLiteral("false") }, { QStringLiteral("Integer"), QStringLiteral("0") },
+		{ QStringLiteral("Float"), QStringLiteral("0.0") },     { QStringLiteral("Real"), QStringLiteral("0.0") },
+		{ QStringLiteral("Number"), QStringLiteral("0.0") },    { QStringLiteral("String"), QStringLiteral("\"\"") },
+		{ QStringLiteral("List"), QStringLiteral("[]") },       { QStringLiteral("Table"), QStringLiteral("{}") },
+		{ QStringLiteral("Set"), QStringLiteral("Set()") },     { QStringLiteral("Array"), QStringLiteral("@[]") },
+	};
+	return values.value(type, QStringLiteral("null"));
+}
+
 } // namespace
 
 QVector<const OutlineItem *> class_inits(const TokenScan &scan, std::string_view text, const OutlineItem &klass)
@@ -317,9 +331,16 @@ QVector<const OutlineItem *> class_inits(const TokenScan &scan, std::string_view
 
 QVector<NamedField> class_fields(const TokenScan &scan, std::string_view text, const OutlineItem &klass)
 {
+	const Reader reader(scan, text);
 	QVector<NamedField> result;
-	for (auto &f : Reader(scan, text).ownFields(int(&klass - scan.outline.data())))
-		result.append({ f.name, f.type, f.default_value.isEmpty() ? QStringLiteral("null") : f.default_value, f.item, f.settable });
+	for (auto &f : reader.ownFields(int(&klass - scan.outline.data())))
+	{
+		const bool has_default = !f.default_value.isEmpty();
+		// A class of the script can have the name of a basic type.
+		const bool declared = !has_default && reader.classNamed(f.type.toStdString()) >= 0;
+		const QString value = has_default ? f.default_value : declared ? QStringLiteral("null") : initial_value(f.type);
+		result.append({ f.name, f.type, value, f.item, f.settable, has_default });
+	}
 	return result;
 }
 

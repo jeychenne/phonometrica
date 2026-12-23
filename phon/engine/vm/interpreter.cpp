@@ -975,6 +975,46 @@ PHON_FORCE_INLINE void setup_callee_frame(Isolate &iso, Proto *cp, Value *new_ba
 	}
 }
 
+// The value that a field declared with this type has before its default value, if any, is applied: the empty value of the
+// basic types, and null for the others, as for a field without type. The script editor shows the same values (see
+// initial_value() in class_init.cpp).
+Variant initial_value(const Class *type)
+{
+	if (!type)
+		return Variant();
+	switch (type->id)
+	{
+	case CID_BOOLEAN: return Variant(Value::make_bool(false));
+	case CID_INTEGER: return Variant(Value::make_int(0));
+	case CID_FLOAT:
+	case CID_REAL:
+	case CID_NUMBER: return Variant(Value::make(0.0));
+	case CID_STRING: return Variant(String().to_value());
+	case CID_LIST: return Variant(List(0).to_value());
+	case CID_TABLE: return Variant(Table().to_value());
+	case CID_SET: return Variant(Set().to_value());
+	case CID_ARRAY: return Variant(NumArray::make_1d(0).to_value());
+	default: return Variant();
+	}
+}
+
+// Give the typed fields of the fresh instance `cell` (all null) their initial value. The fields of `Error` stay null:
+// an error without message is displayed as such.
+void init_typed_fields(Cell *cell, const Class *c)
+{
+	const Class *builtin = c;
+	while (!(builtin->flags & CLASS_BUILTIN))
+		builtin = builtin->base;
+	Value *f = instance_fields(cell);
+	for (int32_t i = builtin->field_count; i < c->field_count; ++i)
+		if (c->fields[i].type)
+		{
+			Variant v = initial_value(c->fields[i].type);
+			retain_value(v.value());
+			f[i] = v.value();
+		}
+}
+
 // Apply a fresh instance's field-default initializers, base→derived, by running each
 // ancestor class's `@defaults` thunk on it (design §5.6/§11). Each thunk mutates the
 // instance in place (ref class) or returns a detached copy (value class), so the running
@@ -2956,7 +2996,9 @@ Value run_loop(Isolate &iso)
 			// (List, Float, …) are not — their `T(x)` is conversion, not construction.
 			if (!c || ((c->flags & CLASS_BUILTIN) && !is_a(c, error_class())))
 				iso.raise(String("[Type error] value is not a constructible class"), cur_line());
-			reg_move(base, a, Value::make_cell(make_instance(c))); // fresh, rc==1
+			Cell *cell = make_instance(c); // fresh, rc==1
+			reg_move(base, a, Value::make_cell(cell));
+			init_typed_fields(cell, c);
 			break;
 		}
 
