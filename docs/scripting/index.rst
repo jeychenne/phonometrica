@@ -19,7 +19,7 @@ Script editor
 
 To write a script, choose ``File > New > New script`` (``Ctrl+N``). To open an existing one, double-click it in the file manager. Click **Run** or press ``Ctrl+Return`` to execute it. If some text is selected, only this text is executed.
 
-The submenu ``File > New > New script from template`` provides a starting point for three common tasks: measuring the events of all the annotations of the project, adding measurements to the results of a :ref:`query <query-script>`, and writing a command of a :ref:`plugin <page-plugins>`.
+The submenu ``File > New > New script from template`` provides a starting point for three common tasks: measuring the events of all the annotations of the project and displaying them in a :ref:`concordance <concordance-view>`, from which each event can be played and opened in its annotation; adding measurements to the results of a :ref:`query <query-script>`; and writing a command of a :ref:`plugin <page-plugins>`.
 
 .. screenshot:: script
    :alt: A script that computes the mean duration of each vowel, and its result in the Output panel

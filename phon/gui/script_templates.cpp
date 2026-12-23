@@ -31,37 +31,48 @@ static QString tr(const char *text)
 }
 
 // The scripts themselves are in English, as the names of the functions.
-static const char *const ANNOTATION_TEMPLATE = R"(# Measure the events of a layer in all the annotations of the project.
+static const char *const ANNOTATION_TEMPLATE = R"(# Measure the events of a layer in all the annotations of the project. The results are in a concordance: each row can be
+# played, and opened in its annotation.
 
 ## Settings
 
 const LAYER = 1
 
-## Measurements
+## Selection
 
-# The columns of the results.
-var files = []
-var labels = []
-var durations = []
+# Return true for the events to keep. `get_previous(e)` and `get_next(e)` give the neighbors of an event.
+local function is_selected(e)
+	return not is_empty(e.text)
+end
 
-local function process(annot as Annotation)
+var events = []
+for annot in get_annotations() do
 	for e in get_events(annot, LAYER) do
-		if not is_empty(e.text) then
-			append(files, get_base_name(annot.path))
-			append(labels, e.text)
-			append(durations, e.end_time - e.start_time)
+		if is_selected(e) then
+			append(events, e)
 		end
 	end
 end
 
-for annot in get_annotations() do
-	process(annot)
+var concordance = create_concordance(events, label = "Measurements")
+
+## Measurements
+
+# Return a value for each column, or null to leave a cell empty. `m.target` is the event, and `m.sound` the sound of the
+# annotation (null if there is none).
+local function measure(m)
+	var e = m.target
+	var pitch = null
+	if m.sound then
+		pitch = get_mean_pitch(m.sound, 1, e.start_time, e.end_time)
+	end
+	return [e.end_time - e.start_time, pitch]
 end
 
-## Results
-
-var data = create_dataset(["File", "Label", "Duration"], [files, labels, durations], label = "Durations")
-view(data)
+add_columns(concordance, ["Duration", "Mean pitch"], measure)
+set_unit(concordance, "Duration", "s")
+set_unit(concordance, "Mean pitch", "Hz")
+view(concordance)
 )";
 
 static const char *const QUERY_TEMPLATE = R"(# Add measurements to the results of a query. To use this script, save it and choose it in the field Script of the
@@ -107,7 +118,7 @@ end
 const std::vector<ScriptTemplate> &script_templates()
 {
 	static const std::vector<ScriptTemplate> templates = {
-		{ tr("Process annotations"), tr("Go through the events of the annotations of the project and put measurements in a table"),
+		{ tr("Process annotations"), tr("Measure events in all the annotations of the project, and put them in a concordance"),
 		  QString::fromUtf8(ANNOTATION_TEMPLATE) },
 		{ tr("Script for a query"), tr("Add measurements to the results of a query"), QString::fromUtf8(QUERY_TEMPLATE) },
 		{ tr("Plugin action"), tr("Command of a plugin that works on the current annotation"), QString::fromUtf8(PLUGIN_TEMPLATE) },
