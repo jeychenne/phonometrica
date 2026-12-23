@@ -223,9 +223,13 @@ jobs:
           mkdir -p logs
           chmod +x bin/phon_stats
           status=0
-          test/statistics/export_r/run_export_r.sh "$PWD/bin/phon_stats" 2>&1 | tee logs/export-r.log || status=$?
+          # --strict --long: every Bayesian model, the references with random effects included, is compared
+          # with the stored results of Stan (test/statistics/export_r/stan_store); a model without a valid
+          # entry is a failure. Stan itself is not run.
+          test/statistics/export_r/run_export_r.sh --strict --long "$PWD/bin/phon_stats" 2>&1 | tee logs/export-r.log || status=$?
           results="$(grep 'exports agree with R' logs/export-r.log || true)"
           echo "- ${results:-Export to R: no result line} (exit status $status)" >> "$GITHUB_STEP_SUMMARY"
+          grep '^Stan export check' logs/export-r.log | sed 's/^/- /' >> "$GITHUB_STEP_SUMMARY" || true
           [ "$status" -eq 0 ] || .github/scripts/annotate-failures.sh lines logs/export-r.log 'FAIL|disagree|[Ee]rror'
           exit "$status"
 
