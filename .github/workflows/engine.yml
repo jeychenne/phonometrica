@@ -1,0 +1,119 @@
+# Scripting engine: build without Qt, unit tests, acceptance runs of the example host, script-level tests.
+# See "Continuous integration" in BUILD.md.
+name: Scripting engine
+
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - 'phon/*.hpp'
+      - 'phon/engine/**'
+      - 'phon/third_party/**'
+      - 'test/engine/**'
+      # The unit tests check the token scan of the script editor against the scripts of the repository.
+      - '**/*.phon'
+      - 'cmake/**'
+      - 'CMakeLists.txt'
+      - 'CMakePresets.json'
+      - '.github/workflows/engine.yml'
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push cancels the run in progress on the same branch.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash # with -e and -o pipefail: a failure on the left of "| tee" fails the step
+
+env:
+  LC_ALL: C.UTF-8
+
+jobs:
+  engine:
+    name: Build and tests
+    # The Ubuntu release targeted by the packages: GCC 15.
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    env:
+      CMAKE_C_COMPILER_LAUNCHER: ccache
+      CMAKE_CXX_COMPILER_LAUNCHER: ccache
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 300M
+      CCACHE_COMPILERCHECK: content
+    steps:
+      - name: Check out the sources
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install ccache
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ccache
+
+      - name: Restore the compiler cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .ccache
+          key: ccache-engine-ubuntu-26.04-${{ github.sha }}
+          restore-keys: ccache-engine-ubuntu-26.04-
+
+      - name: Configure
+        run: |
+          mkdir -p logs
+          cmake --version
+          c++ --version
+          cmake --preset stats 2>&1 | tee logs/configure.log
+
+      # The engine's programs are left out of a plain build: they are built by name, the benchmark included, so
+      # that a change of the engine's headers that breaks one of them is seen here.
+      - name: Build
+        id: build
+        run: |
+          cmake --build build/stats -j4 --target phon_unit_tests phon_repl phon_bench 2>&1 | tee logs/build.log
+          ccache --show-stats
+
+      # Saved here, and not at the end of the job, so that a failed test does not lose the cache.
+      - name: Save the compiler cache
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .ccache
+          key: ccache-engine-ubuntu-26.04-${{ github.sha }}
+
+      # The three ctest cases of the engine. "-FA" leaves out the case that builds the test programs of the whole
+      # project first: those of the engine were built above.
+      - name: Unit tests and example host
+        run: |
+          status=0
+          ctest --test-dir build/stats --output-on-failure --no-tests=error -FA '.*' \
+            -R '^(unit|example_workers|example_file)$' 2>&1 | tee logs/ctest.log || status=$?
+          echo "- ctest: $(grep 'tests passed' logs/ctest.log || echo 'no result')" >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
+      # Each script stops at its first failed assert, with a nonzero exit status; the last line is checked too.
+      - name: Script-level tests
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          status=0
+          build/stats/phon/engine/phon_repl test/engine/run_all.phon 2>&1 | tee logs/scripts.log || status=$?
+          result="$(grep 'All engine tests passed' logs/scripts.log || true)"
+          echo "- scripts: ${result:-no result line} (exit status $status)" >> "$GITHUB_STEP_SUMMARY"
+          [ "$status" -eq 0 ]
+          [ -n "$result" ]
+
+      - name: Keep the logs
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: logs-engine
+          path: logs/
+          retention-days: 14
+          overwrite: true
