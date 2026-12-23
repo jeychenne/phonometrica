@@ -160,11 +160,13 @@ See `phon/engine/README.md` for the engine's own options (`PHON_SANITIZE`,
 
 ## Continuous integration
 
-Two workflows of GitHub Actions (`.github/workflows/`) run on every push to `main` and on every pull request that
+Three workflows of GitHub Actions (`.github/workflows/`) run on every push to `main` and on every pull request that
 touches the files they concern:
 
-- **Statistics** (`stats.yml`): build of the `stats` preset, unit tests, frequentist and Bayesian suites, and the
-  exported models, refitted in R. The timing guards and the Stan half of the export tests are not run.
+- **Scripting engine** (`engine.yml`): build of the engine's programs (`phon_unit_tests`, `phon_repl`, `phon_bench`),
+  its unit tests, the two runs of the example host, and the script-level tests of `test/engine`.
+- **Statistics** (`stats.yml`): build of the `stats` preset, unit tests (those of the engine included), frequentist and
+  Bayesian suites, and the exported models, refitted in R. The timing guards and the Stan half of the export tests are not run.
 - **Documentation** (`docs.yml`): Sphinx build with warnings as errors, `tools/check_docs.py`, and
   `tools/generate_api_manual.py --check`.
 
