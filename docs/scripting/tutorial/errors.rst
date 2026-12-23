@@ -18,7 +18,7 @@ In both cases, the message indicates the line, which is also highlighted in the 
    * - Message
      - Usual cause
    * - *cannot assign to 'x'*
-     - The variable was not created with ``var``.
+     - The variable was not created with ``var``, or ``x`` is a :doc:`constant </scripting/api/math>` such as ``PI`` or ``nan``.
    * - *call to undeclared function 'f'*
      - The name of the function is misspelled.
    * - *function 'f' cannot be called with (...)*

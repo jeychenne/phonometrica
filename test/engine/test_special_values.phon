@@ -2,10 +2,11 @@
 # test_special_values.phon
 # =====================================================================
 # The predefined names nan and inf. They are Floats that can be used
-# wherever an expression is accepted, and ordinary names that a script
-# can declare for itself, like PI and E. In the first versions of the
-# new engine, they were undeclared names, and a script had to write
-# 0 / 0 and 1 / 0.
+# wherever an expression is accepted. Like PI and E, they cannot be
+# redefined (test_check.cpp tests the errors), except as the names of
+# fields, which are always written after a dot. In the first versions
+# of the new engine, they were undeclared names, and a script had to
+# write 0 / 0 and 1 / 0.
 # =====================================================================
 
 print("==== nan and inf ====")
@@ -78,23 +79,7 @@ assert(is_nan(fields.f0) and is_nan(fields.untyped) and fields.high == inf and f
 fields.high = nan
 assert(is_nan(fields.high), "assignment to a field")
 
-print("--- 8. A script can use these names for itself ---")
-local function own_variables()
-    var nan = 3
-    var inf = "text"
-    return [nan, inf]
-end
-assert(own_variables() == [3, "text"], "local variables")
-local function own_parameters(nan, inf as Number = 2)
-    return nan + inf
-end
-assert(own_parameters(1) == 3 and own_parameters(1, inf = 5) == 6, "parameters and options")
-local function own_loop()
-    var total = 0
-    for inf in [1, 2, 3] do total += inf end
-    return total
-end
-assert(own_loop() == 6, "loop variable")
+print("--- 8. Names of fields and of arguments ---")
 class SpecialNamesTest
     field nan = 1
     field inf = 2
@@ -102,6 +87,7 @@ end
 var named = SpecialNamesTest()
 named.nan += 10
 assert(named.nan == 11 and named.inf == 2, "fields")
-assert(is_nan(nan) and inf == 1 / 0, "the predefined names are unchanged elsewhere")
+assert(contains(keys(inf = 1), "inf"), "named argument of a call")
+assert(is_nan(nan) and inf == 1 / 0, "the predefined names are unchanged")
 
 print("nan and inf: OK")

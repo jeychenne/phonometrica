@@ -49,7 +49,7 @@ Returns a random number between 0 (included) and 1 (excluded).
 Constants
 ---------
 
-``PI`` is the number π (3.14159...), and ``E`` the base of the natural logarithm (2.71828...).
+``PI`` is the number π (3.14159...), and ``E`` the base of the natural logarithm (2.71828...). These names, and those of the special values below, always designate the same number: a script cannot use them for its own variables, parameters, functions or classes.
 
 
 Special values

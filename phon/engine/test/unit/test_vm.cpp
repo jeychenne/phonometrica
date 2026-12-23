@@ -1280,7 +1280,7 @@ TEST_CASE("vm: a class cannot be based on a builtin class other than Object and 
 	CHECK(cond_scope_error("class X is List\nend", "cannot be based on the builtin class 'List'"));
 	CHECK(cond_scope_error("class X is Regex\nend", "cannot be based on the builtin class 'Regex'"));
 	// Object, Error and user classes remain valid bases.
-	CHECK(run_int("class A is Object\nend\nclass B is A\nend\nclass E is Error\nend\nclass F is E\nend\n"
+	CHECK(run_int("class A is Object\nend\nclass B is A\nend\nclass E1 is Error\nend\nclass F is E1\nend\n"
 	              "var n = 0\nif B() is A then\nn = 1\nend\nn") == 1);
 }
 

@@ -28,7 +28,7 @@ Use ``const`` instead of ``var`` if the name must always designate the same valu
 
     const MAX_FORMANT = 5500
 
-Assigning another value to a constant is an error, and so is passing it to a function that modifies its argument, such as ``append``. On the other hand, the items of a list or of a table that is stored in a constant can still be modified one at a time, as in ``VOWELS[1] = "e"``.
+Assigning another value to a constant is an error, and so is passing it to a function that modifies its argument, such as ``append``. On the other hand, the items of a list or of a table that is stored in a constant can still be modified one at a time, as in ``VOWELS[1] = "e"``. The names of the predefined constants ``PI``, ``E``, ``nan`` and ``inf`` cannot be declared again.
 
 A statement usually fits on one line. It can only continue on the next line inside brackets or parentheses, or after an operator. The body of a :ref:`function <page-functions>` follows the usual rule, even if the function is written inside parentheses.
 

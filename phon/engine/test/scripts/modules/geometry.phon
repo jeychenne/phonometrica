@@ -1,7 +1,7 @@
 # A module exposing a public class, a public function, and a public const, plus a
 # private helper — used to exercise `import ... as`, `for`, `for *`, qualified
 # access, `is`, and type annotations across a module boundary (design §11).
-const PI = 3.14159
+const DIMENSIONS = 2
 
 class Point
     field x as Float

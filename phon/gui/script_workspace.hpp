@@ -62,6 +62,7 @@ struct RenamePlan
 	QString problem;                      // why it cannot be renamed, or empty
 	QVector<ScriptLocation> locations;    // without the aliases
 	bool is_public = false;               // other scripts can use it
+	bool is_field = false;                // a field, which can have the name of a constant
 
 	bool severalFiles() const;
 	bool hasUncertain() const;

@@ -34,6 +34,8 @@
 #include <phon/application/project.hpp>
 #include <phon/application/script.hpp>
 #include <phon/application/settings.hpp>
+#include <phon/engine/object/generic.hpp>
+#include <phon/engine/types/atom.hpp>
 #include <phon/gui/script_editor.hpp>
 #include <phon/gui/script_workspace.hpp>
 #include <phon/utils/file_system.hpp>
@@ -566,6 +568,7 @@ RenamePlan ScriptWorkspace::planRename(const QString &path, long pos)
 		plan.problem = tr("Several classes have a field called \u201C%1\u201D, and the type of this object is not known.").arg(plan.name);
 		return plan;
 	}
+	plan.is_field = name.sort == NameSort::Field;
 	const QString standard = canonical(QFileInfo(QString(Settings::get_std_script("initialize"))).absolutePath());
 	if (!own)
 		for (auto &t : targets)
@@ -603,6 +606,8 @@ QString ScriptWorkspace::rename(const RenamePlan &plan, const QVector<ScriptLoca
 		return tr("A name is made of letters, digits and underscores, and is not a keyword.");
 	if (name == plan.name)
 		return {};
+	if (Value constant; !plan.is_field && find_constant(intern(to), constant))
+		return tr("\u201C%1\u201D is a predefined constant.").arg(name);
 	if (plan.is_public && isBuiltin(to))
 		return tr("\u201C%1\u201D is already the name of a function or a type of Phonometrica.").arg(name);
 

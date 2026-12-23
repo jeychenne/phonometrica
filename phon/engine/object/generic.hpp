@@ -141,8 +141,8 @@ void for_each_generic(void (*fn)(GenericFunction *g, void *ctx), void *ctx);
 
 // Global value constants: bare-name builtin bindings (e.g. `PI`, `E`) that the
 // compiler resolves to a compile-time constant load. Registered once at init_runtime,
-// then read-only during compilation. Shadowable by any local/module binding of the
-// same name. A cell-valued constant is retained by the table (released at shutdown).
+// then read-only during compilation. The compiler refuses any declaration of the same
+// name. A cell-valued constant is retained by the table (released at shutdown).
 void register_constant(Symbol name, Value v);
 bool find_constant(Symbol name, Value &out) noexcept;
 

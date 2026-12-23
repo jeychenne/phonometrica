@@ -42,7 +42,7 @@ lacks the application natives, which these tests do not use.
 | `test_class_ref.phon`             | Value classes (copy-on-write) vs `ref` classes (identity)                       |
 | `test_base_migration.phon`        | The phase-1 base-class contract: 1-based lists/arrays, stateless Regex/Match    |
 | `test_fixed_gaps.phon`            | Pins the engine fixes for the gaps the port found (crashes, Table lib, traces…) |
-| `test_special_values.phon`        | The predefined names `nan` and `inf`, which a script can redefine               |
+| `test_special_values.phon`        | The predefined names `nan` and `inf`, which cannot be redefined                 |
 
 `test_gui_trace.phon` is a manual smoke test (it deliberately ends
 with an uncaught error) and is not part of `run_all.phon`.

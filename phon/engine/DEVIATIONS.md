@@ -1454,7 +1454,8 @@ Everything routes through `register_function` (the typed API) — no hand-writte
     and `E`; cell-valued constants (none yet) would be retained by the table and released at
     `generic_registry_shutdown`. Note: because module-level `var`s hoist chunk-wide, a `var PI`
     anywhere in a chunk shadows the constant for the *whole* chunk (standard hoisting, not
-    constant-specific).
+    constant-specific). **Superseded (2026-12-23)**: the constants can no longer be shadowed, see "Predefined names `nan`
+    and `inf`".
 
 ### Stage 4 (cont.) — stdlib port: list + array (`lib/list.cpp`, `lib/array.cpp`)
 
@@ -3107,9 +3108,11 @@ Tests: `test_array.phon`, `golden/disasm/arrays.phon`.
 1. **`nan` and `inf` are predefined constants of type Float**, like `PI` and `E` (`register_constant` in `lib/math.cpp`). `-inf` is
    the ordinary unary minus. `nan` was a reserved word of the old engine and was dropped from the scanner, so that a script had to
    write `0 / 0`.
-2. **They are not reserved words**: a variable, a parameter, a field or a function can have these names, and then hides the
-   constant in its scope, as for `PI`. A script that already declares such a name is therefore not affected.
-3. A predefined constant that is passed to a `ref` parameter is refused as a value; the message called it an undeclared variable.
+2. **The predefined constants (`PI`, `E`, `nan`, `inf`) cannot be redefined** (`check_not_predefined` in `lower.cpp`): a variable, a
+   parameter, a loop variable, a function, a class or a module with such a name is an error, and so is an assignment, also in the
+   console. This replaces the shadowing described for `PI` and `E` above ("Math constants are bare-name globals"). They are not
+   reserved words of the scanner: a field and a named argument of a call can have these names.
+3. A predefined constant that is passed to a `ref` parameter is refused, as a value is; the message called it an undeclared variable.
 4. The script editor gives them a colour of their own (`SyntaxSpecialNumber`), except after a dot (`phon_lexer.cpp`).
 
 Tests: `test/engine/test_special_values.phon`, `tools/test_script_editor.cpp`, `tools/test_script_completion.cpp`.

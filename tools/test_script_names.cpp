@@ -199,6 +199,7 @@ static void test_workspace(const QString &dir)
 	auto certain = p.locations;
 	certain.removeIf([](const ScriptLocation &l) { return l.uncertain; });
 	check(!w.rename(p, certain, "2x").isEmpty() && !w.rename(p, certain, "while").isEmpty() && !w.rename(p, certain, "a b").isEmpty(), "rename: a valid name");
+	check(!w.rename(p, certain, "nan").isEmpty() && !w.rename(p, certain, "PI").isEmpty(), "rename: not the name of a constant");
 	check(!w.rename(p, certain, "print").isEmpty(), "rename: not the name of a function of the application");
 	check(!w.rename(p, certain, "average").isEmpty(), "rename: not a name that is taken in one of the scripts");
 	check_text(read(main) + read(tools), QString(MAIN) + TOOLS, "rename: nothing has changed until then");
@@ -331,10 +332,10 @@ static void test_hints(const QString &dir)
 	           "mean_of: mean_of takes 1 or 2 arguments, not 3\ntrimm: mean_of has no option called trimm", "hints: functions of a module");
 	check_text(hints(file, "class V\n\tfield a\n\tlocal field b\nend\nclass W is V\n\tfield c\nend\nprint(V(1), V(a = 1), V(b = 1), W(a = 1, c = 2, d = 3), V(l...))\n"),
 	           "V: V has no method init: its fields are given by name\nb: The field b of V is private\nd: W has no field called d", "hints: fields given by name");
-	check_text(hints(file, "class E is Error\n\tfield a\nend\nprint(E(\"x\"), E(message = \"x\", a = 1), E(b = 1))\nclass U is Unknown\nend\nprint(U(1), U(z = 1))\n"
+	check_text(hints(file, "class Oops is Error\n\tfield a\nend\nprint(Oops(\"x\"), Oops(message = \"x\", a = 1), Oops(b = 1))\nclass U is Unknown\nend\nprint(U(1), U(z = 1))\n"
 	                       "class I\n\tmethod init(x)\n\tend\nend\nclass J is I\nend\nprint(I(1), J(1), J(x = 1), J(y = 1))\n"
 	                       "class O\n\tmethod init(o as Table)\n\tend\nend\nprint(O(z = 1))\n"),
-	           "b: E has no field called b\ny: The method init of J has no parameter called y", "hints: class of errors, unknown base class, init");
+	           "b: Oops has no field called b\ny: The method init of J has no parameter called y", "hints: class of errors, unknown base class, init");
 	write(dir + "/hint_segments.phon", "class Segment\n\tfield label\n\tlocal field cache = 1\nend\nclass Token\n\tmethod init(text, size = 1)\n\tend\nend\n");
 	write(dir + "/hint_vowels.phon", "import hint_segments\nclass Vowel is hint_segments.Segment\n\tfield f1\nend\nclass Word is hint_segments.Token\nend\nclass Failure is Error\nend\nclass Lost is missing.Class\nend\n");
 	check_text(hints(file, "import hint_vowels as v\nprint(v.Vowel(label = 1, f1 = 2), v.Vowel(1), v.Vowel(f2 = 1), v.Vowel(cache = 1), v.Word(text = 1, size = 2), v.Word(\"a\"), v.Word(txt = 1))\n"

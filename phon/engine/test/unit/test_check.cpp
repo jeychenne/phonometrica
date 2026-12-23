@@ -184,7 +184,57 @@ TEST_CASE("check: unknown names")
 	// The predefined values are declared, and are not variables.
 	CHECK_EQ(errors(rt, "print(nan, [inf, -inf], PI)"), "");
 	CHECK_EQ(errors(rt, "function chk_ref(ref x)\nend\nchk_ref(nan)"),
-	         "3:8+3 a 'ref' parameter requires a variable, and 'nan' is a predefined value");
+	         "3:8+3 a 'ref' parameter requires a variable, and 'nan' is a predefined constant");
+}
+
+TEST_CASE("check: the predefined constants cannot be redefined")
+{
+	Runtime rt;
+	const std::string message = "' is a predefined constant and cannot be redefined";
+	for (std::string name : {"nan", "inf", "PI", "E"})
+		for (std::string code : {
+		         "var @ = 3\nprint(@)",
+		         "const @ = 3",
+		         "local var @ = 3",
+		         "global var @ = 3",
+		         "if true then\n\tvar @ = 3\nend",
+		         "if var @ = 3 then\nend",
+		         "function chk_f()\n\tvar @ = 3\n\treturn @\nend",
+		         "function chk_f(@)\nend",
+		         "function chk_f(x, @ = 2)\nend",
+		         "function chk_f(@...)\nend",
+		         "var chk = @ -> 1",
+		         "function @(x)\nend",
+		         "local function @(x)\nend",
+		         "function chk_f()\n\tlocal function @(x)\n\tend\nend",
+		         "class @\nend",
+		         "for @ = 1 to 3 do\nend",
+		         "for @ in [1] do\nend",
+		         "for @, x in [1] do\nend",
+		         "var l = [1]\nfor ref @ in l do\nend",
+		         "print([@ for @ in [1]])",
+		         "try\n\tprint(1)\ncatch @\nend"})
+		{
+			for (size_t at; (at = code.find('@')) != std::string::npos;)
+				code.replace(at, 1, name);
+			const std::string found = errors(rt, code);
+			CHECK_MESSAGE(found.find("'" + name + message) != std::string::npos, (code + ": " + found).c_str());
+			CHECK_MESSAGE(found.find(';') == std::string::npos, (code + ": " + found).c_str()); // one error only
+		}
+
+	// Neither can they be assigned, and `var` is not suggested. The console is no exception.
+	CHECK_EQ(errors(rt, "nan = 3\nprint(nan)"), "1:0+3 cannot assign to 'nan', which is a predefined constant");
+	CHECK_EQ(errors(rt, "PI += 1"), "1:0+2 cannot assign to 'PI', which is a predefined constant");
+
+	// Names that are written after a dot, or that belong to a call, are not variables.
+	CHECK_EQ(errors(rt, "class ChkF\n\tfield nan = 1\n\tfield E = 2\nend\nvar c = ChkF()\nc.nan = 3\nprint(c.E, keys(nan = 1))"), "");
+
+	// A refused `global` leaves nothing behind.
+	bool refused = false;
+	try { rt.do_string("global var nan = 3"); }
+	catch (const std::exception &) { refused = true; }
+	CHECK(refused);
+	CHECK(rt.do_string("is_nan(nan)").value().as_bool());
 	auto found = rt.check(String("prnt(1)\nvar count = 1\nprint(cuont, zzzz)\nprint(Lenght([1]))\nfunction f(x as Strng)\nend\n"));
 	REQUIRE(found.size() == 5);
 	CHECK_EQ(found[0].category, "Name error");

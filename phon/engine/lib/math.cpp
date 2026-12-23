@@ -71,8 +71,8 @@ void register_math_lib()
 	});
 
 	// Mathematical constants as bare-name global bindings (`PI`, `E`, `nan`, `inf`):
-	// the compiler inlines them as constant loads, and a local/module binding of the
-	// same name shadows them. `-inf` is an ordinary unary minus.
+	// the compiler inlines them as constant loads, and refuses any declaration of the
+	// same name. `-inf` is an ordinary unary minus.
 	register_constant(intern("PI"), Value::make(3.141592653589793));
 	register_constant(intern("E"), Value::make(2.718281828459045));
 	register_constant(intern("nan"), Value::make(std::numeric_limits<double>::quiet_NaN()));

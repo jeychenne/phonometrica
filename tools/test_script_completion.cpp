@@ -490,8 +490,8 @@ static void test_init()
 	           "init: fields of the base class, one of which has a default value here");
 	check_init("class A\n\tfield a\nend\nclass B is A|\nend\n", ClassInit::Create,
 	           "class A\n\tfield a\nend\nclass B is A\n\tmethod init(a)\n\t\tthis.a = a|\n\tend\nend\n", "init: only the fields of the base class");
-	check_init("class E is Error\n\tfield file as String|\nend\n", ClassInit::Create,
-	           "class E is Error\n\tfield file as String\n\n\tmethod init(message as String, file as String)\n\t\tthis.message = message\n\t\tthis.file = file|\n\tend\nend\n", "init: class of errors");
+	check_init("class Failure is Error\n\tfield file as String|\nend\n", ClassInit::Create,
+	           "class Failure is Error\n\tfield file as String\n\n\tmethod init(message as String, file as String)\n\t\tthis.message = message\n\t\tthis.file = file|\n\tend\nend\n", "init: class of errors");
 	check_init("class V\r\n\tfield é\r\n|end\r\n", ClassInit::Create,
 	           "class V\r\n\tfield é\n\n\tmethod init(é)\n\t\tthis.é = é|\n\tend\r\nend\r\n", "init: end-of-line characters of Windows");
 
@@ -556,7 +556,7 @@ static void test_fields_by_name()
 	const auto h = help(v + "V(la|bel = 1)");
 	check(h.kind == "Field of V" && h.versions.size() == 1 && h.versions[0].description == "The vowel.", "fields by name: help");
 	first(v + "class W is V\n\tfield n = 0\nend\nW(|)", { "f1", "label", "n", "notes", "s" }, "fields by name: base class");
-	first("class E is Error\n\tfield path\nend\nE(|)", { "message", "path" }, "fields by name: class of errors");
+	first("class Failure is Error\n\tfield path\nend\nFailure(|)", { "message", "path" }, "fields by name: class of errors");
 	const std::string c = "class C\n\tfield zz\n\tmethod init(x)\n\tend\nend\nclass D is C\nend\n";
 	check(!names(c + "C(|)", true).contains("zz") && !names(c + "D(|)", true).contains("zz"), "fields by name: not with init");
 	const std::string t = "class T\n\t# - label: the vowel\n\tmethod init(label as String, n, size = 1)\n\tend\n\tmethod init(x as List, others...)\n\tend\nend\nclass U is T\nend\n";

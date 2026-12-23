@@ -31,12 +31,7 @@ assert(PI > 3.1415, "PI lower bound")
 assert(PI < 3.1416, "PI upper bound")
 assert(E > 2.718, "E lower bound")
 assert(cos(PI) == -1.0, "cos(PI)")
-# A local of the same name shadows the constant.
-function shadow_pi()
-	var PI = 3
-	return PI
-end
-assert(shadow_pi() == 3, "a local shadows the constant")
+# No declaration can use their names: see test_check.cpp.
 
 # --- string: non-mutating queries and derivations ---------------------------------
 assert(find("hello world", "world") == 7, "find")

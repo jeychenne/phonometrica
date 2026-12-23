@@ -405,8 +405,24 @@ private:
 			m_ns.constants.erase(d->name.id);
 	}
 
+	static bool is_predefined(Symbol name)
+	{
+		Value v;
+		return find_constant(name, v);
+	}
+
+	// Every declaration of a name goes through here, whatever it declares (fields excepted, which are always written
+	// after a dot): the predefined constants (PI, nan...) have the same value everywhere.
+	void check_not_predefined(Symbol name, Ast *node)
+	{
+		if (is_predefined(name))
+			soft_error(node, "[Name error] '" + std::string(symbol_name(name)) +
+			                     "' is a predefined constant and cannot be redefined");
+	}
+
 	int declare_local(Symbol name, bool is_const, Ast *node)
 	{
+		check_not_predefined(name, node);
 		int r = reg_alloc(node);
 		push_local({name, r, is_const, false});
 		return r;
@@ -1020,7 +1036,7 @@ void Lowerer::expr_to(Ast *node, int dest)
 		case NameKind::None:
 		{
 			// A bare builtin constant (PI, E, …) inlines as a compile-time constant load.
-			// Checked last, so any local/module/import binding of the same name shadows it.
+			// No other binding can have its name (check_not_predefined).
 			Value cv;
 			if (find_constant(v->name, cv))
 			{
@@ -1379,9 +1395,9 @@ void Lowerer::emit_promote_arg(Ast *arg, int r)
 			emit_ABx(Opcode::PROMOTEMODULE, r, static_cast<uint32_t>(nr.index), ln(arg));
 			break;
 		case NameKind::None:
-			if (Value cv; find_constant(v->name, cv)) // PI, nan...: a value, like a literal
+			if (is_predefined(v->name)) // a value, like a literal
 				error(arg, "[Compile error] a 'ref' parameter requires a variable, and '" +
-				           std::string(symbol_name(v->name)) + "' is a predefined value");
+				           std::string(symbol_name(v->name)) + "' is a predefined constant");
 			soft_error(arg, "[Name error] reference to undeclared variable '" +
 			                    std::string(symbol_name(v->name)) + "'", Wanted::Name, v->name);
 			break;
@@ -1878,6 +1894,7 @@ void Lowerer::compile_declaration(Declaration *d)
 {
 	if (fs->is_module)
 	{
+		check_not_predefined(d->name, d);
 		// A `global var/const` binds in the isolate-global namespace when the session
 		// provides one (pass 1 declared it there); otherwise it degrades to a module
 		// binding, which is also where plain declarations go.
@@ -1914,6 +1931,12 @@ void Lowerer::compile_declaration(Declaration *d)
 
 void Lowerer::undeclared_target(Variable *v, bool known)
 {
+	if (is_predefined(v->name))
+	{
+		soft_error(v, "[Name error] cannot assign to '" + std::string(symbol_name(v->name)) +
+		                  "', which is a predefined constant");
+		return;
+	}
 	soft_error(v, "[Name error] cannot assign to '" + std::string(symbol_name(v->name)) +
 	                  "' (assignment never declares — use 'var')",
 	           known ? Wanted::Nothing : Wanted::Name, v->name, true);
@@ -1970,7 +1993,7 @@ void Lowerer::assign_plain(Ast *target, Ast *value)
 			// Interactive leniency (design §11, REPL only): bare assignment to an
 			// unresolved name auto-declares a session binding. Reads of unknown
 			// names still error, and file runs are never lenient.
-			if (nr.kind == NameKind::None && m_env && m_env->interactive)
+			if (nr.kind == NameKind::None && m_env && m_env->interactive && !is_predefined(v->name))
 			{
 				int slot = module_define(v->name);
 				int save = fs->free_reg;
@@ -2710,6 +2733,7 @@ void Lowerer::compile_for_numeric(ForNumeric *s)
 		emit_AsBx(Opcode::LOADI, step, 1, ln(s));
 	// The loop variable is a fresh local at base+3, visible in the body.
 	int var = reg_alloc(s);
+	check_not_predefined(s->var, s);
 	push_local({s->var, var, false, false});
 
 	m_loops.emplace_back();
@@ -2751,11 +2775,13 @@ void Lowerer::compile_for_each(ForEach *s)
 	reg_alloc(s);                       // base+1 cursor
 	reg_alloc(s);                       // base+2 aux
 	int valreg = reg_alloc(s);          // base+3 value
+	check_not_predefined(s->value, s);
 	push_local({s->value, valreg, false, false});
 	bool pair = (s->key != NO_SYMBOL);
 	if (pair)
 	{
 		int keyreg = reg_alloc(s); // base+4 key
+		check_not_predefined(s->key, s);
 		push_local({s->key, keyreg, false, false});
 	}
 	int done = reg_alloc(s); // ITER_NEXT's exhausted flag
@@ -2804,11 +2830,13 @@ void Lowerer::compile_list_comprehension(ListComprehension *c, int dest)
 	reg_alloc(c);                       // base+1 cursor
 	reg_alloc(c);                       // base+2 aux (table keys)
 	int valreg = reg_alloc(c);          // base+3 value
+	check_not_predefined(c->value, c);
 	push_local({c->value, valreg, false, false});
 	bool pair = (c->key != NO_SYMBOL);
 	if (pair)
 	{
 		int keyreg = reg_alloc(c); // base+4 key
+		check_not_predefined(c->key, c);
 		push_local({c->key, keyreg, false, false});
 	}
 	int done = reg_alloc(c); // ITER_NEXT's exhausted flag
@@ -2955,8 +2983,10 @@ void Lowerer::compile_for_each_ref(ForEach *s)
 
 	// The loop's own names are declared only now: `for ref x in x` must resolve its
 	// collection in the enclosing scope.
+	check_not_predefined(s->value, s);
 	push_local({s->value, valreg, false, false, /*is_ref=*/true});
 	if (pair)
+		check_not_predefined(s->key, s);
 		push_local({s->key, keyreg, false, false});
 
 	emit_ABC(Opcode::ITER_INITREF, base, 0, 0, ln(s));
@@ -3762,6 +3792,7 @@ void Lowerer::import_clause(ImportStatement *s, const ImportClause &clause)
 	// Bind the module under its name (or the `as` alias) so `M.x` / `A.x` reaches
 	// M's public vars/consts/classes.
 	Symbol bound = clause.alias != NO_SYMBOL ? clause.alias : clause.module;
+	check_not_predefined(bound, s);
 	m_import_aliases.insert(bound.id, m);
 
 	if (clause.for_all)
@@ -3784,6 +3815,7 @@ void Lowerer::bind_imported_name(Ast *s, LoadedModule *m, Symbol modname, Symbol
 	// M's public binding. A public function is already flat-global, so naming it is a
 	// no-op; a public var/const/class binds bare to M's session-global slot.
 	Symbol local = rename != NO_SYMBOL ? rename : name;
+	check_not_predefined(local, s);
 	auto slot_it = m->ns.name_to_slot.find(name.id);
 	bool is_slot = slot_it != m->ns.name_to_slot.end() && m->ns.exported.contains(name.id);
 	bool is_func = false;
@@ -3914,6 +3946,7 @@ void Lowerer::compile_module(Ast *module_ast, CompiledModule &out)
 	{
 		if (auto *d = s->as<Declaration>())
 		{
+			check_not_predefined(d->name, d); // before the name exists for the whole session
 			// `global` declares in the isolate-global namespace, not the module's —
 			// the name must resolve session-wide, from modules compiled later, and
 			// a module slot here would shadow the global within this module.
@@ -3931,6 +3964,7 @@ void Lowerer::compile_module(Ast *module_ast, CompiledModule &out)
 		}
 		else if (auto *f = s->as<FunctionDefinition>(); f && !f->is_anonymous())
 		{
+			check_not_predefined(f->name, f);
 			// A function that replaces a class of an earlier chunk: the class's binding would hide a generic.
 			if (m_ns.classes.erase(f->name.id))
 			{
@@ -3949,6 +3983,7 @@ void Lowerer::compile_module(Ast *module_ast, CompiledModule &out)
 		}
 		else if (auto *cl = s->as<ClassDeclaration>())
 		{
+			check_not_predefined(cl->name, cl);
 			module_define(cl->name); // the class object lives in a module binding
 			m_ns.classes.insert(cl->name.id);
 			if (cl->modifier == DeclModifier::None) // public class: visible as M.Name
@@ -3965,6 +4000,7 @@ void Lowerer::compile_module(Ast *module_ast, CompiledModule &out)
 				auto *mf = m->as<FunctionDefinition>();
 				if (mf->name == NO_SYMBOL)
 					continue; // its header has a syntax error
+				check_not_predefined(mf->name, mf);
 				m_module_generics.insert(mf->name.id);
 				if (m_env)
 					m_env->public_functions.push_back(mf->name.id);
