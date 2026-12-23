@@ -269,6 +269,11 @@ Open ``fit_bayes.R`` in RStudio, set the working directory to its folder and cli
 folder. Stan is much slower than Phonometrica: depending on the model and on the number of observations, sampling takes from a few
 seconds to several hours. The number of chains, iterations and processor cores can be changed at the top of the script.
 
+Two environment variables help when the script must be run several times. If ``PHON_STAN_CHECK_ONLY`` is set to ``1``, the script stops
+after the verifications that require no compilation: the syntax of the Stan program, then the design and the penalties, which are
+described below. If ``PHON_STAN_CACHE`` is set to the path of a folder, the compiled programs are saved there, and a program that has not
+changed is not compiled again.
+
 Stages of the script
 ~~~~~~~~~~~~~~~~~~~~
 

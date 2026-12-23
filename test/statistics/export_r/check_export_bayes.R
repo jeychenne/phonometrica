@@ -1,29 +1,51 @@
 # =====================================================================
 # check_export_bayes.R -- Stan half of the "Export to R" self-test.
 #
-#     Rscript check_export_bayes.R [out-folder [export ...]]
-#     Rscript check_export_bayes.R out-folder long [export ...]
+#     Rscript check_export_bayes.R [mode] [out-folder [export ...]]
+#     Rscript check_export_bayes.R [mode] out-folder long [export ...]
+#
+# The results of the Stan runs are stored in stan_store/<export>/<model>.json
+# (format and key: header of stan_store.R). An entry holds as long as the
+# program, the data and the sampler settings of the model do not change.
+# Modes:
+#   (none)     compares Phonometrica's estimates with the stored results,
+#              without Stan. A model whose entry is missing or stale is
+#              reported as "not checked", which is not a failure;
+#   --strict   the same, but a model that is not checked is a failure;
+#   --sample   samples the models whose entries are missing or stale, writes
+#              these entries, then compares;
+#   --refresh  samples every model and rewrites its entry, then compares.
+# In every mode, the checks of fit_bayes.R that need no sampling (syntax of the
+# program, design, penalties) run first, with PHON_STAN_CHECK_ONLY=1.
+# Needs jsonlite, and mgcv for the models with smooth terms; rstan and
+# posterior to sample. Without rstan, the syntax check is reported as not run.
 #
 # With export names after the folder, only those exports are checked (and
 # the mutations only if "mutations" is among them, the comparison with the
 # brms references only for the bayes_ref_* exports named, or all of them
-# with "references").
+# with "references"). The name of one mutation (mutation_lkj) selects it alone.
 #
 # With "long", only the long half runs: the bayes_refmix_* exports written
 # by export_bayes_references.phon (the brms references of the Bayesian
-# suite that have random terms; up to thousands of rows, several
-# hours), each checked as in 1. and compared with its reference as
+# suite that have random terms; up to thousands of rows, several hours
+# to sample), each checked as in 1. and compared with its reference as
 # in 4. Without "long", these exports are left out.
 #
-# Run by run_export_r.sh --bayes (after test_export_r.phon has written
-# out/), or by hand on an existing out/ folder. Compiles Stan programs:
-# run it alone, under a memory cap. A program with a random slope takes
+# Run by run_export_r.sh (after test_export_r.phon has written out/), or by
+# hand on an existing out/ folder. The two sampling modes compile Stan programs:
+# run them alone, under a memory cap. A program with a random slope takes
 # 4.8 GB to compile with the default flags of R on Debian and Ubuntu, which
 # include -g, and 3.1 GB without debugging information: this script compiles
 # with "-O2 -g0" unless R_MAKEVARS_USER or ~/.R/Makevars says otherwise.
 #
-# 1. Runs every exported fit_bayes.R as a user would (Rscript fit_bayes.R
-#    in the export folder, chains in sequence) and fails unless it exits
+# Environment variables: PHON_STAN_CACHE, the folder of the compiled programs
+# (default: ~/Temp/phonometrica/stan-cache); PHON_STAN_CORES, the number of
+# chains sampled at once (default: 1); PHON_STAN_STORE, the folder of the
+# entries (default: stan_store/ next to this script); PHON_CHECK_JOBS, the
+# number of exports whose checks without sampling run at once (default: the number of cores, up to 8).
+#
+# 1. Checks every exported fit_bayes.R, run as a user would (Rscript
+#    fit_bayes.R in the export folder), and fails unless it exits
 #    with status 0, the design check of every model passed, at most 0.1% of
 #    the post-warmup transitions diverged (fewer are a warning in the
 #    summary line), at most 1% of them reached the maximum tree depth,
@@ -71,7 +93,9 @@
 #      the smooths of bayes_gam_M_K, as in that file). The penalty check of
 #      these models must have passed too.
 #    The failures listed in KNOWN_GAPS are printed and do not fail the run.
-# 2. Mutations, on copies of exported folders:
+# 2. Mutations, on copies of exported folders. Those that the comparison must
+#    detect have entries of their own in the store, since their program or data
+#    are not those of the original export; the others are never sampled:
 #      - a column of X in data.json shifted by one row: the design check
 #        must fail and fit_bayes.R must exit with a non-zero status;
 #      - the prior SD of a slope divided by 10 on ten observations with
@@ -109,9 +133,11 @@
 #        implicitly: the mutation subtracts it): Stan's posterior must differ
 #        from the reference (4.).
 # 3. The exports without the comparison (bayes_no_comparison,
-#    bayes_re_no_comparison, bayes_rs_no_comparison, bayes_gam_no_comparison): fit_bayes.R must exit with status 0, pass its
-#    design check, print Stan's summary table and write no
-#    bayesian_comparison.csv.
+#    bayes_re_no_comparison, bayes_rs_no_comparison, bayes_gam_no_comparison):
+#    fit_bayes.R must exit with status 0, pass its design check, print Stan's
+#    summary table and write no bayesian_comparison.csv. There is no
+#    posterior to compare: the entry records that a sampling run passed, and its
+#    key includes the text of the script.
 # 4. The independent references: for each bayes_ref_<family> export (the
 #    model M1 of test/statistics/bayesian/reference_<family>.json, fitted
 #    by brms on the raw data with Phonometrica's priors restated), Stan's
@@ -135,11 +161,20 @@
 # =====================================================================
 
 args <- commandArgs(trailingOnly = TRUE)
+modes <- grep("^--", args, value = TRUE)
+if (length(setdiff(modes, c("--strict", "--sample", "--refresh"))) > 0)
+    stop("unknown option ", setdiff(modes, c("--strict", "--sample", "--refresh"))[1])
+strict <- "--strict" %in% modes
+refresh <- "--refresh" %in% modes
+sampling <- refresh || "--sample" %in% modes
+args <- setdiff(args, modes)
 here <- local({
     f <- sub("^--file=", "", grep("^--file=", commandArgs(trailingOnly = FALSE), value = TRUE))
     if (length(f) == 1) dirname(normalizePath(f)) else getwd()
 })
+source(file.path(here, "stan_store.R"))
 out_dir <- normalizePath(if (length(args) >= 1) args[[1]] else file.path(here, "out"))
+store_dir <- Sys.getenv("PHON_STAN_STORE", file.path(here, "stan_store"))
 only <- if (length(args) >= 2) args[-1] else NULL
 long <- "long" %in% only
 only <- setdiff(only, "long")
@@ -148,8 +183,14 @@ selected <- function(name) {
     if (long != grepl("^bayes_refmix_", name)) return(FALSE)
     is.null(only) || name %in% only
 }
-for (p in c("rstan", "posterior", "jsonlite"))
+for (p in c("jsonlite", if (sampling) c("rstan", "posterior")))
     if (!requireNamespace(p, quietly = TRUE)) stop("check_export_bayes.R needs the R package ", p)
+if (sampling) {
+    cache <- path.expand(Sys.getenv("PHON_STAN_CACHE", "~/Temp/phonometrica/stan-cache"))
+    dir.create(cache, recursive = TRUE, showWarnings = FALSE)
+    versions <- list(R = paste(R.version$major, R.version$minor, sep = "."),
+                     rstan = as.character(packageVersion("rstan")), stan = rstan::stan_version())
+}
 
 # Posterior SDs that 8,000 draws cannot check, exempted for one export each
 # (every other summary of these parameters is still checked).
@@ -229,25 +270,126 @@ if (Sys.getenv("R_MAKEVARS_USER") == "" && !file.exists("~/.R/Makevars")) {
     Sys.setenv(R_MAKEVARS_USER = makevars)
 }
 
-# Run fit_bayes.R in `dir` with chains in sequence; returns the exit status
-# and the output, which is also kept in fit_bayes.log.
-run_fit_bayes <- function(dir) {
+failures <- 0L
+fail <- function(tag, msg) {
+    cat(sprintf("FAIL %-28s %s\n", tag, msg))
+    failures <<- failures + 1L
+}
+
+# Run `script` in `dir` with the variables `env`; returns the exit status and the output,
+# which is also kept in the file `log`.
+run_script <- function(dir, env, log, script = "fit_bayes.R") {
     old <- setwd(dir)
     on.exit(setwd(old))
     t0 <- proc.time()[["elapsed"]]
-    unlink("bayesian_comparison.csv")
-    out <- suppressWarnings(system2("Rscript", "fit_bayes.R", stdout = TRUE, stderr = TRUE,
-                                    env = c("PHON_STAN_CORES=1",
-                                            sprintf("PHON_STAN_ITER=%.0f", iterations(basename(dir))))))
+    out <- suppressWarnings(system2("Rscript", script, stdout = TRUE, stderr = TRUE, env = env))
     status <- attr(out, "status")
-    writeLines(out, "fit_bayes.log")
-    list(status = if (is.null(status)) 0L else as.integer(status), out = out,
-         secs = proc.time()[["elapsed"]] - t0,
-         cmp = if (file.exists("bayesian_comparison.csv"))
-                   read.csv("bayesian_comparison.csv", check.names = FALSE, fileEncoding = "UTF-8") else NULL,
-         n_models = if (file.exists("bayesian_estimates.csv"))
-                        length(unique(read.csv("bayesian_estimates.csv", colClasses = "character")$model)) else NA)
+    writeLines(out, log)
+    list(status = if (is.null(status)) 0L else as.integer(status), out = as.character(out),
+         secs = proc.time()[["elapsed"]] - t0)
 }
+
+# The checks without sampling.
+check_only <- function(dir) run_script(dir, "PHON_STAN_CHECK_ONLY=1", "fit_bayes_check.log")
+
+entry_file <- function(tag, id) file.path(store_dir, tag, paste0(id, ".json"))
+n_sampled <- 0L
+
+# Sample the models `ids` of the export in `dir` (all of them, or a copy of the script that
+# leaves the others out) and write their entries. Returns the run.
+sample_models <- function(dir, ids, all_ids, keys, plain) {
+    script <- "fit_bayes.R"
+    if (!setequal(ids, all_ids)) {
+        old <- read_text(file.path(dir, script))
+        run <- "\n# A model that fails is reported, and the next one still runs.\n"
+        new <- sub(run, paste0("\n.models <- .models[c(", paste0("\"", ids, "\"", collapse = ", "), ")]\n", run), old, fixed = TRUE)
+        stopifnot(!identical(old, new))
+        script <- "fit_bayes_subset.R"
+        writeLines(new, file.path(dir, script), useBytes = TRUE)
+        on.exit(unlink(file.path(dir, script)))
+    }
+    csv <- file.path(dir, "bayesian_comparison.csv")
+    unlink(csv)
+    r <- run_script(dir, c(paste0("PHON_STAN_CORES=", Sys.getenv("PHON_STAN_CORES", "1")),
+                           sprintf("PHON_STAN_ITER=%.0f", iterations(basename(dir))), paste0("PHON_STAN_CACHE=", shQuote(cache))),
+                    "fit_bayes.log", script)
+    cmp <- if (file.exists(csv)) read.csv(csv, check.names = FALSE, fileEncoding = "UTF-8")
+    for (id in ids) {
+        tag <- basename(dir)
+        if (plain) {
+            if (length(plain_run_faults(dir, r)) > 0) next
+            entry <- list(export = tag, model = id, key = keys[[id]], date = format(Sys.Date()), versions = versions)
+        } else {
+            if (!id %in% cmp$model) next
+            entry <- entry_from_csv(tag, id, keys[[id]], cmp, versions)
+        }
+        write_entry(entry_file(tag, id), entry)
+        n_sampled <<- n_sampled + 1L
+    }
+    r
+}
+
+# Stan's results for the export in `dir`: the checks without sampling, then the entries of
+# its models, sampled first if the mode asks for it. Returns the status and the output of
+# the checks (of the sampling run if it failed), the comparison table `cmp` of the models with a valid entry
+# (NULL if none), `ids` (every model) and `not_checked` (a reason per model without one).
+# `plain`: an export without the comparison.
+results <- function(dir, checked = check_only(dir), plain = FALSE) {
+    r <- checked
+    tag <- basename(dir)
+    r$ids <- list.files(file.path(dir, "stan"))
+    r$ids <- r$ids[order(as.numeric(sub("^m", "", r$ids)))]
+    r$n_models <- length(r$ids)
+    if (r$status != 0) return(r)
+    settings <- sampler_settings(file.path(dir, "fit_bayes.R"), r$ids, iterations(tag))
+    keys <- lapply(setNames(r$ids, r$ids), function(id) store_key(dir, id, settings[[id]], with_script = plain))
+    est <- if (!plain) read.csv(file.path(dir, "bayesian_estimates.csv"), check.names = FALSE, fileEncoding = "UTF-8",
+                                colClasses = c(rep("character", 3), rep("numeric", 5)))
+    tables <- list()
+    look_up <- function(id) {   # "" if the entry holds; otherwise the reason why it does not
+        entry <- read_entry(entry_file(tag, id))
+        if (is.null(entry)) return("no entry")
+        why <- stale_reason(entry, keys[[id]])
+        if (!nzchar(why) && !plain) {
+            tables[[id]] <<- table_from_entry(entry, est[est$model == id, ])
+            if (is.null(tables[[id]])) why <- "the entry does not have every parameter"
+        }
+        if (nzchar(why)) paste("stale entry:", why) else ""
+    }
+    state <- vapply(r$ids, look_up, "")
+    todo <- if (refresh) r$ids else if (sampling) r$ids[nzchar(state)]
+    if (length(todo) > 0) {
+        s <- sample_models(dir, todo, r$ids, keys, plain)
+        r$sampled <- todo
+        r$secs <- s$secs
+        r$sampling_out <- s$out
+        if (s$status != 0) { r$status <- s$status; r$out <- s$out; return(r) }
+        tables <- list()
+        state <- vapply(r$ids, look_up, "")
+    }
+    r$not_checked <- state[nzchar(state)]
+    r$cmp <- if (length(tables) > 0) do.call(rbind, unname(tables))
+    r
+}
+
+unchecked <- character(0)
+# Report the models without a valid entry; TRUE if there are any.
+report_unchecked <- function(tag, r) {
+    if (length(r$not_checked) == 0) return(FALSE)
+    msg <- paste0("not checked: ", paste0(names(r$not_checked), " (", r$not_checked, ")", collapse = ", "))
+    if (strict) fail(tag, msg) else cat(sprintf("---- %-28s %s\n", tag, msg))
+    unchecked <<- c(unchecked, paste0(tag, "/", names(r$not_checked)))
+    TRUE
+}
+
+# The faults of a sampling run of an export without the comparison.
+plain_run_faults <- function(dir, r) {
+    c(if (r$status != 0) sprintf("exit status %d", r$status),
+      if (sum(grepl("^Design check: passed", r$out)) != 1) "design check not passed",
+      if (file.exists(file.path(dir, "bayesian_comparison.csv"))) "bayesian_comparison.csv written",
+      if (sum(grepl(PLAIN_TABLE, r$out)) != 1) "no table of Stan's summaries in the output")
+}
+PLAIN_TABLE <- "^ *parameter +mean +sd +lower +upper +Rhat +ESS.bulk +ESS.tail"
 
 # The rows of a comparison table outside the tolerances of their family, with
 # the reason; attribute "ratio": the largest |difference| / tolerance of each
@@ -304,6 +446,7 @@ unexpected <- function(tag, cmp, why) {
         g <- gaps[i, ]
         k <- match(key(g), key(failed))
         name <- paste(g$model, g$parameter, g$summary)
+        if (!g$model %in% cmp$model) next   # not checked
         if (!any(cmp$model == g$model & cmp$parameter == g$parameter))
             fail(tag, paste0("KNOWN_GAPS names a parameter that is not in the export: ", name))
         else if (is.na(k))
@@ -324,12 +467,6 @@ show <- function(cmp, why = NULL) {
     print(format(x, digits = 3), row.names = FALSE)
 }
 
-failures <- 0L
-fail <- function(tag, msg) {
-    cat(sprintf("FAIL %-28s %s\n", tag, msg))
-    failures <<- failures + 1L
-}
-
 t_start <- proc.time()[["elapsed"]]
 dirs <- list.dirs(out_dir, recursive = FALSE)
 dirs <- dirs[file.exists(file.path(dirs, "fit_bayes.R")) & file.exists(file.path(dirs, "bayesian_estimates.csv")) &
@@ -339,41 +476,59 @@ if (length(dirs) == 0 && is.null(only))
          if (long) " (the long half needs the exports of export_bayes_references.phon)" else "")
 
 # ── 1. Every export ──────────────────────────────────────────────────
-ran <- list()   # the comparison table of each export run here
-cat("== Stan: run each generated fit_bayes.R and compare\n")
+ran <- list()   # the comparison table of each export
+n_compared <- 0L
+cat(if (sampling) "== Stan: check each generated fit_bayes.R, sample and compare\n" else
+    "== Stan: check each generated fit_bayes.R and compare with the stored results\n")
+plain <- Filter(selected, c("bayes_no_comparison", "bayes_re_no_comparison", "bayes_rs_no_comparison",
+                            "bayes_gam_no_comparison"))   # for 3.
+to_check <- c(dirs, Filter(dir.exists, file.path(out_dir, plain)))
+jobs <- if (.Platform$OS.type == "windows") 1L else
+    as.integer(Sys.getenv("PHON_CHECK_JOBS", as.character(min(8L, parallel::detectCores(), na.rm = TRUE))))
+checks <- setNames(parallel::mclapply(to_check, check_only, mc.cores = jobs, mc.preschedule = FALSE), basename(to_check))
+no_syntax <- sum(vapply(checks, function(r) any(grepl("^Syntax check: not run", r$out)), NA))
+if (no_syntax > 0) cat(sprintf("     syntax check not run for %d export(s): rstan is not installed\n", no_syntax))
 for (dir in dirs) {
     tag <- basename(dir)
-    r <- run_fit_bayes(dir)
+    r <- results(dir, checks[[tag]])
     n_passed <- sum(grepl("^Design check: passed", r$out))
-    if (r$status != 0) { fail(tag, sprintf("fit_bayes.R exited with status %d (see fit_bayes.log)", r$status)); next }
+    if (r$status != 0) {
+        fail(tag, sprintf("fit_bayes.R exited with status %d (see %s): %s", r$status,
+                          if (is.null(r$sampled)) "fit_bayes_check.log" else "fit_bayes.log",
+                          paste(c(grep("check: failed", r$out, value = TRUE), tail(r$out, 1)), collapse = " | ")))
+        next
+    }
     if (n_passed != r$n_models) { fail(tag, sprintf("design check passed for %d of %d models", n_passed, r$n_models)); next }
-    if (is.null(r$cmp)) { fail(tag, "no bayesian_comparison.csv"); next }
+    fam <- model_families(dir, r$ids)
+    if (sum(grepl("^Penalty check: passed", r$out)) != sum(grepl("[+]gam$", fam))) { fail(tag, "penalty check not passed"); next }
+    report_unchecked(tag, r)
+    if (is.null(r$cmp)) next
     cmp <- r$cmp
-    # Models with smooth terms: the penalty check (NA for the others).
-    if (!is.null(cmp$penalty_check) && !all(cmp$penalty_check %in% c("passed", NA))) { fail(tag, "penalty check not passed"); next }
     ran[[tag]] <- cmp
-    fam <- model_families(dir, unique(cmp$model))[cmp$model]
+    n_compared <- n_compared + length(unique(cmp$model))
+    fam <- fam[cmp$model]
     bad <- character(0)
     if (any(cmp$rhat > 1.01)) bad <- c(bad, sprintf("R-hat %.3f", max(cmp$rhat)))
-    n_trans <- as.numeric(Sys.getenv("PHON_STAN_CHAINS", "4")) * iterations(tag)
+    n_trans <- max(cmp$n_trans)
     n_div <- max(cmp$divergences)
-    if (n_div > MAX_DIVERGENT * n_trans) bad <- c(bad, sprintf("%d of %.0f transitions divergent", n_div, n_trans))
+    if (n_div > MAX_DIVERGENT * n_trans) bad <- c(bad, sprintf("%.0f of %.0f transitions divergent", n_div, n_trans))
     if (any(cmp$max_treedepth > 0.01 * n_trans))
-        bad <- c(bad, sprintf("%d of %.0f transitions at the maximum tree depth", max(cmp$max_treedepth), n_trans))
+        bad <- c(bad, sprintf("%.0f of %.0f transitions at the maximum tree depth", max(cmp$max_treedepth), n_trans))
     why <- outside(cmp, fam, skip_sd = cmp$parameter %in% EXEMPT_SD[[tag]], override = SUITE_OVERRIDE[[tag]], tag = tag)
-    if (any(grepl("[+]gam$", fam) & is.na(cmp$penalty_check))) { fail(tag, "a model with smooth terms has no penalty check"); next }
     tol_kind <- paste(unique(ifelse(fam == "gaussian", "Monte Carlo", paste0("suite (", fam, ")"))), collapse = ", ")
     new <- unexpected(tag, cmp, why)
     if (length(new) > 0)
         bad <- c(bad, paste0("outside the tolerance (", tol_kind, "): ", paste(new, collapse = ", ")))
     i <- which.max(ifelse(is.na(cmp$d), -1, abs(cmp$d)))
-    stats <- sprintf(paste0("%d model(s), %d parameters, divergences %d, tree depth hits %d, min ESS %.0f, ",
-                            "max |d| = %.3f (u = %.3f), max |r - 1| = %.3f, max diff/tol = %.2f, tolerance: %s, %.0f s"),
-                     r$n_models, nrow(cmp), max(cmp$divergences), max(cmp$max_treedepth),
+    stats <- sprintf(paste0("%d model(s), %d parameters, divergences %.0f, tree depth hits %.0f, min ESS %.0f, ",
+                            "max |d| = %.3f (u = %.3f), max |r - 1| = %.3f, max diff/tol = %.2f, tolerance: %s, %s"),
+                     length(unique(cmp$model)), nrow(cmp), max(cmp$divergences), max(cmp$max_treedepth),
                      min(cmp$ess_bulk, cmp$ess_tail), abs(cmp$d[i]), cmp$u[i], max(abs(cmp$r - 1), na.rm = TRUE),
-                     max(attr(why, "ratio")), tol_kind, r$secs)
+                     max(attr(why, "ratio")), tol_kind,
+                     if (is.null(r$sampled)) "stored results" else
+                         sprintf("%s sampled in %.0f s", paste(r$sampled, collapse = ", "), r$secs))
     if (n_div > 0 && n_div <= MAX_DIVERGENT * n_trans)
-        stats <- paste0(stats, sprintf("; warning: %d of %.0f transitions divergent", n_div, n_trans))
+        stats <- paste0(stats, sprintf("; warning: %.0f of %.0f transitions divergent", n_div, n_trans))
     if (length(bad) > 0) {
         fail(tag, paste(c(bad, stats), collapse = "; "))
         show(cmp, why)
@@ -420,7 +575,7 @@ mutate <- function(from, to, edit = identity, edit_script = NULL, edit_model = N
     unlink(dst, recursive = TRUE)
     dir.create(dst)
     file.copy(list.files(src, full.names = TRUE), dst, recursive = TRUE)
-    unlink(file.path(dst, c("fit_bayes.log", "bayesian_comparison.csv")))
+    unlink(file.path(dst, c("fit_bayes.log", "fit_bayes_check.log", "bayesian_comparison.csv")))
     if (!is.null(edit_script)) {
         f <- file.path(dst, "fit_bayes.R")
         old <- paste(readLines(f, encoding = "UTF-8", warn = FALSE), collapse = "\n")
@@ -443,116 +598,102 @@ mutate <- function(from, to, edit = identity, edit_script = NULL, edit_model = N
     dst
 }
 
-if (!long && selected("mutations")) {
-cat("\n== Mutations\n")
-if (dir.exists(file.path(out_dir, "bayes_default"))) {
-    # Column 3 of X (the indicator of f[c]) shifted down by one row.
-    dst <- mutate("bayes_default", "mutation_shifted_column", function(j) {
-        col <- vapply(j$X, function(row) row[[3]], numeric(1))
-        col <- c(col[length(col)], col[-length(col)])
-        for (i in seq_along(j$X)) j$X[[i]][[3]] <- col[i]
-        j
-    })
-    r <- run_fit_bayes(dst)
-    line <- grep("^Design check:", r$out, value = TRUE)
-    if (r$status != 0 && length(line) == 1 && grepl("^Design check: failed", line))
-        cat(sprintf("ok   %-28s %s; exit status %d\n", "mutation_shifted_column", line, r$status))
+# A mutation that the design check or the penalty check must fail: `pattern` describes the
+# last line of the checks, in the `n` models of the export. Nothing is sampled.
+in_check <- function(from, tag, pattern, ..., n = 1) {
+    if (!wanted_mutation(tag, from)) return(invisible())
+    r <- check_only(mutate(from, tag, ...))
+    line <- grep("^(Design|Penalty) check:", r$out, value = TRUE)
+    last <- line[grepl("failed", line)]
+    if (r$status != 0 && length(last) == n && all(grepl(pattern, last)) && identical(tail(line, 1), tail(last, 1)))
+        cat(sprintf("ok   %-28s %s; exit status %d\n", tag, last[1], r$status))
     else
-        fail("mutation_shifted_column", sprintf("expected a failed design check and a non-zero status, got: %s (status %d)",
-                                                paste(line, collapse = " | "), r$status))
-} else fail("mutation_shifted_column", "no bayes_default export")
+        fail(tag, sprintf("expected \"%s\" and a non-zero status, got: %s (status %d)", pattern,
+                          paste(line, collapse = " | "), r$status))
+}
 
-if (dir.exists(file.path(out_dir, "bayes_small"))) {
+# A mutation that passes the design check and must fail the tolerances of the comparison.
+# `family`: the family of the models, as given by model_families().
+in_comparison <- function(from, tag, family, what, ...) {
+    if (!wanted_mutation(tag, from)) return(invisible())
+    r <- results(mutate(from, tag, ...))
+    if (r$status == 0 && report_unchecked(tag, r)) return(invisible())
+    passed <- sum(grepl("^Design check: passed", r$out)) == r$n_models
+    why <- if (!is.null(r$cmp)) outside(r$cmp, rep(family, nrow(r$cmp))) else character(0)
+    if (r$status == 0 && passed && any(nzchar(why)))
+        cat(sprintf("ok   %-28s design check passed; outside the tolerance: %s\n", tag,
+                    paste0(if (r$n_models > 1) paste0(r$cmp$model[nzchar(why)], " "), r$cmp$parameter[nzchar(why)],
+                           " (", why[nzchar(why)], ")", collapse = ", ")))
+    else fail(tag, paste(what, "was not detected by the comparison"))
+    if (!is.null(r$cmp)) show(r$cmp, why)
+}
+
+# A mutation that must differ from the reference, with the two checks not run, as without mgcv.
+no_mgcv <- function(x) sub("\n.has_mgcv <- [^\n]*", "\n.has_mgcv <- FALSE", x)
+in_reference <- function(from, tag, what, ...) {
+    if (!wanted_mutation(tag, from)) return(invisible())
+    r <- results(mutate(from, tag, edit_script = no_mgcv, ...))
+    not_run <- sum(grepl("^(Design|Penalty) check: not run .*mgcv, which is not installed", r$out))
+    if (r$status == 0 && not_run == 2 && report_unchecked(tag, r)) return(invisible())
+    x <- if (!is.null(r$cmp)) against_gam_reference(r$cmp, from)
+    if (r$status == 0 && not_run == 2 && is.data.frame(x) && any(x$`diff/tol` > 1)) {
+        bad <- x[order(-x$`diff/tol`), ][seq_len(min(4, sum(x$`diff/tol` > 1))), ]
+        cat(sprintf("ok   %-28s checks not run; %d of %d parameters differ from the reference: %s\n", tag,
+                    sum(x$`diff/tol` > 1), nrow(x),
+                    paste(sprintf("%s (d %.2f, r %.2f, diff/tol %.1f)", bad$parameter, bad$d.ref, bad$r.ref,
+                                  bad$`diff/tol`), collapse = ", ")))
+    } else fail(tag, sprintf("%s was not detected by the reference (status %d, %d of 2 checks not run)", what,
+                             r$status, not_run))
+}
+
+# "mutations" selects them all, the name of a mutation selects it alone.
+wanted_mutation <- function(tag, from) {
+    if (!is.null(only) && !any(c("mutations", tag) %in% only)) return(FALSE)
+    if (dir.exists(file.path(out_dir, from))) return(TRUE)
+    fail(tag, sprintf("no %s export", from))
+    FALSE
+}
+# Column `k` of X shifted down by one row.
+shift_column <- function(k) function(j) {
+    col <- vapply(j$X, function(row) row[[k]], numeric(1))
+    col <- c(col[length(col)], col[-length(col)])
+    for (i in seq_along(j$X)) j$X[[i]][[k]] <- col[i]
+    j
+}
+
+if (!long && (is.null(only) || any(grepl("^mutation", only)))) {
+    cat("\n== Mutations\n")
+    # The indicator of f[c].
+    in_check("bayes_default", "mutation_shifted_column", "^Design check: failed", shift_column(3))
     # The prior SD of x (row 2 of C) divided by 10.
-    dst <- mutate("bayes_small", "mutation_prior_sd", function(j) {
+    in_comparison("bayes_small", "mutation_prior_sd", "gaussian", "the changed prior SD", function(j) {
         j$prior_sd[[2]] <- j$prior_sd[[2]] / 10
         j
     })
-    r <- run_fit_bayes(dst)
-    passed <- any(grepl("^Design check: passed", r$out))
-    why <- if (!is.null(r$cmp)) outside(r$cmp, rep("gaussian", nrow(r$cmp))) else character(0)
-    if (r$status == 0 && passed && any(nzchar(why))) {
-        cat(sprintf("ok   %-28s design check passed; outside Monte Carlo error: %s\n", "mutation_prior_sd",
-                    paste0(r$cmp$parameter[nzchar(why)], " (", why[nzchar(why)], ")", collapse = ", ")))
-        show(r$cmp)
-    } else {
-        fail("mutation_prior_sd", "the changed prior SD was not detected by the comparison")
-        if (!is.null(r$cmp)) show(r$cmp)
-    }
-} else fail("mutation_prior_sd", "no bayes_small export")
-
-if (dir.exists(file.path(out_dir, "bayes_binomial_text"))) {
     # The binary response reversed: 1 - y.
-    dst <- mutate("bayes_binomial_text", "mutation_reversed_response", function(j) {
+    in_check("bayes_binomial_text", "mutation_reversed_response", "^Design check: failed", function(j) {
         j$y <- lapply(j$y, function(v) 1L - as.integer(v))
         j
     })
-    r <- run_fit_bayes(dst)
-    line <- grep("^Design check:", r$out, value = TRUE)
-    if (r$status != 0 && length(line) == 1 && grepl("^Design check: failed", line))
-        cat(sprintf("ok   %-28s %s; exit status %d\n", "mutation_reversed_response", line, r$status))
-    else
-        fail("mutation_reversed_response", sprintf("expected a failed design check and a non-zero status, got: %s (status %d)",
-                                                   paste(line, collapse = " | "), r$status))
-} else fail("mutation_reversed_response", "no bayes_binomial_text export")
-
-if (dir.exists(file.path(out_dir, "bayes_negbin"))) {
     # The prior of theta changed from Gamma(1, 0.01) to Gamma(50, 50), which
     # holds theta near 1 (its posterior mean is near 2.8 under the default).
-    dst <- mutate("bayes_negbin", "mutation_dispersion_prior", function(j) {
+    in_comparison("bayes_negbin", "mutation_dispersion_prior", "negbin", "the changed prior of theta", function(j) {
         j$nb_theta_shape <- 50
         j$nb_theta_rate <- 50
         j
     })
-    r <- run_fit_bayes(dst)
-    passed <- any(grepl("^Design check: passed", r$out))
-    why <- if (!is.null(r$cmp)) outside(r$cmp, rep("negbin", nrow(r$cmp))) else character(0)
-    if (r$status == 0 && passed && any(nzchar(why))) {
-        cat(sprintf("ok   %-28s design check passed; outside the tolerance: %s\n", "mutation_dispersion_prior",
-                    paste0(r$cmp$parameter[nzchar(why)], " (", why[nzchar(why)], ")", collapse = ", ")))
-        show(r$cmp, why)
-    } else {
-        fail("mutation_dispersion_prior", "the changed prior of theta was not detected by the comparison")
-        if (!is.null(r$cmp)) show(r$cmp, why)
-    }
-} else fail("mutation_dispersion_prior", "no bayes_negbin export")
-
-if (dir.exists(file.path(out_dir, "bayes_re_crossed"))) {
     # Observation 1 moved to the next level of its first random term.
-    dst <- mutate("bayes_re_crossed", "mutation_moved_observation", function(j) {
+    in_check("bayes_re_crossed", "mutation_moved_observation", "^Design check: failed", function(j) {
         j$idx_1[[1]] <- as.integer(j$idx_1[[1]]) %% as.integer(j$J_1) + 1L
         j
     })
-    r <- run_fit_bayes(dst)
-    line <- grep("^Design check:", r$out, value = TRUE)
-    if (r$status != 0 && length(line) == 1 && grepl("^Design check: failed", line))
-        cat(sprintf("ok   %-28s %s; exit status %d\n", "mutation_moved_observation", line, r$status))
-    else
-        fail("mutation_moved_observation", sprintf("expected a failed design check and a non-zero status, got: %s (status %d)",
-                                                   paste(line, collapse = " | "), r$status))
-} else fail("mutation_moved_observation", "no bayes_re_crossed export")
-
-if (dir.exists(file.path(out_dir, "bayes_re_gaussian"))) {
     # The rate of the PC prior of sd(Intercept|g) multiplied by 100: the prior
     # then holds the SD of the 6 speakers near 0.
-    dst <- mutate("bayes_re_gaussian", "mutation_sd_prior", function(j) {
+    in_comparison("bayes_re_gaussian", "mutation_sd_prior", "gaussian+re",
+                  "the changed prior of the SD of the random intercept", function(j) {
         j$sd_1_rate <- list(100 * as.numeric(j$sd_1_rate[[1]]))
         j
     })
-    r <- run_fit_bayes(dst)
-    passed <- any(grepl("^Design check: passed", r$out))
-    why <- if (!is.null(r$cmp)) outside(r$cmp, rep("gaussian+re", nrow(r$cmp))) else character(0)
-    if (r$status == 0 && passed && any(nzchar(why))) {
-        cat(sprintf("ok   %-28s design check passed; outside the tolerance: %s\n", "mutation_sd_prior",
-                    paste0(r$cmp$parameter[nzchar(why)], " (", why[nzchar(why)], ")", collapse = ", ")))
-        show(r$cmp, why)
-    } else {
-        fail("mutation_sd_prior", "the changed prior of the SD of the random intercept was not detected by the comparison")
-        if (!is.null(r$cmp)) show(r$cmp, why)
-    }
-} else fail("mutation_sd_prior", "no bayes_re_gaussian export")
-
-if (dir.exists(file.path(out_dir, "bayes_rs_few"))) {
     # T_1 replaced by the identity: the priors then act on the covariance of
     # the effects as written, at year 0.
     identity_T <- function(j) {
@@ -560,77 +701,26 @@ if (dir.exists(file.path(out_dir, "bayes_rs_few"))) {
         j$T_1 <- lapply(seq_along(j$T_1), function(a) lapply(seq_along(j$T_1), function(b) as.integer(a == b)))
         j
     }
-    dst <- mutate("bayes_rs_few", "mutation_identity_T", identity_T)
-    r <- run_fit_bayes(dst)
-    line <- grep("^Design check:", r$out, value = TRUE)
-    if (r$status != 0 && length(line) == 2 && all(grepl("^Design check: failed .*T_1\\[1, 2\\]", line)))
-        cat(sprintf("ok   %-28s %s; exit status %d\n", "mutation_identity_T", line[1], r$status))
-    else
-        fail("mutation_identity_T", sprintf("expected a failed design check and a non-zero status, got: %s (status %d)",
-                                            paste(line, collapse = " | "), r$status))
-
-    # Each of these must pass the design check and fail the comparison.
-    in_comparison <- function(tag, edit, edit_script = NULL, what) {
-        r <- run_fit_bayes(mutate("bayes_rs_few", tag, edit, edit_script))
-        passed <- any(grepl("^Design check: passed", r$out))
-        why <- if (!is.null(r$cmp)) outside(r$cmp, rep("gaussian+re", nrow(r$cmp))) else character(0)
-        if (r$status == 0 && passed && any(nzchar(why))) {
-            cat(sprintf("ok   %-28s design check passed; outside the tolerance: %s\n", tag,
-                        paste0(r$cmp$model[nzchar(why)], " ", r$cmp$parameter[nzchar(why)], " (", why[nzchar(why)], ")",
-                               collapse = ", ")))
-        } else {
-            fail(tag, paste(what, "was not detected by the comparison"))
-        }
-        if (!is.null(r$cmp)) show(r$cmp, why)
-    }
-    in_comparison("mutation_identity_T_unchecked", identity_T, what = "the identity matrix T",
+    in_check("bayes_rs_few", "mutation_identity_T", "^Design check: failed .*T_1\\[1, 2\\]", identity_T, n = 2)
+    in_comparison("bayes_rs_few", "mutation_identity_T_unchecked", "gaussian+re", "the identity matrix T", identity_T,
                   edit_script = function(x) gsub("numeric = list\\(character\\(0\\), c\\(\"[a-z]+\"\\)\\),", "", x))
-    in_comparison("mutation_lkj", function(j) { j$lkj_eta <- 100; j }, what = "the changed LKJ prior")
-} else fail("mutation_identity_T", "no bayes_rs_few export")
+    in_comparison("bayes_rs_few", "mutation_lkj", "gaussian+re", "the changed LKJ prior",
+                  function(j) { j$lkj_eta <- 100; j })
 
-if (all(dir.exists(file.path(out_dir, c("bayes_gam_M_BIN", "bayes_gam_M_TE"))))) {
-    # Caught by a check: the model is not sampled.
-    in_check <- function(tag, pattern, ...) {
-        r <- run_fit_bayes(mutate("bayes_gam_M_BIN", tag, ...))
-        line <- grep("^(Design|Penalty) check:", r$out, value = TRUE)
-        if (r$status != 0 && is.null(r$cmp) && length(line) >= 1 && grepl(pattern, line[length(line)]))
-            cat(sprintf("ok   %-28s %s; exit status %d\n", tag, line[length(line)], r$status))
-        else
-            fail(tag, sprintf("expected \"%s\" and a non-zero status, got: %s (status %d)", pattern,
-                              paste(line, collapse = " | "), r$status))
-    }
-    in_check("mutation_smooth_column", "^Design check: failed .*coefficient s\\(duration\\)[.]2", function(j) {
-        col <- vapply(j$X, function(row) row[[5]], numeric(1))
-        col <- c(col[length(col)], col[-length(col)])
-        for (i in seq_along(j$X)) j$X[[i]][[5]] <- col[i]
-        j
-    })
+    # Models with smooth terms.
+    in_check("bayes_gam_M_BIN", "mutation_smooth_column", "^Design check: failed .*coefficient s\\(duration\\)[.]2",
+             shift_column(5))
     # The knots of mgcv are at quantiles of the predictor, as Phonometrica's: here, equally spaced.
-    in_check("mutation_knots", "^Design check: failed .*coefficient s\\(duration\\)", edit_script = function(x)
+    in_check("bayes_gam_M_BIN", "mutation_knots", "^Design check: failed .*coefficient s\\(duration\\)",
+             edit_script = function(x)
         sub("data = d1, fit = FALSE", paste("data = d1, fit = FALSE, knots = list(duration =",
                                             "seq(min(d1$duration), max(d1$duration), length.out = 8))"), x, fixed = TRUE))
-    in_check("mutation_penalty", "^Penalty check: failed .*S_1\\[(2, 3|3, 2)\\]", function(j) {
+    in_check("bayes_gam_M_BIN", "mutation_penalty", "^Penalty check: failed .*S_1\\[(2, 3|3, 2)\\]", function(j) {
         j$S_1[[2]][[3]] <- j$S_1[[3]][[2]] <- 1.01 * j$S_1[[2]][[3]]
         j
     })
     times_3 <- function(j) { j$c_1 <- list(3 * j$c_1[[1]]); j }
-    in_check("mutation_reference_sd", "^Penalty check: failed .*c_1\\[1\\]", times_3)
-
-    # Not caught by the checks, which do not run without mgcv: the posterior must differ from the reference.
-    no_mgcv <- function(x) sub("\n.has_mgcv <- [^\n]*", "\n.has_mgcv <- FALSE", x)
-    in_reference <- function(from, tag, what, ...) {
-        r <- run_fit_bayes(mutate(from, tag, edit_script = no_mgcv, ...))
-        not_run <- sum(grepl("^(Design|Penalty) check: not run .*mgcv, which is not installed", r$out))
-        x <- if (!is.null(r$cmp)) against_gam_reference(r$cmp, from)
-        if (r$status == 0 && not_run == 2 && is.data.frame(x) && any(x$`diff/tol` > 1)) {
-            bad <- x[order(-x$`diff/tol`), ][seq_len(min(4, sum(x$`diff/tol` > 1))), ]
-            cat(sprintf("ok   %-28s checks not run; %d of %d parameters differ from the reference: %s\n", tag,
-                        sum(x$`diff/tol` > 1), nrow(x),
-                        paste(sprintf("%s (d %.2f, r %.2f, diff/tol %.1f)", bad$parameter, bad$d.ref, bad$r.ref,
-                                      bad$`diff/tol`), collapse = ", ")))
-        } else fail(tag, sprintf("%s was not detected by the reference (status %d, %d of 2 checks not run)", what,
-                                 r$status, not_run))
-    }
+    in_check("bayes_gam_M_BIN", "mutation_reference_sd", "^Penalty check: failed .*c_1\\[1\\]", times_3)
     in_reference("bayes_gam_M_BIN", "mutation_reference_sd_unchecked", "the changed reference SD", edit = times_3)
     in_reference("bayes_gam_M_TE", "mutation_swapped_penalties", "the swap of the penalties", edit = function(j) {
         S <- j$S_1_1
@@ -641,30 +731,28 @@ if (all(dir.exists(file.path(out_dir, c("bayes_gam_M_BIN", "bayes_gam_M_TE")))))
     in_reference("bayes_gam_M_TE", "mutation_no_determinant", "the missing log-determinant", edit_model = function(x)
         sub("\n  z_1 ~ std_normal();", paste0("\n  z_1 ~ std_normal();\n  target += -0.5 * log_determinant_spd(A_1_1 / ",
                                                 "square(tau_1[1]) + A_1_2 / square(tau_1[2]));"), x, fixed = TRUE))
-} else fail("mutation_smooth_column", "no bayes_gam_M_BIN or bayes_gam_M_TE export")
 }
 
 # ── 3. Without the comparison ────────────────────────────────────────
-for (tag in c("bayes_no_comparison", "bayes_re_no_comparison", "bayes_rs_no_comparison", "bayes_gam_no_comparison")) {
-    if (!selected(tag)) next
-    cat("\n== Export without the comparison\n")
+if (length(plain) > 0) cat("\n== Exports without the comparison\n")
+for (tag in plain) {
     dir <- file.path(out_dir, tag)
-    if (!dir.exists(dir)) {
-        fail(tag, "no such export")
-    } else {
-        r <- run_fit_bayes(dir)
-        line <- grep("^Design check:", r$out, value = TRUE)
-        table_head <- grep("^ *parameter +mean +sd +lower +upper +Rhat +ESS.bulk +ESS.tail", r$out)
-        bad <- character(0)
-        if (r$status != 0) bad <- c(bad, sprintf("exit status %d", r$status))
-        if (length(line) != 1 || !grepl("^Design check: passed", line)) bad <- c(bad, "design check not passed")
-        if (file.exists(file.path(dir, "bayesian_comparison.csv"))) bad <- c(bad, "bayesian_comparison.csv written")
-        if (length(table_head) != 1) bad <- c(bad, "no table of Stan's summaries in the output")
-        if (length(bad) > 0) fail(tag, paste(bad, collapse = "; "))
-        else {
-            cat(sprintf("ok   %-28s %s; no bayesian_comparison.csv; %.0f s\n", tag, line, r$secs))
-            cat(r$out[table_head:(table_head + 6)], sep = "\n")
-        }
+    if (!dir.exists(dir)) { fail(tag, "no such export"); next }
+    unlink(file.path(dir, "bayesian_comparison.csv"))
+    r <- results(dir, checks[[tag]], plain = TRUE)
+    line <- grep("^Design check:", r$out, value = TRUE)
+    bad <- if (!is.null(r$sampled)) plain_run_faults(dir, list(status = r$status, out = r$sampling_out)) else
+        c(if (r$status != 0) sprintf("exit status %d", r$status),
+          if (length(line) != 1 || !grepl("^Design check: passed", line)) "design check not passed",
+          if (file.exists(file.path(dir, "bayesian_comparison.csv"))) "bayesian_comparison.csv written")
+    if (length(bad) > 0) { fail(tag, paste(bad, collapse = "; ")); next }
+    if (report_unchecked(tag, r)) next
+    n_compared <- n_compared + 1L
+    cat(sprintf("ok   %-28s %s; %s\n", tag, line, if (is.null(r$sampled)) "stored run passed" else
+        sprintf("sampled in %.0f s, no bayesian_comparison.csv", r$secs)))
+    if (!is.null(r$sampled)) {
+        k <- grep(PLAIN_TABLE, r$sampling_out)
+        cat(r$sampling_out[k:(k + 6)], sep = "\n")
     }
 }
 
@@ -680,14 +768,24 @@ if (long) {
         if (length(m) == 3) REFS[[tag]] <- m[2:3]
     }
 }
+# The comparison table of an export: that of 1., or the stored results of an export that was
+# not selected (with "references"). NULL without a valid entry, which is reported.
+stored_table <- function(tag, name) {
+    if (file.path(out_dir, tag) %in% dirs) return(ran[[tag]])   # already reported in 1.
+    dir <- file.path(out_dir, tag)
+    if (!dir.exists(dir)) { fail(name, paste("no export", tag)); return(NULL) }
+    r <- results(dir)
+    if (r$status != 0) { fail(name, sprintf("fit_bayes.R of %s exited with status %d", tag, r$status)); return(NULL) }
+    report_unchecked(tag, r)
+    ran[[tag]] <<- r$cmp
+    r$cmp
+}
 todo <- REFS[vapply(names(REFS), function(t) long || is.null(only) || t %in% only || "references" %in% only, logical(1))]
 if (length(todo) > 0) cat("\n== Stan's posterior of the exported programs against the brms references\n")
 for (tag in names(todo)) {
     fam <- paste(todo[[tag]], collapse = " ")
-    cmp <- ran[[tag]]
-    csv <- file.path(out_dir, tag, "bayesian_comparison.csv")
-    if (is.null(cmp) && file.exists(csv)) cmp <- read.csv(csv, check.names = FALSE, fileEncoding = "UTF-8")
-    if (is.null(cmp)) { fail(paste0("reference_", fam), paste("no comparison table for", tag)); next }
+    cmp <- stored_table(tag, paste0("reference_", fam))
+    if (is.null(cmp)) next
     ref <- jsonlite::fromJSON(file.path(ref_dir, paste0("reference_", todo[[tag]][1], ".json")),
                               simplifyVector = TRUE)$models[[todo[[tag]][2]]]
     rn <- c(ref$fixef$names, ref$hyper$names)
@@ -724,18 +822,13 @@ for (tag in names(todo)) {
 }
 
 # The references of the models with smooth terms.
-from_run <- function(tag) {
-    csv <- file.path(out_dir, tag, "bayesian_comparison.csv")
-    if (!is.null(ran[[tag]])) ran[[tag]]
-    else if (file.exists(csv)) read.csv(csv, check.names = FALSE, fileEncoding = "UTF-8")
-}
 wanted <- function(tag) !long && (is.null(only) || tag %in% only || "references" %in% only)
 gam_todo <- Filter(wanted, names(GAM_REFS))
 if (length(gam_todo) > 0) cat("\n== Stan's posterior of the exported programs against the references with smooth terms\n")
 for (tag in gam_todo) {
     name <- paste("reference_", paste(GAM_REFS[[tag]], collapse = " "), sep = "")
-    cmp <- from_run(tag)
-    if (is.null(cmp)) { fail(name, paste("no comparison table for", tag)); next }
+    cmp <- stored_table(tag, name)
+    if (is.null(cmp)) next
     x <- against_gam_reference(cmp, tag)
     if (!is.data.frame(x)) { fail(name, x); next }
     k <- which.max(abs(x$d.ref))
@@ -751,11 +844,11 @@ for (tag in gam_todo) {
 }
 tag <- "bayes_gam_student_nu"
 if (wanted(tag)) {
-    cmp <- from_run(tag)
+    cmp <- stored_table(tag, "reference_student_gam_nu")
     ref <- jsonlite::fromJSON(file.path(ref_dir, "reference_student_gam_nu.json"), simplifyVector = TRUE)$models
-    if (is.null(cmp)) fail("reference_student_gam_nu", paste("no comparison table for", tag))
-    else for (k in seq_along(ref)) {   # the models are in the order of the reference
+    for (k in seq_along(ref)) {   # the models are in the order of the reference
         x <- cmp[cmp$model == paste0("m", k), ]
+        if (is.null(cmp) || nrow(x) == 0) next   # not checked
         nu <- x[x$parameter == "nu(student)", ]; sigma <- x[x$parameter == "sigma(student)", ]
         lim <- function(row, mcse) 2 * (TOL_MC * row[[mcse]] + TOL_FLOOR * row$stan_sd)
         r <- ref[[k]]
@@ -771,5 +864,15 @@ if (wanted(tag)) {
     }
 }
 
-cat(sprintf("\nStan export check: %d failure(s), %.0f s\n", failures, proc.time()[["elapsed"]] - t_start))
+# Entries that no export uses any more, in a complete run.
+if (is.null(only)) {
+    stored <- list.files(store_dir, pattern = "[.]json$", recursive = TRUE)
+    stored <- stored[grepl("^bayes_refmix_", stored) == long]
+    orphans <- stored[!file.exists(file.path(out_dir, dirname(stored), "stan", sub("[.]json$", "", basename(stored))))]
+    if (length(orphans) > 0) cat(sprintf("\nEntries without an export (to delete): %s\n", paste(orphans, collapse = ", ")))
+}
+unchecked <- unique(unchecked)
+cat(sprintf("\nStan export check: %d failure(s); %d model(s) compared, %d not checked, %d sampled; %.0f s\n", failures,
+            n_compared, length(unchecked), n_sampled, proc.time()[["elapsed"]] - t_start))
+if (length(unchecked) > 0) cat("Models not checked: run check_export_bayes.R --sample to sample them with Stan.\n")
 quit(save = "no", status = if (failures > 0) 1L else 0L)

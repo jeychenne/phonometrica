@@ -158,6 +158,20 @@ PHON_MODULE_PATH=$PWD/test/statistics/lib \
 See `phon/engine/README.md` for the engine's own options (`PHON_SANITIZE`,
 `PHON_TSAN`, `PHON_WERROR`) and for configuring it without the application layer.
 
+## Continuous integration
+
+Two workflows of GitHub Actions (`.github/workflows/`) run on every push to `main` and on every pull request that
+touches the files they concern:
+
+- **Statistics** (`stats.yml`): build of the `stats` preset, unit tests, frequentist and Bayesian suites, and the
+  exported models, refitted in R. The timing guards and the Stan half of the export tests are not run.
+- **Documentation** (`docs.yml`): Sphinx build with warnings as errors, `tools/check_docs.py`, and
+  `tools/generate_api_manual.py --check`.
+
+To start one by hand, on any branch, open the Actions tab of the repository, select the workflow and press
+"Run workflow". A newer push cancels the run in progress on the same branch. The page of a run shows the "Results" line
+of each suite, and the full logs are kept there for 14 days, under "Artifacts".
+
 ## Packages
 
 The files used to make the installers are in `packaging/`:

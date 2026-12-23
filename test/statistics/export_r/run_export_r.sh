@@ -2,36 +2,54 @@
 # =====================================================================
 # run_export_r.sh -- self-test for "Export to R".
 #
-#     test/statistics/export_r/run_export_r.sh [--bayes] [--long] [path/to/phon_stats]
+#     test/statistics/export_r/run_export_r.sh [options] [path/to/phon_stats]
 #
 # 1. Runs test_export_r.phon under the headless statistics host, which
 #    fits one model per case and exports each to out/<case>/ (and checks
 #    that unsupported models are refused).
 # 2. Runs every generated fit.R in R via check_export.R and fails if any
 #    estimate disagrees beyond the script's own tolerance.
+# 3. Runs the checks of every generated fit_bayes.R that need no sampling
+#    and compares the estimates of the Bayesian models with the stored
+#    results of Stan (stan_store/), via check_export_bayes.R. Stan is not
+#    run: a model whose program or data have changed since its last run, or
+#    that has never been sampled, is reported as "not checked".
 #
-# 3. With --bayes only: runs every generated fit_bayes.R via
-#    check_export_bayes.R (compiles and samples Stan programs: several
-#    minutes; run it under a memory cap, one heavy job at a time).
+# Options, which only concern step 3:
 #
-# 4. With --long only: runs export_bayes_references.phon (the brms
-#    references of the Bayesian suite that have random effects) and the
-#    long half of check_export_bayes.R on its exports (several hours; same
-#    precautions).
+#   --strict   a model that is not checked is a failure (before a release).
+#   --sample   samples the models that are not checked with Stan and stores
+#              the results (about a minute per model of the default half).
+#   --refresh, --bayes
+#              sample every model and store the results (over an hour).
+#   --long     also runs export_bayes_references.phon (the brms references
+#              of the Bayesian suite that have random effects), and step 3 on
+#              its exports, in the same mode. With --sample or --refresh, this
+#              adds several hours.
 #
-# Requirements: R with glmmTMB (>= 1.1.8) and mgcv (>= 1.9); for --bayes,
-# rstan (>= 2.32), posterior and jsonlite. phon_stats defaults to
-# $PHON_STATS, then to phon_stats on the PATH.
+# --sample, --refresh and --bayes compile Stan programs, which takes up to
+# 5 GB of memory: run them under a memory cap, one heavy job at a time. The
+# environment variables of check_export_bayes.R (PHON_STAN_CACHE,
+# PHON_STAN_CORES, ...) apply.
+#
+# Requirements: R with glmmTMB (>= 1.1.8), mgcv (>= 1.9) and jsonlite; to
+# sample, rstan (>= 2.32) and posterior. phon_stats defaults to $PHON_STATS,
+# then to phon_stats on the PATH.
 # =====================================================================
 set -u
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 lib="$here/../lib"
-bayes=0
+modes=()
 long=0
-while [ "${1:-}" = "--bayes" ] || [ "${1:-}" = "--long" ]; do
-    [ "$1" = "--bayes" ] && bayes=1
-    [ "$1" = "--long" ] && long=1
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --bayes) modes+=(--refresh) ;;
+        --strict | --sample | --refresh) modes+=("$1") ;;
+        --long) long=1 ;;
+        --*) echo "error: unknown option $1" >&2; exit 2 ;;
+        *) break ;;
+    esac
     shift
 done
 phon_stats="${1:-${PHON_STATS:-phon_stats}}"
@@ -83,10 +101,11 @@ echo "Export to R: $((n - failed)) of $n exports agree with R"
 status=0
 [ "$failed" -eq 0 ] || status=1
 
-if [ "$bayes" -eq 1 ]; then
-    echo
-    Rscript "$here/check_export_bayes.R" "$here/out" || status=1
-fi
+# The data of some exports have non-ASCII levels, hence the locale.
+echo
+LC_ALL=C.UTF-8 Rscript "$here/test_stan_store.R" || status=1
+echo
+LC_ALL=C.UTF-8 Rscript "$here/check_export_bayes.R" ${modes[@]+"${modes[@]}"} "$here/out" || status=1
 
 if [ "$long" -eq 1 ]; then
     echo
@@ -97,7 +116,6 @@ if [ "$long" -eq 1 ]; then
         exit 1
     fi
     echo
-    # The data of the references have non-ASCII levels.
-    LC_ALL=C.UTF-8 Rscript "$here/check_export_bayes.R" "$here/out" long || status=1
+    LC_ALL=C.UTF-8 Rscript "$here/check_export_bayes.R" ${modes[@]+"${modes[@]}"} "$here/out" long || status=1
 fi
 exit "$status"

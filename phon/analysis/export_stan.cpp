@@ -2146,21 +2146,24 @@ std::string make_fit_bayes_r(const Export &ex, const std::vector<const StanModel
 	// Smooth terms: at 0.95, by-factor smooths left 0.4% of divergent transitions (model M_BY).
 	out += std::string(".adapt_delta <- .setting(\"adapt_delta\", ") + (any_gam ? "0.99" : "0.95") + ")\n";
 	out += ".cores       <- .setting(\"cores\", as.integer(max(1L, min(.chains, parallel::detectCores(), na.rm = TRUE))))\n";
-	out += ".seed        <- .setting(\"seed\", 20261221L)   # model k is sampled with seed .seed + k\n\n";
+	out += ".seed        <- .setting(\"seed\", 20261221L)   # model k is sampled with seed .seed + k\n";
+	out += ".cache       <- .setting(\"cache\", \"\")         # folder that keeps the compiled programs (\"\": none)\n";
+	out += ".check_only  <- .setting(\"check_only\", 0L) == 1L   # 1: only the checks, without compiling or sampling\n";
+	out += "\n";
 
 	out += ".stop_script <- function(msg) {\n";
 	out += "    if (interactive()) stop(msg, call. = FALSE)\n";
 	out += "    message(msg)\n";
 	out += "    quit(save = \"no\", status = 1)\n";
 	out += "}\n";
-	out += ".need <- c(\"rstan\", \"posterior\", \"jsonlite\")\n";
+	out += ".need <- if (.check_only) \"jsonlite\" else c(\"rstan\", \"posterior\", \"jsonlite\")\n";
 	out += ".missing <- .need[!vapply(.need, requireNamespace, logical(1), quietly = TRUE)]\n";
 	out += "if (length(.missing) > 0)\n";
 	out += "    .stop_script(paste0(\"fit_bayes.R needs the R packages rstan, posterior and jsonlite. Missing: \",\n";
 	out += "                        paste(.missing, collapse = \", \"), \". Install them with\\n    install.packages(c(\",\n";
 	out += "                        paste0(\"\\\"\", .missing, \"\\\"\", collapse = \", \"),\n";
 	out += "                        \"))\\nand run the script again. rstan also needs a C++ compiler.\"))\n";
-	out += "if (packageVersion(\"rstan\") < \"2.32\")\n";
+	out += "if (requireNamespace(\"rstan\", quietly = TRUE) && packageVersion(\"rstan\") < \"2.32\")\n";
 	out += "    warning(\"This script was generated for rstan >= 2.32.\")\n";
 	if (any_gam)
 	{
@@ -2445,19 +2448,55 @@ std::string make_fit_bayes_r(const Export &ex, const std::vector<const StanModel
 		out += "}\n";
 		out += "\n";
 	}
-	out += "# Models that differ only in their comments share one compilation.\n";
+	out += ".read_program <- function(file) paste(readLines(file, encoding = \"UTF-8\", warn = FALSE), collapse = \"\\n\")\n";
+	out += "\n";
+	out += "# The syntax of a program, checked by Stan's translator without a C++ compilation. Returns the\n";
+	out += "# outcome (\"passed\", \"failed\" or \"not run\") and the details.\n";
+	out += ".check_syntax <- function(file) {\n";
+	out += "    if (!requireNamespace(\"rstan\", quietly = TRUE)) return(c(\"not run\", \"the R package rstan is not installed\"))\n";
+	out += "    err <- tryCatch({ rstan::stanc(model_code = .read_program(file)); NULL },\n";
+	out += "                    error = function(e) trimws(sub(\"^0\\\\s+\", \"\", conditionMessage(e))))\n";
+	out += "    if (is.null(err)) c(\"passed\", basename(file)) else c(\"failed\", err)\n";
+	out += "}\n";
+	out += "\n";
+	out += "# The file of a compiled program in the folder .cache: its name holds the MD5 sum of the text\n";
+	out += "# of the program and the versions of rstan and R, since another version cannot always load it.\n";
+	out += ".cache_file <- function(key) {\n";
+	out += "    f <- tempfile()\n";
+	out += "    on.exit(unlink(f))\n";
+	out += "    writeBin(charToRaw(enc2utf8(key)), f)\n";
+	out += "    file.path(path.expand(.cache), sprintf(\"%s-rstan%s-R%s-%s.rds\", tools::md5sum(f), packageVersion(\"rstan\"),\n";
+	out += "                                           getRversion(), R.version$platform))\n";
+	out += "}\n";
+	out += "\n";
+	out += "# Programs that differ only in their comments and blank lines share one compilation.\n";
 	out += ".compiled <- list(keys = character(0), models = list())\n";
 	out += ".compile <- function(file, name) {\n";
-	out += "    code <- paste(readLines(file, encoding = \"UTF-8\", warn = FALSE), collapse = \"\\n\")\n";
-	out += "    key <- gsub(\"//[^\\n]*\", \"\", code)\n";
+	out += "    code <- .read_program(file)\n";
+	out += "    key <- strsplit(gsub(\"[ \\t]*//[^\\n]*\", \"\", code), \"\\n\", fixed = TRUE)[[1]]\n";
+	out += "    key <- paste(key[grepl(\"[^ \\t]\", key)], collapse = \"\\n\")\n";
 	out += "    i <- match(key, .compiled$keys)\n";
 	out += "    if (!is.na(i)) return(.compiled$models[[i]])\n";
-	out += "    cat(\"Compiling the Stan program (this takes a minute or so)...\\n\")\n";
-	out += "    sm <- rstan::stan_model(model_code = code, model_name = name)\n";
+	out += "    saved <- if (nzchar(.cache)) .cache_file(key)\n";
+	out += "    sm <- if (!is.null(saved) && file.exists(saved)) tryCatch(readRDS(saved), error = function(e) NULL)\n";
+	out += "    if (inherits(sm, \"stanmodel\")) {\n";
+	out += "        cat(\"Compiled Stan program read from \", saved, \"\\n\", sep = \"\")\n";
+	out += "    } else {\n";
+	out += "        cat(\"Compiling the Stan program (this takes a minute or so)...\\n\")\n";
+	out += "        sm <- rstan::stan_model(model_code = code, model_name = name)\n";
+	out += "        if (!is.null(saved)) {\n";
+	out += "            # Written under another name first, so that an interrupted run leaves no partial file.\n";
+	out += "            dir.create(dirname(saved), recursive = TRUE, showWarnings = FALSE)\n";
+	out += "            part <- paste0(saved, \".\", Sys.getpid())\n";
+	out += "            saveRDS(sm, part)\n";
+	out += "            file.rename(part, saved)\n";
+	out += "        }\n";
+	out += "    }\n";
 	out += "    .compiled$keys <<- c(.compiled$keys, key)\n";
 	out += "    .compiled$models[[length(.compiled$keys)]] <<- sm\n";
 	out += "    sm\n";
-	out += "}\n\n";
+	out += "}\n";
+	out += "\n";
 	if (any_multi)
 	{
 		out += "# Starting values for the SDs of the random terms with several columns, near the scale of\n";
@@ -2488,6 +2527,11 @@ std::string make_fit_bayes_r(const Export &ex, const std::vector<const StanModel
 	}
 	out += "    dir <- file.path(\"stan\", m$id)\n";
 	out += "    sdat <- .stan_data(file.path(dir, \"data.json\"))\n";
+	out += "    if (.check_only) {\n";
+	out += "        syn <- .check_syntax(file.path(dir, \"model.stan\"))\n";
+	out += "        cat(\"Syntax check: \", syn[1], \" (\", syn[2], \")\\n\", sep = \"\")\n";
+	out += "        if (syn[1] == \"failed\") stop(\"the syntax check failed\")\n";
+	out += "    }\n";
 	if (any_gam)
 	{
 		out += "    if (is.null(m$not_run) && !is.null(m$smooths) && !.has_mgcv)\n";
@@ -2505,6 +2549,7 @@ std::string make_fit_bayes_r(const Export &ex, const std::vector<const StanModel
 		out += "        if (pen[1] == \"failed\") stop(\"the penalty check failed, so the model was not sampled\")\n";
 		out += "    }\n";
 	}
+	out += "    if (.check_only) return(TRUE)\n";
 	out += "\n";
 	out += "    warns <- character(0)\n";
 	out += "    keep <- function(w) {\n";
@@ -2528,7 +2573,8 @@ std::string make_fit_bayes_r(const Export &ex, const std::vector<const StanModel
 		out += "    out <- do.call(rbind, lapply(seq_len(nrow(ref)), function(i) {\n";
 		out += "        x <- matrix(arr[, , ref$stan[i]], nrow = dim(arr)[1])   # iterations x chains\n";
 		out += "        q <- quantile(x, c(0.025, 0.5, 0.975), names = FALSE)\n";
-		out += "        s_mean <- mean(x); s_sd <- sd(as.vector(x))\n";
+		out += "        q2 <- quantile(x, c(0.05, 0.25, 0.75, 0.95), names = FALSE)\n";
+	out += "        s_mean <- mean(x); s_sd <- sd(as.vector(x))\n";
 		out += "        mcse <- posterior::mcse_mean(x)\n";
 		out += "        data.frame(model = m$id, label = m$label, parameter = ref$parameter[i], stan = ref$stan[i],\n";
 		out += "                   phon_mean = ref$mean[i], stan_mean = s_mean, phon_sd = ref$sd[i], stan_sd = s_sd,\n";
@@ -2540,6 +2586,11 @@ std::string make_fit_bayes_r(const Export &ex, const std::vector<const StanModel
 		out += "                   mcse_median = posterior::mcse_median(x),\n";
 		out += "                   mcse_lower = posterior::mcse_quantile(x, probs = 0.025),\n";
 		out += "                   mcse_upper = posterior::mcse_quantile(x, probs = 0.975),\n";
+		out += "                   stan_q5 = q2[1], stan_q25 = q2[2], stan_q75 = q2[3], stan_q95 = q2[4],\n";
+		out += "                   mcse_q5 = posterior::mcse_quantile(x, probs = 0.05),\n";
+		out += "                   mcse_q25 = posterior::mcse_quantile(x, probs = 0.25),\n";
+		out += "                   mcse_q75 = posterior::mcse_quantile(x, probs = 0.75),\n";
+		out += "                   mcse_q95 = posterior::mcse_quantile(x, probs = 0.95),\n";
 		out += std::string("                   design_check = chk[1], ") + (any_gam ? "penalty_check = pen[1], " : "") +
 		       "divergences = ndiv, max_treedepth = ntree,\n";
 		out += "                   check.names = FALSE, row.names = NULL)\n";
@@ -2818,6 +2869,7 @@ std::string make_fit_bayes_r(const Export &ex, const std::vector<const StanModel
 	out += "    })\n";
 	out += "    if (is.null(.r)) .failed <- c(.failed, .m$label) else .results[[.m$id]] <- .r\n";
 	out += "}\n";
+	const size_t after_run = out.size();
 	if (cmp)
 	{
 		out += "cmp_bayes <- do.call(rbind, unname(.results))\n";
@@ -2863,6 +2915,16 @@ std::string make_fit_bayes_r(const Export &ex, const std::vector<const StanModel
 
 	out += "\n" + rule("Session");
 	out += "print(sessionInfo())\n";
+	// With PHON_STAN_CHECK_ONLY=1, a line that states the outcome replaces the comparison and
+	// the summary.
+	const std::string after_sampling = out.substr(after_run);
+	out.resize(after_run);
+	out += "if (.check_only) {\n";
+	out += "    cat(sprintf(paste0(\"\\nChecks only (PHON_STAN_CHECK_ONLY=1): %d of %d model(s) without a failed check. \",\n";
+	out += "                       \"No program was compiled and no model was sampled.\\n\"), length(.results), length(.models)))\n";
+	out += "} else {\n";
+	out += indent(after_sampling, 4);
+	out += "}\n";
 	out += "if (length(.failed) > 0) {\n";
 	out += "    msg <- paste0(\"These models failed: \", paste(.failed, collapse = \", \"), \".\")\n";
 	out += "    if (interactive()) warning(msg, call. = FALSE) else {\n";
@@ -2979,6 +3041,10 @@ std::string stan_readme_section(const Export &ex, bool comparison)
 	out += std::string("adapt_delta = ") + (gam ? "0.99" : "0.95") + ". These settings are at the top of fit_bayes.R, and the environment\n";
 	out += "variables PHON_STAN_CHAINS, PHON_STAN_WARMUP, PHON_STAN_ITER, PHON_STAN_ADAPT_DELTA,\n";
 	out += "PHON_STAN_CORES and PHON_STAN_SEED override them.\n\n";
+	out += "Two more variables help when the script runs several times. With PHON_STAN_CHECK_ONLY=1,\n";
+	out += "it stops after the checks that need no compilation: the syntax of the program and step 1\n";
+	out += "below. This takes seconds and does not need posterior. PHON_STAN_CACHE=<folder> keeps the\n";
+	out += "compiled programs in that folder and reuses them as long as their text does not change.\n\n";
 	out += "For each model, the script:\n\n";
 	out += "  1. rebuilds the design matrix from data.csv with model.matrix() and compares it,\n";
 	out += "     with the response and the offset, to the data given to Stan. The outcome is\n";

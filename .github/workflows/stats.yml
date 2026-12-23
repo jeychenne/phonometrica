@@ -1,0 +1,234 @@
+# Statistics and scripting engine: build without Qt, unit tests, validation suites, comparison with R.
+# See "Continuous integration" in BUILD.md.
+name: Statistics
+
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - 'phon/*.hpp'
+      - 'phon/analysis/**'
+      - 'phon/engine/**'
+      - 'phon/utils/**'
+      - 'phon/third_party/**'
+      - 'test/stats_host/**'
+      - 'test/statistics/**'
+      - 'test/data/**'
+      # The test programs of this build (EXCLUDE_FROM_ALL targets of the ctest cases).
+      - 'tools/test_version.cpp'
+      - 'tools/test_family_numerics.cpp'
+      - 'tools/test_sampling.cpp'
+      - 'tools/test_prior_density.cpp'
+      - 'tools/test_psis.cpp'
+      - 'tools/test_component_covariances.cpp'
+      - 'cmake/**'
+      - 'CMakeLists.txt'
+      - 'CMakePresets.json'
+      - '.github/workflows/stats.yml'
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push cancels the run in progress on the same branch.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash # with -e and -o pipefail: a failure on the left of "| tee" fails the step
+
+env:
+  LC_ALL: C.UTF-8
+
+jobs:
+  build:
+    name: Build and unit tests
+    # The Ubuntu release targeted by the packages: GCC 15, and the R packages in the versions used for development.
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    outputs:
+      phon_stats: ${{ steps.binary.outcome }}
+    env:
+      CMAKE_C_COMPILER_LAUNCHER: ccache
+      CMAKE_CXX_COMPILER_LAUNCHER: ccache
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 300M
+      CCACHE_COMPILERCHECK: content
+    steps:
+      - name: Check out the sources
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install ccache and Boost
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ccache libboost-dev
+
+      - name: Restore the compiler cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .ccache
+          key: ccache-stats-ubuntu-26.04-${{ github.sha }}
+          restore-keys: ccache-stats-ubuntu-26.04-
+
+      - name: Configure
+        run: |
+          mkdir -p logs
+          cmake --version
+          c++ --version
+          cmake --preset stats 2>&1 | tee logs/configure.log
+
+      # Four compilers at once: the four largest files (mixed_model, regression, fitting, bayesian) need 3.4, 3.2, 1.5
+      # and 1.2 GB with GCC 15, about 9.5 GB together on a runner with 16 GB.
+      - name: Build
+        id: build
+        run: |
+          cmake --build build/stats -j4 --target phon_stats 2>&1 | tee logs/build.log
+          cmake --build build/stats -j4 --target test_version phon_unit_tests phon_repl test_family_numerics \
+            test_sampling test_prior_density test_psis test_component_covariances 2>&1 | tee -a logs/build.log
+          ccache --show-stats
+
+      # Saved here, and not at the end of the job, so that a failed test does not lose the cache.
+      - name: Save the compiler cache
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .ccache
+          key: ccache-stats-ubuntu-26.04-${{ github.sha }}
+
+      - name: Pass phon_stats to the other jobs
+        id: binary
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: phon_stats
+          path: build/stats/test/stats_host/phon_stats
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
+      # The two timing guards are left out: their limits (20 s and 30 s) are not meant for a shared machine. The
+      # frequentist suite checks the estimates of the same models without a time limit.
+      - name: Unit tests
+        run: |
+          status=0
+          ctest --test-dir build/stats --output-on-failure --no-tests=error \
+            -E '^stats_(lm|mixed)_timing$' 2>&1 | tee logs/ctest.log || status=$?
+          echo "- ctest: $(grep 'tests passed' logs/ctest.log || echo 'no result')" >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
+      - name: Keep the logs
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: logs-build
+          path: logs/
+          retention-days: 14
+          overwrite: true
+
+  suites:
+    name: Suite (${{ matrix.suite }})
+    needs: build
+    # Also after a failed unit test, as long as phon_stats was built.
+    if: ${{ !cancelled() && needs.build.outputs.phon_stats == 'success' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: frequentist
+            script: test/statistics/frequentist/run_all.phon
+          - suite: bayesian
+            script: test/statistics/bayesian/run_all.phon
+          - suite: export
+            script: test/statistics/export_r/test_export_r.phon
+    env:
+      SUITE: ${{ matrix.suite }}
+      SCRIPT: ${{ matrix.script }}
+    steps:
+      - name: Check out the sources
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Fetch phon_stats
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: phon_stats
+          path: bin
+
+      # A script error gives a nonzero exit status, but test_export_r.phon ends normally after a failed check:
+      # the "Results:" line decides too, and a missing line is a failure.
+      - name: Run the suite
+        run: |
+          mkdir -p logs
+          log="logs/$SUITE.log"
+          chmod +x bin/phon_stats
+          status=0
+          bin/phon_stats -I test/statistics/lib "$SCRIPT" 2>&1 | tee "$log" || status=$?
+          results="$(grep 'Results:' "$log" | tail -n 1 || true)"
+          echo "- $SUITE: ${results:-no result line} (exit status $status)" >> "$GITHUB_STEP_SUMMARY"
+          [ "$status" -eq 0 ]
+          grep -qE 'Results: [1-9][0-9]* passed, 0 failed' <<< "$results"
+
+      - name: Keep the logs
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: logs-${{ matrix.suite }}
+          path: logs/
+          retention-days: 14
+          overwrite: true
+
+  export-r:
+    name: Exported models in R
+    needs: build
+    # Also after a failed unit test, as long as phon_stats was built.
+    if: ${{ !cancelled() && needs.build.outputs.phon_stats == 'success' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - name: Check out the sources
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Binary packages of Ubuntu 26.04: glmmTMB 1.1.14, mgcv 1.9-4, jsonlite 2.0.0. lmerTest gives the degrees of
+      # freedom of Gaussian mixed models, which are not compared without it.
+      - name: Install R and its packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            r-base-core r-cran-glmmtmb r-cran-mgcv r-cran-jsonlite r-cran-lmertest
+          Rscript -e 'stopifnot(packageVersion("glmmTMB") >= "1.1.8", packageVersion("mgcv") >= "1.9")' \
+                  -e 'for (p in c("glmmTMB", "mgcv", "jsonlite", "lmerTest")) cat(p, format(packageVersion(p)), "\n")'
+
+      - name: Fetch phon_stats
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: phon_stats
+          path: bin
+
+      - name: Export the models and refit them in R
+        run: |
+          mkdir -p logs
+          chmod +x bin/phon_stats
+          status=0
+          test/statistics/export_r/run_export_r.sh "$PWD/bin/phon_stats" 2>&1 | tee logs/export-r.log || status=$?
+          results="$(grep 'exports agree with R' logs/export-r.log || true)"
+          echo "- ${results:-Export to R: no result line} (exit status $status)" >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
+      - name: Keep the logs
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: logs-export-r
+          path: logs/
+          retention-days: 14
+          overwrite: true
