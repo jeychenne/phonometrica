@@ -65,7 +65,8 @@ installation directories), `LIBESPEAK_NG_EXPORT=1` (static library).
 
 ## Local patches
 
-None: the sources are upstream's, unmodified.
+- `src/include/compat/{endian,getopt,unistd}.h`: `__has_include_next` is defined as 0 where the compiler doesn't have it
+  (Visual C++). Same lines as in upstream's development version after 1.52.0: drop the patch when upgrading.
 
 ## Upgrading
 

@@ -21,7 +21,9 @@ concurrency:
 jobs:
   installer:
     name: Build and package
-    runs-on: windows-2025-vs2026
+    # Visual Studio 2022, as on the development machine, and as for the Qt packages. QScintilla is built with it too: when
+    # the runner changes, change the number in the key of the cache below.
+    runs-on: windows-2022
     timeout-minutes: 120
     defaults:
       run:
@@ -78,7 +80,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.DEPS }}
-          key: windows-deps-1-qt${{ env.QT_VERSION }}-qsci${{ env.QSCINTILLA_VERSION }}-boost${{ env.BOOST_VERSION }}-sndfile${{ env.SNDFILE_VERSION }}
+          key: windows-deps-2-qt${{ env.QT_VERSION }}-qsci${{ env.QSCINTILLA_VERSION }}-boost${{ env.BOOST_VERSION }}-sndfile${{ env.SNDFILE_VERSION }}
 
       - name: Install Qt
         if: steps.deps.outputs.cache-hit != 'true'
@@ -153,10 +155,11 @@ jobs:
             -DCMAKE_DISABLE_FIND_PACKAGE_PkgConfig=ON `
             "-DBOOST_ROOT=$env:DEPS/boost" "-DCMAKE_PREFIX_PATH=$prefix" 2>&1 | Tee-Object logs/configure.log
 
+      # "-k 0": after an error, the other files are still compiled, so that a run shows all the errors.
       - name: Build
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
-          cmake --build build/windows --parallel 4 2>&1 | Tee-Object logs/build.log
+          cmake --build build/windows --parallel 4 -- -k 0 2>&1 | Tee-Object logs/build.log
 
       - name: Package
         run: |
@@ -179,7 +182,7 @@ jobs:
           for step in package build configure; do
             if [ -f "logs/$step.log" ]; then
               .github/scripts/annotate-failures.sh lines "logs/$step.log" \
-                'error (C|LNK|RC|MSB)[0-9]+|fatal error|CMake Error|FAILED:|Exception:|Missing from the package|exit status'
+                'error (C|LNK|RC|MSB)[0-9]+|FAILED: .*(dict|phondata|intonations|stamp|\.exe)|CMake Error|Exception:'
               break
             fi
           done

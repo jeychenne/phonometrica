@@ -48,8 +48,21 @@ suite)
     fi
     ;;
 lines)
-    found="$(grep -aE "${3:?pattern}" "$log" | head -n 40 || true)"
-    if [ -n "$found" ]; then annotate "Failures" "$found"; else annotate "Failure" "$(tail -n 15 "$log")"; fi
+    # Each line once, in as many annotations of 3000 characters as needed (9 at most).
+    found="$(grep -aE "${3:?pattern}" "$log" | tr -d '\r' | awk '!seen[$0]++' | cut -c1-600 || true)"
+    if [ -n "$found" ]; then
+        block="" n=0
+        while IFS= read -r line; do
+            if [ -n "$block" ] && [ $((${#block} + ${#line})) -gt 2900 ]; then
+                n=$((n + 1)); annotate "Failures ($n)" "$block"; block=""
+                [ "$n" -ge 9 ] && break
+            fi
+            block="$block$line"$'\n'
+        done <<< "$found"
+        [ -n "$block" ] && annotate "Failures" "$block"
+    else
+        annotate "Failure" "$(tail -n 15 "$log")"
+    fi
     ;;
 *)
     echo "unknown mode: $mode" >&2
