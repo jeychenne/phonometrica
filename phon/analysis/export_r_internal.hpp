@@ -138,7 +138,7 @@ struct Plan
 	std::vector<OrderedBy> ordered_by;
 	// Thin plate random smooths s(x, g, bs=fs, m=1) whose covariate has more
 	// than 2,000 distinct values: Phonometrica built their basis on 2,000 of
-	// them (thin_plate_knots), which fit.R passes to mgcv as knots, read from
+	// them (thin_plate_knots), which the script passes to mgcv as knots, read from
 	// a file. When another smooth of the model uses the same variable (whose
 	// own basis must not receive these knots), the random smooth uses a copy
 	// of the column, `rname`.
@@ -246,6 +246,12 @@ std::string make_rows_block(const Export &ex, size_t k);
 // each by-factor of difference smooths, for which mgcv builds no smooth for the
 // reference level (empty without such smooths).
 std::string make_ordered_by_block(const Plan &plan, const std::string &df);
+
+// The lines of an R script that read the knots of the thin plate random smooths
+// of model k (see Plan::TpKnots) and add to the data frame `df` the copies of
+// their covariates, if any. `knots_arg` receives the elements of the list to
+// pass to mgcv as `knots`. Both are empty without such smooths.
+std::string make_knots_block(const Export &ex, size_t k, const std::string &df, std::string &knots_arg);
 
 } // namespace phonometrica::stats::export_detail
 

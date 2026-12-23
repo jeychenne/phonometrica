@@ -16,3 +16,7 @@ m[1, 2] = 99
 var row = m[1, :]
 var col = m[:, 2]
 var sub = v[1:2]
+
+# Assignment to a part of the array: SETVIEW, with the same 3-register block per axis; EXTRA_ARG holds the rank and the
+# scalar-axis bitmask.
+m[:, 2] = v[1:2]

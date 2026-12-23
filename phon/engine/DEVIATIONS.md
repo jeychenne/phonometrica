@@ -1022,7 +1022,7 @@ The `Number → Real → {Integer, Float}` class hierarchy and the numeric `Arra
 
 **Deferred (documented, not blocking):** SIMD/vectorized kernels, the thread pool, and
 64-byte AVX buffer alignment (scalar loops over normally-aligned buffers now — all M7);
-boolean masks + logical indexing; **multi-dimensional slice assignment** (`m[:,j] = …`);
+boolean masks + logical indexing; multi-dimensional slice assignment (`m[:,j] = …`, done on 2026-12-23, see the end);
 `Array` as a structural Table/Set key (identity hashing for now, parity with List — it has
 an `equals` hook but no `hash` hook); floored `div`/`mod` and unary `-` on arrays;
 compound assignment to a multi-dimensional index; freeze/transfer (M7).
@@ -3071,3 +3071,15 @@ Tests: `test_classes.phon`, `tools/test_script_names.cpp`, `tools/test_script_co
    (`String::rfind` with a position).
 
 Tests: `test_stdlib.phon`.
+
+## Assignment to a part of an array with several dimensions (2026-12-23)
+
+1. **`m[:, j] = v`, `m[i, a:b] = v`, `m[a:b, c:d] = v`**: new opcode `SETVIEW`, which takes the same 3-register block per axis as
+   `GETVIEW` (rank and scalar-axis bitmask in EXTRA_ARG) and can follow `INPLACE`. `v` is a number, which replaces every
+   element, or an Array that has exactly the shape of the selected part, in which the scalar axes are dropped: a column takes
+   an Array with one dimension. As for the other stores, everything is checked before the target is modified.
+2. **An array or a list assigned to a slice of itself** (`x[n:1 step -1] = x`) read elements that had just been overwritten,
+   when `x` was a local variable. The value is now held during the store, so that the target detaches from it.
+3. Compound assignment (`m[i, j] += x`, `m[:, j] += x`) is still refused.
+
+Tests: `test_array.phon`, `golden/disasm/arrays.phon`.

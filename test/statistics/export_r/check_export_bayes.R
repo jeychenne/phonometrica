@@ -124,6 +124,24 @@
 #        prior precision taken out (the non-centered program contains it
 #        implicitly: the mutation subtracts it): Stan's posterior must differ
 #        from the reference (4.).
+#    On the models with random smooths, s(x, g, bs=fs) (nothing is sampled):
+#      - a column shifted by one row, a column with the opposite sign in one
+#        level of g only, and the thin plate basis replaced by the cubic one in
+#        the call of mgcv: the design check must fail;
+#      - a coefficient moved to the other penalty in pen_2, an entry of S_diag_2
+#        changed by 1%, and the second reference SD of c_2 multiplied by 3: the
+#        penalty check must fail.
+#    Three more checks concern these models, also without Stan:
+#      - the prior that the program gives to the coefficients, from the text of
+#        its two lines on them, has the density of the normal distribution whose
+#        precision matrix is the sum of the (c[m] / tau[m])^2 S_m, with the full
+#        penalty matrices of mgcv and the reference SDs from their definition;
+#      - the two straight lines of the cubic basis rotated in the design of
+#        mgcv, which leaves them to rounding: the checks must pass, with a note;
+#      - the exports checks_fs_* (random smooths by a factor, more than 2,000
+#        values of x, names with accents, another order of the levels) pass the
+#        checks of fit_bayes.R. They are not sampled: their programs consist of
+#        the same blocks as those of the bayes_gam_fs* exports.
 # 3. The exports without the comparison (bayes_no_comparison,
 #    bayes_re_no_comparison, bayes_rs_no_comparison, bayes_gam_no_comparison):
 #    fit_bayes.R must exit with status 0, pass its design check, print Stan's
@@ -536,7 +554,7 @@ show <- function(cmp, why = NULL) {
 t_start <- proc.time()[["elapsed"]]
 dirs <- list.dirs(out_dir, recursive = FALSE)
 dirs <- dirs[file.exists(file.path(dirs, "fit_bayes.R")) & file.exists(file.path(dirs, "bayesian_estimates.csv")) &
-             !grepl("^mutation_", basename(dirs)) & vapply(basename(dirs), selected, logical(1))]
+             !grepl("^(mutation|checks)_", basename(dirs)) & vapply(basename(dirs), selected, logical(1))]
 if (length(dirs) == 0 && is.null(only))
     stop("no exported folder with fit_bayes.R in ", out_dir,
          if (long) " (the long half needs the exports of export_bayes_references.phon)" else "")
@@ -808,6 +826,110 @@ if (!long && (is.null(only) || any(grepl("^mutation", only)))) {
     in_reference("bayes_gam_M_TE", "mutation_no_determinant", "the missing log-determinant", edit_model = function(x)
         sub("\n  z_1 ~ std_normal();", paste0("\n  z_1 ~ std_normal();\n  target += -0.5 * log_determinant_spd(A_1_1 / ",
                                                 "square(tau_1[1]) + A_1_2 / square(tau_1[2]));"), x, fixed = TRUE))
+
+    # Models with random smooths: y ~ c + s(t) + s(t, speaker, bs=fs), the random smooth being the
+    # second one, with 9 coefficients per speaker.
+    in_check("bayes_gam_fs", "mutation_fs_column", "^Design check: failed .*coefficient s\\(t,speaker\\)[.]",
+             function(j) shift_column(as.integer(j$from_2) + 12L)(j))
+    in_check("bayes_gam_fs", "mutation_fs_sign", "^Design check: failed .*coefficient s\\(t,speaker\\)[.]", function(j) {
+        k <- as.integer(j$from_2) + 12L
+        for (i in seq_along(j$X)) j$X[[i]][[k]] <- -j$X[[i]][[k]]
+        j
+    })
+    in_check("bayes_gam_fs", "mutation_fs_basis", "^Design check: failed .*coefficient s\\(t,speaker\\)[.]",
+             edit_script = function(x) sub("bs = \"fs\", m = 1", "bs = \"fs\", xt = \"cr\"", x, fixed = TRUE))
+    in_check("bayes_gam_fs", "mutation_fs_group", "^Penalty check: failed .*pen_2", function(j) {
+        stopifnot(j$pen_2[[5]] == 1)
+        j$pen_2[[5]] <- 2L
+        j
+    })
+    in_check("bayes_gam_fs", "mutation_fs_penalty", "^Penalty check: failed .*entry 9 of the diagonal of penalty 2", function(j) {
+        j$S_diag_2[[9]] <- 1.01 * j$S_diag_2[[9]]
+        j
+    })
+    in_check("bayes_gam_fs_cr", "mutation_fs_reference_sd", "^Penalty check: failed .*c_2\\[2\\]", function(j) {
+        j$c_2[[2]] <- 3 * j$c_2[[2]]
+        j
+    })
+}
+
+# ── 2b. Random smooths: the density of the prior, and checks alone ───
+# The program states the prior of the coefficients in two lines,
+#     vector[...] s_k = inv(c_k[pen_k] .* sqrt(S_diag_k));
+#     beta[from_k:to_k] = tau_k[pen_k] .* s_k .* z_k;
+# with z_k ~ std_normal(). Evaluated here from the text of the program with z_k = 1, they give the
+# SD of each coefficient, hence the density.
+prior_density <- function(tag, term, k) {
+    dir <- file.path(out_dir, tag)
+    if (!dir.exists(dir)) return(fail(tag, "no such export"))
+    j <- jsonlite::fromJSON(file.path(dir, "stan", "m1", "data.json"))
+    lines <- readLines(file.path(dir, "stan", "m1", "model.stan"), encoding = "UTF-8")
+    text <- function(pattern) {   # the right-hand side of one line, as R code
+        x <- grep(pattern, lines, value = TRUE)
+        if (length(x) != 1) return("NA")
+        gsub(".*", "*", sub(";.*$", "", sub("^[^=]*= ", "", x)), fixed = TRUE)
+    }
+    n_coef <- j[[paste0("to_", k)]] - j[[paste0("from_", k)]] + 1
+    env <- c(j, list(inv = function(x) 1 / x))
+    env[[paste0("s_", k)]] <- eval(parse(text = text(sprintf("^  vector\\[.*\\] s_%d = ", k))), env)
+    env[[paste0("z_", k)]] <- rep(1, n_coef)
+    normal_z <- any(lines == sprintf("  z_%d ~ std_normal();", k))
+    d <- read.csv(file.path(dir, "data.csv"), stringsAsFactors = TRUE, fileEncoding = "UTF-8")
+    sm <- mgcv::smoothCon(eval(term), d)[[1]]
+    ref_sd <- vapply(sm$S, function(S) {
+        e <- eigen(S, symmetric = TRUE)
+        pos <- e$values > 1e-10 * max(e$values)
+        exp(mean(log(rowSums((sm$X %*% e$vectors[, pos] %*% diag(1 / sqrt(e$values[pos])))^2))) / 2)
+    }, 0)
+    set.seed(1)
+    gap <- vapply(1:20, function(i) {
+        tau <- exp(rnorm(length(sm$S), 0, 2))
+        env[[paste0("tau_", k)]] <- tau
+        sds <- eval(parse(text = text(sprintf("^    beta\\[from_%d:to_%d\\] = ", k, k))), env)
+        if (length(sds) != n_coef || ncol(sm$X) != n_coef) return(Inf)
+        b <- rnorm(n_coef, 0, 1)
+        Q <- Reduce(`+`, Map(function(S, cc, t) (cc / t)^2 * S, sm$S, ref_sd, tau))
+        full <- (as.numeric(determinant(Q)$modulus) - sum(b * (Q %*% b)) - n_coef * log(2 * pi)) / 2
+        abs(sum(dnorm(b, 0, sds, log = TRUE)) / full - 1)
+    }, 0)
+    if (normal_z && all(is.finite(gap)) && max(gap) < 1e-7)
+        cat(sprintf("ok   %-28s prior of %d coefficients with %d penalties: the density of the full penalties of mgcv (relative difference %.1e)\n",
+                    tag, n_coef, length(sm$S), max(gap)))
+    else fail(tag, sprintf("the prior of the random smooth is not that of the penalties of mgcv (relative difference %.3g)", max(gap)))
+}
+if (!long && (is.null(only) || any(c("bayes_gam_fs", "bayes_gam_fs_cr") %in% only))) {
+    cat("\n== Random smooths: the density of the prior\n")
+    s <- mgcv::s
+    if (selected("bayes_gam_fs")) prior_density("bayes_gam_fs", quote(s(t, speaker, bs = "fs", m = 1, k = 9)), 2)
+    if (selected("bayes_gam_fs_cr")) prior_density("bayes_gam_fs_cr", quote(s(t, spk, bs = "fs", xt = "cr", k = 5)), 2)
+}
+# mgcv may give other straight lines on the cubic basis, by rounding. Here its two lines (functions 4
+# and 5 of each speaker) are rotated by 30 degrees, and the common factor of its penalties is changed,
+# as it is in that case: the checks must put them back and pass, with a note.
+if (wanted_mutation("mutation_fs_rotated_lines", "bayes_gam_fs_cr") && !long) {
+    r <- check_only(mutate("bayes_gam_fs_cr", "mutation_fs_rotated_lines", edit_script = function(x)
+        sub("\n    list(X = matrix(G$X", paste0(
+            "\n    a <- pi / 6",
+            "\n    for (l in 0:7) { i <- G$smooth[[2]]$first.para + 5 * l + 3:4",
+            "\n        G$X[, i] <- G$X[, i] %*% matrix(c(cos(a), sin(a), -sin(a), cos(a)), 2) }",
+            "\n    G$smooth[[2]]$S <- lapply(G$smooth[[2]]$S, function(S) 1.1 * S)",
+            "\n    list(X = matrix(G$X"), x, fixed = TRUE)))
+    line <- grep("^(Note on mgcv|Design check|Penalty check)", r$out, value = TRUE)
+    if (r$status == 0 && length(line) == 3 && grepl("two straight lines of smooth 2 were rotated", line[1]) &&
+        all(grepl("check: passed", line[2:3])))
+        cat(sprintf("ok   %-28s %s; checks passed\n", "mutation_fs_rotated_lines", line[1]))
+    else fail("mutation_fs_rotated_lines", paste(c(line, tail(r$out, 1)), collapse = " | "))
+}
+checks_alone <- list.files(out_dir, pattern = "^checks_")
+if (!is.null(only)) checks_alone <- intersect(checks_alone, only)
+if (!long && length(checks_alone) > 0) cat("\n== Exports whose checks alone run (not sampled)\n")
+for (tag in if (!long) checks_alone) {
+    r <- check_only(file.path(out_dir, tag))
+    n <- length(list.files(file.path(out_dir, tag, "stan")))
+    line <- grep("^(Design|Penalty) check:", r$out, value = TRUE)
+    if (r$status == 0 && length(line) == 2 * n && all(grepl("check: passed", line)))
+        cat(sprintf("ok   %-28s %d model(s): design and penalties equal to those of mgcv\n", tag, n))
+    else fail(tag, paste(c(line, tail(r$out, 2)), collapse = " | "))
 }
 
 # ── 3. Without the comparison ────────────────────────────────────────

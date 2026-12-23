@@ -20,6 +20,7 @@
 #include <phon/engine/core/vector.hpp>
 #include <phon/engine/object/generic.hpp>
 #include <phon/engine/object/class.hpp>
+#include <phon/engine/types/array.hpp>
 #include <phon/engine/types/atom.hpp>
 #include <phon/engine/types/string.hpp>
 #include <phon/engine/vm/opcode.hpp>
@@ -1993,16 +1994,48 @@ void Lowerer::assign_plain(Ast *target, Ast *value)
 	}
 	if (auto *ix = target->as<IndexExpression>())
 	{
-		if (ix->indices.size() > 1)
-			for (auto &ixx : ix->indices)
-				if (ixx->is<SliceExpression>())
-					error(target, "[Index error] assignment to a multi-dimensional Array slice is not yet supported");
+		bool has_slice = false;
+		for (auto &ixx : ix->indices)
+			if (ixx->is<SliceExpression>())
+				has_slice = true;
+		if (has_slice && ix->indices.size() > PHON_MAX_RANK)
+			error(target, "[Index error] an Array cannot have so many dimensions");
 		// Everything the target evaluates comes first, left to right, then the value;
 		// the container itself is read last (see WritePath), so the store lands on
 		// whatever the value's own evaluation left there.
 		int save = fs->free_reg;
 		WbChain chain;
 		WritePath path = prepare_path(ix->object.get());
+		if (ix->indices.size() > 1 && has_slice)
+		{
+			// Part of a multi-dimensional Array (`m[:, j] = v`): a 3-register block per axis, as for GETVIEW.
+			int rank = static_cast<int>(ix->indices.size());
+			int pbase = -1;
+			uint32_t scalar_mask = 0;
+			for (int k = 0; k < rank; ++k)
+			{
+				int r = reg_alloc(target);
+				reg_alloc(target);
+				reg_alloc(target);
+				if (k == 0)
+					pbase = r;
+				if (auto *sl = ix->indices[k]->as<SliceExpression>())
+					emit_slice_parts(sl, r);
+				else
+				{
+					expr_to(ix->indices[k].get(), r);
+					scalar_mask |= (1u << k);
+				}
+			}
+			int val = expr_any(value);
+			int o = read_path(path, chain);
+			emit_inplace(chain, ln(target));
+			emit_ABC(Opcode::SETVIEW, o, pbase, val, ln(target));
+			emit(encode_Ax(Opcode::EXTRA_ARG, static_cast<uint32_t>(rank) | (scalar_mask << 8)), ln(target));
+			emit_writeback(chain, ln(target));
+			reg_free_to(save);
+			return;
+		}
 		if (ix->indices.size() == 1 && ix->indices[0]->is<SliceExpression>())
 		{
 			int c = reg_alloc(target); // slice base: start, stop, step

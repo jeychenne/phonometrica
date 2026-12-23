@@ -453,7 +453,7 @@ Returns the list of the models of an analysis.
 
 :ref:`Exports <stat-exporting-an-analysis-to-r>` a model, or a list of models, to R, and returns the path of the folder. The latter is created if necessary, and its files are replaced.
 
-Frequentist models are written to the script ``fit.R``, and Bayesian models to ``fit_bayes.R``, which refits them with Stan (see :ref:`stat-verification-with-stan`). Bayesian models with random smooths (``bs=fs``) cannot be exported yet.
+Frequentist models are written to the script ``fit.R``, and Bayesian models to ``fit_bayes.R``, which refits them with Stan (see :ref:`stat-verification-with-stan`).
 
 .. code:: phon
 
@@ -479,7 +479,7 @@ Models that cannot be exported are left out of a list, with a message. If there 
 
 .. function:: r_export_blocker(model)
 
-Returns an empty text if a model can be exported to R, and the reason otherwise, for example if a Bayesian model contains random smooths (``bs=fs``).
+Returns an empty text if a model can be exported to R, and the reason otherwise, for example if the model was saved by an older version that did not record its priors.
 
 
 .. _scripting-bayesian:

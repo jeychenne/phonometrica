@@ -65,14 +65,16 @@
 #     offset with a prior of the smooths set by the user and no intercept, names
 #     that need aliases with a text response, and the export without the
 #     comparison;
-#     the refusal of the structures not covered yet; a folder with a
-#     frequentist model, a supported and an unsupported Bayesian model; and
+#     random smooths s(x, g, bs=fs) (bayes_gam_fs*), on the thin plate and the
+#     cubic basis, and exports whose checks alone run in R (checks_fs_*);
+#     a folder with a frequentist model, a Bayesian model and a Bayesian model
+#     that cannot be exported; and
 #     the frequentist files, unchanged by a Bayesian model in the same
 #     export. check_export_bayes.R runs the Stan half (by hand: it compiles
 #     Stan programs).
 #
-# Negative cases are checked here directly: r_export_blocker() must
-# refuse the models it does not cover, and export_r() must raise on them.
+# Negative cases are checked here directly: a model that cannot be exported
+# is left out of the folder, with its reason (bayes_mixed_folder).
 # =====================================================================
 
 import stat_assert
@@ -94,25 +96,6 @@ function export_case(tag as String, model as Object, data as Object, opts as Obj
         record_pass()
     catch e
         record_fail(tag & ": export_r() raised: " & e.message)
-    end
-end
-
-function expect_blocked(tag as String, model as Object, data as Object, fragment as String)
-    var blocker = r_export_blocker(model)
-    if blocker == "" then
-        record_fail(tag & ": r_export_blocker() should refuse this model")
-        return
-    end
-    if not contains(blocker, fragment) then
-        record_fail(tag & ": unexpected blocker message: " & blocker)
-        return
-    end
-    record_pass()
-    try
-        export_r(model, data, join_path(OUT, "blocked_" & tag))
-        record_fail(tag & ": export_r() should have raised")
-    catch e
-        record_pass()
     end
 end
 
@@ -1053,15 +1036,96 @@ expect_in_file("bayes_default", "fit_bayes.R", ".adapt_delta <- .setting(\"adapt
 expect_in_file("bayes_gam_M_RE", "fit_bayes.R", ".adapt_delta <- .setting(\"adapt_delta\", 0.99)")
 expect_not_in_file("bayes_default", "README.txt", "mgcv")
 
-# The structures not covered yet are refused, with their reason.
-expect_blocked("bayesian_random_smooth", fit("y ~ c + s(t) + s(t, spk, bs=fs, m=1, k=5)", tj, "gaussian", Prior()), tj, "random smooths, s(x, g, bs=fs)")
-expect_blocked("bayesian_random_smooth_cr", fit("y ~ s(t, spk, bs=fs, xt=cr, k=5)", tj, "gaussian", Prior()), tj, "random smooths, s(x, g, bs=fs)")
+# Random smooths, on 8 of the 16 speakers of the frequentist cases (the column
+# speaker is empty for the others, whose rows are left out): the default version (thin plate
+# basis with m = 1, k = 9; two penalties), next to an ordinary smooth, on a Gaussian response and
+# on counts; then the cubic version (three penalties).
+var fs8 = load(data_path("gam_fs_tp/traj.tsv"))
+var fs_spk = get_column(fs8, "spk")
+var fs_speaker = []
+for i = 1 to fs8.nrow do
+    if contains(fs_spk[i], "s0") and fs_spk[i] != "s09" then
+        append(fs_speaker, fs_spk[i])
+    else
+        append(fs_speaker, "")
+    end
+end
+add_column(fs8, fs_speaker, "speaker")
+export_bayes("bayes_gam_fs", fit("y ~ c + s(t, k=6) + s(t, speaker, bs=fs)", fs8, "gaussian", Prior()), fs8)
+export_bayes("bayes_gam_fs_poisson", fit("cnt ~ c + s(t, k=6) + s(t, speaker, bs=fs, k=5)", fs8, "poisson", Prior()), fs8)
+# (a smaller table, 8 speakers with 44 observations each: on the first one, 3% of the transitions of
+# Stan reach the maximum tree depth.)
+var fs_b15 = load(data_path("gam_b15/traj.tsv"))
+export_bayes("bayes_gam_fs_cr", fit("y ~ c + s(t, k=6) + s(t, spk, bs=fs, xt=cr, k=5)", fs_b15, "gaussian", Prior()), fs_b15)
+# Independent coefficients, each with the SD of its own penalty: no penalty matrix, no Cholesky factor.
+expect_in_file("bayes_gam_fs", "stan/m1/model.stan", "smooth terms s(t), s(t, speaker, bs=fs)")
+expect_in_file("bayes_gam_fs", "stan/m1/model.stan", "] int<lower=1, upper=2> pen_2;")
+expect_in_file("bayes_gam_fs", "stan/m1/model.stan", "s_2 = inv(c_2[pen_2] .* sqrt(S_diag_2));")
+expect_in_file("bayes_gam_fs", "stan/m1/model.stan", "beta[from_2:to_2] = tau_2[pen_2] .* s_2 .* z_2;")
+expect_in_file("bayes_gam_fs", "stan/m1/model.stan", "// With two penalties (thin plate basis, m = 1)")
+expect_not_in_file("bayes_gam_fs", "stan/m1/model.stan", "// With three penalties")
+expect_not_in_file("bayes_gam_fs", "stan/m1/model.stan", "cholesky_decompose")
+expect_not_in_file("bayes_gam_fs", "stan/m1/data.json", "\"S_2")
+expect_in_file("bayes_gam_fs", "stan/m1/data.json", "\"pen_2\": [1, 1, 1, 1, 1, 1, 1, 1, 2, 1,")
+expect_in_file("bayes_gam_fs", "stan/m1/priors.txt", "sd(s(t|speaker))[2] [Stan: tau_2[2]] ~ PC prior with")
+expect_in_file("bayes_gam_fs", "stan/m1/priors.txt", "~ normal(mean = 0, sd = tau_2[m] / (c_2[m] * sqrt(S_diag_2[j]))), independent, with m = pen_2[j] for coefficient j")
+expect_in_file("bayes_gam_fs", "bayesian_estimates.csv", "\"m1\",\"s(t,speaker).1\",\"beta[8]\",")
+expect_in_file("bayes_gam_fs", "bayesian_estimates.csv", "\"m1\",\"sd(s(t|speaker))[1]\",\"tau_2[1]\",")
+expect_in_file("bayes_gam_fs", "fit_bayes.R", "s(t, speaker, bs = \"fs\", m = 1, k = 9)")
+expect_in_file("bayes_gam_fs", "fit_bayes.R", ".align_random_smooths <- function(dd, sdat)")
+expect_in_file("bayes_gam_fs", "README.txt", "A random smooth s(x, g, bs=fs) has a curve of x for each level of g")
+expect_in_file("bayes_gam_fs_poisson", "stan/m1/model.stan", "y ~ poisson_log_glm(X, eta_offset, beta);")
+expect_in_file("bayes_gam_fs_cr", "stan/m1/model.stan", "] int<lower=1, upper=3> pen_2;")
+expect_in_file("bayes_gam_fs_cr", "stan/m1/model.stan", "// With three penalties (cubic basis, xt=cr)")
+expect_in_file("bayes_gam_fs_cr", "stan/m1/data.json", "\"pen_2\": [1, 1, 1, 2, 3, 1,")
+expect_in_file("bayes_gam_fs_cr", "bayesian_estimates.csv", "\"m1\",\"sd(s(t|spk))[3]\",\"tau_2[3]\",")
+expect_in_file("bayes_gam_fs_cr", "fit_bayes.R", "s(t, spk, bs = \"fs\", xt = \"cr\", k = 5)")
+# The scripts of the other models do not mention them.
+expect_not_in_file("bayes_gam_M_RE", "fit_bayes.R", "random_smooth")
+expect_not_in_file("bayes_gam_M_RE", "README.txt", "bs=fs")
+# The other structures. check_export_bayes.R runs the checks of the design and of the penalties of these
+# exports, without Stan: random reference and difference smooths, on both bases; a random smooth per
+# level of a factor; a random smooth alone, by a user-set reference level of the speakers.
+var fs_list = []
+append(fs_list, fit("y ~ c + s(t) + s(t, by=c) + s(t, speaker, bs=fs, k=5) + s(t, speaker, by=c, bs=fs, k=5)", fs8, "gaussian", Prior()))
+append(fs_list, fit("y ~ c + s(t, k=6) + s(t, speaker, by=c, bs=fs, xt=cr, k=4)", fs8, "gaussian", Prior()))
+append(fs_list, fit("bin ~ c + s(t, speaker, bs=fs, k=4)", fs8, "binomial", Prior()))
+try
+    export_r(fs_list, fs8, join_path(OUT, "checks_fs_structures"), {"reference_levels": {"speaker": "s05"}})
+    record_pass()
+catch e
+    record_fail("checks_fs_structures: export_r() raised: " & e.message)
+end
+expect_in_file("checks_fs_structures", "bayesian_estimates.csv", "\"m1\",\"sd(s(t|speaker):c[B-A])[2]\",\"tau_4[2]\",")
+# More than 2,000 distinct values of t: the knots of Phonometrica go to mgcv, on a copy of t when
+# another smooth uses it.
+var dense_list = []
+append(dense_list, fit("y ~ s(t) + s(t, spk, bs=fs, k=5)", dense, "gaussian", Prior()))
+append(dense_list, fit("y ~ s(t, spk, bs=fs, k=6)", dense, "gaussian", Prior()))
+try
+    export_r(dense_list, dense, join_path(OUT, "checks_fs_knots"))
+    record_pass()
+catch e
+    record_fail("checks_fs_knots: export_r() raised: " & e.message)
+end
+expect_file("checks_fs_knots", "knots_m1_1.txt", true)
+expect_file("checks_fs_knots", "knots_m2_1.txt", true)
+expect_in_file("checks_fs_knots", "fit_bayes.R", "knots = list(t_tp = .knots1_1))")
+expect_in_file("checks_fs_knots", "README.txt", "fit_bayes.R passes them (knots_*.txt) to mgcv")
+# Names that need aliases, with accents.
+try
+    export_r(fit("'y (Hz)' ~ 'voyelle prononcée' + s('durée (ms)', 'locuteur id', bs=fs, k=5)", gam_odd, "gaussian", Prior()), gam_odd, join_path(OUT, "checks_fs_names"))
+    record_pass()
+catch e
+    record_fail("checks_fs_names: export_r() raised: " & e.message)
+end
 
-# One folder with a frequentist model, a supported Bayesian model and an
-# unsupported one: the first two are written, the third is listed with its reason.
+# One folder with a frequentist model, a Bayesian model and a Bayesian model that cannot be
+# exported (it was fitted on another table, whose rows are not in this one): the
+# first two are written, the third is listed with its reason.
 var mix_freq = fit("y ~ f + year", lev)
 var mix_bayes = fit("y ~ f", lev, "gaussian", Prior())
-var mix_refused = fit("y ~ s(x, f, bs=fs, k=4)", lev, "gaussian", Prior())
+var mix_refused = fit("y ~ z", g20, "gaussian", Prior())
 try
     export_r([mix_freq, mix_bayes, mix_refused], lev, join_path(OUT, "bayes_mixed_folder"))
     record_pass()
@@ -1073,8 +1137,8 @@ expect_file("bayes_mixed_folder", "phonometrica_estimates.csv", true)
 expect_file("bayes_mixed_folder", "fit_bayes.R", true)
 expect_file("bayes_mixed_folder", "stan/m2/model.stan", true)
 expect_file("bayes_mixed_folder", "stan/m3", false)
-expect_in_file("bayes_mixed_folder", "README.txt", "Model 3: Bayesian models with random smooths")
-expect_in_file("bayes_mixed_folder", "fit_bayes.R", "#   Model 3: Bayesian models with random smooths")
+expect_in_file("bayes_mixed_folder", "README.txt", "Model 3: The model refers to rows that are no longer in the data")
+expect_in_file("bayes_mixed_folder", "fit_bayes.R", "#   Model 3: The model refers to rows that are no longer in the data")
 expect_not_in_file("bayes_mixed_folder", "fit.R", "Model 3")
 expect_not_in_file("bayes_mixed_folder", "fit.R", "Model 2")
 

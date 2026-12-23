@@ -22,6 +22,7 @@
 #include <phon/engine/vm/isolate.hpp>
 #include <phon/engine/vm/opcode.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <mutex>
 #include <string>
@@ -1170,6 +1171,52 @@ Value run_loop(Isolate &iso)
 			}
 	};
 
+	// The part of an Array that several indices select, as the shape of a view of its buffer. Each axis has a 3-register
+	// block in `parts`: a slice (start, stop, step), or an index in the first register if the axis is marked in
+	// `scalar_mask`, in which case it drops from the shape. Used by GETVIEW/SETVIEW.
+	struct ArrayRegion
+	{
+		intptr_t offset;
+		int rank;
+		intptr_t dim[PHON_MAX_RANK], stride[PHON_MAX_RANK];
+	};
+	auto array_region = [&](const ArrayCell *arr, const Value *parts, int rank, uint32_t scalar_mask) -> ArrayRegion {
+		if (rank != arr->rank)
+			iso.raise(String("[Index error] Array indexed with the wrong number of axes"), cur_line());
+		ArrayRegion v;
+		v.offset = arr->offset;
+		v.rank = 0;
+		for (int k = 0; k < rank; ++k, parts += 3)
+		{
+			if (scalar_mask & (1u << k))
+			{
+				// Scalar axis: fold the (validated) index into the offset and drop the axis.
+				if (!parts[0].is_int())
+					iso.raise(String("[Index error] Array index must be an Integer"), cur_line());
+				int64_t i = parts[0].as_int();
+				int64_t d = arr->dim[k];
+				int64_t z = i < 0 ? d + i : i - 1;
+				if (z < 0 || z >= d)
+					iso.raise(String("[Index error] Array index out of range"), cur_line());
+				v.offset += z * arr->stride[k];
+			}
+			else
+			{
+				SliceSpec s = slice_spec(parts[0], parts[1], parts[2], arr->dim[k]);
+				int64_t count = 0, first = 0;
+				for_each_slice_pos(s, arr->dim[k], [&](int64_t z) {
+					if (count++ == 0)
+						first = z;
+				});
+				v.offset += first * arr->stride[k];
+				v.dim[v.rank] = count;
+				v.stride[v.rank] = arr->stride[k] * s.step;
+				++v.rank;
+			}
+		}
+		return v;
+	};
+
 	// --- Stores ---------------------------------------------------------------------
 	// Each store mutates the aggregate held in `*tgt`: the object register for an
 	// ordinary store, or the slot the aggregate lives in (a binding, a container
@@ -1306,7 +1353,9 @@ Value run_loop(Isolate &iso)
 			// or a scalar broadcast (mirrors the List slice-assign rule). CoW-detached.
 			auto *arr0 = reinterpret_cast<ArrayCell *>(obj.as_cell());
 			if (arr0->rank != 1)
-				iso.raise(String("[Index error] slice assignment requires a 1-D Array"), cur_line());
+				iso.raise(String("[Index error] slice assignment to an Array with several dimensions requires one index "
+				                 "or slice per dimension, as in m[:, 1]"),
+				          cur_line());
 			SliceSpec s = slice_spec(parts[0], parts[1], parts[2], arr0->dim[0]);
 			int64_t count = 0;
 			for_each_slice_pos(s, arr0->dim[0], [&](int64_t) { ++count; });
@@ -1323,6 +1372,9 @@ Value run_loop(Isolate &iso)
 				scalar = val.to_double();
 			else
 				iso.raise(String("[Type error] Array elements must be numbers"), cur_line());
+			// The value may be the target itself (`x[3:1 step -1] = x`): a second owner makes detach() copy it, so that
+			// no element is read after it was written.
+			Variant keep(val);
 			*tgt = Value::make_null();
 			NumArray arr = NumArray::adopt(obj);
 			arr.detach();
@@ -1351,6 +1403,7 @@ Value run_loop(Isolate &iso)
 			iso.raise(String("[Index error] slice-assignment length mismatch"), cur_line());
 		// Detach once (CoW), then write in place. Reference-valued targets write through
 		// their box (the shared mutable identity), mirroring store_index (§7).
+		Variant keep(val); // as for an Array: the value may be the target itself
 		*tgt = Value::make_null();
 		List lst = List::adopt(obj); // the slot's own reference, moved
 		Value *slots = lst.writable_slots();
@@ -1368,6 +1421,65 @@ Value run_loop(Isolate &iso)
 			++j;
 		});
 		reg_copy(tgt, 0, lst.to_value());
+	};
+
+	// (*tgt)[ axes of `parts`, see array_region ] = val, e.g. m[:, 1] = val: from an Array that has the shape of the
+	// selected part, or a number that replaces each of its elements.
+	auto store_view = [&](Value *tgt, const Value *parts, int rank, uint32_t scalar_mask, Value val) {
+		Value obj = *tgt;
+		if (!is_array(obj))
+			iso.raise(String("[Type error] multi-dimensional slicing requires an Array"), cur_line());
+		ArrayRegion v = array_region(reinterpret_cast<ArrayCell *>(obj.as_cell()), parts, rank, scalar_mask);
+		const ArrayCell *rc = nullptr;
+		double scalar = 0;
+		if (is_array(val))
+		{
+			rc = reinterpret_cast<const ArrayCell *>(val.as_cell());
+			if (rc->rank != v.rank || !std::equal(v.dim, v.dim + v.rank, rc->dim))
+			{
+				auto shape = [](int n, const intptr_t *dim) {
+					std::string out;
+					for (int k = 0; k < n; ++k)
+						out += (k ? " x " : "") + std::to_string(dim[k]);
+					return out;
+				};
+				iso.raise(String("[Index error] slice assignment: the slice has " + shape(v.rank, v.dim) +
+				                 " element(s) and the Array " + shape(rc->rank, rc->dim)),
+				          cur_line());
+			}
+		}
+		else if (val.is_number())
+			scalar = val.to_double();
+		else
+			iso.raise(String("[Type error] Array elements must be numbers"), cur_line());
+
+		Variant keep(val); // see store_slice
+		*tgt = Value::make_null();
+		NumArray arr = NumArray::adopt(obj);
+		double *data = arr.detach(); // may move the elements, so the place of the region changes
+		v = array_region(arr.cell(), parts, rank, scalar_mask);
+		intptr_t total = 1;
+		for (int k = 0; k < v.rank; ++k)
+			total *= v.dim[k];
+		intptr_t idx[PHON_MAX_RANK] = {0};
+		intptr_t to = v.offset, from = rc ? rc->offset : 0;
+		for (intptr_t n = 0; n < total; ++n)
+		{
+			data[to] = rc ? rc->buf->data[from] : scalar;
+			for (int k = 0; k < v.rank; ++k) // the first axis varies fastest
+			{
+				to += v.stride[k];
+				if (rc)
+					from += rc->stride[k];
+				if (++idx[k] < v.dim[k])
+					break;
+				idx[k] = 0;
+				to -= v.dim[k] * v.stride[k];
+				if (rc)
+					from -= v.dim[k] * rc->stride[k];
+			}
+		}
+		reg_copy(tgt, 0, arr.to_value());
 	};
 
 	// Replace the value of `key` in the Table of R[b] by a reference to it, in R[a]. R[b] receives the (possibly
@@ -3163,47 +3275,12 @@ Value run_loop(Isolate &iso)
 				iso.raise(String("[Type error] multi-dimensional slicing requires an Array"),
 				          cur_line());
 			auto *arr = reinterpret_cast<ArrayCell *>(obj.as_cell());
-			if (rank != arr->rank)
-				iso.raise(String("[Index error] Array indexed with the wrong number of axes"),
-				          cur_line());
-			intptr_t new_off = arr->offset;
-			intptr_t out_dim[PHON_MAX_RANK], out_stride[PHON_MAX_RANK];
-			int out_rank = 0;
-			for (int k = 0; k < rank; ++k)
-			{
-				Value *parts = &base[objreg + 1 + 3 * k];
-				if (scalar_mask & (1u << k))
-				{
-					// Scalar axis: fold the (validated) index into the offset and drop the axis.
-					if (!parts[0].is_int())
-						iso.raise(String("[Index error] Array index must be an Integer"), cur_line());
-					int64_t i = parts[0].as_int();
-					int64_t d = arr->dim[k];
-					int64_t z = i < 0 ? d + i : i - 1;
-					if (z < 0 || z >= d)
-						iso.raise(String("[Index error] Array index out of range"), cur_line());
-					new_off += z * arr->stride[k];
-				}
-				else
-				{
-					SliceSpec s = slice_spec(parts[0], parts[1], parts[2], arr->dim[k]);
-					int64_t count = 0, first = 0;
-					bool got = false;
-					for_each_slice_pos(s, arr->dim[k], [&](int64_t z) {
-						if (!got) { first = z; got = true; }
-						++count;
-					});
-					new_off += first * arr->stride[k];
-					out_dim[out_rank] = count;
-					out_stride[out_rank] = arr->stride[k] * s.step;
-					++out_rank;
-				}
-			}
-			if (out_rank == 0) // every axis was scalar: a single element (a Float)
-				reg_move(base, a, Value::make(arr->buf->data[new_off]));
+			ArrayRegion v = array_region(arr, &base[objreg + 1], rank, scalar_mask);
+			if (v.rank == 0) // every axis was scalar: a single element (a Float)
+				reg_move(base, a, Value::make(arr->buf->data[v.offset]));
 			else
 			{
-				NumArray view = NumArray::make_view(arr->buf, new_off, out_rank, out_dim, out_stride);
+				NumArray view = NumArray::make_view(arr->buf, v.offset, v.rank, v.dim, v.stride);
 				reg_copy(base, a, view.to_value());
 			}
 			break;
@@ -3215,7 +3292,7 @@ Value run_loop(Isolate &iso)
 			// are dead. When the path is shared this does nothing and they run as written.
 			const Instruction *st = ip;
 			const Instruction s = *st;
-			const Instruction *wb = st + (op_of(s) == Opcode::SETIDXN ? 2 : 1);
+			const Instruction *wb = st + (op_of(s) == Opcode::SETIDXN || op_of(s) == Opcode::SETVIEW ? 2 : 1);
 			int nwb = op_b(ins);
 			Value *home = inplace_home(st, wb, nwb, a);
 			if (!home)
@@ -3230,6 +3307,9 @@ Value run_loop(Isolate &iso)
 				break;
 			case Opcode::SETSLICE:
 				store_slice(home, &base[op_b(s)], base[op_c(s)]);
+				break;
+			case Opcode::SETVIEW:
+				store_view(home, &base[op_b(s)], static_cast<int>(op_ax(st[1]) & 0xFF), op_ax(st[1]) >> 8, base[op_c(s)]);
 				break;
 			case Opcode::SETFIELD:
 			case Opcode::SETFIELDRAW:
@@ -3246,6 +3326,13 @@ Value run_loop(Isolate &iso)
 			// R[A][ slice(R[B], R[B+1], R[B+2]) ] = R[C]
 			store_slice(&base[a], &base[op_b(ins)], base[op_c(ins)]);
 			break;
+		case Opcode::SETVIEW:
+		{
+			// R[A][ axes at R[B], 3 registers each ] = R[C]; EXTRA_ARG: the rank, then the mask of the scalar axes.
+			uint32_t extra = op_ax(*ip++);
+			store_view(&base[a], &base[op_b(ins)], static_cast<int>(extra & 0xFF), extra >> 8, base[op_c(ins)]);
+			break;
+		}
 		case Opcode::IS:
 		{
 			Class *c = class_denoted_by(base[op_c(ins)]);

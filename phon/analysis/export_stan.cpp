@@ -140,10 +140,23 @@
  * are orthogonalized together (thin QR), as the columns of a model without smooths. Stored summaries: beta, se for    *
  * all the coefficients (posterior means and SDs), with quantiles for the parametric ones; the quantiles of the        *
  * smooths' coefficients come from the weighted draws of the fit, as those of the parametric ones, or, for a Gaussian  *
- * model (no draws), from the stored mixture (smooth_coef_summary() in emmeans.cpp). Random smooths (bs=fs) are        *
- * refused: they have several penalties on hundreds of coefficients, for which the Cholesky factor of a matrix of that *
- * size at each step is not practical. Their penalties are diagonal, so a simpler form exists; it remains to be        *
- * written and checked.                                                                                                *
+ * model (no draws), from the stored mixture (smooth_coef_summary() in emmeans.cpp).                                   *
+ *                                                                                                                     *
+ * Random smooths s(x, g, bs=fs) (added 2026-12-23). assemble_factor_smooth() in smooth.cpp builds one block of q      *
+ * columns per level of g, with the same q basis functions in each (thin plate basis with m = 1: q - 1 functions and a *
+ * column of ones, up to the sign; cubic basis: q - 2 functions and two straight lines), and two or three diagonal     *
+ * penalties with disjoint supports: the wiggliness on the first functions of every level, then one ridge per          *
+ * remaining function. fit() applies mgcv's scale.penalty (S_scale), no centering constraint, and masks the rows of    *
+ * the other levels of a by-factor. The precision matrix of the prior, Σ_m (c_m / tau_m)² S_m (above), is therefore    *
+ * diagonal: coefficient j, whose only penalty is m, has the prior N(0, tau_m² / (c_m² S_m[j,j])), independent of the  *
+ * others, and the factor |Σ_m (c_m / tau_m)² S_m|^(1/2) (the diagonal branch of PenaltySet::log_pdet) is that of the  *
+ * normalizing constants of these priors. The program states exactly this, non-centered, from the penalty of each      *
+ * coefficient (pen_k) and its entry in it (S_diag_k): no Cholesky factor of the size of the term (hundreds of         *
+ * coefficients), and no null space. The c_m are those of penalty_reference_sd() and the priors of the tau_m the       *
+ * common one, as for the other smooths. Checked on 2026-12-23 against a program with the dense penalties of mgcv      *
+ * (rstan's log_prob, equal up to a constant); check_export_bayes.R keeps the part that needs no Stan (the density of  *
+ * the prior). mgcv may choose other signs of the basis functions, and another pair of straight lines on the cubic     *
+ * basis, hence .align_random_smooths() in fit_bayes.R.                                                                *
  *                                                                                                                     *
  * Labels, formulas and coefficient names appear in the Stan program inside comments only, on one line each.          *
  *                                                                                                                     *
@@ -535,6 +548,11 @@ struct Spec
 		std::vector<Eigen::MatrixXd> S;     // the penalties, as the fit used them
 		std::vector<double> c;              // their reference SDs
 		bool re = false;                    // s(g, bs=re): identity penalty, c = 1
+		// A random smooth s(x, g, bs=fs): its penalties are diagonal, and each
+		// coefficient has exactly one of them. S stays empty.
+		bool fs = false;
+		std::vector<double> pen;            // the penalty of each coefficient, from 1
+		std::vector<double> diag;           // its entry in that penalty
 
 		bool tensor() const { return S.size() >= 2; }
 		intptr_t free() const { return count - rank; }   // directions with a flat prior
@@ -544,6 +562,7 @@ struct Spec
 	VariancePrior smooth_prior;             // of every SD of a smooth
 	std::string smooth_source;
 	bool gam() const { return !smooths.empty(); }
+	bool random_smooth() const { return std::any_of(smooths.begin(), smooths.end(), [](const Smooth &sm) { return sm.fs; }); }
 };
 
 // The rank of a penalty, or of the sum of the penalties of a smooth, by the
@@ -554,6 +573,36 @@ intptr_t penalty_rank(const Eigen::MatrixXd &S)
 	const auto ev = es.eigenvalues();
 	const double tol = ev.size() > 0 ? std::max(ev.maxCoeff(), 0.0) * 1e-10 : 0.0;
 	return (ev.array() > tol).count();
+}
+
+// The penalties of a random smooth s(x, g, bs=fs), smooth term `i` of the model:
+// one group of coefficients per penalty, in each level of g (see "Random
+// smooths" in the header of this file). False if they are missing or do not
+// have this form.
+bool read_random_smooth(const Model &m, intptr_t i, Spec::Smooth &sm)
+{
+	const intptr_t off = m.smooth_lambda_offset(i), n_pen = m.smooth_terms[i].n_penalties;
+	if (n_pen < 1 || sm.count < 1 || sm.from + sm.count > m.coef_names.size()) return false;
+	sm.fs = true;
+	sm.rank = sm.count;
+	sm.pen.assign((size_t) sm.count, 0.0);
+	sm.diag.assign((size_t) sm.count, 0.0);
+	for (intptr_t j = 0; j < n_pen; j++)
+	{
+		const auto &sp = m.smooth_penalties[(size_t) (off + j)];
+		if (!sp.valid() || !sp.diagonal() || sp.col_start != sm.from || sp.col_count != sm.count) return false;
+		for (intptr_t a = 0; a < sm.count; a++)
+		{
+			const double v = sp.at(a, a);
+			if (v == 0.0) continue;
+			if (!(v > 0.0) || !std::isfinite(v) || sm.pen[(size_t) a] != 0.0) return false;
+			sm.pen[(size_t) a] = (double) (j + 1);
+			sm.diag[(size_t) a] = v;
+		}
+		sm.c.push_back(sp.ref_sd);
+		sm.phon.push_back(str(m.hyper_names[off + j]));
+	}
+	return std::all_of(sm.pen.begin(), sm.pen.end(), [](double v) { return v > 0.0; });
 }
 
 // The smooth terms of a GAM, for stan_export_blocker() (which has no plan) and
@@ -572,6 +621,12 @@ std::vector<Spec::Smooth> read_smooths(const Model &m)
 		sm.from = st.col_start;
 		sm.count = st.col_count;
 		sm.re = st.basis == "re";
+		if (st.is_factor_smooth())
+		{
+			if (!read_random_smooth(m, i, sm)) return {};
+			out.push_back(std::move(sm));
+			continue;
+		}
 		Eigen::MatrixXd sum = Eigen::MatrixXd::Zero(sm.count, sm.count);
 		for (intptr_t j = 0; j < st.n_penalties; j++)
 		{
@@ -946,12 +1001,12 @@ std::string make_gam_program(const Plan &plan, const Spec &s, const std::string 
 {
 	const Model &m = *plan.model;
 	const Fam f = s.fam;
-	bool one = false, several = false, re = false;
+	bool one = false, several = false, re = false, fs_tp = false, fs_cr = false;
 	std::string terms;
 	for (auto &sm : s.smooths)
 	{
 		terms += (terms.empty() ? "" : ", ") + sm.label;
-		(sm.re ? re : sm.tensor() ? several : one) = true;
+		(sm.fs ? (sm.c.size() == 2 ? fs_tp : fs_cr) : sm.re ? re : sm.tensor() ? several : one) = true;
 	}
 	std::string out;
 	out += "// Generated by Phonometrica " + phon_version() + " on " + today() + "\n";
@@ -994,6 +1049,31 @@ std::string make_gam_program(const Plan &plan, const Spec &s, const std::string 
 		out += "//\n";
 		out += "// A random-effect smooth s(g, bs=re) has one coefficient per level of g, with independent\n";
 		out += "// normal priors with mean 0 and SD tau_k[1] (its penalty is the identity matrix, and c_k is 1).\n";
+	}
+	if (fs_tp || fs_cr)
+	{
+		out += "//\n";
+		out += "// A random smooth s(x, g, bs=fs) has a curve of x for each level of g: the same basis functions\n";
+		out += "// in every level, with coefficients of their own. Its penalties are diagonal matrices, and each\n";
+		out += "// of them acts on its own group of basis functions: coefficient j of the smooth has the penalty\n";
+		out += "// m = pen_k[j], where its entry is S_diag_k[j]. The coefficients are thus independent, with\n";
+		out += "// normal priors with mean 0 and precision (c_k[m] / tau_k[m])^2 * S_diag_k[j], that is with the\n";
+		out += "// SD tau_k[m] * s_k[j], where s_k[j] = 1 / (c_k[m] * sqrt(S_diag_k[j])). They are sampled in\n";
+		out += "// non-centered form: tau_k[m] * s_k[j] * z_k[j], with z_k ~ std_normal(). No direction is free.\n";
+		out += "// The number c_k[m] is the typical SD, over the observations, of the part of the curves that\n";
+		out += "// penalty m acts on when its precision matrix is S_k_m, so that tau_k[m] is the SD of this part\n";
+		out += "// on the scale of the linear predictor.\n";
+		if (fs_tp)
+		{
+			out += "// With two penalties (thin plate basis, m = 1), tau_k[1] is the SD of the shape of the curves\n";
+			out += "// and tau_k[2] that of their heights (random intercepts).\n";
+		}
+		if (fs_cr)
+		{
+			out += "// With three penalties (cubic basis, xt=cr), tau_k[1] is the SD of the wiggly part of the\n";
+			out += "// curves; tau_k[2] and tau_k[3] are those of two straight lines, orthogonal over the data,\n";
+			out += "// which together make up the heights and the slopes of the levels.\n";
+		}
 	}
 	out += "//\n";
 	out += "// The parametric coefficients and the free directions of the smooths are sampled as the\n";
@@ -1042,6 +1122,14 @@ std::string make_gam_program(const Plan &plan, const Spec &s, const std::string 
 		out += decl("int<lower=1> from_" + i + ";", "its first and last coefficients");
 		out += decl("int<lower=from_" + i + ", upper=P> to_" + i + ";", "");
 		if (sm.re) continue;
+		if (sm.fs)
+		{
+			const std::string np = std::to_string(sm.c.size());
+			out += decl("array[" + q + "] int<lower=1, upper=" + np + "> pen_" + i + ";", "the penalty of each coefficient");
+			out += decl("vector<lower=0>[" + q + "] S_diag_" + i + ";", "its entry in the diagonal of this penalty");
+			out += decl("vector<lower=0>[" + np + "] c_" + i + ";", "reference SD of each penalty");
+			continue;
+		}
 		out += decl("int<lower=1> rank_" + i + ";", sm.tensor() ? "rank of the sum of its penalties" : "rank of its penalty");
 		if (!sm.tensor())
 			out += decl("matrix[" + q + ", " + q + "] S_" + i + ";", "penalty");
@@ -1063,6 +1151,12 @@ std::string make_gam_program(const Plan &plan, const Spec &s, const std::string 
 		const std::string i = std::to_string(k + 1);
 		if (sm.re) continue;
 		out += "  // Smooth " + i + ": " + comment_text(sm.label) + "\n";
+		if (sm.fs)
+		{
+			out += "  // The SD of each coefficient for tau_" + i + " = 1.\n";
+			out += "  vector[to_" + i + " - from_" + i + " + 1] s_" + i + " = inv(c_" + i + "[pen_" + i + "] .* sqrt(S_diag_" + i + "));\n";
+			continue;
+		}
 		out += decl("int free_" + i + " = to_" + i + " - from_" + i + " + 1 - rank_" + i + ";", "free directions");
 		std::string S = "S_" + i;
 		if (sm.tensor())
@@ -1112,9 +1206,11 @@ std::string make_gam_program(const Plan &plan, const Spec &s, const std::string 
 	{
 		const Spec::Smooth &sm = s.smooths[k];
 		const std::string i = std::to_string(k + 1);
-		out += decl("vector<lower=0>[" + std::to_string(sm.S.size()) + "] tau_" + i + ";", comment_text(join(sm.phon, ", ")));
+		out += decl("vector<lower=0>[" + std::to_string(sm.c.size()) + "] tau_" + i + ";", comment_text(join(sm.phon, ", ")));
 		if (sm.re)
 			out += decl("vector[to_" + i + " - from_" + i + " + 1] z_" + i + ";", "standardized effects of the levels");
+		else if (sm.fs)
+			out += decl("vector[to_" + i + " - from_" + i + " + 1] z_" + i + ";", "standardized coefficients");
 		else
 			out += decl("vector[rank_" + i + "] z_" + i + ";", "standardized coordinates of its penalized directions");
 	}
@@ -1134,6 +1230,11 @@ std::string make_gam_program(const Plan &plan, const Spec &s, const std::string 
 		if (sm.re)
 		{
 			out += left + "tau_" + i + "[1] * z_" + i + ";\n";
+			continue;
+		}
+		if (sm.fs)
+		{
+			out += left + "tau_" + i + "[pen_" + i + "] .* s_" + i + " .* z_" + i + ";\n";
 			continue;
 		}
 		if (sm.tensor())
@@ -1671,6 +1772,13 @@ std::string make_data_json(const Spec &s, const std::string &what)
 		j.integer("from_" + i, sm.from + 1);
 		j.integer("to_" + i, sm.from + sm.count);
 		if (sm.re) continue;
+		if (sm.fs)
+		{
+			j.int_vector("pen_" + i, sm.pen);
+			j.vector("S_diag_" + i, sm.diag);
+			j.vector("c_" + i, sm.c);
+			continue;
+		}
 		j.integer("rank_" + i, sm.rank);
 		for (size_t l = 0; l < sm.S.size(); l++)
 			j.matrix("S_" + i + (sm.tensor() ? "_" + std::to_string(l + 1) : ""), sm.count, sm.count,
@@ -1716,6 +1824,15 @@ std::string make_priors_txt(const Plan &plan, const Spec &s, const std::string &
 		out += "# precision matrix is stated below; S is the penalty matrix of the smooth and c its reference\n";
 		out += "# standard deviation (both in data.json). This prior is flat in the directions that the\n";
 		out += "# penalty leaves free (a straight line, for a cubic regression spline).\n";
+	}
+	if (s.random_smooth())
+	{
+		out += "# A random smooth s(x, g, bs=fs) has a curve of x per level of g and no free direction. Each of\n";
+		out += "# its coefficients j has one penalty, m = pen[j], with the entry S_diag[j] in the diagonal of the\n";
+		out += "# penalty matrix (both in data.json), and a normal prior independent of the others. Its\n";
+		out += "# standard deviations are, in the order of the penalties: with two (thin plate basis, m = 1), that\n";
+		out += "# of the shape of the curves and that of their heights (random intercepts); with three (cubic\n";
+		out += "# basis, xt=cr), that of the wiggly part of the curves and those of two straight lines.\n";
 	}
 	for (intptr_t j = 0; j < s.p; j++)
 		out += prior_quantity(s, j) + " ~ normal(mean = " + fmt_round(s.prior_mean[(size_t) j]) + ", sd = " +
@@ -1774,6 +1891,13 @@ std::string make_priors_txt(const Plan &plan, const Spec &s, const std::string &
 		if (sm.re)
 		{
 			out += "sd = " + tau + "[1]), one per level\n";
+			continue;
+		}
+		if (sm.fs)
+		{
+			out += "sd = " + tau + "[m] / (" + c + "[m] * sqrt(S_diag_" + i + "[j]))), independent, with m = pen_" + i + "[j] for coefficient j, and ";
+			for (size_t l = 0; l < sm.c.size(); l++) out += (l ? ", " : "") + (c + "[" + std::to_string(l + 1) + "] = ") + fmt_round(sm.c[l]);
+			out += "\n";
 			continue;
 		}
 		out += "precision = ";
@@ -1844,10 +1968,7 @@ String stan_export_blocker(const Model &m)
 	for (intptr_t i = 0; i < m.smooth_terms.size(); i++)
 	{
 		const auto &sm = m.smooth_terms[i];
-		if (sm.is_factor_smooth())
-			return "Bayesian models with random smooths, s(x, g, bs=fs), cannot be exported to Stan yet: the export covers "
-			       "s(), te() and ti() terms and random-effect smooths, s(g, bs=re).";
-		if (!(sm.basis == "cr" || sm.basis == "re" || sm.is_tensor()))
+		if (!(sm.basis == "cr" || sm.basis == "re" || sm.is_tensor() || sm.is_factor_smooth()))
 			return String(("Bayesian models with smooths of the basis '" + str(sm.basis) + "' cannot be exported to Stan yet.").c_str());
 	}
 	if (gam && m.nfixed == 0)
@@ -2127,7 +2248,7 @@ StanModel make_stan_model(const Plan &plan, const std::string &id, const std::st
 		if (!m.fit_warning.empty())
 			sm.notes.push_back("Phonometrica warned about this fit: " + one_line(str(m.fit_warning)));
 		sm.notes.push_back("When the data hardly constrain the standard deviation of a smooth (a curve close to a straight "
-		                   "line, few observations)" +
+		                   "line, " + std::string(s.random_smooth() ? "a random smooth with few levels, " : "") + "few observations)" +
 		                   std::string(family_hyper(s.fam).empty() || s.fam == Fam::Gaussian ? "" : " or a dispersion parameter") +
 		                   ", its posterior can have a heavy right tail: its SD is then poorly estimated from a few thousand "
 		                   "draws, and so is the Monte Carlo error of that SD. For such a parameter, compare the bounds of the "
@@ -2202,6 +2323,7 @@ std::string make_fit_bayes_r(const Export &ex, const std::vector<const StanModel
 	// handles them is written only when a model has them, so that the script
 	// of Gaussian models stays as it was.
 	bool any_notes = false, any_missing = false, any_mixed = false, any_multi = false, any_gam = false, any_at_zero = false;
+	bool any_fs = false;
 	for (auto *sm : models)
 	{
 		any_notes = any_notes || !sm->notes.empty();
@@ -2213,6 +2335,7 @@ std::string make_fit_bayes_r(const Export &ex, const std::vector<const StanModel
 		any_mixed = any_mixed || plan.model->has_random_effects();
 		any_multi = any_multi || has_multi_terms(*plan.model);
 		any_gam = any_gam || plan.model->has_smooth_terms();
+		for (auto &sm : plan.model->smooth_terms) any_fs = any_fs || sm.is_factor_smooth();
 		for (intptr_t g = 0; g < plan.model->random_effects.size(); g++)
 		{
 			const ReCentring c = re_centring(plan, g);
@@ -2532,6 +2655,14 @@ std::string make_fit_bayes_r(const Export &ex, const std::vector<const StanModel
 		out += "                          sdat[[paste0(\"from_\", k)]], sdat[[paste0(\"to_\", k)]]))\n";
 		out += "        S <- lapply(sm$S, function(x) unname((x + t(x)) / 2))\n";
 		out += "        n_pen <- n_pen + length(S)\n";
+		if (any_fs)
+		{
+			out += "        if (!is.null(sdat[[paste0(\"pen_\", k)]])) {   # s(x, g, bs=fs): diagonal penalties\n";
+			out += "            why <- .check_random_smooth(k, dd$X[, cols], S, sdat)\n";
+			out += "            if (!is.null(why)) return(failed(\"%s: %s\", what, why))\n";
+			out += "            next\n";
+			out += "        }\n";
+		}
 		out += "        if (is.null(sdat[[paste0(\"rank_\", k)]])) {   # s(g, bs=re): the program has no S_<k>\n";
 		out += "            if (length(S) != 1 || !isTRUE(all.equal(S[[1]], diag(length(cols)), tolerance = .tol_penalty)))\n";
 		out += "                return(failed(\"%s: its penalty is not the identity matrix in mgcv\", what))\n";
@@ -2562,6 +2693,82 @@ std::string make_fit_bayes_r(const Export &ex, const std::vector<const StanModel
 		out += "    }\n";
 		out += "    c(\"passed\", sprintf(\"%d %s of mgcv equal to data.json, with the reference SDs\", n_pen,\n";
 		out += "                        if (n_pen == 1) \"penalty\" else \"penalties\"))\n";
+		out += "}\n";
+		out += "\n";
+	}
+	if (any_fs)
+	{
+		out += "# The random smooths s(x, g, bs=fs) in the design built by mgcv, put in the form of data.json.\n";
+		out += "# Three things are arbitrary in this basis, and mgcv may choose them differently: the order of the\n";
+		out += "# levels of g (data.json has them in the order of their bytes); the sign of each basis function,\n";
+		out += "# which is an eigenvector; and, on the cubic basis, the pair of orthogonal straight lines, two\n";
+		out += "# eigenvectors with the same eigenvalue, zero. mgcv leaves the last to rounding: it almost always\n";
+		out += "# gives Phonometrica's two lines, in either order. The signs and the lines are chosen once for a\n";
+		out += "# smooth, not level by level: the checks then compare every column and every penalty. A note says\n";
+		out += "# when the lines of mgcv had to be rotated: the curves and the penalized functions are the same,\n";
+		out += "# but tau_k[2] and tau_k[3] are then the SDs of other lines than those that mgcv would report.\n";
+		out += ".align_random_smooths <- function(dd, sdat) {\n";
+		out += "    for (k in seq_along(dd$smooths)) {\n";
+		out += "        sm <- dd$smooths[[k]]\n";
+		out += "        cols <- sm$first.para:sm$last.para\n";
+		out += "        # Anything unexpected is left as it is, for the checks to report.\n";
+		out += "        if (is.null(sdat[[paste0(\"pen_\", k)]]) || is.null(sm$flev) || max(cols) > ncol(sdat$X) ||\n";
+		out += "            nrow(dd$X) != nrow(sdat$X)) next\n";
+		out += "        J <- length(sm$flev)\n";
+		out += "        q <- length(cols) / J   # basis functions per level\n";
+		out += "        level <- matrix(seq_along(cols), q)   # the columns of each level of g\n";
+		out += "        X <- unname(dd$X[, cols])[, as.vector(level[, order(enc2utf8(sm$flev), method = \"radix\")])]\n";
+		out += "        Y <- sdat$X[, cols]\n";
+		out += "        # The basis functions at each observation, whatever its level.\n";
+		out += "        in_x <- vapply(seq_len(q), function(b) rowSums(X[, level[b, ], drop = FALSE]), numeric(nrow(X)))\n";
+		out += "        in_y <- vapply(seq_len(q), function(b) rowSums(Y[, level[b, ], drop = FALSE]), numeric(nrow(X)))\n";
+		out += "        # The orthogonal matrix that takes the functions of mgcv to those of data.json.\n";
+		out += "        turn <- diag(ifelse(colSums(in_x * in_y) < 0, -1, 1), q)\n";
+		out += "        if (length(sm$S) == 3) {\n";
+		out += "            lines <- c(q - 1, q)\n";
+		out += "            u <- svd(crossprod(in_x[, lines], in_y[, lines]))\n";
+		out += "            turn[lines, lines] <- u$u %*% t(u$v)\n";
+		out += "            if (max(abs(abs(turn) - round(abs(turn)))) > 1e-6) {\n";
+		out += "                dd$notes <- c(dd$notes, sprintf(\"the two straight lines of smooth %d were rotated to those of Phonometrica\", k))\n";
+		out += "                # mgcv scales the penalties by the largest row of the basis, which has changed. Their common\n";
+		out += "                # factor has no effect on the prior, since c_k is recomputed for the scaled penalties.\n";
+		out += "                f <- as.numeric(sdat[[paste0(\"S_diag_\", k)]])[1] / sm$S[[1]][1, 1]\n";
+		out += "                dd$smooths[[k]]$S <- lapply(sm$S, function(S) f * S)\n";
+		out += "            }\n";
+		out += "        }\n";
+		out += "        for (l in seq_len(J)) X[, level[, l]] <- X[, level[, l]] %*% turn\n";
+		out += "        dd$X[, cols] <- X\n";
+		out += "    }\n";
+		out += "    dd\n";
+		out += "}\n";
+		out += "\n";
+		out += "# The penalties S (a list) of random smooth k, whose columns in the design are X, against pen_<k> (the\n";
+		out += "# penalty of each coefficient), S_diag_<k> (its entry in the diagonal of this penalty) and the\n";
+		out += "# reference SDs c_<k>. Returns NULL when they agree, otherwise the first difference.\n";
+		out += ".check_random_smooth <- function(k, X, S, sdat) {\n";
+		out += "    pen <- as.integer(sdat[[paste0(\"pen_\", k)]])\n";
+		out += "    entry <- as.numeric(sdat[[paste0(\"S_diag_\", k)]])\n";
+		out += "    c_json <- as.numeric(sdat[[paste0(\"c_\", k)]])\n";
+		out += "    if (length(c_json) != length(S))\n";
+		out += "        return(sprintf(\"mgcv has %d penalties, data.json %d\", length(S), length(c_json)))\n";
+		out += "    if (length(pen) != ncol(X) || length(entry) != ncol(X))\n";
+		out += "        return(sprintf(\"%d coefficients in mgcv, %d and %d entries of pen_%d and S_diag_%d in data.json\",\n";
+		out += "                       ncol(X), length(pen), length(entry), k, k))\n";
+		out += "    for (j in seq_along(S)) {\n";
+		out += "        s <- diag(S[[j]])\n";
+		out += "        if (any(S[[j]][row(S[[j]]) != col(S[[j]])] != 0))\n";
+		out += "            return(sprintf(\"penalty %d is not a diagonal matrix in mgcv\", j))\n";
+		out += "        json <- ifelse(pen == j, entry, 0)\n";
+		out += "        at <- which.max(abs(s - json))\n";
+		out += "        if (abs(s[at] - json[at]) > .tol_penalty * max(s))\n";
+		out += "            return(sprintf(\"entry %d of the diagonal of penalty %d is %.10g in data.json (pen_%d, S_diag_%d) and %.10g in mgcv\",\n";
+		out += "                           at, j, json[at], k, k, s[at]))\n";
+		out += "        v <- as.vector(X[, s > 0, drop = FALSE]^2 %*% (1 / s[s > 0]))\n";
+		out += "        c_csv <- exp(mean(log(v[v > 1e-12 * max(v)])) / 2)\n";
+		out += "        if (abs(c_json[j] / c_csv - 1) > .tol_penalty)\n";
+		out += "            return(sprintf(\"c_%d[%d] is %.10g in data.json and %.10g from data.csv\", k, j, c_json[j], c_csv))\n";
+		out += "    }\n";
+		out += "    NULL\n";
 		out += "}\n";
 		out += "\n";
 	}
@@ -2666,6 +2873,14 @@ std::string make_fit_bayes_r(const Export &ex, const std::vector<const StanModel
 	{
 		out += "    if (is.null(m$not_run) && !is.null(m$smooths) && !.has_mgcv)\n";
 		out += "        m$not_run <- \"the smooths are rebuilt with the R package mgcv, which is not installed\"\n";
+	}
+	if (any_fs)
+	{
+		out += "    if (is.null(m$not_run) && any(grepl(\"^pen_\", names(sdat)))) {\n";
+		out += "        dd <- tryCatch(.align_random_smooths(m$design(), sdat), error = function(e) e)\n";
+		out += "        m$design <- function() if (inherits(dd, \"error\")) stop(dd) else dd\n";
+		out += "        if (!is.null(dd$notes)) cat(\"Note on mgcv's basis: \", paste(dd$notes, collapse = \"; \"), \"\\n\", sep = \"\")\n";
+		out += "    }\n";
 	}
 	out += "    chk <- if (!is.null(m$not_run)) c(\"not run\", m$not_run) else .check_design(m$design, sdat, m$keys, m$names)\n";
 	out += "    cat(\"Design check: \", chk[1], \" (\", chk[2], \")\\n\", sep = \"\")\n";
@@ -2832,12 +3047,15 @@ std::string make_fit_bayes_r(const Export &ex, const std::vector<const StanModel
 			// mgcv builds the parametric columns and the smooths of the formula
 			// that fit.R would fit (Export to R of the frequentist model).
 			out += indent(make_ordered_by_block(plan, df), 4);
+			std::string knots_arg;
+			out += indent(make_knots_block(ex, k, df, knots_arg), 4);
 			out += "    # mgcv builds the parametric columns, the basis functions of the smooths and their\n";
 			out += "    # penalties, without fitting the model (fit = FALSE).\n";
 			out += "    " + df + "$.y <- " + y + "\n";
 			std::string rhs = str(fixed_part.to_r_string());
 			rhs = rhs.substr(rhs.find(" ~ "));
-			out += "    G <- mgcv::gam(.y" + rhs + ",\n                   data = " + df + ", fit = FALSE)\n";
+			if (!knots_arg.empty()) knots_arg = ",\n                   knots = list(" + knots_arg + ")";
+			out += "    G <- mgcv::gam(.y" + rhs + ",\n                   data = " + df + ", fit = FALSE" + knots_arg + ")\n";
 			out += "    list(X = matrix(G$X, nrow(G$X), dimnames = list(NULL, G$term.names)), smooths = G$smooth,\n";
 			out += "         y = " + df + "$.y, offset = " + offset + ")\n";
 		}
@@ -3114,7 +3332,7 @@ std::string stan_readme_section(const Export &ex, bool comparison)
 	// approximation (see make_stan_model).
 	bool approximate = false, mode_mean = false, normal_glm = false, fallback = false, dispersion = false;
 	bool mixed = false, mixed_dispersion = false, mixed_fb = false, multi = false, many = false;
-	bool gam = false, gam_dispersion = false, gam_tensor = false;
+	bool gam = false, gam_dispersion = false, gam_tensor = false, gam_fs = false, knots = false;
 	for (size_t k = 0; k < ex.plans.size(); k++)
 	{
 		if (!ex.is_bayesian(k)) continue;
@@ -3136,6 +3354,8 @@ std::string stan_readme_section(const Export &ex, bool comparison)
 			gam = true;
 			gam_dispersion = gam_dispersion || f == Fam::NegBin || f == Fam::Beta || f == Fam::Student;
 			for (auto &sm : m.smooth_terms) gam_tensor = gam_tensor || sm.is_tensor();
+			for (auto &sm : m.smooth_terms) gam_fs = gam_fs || sm.is_factor_smooth();
+			knots = knots || !ex.plans[k].tp_knots.empty();
 			continue;
 		}
 		approximate = approximate || f != Fam::Gaussian;
@@ -3341,6 +3561,25 @@ std::string stan_readme_section(const Export &ex, bool comparison)
 		par += " A random-effect smooth s(g, bs=re) has independent effects with the standard deviation tau_k, without a "
 		       "penalty matrix in data.json.";
 		out += wrap_text(par) + "\n";
+		if (gam_fs)
+		{
+			par = "A random smooth s(x, g, bs=fs) has a curve of x for each level of g, and several standard deviations, "
+			      "sd(s(x|g))[1], sd(s(x|g))[2], ... On the thin plate basis (the default, m = 1), the first is that of the "
+			      "shape of the curves and the second that of their heights (random intercepts). On the cubic basis (xt=cr), "
+			      "the first is that of the wiggly part of the curves, and the second and the third are those of two "
+			      "straight lines, which make up the heights and the slopes. Each penalty matrix is diagonal and acts on "
+			      "coefficients of its own, so that data.json only has the penalty of each coefficient (pen_k) and its "
+			      "entry in the diagonal of this penalty (S_diag_k): the coefficients have independent normal priors with "
+			      "mean 0 and standard deviation tau_k[m] / (c_k[m] * sqrt(S_diag_k[j])), where m is the penalty of "
+			      "coefficient j. No direction has a flat prior. The sign of a basis function is arbitrary, and so is the "
+			      "pair of orthogonal straight lines of the cubic basis: fit_bayes.R puts the functions of mgcv in the "
+			      "form of those of data.json before it compares the columns.";
+			if (knots)
+				par += " When x has more than 2,000 distinct values, the thin plate basis is built on 2,000 of them. "
+				       "Phonometrica chooses them by rank, and fit_bayes.R passes them (knots_*.txt) to mgcv, which would "
+				       "draw them at random.";
+			out += wrap_text(par) + "\n";
+		}
 	}
 	out += "model.stan states the model in full, with one comment per prior. data.json is in the\n";
 	out += "format of CmdStan, so the model also runs with CmdStan or cmdstanr. data.csv and\n";

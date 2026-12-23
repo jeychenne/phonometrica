@@ -898,7 +898,7 @@ void apply_aliases(Export &ex)
 	}
 }
 
-// The file of fit.R's knots of a thin plate random smooth (see Plan::TpKnots).
+// The file of the knots of a thin plate random smooth (see Plan::TpKnots).
 std::string tp_knots_file(const std::string &id, size_t j)
 {
 	return "knots_" + id + "_" + std::to_string(j + 1) + ".txt";
@@ -1180,6 +1180,34 @@ std::string one_line(std::string s)
 }
 
 // See export_r_internal.hpp.
+std::string make_knots_block(const Export &ex, size_t k, const std::string &df, std::string &knots_arg)
+{
+	const Plan &plan = ex.plans[k];
+	const std::string idx = ex.ids[k].substr(1);
+	std::string out;
+	for (size_t j = 0; j < plan.tp_knots.size(); j++)
+	{
+		const auto &tk = plan.tp_knots[j];
+		const std::string kv = ".knots" + idx + "_" + std::to_string(j + 1);
+		if (j == 0)
+		{
+			out += "# The covariate of a thin plate random smooth (bs = \"fs\", m = 1) has more than 2,000\n";
+			out += "# distinct values: Phonometrica built the basis on 2,000 of them, chosen by rank, where\n";
+			out += "# mgcv would draw them at random. They are passed to mgcv as knots, so that both\n";
+			out += "# programs build the same basis.\n";
+		}
+		out += kv + " <- scan(\"" + tp_knots_file(ex.ids[k], j) + "\", quiet = TRUE)\n";
+		if (tk.copy)
+		{
+			out += "# (Another smooth of '" + tk.var + "' keeps its own knots: the random smooth uses a copy.)\n";
+			out += col_ref(df, tk.rname) + " <- " + col_ref(df, tk.var) + "\n";
+		}
+		knots_arg += std::string(knots_arg.empty() ? "" : ", ") + tk.rname + " = " + kv;
+	}
+	return out;
+}
+
+// See export_r_internal.hpp.
 std::string make_rows_block(const Export &ex, size_t k)
 {
 	const Plan &plan = ex.plans[k];
@@ -1287,25 +1315,7 @@ std::string make_model_block(const Export &ex, size_t k, const ExportROptions &o
 		}
 	}
 	std::string knots_arg;
-	for (size_t j = 0; j < plan.tp_knots.size(); j++)
-	{
-		const auto &tk = plan.tp_knots[j];
-		const std::string kv = ".knots" + idx + "_" + std::to_string(j + 1);
-		if (j == 0)
-		{
-			out += "# The covariate of a thin plate random smooth (bs = \"fs\", m = 1) has more than 2,000\n";
-			out += "# distinct values: Phonometrica built the basis on 2,000 of them, chosen by rank, where\n";
-			out += "# mgcv would draw them at random. They are passed to mgcv as knots, so that both\n";
-			out += "# programs build the same basis.\n";
-		}
-		out += kv + " <- scan(\"" + tp_knots_file(ex.ids[k], j) + "\", quiet = TRUE)\n";
-		if (tk.copy)
-		{
-			out += "# (Another smooth of '" + tk.var + "' keeps its own knots: the random smooth uses a copy.)\n";
-			out += col_ref(df, tk.rname) + " <- " + col_ref(df, tk.var) + "\n";
-		}
-		knots_arg += std::string(knots_arg.empty() ? "" : ", ") + tk.rname + " = " + kv;
-	}
+	out += make_knots_block(ex, k, df, knots_arg);
 	if (!knots_arg.empty()) out += "\n";
 
 	out += make_ordered_by_block(plan, df);
@@ -2142,14 +2152,14 @@ ExportRResult export_to_r(const std::vector<ExportRModel> &models, const DataTab
 		write_one("fit.R", fit_r);
 	else
 		remove_stale("fit.R");
-	for (size_t k = 0; k < fex.plans.size(); k++)
+	for (size_t k = 0; k < ex.plans.size(); k++)
 	{
-		for (size_t j = 0; j < fex.plans[k].tp_knots.size(); j++)
+		for (size_t j = 0; j < ex.plans[k].tp_knots.size(); j++)
 		{
 			std::string content;
 			// The shortest decimal form that reads back as the same double, whatever the locale.
-			for (double v : fex.plans[k].tp_knots[j].knots) content += fmt_num(v) + "\n";
-			write_one(tp_knots_file(fex.ids[k], j).c_str(), content);
+			for (double v : ex.plans[k].tp_knots[j].knots) content += fmt_num(v) + "\n";
+			write_one(tp_knots_file(ex.ids[k], j).c_str(), content);
 		}
 	}
 	if (freq && options.include_comparison)

@@ -23,6 +23,26 @@ Positions start at 1, and negative numbers count from the end. A ``for`` loop go
 
 An array in two dimensions cannot be used directly in a loop. Go through the positions of its rows, for instance, and take each row with ``m[i, :]``.
 
+A colon selects a part of an array. The first and the last positions are included, and a position that is not given stands for the beginning or the end. In two dimensions, there is one index or one selection for the rows, and another one for the columns:
+
+.. code:: phon
+
+    var f0 = @[112, 118, 121, 125]
+    var m = @[1, 2, 3; 4, 5, 6]
+
+    print(f0[2:3])                   # [118, 121]
+    print(m[:, 1])                   # [1, 4] (first column)
+    print(m[2, :])                   # [4, 5, 6] (second row)
+    print(m[:, 2:3])                 # [2, 3; 5, 6]
+
+Such a part can be modified, either with a single number, which replaces all its values, or with an array of the same dimensions. A row or a column has only one dimension:
+
+.. code:: phon
+
+    m[:, 1] = @[10, 40]              # modifies the first column
+    m[2, 2:3] = 0                    # modifies two values of the second row
+    print(m)                         # [10, 2, 3; 40, 0, 0]
+
 
 Creation
 --------

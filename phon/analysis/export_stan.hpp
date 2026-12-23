@@ -24,8 +24,8 @@
  *                                                                                                                     *
  * Covered: the six families with their default links (Gaussian, binomial, Poisson, negative binomial, beta,           *
  * Student t), with any random terms (random intercepts and slopes with their correlations, crossed and nested         *
- * terms), or with smooth terms: s(), by-factor, numeric-by and difference smooths, te(), ti() and s(g, bs=re);        *
- * not the random smooths s(x, g, bs=fs).                                                                              *
+ * terms), or with smooth terms: s(), by-factor, numeric-by and difference smooths, te(), ti(), s(g, bs=re) and the    *
+ * random smooths s(x, g, bs=fs).                                                                                      *
  *                                                                                                                     *
  ***********************************************************************************************************************/
 

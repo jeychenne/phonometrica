@@ -104,6 +104,7 @@ using Instruction = uint32_t;
 	_(GETSLICE)    /* A B C  : R[A] = R[B][slice R[C],R[C+1],R[C+2]]         */ \
 	_(SETSLICE)    /* A B C  : R[A][slice R[B],R[B+1],R[B+2]] = R[C]         */ \
 	_(GETVIEW)     /* A B C  : R[A] = view of NumArray R[B]; C axes;3 regs/axis */ \
+	_(SETVIEW)     /* A B C  : R[A][axes R[B..], 3 regs/axis] = R[C]; mask and rank in EXTRA_ARG */ \
 	_(INPLACE)     /* A B    : run the next store + its B write-backs in place */ \
 	/* user classes: registration, instances, fields */                         \
 	_(DEFCLASS)    /* A Bx   : register class-def Bx; R[A] = its class obj   */ \
