@@ -571,7 +571,7 @@ Plays a sound or a part of it. With ``wait = true``, the script only continues a
 
 .. function:: view(document as Document [, options as Table])
 
-Opens a file of the project in a view. For a sound or an annotation, the options ``t1`` and ``t2`` select a part of it, and ``layer`` activates a layer. (For a plot, see :ref:`plotting`.)
+Opens a file of the project, or a concordance that was not saved yet, in a view. For a sound or an annotation, the options ``t1`` and ``t2`` select a part of it, and ``layer`` activates a layer. (For a plot, see :ref:`plotting`.)
 
 The following script can be used in a plugin to go to the next label that ends with a question mark:
 

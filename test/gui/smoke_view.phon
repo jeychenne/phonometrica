@@ -76,6 +76,16 @@ view(get_sound(wav), t1 = 0.25, t2 = 0.5)
 sel = get_selection()
 failures = failures + check(f, sel != null and near(sel[1], 0.25) and near(sel[2], 0.5) and get_current_layer() == null, "view: a sound")
 
+# Concordances that were never saved: the result of a query, and the script template "Process annotations" as the user
+# gets it (run_smoke_view.sh inserts it here), whose last line is view(concordance).
+var found = run(Query({ "layer": "words", "op": "equals", "text": "chat" }))
+view(found)
+__TEMPLATE__
+failures = failures + check(f, concordance.nrow == 2 and near(to_float(get_cell(concordance, 1, "Duration")), 0.4), "template: a concordance of the events")
+# Saved, as the project below.
+save(found, base & "/found.phon-conc")
+save(concordance, base & "/template.phon-conc")
+
 # play: only the checks, which come before any sound is played.
 failures = failures + check(f, contains(error_of(function() play(get_sound(wav), 0.5, 3) end), "the duration"), "play: past the end")
 failures = failures + check(f, contains(error_of(function() play(get_sound(wav), loop = true) end), "unknown key \"loop\""), "play: unknown option")

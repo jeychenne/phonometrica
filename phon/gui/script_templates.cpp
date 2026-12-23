@@ -59,19 +59,15 @@ var concordance = create_concordance(events, label = "Measurements")
 ## Measurements
 
 # Return a value for each column, or null to leave a cell empty. `m.target` is the event, and `m.sound` the sound of the
-# annotation (null if there is none).
+# annotation (null if there is none). Measurements of the sound take longer, for example the mean pitch:
+# get_mean_pitch(m.sound, 1, e.start_time, e.end_time)
 local function measure(m)
 	var e = m.target
-	var pitch = null
-	if m.sound then
-		pitch = get_mean_pitch(m.sound, 1, e.start_time, e.end_time)
-	end
-	return [e.end_time - e.start_time, pitch]
+	return [e.end_time - e.start_time]
 end
 
-add_columns(concordance, ["Duration", "Mean pitch"], measure)
+add_columns(concordance, ["Duration"], measure)
 set_unit(concordance, "Duration", "s")
-set_unit(concordance, "Mean pitch", "Hz")
 view(concordance)
 )";
 

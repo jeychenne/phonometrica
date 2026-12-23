@@ -5921,7 +5921,9 @@ void MainWindow::setShellFunctions()
 			}
 		}
 		if ((t1 < 0) != (t2 < 0)) iso.raise(String("[Value error] view: give both \"t1\" and \"t2\""), 0);
-		if (!doc.parent()) iso.raise(String("[Value error] view: the document is not in the project (see phon.project.add_file)"), 0);
+		// The result of a query or of create_concordance() is in no folder until it is saved.
+		if (!doc.parent() && !Project::get()->is_temp_concordance(doc))
+			iso.raise(String("[Value error] view: the document is not in the project (see phon.project.add_file)"), 0);
 		intptr_t k = -1;
 		if (!layer.is_null())
 		{

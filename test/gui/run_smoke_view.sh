@@ -19,7 +19,11 @@ trap 'rm -rf "$WORK"' EXIT
 
 mkdir -p "$WORK/home/.config/phonometrica/Scripts"
 cp "$HERE/../data/vowel_f500_1500_2500.wav" "$WORK/"
-sed "s|__BASE__|$WORK|" "$HERE/smoke_view.phon" \
+# The text of the template, without the line that opens the C++ string (but with its first comment) and the one that closes it.
+sed -n '/ANNOTATION_TEMPLATE = R"(/,/^)";$/p' "$HERE/../../phon/gui/script_templates.cpp" \
+    | sed -e '1s/.*R"(//' -e '$d' > "$WORK/template.phon"
+grep -q "^view(concordance)$" "$WORK/template.phon" || { echo "FAIL: template not found" >&2; exit 1; }
+sed -e "s|__BASE__|$WORK|" -e "/^__TEMPLATE__$/r $WORK/template.phon" -e "/^__TEMPLATE__$/d" "$HERE/smoke_view.phon" \
     > "$WORK/home/.config/phonometrica/Scripts/zz_smoke_view.phon"
 
 # The timeout is a backstop: if a stray modal dialog ever blocks the

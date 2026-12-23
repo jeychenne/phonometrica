@@ -217,6 +217,8 @@ public:
 
 	void add_temp_concordance(const Handle<Concordance> &conc);
 	void remove_temp_concordance(const Handle<Concordance> &conc);
+	// Whether a document is a concordance of the project that was never saved: it is in no folder.
+	bool is_temp_concordance(const Document &doc) const;
 
 	// Some tasks such as saving the project can take time. Let the user know about it.
 	Signal<> start_activity, stop_activity;

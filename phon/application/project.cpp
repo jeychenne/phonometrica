@@ -2821,6 +2821,14 @@ void Project::remove_temp_concordance(const Handle<Concordance> &conc)
 	m_temp_conc_list.remove(conc);
 }
 
+bool Project::is_temp_concordance(const Document &doc) const
+{
+	for (auto &conc : m_temp_conc_list) {
+		if (static_cast<const Document *>(conc.get()) == &doc) return true;
+	}
+	return false;
+}
+
 Dictionary<int> Project::get_statistics() const
 {
 	Dictionary<int> stat;
