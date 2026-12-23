@@ -86,7 +86,7 @@ checkout has these changes:
 - **Fonts.** Inter, JetBrains Mono NL, Noto Sans and Noto Sans Mono are compiled in. In a concordance, the columns must
   line up with IPA characters and diacritics.
 - **Icon** in the taskbar and Explorer. In the properties of the file, check the accents of "Léa Courdès-Murphy":
-  `packaging/windows/windows.rc` is in UTF-8 without `#pragma code_page(65001)`, so they may be garbled.
+  `packaging/windows/windows.rc` is in UTF-8, declared with `#pragma code_page(65001)` since 23 December.
 - **Files from Explorer.** Drop files on the icon of the application, and on its window. Try names with accents and IPA
   characters. The installer registers no file type, so a double-click on a project doesn't open it.
 - **Help.** Open a page from the Help menu, and one that points to a section. Windows drops the `#section` part of the
@@ -200,7 +200,10 @@ skipped without the TIFF plugin.
 
 ## 10. Installers
 
-**Windows** (`packaging/windows/setup.iss`). Open the script in Inno Setup and compile it. The paths of the source tree
+**Windows.** `packaging/windows/build_installer.ps1` gathers the files listed below, checks them and compiles `setup.iss`.
+The GitHub workflow `windows.yml` runs it (see "Packages" in `BUILD.md`).
+
+To do it by hand instead, open `packaging/windows/setup.iss` in Inno Setup and compile it. The paths of the source tree
 and of the folder to pack are set at its top (`SourceRoot`, `BuildDir`), so the script doesn't depend on the current
 folder. The installer, `setup_phonometrica.exe`, is written to `packaging\windows`. It packs everything in
 `C:\Devel\phon-deploy` without checking that it is complete. Before running Inno Setup, this folder must contain:

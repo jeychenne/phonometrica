@@ -1,3 +1,6 @@
+// This file is in UTF-8: without this line, the resource compiler reads it in the code page of the system.
+#pragma code_page(65001)
+
 IDI_ICON1 ICON "../../icons/phonometrica.ico"
 
 1 VERSIONINFO

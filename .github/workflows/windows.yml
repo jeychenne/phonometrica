@@ -1,0 +1,235 @@
+# Windows installer: complete application (speech tools, manual), packaged with Inno Setup.
+# See "Continuous integration" in BUILD.md.
+#
+# Started by hand, it leaves the installer on the page of the run. A version tag (v1.0.0) also adds the installer to a
+# draft release, which is published by hand.
+name: Windows installer
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+# A newer run cancels the one in progress on the same branch or tag.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  installer:
+    name: Build and package
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      QT_VERSION: 6.11.3
+      QSCINTILLA_VERSION: 2.14.1
+      QSCINTILLA_SHA256: 2c805cc7914acb47e923acf176ddb75025cdf025c42e4e954f255ca3e99db7b2
+      BOOST_VERSION: 1.93.0
+      BOOST_SHA256: 44916d00f6c45a61d621188a09f43c36aad8e2dd84b275930bc986f7414fbd34
+      SNDFILE_VERSION: 1.2.2
+      SNDFILE_SHA256: 2173935c0c1ed13cf627951d34483f9d405ead2eb473190461c42ba220643a3f
+      # Version 3.3.0 of aqtinstall, the latest release, cannot find Qt 6.11 for Windows: this commit can.
+      AQTINSTALL_COMMIT: 4c759852b1108cc801d8e24979136b895b5155d4
+      DEPS: C:/phon-deps
+      # Python reads the sources of the manual in UTF-8, and not in the code page of Windows.
+      PYTHONUTF8: 1
+    steps:
+      # Git for Windows would write CRLF in the text files, the data of espeak-ng included.
+      - name: Keep the line endings of the repository
+        run: git config --global core.autocrlf false
+
+      - name: Check out the sources
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check the version of the tag
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: |
+          number() { sed -nE "s/^set\(PHON_VERSION_$1[[:space:]]+([0-9]+)\).*/\1/p" CMakeLists.txt; }
+          version="v$(number MAJOR).$(number MINOR).$(number MICRO)"
+          if [ "$GITHUB_REF_NAME" != "$version" ]; then
+            echo "::error title=Wrong tag::The tag is $GITHUB_REF_NAME, but CMakeLists.txt has the version $version"
+            exit 1
+          fi
+
+      # The environment of the developer prompt, for all the steps below.
+      - name: Set up Visual C++
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $studio = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $studio) { throw 'Visual C++ was not found' }
+          $script = Join-Path $env:RUNNER_TEMP 'vcvars.cmd'
+          Set-Content $script "@call `"$studio\VC\Auxiliary\Build\vcvars64.bat`" >nul", '@set'
+          cmd /c $script | ForEach-Object {
+            $name, $value = $_ -split '=', 2
+            if ($name -and $value -and [Environment]::GetEnvironmentVariable($name) -cne $value) { "$name=$value" }
+          } | Add-Content $env:GITHUB_ENV
+
+      - name: Restore the libraries
+        id: deps
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.DEPS }}
+          key: windows-deps-1-qt${{ env.QT_VERSION }}-qsci${{ env.QSCINTILLA_VERSION }}-boost${{ env.BOOST_VERSION }}-sndfile${{ env.SNDFILE_VERSION }}
+
+      - name: Install Qt
+        if: steps.deps.outputs.cache-hit != 'true'
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -m pip install --quiet "aqtinstall @ git+https://github.com/miurahr/aqtinstall@$env:AQTINSTALL_COMMIT"
+          python -m aqt install-qt windows desktop $env:QT_VERSION win64_msvc2022_64 --archives qtbase qtsvg -m qtimageformats -O "$env:DEPS/qt"
+
+      # Boost: headers only.
+      - name: Install Boost and libsndfile, fetch QScintilla
+        if: steps.deps.outputs.cache-hit != 'true'
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          function Get-Archive($Url, $Sha256) {
+            $file = Join-Path $env:RUNNER_TEMP (Split-Path $Url -Leaf)
+            Invoke-WebRequest $Url -OutFile $file -MaximumRetryCount 3 -RetryIntervalSec 10
+            $hash = (Get-FileHash $file -Algorithm SHA256).Hash
+            if ($hash -ne $Sha256) { throw "Wrong checksum for ${Url}: $hash" }
+            $file
+          }
+
+          $boost = Get-Archive "https://github.com/boostorg/boost/releases/download/boost-$env:BOOST_VERSION/boost-$env:BOOST_VERSION-b2-nodocs.7z" $env:BOOST_SHA256
+          7z x $boost "-o$env:RUNNER_TEMP" "boost-$env:BOOST_VERSION/boost" -bso0 -bsp0
+          New-Item "$env:DEPS/boost" -ItemType Directory -Force | Out-Null
+          Move-Item "$env:RUNNER_TEMP/boost-$env:BOOST_VERSION/boost" "$env:DEPS/boost/boost"
+
+          $sndfile = Get-Archive "https://github.com/libsndfile/libsndfile/releases/download/$env:SNDFILE_VERSION/libsndfile-$env:SNDFILE_VERSION-win64.zip" $env:SNDFILE_SHA256
+          Expand-Archive $sndfile $env:RUNNER_TEMP
+          Move-Item "$env:RUNNER_TEMP/libsndfile-$env:SNDFILE_VERSION-win64" "$env:DEPS/libsndfile"
+
+          $qscintilla = Get-Archive "https://www.riverbankcomputing.com/static/Downloads/QScintilla/$env:QSCINTILLA_VERSION/QScintilla_src-$env:QSCINTILLA_VERSION.zip" $env:QSCINTILLA_SHA256
+          Expand-Archive $qscintilla $env:RUNNER_TEMP
+
+      # The files are copied by hand: "nmake install" may also build the debug version.
+      - name: Build QScintilla
+        if: steps.deps.outputs.cache-hit != 'true'
+        working-directory: ${{ runner.temp }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          Set-Location "QScintilla_src-$env:QSCINTILLA_VERSION/src"
+          & "$env:DEPS/qt/$env:QT_VERSION/msvc2022_64/bin/qmake.exe" 'CONFIG+=release' 'QMAKE_CXXFLAGS+=/MP' qscintilla.pro
+          nmake /NOLOGO
+          New-Item "$env:DEPS/qscintilla/lib", "$env:DEPS/qscintilla/bin", "$env:DEPS/qscintilla/include" -ItemType Directory -Force | Out-Null
+          foreach ($name in 'lib', 'dll') {
+            $file = Get-ChildItem . -Recurse -Filter "qscintilla2_qt6.$name" | Select-Object -First 1
+            if (-not $file) { throw "qscintilla2_qt6.$name was not built" }
+            Copy-Item $file.FullName "$env:DEPS/qscintilla/$(if ($name -eq 'dll') { 'bin' } else { 'lib' })"
+          }
+          Copy-Item Qsci "$env:DEPS/qscintilla/include" -Recurse
+
+      # Saved here, and not at the end of the job, so that a failed build does not lose the libraries.
+      - name: Save the libraries
+        if: steps.deps.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.DEPS }}
+          key: ${{ steps.deps.outputs.cache-primary-key }}
+
+      - name: Install Sphinx and Furo
+        run: python -m pip install --quiet -r docs/requirements.txt
+
+      # The compiler is named because CMake would otherwise take the GCC of the runner. pkg-config is left out: the one of
+      # the runner belongs to another compiler.
+      - name: Configure
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          New-Item logs -ItemType Directory -Force | Out-Null
+          $prefix = "$env:DEPS/qt/$env:QT_VERSION/msvc2022_64;$env:DEPS/qscintilla;$env:DEPS/libsndfile"
+          cmake --preset whisper -B build/windows -G Ninja `
+            -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl `
+            -DPHON_BUILD_TESTS=OFF `
+            -DCMAKE_DISABLE_FIND_PACKAGE_PkgConfig=ON `
+            "-DBOOST_ROOT=$env:DEPS/boost" "-DCMAKE_PREFIX_PATH=$prefix" 2>&1 | Tee-Object logs/configure.log
+
+      - name: Build
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          cmake --build build/windows --parallel 4 2>&1 | Tee-Object logs/build.log
+
+      - name: Package
+        run: |
+          try {
+            packaging/windows/build_installer.ps1 -BuildDir build/windows -QtDir "$env:DEPS/qt/$env:QT_VERSION/msvc2022_64" `
+              -LibraryDirs "$env:DEPS/libsndfile/bin", "$env:DEPS/qscintilla/bin" -CheckWindow *>&1 | Tee-Object logs/package.log
+          }
+          catch {
+            "Exception: $_" | Tee-Object logs/package.log -Append
+            exit 1
+          }
+          $installer = Get-Item packaging/windows/setup_phonometrica.exe
+          $hash = (Get-FileHash $installer -Algorithm SHA256).Hash.ToLower()
+          "- setup_phonometrica.exe: {0:N1} MB, SHA-256 ``{1}``" -f ($installer.Length / 1MB), $hash >> $env:GITHUB_STEP_SUMMARY
+
+      - name: Show the errors on the page of the run
+        if: failure()
+        shell: bash
+        run: |
+          for step in package build configure; do
+            if [ -f "logs/$step.log" ]; then
+              .github/scripts/annotate-failures.sh lines "logs/$step.log" \
+                'error (C|LNK|RC|MSB)[0-9]+|fatal error|CMake Error|FAILED:|Exception:|Missing from the package|exit status'
+              break
+            fi
+          done
+
+      # A single file, not zipped.
+      - name: Keep the installer
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: packaging/windows/setup_phonometrica.exe
+          archive: false
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true
+
+      - name: Keep the logs
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: logs-windows
+          path: logs/
+          retention-days: 14
+          overwrite: true
+
+  # The only job that can write to the repository.
+  release:
+    name: Draft release
+    needs: installer
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Fetch the installer
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: setup_phonometrica.exe
+          path: files
+
+      - name: Add it to the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          draft="$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null || echo none)"
+          case "$draft" in
+            none) gh release create "$TAG" --draft --verify-tag --title "Phonometrica ${TAG#v}" --notes "" ;;
+            true) ;;
+            *) echo "::error title=Release already published::The installer was not added to the release $TAG"; exit 1 ;;
+          esac
+          gh release upload "$TAG" files/setup_phonometrica.exe --clobber
+          echo "- The installer is in the draft release $TAG" >> "$GITHUB_STEP_SUMMARY"

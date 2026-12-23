@@ -1,10 +1,19 @@
+; packaging/windows/build_installer.ps1 gives the version and the two folders on the command line of the compiler (/D). The
+; values below are used when the script is compiled from Inno Setup itself.
+#ifndef MyAppVersion
+  #define MyAppVersion     "1.0.0"
+#endif
+#ifndef SourceRoot
+  #define SourceRoot       "C:\Users\Julien\CLionProjects\phonometrica"
+#endif
+#ifndef BuildDir
+  #define BuildDir         "C:\Devel\phon-deploy"
+#endif
+
 #define MyAppName          "Phonometrica"
-#define MyAppVersion       "0.9.12"
 #define MyAppPublisher     "Julien Eychenne & Léa Courdès-Murphy"
 #define MyAppURL           "https://www.phonometrica-ling.org"
 #define MyAppExeName       "phonometrica.exe"
-#define SourceRoot         "C:\Users\Julien\CLionProjects\phonometrica"
-#define BuildDir           "C:\Devel\phon-deploy"
 
 [Setup]
 AppId={{BCFF6817-CA0C-4A62-890F-BB2BFA35E2D3}

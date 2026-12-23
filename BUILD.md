@@ -173,6 +173,9 @@ touches the files they concern:
 - **Documentation** (`docs.yml`): Sphinx build with warnings as errors, `tools/check_docs.py`, and
   `tools/generate_api_manual.py --check`.
 
+A fourth one, **Windows installer** (`windows.yml`), only runs when it is started by hand or when a version tag is pushed.
+It is described in the next section.
+
 To start one by hand, on any branch, open the Actions tab of the repository, select the workflow and press
 "Run workflow". A newer push cancels the run in progress on the same branch. The page of a run shows the "Results" line
 of each suite, and the full logs are kept there for 14 days, under "Artifacts".
@@ -185,9 +188,28 @@ The files used to make the installers are in `packaging/`:
 |---|---|---|
 | Debian, Ubuntu, Mint | `packaging/linux/build_deb.sh`, from any folder (see `debian/README.md`) | `.deb` file next to the source tree |
 | macOS | `packaging/macos/deploy_mac.sh`, from any folder, after setting `VERSION` and `OUTDIR` at its top | `.dmg` file next to the application |
-| Windows | compile `packaging/windows/setup.iss` with Inno Setup, after setting `SourceRoot` and `BuildDir` at its top | `packaging\windows\setup_phonometrica.exe` |
+| Windows | `packaging/windows/build_installer.ps1`, from a Visual Studio developer prompt (the options are at its top), or the workflow below | `packaging\windows\setup_phonometrica.exe` |
 
 `packaging/NOTES-windows-macos.md` lists the points to check on Windows and macOS before a release.
+
+### Windows installer on GitHub
+
+The workflow `windows.yml` builds the complete application with Visual C++, checks that the packaged application starts
+and finds its data (`packaging/check_package.phon`), and makes the installer. The versions of Qt, QScintilla, Boost and
+libsndfile are at the top of the job, with the checksums of the last three. These libraries are kept in the cache of the
+repository, and installed again when a version changes.
+
+- **Trial build:** open the Actions tab, select "Windows installer" and press "Run workflow". The installer is on the page
+  of the run for 14 days, under "Artifacts".
+- **Release:** push a tag with the version number of `CMakeLists.txt`. The installer is added to a draft release, which
+  remains invisible to users until you publish it on GitHub.
+
+  ```bash
+  git tag v1.0.0
+  git push origin v1.0.0
+  ```
+
+The installer is not signed.
 
 ## Build options on macOS
 

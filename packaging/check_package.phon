@@ -1,0 +1,24 @@
+# =====================================================================
+# check_package.phon — quick check of a packaged application: libraries
+# and data files that are shipped next to the program.
+# =====================================================================
+# Run by packaging/windows/build_installer.ps1 as
+#
+#   phonometrica -r packaging/check_package.phon
+#
+# from the source directory. It uses no model that must be downloaded.
+# =====================================================================
+
+# libsndfile, and the Silero model (folder "models").
+var snd = load("test/data/voiced_stretch.wav")
+assert(abs(snd.duration - 2) < 0.001, "the sound was not read correctly")
+var annot = find_silences(snd, detector = "silero")
+assert(annot.nlayer == 1, "Silero did not return a layer")
+
+# espeak-ng and its language data (folder "espeak-ng-data").
+var french = phonetize("bonjour", language = "fr")
+assert(contains(french, "ʒ"), "espeak-ng, French: got " & french)
+var english = phonetize("ship", language = "en-us")
+assert(contains(english, "ʃ"), "espeak-ng, English: got " & english)
+
+print("The packaged application works.")
