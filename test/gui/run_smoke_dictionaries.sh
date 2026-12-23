@@ -143,7 +143,12 @@ SETTINGS="$CONF/Phonometrica/Phonometrica.conf"
 check "the plugin is installed" "$WORK/out1.txt" "Installed French lexicons 1.0"
 check "the downloaded dictionary is selected" "$SETTINGS" "french-lexicons/Dictionaries/b/southern.dict"
 check "so is its phone map, for the alignment" "$SETTINGS" "Dictionaries/b/southern.phonemap"
-check "so is its language" "$SETTINGS" "language=fr-be"
+# The dialog only has a language, and this option, in a build with WITH_ESPEAK.
+if grep -q "^espeak_missing=" "$SETTINGS"; then
+    check "so is its language" "$SETTINGS" "language=fr-be"
+else
+    echo "SKIP so is its language (this build has no espeak-ng)"
+fi
 check "the transcription is phonetized with it" "$WORK/data/sample.TextGrid" "ʁɔzə"
 if [ ! -d "$CONF/phonometrica/Plugins/french-lexicons" ] && [ -d "$CONF/phonometrica/Plugins/mine" ]; then
     echo "PASS the selected plugin, and no other, is uninstalled"

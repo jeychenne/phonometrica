@@ -40,6 +40,7 @@
 #include <QProgressDialog>
 #include <QPushButton>
 #include <QRegularExpression>
+#include <QTemporaryDir>
 #include <QTextBrowser>
 #include <QTreeWidget>
 #include <QVBoxLayout>
@@ -496,8 +497,10 @@ bool PluginUpdater::apply(const Update &update)
 		return false;
 	}
 
-	auto zip = filesystem::join(filesystem::temp_directory(), utils::format("phon-plugin-%-%.zip",
-		update.manifest.id, pstr(update.tag)));
+	// A folder of its own, which is deleted with its content on return: another copy of the application may be installing
+	// the same version.
+	QTemporaryDir folder;
+	auto zip = filesystem::join(pstr(folder.path()), utils::format("%-%.zip", update.manifest.id, pstr(update.tag)));
 	{
 		QFile file(qstr(zip));
 		if (!file.open(QIODevice::WriteOnly) || file.write(response.body) != response.body.size())
@@ -511,11 +514,9 @@ bool PluginUpdater::apply(const Update &update)
 	try
 	{
 		staged = m_installer.stage(zip, pstr(update.repo.name));
-		filesystem::remove_file(zip);
 	}
 	catch (std::exception &e)
 	{
-		filesystem::remove_file(zip);
 		fail(title, QString::fromUtf8(e.what()));
 		return false;
 	}

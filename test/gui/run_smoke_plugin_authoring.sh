@@ -72,7 +72,7 @@ click Create
 wait 300
 action Build plugin ZIP...
 wait 300
-choose pluginCombo=Elsewhere   —   $WORK/src/Elsewhere
+choose pluginCombo=Elsewhere (not installed)   —   $WORK/src/Elsewhere
 type archivePath=$WORK/zip/second
 shot dialog=$PICS/build_install.png
 click Build
