@@ -280,7 +280,9 @@ ByEMMResult emtrends_by(const Model &model, const String &factor, const String &
 //!   - "mixture": Σ_k w_k N(l'm_k, l'S_k l): the equal-tailed interval from
 //!     the quantiles of the mixture (found by bisection, as the table), pd
 //!     from its CDF at 0, the CDF moved and rescaled to the table's mean and SD
-//!     where the table does so (Bayesian GAMs).
+//!     where the table does so (Bayesian GAMs), with the shape of the weighted
+//!     draws where the fit has kept some (GAMs of the other families than the
+//!     Gaussian, see PosteriorDistribution).
 //! For l the unit vector of β_j these are the table's numbers. The mean is
 //! l'β and the SD sqrt(l'Vl) (model.beta and model.vcov) in every case.
 //! When the form was not recorded (an analysis saved by an earlier
@@ -321,17 +323,46 @@ struct PosteriorDistribution
 	double cdf(double x) const;
 	double density(double x) const;
 	double quantile(double q) const;
+	//! The quantiles at `probs`, increasing. They are in order even if the
+	//! draws are few: if they would not be, all are replaced by those of the
+	//! draws under the posterior, without the mixture.
+	std::vector<double> quantiles(const std::vector<double> &probs) const;
+	//! pd: max(P(l'β > 0), P(l'β < 0)).
+	double probability_of_direction() const;
+
+	//! The draws of the coefficients (ShapeDraws) give the distribution its
+	//! shape. In SDs from the mean, the quantile q is that of the mixture plus
+	//! the difference between the quantiles of the draws under their two sets
+	//! of weights, the posterior and the mixture from which they come; the CDF
+	//! and the density likewise. The two quantiles share their draws, so
+	//! their difference is much less noisy than either of them, and it is
+	//! zero where the mixture is the posterior. Each set of weights has its own
+	//! mean and SD, so that the mean and the SD of l'β remain those of the
+	//! coefficient table.
+	void set_shape(const ShapeDraws &draws, const double *se, const double *l, intptr_t len);
 
 private:
+	struct Shape
+	{
+		std::vector<double> weight, cum;   // of the sorted draws
+		double mean = 0, sd = 1;
+	};
+	std::vector<double> draw;                // sorted; empty without draws
+	Shape posterior_shape, mixture_shape;    // under the two sets of weights
+
 	double on_mixture(double x) const;
+	double mixture_cdf(double x) const;
+	double mixture_quantile(double q) const;
+	double shape_quantile(const Shape &s, double q) const;
+	double shape_cdf(const Shape &s, double z) const;
+	double shape_density_difference(double z) const;
 };
 PosteriorDistribution posterior_distribution(const Model &model, const double *l, intptr_t len);
 
 //! The median and the 95% credible interval of a coefficient of a smooth in a
 //! Bayesian GAM (j: 0-based index in beta, from the number of parametric
-//! coefficients on): those of the fit's weighted draws where the model has
-//! them (Model::smooth_coef_median), else the quantiles of
-//! posterior_distribution().
+//! coefficients on): the quantiles of posterior_distribution(), as for the
+//! parametric coefficients in the table.
 struct CoefficientInterval
 {
 	double median, lower, upper;

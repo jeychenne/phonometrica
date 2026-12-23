@@ -216,9 +216,9 @@ for cs in GLMM do
 end
 
 # The same models written s(g, bs=re) (fix batch 26, audit A5b-F7): the
-# interval and pd of a coefficient come from the weighted draws of the
-# importance-sampling correction, not from the normal mixture moved and
-# rescaled to their mean and SD. Exact bounds: an axis-aligned lattice of
+# interval and pd of a coefficient have the shape of the weighted draws of
+# the importance-sampling correction, not only the mean and SD to which the
+# normal mixture is moved and rescaled. Exact bounds: an axis-aligned lattice of
 # step 0.25 SD over the two coefficients, trapezoid over the speaker effect
 # and over log sd(g), the CDFs of the marginals by the trapezoid rule (the
 # B26 hand-over; the audit's own bounds, weighted quantiles of 41 values of

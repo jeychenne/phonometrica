@@ -899,8 +899,8 @@ export_bayes("bayes_gam_M_NB", fit("y_nb ~ vowel + s(duration, k=8)", gam, "negb
 export_bayes("bayes_gam_M_T", fit("y_gauss ~ vowel + s(duration, k=8)", gam, "student", Prior()), gam)
 export_bayes("bayes_gam_M_K", fit("Kyphosis ~ s(Age) + s(StartVert) + s(NumVert)", gam_k, "binomial", Prior()), gam_k)
 # The bounds of the coefficients of the smooths have the skewness of the posterior: with those
-# of the rescaled mixture that predict() uses, s(NumVert).9 was [1.48, 14.56] for [0.44, 17.57]
-# in Stan, with the same mean and SD.
+# of the rescaled mixture alone, without its draws, s(NumVert).9 was [1.48, 14.56] for
+# [0.44, 17.57] in Stan, with the same mean and SD.
 check_smooth_bounds("bayes_gam_M_K")
 # One penalty: sampled non-centered, with S and c in data.json.
 expect_in_file("bayes_gam_M_RE", "stan/m1/model.stan", "// Family: gaussian, identity link; smooth terms s(duration), s(speaker)")

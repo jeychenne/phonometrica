@@ -285,6 +285,54 @@ inline DrawSummary control_variate_summary(const Eigen::Ref<const Eigen::VectorX
 	return out;
 }
 
+// A sample of about K of T items without replacement, item t being kept with
+// probability min(1, c·size[t]), c such that the probabilities sum to K; a kept
+// item stands for 1 / probability items (Fearnhead & Clifford 2003, threshold
+// resampling). Systematic: one uniform number u in [0, 1) for the whole
+// sample, so that neighbors (draws of the same component) are spread evenly.
+// Everything is kept, with a multiplicity of 1, when T ≤ K.
+struct ThresholdSample
+{
+	std::vector<intptr_t> item;
+	std::vector<double> multiplicity;
+};
+
+inline ThresholdSample threshold_sample(const Eigen::VectorXd &size, intptr_t K, double u)
+{
+	const intptr_t T = size.size();
+	ThresholdSample out;
+	double c = 0;
+	if (T > K)
+	{
+		// The items kept for certain are the largest ones: c = (K − m) / (sum
+		// of the others), for the smallest number m of them that leaves
+		// every other probability at most 1.
+		std::vector<double> s(size.data(), size.data() + T);
+		std::sort(s.begin(), s.end(), std::greater<double>());
+		std::vector<double> tail((size_t) T + 1, 0.0);
+		for (intptr_t t = T - 1; t >= 0; t--) tail[(size_t) t] = tail[(size_t) t + 1] + s[(size_t) t];
+		for (intptr_t m = 0; m < K; m++)
+		{
+			if (!(tail[(size_t) m] > 0)) break;
+			c = (double) (K - m) / tail[(size_t) m];
+			if (c * s[(size_t) m] <= 1.0) break;
+		}
+	}
+	double acc = u;
+	for (intptr_t t = 0; t < T; t++)
+	{
+		const double pr = T > K ? std::min(1.0, c * size[t]) : 1.0;
+		const double before = std::floor(acc);
+		acc += pr;
+		if (pr >= 1.0 || std::floor(acc) > before)
+		{
+			out.item.push_back(t);
+			out.multiplicity.push_back(1.0 / pr);
+		}
+	}
+	return out;
+}
+
 // Log density of the d-dimensional Student t with `df` degrees of freedom,
 // centred at 0 with scale matrix scale² I.
 inline double mvt_log_density(const Eigen::VectorXd &z, double df, double scale)

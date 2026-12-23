@@ -139,8 +139,9 @@
  * against 2, and did not converge on te() by a factor. The parametric columns and the null spaces of the penalties    *
  * are orthogonalized together (thin QR), as the columns of a model without smooths. Stored summaries: beta, se for    *
  * all the coefficients (posterior means and SDs), with quantiles for the parametric ones; the quantiles of the        *
- * smooths' coefficients come from the weighted draws of the fit, as those of the parametric ones, or, for a Gaussian  *
- * model (no draws), from the stored mixture (smooth_coef_summary() in emmeans.cpp).                                   *
+ * smooths' coefficients come from the stored posterior (smooth_coef_summary() in emmeans.cpp), as those of the        *
+ * parametric ones, the curves and the predictions: with the shape of its weighted draws, or, for a Gaussian model (no *
+ * draws), from its mixture.                                                                                           *
  *                                                                                                                     *
  * Random smooths s(x, g, bs=fs) (added 2026-12-23). assemble_factor_smooth() in smooth.cpp builds one block of q      *
  * columns per level of g, with the same q basis functions in each (thin plate basis with m = 1: q - 1 functions and a *
@@ -2091,9 +2092,7 @@ StanModel make_stan_model(const Plan &plan, const std::string &id, const std::st
 		                        m.posterior_sd[j], med, m.ci_lower[j], m.ci_upper[j]});
 	}
 	// The coefficients of the smooths: mean and SD as reported; the quantiles
-	// from the weighted draws of the fit, as for the parametric coefficients,
-	// or, for a Gaussian model (no draws), from its posterior (the mixture over
-	// the hyperparameters).
+	// from the stored posterior, as for the parametric coefficients.
 	for (intptr_t j = s.p; j < s.P; j++)
 	{
 		const CoefficientInterval c = smooth_coef_summary(m, j);
@@ -2237,11 +2236,11 @@ StanModel make_stan_model(const Plan &plan, const std::string &id, const std::st
 			                   ", and, given these, over the coefficients by the Laplace approximation, corrected by "
 			                   "importance sampling. d and r combine the error of this approximation with Monte Carlo "
 			                   "error." +
-			                   // A fit without the quantiles of its weighted draws (smooth_coef_summary()).
-			                   std::string(!m.smooth_coef_median.empty() ? "" :
-			                   " The bounds of the coefficients of the smooths are those of the posterior that "
-			                   "predictions use, which does not have all the skewness: with few observations, they can "
-			                   "differ from Stan's even if the means and the SDs agree."));
+			                   // A fit whose correction was dropped, or saved without its draws.
+			                   std::string(!m.posterior.draws.empty() ? "" :
+			                   " The bounds of the coefficients of the smooths are those of the normal "
+			                   "approximation, which does not have all the skewness: with few observations, they can differ "
+			                   "from Stan's even if the means and the SDs agree."));
 		if (hyper_missing)
 			sm.notes.push_back("Some summaries of the hyperparameters are missing from Phonometrica's fit: they are shown "
 			                   "as NA.");

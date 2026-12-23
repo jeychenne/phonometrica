@@ -60,7 +60,8 @@ namespace {
 // and its posterior SD. The interval is the credible interval of x'β from
 // the posterior the coefficient table summarises (posthoc_linear_posterior:
 // the quantiles of the mixture over the hyperparameters for mixed models
-// and GAMs, audit A7-F9); conditional predictions, and models saved
+// and GAMs, audit A7-F9, with the shape of the weighted draws of a
+// non-Gaussian GAM); conditional predictions, and models saved
 // without their posterior, use the normal approximation.
 //
 // Mixed-effects models are supported with re_form set to:

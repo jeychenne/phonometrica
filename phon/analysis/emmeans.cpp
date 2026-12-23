@@ -649,8 +649,111 @@ PosteriorDistribution posterior_distribution(const Model &model, const double *l
 		}
 		r.rescaled = true;
 		if (mix_var > 0 && var > 0) r.stretch = std::sqrt(var / mix_var);
+		if (var > 0 && pf.draws.consistent(d) && model.se.size() >= dl) r.set_shape(pf.draws, model.se.data(), l, dl);
 	}
 	return r;
+}
+
+// The draws of l'β, sorted, with their distribution functions under the two
+// sets of weights; that of a set of weights takes at a draw the weight below
+// it plus half its own, and is linear between draws.
+void PosteriorDistribution::set_shape(const ShapeDraws &draws, const double *se, const double *l, intptr_t len)
+{
+	const intptr_t n = draws.count;
+	std::vector<double> x((size_t) n, 0.0);
+	for (intptr_t j = 0; j < len; j++)
+	{
+		if (l[j] == 0.0) continue;
+		const double a = l[j] * se[j];
+		const float *z = draws.z.data() + j * n;
+		for (intptr_t t = 0; t < n; t++) x[(size_t) t] += a * (double) z[t];
+	}
+	std::vector<std::pair<double, intptr_t>> order((size_t) n);
+	for (intptr_t t = 0; t < n; t++) order[(size_t) t] = {x[(size_t) t], t};
+	std::sort(order.begin(), order.end());
+
+	Shape s[2];
+	std::vector<double> sorted((size_t) n);
+	for (intptr_t i = 0; i < n; i++) sorted[(size_t) i] = order[(size_t) i].first;
+	for (int a = 0; a < 2; a++)
+	{
+		const std::vector<float> &w = a == 0 ? draws.weight : draws.base_weight;
+		double total = 0.0, m = 0.0, v = 0.0;
+		for (intptr_t t = 0; t < n; t++)
+		{
+			total += w[(size_t) t];
+			m += w[(size_t) t] * x[(size_t) t];
+		}
+		m /= total;
+		for (intptr_t t = 0; t < n; t++) v += w[(size_t) t] * (x[(size_t) t] - m) * (x[(size_t) t] - m);
+		s[a].mean = m;
+		s[a].sd = std::sqrt(v / total);
+		if (!(s[a].sd > 0) || !std::isfinite(s[a].sd)) return;
+		s[a].cum.resize((size_t) n);
+		s[a].weight.resize((size_t) n);
+		double below = 0.0;
+		for (intptr_t i = 0; i < n; i++)
+		{
+			const double wi = w[(size_t) order[(size_t) i].second] / total;
+			s[a].weight[(size_t) i] = wi;
+			s[a].cum[(size_t) i] = below + 0.5 * wi;
+			below += wi;
+		}
+	}
+	draw = std::move(sorted);
+	posterior_shape = std::move(s[0]);
+	mixture_shape = std::move(s[1]);
+}
+
+// The quantile and the CDF of the draws under one set of weights, in SDs
+// from the mean that they have under it.
+double PosteriorDistribution::shape_quantile(const Shape &s, double q) const
+{
+	const auto it = std::lower_bound(s.cum.begin(), s.cum.end(), q);
+	double x;
+	if (it == s.cum.begin()) x = draw.front();
+	else if (it == s.cum.end()) x = draw.back();
+	else
+	{
+		const size_t i = (size_t) (it - s.cum.begin());
+		x = draw[i - 1] + (draw[i] - draw[i - 1]) * (q - s.cum[i - 1]) / (s.cum[i] - s.cum[i - 1]);
+	}
+	return (x - s.mean) / s.sd;
+}
+
+double PosteriorDistribution::shape_cdf(const Shape &s, double z) const
+{
+	const double x = s.mean + s.sd * z;
+	const auto it = std::lower_bound(draw.begin(), draw.end(), x);
+	if (it == draw.begin()) return x < draw.front() ? 0.0 : s.cum.front();
+	if (it == draw.end()) return 1.0;
+	const size_t i = (size_t) (it - draw.begin());
+	return s.cum[i - 1] + (s.cum[i] - s.cum[i - 1]) * (x - draw[i - 1]) / (draw[i] - draw[i - 1]);
+}
+
+// The density of the draws under the two sets of weights, the first minus
+// the second, in SDs from their means, smoothed by a normal kernel.
+double PosteriorDistribution::shape_density_difference(double z) const
+{
+	static const double inv_sqrt_2pi = 1.0 / std::sqrt(2.0 * M_PI);
+	// Silverman's rule for a normal distribution. The two estimates have the
+	// same bandwidth, so that most of its bias cancels in the difference.
+	const double h = 1.06 * std::pow((double) draw.size(), -0.2);
+	double f[2] = {0.0, 0.0};
+	const Shape *shapes[2] = {&posterior_shape, &mixture_shape};
+	for (int a = 0; a < 2; a++)
+	{
+		const Shape &s = *shapes[a];
+		const auto first = std::lower_bound(draw.begin(), draw.end(), s.mean + s.sd * (z - 6.0 * h));
+		const auto last = std::upper_bound(first, draw.end(), s.mean + s.sd * (z + 6.0 * h));
+		for (auto it = first; it != last; ++it)
+		{
+			const double u = (z - (*it - s.mean) / s.sd) / h;
+			f[a] += s.weight[(size_t) (it - draw.begin())] * std::exp(-0.5 * u * u);
+		}
+		f[a] *= inv_sqrt_2pi / h;
+	}
+	return f[0] - f[1];
 }
 
 // x on the scale of the components (the table's move and rescaling undone).
@@ -659,15 +762,37 @@ double PosteriorDistribution::on_mixture(double x) const
 	return rescaled ? mix_mean + (x - mean) / stretch : x;
 }
 
-double PosteriorDistribution::cdf(double x) const
+double PosteriorDistribution::mixture_cdf(double x) const
 {
 	static const boost::math::normal_distribution<double> normal;
-	if (!mixture) return sd > 0 ? boost::math::cdf(normal, (x - mean) / sd) : (x < mean ? 0.0 : 1.0);
 	const double xm = on_mixture(x);
 	double c = 0.0;
 	for (size_t k = 0; k < weight.size(); k++)
 		c += weight[k] * boost::math::cdf(normal, (xm - comp_mean[k]) / comp_sd[k]);
 	return c;
+}
+
+double PosteriorDistribution::mixture_quantile(double q) const
+{
+	const double sd_b = std::sqrt(std::max(var, 1e-20));
+	double lo = mean - 10.0 * sd_b, hi = mean + 10.0 * sd_b;
+	for (int it = 0; it < 60; it++)
+	{
+		const double mid = 0.5 * (lo + hi);
+		if (mixture_cdf(mid) < q) lo = mid;
+		else hi = mid;
+	}
+	return 0.5 * (lo + hi);
+}
+
+double PosteriorDistribution::cdf(double x) const
+{
+	static const boost::math::normal_distribution<double> normal;
+	if (!mixture) return sd > 0 ? boost::math::cdf(normal, (x - mean) / sd) : (x < mean ? 0.0 : 1.0);
+	const double c = mixture_cdf(x);
+	if (draw.empty()) return c;
+	const double z = (x - mean) / sd;
+	return std::clamp(c + shape_cdf(posterior_shape, z) - shape_cdf(mixture_shape, z), 0.0, 1.0);
 }
 
 double PosteriorDistribution::density(double x) const
@@ -685,7 +810,9 @@ double PosteriorDistribution::density(double x) const
 		const double z = (xm - comp_mean[k]) / comp_sd[k];
 		f += weight[k] * inv_sqrt_2pi / comp_sd[k] * std::exp(-0.5 * z * z);
 	}
-	return rescaled ? f / stretch : f;
+	if (rescaled) f /= stretch;
+	if (!draw.empty()) f = std::max(f + shape_density_difference((x - mean) / sd) / sd, 0.0);
+	return f;
 }
 
 double PosteriorDistribution::quantile(double q) const
@@ -695,27 +822,37 @@ double PosteriorDistribution::quantile(double q) const
 		static const boost::math::normal_distribution<double> normal;
 		return mean + sd * boost::math::quantile(normal, q);
 	}
-	const double sd_b = std::sqrt(std::max(var, 1e-20));
-	double lo = mean - 10.0 * sd_b, hi = mean + 10.0 * sd_b;
-	for (int it = 0; it < 60; it++)
+	const double x = mixture_quantile(q);
+	return draw.empty() ? x : x + sd * (shape_quantile(posterior_shape, q) - shape_quantile(mixture_shape, q));
+}
+
+std::vector<double> PosteriorDistribution::quantiles(const std::vector<double> &probs) const
+{
+	std::vector<double> out;
+	for (double q : probs) out.push_back(quantile(q));
+	if (!draw.empty() && !std::is_sorted(out.begin(), out.end()))
 	{
-		const double mid = 0.5 * (lo + hi);
-		if (cdf(mid) < q) lo = mid;
-		else hi = mid;
+		out.clear();
+		for (double q : probs) out.push_back(mean + sd * shape_quantile(posterior_shape, q));
 	}
-	return 0.5 * (lo + hi);
+	return out;
+}
+
+double PosteriorDistribution::probability_of_direction() const
+{
+	const double p_positive = 1.0 - cdf(0.0);
+	// max(P(> 0), P(< 0)), as the manual defines pd: not the side of the
+	// mean, which a skewed posterior can put opposite to most of its mass.
+	return std::clamp(std::max(p_positive, 1.0 - p_positive), 0.0, 1.0);
 }
 
 CoefficientInterval smooth_coef_summary(const Model &model, intptr_t j)
 {
-	const intptr_t p = model.beta.size(), at = j - model.nfixed, n = p - model.nfixed;
-	if (at >= 0 && model.smooth_coef_median.size() == n && model.smooth_coef_lower.size() == n
-	    && model.smooth_coef_upper.size() == n)
-		return {model.smooth_coef_median[at], model.smooth_coef_lower[at], model.smooth_coef_upper[at]};
+	const intptr_t p = model.beta.size();
 	std::vector<double> l((size_t) p, 0.0);
 	l[(size_t) j] = 1.0;
-	const PosteriorDistribution d = posterior_distribution(model, l.data(), p);
-	return {d.quantile(0.5), d.quantile(0.025), d.quantile(0.975)};
+	const auto q = posterior_distribution(model, l.data(), p).quantiles({0.025, 0.5, 0.975});
+	return {q[1], q[0], q[2]};
 }
 
 
@@ -742,12 +879,10 @@ LinearPosterior posthoc_linear_posterior(const Model &model, const double *l, in
 		r.pd = (r.sd > 0) ? boost::math::cdf(normal, std::abs(r.mean) / r.sd) : 1.0;
 		return r;
 	}
-	r.lower = dist.quantile(q_lo);
-	r.upper = dist.quantile(q_hi);
-	const double p_positive = 1.0 - dist.cdf(0.0);
-	// max(P(> 0), P(< 0)), as the manual defines pd: not the side of the
-	// mean, which a skewed posterior can put opposite to most of its mass.
-	r.pd = std::clamp(std::max(p_positive, 1.0 - p_positive), 0.0, 1.0);
+	const auto q = dist.quantiles({q_lo, q_hi});
+	r.lower = q[0];
+	r.upper = q[1];
+	r.pd = dist.probability_of_direction();
 	return r;
 }
 

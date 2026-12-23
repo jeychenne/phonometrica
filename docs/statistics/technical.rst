@@ -290,8 +290,10 @@ Bayesian GAMs on small binary samples
 In a non-Gaussian GAM, the normal approximation of the coefficients is corrected by importance sampling: values are drawn from the
 approximation and weighted by the exact posterior. The correction is negligible for large samples, but not for small binary ones. In a
 test with 83 binary observations and three smooths, it changed the posterior standard deviations by up to 19%, after which they were
-within 5% of those of Stan. As a result, the credible intervals may be asymmetric. Post-hoc tests and predictions use the normal
-approximation, adjusted to the corrected means and standard deviations.
+within 5% of those of Stan. As a result, the credible intervals may be asymmetric. A sample of the weighted values (8,000 at most) is
+kept with the model. It is used for the coefficients, the curves, the predictions and the post-hoc tests, whose intervals therefore
+agree with each other. In the same test, the bounds of the curves were on average within 0.05 posterior standard deviations of those
+of Stan.
 
 If the posterior is too far from the approximation, the correction rests on a small number of values. A warning is displayed if their
 effective sample size is below 1,000, and the correction is not applied at all if it is below 10. This happens in particular if a small

@@ -578,6 +578,47 @@ bool base64_to_doubles(std::string_view text, std::vector<double> &vec)
 	return false;
 }
 
+// Single-precision numbers as base64 of their 4 bytes, least significant byte
+// first: the draws of a Bayesian posterior (stats::ShapeDraws), whose
+// precision this is.
+std::string floats_to_base64(const std::vector<float> &vec)
+{
+	Base64Writer out(vec.size() * 4);
+	for (float v : vec)
+	{
+		uint32_t u;
+		std::memcpy(&u, &v, sizeof u);
+		for (int b = 0; b < 4; b++) out.put_byte((uint8_t) (u >> (8 * b)));
+	}
+	return out.finish();
+}
+
+// The counterpart reader. False, and nothing read, when the text is not the
+// base64 of a whole number of values.
+bool base64_to_floats(std::string_view text, std::vector<float> &vec)
+{
+	vec.clear();
+	const intptr_t count = base64_size(text);
+	if (count < 0 || count % 4 != 0) return false;
+	vec.reserve((size_t) count / 4);
+	uint32_t u = 0;
+	int filled = 0;
+	auto sink = [&](uint8_t byte) {
+		u |= (uint32_t) byte << (8 * filled);
+		if (++filled < 4) return;
+		float v;
+		std::memcpy(&v, &u, sizeof v);
+		vec.push_back(v);
+		u = 0;
+		filled = 0;
+	};
+	if (decode_base64(text, sink)) return true;
+	vec = std::vector<float>();
+	return false;
+}
+
+constexpr const char *DRAW_ENCODING = "base64-float32-le";
+
 // The layout of <Covariances> (stats::ComponentCovariances), and its encoding.
 // Files saved before fix batch 23b have no such attribute: whole matrices, as
 // decimal text.
@@ -1042,6 +1083,10 @@ void Analysis::write()
 		add_data_node(mn, "StudentNu", format_scalar(m.nu));
 		add_data_node(mn, "Niter", String::convert(intptr_t(m.niter)));
 		add_data_node(mn, "Converged", m.converged ? "true" : "false");
+		// The warnings of the fit (one per line), so that the summary, the report and the exported scripts still show
+		// them when the analysis is reopened. A file written before they were saved has none.
+		if (!m.fit_warning.empty())
+			add_data_node(mn, "FitWarning", m.fit_warning);
 		if (!m.optimizer.empty())
 			add_data_node(mn, "Optimizer", m.optimizer);
 		// Frequentist estimation method (REML for GAMs and LMMs; GCV for GAMs
@@ -1282,14 +1327,6 @@ void Analysis::write()
 			add_data_node(mn, "CiLower", doubles_to_string(m.ci_lower));
 			add_data_node(mn, "CiUpper", doubles_to_string(m.ci_upper));
 			add_data_node(mn, "Pd", doubles_to_string(m.pd));
-			// The quantiles of the coefficients of the smooths that come from the
-			// weighted draws of the fit, which the file does not keep.
-			if (!m.smooth_coef_median.empty())
-			{
-				add_data_node(mn, "SmoothCoefMedian", doubles_to_string(m.smooth_coef_median));
-				add_data_node(mn, "SmoothCoefLower", doubles_to_string(m.smooth_coef_lower));
-				add_data_node(mn, "SmoothCoefUpper", doubles_to_string(m.smooth_coef_upper));
-			}
 
 			// The posterior form the coefficient table summarises, for the post
 			// hoc functions and predict() (audit A7-F9).
@@ -1317,6 +1354,16 @@ void Analysis::write()
 					auto cov_node = pf_node.child("Covariances");
 					cov_node.append_attribute("layout").set_value(COVARIANCE_LAYOUT);
 					cov_node.append_attribute("encoding").set_value(COVARIANCE_ENCODING);
+					// The draws that give its shape to the posterior of a non-Gaussian GAM.
+					if (!pf.draws.empty())
+					{
+						auto dn = pf_node.append_child("Draws");
+						dn.append_attribute("count").set_value(std::to_string((long long) pf.draws.count).c_str());
+						dn.append_attribute("encoding").set_value(DRAW_ENCODING);
+						add_data_node(dn, "Weights", floats_to_base64(pf.draws.weight));
+						add_data_node(dn, "MixtureWeights", floats_to_base64(pf.draws.base_weight));
+						add_data_node(dn, "Values", floats_to_base64(pf.draws.z));
+					}
 					// For the posterior predictive check.
 					if (!pf.hyper_weight.empty()) add_data_node(pf_node, "HyperWeights", doubles_to_string(pf.hyper_weight));
 					if (!pf.disp.empty())         add_data_node(pf_node, "Dispersion", doubles_to_string(pf.disp));
@@ -1601,6 +1648,7 @@ void Analysis::load()
 					else if (name == "StudentNu")    m.nu = parse_double_safe(text);
 					else if (name == "Niter")    m.niter = (int)String(text).to_int();
 					else if (name == "Converged") m.converged = (str(text) == str("true"));
+					else if (name == "FitWarning") m.fit_warning = String(text);
 					else if (name == "Optimizer") m.optimizer = String(text);
 					else if (name == "FitMethod")
 					{
@@ -1993,9 +2041,6 @@ void Analysis::load()
 					else if (name == "CiLower")         m.ci_lower = parse_doubles(text);
 					else if (name == "CiUpper")         m.ci_upper = parse_doubles(text);
 					else if (name == "Pd")              m.pd = parse_doubles(text);
-					else if (name == "SmoothCoefMedian") m.smooth_coef_median = parse_doubles(text);
-					else if (name == "SmoothCoefLower")  m.smooth_coef_lower = parse_doubles(text);
-					else if (name == "SmoothCoefUpper")  m.smooth_coef_upper = parse_doubles(text);
 					else if (name == "Posterior")
 					{
 						stats::PosteriorForm pf;
@@ -2024,6 +2069,13 @@ void Analysis::load()
 								    && str(pn.attribute("encoding").as_string()) == str(COVARIANCE_ENCODING))
 									base64_to_doubles(pft, covariances);
 							}
+							else if (pfn == "Draws" && str(pn.attribute("encoding").as_string()) == str(DRAW_ENCODING))
+							{
+								pf.draws.count = String(pn.attribute("count").as_string()).to_int();
+								base64_to_floats(pn.child("Weights").text().get(), pf.draws.weight);
+								base64_to_floats(pn.child("MixtureWeights").text().get(), pf.draws.base_weight);
+								base64_to_floats(pn.child("Values").text().get(), pf.draws.z);
+							}
 							else if (pfn == "HyperWeights") pf.hyper_weight = parse_doubles_vector(pft);
 							else if (pfn == "Dispersion")  pf.disp = parse_doubles_vector(pft);
 							else if (pfn == "RandomChol")  pf.re_chol = parse_doubles_vector(pft);
@@ -2044,6 +2096,9 @@ void Analysis::load()
 								ok = (intptr_t) covariances.size() == pf.ncomp * pf.cov.entries() && pf.cov.set_values(std::move(covariances));
 							}
 							if (!ok) pf = stats::PosteriorForm();
+							// Draws whose arrays do not have their sizes are not used: the
+							// mixture remains, as in a file saved without draws.
+							if (!pf.draws.consistent(pf.dim)) pf.draws = stats::ShapeDraws();
 						}
 						m.posterior = std::move(pf);
 					}

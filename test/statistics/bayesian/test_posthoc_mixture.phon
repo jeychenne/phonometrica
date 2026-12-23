@@ -15,11 +15,9 @@
 #     interval of the intercept;
 # for every Bayesian engine: a linear model and a negative binomial model
 # (Gaussian posteriors), Gaussian, binomial and Poisson mixed models
-# (mixtures), Gaussian and binomial GAMs (rescaled mixtures). Since fix
-# batch 26 (audit A5b-F7) the table of a non-Gaussian GAM takes its interval
-# and pd from the weighted draws of its correction, which the post hoc
-# functions do not have: for the binomial GAM they agree within
-# GAM_DRAWS_TOL SD and GAM_DRAWS_PD_TOL instead of to rounding. Means on the
+# (mixtures), Gaussian and binomial GAMs (rescaled mixtures). The binomial
+# GAM keeps weighted draws of its correction, which give the table and the
+# post hoc functions the same skewness. Means on the
 # response scale are the inverse link of the link-scale endpoints, and the
 # mean of a level of a Bayesian GAM is predict() at the covariate mean
 # (audit A7-F7). No external reference: the properties are internal.
@@ -40,12 +38,8 @@ function mx_index(names as Object, name as String)
     return 0
 end
 
-# Measured (fix batch 26): bounds 0.050 SD, pd 0.0019.
-var GAM_DRAWS_TOL = 0.07
-var GAM_DRAWS_PD_TOL = 0.005
-
 # The contrasts "k - p" and "k - t" against the coefficients a[p], a[t].
-function mx_check_contrasts(tag as String, m as Object, drawn as Boolean = false)
+function mx_check_contrasts(tag as String, m as Object)
     var c = pairwise(m, "a", "none")
     var lab = get_column(c, "Contrast")
     var pd = get_column(c, "pd")
@@ -59,15 +53,9 @@ function mx_check_contrasts(tag as String, m as Object, drawn as Boolean = false
             record_fail(tag & ": no coefficient or contrast for level " & lv)
         else
             var sd = m.posterior_sd[j]
-            if drawn then
-                check(tag & " pd k - " & lv & " = pd of a[" & lv & "]", pd[k], m.pd[j], 0, GAM_DRAWS_PD_TOL)
-                check(tag & " lower k - " & lv & " = -upper of a[" & lv & "]", lo[k], 0.0 - m.ci_upper[j], 0, GAM_DRAWS_TOL * sd)
-                check(tag & " upper k - " & lv & " = -lower of a[" & lv & "]", hi[k], 0.0 - m.ci_lower[j], 0, GAM_DRAWS_TOL * sd)
-            else
-                check(tag & " pd k - " & lv & " = pd of a[" & lv & "]", pd[k], m.pd[j], 1e-12, 1e-13)
-                check(tag & " lower k - " & lv & " = -upper of a[" & lv & "]", lo[k], 0.0 - m.ci_upper[j], 1e-12, 1e-12 * sd)
-                check(tag & " upper k - " & lv & " = -lower of a[" & lv & "]", hi[k], 0.0 - m.ci_lower[j], 1e-12, 1e-12 * sd)
-            end
+            check(tag & " pd k - " & lv & " = pd of a[" & lv & "]", pd[k], m.pd[j], 1e-12, 1e-13)
+            check(tag & " lower k - " & lv & " = -upper of a[" & lv & "]", lo[k], 0.0 - m.ci_upper[j], 1e-12, 1e-12 * sd)
+            check(tag & " upper k - " & lv & " = -lower of a[" & lv & "]", hi[k], 0.0 - m.ci_lower[j], 1e-12, 1e-12 * sd)
         end
     end
 end
@@ -97,7 +85,7 @@ for cs in cases do
     var tag = cs[1]
     try
         var m = fit(cs[2], D, cs[3], Prior())
-        mx_check_contrasts(tag, m, drawn = tag == "binomial GAM")
+        mx_check_contrasts(tag, m)
         if cs[4] then
             mx_check_intercept(tag, m)
         end

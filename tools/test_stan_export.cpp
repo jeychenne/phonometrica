@@ -19,8 +19,9 @@
  * Stan, and two frequentist ones, are fitted, saved, reloaded and exported; the files must be the same, byte for byte, *
  * as those of the models before the save. In particular, the penalties of a Bayesian GAM and their reference standard *
  * deviations (Model::smooth_penalties) survive to the last bit. An analysis saved without them (an earlier version)   *
- * opens, and the export asks for a refit. An analysis saved without the quantiles of the coefficients of the smooths  *
- * (Model::smooth_coef_median) is exported with those of the stored mixture.                                           *
+ * opens, and the export asks for a refit. The draws that give its shape to the posterior of a non-Gaussian GAM        *
+ * (PosteriorForm::draws) are saved too: the predictions and linear functions are the same after a reload. An analysis *
+ * saved without them opens, and its intervals are those of the rescaled mixture.                                      *
  *                                                                                                                     *
  * Usage: test_stan_export <test/data directory>                                                                       *
  *                                                                                                                     *
@@ -39,6 +40,7 @@
 #include <phon/runtime.hpp>
 #include <phon/analysis/emmeans.hpp>
 #include <phon/analysis/export_r.hpp>
+#include <phon/analysis/predict.hpp>
 #include <phon/application/analysis.hpp>
 #include <phon/application/project.hpp>
 #include <phon/application/settings.hpp>
@@ -113,7 +115,12 @@ int main(int argc, char **argv)
 	if (!data) { std::fprintf(stderr, "cannot open ppc.tsv\n"); return 2; }
 
 	auto priors = stats::PriorSpec::default_spec();
-	struct Case { const char *formula, *family; bool bayesian; };
+	// An LKJ prior set by the user is on the effects of the columns as written: with the slope of dur (mean 121, SD 21),
+	// the term is exported in the coordinates of the centered effects, with T_1 in data.json.
+	auto user_priors = stats::PriorSpec::default_spec();
+	user_priors.lkj_eta = 2.0;
+	user_priors.lkj_auto = false;
+	struct Case { const char *formula, *family; bool bayesian; bool user_lkj = false; };
 	const std::vector<Case> cases = {
 		{"gaussian ~ dur * a", "gaussian", true},
 		{"binomial ~ dur", "binomial", true},
@@ -126,11 +133,15 @@ int main(int argc, char **argv)
 		{"gaussian_s ~ te(x, dur, k=4)", "gaussian", true},
 		{"student_s ~ s(x) + ti(x, dur, k=4)", "student", true},
 		{"beta_s ~ s(x)", "beta", true},
+		{"gaussian ~ dur + (1 + dur | g)", "gaussian", true, true},
+		{"gaussian_s ~ a + s(x, g, bs=fs, k=5)", "gaussian", true},
+		{"poisson_s ~ s(x, g, bs=fs, xt=cr, k=5)", "poisson", true},
 		{"gaussian ~ dur + (1 | g)", "gaussian", false},
 		{"gaussian_s ~ s(x) + s(g, bs=re)", "gaussian", false},
 	};
 	auto analysis = Handle<Analysis>::make(nullptr, data);
-	for (auto &c : cases) analysis->fit(c.formula, c.family, nullptr, c.bayesian ? &priors : nullptr);
+	for (auto &c : cases)
+		analysis->fit(c.formula, c.family, nullptr, c.bayesian ? (c.user_lkj ? &user_priors : &priors) : nullptr);
 	check(analysis->model_count() == (int) cases.size(), "the models are fitted");
 	if (analysis->model_count() != (int) cases.size()) return 1;
 
@@ -153,6 +164,7 @@ int main(int argc, char **argv)
 		const auto &m1 = analysis->model((int) i), &m2 = reloaded->model((int) i);
 		const bool gam = cases[i].bayesian && m1.has_smooth_terms();
 		check(gam == !m1.smooth_penalties.empty() && same_penalties(m1, m2), name + ": the penalties, to the last bit");
+		check(m2.fit_warning == m1.fit_warning, name + ": the warnings of the fit");
 		const QString before = QDir(tmp.path()).filePath(QStringLiteral("before%1").arg(i));
 		const QString after = QDir(tmp.path()).filePath(QStringLiteral("after%1").arg(i));
 		try
@@ -169,41 +181,95 @@ int main(int argc, char **argv)
 		std::string differ;
 		for (auto &f : files)
 			if (read_all(QDir(before).filePath(f)) != read_all(QDir(after).filePath(f))) differ += " " + f.toStdString();
+		// The warnings of a fit are saved with the analysis: the note that fit_bayes.R prints about them is the same
+		// after a reload (here, the warning about priors set by the user with a predictor far from zero).
+		if (cases[i].user_lkj)
+		{
+			check(!m1.fit_warning.empty() && m2.fit_warning == m1.fit_warning
+			      && read_all(QDir(after).filePath(QStringLiteral("fit_bayes.R"))).contains("Phonometrica warned about this fit:"),
+			      name + ": the warning of the fit is reloaded and mentioned in the script");
+		}
 		check(files.size() >= 4 && files == files_of(after) && files.contains(QStringLiteral("stan/m1/data.json")) == cases[i].bayesian
 		      && differ.empty(), name + ": the same exported files" + (differ.empty() ? "" : ", except" + differ));
+		if (cases[i].user_lkj)
+		{
+			const QByteArray program = read_all(QDir(after).filePath(QStringLiteral("stan/m1/model.stan")));
+			check(program.contains("Lc_1 ~ lkj_corr_cholesky(lkj_eta);") && read_all(QDir(after).filePath(QStringLiteral("stan/m1/data.json"))).contains("\"T_1\""),
+			      name + ": the reloaded term with a prior set by the user is exported in the centered coordinates");
+		}
+		if (std::string(cases[i].formula).find("bs=fs") != std::string::npos)
+		{
+			check(read_all(QDir(after).filePath(QStringLiteral("stan/m1/data.json"))).contains("\"S_diag_"),
+			      name + ": the reloaded random smooth is exported with its diagonal penalties");
+		}
 	}
 
-	// ── The quantiles of the coefficients of the smooths ─────────────────────────────────────────────────────────────
-	// Those of non-Gaussian GAMs come from the weighted draws of the fit and are saved (the files compared above hold
-	// them). Without them, as an earlier version saved the analysis, only they change in the export: they are then those
-	// of the stored mixture.
+	// ── The draws of the posterior of a non-Gaussian GAM ─────────────────────────────────────────────────────────────
+	// They are saved in single precision, as the model holds them: predictions, linear functions and coefficients are
+	// the same after a reload, to the last bit. Without them, as an earlier version saved the analysis, or if they
+	// cannot be read, the intervals are those of the rescaled mixture: the means and the SDs do not change, and the
+	// bounds little. The other models have no draws, and nothing changes.
 	{
-		QString text = QString::fromUtf8(read_all(path));
-		for (auto tag : {"SmoothCoefMedian", "SmoothCoefLower", "SmoothCoefUpper"})
-		{
-			const qsizetype size = text.size();
-			text.remove(QRegularExpression(QStringLiteral("<%1>[^<]*</%1>").arg(QLatin1String(tag))));
-			check(text.size() < size, std::string("<") + tag + "> is saved");
-		}
-		const QString earlier_path = QDir(tmp.path()).filePath(QStringLiteral("earlier.phon-analysis"));
-		{
-			QFile o(earlier_path);
-			check(o.open(QIODevice::WriteOnly) && o.write(text.toUtf8()) > 0, "the file without these quantiles is written");
-		}
-		auto earlier = reload(earlier_path);
-		check(earlier->model_count() == analysis->model_count(), "a file without these quantiles opens");
-		for (int i = 0; i < earlier->model_count(); i++)
-		{
-			const auto &m = analysis->model(i), &e = earlier->model(i);
-			const bool drawn = m.is_bayesian() && m.has_smooth_terms() && !m.is_gaussian();
-			bool ok = m.smooth_coef_median.size() == (drawn ? m.beta.size() - m.nfixed : 0) && e.smooth_coef_median.empty();
-			for (intptr_t j = m.nfixed; ok && drawn && j < m.beta.size(); j++)
+		auto same_numbers = [](const Array<double> &a, const Array<double> &b) {
+			return a.size() == b.size() && std::memcmp(a.data(), b.data(), (size_t) a.size() * sizeof(double)) == 0;
+		};
+		// A linear function of all the coefficients: the mean of the rows of the design matrix, with a few signs changed.
+		auto linear_function = [](const stats::Model &m) {
+			std::vector<double> l((size_t) m.beta.size(), 0.0);
+			for (intptr_t j = 0; j < m.beta.size(); j++)
 			{
-				const auto a = stats::smooth_coef_summary(m, j), b = stats::smooth_coef_summary(e, j);
-				ok = a.lower < a.median && a.median < a.upper && b.lower < b.median && b.median < b.upper
-				     && std::abs(a.lower - b.lower) < 0.5 * m.se[j] && std::abs(a.upper - b.upper) < 0.5 * m.se[j];
+				for (intptr_t i = 0; i < m.X.nrow(); i++) l[(size_t) j] += m.X.data()[i + j * m.X.nrow()] / (double) m.X.nrow();
+				if (j % 3 == 1) l[(size_t) j] = -l[(size_t) j];
 			}
-			check(ok, std::string(cases[(size_t) i].formula) + ": the quantiles of the coefficients of the smooths, saved or not");
+			return l;
+		};
+		QString text = QString::fromUtf8(read_all(path));
+		const QRegularExpression draws(QStringLiteral("<Draws [^>]*>.*?</Draws>"), QRegularExpression::DotMatchesEverythingOption);
+		const QRegularExpression values(QStringLiteral("(<Draws [^>]*>.*?<Values>)[^<]{8}"), QRegularExpression::DotMatchesEverythingOption);
+		check(text.contains(draws) && text.contains(values), "the draws are saved");
+		QString cut = text;
+		cut.replace(values, QStringLiteral("\\1"));
+		text.remove(draws);
+		const std::pair<const char *, QString> files[] = {{"without draws", text}, {"with a draw too short", cut}};
+		std::vector<Handle<Analysis>> others;
+		for (auto &[label, content] : files)
+		{
+			const QString p = QDir(tmp.path()).filePath(QStringLiteral("draws%1.phon-analysis").arg(others.size()));
+			{
+				QFile o(p);
+				check(o.open(QIODevice::WriteOnly) && o.write(content.toUtf8()) > 0, std::string("the file ") + label + " is written");
+			}
+			others.push_back(reload(p));
+			check(others.back()->model_count() == analysis->model_count(), std::string("the file ") + label + " opens");
+			if (others.back()->model_count() != analysis->model_count()) return 1;
+		}
+		for (int i = 0; i < analysis->model_count(); i++)
+		{
+			const std::string name = std::string(cases[(size_t) i].formula) + " (" + cases[(size_t) i].family + ")";
+			const auto &m = analysis->model(i), &r = reloaded->model(i);
+			const bool drawn = m.is_bayesian() && m.has_smooth_terms() && !m.is_gaussian();
+			check(m.posterior.draws.empty() == !drawn && m.posterior.draws.z == r.posterior.draws.z
+			      && m.posterior.draws.weight == r.posterior.draws.weight && m.posterior.draws.base_weight == r.posterior.draws.base_weight,
+			      name + ": the draws, to the last bit");
+			stats::PredictOptions opts;
+			const auto p1 = stats::predict_at_training(m, opts), p2 = stats::predict_at_training(r, opts);
+			check(p1.ok && p2.ok && same_numbers(p1.fit, p2.fit) && same_numbers(p1.ci_lower, p2.ci_lower) && same_numbers(p1.ci_upper, p2.ci_upper),
+			      name + ": the same predictions after a reload");
+			if (!m.is_bayesian()) continue;
+			const auto l = linear_function(m);
+			const auto a = stats::posthoc_linear_posterior(m, l.data(), (intptr_t) l.size());
+			const auto b = stats::posthoc_linear_posterior(r, l.data(), (intptr_t) l.size());
+			check(a.lower == b.lower && a.upper == b.upper && a.pd == b.pd, name + ": the same linear function after a reload");
+			for (auto &other : others)
+			{
+				const auto &e = other->model(i);
+				const auto c = stats::posthoc_linear_posterior(e, l.data(), (intptr_t) l.size());
+				bool ok = e.posterior.draws.empty() && c.mean == a.mean && c.sd == a.sd && c.approximate == a.approximate;
+				// (A function of several levels of a random smooth is a normal approximation, with or without draws.)
+				if (drawn && !a.approximate) ok = ok && c.lower != a.lower && std::abs(c.lower - a.lower) < 0.3 * a.sd && std::abs(c.upper - a.upper) < 0.3 * a.sd;
+				else ok = ok && c.lower == a.lower && c.upper == a.upper;
+				check(ok, name + ": the linear function without the draws");
+			}
 		}
 	}
 

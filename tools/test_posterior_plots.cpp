@@ -468,17 +468,16 @@ int main(int argc, char **argv)
 		check(cases[i].needs_components ? e1.find("need the model to be refitted") != std::string::npos : e1.empty(),
 		      std::string(cases[i].formula) + (cases[i].needs_components ? ": refused, with a request to refit" : ": still available"));
 		// The medians are computed again from the posterior. Binomial and
-		// Poisson models without random effects and non-Gaussian GAMs take
-		// theirs from weighted draws of the fit (fix batch 26, audit A5b-F7,
-		// F11), which the file does not keep: the stored posterior (what the
-		// post hoc functions use) gives them within a hundredth of an SD
-		// (measured up to 0.010, the Poisson GAM).
+		// Poisson models without random effects take theirs from weighted
+		// draws of the fit (fix batch 26, audit A5b-F11), which the file does
+		// not keep: the stored posterior (that of the post hoc functions)
+		// gives them within a hundredth of an SD. The file keeps the draws
+		// of a non-Gaussian GAM, which give the same medians.
 		const auto &m1 = analysis->model((int) i), &m2 = old->model((int) i);
 		check(m2.log_marginal == m1.log_marginal && std::isnan(m2.log_marginal_se),
 		      std::string(cases[i].formula) + ": the log marginal likelihood, without its Monte Carlo error");
 		const std::string fo = cases[i].formula, fa = cases[i].family;
-		const bool drawn = (fa != "gaussian" && fo.find("s(") != std::string::npos)
-		                   || ((fa == "binomial" || fa == "poisson") && fo.find('|') == std::string::npos);
+		const bool drawn = (fa == "binomial" || fa == "poisson") && fo.find('|') == std::string::npos && fo.find("s(") == std::string::npos;
 		const double tol = drawn ? 0.03 : 1e-6;
 		bool ok = m1.posterior_median.size() == m2.posterior_median.size() && m2.posterior_mode.empty();
 		for (intptr_t j = 0; ok && j < m1.nfixed; j++)

@@ -21,12 +21,13 @@ var few = load(resolve_data_path("ppc/few_binary.tsv"))
 # Trapezoid rule on the points of the curve; quantiles by linear
 # interpolation of the distribution function.
 # Since fix batch 26 (audit A5b-F7, F11) the interval, median and pd of the
-# table of binomial and Poisson models without random effects and of
-# non-Gaussian GAMs come from weighted draws of the posterior, which the
-# curve does not have: the curve is the normal distribution (the mixture of
-# a GAM, moved and rescaled) with the table's mean and SD, what the post hoc
-# functions use. Their quantiles and pd then differ by the skewness the
-# draws see: q_tol and pd_tol for those models (DRAWN_Q_TOL, DRAWN_PD_TOL).
+# table of binomial and Poisson models without random effects come from
+# weighted draws of the posterior, which the curve does not have: the curve
+# is the normal distribution with the table's mean and SD, used by the post
+# hoc functions. Its quantiles and pd then differ by the skewness of the
+# draws: DRAWN_Q_TOL and DRAWN_PD_TOL. A non-Gaussian GAM keeps weighted
+# draws, from which both the table and the curve take their shape; the curve
+# smooths them, hence GAM_Q_TOL.
 function check_curves(tag as String, m, sd_tol as Number = 0.01, q_tol as Number = 0.01, pd_tol as Number = 0.002)
     for j = 1 to len(m.posterior_mean) do
         var c = posterior_density(m, j)
@@ -85,10 +86,13 @@ start_section("POSTERIOR DENSITIES: THE CURVES ARE THE COEFFICIENT TABLE'S")
 # Largest gaps measured (fix batch 26): 0.047 SD for a quantile, 0.0035 for pd.
 var DRAWN_Q_TOL = 0.06
 var DRAWN_PD_TOL = 0.005
+# Largest gap measured: 0.026 SD (2026-12-23); 0.05 with the rescaled mixture as the curve.
+var GAM_Q_TOL = 0.035
 for fam in ["gaussian", "student", "binomial", "poisson", "negbin", "beta"] do
     for rhs in [" ~ durc + a", " ~ dur + (1 | g)", "_s ~ a + s(x)", "_s ~ a + s(x) + s(g, bs=re)"] do
-        var drawn = (fam != "gaussian" and contains(rhs, "s(x)")) or ((fam == "binomial" or fam == "poisson") and rhs == " ~ durc + a")
-        if drawn then
+        if fam != "gaussian" and contains(rhs, "s(x)") then
+            check_curves(fam & rhs, fit(fam & rhs, d, fam, Prior()), q_tol = GAM_Q_TOL)
+        elsif (fam == "binomial" or fam == "poisson") and rhs == " ~ durc + a" then
             check_curves(fam & rhs, fit(fam & rhs, d, fam, Prior()), q_tol = DRAWN_Q_TOL, pd_tol = DRAWN_PD_TOL)
         else
             check_curves(fam & rhs, fit(fam & rhs, d, fam, Prior()))

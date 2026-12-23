@@ -26,7 +26,9 @@
  *   - All the coefficients are drawn together from the normal distribution of that component, with its mean (the      *
  *     skewness correction included) and its full covariance: the fixed effects and the basis coefficients of the      *
  *     smooths. A Bayesian GAM corrects the mean and the covariance of its mixture (PosteriorForm::rescaled); the      *
- *     draws are then carried to the corrected ones.                                                                   *
+ *     draws are then carried to the corrected ones. The skewness that the coefficient table takes from the weighted   *
+ *     draws of the fit (PosteriorForm::draws) is left out: these draws do not hold the dispersion and the smoothing   *
+ *     parameters that a replicate needs.                                                                              *
  *   - The dispersion parameters (sigma, theta, phi, nu) and the covariance matrices of the random effects are those   *
  *     of the same component.                                                                                          *
  *   - The random effects are drawn afresh from them, as for the scaled residuals, whether they are written (1 + x |   *

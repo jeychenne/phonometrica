@@ -55,6 +55,10 @@ import test_highdim
 import test_gam
 import test_student_gam_nu
 
+# The bounds of the curves and predictions of a GAM with a skewed
+# posterior (Stan-referenced), and their agreement with the table.
+import test_gam_predictions
+
 # Student-t GAMs in any unit of the response (fix batch 19, audit
 # A5a-F4): Stan reference in Hz, and every other unit against Hz.
 import test_student_gam_units

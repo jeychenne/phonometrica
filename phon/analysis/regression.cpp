@@ -100,6 +100,7 @@
 #include <phon/analysis/regression.hpp>
 #include <phon/analysis/mixed_model.hpp>
 #include <phon/analysis/hyper_rule.hpp>
+#include <phon/analysis/emmeans.hpp>
 #include <phon/analysis/statistics.hpp>
 #include <phon/analysis/waic.hpp>
 #include <phon/analysis/psis.hpp>
@@ -3248,37 +3249,6 @@ static void hyper_integrate(Model &model, const HyperEval &eval, const HyperMode
 		for (intptr_t t = 0; t < cand_w.size(); t++) w_hyper[(size_t) cand_comp[(size_t) t]] += cand_w[t];
 	}
 
-	boost::math::normal_distribution<double> normal;
-
-	// CDF and quantiles of a coefficient: those of the mixture, moved and
-	// rescaled to the corrected mean and standard deviation (or, with
-	// `rescaled` false, of the mixture itself).
-	auto stretch = [&](intptr_t j) -> double {
-		return (mix_var(j, j) > 0 && post_var(j, j) > 0) ? std::sqrt(post_var(j, j) / mix_var(j, j)) : 1.0;
-	};
-	auto mix_cdf = [&](intptr_t j, double x, bool rescaled = true) -> double {
-		double xm = rescaled ? mix_mean[j] + (x - post_mean[j]) / stretch(j) : x;
-		double cdf = 0;
-		for (intptr_t k = 0; k < N; k++)
-		{
-			if (w[k] <= 0) continue;
-			double sd_k = std::sqrt(std::max(pts[k].variance(j), 1e-20));
-			cdf += w[k] * boost::math::cdf(normal, (xm - means[k][j]) / sd_k);
-		}
-		return cdf;
-	};
-	auto mix_quantile = [&](intptr_t j, double q, bool rescaled = true) -> double {
-		double sd_j = std::sqrt(std::max(rescaled ? post_var(j, j) : mix_var(j, j), 1e-20));
-		const double centre = rescaled ? post_mean[j] : mix_mean[j];
-		double lo = centre - 10.0 * sd_j, hi = centre + 10.0 * sd_j;
-		for (int it = 0; it < 60; it++)
-		{
-			double mid = 0.5 * (lo + hi);
-			(mix_cdf(j, mid, rescaled) < q ? lo : hi) = mid;
-		}
-		return 0.5 * (lo + hi);
-	};
-
 	// The summary arrays cover the parametric coefficients, as their
 	// consumers expect; beta, se and vcov cover all of them. On entry
 	// model.beta is the conditional mode at the mode of the hyperparameters.
@@ -3290,59 +3260,13 @@ static void hyper_integrate(Model &model, const HyperEval &eval, const HyperMode
 	model.ci_lower = Array<double>(p_par, 0.0);
 	model.ci_upper = Array<double>(p_par, 0.0);
 	model.pd = Array<double>(p_par, 0.0);
-	// With the candidates of the correction (fix batch 26, audit A5b-F7):
-	// the quantiles of every coefficient and P(β > 0) of the parametric ones
-	// are theirs, in the form of the moments
-	// above: those of the mixture itself (not rescaled), plus the difference
-	// between the same quantity over the candidates weighted by W and by U.
-	// The rescaled mixture keeps its mean and SD but not the skewness of the
-	// posterior: on 9 binary and Poisson GAMs with 6 to 30 groups (fix batch
-	// 26, exact quadrature, 16 seeds of the rule) its bounds were on average
-	// 0.046 posterior SD off, up to 0.20; the candidates' (32 000 of them on
-	// these small samples) 0.025, up to 0.11. The coefficients of the smooths
-	// have their quantiles in arrays of their own (smooth_coef_median, lower
-	// and upper), left empty without candidates: the stored mixture then
-	// gives them (smooth_coef_summary in emmeans.cpp). The post hoc functions
-	// and predict(), the curves of the smooths included, keep the rescaled
-	// mixture (PosteriorForm::rescaled).
-	const bool from_candidates = cand_w.size() > 0 && cand_base.size() == cand_w.size();
-	auto candidate_summary = [&](intptr_t j) -> DrawSummary {
-		const std::vector<double> probs = {0.025, 0.5, 0.975};
-		const std::vector<double> qm = {mix_quantile(j, 0.025, false), mix_quantile(j, 0.5, false),
-		                                mix_quantile(j, 0.975, false)};
-		return control_variate_summary(cand_beta.col(j), cand_w, cand_base, probs, qm, mix_cdf(j, 0.0, false));
-	};
+	// The median, the interval and pd come from the posterior that is stored
+	// (posterior_distribution), at the end of this function.
 	for (intptr_t j = 0; j < p_par; j++)
 	{
 		model.posterior_mode[j] = model.beta[j];
 		model.posterior_mean[j] = post_mean[j];
 		model.posterior_sd[j] = std::sqrt(std::max(post_var(j, j), 0.0));
-		if (from_candidates)
-		{
-			const DrawSummary ds = candidate_summary(j);
-			model.ci_lower[j] = ds.q[0];
-			model.posterior_median[j] = ds.q[1];
-			model.ci_upper[j] = ds.q[2];
-			const double p_positive = ds.p_positive;
-			model.pd[j] = std::clamp(std::max(p_positive, 1.0 - p_positive), 0.0, 1.0);
-			continue;
-		}
-		model.ci_lower[j] = mix_quantile(j, 0.025);
-		model.ci_upper[j] = mix_quantile(j, 0.975);
-		model.posterior_median[j] = mix_quantile(j, 0.5);
-		double p_positive = 1.0 - mix_cdf(j, 0.0);
-		model.pd[j] = std::clamp(std::max(p_positive, 1.0 - p_positive), 0.0, 1.0);
-	}
-	const intptr_t n_smooth_coef = from_candidates ? p - p_par : 0;
-	model.smooth_coef_median = Array<double>(n_smooth_coef, 0.0);
-	model.smooth_coef_lower = Array<double>(n_smooth_coef, 0.0);
-	model.smooth_coef_upper = Array<double>(n_smooth_coef, 0.0);
-	for (intptr_t j = 0; j < n_smooth_coef; j++)
-	{
-		const DrawSummary ds = candidate_summary(p_par + j);
-		model.smooth_coef_lower[j] = ds.q[0];
-		model.smooth_coef_median[j] = ds.q[1];
-		model.smooth_coef_upper[j] = ds.q[2];
 	}
 	for (intptr_t j = 0; j < p; j++)
 	{
@@ -3722,7 +3646,8 @@ static void hyper_integrate(Model &model, const HyperEval &eval, const HyperMode
 	// predict() (audit A7-F9): the components of positive weight, over every
 	// coefficient (the basis coefficients of the smooths included), and the
 	// table's mean and covariance (model.beta, model.vcov) to which its CDF is
-	// moved and rescaled (`rescaled`). For the posterior predictive check,
+	// moved and rescaled (`rescaled`), with the draws that give the shape of
+	// the posterior (below). For the posterior predictive check,
 	// the dispersion and the smoothing parameters of each component, and the
 	// weights that the summaries of the hyperparameters use. Last, since the
 	// covariances between the levels of a random smooth are left out here
@@ -3747,7 +3672,72 @@ static void hyper_integrate(Model &model, const HyperEval &eval, const HyperMode
 			for (int j = 0; j < n_disp; j++) pf.disp.push_back(pts[k].disp[j]);
 			pf.log_lambda.insert(pf.log_lambda.end(), pts[k].log_lambda.begin(), pts[k].log_lambda.end());
 		}
+
+		// The rescaled mixture keeps the mean and the SD of the corrected
+		// posterior but not its skewness, which comes from the candidates of
+		// the correction, for every linear function l'β: the coefficients (fix
+		// batch 26, audit A5b-F7), the curves of the smooths, the predictions
+		// and the post hoc functions (2026-12-23). See posterior_distribution in
+		// emmeans.hpp. Against Stan (100,000 draws), for the 95% bounds of the
+		// three curves and of the fitted values of M_K (83 binary observations,
+		// test/statistics/bayesian/test_gam.phon), the root mean square gaps are
+		// 0.13, 0.11, 0.27 and 0.16 posterior SD with the rescaled mixture
+		// alone, 0.05, 0.07, 0.10 and 0.07 with all the candidates.
+		//
+		// A sample of them is kept, SHAPE_DRAWS at most. Each is kept with a
+		// probability proportional to the larger of its two weights, so that
+		// neither of the two distributions rests on a few draws with a large
+		// weight. On M_K (103,562 candidates), the bounds of the curves, the
+		// fitted values and the coefficients move from one sample to the next
+		// by 0.07 to 0.13 SD with 1000 draws, 0.05 to 0.07 with 2000, 0.03 to
+		// 0.05 with 4000 and 0.02 to 0.04 with 8000; with a sample that
+		// ignores the weights, by 0.04 to 0.17 SD, whatever its size.
+		// SHAPE_VALUES bounds the size of a model with up to 500 coefficients
+		// (4 MB in memory, 5.3 MB in a file). Beyond, MIN_SHAPE_DRAWS are kept,
+		// since fewer would add more noise than they remove error (a binary GAM
+		// with 303 coefficients: 0.02 to 0.04 SD with 2000 draws, 0.03 to 0.07
+		// with 1000); from 1000 coefficients on, vcov takes more room.
+		if (cand_w.size() > 0 && cand_base.size() == cand_w.size())
+		{
+			constexpr intptr_t SHAPE_DRAWS = 8000, MIN_SHAPE_DRAWS = 2000, SHAPE_VALUES = 1000000;
+			const intptr_t K = std::clamp(SHAPE_VALUES / p, MIN_SHAPE_DRAWS, SHAPE_DRAWS);
+			std::mt19937_64 rng(gam_rule_seed() + 2u);
+			const double u = std::ldexp((double) (rng() >> 11), -53);
+			const ThresholdSample kept = threshold_sample(cand_w.cwiseMax(cand_base), K, u);
+			ShapeDraws &d = pf.draws;
+			d.count = (intptr_t) kept.item.size();
+			d.z.reserve((size_t) (d.count * p));
+			d.weight.reserve((size_t) d.count);
+			d.base_weight.reserve((size_t) d.count);
+			for (size_t i = 0; i < kept.item.size(); i++)
+			{
+				d.weight.push_back((float) (cand_w[kept.item[i]] * kept.multiplicity[i]));
+				d.base_weight.push_back((float) (cand_base[kept.item[i]] * kept.multiplicity[i]));
+			}
+			for (intptr_t j = 0; j < p; j++)
+			{
+				const double sd = std::sqrt(std::max(post_var(j, j), 0.0));
+				for (intptr_t t : kept.item) d.z.push_back(sd > 0 ? (float) ((cand_beta(t, j) - post_mean[j]) / sd) : 0.0f);
+			}
+		}
 		model.posterior = std::move(pf);
+	}
+
+	// The median, the interval and pd of the parametric coefficients, from
+	// the same distribution as those of any other linear function.
+	{
+		std::vector<double> l((size_t) p, 0.0);
+		for (intptr_t j = 0; j < p_par; j++)
+		{
+			l[(size_t) j] = 1.0;
+			const PosteriorDistribution dist = posterior_distribution(model, l.data(), p);
+			l[(size_t) j] = 0.0;
+			const auto q = dist.quantiles({0.025, 0.5, 0.975});
+			model.ci_lower[j] = q[0];
+			model.posterior_median[j] = q[1];
+			model.ci_upper[j] = q[2];
+			model.pd[j] = dist.probability_of_direction();
+		}
 	}
 
 	model.estimation = Estimation::Bayesian;
@@ -8020,9 +8010,6 @@ Model penalized_glm(const Array<double> &y, const Array<double> &X,
 		times(model.posterior_sd, s0);
 		times(model.ci_lower, s0);
 		times(model.ci_upper, s0);
-		times(model.smooth_coef_median, s0);
-		times(model.smooth_coef_lower, s0);
-		times(model.smooth_coef_upper, s0);
 		for (auto &v : model.posterior.mean) v *= s0;
 		model.posterior.cov.scale(s0 * s0);
 		for (size_t j = 0; j < model.posterior.disp.size(); j += 2) model.posterior.disp[j] *= s0;   // σ; ν unchanged

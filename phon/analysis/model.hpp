@@ -113,6 +113,29 @@ struct RandomEffectGroup
 };
 
 
+// Weighted draws of the coefficients of a Bayesian GAM of a non-Gaussian family, for the shape of its posterior
+// (PosteriorForm::draws). Draw t is z(t, j) = (β_j − mean of β_j) / SD of β_j, the mean and the SD being those of the
+// coefficient table (Model::beta, Model::vcov): in single precision, this is exact to about 1e-7 SD whatever the unit
+// of a coefficient, and a response carried to another unit leaves the draws as they are. Each draw has two weights:
+// under the posterior, and under the mixture of normal distributions from which it was drawn. The weights need not sum
+// to 1.
+struct ShapeDraws
+{
+	intptr_t count = 0;               // number of draws
+	std::vector<float> z;             // count × PosteriorForm::dim: the draws of β_j at j·count
+	std::vector<float> weight;        // count weights under the posterior
+	std::vector<float> base_weight;   // count weights under the mixture
+
+	bool empty() const { return count == 0; }
+
+	bool consistent(intptr_t dim) const
+	{
+		const auto n = (size_t) count;
+		return count > 0 && z.size() == n * (size_t) dim && weight.size() == n && base_weight.size() == n;
+	}
+};
+
+
 // The posterior of the coefficients of a Bayesian fit, in the form the
 // coefficient table summarises it (audit A7-F9), so that marginal means,
 // contrasts, trends and predictions get the interval and pd of a linear
@@ -131,7 +154,8 @@ struct PosteriorForm
 	//      equal-tailed, from the quantiles of the mixture, and its pd from the
 	//      mixture CDF at 0. Where the table's mean and variance differ from
 	//      the mixture's (the corrections of Bayesian GAMs), the CDF of the
-	//      mixture is moved and rescaled to them, as the table does.
+	//      mixture is moved and rescaled to them, as the table does, and
+	//      `draws` add the skewness that this leaves out.
 	String kind;
 	intptr_t ncomp = 0;          // number of components
 	intptr_t dim = 0;            // number of coefficients covered (the first `dim` of beta)
@@ -146,6 +170,13 @@ struct PosteriorForm
 	// of the SDs. False when the table's mean and covariance are the
 	// mixture's (the CDF of the mixture is then used as it is).
 	bool rescaled = false;
+	// GAMs of the other families than the Gaussian, with `rescaled`: draws of
+	// the correction by importance sampling. The table and every linear
+	// function l'β take the shape of their distribution from them
+	// (posterior_distribution in emmeans.hpp). Empty for the other models, for
+	// a GAM whose correction was dropped, and in analyses saved before they
+	// were recorded: the rescaled mixture is then used alone.
+	ShapeDraws draws;
 
 	// The other parameters of each component, for the posterior predictive
 	// check (posterior_predictive.cpp): a replicate takes the coefficients,
@@ -422,16 +453,10 @@ struct Model
 	Array<double> ci_upper;        // upper bound of 95% credible interval
 	Array<double> pd;              // probability of direction: max(P(β>0), P(β<0))
 
-	// Bayesian GAMs: the arrays above cover the parametric coefficients only
-	// (their mean and SD, for the coefficients of the smooths, are in beta and
-	// se). These hold the median and the 95% credible interval of the
-	// coefficients of the smooths, in the order of beta after the parametric
-	// ones, when the fit takes them from its weighted draws (non-Gaussian
-	// families, see hyper_integrate in regression.cpp). Empty otherwise: they
-	// are then the quantiles of `posterior` (smooth_coef_summary in emmeans.hpp).
-	Array<double> smooth_coef_median;
-	Array<double> smooth_coef_lower;
-	Array<double> smooth_coef_upper;
+	// Bayesian GAMs: the arrays above cover the parametric coefficients only.
+	// For the coefficients of the smooths, the mean and the SD are in beta and
+	// se, and smooth_coef_summary() (emmeans.hpp) gives the median and the 95%
+	// credible interval, from `posterior`.
 
 	// The posterior of the coefficients that the coefficient table describes,
 	// for the post hoc functions and predict() (audit A7-F9): marginal means,
