@@ -2036,8 +2036,8 @@ and the G6a ratification below were decided in the same pass.
 
 20. **Table dot-sugar: `t.name` reads/writes the string key "name" (roadmap E2, gap G3).**
     GETFIELD on a Table looks up the field name as a string key; a **missing key raises
-    `[Key error]`** (dot implies a known member — `t["name"]` stays lenient, returning
-    null for a dynamic key). SETFIELD on a Table mirrors SETINDEX exactly: a reference
+    `[Key error]`** (`t["name"]` returned null until 2026-12-23, see "Missing keys of a
+    Table"). SETFIELD on a Table mirrors SETINDEX exactly: a reference
     value is written through its box (no detach), otherwise the CoW table detaches if
     shared and the possibly-new table is written back to R[A]. A function-valued key is
     callable as `t.f(...)`; nested reads chain (`a.b.c`). This reproduces the old app's
@@ -3116,3 +3116,24 @@ Tests: `test_array.phon`, `golden/disasm/arrays.phon`.
 4. The script editor gives them a colour of their own (`SyntaxSpecialNumber`), except after a dot (`phon_lexer.cpp`).
 
 Tests: `test/engine/test_special_values.phon`, `tools/test_script_editor.cpp`, `tools/test_script_completion.cpp`.
+
+## Missing keys of a Table (2026-12-23)
+
+1. **`t[key]` raises `[Key error] the table has no key "x"`** when the key is missing, as `t.x` already did: `GETINDEX` returned null,
+   so that a misspelled key went unnoticed. This also applies to the read of `t[key] += v` and to the tables on the way to a nested
+   store (`t["a"]["b"] = v`). A stored null or false is an ordinary value.
+2. A script that expects a missing key uses `contains(t, key)` or `get(t, key, default)`. `t[key] or default` no longer works.
+3. In C++, `Table::get` still returns null for a missing key.
+
+Tests: `test_embed.cpp`.
+
+## Modules of the plugins (2026-12-23)
+
+1. **`Runtime::add_import_path(dir, last = true)`**: folders that are searched after the others and after `$PHON_MODULE_PATH`, each of
+   them once. `PluginManager` adds the folder `Scripts` of each plugin, before any plugin is loaded, and removes it when the plugin
+   is unloaded or fails to load. They come last so that installing a plugin does not change the meaning of an existing `import`.
+   `phonometrica -r` adds them without loading the plugins (`PluginManager::add_import_paths`).
+2. **`unload_directory` also forgets the modules outside the folder that import, directly or not, one of its modules**: they would
+   have kept calling functions that were retracted.
+
+Tests: `test_modules.cpp`, `tools/test_plugin_builder.cpp`.

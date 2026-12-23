@@ -85,7 +85,7 @@ The following settings are available above the results:
      - Formants, durations, f0
    * - **Continuous (robust)**
      - Measurements with outliers
-     - Formants with tracking errors
+     - Formants with extreme values
    * - **Binary**
      - Two categories
      - Presence or absence of schwa

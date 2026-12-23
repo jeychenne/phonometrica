@@ -293,8 +293,9 @@ public:
 
 	// Add a directory to this session's module search path (design §11). `import M`
 	// looks for `M.phon` or `M/initialize.phon` in the importing file's directory, then
-	// in each directory added here, then in $PHON_MODULE_PATH.
-	void add_import_path(const String &dir);
+	// in each directory added here, then in $PHON_MODULE_PATH, then in the directories
+	// added with `last` (each of them once).
+	void add_import_path(const String &dir, bool last = false);
 	void remove_import_path(const String &dir);
 
 	// Names for completion: the globals of the session (see add_global), the variables and functions declared in the

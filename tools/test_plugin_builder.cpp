@@ -314,6 +314,46 @@ int main(int, char **argv)
 		}
 	}
 
+	// ── Modules ──────────────────────────────────────────────────────────────────────────────────────────────────────
+	{
+		// The modules of a plugin can be imported by any script, and by the other plugins whatever their order.
+		auto dirs = root / "modules";
+		write(dirs / "a-first/description.phon", "{ \"name\": \"First\" }");
+		write(dirs / "a-first/initialize.phon", "import pbt_late\nfunction pbt_first()\n\treturn pbt_late_value() + 1\nend\n");
+		write(dirs / "b-late/description.phon", "{ \"name\": \"Late\" }");
+		write(dirs / "b-late/Scripts/pbt_late.phon", "function pbt_late_value()\n\treturn 41\nend\n");
+		write(dirs / "c-new/description.phon", "{ \"name\": \"New\", \"requires\": \"99.0\" }");
+		write(dirs / "c-new/Scripts/pbt_new.phon", "const X = 1\n");
+		write(dirs / "d-broken/description.phon", "{ \"name\": \"Broken\" }");
+		write(dirs / "d-broken/initialize.phon", "throw Error(\"no\")\n");
+		write(dirs / "d-broken/Scripts/pbt_broken.phon", "const X = 1\n");
+		write(dirs / "e-disabled/description.phon", "{ \"name\": \"Disabled\" }");
+		write(dirs / "e-disabled/ignore.txt", "");
+		write(dirs / "e-disabled/Scripts/pbt_disabled.phon", "const X = 1\n");
+		auto missing = [&](const std::string &name) {
+			return contains(error_of([&] { rt.do_string(String(("import " + name).c_str())); }), "not found");
+		};
+		check(missing("pbt_late"), "the module of a plugin that is not loaded is unknown");
+		{
+			PluginManager manager(rt, {});
+			manager.set_directories({ S(dirs) });
+			manager.load_all();
+			check(manager.plugins().size() == 2, "a plugin imports a module of a plugin that is loaded after it");
+			check(rt.do_string("pbt_first()").to<intptr_t>() == 42, "it calls its functions");
+			check(rt.do_string("import pbt_late\npbt_late_value()").to<intptr_t>() == 41, "a script imports the module of a plugin");
+			check(missing("pbt_new") && missing("pbt_broken") && missing("pbt_disabled"), "a plugin that is not loaded has no modules");
+			manager.reload_all();
+			check(rt.do_string("pbt_first()").to<intptr_t>() == 42, "the same after a reload");
+			manager.unload(manager.find("b-late"));
+			check(missing("pbt_late"), "the module of a plugin that was unloaded is unknown");
+			manager.load(S(dirs / "b-late"));
+			check(!missing("pbt_late"), "and known again when it is loaded");
+		}
+		check(missing("pbt_late"), "nothing is left when the plugins are closed");
+		PluginManager::add_import_paths(rt, { S(dirs) });
+		check(!missing("pbt_late") && missing("pbt_new") && missing("pbt_disabled"), "the modules without loading the plugins");
+	}
+
 	// ── Models ──────────────────────────────────────────────────────────────────────────────────────────────────────
 	{
 		auto p = root / "models/tagger";

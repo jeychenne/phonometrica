@@ -28,6 +28,12 @@
 
 namespace phonometrica {
 
+namespace {
+
+String script_directory(const String &plugin_path) { return filesystem::join(plugin_path, "Scripts"); }
+
+} // namespace
+
 PluginManager::PluginManager(Runtime &rt, Callbacks callbacks) :
 	runtime(rt), m_callbacks(std::move(callbacks))
 {
@@ -37,8 +43,21 @@ PluginManager::PluginManager(Runtime &rt, Callbacks callbacks) :
 PluginManager::~PluginManager()
 {
 	// At exit, only finalize.phon matters: the session is going away, so there is nothing to retract.
-	while (!m_plugins.empty()) {
+	while (!m_plugins.empty())
+	{
+		auto scripts = m_plugins[m_plugins.size() - 1]->get_script_directory();
 		m_plugins.remove_at(m_plugins.size() - 1);
+		runtime.remove_import_path(scripts);
+	}
+}
+
+void PluginManager::add_import_paths(Runtime &rt, const std::vector<String> &dirs)
+{
+	for (auto &c : find_candidates(rt, dirs, nullptr))
+	{
+		if (Plugin::check_requirement(c.manifest).empty()) {
+			rt.add_import_path(script_directory(c.path), true);
+		}
 	}
 }
 
@@ -103,6 +122,14 @@ std::vector<PluginManager::Candidate> PluginManager::find_candidates(Runtime &rt
 void PluginManager::load_all()
 {
 	auto candidates = find_candidates(runtime, m_dirs, m_callbacks.failed);
+
+	// The modules of all the plugins can be imported by the initialize.phon of any of them, whatever their order.
+	for (auto &c : candidates)
+	{
+		if (Plugin::check_requirement(c.manifest).empty()) {
+			runtime.add_import_path(script_directory(c.path), true);
+		}
+	}
 
 	for (auto &c : candidates)
 	{
@@ -183,6 +210,11 @@ Plugin *PluginManager::load(const String &path, Plugin::Manifest manifest)
 		            manifest.name, path, manifest.id, other->path());
 	}
 
+	// Any script can import the modules of the plugin. They come last, so that installing a plugin does not change the
+	// meaning of an `import` that already worked.
+	auto scripts = script_directory(path);
+	runtime.add_import_path(scripts, true);
+
 	AutoPlugin plugin;
 	try
 	{
@@ -192,6 +224,7 @@ Plugin *PluginManager::load(const String &path, Plugin::Manifest manifest)
 	{
 		// initialize.phon may have defined functions or connected handlers before it failed: take them back, so that a
 		// plugin that failed to load leaves nothing behind.
+		runtime.remove_import_path(scripts);
 		forget_code(path);
 		throw;
 	}
@@ -218,11 +251,13 @@ void PluginManager::remove_at(intptr_t index)
 {
 	auto plugin = m_plugins[index];
 	auto path = plugin->path();
+	auto scripts = plugin->get_script_directory();
 	if (m_callbacks.unloading) m_callbacks.unloading(*plugin);
 	m_plugins.remove_at(index);
 	// The last reference: ~Plugin runs finalize.phon, which may still call the plugin's functions, so the session
 	// forgets the folder's code only afterwards.
 	plugin.reset();
+	runtime.remove_import_path(scripts);
 	forget_code(path);
 }
 

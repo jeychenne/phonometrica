@@ -32,7 +32,7 @@ check("backslashes", phon.settings["smoke_backslash"], "C:\\Users\\test")
 
 # A preference the first run never touched must still be at its default,
 # which is how we know the file was read rather than thrown away.
-if phon.settings["autohints"] == null then
+if not contains(phon.settings, "autohints") then
     write_line(f, "FAIL untouched preference is missing")
     failures = failures + 1
 else

@@ -25,6 +25,8 @@ In both cases, the message indicates the line, which is also highlighted in the 
      - The function exists, but not for this number or these types of arguments. For a function of Phonometrica, one of the arguments may also be ``null``, for example because another function found nothing.
    * - *index out of range*
      - The list has fewer items than the requested position.
+   * - *the table has no key "x"*
+     - The key is misspelled, or it is optional and must be read with ``get(table, "x", default)``.
 
 Handling errors
 ---------------

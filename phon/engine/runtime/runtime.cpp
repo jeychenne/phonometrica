@@ -379,10 +379,17 @@ public:
 		return std::any_of(m_cache.begin(), m_cache.end(), [this](const auto &e) { return e.second && is_stale(e.second); });
 	}
 
-	void add_import_path(const std::string &dir) { m_paths.push_back(dir); }
+	void add_import_path(const std::string &dir, bool last)
+	{
+		if (!last)
+			m_paths.push_back(dir);
+		else if (std::find(m_last_paths.begin(), m_last_paths.end(), dir) == m_last_paths.end())
+			m_last_paths.push_back(dir);
+	}
 	void remove_import_path(const std::string &dir)
 	{
-		m_paths.erase(std::remove(m_paths.begin(), m_paths.end(), dir), m_paths.end());
+		for (auto *paths : { &m_paths, &m_last_paths })
+			paths->erase(std::remove(paths->begin(), paths->end(), dir), paths->end());
 	}
 
 	int alloc_slot(Symbol name) override
@@ -502,11 +509,13 @@ public:
 	intptr_t evict(const std::string &dir)
 	{
 		intptr_t count = 0;
+		std::unordered_set<const LoadedModule *> evicted;
 		for (auto it = m_cache.begin(); it != m_cache.end();)
 		{
 			if (it->second && it->first.compare(0, dir.size(), dir) == 0)
 			{
 				LoadedModule *lm = it->second;
+				evicted.insert(lm);
 				m_order.erase(std::remove(m_order.begin(), m_order.end(), lm), m_order.end());
 				it = m_cache.erase(it);
 				++count;
@@ -514,6 +523,23 @@ public:
 			else
 			{
 				++it;
+			}
+		}
+		// A module outside `dir` that imports one of them (a module of the user or of another plugin) would keep calling
+		// functions that no longer exist: it starts afresh too, at its next import.
+		for (bool found = !evicted.empty(); found;)
+		{
+			found = false;
+			for (const auto &e : m_cache)
+			{
+				LoadedModule *lm = e.second;
+				if (lm && std::any_of(lm->deps.begin(), lm->deps.end(), [&](const LoadedModule *d) { return evicted.count(d) > 0; }))
+				{
+					evicted.insert(lm);
+					forget(lm); // invalidates the iterator
+					found = true;
+					break;
+				}
 			}
 		}
 		// The `global var`s declared by files inside `dir` (modules, plugin modules, scripts) go too.
@@ -654,6 +680,8 @@ public:
 			if (!cur.empty())
 				dirs.push_back(cur);
 		}
+		for (const auto &p : m_session ? m_session->m_last_paths : m_last_paths)
+			dirs.push_back(p);
 		return dirs;
 	}
 
@@ -700,6 +728,7 @@ private:
 	std::vector<std::unique_ptr<LoadedModule>> m_owned;
 	std::vector<LoadedModule *> m_order; // dependency order (deps before dependents)
 	std::vector<std::string> m_paths;
+	std::vector<std::string> m_last_paths; // searched after PHON_MODULE_PATH
 	std::unordered_map<uint32_t, int> m_globals; // isolate globals: symbol id -> slot
 	std::unordered_set<uint32_t> m_global_consts; // isolate globals declared `global const`
 	std::vector<Symbol> m_slot_names; // the names of the slots allocated so far
@@ -1763,9 +1792,9 @@ Variant Runtime::State::execute_main(Proto *main_proto, const std::string &path)
 	return out;
 }
 
-void Runtime::add_import_path(const String &dir)
+void Runtime::add_import_path(const String &dir, bool last)
 {
-	m_state->modules.add_import_path(std::string(dir.data(), static_cast<size_t>(dir.size())));
+	m_state->modules.add_import_path(std::string(dir.data(), static_cast<size_t>(dir.size())), last);
 }
 
 void Runtime::remove_import_path(const String &dir)

@@ -82,6 +82,8 @@ Location of the modules
 
 A module is first searched for in the folder of the script that imports it. In a :ref:`plugin <page-plugins>`, the modules are thus in the folder ``Scripts``, with the scripts that use them. Phonometrica then searches the folders listed in the environment variable ``PHON_MODULE_PATH``, separated by colons (semicolons on Windows), which makes it possible to share modules between projects.
 
+Finally, it searches the folder ``Scripts`` of the plugins that are installed. Any script can thus use the modules of a plugin: if the plugin PFC contains the module ``pfc_utils.phon``, write ``import pfc_utils``. This also works if the script is executed from the command line with ``phonometrica -r``, although the plugins themselves are not loaded in this case. If several plugins have a module of the same name, the first one is used: the plugins that are supplied with Phonometrica come first, then those of the user, in the alphabetical order of their folders.
+
 In each folder, ``import vowel_tools`` looks for a file ``vowel_tools.phon``, then for a folder ``vowel_tools`` that contains a file ``initialize.phon``. A module made of several files can thus be stored in a folder of its own.
 
 Recommendations for shared scripts

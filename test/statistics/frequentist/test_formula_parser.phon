@@ -23,7 +23,7 @@ start_section("FORMULA PARSER (A2-F4, A3a-F10)")
 for i = 1 to len(tags) do
     var tag = tags[i]
     var r = cases[tag]
-    if r["error"] != null then
+    if get(r, "error", null) != null then
         try
             var m = fit(r["formula"], data)
             record_fail(tag & " (" & r["formula"] & "): accepted and read as '" & m.formula & "'; an error was expected")

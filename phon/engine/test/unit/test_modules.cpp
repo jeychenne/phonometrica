@@ -799,6 +799,46 @@ TEST_CASE("unload: an edited imported module is read again after unload_director
 	CHECK(rt.run_file(act).value().as_int() == 2);
 }
 
+TEST_CASE("modules: the last import paths come after the others")
+{
+	TempPlugin own("phon_test_path_own"), shared("phon_test_path_shared"), first("phon_test_path_first"), second("phon_test_path_second");
+	first.write("Scripts/path_a.phon", "const WHERE = \"first\"\n");
+	second.write("Scripts/path_a.phon", "const WHERE = \"second\"\n");
+	second.write("Scripts/path_b.phon", "const WHERE = \"second\"\n");
+	auto dir = [](const TempPlugin &p) { return String((p.dir / "Scripts").string().c_str()); };
+	Runtime rt;
+	rt.add_import_path(dir(first), true);
+	rt.add_import_path(dir(second), true);
+	rt.add_import_path(dir(second), true); // once
+	auto where = [&](const char *name) { return rt.do_string((std::string("import ") + name + "\n" + name + ".WHERE").c_str()).to<String>(); };
+	CHECK(where("path_a") == String("first"));
+	CHECK(where("path_b") == String("second"));
+	shared.write("Scripts/path_a.phon", "const WHERE = \"shared\"\n");
+	rt.add_import_path(dir(shared));
+	CHECK(where("path_a") == String("shared"));
+	own.write("Scripts/path_a.phon", "const WHERE = \"own\"\n");
+	String script = own.write("Scripts/main.phon", "import path_a\npath_a.WHERE");
+	CHECK(rt.run_file(script).to<String>() == String("own"));
+	CHECK(rt.check(String("import path_b\nprint(path_b.WHERE)")).empty()); // the script editor finds them too
+	rt.remove_import_path(dir(second));
+	CHECK(throws(rt, "import path_b"));
+}
+
+TEST_CASE("unload: a module outside the folder that imports one of its modules starts afresh")
+{
+	TempPlugin plugin("phon_test_unload_dep_plugin"), user("phon_test_unload_dep_user");
+	plugin.write("Scripts/dep_low.phon", "function dep_low_value()\n  return 1\nend\n");
+	user.write("Scripts/dep_mid.phon", "import dep_low\nfunction dep_mid_value()\n  return 10 + dep_low_value()\nend\n");
+	user.write("Scripts/dep_top.phon", "import dep_mid\nfunction dep_top_value()\n  return 100 + dep_mid_value()\nend\n");
+	String main = user.write("Scripts/main.phon", "import dep_top\ndep_top_value()\n");
+	Runtime rt;
+	rt.add_import_path(String((plugin.dir / "Scripts").string().c_str()), true);
+	CHECK(rt.run_file(main).value().as_int() == 111);
+	plugin.write("Scripts/dep_low.phon", "function dep_low_value()\n  return 2\nend\n");
+	rt.unload_directory(plugin.path());
+	CHECK(rt.run_file(main).value().as_int() == 112);
+}
+
 TEST_CASE("modules: an edited module is compiled again at its next import")
 {
 	TempPlugin tp("phon_test_edit_import");

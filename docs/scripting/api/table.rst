@@ -8,9 +8,10 @@ A ``Table`` associates keys with values. It must not be confused with a :doc:`da
     var speaker = { "code": "s03", "age": 15 }
     speaker["sex"] = "male"          # adds or replaces a value
     print(speaker["age"])            # 15
-    print(speaker["language"])       # null: this key does not exist
+    print(contains(speaker, "language"))             # false
+    print(get(speaker, "language", "unknown"))       # unknown
 
-Keys are usually texts, but they can also be numbers or Booleans; ``2`` and ``2.0`` are the same key. If a key is a simple name, it can be written after a period: ``speaker.age``. In this case, an error occurs if the key does not exist, whereas ``speaker["age"]`` gives ``null``. For the same reason, a table has no fields: ``speaker.keys`` is the value of the key ``"keys"``, and the list of the keys is ``keys(speaker)``. These rules are explained in :ref:`tables`.
+Keys are usually texts, but they can also be numbers or Booleans; ``2`` and ``2.0`` are the same key. If a key is a simple name, it can be written after a period: ``speaker.age`` is equivalent to ``speaker["age"]``. With both notations, reading a key that does not exist is an error: use :func:`contains` to know whether a key exists, or :func:`get` to provide a default value. Since the period reads a key, a table has no fields: ``speaker.keys`` is the value of the key ``"keys"``, and the list of the keys is ``keys(speaker)``. These rules are explained in :ref:`tables`.
 
 The items are not in a particular order. To process them in a fixed order, sort the keys:
 

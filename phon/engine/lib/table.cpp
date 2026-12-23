@@ -4,8 +4,8 @@
 // Ported from the old engine's func_table.hpp. Queries take `const Table &`;
 // mutators take `Table &` (write-back ref, copy-on-write like the List module).
 // Table/Set are unordered (DEVIATIONS M1 #7), so keys()/values() come back in
-// unspecified order. `contains` distinguishes a stored null from a missing key —
-// the one thing an indexed read (which yields null for both) cannot do.
+// unspecified order. Reading a missing key with t[key] is an error: `contains` tests
+// for it, and `get` replaces it with a default value.
 
 #include <phon/engine/lib/lib.hpp>
 #include <phon/engine/runtime/native_traits.hpp>
@@ -23,8 +23,7 @@ void register_table_lib()
 	// --- queries ---
 	register_function("contains", [](const Table &t, Variant key) { return t.contains(key); });
 	register_function("is_empty", [](const Table &t) { return t.empty(); });
-	// get(t, key, default): the default replaces a missing key only. A stored false or null is returned as it is, contrary
-	// to `t[key] or default`.
+	// get(t, key, default): the default replaces a missing key only. A stored false or null is returned as it is.
 	register_function("get", [](const Table &t, Variant key, Variant fallback) {
 		return t.contains(key) ? t.get(key) : fallback;
 	});

@@ -108,7 +108,7 @@ start_section("DESIGN CODING (A2-F1, A2-F2)")
 var tags = ["L1", "L2", "L3", "L4", "L5", "L6", "L7", "L8", "L9", "L10", "L6b", "L10b", "L11", "L12", "L13", "B1", "B2", "P1", "P2", "M1", "M2"]
 for i = 1 to len(tags) do
     var r = refs[tags[i]]
-    if r["error"] != null then
+    if get(r, "error", null) != null then
         check_refused(tags[i], r)
     else
         check_model(tags[i], r)
@@ -163,7 +163,7 @@ for i = 1 to len(etags) do
                 check("emmeans " & tag & " SE " & r["levels"][k], se[j], r["se"][k], 0.00001, 0.0)
             end
         end
-        if r["df"] != null then
+        if get(r, "df", null) != null then
             check_int("emmeans " & tag & " df", get_column(e, "df")[1], r["df"])
         end
     catch e

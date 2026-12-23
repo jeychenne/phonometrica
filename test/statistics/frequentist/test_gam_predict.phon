@@ -82,7 +82,7 @@ function check_gam_predict(tag as String, data as Object, newdata as Object, ref
     end
 
     # Population level: random-effect smooths excluded.
-    if reference["fit_pop"] != null then
+    if get(reference, "fit_pop", null) != null then
         var pp = predict(model, newdata, {"scale": "link", "bare": true, "re_smooths": "none"})
         var pfits = get_column(pp, "Fit")
         var pses = get_column(pp, "SE fit")

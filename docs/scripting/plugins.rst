@@ -136,6 +136,8 @@ The scripts of a plugin are ordinary scripts, which can use all the functions of
 
 Scripts can share functions in a :ref:`module <modules>`, i.e. another file in the folder ``Scripts``. Since public functions are visible in all the plugins, declare them with ``local function`` in the scripts, and add a prefix to the names of those in a module.
 
+The modules of a plugin can also be imported by the scripts of the users and by the other plugins (see :ref:`modules`). Add a prefix to the name of the file as well, such as ``pfc_utils.phon``, so that it does not conflict with a module of another plugin. Importing a file executes it: put the functions that you want to share in a module of their own, separate from the scripts of the commands. If your plugin needs a module of another plugin, mention it in its description, since users must install both.
+
 If other users are likely to call the public functions of your plugin in their own scripts, describe each of them in a comment directly above its declaration:
 
 .. code:: phon

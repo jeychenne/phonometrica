@@ -87,7 +87,7 @@ for t = 1 to len(tp_tags) do
     else
         opts["fit_method"] = "GCV"
     end
-    if rm["options"] != null then
+    if get(rm, "options", null) != null then
         opts["rho"] = rm["options"]["rho"]
         opts["ar_start"] = rm["options"]["ar_start"]
     end

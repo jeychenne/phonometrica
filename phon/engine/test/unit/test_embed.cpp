@@ -743,8 +743,8 @@ TEST_CASE("embed: output hooks redirect print, error output, and clear")
 }
 
 // E2 / gap G3: Table dot-sugar — the `phon` namespace shape (callable members +
-// an assignable field), with dot reading/writing string keys and a missing member
-// raising [Key error] while indexing stays lenient.
+// an assignable field), with dot reading/writing string keys and a missing key
+// raising [Key error], as indexing does.
 TEST_CASE("embed: Table dot-sugar reads and writes string keys")
 {
 	Runtime rt;
@@ -753,19 +753,21 @@ TEST_CASE("embed: Table dot-sugar reads and writes string keys")
 	CHECK(rt.do_string("var t = {\"f\": function() return 7 end}\nt.f()").as_int() == 7); // member call
 	CHECK(rt.do_string("var n = {\"p\": {\"x\": 5}}\nn.p.x").as_int() == 5);              // nested read
 
-	// A missing member: dot raises [Key error]; indexing the same key returns null.
-	CHECK(rt.do_string("var t = {\"a\": 1}\nt[\"nope\"] == null").as_bool());
-	bool threw = false;
-	try
+	// A missing key is the same error with both notations, also when it is only read on the way to an assignment.
+	for (auto &[code, key] : std::vector<std::pair<const char *, const char *>>{
+	         {"t.nope", "\"nope\""}, {"t[\"nope\"]", "\"nope\""}, {"t[3]", "3"}, {"t[null]", "null"},
+	         {"t[\"nope\"] or 1", "\"nope\""}, {"t[\"nope\"] += 1", "\"nope\""}, {"t.nope += 1", "\"nope\""},
+	         {"t[\"nope\"][\"b\"]", "\"nope\""}, {"{}[\"nope\"]", "\"nope\""}})
 	{
-		rt.do_string("var t = {\"a\": 1}\nt.nope");
+		std::string message;
+		try { rt.do_string((std::string("var t = {\"a\": 1}\n") + code).c_str()); }
+		catch (RuntimeError &e) { message = e.what(); }
+		CHECK_MESSAGE(message.find(std::string("[Key error] the table has no key ") + key) != std::string::npos,
+		              (std::string(code) + ": " + message).c_str());
 	}
-	catch (RuntimeError &e)
-	{
-		threw = true;
-		CHECK(std::string(e.what()).find("Key error") != std::string::npos);
-	}
-	CHECK(threw);
+	// A stored null or false is a value; contains() and get() accept a missing key.
+	CHECK(rt.do_string("var t = {\"n\": null, \"f\": false, 2: 5}\nt[\"n\"] == null and t.n == null and t[\"f\"] == false and t[2.0] == 5").as_bool());
+	CHECK(rt.do_string("var t = {}\nnot contains(t, \"x\") and get(t, \"x\", 7) == 7").as_bool());
 
 	// The injected-namespace shape: a global table with a callable member and an
 	// assignable field (top-level field writes on a global table persist).

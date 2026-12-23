@@ -105,8 +105,8 @@ Your own functions can receive their options in the same way, with a last parame
 .. code:: phon
 
     function describe_vowel(label as String, options as Table)
-        var unit = options["unit"] or "Hz"
-        var system = options["system"] or "IPA"
+        var unit = get(options, "unit", "Hz")
+        var system = get(options, "system", "IPA")
         return "{label} ({system}, {unit})"
     end
 

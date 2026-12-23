@@ -157,7 +157,7 @@ Like a list or a table, an instance can give access to its items with square bra
         field counts = {}
 
         method get_item(stimulus as String, response as String)
-            return this.counts["{stimulus} > {response}"] or 0
+            return get(this.counts, "{stimulus} > {response}", 0)
         end
 
         method set_item(stimulus as String, response as String, n as Integer)

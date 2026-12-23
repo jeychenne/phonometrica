@@ -36,10 +36,10 @@ for i = 1 to len(tags) do
     end
     var d = load(resolve_data_path(r["data"]))
     var opts = {}
-    if r["refs"] != null then
+    if get(r, "refs", null) != null then
         opts["reference_levels"] = r["refs"]
     end
-    if r["error"] != null then
+    if get(r, "error", null) != null then
         try
             var m = fit(r["formula"], d, r["family"], opts)
             record_fail(tag & ": fitted (n = " & m.nobs & ", columns " & to_json(m.coef_names) & "); an error was expected")
@@ -70,7 +70,7 @@ for i = 1 to len(tags) do
                     check(tag & " se " & k, m.se[k], r["se"][k], 0.000001, 0.0)
                 end
             end
-            if r["stored_formula"] != null then
+            if get(r, "stored_formula", null) != null then
                 if m.formula == r["stored_formula"] then
                     record_pass()
                 else

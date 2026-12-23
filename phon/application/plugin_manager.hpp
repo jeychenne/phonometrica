@@ -63,6 +63,10 @@ public:
 	static std::vector<Candidate> find_candidates(Runtime &rt, const std::vector<String> &dirs,
 		const std::function<void(const String &path, const String &name, const String &msg)> &failed);
 
+	// Let scripts import the modules in the folder Scripts of the plugins in `dirs`, without loading the plugins (scripts
+	// run from the command line). A loaded plugin does it by itself.
+	static void add_import_paths(Runtime &rt, const std::vector<String> &dirs);
+
 	PluginManager(Runtime &rt, Callbacks callbacks);
 
 	// Unloads every plugin (running their finalize.phon).

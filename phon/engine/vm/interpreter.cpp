@@ -373,6 +373,13 @@ Value vm_call(Isolate &iso, Value callee, Value *args, int argc);
 Value generic_value_trampoline(Isolate &iso, NativeCell *self, Value *args, int argc);
 String stringify_dispatch(Isolate &iso, Value v);
 
+// Reading a key that is not in a Table, with t[key] or t.key.
+[[noreturn]] void raise_missing_key(Isolate &iso, Value key, int line)
+{
+	String text = is_string(key) ? String("\"") + String::from_value(key).view() + "\"" : stringify_dispatch(iso, key);
+	iso.raise(String("[Key error] the table has no key ") + text.view(), line);
+}
+
 // The generic behind a named function used as a value (`var f = increment`), or nullptr if
 // `v` is anything else or if the function has no version left (the trampoline then says so).
 GenericFunction *wrapped_generic(Value v)
@@ -3033,14 +3040,11 @@ Value run_loop(Isolate &iso)
 					// Table dot-sugar (roadmap E2): t.name reads the string key "name",
 					// so an injected namespace like `phon` exposes phon.get_version() /
 					// phon.settings. A missing key is a [Key error] — dot implies a known
-					// member; t["name"] stays lenient (null) for dynamic keys.
-					Symbol fn = base[op_c(ins)].as_symbol();
-					String kname(symbol_name(fn));
-					Variant key(kname.to_value());
+					// member. t["name"] is the same read.
+					Variant key(String(symbol_name(base[op_c(ins)].as_symbol())).to_value());
 					Table tbl = Table::from_value(obj);
 					if (!tbl.contains(key))
-						iso.raise(String("[Key error] Table has no member '") + kname.view() + "'",
-						          cur_line());
+						raise_missing_key(iso, key.value(), cur_line());
 					reg_copy(base, a, tbl.get(key).value());
 					break;
 				}
@@ -3186,8 +3190,13 @@ Value run_loop(Isolate &iso)
 			}
 			else if (is_table(obj))
 			{
-				Table t = Table::from_value(obj);
-				reg_copy(base, a, t.get(Variant(idx)).value());
+				// A missing key is an error, as a position outside a list: a script that expects one uses contains(t, key)
+				// or get(t, key, default).
+				auto *tc = reinterpret_cast<TableCell *>(obj.as_cell());
+				auto it = tc->table.find(idx);
+				if (it == tc->table.end())
+					raise_missing_key(iso, idx, cur_line());
+				reg_copy(base, a, deref_collapse(&it->second)); // a value may be a reference (§7)
 			}
 			else if (is_string(obj))
 			{

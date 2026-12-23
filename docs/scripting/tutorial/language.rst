@@ -156,7 +156,15 @@ Tables are useful to count items:
 
 **Keys.** A key is usually a text, but it can also be a number or a Boolean. Two numbers that are equal designate the same item: ``counts[2]`` and ``counts[2.0]`` are the same value. A list or a table can also serve as a key, but it is then compared by identity, and not by content: a list written again with the same items is a different key, so that texts and numbers are preferable.
 
-**The period.** If a key is a simple name (letters, digits and underscores, starting with a letter), it can be written after a period: ``speaker.age`` is equivalent to ``speaker["age"]``, and ``speaker.age = 16`` modifies this item, or adds it if it does not exist. The two notations differ in one respect, namely a missing key. With square brackets, a missing key gives ``null``: ``speaker["language"]`` is ``null``. With a period, it is an error, which stops the script: ``speaker.language`` causes the error *Table has no member 'language'*. The period is therefore suited to tables whose keys are known in advance, such as the options of a function, whereas square brackets are suited to keys that come from the data. Note also that ``counts[vowel] += 1`` fails for a vowel that is not in the table yet, since its value is ``null``: this is why the example above tests it with ``contains`` first.
+**The period.** If a key is a simple name (letters, digits and underscores, starting with a letter), it can be written after a period: ``speaker.age`` is equivalent to ``speaker["age"]``, and ``speaker.age = 16`` modifies this item, or adds it if it does not exist. The period is suited to tables whose keys are known in advance, such as the options of a function, whereas square brackets are suited to keys that come from the data.
+
+**Missing keys.** Reading a key that is not in the table is an error, which stops the script: ``speaker["language"]`` and ``speaker.language`` both cause the error *the table has no key "language"*. A misspelled key is thus noticed immediately. If a key may be missing, test it first with ``contains``, or read it with ``get``, which takes a default value as its last argument:
+
+.. code:: phon
+
+    print(get(speaker, "language", "unknown"))      # unknown
+
+``counts[vowel] += 1`` also reads the previous value, so it fails for a vowel that is not in the table yet. This is why the example above calls ``contains`` first. With ``get``, the four lines of the condition can be replaced with ``counts[vowel] = get(counts, vowel, 0) + 1``.
 
 Since the period reads a key, a table has no fields, unlike the objects of the application (see :ref:`api-reference`). Its properties are read with functions instead: ``len(speaker)`` is the number of items, and ``keys(speaker)`` and ``values(speaker)`` are the lists of its keys and of its values. ``speaker.keys`` would be the value of the key ``"keys"``.
 

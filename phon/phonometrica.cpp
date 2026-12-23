@@ -51,8 +51,10 @@
 #include <QMenu>
 #include <QDockWidget>
 #include <phon/application/settings.hpp>
+#include <phon/application/plugin_manager.hpp>
 #include <phon/application/project.hpp>
 #include <phon/application/constants.hpp>
+#include <phon/utils/file_system.hpp>
 #else
 #include <phon/runtime.hpp>
 #include <phon/utils/print.hpp>
@@ -251,6 +253,9 @@ int main(int argc, char **argv)
 			Settings::read();
 			Settings::post_initialize();
 			Sound::set_sound_formats();
+			// Plugins are not loaded, but their modules can be imported.
+			PluginManager::add_import_paths(runtime, { filesystem::join(Settings::resources_directory(), "Plugins"),
+			                                           Settings::plugin_directory() });
 #endif
 			if (argc > 2)
 			{
