@@ -42,9 +42,8 @@ var d_gt = load(DATA_GT)
 var d_k = load(DATA_K)
 
 # Hyperparameters: a mean within mean_sd reference SDs, an SD within sd_rel,
-# interval bounds within ci_sd reference SDs (plus ci_rel of the bound: the
-# upper bound of a skewed posterior is far from its bulk).
-function check_hyper(tag as String, m as Object, reference as Object, mean_sd as Number, sd_rel as Number, ci_sd as Number, ci_rel as Number)
+# interval bounds within ci_sd reference SDs.
+function check_hyper(tag as String, m as Object, reference as Object, mean_sd as Number, sd_rel as Number, ci_sd as Number)
     var h = reference["hyper"]
     var names = h["names"]
     for i = 1 to len(names) do
@@ -56,8 +55,8 @@ function check_hyper(tag as String, m as Object, reference as Object, mean_sd as
             var s = h["post_sd"][i]
             check(tag & " hyper mean[" & name & "]", m.hyper_posterior_mean[j], h["post_mean"][i], 0.0, mean_sd * s)
             check(tag & " hyper sd[" & name & "]", m.hyper_posterior_sd[j], s, sd_rel, 0.0)
-            check(tag & " hyper lo[" & name & "]", m.hyper_ci_lower[j], h["ci_lower"][i], ci_rel, ci_sd * s)
-            check(tag & " hyper hi[" & name & "]", m.hyper_ci_upper[j], h["ci_upper"][i], ci_rel, ci_sd * s)
+            check(tag & " hyper lo[" & name & "]", m.hyper_ci_lower[j], h["ci_lower"][i], 0.0, ci_sd * s)
+            check(tag & " hyper hi[" & name & "]", m.hyper_ci_upper[j], h["ci_upper"][i], 0.0, ci_sd * s)
         end
     end
     check_int(tag & " number of hyperparameters", len(m.hyper_names), len(names))
@@ -95,7 +94,7 @@ function gam_case(tag as String, formula as String, data as Object, family as St
     else
         record_pass()
     end
-    check_hyper(tag, m, reference, tol["hyper_mean_sd"], tol["hyper_sd_rel"], tol["hyper_ci_sd"], tol["hyper_ci_rel"])
+    check_hyper(tag, m, reference, tol["hyper_mean_sd"], tol["hyper_sd_rel"], tol["hyper_ci_sd"] + tol["hyper_ci_mc"])
     check_beta(tag, m, reference, tol["beta_mean_sd"], tol["beta_sd_rel"])
 end
 
@@ -104,7 +103,8 @@ function gam_tolerance()
     t["hyper_mean_sd"] = 0.10
     t["hyper_sd_rel"] = 0.10
     t["hyper_ci_sd"] = 0.10
-    t["hyper_ci_rel"] = 0.05
+    # Monte Carlo error of the reference, as ci_mc in default_tolerance().
+    t["hyper_ci_mc"] = 0.15
     t["beta_mean_sd"] = 0.10
     t["beta_sd_rel"] = 0.05
     return t
@@ -122,15 +122,9 @@ end
 #     (resolve_default_priors in fitting.cpp);
 #   * the importance-sampling correction of the components
 #     (hyper_integrate), which changes posterior SDs by up to 19% here.
-# With both, M_K meets the tolerances of the other models, but for the
-# upper bound of one smooth's SD (2.06 against 2.20, 6% off), hence the one
-# wider tolerance. For the record, under the old prior: SDs 9% off on
+# With both, M_K meets the tolerances of the other models (the largest gap of
+# a bound is 0.20 SD, for sd(s(StartVert)), 2026-12-23). For the record, under the old prior: SDs 9% off on
 # average and 27% at worst without the correction, 4% and 10% with it.
-function gam_tolerance_small_sample()
-    var t = gam_tolerance()
-    t["hyper_ci_rel"] = 0.10
-    return t
-end
 
 start_section("BAYESIAN GAM (Stan reference, Gaussian)")
 gam_case("M_A", "y ~ s(x0) + s(x1) + s(x2) + s(x3)", d_sim, "gaussian", gam_tolerance(), default_tolerance())
@@ -144,5 +138,5 @@ gam_case("M_BIN", "y_bin ~ vowel + s(duration, k=8)", d_gt, "binomial", gam_tole
 gam_case("M_POIS", "y_count ~ vowel + s(duration, k=8) + s(speaker, bs=re)", d_gt, "poisson", gam_tolerance(), default_tolerance())
 gam_case("M_NB", "y_nb ~ vowel + s(duration, k=8)", d_gt, "negbin", gam_tolerance(), default_tolerance())
 gam_case("M_T", "y_gauss ~ vowel + s(duration, k=8)", d_gt, "student", gam_tolerance(), default_tolerance())
-gam_case("M_K", "Kyphosis ~ s(Age) + s(StartVert) + s(NumVert)", d_k, "binomial", gam_tolerance_small_sample(), default_tolerance())
+gam_case("M_K", "Kyphosis ~ s(Age) + s(StartVert) + s(NumVert)", d_k, "binomial", gam_tolerance(), default_tolerance())
 end_section()

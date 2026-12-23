@@ -61,8 +61,8 @@ function su_check_stan(tag as String, m as Object, reference as Object)
             var s = h["post_sd"][i]
             check(tag & " hyper mean[" & name & "]", m.hyper_posterior_mean[j], h["post_mean"][i], 0.0, 0.10 * s)
             check(tag & " hyper sd[" & name & "]", m.hyper_posterior_sd[j], s, 0.10, 0.0)
-            check(tag & " hyper lo[" & name & "]", m.hyper_ci_lower[j], h["ci_lower"][i], 0.05, 0.10 * s)
-            check(tag & " hyper hi[" & name & "]", m.hyper_ci_upper[j], h["ci_upper"][i], 0.05, 0.10 * s)
+            check(tag & " hyper lo[" & name & "]", m.hyper_ci_lower[j], h["ci_lower"][i], 0.0, 0.25 * s)
+            check(tag & " hyper hi[" & name & "]", m.hyper_ci_upper[j], h["ci_upper"][i], 0.0, 0.25 * s)
         end
     end
     var bm = reference["beta"]["post_mean"]

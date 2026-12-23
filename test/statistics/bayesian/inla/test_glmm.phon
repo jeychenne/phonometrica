@@ -46,7 +46,7 @@ var refs = refs_root["models"]
 start_section("BAYESIAN GLMM (Ch5 INLA-reference)")
 
 # ── Standard tolerance ─────────────────────────────────────────────
-var tol_inla = default_tolerance()
+var tol_inla = wide_inla_tolerance()
 tol_inla["mean_rel"]       = 0.10
 tol_inla["sd_rel"]         = 0.15
 tol_inla["ci_rel"]         = 0.20
@@ -56,7 +56,7 @@ tol_inla["hyper_ci_rel"]   = 0.65
 tol_inla["waic_abs"]       = 5.0
 
 # ── R1 carve-out: 3 sites, prior-dominated RE SD posterior ────────
-var tol_r1 = default_tolerance()
+var tol_r1 = wide_inla_tolerance()
 tol_r1["mean_rel"]       = 0.10
 tol_r1["sd_rel"]         = 0.15
 tol_r1["ci_rel"]         = 0.20
@@ -101,7 +101,7 @@ ref_r5["hyper"]["post_mean"] = [2.20652]
 ref_r5["hyper"]["post_sd"] = [0.189438]
 ref_r5["hyper"]["ci_lower"] = [1.85796]
 ref_r5["hyper"]["ci_upper"] = [2.60050]
-var tol_r5 = default_tolerance()
+var tol_r5 = wide_inla_tolerance()
 tol_r5["mean_rel"]       = 0.10
 tol_r5["sd_rel"]         = 0.15
 tol_r5["ci_rel"]         = 0.20

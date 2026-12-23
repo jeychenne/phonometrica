@@ -41,7 +41,7 @@ start_section("BAYESIAN GLM (Ch4 INLA-reference)")
 # β tight under matched priors; hyper tolerances aren't exercised by
 # binomial / Poisson (no family-level dispersion). For G5 (NB) the
 # hyper tolerance is overridden in tol_g5 below.
-var tol_inla = default_tolerance()
+var tol_inla = wide_inla_tolerance()
 tol_inla["mean_rel"]       = 0.10
 tol_inla["sd_rel"]         = 0.15
 tol_inla["ci_rel"]         = 0.20
@@ -54,7 +54,7 @@ tol_inla["waic_abs"]       = 5.0
 # theta(NB) under different priors (Phon Gamma(1, 0.01) vs INLA
 # default loggamma); posterior on θ can shift modestly. β posteriors
 # remain matched, so β tolerances are unchanged from tol_inla.
-var tol_g5 = default_tolerance()
+var tol_g5 = wide_inla_tolerance()
 tol_g5["mean_rel"]       = 0.10
 tol_g5["sd_rel"]         = 0.15
 tol_g5["ci_rel"]         = 0.20

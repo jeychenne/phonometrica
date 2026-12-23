@@ -7,16 +7,18 @@
 # same ν prior: Gamma(2, 0.1) on ν ≥ 2 (Phonometrica's default
 # PriorSpec::student_nu, which is also brms's default).
 #
-# Remaining ν gap on the random-slope models (M3, M4): with the priors
-# matched, Phonometrica's log-ν posterior is centred 0.07-0.11 above brms
-# (0.5-0.6 posterior SD on ν), with the right spread. The grid points
-# all use the exact observed-information Laplace term (no Fisher
-# fallback), and integrating β out of p(θ|y) moves ν by < 0.06, so the
-# shift is the Laplace error of ∫ p(y|u) p(u) du under a heavy-tailed
-# likelihood. It grows with random-effect complexity: 0.3 SD on M2
-# (crossed intercepts), 0.5-0.6 SD on M3/M4 (adding a by-subject slope).
-# Only ν is loosened for M3/M4; their variance components keep the
-# model-wide tolerances.
+# Known gap of the models with random effects: with the priors matched, the
+# posterior of ν lies above that of brms (0.22 posterior SD on M2, 0.50 on
+# M3 and 0.58 on M4), with about the right spread, and that of sigma with it
+# (0.21, 0.46 and 0.52 SD); on M3 and M4, the SD of the by-subject slope is
+# 0.37 to 0.40 SD below. The bounds are shifted in the same direction. The
+# grid points all use the exact observed-information Laplace term (no Fisher fallback), and integrating β
+# out of p(θ|y) moves ν by < 0.06, so the shift is the Laplace error of
+# ∫ p(y|u) p(u) du under a heavy-tailed likelihood. It grows with the
+# complexity of the random effects (crossed intercepts on M2, a by-subject
+# slope as well on M3 and M4).
+# Only the summaries listed below have a limit of their own; every other
+# one follows default_tolerance().
 # =====================================================================
 
 import stat_assert
@@ -31,33 +33,55 @@ var d = load(DATA)
 
 start_section("BAYESIAN STUDENT-T")
 
-var tol_default = default_tolerance()
-# Student-t hyperparameter posteriors (ν especially) have wider
-# Laplace-vs-HMC gaps than other families; loosen accordingly.
-tol_default["hyper_mean_rel"] = 0.30
-tol_default["hyper_sd_rel"]   = 0.35
-tol_default["pwaic_abs"]      = 8.0    # known ~6-unit undercount
+# Known gaps: Laplace bias in ν (see the header). Each limit replaces the
+# 0.10 posterior SD of default_tolerance() for one summary; the Monte Carlo
+# term stays. It is the coefficient needed on 2026-12-23 plus 0.05 (0.10 for
+# a bound), rounded up to a multiple of 0.05. The measured gaps are in
+# posterior SDs of the reference.
+function student_tolerance()
+    var t = default_tolerance()
+    t["pwaic_abs"] = 8.0    # known ~6-unit undercount
+    return t
+end
 
-var tol_slope = default_tolerance()
-#tol_slope["mean_rel"]       = 0.30
-#tol_slope["sd_rel"]         = 0.30
-tol_slope["ci_rel"]         = 0.50
-tol_slope["hyper_mean_rel"] = 0.40
-tol_slope["hyper_sd_rel"]   = 0.45
-tol_slope["hyper_ci_rel"]   = 0.55
-tol_slope["pwaic_abs"]      = 8.0
-# ν only (see header): Laplace bias of ~0.6 SD on the centre, 0.9-1.05 SD
-# on the upper 95% bound once its right skew is integrated. The reference's
-# own upper bound moves by more than the margin between runs: on M4 its Monte
-# Carlo error is 0.05 (0.05 SD) and the four chains alone give 7.50 to 7.76
-# (fix batch 16, where Phonometrica's value did not change: 8.63).
-tol_slope["hyper[nu(student)]_mean_rel"] = 0.75
-tol_slope["hyper[nu(student)]_ci_rel"]   = 1.10
+var tol = student_tolerance()
 
-bayes_fit_and_check("M1", "E1 ~ Voyelle * Condition + Sexe + Age", d, "student", refs["M1"], tol_default)
-bayes_fit_and_check("M2", "E1 ~ Voyelle * Condition + Sexe * Age + (1|Sujet) + (1|Mot)", d, "student", refs["M2"], tol_default)
-bayes_fit_and_check("M3", "E1 ~ Voyelle * Condition + Sexe * Age + (1+Voyelle|Sujet) + (1|Mot)", d, "student", refs["M3"], tol_slope)
-bayes_fit_and_check("M4", "E2 ~ Voyelle * Condition + Sexe * Age + (1+Voyelle|Sujet) + (1|Mot)", d, "student", refs["M4"], tol_slope)
-bayes_fit_and_check("M5", "E2 ~ Voyelle * Condition + Sexe + Age + (1|Sujet)", d, "student", refs["M5"], tol_default)
+var tol_m2 = student_tolerance()
+tol_m2["hyper[sd(Intercept|Mot)]_hi_k"] = 0.30    # gap 0.323 SD (2026-12-23)
+tol_m2["hyper[sigma(student)]_mean_k"] = 0.20     # gap 0.205 SD (2026-12-23)
+tol_m2["hyper[nu(student)]_mean_k"] = 0.20        # gap 0.217 SD (2026-12-23)
+tol_m2["hyper[nu(student)]_lo_k"] = 0.25          # gap 0.285 SD (2026-12-23)
+tol_m2["hyper[nu(student)]_hi_k"] = 0.30          # gap 0.328 SD (2026-12-23)
+
+var tol_m3 = student_tolerance()
+tol_m3["hyper[sd(Intercept|Sujet)]_mean_k"] = 0.20    # gap -0.194 SD (2026-12-23)
+tol_m3["hyper[sd(Voyelleɑ|Sujet)]_mean_k"] = 0.40     # gap -0.398 SD (2026-12-23)
+tol_m3["hyper[sd(Voyelleɑ|Sujet)]_hi_k"] = 0.30       # gap -0.307 SD (2026-12-23)
+tol_m3["hyper[sigma(student)]_mean_k"] = 0.45         # gap 0.462 SD (2026-12-23)
+tol_m3["hyper[sigma(student)]_lo_k"] = 0.45           # gap 0.472 SD (2026-12-23)
+tol_m3["hyper[sigma(student)]_hi_k"] = 0.40           # gap 0.441 SD (2026-12-23)
+tol_m3["hyper[nu(student)]_mean_k"] = 0.50            # gap 0.504 SD (2026-12-23)
+tol_m3["hyper[nu(student)]_lo_k"] = 0.30              # gap 0.314 SD (2026-12-23)
+tol_m3["hyper[nu(student)]_hi_k"] = 0.95              # gap 0.950 SD (2026-12-23)
+
+# The reference's own upper bound of ν on M4 has a Monte Carlo error of 0.05
+# (0.05 SD), and its four chains alone give 7.50 to 7.76 (fix batch 16).
+var tol_m4 = student_tolerance()
+tol_m4["hyper[sd(Voyelleɑ|Sujet)]_mean_k"] = 0.40    # gap -0.373 SD (2026-12-23)
+tol_m4["hyper[sd(Voyelleɑ|Sujet)]_lo_k"] = 0.50      # gap -0.515 SD (2026-12-23)
+tol_m4["hyper[sd(Voyelleɑ|Sujet)]_hi_k"] = 0.30      # gap -0.328 SD (2026-12-23)
+tol_m4["hyper[sigma(student)]_mean_k"] = 0.55        # gap 0.522 SD (2026-12-23)
+tol_m4["hyper[sigma(student)]_lo_k"] = 0.55          # gap 0.567 SD (2026-12-23)
+tol_m4["hyper[sigma(student)]_hi_k"] = 0.50          # gap 0.520 SD (2026-12-23)
+tol_m4["hyper[nu(student)]_mean_k"] = 0.60           # gap 0.583 SD (2026-12-23)
+tol_m4["hyper[nu(student)]_sd_k"] = 0.20             # gap 0.171 SD (2026-12-23)
+tol_m4["hyper[nu(student)]_lo_k"] = 0.35             # gap 0.362 SD (2026-12-23)
+tol_m4["hyper[nu(student)]_hi_k"] = 1.05             # gap 1.098 SD (2026-12-23)
+
+bayes_fit_and_check("M1", "E1 ~ Voyelle * Condition + Sexe + Age", d, "student", refs["M1"], tol)
+bayes_fit_and_check("M2", "E1 ~ Voyelle * Condition + Sexe * Age + (1|Sujet) + (1|Mot)", d, "student", refs["M2"], tol_m2)
+bayes_fit_and_check("M3", "E1 ~ Voyelle * Condition + Sexe * Age + (1+Voyelle|Sujet) + (1|Mot)", d, "student", refs["M3"], tol_m3)
+bayes_fit_and_check("M4", "E2 ~ Voyelle * Condition + Sexe * Age + (1+Voyelle|Sujet) + (1|Mot)", d, "student", refs["M4"], tol_m4)
+bayes_fit_and_check("M5", "E2 ~ Voyelle * Condition + Sexe + Age + (1|Sujet)", d, "student", refs["M5"], tol)
 
 end_section()

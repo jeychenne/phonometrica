@@ -157,10 +157,13 @@ is carved out where applicable.
 
 ## Tolerances
 
-`bayes_assert.default_tolerance()` is tuned for brms HMC vs.
-Phonometrica. INLA and Phonometrica both use Laplace + grid, so β
-agreement should be tighter. Each test file defines a local
-`tol_inla` that drops:
+These tests use `wide_inla_tolerance()` (`../../lib/bayes_assert.phon`),
+not the rule of the brms references (`default_tolerance()`, in units of
+the posterior SD): INLA is itself an approximation. Its limits are
+`rel * max(SD, 1)`, hence absolute wherever the posterior SD is below 1.
+INLA and Phonometrica both use Laplace + grid, so β agreement should be
+tighter than its base values. Each test file defines a local `tol_inla`
+that drops:
 
 * `mean_rel`: 0.20 → 0.10
 * `sd_rel`:   0.20 → 0.15

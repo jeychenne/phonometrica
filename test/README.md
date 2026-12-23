@@ -130,9 +130,11 @@ test/
   are committed to the repo so a fresh checkout can run the phon
   side without R installed; regenerate them whenever R, the
   reference packages, or `_helpers.R` changes.
-- **Tolerances.** Each `test_<family>.phon` chooses tolerances per
-  model based on identifiability and engine differences. See the
-  comments at the top of each test file for the rationale.
+- **Tolerances.** Each frequentist `test_<family>.phon` chooses
+  tolerances per model based on identifiability and engine differences.
+  See the comments at the top of each test file for the rationale. The
+  Bayesian tests share one rule for the brms references
+  (`statistics/bayesian/README.md`).
 - **Coefficient name matching.** Phonometrica's `m.coef_names` and
   glmmTMB's `summary()$coefficients$cond` rows agree on naming for
   the formula syntax used here (`(Intercept)`, `vowelI`, `genderM`,

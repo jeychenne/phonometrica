@@ -62,37 +62,25 @@
 #    - binomial, Poisson, negative binomial, beta, Student t, and every
 #      model with random effects (the Gaussian family included: the
 #      integration over the SDs of the random terms is numerical):
-#      Phonometrica approximates the posterior, so the tolerance is the one
-#      the Bayesian suite applies against brms to the fixed-effects model
-#      (M1) of the family and to its models with random intercepts (M2, M4;
-#      M2, M5 for the Student t; the same default_tolerance() in
-#      test/statistics/bayesian/test_<family>.phon, with
-#      scale_tolerance() of test/statistics/lib/bayes_assert.phon), plus
-#      the Monte Carlo term:
-#        |x_P - x_S| <= max(rel * max(SD_S, 1), abs) + 4 MCSE(x_S)
-#      with (rel, abs) = (0.20, 0.02) for the means of the coefficients,
-#      (0.20, 0.05) for their SDs, (0.40, 0.10) for their bounds; for the
-#      hyperparameters (the SDs of the random terms and the dispersion
-#      parameters) (0.25, 0.05) for the means, (0.30, 0.05) for the SDs and
-#      (0.40, 0.15) for the bounds, and for the Student t (0.30, 0.05) and
-#      (0.35, 0.05) for the means and SDs (test_student.phon widens them
-#      for M1, M2 and M5). The scale max(SD, 1) makes these tolerances
-#      absolute (in the units of the parameter) wherever the posterior SD is
-#      below 1, which is the case of most coefficients on the logit and log
-#      scales: they are loose there, and the table prints d and r so that
-#      the actual differences can be read. Medians are not checked (the
-#      suite does not check them), and a summary that Phonometrica did not
-#      store (NA) is skipped. One SD is exempted, for one export: see
-#      EXEMPT_SD below. nu of two Student t models of the long half has the
-#      tolerance of test_student.phon: see SUITE_OVERRIDE.
+#      Phonometrica approximates the posterior, so the tolerance is in units
+#      of Stan's posterior SD, for coefficients and hyperparameters alike:
+#        |mean_P - mean_S|       <= 0.10 SD_S + 4 MCSE(mean_S)
+#        |SD_P - SD_S|           <= 0.10 SD_S + 4 MCSE(SD_S)
+#        |q_P - q_S| (2.5%, 97.5%) <= 0.10 SD_S + 4 MCSE(q_S)
+#      It is the rule of the Bayesian suite against its brms references
+#      (default_tolerance() in test/statistics/lib/bayes_assert.phon), where
+#      fixed terms stand for the Monte Carlo errors, which the references
+#      do not store. Medians are not checked (the suite does not check
+#      them), and a summary that Phonometrica did not store (NA) is
+#      skipped. One SD is exempted, for one export: see EXEMPT_SD below.
 #    - models with smooth terms, in every family: the tolerances that
 #      test_gam.phon applies to the same models against the reference, plus
 #      the Monte Carlo term. For a coefficient, 0.10 SD_S on the mean and 5% on
 #      the SD; for the SD of a smooth or a dispersion parameter, 0.10 SD_S and
-#      10%; for the bounds of both, 0.10 SD_S + 5% of the bound (10% for the SDs of
-#      the smooths of bayes_gam_M_K, as in that file). The penalty check of
-#      these models must have passed too.
-#    The failures listed in KNOWN_GAPS are printed and do not fail the run.
+#      10%; for the bounds of both, 0.10 SD_S. The penalty check of these
+#      models must have passed too.
+#    The failures listed in KNOWN_GAPS are printed and do not fail the run, as
+#    long as each stays within its own limit.
 # 2. Mutations, on copies of exported folders. Those that the comparison must
 #    detect have entries of their own in the store, since their program or data
 #    are not those of the original export; the others are never sampled:
@@ -204,21 +192,105 @@ if (sampling) {
 #    (2026-12-21).
 EXEMPT_SD <- list(bayes_negbin = "theta(NB)")
 
-# Checks expected to fail because of a gap of the engine, not of the export; they do not
-# fail the run. A listed check that fails is printed as "known engine gap", one that passes
-# as "no longer failing". The 17 checks it held first (posterior of the SDs of a random term
-# too narrow with a predictor far from zero, 2026-12-22) pass since the engine fits such
-# terms in the coordinates of the centered effects.
-#  - bayes_gam_M_K, bounds of s(NumVert).9 (83 binary observations): the bounds of the
-#    coefficients of a smooth come from the stored mixture, rescaled to the corrected mean and
-#    SD (as in predict()), which does not have all the skewness of the posterior; those of the
-#    parametric coefficients come from the candidates of the importance sampling
-#    (hyper_integrate in regression.cpp). Phonometrica [1.48, 14.56], Stan [0.44, 17.57], with
-#    a posterior SD of 4.5; the means (6.06, 6.14) and SDs (4.43, 4.51) agree (2026-12-22).
-KNOWN_GAPS <- read.table(header = TRUE, sep = ";", strip.white = TRUE, colClasses = "character", text = "
-    export            ; model ; parameter         ; summary
-    bayes_gam_M_K     ; m1    ; s(NumVert).9      ; 2.5%
-    bayes_gam_M_K     ; m1    ; s(NumVert).9      ; 97.5%
+# Checks expected to fail because of a gap of the engine, not of the export. `limit` is the
+# coefficient, in posterior SDs of Stan, that replaces that of the rule (0.10) for this check;
+# the Monte Carlo term stays. A listed check that fails the rule but
+# is within its limit is printed as "known engine gap", one that passes the rule as "no longer
+# failing"; neither fails the run. One beyond its limit does. Each limit is the coefficient
+# needed on 2026-12-23 plus 0.05 (0.10 for a bound), rounded up to a multiple of 0.05. The
+# gaps below are (Phonometrica - Stan) / SD of Stan, on that date.
+#  (a) Student t with random effects: the Laplace approximation of the integral over the random
+#      effects is biased under a heavy-tailed likelihood. nu is 0.51 (M3) and 0.57 (M4) above,
+#      sigma 0.50 and 0.53, and the SD of the slope 0.46 and 0.38 below; about 0.2 for nu and
+#      sigma in M2 and for nu in bayes_rs_student. The bounds are shifted in the same direction
+#      (nu 0.26 to 0.99, sigma 0.48 to 0.61). test_student.phon documents the same gap against
+#      brms.
+#  (b) Random slopes on few groups or with several correlated effects: bounds of the SDs of
+#      the random effects (0.21 to 0.66) and of the correlations (0.23 to 0.58, and 1.45 for the
+#      correlation below), and means of a few of them (0.17 to 0.23). In m5 of bayes_rs_gaussian
+#      (10 variance and correlation parameters), the SD of cor(c[lo],c[lo]:year|g) is 0.32 of
+#      Stan's. The group includes the upper bound of the residual SD in four Gaussian models with
+#      such terms (0.25 to 0.37), and single correlations of models with one slope
+#      (bayes_rs_binomial, bayes_refmix_negbin_M3, bayes_refmix_negbin_owls_M3).
+#  (c) Smooth terms: bounds of skewed posteriors. The bounds of s(NumVert).9 of bayes_gam_M_K
+#      (83 binary observations) come, as those of all the coefficients of a smooth, from the
+#      stored mixture, rescaled to the corrected mean and SD (as in predict()), which does not
+#      have all the skewness of the posterior; those of the parametric coefficients come from
+#      the candidates of the importance sampling (hyper_integrate in regression.cpp).
+#      Phonometrica [1.48, 14.56], Stan [0.44, 17.57], with a posterior SD of 4.5; the means
+#      (6.06, 6.14) and SDs (4.43, 4.51) agree (2026-12-22). The upper bound of the SD of a
+#      smooth is 0.37 below in the same model and 0.49 below in bayes_gam_te_by.
+KNOWN_GAPS <- read.table(header = TRUE, sep = ";", strip.white = TRUE, quote = "", encoding = "UTF-8",
+                         colClasses = c(rep("character", 4), "numeric"), text = "
+    export                                      ; model ; parameter                                ; summary ; limit
+    # (a) Student t with random effects
+    bayes_rs_student                            ; m1    ; nu(student)                              ; mean    ; 0.20
+    bayes_refmix_student_M2                     ; m1    ; sigma(student)                           ; mean    ; 0.20
+    bayes_refmix_student_M2                     ; m1    ; nu(student)                              ; mean    ; 0.20
+    bayes_refmix_student_M2                     ; m1    ; nu(student)                              ; 2.5%    ; 0.30
+    bayes_refmix_student_M2                     ; m1    ; nu(student)                              ; 97.5%   ; 0.25
+    bayes_refmix_student_M3                     ; m1    ; sd(Intercept|Sujet)                      ; mean    ; 0.20
+    bayes_refmix_student_M3                     ; m1    ; sd(Intercept|Sujet)                      ; 2.5%    ; 0.25
+    bayes_refmix_student_M3                     ; m1    ; sd(Voyelle[ɑ]|Sujet)                     ; mean    ; 0.45
+    bayes_refmix_student_M3                     ; m1    ; sd(Voyelle[ɑ]|Sujet)                     ; 97.5%   ; 0.35
+    bayes_refmix_student_M3                     ; m1    ; cor(Intercept,Voyelle[ɑ]|Sujet)          ; mean    ; 0.25
+    bayes_refmix_student_M3                     ; m1    ; sigma(student)                           ; mean    ; 0.50
+    bayes_refmix_student_M3                     ; m1    ; sigma(student)                           ; 2.5%    ; 0.55
+    bayes_refmix_student_M3                     ; m1    ; sigma(student)                           ; 97.5%   ; 0.50
+    bayes_refmix_student_M3                     ; m1    ; nu(student)                              ; mean    ; 0.55
+    bayes_refmix_student_M3                     ; m1    ; nu(student)                              ; 2.5%    ; 0.40
+    bayes_refmix_student_M3                     ; m1    ; nu(student)                              ; 97.5%   ; 0.75
+    bayes_refmix_student_M4                     ; m1    ; sd(Voyelle[ɑ]|Sujet)                     ; mean    ; 0.35
+    bayes_refmix_student_M4                     ; m1    ; sd(Voyelle[ɑ]|Sujet)                     ; 2.5%    ; 0.40
+    bayes_refmix_student_M4                     ; m1    ; sd(Voyelle[ɑ]|Sujet)                     ; 97.5%   ; 0.35
+    bayes_refmix_student_M4                     ; m1    ; sigma(student)                           ; mean    ; 0.55
+    bayes_refmix_student_M4                     ; m1    ; sigma(student)                           ; 2.5%    ; 0.55
+    bayes_refmix_student_M4                     ; m1    ; sigma(student)                           ; 97.5%   ; 0.50
+    bayes_refmix_student_M4                     ; m1    ; nu(student)                              ; mean    ; 0.60
+    bayes_refmix_student_M4                     ; m1    ; nu(student)                              ; 2.5%    ; 0.40
+    bayes_refmix_student_M4                     ; m1    ; nu(student)                              ; 97.5%   ; 0.85
+    # (b) random slopes on few groups or with several correlated effects
+    bayes_rs_binomial                           ; m1    ; cor(Intercept,year|g)                    ; 97.5%   ; 0.35
+    bayes_rs_few                                ; m1    ; sd(residual)                             ; 97.5%   ; 0.30
+    bayes_rs_few                                ; m2    ; sd(residual)                             ; 97.5%   ; 0.30
+    bayes_rs_gaussian                           ; m3    ; sd(dur|g)                                ; 2.5%    ; 0.25
+    bayes_rs_gaussian                           ; m4    ; sd(Intercept|g)                          ; 97.5%   ; 0.35
+    bayes_rs_gaussian                           ; m4    ; sd(c[lo]|g)                              ; 2.5%    ; 0.30
+    bayes_rs_gaussian                           ; m4    ; sd(year|g)                               ; 97.5%   ; 0.40
+    bayes_rs_gaussian                           ; m4    ; cor(c[lo],year|g)                        ; 97.5%   ; 0.25
+    bayes_rs_gaussian                           ; m4    ; sd(residual)                             ; 97.5%   ; 0.25
+    bayes_rs_gaussian                           ; m5    ; cor(c[lo],c[lo]:year|g)                  ; sd      ; 0.55
+    bayes_rs_gaussian                           ; m5    ; cor(c[lo],c[lo]:year|g)                  ; 97.5%   ; 0.70
+    bayes_rs_odd_names                          ; m1    ; sd(voix (type)[élevé]|g)                 ; mean    ; 0.20
+    bayes_rs_odd_names                          ; m1    ; sd(voix (type)[élevé]|g)                 ; 2.5%    ; 0.35
+    bayes_rs_odd_names                          ; m1    ; cor(Intercept,durée (ms)|g)              ; 97.5%   ; 0.35
+    bayes_rs_raw                                ; m1    ; sd(f[b]|g)                               ; 2.5%    ; 0.45
+    bayes_rs_raw                                ; m1    ; sd(f[c]|g)                               ; 2.5%    ; 0.35
+    bayes_rs_raw                                ; m1    ; cor(Intercept,f[b]|g)                    ; mean    ; 0.20
+    bayes_rs_raw                                ; m1    ; cor(Intercept,f[b]|g)                    ; 2.5%    ; 0.40
+    bayes_rs_raw                                ; m1    ; cor(Intercept,f[c]|g)                    ; mean    ; 0.20
+    bayes_rs_raw                                ; m1    ; cor(Intercept,f[c]|g)                    ; 2.5%    ; 0.35
+    bayes_refmix_gaussian_M5                    ; m1    ; cor(Intercept,service[Yes]|s)            ; 2.5%    ; 0.30
+    bayes_refmix_highdim_G7                     ; m1    ; cor(vowel[i],vowel[u]|speaker)           ; 2.5%    ; 0.30
+    bayes_refmix_mixed_units_crossed_seconds_hz ; m1    ; sd(x1|speaker)                           ; 2.5%    ; 0.50
+    bayes_refmix_mixed_units_crossed_seconds_hz ; m1    ; sd(x2|speaker)                           ; 2.5%    ; 0.35
+    bayes_refmix_mixed_units_crossed_seconds_hz ; m1    ; cor(Intercept,x1|speaker)                ; 97.5%   ; 0.30
+    bayes_refmix_mixed_units_crossed_seconds_hz ; m1    ; sd(residual)                             ; 97.5%   ; 0.35
+    bayes_refmix_negbin_M3                      ; m1    ; cor(Intercept,condition[primed]|subject) ; 97.5%   ; 0.25
+    bayes_refmix_negbin_owls_M3                 ; m1    ; cor(Intercept,food[Satiated]|nest)       ; 2.5%    ; 0.25
+    bayes_refmix_negbin_owls_M5                 ; m1    ; sd(food[Satiated]|nest)                  ; 97.5%   ; 0.35
+    bayes_refmix_real_schwa_M3                  ; m1    ; sd(task[informal]|subject)               ; mean    ; 0.20
+    bayes_refmix_real_schwa_M3                  ; m1    ; sd(task[informal]|subject)               ; 2.5%    ; 0.35
+    bayes_refmix_real_schwa_M3                  ; m1    ; sd(task[text]|subject)                   ; 2.5%    ; 0.25
+    bayes_refmix_real_schwa_M3                  ; m1    ; cor(Intercept,task[informal]|subject)    ; 2.5%    ; 0.30
+    bayes_refmix_real_schwa_M3                  ; m1    ; cor(Intercept,task[informal]|subject)    ; 97.5%   ; 0.35
+    bayes_refmix_real_schwa_M3                  ; m1    ; cor(Intercept,task[text]|subject)        ; 97.5%   ; 0.40
+    bayes_refmix_real_schwa_M5                  ; m1    ; cor(Intercept,task[informal]|subject)    ; 97.5%   ; 0.50
+    # (c) smooth terms
+    bayes_gam_M_K                               ; m1    ; s(NumVert).9                             ; 2.5%    ; 0.30
+    bayes_gam_M_K                               ; m1    ; s(NumVert).9                             ; 97.5%   ; 0.45
+    bayes_gam_M_K                               ; m1    ; sd(s(StartVert))                         ; 97.5%   ; 0.25
+    bayes_gam_te_by                             ; m1    ; sd(te(duration*age:a))[age]              ; 97.5%   ; 0.25
 ")
 
 # Sampling iterations per chain of single exports, where the 2,000 of fit_bayes.R are too
@@ -236,22 +308,12 @@ MAX_DIVERGENT <- 0.001 # share of the post-warmup transitions
 TOL_MC <- 4       # in Monte Carlo standard errors
 TOL_FLOOR <- 0.01 # in posterior SDs
 
-# The tolerances of the Bayesian suite for the fixed-effects models (see the
-# header): (rel, abs) per summary, coefficients and dispersion parameters.
-SUITE <- list(mean = c(0.20, 0.02), sd = c(0.20, 0.05), ci = c(0.40, 0.10),
-              hyper_mean = c(0.25, 0.05), hyper_sd = c(0.30, 0.05), hyper_ci = c(0.40, 0.15))
-SUITE_STUDENT <- modifyList(SUITE, list(hyper_mean = c(0.30, 0.05), hyper_sd = c(0.35, 0.05)))
-# The overrides of the suite for one parameter: tol_slope["hyper[nu(student)]_mean_rel"]
-# (0.75) and tol_slope["hyper[nu(student)]_ci_rel"] (1.10) in test_student.phon, for
-# M3 and M4. The header of that file documents the gap (Phonometrica's nu is 0.5 to
-# 0.6 posterior SD above brms on these two models).
-NU_SLOPES <- list(`nu(student)` = list(hyper_mean = c(0.75, 0.05), hyper_ci = c(1.10, 0.15)))
-SUITE_OVERRIDE <- list(bayes_refmix_student_M3 = NU_SLOPES, bayes_refmix_student_M4 = NU_SLOPES)
+# The models that Phonometrica approximates, without smooth terms (see the header): in units
+# of Stan's SD. The same values as default_tolerance() in test/statistics/lib/bayes_assert.phon.
+RULE <- list(mean = 0.10, sd = 0.10, ci = 0.10)
 # The tolerances of test_gam.phon (gam_tolerance()): in units of Stan's SD for the means and
-# the bounds, relative for the SDs, with a share of the bound itself for the bounds.
-GAM <- list(mean = 0.10, sd = 0.05, hyper_sd = 0.10, ci = 0.10, ci_rel = 0.05)
-GAM_CI_REL <- c(bayes_gam_M_K = 0.10)   # gam_tolerance_small_sample(), hyperparameters only
-suite_tol <- function(rel_abs, sd) pmax(rel_abs[[1]] * pmax(abs(sd), 1), rel_abs[[2]])
+# the bounds, relative for the SDs.
+GAM <- list(mean = 0.10, sd = 0.05, hyper_sd = 0.10, ci = 0.10)
 
 # The family of each model of an export, from the header of its program,
 # with "+re" for a model with random terms ("gaussian+re") and "+gam" for one with smooths.
@@ -393,70 +455,75 @@ PLAIN_TABLE <- "^ *parameter +mean +sd +lower +upper +Rhat +ESS.bulk +ESS.tail"
 
 # The rows of a comparison table outside the tolerances of their family, with
 # the reason; attribute "ratio": the largest |difference| / tolerance of each
-# row; attribute "failed": one row per failed check, with its numbers. `fam` is
-# the family of each row, `override` the tolerances of single parameters.
-outside <- function(cmp, fam, skip_sd = rep(FALSE, nrow(cmp)), override = NULL, tag = "") {
+# row; attribute "failed": one row per failed check, with its numbers: `k` is the coefficient
+# of the SD in the tolerance `tol`. `fam` is the family of each row.
+outside <- function(cmp, fam, skip_sd = rep(FALSE, nrow(cmp))) {
     sd_s <- cmp$stan_sd
+    fam <- unname(fam)
     gam <- grepl("[+]gam$", fam)
     hyper <- !grepl("^beta\\[", cmp$stan)
     gauss <- fam == "gaussian"   # without random effects: exact up to quadrature
-    tol <- function(mcse, coef, hyp, bound = 0) {
-        out <- TOL_MC * mcse + TOL_FLOOR * sd_s
-        ci_rel <- ifelse(hyper & tag %in% names(GAM_CI_REL), GAM_CI_REL[tag], GAM$ci_rel)
-        of_gam <- switch(coef, mean = GAM$mean, sd = ifelse(hyper, GAM$hyper_sd, GAM$sd), ci = GAM$ci) * sd_s +
-            if (coef == "ci") ci_rel * abs(bound) else 0
-        out[gam] <- (TOL_MC * mcse + of_gam)[gam]
-        for (i in which(!gauss & !gam)) {
-            s <- if (sub("[+]re$", "", fam[i]) == "student") SUITE_STUDENT else SUITE
-            s <- modifyList(s, as.list(override[[cmp$parameter[i]]]))
-            out[i] <- TOL_MC * mcse[i] + suite_tol(s[[if (hyper[i]) hyp else coef]], sd_s[i])
-        }
-        out
-    }
+    # The coefficient of the SD for each row.
+    coefficient <- function(summary)
+        ifelse(gauss, TOL_FLOOR, ifelse(gam, if (summary == "sd") ifelse(hyper, GAM$hyper_sd, GAM$sd) else GAM[[summary]],
+                                        RULE[[summary]]))
     why <- character(nrow(cmp))
     ratio <- rep(0, nrow(cmp))
     failed <- NULL
-    check <- function(a, b, lim, what, rows = rep(TRUE, nrow(cmp))) {
+    check <- function(a, b, mcse, summary, what, rows = rep(TRUE, nrow(cmp))) {
+        k <- coefficient(summary)
+        lim <- k * sd_s + TOL_MC * mcse
         r <- abs(a - b) / lim
         r[!rows | is.na(r)] <- 0
         ratio <<- pmax(ratio, r)
         bad <- r > 1
         why[bad] <<- paste0(why[bad], ifelse(nzchar(why[bad]), "; ", ""), what)
         failed <<- rbind(failed, data.frame(model = cmp$model[bad], parameter = cmp$parameter[bad],
-                                            summary = rep(what, sum(bad)), phon = a[bad], stan = b[bad], tol = lim[bad]))
+                                            summary = rep(what, sum(bad)), phon = a[bad], stan = b[bad], tol = lim[bad],
+                                            k = k[bad], sd = sd_s[bad]))
     }
-    check(cmp$phon_mean, cmp$stan_mean, tol(cmp$mcse_mean, "mean", "hyper_mean"), "mean")
-    check(cmp$phon_sd, cmp$stan_sd, tol(cmp$mcse_sd, "sd", "hyper_sd"), "sd", rows = !skip_sd)
-    check(cmp$phon_lower, cmp$stan_lower, tol(cmp$mcse_lower, "ci", "hyper_ci", cmp$stan_lower), "2.5%")
-    check(cmp$phon_upper, cmp$stan_upper, tol(cmp$mcse_upper, "ci", "hyper_ci", cmp$stan_upper), "97.5%")
-    check(cmp$phon_median, cmp$stan_median, tol(cmp$mcse_median, "mean", "hyper_mean"), "median",
-          rows = gauss & !is.na(cmp$phon_median))
+    check(cmp$phon_mean, cmp$stan_mean, cmp$mcse_mean, "mean", "mean")
+    check(cmp$phon_sd, cmp$stan_sd, cmp$mcse_sd, "sd", "sd", rows = !skip_sd)
+    check(cmp$phon_lower, cmp$stan_lower, cmp$mcse_lower, "ci", "2.5%")
+    check(cmp$phon_upper, cmp$stan_upper, cmp$mcse_upper, "ci", "97.5%")
+    check(cmp$phon_median, cmp$stan_median, cmp$mcse_median, "mean", "median", rows = gauss & !is.na(cmp$phon_median))
     attr(why, "ratio") <- ratio
     attr(why, "failed") <- failed
     why
 }
 
-# The failed checks of `why` that are not in KNOWN_GAPS, as text; prints the
-# listed ones that fail and those that no longer do.
+# The failed checks of `why` that are not in KNOWN_GAPS, or are beyond their limit there, as
+# text; prints the listed ones within their limit and those that no longer fail.
 unexpected <- function(tag, cmp, why) {
     failed <- attr(why, "failed")
     key <- function(x) paste(x$model, x$parameter, x$summary, sep = "\r")
+    numbers <- function(f, tol) sprintf("Phonometrica %.4g, Stan %.4g, difference %.4g (%.2f SD), tolerance %.4g", f$phon,
+                                        f$stan, abs(f$phon - f$stan), abs(f$phon - f$stan) / f$sd, tol)
     gaps <- KNOWN_GAPS[KNOWN_GAPS$export == tag, ]
+    beyond <- character(0)
     for (i in seq_len(nrow(gaps))) {
         g <- gaps[i, ]
         k <- match(key(g), key(failed))
         name <- paste(g$model, g$parameter, g$summary)
         if (!g$model %in% cmp$model) next   # not checked
-        if (!any(cmp$model == g$model & cmp$parameter == g$parameter))
+        if (!any(cmp$model == g$model & cmp$parameter == g$parameter)) {
             fail(tag, paste0("KNOWN_GAPS names a parameter that is not in the export: ", name))
-        else if (is.na(k))
+            next
+        }
+        if (is.na(k)) {
             cat(sprintf("     %-28s no longer failing, remove it from the list: %s\n", tag, name))
+            next
+        }
+        f <- failed[k, ]
+        limit <- f$tol + (g$limit - f$k) * f$sd   # the rule with the coefficient of the list
+        if (abs(f$phon - f$stan) <= limit)
+            cat(sprintf("     %-28s known engine gap: %s: %s, limit %.4g\n", tag, name, numbers(f, f$tol), limit))
         else
-            cat(sprintf("     %-28s known engine gap: %s: Phonometrica %.4g, Stan %.4g, difference %.4g, tolerance %.4g\n",
-                        tag, name, failed$phon[k], failed$stan[k], abs(failed$phon[k] - failed$stan[k]), failed$tol[k]))
+            beyond <- c(beyond, sprintf("%s %s (%s) beyond its limit in KNOWN_GAPS: %s, limit %.4g", g$model, g$parameter,
+                                        g$summary, numbers(f, f$tol), limit))
     }
     new <- failed[!key(failed) %in% key(gaps), ]
-    sprintf("%s %s (%s)", new$model, new$parameter, new$summary)
+    c(sprintf("%s %s (%s): %s", new$model, new$parameter, new$summary, numbers(new, new$tol)), beyond)
 }
 
 show <- function(cmp, why = NULL) {
@@ -514,11 +581,11 @@ for (dir in dirs) {
     if (n_div > MAX_DIVERGENT * n_trans) bad <- c(bad, sprintf("%.0f of %.0f transitions divergent", n_div, n_trans))
     if (any(cmp$max_treedepth > 0.01 * n_trans))
         bad <- c(bad, sprintf("%.0f of %.0f transitions at the maximum tree depth", max(cmp$max_treedepth), n_trans))
-    why <- outside(cmp, fam, skip_sd = cmp$parameter %in% EXEMPT_SD[[tag]], override = SUITE_OVERRIDE[[tag]], tag = tag)
-    tol_kind <- paste(unique(ifelse(fam == "gaussian", "Monte Carlo", paste0("suite (", fam, ")"))), collapse = ", ")
+    why <- outside(cmp, fam, skip_sd = cmp$parameter %in% EXEMPT_SD[[tag]])
+    tol_kind <- paste(unique(ifelse(fam == "gaussian", "Monte Carlo", paste0("posterior SD (", fam, ")"))), collapse = ", ")
     new <- unexpected(tag, cmp, why)
     if (length(new) > 0)
-        bad <- c(bad, paste0("outside the tolerance (", tol_kind, "): ", paste(new, collapse = ", ")))
+        bad <- c(bad, paste0("outside the tolerance (", tol_kind, "): ", paste(new, collapse = " | ")))
     i <- which.max(ifelse(is.na(cmp$d), -1, abs(cmp$d)))
     stats <- sprintf(paste0("%d model(s), %d parameters, divergences %.0f, tree depth hits %.0f, min ESS %.0f, ",
                             "max |d| = %.3f (u = %.3f), max |r - 1| = %.3f, max diff/tol = %.2f, tolerance: %s, %s"),

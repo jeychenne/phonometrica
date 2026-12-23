@@ -49,7 +49,7 @@ start_section("BAYESIAN GAM (Ch9 INLA-reference, smoke test)")
 # is bumped specifically — Phon's k=10 cr basis runs ~14 effective
 # parameters on gam_sim while INLA's 20-knot rw2 runs ~19; the
 # 5-unit gap is a structural property of the bases, not drift.
-var tol_gam = default_tolerance()
+var tol_gam = wide_inla_tolerance()
 tol_gam["mean_rel"]       = 0.30
 tol_gam["mean_abs"]       = 0.20
 tol_gam["sd_rel"]         = 0.50

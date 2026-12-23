@@ -20,25 +20,22 @@
 import stat_assert
 
 # --------------------------------------------------------------------
-# Tolerance multipliers. Expressed as a multiple of brms' posterior
-# SD so the comparison adapts to each coefficient's natural scale.
+# Tolerances. There are two rules for the posterior summaries (mean, SD,
+# bounds of the 95% interval), named by tol["rule"]:
+#
+#   "posterior_sd"  default_tolerance(): the references sampled by brms or
+#                   Stan. The limits are in units of the posterior SD of
+#                   the reference, whatever its size.
+#   "wide_inla"     wide_inla_tolerance(): the references of R-INLA only
+#                   (bayesian/inla/), which are approximations too.
+#
+# The limits on WAIC, LOO-IC, p_WAIC, p_LOO, pd and Pareto k are the same
+# in both (criteria_tolerance()).
 # --------------------------------------------------------------------
 
-function default_tolerance()
+function criteria_tolerance()
     var t = {}
-    t["mean_rel"] = 0.20
-    t["mean_abs"] = 0.02
-    t["sd_rel"] = 0.20
-    t["sd_abs"] = 0.05
-    t["ci_rel"] = 0.40
-    t["ci_abs"] = 0.10
     t["pd_abs"] = 0.05
-    t["hyper_mean_rel"] = 0.25
-    t["hyper_mean_abs"] = 0.05
-    t["hyper_sd_rel"] = 0.30
-    t["hyper_sd_abs"] = 0.05
-    t["hyper_ci_rel"] = 0.40
-    t["hyper_ci_abs"] = 0.15
     t["waic_abs"] = 4.0
     t["waic_se_mult"] = 1.5
     t["loo_abs"] = 4.0
@@ -54,7 +51,68 @@ function default_tolerance()
 end
 
 # --------------------------------------------------------------------
+# default_tolerance: the rule in units of the reference's posterior SD:
+#
+#   mean:       |difference| <= (mean_k + mean_mc) SD
+#   SD:         |difference| <= (sd_k + sd_mc) SD
+#   each bound: |difference| <= (lo_k + ci_mc) SD (hi_k for the upper bound)
+#
+# The *_k are the differences allowed to the engine. The *_mc allow for the
+# Monte Carlo error of the reference, which the reference files do not
+# store: they are the medians, over the same models sampled with Stan for
+# the "Export to R" test (export_r/stan_store/), of 4 Monte Carlo standard
+# errors of each summary, in posterior SDs (2026-12-23). The same rule, with
+# the stored Monte Carlo errors, is in export_r/check_export_bayes.R (RULE).
+#
+# A parameter with a known gap has a limit of its own, for one summary:
+# tol["hyper[<name>]_mean_k"], or tol["coef[<name>]_mean_k"] for a
+# coefficient, with the name used in the reference (also sd_k, lo_k and
+# hi_k). See param_tol().
+# --------------------------------------------------------------------
+
+function default_tolerance()
+    var t = criteria_tolerance()
+    t["rule"] = "posterior_sd"
+    t["mean_k"] = 0.10
+    t["sd_k"] = 0.10
+    t["lo_k"] = 0.10
+    t["hi_k"] = 0.10
+    t["mean_mc"] = 0.07
+    t["sd_mc"] = 0.05
+    t["ci_mc"] = 0.15
+    return t
+end
+
+# --------------------------------------------------------------------
+# wide_inla_tolerance: the former rule of the whole suite, kept for the
+# tests of bayesian/inla/: rel * max(SD, 1), and at least abs. It is absolute
+# wherever the posterior SD is below 1, hence loose for most coefficients on
+# the logit and log scales. Do not use it in a test against brms or Stan.
+# (R5 of inla/test_glmm.phon, whose reference values were replaced by Stan's,
+# keeps it with the rest of its file.)
+# --------------------------------------------------------------------
+
+function wide_inla_tolerance()
+    var t = criteria_tolerance()
+    t["rule"] = "wide_inla"
+    t["mean_rel"] = 0.20
+    t["mean_abs"] = 0.02
+    t["sd_rel"] = 0.20
+    t["sd_abs"] = 0.05
+    t["ci_rel"] = 0.40
+    t["ci_abs"] = 0.10
+    t["hyper_mean_rel"] = 0.25
+    t["hyper_mean_abs"] = 0.05
+    t["hyper_sd_rel"] = 0.30
+    t["hyper_sd_abs"] = 0.05
+    t["hyper_ci_rel"] = 0.40
+    t["hyper_ci_abs"] = 0.15
+    return t
+end
+
+# --------------------------------------------------------------------
 # scale_tolerance — convert (rel, abs) into a single absolute tol.
+# Used by check_within: the information criteria and the wide rule.
 # --------------------------------------------------------------------
 
 function scale_tolerance(rel as Number, atol as Number, ref_scale as Number)
@@ -70,24 +128,24 @@ function scale_tolerance(rel as Number, atol as Number, ref_scale as Number)
 end
 
 # --------------------------------------------------------------------
-# hyper_tol — hyperparameter tolerance lookup with a per-name override.
-# tol["hyper[<name>]_<key>"] (e.g. tol["hyper[nu(student)]_mean_rel"])
-# wins over the model-wide tol["hyper_<key>"], so one poorly
-# approximated hyperparameter can be loosened without loosening the
-# variance components of the same model.
+# param_tol: a value of default_tolerance(), with a per-parameter override.
+# `kind` is "coef" or "hyper". tol["hyper[<name>]_<key>"] (for example
+# tol["hyper[nu(student)]_mean_k"]) wins over tol["<key>"], so that a known
+# gap is allowed for one summary of one parameter only.
 # --------------------------------------------------------------------
 
-function hyper_tol(tol as Object, name as String, key as String)
-    var override_key = "hyper[" & name & "]_" & key
+function param_tol(tol as Object, kind as String, name as String, key as String)
+    var override_key = kind & "[" & name & "]_" & key
     if contains(tol, override_key) then
         return tol[override_key]
     end
-    return tol["hyper_" & key]
+    return tol[key]
 end
 
 # --------------------------------------------------------------------
 # check_within — Bayesian-style numeric check with rel/abs tolerance
-# computed against an explicit ref_scale (typically brms' posterior SD).
+# computed against an explicit ref_scale: the information criteria, pd, and
+# the posterior summaries under the wide rule of the INLA references.
 # --------------------------------------------------------------------
 
 function check_within(label as String, actual as Number, expected as Number, ref_scale as Number, rel as Number, atol as Number)
@@ -97,6 +155,40 @@ function check_within(label as String, actual as Number, expected as Number, ref
         record_pass()
     else
         record_fail("{label}: got {actual}, expected {expected} (|d|={diff}, tol={tol})")
+    end
+end
+
+# --------------------------------------------------------------------
+# check_summary: one posterior summary of one parameter, by the rule of
+# `tol`. `kind` is "coef" or "hyper", `summary` is "mean", "sd", "lo" or "hi".
+# --------------------------------------------------------------------
+
+function check_summary(label as String, actual as Number, expected as Number, sd_ref as Number, kind as String, name as String, summary as String, tol as Object)
+    if tol["rule"] == "wide_inla" then
+        var key = summary
+        if summary == "lo" or summary == "hi" then
+            key = "ci"
+        end
+        if kind == "hyper" then
+            key = "hyper_" & key
+        end
+        check_within(label, actual, expected, sd_ref, tol[key & "_rel"], tol[key & "_abs"])
+        return
+    end
+
+    assert(tol["rule"] == "posterior_sd", "unknown tolerance rule")
+    var mc_key = summary & "_mc"
+    if summary == "lo" or summary == "hi" then
+        mc_key = "ci_mc"
+    end
+    var k = param_tol(tol, kind, name, summary & "_k")
+    var limit = (k + tol[mc_key]) * sd_ref
+    var diff = abs(actual - expected)
+    if diff <= limit then
+        record_pass()
+    else
+        var in_sd = diff / sd_ref
+        record_fail("{label}: got {actual}, expected {expected} (|d|={diff}, {in_sd} posterior SD; tol={limit})")
     end
 end
 
@@ -196,17 +288,15 @@ function bayes_check_fit(tag as String, model as Object, reference as Object, to
             var hi_act = lookup_or_fail(tag & " hi[" & r_name & "] lookup", coef_names, ci_hi, phon_name)
             var pd_act_i = lookup_or_fail(tag & " pd[" & r_name & "] lookup", coef_names, pd_act, phon_name)
 
-            var scale_ref = s_exp
-
-            check_within(tag & " mean[" & r_name & "]", m_act, m_exp, scale_ref, tol["mean_rel"], tol["mean_abs"])
+            check_summary(tag & " mean[" & r_name & "]", m_act, m_exp, s_exp, "coef", r_name, "mean", tol)
             if s_act != null then
-                check_within(tag & " sd[" & r_name & "]", s_act, s_exp, scale_ref, tol["sd_rel"], tol["sd_abs"])
+                check_summary(tag & " sd[" & r_name & "]", s_act, s_exp, s_exp, "coef", r_name, "sd", tol)
             end
             if lo_act != null then
-                check_within(tag & " ci_lo[" & r_name & "]", lo_act, lo_exp, scale_ref, tol["ci_rel"], tol["ci_abs"])
+                check_summary(tag & " ci_lo[" & r_name & "]", lo_act, lo_exp, s_exp, "coef", r_name, "lo", tol)
             end
             if hi_act != null then
-                check_within(tag & " ci_hi[" & r_name & "]", hi_act, hi_exp, scale_ref, tol["ci_rel"], tol["ci_abs"])
+                check_summary(tag & " ci_hi[" & r_name & "]", hi_act, hi_exp, s_exp, "coef", r_name, "hi", tol)
             end
             if pd_act_i != null then
                 check_within(tag & " pd[" & r_name & "]", pd_act_i, pd_exp, 1.0, 0.0, tol["pd_abs"])
@@ -244,20 +334,15 @@ function bayes_check_fit(tag as String, model as Object, reference as Object, to
                 var lo_act = lookup_or_fail(tag & " hyper.lo[" & r_name & "] lookup", h_names_act, h_lo_act, phon_name)
                 var hi_act = lookup_or_fail(tag & " hyper.hi[" & r_name & "] lookup", h_names_act, h_hi_act, phon_name)
 
-                var scale_ref = s_exp
-                if scale_ref == null or scale_ref == 0 then
-                    scale_ref = m_exp
-                end
-
-                check_within(tag & " hyper.mean[" & r_name & "]", m_act, m_exp, scale_ref, hyper_tol(tol, r_name, "mean_rel"), hyper_tol(tol, r_name, "mean_abs"))
+                check_summary(tag & " hyper.mean[" & r_name & "]", m_act, m_exp, s_exp, "hyper", r_name, "mean", tol)
                 if s_act != null then
-                    check_within(tag & " hyper.sd[" & r_name & "]", s_act, s_exp, scale_ref, hyper_tol(tol, r_name, "sd_rel"), hyper_tol(tol, r_name, "sd_abs"))
+                    check_summary(tag & " hyper.sd[" & r_name & "]", s_act, s_exp, s_exp, "hyper", r_name, "sd", tol)
                 end
                 if lo_act != null and lo_exp != null then
-                    check_within(tag & " hyper.lo[" & r_name & "]", lo_act, lo_exp, scale_ref, hyper_tol(tol, r_name, "ci_rel"), hyper_tol(tol, r_name, "ci_abs"))
+                    check_summary(tag & " hyper.lo[" & r_name & "]", lo_act, lo_exp, s_exp, "hyper", r_name, "lo", tol)
                 end
                 if hi_act != null and hi_exp != null then
-                    check_within(tag & " hyper.hi[" & r_name & "]", hi_act, hi_exp, scale_ref, hyper_tol(tol, r_name, "ci_rel"), hyper_tol(tol, r_name, "ci_abs"))
+                    check_summary(tag & " hyper.hi[" & r_name & "]", hi_act, hi_exp, s_exp, "hyper", r_name, "hi", tol)
                 end
             end
         end

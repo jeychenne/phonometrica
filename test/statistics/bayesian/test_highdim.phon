@@ -16,17 +16,17 @@
 # (d = 6 Cholesky parameters of the 3 x 3 speaker covariance, 1 per
 # random intercept, 1 for the Gaussian residual SD.)
 #
-# Tolerance philosophy:
+# Tolerances:
 #   The quantity under test is the posterior SD of each hyperparameter,
 #   and the between-grid-point share of the fixed-effect posterior SD.
 #   A grid whose weights do not integrate the second moments of the
 #   hyperparameter posterior shrinks every hyperparameter SD by a
 #   common factor (0.71 for the December 2026 bug: corners dropped
-#   beyond d = 6 while the weights still assumed them). The suite-wide
-#   default hyper_sd tolerance (0.30 brms SDs, never below 0.30 in
-#   absolute terms) cannot see a 29% shrink, so the hyperparameter SD
-#   band is tightened here. The data are synthetic with well-identified
-#   variance components, which is what makes the tighter band tenable.
+#   beyond d = 6 while the weights still assumed them; the SDs were then at
+#   0.63 to 0.76 of brms' in the Gaussian models). default_tolerance()
+#   (lib/bayes_assert.phon) allows 15% on an SD, Monte Carlo error included,
+#   which detects such a shrink on any scale. One bound of G7 has a wider
+#   limit. The data are synthetic with well-identified variance components.
 # =====================================================================
 
 import stat_assert
@@ -41,28 +41,17 @@ var d = load(DATA)
 
 start_section("BAYESIAN HIGH-DIMENSIONAL HYPERPARAMETERS (d > 6)")
 
-# Gaussian models: SDs are on the Hz scale (all > 1), so the relative
-# band applies as a fraction of the brms posterior SD. With the correct
-# grid the hyperparameter SDs land at 0.89-1.02 of brms; with the
-# December 2026 bug they were at 0.63-0.76. The CI band is the one the
-# other suites use for random-slope models: the upper bound comes from a
-# lognormal back-transform, a little short of HMC's right tail (0.40 brms
-# SDs for sd(voweli|speaker) in G8).
-var tol_gauss = default_tolerance()
-tol_gauss["hyper_sd_rel"] = 0.20
-tol_gauss["hyper_ci_rel"] = 0.50
+var tol = default_tolerance()
 
-# Poisson model: SDs are on the log scale (all < 1), where
-# scale_tolerance() floors the reference scale at 1 and the relative
-# band becomes an absolute one. Hyperparameter posterior SDs are
-# 0.04-0.06 here, so the absolute band has to be a fraction of that
-# (largest gap with the correct grid: 0.005; smallest with the bug: 0.012).
-var tol_pois = default_tolerance()
-tol_pois["hyper_sd_rel"] = 0.009
-tol_pois["hyper_sd_abs"] = 0.009
+# Known gap (random slopes): the limit replaces the 0.10 posterior SD of
+# default_tolerance() for one bound. It is the coefficient needed on
+# 2026-12-23 plus 0.10, rounded up to a multiple of 0.05. The measured gap is
+# in posterior SDs of the reference.
+var tol_g7 = default_tolerance()
+tol_g7["hyper[sd(Intercept|speaker)]_hi_k"] = 0.40    # gap 0.418 SD (2026-12-23)
 
-bayes_fit_and_check("G7", "f1 ~ vowel + (1 + vowel | speaker)", d, "gaussian", refs["G7"], tol_gauss)
-bayes_fit_and_check("G8", "f1 ~ vowel + (1 + vowel | speaker) + (1 | word)", d, "gaussian", refs["G8"], tol_gauss)
-bayes_fit_and_check("P7", "count ~ vowel + (1 + vowel | speaker) + (1 | word)", d, "poisson", refs["P7"], tol_pois)
+bayes_fit_and_check("G7", "f1 ~ vowel + (1 + vowel | speaker)", d, "gaussian", refs["G7"], tol_g7)
+bayes_fit_and_check("G8", "f1 ~ vowel + (1 + vowel | speaker) + (1 | word)", d, "gaussian", refs["G8"], tol)
+bayes_fit_and_check("P7", "count ~ vowel + (1 + vowel | speaker) + (1 | word)", d, "poisson", refs["P7"], tol)
 
 end_section()

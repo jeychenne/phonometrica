@@ -39,7 +39,7 @@ start_section("BAYESIAN BLR (Ch3 INLA-reference)")
 # ── INLA-matched tolerance ────────────────────────────────────────
 # β posteriors tight (matched priors fully control the small-n shape);
 # hyper posteriors wider (Laplace-vs-Laplace grid integration noise).
-var tol_inla = default_tolerance()
+var tol_inla = wide_inla_tolerance()
 tol_inla["mean_rel"]       = 0.10
 tol_inla["sd_rel"]         = 0.15
 tol_inla["ci_rel"]         = 0.20

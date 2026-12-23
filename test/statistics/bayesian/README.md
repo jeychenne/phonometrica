@@ -64,9 +64,32 @@ identical.
 
 The draws of Stan are the reference, but each of their summaries has a
 Monte Carlo standard error, which is measured before a tolerance is set.
-The tolerances are stated in posterior standard deviations for means and
-as relative errors for standard deviations; some models have wider ones,
-with the reason given in the test.
+The comparisons with brms and Stan (`bayes_check_fit()`) use one rule for
+every model, in units of the posterior SD of the reference
+(`default_tolerance()` in `../lib/bayes_assert.phon`):
+
+| Summary | Allowed to the engine | Monte Carlo error of the reference |
+|---|---|---|
+| Mean | 0.10 SD | 0.07 SD |
+| SD | 0.10 SD (10%) | 0.05 SD |
+| Bounds of the 95% interval | 0.10 SD | 0.15 SD |
+
+The references do not store their Monte Carlo errors: the last column holds
+the medians of 4 Monte Carlo standard errors, measured with Stan on the same
+models. The comparison with Stan in `../export_r/` applies the same rule with
+the stored errors.
+
+A few hyperparameters lie outside this rule: ν, σ and the SDs of some random
+effects in three Student t models (`test_student`), and the SD of one random
+effect in two models of `test_real_schwa` and in one model of
+`test_negbin_owls` and of `test_highdim`. Each has a limit of its own for the summary concerned
+(`tol["hyper[<name>]_mean_k"]`), with the measured gap and its date, so that
+the gap cannot grow unnoticed. No model is widened as a whole.
+
+`test_gam` also checks every coefficient and hyperparameter with its own
+rule (`gam_tolerance()`). The tests of `inla/` keep a wider rule
+(`wide_inla_tolerance()`), since R-INLA is itself an approximation. The other
+tests state their tolerances where they apply them.
 
 ## Regenerating the references
 

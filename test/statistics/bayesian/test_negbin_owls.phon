@@ -17,19 +17,19 @@ var d = load(DATA)
 
 start_section("BAYESIAN NEGBIN (owls)")
 
-var tol_default = default_tolerance()
-var tol_slope = default_tolerance()
-tol_slope["mean_rel"]       = 0.30
-tol_slope["sd_rel"]         = 0.30
-tol_slope["ci_rel"]         = 0.50
-tol_slope["hyper_mean_rel"] = 0.40
-tol_slope["hyper_sd_rel"]   = 0.40
-tol_slope["hyper_ci_rel"]   = 0.50
+var tol = default_tolerance()
 
-bayes_fit_and_check("M1", "calls ~ food * sex", d, "negbin", refs["M1"], tol_default)
-bayes_fit_and_check("M2", "calls ~ food + sex + (1|nest)", d, "negbin", refs["M2"], tol_default)
-bayes_fit_and_check("M3", "calls ~ food + sex + (1+food|nest)", d, "negbin", refs["M3"], tol_slope)
-bayes_fit_and_check("M4", "calls ~ food + sex + arrival + (1|nest)", d, "negbin", refs["M4"], tol_default)
-bayes_fit_and_check("M5", "calls ~ food + sex + arrival + (1+food|nest)", d, "negbin", refs["M5"], tol_slope)
+# Known gap (random slopes): the limit replaces the 0.10 posterior SD of
+# default_tolerance() for one bound. It is the coefficient needed on
+# 2026-12-23 plus 0.10, rounded up to a multiple of 0.05. The measured gap is
+# in posterior SDs of the reference.
+var tol_m5 = default_tolerance()
+tol_m5["hyper[sd(foodSatiated|nest)]_hi_k"] = 0.35    # gap -0.359 SD (2026-12-23)
+
+bayes_fit_and_check("M1", "calls ~ food * sex", d, "negbin", refs["M1"], tol)
+bayes_fit_and_check("M2", "calls ~ food + sex + (1|nest)", d, "negbin", refs["M2"], tol)
+bayes_fit_and_check("M3", "calls ~ food + sex + (1+food|nest)", d, "negbin", refs["M3"], tol)
+bayes_fit_and_check("M4", "calls ~ food + sex + arrival + (1|nest)", d, "negbin", refs["M4"], tol)
+bayes_fit_and_check("M5", "calls ~ food + sex + arrival + (1+food|nest)", d, "negbin", refs["M5"], tol_m5)
 
 end_section()
