@@ -1,5 +1,8 @@
 # Phonometrica
 
+[![Statistics](https://github.com/jeychenne/phonometrica/actions/workflows/stats.yml/badge.svg?branch=main)](https://github.com/jeychenne/phonometrica/actions/workflows/stats.yml)
+[![Documentation](https://github.com/jeychenne/phonometrica/actions/workflows/docs.yml/badge.svg?branch=main)](https://github.com/jeychenne/phonometrica/actions/workflows/docs.yml)
+
 **An open platform for annotating and analyzing speech corpora.**
 
 Phonometrica offers a user-friendly interface to manage, annotate, analyze and query language corpora. It is particularly well suited for dealing with time-aligned data, and integrates corpus management, acoustic analysis, and statistical modeling into a single workflow.
