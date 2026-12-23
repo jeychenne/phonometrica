@@ -240,20 +240,24 @@ EXEMPT_SD <- list(bayes_negbin = "theta(NB)")
 #      Stan's. The group includes the upper bound of the residual SD in four Gaussian models with
 #      such terms (0.25 to 0.37), and single correlations of models with one slope
 #      (bayes_rs_binomial, bayes_refmix_negbin_M3, bayes_refmix_negbin_owls_M3).
-#  (c) Smooth terms: the upper bound of the SD of a smooth, a skewed posterior, is 0.37 below
-#      in bayes_gam_M_K (83 binary observations) and 0.49 below in bayes_gam_te_by. The cause is
-#      the integration rule over the hyperparameters, not their density (diagnosis of
-#      2026-12-23): of its 320 to 512 points, about 10 fall in the upper 2.5% of such an SD, and
-#      in bayes_gam_te_by (6 hyperparameters) the proposal holds 0.9% of its mass there. The same
-#      density integrated with 20,000 points gives Stan's quantiles. The gap depends on the seed
-#      of the rule: over 40 seeds, the upper bound of this SD of bayes_gam_te_by moves with an SD
-#      of 0.51 posterior SD, and that of bayes_gam_M_K with 0.15 (where about 0.1 stays
-#      unexplained). A change of the rule, of its seed or of its number of points can therefore
-#      move these two rows either way, and bring out rows for the SDs of other smooths. The
-#      manual states the limit (docs/statistics/bayesian.rst, "Upper bound of the standard
-#      deviation of a smooth"). The bounds of the coefficients of non-Gaussian models, those of
-#      the smooths included, come from the candidates of the importance sampling
-#      (hyper_integrate in regression.cpp), which have the skewness of the posterior; no
+#  (c) Smooth terms: no row. Until 2026-12-23 the upper bound of the SD of a smooth, a skewed
+#      posterior, was listed for bayes_gam_M_K (0.37 below, sd(s(StartVert))) and for bayes_gam_te_by
+#      (0.49 below, sd(te(duration*age:a))[age]): the sampling error of the integration rule over
+#      the hyperparameters, of whose 320 to 512 points about 10 fall in the upper 2.5% of such an
+#      SD. The rule now evaluates the density at eight times as many more points for the summaries
+#      of the hyperparameters (the second stage of hyper_integrate in regression.cpp), and both
+#      checks pass the rule: that of bayes_gam_te_by is 0.09 above the stored bound, for a
+#      tolerance of 0.48; that of bayes_gam_M_K is 0.32 below, for a tolerance of 0.34. The second
+#      one passes by little because the stored bound of 8,000 draws is itself 0.15 above that of
+#      100,000 draws of the same program (2.267 for 2.179; its MCSE is 0.06): Phonometrica is 0.17
+#      below the long run with the default seed. Against long runs of Stan over 40 seeds of the
+#      rule, the root mean square error of these two bounds is 0.07 (M_K) and 0.19 posterior SD
+#      (te_by; 0.15 and 0.52 before), and that of the upper bounds of the other smooth SDs of
+#      these exports and of bayes_gam_structures at most 0.15: a change of the rule or of its
+#      seed can still bring out a row for one of them (test_gam_tails.phon checks the same
+#      models against the long runs). The bounds of the coefficients of
+#      non-Gaussian models, those of the smooths included, come from the candidates of the
+#      importance sampling (hyper_integrate), which have the skewness of the posterior; no
 #      coefficient is listed.
 KNOWN_GAPS <- read.table(header = TRUE, sep = ";", strip.white = TRUE, quote = "", encoding = "UTF-8",
                          colClasses = c(rep("character", 4), "numeric"), text = "
@@ -321,9 +325,6 @@ KNOWN_GAPS <- read.table(header = TRUE, sep = ";", strip.white = TRUE, quote = "
     bayes_refmix_real_schwa_M3                  ; m1    ; cor(Intercept,task[informal]|subject)    ; 97.5%   ; 0.35
     bayes_refmix_real_schwa_M3                  ; m1    ; cor(Intercept,task[text]|subject)        ; 97.5%   ; 0.40
     bayes_refmix_real_schwa_M5                  ; m1    ; cor(Intercept,task[informal]|subject)    ; 97.5%   ; 0.50
-    # (c) smooth terms
-    bayes_gam_M_K                               ; m1    ; sd(s(StartVert))                         ; 97.5%   ; 0.25
-    bayes_gam_te_by                             ; m1    ; sd(te(duration*age:a))[age]              ; 97.5%   ; 0.25
 ")
 
 # Sampling iterations per chain of single exports, where the 2,000 of fit_bayes.R are too

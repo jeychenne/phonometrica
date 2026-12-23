@@ -59,6 +59,10 @@ import test_student_gam_nu
 # posterior (Stan-referenced), and their agreement with the table.
 import test_gam_predictions
 
+# Smooth standard deviations with long right tails (tensor products, several
+# smooths), against long runs of Stan: the second stage of the rule of GAMs.
+import test_gam_tails
+
 # Student-t GAMs in any unit of the response (fix batch 19, audit
 # A5a-F4): Stan reference in Hz, and every other unit against Hz.
 import test_student_gam_units

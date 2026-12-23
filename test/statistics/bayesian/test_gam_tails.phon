@@ -1,0 +1,77 @@
+# =====================================================================
+# test_gam_tails.phon — smooth standard deviations with long right tails
+# =====================================================================
+# The posterior of the standard deviation of a smooth has a long right tail,
+# in particular for the margins of a tensor product and in models with
+# several smooths. The values of the hyperparameters over which the
+# coefficients are averaged are too few for that tail, and a Bayesian GAM
+# with two or more hyperparameters evaluates their posterior density at
+# eight times as many values for the summaries of the hyperparameters (the
+# second stage of hyper_integrate, phon/analysis/regression.cpp).
+#
+# reference_gam_tails.json holds the hyperparameters of three such models
+# from long runs of Stan on the programs that Phonometrica exports
+# (gen_reference_gam_tails.R: 80,000 to 100,000 draws), with the Monte Carlo
+# errors of the four summaries:
+#   TE_BY       poisson    a tensor product for each of three vowels
+#                          (six hyperparameters)
+#   STRUCTURES  gaussian   two smooths and their tensor product interaction
+#                          (five hyperparameters)
+#   M_K         binomial   three smooths on 83 binary observations, where
+#                          the weights of the second stage carry the
+#                          importance-sampling correction of the first
+#
+# Tolerances: those of test_gam.phon for a hyperparameter (mean within 0.10
+# reference SD, SD within 10%, bounds within 0.10 SD), with 4 Monte Carlo
+# standard errors of the reference in place of the fixed allowance of that
+# file. Without the second stage, eight checks fail: the SD of two margins
+# (0.82 and 0.84 of Stan's) and the upper bound of six standard deviations
+# (0.19 to 0.46 posterior SD off).
+#
+# The results depend on the random numbers of the rule, which are fixed.
+# Over 40 other seeds (PHON_HYPER_SEED), the root mean square errors of the
+# upper bounds are 0.04 to 0.19 reference SD (0.19 for the second margin of
+# the first tensor product of TE_BY, 0.15 for the two margins of
+# STRUCTURES), and those of the SDs 1 to 5%: a change of the rule or of its
+# seed can move the bounds of these margins beyond their tolerance without
+# being a defect. Measure the spread over seeds before concluding.
+# =====================================================================
+
+import stat_assert
+import bayes_assert
+
+var refs = load_reference(resolve_sibling("reference_gam_tails.json"))["models"]
+var d_gt = load(resolve_data_path("gam_test.csv"))
+var d_k = load(resolve_data_path("kyphosis_brinla.csv"))
+
+function tail_case(tag as String, formula as String, data as Object, family as String)
+    var h = refs[tag]["hyper"]
+    var m = null
+    try
+        m = fit(formula, data, family, Prior())
+    catch e
+        record_fail(tag & ": fit() threw exception: " & e.message)
+        return
+    end
+    var names = h["names"]
+    check_int(tag & " number of hyperparameters", len(m.hyper_names), len(names))
+    for i = 1 to len(names) do
+        var name = names[i]
+        var j = find(m.hyper_names, name)
+        if j == 0 then
+            record_fail(tag & " hyper: '" & name & "' not found")
+        else
+            var s = h["post_sd"][i]
+            check(tag & " hyper mean[" & name & "]", m.hyper_posterior_mean[j], h["post_mean"][i], 0.0, 0.10 * s + 4 * h["mcse_mean"][i])
+            check(tag & " hyper sd[" & name & "]", m.hyper_posterior_sd[j], s, 0.0, 0.10 * s + 4 * h["mcse_sd"][i])
+            check(tag & " hyper lo[" & name & "]", m.hyper_ci_lower[j], h["ci_lower"][i], 0.0, 0.10 * s + 4 * h["mcse_lower"][i])
+            check(tag & " hyper hi[" & name & "]", m.hyper_ci_upper[j], h["ci_upper"][i], 0.0, 0.10 * s + 4 * h["mcse_upper"][i])
+        end
+    end
+end
+
+start_section("BAYESIAN GAM (long Stan runs, tails of the smooth SDs)")
+tail_case("TE_BY", "y_count ~ vowel + te(duration, age, by=vowel, k=4)", d_gt, "poisson")
+tail_case("STRUCTURES", "y_gauss ~ s(duration, k=8) + s(age, k=8) + ti(duration, age, k=4)", d_gt, "gaussian")
+tail_case("M_K", "Kyphosis ~ s(Age) + s(StartVert) + s(NumVert)", d_k, "binomial")
+end_section()

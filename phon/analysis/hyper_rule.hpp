@@ -342,6 +342,115 @@ inline double mvt_log_density(const Eigen::VectorXd &z, double df, double scale)
 	       - 0.5 * (df + d) * std::log1p(z.squaredNorm() / (df * scale * scale));
 }
 
+// A mixture of d-dimensional Student t kernels with a common scale matrix,
+// Σ_k c_k t_df(z; z_k, h² S): the proposal of the second stage of the rule of
+// Bayesian GAMs (hyper_integrate in regression.cpp), whose centers z_k are
+// the points of the first stage, c_k their weights and S their weighted
+// covariance. A density estimate of the posterior with heavier tails than
+// its own, in every direction: it has mass wherever a weighted point stands,
+// in the proportion of that weight, whatever the shape of the region.
+struct KernelMixture
+{
+	Eigen::MatrixXd centers;     // d × K, in the coordinates of the kernel: L⁻¹ z_k
+	std::vector<double> prob;    // c_k, summing to 1
+	Eigen::MatrixXd L, L_inv;    // h² S = L L'
+	int df = 5;
+	double norm = 0;             // the density of one kernel at its center
+
+	// Directions in which the weighted points have next to no spread (a few
+	// points carry all the weight) keep a kernel of this variance before the
+	// bandwidth, in the standardized coordinates of the rule, where the
+	// Gaussian approximation at the mode has variance 1.
+	static constexpr double MIN_VARIANCE = 0.01;
+
+	// False if fewer than two points have a weight or the covariance is not
+	// finite. Weights need not be normalized; those that are not positive are
+	// left out.
+	bool build(const std::vector<Eigen::VectorXd> &z, const std::vector<double> &w, double bandwidth, int df_)
+	{
+		const intptr_t n = (intptr_t) z.size();
+		if (n == 0) return false;
+		const intptr_t d = z[0].size();
+		double total = 0;
+		intptr_t K = 0;
+		for (intptr_t k = 0; k < n; k++) if (w[(size_t) k] > 0) { total += w[(size_t) k]; K++; }
+		if (K < 2 || !(total > 0) || !std::isfinite(total)) return false;
+		Eigen::VectorXd mean = Eigen::VectorXd::Zero(d);
+		for (intptr_t k = 0; k < n; k++) if (w[(size_t) k] > 0) mean += (w[(size_t) k] / total) * z[(size_t) k];
+		Eigen::MatrixXd S = Eigen::MatrixXd::Zero(d, d);
+		for (intptr_t k = 0; k < n; k++)
+		{
+			if (!(w[(size_t) k] > 0)) continue;
+			const Eigen::VectorXd e = z[(size_t) k] - mean;
+			S += (w[(size_t) k] / total) * e * e.transpose();
+		}
+		if (!S.allFinite()) return false;
+		Eigen::SelfAdjointEigenSolver<Eigen::MatrixXd> es(0.5 * (S + S.transpose()));
+		if (es.info() != Eigen::Success) return false;
+		const Eigen::VectorXd sd = (es.eigenvalues().cwiseMax(MIN_VARIANCE).cwiseSqrt() * bandwidth).eval();
+		L = es.eigenvectors() * sd.asDiagonal();
+		L_inv = sd.cwiseInverse().asDiagonal() * es.eigenvectors().transpose();
+		df = df_;
+		const double dd = (double) d, nu = (double) df;
+		norm = std::exp(log_gamma(0.5 * (nu + dd)) - log_gamma(0.5 * nu) - 0.5 * dd * std::log(nu * M_PI) - sd.array().log().sum());
+		centers.resize(d, K);
+		prob.clear();
+		prob.reserve((size_t) K);
+		for (intptr_t k = 0, c = 0; k < n; k++)
+		{
+			if (!(w[(size_t) k] > 0)) continue;
+			centers.col(c++) = L_inv * z[(size_t) k];
+			prob.push_back(w[(size_t) k] / total);
+		}
+		return std::isfinite(norm) && norm > 0;
+	}
+
+	// The density at z. A kernel is norm · (1 + r²/df)^(−(df + d)/2): the
+	// power is taken from one square root, by multiplications (df is whole),
+	// since this is evaluated for every pair of a point and a center.
+	double density(const Eigen::VectorXd &z) const
+	{
+		const Eigen::VectorXd a = L_inv * z;
+		const intptr_t K = centers.cols();
+		const int twice = df + (int) centers.rows();   // twice the exponent
+		const double inv_df = 1.0 / (double) df;
+		double sum = 0;
+		for (intptr_t k = 0; k < K; k++)
+		{
+			const double s = 1.0 / std::sqrt(1.0 + (centers.col(k) - a).squaredNorm() * inv_df);
+			double v = 1.0, b = s;
+			for (int e = twice; e > 0; e >>= 1, b *= b) if (e & 1) v *= b;
+			sum += prob[(size_t) k] * v;
+		}
+		return norm * sum;
+	}
+
+	// M points: the centers by systematic sampling on their probabilities (one
+	// uniform number, so that a center of probability c has ⌊Mc⌋ or ⌈Mc⌉
+	// points), the deviates of the t from `normal` (a normal vector over the
+	// root of a chi-square with df degrees of freedom over df).
+	std::vector<Eigen::VectorXd> draw(intptr_t M, NormalStream &normal) const
+	{
+		const intptr_t d = centers.rows(), K = centers.cols();
+		std::vector<Eigen::VectorXd> out;
+		out.reserve((size_t) M);
+		const double u0 = ((double) normal.rng() + 0.5) / 4294967296.0;
+		double acc = prob[0];
+		intptr_t k = 0;
+		Eigen::VectorXd g(d);
+		for (intptr_t i = 0; i < M; i++)
+		{
+			const double u = ((double) i + u0) / (double) M;
+			while (acc < u && k < K - 1) acc += prob[(size_t) ++k];
+			for (intptr_t c = 0; c < d; c++) g[c] = normal();
+			double chi2 = 0;
+			for (int c = 0; c < df; c++) { const double e = normal(); chi2 += e * e; }
+			out.push_back(L * (centers.col(k) + g / std::sqrt(chi2 / (double) df)));
+		}
+		return out;
+	}
+};
+
 } // namespace phonometrica::stats
 
 #endif // PHONOMETRICA_HYPER_RULE_HPP

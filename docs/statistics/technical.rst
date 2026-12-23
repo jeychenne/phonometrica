@@ -245,10 +245,21 @@ The values used in the third step depend on the number :math:`d` of hyperparamet
 
 Since the random numbers have a fixed seed, the results are reproducible. With three or more hyperparameters, however, they contain a
 sampling error: a few percent for the standard deviations of the coefficients, and a few tenths of a posterior standard deviation for the
-limits of the intervals of the hyperparameters. The error is largest in the right tail of the standard deviation of a smooth, where few
-points fall: its upper bound can be off by half a posterior standard deviation (see :ref:`bayesian-smooth-sd-limit`). The number of points
-and the effective sample size are displayed below the hyperparameters. A warning is displayed if the latter is below 15% of the number
-of points.
+limits of the intervals of the hyperparameters. The number of points and the effective sample size are displayed below the
+hyperparameters. A warning is displayed if the latter is below 15% of the number of points.
+
+**Generalized additive models** have a rule of their own, since the conditional distribution of the coefficients of a smooth changes
+considerably over the posterior of its standard deviation. The coefficients are averaged over :math:`128 + 64\,d` values of the
+hyperparameters (at most 512), drawn as a Latin hypercube from the densities along each axis and weighted by the ratio of the posterior
+density to the product of these densities. With two or more hyperparameters, the posterior density alone is then evaluated at eight
+times as many values: half of them are drawn in the same way, and the other half from Student *t* distributions with 5 degrees of
+freedom centered on the first values, in proportion to their weights. This second half covers the regions in which the densities along
+the axes have too little mass, such as the right tail of the standard deviation of a smooth (see :ref:`bayesian-smooth-sd-limit`). All
+the values are weighted against the distributions from which they were drawn (multiple importance sampling; Veach & Guibas, 1995), and
+the means, the standard deviations and the intervals of the hyperparameters are calculated from them. In a non-Gaussian model, the
+correction described :ref:`below <technical-gam-importance>` is known for the first values only: it is extended to the others as a
+quadratic function of the logarithms of the hyperparameters. The number of points displayed below the hyperparameters is that of the
+first set.
 
 For a random term with numeric slopes and default priors, the posterior mode and the points are determined for the covariance of the
 random effects at the means of the predictors, on which these priors are placed. Each point is then converted to the scale of the

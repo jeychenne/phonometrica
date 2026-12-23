@@ -104,6 +104,8 @@ References
   *Biometrics*, 50(4), 1171–1177.
 - Tierney, L. & Kadane, J.B. (1986). Accurate approximations for posterior moments and
   marginal densities. *Journal of the American Statistical Association*, 81(393), 82–86.
+- Veach, E. & Guibas, L.J. (1995). Optimally combining sampling techniques for Monte Carlo rendering.
+  In *Proceedings of SIGGRAPH 95* (pp. 419–428). ACM.
 - Vehtari, A., Mononen, T., Tolvanen, V., Sivula, T. & Winther, O. (2016). Bayesian leave-one-out cross-validation
   approximations for Gaussian latent variable models. *Journal of Machine Learning Research*, 17(103), 1–38.
 - Vehtari, A., Gelman, A. & Gabry, J. (2017). Practical Bayesian model evaluation using

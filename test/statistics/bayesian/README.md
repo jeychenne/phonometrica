@@ -16,7 +16,7 @@ bayesian/
 
 - **brms (Stan)**, with the priors of the fit: one test per family
   (`test_gaussian`, `test_binomial`, `test_poisson`, `test_negbin`,
-  `test_beta`, `test_student`), GAMs (`test_gam`, `test_gam_predictions`,
+  `test_beta`, `test_student`), GAMs (`test_gam`, `test_gam_predictions`, `test_gam_tails`,
   `test_student_gam_nu`, `test_gam_correction`),
   real data (`test_real_schwa`, `test_negbin_owls`), models with many
   hyperparameters (`test_highdim`), conditional posteriors

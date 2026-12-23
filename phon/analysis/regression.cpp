@@ -100,6 +100,7 @@
 #include <phon/analysis/regression.hpp>
 #include <phon/analysis/mixed_model.hpp>
 #include <phon/analysis/hyper_rule.hpp>
+#include <phon/analysis/parallel.hpp>
 #include <phon/analysis/emmeans.hpp>
 #include <phon/analysis/statistics.hpp>
 #include <phon/analysis/waic.hpp>
@@ -2543,7 +2544,11 @@ struct HyperPoint
 	Eigen::VectorXd mean() const { return shift.size() == beta.size() ? Eigen::VectorXd(beta + shift) : beta; }
 };
 
-// Evaluates one value of φ; without `fit`, only nlp is filled.
+// Evaluates one value of φ; without `fit`, only nlp is filled. Calls
+// without `fit` may be made from several threads at once (the second stage
+// of hyper_integrate, on the threads of for_each_index): they must read what
+// they share and write nothing of it, so that a value does not depend on
+// what is evaluated beside it.
 using HyperEval = std::function<HyperPoint(const Eigen::VectorXd &phi, bool fit)>;
 
 // Log prior density of the coefficients β given the hyperparameters φ, up to
@@ -2854,7 +2859,8 @@ static void hyper_integrate(Model &model, const HyperEval &eval, const HyperMode
                             const std::vector<HyperCoord> &coords, intptr_t n_parametric,
                             const Eigen::Ref<const Eigen::MatrixXd> &X, const Eigen::Ref<const Eigen::VectorXd> &y,
                             const Array<double> &offset, const PriorSpec &priors,
-                            const std::vector<SmoothColumnRange> &ranges, const HyperBetaPrior &beta_prior = nullptr)
+                            const std::vector<SmoothColumnRange> &ranges, int density_threads,
+                            const HyperBetaPrior &beta_prior = nullptr)
 {
 	using namespace Eigen;
 	const intptr_t d = mode.phi.size(), n = X.rows(), p = X.cols();
@@ -2904,36 +2910,50 @@ static void hyper_integrate(Model &model, const HyperEval &eval, const HyperMode
 	// posterior SDs of σ and ν from 0.86-1.08 and 0.93-1.05 of Stan's to
 	// 0.91-1.03 and 0.93-1.01.
 	if (cut) N = std::min<intptr_t>(2 * N, 1024);
-	const intptr_t n_t = cut ? (intptr_t) std::llround(T_SHARE * (double) N) : 0;
-	std::vector<VectorXd> zs = axis_latin_hypercube(axes, N - n_t, gam_rule_seed());
-	if (n_t > 0)
-	{
-		NormalStream normal(gam_rule_seed() + 2u);
-		for (intptr_t k = 0; k < n_t; k++)
+	// `count` points of the rule: a Latin hypercube on the axis densities and,
+	// with an axis cut, the share of the t component.
+	auto draw_rule = [&](intptr_t count, unsigned int seed_axes, unsigned int seed_t) {
+		const intptr_t from_t = cut ? (intptr_t) std::llround(T_SHARE * (double) count) : 0;
+		std::vector<VectorXd> out = axis_latin_hypercube(axes, count - from_t, seed_axes);
+		if (from_t > 0)
 		{
-			VectorXd g(d);
-			for (intptr_t c = 0; c < d; c++) g[c] = normal();
-			double chi2 = 0;
-			for (int c = 0; c < (int) T_DF; c++) { const double e = normal(); chi2 += e * e; }
-			zs.push_back(g * (T_SCALE / std::sqrt(chi2 / T_DF)));
+			NormalStream normal(seed_t);
+			for (intptr_t k = 0; k < from_t; k++)
+			{
+				VectorXd g(d);
+				for (intptr_t c = 0; c < d; c++) g[c] = normal();
+				double chi2 = 0;
+				for (int c = 0; c < (int) T_DF; c++) { const double e = normal(); chi2 += e * e; }
+				out.push_back(g * (T_SCALE / std::sqrt(chi2 / T_DF)));
+			}
 		}
-	}
+		return out;
+	};
+	const intptr_t n_t = cut ? (intptr_t) std::llround(T_SHARE * (double) N) : 0;
+	std::vector<VectorXd> zs = draw_rule(N, gam_rule_seed(), gam_rule_seed() + 2u);
 
+	// The density of the proposal at z.
+	auto proposal = [&](const VectorXd &z) {
+		double q = 1.0;
+		for (intptr_t j = 0; j < d; j++) q *= axes[j].density(z[j]);
+		if (n_t > 0) q = (1.0 - T_SHARE) * q + T_SHARE * std::exp(mvt_log_density(z, T_DF, T_SCALE));
+		return q;
+	};
 	std::vector<HyperPoint> pts((size_t) N);
 	std::vector<VectorXd> phis((size_t) N);
 	std::vector<double> log_w((size_t) N, -std::numeric_limits<double>::infinity());
+	std::vector<double> log_q((size_t) N, 0.0);
 	double max_log_w = -std::numeric_limits<double>::infinity();
 	for (intptr_t k = 0; k < N; k++)
 	{
 		phis[k] = mode.phi + mode.T * zs[k];
 		pts[k] = eval(phis[k], true);
-		double q = 1.0;
-		for (intptr_t j = 0; j < d; j++) q *= axes[j].density(zs[k][j]);
-		if (n_t > 0) q = (1.0 - T_SHARE) * q + T_SHARE * std::exp(mvt_log_density(zs[k], T_DF, T_SCALE));
+		const double q = proposal(zs[k]);
 		const bool valid = pts[k].valid(p) && q > 0;
 		pts[k].pack();
 		if (!valid) continue;
-		log_w[k] = -(pts[k].nlp - mode.nlp) - std::log(q);
+		log_q[k] = std::log(q);
+		log_w[k] = -(pts[k].nlp - mode.nlp) - log_q[k];
 		max_log_w = std::max(max_log_w, log_w[k]);
 	}
 	if (!std::isfinite(max_log_w))
@@ -2952,6 +2972,218 @@ static void hyper_integrate(Model &model, const HyperEval &eval, const HyperMode
 	for (auto &v : w) v /= sum_w;
 	for (intptr_t k = 0; k < N; k++)
 		if (w[k] <= 0) pts[k].drop_covariance();
+
+	// ── Second stage: a denser sample of the hyperparameters ─────
+	//
+	// The N points are enough for the coefficients and too few for the
+	// marginal posteriors of the hyperparameters. The standard deviation of a
+	// smooth has a long right tail, about ten points fall in its upper 2.5 %,
+	// and the product of the axis densities can hold less mass there than the
+	// posterior (0.9 % for a tensor product among six hyperparameters), so
+	// that these few points also have the largest weights. Against long runs
+	// of Stan (80,000 to 100,000 draws) over 40 seeds of the rule, the upper
+	// bound of such a standard deviation was off by 0.3 to 0.5 of a posterior
+	// SD (root mean square; up to +1.9), and its posterior SD by 7 to 14 %
+	// (finding D4 of the validation plan, 2026-12-23).
+	//
+	// The remedy is a second set of 8N values of φ at which the density alone
+	// is evaluated: no covariance matrix, no moments of the linear predictor,
+	// nothing stored but the value. It has two halves:
+	//   A. 4N more points of the rule itself (another Latin hypercube on the
+	//      axis densities, with the share of the t component if an axis is
+	//      cut): where the proposal q₁ of the rule is close to the posterior,
+	//      nothing does better than more of it;
+	//   B. 4N points from a mixture q₂ of Student t kernels (KernelMixture,
+	//      hyper_rule.hpp) with 5 degrees of freedom, centered on the points
+	//      of the first set in proportion to their weights, whose scale
+	//      matrix is the weighted covariance of these points: a copy of the
+	//      posterior found so far with heavier tails in every direction,
+	//      whatever its shape, for the regions where q₁ has too little mass.
+	//
+	// Weights. The points of the rule (the first set and A, N_A = 5N in all)
+	// and those of the kernels (N_B = 4N) are combined by multiple importance
+	// sampling (Veach & Guibas 1995): with p the posterior density, a point
+	// of the rule has the weight α p / (N_A q₁) and a point of the kernels
+	// (1 − α) p / (N_B q₂), which is unbiased for any function α of φ with
+	// values in [0, 1]. Here
+	//   α = c N_A q₁ / (c N_A q₁ + h N_B q₂),
+	//   h = min(1, (r / κ)²),   r = p / (Z q₁),
+	// Z being the mean of p / q₁ over the first set, so that r is 1 where the
+	// rule samples the posterior in its right proportion. c = h = 1 is the
+	// balance heuristic, the best choice for independent points (the rule of
+	// mixed models uses it for its integral, inla_hyper_rule). It is not the
+	// best one here, for two reasons. The points of the rule are a Latin
+	// hypercube, worth more than their number: they count c = RULE_COUNT = 4
+	// times. And the kernels are wider than the posterior, so that the
+	// balance heuristic hands them the tails even where q₁ is exact there,
+	// and replaces a stratified sample of an easy posterior with a noisier
+	// one: h takes their share away where r is below κ = RULE_RATIO = 2, and
+	// leaves it where the rule has less than half the mass it should have,
+	// or none (q₁ = 0: h = 1).
+	//
+	// Measures, against Stan over 40 seeds (root mean square error of the
+	// upper bounds of the smooth SDs, in posterior SDs, then of the ratio of
+	// their posterior SDs to Stan's; mean over the smooths of the model). The
+	// models: a tensor product (Gaussian, d = 3); two smooths and their
+	// tensor product interaction (Gaussian, d = 5); three tensor products by
+	// the levels of a factor (Poisson, d = 6); M_K of test_gam.phon (binomial,
+	// d = 3):
+	//                   first set     8N kernels    4N + 4N       4N + 4N
+	//                                 c = 4         c = 4         c = 4, κ = 2
+	//   te, d = 3       0.145 0.022   0.081 0.019   0.069 0.015   0.069 0.014
+	//   ti, d = 5       0.282 0.082   0.118 0.026   0.099 0.024   0.103 0.026
+	//   te by, d = 6    0.257 0.069   0.111 0.033   0.092 0.031   0.089 0.031
+	//   M_K             0.161 0.032   0.107 0.022   0.077 0.018   0.075 0.018
+	// The worst smooth SD of the four models (the second margin of the first
+	// tensor product of the third), with the first set and with the last
+	// design: upper bound 0.52 and 0.19 (largest error over the seeds +1.9
+	// and -0.4; mean error -0.11 and -0.12), SD ratio 0.14 and 0.05.
+	// Easy cases, where the first set is nearly exact: five single smooths of
+	// three models of test_gam.phon with two to four hyperparameters (M_RE,
+	// M_BY, M_POIS), 30 seeds. Spread over the seeds of the upper bound of
+	// their SDs, in posterior SDs: 0.007 to 0.017 with the first set, 0.07
+	// to 0.09 with 8N kernels, 0.04 to 0.05 with 4N + 4N, 0.011 to 0.029 with
+	// κ = 2; their errors against the reference (0.02 to 0.10, most of it
+	// the Monte Carlo error of the reference) change by 0.01 at most.
+	//
+	// Other choices, measured on an independent evaluation of the same
+	// densities (200 seeds on the second model, 80 on the third; errors of
+	// the upper bounds as above). Number of kernel points alone, with c = 1:
+	// 0.34 without, 0.16 with 3N, 0.12 with 8N, 0.09 with 16N on the second
+	// model; 0.39, 0.16 (3N) and 0.11 (8N) on the third. Bandwidths of 0.7
+	// and 1 times the covariance and 3, 5 or 10 degrees of freedom give the
+	// same errors within their noise; a bandwidth of 0.5 or 1.3 is worse by a
+	// tenth to a fifth. c = 2 and 4 give the same upper bounds and c = 8 or
+	// 16 worse ones (0.14 and 0.16 for 0.12), while the mean of a
+	// well-behaved hyperparameter (the residual SD) gains from c = 1 to 4
+	// (0.018 to 0.014 posterior SD). κ = 1.5 and 2 give the same errors as no
+	// h on these two models, κ = 3 errors larger by a tenth. Tried and
+	// rejected: centers chosen in proportion to their share of the posterior
+	// variances, or taken more often from the upper tenth of each marginal
+	// (no gain); two rounds of kernels, the second around the points of the
+	// first (worse); kernels on the scale of the standard deviations or of
+	// their square or cube roots instead of their logarithms (worse by a
+	// factor of 1.5 to 3, and unstable); α a function of r alone (the same
+	// upper bounds, SDs worse by a tenth); the 8N points all from the rule
+	// (0.14 for 0.10 on the second model, and single seeds far off on the
+	// third, where a few points keep large weights).
+	//
+	// Uses. The summaries of the hyperparameters come from the 9N points.
+	// The mixture of the coefficients keeps the N points of the first set
+	// and their weights, and with it WAIC, LOO, the posterior predictive
+	// check and the posterior that is stored: a point of the second set has
+	// no conditional posterior, and the coefficients do not need it. On the
+	// second model (24 coefficients, 100 seeds, against 58,000 points): the
+	// means of the coefficients are within 0.017 posterior SD and their SDs
+	// within 1.0 % with the first set alone (root mean square; 2.1 % for the
+	// worst coefficient); giving each component the weight of the points of
+	// both sets nearest to it does not improve the means (0.014) and biases
+	// the SDs (-0.8 % on average, -5 % at worst). The integral of the log
+	// marginal likelihood also keeps the first set: where q₁ is close to the
+	// posterior its ratios are nearly constant, and those of a set with
+	// kernel points vary more (with 8N kernel points and c = 1, standard
+	// errors of 0.014 to 0.016 against 0.001 to 0.004 on seven GAMs of the
+	// test suite, the values differing by 0.002 to 0.018).
+	//
+	// A point beyond 15 in a standardized coordinate is not evaluated and
+	// counts as zero, as in the rule of mixed models: the tails of the t reach
+	// values of φ where the density is not computed reliably (an independent
+	// evaluation of the Gaussian density returned e^126 at a standard
+	// deviation of 1e-7, once in 1.4 million points, and that one point took
+	// all the weight), and the first set, whose axis tables stop at 15, would
+	// have reported mass there.
+	//
+	// Cost. A density is a QR factorization of the stacked design for the
+	// Gaussian family (50 to 90 microseconds for 20 to 30 coefficients) and
+	// a P-IRLS fit without its covariance for the others (3 ms for 840 rows
+	// and 48 coefficients, nearly the cost of a point of the first set). The
+	// evaluations do not depend on one another and run on the threads of
+	// for_each_index (parallel.hpp): every one starts from the same fit and
+	// writes its own value, so that the results are the same to the last bit
+	// whatever the number of threads. With one hyperparameter the first set
+	// is a stratified sample of the tabulated posterior itself, and there is
+	// no second stage.
+	constexpr intptr_t MORE_RULE_POINTS = 4, KERNEL_POINTS = 4;   // times N
+	constexpr int KERNEL_DF = 5;
+	constexpr double KERNEL_BANDWIDTH = 1.0, Z_MAX = 15.0, RULE_COUNT = 4.0, RULE_RATIO = 2.0;
+	struct DenseSample
+	{
+		std::vector<VectorXd> phi, z;   // the points of both stages that count
+		std::vector<double> w;          // their normalized weights
+		intptr_t drawn = 0, evaluated = 0;
+		double ess = 0;                 // effective sample size of the weights
+		bool empty() const { return w.empty(); }
+	} dense;
+	if (d >= 2)
+	{
+		KernelMixture kernels;
+		const intptr_t MA = MORE_RULE_POINTS * N, MB = KERNEL_POINTS * N, M = MA + MB;
+		if (kernels.build(zs, w, KERNEL_BANDWIDTH, KERNEL_DF))
+		{
+			// Seeds after those of the candidates (+1) and of the t component
+			// of the first set (+2): the kernels (+3), then the points of the
+			// rule (+4, and +5 for their share of the t component).
+			std::vector<VectorXd> z2 = draw_rule(MA, gam_rule_seed() + 4u, gam_rule_seed() + 5u);
+			{
+				NormalStream normal(gam_rule_seed() + 3u);
+				std::vector<VectorXd> zk = kernels.draw(MB, normal);
+				z2.insert(z2.end(), zk.begin(), zk.end());
+			}
+			// Up to a constant, a point of the rule has the weight
+			// c p / (a1 q₁ + a2 h q₂) and a point of the kernels
+			// h p / (a1 q₁ + a2 h q₂), with a1 = c N_A and a2 = N_B.
+			const double a1 = RULE_COUNT * (double) (N + MA), a2 = (double) MB, log_count = std::log(RULE_COUNT);
+			const double none = -std::numeric_limits<double>::infinity();
+			// h at a point whose log density (relative to the mode) is lf and
+			// where the proposal of the rule is q1.
+			const double log_z = phi_integral.log_mean;
+			auto share = [&](double lf, double q1) {
+				if (!(q1 > 0)) return 1.0;
+				const double r = std::exp(lf - std::log(q1) - log_z) / RULE_RATIO;
+				return std::min(1.0, r * r);
+			};
+			std::vector<double> log_r((size_t) (N + M), none);
+			std::vector<char> tried((size_t) M, 0);
+			for_each_index(density_threads, N + M, [&](intptr_t i) {
+				if (i < N)
+				{
+					const size_t k = (size_t) i;
+					if (std::isfinite(log_w[k]))
+						log_r[k] = log_count + log_w[k] + log_q[k]
+						           - std::log(a1 * std::exp(log_q[k]) + a2 * kernels.density(zs[k]) * share(log_w[k] + log_q[k], std::exp(log_q[k])));
+					return;
+				}
+				const VectorXd &z = z2[(size_t) (i - N)];
+				if (!(z.cwiseAbs().maxCoeff() <= Z_MAX)) return;
+				tried[(size_t) (i - N)] = 1;
+				const double nlp = eval(mode.phi + mode.T * z, false).nlp;
+				if (std::isfinite(nlp))
+				{
+					const double lf = -(nlp - mode.nlp), q1 = proposal(z), h = share(lf, q1);
+					log_r[(size_t) i] = (i - N < MA ? log_count : std::log(h)) + lf - std::log(a1 * q1 + a2 * kernels.density(z) * h);
+				}
+			});
+			double top = none, total = 0, squares = 0;
+			for (intptr_t i = 0; i < N + M; i++)
+			{
+				if (i >= N) dense.evaluated += tried[(size_t) (i - N)];
+				if (!std::isfinite(log_r[(size_t) i])) continue;
+				dense.z.push_back(i < N ? zs[(size_t) i] : z2[(size_t) (i - N)]);
+				dense.phi.push_back(mode.phi + mode.T * dense.z.back());
+				dense.w.push_back(log_r[(size_t) i]);
+				top = std::max(top, log_r[(size_t) i]);
+			}
+			dense.drawn = M;
+			for (auto &v : dense.w) total += v = std::exp(v - top);
+			if (total > 0 && std::isfinite(total))
+			{
+				for (auto &v : dense.w) { v /= total; squares += v * v; }
+				dense.ess = 1.0 / squares;
+			}
+			else
+				dense = DenseSample();
+		}
+	}
 
 	// ── Mixture posterior of β ───────────────────────────────────
 	//   E[β] = Σ_k w_k β_k,   Var[β] = Σ_k w_k [Σ_k + (β_k − E[β])(β_k − E[β])']
@@ -3043,6 +3275,8 @@ static void hyper_integrate(Model &model, const HyperEval &eval, const HyperMode
 	// (rounding noise in the weights of counts near 1e14 gives 1 or 2) and the
 	// correction is dropped altogether. The Pareto k of the weights is not
 	// the criterion: it is 0.7 to 0.9 for models whose correction is accurate.
+	const std::vector<double> w_rule = w;   // the weights of the rule itself
+	bool reweighted = false;                // the components took the weights of their candidates (see below)
 	VectorXd post_mean = mix_mean;
 	MatrixXd post_var = mix_var;
 	MatrixXd cand_beta;                  // T × p
@@ -3183,6 +3417,7 @@ static void hyper_integrate(Model &model, const HyperEval &eval, const HyperMode
 				}
 				cand_base /= cand_base.sum();
 				w = share;
+				reweighted = true;
 				mix_mean.setZero();
 				for (intptr_t k = 0; k < N; k++) if (w[(size_t) k] > 0) mix_mean += w[(size_t) k] * means[(size_t) k];
 				mix_var.setZero();
@@ -3282,6 +3517,38 @@ static void hyper_integrate(Model &model, const HyperEval &eval, const HyperMode
 	//
 	// From the weighted sample: mean and SD of the hyperparameter itself
 	// (not of its logarithm), and an equal-tailed 95% interval.
+	//
+	// With a second stage, from the points of both. In a non-Gaussian model
+	// these have the weights of the Laplace approximation of p(y | φ), and
+	// only the N components have candidates to correct theirs. The correction
+	// ρ_k = w_hyper_k / w_k is the ratio of the exact p(y | φ_k) to its Laplace
+	// approximation, up to a constant: a smooth function of φ, known at each
+	// component with the noise of its own candidates. On M_K (83 binary
+	// observations, three smooths, 103,562 candidates) log ρ_k has a weighted
+	// SD of 0.16, of which a quadratic function of the standardized
+	// coordinates z of φ, without cross terms, leaves 0.10, the noise of the
+	// components (a linear one leaves 0.11 and a bias). That function,
+	// fitted by least squares with the weights of the components (the number
+	// of candidates of a component, hence the precision of its ratio, is
+	// proportional to its weight) and evaluated at each point of both sets,
+	// multiplies their weights; it is kept within the range of its values at
+	// the components, so that it is not extrapolated to the far points of the
+	// second set. Against 100,000 draws of Stan on M_K, over 40 seeds (root
+	// mean square errors of the three smooth SDs: mean in posterior SDs, SD
+	// ratio, upper bound in posterior SDs; then the mean error of the mean).
+	// The form of the correction was chosen with a second set of kernel
+	// points alone and the balance heuristic:
+	//   first set, corrected weights (before)       0.017  0.032  0.161  -0.009
+	//   3N kernel points, no correction             0.078  0.053  0.237  -0.075
+	//   3N, summaries scaled by the ratio of the
+	//     first set's with and without it           0.025  0.032  0.180  -0.005
+	//   3N, linear function                         0.032  0.032  0.157  -0.024
+	//   3N, quadratic function                      0.024  0.027  0.142  -0.006
+	//   8N, quadratic function                      0.020  0.023  0.110  -0.006
+	//   the second set as it is, quadratic function 0.013  0.018  0.075  -0.009
+	// A model whose components took the weights of their candidates ("A
+	// mixture that is no reference"), or whose function cannot be fitted,
+	// keeps the summaries of the first set with the corrected weights.
 	double sum_w2 = 0;
 	for (double v : w) sum_w2 += v * v;
 	const double ess = 1.0 / sum_w2;
@@ -3290,25 +3557,85 @@ static void hyper_integrate(Model &model, const HyperEval &eval, const HyperMode
 	model.hyper_posterior_sd = Array<double>(d, 0.0);
 	model.hyper_ci_lower = Array<double>(d, 0.0);
 	model.hyper_ci_upper = Array<double>(d, 0.0);
-	for (intptr_t c = 0; c < d; c++)
-	{
+	struct HyperSummary { double mean, sd, lower, upper; };
+	auto summary = [&](const std::vector<VectorXd> &at, const std::vector<double> &weight, intptr_t c) {
 		const HyperCoord &hc = coords[(size_t) c];
 		std::vector<std::pair<double, double>> xs;
 		double m1 = 0, m2 = 0;
-		for (intptr_t k = 0; k < N; k++)
+		for (size_t k = 0; k < at.size(); k++)
 		{
-			if (w_hyper[k] <= 0) continue;
-			double v = std::clamp(std::exp(phis[k][c]), hc.lower, hc.upper);
-			xs.emplace_back(v, w_hyper[k]);
-			m1 += w_hyper[k] * v;
-			m2 += w_hyper[k] * v * v;
+			if (weight[k] <= 0) continue;
+			double v = std::clamp(std::exp(at[k][c]), hc.lower, hc.upper);
+			xs.emplace_back(v, weight[k]);
+			m1 += weight[k] * v;
+			m2 += weight[k] * v * v;
 		}
 		std::sort(xs.begin(), xs.end());
-		model.hyper_names[c] = hc.name;
-		model.hyper_posterior_mean[c] = m1;
-		model.hyper_posterior_sd[c] = std::sqrt(std::max(m2 - m1 * m1, 0.0));
-		model.hyper_ci_lower[c] = weighted_log_quantile(xs, 0.025);
-		model.hyper_ci_upper[c] = weighted_log_quantile(xs, 0.975);
+		return HyperSummary{m1, std::sqrt(std::max(m2 - m1 * m1, 0.0)), weighted_log_quantile(xs, 0.025),
+		                    weighted_log_quantile(xs, 0.975)};
+	};
+	const bool corrected = cand_w.size() > 0 && cand_ess >= RELIABLE_DRAWS_ESS;
+	bool use_dense = !dense.empty() && !reweighted;
+	double tilt_residual = 0;
+	VectorXd tilt;   // coefficients of 1, z_1..z_d, z_1²..z_d²
+	if (use_dense && corrected)
+	{
+		const intptr_t cols = 1 + 2 * d;
+		auto row = [&](const VectorXd &z) {
+			VectorXd a(cols);
+			a[0] = 1.0;
+			a.segment(1, d) = z;
+			a.segment(1 + d, d) = z.cwiseAbs2();
+			return a;
+		};
+		std::vector<intptr_t> use;
+		for (intptr_t k = 0; k < N; k++) if (w_rule[(size_t) k] > 0 && w_hyper[(size_t) k] > 0) use.push_back(k);
+		const intptr_t rows = (intptr_t) use.size();
+		use_dense = false;
+		if (rows >= 4 * cols)
+		{
+			MatrixXd A(rows, cols);
+			VectorXd b(rows), lr(rows);
+			for (intptr_t i = 0; i < rows; i++)
+			{
+				const size_t k = (size_t) use[(size_t) i];
+				const double sw = std::sqrt(w_rule[k]);
+				lr[i] = std::log(w_hyper[k] / w_rule[k]);
+				A.row(i) = sw * row(zs[k]).transpose();
+				b[i] = sw * lr[i];
+			}
+			ColPivHouseholderQR<MatrixXd> qr(A);
+			if (qr.rank() == cols)
+			{
+				tilt = qr.solve(b);
+				double lo = std::numeric_limits<double>::infinity(), hi = -lo, sw = 0;
+				for (intptr_t i = 0; i < rows; i++)
+				{
+					const size_t k = (size_t) use[(size_t) i];
+					const double v = tilt.dot(row(zs[k]));
+					lo = std::min(lo, v);
+					hi = std::max(hi, v);
+					tilt_residual += w_rule[k] * (lr[i] - v) * (lr[i] - v);
+					sw += w_rule[k];
+				}
+				tilt_residual = std::sqrt(tilt_residual / sw);
+				double total = 0;
+				for (size_t i = 0; i < dense.w.size(); i++)
+					total += dense.w[i] *= std::exp(std::clamp(tilt.dot(row(dense.z[i])), lo, hi));
+				use_dense = tilt.allFinite() && total > 0 && std::isfinite(total);
+				if (use_dense)
+					for (auto &v : dense.w) v /= total;
+			}
+		}
+	}
+	for (intptr_t c = 0; c < d; c++)
+	{
+		const HyperSummary hs = use_dense ? summary(dense.phi, dense.w, c) : summary(phis, w_hyper, c);
+		model.hyper_names[c] = coords[(size_t) c].name;
+		model.hyper_posterior_mean[c] = hs.mean;
+		model.hyper_posterior_sd[c] = hs.sd;
+		model.hyper_ci_lower[c] = hs.lower;
+		model.hyper_ci_upper[c] = hs.upper;
 	}
 
 	model.integration_points = N;
@@ -3344,6 +3671,16 @@ static void hyper_integrate(Model &model, const HyperEval &eval, const HyperMode
 			std::fprintf(stderr, "log marginal: over phi %.6f (SE %.4g, Pareto k %.3f), candidates %.6f (SE %.4g, Pareto k %.3f)\n",
 			             phi_integral.log_mean, phi_integral.se, phi_integral.k, cand_integral.log_mean, cand_integral.se,
 			             cand_integral.k);
+			if (dense.drawn > 0)
+				std::fprintf(stderr, "second stage: %ld points, %ld evaluated, %ld of both sets kept, effective sample size %.1f%s\n",
+				             (long) dense.drawn, (long) dense.evaluated, (long) dense.w.size(), dense.ess,
+				             use_dense ? "" : "; not used for the summaries");
+			if (tilt.size() > 0)
+			{
+				std::fprintf(stderr, "correction of the weights as a function of z: residual SD %.4f, coefficients", tilt_residual);
+				for (intptr_t j = 0; j < tilt.size(); j++) std::fprintf(stderr, " %.4f", tilt[j]);
+				std::fprintf(stderr, "\n");
+			}
 			std::fprintf(stderr, "curvatures (eigenvalues of H, clamped):");
 			for (intptr_t j = 0; j < d; j++) std::fprintf(stderr, " %.4g", mode.eigenvalues[j]);
 			std::fprintf(stderr, "\naxis ranges in z:");
@@ -5987,6 +6324,8 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
 		ref_sd = penalty_reference_sd(Xm, pen, smooth_ranges);
 		const double M0 = (double) (p - pen.rank - prior_rows.size());
 
+		// Called on several threads at once by the second stage of
+		// hyper_integrate: it reads what it captures and writes nothing of it.
 		hyper_eval = [&, M0](const VectorXd &phi, bool fit) -> HyperPoint {
 			HyperPoint pt;
 			const double log_sigma = phi[K], sigma = std::exp(log_sigma);
@@ -6287,7 +6626,8 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
 		HyperCoord residual;
 		residual.name = "sd(residual)";
 		coords.push_back(residual);
-		hyper_integrate(model, hyper_eval, hyper_mode, coords, n_parametric, Xm, ym, offset, *priors, smooth_ranges);
+		hyper_integrate(model, hyper_eval, hyper_mode, coords, n_parametric, Xm, ym, offset, *priors, smooth_ranges,
+		                stats_threads());
 	}
 
 	return model;
@@ -7482,7 +7822,14 @@ static Model penalized_glm_core(const Array<double> &y, const Array<double> &X,
 			// beyond the bounds instead, and a mode found there made the
 			// posterior of ν a point mass.
 			if (fam.name == "student" && (lt[1] < LOG_NU_MIN || lt[1] > LOG_NU_MAX)) return pt;
-			Family F = make_family(lt);
+			// Without a fit, this is called on several threads at once (the
+			// second stage of hyper_integrate): such a call writes nothing that
+			// it shares with the others, and does not copy the family (a copy
+			// of its name would touch a reference count that belongs to the
+			// calling thread).
+			Family own;
+			if (n_theta > 0) own = make_family(lt);
+			const Family &F = n_theta > 0 ? own : fam;
 			// Priors of the extra parameters, with the Jacobian of the log.
 			// Student t: σ takes the residual prior, as in the mixed-model
 			// engine.
@@ -7495,9 +7842,9 @@ static Model penalized_glm_core(const Array<double> &y, const Array<double> &X,
 			}
 			if (!std::isfinite(lp)) return pt;
 
-			want_cov = fit;
+			if (fit) want_cov = true;
 			PirlsFit f = pirls(F, ll, anchor.eta, anchor.mu, anchor.beta, true);
-			want_cov = false;
+			if (fit) want_cov = false;
 			if (!std::isfinite(f.score)) return pt;
 			pt.nlp = f.score - lp;
 			if (fit)
@@ -7857,7 +8204,7 @@ static Model penalized_glm_core(const Array<double> &y, const Array<double> &X,
 			return -0.5 * pen.quad(cached_ll, b) - 0.5 * prior_rows.quad(b);
 		};
 		hyper_integrate(model, hyper_eval, hyper_mode, coords, n_parametric, Xm, ym, offset, *priors, smooth_ranges,
-		                beta_prior);
+		                stats_threads(), beta_prior);
 		// The prior of ν, restricted to its box, as a density (fix batch 24).
 		if (fam.name == "student") model.log_marginal -= student_nu_box_log_mass(priors->student_nu);
 	}
