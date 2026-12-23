@@ -25,8 +25,10 @@
 #include <cstdio>
 #include <functional>
 #include <string>
+#include <QAction>
 #include <QApplication>
 #include <QCheckBox>
+#include <QContextMenuEvent>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
@@ -38,6 +40,7 @@
 #include <QLineEdit>
 #include <QMenu>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -205,6 +208,34 @@ static void test_workspace(const QString &dir)
 	check_text(read(other), OTHER, "rename: the uncertain use was left out");
 	write(main, MAIN);
 	write(tools, TOOLS);
+
+	// A field, from each of its places: its declaration, a method, and outside of the class.
+	int count = 0;
+	for (const char *declaration : { "field pitch", "field pitch = 0", "field pitch as Number", "field pitch as Number = 0", "local field pitch = 0" })
+	{
+		for (const char *head : { "class V", "ref class V" })
+		{
+			const QByteArray text = QByteArray(head) + "\n\tfield label = \"\"\n\t" + declaration + "\n\n\tmethod init(label as String, pitch as Number)\n"
+			                        "\t\tthis.label = label\n\t\tthis.pitch = pitch\n\tend\n\n\tmethod to_string()\n\t\treturn \"{this.label}: {this.pitch}\"\n\tend\nend\n"
+			                        "var v = V(\"a\", 100)\nv.pitch = 120\nv.pitch += 1\nfunction f(x as V, y)\n\treturn x.pitch + y.pitch\nend\n";
+			const QString expected = QString(text).replace(QString("pitch as Number)"), "@1").replace("= pitch\n\tend", "@2").replace("pitch", "f0")
+			                             .replace("@1", "pitch as Number)").replace("@2", "= pitch\n\tend");
+			for (const char *place : { "pitch", "pitch}", "pitch = 120", "pitch + y" })
+			{
+				for (int shift : { 0, 3, 5 })
+				{
+					// A file of its own: one that is written twice in the same instant may look unchanged.
+					const QString file = dir + "/field" + QString::number(count++) + ".phon";
+					write(file, text);
+					p = w.planRename(file, position(text, place) + shift);
+					const std::string what = std::string("rename: ") + head + ", " + declaration + ", from " + place + " + " + std::to_string(shift);
+					check_text(p.problem + w.rename(p, p.locations, "f0"), "", what);
+					check_text(read(file), expected, what + ", text");
+					QFile::remove(file);
+				}
+			}
+		}
+	}
 
 	// A name that another one would hide.
 	const char *code = "var total = 1\nfunction f(x)\n\tvar y = total + x\n\treturn y\nend\n";
@@ -403,6 +434,42 @@ static void test_editor(Runtime &rt, const QString &dir, const QString &picture)
 	check_text(e.text(), QString(MAIN).replace("(mean)", "(average_f0)").replace("return mean ", "return average_f0 "), "rename: done in the text");
 	e.undo();
 	check_text(e.text(), MAIN, "rename: undone at once");
+
+	// The menu is about the name that was clicked, wherever it was clicked on its line.
+	{
+		const QString text = "class Point\n\tfield x\n\tfield y\n\n\tmethod init(name)\n\t\tthis.x = name\n\tend\nend\n";
+		e.setText(text);
+		wait_ms(50);
+		const int height = (int) e.SendScintilla(QsciScintilla::SCI_TEXTHEIGHT, 0UL);
+		for (const char *place : { "Point", "x\n", "y\n", "name)", "x =", "name\n" })
+			for (int row : { 1, height / 2, height - 2 })
+			{
+				const long pos = position(text, place);
+				const QPoint point((int) e.SendScintilla(QsciScintilla::SCI_POINTXFROMPOSITION, 0UL, pos) + 2,
+				                   (int) e.SendScintilla(QsciScintilla::SCI_POINTYFROMPOSITION, 0UL, pos) + row);
+				QTimer::singleShot(30, [&]() {
+					auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+					if (!menu)
+						return;
+					for (auto *action : menu->actions())
+						if (action->text().startsWith("Rename"))
+							menu->setActiveAction(action);
+					press(menu, Qt::Key_Return);
+					menu->close();
+				});
+				QContextMenuEvent event(QContextMenuEvent::Mouse, point, e.viewport()->mapToGlobal(point));
+				QApplication::sendEvent(e.viewport(), &event);
+				wait_ms(20);
+				const QString name = field() && field()->isVisible() ? field()->findChild<QLineEdit *>()->text() : QString();
+				const QString word = QString(place).section(QRegularExpression("\\W"), 0, 0);
+				check_text(name, word, "context menu: rename " + word.toStdString() + " at " + std::to_string(pos) + ", row " + std::to_string(row));
+				if (field())
+					press(field()->findChild<QLineEdit *>(), Qt::Key_Escape);
+				wait_ms(20);
+			}
+		e.setText(MAIN);
+		wait_ms(100);
+	}
 
 	QString labels;
 	QTimer::singleShot(200, [&]() {

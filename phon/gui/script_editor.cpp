@@ -1544,7 +1544,7 @@ void ScriptEditor::contextMenuEvent(QContextMenuEvent *e)
 	}
 
 	// With the keyboard, at the caret.
-	QPoint pt = viewport()->mapFrom(this, e->pos());
+	const QPoint pt = e->pos(); // in the viewport, like that of the other mouse events
 	long pos = SendScintilla(SCI_POSITIONFROMPOINTCLOSE, (unsigned long) pt.x(), (long) pt.y());
 	if (e->reason() == QContextMenuEvent::Keyboard)
 		pos = caret();
