@@ -257,6 +257,18 @@ static void test_workspace(const QString &dir)
 	p = plan(shapes_file, shapes, "size = 1");
 	check_text(p.problem + w.rename(p, p.locations, "n"), "", "rename: option of init");
 	check_text(read(shapes_file) + read(user_file), QString(shapes).replace("size", "n") + "\n" + QString(shapes_user).replace("size", "n") + "\n", "rename: option of init, text");
+	// A field of a class that is based on one of another script.
+	const QString third_file = dir + "/shapes_third.phon";
+	const char *middle = "import shapes\nclass D is shapes.B\n\tfield d\nend\nprint(D(a = 1, d = 2))\n", *third = "import shapes_user\nprint(shapes_user.D(a = 1))\n";
+	write(shapes_file, QByteArray(shapes) + "\n\n\n");
+	write(user_file, middle);
+	write(third_file, third);
+	check_text(definitions(third_file, third, "a = 1"), "shapes:2*", "definition: field given by name, inherited through two modules");
+	p = plan(shapes_file, shapes, "a as Number");
+	check_text(p.problem + w.rename(p, p.locations, "x"), "", "rename: field given by name, inherited through two modules");
+	check_text(read(user_file) + read(third_file), QString(middle).replace("a = ", "x = ") + QString(third).replace("a = ", "x = "), "rename: field given by name, inherited through two modules, text");
+	QFile::remove(third_file);
+
 	// A parameter of init.
 	const char *inits = "class T\n\tfield a\n\tmethod init(label as String, n)\n\t\tthis.a = label & n\n\tend\n\tmethod init(label as List)\n\t\tthis.a = label\n\tend\nend\n"
 	                    "class U is T\nend\nfunction f(label)\n\treturn T(label = label)\nend\nprint(U(n = 1, label = \"a\"))\n";
@@ -323,6 +335,14 @@ static void test_hints(const QString &dir)
 	                       "class I\n\tmethod init(x)\n\tend\nend\nclass J is I\nend\nprint(I(1), J(1), J(x = 1), J(y = 1))\n"
 	                       "class O\n\tmethod init(o as Table)\n\tend\nend\nprint(O(z = 1))\n"),
 	           "b: E has no field called b\ny: The method init of J has no parameter called y", "hints: class of errors, unknown base class, init");
+	write(dir + "/hint_segments.phon", "class Segment\n\tfield label\n\tlocal field cache = 1\nend\nclass Token\n\tmethod init(text, size = 1)\n\tend\nend\n");
+	write(dir + "/hint_vowels.phon", "import hint_segments\nclass Vowel is hint_segments.Segment\n\tfield f1\nend\nclass Word is hint_segments.Token\nend\nclass Failure is Error\nend\nclass Lost is missing.Class\nend\n");
+	check_text(hints(file, "import hint_vowels as v\nprint(v.Vowel(label = 1, f1 = 2), v.Vowel(1), v.Vowel(f2 = 1), v.Vowel(cache = 1), v.Word(text = 1, size = 2), v.Word(\"a\"), v.Word(txt = 1))\n"
+	                       "print(v.Failure(\"a\"), v.Failure(message = \"a\"), v.Failure(\"a\", 1), v.Lost(a = 1))\n"),
+	           "Vowel: Vowel has no method init: its fields are given by name\nf2: Vowel has no field called f2\ncache: The field cache of Vowel is private\n"
+	           "txt: The method init of Word has no parameter called txt\nFailure: Failure has no method init: its fields are given by name", "hints: classes of a module");
+	check_text(hints(file, "import hint_vowels for Vowel as V\nclass Nasal is V\n\tfield place\nend\nprint(V(f2 = 1), Nasal(label = 1, f1 = 2, place = 3), Nasal(f2 = 1))\n"),
+	           "f2: V has no field called f2\nf2: Nasal has no field called f2", "hints: class of a module under another name, class based on it");
 	check_text(hints(file, "import missing\nto_upper(1, 2, 3)\nunknown(1)\n"), "", "hints: none if a module is not known");
 	check_text(hints(file, "to_upper(1, 2, 3)\nvar x = = 1\n"), "", "hints: none in a script with errors");
 }

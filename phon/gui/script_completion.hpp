@@ -27,6 +27,7 @@
 #define PHONOMETRICA_SCRIPT_COMPLETION_HPP
 
 #include <memory>
+#include <map>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -35,6 +36,7 @@
 #include <QVector>
 #include <phon/application/api_index.hpp>
 #include <phon/engine/language/token_scan.hpp>
+#include <phon/gui/class_init.hpp>
 #include <phon/gui/script_comment.hpp>
 
 namespace phonometrica {
@@ -167,6 +169,27 @@ private:
 		QString plugin;
 	};
 
+	// A class of the script or of a module, or only the file where names are looked up.
+	struct ClassPlace
+	{
+		const TokenScan *scan = nullptr;
+		std::string_view text;
+		const std::vector<size_t> *lines = nullptr;
+		const std::vector<Import> *imports = nullptr;
+		std::string directory;                                   // where the file finds its modules
+		std::string file;                                        // empty for the script
+		const OutlineItem *item = nullptr;                       // null if there is no such class
+
+		Declaration declaration(const OutlineItem *member) const { return { scan, text, lines, member, {} }; }
+	};
+
+	// A field that is given by name when an object is created.
+	struct ClassField
+	{
+		NamedField field;
+		QString description;
+	};
+
 	std::string_view word(int token) const;
 	bool isWord(int token, std::string_view text) const;
 	bool isName(int token) const;
@@ -192,8 +215,35 @@ private:
 	const OutlineItem *outlineItem(std::string_view name, OutlineKind kind, int parent = -1) const;
 
 	// The names that a module declares, read from its file, which is only read again if it has changed.
-	const Module *module(const std::string &name) const;
+	const Module *module(const std::string &name) const { return module(name, m_sources.directory); }
+	const Module *module(const std::string &name, const std::string &directory) const;
 	const Module *moduleAt(const std::string &path) const;
+
+	// A type is written as in the script: `Vowel`, `module.Vowel`. That of a field of a module, which the script may have no
+	// name for, is `file#Vowel`: see shown().
+	static std::string shown(const std::string &type);
+
+	ClassPlace script() const { return { &m_scan, m_text, &m_lines, &m_imports, m_sources.directory, {}, nullptr }; }
+	static ClassPlace placeOf(const Module &m);
+
+	// The class that a file calls `type`.
+	ClassPlace classNamed(const ClassPlace &from, const std::string &type) const;
+
+	// The class and those that it is based on. `rest` is the first one that is not in a script (`Error`…), or an empty text.
+	std::vector<ClassPlace> classChain(const std::string &type, std::string *rest) const;
+
+	// The same for the class whose name is a token, in `Vowel(...)` or `module.Vowel(...)`. Empty if it is not a class of a script.
+	std::vector<ClassPlace> classAt(int token, std::string *rest) const;
+
+	// The methods init of a class, declared or inherited, and the fields that it takes by name if there is none.
+	static std::vector<Declaration> initsOf(const std::vector<ClassPlace> &chain);
+	static std::vector<ClassField> namedFields(const std::vector<ClassPlace> &chain, const std::string &rest);
+
+	// The type of a value found by the last run, which is only known by the name of its class.
+	std::string typeOfValue(const std::string &name) const;
+
+	// The type written at a token, which is set to the one that follows it.
+	std::string readType(int *token) const;
 
 	// The type of the expression made of the tokens from `start`; `end` is set to the token that follows it. With
 	// `element`, the type of the elements of the list that it gives.
@@ -231,6 +281,10 @@ private:
 	std::vector<size_t> m_lines;
 	std::vector<Name> m_names;
 	std::vector<Import> m_imports;
+
+	// The modules read so far: they stay the same during the life of the object.
+	mutable std::map<std::pair<std::string, std::string>, std::string> m_module_paths; // by folder and name
+	mutable std::map<std::string, std::shared_ptr<const Module>> m_modules;            // by path
 };
 
 } // namespace phonometrica

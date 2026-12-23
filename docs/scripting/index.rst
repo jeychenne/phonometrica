@@ -170,6 +170,8 @@ The content of the list depends on the position of the cursor:
 - between the parentheses of a function, its options, in addition to the other names;
 - between the parentheses of a class, the parameters of its method ``init``, or its fields if it has no such method.
 
+The classes of the modules that the script imports are treated in the same way as its own classes, for example in ``vowel_tools.Vowel(...)``. Their content is read from the file of the module, as it was last saved.
+
 The type of an object is not always known before the script is executed; after a run, the types of the main variables are those of their values. If the list does not open after a period, press ``Ctrl+Space`` to display the fields of all types. You can also declare the type of a parameter, for example ``function describe(annot as Annotation)``.
 
 At the beginning of a line, the list also contains templates for the main structures, such as ``for``, ``if``, ``function`` and ``class``. They are indicated with the sign ≡. When you insert a template, its first part is selected: type your text, and press ``Tab`` to go to the next part or ``Shift+Tab`` to return to the previous one. If you have typed the whole word, ``Tab`` inserts the template directly.

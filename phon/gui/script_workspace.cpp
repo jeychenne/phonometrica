@@ -313,8 +313,15 @@ std::vector<ScriptWorkspace::Meaning> ScriptWorkspace::meaning(const QString &pa
 				const ScriptNames &from = file(m.file).names;
 				if (from.class_of(m.name)) // `Vowel(label = "i")`
 				{
-					if (const int i = from.named_argument(m.name, n.name); i >= 0)
-						result.push_back({ m.file, i, false });
+					std::string end;
+					const auto chain = classChain(m.file, from, m.name, &end);
+					const bool has_init = std::any_of(chain.begin(), chain.end(), [](const ClassPlace &c) { return c.klass->has_init; });
+					for (auto &c : chain)
+						if (const int i = has_init ? c.names->init_argument(c.klass->name, n.name) : c.names->own_field(c.klass->name, n.name); i >= 0)
+						{
+							result.push_back({ c.file, i, false });
+							break;
+						}
 					continue;
 				}
 				for (auto &v : from.functions)
@@ -724,6 +731,83 @@ std::vector<ScriptWorkspace::Function> ScriptWorkspace::functions(const ScriptNa
 			add(names, m.name);
 		else
 			add(file(m.file).names, m.name);
+	}
+	return result;
+}
+
+std::vector<ScriptWorkspace::ClassPlace> ScriptWorkspace::classChain(const QString &path, const ScriptNames &names, int name, std::string *end)
+{
+	std::vector<ClassPlace> chain;
+	QString where = path;
+	const ScriptNames *from = &names;
+	while (name >= 0 && chain.size() < 100)
+	{
+		if (!from->class_of(name))
+		{
+			// In a module.
+			bool found = false;
+			for (auto &m : meaning(where, *from, name))
+			{
+				const ScriptNames &other = m.file == where ? *from : file(m.file).names;
+				if (!other.valid || !other.class_of(m.name))
+					continue;
+				where = m.file;
+				from = &other;
+				name = m.name;
+				found = true;
+				break;
+			}
+			if (!found)
+			{
+				*end = from->names[size_t(name)].name;
+				return chain;
+			}
+		}
+		const ScriptClass *c = from->class_of(name);
+		chain.push_back({ from, where, c });
+		name = c->parent >= 0 ? c->parent : c->base;
+		if (name < 0 && c->unknown_base) // `is module.Class`, where the module is not imported
+		{
+			*end = "?";
+			return chain;
+		}
+	}
+	end->clear();
+	return chain;
+}
+
+ScriptWorkspace::ClassArguments ScriptWorkspace::classArguments(const ScriptNames &names, const QString &path, int name)
+{
+	ClassArguments result;
+	std::string end;
+	const auto chain = classChain(canonical(path), names, name, &end);
+	result.found = !chain.empty();
+	result.is_error = end == "Error";
+	result.known = end.empty() || result.is_error || end == "Object";
+	for (auto &c : chain)
+		result.has_init = result.has_init || c.klass->has_init;
+	if (result.is_error && !result.has_init)
+		result.names.insert("message");
+	for (auto &c : chain)
+	{
+		if (!result.has_init)
+		{
+			for (auto &n : c.names->names)
+				if (n.sort == NameSort::Field && n.parent == c.klass->name)
+					(n.is_private ? result.hidden : result.names).insert(n.name);
+			continue;
+		}
+		for (auto &f : c.names->functions)
+		{
+			if (f.klass != c.klass->name || c.names->names[size_t(f.name)].name != "init")
+				continue;
+			for (size_t i = 0; i < f.parameters.size(); i++)
+				if (!(f.variadic && i + 1 == f.parameters.size()))
+					result.names.insert(f.parameters[i].name);
+			for (auto &o : f.options)
+				result.names.insert(o.name);
+			result.takes_table = result.takes_table || (!f.parameters.empty() && f.parameters.back().type == "Table");
+		}
 	}
 	return result;
 }

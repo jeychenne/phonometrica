@@ -27,6 +27,7 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
+#include <QElapsedTimer>
 #include <QTemporaryDir>
 #include <phon/runtime.hpp>
 #include <phon/application/project.hpp>
@@ -268,6 +269,48 @@ static void test_modules()
 	check(signatures("import vowel_tools\nto_ms(|") == QStringList({ "to_ms(x as Number)" }), "signature without the name of the module");
 	check(help("import options_module\nto_str|ing(1)").versions.size() > 2 && signatures("import options_module\nto_string(|").last() == "to_string(v as Set)",
 	      "version that a module adds to a function of Phonometrica");
+	// Classes of a module, one of which is based on a class of another module.
+	write("segments.phon", "class Segment\n\t# The symbol.\n\tfield label as String\n\tlocal field cache = 1\nend\nclass Token\n\t# - text: the word\n\tmethod init(text as String, size = 1)\n\tend\nend\nlocal class Hidden\n\tfield zz\nend\n");
+	write("vowels.phon", "import segments\nclass Formants\n\tfield f1 as Number\nend\nclass Vowel is segments.Segment\n\tfield formants as Formants\n\tfield rounded = false\nend\nclass Word is segments.Token\nend\n");
+	const std::string v = "import vowels, segments as s\n", w = "import vowels for Vowel, Word as W\n";
+	auto options = [](const std::string &code) {
+		QStringList result;
+		for (const auto &i : at_caret(code, [](const ScriptCompleter &c, long pos) { return c.complete(pos, true); }).items)
+			if (i.kind == CompletionKind::Option)
+				result << i.name;
+		return result;
+	};
+	const QStringList fields = { "formants", "label", "rounded" };
+	check(options(v + "vowels.Vowel(|)") == fields && options(w + "Vowel(|)") == fields && options("import vowels for *\nVowel(|)") == fields, "class of a module: fields by name");
+	check(options(v + "s.Segment(|)") == QStringList({ "label" }), "class of a module: under another name, without the private fields");
+	check(options(v + "vowels.Vowel(label = \"i\", |)") == QStringList({ "formants", "rounded" }), "class of a module: without the fields that are given");
+	check(options(v + "vowels.Word(|)") == QStringList({ "size", "text" }) && options(w + "W(\"a\", |)") == QStringList({ "size" }), "class of a module: parameters of init, inherited from another module");
+	check(options(v + "Vowel(|)").isEmpty() && options(v + "s.Hidden(|)").isEmpty(), "class of a module: neither without the name of the module nor private");
+	check(options("import vowels\nclass Nasal is vowels.Vowel\n\tfield place\nend\nNasal(|)") == QStringList({ "formants", "label", "place", "rounded" }), "class based on a class of a module");
+	check(item(v + "vowels.Vowel(la|)", "label").description == "String. The symbol.", "class of a module: description of a field");
+	check(signatures(v + "vowels.Vowel(|)") == QStringList({ "Vowel(label as String = null, formants as Formants = null, rounded = false)" }), "class of a module: signature");
+	check(signatures(v + "vowels.Word(|)") == QStringList({ "Word(text as String, size = 1)" }) && signatures(w + "W(|)") == QStringList({ "W(text as String, size = 1)" }), "class of a module: signature of init");
+	check(help(v + "vowels.Vowel(la|bel = 1)").kind == "Field of Vowel" && help(v + "vowels.Word(te|xt = 1)").versions.value(0).description == "the word", "class of a module: help on an argument");
+	check(help(v + "vowels.Vow|el()").kind == "Class", "class of a module: help on the class");
+	// The fields of its objects.
+	const QStringList members = { "formants", "label", "rounded" };
+	check(names(v + "var x = vowels.Vowel(label = \"i\")\nx.|") == members, "object of a class of a module: fields");
+	check(names(w + "var x = Vowel()\nx.|") == members && names(v + "function f(x as vowels.Vowel, y)\n\tx.|\nend\n") == members, "object of a class of a module: imported name, type of a parameter");
+	check(names(v + "vowels.Vowel().|") == members, "object of a class of a module: without a variable");
+	check(names(v + "var x = vowels.Vowel()\nx.formants.|") == QStringList({ "f1" }), "object of a class of a module: field whose type is another class of the module");
+	check(help(v + "var x = vowels.Vowel()\nx.formants.f|1").kind == "Field of Formants" && help(v + "var x = vowels.Vowel()\nvar y = x.formants\nprint(|y)").versions.value(0).signature == "y", "object of a class of a module: help");
+	check(item(v + "var yy = vowels.Vowel().formants\ny|", "yy").detail == "Formants", "object of a class of a module: type of a variable");
+	check(names(v + "x.cac|").isEmpty() && names(v + "x.round|").contains("rounded"), "object whose type is not known: public fields of the modules");
+	check_has(w + "function f(x as Vo|", "Vowel", true, "class of a module as a type");
+	check_has(v + "function f(x as vow|", "vowels", true, "module before a type");
+	std::string many = v;
+	for (int i = 0; i < 1000; i++)
+		many += "var x" + std::to_string(i) + " = vowels.Vowel(label = \"i\").formants\n";
+	QElapsedTimer timer;
+	timer.start();
+	check(item(many + "x99|", "x999").detail == "Formants", "object of a class of a module: in a long script");
+	std::printf("1000 objects of a class of a module: %d ms\n", int(timer.elapsed()));
+	check(timer.elapsed() < 500, "object of a class of a module: time");
 	check(signatures("import vowel_tools for *\nto_ms(|") == QStringList({ "to_ms(x as Number)" }), "signature of a function of a module");
 	g_directory.clear();
 }

@@ -110,22 +110,6 @@ public:
 		return base_name->contains(QLatin1Char('.')) ? -1 : classNamed(word(base));
 	}
 
-	// The methods init of a class, declared or inherited.
-	QVector<const OutlineItem *> inits(int klass) const
-	{
-		QVector<const OutlineItem *> result;
-		std::set<int> seen;
-		while (klass >= 0 && seen.insert(klass).second)
-		{
-			for (const auto *m : members(klass, OutlineKind::Method))
-				if (m->name == "init")
-					result.append(m);
-			QString base_name;
-			klass = baseOf(klass, &base_name);
-		}
-		return result;
-	}
-
 	// The items of a class of some kind.
 	std::vector<const OutlineItem *> members(int klass, OutlineKind kind) const
 	{
@@ -238,6 +222,16 @@ private:
 		else if (!base_name.isEmpty() && base_name != QLatin1String("Object"))
 			*unknown_base = base_name;
 
+		for (auto &f : ownFields(klass))
+			add(f);
+		return result;
+	}
+
+public:
+
+	QVector<Field> ownFields(int klass) const
+	{
+		QVector<Field> result;
 		for (const auto *item : members(klass, OutlineKind::Field))
 		{
 			Field f;
@@ -277,10 +271,12 @@ private:
 					f.default_value = QString::fromUtf8(m_text.data() + a.pos, qsizetype(b.pos + b.length - a.pos)).simplified();
 				}
 			}
-			add(f);
+			result.append(f);
 		}
 		return result;
 	}
+
+private:
 
 	const TokenScan &m_scan;
 	std::string_view m_text;
@@ -310,25 +306,28 @@ QString parameters(const QVector<Field> &fields)
 
 } // namespace
 
-QVector<const OutlineItem *> init_methods(const TokenScan &scan, std::string_view text, std::string_view class_name)
+QVector<const OutlineItem *> class_inits(const TokenScan &scan, std::string_view text, const OutlineItem &klass)
 {
-	const Reader reader(scan, text);
-	const int klass = reader.classNamed(class_name);
-	return klass < 0 ? QVector<const OutlineItem *>() : reader.inits(klass);
+	QVector<const OutlineItem *> result;
+	for (const auto *m : Reader(scan, text).members(int(&klass - scan.outline.data()), OutlineKind::Method))
+		if (m->name == "init")
+			result.append(m);
+	return result;
 }
 
-QVector<NamedField> fields_by_name(const TokenScan &scan, std::string_view text, std::string_view class_name)
+QVector<NamedField> class_fields(const TokenScan &scan, std::string_view text, const OutlineItem &klass)
 {
 	QVector<NamedField> result;
-	const Reader reader(scan, text);
-	const int klass = reader.classNamed(class_name);
-	if (klass < 0 || !reader.inits(klass).isEmpty())
-		return result;
-	QString unknown_base;
-	for (auto &f : reader.fields(klass, &unknown_base))
-		if (f.settable)
-			result.append({ f.name, f.type, f.default_value.isEmpty() ? QStringLiteral("null") : f.default_value, f.item });
+	for (auto &f : Reader(scan, text).ownFields(int(&klass - scan.outline.data())))
+		result.append({ f.name, f.type, f.default_value.isEmpty() ? QStringLiteral("null") : f.default_value, f.item, f.settable });
 	return result;
+}
+
+std::string class_base(const TokenScan &scan, std::string_view text, const OutlineItem &klass)
+{
+	QString name;
+	Reader(scan, text).baseOf(int(&klass - scan.outline.data()), &name);
+	return name.toStdString();
 }
 
 QString class_init_template(const TokenScan &scan, std::string_view text, int line)

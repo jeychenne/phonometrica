@@ -68,14 +68,15 @@ struct NamedField
 	QString type;            // or empty
 	QString default_value;   // as it is written, or `null`
 	const OutlineItem *item; // null for that of a class of Phonometrica
+	bool settable = true;    // false for a private or a read-only field, whose value cannot be given
 };
 
-// The methods init that a new object of the class can use, those of the classes that it is based on included.
-QVector<const OutlineItem *> init_methods(const TokenScan &scan, std::string_view text, std::string_view class_name);
+// The members that a class declares itself, without those of the class that it is based on.
+QVector<const OutlineItem *> class_inits(const TokenScan &scan, std::string_view text, const OutlineItem &klass);
+QVector<NamedField> class_fields(const TokenScan &scan, std::string_view text, const OutlineItem &klass);
 
-// The fields that `Vowel(label = "i", f1 = 280)` accepts. Empty if the class is not in the script, or if it has a method
-// init, declared or inherited.
-QVector<NamedField> fields_by_name(const TokenScan &scan, std::string_view text, std::string_view class_name);
+// The class that a class is based on, as it is written (`Segment`, `module.Segment`), or an empty text.
+std::string class_base(const TokenScan &scan, std::string_view text, const OutlineItem &klass);
 
 // How to write or complete the method init of the class around a line. `unit` is one step of indentation.
 ClassInit plan_class_init(const TokenScan &scan, std::string_view text, int line, const QString &unit);

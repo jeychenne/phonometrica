@@ -166,6 +166,7 @@ struct ScriptCompleter::Module
 	std::string text;
 	TokenScan scan;
 	std::vector<size_t> lines;
+	std::vector<Import> imports;
 	QDateTime modified;
 	qint64 size = 0;
 };
@@ -347,8 +348,8 @@ void ScriptCompleter::readNames()
 	auto read_type = [&](Name &name, int k) {
 		if (isWord(k, "as") && isName(next(k)))
 		{
-			name.type = std::string(word(next(k)));
-			k = next(next(k));
+			k = next(k);
+			name.type = readType(&k);
 		}
 		return k;
 	};
@@ -457,8 +458,8 @@ void ScriptCompleter::readParameters(int open)
 			int t = next(k);
 			if (isWord(t, "as") && isName(next(t)))
 			{
-				n.type = std::string(word(next(t)));
-				t = next(next(t));
+				t = next(t);
+				n.type = readType(&t);
 			}
 			if (isWord(t, "="))
 				n.value = next(t);
@@ -491,24 +492,29 @@ const OutlineItem *ScriptCompleter::outlineItem(std::string_view name, OutlineKi
 	return nullptr;
 }
 
-const ScriptCompleter::Module *ScriptCompleter::module(const std::string &name) const
+const ScriptCompleter::Module *ScriptCompleter::module(const std::string &name, const std::string &directory) const
 {
 	if (!m_sources.runtime)
 		return nullptr;
-	const String found = m_sources.runtime->find_module(to_string(name), to_string(m_sources.directory));
-	if (found.empty())
-		return nullptr;
-	return moduleAt(std::string(found.data(), size_t(found.size())));
+	auto [it, added] = m_module_paths.try_emplace({ directory, name });
+	if (added)
+	{
+		const String found = m_sources.runtime->find_module(to_string(name), to_string(directory));
+		it->second = std::string(found.data(), size_t(found.size()));
+	}
+	return it->second.empty() ? nullptr : moduleAt(it->second);
 }
 
 const ScriptCompleter::Module *ScriptCompleter::moduleAt(const std::string &path) const
 {
-	static std::map<std::string, std::unique_ptr<Module>> cache;
+	if (auto it = m_modules.find(path); it != m_modules.end())
+		return it->second.get();
+	static std::map<std::string, std::shared_ptr<Module>> cache;
 	auto &entry = cache[path];
 	const QFileInfo info(qstr(path));
 	if (!entry || entry->modified != info.lastModified() || entry->size != info.size())
 	{
-		entry = std::make_unique<Module>();
+		entry = std::make_shared<Module>();
 		entry->path = path;
 		entry->modified = info.lastModified();
 		entry->size = info.size();
@@ -517,8 +523,156 @@ const ScriptCompleter::Module *ScriptCompleter::moduleAt(const std::string &path
 			entry->text = file.readAll().toStdString();
 		entry->scan = scan_script(entry->text);
 		entry->lines = lineStarts(entry->text);
+		const Sources none;
+		entry->imports = ScriptCompleter(entry->scan, entry->text, none).m_imports;
 	}
+	m_modules[path] = entry;
 	return entry.get();
+}
+
+// ─────────────────────────────────────────────────
+//  Classes
+// ─────────────────────────────────────────────────
+
+std::string ScriptCompleter::shown(const std::string &type)
+{
+	const auto pos = type.rfind('#');
+	return pos == std::string::npos ? type : type.substr(pos + 1);
+}
+
+ScriptCompleter::ClassPlace ScriptCompleter::placeOf(const Module &m)
+{
+	return { &m.scan, m.text, &m.lines, &m.imports, QFileInfo(qstr(m.path)).absolutePath().toStdString(), m.path, nullptr };
+}
+
+ScriptCompleter::ClassPlace ScriptCompleter::classNamed(const ClassPlace &from, const std::string &type) const
+{
+	auto look = [](ClassPlace place, std::string_view name, bool only_public) {
+		for (const auto &item : place.scan->outline)
+			if (item.kind == OutlineKind::Class && item.name == name && (!only_public || isPublic(*place.scan, item)))
+			{
+				place.item = &item;
+				return place;
+			}
+		return ClassPlace();
+	};
+	if (type.empty())
+		return {};
+	if (const auto pos = type.rfind('#'); pos != std::string::npos)
+		return look(placeOf(*moduleAt(type.substr(0, pos))), std::string_view(type).substr(pos + 1), false);
+	if (const auto dot = type.find('.'); dot != std::string::npos)
+	{
+		for (const auto &i : *from.imports)
+			if (type.compare(0, dot, i.alias) == 0)
+				if (const Module *m = module(i.module, from.directory))
+					return look(placeOf(*m), std::string_view(type).substr(dot + 1), true);
+		return {};
+	}
+	if (auto found = look(from, type, false); found.item)
+		return found;
+	for (const auto &i : *from.imports)
+	{
+		std::string imported = i.all ? type : std::string();
+		for (const auto &x : i.names)
+			if (x.second == type)
+				imported = x.first;
+		if (const Module *m = imported.empty() ? nullptr : module(i.module, from.directory))
+			if (auto found = look(placeOf(*m), imported, true); found.item)
+				return found;
+	}
+	if (from.file.empty())
+		for (const auto &path : m_sources.modules)
+			if (auto found = look(placeOf(*moduleAt(path)), type, true); found.item)
+				return found;
+	return {};
+}
+
+std::vector<ScriptCompleter::ClassPlace> ScriptCompleter::classChain(const std::string &type, std::string *rest) const
+{
+	std::vector<ClassPlace> chain;
+	ClassPlace from = script();
+	*rest = type;
+	for (int i = 0; i < MAX_DEPTH && !rest->empty(); i++)
+	{
+		from = classNamed(from, *rest);
+		if (!from.item)
+			break;
+		chain.push_back(from);
+		*rest = class_base(*from.scan, from.text, *from.item);
+	}
+	return chain;
+}
+
+std::vector<ScriptCompleter::ClassPlace> ScriptCompleter::classAt(int token, std::string *rest) const
+{
+	rest->clear();
+	if (!isName(token))
+		return {};
+	std::string type(word(token));
+	if (const int dot = previous(token); isWord(dot, "."))
+	{
+		const int owner = previous(dot);
+		if (!isName(owner) || isWord(previous(owner), ".") || find(word(owner), m_scan.tokens[size_t(token)].line))
+			return {};
+		type = std::string(word(owner)) + "." + type;
+	}
+	return classChain(type, rest);
+}
+
+std::vector<ScriptCompleter::Declaration> ScriptCompleter::initsOf(const std::vector<ClassPlace> &chain)
+{
+	std::vector<Declaration> result;
+	for (const auto &c : chain)
+		for (const auto *m : class_inits(*c.scan, c.text, *c.item))
+			result.push_back(c.declaration(m));
+	return result;
+}
+
+std::vector<ScriptCompleter::ClassField> ScriptCompleter::namedFields(const std::vector<ClassPlace> &chain, const std::string &rest)
+{
+	std::vector<ClassField> result;
+	if (chain.empty() || !initsOf(chain).empty())
+		return result;
+	if (rest == "Error")
+		result.push_back({ { QStringLiteral("message"), QStringLiteral("String"), QStringLiteral("null"), nullptr, true }, {} });
+	// The fields of the base class come first; one that is declared again takes the place of the first one.
+	for (auto c = chain.rbegin(); c != chain.rend(); ++c)
+		for (const auto &f : class_fields(*c->scan, c->text, *c->item))
+		{
+			const ClassField field{ f, commentOf(c->declaration(f.item)).description };
+			auto it = std::find_if(result.begin(), result.end(), [&f](const ClassField &known) { return known.field.name == f.name; });
+			if (it != result.end())
+				*it = field;
+			else
+				result.push_back(field);
+		}
+	std::erase_if(result, [](const ClassField &f) { return !f.field.settable; });
+	return result;
+}
+
+std::string ScriptCompleter::typeOfValue(const std::string &name) const
+{
+	if (name.empty() || classNamed(script(), name).item || ApiIndex::instance().find(name))
+		return name;
+	for (const auto &i : m_imports)
+		if (const Module *m = module(i.module))
+			for (const auto &item : m->scan.outline)
+				if (item.kind == OutlineKind::Class && item.name == name)
+					return m->path + "#" + name;
+	return name;
+}
+
+std::string ScriptCompleter::readType(int *token) const
+{
+	std::string type(word(*token));
+	int k = next(*token);
+	while (isWord(k, ".") && isName(next(k)))
+	{
+		type += "." + std::string(word(next(k)));
+		k = next(next(k));
+	}
+	*token = k;
+	return type;
 }
 
 // ─────────────────────────────────────────────────
@@ -604,8 +758,8 @@ std::string ScriptCompleter::typeOf(int start, int *end, bool element, int depth
 		for (k = next(start); k >= 0 && !isWord(k, "as") && m_scan.tokens[size_t(k)].line == t.line; k = next(k)) { }
 		if (isWord(k, "as") && isName(next(k)))
 		{
-			type = std::string(word(next(k)));
-			k = next(next(k));
+			k = next(k);
+			type = readType(&k);
 		}
 	}
 	else if (isWord(start, "this"))
@@ -621,6 +775,13 @@ std::string ScriptCompleter::typeOf(int start, int *end, bool element, int depth
 			const int close = closing(k);
 			type = resultOf(word(start), k, false, depth + 1);
 			element_type = resultOf(word(start), k, true, depth + 1);
+			k = close < 0 ? -1 : next(close);
+		}
+		else if (const int name = isWord(k, ".") ? next(k) : -1; isName(name) && isWord(next(name), "(") && !find(word(start), t.line)
+		         && classNamed(script(), std::string(word(start)) + "." + std::string(word(name))).item)
+		{
+			type = std::string(word(start)) + "." + std::string(word(name)); // `module.Vowel(...)`
+			const int close = closing(next(name));
 			k = close < 0 ? -1 : next(close);
 		}
 		else
@@ -670,7 +831,7 @@ std::string ScriptCompleter::typeOfName(int token, bool element, int depth) cons
 	if (n && !n->local && n->kind == CompletionKind::Variable)
 		for (const auto &v : m_sources.values)
 			if (v.first == name)
-				return v.second;
+				return typeOfValue(v.second);
 	return type;
 }
 
@@ -710,28 +871,27 @@ std::string ScriptCompleter::declaredTypeOfName(int token, bool element, int dep
 
 std::string ScriptCompleter::typeOfField(const std::string &type, std::string_view field) const
 {
-	if (type.empty())
-		return {};
-	if (const auto *c = outlineItem(type, OutlineKind::Class))
-	{
-		const int index = int(c - m_scan.outline.data());
-		if (const auto *f = outlineItem(field, OutlineKind::Field, index))
+	std::string rest;
+	for (const auto &c : classChain(type, &rest))
+		for (const auto &f : class_fields(*c.scan, c.text, *c.item))
 		{
-			// "as String"
-			auto as = f->detail.rfind("as ");
-			return as == std::string::npos ? std::string() : f->detail.substr(as + 3);
+			if (f.name.toStdString() != field)
+				continue;
+			// The name of the type is that of the file that declares the field.
+			const std::string name = f.type.toStdString();
+			const ClassPlace place = c.file.empty() ? ClassPlace() : classNamed(c, name);
+			return !place.item ? name : place.file.empty() ? place.item->name : place.file + "#" + place.item->name;
 		}
-		return {};
-	}
-	for (const auto &f : ApiIndex::instance().fields(type))
-		if (f.name == field)
-			return f.type;
+	if (!rest.empty())
+		for (const auto &f : ApiIndex::instance().fields(rest))
+			if (f.name == field)
+				return f.type;
 	return {};
 }
 
 std::string ScriptCompleter::resultOf(std::string_view function, int open, bool element, int depth) const
 {
-	if (outlineItem(function, OutlineKind::Class))
+	if (classNamed(script(), std::string(function)).item)
 		return element ? std::string() : std::string(function);
 	if (outlineItem(function, OutlineKind::Function))
 	{
@@ -839,25 +999,16 @@ QVector<CompletionItem> ScriptCompleter::fieldsOf(const std::string &type) const
 		item.description = description;
 		items.append(item);
 	};
-	std::string current = type;
-	for (int i = 0; i < MAX_DEPTH; i++)
+	std::string rest;
+	for (const auto &c : classChain(type, &rest))
 	{
-		const auto *c = outlineItem(current, OutlineKind::Class);
-		if (!c)
-			break;
-		const int index = int(c - m_scan.outline.data());
-		for (const auto &f : m_scan.outline)
-			if (f.kind == OutlineKind::Field && f.parent == index)
-				add(f.name, qstr(f.detail), commentOf(f).description);
-		// The class it is based on: `class Fricative is Segment`.
-		std::string base;
-		for (int k = 0; k < (int) m_scan.tokens.size(); k++)
-			if (isWord(k, "class") && word(next(k)) == current && isWord(next(next(k)), "is"))
-				base = std::string(word(next(next(next(k)))));
-		current = base;
+		const int index = int(c.item - c.scan->outline.data());
+		for (const auto &f : c.scan->outline)
+			if (f.kind == OutlineKind::Field && f.parent == index && !f.name.empty() && !(f.is_local && !c.file.empty()))
+				add(f.name, qstr(f.detail), commentOf(c.declaration(&f)).description);
 	}
-	if (!current.empty())
-		for (const auto &f : ApiIndex::instance().fields(current))
+	if (!rest.empty())
+		for (const auto &f : ApiIndex::instance().fields(rest))
 			add(f.name, qstr(f.type), qstr(f.description));
 	return items;
 }
@@ -976,6 +1127,27 @@ Completion ScriptCompleter::complete(long pos, bool on_demand) const
 		for (const auto &item : m_scan.outline)
 			if (item.kind == OutlineKind::Class)
 				add(CompletionKind::Class, qstr(item.name), {}, commentOf(item).description, 1);
+		for (const auto &i : m_imports)
+		{
+			// Those that the script can name directly, and the modules that have some.
+			const Module *m = module(i.module);
+			bool has_class = false;
+			for (size_t k = 0; m && k < m->scan.outline.size(); k++)
+			{
+				const auto &item = m->scan.outline[k];
+				if (item.kind != OutlineKind::Class || !isPublic(m->scan, item))
+					continue;
+				has_class = true;
+				const QString description = commentOf({ &m->scan, m->text, &m->lines, &item, {} }).description;
+				if (i.all)
+					add(CompletionKind::Class, qstr(item.name), {}, description, 1);
+				for (const auto &x : i.names)
+					if (x.first == item.name)
+						add(CompletionKind::Class, qstr(x.second), {}, description, 1);
+			}
+			if (has_class)
+				add(CompletionKind::Module, qstr(i.alias), {}, {}, 1);
+		}
 		for (const auto &e : ApiIndex::instance().entries())
 			if (e.kind == ApiKind::Type)
 				add(CompletionKind::Type, qstr(e.name), {}, qstr(e.description), 4);
@@ -1031,13 +1203,18 @@ Completion ScriptCompleter::complete(long pos, bool on_demand) const
 					{
 						if (!seen.insert(item.name).second)
 							continue;
-						item.detail = tr("field of %1").arg(qstr(owner));
+						item.detail = tr("field of %1").arg(qstr(shown(owner)));
 						items.append(item);
 					}
 				};
 				for (const auto &item : m_scan.outline)
 					if (item.kind == OutlineKind::Class)
 						add_fields(item.name);
+				for (const auto &i : m_imports)
+					if (const Module *m = module(i.module))
+						for (const auto &item : m->scan.outline)
+							if (item.kind == OutlineKind::Class && isPublic(m->scan, item))
+								add_fields(m->path + "#" + item.name);
 				for (const auto &e : ApiIndex::instance().entries())
 					if (e.kind == ApiKind::Type)
 						add_fields(e.name);
@@ -1102,30 +1279,26 @@ Completion ScriptCompleter::complete(long pos, bool on_demand) const
 			};
 			const int callee = previous(tokenBefore(open + 1));
 			const auto functions = functionsAt(callee);
-			if (!isWord(previous(callee), "."))
+			std::string rest;
+			const auto chain = classAt(callee, &rest);
+			// The parameters of `init` that are not given by their places.
+			int argument = 0;
+			enclosingCall(result.start, &open, &argument);
+			const int placed = argument - (int) given.size();
+			for (const auto &m : initsOf(chain))
 			{
-				// The parameters of `init` that are not given by their places.
-				int argument = 0;
-				enclosingCall(result.start, &open, &argument);
-				const int placed = argument - (int) given.size();
-				for (const auto *m : init_methods(m_scan, m_text, function))
+				const ScriptComment comment = commentOf(m);
+				int place = 0;
+				for (const auto &p : script_parameters(qstr(m.item->detail)))
 				{
-					const ScriptComment comment = commentOf(*m);
-					int place = 0;
-					for (const auto &p : script_parameters(qstr(m->detail)))
-					{
-						if (!p.default_value.isEmpty())
-							add_option(p.name.toStdString(), optionText(comment, p));
-						else if (place++ >= placed && !p.type.endsWith(QLatin1String("...")) && !p.name.endsWith(QLatin1String("...")))
-							add_option(p.name.toStdString(), described(p.type, comment.parameter(p.name)));
-					}
+					if (!p.default_value.isEmpty())
+						add_option(p.name.toStdString(), optionText(comment, p));
+					else if (place++ >= placed && !p.type.endsWith(QLatin1String("...")) && !p.name.endsWith(QLatin1String("...")))
+						add_option(p.name.toStdString(), described(p.type, comment.parameter(p.name)));
 				}
 			}
-			if (!isWord(previous(callee), "."))
-				for (const auto &f : fields_by_name(m_scan, m_text, function)) // a class without `init`
-				{
-					add_option(f.name.toStdString(), described(f.type, f.item ? commentOf(*f.item).description : QString()));
-				}
+			for (const auto &f : namedFields(chain, rest)) // a class without `init`
+				add_option(f.field.name.toStdString(), described(f.field.type, f.description));
 			for (const auto &d : functions)
 			{
 				const ScriptComment comment = commentOf(d);
@@ -1155,7 +1328,7 @@ Completion ScriptCompleter::complete(long pos, bool on_demand) const
 					type.clear();
 			}
 			const Name &shown = declared ? *declared : n;
-			add(shown.kind, qstr(n.name), qstr(type), shown.kind == CompletionKind::Parameter ? parameterHelp(shown.token)
+			add(shown.kind, qstr(n.name), qstr(ScriptCompleter::shown(type)), shown.kind == CompletionKind::Parameter ? parameterHelp(shown.token)
 			    : commentAbove(m_scan.tokens[size_t(shown.token)].line), n.local ? 0 : 1);
 		}
 		for (const auto &item : m_scan.outline)
@@ -1456,7 +1629,7 @@ NameHelp ScriptCompleter::helpOnToken(int token) const
 		{
 			if (item.name != help.name)
 				continue;
-			help.kind = tr("Field of %1").arg(qstr(type));
+			help.kind = tr("Field of %1").arg(qstr(shown(type)));
 			const QString field_type = item.detail.startsWith(QLatin1String("as ")) ? item.detail.mid(3) : item.detail;
 			QString page;
 			if (const ApiEntry *e = index.find(type))
@@ -1472,12 +1645,14 @@ NameHelp ScriptCompleter::helpOnToken(int token) const
 	{
 		long open = -1;
 		const std::string function = enclosingCall(start, &open);
-		if (!function.empty() && !isWord(previous(previous(tokenBefore(open + 1))), "."))
+		if (!function.empty())
 		{
-			for (const auto *m : init_methods(m_scan, m_text, function))
+			std::string rest;
+			const auto chain = classAt(previous(tokenBefore(open + 1)), &rest);
+			for (const auto &m : initsOf(chain))
 			{
-				const ScriptComment comment = commentOf(*m);
-				for (const auto &p : script_parameters(qstr(m->detail)))
+				const ScriptComment comment = commentOf(m);
+				for (const auto &p : script_parameters(qstr(m.item->detail)))
 					if (p.name == help.name)
 					{
 						help.kind = tr("Parameter of %1").arg(qstr(function));
@@ -1485,11 +1660,11 @@ NameHelp ScriptCompleter::helpOnToken(int token) const
 						return help;
 					}
 			}
-			for (const auto &f : fields_by_name(m_scan, m_text, function))
-				if (f.name == help.name)
+			for (const auto &f : namedFields(chain, rest))
+				if (f.field.name == help.name)
 				{
 					help.kind = tr("Field of %1").arg(qstr(function));
-					help.versions.append({ help.name, f.type, f.item ? commentOf(*f.item).description : QString(), {} });
+					help.versions.append({ help.name, f.field.type, f.description, {} });
 					return help;
 				}
 		}
@@ -1535,7 +1710,7 @@ NameHelp ScriptCompleter::helpOnToken(int token) const
 		help.kind = kindText(n->kind);
 		const QString comment = n->kind == CompletionKind::Parameter ? parameterHelp(n->token)
 		                                                             : commentAbove(m_scan.tokens[size_t(n->token)].line);
-		help.versions.append({ help.name, qstr(type.empty() ? own : type), comment, {} });
+		help.versions.append({ help.name, qstr(shown(type.empty() ? own : type)), comment, {} });
 		return help;
 	}
 	from_items(m_scan, m_text, m_lines, name);
@@ -1625,24 +1800,27 @@ QStringList ScriptCompleter::signatures(long open) const
 	const int token = previous(bracket);
 	const std::string name(word(token));
 	QStringList result;
-	if (isWord(previous(token), "."))
+	std::string rest;
+	const auto chain = classAt(token, &rest);
+	const bool of_module = isWord(previous(token), ".");
+	if (of_module && chain.empty())
 	{
 		for (const auto &v : helpOnToken(token).versions)
 			result << v.signature;
 		return result;
 	}
-	const auto functions = functionsAt(token);
+	const auto functions = of_module ? std::vector<Declaration>() : functionsAt(token);
 	if (!functions.empty() && functions[0].scan == &m_scan)
 		for (const auto &d : functions)
 			result << qstr(name + d.item->detail);
 	// A new instance takes the parameters of the methods `init`, or those of the class that it is based on.
-	for (const auto *m : init_methods(m_scan, m_text, name))
-		result << qstr(name + m->detail);
+	for (const auto &m : initsOf(chain))
+		result << qstr(name + m.item->detail);
 	// Without `init`, it takes the fields as options.
-	if (const auto fields = result.isEmpty() ? fields_by_name(m_scan, m_text, name) : QVector<NamedField>(); !fields.isEmpty())
+	if (const auto fields = result.isEmpty() ? namedFields(chain, rest) : std::vector<ClassField>(); !fields.empty())
 	{
 		QStringList list;
-		for (const auto &f : fields)
+		for (const auto &[f, description] : fields)
 			list << f.name + (f.type.isEmpty() ? QString() : QStringLiteral(" as ") + f.type) + QStringLiteral(" = ") + f.default_value;
 		result << qstr(name) + QLatin1Char('(') + list.join(QStringLiteral(", ")) + QLatin1Char(')');
 	}

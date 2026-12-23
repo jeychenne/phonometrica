@@ -88,7 +88,8 @@ struct FunctionVersion
 struct ScriptClass
 {
 	int name = -1;            // a ScriptName
-	int parent = -1;          // the class it is based on (a ScriptName), or -1
+	int parent = -1;          // the class of the script that it is based on (a ScriptName), or -1
+	int base = -1;            // the name of the class it is based on, whatever it is (a ScriptName), or -1
 	bool is_error = false;    // it is based directly on Error
 	bool unknown_base = false; // it is based on a class that the script does not declare
 	bool has_init = false;    // it declares a method `init`
@@ -138,9 +139,9 @@ struct ScriptNames
 	// A class of the script, or null.
 	const ScriptClass *class_of(int name) const;
 
-	// Whether the fields of a class are given by name when an object is created: neither the class nor those that it is
-	// based on have a method `init`. False if this is not known.
-	bool fields_by_name(int klass) const;
+	// A parameter or an option of the methods `init` that a class declares itself, or one of its own fields. -1 if there is none.
+	int init_argument(int klass, std::string_view name) const;
+	int own_field(int klass, std::string_view name) const;
 
 	// The meaning of `name` in `Vowel(name = 1)`: a parameter of `init`, or a field if there is no `init`. -1 if there is none.
 	int named_argument(int klass, std::string_view name) const;

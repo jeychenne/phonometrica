@@ -433,6 +433,8 @@ private:
 		{
 			ScriptClass c;
 			c.name = name;
+			if (auto it = m_resolved.find(node->parent.get()); node->parent && it != m_resolved.end())
+				c.base = it->second;
 			if (const int parent = parent_class(name); parent >= 0)
 				c.parent = parent;
 			else if (parent == OTHER_CLASS)
@@ -460,7 +462,8 @@ private:
 				const ScriptClass *c = m_out.class_of(call.name);
 				for (int n = 0; c->parent >= 0 && n < 100; n++)
 					c = m_out.class_of(c->parent);
-				const bool other = target < 0 && (c->unknown_base || (c->is_error && name == "message"));
+				// If the class is based on one of a module, the workspace knows its fields.
+				const bool other = target < 0 && c->is_error && name == "message";
 				if (other)
 					target = other_field(intern(name));
 				if (target >= 0)
@@ -1092,49 +1095,41 @@ const ScriptClass *ScriptNames::class_of(int name) const
 	return nullptr;
 }
 
-bool ScriptNames::fields_by_name(int klass) const
+int ScriptNames::init_argument(int klass, std::string_view name) const
 {
-	auto *c = class_of(klass);
-	for (int n = 0; c && n < 100; n++)
-	{
-		if (c->has_init || c->unknown_base)
-			return false;
-		if (c->parent < 0)
-			return true;
-		c = class_of(c->parent);
-	}
-	return false;
+	for (auto &f : functions)
+		if (f.klass == klass && names[size_t(f.name)].name == "init")
+		{
+			for (size_t i = 0; i < f.parameters.size(); i++)
+				if (f.parameters[i].name == name && !(f.variadic && i + 1 == f.parameters.size()))
+					return f.parameters[i].id;
+			for (auto &o : f.options)
+				if (o.name == name)
+					return o.id;
+		}
+	return -1;
+}
+
+int ScriptNames::own_field(int klass, std::string_view name) const
+{
+	for (size_t i = 0; i < names.size(); i++)
+		if (names[i].sort == NameSort::Field && names[i].parent == klass && names[i].name == name)
+			return int(i);
+	return -1;
 }
 
 int ScriptNames::named_argument(int klass, std::string_view name) const
 {
-	auto *c = class_of(klass);
+	std::vector<int> chain;
 	bool has_init = false;
-	for (int n = 0; c && n < 100; n++)
+	for (auto *c = class_of(klass); c && chain.size() < 100; c = c->parent < 0 ? nullptr : class_of(c->parent))
 	{
+		chain.push_back(c->name);
 		has_init = has_init || c->has_init;
-		for (auto &f : functions)
-			if (c->has_init && f.klass == c->name && names[size_t(f.name)].name == "init")
-			{
-				for (size_t i = 0; i < f.parameters.size(); i++)
-					if (f.parameters[i].name == name && !(f.variadic && i + 1 == f.parameters.size()))
-						return f.parameters[i].id;
-				for (auto &o : f.options)
-					if (o.name == name)
-						return o.id;
-			}
-		c = c->parent < 0 ? nullptr : class_of(c->parent);
 	}
-	if (has_init)
-		return -1;
-	c = class_of(klass);
-	for (int n = 0; c && n < 100; n++)
-	{
-		for (size_t i = 0; i < names.size(); i++)
-			if (names[i].sort == NameSort::Field && names[i].parent == c->name && names[i].name == name)
-				return int(i);
-		c = c->parent < 0 ? nullptr : class_of(c->parent);
-	}
+	for (int c : chain)
+		if (const int n = has_init ? init_argument(c, name) : own_field(c, name); n >= 0)
+			return n;
 	return -1;
 }
 

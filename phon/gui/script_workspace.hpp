@@ -25,6 +25,7 @@
 
 #include <functional>
 #include <map>
+#include <set>
 #include <memory>
 #include <string>
 #include <vector>
@@ -114,6 +115,20 @@ public:
 	};
 	std::vector<Function> functions(const ScriptNames &names, const QString &file, int name, bool *known);
 
+	// The arguments that a class accepts by name when an object is created. The class and those that it is based on can be in
+	// several files.
+	struct ClassArguments
+	{
+		bool found = false;          // it is a class of a script
+		bool known = false;          // so are all those that it is based on, or they belong to Phonometrica
+		bool has_init = false;       // the names are those of the parameters of `init`, or else of the fields
+		bool takes_table = false;    // a final table of `init` can also gather them
+		bool is_error = false;       // it is based on Error
+		std::set<std::string> names;
+		std::set<std::string> hidden; // private fields
+	};
+	ClassArguments classArguments(const ScriptNames &names, const QString &file, int name);
+
 	// The places that the user left by going to a definition or a use, the last one at the end.
 	std::vector<ScriptLocation> &history() { return m_history; }
 
@@ -159,6 +174,16 @@ private:
 
 	// The declarations that a name of a file stands for.
 	std::vector<Meaning> meaning(const QString &path, const ScriptNames &names, int name);
+
+	// A class and those that it is based on, as long as they are found. `end` is the name of the first one that is not in a
+	// script ("?" if it cannot be told), or an empty text.
+	struct ClassPlace
+	{
+		const ScriptNames *names;
+		QString file;
+		const ScriptClass *klass;
+	};
+	std::vector<ClassPlace> classChain(const QString &path, const ScriptNames &names, int name, std::string *end);
 
 	ScriptLocation location(const File &f, const NameUse &use) const;
 

@@ -134,43 +134,33 @@ QVector<ScriptHint> script_hints(ScriptWorkspace &workspace, const ScriptNames &
 
 	// Calls.
 	std::unordered_map<int, Versions> known;
+	std::unordered_map<int, ScriptWorkspace::ClassArguments> classes;
 	for (auto &call : names.calls)
 	{
 		if (call.name < 0)
 			continue;
-		if (names.fields_by_name(call.name))
+		auto c = classes.find(call.name);
+		if (c == classes.end())
+			c = classes.emplace(call.name, workspace.classArguments(names, file, call.name)).first;
+		if (const auto &k = c->second; k.found)
 		{
-			// `Vowel(label = "i")`: a class without `init`. The text of an error can be given alone.
+			// `Vowel(label = "i")`
+			if (!k.known)
+				continue;
 			const QString name = qstr(names.names[size_t(call.name)].name);
-			auto *c = names.class_of(call.name);
-			while (c->parent >= 0)
-				c = names.class_of(c->parent);
-			if (!call.splat && call.arguments > (c->is_error ? 1 : 0))
+			// The text of an error can be given alone.
+			if (!k.has_init && !call.splat && call.arguments > (k.is_error ? 1 : 0))
 				hints.push_back({ long(call.pos), long(call.length), tr("%1 has no method init: its fields are given by name").arg(name) });
 			for (auto &o : call.options)
 			{
-				auto &field = names.names[size_t(o.name)];
-				if (field.sort == NameSort::Option)
-					hints.push_back({ long(o.pos), long(o.length), tr("%1 has no field called %2").arg(name, qstr(field.name)) });
-				else if (field.is_private)
-					hints.push_back({ long(o.pos), long(o.length), tr("The field %2 of %1 is private").arg(name, qstr(field.name)) });
+				const std::string &option = names.names[size_t(o.name)].name;
+				if (k.names.count(option) || k.takes_table)
+					continue;
+				const QString text = k.hidden.count(option) ? tr("The field %2 of %1 is private")
+				                     : k.has_init           ? tr("The method init of %1 has no parameter called %2")
+				                                            : tr("%1 has no field called %2");
+				hints.push_back({ long(o.pos), long(o.length), text.arg(name, qstr(option)) });
 			}
-			continue;
-		}
-		if (names.class_of(call.name))
-		{
-			// With `init`, the names are those of its parameters, which a final table can also gather.
-			bool table = false, complete = true;
-			for (auto *c = names.class_of(call.name); c; c = c->parent < 0 ? nullptr : names.class_of(c->parent))
-			{
-				complete = complete && !c->unknown_base;
-				for (auto &f : names.functions)
-					table = table || (f.klass == c->name && !f.parameters.empty() && f.parameters.back().type == "Table");
-			}
-			for (auto &o : call.options)
-				if (auto &n = names.names[size_t(o.name)]; complete && !table && n.sort == NameSort::Option)
-					hints.push_back({ long(o.pos), long(o.length),
-					                  tr("The method init of %1 has no parameter called %2").arg(qstr(names.names[size_t(call.name)].name), qstr(n.name)) });
 			continue;
 		}
 		auto it = known.find(call.name);
