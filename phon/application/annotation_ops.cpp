@@ -911,11 +911,10 @@ extract_sound_slice(Sound &src,
 		throw error("[I/O error] Cannot open sound file for writing: %", out_path);
 	}
 
-	// Frame indices. Use the sound's own time_to_frame for consistency with
-	// any other code that maps times to frames against the same file. Clamp
-	// to the file's frame count.
-	intptr_t start_frame = src.time_to_frame(t_start);
-	intptr_t end_frame   = src.time_to_frame(t_end);
+	// Frames [start_frame, end_frame), counted from 0 as in libsndfile, and
+	// not from 1 as in Sound::time_to_frame(). Clamp to the file's frame count.
+	intptr_t start_frame = (intptr_t) std::round(t_start * sample_rate);
+	intptr_t end_frame   = (intptr_t) std::round(t_end * sample_rate);
 	intptr_t total = (intptr_t) reader.frames();
 	if (start_frame < 0)     start_frame = 0;
 	if (end_frame   > total) end_frame   = total;

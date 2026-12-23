@@ -145,6 +145,15 @@ assert(joined[2] > 0.99 and joined[3] < -0.99 and joined[6] > 0.99, "T7: concate
 var sliced = concatenate([copy, copy], join_path(dir, "twice.wav"))
 assert(distance(get_samples(sliced, 1)[1:len(samples)], samples) <= 1 / 32768, "T7: concatenate keeps the samples")
 
+# extract_slice: the slice starts at the sample of its start time (it started one sample late), and two slices that follow
+# each other give the whole sound.
+var whole = write_sound(linspace(-0.5, 0.5, 1000), 8000, join_path(dir, "whole.wav"), bit_depth = 32)
+var before = get_samples(extract_slice(whole, 0, 0.05, join_path(dir, "before.wav")), 1)
+var after = get_samples(extract_slice(whole, 0.05, whole.duration, join_path(dir, "after.wav")), 1)
+var ramp_samples = get_samples(whole, 1)
+assert(len(before) == 400 and len(after) == 600, "T7: lengths of the slices, got {len(before)} and {len(after)}")
+assert(distance(before, ramp_samples[1:400]) <= 1 / 32768 and distance(after, ramp_samples[401:1000]) <= 1 / 32768, "T7: samples of the slices")
+
 # T8: errors of write_sound.
 local function write_error(samples, rate, name, options)
 	return error_of(function() write_sound(samples, rate, join_path(dir, name), options) end)
