@@ -44,7 +44,7 @@ public:
 
 private:
 
-	// Insert text into the last focused text widget and restore focus to it.
+	// Insert text into the text widget that has the focus or, failing that, had it last, and give it the focus.
 	void insertSymbol(const QString &symbol);
 
 	// Returns true if w is a supported text editing widget.

@@ -1394,6 +1394,17 @@ if(WITH_APPLICATION)
         set_tests_properties(protocol_query PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
     endif()
 
+    # IPA keyboard of the query editors (see tools/test_query_ipa.cpp). Its clicks are sent with Qt's test library.
+    if(WITH_GUI)
+        find_package(Qt6 QUIET OPTIONAL_COMPONENTS Test)
+        if(TARGET Qt6::Test)
+            add_executable(test_query_ipa tools/test_query_ipa.cpp)
+            target_link_libraries(test_query_ipa PRIVATE phon-gui phon-app phon_engine Qt6::Widgets Qt6::Test)
+            add_test(NAME query_ipa COMMAND test_query_ipa)
+            set_tests_properties(query_ipa PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
+        endif()
+    endif()
+
     # Commands of the concordance view in long layout (see tools/test_concordance_view.cpp).
     if(WITH_GUI)
         add_executable(test_concordance_view tools/test_concordance_view.cpp)

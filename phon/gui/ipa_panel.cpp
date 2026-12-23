@@ -303,8 +303,8 @@ IpaPanel::IpaPanel(QWidget *parent) :
 
 	layout->addWidget(tabs);
 
-	// Track the last text editor that had focus so we can insert into it
-	// even after clicking a button in this panel (which steals focus).
+	// Nothing in the panel takes the focus when it is clicked, so that a symbol replaces the text selected in the
+	// editor. The last text editor that had the focus is remembered, for when the focus is elsewhere.
 	connect(qApp, &QApplication::focusChanged, this, [this](QWidget *old, QWidget * /*now*/) {
 		if (old && isEditor(old))
 			m_target = old;
@@ -317,6 +317,9 @@ IpaPanel::IpaPanel(QWidget *parent) :
 
 void IpaPanel::insertSymbol(const QString &symbol)
 {
+	// The text editor in use comes first: m_target is the last one that *lost* the focus.
+	if (auto *focused = QApplication::focusWidget(); focused && isEditor(focused))
+		m_target = focused;
 	if (!m_target)
 		return;
 
@@ -382,6 +385,8 @@ QPushButton *IpaPanel::makeButton(const QString &display, const QString &insert,
 {
 	auto *btn = new QPushButton(display, this);
 	btn->setFocusPolicy(Qt::NoFocus);
+	// In a dialog, a key must never become the button that Enter presses.
+	btn->setAutoDefault(false);
 	btn->setToolTip(tooltip);
 	btn->setFixedSize(kKeySize);
 
@@ -407,6 +412,7 @@ QWidget *IpaPanel::createConsonantsTab()
 	auto *scroll = new QScrollArea(this);
 	scroll->setWidgetResizable(true);
 	scroll->setFrameShape(QFrame::NoFrame);
+	scroll->setFocusPolicy(Qt::NoFocus);
 
 	auto *page = new QWidget(scroll);
 	// Grid: row 0 = place headers, rows 1..kNManners = data rows.
@@ -491,6 +497,7 @@ QWidget *IpaPanel::createVowelsTab()
 	auto *scroll = new QScrollArea(this);
 	scroll->setWidgetResizable(true);
 	scroll->setFrameShape(QFrame::NoFrame);
+	scroll->setFocusPolicy(Qt::NoFocus);
 
 	auto *page = new QWidget(scroll);
 	auto *grid = new QGridLayout(page);
@@ -580,6 +587,7 @@ QWidget *IpaPanel::createOtherTab()
 	auto *scroll = new QScrollArea(this);
 	scroll->setWidgetResizable(true);
 	scroll->setFrameShape(QFrame::NoFrame);
+	scroll->setFocusPolicy(Qt::NoFocus);
 
 	auto *page = new QWidget(scroll);
 	auto *grid = new QGridLayout(page);
@@ -611,6 +619,7 @@ QWidget *IpaPanel::createDiacriticsTab()
 	auto *scroll = new QScrollArea(this);
 	scroll->setWidgetResizable(true);
 	scroll->setFrameShape(QFrame::NoFrame);
+	scroll->setFocusPolicy(Qt::NoFocus);
 
 	auto *page = new QWidget(scroll);
 	auto *grid = new QGridLayout(page);
@@ -656,6 +665,7 @@ QWidget *IpaPanel::createSupraTab()
 	auto *scroll = new QScrollArea(this);
 	scroll->setWidgetResizable(true);
 	scroll->setFrameShape(QFrame::NoFrame);
+	scroll->setFocusPolicy(Qt::NoFocus);
 
 	auto *page = new QWidget(scroll);
 	auto *grid = new QGridLayout(page);

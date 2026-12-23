@@ -71,6 +71,7 @@ void FormantQueryEditor::setupUi()
 
 	// Search and measurement settings on the left, the files to search on the right.
 	main_layout->addWidget(query_kit::makeColumns({createSearchPanel(), createFormantSettingsPanel(), createContextPanel(), m_script_section = new QueryScriptSection}, {createFileSelector(), createMetadataPanel()}), 1);
+	query_kit::addIpaKeyboard(this, main_layout, m_constraints);
 	main_layout->addWidget(createButtonPanel());
 }
 

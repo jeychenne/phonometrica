@@ -19,6 +19,8 @@
  *                                                                                                                     *
  **********************************************************************************************************************/
 
+#include <algorithm>
+#include <QApplication>
 #include <QComboBox>
 #include <QDialog>
 #include <QFileDialog>
@@ -30,16 +32,19 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QScreen>
 #include <QScrollBar>
 #include <QSplitter>
 #include <QToolButton>
 #include <QVBoxLayout>
 #include <phon/gui/conc/query_editor_kit.hpp>
+#include <phon/gui/conc/constraint_list_widget.hpp>
 #include <phon/gui/conc/property_widget.hpp>
 #include <phon/application/property.hpp>
 #include <phon/application/conc/query.hpp>
 #include <phon/application/project.hpp>
 #include <phon/gui/help_browser.hpp>
+#include <phon/gui/ipa_panel.hpp>
 #include <phon/gui/theme/theme.hpp>
 
 namespace phonometrica {
@@ -203,6 +208,43 @@ QWidget *makeColumns(const QList<QWidget *> &left, const QList<QWidget *> &right
 	splitter->setProperty("leftWidth", columnWidth(left_column));
 	splitter->setProperty("rightWidth", columnWidth(right_column));
 	return splitter;
+}
+
+void addIpaKeyboard(QDialog *dialog, QVBoxLayout *layout, ConstraintListWidget *constraints)
+{
+	auto *panel = new IpaPanel(dialog);
+	panel->hide();
+	layout->addWidget(panel);
+
+	QObject::connect(constraints, &ConstraintListWidget::ipaKeyboardToggled, dialog, [=](bool on) {
+		// The dialog grows by the height of the keyboard, as far as the screen allows, and shrinks back afterwards.
+		const int height = panel->sizeHint().height() + layout->spacing();
+		const bool resizable = !dialog->isMaximized() && !dialog->isFullScreen();
+		int added = 0;
+		panel->setVisible(on);
+		layout->activate();
+		if (resizable && on)
+		{
+			const QRect screen = dialog->screen()->availableGeometry();
+			const int frame = dialog->frameGeometry().height() - dialog->height();
+			const int grown = std::max(dialog->height(), std::min(dialog->height() + height, screen.height() - frame));
+			added = grown - dialog->height();
+			dialog->resize(dialog->width(), grown);
+			// Move up if the buttons at the bottom would be off the screen.
+			const int below = dialog->y() + grown + frame - (screen.y() + screen.height());
+			if (below > 0) dialog->move(dialog->x(), std::max(screen.y(), dialog->y() - below));
+		}
+		else if (resizable)
+		{
+			dialog->resize(dialog->width(), dialog->height() - panel->property("addedHeight").toInt());
+		}
+		panel->setProperty("addedHeight", added);
+
+		// The symbols go to the field that has the focus: make sure that it is one of the constraints'.
+		auto *focus = QApplication::focusWidget();
+		if (on && !(qobject_cast<QLineEdit *>(focus) && constraints->isAncestorOf(focus)))
+			constraints->focusFirst();
+	});
 }
 
 QWidget *makeFooter(QPushButton *&save, QPushButton *&save_as, QPushButton *&cancel, QPushButton *&search)

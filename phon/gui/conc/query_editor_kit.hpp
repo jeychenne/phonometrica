@@ -42,6 +42,7 @@ class QListWidget;
 
 namespace phonometrica {
 
+class ConstraintListWidget;
 class PropertyWidget;
 class Query;
 
@@ -93,6 +94,11 @@ QVBoxLayout *setupDialog(QDialog *dialog, QLineEdit *name_edit, const QString &h
 
 // The two columns, left wider than right.
 QWidget *makeColumns(const QList<QWidget *> &left, const QList<QWidget *> &right);
+
+// The IPA keyboard, added at the end of `layout` (the main layout of the dialog) and hidden until the user switches it on
+// with the button of `constraints`. The IPA panel of the main window cannot be used while a query editor is open, since
+// the editors are modal.
+void addIpaKeyboard(QDialog *dialog, QVBoxLayout *layout, ConstraintListWidget *constraints);
 
 // Save and Save as on the left, Cancel and Search (the default, primary button) on the right.
 QWidget *makeFooter(QPushButton *&save, QPushButton *&save_as, QPushButton *&cancel, QPushButton *&search);

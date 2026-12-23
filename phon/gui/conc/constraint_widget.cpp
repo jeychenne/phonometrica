@@ -25,6 +25,7 @@
 #include <QMenu>
 #include <QShortcut>
 #include <phon/gui/conc/constraint_widget.hpp>
+#include <phon/gui/data_table_display.hpp>
 #include <phon/gui/theme/theme.hpp>
 
 namespace phonometrica {
@@ -125,6 +126,9 @@ void ConstraintWidget::setupUi()
 
 	// Search field.
 	m_search_edit = new QLineEdit;
+	// The font of the data tables: it draws the diacritics of the IPA properly, unlike the interface font, and has much the
+	// same look and height as the fields next to this one.
+	m_search_edit->setFont(ColumnDisplay::cellFont());
 	m_search_edit->setPlaceholderText(tr("Search text or pattern..."));
 	m_search_edit->setClearButtonEnabled(true);
 

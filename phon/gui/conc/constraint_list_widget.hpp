@@ -75,6 +75,9 @@ signals:
 
 	void searchRequested();
 
+	// The IPA keyboard was switched on or off.
+	void ipaKeyboardToggled(bool on);
+
 protected:
 
 	void dragEnterEvent(QDragEnterEvent *event) override;
@@ -103,6 +106,7 @@ private:
 
 	QList<ConstraintWidget*> m_rows;
 	QVBoxLayout *m_rows_layout;
+	QPushButton *m_ipa_btn;
 	QPushButton *m_add_btn;
 	QPushButton *m_remove_btn;
 	QSpinBox *m_ref_spin = nullptr;

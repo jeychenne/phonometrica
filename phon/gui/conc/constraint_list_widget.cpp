@@ -50,6 +50,14 @@ ConstraintListWidget::ConstraintListWidget(QWidget *parent) :
 	auto *btn_layout = new QHBoxLayout;
 	// Room below the buttons so they are not pressed against the "Reference constraint" row.
 	btn_layout->setContentsMargins(0, 2, 0, 6);
+	m_ipa_btn = new QPushButton(Theme::icon(QStringLiteral(":/icons/keyboard.svg")), QString());
+	m_ipa_btn->setObjectName(QStringLiteral("ipaKeyboardButton"));
+	m_ipa_btn->setFixedSize(28, 28);
+	m_ipa_btn->setToolTip(tr("Show or hide the IPA keyboard"));
+	m_ipa_btn->setCheckable(true);
+	// The search field in use keeps the focus: the symbols go there.
+	m_ipa_btn->setFocusPolicy(Qt::NoFocus);
+	btn_layout->addWidget(m_ipa_btn);
 	btn_layout->addStretch();
 	m_add_btn = new QPushButton(Theme::icon(QStringLiteral(":/icons/circle-plus.svg")), QString());
 	m_add_btn->setFixedSize(28, 28);
@@ -61,6 +69,7 @@ ConstraintListWidget::ConstraintListWidget(QWidget *parent) :
 	btn_layout->addWidget(m_remove_btn);
 	outer->addLayout(btn_layout);
 
+	connect(m_ipa_btn, &QPushButton::toggled, this, &ConstraintListWidget::ipaKeyboardToggled);
 	connect(m_add_btn, &QPushButton::clicked, this, [this]() {
 		insertRow(count())->focusSearch();
 	});
