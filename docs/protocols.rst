@@ -8,7 +8,8 @@ position in the word and its left and right contexts. A **coding protocol** desc
 
 - search the corpus by ticking the values that you are looking for, instead of writing a regular expression;
 - split the codes of a concordance into one column per variable, with readable labels;
-- check that all the labels of a layer are valid codes (see :ref:`validate-labels`).
+- check that all the labels of a layer are valid codes (see :ref:`validate-labels`);
+- measure the agreement between two people who coded the same recording, for the whole code and for each variable (see :ref:`compare-layers`).
 
 A protocol is a file with the extension ``.phon-protocol``. The protocols of a project are in the folder **Queries** of the file manager. Others may be provided by
 :ref:`plugins <page-plugins>`.

@@ -178,8 +178,8 @@ The whole label must follow the protocol. For example, if the protocol consists 
 Agreement between two layers
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-When two people have coded the same recording, Phonometrica can measure their agreement and list the events on which they disagree. The same command measures the
-accuracy of an automatic :ref:`alignment <align-transcription>` or tagging, if you compare it with a corrected copy of the layer.
+When two people have coded the same recording, Phonometrica can measure their agreement and list the events on which they disagree. This
+measure is known as inter-rater, inter-annotator or inter-coder agreement (or reliability). The same command measures the accuracy of an automatic :ref:`alignment <align-transcription>` or tagging, if you compare it with a corrected copy of the layer.
 
 1. The two layers must be in the same annotation. If they are in two files, select both files in the file manager and choose **Merge annotations...**.
 2. Choose **Compare with another layer...** in the menu of the first layer, and select the second layer. Both must contain intervals, or both must contain instants.
