@@ -3026,3 +3026,17 @@ depends on the way in which the script is started, and on nothing else.
    is run. The errors of the `debug` statements of an imported module are only found in this module.
 
 Tests: `test_embed.cpp`, `test_check.cpp`, `test_debug.phon`, `test_debug_off.phon`, `tools/test_script_editor.cpp`.
+
+## Results of the methods (2026-12-23)
+
+This completes "Typing contract" for the methods that the language calls.
+
+1. **`to_string` always returns a `String`**, declared or not: another declared type is a compile error, as is `return` alone, and
+   the result is checked at run time. Unlike the result of a function, it cannot be `null` (operand C of `CHKRET`), including
+   at the end of a method without `return`. A result of another type used to be converted silently.
+2. **`iterate`** cannot declare a builtin type that a loop cannot go through, and a wrong result is reported as that of
+   `iterate`.
+3. `init` and `set_item` have no result, and `get_item` and `next` can return anything: nothing changes for them. An ordinary
+   function `to_string(x as T)` follows the rules of functions.
+
+Tests: `test_class.cpp`.

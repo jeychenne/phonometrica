@@ -1955,6 +1955,13 @@ Value run_loop(Isolate &iso)
 				if (!code.is_null())
 				{
 					Value r = vm_call(iso, code, &coll, 1);
+					if (!is_instance(r) && !is_list(r) && !is_set(r) && !is_table(r) && !is_string(r) && !is_array(r))
+					{
+						const String type = class_name_of(r);
+						release_value(r);
+						iso.raise(String("[Type error] 'iterate' must return a value that a loop can go through, not ") + type.view(),
+						          cur_line());
+					}
 					reg_move(base, a, r);
 					coll = base[a];
 				}
@@ -3098,7 +3105,7 @@ Value run_loop(Isolate &iso)
 		case Opcode::CHKRET:
 		{
 			Value v = deref(base[a]);
-			if (v.is_null())
+			if (v.is_null() && op_c(ins) == 0)
 				break;
 			Class *c = class_denoted_by(base[op_b(ins)]);
 			if (!c)

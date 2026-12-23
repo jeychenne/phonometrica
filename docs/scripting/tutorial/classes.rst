@@ -98,7 +98,7 @@ To provide the values of the fields when you create an instance, define the meth
 
 Like any function, ``init`` can have :ref:`options <named_arguments>`, which are given by name when the instance is created. With ``method init(label as String, speaker as String = null)``, for example, both ``Vowel("i")`` and ``Vowel("i", speaker = "s03")`` are possible.
 
-The method ``to_string`` returns the text that represents the instance. Without it, an instance is displayed as ``<Vowel>``.
+The method ``to_string`` returns the text that represents the instance. Without it, an instance is displayed as ``<Vowel>``. The result must be a ``String``, whether you write ``method to_string()`` or ``method to_string() as String``: another declared type is an error, and so is a result of another type, ``null`` included. To display a number, for example, write ``return "{this.f1}"``.
 
 Square brackets
 ---------------
@@ -129,7 +129,7 @@ The methods determine the meaning of the brackets: here, a pair that was never c
 Loops
 -----
 
-A ``for`` loop over an instance calls the method ``iterate``, which returns the value to go through in place of the instance. In most cases, this value is a list or a table stored in a field:
+A ``for`` loop over an instance calls the method ``iterate``, which returns the value to go through in place of the instance. This value must be a list, a table, a set, a text, an array or an iterator (see below). In most cases, it is a list or a table stored in a field:
 
 .. code:: phon
 

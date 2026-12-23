@@ -299,6 +299,54 @@ TEST_CASE("methods: a name outside the method set is refused")
 	                             "'set_item' cannot return a value"));
 }
 
+TEST_CASE("methods: to_string always returns a String")
+{
+	auto with = [](const std::string &type, const std::string &body) {
+		return "class P\n method to_string()" + type + "\n " + body + "\n end\nend\nprint(P())";
+	};
+	const char *declared = "'to_string' always returns a String: it cannot declare another type";
+	for (const char *type : {" as Number", " as Object", " as List", " as P", " as Null"})
+		CHECK(compile_error_contains(with(type, "return \"a\"").c_str(), declared));
+	CHECK(compile_error_contains(with(" as Strng", "return \"a\"").c_str(), "unknown type 'Strng'"));
+	CHECK(compile_error_contains(with("", "return").c_str(), "'to_string' must return a String"));
+	for (const char *type : {"", " as String"})
+	{
+		CHECK(runtime_error_contains(with(type, "return 1").c_str(), "'to_string' must return String, not Integer"));
+		CHECK(runtime_error_contains(with(type, "return null").c_str(), "'to_string' must return String, not Null"));
+		CHECK(runtime_error_contains(with(type, "var a = 1").c_str(), "'to_string' must return String, not Null"));
+		Runtime rt;
+		CHECK(rt.do_string((with(type, "try\n return \"a\"\n finally\n var b = 1\n end") + "\n\"{P()}\" & to_string(P()) == \"aa\"").c_str())
+		          .value().as_bool());
+	}
+	// A function in the method, and the other methods, keep their own rules.
+	Runtime rt;
+	CHECK(rt.do_string("class P\n method to_string()\n var f = function() return 1 end\n return \"{f()}\"\n end\n"
+	                   " method get_item(i) as Number\n return null\n end\nend\nto_string(P()) == \"1\" and P()[1] == null")
+	          .value().as_bool());
+}
+
+TEST_CASE("methods: iterate returns a value that a loop can go through")
+{
+	auto with = [](const std::string &type, const std::string &value) {
+		return "class P\n method iterate()" + type + "\n return " + value + "\n end\nend\nvar n = 0\nfor x in P() do\n n += 1\nend\nn == 2";
+	};
+	for (const char *type : {" as Number", " as Boolean", " as Function", " as Null"})
+		CHECK(compile_error_contains(with(type, "[1, 2]").c_str(), "'iterate' must return a value that a loop can go through"));
+	CHECK(runtime_error_contains(with("", "5").c_str(), "'iterate' must return a value that a loop can go through, not Integer"));
+	CHECK(runtime_error_contains(with(" as List", "null").c_str(), "'iterate' must return a value that a loop can go through, not Null"));
+	CHECK(runtime_error_contains(with(" as List", "\"ab\"").c_str(), "'iterate' must return List, not String"));
+	for (auto &ok : {with("", "[1, 2]"), with(" as Object", "[1, 2]"), with(" as List", "[1, 2]"), with(" as Table", "{\"a\": 1, \"b\": 2}"),
+	                 with(" as Set", "Set([1, 2])"), with(" as String", "\"ab\""), with(" as Array", "Array([1, 2])")})
+	{
+		Runtime rt;
+		CHECK(rt.do_string(ok.c_str()).value().as_bool());
+	}
+	Runtime rt;
+	CHECK(rt.do_string("ref class I\n field n = 0\n method next() as Integer\n this.n += 1\n return if this.n > 2 then null else this.n end\n end\nend\n"
+	                   "class P\n method iterate() as I\n return I()\n end\nend\nvar s = 0\nfor x in P() do\n s += x\nend\ns == 3")
+	          .value().as_bool());
+}
+
 TEST_CASE("methods: get_item and set_item give an instance square brackets")
 {
 	Runtime rt;

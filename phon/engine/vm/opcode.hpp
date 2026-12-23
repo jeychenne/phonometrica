@@ -115,7 +115,7 @@ using Instruction = uint32_t;
 	_(SETFIELDRAW) /* A B C  : R[A].field R[B] = R[C]   (raw slot, no setter) */ \
 	/* type test */                                                             \
 	_(IS)          /* A B C  : R[A] = R[B] is class R[C]                     */ \
-	_(CHKRET)      /* A B    : raise unless R[A], a result, is null or a class R[B] */    \
+	_(CHKRET)      /* A B C  : raise unless R[A], a result, is a class R[B], or null if C is 0 */ \
 	_(CHKOPT)      /* A B C  : raise unless R[A] is null or a class R[B]; C = option */ \
 	/* concurrency (design §13) */                                              \
 	_(SPAWN)       /* A B    : R[A]=thread(R[A] as generic sym, R[A+1..A+B]) */ \

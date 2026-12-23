@@ -703,6 +703,10 @@ private:
 	// A class defines only the methods the language calls on its own (design §5.6):
 	// init, to_string, get_item, set_item, iterate and next, each with its arity.
 	void check_method_signature(FunctionDefinition *m);
+	// The type of the result of a method: the one that is declared, which must suit the operation that calls the method.
+	TypeRef method_result(FunctionDefinition *m);
+	// Check the result in register `t`. `to_string` must give a text, never null.
+	void emit_result_check(int t, Ast *node);
 	// Compile the `@defaults(this)` thunk that applies this class's OWN field-default
 	// initializers to the instance (raw, in place) and returns it. Compiled as a child
 	// proto in the defining module so those initializers resolve here; base defaults are
@@ -2960,15 +2964,15 @@ void Lowerer::compile_return(ReturnStatement *s)
 		if (!is_object(fs->result_type))
 		{
 			// After the `finally` blocks: the error is that of the function, not of its `try`.
-			int treg = reg_alloc(s);
-			emit_class(fs->result_type, treg, s);
-			emit_ABC(Opcode::CHKRET, t, treg, 0, ln(s));
+			emit_result_check(t, s);
 		}
 		emit_ABC(Opcode::RET, t, 1, 0, ln(s));
 		reg_free_to(save);
 	}
 	else
 	{
+		if (fs->method_name == intern("to_string"))
+			error(s, "[Compile error] 'to_string' must return a String");
 		emit_finally_unwind(fs->finally_base);
 		emit_ABC(Opcode::RET, 0, 0, 0, ln(s));
 	}
@@ -3318,6 +3322,40 @@ void Lowerer::check_method_signature(FunctionDefinition *m)
 	             "and next; write an ordinary function that takes the instance as its first parameter instead");
 }
 
+TypeRef Lowerer::method_result(FunctionDefinition *m)
+{
+	const TypeRef declared = type_ref(m->return_type.get());
+	const bool concrete = declared.kind == TypeRef::Concrete;
+	// After an error in the type, which was reported.
+	const auto *v = m->return_type ? m->return_type->as<Variable>() : nullptr;
+	const bool unknown = m->return_type && is_object(declared) && !(v && v->name == intern("Object"));
+
+	if (m->name == intern("to_string"))
+	{
+		if (m->return_type && !unknown && !(concrete && declared.value == CID_STRING))
+			soft_error(m->return_type.get(), "[Compile error] 'to_string' always returns a String: it cannot declare another type");
+		return TypeRef{TypeRef::Concrete, CID_STRING};
+	}
+	if (m->name == intern("iterate") && concrete && !is_object(declared))
+	{
+		// An instance must have `next`, which a loop checks. The types that a loop goes through are those of ITER_INIT.
+		const Class *c = get_class(declared.value);
+		const bool walked = declared.value == CID_LIST || declared.value == CID_TABLE || declared.value == CID_SET ||
+		                    declared.value == CID_STRING || declared.value == CID_ARRAY;
+		if (!walked && (c->flags & CLASS_BUILTIN) && !is_a(c, get_class(CID_ERROR)))
+			soft_error(m->return_type.get(), "[Compile error] 'iterate' must return a value that a loop can go through (a List, a Table, a Set, "
+			         "a String, an Array or an object with a method 'next'), not " + std::string(c->name));
+	}
+	return declared;
+}
+
+void Lowerer::emit_result_check(int t, Ast *node)
+{
+	int treg = reg_alloc(node);
+	emit_class(fs->result_type, treg, node);
+	emit_ABC(Opcode::CHKRET, t, treg, fs->method_name == intern("to_string") ? 1 : 0, ln(node));
+}
+
 int Lowerer::compile_method(FunctionDefinition *m, bool is_init, ClassDeclaration *cls)
 {
 	if (m->incomplete)
@@ -3348,7 +3386,7 @@ int Lowerer::compile_method(FunctionDefinition *m, bool is_init, ClassDeclaratio
 	cfs.finally_base = static_cast<int>(m_finally_stack.size());
 	cfs.returns_this = is_init || m->name == intern("set_item");
 	cfs.method_name = m->name;
-	cfs.result_type = type_ref(m->return_type.get());
+	cfs.result_type = method_result(m);
 	if (cfs.returns_this && m->return_type)
 		soft_error(m->return_type.get(), "[Compile error] '" + std::string(symbol_name(m->name)) + "' does not return a value: it cannot declare "
 		         "the type of its result");
@@ -3364,9 +3402,16 @@ int Lowerer::compile_method(FunctionDefinition *m, bool is_init, ClassDeclaratio
 	compile_block(m->body->as<StatementList>());
 
 	// A constructor (and `set_item`) implicitly returns the (mutated) instance; other
-	// methods fall off the end returning null.
+	// methods fall off the end returning null, which is an error for `to_string`.
 	if (cfs.returns_this)
 		emit_ABC(Opcode::RET, 0, 1, 0, ln(m));
+	else if (m->name == intern("to_string"))
+	{
+		int t = reg_alloc(m);
+		emit_ABC(Opcode::LOADNULL, t, 0, 0, ln(m));
+		emit_result_check(t, m);
+		emit_ABC(Opcode::RET, t, 1, 0, ln(m));
+	}
 	else
 		emit_ABC(Opcode::RET, 0, 0, 0, ln(m));
 	child->num_regs = cfs.max_reg > child->num_params ? cfs.max_reg : child->num_params;
