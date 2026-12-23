@@ -58,10 +58,9 @@ One exception should be noted: if the response is binary and there are only two 
 coefficients are slightly too narrow. Writing the random intercept as ``s(Speaker, bs=re)`` reduces this problem.
 
 If an important conclusion depends on a model of the second group, confirm it with Stan: Phonometrica can export the model along with a
-script that refits it and compares the two results (see :ref:`stat-verification-with-stan`). This is not possible yet for models with
-random smooths, ``s(Time, Speaker, bs=fs)``. For these models, export the frequentist version
-:ref:`to R <stat-exporting-an-analysis-to-r>`, then use the exported data and formula with ``brm()``. The results will not be identical,
-however, since ``brms`` defines the standard deviations of the smooths, and thus their priors, on a different scale.
+script that refits it and compares the two results (see :ref:`stat-verification-with-stan`). If you prefer to fit a model with smooth
+terms with ``brm()``, the results will not be identical, since ``brms`` defines the standard deviations of the smooths, and thus their
+priors, on a different scale.
 
 Always read the warnings in the summary. They indicate, among other things, that the data are separated, that the random structure is
 too complex, or that the numerical integration is imprecise. If a model is likely to take more than two minutes, a message is
@@ -348,6 +347,9 @@ Precautions
   :math:`\varphi` or :math:`\nu`, the standard deviation or a correlation of a random effect with few levels, or the standard deviation
   of a smooth that is close to a straight line. The standard deviation of its posterior distribution is then poorly estimated from a few
   thousand samples. Compare the bounds of the intervals instead of r, or increase the number of iterations.
+- **Offsets.** If an :ref:`offset <stat-offset>` spans dozens of units, which usually means that it is not on the scale of the
+  link, Stan may be unable to sample the model from its default starting values. R-hat is then far above 1, and the comparison is
+  not valid. Correct the offset before you run the script.
 - **Scope of the comparison.** If the two programs agree, they have calculated the same posterior distribution. This does not show
   that the model is appropriate for your data or for your research question (see :ref:`stat-posterior-predictive-check`).
 
@@ -355,12 +357,19 @@ Supported models and other uses
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 All the families are supported, with or without random intercepts, random slopes and correlations, or with smooth terms: ``s()``, smooths
-by a factor or a numeric variable, ``te()``, ``ti()`` and random effects written ``s(Speaker, bs=re)``. Models with random smooths,
-``s(Time, Speaker, bs=fs)``, cannot be exported to Stan yet. The dialog lists the models that are left out, with the reason.
+by a factor or a numeric variable, ``te()``, ``ti()``, random effects written ``s(Speaker, bs=re)`` and random smooths,
+``s(Time, Speaker, bs=fs)``. A model may still be left out, e.g. if it was saved by an older version or if the data have changed since it was
+fitted. The dialog lists these models, with the reason.
 
 If the model contains smooth terms, the table also includes the coefficients of each smooth, such as ``s(Time).1``, and its standard
 deviation, such as ``sd(s(Time))``. The coefficients have no simple interpretation on their own, but the shape of the curve depends on all of
 them: if they agree, so do the curves.
+
+A random smooth has a coefficient for each basis function and each speaker, and several standard deviations. In the default form,
+``sd(s(Time|Speaker))[1]`` is the standard deviation of the shape of the curves, and ``sd(s(Time|Speaker))[2]`` that of their heights, i.e.
+of the random intercepts. With ``xt=cr``, the first one is that of the non-linear part of the curves, and the other two
+are those of two straight lines, which represent the heights and the slopes together. With many speakers, such a model has hundreds of
+coefficients, and the sampling takes much longer.
 
 If you uncheck **Include comparison with Phonometrica's estimates** in the dialog, the script checks the design, samples the model
 and displays the results of Stan alone.

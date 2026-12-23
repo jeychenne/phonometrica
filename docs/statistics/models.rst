@@ -54,7 +54,10 @@ limit (:math:`10^6`) and a warning recommends the Poisson model, which is simple
 
 **Proportions.** The beta family is appropriate for continuous proportions, such as the proportion of a fricative that is
 voiced. It does not allow values of exactly 0 or 1. If there are any, a common solution is to compress the data slightly
-with :math:`(y(n - 1) + 0.5)/n`, where :math:`n` is the number of observations (Smithson & Verkuilen, 2006).
+with :math:`(y(n - 1) + 0.5)/n`, where :math:`n` is the number of observations (Smithson & Verkuilen, 2006). Values that are
+very close to 0 or 1 are used as they are, but they dominate the estimates, since the logarithm of :math:`y` or of
+:math:`1 - y` is then large. A warning is displayed if a response is within :math:`10^{-8}` of 0 or 1: if these values are zeros
+or ones that were recorded with rounding, compress the data in the same way.
 
 **Robust regression.** The Student *t* distribution has heavier tails than the normal distribution. As a result, extreme values,
 such as formant tracking errors, have less influence on the estimates. The parameter :math:`\nu` (degrees of freedom) is

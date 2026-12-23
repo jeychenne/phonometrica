@@ -38,9 +38,13 @@ In the following table, *a* and *b* are categorical variables (*factors*), and *
 The terms ``a:b`` and ``b:a`` are equivalent, and a term that is written twice is only counted once. The operator ``:`` takes
 precedence over ``*``.
 
+.. _stat-offset:
+
 An offset is added to the predictor as it is, and it must therefore be on the scale of the link. In a model of counts, for example, use
 the logarithm of the duration or of the number of words in each observation, not the duration or the number itself. If the link is a
-logarithm or a logit, a warning is displayed when the offset spans more than 20 units, i.e. a factor of about 500 million.
+logarithm or a logit, a warning is displayed when the offset spans more than 20 units, i.e. a factor of about 500 million. The
+estimates of such a model should not be interpreted, even if it converged: with an offset of this size, those of a Bayesian negative
+binomial model with smooth terms, in particular, can be far from the posterior distribution. Correct the offset and fit the model again.
 
 Functions such as ``log(x)`` are not allowed in a formula. Instead, create a column that contains the transformed
 variable (see :ref:`Transformations <transform>`) and use this column in the model. The operators ``^``, ``/`` (except in random
