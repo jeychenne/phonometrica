@@ -173,6 +173,53 @@ If the labels of a layer follow a coding scheme, Phonometrica can find those tha
 The whole label must follow the protocol. For example, if the protocol consists of a vowel followed by a digit from 0 to 2, *e1* is valid, but *e3*, *e* and
 *e1?* are not. Empty labels are not checked.
 
+.. _compare-layers:
+
+Agreement between two layers
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+When two people have coded the same recording, Phonometrica can measure their agreement and list the events on which they disagree. The same command measures the
+accuracy of an automatic :ref:`alignment <align-transcription>` or tagging, if you compare it with a corrected copy of the layer.
+
+1. The two layers must be in the same annotation. If they are in two files, select both files in the file manager and choose **Merge annotations...**.
+2. Choose **Compare with another layer...** in the menu of the first layer, and select the second layer. Both must contain intervals, or both must contain instants.
+3. If the labels follow a :ref:`coding protocol <applying-coding-protocols>`, select it: the agreement is then also calculated for each field.
+4. Click **Build concordance** to open the disagreements in a :ref:`concordance <concordance-view>`, where you can listen to each of them and correct it. **Copy results** copies the
+   tables as text.
+
+Pairing of events
+^^^^^^^^^^^^^^^^^
+
+The events of the two layers are first paired. Events without a label are ignored. There are two rules:
+
+- **By overlap**: two intervals are paired if they overlap for more than half of the longer one. Instants are paired **by distance**: they must be at most 50 ms apart, a value that you can
+  change.
+- **By order**: the first event is paired with the first, the second with the second, and so on. Both layers must have the same number of labels.
+
+The second rule is intended for an alignment whose boundaries were corrected: a short segment that was moved by 20 ms may no longer overlap enough with the original, and
+leaving it out would hide the largest errors. **Automatic** chooses this rule if the labels of the two layers are identical and in the same order, and if it does not contradict the overlaps. The
+rule that was applied is displayed with the results, and should be reported with them.
+
+Results
+^^^^^^^
+
+**Events.** The agreement on the events is twice the number of pairs, divided by the total number of labels in both layers. It is 100% if each event has a partner. The other measures only take the pairs into account:
+a high kappa therefore means little if many events were found by one person only.
+
+**Labels.** Cohen's kappa corrects the percentage of agreement for the agreement expected by chance: it is 1 if all the labels are identical, and 0 if there is no more agreement than chance would produce. It is
+displayed with a 95% confidence interval (:ref:`Fleiss, Cohen and Everitt 1969 <stat-references>`). The tab **Confusions** shows the labels that were confused with each other. A few precautions are necessary:
+
+- The confidence interval assumes that the events are independent. If many of them come from the same speaker, it is too narrow.
+- Kappa is low when one label is much more frequent than the others, even if the agreement is high. For example, if two people agree on 91 tokens out of 100, but almost all of them have the same label, kappa may be as low as 0.13. It is
+  therefore preferable to report the percentage of agreement as well.
+- Kappa is undefined if both layers contain a single label, the same one.
+- Labels must be identical, including case, unless the protocol ignores it. An accented character can be encoded in two ways, as one character or as a letter followed by a diacritic; these count as different labels.
+
+**Boundaries.** The differences are those of the second layer minus the first. The median difference indicates a systematic shift, whereas the median absolute difference indicates the size of a typical error. The
+percentages are those of the boundaries that differ by at most 10, 20 and 50 ms.
+
+To measure the agreement over several files, use the function :func:`compare_layers` in a script.
+
 Bookmarks
 ---------
 

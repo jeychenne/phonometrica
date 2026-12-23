@@ -2,11 +2,11 @@
 # Four-way comparison on the synthetic set, per SNR condition:
 #   fixed baseline, raw Weenink, our intrinsic ladder, and Fast Track (external).
 # Usage:
-#   ./run_compare.sh  manifest.tsv  ./build-cal/calibrate_formants  fasttrack.tsv
+#   ./run_compare.sh  manifest.tsv  ./build/calibrate_formants  fasttrack.tsv
 # where fasttrack.tsv has one row per token:  <filename> <F1> <F2> <F3>  (midpoint formants; header ok; path or bare name)
 set -e
 MANIFEST="${1:-manifest.tsv}"
-CAL="${2:-./build-cal/calibrate_formants}"
+CAL="${2:-./build/calibrate_formants}"
 FT="${3:-}"
 
 awk -F'\t' '!/^#/ {print > ("manifest_" $NF ".tsv")}' "$MANIFEST"

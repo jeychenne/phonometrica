@@ -86,7 +86,7 @@ checkout has these changes:
 - **Fonts.** Inter, JetBrains Mono NL, Noto Sans and Noto Sans Mono are compiled in. In a concordance, the columns must
   line up with IPA characters and diacritics.
 - **Icon** in the taskbar and Explorer. In the properties of the file, check the accents of "Léa Courdès-Murphy":
-  `windows.rc` is in UTF-8 without `#pragma code_page(65001)`, so they may be garbled.
+  `packaging/windows/windows.rc` is in UTF-8 without `#pragma code_page(65001)`, so they may be garbled.
 - **Files from Explorer.** Drop files on the icon of the application, and on its window. Try names with accents and IPA
   characters. The installer registers no file type, so a double-click on a project doesn't open it.
 - **Help.** Open a page from the Help menu, and one that points to a section. Windows drops the `#section` part of the
@@ -187,7 +187,7 @@ skipped without the TIFF plugin.
   `export_stan.cpp` still write numbers with `std::to_chars`, which needs macOS 13.3. A build for the current system hides
   such problems: build the release with the deployment target of the oldest supported version, and open a TextGrid
   there. `docs/intro/install.rst` announces macOS 11, probably too old for `to_chars` and for the Qt used.
-- **Qt 6.11.2 or later**: earlier 6.11 versions crash with a busy cursor (see `deploy_mac.sh`).
+- **Qt 6.11.2 or later**: earlier 6.11 versions crash with a busy cursor (see `packaging/macos/deploy_mac.sh`).
 - **ggml** targets `-mcpu=apple-m1` on Apple silicon, and AVX2 on Intel Macs. Test the Intel build on a real Intel Mac.
 - **Files dropped on the Dock icon** (20 December), with the application closed and already running. The accepted types
   are in `cmake/Info.plist.in`.
@@ -200,8 +200,10 @@ skipped without the TIFF plugin.
 
 ## 10. Installers
 
-**Windows** (`setup.iss`). The installer packs everything in `C:\Devel\phon-deploy` without checking that it is complete.
-Before running Inno Setup, this folder must contain:
+**Windows** (`packaging/windows/setup.iss`). Open the script in Inno Setup and compile it. The paths of the source tree
+and of the folder to pack are set at its top (`SourceRoot`, `BuildDir`), so the script doesn't depend on the current
+folder. The installer, `setup_phonometrica.exe`, is written to `packaging\windows`. It packs everything in
+`C:\Devel\phon-deploy` without checking that it is complete. Before running Inno Setup, this folder must contain:
 
 - `phonometrica.exe`, and the files added by `windeployqt`: Qt DLLs, and the `platforms`, `tls` and `imageformats` plugins,
   with `qsvg` and `qtiff`;
@@ -211,6 +213,9 @@ Before running Inno Setup, this folder must contain:
 Then install it on a computer, or in a virtual machine, without Qt or Visual Studio, and check the help, one download,
 one transcription, one alignment and a TIFF export. Also install over 0.9.12: the installer doesn't delete old files, so
 pages of the former manual stay in `docs`. An `[InstallDelete]` entry for `{app}\docs` would remove them.
+
+**macOS** (`packaging/macos/deploy_mac.sh`). Set the Qt version and the build folder at the top of the script (`VERSION`,
+`OUTDIR`), then run it from any folder. It runs `macdeployqt` on the application and writes the disk image next to it.
 
 **Both platforms.** The installers are not signed (see `dev/TODO-v1.0.md`).
 

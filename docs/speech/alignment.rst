@@ -161,6 +161,8 @@ We recommend checking a sample of the alignment before any analysis, and correct
 - optional phonemes, such as schwas and liaisons, whose presence is sometimes wrong;
 - phonemes in the layer ``check``. Their confidence is only an indication, however: a third of them were misplaced by more than 50 ms, compared to a quarter of the others.
 
+To measure the accuracy of the alignment on your own data, duplicate the layer of phonemes, correct the copy, and :ref:`compare the two layers <compare-layers>`.
+
 .. _alignment-model:
 
 Model

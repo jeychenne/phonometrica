@@ -144,6 +144,10 @@ public:
 	// Check the labels of a layer (0-based) against a coding protocol, in a dialog where the user picks the protocol,
 	// and build a concordance of the labels that do not follow it if the user asks for one (concordanceBuilt).
 	void validateLayer(intptr_t index);
+
+	// Show the agreement between two layers, the first of which is the one at `index` (0-based) at first, and build a
+	// concordance of their disagreements if the user asks for one (concordanceBuilt, without a query).
+	void compareLayers(intptr_t index);
 	void duplicateLayerWithPrompt(intptr_t index);
 
 	// Merge a layer (0-based, or -1) with another layer chosen in a dialog: the merged layer is added after the last

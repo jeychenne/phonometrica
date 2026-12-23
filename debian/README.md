@@ -13,7 +13,7 @@ phonometrica/
 │   ├── rules
 │   └── source/
 │       └── format
-├── dist/
+├── packaging/
 │   └── linux/
 │       ├── phonometrica.desktop
 │       └── org.phonometrica.Phonometrica.metainfo.xml
@@ -46,7 +46,9 @@ dpkg-buildpackage -us -uc -b
 dpkg-buildpackage -us -uc -b --no-sign
 ```
 
-Both commands produce a `.deb` file one directory up:
+`packaging/linux/build_deb.sh` runs option A, from any folder.
+
+These commands produce a `.deb` file one directory up:
 
 ```
 ../phonometrica_1.0.0_amd64.deb
@@ -102,7 +104,7 @@ installs them by default. They matter for the look of the application:
   windows. Qt draws them, with the Adwaita frame of `qt6-wayland`
 - **Linux Mint (Cinnamon)** — in the Wayland session, Phonometrica runs through
   XWayland so that Cinnamon draws the frames (see `prefers_xwayland()` in
-  `phonometrica.cpp`)
+  `phon/phonometrica.cpp`)
 
 `QT_QPA_PLATFORM=wayland` or `QT_QPA_PLATFORM=xcb` overrides this choice.
 
@@ -118,6 +120,6 @@ When you release a new version, update:
 dch -v 1.0.0-1 "Release 1.0.0"
 ```
 
-3. `dist/linux/org.phonometrica.Phonometrica.metainfo.xml` — add a
+3. `packaging/linux/org.phonometrica.Phonometrica.metainfo.xml` — add a
    new `<release>` element
 

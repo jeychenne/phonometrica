@@ -233,7 +233,7 @@ int main(int argc, char **argv)
 {
 	QApplication app(argc, argv);
 	// QApplication adopts the user's locale; numbers in annotation files are written with a decimal point (the
-	// application does the same in phonometrica.cpp).
+	// application does the same in phon/phonometrica.cpp).
 	std::setlocale(LC_NUMERIC, "C");
 
 	Runtime rt;

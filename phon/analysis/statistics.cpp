@@ -21,6 +21,11 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
+#include <map>
+#include <stdexcept>
+#include <utility>
+#include <vector>
 #include <boost/math/distributions/students_t.hpp>
 #include <boost/math/distributions/fisher_f.hpp>
 #include <boost/math/distributions/chi_squared.hpp>
@@ -437,6 +442,77 @@ double kappa_fleiss(const Array<double> &ratings, intptr_t n)
     double kappa = (mean(agreement) - prop) / (1 - prop);
 
     return kappa;
+}
+
+CohenKappa cohen_kappa(std::span<const intptr_t> first, std::span<const intptr_t> second, intptr_t categories)
+{
+	if (first.size() != second.size()) {
+		throw std::invalid_argument("Cohen's kappa: the two raters must have rated the same items");
+	}
+
+	constexpr double nan = std::numeric_limits<double>::quiet_NaN();
+	CohenKappa result { intptr_t(first.size()), nan, nan, nan, nan };
+	if (first.empty()) return result;
+
+	// The cells of the table that are not empty, and its margins. Counts are integers: sums and tests are exact.
+	std::map<std::pair<intptr_t, intptr_t>, intptr_t> cells;
+	std::vector<intptr_t> rows((size_t) categories, 0), cols((size_t) categories, 0);
+	intptr_t same = 0;
+	for (size_t k = 0; k < first.size(); k++)
+	{
+		auto i = first[k], j = second[k];
+		if (i < 0 || j < 0 || i >= categories || j >= categories) {
+			throw std::out_of_range("Cohen's kappa: invalid category");
+		}
+		cells[{i, j}]++;
+		rows[(size_t) i]++;
+		cols[(size_t) j]++;
+		if (i == j) same++;
+	}
+
+	const double n = double(result.n);
+	double pe = 0;
+	for (size_t i = 0; i < rows.size(); i++) {
+		pe += (double(rows[i]) / n) * (double(cols[i]) / n);
+	}
+	result.agreement = double(same) / n;
+	result.expected = pe;
+
+	// Both raters gave the same category to every item: chance alone would give perfect agreement.
+	if (rows[(size_t) first[0]] == result.n && cols[(size_t) first[0]] == result.n) return result;
+
+	if (same == result.n)
+	{
+		result.kappa = 1;
+		result.se = 0;
+		return result;
+	}
+
+	const double kappa = (result.agreement - pe) / (1 - pe);
+	double a = 0, b = 0;
+	for (auto &[cell, count] : cells)
+	{
+		auto [i, j] = cell;
+		double p = double(count) / n;
+		if (i == j)
+		{
+			double m = 1 - double(rows[(size_t) i] + cols[(size_t) i]) / n * (1 - kappa);
+			a += p * m * m;
+		}
+		else
+		{
+			double m = double(cols[(size_t) i] + rows[(size_t) j]) / n;
+			b += p * m * m;
+		}
+	}
+	const double q = 1 - kappa;
+	const double c = kappa - pe * q;
+	// Rounding can make a variance of zero slightly negative.
+	const double variance = std::max(0.0, a + q * q * b - c * c) / (n * (1 - pe) * (1 - pe));
+	result.kappa = kappa;
+	result.se = std::sqrt(variance);
+
+	return result;
 }
 
 }} // namespace phonometrica::stats

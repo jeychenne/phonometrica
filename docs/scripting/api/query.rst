@@ -329,6 +329,66 @@ Returns the protocol of the project whose path is ``path``, or ``null`` if it is
 
 ------------
 
+.. function:: compare_layers(annot as Annotation, layer1, layer2 [, options as Table])
+              compare_layers(annotations as List, layer1, layer2 [, options as Table])
+
+Measures the :ref:`agreement <compare-layers>` between two layers. With a list of annotations, the events of all the files are taken together: events are only paired within a file, but the measures are calculated once, on all the pairs. Every annotation must contain both layers.
+
+.. code:: phon
+
+   var result = compare_layers(get_annotations(), "ana", "ben")
+   print("Events: {result["event_agreement"]}, labels: {result["agreement"]}, kappa: {result["kappa"]}")
+
+   for item in result["disagreements"] do
+       print("{get_base_name(item["annotation"].path)}, {item["start"]} s: {item["text1"]} / {item["text2"]}")
+   end
+
+.. list-table::
+   :header-rows: 1
+   :widths: 25 75
+
+   * - Option
+     - Value
+   * - ``pairing``
+     - ``"overlap"``, ``"order"`` or ``"automatic"`` (by default)
+   * - ``tolerance``
+     - Largest distance between two instants that are paired, in seconds (0.05 by default)
+   * - ``protocol``
+     - Coding protocol, to calculate the agreement for each field
+
+The result is a table. Its times are in seconds, and its proportions are between 0 and 1. A measure that is not defined, such as kappa when there is a single label, is ``null``.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 35 65
+
+   * - Key
+     - Value
+   * - ``pairing``
+     - Rule that was applied, ``"overlap"`` (also for instants) or ``"order"``
+   * - ``count1``, ``count2``
+     - Number of labeled events in each layer
+   * - ``paired``
+     - Number of pairs
+   * - ``event_agreement``
+     - Agreement on the events
+   * - ``agreement``
+     - Proportion of pairs whose labels are identical
+   * - ``kappa``, ``kappa_se``, ``kappa_low``, ``kappa_high``
+     - Cohen's kappa, its standard error and its 95% confidence interval
+   * - ``confusions``
+     - List of the labels that differ, the most frequent first: ``text1``, ``text2``, ``count``
+   * - ``fields``
+     - With a protocol, list of the fields: ``name``, ``count`` (number of pairs), ``agreement`` and the keys of kappa
+   * - ``invalid_pairs``
+     - Number of pairs that are left out of ``fields`` because a label does not follow the protocol
+   * - ``boundaries``
+     - Differences between the boundaries, with the keys ``start`` and ``end`` (``time`` for instants). Each of them is a table: ``median``, ``median_absolute``, ``within_10ms``, ``within_20ms``, ``within_50ms``
+   * - ``disagreements``
+     - List of the events whose labels differ or that are in one layer only: ``annotation``, ``event1`` and ``event2`` (their numbers, or ``null``), ``text1``, ``text2``, ``start``, ``end``
+
+------------
+
 .. function:: apply_protocol(concordance as Concordance, column, protocol [, options as Table])
 
 Divides the codes of a column into several columns, one per field of the protocol. By default, the codes are replaced with their description; use ``translate = false`` to keep them. The keys of the result are ``columns`` (names of the new columns), ``failed_rows`` (rows whose code is

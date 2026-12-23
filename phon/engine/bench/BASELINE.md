@@ -3,10 +3,10 @@
 Recorded results for the microbenchmark suite (architecture §14). Run with:
 
 ```
-cmake -S . -B build-release -DCMAKE_BUILD_TYPE=Release
-cmake --build build-release --target phon_bench
-./build-release/phon_bench            # whole suite
-./build-release/phon_bench --runs 9 fib dispatch   # subset, more repeats
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --target phon_bench
+./build/phon/engine/phon_bench            # whole suite
+./build/phon/engine/phon_bench --runs 9 fib dispatch   # subset, more repeats
 ```
 
 Each benchmark runs on a fresh `Runtime` (no module-state carryover); the harness

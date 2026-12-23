@@ -639,6 +639,10 @@ static std::vector<std::pair<const char*, std::vector<const char *>>> function_d
 	{ "validate_layer",  {
 		"validate_layer(annot as Annotation, layer, protocol)\nChecks the labels of a layer against a coding protocol; returns checked and mismatches."
 	}},
+	{ "compare_layers",  {
+		"compare_layers(annot as Annotation, layer1, layer2 [, options as Table])\nMeasures the agreement between two layers: events found in both, Cohen's kappa on the labels, differences between boundaries. Options: pairing, tolerance, protocol.",
+		"compare_layers(annotations as List, layer1, layer2 [, options as Table])\nThe same for the events of several annotations, taken together."
+	}},
 	{ "apply_protocol",  {
 		"apply_protocol(conc as Concordance, column, protocol [, options as Table])\nSplits a column of codes into one column per field. Option: translate."
 	}},

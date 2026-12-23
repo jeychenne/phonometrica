@@ -65,7 +65,7 @@ int main(int argc, char **argv)
 	qputenv("PHON_GUI_SMOKE", "1");
 
 	QApplication app(argc, argv);
-	// As in phonometrica.cpp, but the scripts of the application are read from their folder.
+	// As in phon/phonometrica.cpp, but the scripts of the application are read from their folder.
 	const QString scripts = QString::fromLocal8Bit(argv[1]);
 	Settings::load_script = [scripts](const String &name) -> String {
 		QFile file(QStringLiteral("%1/%2.phon").arg(scripts, QString::fromUtf8(name.data(), (int) name.size())));

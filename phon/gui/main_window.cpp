@@ -5466,7 +5466,8 @@ AnnotationView *MainWindow::createAnnotationView(const Handle<Annotation> &annot
 	// A concordance the view made (the labels of a layer that do not follow a coding protocol).
 	connect(view, &AnnotationView::concordanceBuilt, this,
 	        [this](const Handle<Query> &query, const Handle<Concordance> &conc) {
-		setLastQuery(query);
+		// The comparison of two layers has no query: the last query of the user stays available.
+		if (query) setLastQuery(query);
 		openConcordance(conc);
 		statusBar()->showMessage(tr("Found %1 match(es)").arg((int) conc->row_count()), 3000);
 	});

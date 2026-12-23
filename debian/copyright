@@ -36,7 +36,7 @@ Copyright: 1991-2026 Unicode, Inc.
 License: Unicode-3.0
  The rules that spell out numbers come from the Unicode Common Locale Data
  Repository (CLDR), as included in ICU. The full text of the license is in
- dist/licenses/Unicode-3.0.txt.
+ packaging/licenses/Unicode-3.0.txt.
 
 Files: phon/third_party/espeak-ng/*
 Copyright: 1995-2014 Jonathan Duddington, 2015-2024 Reece H. Dunn and the espeak-ng contributors

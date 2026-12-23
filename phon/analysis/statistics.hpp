@@ -22,6 +22,7 @@
 #ifndef PHONOMETRICA_STATISTICS_HPP
 #define PHONOMETRICA_STATISTICS_HPP
 
+#include <span>
 #include <phon/array.hpp>
 
 namespace phonometrica { namespace stats {
@@ -87,6 +88,21 @@ f_test(const Array<double> &x, const Array<double> &y, Alternative alt = Alterna
 // `ratings` is an n by k matrix, with n observations and k categories. Each (n,k) cell represents the number of raters
 // that assigned observation n to category k. `n` is the number of raters.
 double kappa_fleiss(const Array<double> &ratings, intptr_t n);
+
+// Agreement between two raters who each gave one category to the same items. Undefined values are NaN.
+struct CohenKappa final
+{
+	intptr_t n = 0;        // number of items
+	double agreement;      // observed proportion of agreement (NaN if there is no item)
+	double expected;       // proportion of agreement expected by chance (same)
+	double kappa;          // NaN if there is no item, or if both raters gave a single category to all the items
+	double se;             // standard error of Fleiss, Cohen & Everitt (1969); NaN if kappa is, 0 if agreement is perfect
+};
+
+// Cohen's kappa. `first` and `second` hold the categories that the two raters gave to each item, as numbers from 0 to
+// `categories` - 1. Memory is proportional to the number of items and categories, not to the size of the table: the
+// categories can be the words of a transcription.
+CohenKappa cohen_kappa(std::span<const intptr_t> first, std::span<const intptr_t> second, intptr_t categories);
 
 }} // namespace phonometrica::stats
 

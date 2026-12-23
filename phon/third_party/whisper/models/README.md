@@ -13,12 +13,12 @@ scripts) works without a separate download.
 At build time the file is copied next to the executable (`<build>/models/`, or
 `Contents/Resources/models/` inside the macOS bundle); on Linux it is installed to
 `<prefix>/share/phonometrica/models/`. The Windows installer does not use the build tree:
-`setup.iss` ships the copy from this directory and installs it into `<app>\models\`.
+`packaging/windows/setup.iss` ships the copy from this directory and installs it into `<app>\models\`.
 `SpeechDetector::default_vad_model()` in `phon/application/speech_tools.cpp` looks for it in
 all of those places.
 
 To update: download the new `ggml-silero-*.bin` from the repository above and replace the
-file here, deleting the old one: `setup.iss` takes every `*.bin` in this directory, so a
+file here, deleting the old one: `packaging/windows/setup.iss` takes every `*.bin` in this directory, so a
 leftover model would be shipped as dead weight. Then update the file name in three places:
 `PHON_VAD_MODEL_FILE` in the top-level `CMakeLists.txt`, and `VAD_MODEL_FILE` in
 `phon/application/speech_tools.cpp` and `phon/gui/pause_detection_widget.cpp`.

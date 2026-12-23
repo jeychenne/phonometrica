@@ -41,7 +41,7 @@ cmake_dependent_option(WITH_ESPEAK "Enable text-to-phone conversion via espeak-n
 ########################
 
 # This block comes before the add_subdirectory() calls below on purpose: add_definitions()
-# and include_directories() only reach subdirectories added after them, and stats_host
+# and include_directories() only reach subdirectories added after them, and test/stats_host
 # compiles the same phon/analysis sources as the application (they need _USE_MATH_DEFINES
 # and BOOST_ROOT on Windows).
 
@@ -102,7 +102,7 @@ add_subdirectory(phon/engine EXCLUDE_FROM_ALL)
 # Headless statistics host (MIGRATION_NOTES step 4b): phon/analysis + the engine,
 # no GUI or application-layer dependency. Target: phon_stats.
 if(PHON_BUILD_TESTS)
-    add_subdirectory(stats_host)
+    add_subdirectory(test/stats_host)
 endif()
 
 
@@ -257,7 +257,7 @@ if(WITH_APPLICATION)
 
     add_library(phon-app STATIC ${APP_SOURCES} ${VENDOR_APP_SOURCES} ${UTILS_SOURCES})
     # The samplers, the scaled residuals and the posterior predictive check are computed without fused multiply-adds, so
-    # that a seed gives the same draws on every processor (phon/analysis/sampling.hpp; the same in stats_host).
+    # that a seed gives the same draws on every processor (phon/analysis/sampling.hpp; the same in test/stats_host).
     if(NOT MSVC)
         set_source_files_properties(phon/analysis/sampling.cpp phon/analysis/scaled_residuals.cpp
                                     phon/analysis/posterior_predictive.cpp
@@ -402,7 +402,7 @@ if (APPLE)
             MACOSX_PACKAGE_LOCATION "Resources"
     )
 
-    add_executable(${PROJECT_NAME} MACOSX_BUNDLE phonometrica.cpp ${QRC_SOURCES} ${MACOS_ICON})
+    add_executable(${PROJECT_NAME} MACOSX_BUNDLE phon/phonometrica.cpp ${QRC_SOURCES} ${MACOS_ICON})
     set_target_properties(${PROJECT_NAME} PROPERTIES
             MACOSX_BUNDLE_GUI_IDENTIFIER    "org.phonometrica-ling.phonometrica"
             MACOSX_BUNDLE_BUNDLE_NAME       "Phonometrica"
@@ -419,9 +419,9 @@ if (APPLE)
             ${CMAKE_BINARY_DIR}/phonometrica.app
             COMMENT "Deploying Qt frameworks into bundle...")
 elseif (WIN32)
-    add_executable(${PROJECT_NAME} WIN32 phonometrica.cpp ${QRC_SOURCES} windows.rc)
+    add_executable(${PROJECT_NAME} WIN32 phon/phonometrica.cpp ${QRC_SOURCES} packaging/windows/windows.rc)
 else ()
-    add_executable(${PROJECT_NAME} phonometrica.cpp ${QRC_SOURCES})
+    add_executable(${PROJECT_NAME} phon/phonometrica.cpp ${QRC_SOURCES})
 endif ()
 target_link_libraries(${PROJECT_NAME} PRIVATE phon_engine)
 
@@ -571,8 +571,9 @@ if(WITH_GUI)
     # Licence texts written next to models downloaded by ModelDownloadDialog (the forced-alignment model, Apache 2.0;
     # Whisper models, MIT; the part-of-speech tagger, CC BY-SA 4.0), as :/licenses/<file>.
     if(WITH_WHISPER)
-        qt6_add_resources(${PROJECT_NAME} "licenses" PREFIX "/licenses" BASE "dist/licenses"
-            FILES dist/licenses/Apache-2.0.txt dist/licenses/MIT-Whisper.txt dist/licenses/CC-BY-SA-4.0.txt)
+        qt6_add_resources(${PROJECT_NAME} "licenses" PREFIX "/licenses" BASE "packaging/licenses"
+            FILES packaging/licenses/Apache-2.0.txt packaging/licenses/MIT-Whisper.txt
+                  packaging/licenses/CC-BY-SA-4.0.txt)
     endif()
 
     qt6_add_resources(${PROJECT_NAME} "std" FILES
@@ -723,8 +724,8 @@ if(WITH_GUI)
     # Silero VAD model for speech/pause detection (Transcribe dialog, pause detection,
     # find_silences() and transcribe() in scripts). Deployed like the docs: next to the
     # binary in the build tree, into Contents/Resources on macOS, and <prefix>/share on
-    # Linux. The Windows installer does not use the build tree: setup.iss takes the model
-    # from the source directory. SpeechDetector::default_vad_model() (speech_tools.cpp)
+    # Linux. The Windows installer does not use the build tree: packaging/windows/setup.iss
+    # takes the model from the source directory. SpeechDetector::default_vad_model() (speech_tools.cpp)
     # searches the same places. Keep PHON_VAD_MODEL_FILE in sync with VAD_MODEL_FILE in
     # speech_tools.cpp and pause_detection_widget.cpp.
     # ---------------------------------------------------------------------------------
@@ -799,10 +800,10 @@ if(UNIX AND NOT APPLE)
     install(TARGETS ${PROJECT_NAME}
             RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 
-    install(FILES ${CMAKE_SOURCE_DIR}/dist/linux/phonometrica.desktop
+    install(FILES ${CMAKE_SOURCE_DIR}/packaging/linux/phonometrica.desktop
             DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/applications)
 
-    install(FILES ${CMAKE_SOURCE_DIR}/dist/linux/org.phonometrica.Phonometrica.metainfo.xml
+    install(FILES ${CMAKE_SOURCE_DIR}/packaging/linux/org.phonometrica.Phonometrica.metainfo.xml
             DESTINATION ${CMAKE_INSTALL_DATAROOTDIR}/metainfo)
 
     install(FILES ${CMAKE_SOURCE_DIR}/icons/phonometrica.svg
@@ -1040,6 +1041,15 @@ if(WITH_APPLICATION)
         set_tests_properties(merge_layers PROPERTIES
                              ENVIRONMENT "HOME=${CMAKE_BINARY_DIR}/script_mode_home;XDG_CONFIG_HOME=${CMAKE_BINARY_DIR}/script_mode_home/.config"
                              PASS_REGULAR_EXPRESSION "merge layers: all tests passed")
+    endif()
+
+    # compare_layers() on one and on several annotations (see test/sound/test_compare_layers.phon).
+    if(WITH_GUI)
+        add_test(NAME compare_layers COMMAND phonometrica -r test/sound/test_compare_layers.phon
+                 WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+        set_tests_properties(compare_layers PROPERTIES
+                             ENVIRONMENT "HOME=${CMAKE_BINARY_DIR}/script_mode_home;XDG_CONFIG_HOME=${CMAKE_BINARY_DIR}/script_mode_home/.config"
+                             PASS_REGULAR_EXPRESSION "compare layers: all tests passed")
     endif()
 
     # Queries in scripts: Query(), create_query(), run(), save() (see test/sound/test_queries.phon).
@@ -1414,6 +1424,15 @@ if(WITH_APPLICATION)
         target_link_libraries(test_validate_layer PRIVATE phon-gui phon-app phon_engine Qt6::Widgets)
         add_test(NAME validate_layer COMMAND test_validate_layer)
         set_tests_properties(validate_layer PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
+    endif()
+
+    # Agreement between two layers: pairing of the events, Cohen's kappa, differences between boundaries, dialog and
+    # concordance of the disagreements (see tools/test_layer_agreement.cpp).
+    if(WITH_GUI)
+        add_executable(test_layer_agreement tools/test_layer_agreement.cpp)
+        target_link_libraries(test_layer_agreement PRIVATE phon-gui phon-app phon_engine Qt6::Widgets)
+        add_test(NAME layer_agreement COMMAND test_layer_agreement)
+        set_tests_properties(layer_agreement PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
     endif()
 
     # Frame-by-frame check of the ggml port of wav2vec2 against PyTorch (see tools/test_wav2vec2.cpp). It needs a

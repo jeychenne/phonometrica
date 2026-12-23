@@ -40,6 +40,41 @@ cmake --build build -j$(sysctl -n hw.logicalcpu)
 
 Replace `6.x.x` with your actual Qt version (e.g. `6.11.0`).
 
+## Presets
+
+`CMakePresets.json` holds the options of the usual configurations (CMake 3.21 or later). They are optional: a plain
+`cmake -B build`, as above, does not read them.
+
+| Preset | Content |
+|---|---|
+| `app` | the application and the test programs, without the speech models and the manual |
+| `whisper` | the complete application: transcription, forced alignment, manual |
+| `stats` | the scripting engine and `phon_stats`, the command-line host of the statistics; Qt is not needed |
+| `asan` | as `stats`, Debug, with AddressSanitizer and UndefinedBehaviorSanitizer (GCC, Clang) |
+| `tsan` | as `stats`, with ThreadSanitizer (GCC, Clang) |
+| `perf` | same options as `stats`, in a folder of its own for timings |
+
+```bash
+cmake --preset stats
+cmake --build build/stats --target phon_stats
+./build/stats/test/stats_host/phon_stats -I test/statistics/lib test/statistics/frequentist/run_all.phon
+```
+
+Each preset builds in `build/<preset>`, which git ignores. To build elsewhere, or to add options of your own such as
+`CMAKE_PREFIX_PATH`, write a `CMakeUserPresets.json` (also ignored by git) whose presets inherit these:
+
+```json
+{
+  "version": 3,
+  "configurePresets": [
+    { "name": "local-app", "inherits": "app", "binaryDir": "$env{HOME}/builds/phonometrica/app" }
+  ]
+}
+```
+
+In the `stats`, `asan`, `tsan` and `perf` configurations, build the targets by name as above: the application itself
+needs the parts that they leave out.
+
 ## Processor requirements of the speech models
 
 Transcription, alignment, speaker separation, part of speech tagging and Silero pause detection run on ggml, whose
@@ -117,11 +152,23 @@ Statistics validation (slow; needs a Release build — Debug model fits take hou
 
 ```bash
 PHON_MODULE_PATH=$PWD/test/statistics/lib \
-    ./build-rel/phonometrica -r test/statistics/frequentist/run_all.phon
+    ./build/phonometrica -r test/statistics/frequentist/run_all.phon
 ```
 
 See `phon/engine/README.md` for the engine's own options (`PHON_SANITIZE`,
 `PHON_TSAN`, `PHON_WERROR`) and for configuring it without the application layer.
+
+## Packages
+
+The files used to make the installers are in `packaging/`:
+
+| System | Command | Result |
+|---|---|---|
+| Debian, Ubuntu, Mint | `packaging/linux/build_deb.sh`, from any folder (see `debian/README.md`) | `.deb` file next to the source tree |
+| macOS | `packaging/macos/deploy_mac.sh`, from any folder, after setting `VERSION` and `OUTDIR` at its top | `.dmg` file next to the application |
+| Windows | compile `packaging/windows/setup.iss` with Inno Setup, after setting `SourceRoot` and `BuildDir` at its top | `packaging\windows\setup_phonometrica.exe` |
+
+`packaging/NOTES-windows-macos.md` lists the points to check on Windows and macOS before a release.
 
 ## Build options on macOS
 

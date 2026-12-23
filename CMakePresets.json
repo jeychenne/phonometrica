@@ -1,0 +1,83 @@
+{
+  "version": 3,
+  "cmakeMinimumRequired": { "major": 3, "minor": 21, "patch": 0 },
+  "configurePresets": [
+    {
+      "name": "base",
+      "hidden": true,
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "PHON_BUILD_TESTS": "ON",
+        "PHON_BUILD_DOCS": "OFF",
+        "WITH_WHISPER": "OFF"
+      }
+    },
+    {
+      "name": "headless",
+      "hidden": true,
+      "inherits": "base",
+      "cacheVariables": {
+        "WITH_APPLICATION": "OFF",
+        "WITH_GUI": "OFF"
+      }
+    },
+    {
+      "name": "stats",
+      "inherits": "headless",
+      "displayName": "Statistics host",
+      "description": "Engine and phon_stats, without the application (no Qt needed)"
+    },
+    {
+      "name": "app",
+      "inherits": "base",
+      "displayName": "Application",
+      "description": "Application and all test programs, without the speech models and the manual",
+      "cacheVariables": {
+        "WITH_APPLICATION": "ON",
+        "WITH_GUI": "ON"
+      }
+    },
+    {
+      "name": "whisper",
+      "inherits": "app",
+      "displayName": "Application, complete",
+      "description": "Application with transcription, forced alignment and the manual",
+      "cacheVariables": {
+        "PHON_BUILD_DOCS": "ON",
+        "WITH_WHISPER": "ON",
+        "WITH_ESPEAK": "ON"
+      }
+    },
+    {
+      "name": "asan",
+      "inherits": "headless",
+      "displayName": "Statistics host, AddressSanitizer",
+      "description": "Debug build with AddressSanitizer and UndefinedBehaviorSanitizer (GCC, Clang)",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_C_FLAGS": "-fsanitize=address,undefined -fno-omit-frame-pointer",
+        "CMAKE_CXX_FLAGS": "-fsanitize=address,undefined -fno-omit-frame-pointer",
+        "CMAKE_EXE_LINKER_FLAGS": "-fsanitize=address,undefined"
+      }
+    },
+    {
+      "name": "tsan",
+      "inherits": "headless",
+      "displayName": "Statistics host, ThreadSanitizer",
+      "description": "Optimized build with ThreadSanitizer and the thread guard of cells (GCC, Clang)",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "CMAKE_C_FLAGS": "-fsanitize=thread",
+        "CMAKE_CXX_FLAGS": "-fsanitize=thread -fno-omit-frame-pointer -DPHON_CELL_THREAD_GUARD",
+        "CMAKE_EXE_LINKER_FLAGS": "-fsanitize=thread"
+      }
+    },
+    {
+      "name": "perf",
+      "inherits": "headless",
+      "displayName": "Statistics host, timings",
+      "description": "Same options as stats, in a folder of its own for timings"
+    }
+  ]
+}

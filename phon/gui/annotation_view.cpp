@@ -26,6 +26,7 @@
 #include <phon/gui/align_dialog.hpp>
 #include <phon/gui/phonetize_dialog.hpp>
 #include <phon/gui/tag_dialog.hpp>
+#include <phon/gui/compare_layers_dialog.hpp>
 #include <phon/gui/validate_layer_dialog.hpp>
 #include <phon/application/protocol_apply.hpp>
 #include <phon/gui/tagging_worker.hpp>
@@ -292,6 +293,7 @@ void AnnotationView::addAnnotationToolbar(QToolBar *toolbar)
 	layer_menu->addAction(tr("Align transcription..."), this, &AnnotationView::onAlignLayer);
 	layer_menu->addSeparator();
 	layer_menu->addAction(tr("Validate labels with a coding protocol..."), this, &AnnotationView::onValidateLayer);
+	layer_menu->addAction(tr("Compare layers..."), this, [this]() { compareLayers(std::max<intptr_t>(0, focusedLayerIndex())); });
 
 	auto *layer_action = new QAction(Theme::icon(":/icons/layers.svg"), tr("Manage layers"), this);
 	layer_action->setMenu(layer_menu);
@@ -798,6 +800,33 @@ void AnnotationView::validateLayer(intptr_t index)
 	}
 }
 
+void AnnotationView::compareLayers(intptr_t index)
+{
+	const QString title = tr("Compare layers");
+	if (!CompareLayersDialog::canCompare(*m_annot))
+	{
+		QMessageBox::information(this, title, tr("This annotation does not have two layers of the same type (intervals "
+		                                         "or instants)."));
+		return;
+	}
+
+	CompareLayersDialog dlg(this, m_annot, index);
+	if (dlg.exec() != QDialog::Accepted)
+		return;
+
+	try
+	{
+		auto concordance = create_disagreement_concordance(m_annot, dlg.firstLayer(), dlg.secondLayer(), dlg.agreement(),
+		                                                   dlg.disagreementOptions());
+		// The rows were chosen here: there is no query to run again.
+		emit concordanceBuilt(Handle<Query>(), concordance);
+	}
+	catch (std::exception &e)
+	{
+		QMessageBox::critical(this, title, QString::fromUtf8(e.what()));
+	}
+}
+
 void AnnotationView::onAlignLayer()
 {
 	showAlignDialog(focusedLayerIndex());
@@ -1045,6 +1074,10 @@ void AnnotationView::showLayerMenu(LayerWidget *layer, const QPoint &global_pos)
 	menu.addAction(tr("Validate labels..."), this, [this, target] {
 		if (target) validateLayer(target->layerIndex());
 	});
+	auto *compare = menu.addAction(tr("Compare with another layer..."), this, [this, target] {
+		if (target) compareLayers(target->layerIndex());
+	});
+	compare->setEnabled(m_annot->layer_count() > 1);
 	menu.addSeparator();
 	auto *merge = menu.addAction(tr("Merge with another layer..."), this, [this, target] {
 		if (target) mergeLayersWithPrompt(target->layerIndex());

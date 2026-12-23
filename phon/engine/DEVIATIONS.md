@@ -1946,7 +1946,7 @@ documents in `Array<Handle<Element>>` containers, passes subclass handles to
 inheritance (a base subobject sits at payload offset 0 and `box_value_offset` is
 alignment-only, so it is identical for base and derived — core/cell.hpp), and typed
 dispatch already accepts a derived cell for a base-typed parameter (proven by the
-stats_host Dataset→DataTable path and test_embed's field-chain case). E4 adds the
+test/stats_host Dataset→DataTable path and test_embed's field-chain case). E4 adds the
 two *explicit C++ handle primitives* that were still missing.
 
 17. **`Handle<Derived>` → `Handle<Base>` upcast (implicit converting constructor) and
@@ -2307,7 +2307,7 @@ internally, wins). Three app-parity changes so the app's call sites compile unch
     affect the modules it imports.
     In Phonometrica that host switch is the `script_debug` preference (Preferences
     > General, "Run debug statements in scripts", default on), applied to the
-    Runtime at startup in `phonometrica.cpp` after `Settings::read()` — before any
+    Runtime at startup in `phon/phonometrica.cpp` after `Settings::read()` — before any
     bundled script compiles — and again from `MainWindow::onEditPreferences` when
     the dialog is accepted. Because `debug` is compile-time, a mid-session change
     only affects code compiled afterwards; already-compiled chunks and cached

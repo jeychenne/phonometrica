@@ -26,6 +26,8 @@ References
   Computational and Graphical Statistics*, 5(3), 236–244.
 - Ferrari, S.L.P. & Cribari-Neto, F. (2004). Beta regression for modelling rates and
   proportions. *Journal of Applied Statistics*, 31(7), 799–815.
+- Fleiss, J.L., Cohen, J. & Everitt, B.S. (1969). Large sample standard errors of kappa and
+  weighted kappa. *Psychological Bulletin*, 72(5), 323–327.
 - Gelman, A. (2006). Prior distributions for variance parameters in hierarchical models.
   *Bayesian Analysis*, 1(3), 515–534.
 - Gelman, A., Hwang, J. & Vehtari, A. (2014). Understanding predictive information criteria

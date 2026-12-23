@@ -99,8 +99,8 @@ To work on the engine alone, configure without the application layer — this ne
 neither Qt nor libsndfile, which is what keeps the sanitizer runs affordable:
 
 ```sh
-cmake -S . -B build-engine -DWITH_APPLICATION=OFF -DWITH_GUI=OFF -DPHON_BUILD_DOCS=OFF
-cmake --build build-engine --target phon_unit_tests
+cmake -S . -B build/engine -DWITH_APPLICATION=OFF -DWITH_GUI=OFF -DPHON_BUILD_DOCS=OFF
+cmake --build build/engine --target phon_unit_tests
 ```
 
 Options (defined in this directory's `CMakeLists.txt`, so they apply to any of the

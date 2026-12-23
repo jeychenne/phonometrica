@@ -1,4 +1,4 @@
-IDI_ICON1 ICON "icons/phonometrica.ico"
+IDI_ICON1 ICON "../../icons/phonometrica.ico"
 
 1 VERSIONINFO
 FILEVERSION     1,0,0,0

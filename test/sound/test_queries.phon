@@ -328,6 +328,22 @@ applied = apply_protocol(cc, "Target", optional_path)
 assert(len(applied["untranslated_rows"]) == 1, "T21: an undefined value is still reported")
 assert(contains(table_error(function() apply_protocol(cc, "Target", 42) end), "must be a CodingProtocol"), "T21: the protocol argument")
 
+# Braces in a pattern: a protocol is read as data, so {2} is a repetition and not an interpolation (which gave [0-9]2).
+# Files written before 1.0 have \{ instead, which is not JSON but is still read.
+var digits = Annotation()
+create_layer(digits, 1, "codes", false)
+add_interval(digits, 1, 0, 1, "37")
+add_interval(digits, 1, 1, 2, "1")
+for pattern in ['[0-9]{2}', '[0-9]\{2\}'] do
+    var braces_path = join_path(dir, "braces.phon-protocol")
+    fp = File(braces_path, "w")
+    write(fp, '{"name": "Braces", "type": "coding_protocol", "separator": "", "fields": [{"name": "Number", "match_all": "' & pattern & '", "values": []}]}')
+    close(fp)
+    check = validate_layer(digits, "codes", braces_path)
+    assert(check["checked"] == 2 and len(check["mismatches"]) == 1, "T21: braces in a pattern: " & pattern)
+    assert(check["mismatches"][1]["text"] == "1", "T21: the label that does not have two digits: " & pattern)
+end
+
 # T22: anonymize replaces the stretches a layer marks, here the word chat (0.4-1 s) with silence.
 var anon_wav = join_path(dir, "f_anon.wav")
 var anon_annot = join_path(dir, "f_anon.phon-annot")

@@ -299,7 +299,7 @@ Writes each item of ``lines`` in an interval, from left to right, like the comma
 
 Adds a bookmark to the project, which opens the annotation at this place.
 
-To check the labels of a layer against a coding protocol, see :func:`validate_layer`.
+To check the labels of a layer against a coding protocol, see :func:`validate_layer`. To compare two layers, see :func:`compare_layers`.
 
 
 Files

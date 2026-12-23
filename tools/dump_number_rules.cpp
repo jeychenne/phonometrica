@@ -32,7 +32,7 @@
  * The reference file has one line per locale, public rule set and number (integers, and a few decimals for rule sets *
  * that spell out decimals): locale, rule set, number, text, separated by tabs. Without locales, all are written.      *
  *                                                                                                                     *
- * The rules come from CLDR through ICU's data, under the Unicode License v3 (dist/licenses/Unicode-3.0.txt).          *
+ * The rules come from CLDR through ICU's data, under the Unicode License v3 (packaging/licenses/Unicode-3.0.txt).     *
  *                                                                                                                     *
  ***********************************************************************************************************************/
 

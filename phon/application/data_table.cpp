@@ -3370,7 +3370,7 @@ void DataTable::initialize(Runtime &rt)
 
 	// emmeans(model, factor [, options]) and emtrends(model, factor, variable [, options]) return a Table (H2 of
 	// PLAN-script-api-gaps.md): "means" (a Dataset, one row per level: Level, then on the link scale Estimate, SE,
-	// Lower, Upper, then Response and df: the columns of the statistics host, see stats_host/bindings.cpp), with
+	// Lower, Upper, then Response and df: the columns of the statistics host, see test/stats_host/bindings.cpp), with
 	// "contrasts" when an adjustment is given (Contrast, Estimate, SE, df, Stat, p, or pd with Lower and Upper for a
 	// Bayesian fit), and "warning" (the fit's warning about its standard errors, empty if none). Options: "adjust"
 	// ("holm", "bonferroni", "none"), "by" (a conditioning factor: the rows of both datasets then start with By, and

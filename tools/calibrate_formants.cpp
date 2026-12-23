@@ -25,9 +25,9 @@
  * (picks a per-class ceiling range and nominal formant spacing). Formants are measured at the vowel midpoint.         *
  *                                                                                                                     *
  * Build (headless; PHON_ENGINE_DIR points at the scripting-engine repository, default ../engine):                     *
- *   cmake -B build-cal -DWITH_GUI=OFF -DWITH_APPLICATION=ON -DWITH_WHISPER=OFF -DPHON_BUILD_DOCS=OFF \                 *
+ *   cmake -B build -DWITH_GUI=OFF -DWITH_APPLICATION=ON -DWITH_WHISPER=OFF -DPHON_BUILD_DOCS=OFF \                     *
  *         -DBUILD_CALIBRATION=ON -DCMAKE_BUILD_TYPE=Release .                                                          *
- *   cmake --build build-cal --target calibrate_formants                                                               *
+ *   cmake --build build --target calibrate_formants                                                                   *
  * Run:                                                                                                                *
  *   ./calibrate_formants manifest.tsv                 # evaluate + ablate + baselines with default weights            *
  *   ./calibrate_formants manifest.tsv --tune          # + coordinate-descent tuning of the lambdas                    *

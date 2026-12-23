@@ -150,6 +150,6 @@ Reuse these rather than building a look again:
   `PHON_GUI_SIZE=<w>x<h>`, `PHON_GUI_INSPECTOR_WIDTH=<w>`, `PHON_GUI_OPEN=<file>`,
   `PHON_GUI_SELECT=<layer>,<start>,<end>`, `PHON_GUI_RUN_SCRIPT=1`,
   `PHON_GUI_INSPECTOR=<0|1|2>`, `PHON_GUI_PALETTE=<text>` set the scene, and `PHON_GUI_SCREENSHOT=<file.png>` saves
-  the window (see `phonometrica.cpp`). `PHON_GUI_STEPS=<file>` reaches any view or dialog: the file lists steps (menu
+  the window (see `phon/phonometrica.cpp`). `PHON_GUI_STEPS=<file>` reaches any view or dialog: the file lists steps (menu
   action, tab, button, list item, picture...), described in `ui_steps.hpp`; `website/screenshots/capture.py` uses it. Combine with `PHON_THEME=light|dark`, and check HiDPI with
   `QT_SCALE_FACTOR=1.7`: timings and 1-pixel details at scale 1 can mislead.

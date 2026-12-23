@@ -46,6 +46,7 @@
 #include <phon/application/conc/concordance.hpp>
 #include <phon/application/script_layers.hpp>
 #include <phon/application/script_events.hpp>
+#include <phon/application/layer_agreement.hpp>
 #include <phon/application/protocol_apply.hpp>
 #include <phon/application/plugin_resources.hpp>
 #include <phon/application/forced_aligner.hpp>
@@ -1904,6 +1905,167 @@ void Project::initialize(Runtime &rt)
 			out.set(key("mismatches"), Variant::make(mismatches));
 			return out;
 		});
+	});
+
+	// compare_layers(annot | annotations, layer1, layer2 [, options]): agreement between two layers, as Compare layers.
+	// With a list of annotations, the events of all of them are pooled. Options: "pairing" ("automatic", "overlap" or
+	// "order"), "tolerance" (instants, in seconds) and "protocol". Times are in seconds; a measure that has no value is
+	// null.
+	auto compare = [read_protocol](Isolate &iso, const std::vector<Handle<Annotation>> &annotations, const Variant &layer1,
+	                               const Variant &layer2, const Table *options) -> Table {
+		std::vector<std::pair<intptr_t, intptr_t>> indices;
+		for (auto &annot : annotations)
+		{
+			annot->open();
+			auto i = script_layer_index(iso, *annot, layer1);
+			auto j = script_layer_index(iso, *annot, layer2);
+			indices.emplace_back(i, j);
+		}
+		return guarded(iso, [&] {
+			AgreementOptions opts;
+			std::shared_ptr<Protocol> proto;
+			if (options)
+			{
+				List keys = options->keys();
+				for (intptr_t n = 1; n <= keys.size(); n++)
+				{
+					auto k = keys.get(n);
+					String name = k.is<String>() ? k.to<String>() : String("?");
+					auto v = options->get(k);
+					if (name == "pairing")
+					{
+						String rule = v.is<String>() ? v.to<String>() : String();
+						if (rule == "automatic") opts.pairing = PairingRule::Automatic;
+						else if (rule == "overlap") opts.pairing = PairingRule::Overlap;
+						else if (rule == "order") opts.pairing = PairingRule::Order;
+						else throw error("compare_layers: \"pairing\" must be \"automatic\", \"overlap\" or \"order\"");
+					}
+					else if (name == "tolerance")
+					{
+						opts.instant_tolerance = v.is_number() ? v.to<double>() : -1;
+						if (!(opts.instant_tolerance >= 0)) throw error("compare_layers: \"tolerance\" must be a number of seconds, 0 or more");
+					}
+					else if (name == "protocol")
+					{
+						proto = read_protocol(v, "compare_layers");
+						opts.protocol = proto.get();
+					}
+					else throw error("compare_layers options: unknown key \"%\". Supported keys: \"pairing\", \"tolerance\", "
+					                 "\"protocol\".", name);
+				}
+			}
+
+			std::vector<LayerPair> pairs;
+			for (size_t k = 0; k < annotations.size(); k++)
+			{
+				auto [i, j] = indices[k];
+				if (i == j) throw error("compare_layers: the two layers are the same");
+				auto &layers = annotations[k]->layers();
+				pairs.push_back({ &layers[i], &layers[j], String("compare_layers: ") + annotations[k]->label() });
+			}
+			auto r = compare_layers(pairs, opts);
+
+			auto set = [](Table &t, const char *name, Variant v) { t.set(Variant::make(String(name)), std::move(v)); };
+			auto number = [](double x) { return std::isnan(x) ? Variant() : Variant::make(x); };
+			auto set_labels = [&](Table &t, const LabelAgreement &a) {
+				set(t, "agreement", number(a.kappa.agreement));
+				set(t, "kappa", number(a.kappa.kappa));
+				set(t, "kappa_se", number(a.kappa.se));
+				set(t, "kappa_low", number(a.kappa_low()));
+				set(t, "kappa_high", number(a.kappa_high()));
+			};
+
+			Table out;
+			set(out, "pairing", Variant::make(String(r.pairing == PairingRule::Order ? "order" : "overlap")));
+			set(out, "count1", Variant::make(r.count1));
+			set(out, "count2", Variant::make(r.count2));
+			set(out, "paired", Variant::make(r.paired));
+			set(out, "event_agreement", number(r.event_agreement));
+			set_labels(out, r.labels);
+
+			List confusions;
+			for (auto &[cell, count] : r.labels.confusions())
+			{
+				Table t;
+				set(t, "text1", Variant::make(r.labels.categories[cell.first]));
+				set(t, "text2", Variant::make(r.labels.categories[cell.second]));
+				set(t, "count", Variant::make(count));
+				confusions.append(Variant::make(t));
+			}
+			set(out, "confusions", Variant::make(confusions));
+
+			List fields;
+			for (auto &field : r.fields)
+			{
+				Table t;
+				set(t, "name", Variant::make(field.name));
+				set(t, "count", Variant::make(field.kappa.n));
+				set_labels(t, field);
+				fields.append(Variant::make(t));
+			}
+			set(out, "fields", Variant::make(fields));
+			set(out, "invalid_pairs", Variant::make(r.invalid_pairs));
+
+			Table boundaries;
+			auto set_boundary = [&](const char *name, const BoundaryAgreement &b) {
+				const double none = std::nan("");
+				Table t;
+				set(t, "median", number(b.count ? b.median : none));
+				set(t, "median_absolute", number(b.count ? b.median_absolute : none));
+				set(t, "within_10ms", number(b.count ? b.within[0] : none));
+				set(t, "within_20ms", number(b.count ? b.within[1] : none));
+				set(t, "within_50ms", number(b.count ? b.within[2] : none));
+				set(boundaries, name, Variant::make(t));
+			};
+			set_boundary(r.instants ? "time" : "start", r.start);
+			if (!r.instants) set_boundary("end", r.end);
+			set(out, "boundaries", Variant::make(boundaries));
+
+			List disagreements;
+			for (auto &e : r.events)
+			{
+				if (!is_disagreement(e, r, DisagreementOptions())) continue;
+				Table t;
+				set(t, "annotation", Variant::make(annotations[size_t(e.source)]));
+				set(t, "event1", e.first >= 0 ? Variant::make(intptr_t(e.first + 1)) : Variant());
+				set(t, "event2", e.second >= 0 ? Variant::make(intptr_t(e.second + 1)) : Variant());
+				set(t, "text1", Variant::make(e.label1));
+				set(t, "text2", Variant::make(e.label2));
+				auto &event = e.first >= 0 ? pairs[size_t(e.source)].first->events[e.first]
+				                           : pairs[size_t(e.source)].second->events[e.second];
+				set(t, "start", Variant::make(event.start));
+				set(t, "end", Variant::make(event.end));
+				disagreements.append(Variant::make(t));
+			}
+			set(out, "disagreements", Variant::make(disagreements));
+
+			return out;
+		});
+	};
+	auto annotation_list = [](Isolate &iso, const List &items) {
+		std::vector<Handle<Annotation>> result;
+		for (intptr_t i = 1; i <= items.size(); i++)
+		{
+			auto item = items.get(i);
+			if (!item.is<Handle<Annotation>>()) iso.raise(String::format("compare_layers: item %ld is not an Annotation", long(i)), 0);
+			result.push_back(item.to<Handle<Annotation>>());
+		}
+		if (result.empty()) iso.raise("compare_layers: the list of annotations is empty", 0);
+		return result;
+	};
+	rt.add_function("compare_layers", [compare](Isolate &iso, const Handle<Annotation> &annot, const Variant &layer1, const Variant &layer2) -> Table {
+		return compare(iso, {annot}, layer1, layer2, nullptr);
+	});
+	rt.add_function("compare_layers", [compare](Isolate &iso, const Handle<Annotation> &annot, const Variant &layer1, const Variant &layer2,
+	                                            const Table &options) -> Table {
+		return compare(iso, {annot}, layer1, layer2, &options);
+	});
+	rt.add_function("compare_layers", [compare, annotation_list](Isolate &iso, const List &annotations, const Variant &layer1, const Variant &layer2) -> Table {
+		return compare(iso, annotation_list(iso, annotations), layer1, layer2, nullptr);
+	});
+	rt.add_function("compare_layers", [compare, annotation_list](Isolate &iso, const List &annotations, const Variant &layer1, const Variant &layer2,
+	                                                             const Table &options) -> Table {
+		return compare(iso, annotation_list(iso, annotations), layer1, layer2, &options);
 	});
 
 	// apply_protocol(conc, column, protocol [, options]): split the codes of a column into one column per field of the
