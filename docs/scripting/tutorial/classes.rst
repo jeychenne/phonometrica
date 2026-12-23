@@ -96,6 +96,8 @@ To provide the values of the fields when you create an instance, define the meth
 
 ``Vowel()`` without arguments then causes the error *cannot create a 'Vowel' without arguments*, unless you add a second method ``init`` without parameters. When ``init`` starts, the fields already have their default values. ``init`` cannot return a value, since the result of ``Vowel(...)`` is always the new instance; ``return`` alone leaves ``init`` early.
 
+In most classes, ``init`` does little more than copy its parameters into the fields. The script editor can write it for you: declare the fields first, then see :ref:`script-class-init`.
+
 Like any function, ``init`` can have :ref:`options <named_arguments>`, which are given by name when the instance is created. With ``method init(label as String, speaker as String = null)``, for example, both ``Vowel("i")`` and ``Vowel("i", speaker = "s03")`` are possible.
 
 The method ``to_string`` returns the text that represents the instance. Without it, an instance is displayed as ``<Vowel>``. The result must be a ``String``, whether you write ``method to_string()`` or ``method to_string() as String``: another declared type is an error, and so is a result of another type, ``null`` included. To display a number, for example, write ``return "{this.f1}"``.

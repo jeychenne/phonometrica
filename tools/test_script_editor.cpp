@@ -724,8 +724,53 @@ static void test_completion(ScriptEditor &e)
 	press(&e, Qt::Key_Tab, "\t");
 	check_text(text(), "\tfor q in z do\n\t\t\t|\n\tend", "templates: Tab then indents again");
 
+	// The fields of a class, then its method init.
+	auto type_text = [&e](const QString &s) {
+		for (QChar c : s)
+			press(&e, 0, QString(c));
+	};
 	typed(e, "|", "class");
 	choose("definition");
+	type_text("V");
+	press(&e, Qt::Key_Tab, "\t");
+	type_text("a");
+	press(&e, Qt::Key_Tab, "\t");
+	check(e.selectedText() == "Type", "init: type of the field in the template");
+	type_text("Number");
+	press(&e, Qt::Key_Tab, "\t");
+	check_text(text(), "class V\n\tfield a as Number|\nend", "init: class");
+	press(&e, Qt::Key_Return, "\r");
+	type_text("field b");
+	press(&e, Qt::Key_Return, "\r");
+	type_text("init");
+	check(e.completionPopup()->isVisible(), "init: in the list");
+	choose("from the fields");
+	const QString class_v = "class V\n\tfield a as Number\n\tfield b\n\tmethod init(a as Number, b)\n\t\tthis.a = a\n\t\tthis.b = b|\n\tend\nend";
+	check_text(text(), class_v, "init: inserted from the list");
+	typed(e, "class V\n\tfield a\n\t|\nend\n", "method ");
+	choose("from the fields");
+	check_text(text(), "class V\n\tfield a\n\tmethod init(a)\n\t\tthis.a = a|\n\tend\nend\n", "init: inserted after method");
+	e.setText("class V\n    field a\n    field b\nend\n");
+	QApplication::processEvents();
+	e.writeInit(3);
+	check_text(text(), "class V\n    field a\n    field b\n\n    method init(a, b)\n        this.a = a\n        this.b = b|\n    end\nend\n", "init: command, with spaces");
+	e.insertAt("    field c as List\n", 3, 0);
+	check(ScriptEditor::initCommand(e.classInit(3)) == "Add missing fields to init", "init: name of the command");
+	e.writeInit(3);
+	check_text(text(), "class V\n    field a\n    field b\n    field c as List\n\n    method init(a, b, c as List)\n        this.a = a\n        this.b = b\n        this.c = c|\n    end\nend\n",
+	           "init: field added by the command");
+	e.undo();
+	check(!e.text().contains("this.c") && !e.text().contains("b, c"), "init: undone at once");
+
+	// A part of a template that is repeated.
+	typed(e, "|", "class");
+	{
+		CompletionItem item;
+		item.kind = CompletionKind::Template;
+		item.insert = "class ${Name}\n\tfield ${name}\n\n\tmethod init(${name})\n\t\tthis.${name} = ${name}\n\tend\nend";
+		emit e.completionPopup()->accepted(item);
+		e.completionPopup()->hide();
+	}
 	press(&e, 0, "V");
 	press(&e, Qt::Key_Tab, "\t");
 	check(e.selectedText() == "name", "templates: name of a field");

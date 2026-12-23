@@ -27,6 +27,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <phon/gui/class_init.hpp>
 #include <phon/gui/script_completion.hpp>
 #include <phon/runtime.hpp>
 
@@ -817,7 +818,7 @@ QVector<CompletionItem> ScriptCompleter::templates()
 		make("while", tr("loop"), "while ${condition} do\n\t${}\nend"),
 		make("repeat", tr("loop"), "repeat\n\t${}\nuntil ${condition}"),
 		make("function", tr("definition"), "function ${name}(${parameters})\n\t${}\nend"),
-		make("class", tr("definition"), "class ${Name}\n\tfield ${name}\n\n\tmethod init(${name})\n\t\tthis.${name} = ${name}\n\tend\nend"),
+		make("class", tr("definition"), "class ${Name}\n\tfield ${name} as ${Type}\nend"),
 		make("try", tr("with catch"), "try\n\t${}\ncatch e\n\t${}\nend"),
 	};
 }
@@ -969,6 +970,16 @@ Completion ScriptCompleter::complete(long pos, bool on_demand) const
 
 	int minimum = 2; // number of letters before the list appears by itself
 
+	// In a class: the method that initializes its fields.
+	auto add_init = [&](const QString &keyword) {
+		if (m_sources.console)
+			return;
+		const QString text = class_init_template(m_scan, m_text, line);
+		if (!text.isEmpty())
+			add(CompletionKind::Template, QStringLiteral("init"), tr("from the fields"),
+			    tr("Inserts the method init, with a parameter for each field that has no default value."), 0).insert = keyword + text;
+	};
+
 	// `import`: which part of the statement is it?
 	int import = -1;
 	for (int k = before; k >= 0 && m_scan.tokens[size_t(k)].line == line; k--)
@@ -1040,7 +1051,12 @@ Completion ScriptCompleter::complete(long pos, bool on_demand) const
 	{
 		add_type_names();
 	}
-	else if (same_line && (isWord(before, "var") || isWord(before, "const") || isWord(before, "function") || isWord(before, "method")
+	else if (same_line && isWord(before, "method"))
+	{
+		minimum = 0;
+		add_init({});
+	}
+	else if (same_line && (isWord(before, "var") || isWord(before, "const") || isWord(before, "function")
 	                       || isWord(before, "class") || isWord(before, "field") || isWord(before, "catch") || isWord(before, "for")))
 	{
 		return result; // a new name
@@ -1175,6 +1191,7 @@ Completion ScriptCompleter::complete(long pos, bool on_demand) const
 				item.rank = 3;
 				items.append(item);
 			}
+			add_init(QStringLiteral("method "));
 		}
 	}
 

@@ -30,6 +30,7 @@
 #include <QTemporaryDir>
 #include <phon/runtime.hpp>
 #include <phon/application/project.hpp>
+#include <phon/gui/class_init.hpp>
 #include <phon/gui/script_completion.hpp>
 
 using namespace phonometrica;
@@ -379,6 +380,110 @@ static void test_templates()
 	check(balanced, "the templates are correct");
 }
 
+// The script after the command, with the caret; `|` is also the caret before.
+static QString with_init(const std::string &code, ClassInit::Status expected, const std::string &what)
+{
+	std::string text = code;
+	const size_t pos = text.find('|');
+	text.erase(pos, 1);
+	const int line = int(std::count(text.begin(), text.begin() + long(pos), '\n'));
+	const TokenScan scan = scan_script(text);
+	const ClassInit plan = plan_class_init(scan, text, line, "\t");
+	check(plan.status == expected, what + ": status");
+	QByteArray result = QByteArray::fromStdString(text);
+	long shift = 0;
+	for (const auto &e : plan.edits)
+	{
+		QString s = e.text;
+		if (&e == &plan.edits.last())
+			s.insert(plan.caret, "|");
+		result.insert(e.pos + shift, s.toUtf8());
+		shift += s.toUtf8().size();
+	}
+	if (plan.canApply())
+	{
+		// The result is correct, and there is nothing left to do.
+		QByteArray final = result;
+		final.replace("|", "");
+		const std::string done = final.toStdString();
+		for (auto &d : const_cast<Runtime *>(g_runtime)->check(String(done), String()))
+		{
+			check(false, what + ": " + std::string(d.message.data(), size_t(d.message.size())));
+			std::printf("%s\n", done.c_str());
+		}
+		const TokenScan again = scan_script(done);
+		check(plan_class_init(again, done, line, "\t").status == ClassInit::Complete, what + ": complete");
+		check(!plan.fields.isEmpty(), what + ": fields");
+	}
+	return QString::fromUtf8(result);
+}
+
+static void check_init(const std::string &code, ClassInit::Status status, const std::string &expected, const std::string &what)
+{
+	const QString actual = with_init(code, status, what), wanted = QString::fromStdString(expected);
+	check(actual == wanted, what);
+	if (actual != wanted)
+		std::printf("--- got\n%s\n--- expected\n%s\n---\n", qPrintable(actual), qPrintable(wanted));
+}
+
+static void test_init()
+{
+	check_init("class V\n\tfield label as String\n\tfield f1 as Number # Hz\n\tfield xs = []\n\tlocal field cache\n|end\n", ClassInit::Create,
+	           "class V\n\tfield label as String\n\tfield f1 as Number # Hz\n\tfield xs = []\n\tlocal field cache\n\n"
+	           "\tmethod init(label as String, f1 as Number)\n\t\tthis.label = label\n\t\tthis.f1 = f1|\n\tend\nend\n", "init: created");
+	check_init("|class V\n\tfield a\n\tmethod to_string()\n\t\treturn this.a\n\tend\nend", ClassInit::Create,
+	           "class V\n\tfield a\n\n\tmethod init(a)\n\t\tthis.a = a|\n\tend\n\n\tmethod to_string()\n\t\treturn this.a\n\tend\nend", "init: before another method");
+	check_init("class V\n\tfield a\n\tfield xs = [1,\n\t\t2]\n\tfield p\n\t\tget\n\t\t\treturn 1\n\t\tend\n\tend\n\n\tmethod to_string()\n\t\treturn \"|\"\n\tend\nend\n", ClassInit::Create,
+	           "class V\n\tfield a\n\tfield xs = [1,\n\t\t2]\n\tfield p\n\t\tget\n\t\t\treturn 1\n\t\tend\n\tend\n\n\tmethod init(a)\n\t\tthis.a = a|\n\tend\n\n\tmethod to_string()\n\t\treturn \"\"\n\tend\nend\n",
+	           "init: after a field with accessors, which is calculated");
+	check_init("class V\n\tfield a\n\tfield xs = [1,\n\t\t2]\n|end\n", ClassInit::Create,
+	           "class V\n\tfield a\n\tfield xs = [1,\n\t\t2]\n\n\tmethod init(a)\n\t\tthis.a = a|\n\tend\nend\n", "init: after a value on several lines");
+	check_init("class A\n\tfield a as Number\n\tfield b\nend\nclass B is A\n\tfield b = 1\n\tfield c as List|\nend\n", ClassInit::Create,
+	           "class A\n\tfield a as Number\n\tfield b\nend\nclass B is A\n\tfield b = 1\n\tfield c as List\n\n\tmethod init(a as Number, c as List)\n\t\tthis.a = a\n\t\tthis.c = c|\n\tend\nend\n",
+	           "init: fields of the base class, one of which has a default value here");
+	check_init("class A\n\tfield a\nend\nclass B is A|\nend\n", ClassInit::Create,
+	           "class A\n\tfield a\nend\nclass B is A\n\tmethod init(a)\n\t\tthis.a = a|\n\tend\nend\n", "init: only the fields of the base class");
+	check_init("class E is Error\n\tfield file as String|\nend\n", ClassInit::Create,
+	           "class E is Error\n\tfield file as String\n\n\tmethod init(message as String, file as String)\n\t\tthis.message = message\n\t\tthis.file = file|\n\tend\nend\n", "init: class of errors");
+	check_init("class V\r\n\tfield é\r\n|end\r\n", ClassInit::Create,
+	           "class V\r\n\tfield é\n\n\tmethod init(é)\n\t\tthis.é = é|\n\tend\r\nend\r\n", "init: end-of-line characters of Windows");
+
+	// Completed.
+	check_init("class V\n\tfield a\n\tfield b as Number\n\n\tmethod init(a)\n\t\tassert(a != 1)\n\t\tthis.a = a\n\tend\n|end\n", ClassInit::Extend,
+	           "class V\n\tfield a\n\tfield b as Number\n\n\tmethod init(a, b as Number)\n\t\tassert(a != 1)\n\t\tthis.a = a\n\t\tthis.b = b|\n\tend\nend\n", "init: field added");
+	check_init("class V\n\tfield a\n\tfield b\n\tmethod init(a, unit = max(1, 2), n = 3)|\n\t\tthis.a = a\n\tend\nend\n", ClassInit::Extend,
+	           "class V\n\tfield a\n\tfield b\n\tmethod init(a, b, unit = max(1, 2), n = 3)\n\t\tthis.a = a\n\t\tthis.b = b|\n\tend\nend\n", "init: before the options");
+	check_init("class V\n\tfield a\n\tfield b\n\tmethod init(rest...)|\n\t\tthis.a = rest\n\tend\nend\n", ClassInit::Extend,
+	           "class V\n\tfield a\n\tfield b\n\tmethod init(b, rest...)\n\t\tthis.a = rest\n\t\tthis.b = b|\n\tend\nend\n", "init: before the variadic parameter");
+	check_init("class V\n\tfield a\n\tfield b\n\tmethod init()\n\tend\n|end\n", ClassInit::Extend,
+	           "class V\n\tfield a\n\tfield b\n\tmethod init(a, b)\n\t\tthis.a = a\n\t\tthis.b = b|\n\tend\nend\n", "init: no parameter so far");
+	check_init("class V\n\tfield a\n\tfield b\n\tmethod init(a, b)\n\t\tthis.a = a\n\t\tif b == 1 then\n\t\t\tprint(b)\n\t\tend\n\tend\n|end\n", ClassInit::Extend,
+	           "class V\n\tfield a\n\tfield b\n\tmethod init(a, b)\n\t\tthis.a = a\n\t\tif b == 1 then\n\t\t\tprint(b)\n\t\tend\n\t\tthis.b = b|\n\tend\nend\n", "init: a parameter that is not used");
+	check_init("class V\n\tfield a\n\tfield b\n\tmethod init(a) this.a = a end\n|end\n", ClassInit::Extend,
+	           "class V\n\tfield a\n\tfield b\n\tmethod init(a, b) this.a = a \n\t\tthis.b = b|\n\tend\nend\n", "init: on one line");
+
+	// Nothing to do.
+	with_init("var a = 1|\nclass V\n\tfield a\nend\n", ClassInit::NoClass, "init: not in a class");
+	with_init("class V\n\tfield a = 1|\nend\n", ClassInit::NoField, "init: default values");
+	with_init("class V\n\tfield a|\n\tmethod init(x)\n\t\tthis.a = x\n\tend\nend\n", ClassInit::Complete, "init: complete");
+	with_init("class V\n\tfield a|\n\tfield b\n\tmethod init()\n\tend\n\tmethod init(x)\n\t\tthis.a = x\n\tend\nend\n", ClassInit::Several, "init: several");
+	with_init("class V\n\tfield a|\n\tfield b\n\tmethod init(a\nend\n", ClassInit::Unfinished, "init: unfinished");
+	const std::string other = "import m\nclass V is m.Base\n\tfield a\nend\n";
+	check(plan_class_init(scan_script(other), other, 2, "\t").unknown_base == "m.Base", "init: base class of a module");
+
+	// In the list.
+	const std::string start = "class V\n\tfield a as Number\n\tfield b = 1\n\n\t";
+	const QString body = "init(a as Number)\n\tthis.a = a${}\nend";
+	check(item(start + "in|\nend\n", "init").insert == "method " + body, "init: in the list");
+	check(item(start + "init|\nend\n", "init").insert == "method " + body, "init: the whole word");
+	check(names(start + "method |\nend\n") == QStringList({ "init" }) && item(start + "method |\nend\n", "init").insert == body, "init: after method");
+	check(item(start + "method init|\nend\n", "init").insert == body, "init: after method, the whole word");
+	check(names(start + "method to|\nend\n").isEmpty(), "init: not for another method");
+	check(item("class V\n\tfield a\n\tmethod init(a)\n\t\tthis.a = a\n\tend\n\tin|\nend\n", "init").insert.isEmpty(), "init: not if there is one");
+	check(item("class V\n\tfield a\n\tmethod to_string()\n\t\tin|\n\tend\nend\n", "init").insert.isEmpty(), "init: not in a method");
+	check(item("class V\n\tfield a\nend\nin|", "init").insert.isEmpty(), "init: not out of the class");
+}
+
 static void test_console(Runtime &rt)
 {
 	g_console = true;
@@ -427,6 +532,7 @@ int main(int argc, char **argv)
 	test_comments();
 	test_plugins(rt);
 	test_templates();
+	test_init();
 	test_console(rt);
 	test_speed();
 	Project::destroy();

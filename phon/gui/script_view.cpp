@@ -261,6 +261,13 @@ void ScriptView::setupUi()
 	rename_action->setToolTip(tr("Change the name at the caret in all the places where it is used"));
 	add_shortcut(rename_action, QKeySequence(Qt::Key_F2));
 	connect(rename_action, &QAction::triggered, this, [this]() { m_editor->rename(m_editor->caret()); });
+	auto *init_action = edit_menu->addAction(ScriptEditor::initCommand({}));
+	init_action->setToolTip(tr("Write the method that gives their values to the fields of the class at the caret, or complete it"));
+	connect(init_action, &QAction::triggered, this, [this]() { m_editor->writeInit(m_editor->caret()); });
+	// It stays enabled where there is nothing to do: it then says why.
+	connect(edit_menu, &QMenu::aboutToShow, this, [this, init_action]() {
+		init_action->setText(ScriptEditor::initCommand(m_editor->classInit(m_editor->caret())));
+	});
 	edit_menu->addSeparator();
 	auto *find_action = edit_menu->addAction(Theme::icon(":/icons/search.svg"), tr("Find next"));
 	add_shortcut(find_action, QKeySequence(Qt::Key_F3));

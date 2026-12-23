@@ -1579,6 +1579,12 @@ void ScriptEditor::contextMenuEvent(QContextMenuEvent *e)
 	menu->insertAction(anchor, goto_action);
 	add(tr("Find uses (Shift+F12)"), &ScriptEditor::findUses);
 	add(tr("Rename... (F2)"), &ScriptEditor::rename);
+	if (const ClassInit plan = pos >= 0 ? classInit(pos) : ClassInit(); plan.canApply())
+	{
+		auto *action = new QAction(initCommand(plan), menu);
+		connect(action, &QAction::triggered, this, [this, pos]() { writeInit(pos); });
+		menu->insertAction(anchor, action);
+	}
 
 	const NameHelp help = pos >= 0 ? completer().help(pos) : NameHelp();
 	const QString page = help.isEmpty() ? QString() : help.versions[0].page;
@@ -2254,6 +2260,66 @@ void ScriptEditor::insertTemplate(long start, long end, const QString &text)
 	m_fields = std::move(fields);
 	if (!m_fields.empty())
 		selectField(0);
+}
+
+ClassInit ScriptEditor::classInit(long pos)
+{
+	const TokenScan &tokens = scan();
+	return plan_class_init(tokens, documentText(), (int) SendScintilla(SCI_LINEFROMPOSITION, (unsigned long) pos), indentationUnit());
+}
+
+QString ScriptEditor::initCommand(const ClassInit &plan)
+{
+	return plan.status == ClassInit::Extend ? tr("Add missing fields to init") : tr("Create init from the fields");
+}
+
+void ScriptEditor::writeInit(long pos)
+{
+	if (isReadOnly())
+		return;
+	const ClassInit plan = classInit(pos);
+	auto tell = [this](long where, const QString &message) {
+		QToolTip::showText(viewport()->mapToGlobal(pointBelow(where)), message, this);
+	};
+	switch (plan.status)
+	{
+	case ClassInit::Create:
+	case ClassInit::Extend:
+		break;
+	case ClassInit::NoClass:
+		tell(pos, tr("The caret is not in a class"));
+		return;
+	case ClassInit::NoField:
+		tell(pos, tr("All the fields of %1 have a default value or are private: there is nothing to initialize").arg(plan.class_name));
+		return;
+	case ClassInit::Complete:
+		tell(pos, tr("The method init of %1 already sets all the fields that have no default value").arg(plan.class_name));
+		return;
+	case ClassInit::Several:
+		tell(pos, tr("%1 has several methods init").arg(plan.class_name));
+		return;
+	case ClassInit::Unfinished:
+		tell(pos, tr("The method init of %1 is not finished").arg(plan.class_name));
+		return;
+	}
+	hidePopup();
+	hideCallTip();
+	endTemplate();
+	long shift = 0;
+	beginUndoAction();
+	for (const auto &e : plan.edits)
+	{
+		const QByteArray text = e.text.toUtf8();
+		SendScintilla(SCI_SETTARGETRANGE, (unsigned long) (e.pos + shift), e.pos + shift);
+		SendScintilla(SCI_REPLACETARGET, (unsigned long) text.size(), text.constData());
+		if (&e == &plan.edits.last())
+			SendScintilla(SCI_GOTOPOS, (unsigned long) (e.pos + shift + e.text.left(plan.caret).toUtf8().size()));
+		shift += text.size();
+	}
+	endUndoAction();
+	ensureCursorVisible();
+	if (!plan.unknown_base.isEmpty())
+		tell(caret(), tr("The fields of %1 are not included, since this script does not declare it").arg(plan.unknown_base));
 }
 
 void ScriptEditor::selectField(int index)

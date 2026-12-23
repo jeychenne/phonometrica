@@ -32,6 +32,7 @@
 #include <Qsci/qsciscintilla.h>
 #include <phon/engine/language/name_resolver.hpp>
 #include <phon/engine/language/token_scan.hpp>
+#include <phon/gui/class_init.hpp>
 #include <phon/gui/script_completion.hpp>
 #include <phon/gui/script_problem.hpp>
 #include <phon/gui/script_workspace.hpp>
@@ -184,6 +185,13 @@ public:
 
 	// Let the user type another name for the thing at `pos`, then change all its uses.
 	void rename(long pos);
+
+	// What writeInit() would do for the class that contains `pos`, and the name of this command.
+	ClassInit classInit(long pos);
+	static QString initCommand(const ClassInit &plan);
+
+	// Write the method init of the class that contains `pos` from its fields, or add those that it does not set.
+	void writeInit(long pos);
 
 	// The search of a text: all the matches are highlighted until the text is empty.
 	void setSearch(const QString &text, bool case_sensitive, bool regex);

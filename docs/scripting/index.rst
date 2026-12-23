@@ -177,6 +177,41 @@ When you open the parentheses of a function, its parameters are displayed above 
 
 The console provides the same list, which also contains the variables and functions that you defined in it. In the console, ``Tab`` displays the list, or inserts the name directly if there is only one.
 
+.. _script-class-init:
+
+Initialization of a class
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The method ``init`` of a :doc:`class <tutorial/classes>` usually has one parameter for each field, and gives it to the field. The editor can write this method. Declare the fields first, with their types if you wish:
+
+.. code:: phon
+
+    class Vowel
+        field label as String
+        field f1 as Number
+        field notes = []
+
+    end
+
+Then type ``init`` on the empty line, and choose **init** (*from the fields*) in the list. The class becomes:
+
+.. code:: phon
+
+    class Vowel
+        field label as String
+        field f1 as Number
+        field notes = []
+
+        method init(label as String, f1 as Number)
+            this.label = label
+            this.f1 = f1
+        end
+    end
+
+The parameters have the types of the fields, and follow the order of their declarations. The following fields are left out: those that have a default value, such as ``notes``, since they do not need another one; those that are declared with ``local``; and those that have accessors. If the class is based on another class of the script, the fields of this class come first. A class based on ``Error`` also has the parameter ``message``.
+
+The command **Create init from the fields**, in the menu **Edit** and in the menu displayed by a right-click in the class, has the same effect, and places the method after the last field. If you add fields to the class later, it is replaced with **Add missing fields to init**, which adds the parameters and the assignments that are missing, and does not change the rest of the method.
+
 .. _script-help:
 
 Help on a name
