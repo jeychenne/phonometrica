@@ -40,7 +40,7 @@ class PhonLexer final : public QsciLexerCustom
 
 public:
 
-	// The styles are those of the scan (see ScanStyle), and one for the names of classes.
+	// The styles are those of the scan (see ScanStyle), one for the names of classes, and one for `nan` and `inf`.
 	enum Style
 	{
 		Default = static_cast<int>(ScanStyle::Default),
@@ -54,6 +54,7 @@ public:
 		Interpolation = static_cast<int>(ScanStyle::Interpolation),
 		Operator = static_cast<int>(ScanStyle::Operator),
 		Type,
+		SpecialNumber,
 		StyleCount
 	};
 

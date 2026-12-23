@@ -1,0 +1,107 @@
+# =====================================================================
+# test_special_values.phon
+# =====================================================================
+# The predefined names nan and inf. They are Floats that can be used
+# wherever an expression is accepted, and ordinary names that a script
+# can declare for itself, like PI and E. In the first versions of the
+# new engine, they were undeclared names, and a script had to write
+# 0 / 0 and 1 / 0.
+# =====================================================================
+
+print("==== nan and inf ====")
+
+print("--- 1. Type and value ---")
+assert(nan is Float and inf is Float and -inf is Float, "nan, inf and -inf are Floats")
+assert(is_nan(nan) and is_nan(-nan) and is_nan(0 / 0), "nan is the undefined value")
+assert(not is_nan(inf) and not is_nan(-inf), "inf is not nan")
+assert(inf == 1 / 0 and -inf == -1 / 0, "inf is the result of a division by zero")
+assert(inf > 1e308 and -inf < -1e308 and -inf < inf, "order of the infinities")
+
+print("--- 2. nan is different from all values ---")
+assert(not (nan == nan) and nan != nan, "nan is different from itself")
+var missing = nan
+assert(missing != missing and not (missing == 0 / 0), "also in a variable")
+assert(not (nan < inf) and not (nan > -inf), "nan has no order")
+
+print("--- 3. Display ---")
+assert(to_string(nan) == "nan" and to_string(-nan) == "nan" and "{nan}" == "nan", "display of nan")
+assert(to_string(inf) == "inf" and to_string(-inf) == "-inf" and "{-inf}" == "-inf", "display of inf")
+assert("f1: " & nan == "f1: nan", "nan joined to a text")
+assert(to_string(nan) == to_string(0 / 0) and to_string(inf) == to_string(1 / 0), "same texts as the results of divisions")
+
+print("--- 4. Expressions ---")
+assert(is_nan(nan + 1) and is_nan(inf - inf) and is_nan(0 * inf), "undefined results")
+assert(inf + 1 == inf and 1 / inf == 0 and -(-inf) == inf and 2 * -inf == -inf, "arithmetic with inf")
+assert(min(3, inf) == 3 and max(3, -inf) == 3 and exp(-inf) == 0, "functions")
+var smallest = inf
+for x in [12, 7, 9] do
+    if x < smallest then smallest = x end
+end
+assert(smallest == 7, "inf as the initial value of a minimum")
+
+print("--- 5. Constants, lists, tables and arrays ---")
+const MISSING = nan
+const LIMIT = -inf
+assert(is_nan(MISSING) and LIMIT == -1 / 0, "constants")
+var list = [1, nan, inf, -inf]
+assert(is_nan(list[2]) and list[3] == inf and list[4] == -inf, "items of a list")
+assert(to_string(list) == "[1, nan, inf, -inf]", "display of a list")
+var t = { "low": -inf, "high": inf, "value": nan }
+assert(t["low"] == -inf and t["high"] == inf and is_nan(t["value"]), "values of a table")
+var a = @[300, nan, 500, inf]
+assert(is_nan(a[2]) and a[4] == inf, "values of an array")
+a[1] = nan
+assert(is_nan(a[1]), "assignment to a value of an array")
+
+print("--- 6. Parameters, options and results ---")
+local function limit(x as Number, low as Number = -inf, high as Float = inf)
+    return max(low, min(x, high))
+end
+assert(limit(5) == 5 and limit(5, high = 3.0) == 3 and limit(-5, low = 0) == 0, "default values")
+local function first_or_missing(items as List, default = nan) as Float
+    if is_empty(items) then return default end
+    return items[1]
+end
+assert(is_nan(first_or_missing([])) and first_or_missing([1.5]) == 1.5, "result of type Float")
+var shifted = x -> x + inf
+assert(shifted(1) == inf, "in a function without a name")
+
+print("--- 7. Typed fields ---")
+class SpecialValuesTest
+    field f0 as Float = nan
+    field high as Number = inf
+    field low as Number = -inf
+    field untyped = nan
+end
+var fields = SpecialValuesTest()
+assert(is_nan(fields.f0) and is_nan(fields.untyped) and fields.high == inf and fields.low == -inf, "default values of fields")
+fields.high = nan
+assert(is_nan(fields.high), "assignment to a field")
+
+print("--- 8. A script can use these names for itself ---")
+local function own_variables()
+    var nan = 3
+    var inf = "text"
+    return [nan, inf]
+end
+assert(own_variables() == [3, "text"], "local variables")
+local function own_parameters(nan, inf as Number = 2)
+    return nan + inf
+end
+assert(own_parameters(1) == 3 and own_parameters(1, inf = 5) == 6, "parameters and options")
+local function own_loop()
+    var total = 0
+    for inf in [1, 2, 3] do total += inf end
+    return total
+end
+assert(own_loop() == 6, "loop variable")
+class SpecialNamesTest
+    field nan = 1
+    field inf = 2
+end
+var named = SpecialNamesTest()
+named.nan += 10
+assert(named.nan == 11 and named.inf == 2, "fields")
+assert(is_nan(nan) and inf == 1 / 0, "the predefined names are unchanged elsewhere")
+
+print("nan and inf: OK")

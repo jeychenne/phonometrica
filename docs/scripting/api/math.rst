@@ -55,8 +55,21 @@ Constants
 Special values
 --------------
 
-The division of a number by zero yields ``inf`` (infinity), or ``nan`` if both are zero, whereas an integer division (``div``) by zero is an error. ``nan`` represents an undefined result or a missing value in a column. ``inf`` and ``nan`` are the texts displayed for these values, and not names that a script can use: write ``1 / 0`` and ``0 / 0`` to obtain them.
+The division of a number by zero yields ``inf`` (infinity), or ``nan`` if both are zero, whereas an integer division (``div``) by zero is an error. ``nan`` represents an undefined result or a missing value in a column. Both names can be used in a script, like ``PI`` and ``E``, and their type is ``Float``. Negative infinity is written ``-inf``.
+
+.. code:: phon
+
+    var f1 = @[300, nan, 500]
+    print(f1)                                # [300, nan, 500]
+
+    var smallest = inf
+    for x in [12, 7, 9] do
+        if x < smallest then
+            smallest = x
+        end
+    end
+    print(smallest)                          # 7
 
 .. function:: is_nan(x as Number)
 
-Returns ``true`` if ``x`` is ``nan``. Note that ``x == 0 / 0`` is always false, since ``nan`` is different from all values, including itself.
+Returns ``true`` if ``x`` is ``nan``. Note that ``x == nan`` is always false, since ``nan`` is different from all values, including itself.

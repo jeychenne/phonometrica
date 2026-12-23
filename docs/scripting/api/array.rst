@@ -64,7 +64,7 @@ Together with a list between square brackets, this function selects or transform
 
 .. code:: phon
 
-    var known = Array([x for x in @[300, 0 / 0, 500] if not is_nan(x)])
+    var known = Array([x for x in @[300, nan, 500] if not is_nan(x)])
 
 ------------
 

@@ -86,6 +86,7 @@ ThemeTokens makeDark()
 	set(ThemeRole::SyntaxType, QColor("#C3A6FF"));
 	set(ThemeRole::SyntaxString, QColor("#9FD68E"));
 	set(ThemeRole::SyntaxNumber, QColor("#7CC4FF"));
+	set(ThemeRole::SyntaxSpecialNumber, QColor("#FFB45C"));
 	set(ThemeRole::SyntaxComment, QColor("#858E9A"));
 
 	return t;
@@ -142,6 +143,7 @@ ThemeTokens makeLight()
 	set(ThemeRole::SyntaxType, QColor("#5A2D9E"));
 	set(ThemeRole::SyntaxString, QColor("#2D7A32"));
 	set(ThemeRole::SyntaxNumber, QColor("#1D5FA6"));
+	set(ThemeRole::SyntaxSpecialNumber, QColor("#944600"));
 	set(ThemeRole::SyntaxComment, QColor("#636D7A"));
 
 	return t;
@@ -267,7 +269,7 @@ const char *themeRoleName(ThemeRole role)
 		"Intensity",
 		"Ok", "Warning", "Error",
 		"Anchor", "HudBackground", "Clip", "ClipBorder",
-		"SyntaxKeyword", "SyntaxType", "SyntaxString", "SyntaxNumber", "SyntaxComment"
+		"SyntaxKeyword", "SyntaxType", "SyntaxString", "SyntaxNumber", "SyntaxSpecialNumber", "SyntaxComment"
 	};
 	static_assert(sizeof(names) / sizeof(names[0]) == THEME_ROLE_COUNT, "every ThemeRole needs a name");
 	return names[static_cast<int>(role)];

@@ -63,7 +63,7 @@ The roles, in `theme_tokens.hpp`:
 | | `Pitch` / `OnPitch`, `Formant` / `FormantAlt`, `Intensity` | the series colours (formants alternate red for F1, F3, F5 and orange for F2, F4) |
 | Status | `Ok`, `Warning`, `Error` | success, warnings, errors |
 | Tiers and overlays | `Anchor`, `Clip`, `ClipBorder`, `HudBackground` | boundaries and points, interval clips, readout chips over the signal |
-| Script editor | `SyntaxKeyword`, `SyntaxType`, `SyntaxString`, `SyntaxNumber`, `SyntaxComment` | syntax highlighting |
+| Script editor | `SyntaxKeyword`, `SyntaxType`, `SyntaxString`, `SyntaxNumber`, `SyntaxSpecialNumber`, `SyntaxComment` | syntax highlighting (`SyntaxSpecialNumber`: `nan` and `inf`) |
 
 - **Contrast.** Every text token reaches 4.5:1 on `Chrome`, `Surface` and `Lane` in its theme (`Text3` is the floor).
   `Accent` is never used for text: use `AccentInk`.

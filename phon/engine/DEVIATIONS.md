@@ -3101,3 +3101,15 @@ Tests: `test_stdlib.phon`.
    otherwise copy the array.
 
 Tests: `test_array.phon`, `golden/disasm/arrays.phon`.
+
+## Predefined names `nan` and `inf` (2026-12-23)
+
+1. **`nan` and `inf` are predefined constants of type Float**, like `PI` and `E` (`register_constant` in `lib/math.cpp`). `-inf` is
+   the ordinary unary minus. `nan` was a reserved word of the old engine and was dropped from the scanner, so that a script had to
+   write `0 / 0`.
+2. **They are not reserved words**: a variable, a parameter, a field or a function can have these names, and then hides the
+   constant in its scope, as for `PI`. A script that already declares such a name is therefore not affected.
+3. A predefined constant that is passed to a `ref` parameter is refused as a value; the message called it an undeclared variable.
+4. The script editor gives them a colour of their own (`SyntaxSpecialNumber`), except after a dot (`phon_lexer.cpp`).
+
+Tests: `test/engine/test_special_values.phon`, `tools/test_script_editor.cpp`, `tools/test_script_completion.cpp`.

@@ -133,6 +133,8 @@ const Declaration type_declarations[] = {
 
 const Declaration constant_declarations[] = {
 	{ "E", "The base of natural logarithms (2.71828...).", "scripting/api/math#constants" },
+	{ "inf", "Infinity, a Float: the result of `1 / 0`. `-inf` is negative infinity.", "scripting/api/math#special-values" },
+	{ "nan", "An undefined number or a missing value, a Float. It is different from all values, including itself: use `is_nan(x)` to detect it.", "scripting/api/math#special-values" },
 	{ "PI", "The ratio of the circumference of a circle to its diameter (3.14159...).", "scripting/api/math#constants" },
 	{ "phon", "Table that contains the settings of the application.", "scripting/api/system" },
 	{ "SIGNAL_ANNOTATION_IMPORTED", "Signal that is emitted when an annotation is added to the project.", "scripting/plugins" },

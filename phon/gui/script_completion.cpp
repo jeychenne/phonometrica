@@ -868,7 +868,7 @@ std::string ScriptCompleter::declaredTypeOfName(int token, bool element, int dep
 		for (const auto &v : m_sources.runtime->session_names())
 			if (std::string_view(v.first.data(), size_t(v.first.size())) == name)
 				return std::string(v.second.data(), size_t(v.second.size()));
-	if (name == "PI" || name == "E")
+	if (name == "PI" || name == "E" || name == "nan" || name == "inf")
 		return "Float";
 	return name == "phon" ? "Table" : std::string();
 }

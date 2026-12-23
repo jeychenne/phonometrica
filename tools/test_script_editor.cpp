@@ -125,7 +125,7 @@ static QString styles(ScriptEditor &editor, const QString &code)
 	editor.setText(code);
 	editor.recolor();
 	QString out;
-	static const char LETTERS[] = ".c#kinsexoT";
+	static const char LETTERS[] = ".c#kinsexoTN";
 	int length = (int) editor.SendScintilla(QsciScintilla::SCI_GETLENGTH);
 	for (int i = 0; i < length; i++)
 		out += QLatin1Char(LETTERS[editor.SendScintilla(QsciScintilla::SCI_GETSTYLEAT, (unsigned long) i)]);
@@ -1613,6 +1613,8 @@ int main(int argc, char **argv)
 
 	// --- Colours ---
 	check_text(styles(editor, "var s = \"a {x + 1}\\n\" # c"), "kkk.i.o.sssxi.o.nxees.cc" "c", "colours: expression in a string");
+	check_text(styles(editor, "x = -inf + nan"), "i.o.oNNN.o.NNN", "colours: nan and inf");
+	check_text(styles(editor, "t.nan"), "ioiii", "colours: field called nan");
 	check_text(styles(editor, "#* a\nb *#\nSound Foo f"), "ccccccccc" "." "TTTTT.iii.i", "colours: block comment, class names");
 	editor.setText("x = Foo\nclass Foo\nend");
 	QApplication::processEvents();

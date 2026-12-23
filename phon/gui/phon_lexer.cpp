@@ -20,6 +20,7 @@
  ***********************************************************************************************************************/
 
 #include <algorithm>
+#include <iterator>
 #include <phon/engine/object/class.hpp>
 #include <phon/gui/phon_lexer.hpp>
 #include <phon/gui/theme/theme.hpp>
@@ -49,6 +50,7 @@ QString PhonLexer::description(int style) const
 		case Interpolation: return tr("Braces of an expression in a string");
 		case Operator:      return tr("Operator");
 		case Type:          return tr("Class");
+		case SpecialNumber: return tr("Special number (nan, inf)");
 		default:            return {};
 	}
 }
@@ -71,6 +73,7 @@ void PhonLexer::applyTheme()
 	setColor(Theme::color(ThemeRole::SyntaxNumber), Escape);
 	setColor(Theme::color(ThemeRole::SyntaxKeyword), Interpolation);
 	setColor(Theme::color(ThemeRole::SyntaxNumber), Number);
+	setColor(Theme::color(ThemeRole::SyntaxSpecialNumber), SpecialNumber);
 	setColor(Theme::color(ThemeRole::SyntaxComment), Comment);
 	setColor(Theme::color(ThemeRole::SyntaxComment), Section);
 }
@@ -121,8 +124,14 @@ void PhonLexer::styleText(int start, int end)
 		if (from > pos)
 			setStyling(from - pos, Default);
 		int style = static_cast<int>(token->style);
-		if (token->style == ScanStyle::Identifier && isType(text.substr(size_t(token->pos), size_t(token->length))))
-			style = Type;
+		if (token->style == ScanStyle::Identifier)
+		{
+			const std::string_view name = text.substr(size_t(token->pos), size_t(token->length));
+			if (isType(name))
+				style = Type;
+			else if ((name == "nan" || name == "inf") && !(token != scan.tokens.begin() && std::prev(token)->id == Lexeme::Dot))
+				style = SpecialNumber; // unless it is a field
+		}
 		setStyling(to - from, style);
 		pos = to;
 	}

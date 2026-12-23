@@ -1379,6 +1379,9 @@ void Lowerer::emit_promote_arg(Ast *arg, int r)
 			emit_ABx(Opcode::PROMOTEMODULE, r, static_cast<uint32_t>(nr.index), ln(arg));
 			break;
 		case NameKind::None:
+			if (Value cv; find_constant(v->name, cv)) // PI, nan...: a value, like a literal
+				error(arg, "[Compile error] a 'ref' parameter requires a variable, and '" +
+				           std::string(symbol_name(v->name)) + "' is a predefined value");
 			soft_error(arg, "[Name error] reference to undeclared variable '" +
 			                    std::string(symbol_name(v->name)) + "'", Wanted::Name, v->name);
 			break;

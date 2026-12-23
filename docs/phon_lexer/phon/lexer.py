@@ -28,7 +28,7 @@ class PhonLexer(RegexLexer):
             # Comments: '#' to end of line, '#* ... *#' blocks.
             (r'#\*(.|\n)*?\*#', Comment.Multiline),
             (r'#.*?(?=\n|$)', Comment.Single),
-            (r'\b(true|false|null)\b', Keyword.Constant),
+            (r'\b(true|false|null|nan|inf)\b', Keyword.Constant),
             (words((
                 'and', 'as', 'break', 'cast', 'catch', 'class', 'const',
                 'continue', 'debug', 'div', 'do', 'else', 'elsif', 'end', 'field',

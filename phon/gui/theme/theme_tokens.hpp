@@ -89,6 +89,7 @@ enum class ThemeRole : int
 	SyntaxType,
 	SyntaxString,
 	SyntaxNumber,
+	SyntaxSpecialNumber, // nan and inf
 	SyntaxComment,
 
 	Count

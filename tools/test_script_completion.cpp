@@ -184,6 +184,7 @@ static void test_context()
 	check(!names("fit(\"a ~ b\", data, max_iter = refe|").contains("reference_levels"), "no option after an equal sign");
 	check_has("function show(x, unit as String = \"ms\")\nend\nshow(1, un|", "unit", true, "options of a function of the script");
 	check(item("fo|", "for").kind == CompletionKind::Keyword, "keywords");
+	check(item("na|", "nan").kind == CompletionKind::Constant && item("in|", "inf").kind == CompletionKind::Constant, "nan and inf");
 	auto list = names("fo|");
 	check(list.count("for") == 3, "templates at the start of a statement");
 	check(names("var x = fo|").count("for") == 1, "no template inside a statement");
@@ -322,6 +323,9 @@ static void test_help()
 	check(help("|get_event_text").name == "get_event_text" && help("get_event_text|").name == "get_event_text", "at both ends of the name");
 	check(help("print( | )").isEmpty(), "nothing under the caret");
 	check(help("whi|le true do end").kind == "Keyword", "help on a keyword");
+	check(!help("var x = na|n").isEmpty() && !help("var x = -in|f").isEmpty(), "help on nan and inf");
+	check_type("nan", "Float");
+	check_type("inf", "Float");
 	check(help("# Speaks.\n# Loudly.\nfunction speak(x)\nend\nspe|ak(1)").versions[0].description == "Speaks. Loudly.", "the comment above a function");
 	check(help("fit(\"a\", b, max_|iter = 3)").kind == "Option of fit()", "help on an option");
 	check(help("var s = get_sound(\"a\")\ns.sample|_rate").kind == "Field of Sound", "help on a field");

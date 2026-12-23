@@ -7,12 +7,13 @@
 // round / min / max carry a second Integer-typed overload so integer inputs stay
 // integers — a direct demonstration of type-based dispatch from C++ registrations.
 
-#include <phon/engine/object/generic.hpp> // register_constant (bare-name PI/E)
+#include <phon/engine/object/generic.hpp> // register_constant (bare-name PI/E/nan/inf)
 #include <phon/engine/lib/lib.hpp>
 #include <phon/engine/runtime/native_traits.hpp>
 #include <phon/engine/types/atom.hpp> // intern
 
 #include <cmath>
+#include <limits>
 #include <random>
 
 namespace phonometrica {
@@ -69,11 +70,13 @@ void register_math_lib()
 		return std::uniform_real_distribution<double>(0.0, 1.0)(rng);
 	});
 
-	// Mathematical constants as bare-name global bindings (`PI`, `E`): the compiler
-	// inlines them as constant loads, and a local/module binding of the same name
-	// shadows them.
+	// Mathematical constants as bare-name global bindings (`PI`, `E`, `nan`, `inf`):
+	// the compiler inlines them as constant loads, and a local/module binding of the
+	// same name shadows them. `-inf` is an ordinary unary minus.
 	register_constant(intern("PI"), Value::make(3.141592653589793));
 	register_constant(intern("E"), Value::make(2.718281828459045));
+	register_constant(intern("nan"), Value::make(std::numeric_limits<double>::quiet_NaN()));
+	register_constant(intern("inf"), Value::make(std::numeric_limits<double>::infinity()));
 }
 
 } // namespace phonometrica

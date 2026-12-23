@@ -181,6 +181,10 @@ TEST_CASE("check: unknown names")
 	Runtime rt;
 	CHECK_EQ(errors(rt, "prnt(1)\nvar count = 1\nprint(cuont, 2, zzzz)\n"),
 	         "1:0+4 call to undeclared function 'prnt'; 3:6+5 undeclared name 'cuont'; 3:16+4 undeclared name 'zzzz'");
+	// The predefined values are declared, and are not variables.
+	CHECK_EQ(errors(rt, "print(nan, [inf, -inf], PI)"), "");
+	CHECK_EQ(errors(rt, "function chk_ref(ref x)\nend\nchk_ref(nan)"),
+	         "3:8+3 a 'ref' parameter requires a variable, and 'nan' is a predefined value");
 	auto found = rt.check(String("prnt(1)\nvar count = 1\nprint(cuont, zzzz)\nprint(Lenght([1]))\nfunction f(x as Strng)\nend\n"));
 	REQUIRE(found.size() == 5);
 	CHECK_EQ(found[0].category, "Name error");
