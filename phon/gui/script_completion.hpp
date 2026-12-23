@@ -35,6 +35,7 @@
 #include <QVector>
 #include <phon/application/api_index.hpp>
 #include <phon/engine/language/token_scan.hpp>
+#include <phon/gui/script_comment.hpp>
 
 namespace phonometrica {
 
@@ -50,7 +51,7 @@ struct CompletionItem
 	CompletionKind kind = CompletionKind::Variable;
 	QString name;
 	QString detail;      // after the name: the parameters of a function, the type of a variable…
-	QString description; // `code` is between grave accents
+	QString description; // `code` is between grave accents; one line per paragraph or item of a list (see ScriptComment)
 	QString insert;      // the text to insert if it is not the name; in a template, ${text} is a field to fill in
 	int rank = 0;        // the names that are closest to the caret come first
 };
@@ -73,6 +74,8 @@ struct NameHelp
 		QString result;      // "Sound, or null"; empty if it is not known or if there is none
 		QString description;
 		QString page;        // see HelpBrowser::showPage()
+		QVector<QPair<QString, QString>> parameters = {}; // those that the comment of the function describes
+		QString plugin = {}; // the plugin that declares it, if the script does not import it
 	};
 
 	QString name;
@@ -97,6 +100,7 @@ public:
 		std::vector<std::pair<std::string, std::string>> variables;  // predefined variables with their types
 		std::vector<std::pair<std::string, std::string>> values;     // variables of the script with their types, after a run
 		std::vector<std::string> modules;                            // files of the modules whose names are all visible
+		std::vector<std::pair<std::string, std::string>> plugins;    // names and folders (canonical paths) of the loaded plugins
 		bool console = false;                                        // the names declared in the console are visible
 	};
 
@@ -150,6 +154,16 @@ private:
 
 	struct Module;
 
+	// An item of the outline of the script or of another file.
+	struct Declaration
+	{
+		const TokenScan *scan;
+		std::string_view text;
+		const std::vector<size_t> *lines;
+		const OutlineItem *item;
+		QString plugin;
+	};
+
 	std::string_view word(int token) const;
 	bool isWord(int token, std::string_view text) const;
 	bool isName(int token) const;
@@ -189,12 +203,24 @@ private:
 	QVector<CompletionItem> fieldsOf(const std::string &type) const;
 	NameHelp helpOnToken(int token) const;
 
+	// The versions of the function named by a token: those of the script or, if there is none, of the modules that it imports,
+	// or else of the plugins. Those that are not in the script can be added to a function of Phonometrica.
+	std::vector<Declaration> functionsAt(int token) const;
+
+	// The public functions of the plugins that are called `name`, or all of them if it is empty. A script can call them without
+	// importing anything, once the plugin has loaded the file that declares them.
+	std::vector<Declaration> pluginFunctions(const std::string &name) const;
+
 	// The position of each line of a text.
 	static std::vector<size_t> lineStarts(std::string_view text);
 
-	// The comment above a line, without its number signs.
-	static QString commentAbove(std::string_view text, const std::vector<size_t> &lines, int line);
-	QString commentAbove(int line) const { return commentAbove(m_text, m_lines, line); }
+	// The comment above a declaration.
+	static ScriptComment commentOf(const Declaration &d);
+	ScriptComment commentOf(const OutlineItem &item) const { return commentOf({ &m_scan, m_text, &m_lines, &item, {} }); }
+	QString commentAbove(int line) const;
+
+	// The description of a parameter of a function of the script, given its token.
+	QString parameterHelp(int token) const;
 
 	const TokenScan &m_scan;
 	std::string_view m_text;

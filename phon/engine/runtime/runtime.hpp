@@ -299,6 +299,10 @@ public:
 	std::vector<std::pair<String, String>> session_names() const;
 	std::vector<String> find_modules(const String &dir) const;
 
+	// The public functions declared in files, with their file: one entry per version. Those of a module are only known
+	// once it has been imported.
+	std::vector<std::pair<String, String>> file_functions() const;
+
 	// The file of a module.
 	static String module_path(const ModuleRef &module);
 

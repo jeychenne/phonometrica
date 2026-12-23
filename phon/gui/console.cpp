@@ -37,6 +37,7 @@
 #include <phon/file.hpp>
 #include <phon/gui/theme/theme.hpp>
 #include <phon/gui/output_panel.hpp>
+#include <phon/gui/script_workspace.hpp>
 
 namespace phonometrica {
 
@@ -328,6 +329,7 @@ Completion Console::completion(bool on_demand) const
 	ScriptCompleter::Sources sources;
 	sources.runtime = &m_runtime;
 	sources.console = true;
+	sources.plugins = ScriptWorkspace::instance().plugins();
 	Completion result = ScriptCompleter(scan, text, sources).complete((long) line.left(column).toUtf8().size(), on_demand);
 	// Bytes of the line to positions in the document.
 	result.start = start + QString::fromUtf8(text.data(), (qsizetype) result.start).size();

@@ -136,6 +136,20 @@ The scripts of a plugin are ordinary scripts, which can use all the functions of
 
 Scripts can share functions in a :ref:`module <modules>`, i.e. another file in the folder ``Scripts``. Since public functions are visible in all the plugins, declare them with ``local function`` in the scripts, and add a prefix to the names of those in a module.
 
+If other users are likely to call the public functions of your plugin in their own scripts, describe each of them in a comment directly above its declaration:
+
+.. code:: phon
+
+    # Counts the empty labels of a layer.
+    #
+    # - annot: annotation to check
+    # - layer: number of the layer
+    function myplugin_count_empty(annot as Annotation, layer as Integer) as Integer
+        return len([e for e in get_events(annot, layer) if is_empty(e.text)])
+    end
+
+The script editor displays this description in the same way as that of the functions of Phonometrica (see :ref:`script-help`). The functions of ``initialize.phon`` are available as soon as the plugin is loaded, whereas those of a module are only available once a script of the plugin has imported it.
+
 Three functions are useful to locate the files of a plugin, whose argument is its name or its identifier:
 
 - ``get_plugin_directory(plugin)``: the folder of the plugin;

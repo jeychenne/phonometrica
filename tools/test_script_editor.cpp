@@ -1608,6 +1608,13 @@ int main(int argc, char **argv)
 	editor.setCursorPosition(1, 0);
 	wait_ms(300);
 	check(!card->help().isEmpty(), "help card: keeps the last name");
+	editor.insertAt("# Adds <two> numbers.\n#\n# - exact, always\n#\n# - a: the `first` one\nfunction zz_add(a, b)\nend\n", 0, 0);
+	editor.setCursorPosition(5, 12);
+	wait_ms(300);
+	check(card->toPlainText() == QString::fromUtf8("Function\nzz_add(a, b)\nAdds <two> numbers.\n\u2022 exact, always\nParameters\na  the first one"),
+	      "help card: comment of a function of the script");
+	if (qEnvironmentVariableIsSet("PHON_TEST_IMAGES"))
+		panel->grab().save(qEnvironmentVariable("PHON_TEST_IMAGES") + "/help_card.png");
 	editor.setText(before_card);
 	wait_ms(250);
 	item("helper");

@@ -38,6 +38,7 @@ static int g_failures = 0;
 static const Runtime *g_runtime = nullptr;
 static std::string g_directory;
 static bool g_console = false;
+static std::vector<std::pair<std::string, std::string>> g_plugins;
 
 static void check(bool condition, const std::string &what)
 {
@@ -56,6 +57,7 @@ static auto at_caret(std::string code, F &&f)
 	sources.runtime = g_runtime;
 	sources.directory = g_directory;
 	sources.console = g_console;
+	sources.plugins = g_plugins;
 	sources.variables = { { "concordance", "Concordance" } };
 	ScriptCompleter completer(scan, code, sources);
 	return f(completer, pos);
@@ -241,6 +243,7 @@ static void test_modules()
 	};
 	write("vowel_tools.phon", "# Returns the duration in milliseconds.\nfunction to_ms(x as Number)\n\treturn x * 1000\nend\nlocal var hidden = 1\nconst VERSION = 2\n");
 	write("other.phon", "var x = 1\n");
+	write("options_module.phon", "# - factor: multiplier\nfunction scale(x, factor = 2)\nend\nfunction to_string(v as Set)\nend\n");
 	write("not a module.phon", "var x = 1\n");
 	QDir(dir.path()).mkdir("folder_module");
 	write("folder_module/initialize.phon", "var x = 1\n");
@@ -257,6 +260,13 @@ static void test_modules()
 	check_has("import vowel_tools for *\nto_m|", "to_ms", true, "all the names of a module");
 	check_has("import vowel_tools for to_ms as ms\nm|", "ms", true, "a name with an alias");
 	check(help("import vowel_tools as vt\nvt.to_|ms(1)").versions.value(0).signature == "to_ms(x as Number)", "help on a function of a module");
+	check(item("import options_module as om\nom.scale(1, fac|)", "factor").description == "multiplier (2 by default)", "option of a function of a module");
+	check(help("import vowel_tools\nto_|ms(1)").versions.value(0).description == "Returns the duration in milliseconds.", "function of a module without the name of the module");
+	check(item("import vowel_tools\nto_m|", "to_ms").detail == "(x as Number)" && !names("import vowel_tools\nVERS|").contains("VERSION"), "only its functions");
+	check(item("import vowel_tools for VERSION\nto_m|", "to_ms").detail == "(x as Number)" && names("import vowel_tools for VERSION\nVERS|").contains("VERSION"), "after the import of another name");
+	check(signatures("import vowel_tools\nto_ms(|") == QStringList({ "to_ms(x as Number)" }), "signature without the name of the module");
+	check(help("import options_module\nto_str|ing(1)").versions.size() > 2 && signatures("import options_module\nto_string(|").last() == "to_string(v as Set)",
+	      "version that a module adds to a function of Phonometrica");
 	check(signatures("import vowel_tools for *\nto_ms(|") == QStringList({ "to_ms(x as Number)" }), "signature of a function of a module");
 	g_directory.clear();
 }
@@ -282,6 +292,67 @@ static void test_help()
 	int argument = -1;
 	call = at_caret("left(trim(\"a, b\"), |2)", [&](const ScriptCompleter &c, long pos) { return c.enclosingCall(pos, nullptr, &argument); });
 	check(call == "left" && argument == 1, "number of the argument");
+}
+
+// The comments of the user's functions.
+static void test_comments()
+{
+	const std::string function = "function convert(x as Number, ref list as List, unit as String = \"a, b\", digits as Integer = 0) as String\nend\n";
+	const std::string comment = "# Formats a duration\n# for `display`.\n#\n# Notes:\n# - rounded\n#   to the nearest value\n# - never negative\n#\n"
+	                            "# Parameters:\n# - x: value in\n#   seconds\n# - `unit`: \"ms\" or \"s\"\n";
+	auto v = help(comment + function + "con|vert(1)").versions.value(0);
+	check(v.description == "Formats a duration for `display`.\nNotes:\n- rounded to the nearest value\n- never negative", "paragraphs and lists");
+	check(v.parameters == QVector<QPair<QString, QString>>({ { "x", "value in seconds" }, { "unit", "\"ms\" or \"s\"" } }), "description of the parameters");
+	check(item(comment + function + "convert(1, un|)", "unit").description == "\"ms\" or \"s\" (\"a, b\" by default)", "description of an option in the list");
+	check(item(comment + function + "convert(1, di|)", "digits").description == "0 by default", "option without description, before the type of the result");
+	check(names(comment + function + "convert(1, |)", true).count("unit") == 1 && !names(comment + function + "convert(1, |)", true).contains("b"), "comma in a default value");
+	check(help(comment + function + "convert(1, un|it = \"s\")").kind == "Option of convert()", "help on an option of the script");
+	check(help(comment + "function convert(x, unit)\n\treturn un|it\nend").versions.value(0).description == "\"ms\" or \"s\"", "help on a parameter in its function");
+
+	check(help("#* Speaks.\n\n   - x: text\n*#\nfunction speak(x)\nend\nspe|ak(1)").versions.value(0).parameters.value(0).second == "text", "block comment");
+	check(help("#* Speaks. *#\nfunction speak(x)\nend\nspe|ak(1)").versions.value(0).description == "Speaks.", "block comment on one line");
+	auto none = [](const char *before) {
+		return help(std::string(before) + "function speak(x)\nend\nspe|ak(1)").versions.value(0).description.isEmpty();
+	};
+	check(none("# Speaks.\n\n") && none("#* Speaks. *#\n\n"), "a comment that does not touch the function");
+	check(none("var a = 1 # one\n") && none("## Section\n") && none("#########\n") && none("var a = \"\"\"\n# text\n\"\"\"\n"), "what is not the comment of the function");
+	check(help("# Speaks.\nlocal function speak(x)\nend\nspe|ak(1)").versions.value(0).description == "Speaks.", "local function");
+	check(help("# One.\nfunction f(x)\nend\n# Two.\nfunction f(x, y)\nend\nf|(1)").versions.value(1).description == "Two.", "each version has its comment");
+	check(help(comment + "|").isEmpty() && help("# Unfinished\nfunction |").isEmpty(), "unfinished scripts");
+}
+
+static void test_plugins(Runtime &rt)
+{
+	QTemporaryDir dir;
+	auto write = [&dir](const char *name, const char *text) {
+		QFile file(dir.filePath(QString::fromLatin1(name)));
+		(void) file.open(QIODevice::WriteOnly);
+		file.write(text);
+	};
+	write("initialize.phon", "# Codes a schwa.\n# - scale: number of levels\nfunction zz_code(x as String, scale as Integer = 2)\nend\n"
+	                         "local function zz_hidden()\nend\nfunction __zz_internal()\nend\n"
+	                         "# Text of a code.\nfunction to_string(code as String, extra as Set)\n\treturn code\nend\n");
+	const QString folder = QFileInfo(dir.path()).canonicalFilePath();
+	const auto module = rt.load_module(String((folder + "/initialize.phon").toStdString()), {});
+
+	check(help("zz_co|de(1)").isEmpty() && !names("zz_|").contains("zz_code"), "function of a file that is not in a plugin");
+	g_plugins = { { "PFC", folder.toStdString() } };
+	auto v = help("zz_co|de(1)").versions.value(0);
+	check(v.plugin == "PFC" && v.description == "Codes a schwa." && v.parameters.size() == 1, "help on a function of a plugin");
+	check(names("zz_|") == QStringList({ "zz_code" }), "only the public functions of a plugin");
+	check(item("zz_c|", "zz_code").description == "Codes a schwa. (plugin PFC)", "function of a plugin in the list");
+	check(signatures("zz_code(|") == QStringList({ "zz_code(x as String, scale as Integer = 2)" }), "signature of a function of a plugin");
+	check(item("zz_code(\"a\", sc|)", "scale").description == "number of levels (2 by default)", "option of a function of a plugin");
+	auto h = help("to_str|ing(1)");
+	check(h.versions.size() > 1 && h.versions[0].plugin.isEmpty() && h.versions.last().plugin == "PFC", "version added to a function of Phonometrica");
+	check(signatures("to_string(|").last() == "to_string(code as String, extra as Set)", "its signature comes last");
+	check(help("function zz_code()\nend\nzz_co|de()").versions.value(0).plugin.isEmpty(), "the function of the script hides that of the plugin");
+	g_console = true;
+	check(item("zz_c|", "zz_code").description == "Codes a schwa. (plugin PFC)", "function of a plugin in the console");
+	g_console = false;
+	rt.unload_directory(String(folder.toStdString()));
+	check(help("zz_co|de(1)").isEmpty(), "the plugin is not loaded anymore");
+	g_plugins.clear();
 }
 
 static void test_templates()
@@ -353,6 +424,8 @@ int main(int argc, char **argv)
 	test_types();
 	test_modules();
 	test_help();
+	test_comments();
+	test_plugins(rt);
 	test_templates();
 	test_console(rt);
 	test_speed();

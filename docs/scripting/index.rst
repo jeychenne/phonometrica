@@ -182,14 +182,28 @@ Help on a name
 
 The section **Help** of the tab **Outline**, in the inspector, describes the function or the variable at the cursor, or the function whose arguments you are writing: its parameters, the type of its result, and its options. Hover over a name to display the same description. Click **Open manual**, or press ``F1``, to open the corresponding page of this manual.
 
-Your own functions are described too. The description is the comment that directly precedes the function:
+Your own functions are described too. The description is the comment that directly precedes the function, without an empty line between them:
 
 .. code-block:: phon
 
-    # Returns the difference between the largest and the smallest value.
-    function get_range(values)
-        return max(values) - min(values)
+    # Formats a duration for display. The value is rounded.
+    #
+    # - duration: value in seconds
+    # - unit: `"ms"` or `"s"`
+    # - digits: number of decimals
+    function format_duration(duration as Number, unit as String = "ms", digits as Integer = 0)
+        var value = if unit == "ms" then duration * 1000 else duration end
+        return "{to_string(value, digits)} {unit}"
     end
+
+The layout of the comment is simple:
+
+- a line that only contains ``#`` separates two paragraphs;
+- a line that starts with a hyphen and a space is an item of a list, which can continue on the following lines;
+- an item that starts with the name of a parameter and a colon describes this parameter. The parameters are listed after the description, and the description of an option is also displayed in the completion list;
+- a text between grave accents is displayed as code.
+
+A comment between ``#*`` and ``*#`` can be used in the same way. If a function has :ref:`several versions <function-overloading>`, each version has its own comment. The functions of the modules that you import are described as well, as are the public functions of the installed plugins, along with the name of the plugin.
 
 Folding
 ~~~~~~~

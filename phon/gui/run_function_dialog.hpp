@@ -25,22 +25,12 @@
 #include <QDialog>
 #include <QStringList>
 #include <QVector>
+#include <phon/gui/script_comment.hpp>
 
 class QLineEdit;
 class QPushButton;
 
 namespace phonometrica {
-
-// A parameter of a function, as it is written in its declaration.
-struct ScriptParameter
-{
-	QString name;
-	QString type;          // empty if it is not declared
-	QString default_value; // of an option, which is given by its name
-};
-
-// The parameters in the text of a declaration, such as `(annot as Annotation, layer = 1) as List`.
-QVector<ScriptParameter> script_parameters(const QString &declaration);
 
 class RunFunctionDialog final : public QDialog
 {

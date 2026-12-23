@@ -23,6 +23,7 @@
 #ifndef PHONOMETRICA_SCRIPT_WORKSPACE_HPP
 #define PHONOMETRICA_SCRIPT_WORKSPACE_HPP
 
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
@@ -74,6 +75,11 @@ public:
 	static ScriptWorkspace &instance();
 
 	void setRuntime(const Runtime *runtime) { m_runtime = runtime; }
+
+	// The names and folders of the loaded plugins, whose public functions can be called in all the scripts.
+	using Plugins = std::vector<std::pair<std::string, std::string>>;
+	void setPlugins(std::function<Plugins()> provider) { m_plugins = std::move(provider); }
+	Plugins plugins() const { return m_plugins ? m_plugins() : Plugins(); }
 
 	// Called by the editors.
 	void add(ScriptEditor *editor);
@@ -159,6 +165,7 @@ private:
 	static QString canonical(const QString &path);
 
 	const Runtime *m_runtime = nullptr;
+	std::function<Plugins()> m_plugins;
 	std::vector<QPointer<ScriptEditor>> m_editors;
 	std::map<QString, std::unique_ptr<File>> m_files;
 	std::vector<ScriptLocation> m_history;

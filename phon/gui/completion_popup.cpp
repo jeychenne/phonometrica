@@ -283,7 +283,7 @@ void CompletionPopup::updateDescription()
 		m_description->ensurePolished();
 		const QFontMetrics metrics(m_description->font());
 		const int width = 3 * (WIDTH - 24) - 60;
-		text = markCode(metrics.elidedText(item->description, Qt::ElideRight, width));
+		text = markCode(metrics.elidedText(item->description.simplified(), Qt::ElideRight, width));
 	}
 	m_description->setText(text);
 }

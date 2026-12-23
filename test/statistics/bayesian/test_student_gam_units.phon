@@ -48,7 +48,8 @@ var N = 330
 var M_FLAT = 1
 var TOL = 1e-6
 
-# Hyperparameters and every coefficient against Stan (as test_gam.phon).
+# Hyperparameters and every coefficient against Stan (as test_gam.phon; the
+# limits on the SDs are relative to the reference SD itself).
 function su_check_stan(tag as String, m as Object, reference as Object)
     var h = reference["hyper"]
     var names = h["names"]
@@ -60,7 +61,7 @@ function su_check_stan(tag as String, m as Object, reference as Object)
         else
             var s = h["post_sd"][i]
             check(tag & " hyper mean[" & name & "]", m.hyper_posterior_mean[j], h["post_mean"][i], 0.0, 0.10 * s)
-            check(tag & " hyper sd[" & name & "]", m.hyper_posterior_sd[j], s, 0.10, 0.0)
+            check(tag & " hyper sd[" & name & "]", m.hyper_posterior_sd[j], s, 0.0, 0.10 * s)
             check(tag & " hyper lo[" & name & "]", m.hyper_ci_lower[j], h["ci_lower"][i], 0.0, 0.25 * s)
             check(tag & " hyper hi[" & name & "]", m.hyper_ci_upper[j], h["ci_upper"][i], 0.0, 0.25 * s)
         end
@@ -72,7 +73,7 @@ function su_check_stan(tag as String, m as Object, reference as Object)
     if len(b) == len(bm) then
         for j = 1 to len(bm) do
             check(tag & " beta mean[" & j & "]", b[j], bm[j], 0.0, 0.10 * bs[j])
-            check(tag & " beta sd[" & j & "]", m.se[j], bs[j], 0.05, 0.0)
+            check(tag & " beta sd[" & j & "]", m.se[j], bs[j], 0.0, 0.05 * bs[j])
         end
     end
 end

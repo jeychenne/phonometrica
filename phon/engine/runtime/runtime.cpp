@@ -1862,6 +1862,20 @@ std::vector<std::pair<String, String>> Runtime::session_names() const
 	return names;
 }
 
+std::vector<std::pair<String, String>> Runtime::file_functions() const
+{
+	std::vector<std::pair<String, String>> functions;
+	for_each_generic([](GenericFunction *g, void *ctx) {
+		for (intptr_t i = 0; i < g->methods.size(); ++i)
+		{
+			const Proto *p = script_code(g->methods[i]);
+			if (p && !p->source_path.empty() && !p->is_method)
+				static_cast<std::vector<std::pair<String, String>> *>(ctx)->emplace_back(String(symbol_name(g->name)), String(p->source_path));
+		}
+	}, &functions);
+	return functions;
+}
+
 std::vector<String> Runtime::find_modules(const String &dir) const
 {
 	std::vector<std::string> found;

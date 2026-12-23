@@ -31,63 +31,6 @@
 
 namespace phonometrica {
 
-QVector<ScriptParameter> script_parameters(const QString &declaration)
-{
-	QVector<ScriptParameter> result;
-	if (!declaration.startsWith(QLatin1Char('(')))
-		return result;
-
-	// The texts between the commas, and the place of `=` in each.
-	int depth = 0, start = 1, equals = -1;
-	QChar quote;
-	auto add = [&](int end) {
-		QString text = declaration.mid(start, (equals < 0 ? end : equals) - start).trimmed();
-		if (text.startsWith(QLatin1String("ref ")))
-			text = text.mid(4).trimmed();
-		if (!text.isEmpty())
-		{
-			ScriptParameter p;
-			const auto as = text.indexOf(QLatin1String(" as "));
-			p.name = text.left(as).trimmed();
-			if (as >= 0)
-				p.type = text.mid(as + 4).trimmed();
-			if (equals >= 0)
-				p.default_value = declaration.mid(equals + 1, end - equals - 1).trimmed();
-			result.append(p);
-		}
-		start = end + 1;
-		equals = -1;
-	};
-	for (int i = 0; i < declaration.size(); i++)
-	{
-		const QChar c = declaration[i];
-		if (!quote.isNull())
-		{
-			if (c == QLatin1Char('\\'))
-				i++;
-			else if (c == quote)
-				quote = QChar();
-		}
-		else if (c == QLatin1Char('"') || c == QLatin1Char('\''))
-			quote = c;
-		else if (c == QLatin1Char('(') || c == QLatin1Char('[') || c == QLatin1Char('{'))
-			depth++;
-		else if (c == QLatin1Char(')') || c == QLatin1Char(']') || c == QLatin1Char('}'))
-		{
-			if (--depth == 0)
-			{
-				add(i);
-				break;
-			}
-		}
-		else if (depth == 1 && c == QLatin1Char(','))
-			add(i);
-		else if (depth == 1 && c == QLatin1Char('=') && equals < 0)
-			equals = i;
-	}
-	return result;
-}
-
 RunFunctionDialog::RunFunctionDialog(const QString &name, const QString &declaration, const QStringList &arguments, QWidget *parent) :
 	QDialog(parent), m_name(name), m_parameters(script_parameters(declaration))
 {

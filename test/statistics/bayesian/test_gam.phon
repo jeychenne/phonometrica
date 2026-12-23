@@ -41,8 +41,10 @@ var d_sim = load(DATA_SIM)
 var d_gt = load(DATA_GT)
 var d_k = load(DATA_K)
 
-# Hyperparameters: a mean within mean_sd reference SDs, an SD within sd_rel,
-# interval bounds within ci_sd reference SDs.
+# Hyperparameters: a mean within mean_sd reference SDs, an SD within sd_rel
+# of the reference SD, interval bounds within ci_sd reference SDs. Every
+# limit is passed to check() as an absolute tolerance: its relative one
+# applies to max(|expected|, 1), which is absolute for an SD below 1.
 function check_hyper(tag as String, m as Object, reference as Object, mean_sd as Number, sd_rel as Number, ci_sd as Number)
     var h = reference["hyper"]
     var names = h["names"]
@@ -54,7 +56,7 @@ function check_hyper(tag as String, m as Object, reference as Object, mean_sd as
         else
             var s = h["post_sd"][i]
             check(tag & " hyper mean[" & name & "]", m.hyper_posterior_mean[j], h["post_mean"][i], 0.0, mean_sd * s)
-            check(tag & " hyper sd[" & name & "]", m.hyper_posterior_sd[j], s, sd_rel, 0.0)
+            check(tag & " hyper sd[" & name & "]", m.hyper_posterior_sd[j], s, 0.0, sd_rel * s)
             check(tag & " hyper lo[" & name & "]", m.hyper_ci_lower[j], h["ci_lower"][i], 0.0, ci_sd * s)
             check(tag & " hyper hi[" & name & "]", m.hyper_ci_upper[j], h["ci_upper"][i], 0.0, ci_sd * s)
         end
@@ -74,7 +76,7 @@ function check_beta(tag as String, m as Object, reference as Object, mean_sd as 
     end
     for j = 1 to len(bm) do
         check(tag & " beta mean[" & j & "]", b[j], bm[j], 0.0, mean_sd * bs[j])
-        check(tag & " beta sd[" & j & "]", se[j], bs[j], sd_rel, 0.0)
+        check(tag & " beta sd[" & j & "]", se[j], bs[j], 0.0, sd_rel * bs[j])
     end
 end
 

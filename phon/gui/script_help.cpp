@@ -52,6 +52,12 @@ QString signatureHtml(const NameHelp::Version &version)
 	return code(html);
 }
 
+QString pluginHtml(const QString &plugin)
+{
+	return QStringLiteral("<p style=\"margin:0 0 2px 0;\">%1</p>")
+	    .arg(coloured(QObject::tr("Plugin %1").arg(plugin).toHtmlEscaped(), ThemeRole::Text3));
+}
+
 } // namespace
 
 QString markCode(const QString &text)
@@ -60,6 +66,25 @@ QString markCode(const QString &text)
 	const QStringList parts = text.split(QLatin1Char('`'));
 	for (int i = 0; i < parts.size(); i++)
 		html += i % 2 ? code(parts[i].toHtmlEscaped()) : parts[i].toHtmlEscaped();
+	return html;
+}
+
+QString descriptionHtml(const QString &text, int bottom, const QString &suffix)
+{
+	QString html;
+	const QStringList blocks = text.split(QLatin1Char('\n'));
+	for (int i = 0; i < blocks.size(); i++)
+	{
+		const bool last = i + 1 == blocks.size();
+		const bool item = blocks[i].startsWith(QLatin1String("- "));
+		const bool item_follows = !last && blocks[i + 1].startsWith(QLatin1String("- "));
+		QString content = item ? QStringLiteral("\u2022\u00A0") + markCode(blocks[i].mid(2)) : markCode(blocks[i]);
+		if (last && !suffix.isEmpty())
+			content += (content.isEmpty() ? QString() : QStringLiteral(" ")) + suffix;
+		if (!content.isEmpty())
+			html += QStringLiteral("<p style=\"margin:0 0 %1px %2px; text-indent:%3px;\">%4</p>")
+			            .arg(last ? bottom : item_follows ? 2 : 6).arg(item ? 10 : 0).arg(item ? -10 : 0).arg(content);
+	}
 	return html;
 }
 
@@ -72,10 +97,10 @@ QString helpToolTip(const NameHelp &help)
 	for (int i = 0; i < std::min(MAX_VERSIONS, (int) help.versions.size()); i++)
 	{
 		const auto &v = help.versions[i];
-		html += QStringLiteral("<p style=\"margin:%1px 0 0 0;\">%2").arg(i ? 8 : 0).arg(signatureHtml(v));
-		if (!v.description.isEmpty())
-			html += QStringLiteral("<br>") + markCode(v.description);
-		html += QStringLiteral("</p>");
+		html += QStringLiteral("<p style=\"margin:%1px 0 0 0;\">%2</p>").arg(i ? 8 : 0).arg(signatureHtml(v));
+		if (!v.plugin.isEmpty())
+			html += pluginHtml(v.plugin);
+		html += descriptionHtml(v.description, 0);
 	}
 	if (const int others = (int) help.versions.size() - MAX_VERSIONS; others > 0)
 		html += QStringLiteral("<p style=\"margin:8px 0 0 0;\">%1</p>")
@@ -104,7 +129,8 @@ void ScriptHelpCard::setHelp(const NameHelp &help)
 			return false;
 		for (int i = 0; i < a.versions.size(); i++)
 			if (a.versions[i].signature != b.versions[i].signature || a.versions[i].result != b.versions[i].result
-			    || a.versions[i].description != b.versions[i].description)
+			    || a.versions[i].description != b.versions[i].description || a.versions[i].parameters != b.versions[i].parameters
+			    || a.versions[i].plugin != b.versions[i].plugin)
 				return false;
 		return true;
 	};
@@ -123,28 +149,31 @@ void ScriptHelpCard::updateText()
 		return;
 	}
 	QString html = QStringLiteral("<p style=\"margin:0 0 4px 0;\">%1</p>").arg(coloured(m_help.kind.toHtmlEscaped(), ThemeRole::Text3));
-	QString page;
+	auto add_list = [&html](const QString &title, const QVector<QPair<QString, QString>> &list, int bottom) {
+		if (list.isEmpty())
+			return;
+		html += QStringLiteral("<p style=\"margin:0 0 4px 0;\">%1</p>").arg(coloured(title, ThemeRole::Text3));
+		for (int i = 0; i < list.size(); i++)
+			html += QStringLiteral("<p style=\"margin:0 0 %1px 0;\">%2&nbsp; %3</p>").arg(i + 1 == list.size() ? bottom : 4)
+			            .arg(code(QStringLiteral("<b>%1</b>").arg(list[i].first.toHtmlEscaped())), markCode(list[i].second));
+	};
 	for (int i = 0; i < m_help.versions.size(); i++)
 	{
 		const auto &v = m_help.versions[i];
 		// One link for the versions that are on the same page.
 		const bool last = i + 1 == m_help.versions.size() || m_help.versions[i + 1].page != v.page;
 		html += QStringLiteral("<p style=\"margin:0 0 2px 0;\">%1</p>").arg(signatureHtml(v));
-		QString text = markCode(v.description);
+		if (!v.plugin.isEmpty())
+			html += pluginHtml(v.plugin);
+		QString link;
 		if (last && !v.page.isEmpty())
-			text += QStringLiteral("%1<a href=\"%2\" style=\"color:%3;\">%4</a>")
-			            .arg(text.isEmpty() ? QString() : QStringLiteral(" "), v.page.toHtmlEscaped(),
+			link = QStringLiteral("<a href=\"%1\" style=\"color:%2;\">%3</a>")
+			           .arg(v.page.toHtmlEscaped(),
 			                 Theme::color(ThemeRole::AccentInk).name(), tr("Open manual").replace(QLatin1Char(' '), QChar(0xA0)));
-		if (!text.isEmpty())
-			html += QStringLiteral("<p style=\"margin:0 0 10px 0;\">%1</p>").arg(text);
+		html += descriptionHtml(v.description, 10, link);
+		add_list(tr("Parameters"), v.parameters, 10);
 	}
-	if (!m_help.options.isEmpty())
-	{
-		html += QStringLiteral("<p style=\"margin:0 0 4px 0;\">%1</p>").arg(coloured(tr("Options"), ThemeRole::Text3));
-		for (const auto &o : m_help.options)
-			html += QStringLiteral("<p style=\"margin:0 0 4px 0;\">%1&nbsp; %2</p>")
-			            .arg(code(QStringLiteral("<b>%1</b>").arg(o.first.toHtmlEscaped())), markCode(o.second));
-	}
+	add_list(tr("Options"), m_help.options, 4);
 	setHtml(html);
 }
 

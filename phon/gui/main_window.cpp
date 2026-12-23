@@ -77,6 +77,7 @@
 #include <phon/gui/script_editor.hpp>
 #include <phon/gui/script_debugger.hpp>
 #include <phon/gui/script_view.hpp>
+#include <phon/gui/script_workspace.hpp>
 #include <phon/gui/search_panel.hpp>
 #include <phon/gui/recovery_manager.hpp>
 #include <phon/application/elan.hpp>
@@ -6346,6 +6347,20 @@ void MainWindow::createPluginManager(std::vector<String> dirs)
 
 	m_plugin_manager = std::make_unique<PluginManager>(m_runtime, std::move(callbacks));
 	m_plugin_manager->set_directories(std::move(dirs));
+
+	ScriptWorkspace::instance().setPlugins([window = QPointer<MainWindow>(this)]() {
+		ScriptWorkspace::Plugins result;
+		if (!window)
+			return result;
+		for (auto &plugin : window->plugins())
+		{
+			const String path = plugin->path(), label = plugin->label();
+			const QString folder = QFileInfo(QString::fromUtf8(path.data(), (int) path.size())).canonicalFilePath();
+			if (!folder.isEmpty())
+				result.emplace_back(std::string(label.data(), size_t(label.size())), folder.toStdString());
+		}
+		return result;
+	});
 }
 
 void MainWindow::addPluginNotice(const QString &text, const QString &tooltip)

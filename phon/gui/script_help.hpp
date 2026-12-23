@@ -30,6 +30,10 @@ namespace phonometrica {
 // Turns a description into HTML, with the parts between grave accents in the font of the code.
 QString markCode(const QString &text);
 
+// The paragraphs and the lists of a description (see ScriptComment), with `suffix` (HTML) after the last one and `bottom`
+// pixels below it.
+QString descriptionHtml(const QString &text, int bottom, const QString &suffix = QString());
+
 // The text of a tooltip: the signature and the description, without the options.
 QString helpToolTip(const NameHelp &help);
 

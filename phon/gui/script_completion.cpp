@@ -24,6 +24,7 @@
 #include <set>
 #include <QCoreApplication>
 #include <QDateTime>
+#include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <phon/gui/script_completion.hpp>
@@ -119,6 +120,21 @@ CompletionKind kindOf(OutlineKind kind)
 		case OutlineKind::Constant: return CompletionKind::Constant;
 		default:                    return CompletionKind::Variable;
 	}
+}
+
+// Whether the item is at the top level of its file, where other files can use it.
+bool isPublic(const TokenScan &scan, const OutlineItem &item)
+{
+	return !item.is_local && item.kind != OutlineKind::Section && item.kind != OutlineKind::Import
+	    && (item.parent < 0 || scan.outline[size_t(item.parent)].kind == OutlineKind::Section);
+}
+
+// The description of an option: `"ms" or "s" ("ms" by default)`.
+QString optionText(const ScriptComment &comment, const ScriptParameter &option)
+{
+	const QString value = tr("%1 by default").arg(option.default_value);
+	const QString text = comment.parameter(option.name);
+	return text.isEmpty() ? value : QStringLiteral("%1 (%2)").arg(text, value);
 }
 
 NameHelp describe(const ApiEntry &e)
@@ -831,7 +847,7 @@ QVector<CompletionItem> ScriptCompleter::fieldsOf(const std::string &type) const
 		const int index = int(c - m_scan.outline.data());
 		for (const auto &f : m_scan.outline)
 			if (f.kind == OutlineKind::Field && f.parent == index)
-				add(f.name, qstr(f.detail), commentAbove(f.line));
+				add(f.name, qstr(f.detail), commentOf(f).description);
 		// The class it is based on: `class Fricative is Segment`.
 		std::string base;
 		for (int k = 0; k < (int) m_scan.tokens.size(); k++)
@@ -937,20 +953,18 @@ Completion ScriptCompleter::complete(long pos, bool on_demand) const
 	auto add_type_names = [&]() {
 		for (const auto &item : m_scan.outline)
 			if (item.kind == OutlineKind::Class)
-				add(CompletionKind::Class, qstr(item.name), {}, commentAbove(item.line), 1);
+				add(CompletionKind::Class, qstr(item.name), {}, commentOf(item).description, 1);
 		for (const auto &e : ApiIndex::instance().entries())
 			if (e.kind == ApiKind::Type)
 				add(CompletionKind::Type, qstr(e.name), {}, qstr(e.description), 4);
 	};
-	auto add_module_names = [&](const Module *m, int rank) {
+	auto add_module_names = [&](const Module *m, int rank, bool only_functions = false) {
 		if (!m)
 			return;
 		for (const auto &item : m->scan.outline)
-			if (item.parent < 0 && !item.is_local && item.kind != OutlineKind::Section && item.kind != OutlineKind::Import)
-				add(kindOf(item.kind), qstr(item.name), qstr(item.detail), commentAbove(m->text, m->lines, item.line), rank);
-			else if (item.parent >= 0 && !item.is_local && m->scan.outline[size_t(item.parent)].kind == OutlineKind::Section
-			         && item.kind != OutlineKind::Section && item.kind != OutlineKind::Import)
-				add(kindOf(item.kind), qstr(item.name), qstr(item.detail), commentAbove(m->text, m->lines, item.line), rank);
+			if (isPublic(m->scan, item) && (!only_functions || item.kind == OutlineKind::Function))
+				add(kindOf(item.kind), qstr(item.name), qstr(item.detail),
+				    commentOf({ &m->scan, m->text, &m->lines, &item, {} }).description, rank);
 	};
 
 	int minimum = 2; // number of letters before the list appears by itself
@@ -1046,20 +1060,16 @@ Completion ScriptCompleter::complete(long pos, bool on_demand) const
 				if (!given.count(name))
 					add(CompletionKind::Option, qstr(name), QStringLiteral("="), description, 0).insert = qstr(name) + QStringLiteral(" = ");
 			};
-			if (outlineItem(function, OutlineKind::Function))
+			const auto functions = functionsAt(previous(tokenBefore(open + 1)));
+			for (const auto &d : functions)
 			{
-				for (const auto &item : m_scan.outline)
-				{
-					if (item.kind != OutlineKind::Function || item.name != function)
-						continue;
-					// "(duration as Number, unit as String = "ms")"
-					for (const QString &part : qstr(item.detail).mid(1).chopped(1).split(QLatin1Char(',')))
-						if (part.contains(QLatin1Char('=')))
-							add_option(part.trimmed().section(QLatin1Char(' '), 0, 0).toStdString(),
-							           tr("%1 by default").arg(part.section(QLatin1Char('='), 1).trimmed()));
-				}
+				const ScriptComment comment = commentOf(d);
+				for (const auto &p : script_parameters(qstr(d.item->detail)))
+					if (!p.default_value.isEmpty())
+						add_option(p.name.toStdString(), optionText(comment, p));
 			}
-			else if (const ApiEntry *e = ApiIndex::instance().find(function))
+			const ApiEntry *e = functions.empty() || functions[0].scan != &m_scan ? ApiIndex::instance().find(function) : nullptr;
+			if (e)
 				for (const auto &o : e->options)
 					add_option(o.name, qstr(o.description));
 		}
@@ -1079,15 +1089,16 @@ Completion ScriptCompleter::complete(long pos, bool on_demand) const
 				if (end >= 0 && m_scan.tokens[size_t(end)].line == m_scan.tokens[size_t(declared->value)].line && !isWord(end, "do"))
 					type.clear();
 			}
-			const auto &declaration = m_scan.tokens[size_t((declared ? declared : &n)->token)];
-			add((declared ? declared : &n)->kind, qstr(n.name), qstr(type), commentAbove(declaration.line), n.local ? 0 : 1);
+			const Name &shown = declared ? *declared : n;
+			add(shown.kind, qstr(n.name), qstr(type), shown.kind == CompletionKind::Parameter ? parameterHelp(shown.token)
+			    : commentAbove(m_scan.tokens[size_t(shown.token)].line), n.local ? 0 : 1);
 		}
 		for (const auto &item : m_scan.outline)
 		{
 			if (item.kind == OutlineKind::Function)
-				add(CompletionKind::Function, qstr(item.name), qstr(item.detail), commentAbove(item.line), 1);
+				add(CompletionKind::Function, qstr(item.name), qstr(item.detail), commentOf(item).description, 1);
 			else if (item.kind == OutlineKind::Class)
-				add(CompletionKind::Class, qstr(item.name), {}, commentAbove(item.line), 1);
+				add(CompletionKind::Class, qstr(item.name), {}, commentOf(item).description, 1);
 		}
 		for (const auto &i : m_imports)
 		{
@@ -1108,6 +1119,9 @@ Completion ScriptCompleter::complete(long pos, bool on_demand) const
 				found.rank = 2;
 				items.append(found);
 			}
+			// The functions of a module do not need its name.
+			if (!i.all)
+				add_module_names(module(i.module), 2, true);
 		}
 		for (const auto &path : m_sources.modules)
 			add_module_names(moduleAt(path), 2);
@@ -1145,6 +1159,13 @@ Completion ScriptCompleter::complete(long pos, bool on_demand) const
 				case ApiKind::Type:     add(CompletionKind::Type, qstr(e.name), e.versions.empty() ? QString() : parametersOf(e.versions[0].signature), qstr(e.description), 4); break;
 				case ApiKind::Function: add(CompletionKind::Function, qstr(e.name), parametersOf(e.versions[0].signature), qstr(e.description), 4); break;
 			}
+		}
+		// After the functions of Phonometrica, to which a plugin can add versions.
+		for (const auto &d : pluginFunctions({}))
+		{
+			const QString description = commentOf(d).description, plugin = tr("plugin %1").arg(d.plugin);
+			add(CompletionKind::Function, qstr(d.item->name), qstr(d.item->detail),
+			    description.isEmpty() ? plugin : QStringLiteral("%1 (%2)").arg(description, plugin), 3);
 		}
 		// The templates replace whole statements.
 		if (!same_line && !m_sources.console)
@@ -1210,17 +1231,97 @@ std::vector<size_t> ScriptCompleter::lineStarts(std::string_view text)
 	return starts;
 }
 
-QString ScriptCompleter::commentAbove(std::string_view text, const std::vector<size_t> &lines, int line)
+ScriptComment ScriptCompleter::commentOf(const Declaration &d)
 {
-	QStringList found;
-	for (int i = line - 1; i >= 0 && i + 1 < (int) lines.size(); i--)
+	const bool has_parameters = d.item->kind == OutlineKind::Function || d.item->kind == OutlineKind::Method;
+	return readComment(linesOfCommentAbove(*d.scan, d.text, *d.lines, d.item->line),
+	                   has_parameters ? script_parameters(qstr(d.item->detail)) : QVector<ScriptParameter>());
+}
+
+QString ScriptCompleter::commentAbove(int line) const
+{
+	return readComment(linesOfCommentAbove(m_scan, m_text, m_lines, line), {}).description;
+}
+
+QString ScriptCompleter::parameterHelp(int token) const
+{
+	const int line = m_scan.tokens[size_t(token)].line;
+	const OutlineItem *function = nullptr;
+	for (const auto &item : m_scan.outline)
+		if ((item.kind == OutlineKind::Function || item.kind == OutlineKind::Method) && item.line <= line && line <= item.end_line)
+			function = &item; // the innermost one is the last
+	return function ? commentOf(*function).parameter(qstr(word(token))) : QString();
+}
+
+std::vector<ScriptCompleter::Declaration> ScriptCompleter::pluginFunctions(const std::string &name) const
+{
+	std::vector<Declaration> result;
+	if (!m_sources.runtime || m_sources.plugins.empty())
+		return result;
+	const QString own = QFileInfo(qstr(m_sources.file)).canonicalFilePath();
+	std::set<std::pair<std::string, QString>> seen;
+	for (const auto &f : m_sources.runtime->file_functions())
 	{
-		QString s = qstr(text.substr(lines[size_t(i)], lines[size_t(i) + 1] - 1 - lines[size_t(i)])).trimmed();
-		if (!s.startsWith(QLatin1Char('#')) || s.startsWith(QLatin1String("##")) || s.startsWith(QLatin1String("#*")))
+		const std::string function(f.first.data(), size_t(f.first.size()));
+		if (name.empty() ? function.compare(0, 2, "__") == 0 : function != name)
+			continue;
+		const QString path = QDir::fromNativeSeparators(QString::fromUtf8(f.second.data(), (qsizetype) f.second.size()));
+		if (path == own || !seen.insert({ function, path }).second)
+			continue;
+		for (const auto &plugin : m_sources.plugins)
+		{
+			if (!path.startsWith(qstr(plugin.second) + QLatin1Char('/')))
+				continue;
+			// The versions of a file are found together.
+			const Module *m = moduleAt(path.toStdString());
+			for (const auto &item : m->scan.outline)
+				if (item.kind == OutlineKind::Function && item.name == function && isPublic(m->scan, item))
+					result.push_back({ &m->scan, m->text, &m->lines, &item, qstr(plugin.first) });
 			break;
-		found.prepend(s.mid(1).trimmed());
+		}
 	}
-	return found.join(QLatin1Char(' ')).trimmed();
+	return result;
+}
+
+std::vector<ScriptCompleter::Declaration> ScriptCompleter::functionsAt(int token) const
+{
+	std::vector<Declaration> result;
+	if (!isName(token))
+		return result;
+	const std::string name(word(token));
+	auto add = [&result](const Module *m, const std::string &wanted) {
+		if (!m)
+			return;
+		for (const auto &item : m->scan.outline)
+			if (item.kind == OutlineKind::Function && item.name == wanted && isPublic(m->scan, item))
+				result.push_back({ &m->scan, m->text, &m->lines, &item, {} });
+	};
+	if (const int dot = previous(token); isWord(dot, "."))
+	{
+		const int owner = previous(dot);
+		if (isName(owner) && !isWord(previous(owner), ".") && !find(word(owner), m_scan.tokens[size_t(token)].line))
+			for (const auto &i : m_imports)
+				if (i.alias == word(owner))
+					add(module(i.module), name);
+		return result;
+	}
+	for (const auto &item : m_scan.outline)
+		if (item.kind == OutlineKind::Function && item.name == name)
+			result.push_back({ &m_scan, m_text, &m_lines, &item, {} });
+	if (!result.empty())
+		return result;
+	for (const auto &i : m_imports)
+	{
+		// The functions of a module do not need its name, but they can be given another one.
+		std::string imported = name;
+		for (const auto &x : i.names)
+			if (x.second == name)
+				imported = x.first;
+		add(module(i.module), imported);
+	}
+	for (const auto &path : m_sources.modules)
+		add(moduleAt(path), name);
+	return result.empty() ? pluginFunctions(name) : result;
 }
 
 NameHelp ScriptCompleter::help(long pos) const
@@ -1264,7 +1365,8 @@ NameHelp ScriptCompleter::helpOnToken(int token) const
 			const bool is_function = item.kind == OutlineKind::Function;
 			const QString type = is_function || item.detail.empty() ? qstr(item.detail) : QStringLiteral(" ") + qstr(item.detail);
 			help.kind = kindText(kindOf(item.kind));
-			help.versions.append({ qstr(item.name) + type, {}, commentAbove(text, lines, item.line), {} });
+			const ScriptComment comment = commentOf({ &scan, text, &lines, &item, {} });
+			help.versions.append({ qstr(item.name) + type, {}, comment.description, {}, comment.parameters });
 		}
 	};
 
@@ -1302,7 +1404,20 @@ NameHelp ScriptCompleter::helpOnToken(int token) const
 	const long start = long(t.pos);
 	if (isWord(next(token), "="))
 	{
-		const std::string function = enclosingCall(start);
+		long open = -1;
+		const std::string function = enclosingCall(start, &open);
+		const auto functions = function.empty() ? std::vector<Declaration>() : functionsAt(previous(tokenBefore(open + 1)));
+		for (const auto &d : functions)
+		{
+			for (const auto &p : script_parameters(qstr(d.item->detail)))
+			{
+				if (p.name != help.name || p.default_value.isEmpty())
+					continue;
+				help.kind = tr("Option of %1()").arg(qstr(function));
+				help.versions.append({ help.name, {}, optionText(commentOf(d), p), {}, {}, d.plugin });
+				return help;
+			}
+		}
 		if (const ApiEntry *e = function.empty() ? nullptr : index.find(function))
 		{
 			for (const auto &o : e->options)
@@ -1331,7 +1446,7 @@ NameHelp ScriptCompleter::helpOnToken(int token) const
 				own.clear();
 		}
 		help.kind = kindText(n->kind);
-		const QString comment = n->kind == CompletionKind::Parameter ? QString()
+		const QString comment = n->kind == CompletionKind::Parameter ? parameterHelp(n->token)
 		                                                             : commentAbove(m_scan.tokens[size_t(n->token)].line);
 		help.versions.append({ help.name, qstr(type.empty() ? own : type), comment, {} });
 		return help;
@@ -1339,7 +1454,9 @@ NameHelp ScriptCompleter::helpOnToken(int token) const
 	from_items(m_scan, m_text, m_lines, name);
 	if (!help.isEmpty())
 		return help;
-	for (const auto &i : m_imports)
+	const auto functions = functionsAt(token);
+	const bool imported_function = !functions.empty() && functions[0].plugin.isEmpty() && !isWord(next(token), ".");
+	for (const auto &i : imported_function ? std::vector<Import>() : m_imports)
 	{
 		std::string imported = i.all ? name : std::string();
 		for (const auto &x : i.names)
@@ -1357,16 +1474,25 @@ NameHelp ScriptCompleter::helpOnToken(int token) const
 			return help;
 		}
 	}
-	for (const auto &path : m_sources.modules)
+	for (const auto &path : imported_function ? std::vector<std::string>() : m_sources.modules)
 	{
 		if (const Module *m = moduleAt(path))
 			from_items(m->scan, m->text, m->lines, name);
 		if (!help.isEmpty())
 			return help;
 	}
+	// Those of the modules and of the plugins add versions to the functions of Phonometrica.
+	for (const auto &d : functions)
+	{
+		const ScriptComment comment = commentOf(d);
+		help.kind = kindText(CompletionKind::Function);
+		help.versions.append({ qstr(name + d.item->detail), {}, comment.description, {}, comment.parameters, d.plugin });
+	}
 	if (const ApiEntry *e = index.find(name))
 	{
+		const auto added = std::move(help.versions);
 		help = describe(*e);
+		help.versions += added;
 		// The versions that accept the first argument come first.
 		const int open = next(token);
 		if (is_call && help.versions.size() > 1)
@@ -1384,6 +1510,8 @@ NameHelp ScriptCompleter::helpOnToken(int token) const
 		}
 		return help;
 	}
+	if (!help.isEmpty())
+		return help;
 	for (const auto &v : m_sources.variables)
 	{
 		if (v.first == name)
@@ -1416,9 +1544,10 @@ QStringList ScriptCompleter::signatures(long open) const
 			result << v.signature;
 		return result;
 	}
-	for (const auto &item : m_scan.outline)
-		if (item.name == name && item.kind == OutlineKind::Function)
-			result << qstr(item.name + item.detail);
+	const auto functions = functionsAt(token);
+	if (!functions.empty() && functions[0].scan == &m_scan)
+		for (const auto &d : functions)
+			result << qstr(name + d.item->detail);
 	// A new instance takes the parameters of the methods `init`.
 	if (const auto *c = outlineItem(name, OutlineKind::Class))
 		for (const auto &item : m_scan.outline)
@@ -1426,25 +1555,7 @@ QStringList ScriptCompleter::signatures(long open) const
 				result << qstr(name + item.detail);
 	if (!result.isEmpty())
 		return result;
-	for (const auto &i : m_imports)
-	{
-		std::string imported = i.all ? name : std::string();
-		for (const auto &x : i.names)
-			if (x.second == name)
-				imported = x.first;
-		if (const Module *m = imported.empty() ? nullptr : module(i.module))
-			for (const auto &item : m->scan.outline)
-				if (item.name == imported && item.kind == OutlineKind::Function)
-					result << qstr(name + item.detail);
-	}
-	for (const auto &path : m_sources.modules)
-		if (const Module *m = moduleAt(path))
-			for (const auto &item : m->scan.outline)
-				if (item.name == name && item.kind == OutlineKind::Function)
-					result << qstr(name + item.detail);
 	const ApiEntry *e = ApiIndex::instance().find(name);
-	if (!result.isEmpty() || !e)
-		return result;
 
 	std::string first;
 	if (int k = next(bracket); k >= 0 && !isWord(k, ")"))
@@ -1452,7 +1563,7 @@ QStringList ScriptCompleter::signatures(long open) const
 	auto accepts = [&first](const ApiVersion &v) {
 		return !first.empty() && !v.parameters.empty() && (v.parameters[0].type == first || ApiIndex::isA(first, v.parameters[0].type));
 	};
-	for (int pass = 0; pass < 2; pass++)
+	for (int pass = 0; e && pass < 2; pass++)
 	{
 		for (const auto &v : e->versions)
 		{
@@ -1462,6 +1573,8 @@ QStringList ScriptCompleter::signatures(long open) const
 			result << qstr(v.signature) + (type.isEmpty() ? QString() : QStringLiteral(" \u2192 ") + type);
 		}
 	}
+	for (const auto &d : functions)
+		result << qstr(name + d.item->detail);
 	return result;
 }
 

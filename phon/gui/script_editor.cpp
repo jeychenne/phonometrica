@@ -1679,9 +1679,13 @@ bool ScriptEditor::goToDefinition(long pos, bool quiet)
 		else if (use)
 		{
 			const QString name = QString::fromStdString(names().names[size_t(use->name)].name);
-			const bool documented = !completer().help(pos).isEmpty();
-			message = documented ? tr("%1 is part of Phonometrica: F1 opens its description").arg(name)
-			                     : tr("The declaration of %1 was not found").arg(name);
+			const NameHelp help = completer().help(pos);
+			if (help.isEmpty())
+				message = tr("The declaration of %1 was not found").arg(name);
+			else if (!help.versions[0].plugin.isEmpty())
+				message = tr("%1 is declared in the plugin %2").arg(name, help.versions[0].plugin);
+			else
+				message = tr("%1 is part of Phonometrica: F1 opens its description").arg(name);
 		}
 		QToolTip::showText(viewport()->mapToGlobal(pointBelow(pos)), message, this);
 		return false;
@@ -2137,6 +2141,7 @@ ScriptCompleter ScriptEditor::completer()
 	if (m_source_provider)
 		m_sources = m_source_provider();
 	m_sources.runtime = m_runtime;
+	m_sources.plugins = ScriptWorkspace::instance().plugins();
 	const TokenScan &tokens = scan();
 	return ScriptCompleter(tokens, documentText(), m_sources);
 }

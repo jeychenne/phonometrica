@@ -92,7 +92,7 @@ add_columns(concordance, ["Duration", "Time before the next event"], measure)
 static const char *const PLUGIN_TEMPLATE = R"(# Action of a plugin. Save this script in the folder Scripts of the plugin, and add it to the actions in the file
 # description.phon: { "name": "Name of the command", "target": "name_of_this_file.phon" }
 
-# The functions of a plugin are local, so that they are not visible in the other scripts.
+# Variables belong to this script, but functions are visible in the other scripts unless they are local.
 local function run_action(annot as Annotation)
 	var n = 0
 	for e in get_events(annot, 1) do
