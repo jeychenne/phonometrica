@@ -821,19 +821,55 @@ Array<double> SmoothBasis::predict(const std::vector<std::vector<double>> &x_new
 // comes first (the second or the third smoothing parameter of mgcv) depends
 // on the rounding of two eigenvalues near zero; here it is always the
 // projection of e₁ first. The fit does not depend on that order.
+
+// The factor (1 or -1) that gives the basis function f, with the values f_i
+// at the observations, its conventional sign: going up the values of the
+// covariate, the first value of f that exceeds rms(f) / π in absolute value
+// is positive. `by_x` holds the rows in increasing order of the covariate.
+//
+// Such a value always exists, since the largest one is at least rms(f), and
+// its sign is far above rounding. A weighted sum of the f_i would not do: the
+// penalized functions are orthogonal over the data to the null space (a sum
+// with linear weights is zero on the cubic basis) and nearly so to any smooth
+// weight. Nor would the largest value (symmetric and antisymmetric functions
+// reach it several times on a regular design) or the value at the lowest x
+// alone (the second straight line of the cubic basis nearly vanishes there).
+// Rounding matters only if a local extremum of |f| below that first value
+// equals the limit to the last digits. An exact tie is impossible: the ratios
+// f_i² / rms(f)² are algebraic numbers, and π is transcendental.
+static double canonical_sign(const Eigen::Ref<const ColVector<double>> &f, const std::vector<intptr_t> &by_x)
+{
+	const double limit = f.norm() / (std::sqrt(double(f.size())) * M_PI);
+	for (intptr_t i : by_x)
+	{
+		if (std::abs(f[i]) > limit) return f[i] < 0.0 ? -1.0 : 1.0;
+	}
+	return 1.0;   // f = 0
+}
+
+
 // The factor-smooth construction on top of a raw basis of x, shared by the
 // cubic (build_fs_basis) and thin plate (build_fs_tp_basis) versions:
 // adapted from smooth.construct.fs.smooth.spec and nat.param (type 1,
-// unit.fnorm = TRUE) of mgcv 1.9-3 (see the header). B (n × K) is the raw
-// basis over the rows of the fit, S (K × K) its penalty of rank K − M, and
-// N (K × M) the raw coefficients of a basis of the penalty's null space (the
-// polynomials it leaves unpenalized). Fills the basis (each row in its
-// level's block of K columns), the 1 + M diagonal penalties (wiggliness,
-// then one ridge per null-space direction) with mgcv's scale.penalty, and
-// returns the K × K reparameterisation P (a level's block is B P).
-static Matrix<double> assemble_factor_smooth(SmoothBasis &sb, Matrix<double> B, const Matrix<double> &S,
-                                             const Matrix<double> &N, const Array<String> &levels,
-                                             const std::vector<intptr_t> &level_index, const char *basis_name)
+// unit.fnorm = TRUE) of mgcv 1.9-3 (see the header). x is the covariate,
+// B (n × K) the raw basis over the rows of the fit, S (K × K) its penalty of
+// rank K − M, and N (K × M) the raw coefficients of a basis of the penalty's
+// null space (the polynomials it leaves unpenalized). Fills the basis (each
+// row in its level's block of K columns), the 1 + M diagonal penalties
+// (wiggliness, then one ridge per null-space direction) with mgcv's
+// scale.penalty, and returns the K × K reparameterisation P (a level's block
+// is B P).
+//
+// Signs. The eigenvectors of step 2 and the directions of the null space are
+// defined up to their signs, which depend on the rounding of the compiled
+// code (and, for the null space, on the first row of the data). The fit does
+// not depend on them, but the model matrix, the coefficients and the exported
+// data do, so each column is given the sign of canonical_sign() above. P
+// carries the signs, so that prediction is consistent with the fit.
+static Matrix<double> assemble_factor_smooth(SmoothBasis &sb, const std::vector<double> &x, Matrix<double> B,
+                                             const Matrix<double> &S, const Matrix<double> &N,
+                                             const Array<String> &levels, const std::vector<intptr_t> &level_index,
+                                             const char *basis_name)
 {
 	using namespace Eigen;
 	const intptr_t n = B.rows();
@@ -871,8 +907,9 @@ static Matrix<double> assemble_factor_smooth(SmoothBasis &sb, Matrix<double> B, 
 	// Null space, exactly: R N in Q coordinates. Orthonormal basis U (k × M)
 	// of it. With M = 2 (the straight lines of the cubic basis), the first
 	// direction is the projection of e₁ on the plane and the second its
-	// orthogonal complement (see build_fs_basis); with M = 1 (the constant
-	// of the thin plate basis with m = 1) the direction is unique.
+	// orthogonal complement (see above); with M = 1 (the constant
+	// of the thin plate basis with m = 1) the direction is unique. The signs
+	// are fixed below.
 	{
 		Matrix<double> Nq = R * N;
 		HouseholderQR<Matrix<double>> qn(Nq);
@@ -896,6 +933,19 @@ static Matrix<double> assemble_factor_smooth(SmoothBasis &sb, Matrix<double> B, 
 	auto Ru = R.triangularView<Upper>();
 	Matrix<double> P = Ru.solve(C);
 	Matrix<double> Xb = B * P;
+
+	// The conventional signs.
+	{
+		std::vector<intptr_t> by_x((size_t) n);
+		std::iota(by_x.begin(), by_x.end(), 0);
+		std::stable_sort(by_x.begin(), by_x.end(), [&](intptr_t a, intptr_t b) { return x[(size_t) a] < x[(size_t) b]; });
+		for (intptr_t j = 0; j < k; j++)
+		{
+			const double sign = canonical_sign(Xb.col(j), by_x);
+			Xb.col(j) *= sign;
+			P.col(j) *= sign;
+		}
+	}
 
 	// 3. unit.fnorm.
 	double D = 1.0;
@@ -981,7 +1031,7 @@ SmoothBasis build_fs_basis(const std::vector<double> &x, const Array<String> &le
 	for (intptr_t i = 0; i < k; i++) { N(i, 0) = 1.0; N(i, 1) = knots_vec[(size_t) i]; }
 
 	SmoothBasis sb;
-	Matrix<double> P = assemble_factor_smooth(sb, std::move(B), cm.S, N, levels, level_index, "cubic");
+	Matrix<double> P = assemble_factor_smooth(sb, x, std::move(B), cm.S, N, levels, level_index, "cubic");
 	sb.fs_base = "cr";
 	sb.knots = Array<double>(k, 0.0);
 	for (intptr_t i = 0; i < k; i++) sb.knots[i] = knots_vec[(size_t) i];
@@ -1222,7 +1272,7 @@ SmoothBasis build_fs_tp_basis(const std::vector<double> &x, const Array<String> 
 	for (intptr_t p = 0; p < M; p++) N(k - M + p, p) = 1.0;
 
 	SmoothBasis sb;
-	Matrix<double> P = assemble_factor_smooth(sb, std::move(B), S, N, levels, level_index, "thin plate");
+	Matrix<double> P = assemble_factor_smooth(sb, x, std::move(B), S, N, levels, level_index, "thin plate");
 	sb.fs_base = "tp";
 	sb.p_order = m;
 	sb.shift = shift;

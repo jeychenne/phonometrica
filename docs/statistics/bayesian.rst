@@ -45,7 +45,8 @@ The accuracy of the approximation, however, depends on the model.
        ``(1 + x | Speaker) + (1 | Word)``; GAMs with random intercepts. In the negative binomial, beta and Student *t* families,
        up to two correlated effects per term
    * - **Confirm important results**
-     - Models with a more complex random structure; GAMs with random smooths or difference smooths; Student *t* models with
+     - Models with a more complex random structure; GAMs with random smooths or difference smooths; the upper bound of the
+       standard deviation of a smooth, in particular of a tensor product (see :ref:`bayesian-smooth-sd-limit`); Student *t* models with
        :math:`\nu` close to 2; separated data; standard deviations of crossed random effects in beta and Student *t* models,
        and in models of binary data or counts in which two terms both have few observations per level; comparisons of
        non-Gaussian models with crossed random effects
@@ -434,6 +435,29 @@ components**.
 The EDF of a smooth is calculated at the most probable values of the hyperparameters and is never exactly 1. A smooth is probably not
 necessary if the interval of its standard deviation extends almost to zero. :ref:`AR(1) residuals <ar1-residuals>` are not available
 in Bayesian models.
+
+.. _bayesian-smooth-sd-limit:
+
+Upper bound of the standard deviation of a smooth
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The posterior distribution of the standard deviation of a smooth often has a long right tail, especially for tensor product smooths
+(``te()`` and ``ti()``) and in models with several smooths. Phonometrica averages over the hyperparameters with a few hundred points
+(see :ref:`stat-bayesian-estimation-method`), and only about ten of them fall in the upper 2.5% of such a distribution. This part of the
+distribution is therefore known less precisely than the rest:
+
+- the **posterior mean** and the **lower bound** of the standard deviation of a smooth are accurate: in our comparisons with Stan, they
+  were within a tenth of a posterior standard deviation;
+- its **posterior standard deviation** and its **upper bound** are approximate. For three standard deviations of tensor products that we
+  compared with long runs of Stan, the posterior standard deviation was 12 to 18% too small, and the upper bound was too low by a third
+  to a half of a posterior standard deviation. The size and the direction of this error depend on the random numbers of the integration:
+  with other numbers, the upper bound could as well be too high by a similar amount.
+
+Fitting the same model twice still gives the same results, since these numbers have a fixed seed. The limit concerns the standard
+deviations of the smooths themselves: the coefficients, and thus the curves, are much less sensitive to this tail, and their standard
+deviations were within a few percent of those of Stan in the same models. The density of the hyperparameters is not in question either,
+since the same density gives the results of Stan when it is integrated with tens of thousands of points. If the upper bound of the
+standard deviation of a smooth matters for your conclusions, confirm it with Stan (see :ref:`stat-verification-with-stan`).
 
 .. seealso::
 

@@ -245,8 +245,10 @@ The values used in the third step depend on the number :math:`d` of hyperparamet
 
 Since the random numbers have a fixed seed, the results are reproducible. With three or more hyperparameters, however, they contain a
 sampling error: a few percent for the standard deviations of the coefficients, and a few tenths of a posterior standard deviation for the
-limits of the intervals of the hyperparameters. The number of points and the effective sample size are displayed below the
-hyperparameters. A warning is displayed if the latter is below 15% of the number of points.
+limits of the intervals of the hyperparameters. The error is largest in the right tail of the standard deviation of a smooth, where few
+points fall: its upper bound can be off by half a posterior standard deviation (see :ref:`bayesian-smooth-sd-limit`). The number of points
+and the effective sample size are displayed below the hyperparameters. A warning is displayed if the latter is below 15% of the number
+of points.
 
 For a random term with numeric slopes and default priors, the posterior mode and the points are determined for the covariance of the
 random effects at the means of the predictors, on which these priors are placed. Each point is then converted to the scale of the

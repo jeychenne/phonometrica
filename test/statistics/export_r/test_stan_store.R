@@ -55,6 +55,23 @@ expect("one entry of a penalty", differs(changed("S_1", function(x) { x[2, 3] <-
 expect("fewer rows", differs(c(list(X = X[-1, ]), base[names(base) != "X"]), "X"))
 expect("an additional array", differs(c(base, list(lkj_eta = 1)), "lkj_eta"))
 
+# The parts of the fingerprint that differ, in the message on a stale entry.
+details <- function(j) fingerprint_diff(fp, fingerprint(on_disk(j)), details = TRUE)
+part <- "[0-9.e+]+ times the tolerance"
+expect("details: no difference", identical(details(base), ""))
+expect("details: the sign of a column", grepl(sprintf("^X \\(sum off by %s, proj off by %s; sum_sq, log_rms equal\\)$", part, part),
+                                              details(changed("X", function(x) { x[, 3] <- -x[, 3]; x }))))
+expect("details: exchanged rows", grepl(sprintf("^X \\(proj off by %s; sum, sum_sq, log_rms equal\\)$", part),
+                                        details(changed("X", function(x) x[c(2, 1, 3:N), ]))))
+expect("details: a rescaled column", grepl("log_rms off by", details(changed("X", function(x) { x[, 4] <- x[, 4] * 1.0001; x }))))
+expect("details: the size of the difference",   # one value of four, by 1e-6: 1,000 times 1e-9
+       identical(details(changed("prior_sd", function(x) { x[3] <- x[3] * (1 + 1e-6); x })),
+                 "prior_sd (values off by 1e+03 times the tolerance)"))
+expect("details: dimensions", identical(details(c(list(X = X[-1, ]), base[names(base) != "X"])),
+                                        "X (dimensions: 5000 x 4 in the entry, 4999 x 4 now)"))
+expect("details: arrays added and removed", identical(details(c(base[names(base) != "y"], list(lkj_eta = 1))),
+                                                      "lkj_eta (not in the entry), y (no longer in the data)"))
+
 # An entry: written, read back, and its key against that of the files.
 writeLines(c("// Generated on 2026-12-22", "data {", "  int N;   // observations", "}"), file.path(dir, "stan", "m2", "model.stan"))
 invisible(file.copy(on_disk(base), file.path(dir, "stan", "m2", "data.json")))
@@ -104,7 +121,8 @@ writeLines(c(script, "print(1)"), file.path(dir, "fit_bayes.R"))
 expect("script changed", identical(stale_reason(back, key()), "script changed"))
 writeLines(script, file.path(dir, "fit_bayes.R"))
 invisible(file.copy(on_disk(changed("prior_sd", function(x) x / 10)), file.path(dir, "stan", "m2", "data.json"), overwrite = TRUE))
-expect("data changed", identical(stale_reason(back, key()), "data changed: prior_sd"))
+expect("data changed", grepl("^data changed: prior_sd \\(values off by [0-9.e+]+ times the tolerance\\)$",
+                             stale_reason(back, key())))
 
 unlink(dir, recursive = TRUE)
 cat(sprintf("Stored results: %d checks passed, %d failed\n", passed, failures))

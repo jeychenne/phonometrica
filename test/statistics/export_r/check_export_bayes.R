@@ -131,11 +131,17 @@
 #      - a coefficient moved to the other penalty in pen_2, an entry of S_diag_2
 #        changed by 1%, and the second reference SD of c_2 multiplied by 3: the
 #        penalty check must fail.
-#    Three more checks concern these models, also without Stan:
+#    Four more checks concern these models, also without Stan:
+#      - the signs of the basis functions of the random smooths in data.json
+#        follow the convention of the engine, so that the data (hence the keys
+#        of the stored results) do not depend on the machine;
 #      - the prior that the program gives to the coefficients, from the text of
 #        its two lines on them, has the density of the normal distribution whose
 #        precision matrix is the sum of the (c[m] / tau[m])^2 S_m, with the full
-#        penalty matrices of mgcv and the reference SDs from their definition;
+#        penalty matrices of mgcv and the reference SDs from their definition,
+#        whichever pair of straight lines mgcv returns on the cubic basis (its
+#        two lines are also exchanged and rotated), while the same program with
+#        the priors of the two lines exchanged is detected;
 #      - the two straight lines of the cubic basis rotated in the design of
 #        mgcv, which leaves them to rounding: the checks must pass, with a note;
 #      - the exports checks_fs_* (random smooths by a factor, more than 2,000
@@ -235,10 +241,20 @@ EXEMPT_SD <- list(bayes_negbin = "theta(NB)")
 #      such terms (0.25 to 0.37), and single correlations of models with one slope
 #      (bayes_rs_binomial, bayes_refmix_negbin_M3, bayes_refmix_negbin_owls_M3).
 #  (c) Smooth terms: the upper bound of the SD of a smooth, a skewed posterior, is 0.37 below
-#      in bayes_gam_M_K (83 binary observations) and 0.49 below in bayes_gam_te_by. The bounds
-#      of the coefficients of non-Gaussian models, those of the smooths included, come from the
-#      candidates of the importance sampling (hyper_integrate in regression.cpp), which have the
-#      skewness of the posterior; no coefficient is listed.
+#      in bayes_gam_M_K (83 binary observations) and 0.49 below in bayes_gam_te_by. The cause is
+#      the integration rule over the hyperparameters, not their density (diagnosis of
+#      2026-12-23): of its 320 to 512 points, about 10 fall in the upper 2.5% of such an SD, and
+#      in bayes_gam_te_by (6 hyperparameters) the proposal holds 0.9% of its mass there. The same
+#      density integrated with 20,000 points gives Stan's quantiles. The gap depends on the seed
+#      of the rule: over 40 seeds, the upper bound of this SD of bayes_gam_te_by moves with an SD
+#      of 0.51 posterior SD, and that of bayes_gam_M_K with 0.15 (where about 0.1 stays
+#      unexplained). A change of the rule, of its seed or of its number of points can therefore
+#      move these two rows either way, and bring out rows for the SDs of other smooths. The
+#      manual states the limit (docs/statistics/bayesian.rst, "Upper bound of the standard
+#      deviation of a smooth"). The bounds of the coefficients of non-Gaussian models, those of
+#      the smooths included, come from the candidates of the importance sampling
+#      (hyper_integrate in regression.cpp), which have the skewness of the posterior; no
+#      coefficient is listed.
 KNOWN_GAPS <- read.table(header = TRUE, sep = ";", strip.white = TRUE, quote = "", encoding = "UTF-8",
                          colClasses = c(rep("character", 4), "numeric"), text = "
     export                                      ; model ; parameter                                ; summary ; limit
@@ -858,11 +874,17 @@ if (!long && (is.null(only) || any(grepl("^mutation", only)))) {
 #     vector[...] s_k = inv(c_k[pen_k] .* sqrt(S_diag_k));
 #     beta[from_k:to_k] = tau_k[pen_k] .* s_k .* z_k;
 # with z_k ~ std_normal(). Evaluated here from the text of the program with z_k = 1, they give the
-# SD of each coefficient, hence the density.
-prior_density <- function(tag, term, k) {
+# SD of each coefficient, hence the density. The basis of mgcv is first put in the form of that of
+# data.json by the function of fit_bayes.R: mgcv leaves the order of its two straight lines on the
+# cubic basis, and seldom their orientation, to rounding, and each has its own tau. The reference SDs
+# are computed on the aligned basis, so that a prior on the wrong line still shows.
+# `turn`: an angle by which the two lines of mgcv are rotated first (pi / 2 exchanges them), with
+# another common factor of the penalties, as when mgcv returns that pair. `edit`: a change of the
+# data, which must show. Returns the relative difference between the two densities (Inf if the
+# comparison is not possible), with the numbers of coefficients and penalties.
+prior_gap <- function(tag, term, k, turn = 0, edit = identity) {
     dir <- file.path(out_dir, tag)
-    if (!dir.exists(dir)) return(fail(tag, "no such export"))
-    j <- jsonlite::fromJSON(file.path(dir, "stan", "m1", "data.json"))
+    j <- edit(jsonlite::fromJSON(file.path(dir, "stan", "m1", "data.json")))
     lines <- readLines(file.path(dir, "stan", "m1", "model.stan"), encoding = "UTF-8")
     text <- function(pattern) {   # the right-hand side of one line, as R code
         x <- grep(pattern, lines, value = TRUE)
@@ -876,6 +898,30 @@ prior_density <- function(tag, term, k) {
     normal_z <- any(lines == sprintf("  z_%d ~ std_normal();", k))
     d <- read.csv(file.path(dir, "data.csv"), stringsAsFactors = TRUE, fileEncoding = "UTF-8")
     sm <- mgcv::smoothCon(eval(term), d)[[1]]
+    none <- list(gap = Inf, n_coef = n_coef, n_pen = length(sm$S))
+    if (!normal_z || ncol(sm$X) != n_coef) return(none)
+    if (turn != 0) {
+        q <- n_coef / length(sm$flev)
+        for (l in seq_along(sm$flev)) {
+            i <- q * l - 1:0
+            sm$X[, i] <- sm$X[, i] %*% matrix(c(cos(turn), sin(turn), -sin(turn), cos(turn)), 2)
+        }
+        sm$S <- lapply(sm$S, function(S) 1.1 * S)
+    }
+    script <- parse(file.path(dir, "fit_bayes.R"), encoding = "UTF-8")
+    align <- Filter(function(e) is.call(e) && identical(e[[2]], quote(.align_random_smooths)), as.list(script))
+    if (length(align) != 1) return(none)
+    align <- eval(align[[1]][[3]], new.env(parent = globalenv()))
+    # The design with this smooth alone, the k-th; the others are skipped.
+    cols <- j[[paste0("from_", k)]]:j[[paste0("to_", k)]]
+    dd <- list(X = matrix(0, nrow(sm$X), ncol(j$X)), smooths = rep(list(list(first.para = 1, last.para = 1)), k))
+    dd$X[, cols] <- sm$X
+    sm$first.para <- min(cols)
+    sm$last.para <- max(cols)
+    dd$smooths[[k]] <- sm
+    dd <- align(dd, j[c("X", paste0(c("pen_", "S_diag_"), k))])
+    sm$X <- dd$X[, cols]
+    sm$S <- dd$smooths[[k]]$S
     ref_sd <- vapply(sm$S, function(S) {
         e <- eigen(S, symmetric = TRUE)
         pos <- e$values > 1e-10 * max(e$values)
@@ -886,22 +932,67 @@ prior_density <- function(tag, term, k) {
         tau <- exp(rnorm(length(sm$S), 0, 2))
         env[[paste0("tau_", k)]] <- tau
         sds <- eval(parse(text = text(sprintf("^    beta\\[from_%d:to_%d\\] = ", k, k))), env)
-        if (length(sds) != n_coef || ncol(sm$X) != n_coef) return(Inf)
+        if (length(sds) != n_coef) return(Inf)
         b <- rnorm(n_coef, 0, 1)
         Q <- Reduce(`+`, Map(function(S, cc, t) (cc / t)^2 * S, sm$S, ref_sd, tau))
         full <- (as.numeric(determinant(Q)$modulus) - sum(b * (Q %*% b)) - n_coef * log(2 * pi)) / 2
         abs(sum(dnorm(b, 0, sds, log = TRUE)) / full - 1)
     }, 0)
-    if (normal_z && all(is.finite(gap)) && max(gap) < 1e-7)
-        cat(sprintf("ok   %-28s prior of %d coefficients with %d penalties: the density of the full penalties of mgcv (relative difference %.1e)\n",
-                    tag, n_coef, length(sm$S), max(gap)))
-    else fail(tag, sprintf("the prior of the random smooth is not that of the penalties of mgcv (relative difference %.3g)", max(gap)))
+    list(gap = if (all(is.finite(gap))) max(gap) else Inf, n_coef = n_coef, n_pen = length(sm$S))
 }
-if (!long && (is.null(only) || any(c("bayes_gam_fs", "bayes_gam_fs_cr") %in% only))) {
-    cat("\n== Random smooths: the density of the prior\n")
+prior_density <- function(tag, term, k, lines = FALSE) {
+    if (!dir.exists(file.path(out_dir, tag))) return(fail(tag, "no such export"))
+    TOL <- 1e-7
+    r <- prior_gap(tag, term, k)
+    if (r$gap < TOL)
+        cat(sprintf("ok   %-28s prior of %d coefficients with %d penalties: the density of the full penalties of mgcv (relative difference %.1e)\n",
+                    tag, r$n_coef, r$n_pen, r$gap))
+    else fail(tag, sprintf("the prior of the random smooth is not that of the penalties of mgcv (relative difference %.3g)", r$gap))
+    if (!lines) return(invisible())
+    # The other pairs of lines that mgcv may return, then two wrong priors: the penalties of the two
+    # lines exchanged in the program's data, and their reference SDs exchanged.
+    gaps <- vapply(c(exchanged = pi / 2, rotated = pi / 6), function(a) prior_gap(tag, term, k, turn = a)$gap, 0)
+    if (all(gaps < TOL))
+        cat(sprintf("ok   %-28s the same with the two lines of mgcv exchanged or rotated (relative difference %.1e)\n", tag, max(gaps)))
+    else fail(tag, paste("the prior check depends on the straight lines of mgcv:",
+                         paste(names(gaps), sprintf("%.3g", gaps), collapse = ", ")))
+    pen <- paste0("pen_", k)
+    cc <- paste0("c_", k)
+    wrong <- list(pen = function(j) { j[[pen]] <- c(1, 3, 2)[j[[pen]]]; j },
+                  c = function(j) { j[[cc]] <- j[[cc]][c(1, 3, 2)]; j })
+    gaps <- unlist(lapply(wrong, function(edit) vapply(c(0, pi / 2, pi / 6), function(a) prior_gap(tag, term, k, a, edit)$gap, 0)))
+    if (all(is.finite(gaps)) && min(gaps) > 1000 * TOL)
+        cat(sprintf("ok   %-28s a prior with the two lines exchanged is detected (relative difference at least %.1e)\n", tag, min(gaps)))
+    else fail(tag, sprintf("a prior with the two lines exchanged is not detected (relative difference %.3g)", min(gaps)))
+}
+# The signs of the basis functions of a random smooth, which the decompositions behind them leave
+# to rounding, follow the convention of canonical_sign() in smooth.cpp: going up the values of x,
+# the first value above rms / pi in absolute value is positive. Without it, the data of a model
+# would change from one machine to another, and with them the keys of the stored results.
+sign_convention <- function(tag, x, k) {
+    dir <- file.path(out_dir, tag)
+    if (!dir.exists(dir)) return(fail(tag, "no such export"))
+    j <- jsonlite::fromJSON(file.path(dir, "stan", "m1", "data.json"))
+    x <- read.csv(file.path(dir, "data.csv"), fileEncoding = "UTF-8")[[x]]
+    cols <- j[[paste0("from_", k)]]:j[[paste0("to_", k)]]
+    pen <- j[[paste0("pen_", k)]]
+    # The levels have the same functions: q is the period of the penalties of the coefficients.
+    q <- Find(function(q) length(pen) %% q == 0 && all(pen == pen[seq_len(q)]), seq_along(pen))
+    first <- vapply(seq_len(q), function(b) {
+        f <- rowSums(j$X[, cols[seq(b, length(cols), by = q)], drop = FALSE])[order(x)]
+        f[abs(f) > sqrt(mean(f^2)) / pi][1]
+    }, 0)
+    if (all(first > 0))
+        cat(sprintf("ok   %-28s the signs of the %d basis functions follow the convention\n", tag, q))
+    else fail(tag, paste("basis functions of the random smooth with the wrong sign:", paste(which(first < 0), collapse = ", ")))
+}
+if (!long && (is.null(only) || any(c("bayes_gam_fs", "bayes_gam_fs_poisson", "bayes_gam_fs_cr") %in% only))) {
+    cat("\n== Random smooths: the signs of the basis and the density of the prior\n")
     s <- mgcv::s
+    for (tag in Filter(selected, c("bayes_gam_fs", "bayes_gam_fs_poisson", "bayes_gam_fs_cr"))) sign_convention(tag, "t", 2)
     if (selected("bayes_gam_fs")) prior_density("bayes_gam_fs", quote(s(t, speaker, bs = "fs", m = 1, k = 9)), 2)
-    if (selected("bayes_gam_fs_cr")) prior_density("bayes_gam_fs_cr", quote(s(t, spk, bs = "fs", xt = "cr", k = 5)), 2)
+    if (selected("bayes_gam_fs_cr"))
+        prior_density("bayes_gam_fs_cr", quote(s(t, spk, bs = "fs", xt = "cr", k = 5)), 2, lines = TRUE)
 }
 # mgcv may give other straight lines on the cubic basis, by rounding. Here its two lines (functions 4
 # and 5 of each speaker) are rotated by 30 degrees, and the common factor of its penalties is changed,

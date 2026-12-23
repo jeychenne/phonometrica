@@ -84,24 +84,53 @@ fingerprint <- function(file) {
     out[order(names(out), method = "radix")]
 }
 
-# The arrays that differ between two fingerprints, "" if none.
-fingerprint_diff <- function(a, b) {
-    bad <- union(setdiff(names(a), names(b)), setdiff(names(b), names(a)))
-    for (name in intersect(names(a), names(b))) {
-        x <- a[[name]]; y <- b[[name]]
-        same <- setequal(names(x), names(y)) && length(x$dim) == length(y$dim) && all(x$dim == y$dim)
-        close <- function(u, v, scale) all(abs(u - v) <= FP_TOL * scale)
-        if (same && !is.null(x$values))
-            same <- length(x$values) == length(y$values) &&
-                close(x$values, y$values, pmax(abs(x$values), abs(y$values), 1e-6 * max(abs(x$values), 0)))
-        else if (same) {
-            n <- prod(x$dim)
-            same <- close(x$sum, y$sum, sqrt(n * x$sum_sq)) && close(x$sum_sq, y$sum_sq, x$sum_sq) &&
-                close(x$log_rms, y$log_rms, max(1, abs(x$log_rms))) && close(x$proj, y$proj, sqrt(n))
-        }
-        if (!same) bad <- c(bad, name)
+# The parts of the fingerprints `x` and `y` of one array, compared: for each part, the largest
+# difference divided by the tolerance (above 1: the part differs), or a text if the arrays do
+# not have the same form.
+compare_arrays <- function(x, y) {
+    if (is.null(x)) return("not in the entry")
+    if (is.null(y)) return("no longer in the data")
+    size <- function(a) if (length(a$dim) == 0) "a number" else paste(a$dim, collapse = " x ")
+    if (length(x$dim) != length(y$dim) || !all(x$dim == y$dim))
+        return(sprintf("dimensions: %s in the entry, %s now", size(x), size(y)))
+    if (!setequal(names(x), names(y)) || length(x$values) != length(y$values)) return("other parts")
+    excess <- function(u, v, scale) {
+        r <- abs(u - v) / (FP_TOL * scale)
+        r[u == v] <- 0   # also when the scale is 0
+        max(r)
     }
-    paste(sort(bad, method = "radix"), collapse = ", ")
+    if (!is.null(x$values))
+        return(c(values = if (length(x$values) == 0) 0 else
+            excess(x$values, y$values, pmax(abs(x$values), abs(y$values), 1e-6 * max(abs(x$values), 0)))))
+    n <- prod(x$dim)
+    c(sum = excess(x$sum, y$sum, sqrt(n * x$sum_sq)), sum_sq = excess(x$sum_sq, y$sum_sq, x$sum_sq),
+      log_rms = excess(x$log_rms, y$log_rms, max(1, abs(x$log_rms))), proj = excess(x$proj, y$proj, sqrt(n)))
+}
+
+# The arrays that differ between two fingerprints, `a` that of the entry, "" if none. With
+# `details`, the parts that differ are given for each, with the size of the difference relative to
+# the tolerance, and those that do not. The parts tell the kinds of change apart: with sum_sq and
+# log_rms equal, the columns have the same sizes, as when signs change or rows are exchanged (sum
+# is also equal if the columns concerned are centered); with every part a few times the tolerance,
+# rounding is more likely than a change of the model.
+fingerprint_diff <- function(a, b, details = FALSE) {
+    out <- character(0)
+    for (name in sort(union(names(a), names(b)), method = "radix")) {
+        r <- compare_arrays(a[[name]], b[[name]])
+        if (is.character(r)) {
+            out <- c(out, if (details) sprintf("%s (%s)", name, r) else name)
+            next
+        }
+        bad <- is.na(r) | r > 1
+        if (!any(bad)) next
+        if (details) {
+            text <- paste(sprintf("%s off by %.2g times the tolerance", names(r)[bad], r[bad]), collapse = ", ")
+            if (!all(bad)) text <- paste0(text, "; ", paste(names(r)[!bad], collapse = ", "), " equal")
+            name <- sprintf("%s (%s)", name, text)
+        }
+        out <- c(out, name)
+    }
+    paste(out, collapse = ", ")
 }
 
 # The sampler settings of the models `ids` of an export, from the "Settings" of its script
@@ -133,7 +162,7 @@ store_key <- function(dir, id, sampler, with_script = FALSE) {
 stale_reason <- function(entry, key) {
     why <- character(0)
     if (!identical(entry$key$program, key$program)) why <- c(why, "program changed")
-    d <- fingerprint_diff(entry$key$data, key$data)
+    d <- fingerprint_diff(entry$key$data, key$data, details = TRUE)
     if (nzchar(d)) why <- c(why, paste("data changed:", d))
     s <- names(key$sampler)
     s <- s[!vapply(s, function(n) isTRUE(entry$key$sampler[[n]] == key$sampler[[n]]), NA)]
