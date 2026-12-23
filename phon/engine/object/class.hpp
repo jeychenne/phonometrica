@@ -106,6 +106,9 @@ struct Class
 	// The `ref` parameters of the versions of `init` that an instance of this class can use
 	// (bit i: parameter i, `this` being parameter 0).
 	uint64_t init_ref_mask = 0;
+	// A script declares a method `init` for this class or for one that it is based on. Otherwise the
+	// fields are given by name: `Vowel(label = "i")`.
+	bool has_init = false;
 
 	// User-class instance layout (design §5.6): a heap array of `field_count`
 	// descriptors (owned; base fields first, then own), null for builtins.

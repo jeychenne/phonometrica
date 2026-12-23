@@ -1282,6 +1282,14 @@ void Analysis::write()
 			add_data_node(mn, "CiLower", doubles_to_string(m.ci_lower));
 			add_data_node(mn, "CiUpper", doubles_to_string(m.ci_upper));
 			add_data_node(mn, "Pd", doubles_to_string(m.pd));
+			// The quantiles of the coefficients of the smooths that come from the
+			// weighted draws of the fit, which the file does not keep.
+			if (!m.smooth_coef_median.empty())
+			{
+				add_data_node(mn, "SmoothCoefMedian", doubles_to_string(m.smooth_coef_median));
+				add_data_node(mn, "SmoothCoefLower", doubles_to_string(m.smooth_coef_lower));
+				add_data_node(mn, "SmoothCoefUpper", doubles_to_string(m.smooth_coef_upper));
+			}
 
 			// The posterior form the coefficient table summarises, for the post
 			// hoc functions and predict() (audit A7-F9).
@@ -1985,6 +1993,9 @@ void Analysis::load()
 					else if (name == "CiLower")         m.ci_lower = parse_doubles(text);
 					else if (name == "CiUpper")         m.ci_upper = parse_doubles(text);
 					else if (name == "Pd")              m.pd = parse_doubles(text);
+					else if (name == "SmoothCoefMedian") m.smooth_coef_median = parse_doubles(text);
+					else if (name == "SmoothCoefLower")  m.smooth_coef_lower = parse_doubles(text);
+					else if (name == "SmoothCoefUpper")  m.smooth_coef_upper = parse_doubles(text);
 					else if (name == "Posterior")
 					{
 						stats::PosteriorForm pf;

@@ -484,6 +484,39 @@ static void test_init()
 	check(item("class V\n\tfield a\nend\nin|", "init").insert.isEmpty(), "init: not out of the class");
 }
 
+// A class without init: its fields are the options.
+static void test_fields_by_name()
+{
+	auto first = [](const std::string &code, const QStringList &expected, const std::string &what) {
+		const auto list = names(code, true);
+		check(list.mid(0, expected.size()) == expected, what);
+		if (list.mid(0, expected.size()) != expected) show(list);
+	};
+	const std::string v = "class V\n\t# The vowel.\n\tfield label as String\n\tfield f1 as Number\n\tfield notes = [1,\n\t\t2]\n\tlocal field cache = 1\n"
+	                      "\tfield r\n\t\tget\n\t\t\treturn 1\n\t\tend\n\tend\n\tfield s\n\t\tget\n\t\t\treturn 1\n\t\tend\n\t\tset(x)\n\t\t\tprint(x)\n\t\tend\n\tend\nend\n";
+	first(v + "V(|)", { "f1", "label", "notes", "s" }, "fields by name: in the list");
+	check(!names(v + "V(|)", true).contains("cache") && !names(v + "V(|)", true).contains("r"), "fields by name: neither private nor read-only");
+	first(v + "V(label = 1, |)", { "f1", "notes", "s" }, "fields by name: without those that are given");
+	check(item(v + "V(la|)", "label").insert == "label = " && item(v + "V(la|)", "label").description == "String. The vowel.", "fields by name: item");
+	check(signatures(v + "V(|)") == QStringList({ "V(label as String = null, f1 as Number = null, notes = [1, 2], s = null)" }), "fields by name: signature");
+	const auto h = help(v + "V(la|bel = 1)");
+	check(h.kind == "Field of V" && h.versions.size() == 1 && h.versions[0].description == "The vowel.", "fields by name: help");
+	first(v + "class W is V\n\tfield n = 0\nend\nW(|)", { "f1", "label", "n", "notes", "s" }, "fields by name: base class");
+	first("class E is Error\n\tfield path\nend\nE(|)", { "message", "path" }, "fields by name: class of errors");
+	const std::string c = "class C\n\tfield zz\n\tmethod init(x)\n\tend\nend\nclass D is C\nend\n";
+	check(!names(c + "C(|)", true).contains("zz") && !names(c + "D(|)", true).contains("zz"), "fields by name: not with init");
+	const std::string t = "class T\n\t# - label: the vowel\n\tmethod init(label as String, n, size = 1)\n\tend\n\tmethod init(x as List, others...)\n\tend\nend\nclass U is T\nend\n";
+	first(t + "T(|)", { "label", "n", "size", "x" }, "parameters of init by name: in the list");
+	check(!names(t + "T(|)", true).contains("others"), "parameters of init by name: not the variadic one");
+	first(t + "U(\"a\", |)", { "n", "size" }, "parameters of init by name: without those given by position");
+	first(t + "U(n = 1, |)", { "label", "size" }, "parameters of init by name: without those given by name");
+	check(item(t + "T(lab|)", "label").insert == "label = " && item(t + "T(lab|)", "label").description == "String. the vowel", "parameters of init by name: item");
+	check(help(t + "T(lab|el = 1)").kind == "Parameter of T", "parameters of init by name: help");
+	check(signatures(t + "U(|)") == QStringList({ "U(label as String, n, size = 1)", "U(x as List, others...)" }), "parameters of init by name: signature, inherited");
+	auto name = [](const std::string &code) { return at_caret(code, [](const ScriptCompleter &c, long pos) { return QString::fromStdString(c.argumentName(pos)); }); };
+	check(name("f(1, size = g(2)|)") == "size" && name("f(1, size = 2, |)").isEmpty() && name("f(si|ze = 1)") == "size" && name("f(1|)").isEmpty(), "name of an argument");
+}
+
 static void test_console(Runtime &rt)
 {
 	g_console = true;
@@ -533,6 +566,7 @@ int main(int argc, char **argv)
 	test_plugins(rt);
 	test_templates();
 	test_init();
+	test_fields_by_name();
 	test_console(rt);
 	test_speed();
 	Project::destroy();

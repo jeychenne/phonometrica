@@ -122,6 +122,9 @@ public:
 	// The signatures of the function called at the parenthesis `open`, with those that accept the first argument first.
 	QStringList signatures(long open) const;
 
+	// The name of the argument at a position, if it is given by name: `f(x, size = |)`.
+	std::string argumentName(long pos) const;
+
 	// The type of the value of the expression that ends directly before the token `end` (see typeOfRange), or "".
 	std::string typeBefore(int end) const;
 

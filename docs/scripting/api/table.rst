@@ -1,7 +1,7 @@
-Tables and sets
-===============
+Tables
+======
 
-A ``Table`` associates keys with values. It must not be confused with a :doc:`dataset <dataset>`, which has rows and columns. See :doc:`/scripting/tutorial/language` for an introduction.
+A ``Table`` associates keys with values. It must not be confused with a :doc:`dataset <dataset>`, which has rows and columns. For a collection of values without keys, use a :doc:`list <list>` or a :doc:`set <set>`. See :doc:`/scripting/tutorial/language` for an introduction.
 
 .. code:: phon
 
@@ -63,47 +63,3 @@ Removes a key and its value from the table, which must be a variable.
 .. function:: clear(ref table as Table)
 
 Removes all the items from the table, which must be a variable.
-
-.. _sets:
-
-Sets
-----
-
-A ``Set`` contains values without duplicates, in no particular order (see :doc:`/scripting/tutorial/language`). Since ``{}`` is an empty table, an empty set is created with ``Set()``.
-
-.. code:: phon
-
-    var vowels = Set(["a", "i", "a"])
-    insert(vowels, "u")
-    print(len(vowels))               # 3
-    print(contains(vowels, "a"))     # true
-
-.. function:: Set([items as List])
-
-Returns a set that contains the items of the list, without duplicates, or an empty set.
-
-------------
-
-.. function:: len(set as Set)
-              is_empty(set as Set)
-
-Return the number of values, or ``true`` if the set is empty.
-
-------------
-
-.. function:: contains(set as Set, item)
-
-Returns ``true`` if the set contains ``item``.
-
-------------
-
-.. function:: insert(ref set as Set, item)
-              remove(ref set as Set, item)
-
-Add or remove a value. Adding a value that is already present, or removing one that is absent, has no effect.
-
-------------
-
-.. function:: clear(ref set as Set)
-
-Removes all the values.

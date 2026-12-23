@@ -24,11 +24,20 @@ The information that a class contains is stored in its *fields*. The following c
 
 ``Vowel()`` creates an *instance* of the class, whose fields have the default values. By convention, the name of a class starts with an uppercase letter. A field without default value is ``null``. The default value is calculated again for each instance, so that two instances never share the list of a field such as ``field labels = []``.
 
+The values of the fields can also be given when the instance is created. Each value is preceded by the name of its field:
+
+.. code:: phon
+
+    var v = Vowel(label = "i", f1 = 280, f2 = 2250)
+    print(v.label, v.f2)               # i 2250
+
+The order of the fields does not matter, and those that you leave out keep their default values. The names are required: ``Vowel("i", 280, 2250)`` is an error for this class. A name that is not a field causes the error *'Vowel' has no field 'f3'*.
+
 An instance only has the fields declared by its class: ``v.duration = 0.1`` causes the error *'Vowel' has no field 'duration'*. Unlike a table, an instance therefore cannot lose a field or gain one by mistake. ``print(v)`` displays ``<Vowel>``, unless the class defines the method ``to_string`` (see below).
 
 You can indicate the type of a field, as in ``field f1 as Number = 0``. The field then only accepts values of this type (or of a type based on it) and ``null``: ``v.f1 = "high"`` causes the error *field 'f1' of 'Vowel' expects Number, not String*. The rule also applies to a function that modifies the field through a parameter declared with ``ref`` (see :doc:`values_references`). As for parameters, types are optional: a field without a type is of type ``Object``, and accepts any value. ``Number`` is preferable to ``Float`` for a field that may receive an integer.
 
-A field that only concerns the internal functioning of the class can be declared with ``local field``. Such a field is *private*: it can only be read and modified through ``this``, in the methods of the class, which are presented below. Anywhere else, ``v.cache`` would cause the error *field 'cache' of 'Vowel' is private*.
+A field that only concerns the internal functioning of the class can be declared with ``local field``. Such a field is *private*: it can only be read and modified through ``this``, in the methods of the class, which are presented below. Anywhere else, ``v.cache`` would cause the error *field 'cache' of 'Vowel' is private*, and so would ``Vowel(cache = 1)``.
 
 Functions and methods
 ---------------------
@@ -69,7 +78,7 @@ In a method, the instance is called ``this``. The following sections present the
 Initialization
 --------------
 
-To provide the values of the fields when you create an instance, define the method ``init``:
+As we have seen, the values of the fields can be given by name when an instance is created. Define the method ``init`` if you want to give them without their names, to check them, or to calculate the content of the fields:
 
 .. code:: phon
 
@@ -94,7 +103,16 @@ To provide the values of the fields when you create an instance, define the meth
     print(v)                           # [i] F1 = 280, F2 = 2250
     print(distance(v, Vowel("e", 400, 2050)))
 
-``Vowel()`` without arguments then causes the error *cannot create a 'Vowel' without arguments*, unless you add a second method ``init`` without parameters. When ``init`` starts, the fields already have their default values. ``init`` cannot return a value, since the result of ``Vowel(...)`` is always the new instance; ``return`` alone leaves ``init`` early.
+The arguments can still be given by name, in any order. The names are then those of the parameters of ``init``, not those of the fields, and ``init`` checks the values as usual:
+
+.. code:: phon
+
+    var u = Vowel(label = "u", f2 = 700, f1 = 300)
+    var y = Vowel("y", f1 = 280, f2 = 1900)
+
+In the second line, the first argument is given by its place, and the others by their names. Once an argument has been given by its name, the following ones must be named too. All the parameters without default value are required: ``Vowel(label = "a")`` causes the error *cannot create a 'Vowel': the argument 'f1' is missing*. If the class has several methods ``init``, the names contribute to the choice of the version. Two kinds of parameters cannot be given by name: those declared with ``ref``, and a last parameter followed by ``...``. Note that this only applies to the creation of an instance: in a call to an ordinary function, only the :ref:`options <named_arguments>` have names.
+
+For a class with this method ``init``, ``Vowel()`` without arguments causes the error *cannot create a 'Vowel' without arguments*, unless you add a second method ``init`` without parameters. When ``init`` starts, the fields already have their default values. ``init`` cannot return a value, since the result of ``Vowel(...)`` is always the new instance; ``return`` alone leaves ``init`` early.
 
 In most classes, ``init`` does little more than copy its parameters into the fields. The script editor can write it for you: declare the fields first, then see :ref:`script-class-init`.
 

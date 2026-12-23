@@ -19,7 +19,8 @@
  * Stan, and two frequentist ones, are fitted, saved, reloaded and exported; the files must be the same, byte for byte, *
  * as those of the models before the save. In particular, the penalties of a Bayesian GAM and their reference standard *
  * deviations (Model::smooth_penalties) survive to the last bit. An analysis saved without them (an earlier version)   *
- * opens, and the export asks for a refit.                                                                             *
+ * opens, and the export asks for a refit. An analysis saved without the quantiles of the coefficients of the smooths  *
+ * (Model::smooth_coef_median) is exported with those of the stored mixture.                                           *
  *                                                                                                                     *
  * Usage: test_stan_export <test/data directory>                                                                       *
  *                                                                                                                     *
@@ -36,6 +37,7 @@
 #include <QRegularExpression>
 #include <QTemporaryDir>
 #include <phon/runtime.hpp>
+#include <phon/analysis/emmeans.hpp>
 #include <phon/analysis/export_r.hpp>
 #include <phon/application/analysis.hpp>
 #include <phon/application/project.hpp>
@@ -169,6 +171,40 @@ int main(int argc, char **argv)
 			if (read_all(QDir(before).filePath(f)) != read_all(QDir(after).filePath(f))) differ += " " + f.toStdString();
 		check(files.size() >= 4 && files == files_of(after) && files.contains(QStringLiteral("stan/m1/data.json")) == cases[i].bayesian
 		      && differ.empty(), name + ": the same exported files" + (differ.empty() ? "" : ", except" + differ));
+	}
+
+	// ── The quantiles of the coefficients of the smooths ─────────────────────────────────────────────────────────────
+	// Those of non-Gaussian GAMs come from the weighted draws of the fit and are saved (the files compared above hold
+	// them). Without them, as an earlier version saved the analysis, only they change in the export: they are then those
+	// of the stored mixture.
+	{
+		QString text = QString::fromUtf8(read_all(path));
+		for (auto tag : {"SmoothCoefMedian", "SmoothCoefLower", "SmoothCoefUpper"})
+		{
+			const qsizetype size = text.size();
+			text.remove(QRegularExpression(QStringLiteral("<%1>[^<]*</%1>").arg(QLatin1String(tag))));
+			check(text.size() < size, std::string("<") + tag + "> is saved");
+		}
+		const QString earlier_path = QDir(tmp.path()).filePath(QStringLiteral("earlier.phon-analysis"));
+		{
+			QFile o(earlier_path);
+			check(o.open(QIODevice::WriteOnly) && o.write(text.toUtf8()) > 0, "the file without these quantiles is written");
+		}
+		auto earlier = reload(earlier_path);
+		check(earlier->model_count() == analysis->model_count(), "a file without these quantiles opens");
+		for (int i = 0; i < earlier->model_count(); i++)
+		{
+			const auto &m = analysis->model(i), &e = earlier->model(i);
+			const bool drawn = m.is_bayesian() && m.has_smooth_terms() && !m.is_gaussian();
+			bool ok = m.smooth_coef_median.size() == (drawn ? m.beta.size() - m.nfixed : 0) && e.smooth_coef_median.empty();
+			for (intptr_t j = m.nfixed; ok && drawn && j < m.beta.size(); j++)
+			{
+				const auto a = stats::smooth_coef_summary(m, j), b = stats::smooth_coef_summary(e, j);
+				ok = a.lower < a.median && a.median < a.upper && b.lower < b.median && b.median < b.upper
+				     && std::abs(a.lower - b.lower) < 0.5 * m.se[j] && std::abs(a.upper - b.upper) < 0.5 * m.se[j];
+			}
+			check(ok, std::string(cases[(size_t) i].formula) + ": the quantiles of the coefficients of the smooths, saved or not");
+		}
 	}
 
 	// ── A file without the penalties, as an earlier version saved it ─────────────────────────────────────────────────

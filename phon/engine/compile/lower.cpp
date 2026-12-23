@@ -3379,6 +3379,13 @@ int Lowerer::compile_method(FunctionDefinition *m, bool is_init, ClassDeclaratio
 	child->is_vararg = is_vararg;
 	child->ref_mask = compute_ref_mask(m, true);
 	child->is_method = true;
+	if (is_init)
+	{
+		child->param_names.push_back(this_symbol());
+		for (auto &p : m->params)
+			if (auto *param = p->as<Parameter>(); !param->default_value && !param->variadic)
+				child->param_names.push_back(param->name);
+	}
 
 	FuncState cfs(*child, fs, false);
 	FuncState *saved = fs;

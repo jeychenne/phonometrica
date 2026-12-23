@@ -327,6 +327,17 @@ private:
 };
 PosteriorDistribution posterior_distribution(const Model &model, const double *l, intptr_t len);
 
+//! The median and the 95% credible interval of a coefficient of a smooth in a
+//! Bayesian GAM (j: 0-based index in beta, from the number of parametric
+//! coefficients on): those of the fit's weighted draws where the model has
+//! them (Model::smooth_coef_median), else the quantiles of
+//! posterior_distribution().
+struct CoefficientInterval
+{
+	double median, lower, upper;
+};
+CoefficientInterval smooth_coef_summary(const Model &model, intptr_t j);
+
 //! The marginal posterior density of the coefficient j (0-based, fixed
 //! effects and parametric terms), as the plot of the posterior densities
 //! draws it: the distribution whose mean, median, SD, interval and pd the

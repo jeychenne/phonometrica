@@ -309,10 +309,19 @@ std::vector<ScriptWorkspace::Meaning> ScriptWorkspace::meaning(const QString &pa
 		// An option of a function of another script.
 		if (n.parent >= 0)
 			for (auto &m : meaning(path, names, n.parent))
-				for (auto &v : file(m.file).names.functions)
+			{
+				const ScriptNames &from = file(m.file).names;
+				if (from.class_of(m.name)) // `Vowel(label = "i")`
+				{
+					if (const int i = from.named_argument(m.name, n.name); i >= 0)
+						result.push_back({ m.file, i, false });
+					continue;
+				}
+				for (auto &v : from.functions)
 					for (auto &o : v.options)
 						if (v.name == m.name && o.name == n.name)
 							result.push_back({ m.file, o.id, false });
+			}
 		break;
 	case NameSort::Field:
 		if (n.parent >= 0)
@@ -450,7 +459,7 @@ QVector<ScriptLocation> ScriptWorkspace::uses(const QString &path, long pos, QSt
 	if (name.sort == NameSort::Module || name.local || name.is_private ||
 	    (name.sort == NameSort::Parameter && targets.size() == 1))
 	{
-		bool option = false;
+		bool option = f.names.is_init_parameter(id); // `Vowel(label = "i")`
 		for (auto &v : f.names.functions)
 			for (auto &o : v.options)
 				option = option || (o.id == id && !f.names.names[size_t(v.name)].local && !f.names.names[size_t(v.name)].is_private);

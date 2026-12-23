@@ -3040,3 +3040,20 @@ This completes "Typing contract" for the methods that the language calls.
    function `to_string(x as T)` follows the rules of functions.
 
 Tests: `test_class.cpp`.
+
+## Named arguments of a construction (2026-12-23)
+
+`Vowel(label = "i", f1 = 280)` used to accept options of `init` only. `CALLG` now handles the names of a construction itself:
+
+1. **Without `init`** (`Class::has_init` is false: no script declares one for the class or for its bases), the names are those of
+   the fields, which are set as by an assignment from outside of the class: types, accessors and private fields follow the
+   same rules. Fields that are left out keep their default values. This includes the classes based on `Error`, and `Error`
+   itself (`message = "..."`), whose native `init` is then not called.
+2. **With `init`**, declared or inherited, the names are those of its parameters or options (`Proto::param_names`).
+   `bind_init_arguments` puts the arguments in order for each version that has all the names, and keeps the version that
+   dispatch selects for them. Variadic and `ref` parameters have no name.
+3. Names that no parameter has are no longer gathered in a `Table` for a parameter without type; a last parameter
+   declared `as Table` still receives them.
+4. Ordinary functions are unchanged: only their options have names.
+
+Tests: `test_classes.phon`, `tools/test_script_names.cpp`, `tools/test_script_completion.cpp`.

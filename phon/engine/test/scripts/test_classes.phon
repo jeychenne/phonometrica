@@ -278,9 +278,176 @@ function init_error(f) as String
     end
     return ""
 end
-assert(contains(init_error(function() Tone(pitch = 1) end), "no such option 'pitch'"), "init: unknown option")
+assert(contains(init_error(function() Tone(pitch = 1) end), "cannot create a 'Tone': 'init' has no parameter 'pitch'"), "init: unknown option")
 assert(contains(init_error(function() Tone(gain = "a") end), "option 'gain' expects Number, not String"), "init: type of an option")
 assert(contains(init_error(function() Error("a", code = 1) end), "'Error' does not accept keyword options"), "init: builtin class")
+
+# --- a class without init: the fields are given by name -------------------------------------------------------------
+
+class Formants
+    field label as String
+    field f1 as Number
+    field notes = []
+    local field cache = 0
+    field bark as Number
+        get
+            return this.f1 / 100
+        end
+        set(z)
+            this.f1 = z * 100
+        end
+    end
+    field rounded
+        get
+            return this.f1 < 300
+        end
+    end
+end
+var formants = Formants(label = "i", f1 = 280)
+assert(formants.label == "i" and formants.f1 == 280 and len(formants.notes) == 0, "fields by name")
+formants = Formants(f1 = 2 * 140, notes = ["x"], label = "i" & "ː")
+assert(formants.label == "iː" and formants.f1 == 280 and formants.notes == ["x"], "fields by name: any order, a default value replaced")
+assert(len(Formants().notes) == 0 and Formants().label == null, "fields by name: the default values are not shared")
+assert(Formants(f1 = 280).label == null and Formants(label = null).label == null, "fields by name: missing or null")
+assert(Formants(bark = 3).f1 == 300, "fields by name: set by an accessor")
+var kept = ["a"]
+formants = Formants(notes = kept)
+append(formants.notes, "b")
+assert(len(kept) == 1 and len(formants.notes) == 2, "fields by name: the list is a copy")
+assert(Formants(label = Formants(label = "e").label & "i").label == "ei", "fields by name: nested")
+var many = [Formants(f1 = i) for i in [1, 2, 3]]
+assert(many[1].f1 == 1 and many[3].f1 == 3, "fields by name: in a loop")
+assert(contains(init_error(function() Formants(f1 = "a") end), "field 'f1' of 'Formants' expects Number, not String"), "fields by name: type")
+assert(contains(init_error(function() Formants(f3 = 1) end), "'Formants' has no field 'f3'"), "fields by name: unknown")
+assert(contains(init_error(function() Formants(cache = 1) end), "is private"), "fields by name: private")
+assert(contains(init_error(function() Formants(rounded = true) end), "is read-only"), "fields by name: read-only")
+assert(contains(init_error(function() Formants("i", 280) end), "cannot create a 'Formants' with (String, Integer): the class has no method 'init'"), "fields by name: by position")
+assert(contains(init_error(function() Formants("i", f1 = 280) end), "with (String) and keyword options: the class has no method 'init'"), "fields by name: both")
+
+class Nasal is Formants
+    field place as String = "alveolar"
+end
+var nasal = Nasal(label = "m", place = "labial")
+assert(nasal.label == "m" and nasal.place == "labial" and Nasal(label = "n").place == "alveolar", "fields by name: those of the base class")
+
+ref class Shared
+    field n = 0
+end
+var shared = Shared(n = 2)
+var alias = shared
+alias.n = 3
+assert(shared.n == 3, "fields by name: reference class")
+
+class FileError is Error
+    field path as String
+end
+function file_error()
+    try
+        throw FileError(message = "no file", path = "a.wav")
+    catch e as FileError
+        return e
+    end
+end
+assert(file_error().message == "no file" and file_error().path == "a.wav", "fields by name: class of errors")
+assert(FileError("no file").message == "no file" and Error(message = "a").message == "a", "... the message alone")
+
+# With init, even inherited, the names are those of its parameters.
+class Checked
+    field n as Number
+    method init(n as Number)
+        this.n = abs(n)
+    end
+end
+class Rechecked is Checked
+    field m = 1
+end
+assert(Checked(n = -1).n == 1 and Rechecked(n = -1).n == 1, "parameters by name: init is called")
+assert(contains(init_error(function() Rechecked(m = 2) end), "cannot create a 'Rechecked': 'init' has no parameter 'm'"), "parameters by name: not the fields")
+
+class Token
+    field text = ""
+    field start = 0
+    field finish = 0
+    field rest = null
+    field version = 0
+    method init(text as String, start as Number, finish as Number, digits as Integer = 2, scale = 1)
+        assert(finish >= start, "the end must follow the start")
+        this.text = text
+        this.start = round(start * scale, digits)
+        this.finish = round(finish * scale, digits)
+        this.version = 1
+    end
+    method init(text as String, event as List)
+        this.text = text
+        this.start = event[1]
+        this.finish = event[2]
+        this.version = 2
+    end
+    method init(start as Number, others...)
+        this.start = start
+        this.rest = others
+        this.version = 3
+    end
+end
+function show_token(t)
+    return "{t.version}: {t.text} {t.start} {t.finish}"
+end
+assert(show_token(Token("a", 1, 2)) == "1: a 1 2", "parameters by name: by position as before")
+assert(show_token(Token(text = "a", start = 1, finish = 2)) == "1: a 1 2", "parameters by name: all")
+assert(show_token(Token(finish = 2, text = "a" & "b", start = 1)) == "1: ab 1 2", "parameters by name: another order")
+assert(show_token(Token("a", finish = 2, start = 1)) == "1: a 1 2", "parameters by name: after those given by position")
+assert(show_token(Token(scale = 10, finish = 2, digits = 0, start = 1, text = "a")) == "1: a 10 20", "parameters by name: with options")
+assert(show_token(Token(event = [3, 4], text = "a")) == "2: a 3 4", "parameters by name: another version")
+assert(show_token(Token("a", event = [3, 4])) == "2: a 3 4", "parameters by name: another version, partly by position")
+assert(show_token(Token(start = 5)) == "3:  5 0" and len(Token(start = 5).rest) == 0, "parameters by name: no other argument")
+assert(show_token(Token(text = null, start = 1, finish = 2)) == "1: null 1 2", "parameters by name: null")
+assert(contains(init_error(function() Token(text = "a", start = 2, finish = 1) end), "the end must follow the start"), "parameters by name: init checks them")
+assert(contains(init_error(function() Token(text = "a", star = 2, finish = 1) end), "'init' has no parameter 'star'"), "parameters by name: unknown")
+assert(contains(init_error(function() Token(text = "a", start = "1", finish = 2) end), "cannot create a 'Token' with (String, String, Integer)"), "parameters by name: type")
+assert(contains(init_error(function() Token(text = "a") end), "no version of 'init' accepts these arguments"), "parameters by name: several versions")
+
+class Simple
+    field a
+    field b
+    method init(a, b as Number)
+        this.a = a
+        this.b = b
+    end
+end
+assert(contains(init_error(function() Simple(a = 1) end), "cannot create a 'Simple': the argument 'b' is missing"), "parameters by name: missing")
+assert(contains(init_error(function() Simple(1, a = 1) end), "the argument 'a' is given twice"), "parameters by name: twice")
+assert(contains(init_error(function() Simple(c = 1) end), "'init' has no parameter 'c'"), "parameters by name: no table for a parameter without type")
+var ab = ["x"]
+var simple = Simple(b = 1, a = ab)
+append(simple.a, "y")
+assert(len(ab) == 1 and len(simple.a) == 2, "parameters by name: the list is a copy")
+
+class Derived is Simple
+    method init(c)
+        this.a = c
+    end
+end
+assert(Derived(c = 1).a == 1 and Derived(b = 2, a = 1).b == 2, "parameters by name: own init and inherited one")
+
+class Taker
+    field a
+    method init(ref a as List, b as Integer)
+        append(a, b)
+        this.a = a
+    end
+end
+var taken = [1]
+Taker(taken, b = 2)
+assert(taken == [1, 2], "parameters by name: after a reference")
+assert(contains(init_error(function() Taker(a = taken, b = 2) end), "'a' is declared with 'ref'"), "parameters by name: reference")
+
+class Settings
+    field size
+    method init(options as Table)
+        this.size = options["size"]
+    end
+end
+assert(Settings(size = 3).size == 3, "parameters by name: options gathered in a table")
 
 # --- a class that bears the name of a builtin class -----------------------------------------------------------------
 

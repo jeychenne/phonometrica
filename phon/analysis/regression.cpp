@@ -3291,16 +3291,27 @@ static void hyper_integrate(Model &model, const HyperEval &eval, const HyperMode
 	model.ci_upper = Array<double>(p_par, 0.0);
 	model.pd = Array<double>(p_par, 0.0);
 	// With the candidates of the correction (fix batch 26, audit A5b-F7):
-	// the quantiles and P(β > 0) are theirs, in the form of the moments
+	// the quantiles of every coefficient and P(β > 0) of the parametric ones
+	// are theirs, in the form of the moments
 	// above: those of the mixture itself (not rescaled), plus the difference
 	// between the same quantity over the candidates weighted by W and by U.
 	// The rescaled mixture keeps its mean and SD but not the skewness of the
 	// posterior: on 9 binary and Poisson GAMs with 6 to 30 groups (fix batch
 	// 26, exact quadrature, 16 seeds of the rule) its bounds were on average
 	// 0.046 posterior SD off, up to 0.20; the candidates' (32 000 of them on
-	// these small samples) 0.025, up to 0.11. The post hoc functions and
-	// predict() keep the rescaled mixture (PosteriorForm::rescaled).
+	// these small samples) 0.025, up to 0.11. The coefficients of the smooths
+	// have their quantiles in arrays of their own (smooth_coef_median, lower
+	// and upper), left empty without candidates: the stored mixture then
+	// gives them (smooth_coef_summary in emmeans.cpp). The post hoc functions
+	// and predict(), the curves of the smooths included, keep the rescaled
+	// mixture (PosteriorForm::rescaled).
 	const bool from_candidates = cand_w.size() > 0 && cand_base.size() == cand_w.size();
+	auto candidate_summary = [&](intptr_t j) -> DrawSummary {
+		const std::vector<double> probs = {0.025, 0.5, 0.975};
+		const std::vector<double> qm = {mix_quantile(j, 0.025, false), mix_quantile(j, 0.5, false),
+		                                mix_quantile(j, 0.975, false)};
+		return control_variate_summary(cand_beta.col(j), cand_w, cand_base, probs, qm, mix_cdf(j, 0.0, false));
+	};
 	for (intptr_t j = 0; j < p_par; j++)
 	{
 		model.posterior_mode[j] = model.beta[j];
@@ -3308,11 +3319,7 @@ static void hyper_integrate(Model &model, const HyperEval &eval, const HyperMode
 		model.posterior_sd[j] = std::sqrt(std::max(post_var(j, j), 0.0));
 		if (from_candidates)
 		{
-			const std::vector<double> probs = {0.025, 0.5, 0.975};
-			const std::vector<double> qm = {mix_quantile(j, 0.025, false), mix_quantile(j, 0.5, false),
-			                                mix_quantile(j, 0.975, false)};
-			const DrawSummary ds =
-				control_variate_summary(cand_beta.col(j), cand_w, cand_base, probs, qm, mix_cdf(j, 0.0, false));
+			const DrawSummary ds = candidate_summary(j);
 			model.ci_lower[j] = ds.q[0];
 			model.posterior_median[j] = ds.q[1];
 			model.ci_upper[j] = ds.q[2];
@@ -3325,6 +3332,17 @@ static void hyper_integrate(Model &model, const HyperEval &eval, const HyperMode
 		model.posterior_median[j] = mix_quantile(j, 0.5);
 		double p_positive = 1.0 - mix_cdf(j, 0.0);
 		model.pd[j] = std::clamp(std::max(p_positive, 1.0 - p_positive), 0.0, 1.0);
+	}
+	const intptr_t n_smooth_coef = from_candidates ? p - p_par : 0;
+	model.smooth_coef_median = Array<double>(n_smooth_coef, 0.0);
+	model.smooth_coef_lower = Array<double>(n_smooth_coef, 0.0);
+	model.smooth_coef_upper = Array<double>(n_smooth_coef, 0.0);
+	for (intptr_t j = 0; j < n_smooth_coef; j++)
+	{
+		const DrawSummary ds = candidate_summary(p_par + j);
+		model.smooth_coef_lower[j] = ds.q[0];
+		model.smooth_coef_median[j] = ds.q[1];
+		model.smooth_coef_upper[j] = ds.q[2];
 	}
 	for (intptr_t j = 0; j < p; j++)
 	{
@@ -8002,6 +8020,9 @@ Model penalized_glm(const Array<double> &y, const Array<double> &X,
 		times(model.posterior_sd, s0);
 		times(model.ci_lower, s0);
 		times(model.ci_upper, s0);
+		times(model.smooth_coef_median, s0);
+		times(model.smooth_coef_lower, s0);
+		times(model.smooth_coef_upper, s0);
 		for (auto &v : model.posterior.mean) v *= s0;
 		model.posterior.cov.scale(s0 * s0);
 		for (size_t j = 0; j < model.posterior.disp.size(); j += 2) model.posterior.disp[j] *= s0;   // σ; ν unchanged

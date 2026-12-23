@@ -429,12 +429,51 @@ private:
 	// `f(x, size = 2)`: the option is that of a function of the script, whose versions share the names of their options.
 	void link_options()
 	{
+		for (auto &[name, node] : m_classes)
+		{
+			ScriptClass c;
+			c.name = name;
+			if (const int parent = parent_class(name); parent >= 0)
+				c.parent = parent;
+			else if (parent == OTHER_CLASS)
+			{
+				auto *v = node->parent->as<Variable>();
+				const auto base = v ? symbol_name(v->name) : std::string_view();
+				c.is_error = base == "Error";
+				c.unknown_base = !c.is_error && base != "Object";
+			}
+			for (auto &m : node->methods)
+				if (auto *f = m->as<FunctionDefinition>(); f && !f->is_anonymous())
+					c.has_init = c.has_init || symbol_name(f->name) == "init";
+			m_out.classes.push_back(c);
+		}
 		std::map<std::pair<int, std::string>, int> external;
 		for (auto &o : m_options)
 		{
 			auto &call = m_out.calls[o.call];
 			const std::string name(text_of(o.token));
 			int target = -1;
+			if (call.name >= 0 && m_classes.count(call.name))
+			{
+				// `Vowel(label = "i")`: a field, or an option of `init`.
+				target = m_out.named_argument(call.name, name);
+				const ScriptClass *c = m_out.class_of(call.name);
+				for (int n = 0; c->parent >= 0 && n < 100; n++)
+					c = m_out.class_of(c->parent);
+				const bool other = target < 0 && (c->unknown_base || (c->is_error && name == "message"));
+				if (other)
+					target = other_field(intern(name));
+				if (target >= 0)
+				{
+					if (auto *u = use(o.token, target))
+					{
+						u->uncertain = other;
+						u->write = m_out.names[size_t(target)].sort == NameSort::Field;
+						call.options.push_back(*u);
+					}
+					continue;
+				}
+			}
 			if (auto it = m_option_names.find({call.name, name}); it != m_option_names.end())
 				target = it->second;
 			else
@@ -559,6 +598,7 @@ private:
 			FunctionVersion v;
 			v.name = name;
 			v.is_method = is_method;
+			v.klass = is_method ? m_class : -1;
 			int token = name_token(f->line, f->column, f->name);
 			if (token >= 0)
 				v.pos = m_scan.tokens[size_t(token)].pos;
@@ -582,12 +622,26 @@ private:
 						use(token, n, true);
 					}
 				}
+				// Those of the versions of `init` of a class too, which can be given by name.
+				const bool of_init = is_method && !p->default_value && symbol_name(f->name) == "init";
+				if (auto it = m_init_names.find({m_class, text}); of_init && it != m_init_names.end())
+				{
+					n = it->second;
+					m_locals.push_back({p->name.id, n});
+					use(token, n, true);
+					// Its type may be another one in each version.
+					m_values[size_t(n)].klass = UNKNOWN;
+					m_values[size_t(n)].opaque = true;
+				}
+				const bool again = n >= 0 && of_init;
 				if (n < 0)
 					n = declare_local(p->name, NameSort::Parameter, token);
+				if (of_init)
+					m_init_names[{m_class, text}] = n;
 				walk_type(p->type.get());
 				if (p->variadic)
 					m_values[size_t(n)].klass = OTHER_CLASS;
-				else
+				else if (!again)
 					set_type(n, p->type.get());
 				if (!p->type)
 					m_values[size_t(n)].opaque = true;
@@ -600,7 +654,7 @@ private:
 						m_option_names[{name, text}] = n;
 					}
 					else
-						v.parameters.push_back({text, type_text(p->type.get()), p->by_ref});
+						v.parameters.push_back({text, type_text(p->type.get()), p->by_ref, n});
 					v.variadic = v.variadic || p->variadic;
 				}
 			}
@@ -983,6 +1037,7 @@ private:
 	std::vector<FieldAccess *> m_accesses;
 	std::vector<Option> m_options;
 	std::map<std::pair<int, std::string>, int> m_option_names; // of the functions of the script
+	std::map<std::pair<int, std::string>, int> m_init_names;   // the parameters of the methods `init`, by class
 	int m_class = UNKNOWN;
 	bool m_top_level = false;    // directly at the top level, not in a block
 	bool m_in_function = false;
@@ -1027,6 +1082,70 @@ int ScriptNames::public_name(std::string_view name) const
 			return int(i);
 	}
 	return -1;
+}
+
+const ScriptClass *ScriptNames::class_of(int name) const
+{
+	for (auto &c : classes)
+		if (c.name == name)
+			return &c;
+	return nullptr;
+}
+
+bool ScriptNames::fields_by_name(int klass) const
+{
+	auto *c = class_of(klass);
+	for (int n = 0; c && n < 100; n++)
+	{
+		if (c->has_init || c->unknown_base)
+			return false;
+		if (c->parent < 0)
+			return true;
+		c = class_of(c->parent);
+	}
+	return false;
+}
+
+int ScriptNames::named_argument(int klass, std::string_view name) const
+{
+	auto *c = class_of(klass);
+	bool has_init = false;
+	for (int n = 0; c && n < 100; n++)
+	{
+		has_init = has_init || c->has_init;
+		for (auto &f : functions)
+			if (c->has_init && f.klass == c->name && names[size_t(f.name)].name == "init")
+			{
+				for (size_t i = 0; i < f.parameters.size(); i++)
+					if (f.parameters[i].name == name && !(f.variadic && i + 1 == f.parameters.size()))
+						return f.parameters[i].id;
+				for (auto &o : f.options)
+					if (o.name == name)
+						return o.id;
+			}
+		c = c->parent < 0 ? nullptr : class_of(c->parent);
+	}
+	if (has_init)
+		return -1;
+	c = class_of(klass);
+	for (int n = 0; c && n < 100; n++)
+	{
+		for (size_t i = 0; i < names.size(); i++)
+			if (names[i].sort == NameSort::Field && names[i].parent == c->name && names[i].name == name)
+				return int(i);
+		c = c->parent < 0 ? nullptr : class_of(c->parent);
+	}
+	return -1;
+}
+
+bool ScriptNames::is_init_parameter(int name) const
+{
+	for (auto &f : functions)
+		if (f.klass >= 0 && names[size_t(f.name)].name == "init")
+			for (auto &p : f.parameters)
+				if (p.id == name)
+					return true;
+	return false;
 }
 
 int ScriptNames::external(std::string_view name) const

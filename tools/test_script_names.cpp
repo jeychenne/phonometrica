@@ -237,6 +237,42 @@ static void test_workspace(const QString &dir)
 		}
 	}
 
+	// A field that is given by name when an object is created, and an option of init.
+	const char *shapes = "class A\n\tfield a as Number\nend\nclass B is A\n\tfield b\nend\nclass C\n\tfield a\n\tmethod init(size = 1)\n\t\tthis.a = size\n\tend\nend\n"
+	                     "var a = 1\nprint(A(a = a), B(b = 2, a = 3), C(size = 4))\n";
+	const char *shapes_user = "import shapes\nprint(shapes.B(a = 1), shapes.A(a = 2), shapes.C(size = 2))\n";
+	const QString shapes_file = dir + "/shapes.phon", user_file = dir + "/shapes_user.phon";
+	write(shapes_file, shapes);
+	write(user_file, shapes_user);
+	check_text(uses(shapes_file, shapes, "a as Number"), "shapes:2* shapes:14 shapes:14 shapes_user:2 shapes_user:2", "uses: field given by name");
+	check_text(definitions(shapes_file, shapes, "a = 3"), "shapes:2*", "definition: field of the base class given by name");
+	check_text(definitions(user_file, shapes_user, "a = 1"), "shapes:2*", "definition: field given by name, class of a module");
+	check_text(definitions(user_file, shapes_user, "size"), "shapes:9*", "definition: option of init");
+	p = plan(shapes_file, shapes, "a = 3");
+	check_text(p.problem + w.rename(p, p.locations, "x"), "", "rename: field given by name");
+	check_text(read(shapes_file), QString(shapes).replace("field a as", "field x as").replace("A(a = a)", "A(x = a)").replace("a = 3", "x = 3"), "rename: field given by name, text");
+	check_text(read(user_file), QString(shapes_user).replace("a = ", "x = "), "rename: field given by name, in another script");
+	write(shapes_file, QByteArray(shapes) + "\n");
+	write(user_file, QByteArray(shapes_user) + "\n");
+	p = plan(shapes_file, shapes, "size = 1");
+	check_text(p.problem + w.rename(p, p.locations, "n"), "", "rename: option of init");
+	check_text(read(shapes_file) + read(user_file), QString(shapes).replace("size", "n") + "\n" + QString(shapes_user).replace("size", "n") + "\n", "rename: option of init, text");
+	// A parameter of init.
+	const char *inits = "class T\n\tfield a\n\tmethod init(label as String, n)\n\t\tthis.a = label & n\n\tend\n\tmethod init(label as List)\n\t\tthis.a = label\n\tend\nend\n"
+	                    "class U is T\nend\nfunction f(label)\n\treturn T(label = label)\nend\nprint(U(n = 1, label = \"a\"))\n";
+	const char *inits_user = "import shapes\nprint(shapes.T(label = [1]))\n";
+	write(shapes_file, QByteArray(inits) + "\n\n");
+	write(user_file, QByteArray(inits_user) + "\n\n");
+	check_text(uses(shapes_file, inits, "label as"), "shapes:3* shapes:4 shapes:6* shapes:7 shapes:13 shapes:15 shapes_user:2", "uses: parameter of init given by name");
+	check_text(definitions(shapes_file, inits, "n = 1"), "shapes:3*", "definition: parameter of an inherited init given by name");
+	p = plan(user_file, inits_user, "label");
+	check_text(p.problem + w.rename(p, p.locations, "x"), "", "rename: parameter of init");
+	check_text(read(shapes_file), QString(inits).replace("(label as", "(x as").replace("= label", "= x").replace("T(label = x)", "T(x = label)").replace("1, label", "1, x") + "\n\n",
+	           "rename: parameter of init, text");
+	check_text(read(user_file), QString(inits_user).replace("label", "x") + "\n\n", "rename: parameter of init, in another script");
+	QFile::remove(shapes_file);
+	QFile::remove(user_file);
+
 	// A name that another one would hide.
 	const char *code = "var total = 1\nfunction f(x)\n\tvar y = total + x\n\treturn y\nend\n";
 	write(other, code);
@@ -281,6 +317,12 @@ static void test_hints(const QString &dir)
 	           "to_upper: This function replaces to_upper(string as String), also for the other scripts", "hints: function that replaces another one");
 	check_text(hints(file, "import tools\nmean_of(1, 2, 3)\ntools.mean_of(1)\nmean_of(1, trimm = 2)\n"),
 	           "mean_of: mean_of takes 1 or 2 arguments, not 3\ntrimm: mean_of has no option called trimm", "hints: functions of a module");
+	check_text(hints(file, "class V\n\tfield a\n\tlocal field b\nend\nclass W is V\n\tfield c\nend\nprint(V(1), V(a = 1), V(b = 1), W(a = 1, c = 2, d = 3), V(l...))\n"),
+	           "V: V has no method init: its fields are given by name\nb: The field b of V is private\nd: W has no field called d", "hints: fields given by name");
+	check_text(hints(file, "class E is Error\n\tfield a\nend\nprint(E(\"x\"), E(message = \"x\", a = 1), E(b = 1))\nclass U is Unknown\nend\nprint(U(1), U(z = 1))\n"
+	                       "class I\n\tmethod init(x)\n\tend\nend\nclass J is I\nend\nprint(I(1), J(1), J(x = 1), J(y = 1))\n"
+	                       "class O\n\tmethod init(o as Table)\n\tend\nend\nprint(O(z = 1))\n"),
+	           "b: E has no field called b\ny: The method init of J has no parameter called y", "hints: class of errors, unknown base class, init");
 	check_text(hints(file, "import missing\nto_upper(1, 2, 3)\nunknown(1)\n"), "", "hints: none if a module is not known");
 	check_text(hints(file, "to_upper(1, 2, 3)\nvar x = = 1\n"), "", "hints: none in a script with errors");
 }

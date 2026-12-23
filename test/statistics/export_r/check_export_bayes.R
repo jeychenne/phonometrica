@@ -212,14 +212,11 @@ EXEMPT_SD <- list(bayes_negbin = "theta(NB)")
 #      Stan's. The group includes the upper bound of the residual SD in four Gaussian models with
 #      such terms (0.25 to 0.37), and single correlations of models with one slope
 #      (bayes_rs_binomial, bayes_refmix_negbin_M3, bayes_refmix_negbin_owls_M3).
-#  (c) Smooth terms: bounds of skewed posteriors. The bounds of s(NumVert).9 of bayes_gam_M_K
-#      (83 binary observations) come, as those of all the coefficients of a smooth, from the
-#      stored mixture, rescaled to the corrected mean and SD (as in predict()), which does not
-#      have all the skewness of the posterior; those of the parametric coefficients come from
-#      the candidates of the importance sampling (hyper_integrate in regression.cpp).
-#      Phonometrica [1.48, 14.56], Stan [0.44, 17.57], with a posterior SD of 4.5; the means
-#      (6.06, 6.14) and SDs (4.43, 4.51) agree (2026-12-22). The upper bound of the SD of a
-#      smooth is 0.37 below in the same model and 0.49 below in bayes_gam_te_by.
+#  (c) Smooth terms: the upper bound of the SD of a smooth, a skewed posterior, is 0.37 below
+#      in bayes_gam_M_K (83 binary observations) and 0.49 below in bayes_gam_te_by. The bounds
+#      of the coefficients of non-Gaussian models, those of the smooths included, come from the
+#      candidates of the importance sampling (hyper_integrate in regression.cpp), which have the
+#      skewness of the posterior; no coefficient is listed.
 KNOWN_GAPS <- read.table(header = TRUE, sep = ";", strip.white = TRUE, quote = "", encoding = "UTF-8",
                          colClasses = c(rep("character", 4), "numeric"), text = "
     export                                      ; model ; parameter                                ; summary ; limit
@@ -287,8 +284,6 @@ KNOWN_GAPS <- read.table(header = TRUE, sep = ";", strip.white = TRUE, quote = "
     bayes_refmix_real_schwa_M3                  ; m1    ; cor(Intercept,task[text]|subject)        ; 97.5%   ; 0.40
     bayes_refmix_real_schwa_M5                  ; m1    ; cor(Intercept,task[informal]|subject)    ; 97.5%   ; 0.50
     # (c) smooth terms
-    bayes_gam_M_K                               ; m1    ; s(NumVert).9                             ; 2.5%    ; 0.30
-    bayes_gam_M_K                               ; m1    ; s(NumVert).9                             ; 97.5%   ; 0.45
     bayes_gam_M_K                               ; m1    ; sd(s(StartVert))                         ; 97.5%   ; 0.25
     bayes_gam_te_by                             ; m1    ; sd(te(duration*age:a))[age]              ; 97.5%   ; 0.25
 ")

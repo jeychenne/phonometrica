@@ -138,6 +138,7 @@ struct Proto final
 	Vector<MethodDef> method_defs;             // DEFMETHOD targets (generic registrations)
 	Vector<ClassDef> class_defs;               // DEFCLASS targets (class registrations)
 	Vector<Symbol> option_names;               // keyword-only options, in slot order (design §6)
+	Vector<Symbol> param_names;                // of `init` only: the fixed parameters, `this` first, which can be given by name
 	Vector<ParamCheck> param_checks;           // typed parameters, if the function is not dispatched
 
 	Symbol name = NO_SYMBOL; // function name (NO_SYMBOL for anonymous / module)

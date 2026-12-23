@@ -541,6 +541,9 @@ static String no_method_message(Isolate &iso, Symbol name, const Value *argv, in
 	}
 	if (nargs > first)
 		msg.append(Substring(options ? ") and keyword options" : ")"));
+	if (construction && nargs > first)
+		if (const Class *c = get_class(class_of(argv[0])); !c->has_init && !(c->flags & CLASS_BUILTIN) && c->field_count > 0)
+			msg.append(Substring(": the class has no method 'init', so the values of its fields are given by name"));
 	for (int i = first; i < nargs; ++i)
 	{
 		Class *c = get_class(class_of(argv[i]));
@@ -577,6 +580,133 @@ static bool accepts_options(const GenericFunction *g)
 			return true;
 	}
 	return false;
+}
+
+// `Vowel(label = "i", f1 = 280)`, for a class that has a method `init`: the names are those of its parameters or of its
+// options. Finds the version of `init` that has them all and accepts their values, then gives the arguments their places:
+// those that name a parameter join the positional ones (whose number `nargs` includes `this`), and the pairs that name an
+// option remain after them. Returns the version, or null if the names may stand for a final Table. Fails otherwise.
+PHON_NOINLINE static Method *bind_init_arguments(Isolate &iso, GenericFunction *g, Value *argv, int &nargs, int &nnamed, int line)
+{
+	const Class *c = get_class(class_of(argv[0]));
+	auto fail = [&](const String &reason) {
+		iso.raise(String("[Argument error] cannot create a '") + String(c->name).view() + "': " + reason.view(), line);
+	};
+	auto quoted = [](Symbol s) { return String("'") + String(symbol_name(s)).view() + "'"; };
+
+	Method *found = nullptr;
+	SmallVector<Value, 8> args, refused, chosen; // borrowed
+	SmallVector<int, 8> options, chosen_options; // the numbers of the pairs that are options
+	SmallVector<bool, 8> known;                  // the names that a version has
+	for (int j = 0; j < nnamed; ++j)
+		known.push_back(false);
+	String reason;                               // why the last version does not apply
+	int versions = 0;
+	bool takes_table = false;
+	for (intptr_t i = 0; i < g->methods.size(); ++i)
+	{
+		Method &m = g->methods[i];
+		if (m.sig.size() == 0 || !is_a(c, m.sig[0]))
+			continue;
+		takes_table = takes_table || m.sig[m.sig.size() - 1] == get_class(CID_TABLE);
+		Value code = Value::make_cell(reinterpret_cast<Cell *>(m.code));
+		if (!is_closure(code))
+			continue;
+		const Proto *proto = reinterpret_cast<ClosureCell *>(code.as_cell())->proto;
+		const int fixed = m.fixed_count();
+		if (proto->param_names.size() != fixed || (fixed == 1 && proto->option_names.empty()))
+			continue; // it has no name to give
+		versions++;
+		bool fits = m.is_vararg || nargs <= fixed;
+		if (!fits)
+			reason = String("'init' does not accept so many arguments");
+		args.clear();
+		options.clear();
+		SmallVector<bool, 8> filled;
+		for (int k = 0; k < fixed || k < nargs; ++k)
+		{
+			args.push_back(k < nargs ? argv[k] : Value::make_null());
+			if (k < fixed)
+				filled.push_back(k < nargs);
+		}
+		for (int j = 0; j < nnamed; ++j)
+		{
+			const Symbol name = argv[nargs + 2 * j].as_symbol();
+			int slot = 0;
+			for (int k = 1; k < fixed; ++k)
+				if (proto->param_names[k] == name)
+					slot = k;
+			if (slot == 0)
+			{
+				bool option = false;
+				for (intptr_t k = 0; k < proto->option_names.size(); ++k)
+					option = option || proto->option_names[k] == name;
+				if (option)
+				{
+					known[j] = true;
+					options.push_back(j);
+				}
+				fits = fits && option;
+				continue;
+			}
+			known[j] = true;
+			if (filled[slot])
+			{
+				reason = String("the argument ") + quoted(name).view() + " is given twice";
+				fits = false;
+			}
+			else if (slot < 64 && ((proto->ref_mask >> slot) & 1u))
+			{
+				reason = String("the parameter ") + quoted(name).view() + " is declared with 'ref', and cannot be given by name";
+				fits = false;
+			}
+			filled[slot] = true;
+			args[slot] = argv[nargs + 2 * j + 1];
+		}
+		for (int k = 1; k < fixed && fits; ++k)
+			if (!filled[k])
+			{
+				reason = String("the argument ") + quoted(proto->param_names[k]).view() + " is missing";
+				fits = false;
+			}
+		if (!fits)
+			continue;
+		if (resolve(g, args.data(), static_cast<int>(args.size())) != &m)
+		{
+			refused = args; // the types, or another version is more precise
+			continue;
+		}
+		if (found)
+			fail(String("several versions of 'init' accept these arguments"));
+		found = &m;
+		chosen = args;
+		chosen_options = options;
+	}
+
+	if (!found)
+	{
+		if (takes_table)
+			return nullptr;
+		for (int j = 0; j < nnamed; ++j)
+			if (!known[j])
+				fail(String("'init' has no parameter ") + quoted(argv[nargs + 2 * j].as_symbol()).view());
+		if (refused.size() != 0)
+			iso.raise(no_method_message(iso, g->name, refused.data(), static_cast<int>(refused.size())), line);
+		fail(versions == 1 ? reason : String("no version of 'init' accepts these arguments"));
+	}
+
+	// The slots own their values, which only change places.
+	const int total = nargs + 2 * nnamed;
+	for (int j : chosen_options)
+	{
+		chosen.push_back(argv[nargs + 2 * j]);
+		chosen.push_back(argv[nargs + 2 * j + 1]);
+	}
+	for (int k = 0; k < total; ++k)
+		argv[k] = k < static_cast<int>(chosen.size()) ? chosen[k] : Value::make_null();
+	nnamed = static_cast<int>(chosen_options.size());
+	nargs = static_cast<int>(chosen.size()) - 2 * nnamed;
+	return found;
 }
 
 // Natives have no keyword-only options: a call that passes keyword arguments to one hands them over as a single
@@ -970,7 +1100,8 @@ Value run_loop(Isolate &iso)
 			{
 				// The options are not to blame if the function takes some: the other arguments are.
 				const bool construction = g->name == init_symbol() && npos > 0 && is_instance(argv[0]);
-				iso.raise(accepts_options(g) && !construction
+				const bool by_name = construction && !get_class(class_of(argv[0]))->has_init && !(get_class(class_of(argv[0]))->flags & CLASS_BUILTIN);
+				iso.raise(by_name || (accepts_options(g) && !construction)
 				              ? no_method_message(iso, g->name, argv, npos, true)
 				              : String("[Argument error] '") +
 				                    (construction ? class_name_of(argv[0]) : String(symbol_name(g->name))).view() +
@@ -2230,6 +2361,33 @@ Value run_loop(Isolate &iso)
 			void *callable = nullptr;
 			if (PHON_UNLIKELY(nnamed != 0))
 			{
+				const bool construction = sym == init_symbol() && is_instance(argv[0]);
+				const bool has_init = construction && get_class(class_of(argv[0]))->has_init;
+				if (has_init)
+				{
+					if (Method *m = bind_init_arguments(iso, g, argv, nargs, nnamed, cur_line()))
+					{
+						drop_unwanted_references(m->code, argv, nargs);
+						invoke(Value::make_cell(reinterpret_cast<Cell *>(m->code)), a, nargs, nnamed);
+						break;
+					}
+				}
+				else if (construction && nargs == 1)
+				{
+					// `Vowel(label = "i", f1 = 280)`, for a class without `init`: the names are those of the
+					// fields, which are set as by an assignment from outside of the class.
+					for (int j = 0; j < nnamed; ++j)
+						store_field(&argv[0], argv[1 + 2 * j].as_symbol(), argv[2 + 2 * j], false);
+					Value instance = argv[0];
+					argv[0] = Value::make_null();
+					for (int j = 1; j <= 2 * nnamed; ++j)
+					{
+						release_value(argv[j]);
+						argv[j] = Value::make_null();
+					}
+					reg_move(base, a, instance);
+					break;
+				}
 				invoke_generic(g, a, nargs, nnamed); // does not use the inline cache
 				break;
 			}
@@ -2607,6 +2765,8 @@ Value run_loop(Isolate &iso)
 				    : "[Type error] ambiguous definition of '";
 				iso.raise(String(why) + String(symbol_name(md.name)).view() + "'", cur_line());
 			}
+			if (md.of_class && md.name == init_symbol() && !md.default_init)
+				sig[0]->has_init = true;
 			iso.record_method(g, std::move(sig), md.is_vararg, clo, previous); // takes the +1
 			base[a] = Value::make_null();              // ownership moved
 			break;
@@ -2649,6 +2809,7 @@ Value run_loop(Isolate &iso)
 			Class *c = add_user_class(name.c_str(), base_cls, cd.is_ref,
 			                          fields.data(), static_cast<int32_t>(fields.size()));
 			c->init_ref_mask = base_cls->init_ref_mask; // it can use the inits of its base class
+			c->has_init = base_cls->has_init;
 			iso.record_class(c, proto->source_path); // retired if this file is unloaded or reloaded
 			// The field-defaults thunk (like the accessors, a nothing-capturing top-level
 			// proto): compiled in this module, invoked at every construction site via

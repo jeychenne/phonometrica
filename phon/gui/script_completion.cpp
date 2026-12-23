@@ -862,6 +862,27 @@ QVector<CompletionItem> ScriptCompleter::fieldsOf(const std::string &type) const
 	return items;
 }
 
+std::string ScriptCompleter::argumentName(long pos) const
+{
+	for (int i = tokenBefore(pos); i >= 0; i = previous(i))
+	{
+		if (isWord(i, ")") || isWord(i, "]") || isWord(i, "}"))
+		{
+			i = opening(i);
+			if (i < 0)
+				break;
+		}
+		else if (isWord(i, ",") || isWord(i, "("))
+		{
+			const int first = next(i);
+			return isName(first) && isWord(next(first), "=") ? std::string(word(first)) : std::string();
+		}
+		else if (isWord(i, "[") || isWord(i, "{"))
+			break;
+	}
+	return {};
+}
+
 std::string ScriptCompleter::enclosingCall(long pos, long *open, int *argument) const
 {
 	int commas = 0;
@@ -1076,7 +1097,35 @@ Completion ScriptCompleter::complete(long pos, bool on_demand) const
 				if (!given.count(name))
 					add(CompletionKind::Option, qstr(name), QStringLiteral("="), description, 0).insert = qstr(name) + QStringLiteral(" = ");
 			};
-			const auto functions = functionsAt(previous(tokenBefore(open + 1)));
+			auto described = [](const QString &type, const QString &description) {
+				return type.isEmpty() || description.isEmpty() ? type + description : type + QStringLiteral(". ") + description;
+			};
+			const int callee = previous(tokenBefore(open + 1));
+			const auto functions = functionsAt(callee);
+			if (!isWord(previous(callee), "."))
+			{
+				// The parameters of `init` that are not given by their places.
+				int argument = 0;
+				enclosingCall(result.start, &open, &argument);
+				const int placed = argument - (int) given.size();
+				for (const auto *m : init_methods(m_scan, m_text, function))
+				{
+					const ScriptComment comment = commentOf(*m);
+					int place = 0;
+					for (const auto &p : script_parameters(qstr(m->detail)))
+					{
+						if (!p.default_value.isEmpty())
+							add_option(p.name.toStdString(), optionText(comment, p));
+						else if (place++ >= placed && !p.type.endsWith(QLatin1String("...")) && !p.name.endsWith(QLatin1String("...")))
+							add_option(p.name.toStdString(), described(p.type, comment.parameter(p.name)));
+					}
+				}
+			}
+			if (!isWord(previous(callee), "."))
+				for (const auto &f : fields_by_name(m_scan, m_text, function)) // a class without `init`
+				{
+					add_option(f.name.toStdString(), described(f.type, f.item ? commentOf(*f.item).description : QString()));
+				}
 			for (const auto &d : functions)
 			{
 				const ScriptComment comment = commentOf(d);
@@ -1423,6 +1472,27 @@ NameHelp ScriptCompleter::helpOnToken(int token) const
 	{
 		long open = -1;
 		const std::string function = enclosingCall(start, &open);
+		if (!function.empty() && !isWord(previous(previous(tokenBefore(open + 1))), "."))
+		{
+			for (const auto *m : init_methods(m_scan, m_text, function))
+			{
+				const ScriptComment comment = commentOf(*m);
+				for (const auto &p : script_parameters(qstr(m->detail)))
+					if (p.name == help.name)
+					{
+						help.kind = tr("Parameter of %1").arg(qstr(function));
+						help.versions.append({ help.name, p.type, p.default_value.isEmpty() ? comment.parameter(p.name) : optionText(comment, p), {} });
+						return help;
+					}
+			}
+			for (const auto &f : fields_by_name(m_scan, m_text, function))
+				if (f.name == help.name)
+				{
+					help.kind = tr("Field of %1").arg(qstr(function));
+					help.versions.append({ help.name, f.type, f.item ? commentOf(*f.item).description : QString(), {} });
+					return help;
+				}
+		}
 		const auto functions = function.empty() ? std::vector<Declaration>() : functionsAt(previous(tokenBefore(open + 1)));
 		for (const auto &d : functions)
 		{
@@ -1565,11 +1635,17 @@ QStringList ScriptCompleter::signatures(long open) const
 	if (!functions.empty() && functions[0].scan == &m_scan)
 		for (const auto &d : functions)
 			result << qstr(name + d.item->detail);
-	// A new instance takes the parameters of the methods `init`.
-	if (const auto *c = outlineItem(name, OutlineKind::Class))
-		for (const auto &item : m_scan.outline)
-			if (item.kind == OutlineKind::Method && item.name == "init" && item.parent == int(c - m_scan.outline.data()))
-				result << qstr(name + item.detail);
+	// A new instance takes the parameters of the methods `init`, or those of the class that it is based on.
+	for (const auto *m : init_methods(m_scan, m_text, name))
+		result << qstr(name + m->detail);
+	// Without `init`, it takes the fields as options.
+	if (const auto fields = result.isEmpty() ? fields_by_name(m_scan, m_text, name) : QVector<NamedField>(); !fields.isEmpty())
+	{
+		QStringList list;
+		for (const auto &f : fields)
+			list << f.name + (f.type.isEmpty() ? QString() : QStringLiteral(" as ") + f.type) + QStringLiteral(" = ") + f.default_value;
+		result << qstr(name) + QLatin1Char('(') + list.join(QStringLiteral(", ")) + QLatin1Char(')');
+	}
 	if (!result.isEmpty())
 		return result;
 	const ApiEntry *e = ApiIndex::instance().find(name);

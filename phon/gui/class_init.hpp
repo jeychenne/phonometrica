@@ -61,6 +61,22 @@ struct ClassInit
 	bool canApply() const { return status == Create || status == Extend; }
 };
 
+// A field whose value can be given by its name when an object is created.
+struct NamedField
+{
+	QString name;
+	QString type;            // or empty
+	QString default_value;   // as it is written, or `null`
+	const OutlineItem *item; // null for that of a class of Phonometrica
+};
+
+// The methods init that a new object of the class can use, those of the classes that it is based on included.
+QVector<const OutlineItem *> init_methods(const TokenScan &scan, std::string_view text, std::string_view class_name);
+
+// The fields that `Vowel(label = "i", f1 = 280)` accepts. Empty if the class is not in the script, or if it has a method
+// init, declared or inherited.
+QVector<NamedField> fields_by_name(const TokenScan &scan, std::string_view text, std::string_view class_name);
+
 // How to write or complete the method init of the class around a line. `unit` is one step of indentation.
 ClassInit plan_class_init(const TokenScan &scan, std::string_view text, int line, const QString &unit);
 

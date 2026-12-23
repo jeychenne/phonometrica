@@ -706,6 +706,18 @@ double PosteriorDistribution::quantile(double q) const
 	return 0.5 * (lo + hi);
 }
 
+CoefficientInterval smooth_coef_summary(const Model &model, intptr_t j)
+{
+	const intptr_t p = model.beta.size(), at = j - model.nfixed, n = p - model.nfixed;
+	if (at >= 0 && model.smooth_coef_median.size() == n && model.smooth_coef_lower.size() == n
+	    && model.smooth_coef_upper.size() == n)
+		return {model.smooth_coef_median[at], model.smooth_coef_lower[at], model.smooth_coef_upper[at]};
+	std::vector<double> l((size_t) p, 0.0);
+	l[(size_t) j] = 1.0;
+	const PosteriorDistribution d = posterior_distribution(model, l.data(), p);
+	return {d.quantile(0.5), d.quantile(0.025), d.quantile(0.975)};
+}
+
 
 LinearPosterior posthoc_linear_posterior(const Model &model, const double *l, intptr_t len, double conf_level)
 {

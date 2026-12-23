@@ -422,6 +422,17 @@ struct Model
 	Array<double> ci_upper;        // upper bound of 95% credible interval
 	Array<double> pd;              // probability of direction: max(P(β>0), P(β<0))
 
+	// Bayesian GAMs: the arrays above cover the parametric coefficients only
+	// (their mean and SD, for the coefficients of the smooths, are in beta and
+	// se). These hold the median and the 95% credible interval of the
+	// coefficients of the smooths, in the order of beta after the parametric
+	// ones, when the fit takes them from its weighted draws (non-Gaussian
+	// families, see hyper_integrate in regression.cpp). Empty otherwise: they
+	// are then the quantiles of `posterior` (smooth_coef_summary in emmeans.hpp).
+	Array<double> smooth_coef_median;
+	Array<double> smooth_coef_lower;
+	Array<double> smooth_coef_upper;
+
 	// The posterior of the coefficients that the coefficient table describes,
 	// for the post hoc functions and predict() (audit A7-F9): marginal means,
 	// contrasts, trends and predictions take the interval and pd of any linear

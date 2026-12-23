@@ -62,6 +62,7 @@ struct FunctionParameter
 	std::string name;
 	std::string type;         // as it is written, or empty
 	bool by_ref = false;
+	int id = -1;              // a ScriptName
 };
 
 struct FunctionOption
@@ -74,12 +75,23 @@ struct FunctionOption
 struct FunctionVersion
 {
 	int name = -1;            // a ScriptName
+	int klass = -1;           // the class of a method (a ScriptName), or -1
 	intptr_t pos = 0;         // of its name
 	std::vector<FunctionParameter> parameters; // without the options
 	std::vector<FunctionOption> options;
 	bool variadic = false;    // the last parameter accepts any number of arguments
 	bool is_method = false;   // its first argument is the object, which is not one of its parameters
 	bool gives_value = false; // it contains `return` with a value, or it always fails
+};
+
+// A class of the script.
+struct ScriptClass
+{
+	int name = -1;            // a ScriptName
+	int parent = -1;          // the class it is based on (a ScriptName), or -1
+	bool is_error = false;    // it is based directly on Error
+	bool unknown_base = false; // it is based on a class that the script does not declare
+	bool has_init = false;    // it declares a method `init`
 };
 
 // The call of a function by its name.
@@ -100,6 +112,7 @@ struct ScriptNames
 	std::vector<NameUse> uses;             // in the order of the text
 	std::vector<FunctionVersion> functions;
 	std::vector<FunctionCall> calls;
+	std::vector<ScriptClass> classes;
 	std::vector<std::pair<intptr_t, intptr_t>> unreachable; // the statements after a `return`…: position and length
 
 	// Modules whose names can all be used directly (`import M for *`).
@@ -121,6 +134,19 @@ struct ScriptNames
 
 	// The name that the other scripts know as `name`: public function, class or variable of the top level. -1 if there is none.
 	int public_name(std::string_view name) const;
+
+	// A class of the script, or null.
+	const ScriptClass *class_of(int name) const;
+
+	// Whether the fields of a class are given by name when an object is created: neither the class nor those that it is
+	// based on have a method `init`. False if this is not known.
+	bool fields_by_name(int klass) const;
+
+	// The meaning of `name` in `Vowel(name = 1)`: a parameter of `init`, or a field if there is no `init`. -1 if there is none.
+	int named_argument(int klass, std::string_view name) const;
+
+	// Whether a parameter is one of a method `init`: it can be given by name when an object is created.
+	bool is_init_parameter(int name) const;
 
 	// The number of an External name, or -1.
 	int external(std::string_view name) const;

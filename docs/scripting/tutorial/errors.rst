@@ -107,6 +107,8 @@ To distinguish your own errors from the others, create a :doc:`class <classes>` 
         print("Label to correct: {e.message}")
     end
 
+If the class has fields of its own, give the text of the error and the fields by name, as in ``throw LabelError(message = "empty label", path = annot.path)`` for a class with a field ``path``.
+
 A ``try`` block can have several ``catch`` clauses. The first one that matches the type of the error is executed, and a ``catch`` without a type, at the end, handles all the others. An error that matches no clause continues to the enclosing ``try``, or stops the script. Note that the errors detected by Phonometrica are all of type ``Error``: only your own classes can be distinguished in this way.
 
 .. _debug-statements:

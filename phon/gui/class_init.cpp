@@ -32,6 +32,9 @@ struct Field
 	QString name;
 	QString type;
 	bool needs_value = false;
+	bool settable = false; // from outside of the class
+	QString default_value;
+	const OutlineItem *item = nullptr;
 };
 
 class Reader final
@@ -88,6 +91,39 @@ public:
 			if (m_scan.outline[size_t(i)].kind == OutlineKind::Class && m_scan.outline[size_t(i)].name == name)
 				return i;
 		return -1;
+	}
+
+	// The class that another one is based on (an item of the outline), or -1. `name` is its name, or empty.
+	int baseOf(int klass, QString *base_name) const
+	{
+		// `class A is B`, or `class A is M.B`.
+		const int is = next(tokenOf(m_scan.outline[size_t(klass)]));
+		if (word(is) != "is")
+			return -1;
+		int base = next(is);
+		*base_name = name(base);
+		while (word(next(base)) == ".")
+		{
+			base = next(next(base));
+			*base_name += QLatin1Char('.') + name(base);
+		}
+		return base_name->contains(QLatin1Char('.')) ? -1 : classNamed(word(base));
+	}
+
+	// The methods init of a class, declared or inherited.
+	QVector<const OutlineItem *> inits(int klass) const
+	{
+		QVector<const OutlineItem *> result;
+		std::set<int> seen;
+		while (klass >= 0 && seen.insert(klass).second)
+		{
+			for (const auto *m : members(klass, OutlineKind::Method))
+				if (m->name == "init")
+					result.append(m);
+			QString base_name;
+			klass = baseOf(klass, &base_name);
+		}
+		return result;
 	}
 
 	// The items of a class of some kind.
@@ -170,6 +206,15 @@ public:
 
 private:
 
+	bool hasSetter(const ScanBlock &accessors) const
+	{
+		for (int i = 0; i < count(); i++)
+			if (line(i) > accessors.line && line(i) < accessors.end_line && m_scan.tokens[size_t(i)].first && word(i) == "set"
+			    && blockAt(BlockKind::Accessor, line(i)))
+				return true;
+		return false;
+	}
+
 	QVector<Field> fields(int klass, QString *unknown_base, std::set<int> &seen) const
 	{
 		QVector<Field> result;
@@ -185,25 +230,13 @@ private:
 			result.append(f);
 		};
 
-		// `class A is B`, or `class A is M.B`.
-		const int is = next(tokenOf(m_scan.outline[size_t(klass)]));
-		if (word(is) == "is")
-		{
-			int base = next(is);
-			QString base_name = name(base);
-			while (word(next(base)) == ".")
-			{
-				base = next(next(base));
-				base_name += QLatin1Char('.') + name(base);
-			}
-			const int item = base_name.contains(QLatin1Char('.')) ? -1 : classNamed(word(base));
-			if (item >= 0)
-				result = fields(item, unknown_base, seen);
-			else if (base_name == QLatin1String("Error"))
-				add({ QStringLiteral("message"), QStringLiteral("String"), true }); // the text that is displayed
-			else if (base_name != QLatin1String("Object"))
-				*unknown_base = base_name;
-		}
+		QString base_name;
+		if (const int base = baseOf(klass, &base_name); base >= 0)
+			result = fields(base, unknown_base, seen);
+		else if (base_name == QLatin1String("Error"))
+			add({ QStringLiteral("message"), QStringLiteral("String"), true, true }); // the text that is displayed
+		else if (!base_name.isEmpty() && base_name != QLatin1String("Object"))
+			*unknown_base = base_name;
 
 		for (const auto *item : members(klass, OutlineKind::Field))
 		{
@@ -224,7 +257,26 @@ private:
 				}
 			}
 			const bool has_default = word(i) == "=" && line(i) <= lastLine(*item);
-			f.needs_value = !has_default && !item->is_local && !blockAt(BlockKind::Field, item->line);
+			const auto *accessors = blockAt(BlockKind::Field, item->line);
+			f.needs_value = !has_default && !item->is_local && !accessors;
+			f.settable = !item->is_local && (!accessors || hasSetter(*accessors));
+			f.item = item;
+			if (has_default)
+			{
+				const int first = next(i);
+				int last = first;
+				for (int k = first; k < count() && line(k) <= lastLine(*item); k = next(k))
+				{
+					if (accessors && line(k) > item->line)
+						break;
+					last = k;
+				}
+				if (last < count())
+				{
+					const auto &a = m_scan.tokens[size_t(first)], &b = m_scan.tokens[size_t(last)];
+					f.default_value = QString::fromUtf8(m_text.data() + a.pos, qsizetype(b.pos + b.length - a.pos)).simplified();
+				}
+			}
 			add(f);
 		}
 		return result;
@@ -257,6 +309,27 @@ QString parameters(const QVector<Field> &fields)
 }
 
 } // namespace
+
+QVector<const OutlineItem *> init_methods(const TokenScan &scan, std::string_view text, std::string_view class_name)
+{
+	const Reader reader(scan, text);
+	const int klass = reader.classNamed(class_name);
+	return klass < 0 ? QVector<const OutlineItem *>() : reader.inits(klass);
+}
+
+QVector<NamedField> fields_by_name(const TokenScan &scan, std::string_view text, std::string_view class_name)
+{
+	QVector<NamedField> result;
+	const Reader reader(scan, text);
+	const int klass = reader.classNamed(class_name);
+	if (klass < 0 || !reader.inits(klass).isEmpty())
+		return result;
+	QString unknown_base;
+	for (auto &f : reader.fields(klass, &unknown_base))
+		if (f.settable)
+			result.append({ f.name, f.type, f.default_value.isEmpty() ? QStringLiteral("null") : f.default_value, f.item });
+	return result;
+}
 
 QString class_init_template(const TokenScan &scan, std::string_view text, int line)
 {

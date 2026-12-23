@@ -192,6 +192,36 @@ function expect_not_in_file(tag as String, name as String, fragment as String)
     end
 end
 
+# The bounds of the coefficients of smooth terms against the stored results of Stan
+# (stan_store/), within the limits of check_export_bayes.R: 0.10 posterior SD of Stan, plus 4
+# Monte Carlo standard errors.
+function check_smooth_bounds(tag as String)
+    var csv = read_file(export_path(tag, "bayesian_estimates.csv"))
+    var entry = load_reference(resolve_sibling("stan_store/" & tag & "/m1.json"))
+    var n = 0
+    for reference in entry["parameters"] do
+        var name = reference["parameter"]
+        # "s(x).3": a coefficient; "sd(s(x))": the SD of a smooth.
+        if starts_with(name, "s(") then
+            var fields = split(csv, "\"{name}\",\"" & reference["stan"] & "\",")
+            if len(fields) != 2 then
+                record_fail(tag & ": " & name & " is not in bayesian_estimates.csv")
+            else
+                # mean, SD, median, lower, upper
+                var values = from_json("[" & split(fields[2], "\n")[1] & "]")
+                var stan = reference["summary"]
+                var mcse = reference["mcse"]
+                check(tag & " 2.5% " & name, values[4], stan["q2.5"], 0.0, 0.10 * stan["sd"] + 4 * mcse["q2.5"])
+                check(tag & " 97.5% " & name, values[5], stan["q97.5"], 0.0, 0.10 * stan["sd"] + 4 * mcse["q97.5"])
+                n = n + 1
+            end
+        end
+    end
+    if n == 0 then
+        record_fail(tag & ": no coefficient of a smooth compared")
+    end
+end
+
 start_section("EXPORT TO R")
 
 # ── Gaussian ─────────────────────────────────────────────────────────
@@ -858,6 +888,10 @@ export_bayes("bayes_gam_M_POIS", fit("y_count ~ vowel + s(duration, k=8) + s(spe
 export_bayes("bayes_gam_M_NB", fit("y_nb ~ vowel + s(duration, k=8)", gam, "negbin", Prior()), gam)
 export_bayes("bayes_gam_M_T", fit("y_gauss ~ vowel + s(duration, k=8)", gam, "student", Prior()), gam)
 export_bayes("bayes_gam_M_K", fit("Kyphosis ~ s(Age) + s(StartVert) + s(NumVert)", gam_k, "binomial", Prior()), gam_k)
+# The bounds of the coefficients of the smooths have the skewness of the posterior: with those
+# of the rescaled mixture that predict() uses, s(NumVert).9 was [1.48, 14.56] for [0.44, 17.57]
+# in Stan, with the same mean and SD.
+check_smooth_bounds("bayes_gam_M_K")
 # One penalty: sampled non-centered, with S and c in data.json.
 expect_in_file("bayes_gam_M_RE", "stan/m1/model.stan", "// Family: gaussian, identity link; smooth terms s(duration), s(speaker)")
 expect_in_file("bayes_gam_M_RE", "stan/m1/model.stan", "vector<lower=0>[1] tau_1;         // sd(s(duration))")

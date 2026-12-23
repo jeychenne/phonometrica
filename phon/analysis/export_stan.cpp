@@ -121,11 +121,12 @@
  * s(z) + ti(x, z), where the SDs of ti() reach 0, it left 29 of 8,000 transitions divergent with adapt_delta = 0.99,  *
  * against 2, and did not converge on te() by a factor. The parametric columns and the null spaces of the penalties    *
  * are orthogonalized together (thin QR), as the columns of a model without smooths. Stored summaries: beta, se for    *
- * all the coefficients (posterior means and SDs), with quantiles for the parametric ones; those of the smooths'       *
- * coefficients are taken from the stored mixture (posterior_distribution()). Random smooths (bs=fs) are refused:      *
- * they have several penalties on hundreds of coefficients, for which the Cholesky factor of a matrix of that size at  *
- * each step is not practical. Their penalties are diagonal, so a simpler form exists; it remains to be written and    *
- * checked.                                                                                                            *
+ * all the coefficients (posterior means and SDs), with quantiles for the parametric ones; the quantiles of the        *
+ * smooths' coefficients come from the weighted draws of the fit, as those of the parametric ones, or, for a Gaussian  *
+ * model (no draws), from the stored mixture (smooth_coef_summary() in emmeans.cpp). Random smooths (bs=fs) are        *
+ * refused: they have several penalties on hundreds of coefficients, for which the Cholesky factor of a matrix of that *
+ * size at each step is not practical. Their penalties are diagonal, so a simpler form exists; it remains to be        *
+ * written and checked.                                                                                                *
  *                                                                                                                     *
  * Labels, formulas and coefficient names appear in the Stan program inside comments only, on one line each.          *
  *                                                                                                                     *
@@ -1859,16 +1860,15 @@ StanModel make_stan_model(const Plan &plan, const std::string &id, const std::st
 		sm.estimates.push_back({s.names[(size_t) j], "beta[" + std::to_string(j + 1) + "]", m.posterior_mean[j],
 		                        m.posterior_sd[j], med, m.ci_lower[j], m.ci_upper[j]});
 	}
-	// The coefficients of the smooths: mean and SD as reported; the quantiles,
-	// which the fit does not store, from its posterior (the mixture over the
-	// hyperparameters), as for any linear function of the coefficients.
+	// The coefficients of the smooths: mean and SD as reported; the quantiles
+	// from the weighted draws of the fit, as for the parametric coefficients,
+	// or, for a Gaussian model (no draws), from its posterior (the mixture over
+	// the hyperparameters).
 	for (intptr_t j = s.p; j < s.P; j++)
 	{
-		std::vector<double> l((size_t) s.P, 0.0);
-		l[(size_t) j] = 1.0;
-		const PosteriorDistribution d = posterior_distribution(m, l.data(), s.P);
+		const CoefficientInterval c = smooth_coef_summary(m, j);
 		sm.estimates.push_back({s.names[(size_t) j], "beta[" + std::to_string(j + 1) + "]", m.beta[j], m.se[j],
-		                        d.quantile(0.5), d.quantile(0.025), d.quantile(0.975)});
+		                        c.median, c.lower, c.upper});
 	}
 	for (auto &e : sm.estimates)
 		if (!std::isfinite(e.mean) || !std::isfinite(e.sd) || !std::isfinite(e.lower) || !std::isfinite(e.upper))
@@ -2006,9 +2006,12 @@ StanModel make_stan_model(const Plan &plan, const std::string &id, const std::st
 			                   "smooths" + std::string(family_hyper(s.fam).empty() ? "" : " and the dispersion parameters") +
 			                   ", and, given these, over the coefficients by the Laplace approximation, corrected by "
 			                   "importance sampling. d and r combine the error of this approximation with Monte Carlo "
-			                   "error. The bounds of the coefficients of the smooths are those of the posterior that "
-			                   "predictions use, which has the corrected mean and SD but not all the skewness: with few "
-			                   "observations, they can differ from Stan's even if the means and the SDs agree.");
+			                   "error." +
+			                   // A fit without the quantiles of its weighted draws (smooth_coef_summary()).
+			                   std::string(!m.smooth_coef_median.empty() ? "" :
+			                   " The bounds of the coefficients of the smooths are those of the posterior that "
+			                   "predictions use, which does not have all the skewness: with few observations, they can "
+			                   "differ from Stan's even if the means and the SDs agree."));
 		if (hyper_missing)
 			sm.notes.push_back("Some summaries of the hyperparameters are missing from Phonometrica's fit: they are shown "
 			                   "as NA.");

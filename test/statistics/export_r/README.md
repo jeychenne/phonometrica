@@ -153,13 +153,12 @@ Cases that are there on purpose, because nothing else would catch them:
   engine, not of the export, by export, model, parameter and summary, each with a limit: the coefficient that
   replaces the 0.10 posterior SD of the rule for this check. A listed check that fails the rule within its limit
   is printed as "known engine gap" with its numbers, one that passes the rule as "no longer failing, remove it
-  from the list", and neither fails the run; one beyond its limit fails the run. The 65 entries (2026-12-23) fall
+  from the list", and neither fails the run; one beyond its limit fails the run. The 63 entries (2026-12-23) fall
   into three groups: the bias of the Laplace approximation in Student t models with random effects (ν and σ too
   high, the SD of a slope too low); random slopes on few groups or with several correlated effects (mostly bounds
-  of the SDs of random effects and of correlations); and four bounds in models with smooth terms: those of one
-  coefficient of a smooth of `bayes_gam_M_K` (83 binary observations), which come from the posterior that
-  `predict()` uses and do not have all the skewness of the exact one, and the upper bound of the SD of one smooth
-  of `bayes_gam_M_K` and of `bayes_gam_te_by`. No bound of a parametric coefficient is listed.
+  of the SDs of random effects and of correlations); and the upper bound of the SD of one smooth of
+  `bayes_gam_M_K` (83 binary observations) and of `bayes_gam_te_by`. No bound of a coefficient is listed, those
+  of the smooths included.
   `gaussian` is sampled with 4,000 iterations per chain instead of 2,000 (`ITERATIONS` in
   `check_export_bayes.R`): its fourth model mixes slowly, and at 2,000 iterations R-hat is 1.0114 for two
   correlations, above the limit of 1.01 (1.0050 at 4,000). `PHON_STAN_ITER`, if set, overrides this setting.

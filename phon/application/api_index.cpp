@@ -120,7 +120,7 @@ const Declaration type_declarations[] = {
 	{ "QueryMatch", "Match of a query, i.e. a row of a concordance with its events.", "scripting/api/concordance#get_match" },
 	{ "Regex", "Regular expression.", "scripting/api/regex" },
 	{ "Script", "Script of the project.", "scripting/api/document" },
-	{ "Set", "Collection of distinct values.", "scripting/tutorial/language#other-types" },
+	{ "Set", "Collection of distinct values.", "scripting/api/set" },
 	{ "Sound", "Sound file.", "scripting/api/sound" },
 	{ "SpectralMomentsQuery", "Query that measures the spectral moments.", "scripting/api/query" },
 	{ "Spectrum", "Spectrum of a part of a sound.", "scripting/api/sound#get_spectrum" },

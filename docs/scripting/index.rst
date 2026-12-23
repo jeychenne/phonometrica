@@ -167,7 +167,8 @@ The content of the list depends on the position of the cursor:
 - after a period, the fields of the object, or the names of the module;
 - after ``as`` and ``is``, the types and the classes;
 - after ``import``, the modules that can be imported;
-- between the parentheses of a function, its options, in addition to the other names.
+- between the parentheses of a function, its options, in addition to the other names;
+- between the parentheses of a class, the parameters of its method ``init``, or its fields if it has no such method.
 
 The type of an object is not always known before the script is executed; after a run, the types of the main variables are those of their values. If the list does not open after a period, press ``Ctrl+Space`` to display the fields of all types. You can also declare the type of a parameter, for example ``function describe(annot as Annotation)``.
 
@@ -182,7 +183,7 @@ The console provides the same list, which also contains the variables and functi
 Initialization of a class
 ~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The method ``init`` of a :doc:`class <tutorial/classes>` usually has one parameter for each field, and gives it to the field. The editor can write this method. Declare the fields first, with their types if you wish:
+A :doc:`class <tutorial/classes>` does not need a method ``init`` if you give the values of its fields by name, as in ``Vowel(label = "i", f1 = 280)``. To give them without their names, or to check them, define ``init``. This method usually has one parameter for each field, and gives it to the field. The editor can write it. Declare the fields first, with their types if you wish:
 
 .. code:: phon
 
@@ -345,6 +346,7 @@ Language
    api/regex
    api/list
    api/table
+   api/set
    api/json
    api/threads
 

@@ -1952,6 +1952,8 @@ void ScriptEditor::updateCallTip(bool show)
 	const int others = (int) entries.size() - MAX_SIGNATURES;
 	if (others > 0)
 		entries.resize(MAX_SIGNATURES);
+	// An argument that is given by name can be at any place.
+	const QString given = QString::fromStdString(script.argumentName(SendScintilla(SCI_GETCURRENTPOS)));
 	QStringList rows;
 	for (const auto &entry : entries)
 	{
@@ -1973,7 +1975,10 @@ void ScriptEditor::updateCallTip(bool show)
 					depth--;
 				else if (depth == 0 && (c == QLatin1Char(',') || c == QLatin1Char(')')))
 				{
-					if (arg == argument)
+					const QStringView part = QStringView(entry).mid(start, i - start).trimmed();
+					const bool option = part.contains(QLatin1String(" = ")); // which only has a name, not a place
+					const bool named = part.left(part.contains(QLatin1Char(' ')) ? part.indexOf(QLatin1Char(' ')) : part.size()) == given;
+					if (given.isEmpty() ? arg == argument && !option : named)
 					{
 						end = i;
 						break;
