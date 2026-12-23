@@ -145,7 +145,7 @@ int main()
 	// are normalised).
 	// (c) With T far from I, the density is the change of variables of the
 	// density on the centred coordinates θ_c (those of D_c = T D Tᵀ):
-	// p(θ) = p_c(θ_c(θ)) |det ∂θ_c/∂θ|, the Jacobian by central differences,
+	// p(θ) = p_c(θ_c(θ)) |det ∂θ_c/∂θ|, the Jacobian by extrapolated central differences,
 	// at random points (q = 2, T(0,1) = 5; q = 3, a dense unit triangular T).
 	// The mass is then that of p_c, which is (b). (A direct grid integral in θ
 	// does not converge for T far from I: the density has a ridge at
@@ -218,15 +218,24 @@ int main()
 						const Eigen::MatrixXd Dx = theta_to_D(x, q);
 						return D_to_theta(Eigen::MatrixXd(T * Dx * T.transpose()));
 					};
-					Eigen::MatrixXd J(d, d);
-					const double h = 1e-5;
-					for (intptr_t j = 0; j < d; j++)
-					{
-						Eigen::VectorXd tp = th, tm = th;
-						tp[j] += h;
-						tm[j] -= h;
-						J.col(j) = (theta_c(tp) - theta_c(tm)) / (2.0 * h);
-					}
+					// Central differences with the steps h and 2h, combined so that their errors in h² cancel
+					// (Richardson extrapolation). With a single step of 1e-5, rounding errors dominated where a
+					// centred correlation is close to ±1 (atanh is steep there): the worst error of the
+					// reference was 8e-7 for q = 3, against the limit of 1e-6 below, and 1.4e-6 on another
+					// processor. It is 1.4e-8 with this scheme.
+					auto jacobian = [&](double h) {
+						Eigen::MatrixXd Jh(d, d);
+						for (intptr_t j = 0; j < d; j++)
+						{
+							Eigen::VectorXd tp = th, tm = th;
+							tp[j] += h;
+							tm[j] -= h;
+							Jh.col(j) = (theta_c(tp) - theta_c(tm)) / (2.0 * h);
+						}
+						return Jh;
+					};
+					const double h = 1e-3;
+					const Eigen::MatrixXd J = (4.0 * jacobian(h) - jacobian(2.0 * h)) / 3.0;
 					const Eigen::MatrixXd Dc = T * D * T.transpose();
 					const double want = random_term_log_prior(Dc, r, 0, (size_t) q, nullptr) + std::log(std::abs(J.determinant()));
 					const double got = random_term_log_prior(D, r, 0, (size_t) q, &T);
