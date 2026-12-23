@@ -1,0 +1,41 @@
+cff-version: 1.2.0
+message: "If you use Phonometrica in your research, please cite the publication below."
+title: Phonometrica
+abstract: An open platform for annotating and analyzing speech corpora.
+type: software
+authors:
+  - family-names: Eychenne
+    given-names: Julien
+  - family-names: Courdès-Murphy
+    given-names: Léa
+license: GPL-3.0-or-later
+repository-code: "https://github.com/jeychenne/phonometrica"
+url: "https://www.phonometrica-ling.org"
+keywords:
+  - speech corpora
+  - phonetics
+  - phonology
+  - annotation
+  - acoustic analysis
+# The publication is a chapter in an edited book. The format has no type for chapters: conference-paper is the one
+# that keeps the book title and the editors in the BibTeX entry that GitHub produces.
+preferred-citation:
+  type: conference-paper
+  title: "Annotation et analyse de données sociophonologiques sur grands corpus : présentation de la plateforme Phonometrica"
+  authors:
+    - family-names: Eychenne
+      given-names: Julien
+    - family-names: Courdès-Murphy
+      given-names: Léa
+  collection-title: "(Re)donner la parole aux corpus montréalais : Regards rétrospectifs et prospectifs"
+  editors:
+    - family-names: Remysen
+      given-names: Wim
+    - family-names: Blondeau
+      given-names: Hélène
+  publisher:
+    name: Presses Universitaires de Montréal
+    city: Montreal
+  year: 2025
+  start: 255
+  end: 270

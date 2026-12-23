@@ -1,0 +1,20 @@
+name: Feature request
+description: A new feature or an improvement
+labels: [enhancement]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: Need
+      description: The task you are trying to carry out, and the current obstacle.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+  - type: textarea
+    id: references
+    attributes:
+      label: Other software and references
+      description: Programs that already offer this, or publications that describe the method.
