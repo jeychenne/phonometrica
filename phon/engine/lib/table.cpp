@@ -62,6 +62,11 @@ void register_table_lib()
 		std::copy_if(a.begin(), a.end(), std::inserter(out, out.end()), [&b](const Value &item) { return !b.contains(item); });
 		return out;
 	});
+
+	// Not a version of contains(), since a set can be an item of another set.
+	register_function("is_subset", [](const Set &a, const Set &b) {
+		return a.size() <= b.size() && std::all_of(a.begin(), a.end(), [&b](const Value &item) { return b.contains(item); });
+	});
 }
 
 } // namespace phonometrica

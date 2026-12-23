@@ -192,6 +192,7 @@ static const struct { const char *name, *type, *page; } api_manual_pages[] = {
 	{ "len", "Set", "scripting/api/set#len" },
 	{ "is_empty", "Set", "scripting/api/set#is_empty" },
 	{ "contains", "Set", "scripting/api/set#contains" },
+	{ "is_subset", "Set", "scripting/api/set#is_subset" },
 	{ "insert", "Set", "scripting/api/set#insert" },
 	{ "remove", "Set", "scripting/api/set#remove" },
 	{ "clear", "Set", "scripting/api/set#clear" },

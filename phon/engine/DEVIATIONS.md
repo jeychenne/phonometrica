@@ -2838,7 +2838,7 @@ internally, wins). Three app-parity changes so the app's call sites compile unch
 5. **`global` inside a function** is a compile error (it silently declared a local); **`M.x = v`** on an imported
    module gives a clear error instead of *undeclared name 'M'*.
 6. **Sets** get `Set()`, `Set(list)`, `contains`, `insert`, `remove`, `is_empty` and `clear` (`ArgTraits<Set>`).
-   `unite`, `intersect` and `subtract` on two sets, which return a set, were added on 2026-12-23.
+   `unite`, `intersect` and `subtract` on two sets, which return a set, and `is_subset` were added on 2026-12-23.
 7. **`PHON_MODULE_PATH`** is split on `;` on Windows, where `:` would cut `C:\…`.
 8. **Typed options are checked.** An option's type was ignored (options do not dispatch), so
    `f(x, unit = 3)` with `unit as String = "ms"` ran. The option prologue now emits `CHKOPT` after

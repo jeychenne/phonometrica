@@ -353,6 +353,9 @@ static std::vector<std::pair<const char*, std::vector<const char *>>> function_d
 		"subtract(set1 as Set, set2 as Set)\nReturns a new set which contains the items that are in `set1` but not in `set2`.",
 		"subtract(table1 as DataTable, table2 as DataTable [, options as Table])\nReturns a new table with the rows of table1 that are not in table2."
 	}},
+	{ "is_subset",  {
+		"is_subset(set1 as Set, set2 as Set)\nReturns `true` if all the items of `set1` are in `set2`."
+	}},
 
 	// ── Table functions ─────────────────────────────────────────
 	{ "keys",  {

@@ -216,6 +216,28 @@ catch
     mixed_refused = true
 end
 assert(mixed_refused, "a set and a list cannot be combined")
+# Large sets of texts: 1-1000 and 501-1500.
+var low = Set()
+var up = Set()
+for i = 1 to 1000 do
+    insert(low, "item {i}")
+    insert(up, "item {i + 500}")
+end
+assert(len(unite(low, up)) == 1500 and len(intersect(low, up)) == 500 and len(subtract(low, up)) == 500, "large sets")
+assert(unite(subtract(low, up), intersect(low, up)) == low, "the difference and the intersection make up the first set")
+assert(is_subset({"i"}, front) and not is_subset(front, {"i"}), "is_subset")
+assert(not is_subset(high, front), "sets that overlap")
+assert(not is_subset({"i", "u"}, {"e", "a"}), "different sets of the same size")
+assert(is_subset(front, front) and is_subset(front, {"a", "e", "i"}), "a set is a subset of itself")
+assert(is_subset(Set(), front) and is_subset(Set(), Set()) and not is_subset(front, Set()), "is_subset with an empty set")
+assert(is_subset({2.0}, {1, 2}), "is_subset: 2 and 2.0 are the same item")
+assert(is_subset(intersect(low, up), low) and is_subset(low, unite(low, up)) and not is_subset(low, up), "is_subset on large sets")
+# A set can be an item of another one, which is different from a subset.
+var inner = {"i"}
+assert(contains({inner}, inner) and not is_subset(inner, {inner}), "an item that is a set is not a subset")
+# A list is recognized if it is the same one, not if it has the same content, as with contains().
+var pair = [1, 2]
+assert(len(intersect({pair}, {pair})) == 1 and is_empty(intersect({pair}, {[1, 2]})), "lists in sets")
 
 # --- array: constructors, reductions, elementwise math ----------------------------
 var z = zeros(3)

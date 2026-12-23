@@ -83,6 +83,19 @@ Returns ``true`` if the set is empty.
 
 Returns ``true`` if the set contains ``item``.
 
+------------
+
+.. function:: is_subset(set1 as Set, set2 as Set)
+
+Returns ``true`` if all the items of ``set1`` are in ``set2``. This is also the case if the two sets are equal, or if ``set1`` is empty.
+
+.. code:: phon
+
+    print(is_subset({"i", "u"}, {"i", "a", "u"}))        # true
+    print(is_subset({"i", "y"}, {"i", "a", "u"}))        # false
+
+Do not use :func:`contains` for this purpose: since a set can be an item of another set, ``contains(set2, set1)`` checks whether ``set1`` itself is one of the items of ``set2``.
+
 
 Modification
 ------------
