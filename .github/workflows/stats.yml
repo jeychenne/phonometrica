@@ -25,6 +25,7 @@ on:
       - 'CMakeLists.txt'
       - 'CMakePresets.json'
       - '.github/workflows/stats.yml'
+      - '.github/scripts/**'
   pull_request:
     paths: *paths
   workflow_dispatch:
@@ -119,6 +120,7 @@ jobs:
           ctest --test-dir build/stats --output-on-failure --no-tests=error \
             -E '^stats_(lm|mixed)_timing$' 2>&1 | tee logs/ctest.log || status=$?
           echo "- ctest: $(grep 'tests passed' logs/ctest.log || echo 'no result')" >> "$GITHUB_STEP_SUMMARY"
+          [ "$status" -eq 0 ] || .github/scripts/annotate-failures.sh ctest logs/ctest.log
           exit "$status"
 
       - name: Keep the logs
@@ -173,8 +175,10 @@ jobs:
           bin/phon_stats -I test/statistics/lib "$SCRIPT" 2>&1 | tee "$log" || status=$?
           results="$(grep 'Results:' "$log" | tail -n 1 || true)"
           echo "- $SUITE: ${results:-no result line} (exit status $status)" >> "$GITHUB_STEP_SUMMARY"
-          [ "$status" -eq 0 ]
-          grep -qE 'Results: [1-9][0-9]* passed, 0 failed' <<< "$results"
+          if [ "$status" -ne 0 ] || ! grep -qE 'Results: [1-9][0-9]* passed, 0 failed' <<< "$results"; then
+            .github/scripts/annotate-failures.sh suite "$log"
+            exit 1
+          fi
 
       - name: Keep the logs
         if: ${{ !cancelled() }}
@@ -222,6 +226,7 @@ jobs:
           test/statistics/export_r/run_export_r.sh "$PWD/bin/phon_stats" 2>&1 | tee logs/export-r.log || status=$?
           results="$(grep 'exports agree with R' logs/export-r.log || true)"
           echo "- ${results:-Export to R: no result line} (exit status $status)" >> "$GITHUB_STEP_SUMMARY"
+          [ "$status" -eq 0 ] || .github/scripts/annotate-failures.sh lines logs/export-r.log 'FAIL|disagree|[Ee]rror'
           exit "$status"
 
       - name: Keep the logs

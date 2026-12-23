@@ -16,6 +16,7 @@ on:
       - 'tools/check_docs.py'
       - 'tools/generate_api_manual.py'
       - '.github/workflows/docs.yml'
+      - '.github/scripts/**'
   pull_request:
     paths: *paths
   workflow_dispatch:
@@ -56,7 +57,10 @@ jobs:
         working-directory: docs
         run: |
           mkdir -p ../logs
-          /usr/bin/sphinx-build -W --keep-going -q -b html -d _build/doctrees . _build/html 2>&1 | tee ../logs/sphinx.log
+          status=0
+          /usr/bin/sphinx-build -W --keep-going -q -b html -d _build/doctrees . _build/html 2>&1 | tee ../logs/sphinx.log || status=$?
+          [ "$status" -eq 0 ] || ../.github/scripts/annotate-failures.sh lines ../logs/sphinx.log 'WARNING|ERROR'
+          exit "$status"
 
       - name: Check the manual against the application
         if: ${{ !cancelled() }}
