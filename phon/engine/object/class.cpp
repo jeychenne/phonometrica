@@ -45,10 +45,12 @@ struct Registry
 	}
 };
 
+// Never destroyed: global objects of the host that hold engine values (such as the lists of sound formats) are destroyed
+// after the registry would be, and the release of their values needs the classes.
 Registry &reg()
 {
-	static Registry r;
-	return r;
+	static Registry *r = new Registry;
+	return *r;
 }
 
 void link_child(Class *base, Class *c)
