@@ -310,6 +310,15 @@ int main(int argc, char **argv)
 			check(Theme::isDark(), "the dark theme is on");
 			check(dark == light, "the dark theme does not change a saved table");
 			check(dark_plot == light_plot, "the dark theme does not change a saved plot");
+
+			// The same with an accent colour other than the default, which is the system's on macOS.
+			const QString accent = Theme::instance().accentSetting();
+			Theme::instance().setAccent(accent == "violet" ? "teal" : "violet");
+			const QImage dark_accent = figureImage(shown->figure());
+			Theme::instance().setMode(ThemeMode::Light);
+			check(figureImage(shown->figure()) == dark_accent, "nor with another accent colour");
+			Theme::instance().setAccent(accent);
+			Theme::instance().setMode(ThemeMode::Dark);
 		}
 
 		int reports = 0;

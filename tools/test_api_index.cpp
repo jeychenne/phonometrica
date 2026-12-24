@@ -36,6 +36,7 @@
 #include <phon/definitions.hpp>
 #include <phon/gui/main_window.hpp>
 #include <phon/gui/theme/theme.hpp>
+#include <phon/utils/file_system.hpp>
 
 using namespace phonometrica;
 
@@ -80,6 +81,8 @@ int main(int argc, char **argv)
 	Project::initialize(rt);
 	Settings::initialize(&rt, String(argv[0]));
 	Settings::read();
+	// The folder that contains the settings folder does not exist in the new home (Library/Application Support on macOS).
+	QDir().mkpath(QString::fromUtf8(filesystem::application_directory().data()));
 	run_script(rt, initialize);
 	run_script(rt, signal);
 	Theme::instance().initialize(app);

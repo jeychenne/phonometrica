@@ -93,6 +93,15 @@ static void wait_ms(int ms)
 		QApplication::processEvents(QEventLoop::AllEvents, 20);
 }
 
+// Wait until `done` returns true, 5 s at most.
+static void wait_until(const std::function<bool()> &done)
+{
+	QElapsedTimer t;
+	t.start();
+	while (!done() && t.elapsed() < 5000)
+		QApplication::processEvents(QEventLoop::AllEvents, 20);
+}
+
 static void press(QWidget *w, int key, const QString &text = QString(), Qt::KeyboardModifiers mods = Qt::NoModifier)
 {
 	QKeyEvent event(QEvent::KeyPress, key, mods, text);
@@ -1486,6 +1495,9 @@ static void test_debugger(ScriptView *view, ScriptEditor &e, Runtime &rt)
 
 static void test_external_changes(Runtime &rt)
 {
+	// Long enough for a change to be noticed, to check that nothing happens: on macOS, Qt reports the changes every 500 ms,
+	// and the view then waits for 200 ms.
+	const int noticed = 1000;
 	QTemporaryDir dir;
 	const QString path = dir.filePath("external.phon");
 	write_file(path, "var a = 1\nvar b = 2\nvar c = 3\n");
@@ -1497,7 +1509,7 @@ static void test_external_changes(Runtime &rt)
 	wait_ms(400);
 	e.setCursorPosition(2, 4);
 	write_file(path, "var a = 1\nvar inserted = 0\nvar b = 2\nvar c = 3\n");
-	wait_ms(500);
+	wait_until([&]() { return view.text().contains("inserted"); });
 	int line, index;
 	e.getCursorPosition(&line, &index);
 	check(view.text().contains("inserted") && !view.isModified() && line == 3 && index == 4, "external: new version loaded, the caret stays on its line");
@@ -1505,17 +1517,17 @@ static void test_external_changes(Runtime &rt)
 	check(!view.text().contains("inserted") && view.isModified(), "external: undo");
 	e.redo();
 	view.save();
-	wait_ms(500);
+	wait_ms(noticed);
 	check(!view.isModified(), "external: its own file is not a change");
 
 	// The file is replaced, as many editors do.
 	write_file(path + ".new", QByteArray("var é = 1\n"));
 	QFile::remove(path);
 	QFile::rename(path + ".new", path);
-	wait_ms(500);
+	wait_until([&]() { return view.text() == QString::fromUtf8("var é = 1\n"); });
 	check_text(view.text(), QString::fromUtf8("var é = 1\n"), "external: file replaced");
 	write_file(path, QByteArray("var è = 1\n"));
-	wait_ms(500);
+	wait_until([&]() { return view.text() == QString::fromUtf8("var è = 1\n"); });
 	check_text(view.text(), QString::fromUtf8("var è = 1\n"), "external: it is still watched, characters are not cut");
 
 	// With changes that are not saved.
@@ -1523,29 +1535,29 @@ static void test_external_changes(Runtime &rt)
 	QString seen;
 	answer({}, "Keep my changes", &seen);
 	write_file(path, "var theirs = 1\n");
-	wait_ms(700);
+	wait_until([&]() { return !seen.isEmpty() && !QApplication::activeModalWidget(); });
 	if (!seen.contains("external"))
 		std::printf("%s\n", qPrintable(seen));
 	check(seen.contains("\"external") && view.text().contains("# mine") && view.isModified(), "external: changes kept");
 	view.hide();
 	view.show();
-	wait_ms(500);
+	wait_ms(noticed);
 	check(!QApplication::activeModalWidget() && view.text().contains("# mine"), "external: the question is only asked once");
 	answer({}, "Load");
 	write_file(path, "var theirs = 2\n");
-	wait_ms(700);
+	wait_until([&]() { return view.text() == "var theirs = 2\n" && !view.isModified(); });
 	check(view.text() == "var theirs = 2\n" && !view.isModified(), "external: new version loaded");
 	view.hide();
 	e.append("# mine again\n");
 	write_file(path, "var theirs = 3\n");
-	wait_ms(500);
+	wait_ms(noticed);
 	check(view.text().contains("# mine again"), "external: nothing is asked while the script is not visible");
 	answer({}, "Load");
 	view.show();
-	wait_ms(700);
+	wait_until([&]() { return view.text() == "var theirs = 3\n"; });
 	check_text(view.text(), "var theirs = 3\n", "external: but when it is shown");
 	QFile::remove(path);
-	wait_ms(500);
+	wait_ms(noticed);
 	check_text(view.text(), "var theirs = 3\n", "external: file removed");
 }
 

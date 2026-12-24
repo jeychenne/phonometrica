@@ -18,13 +18,14 @@
  * Purpose: test of ModelDownloadDialog (phon/gui/model_download.cpp) against a small HTTP server running in the same  *
  * process: complete download, cancel and resume, retry after a dropped connection, a server that ignores range        *
  * requests, wrong checksum, wrong size and a missing file. Runs offscreen; the data and settings folders point to a   *
- * temporary directory.                                                                                                *
+ * temporary directory. The test stops if the models folder is not there, rather than write to the user's.             *
  *                                                                                                                     *
  * Usage: QT_QPA_PLATFORM=offscreen test_model_download                                                                *
  *                                                                                                                     *
  ***********************************************************************************************************************/
 
 #include <cstdio>
+#include <filesystem>
 #include <functional>
 #include <QApplication>
 #include <QCryptographicHash>
@@ -58,6 +59,7 @@ public:
 
 	QByteArray data;
 	QStringList ranges;   // Range header of each request ("" if none)
+	QString lastRange() const { return ranges.isEmpty() ? QString() : ranges.last(); }
 	int requests = 0;
 	bool flaky_dropped = false;
 
@@ -208,11 +210,22 @@ static QByteArray fileContents(const QString &path)
 	return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
 }
 
+// The path without symbolic links, whether it exists or not (macOS gives /tmp for /private/tmp).
+static QString canonical(const QString &path)
+{
+	return QString::fromStdU16String(std::filesystem::weakly_canonical(path.toStdU16String()).generic_u16string());
+}
+
 int main(int argc, char *argv[])
 {
 	QTemporaryDir tmp;
 	qputenv("XDG_DATA_HOME", QDir(tmp.path()).filePath("data").toUtf8());
 	qputenv("XDG_CONFIG_HOME", QDir(tmp.path()).filePath("config").toUtf8());
+#ifdef Q_OS_MACOS
+	// macOS ignores these variables, and HOME as well: only this one moves the user's Library folder. The test mode of
+	// QStandardPaths would not do: it has no effect if HOME is not the user's real home folder.
+	qputenv("CFFIXED_USER_HOME", tmp.path().toUtf8());
+#endif
 	QApplication app(argc, argv);
 
 	QByteArray data(16 << 20, Qt::Uninitialized);
@@ -239,7 +252,13 @@ int main(int argc, char *argv[])
 		return m;
 	};
 	auto dir = ModelDownloadDialog::modelDirectory();
-	check(dir.startsWith(tmp.path()), "models folder is under the data folder");
+	const bool isolated = canonical(dir).startsWith(canonical(tmp.path()) + '/');
+	check(isolated, "models folder is under the data folder");
+	if (!isolated)
+	{
+		std::printf("Stopped: the test would write to %s\n", qPrintable(dir));
+		return 1;
+	}
 
 	// 1. Complete download.
 	{
@@ -270,7 +289,7 @@ int main(int argc, char *argv[])
 		check(path.isEmpty(), "cancel returns no path");
 		check(kept > 0 && kept < data.size(), "cancel keeps the partial file");
 		path = ModelDownloadDialog::download(nullptr, m);
-		check(server.ranges.last().startsWith("bytes=") && server.ranges.last().mid(6).split('-').value(0).toLongLong() > 0,
+		check(server.lastRange().startsWith("bytes=") && server.lastRange().mid(6).split('-').value(0).toLongLong() > 0,
 		      "the next download resumes with a range request");
 		check(!path.isEmpty() && fileContents(path) == data, "resumed download is complete and intact");
 	}
@@ -282,7 +301,7 @@ int main(int argc, char *argv[])
 		onFailure(&message, [](ModelDownloadDialog *d) { button(d, QObject::tr("Retry"))->click(); });
 		auto path = ModelDownloadDialog::download(nullptr, m);
 		check(message.contains("Retry resumes"), qPrintable("dropped connection reported: " + message));
-		check(server.ranges.last() == "bytes=1048576-", qPrintable("Retry resumes after 1 MB: " + server.ranges.last()));
+		check(server.lastRange() == "bytes=1048576-", qPrintable("Retry resumes after 1 MB: " + server.lastRange()));
 		check(!path.isEmpty() && fileContents(path) == data, "download completed after Retry");
 	}
 
