@@ -1026,7 +1026,7 @@ if(WITH_APPLICATION)
     # defaults from used to be missing (see test/sound/test_script_mode.phon). HOME is an empty folder, so that the
     # defaults are used and the user's profile is not touched.
     if(WITH_GUI)
-        add_test(NAME script_mode COMMAND phonometrica -r test/sound/test_script_mode.phon
+        add_test(NAME script_mode COMMAND ${PROJECT_NAME} -r test/sound/test_script_mode.phon
                  WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
         file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/script_mode_home)
         set_tests_properties(script_mode PROPERTIES
@@ -1037,10 +1037,10 @@ if(WITH_APPLICATION)
     # The arguments of a script run from the command line and exit() (see test/sound/test_script_arguments.phon): the
     # script ends with the code it gives to exit(), which a try block does not catch.
     if(WITH_GUI)
-        add_test(NAME script_arguments COMMAND phonometrica -r test/sound/test_script_arguments.phon alpha "two words" 0
+        add_test(NAME script_arguments COMMAND ${PROJECT_NAME} -r test/sound/test_script_arguments.phon alpha "two words" 0
                  WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
         add_test(NAME script_exit_code
-                 COMMAND ${CMAKE_COMMAND} -DPROGRAM=$<TARGET_FILE:phonometrica> -DSCRIPT=test/sound/test_script_arguments.phon
+                 COMMAND ${CMAKE_COMMAND} -DPROGRAM=$<TARGET_FILE:${PROJECT_NAME}> -DSCRIPT=test/sound/test_script_arguments.phon
                          -DEXPECTED=3 -P ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_exit_code.cmake
                  WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
         set_tests_properties(script_arguments script_exit_code PROPERTIES
@@ -1050,7 +1050,7 @@ if(WITH_APPLICATION)
 
     # merge_layers() on interval and instant layers (see test/sound/test_merge_layers.phon).
     if(WITH_GUI)
-        add_test(NAME merge_layers COMMAND phonometrica -r test/sound/test_merge_layers.phon
+        add_test(NAME merge_layers COMMAND ${PROJECT_NAME} -r test/sound/test_merge_layers.phon
                  WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
         set_tests_properties(merge_layers PROPERTIES
                              ENVIRONMENT "HOME=${CMAKE_BINARY_DIR}/script_mode_home;XDG_CONFIG_HOME=${CMAKE_BINARY_DIR}/script_mode_home/.config"
@@ -1059,7 +1059,7 @@ if(WITH_APPLICATION)
 
     # compare_layers() on one and on several annotations (see test/sound/test_compare_layers.phon).
     if(WITH_GUI)
-        add_test(NAME compare_layers COMMAND phonometrica -r test/sound/test_compare_layers.phon
+        add_test(NAME compare_layers COMMAND ${PROJECT_NAME} -r test/sound/test_compare_layers.phon
                  WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
         set_tests_properties(compare_layers PROPERTIES
                              ENVIRONMENT "HOME=${CMAKE_BINARY_DIR}/script_mode_home;XDG_CONFIG_HOME=${CMAKE_BINARY_DIR}/script_mode_home/.config"
@@ -1068,7 +1068,7 @@ if(WITH_APPLICATION)
 
     # Queries in scripts: Query(), create_query(), run(), save() (see test/sound/test_queries.phon).
     if(WITH_GUI)
-        add_test(NAME queries COMMAND phonometrica -r test/sound/test_queries.phon
+        add_test(NAME queries COMMAND ${PROJECT_NAME} -r test/sound/test_queries.phon
                  WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
         set_tests_properties(queries PROPERTIES
                              ENVIRONMENT "HOME=${CMAKE_BINARY_DIR}/script_mode_home;XDG_CONFIG_HOME=${CMAKE_BINARY_DIR}/script_mode_home/.config"
@@ -1077,7 +1077,7 @@ if(WITH_APPLICATION)
 
     # Events and matches as objects, add_columns() with a function (see test/sound/test_events.phon).
     if(WITH_GUI)
-        add_test(NAME events COMMAND phonometrica -r test/sound/test_events.phon
+        add_test(NAME events COMMAND ${PROJECT_NAME} -r test/sound/test_events.phon
                  WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
         set_tests_properties(events PROPERTIES
                              ENVIRONMENT "HOME=${CMAKE_BINARY_DIR}/script_mode_home;XDG_CONFIG_HOME=${CMAKE_BINARY_DIR}/script_mode_home/.config"
@@ -1086,7 +1086,7 @@ if(WITH_APPLICATION)
 
     # Rows kept and columns added in the long layout of a concordance (see test/sound/test_long_concordances.phon).
     if(WITH_GUI)
-        add_test(NAME long_concordances COMMAND phonometrica -r test/sound/test_long_concordances.phon
+        add_test(NAME long_concordances COMMAND ${PROJECT_NAME} -r test/sound/test_long_concordances.phon
                  WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
         set_tests_properties(long_concordances PROPERTIES
                              ENVIRONMENT "HOME=${CMAKE_BINARY_DIR}/script_mode_home;XDG_CONFIG_HOME=${CMAKE_BINARY_DIR}/script_mode_home/.config"
@@ -1095,7 +1095,7 @@ if(WITH_APPLICATION)
 
     # Table operations of the dataset view (see test/sound/test_tables.phon).
     if(WITH_GUI)
-        add_test(NAME tables COMMAND phonometrica -r test/sound/test_tables.phon
+        add_test(NAME tables COMMAND ${PROJECT_NAME} -r test/sound/test_tables.phon
                  WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
         set_tests_properties(tables PROPERTIES
                              ENVIRONMENT "HOME=${CMAKE_BINARY_DIR}/script_mode_home;XDG_CONFIG_HOME=${CMAKE_BINARY_DIR}/script_mode_home/.config"
@@ -1104,7 +1104,7 @@ if(WITH_APPLICATION)
 
     # Anchor and event editing in scripts (see test/sound/test_anchors.phon).
     if(WITH_GUI)
-        add_test(NAME anchors COMMAND phonometrica -r test/sound/test_anchors.phon
+        add_test(NAME anchors COMMAND ${PROJECT_NAME} -r test/sound/test_anchors.phon
                  WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
         set_tests_properties(anchors PROPERTIES
                              ENVIRONMENT "HOME=${CMAKE_BINARY_DIR}/script_mode_home;XDG_CONFIG_HOME=${CMAKE_BINARY_DIR}/script_mode_home/.config"
@@ -1113,7 +1113,7 @@ if(WITH_APPLICATION)
 
     # fit() options: prior, max_iter, reference levels of Bayesian fits (see test/sound/test_fit_options.phon).
     if(WITH_GUI)
-        add_test(NAME fit_options COMMAND phonometrica -r test/sound/test_fit_options.phon
+        add_test(NAME fit_options COMMAND ${PROJECT_NAME} -r test/sound/test_fit_options.phon
                  WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
         set_tests_properties(fit_options PROPERTIES
                              ENVIRONMENT "HOME=${CMAKE_BINARY_DIR}/script_mode_home;XDG_CONFIG_HOME=${CMAKE_BINARY_DIR}/script_mode_home/.config"
@@ -1122,7 +1122,7 @@ if(WITH_APPLICATION)
 
     # emmeans, emtrends, compare and dharma return their results (see test/sound/test_results.phon).
     if(WITH_GUI)
-        add_test(NAME results COMMAND phonometrica -r test/sound/test_results.phon
+        add_test(NAME results COMMAND ${PROJECT_NAME} -r test/sound/test_results.phon
                  WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
         set_tests_properties(results PROPERTIES
                              ENVIRONMENT "HOME=${CMAKE_BINARY_DIR}/script_mode_home;XDG_CONFIG_HOME=${CMAKE_BINARY_DIR}/script_mode_home/.config"
@@ -1131,7 +1131,7 @@ if(WITH_APPLICATION)
 
     # find_silences() and transcribe() without models (see test/sound/test_speech.phon).
     if(WITH_GUI)
-        add_test(NAME speech COMMAND phonometrica -r test/sound/test_speech.phon
+        add_test(NAME speech COMMAND ${PROJECT_NAME} -r test/sound/test_speech.phon
                  WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
         set_tests_properties(speech PROPERTIES
                              ENVIRONMENT "HOME=${CMAKE_BINARY_DIR}/script_mode_home;XDG_CONFIG_HOME=${CMAKE_BINARY_DIR}/script_mode_home/.config"
@@ -1140,7 +1140,7 @@ if(WITH_APPLICATION)
 
     # transform(): columns computed from a formula over several columns (see test/sound/test_transform.phon).
     if(WITH_GUI)
-        add_test(NAME transform COMMAND phonometrica -r test/sound/test_transform.phon
+        add_test(NAME transform COMMAND ${PROJECT_NAME} -r test/sound/test_transform.phon
                  WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
         set_tests_properties(transform PROPERTIES
                              ENVIRONMENT "HOME=${CMAKE_BINARY_DIR}/script_mode_home;XDG_CONFIG_HOME=${CMAKE_BINARY_DIR}/script_mode_home/.config"
@@ -1150,7 +1150,7 @@ if(WITH_APPLICATION)
     # Signal processing functions of scripts: fft(), get_lpc_coefficients(), write_sound()... (see
     # test/sound/test_signal.phon).
     if(WITH_GUI)
-        add_test(NAME signal COMMAND phonometrica -r test/sound/test_signal.phon
+        add_test(NAME signal COMMAND ${PROJECT_NAME} -r test/sound/test_signal.phon
                  WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
         set_tests_properties(signal PROPERTIES
                              ENVIRONMENT "HOME=${CMAKE_BINARY_DIR}/script_mode_home;XDG_CONFIG_HOME=${CMAKE_BINARY_DIR}/script_mode_home/.config"
