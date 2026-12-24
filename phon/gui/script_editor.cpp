@@ -300,7 +300,8 @@ void ScriptEditor::applyTheme()
 	SendScintilla(SCI_STYLESETBACK, (unsigned long) STYLE_FOLDDISPLAYTEXT, surface);
 	{
 		QFont font = codeFont();
-		SendScintilla(SCI_STYLESETFONT, (unsigned long) STYLE_FOLDDISPLAYTEXT, font.family().toUtf8().constData());
+		// With a text, the first argument must be an uintptr_t: on Windows, an unsigned long is shorter and the call is ambiguous.
+		SendScintilla(SCI_STYLESETFONT, (uintptr_t) STYLE_FOLDDISPLAYTEXT, font.family().toUtf8().constData());
 		SendScintilla(SCI_STYLESETSIZEFRACTIONAL, (unsigned long) STYLE_FOLDDISPLAYTEXT, (long) (font.pointSizeF() * 100));
 	}
 
@@ -626,7 +627,7 @@ bool ScriptEditor::correct(const ScriptProblem &problem, const ScriptCorrection 
 	ensureLineVisible(problem.line);
 	SendScintilla(SCI_SETTARGETSTART, (unsigned long) from);
 	SendScintilla(SCI_SETTARGETEND, (unsigned long) (from + (correction.insert ? 0 : name.size())));
-	SendScintilla(SCI_REPLACETARGET, (unsigned long) replacement.size(), replacement.constData());
+	SendScintilla(SCI_REPLACETARGET, (uintptr_t) replacement.size(), replacement.constData());
 	SendScintilla(SCI_GOTOPOS, (unsigned long) (from + replacement.size() + (correction.insert ? name.size() : 0)));
 	setFocus();
 	// Show the effect at once.
@@ -1039,7 +1040,7 @@ void ScriptEditor::setFolded(int line, bool folded)
 			SendScintilla(SCI_GOTOPOS, (unsigned long) SendScintilla(SCI_GETLINEENDPOSITION, (unsigned long) line));
 		int count = last - line;
 		QByteArray label = (count == 1 ? tr("\u2026 1 line") : tr("\u2026 %1 lines").arg(count)).toUtf8();
-		SendScintilla(SCI_TOGGLEFOLDSHOWTEXT, (unsigned long) line, label.constData());
+		SendScintilla(SCI_TOGGLEFOLDSHOWTEXT, (uintptr_t) line, label.constData());
 	}
 	else
 	{
@@ -1167,7 +1168,7 @@ void ScriptEditor::setIndentation(int line, const QString &space)
 	SendScintilla(SCI_SETTARGETSTART, (unsigned long) start);
 	SendScintilla(SCI_SETTARGETEND, (unsigned long) (start + current.size()));
 	QByteArray bytes = space.toLatin1();
-	SendScintilla(SCI_REPLACETARGET, (unsigned long) bytes.size(), bytes.constData());
+	SendScintilla(SCI_REPLACETARGET, (uintptr_t) bytes.size(), bytes.constData());
 }
 
 QString ScriptEditor::indentationUnit(const QString &reference) const
@@ -1282,7 +1283,7 @@ void ScriptEditor::toggleComment()
 		}
 		else
 		{
-			SendScintilla(SCI_INSERTTEXT, (unsigned long) (start + common.size()), "# ");
+			SendScintilla(SCI_INSERTTEXT, (uintptr_t) (start + common.size()), "# ");
 		}
 	}
 	endUndoAction();
@@ -1646,7 +1647,7 @@ void ScriptEditor::replaceRanges(std::vector<std::pair<long, long>> ranges, cons
 	{
 		SendScintilla(SCI_SETTARGETSTART, (unsigned long) it->first);
 		SendScintilla(SCI_SETTARGETEND, (unsigned long) (it->first + it->second));
-		SendScintilla(SCI_REPLACETARGET, (unsigned long) utf8.size(), utf8.constData());
+		SendScintilla(SCI_REPLACETARGET, (uintptr_t) utf8.size(), utf8.constData());
 		if (it->first + it->second <= position)
 			shift += utf8.size() - it->second;
 		else if (it->first < position)
@@ -2223,7 +2224,7 @@ void ScriptEditor::acceptCompletion(const CompletionItem &item)
 	const QByteArray text = (item.insert.isEmpty() ? item.name : item.insert).toUtf8();
 	beginUndoAction();
 	SendScintilla(SCI_SETTARGETRANGE, (unsigned long) start, end);
-	SendScintilla(SCI_REPLACETARGET, (unsigned long) text.size(), text.constData());
+	SendScintilla(SCI_REPLACETARGET, (uintptr_t) text.size(), text.constData());
 	SendScintilla(SCI_GOTOPOS, (unsigned long) (start + text.size()));
 	if (m_field >= 0)
 		copyField();
@@ -2260,7 +2261,7 @@ void ScriptEditor::insertTemplate(long start, long end, const QString &text)
 
 	beginUndoAction();
 	SendScintilla(SCI_SETTARGETRANGE, (unsigned long) start, end);
-	SendScintilla(SCI_REPLACETARGET, (unsigned long) inserted.size(), inserted.constData());
+	SendScintilla(SCI_REPLACETARGET, (uintptr_t) inserted.size(), inserted.constData());
 	endUndoAction();
 	m_fields = std::move(fields);
 	if (!m_fields.empty())
@@ -2316,7 +2317,7 @@ void ScriptEditor::writeInit(long pos)
 	{
 		const QByteArray text = e.text.toUtf8();
 		SendScintilla(SCI_SETTARGETRANGE, (unsigned long) (e.pos + shift), e.pos + shift);
-		SendScintilla(SCI_REPLACETARGET, (unsigned long) text.size(), text.constData());
+		SendScintilla(SCI_REPLACETARGET, (uintptr_t) text.size(), text.constData());
 		if (&e == &plan.edits.last())
 			SendScintilla(SCI_GOTOPOS, (unsigned long) (e.pos + shift + e.text.left(plan.caret).toUtf8().size()));
 		shift += text.size();
@@ -2380,7 +2381,7 @@ void ScriptEditor::copyField()
 		// The replacement moves the fields that follow. The bounds of this one are set afterwards, since it may be empty.
 		const long start = m_fields[size_t(i)].start;
 		SendScintilla(SCI_SETTARGETRANGE, (unsigned long) start, m_fields[size_t(i)].end);
-		SendScintilla(SCI_REPLACETARGET, (unsigned long) text.size(), text.c_str());
+		SendScintilla(SCI_REPLACETARGET, (uintptr_t) text.size(), text.c_str());
 		m_fields[size_t(i)].start = start;
 		m_fields[size_t(i)].end = start + (long) text.size();
 	}
