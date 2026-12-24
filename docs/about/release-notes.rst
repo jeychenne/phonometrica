@@ -4,33 +4,25 @@ Release notes
 1.0.0 (25/12/2026)
 ~~~~~~~~~~~~~~~~~~
 
-- **Redesigned interface.** A modern interface with dark and light themes, customizable accent colours, a new inspector panel, and a command palette (`Ctrl+K`) for quickly finding commands and opening project files.
+- **Speech tools.** Forced alignment of words and phonemes, conversion of transcriptions to IPA with espeak-ng (about a hundred languages and varieties) or a pronunciation dictionary, and part-of-speech tagging for French. Automatic transcription can create one layer per speaker. All processing is done locally.
 
-- **Faster sound and annotation views.** Waveforms, spectrograms and annotation layers are drawn much faster. Pitch, formant and intensity analyses run in the background, keeping the interface responsive while scrolling, zooming and resizing.
+- **Anonymization.** Parts of a recording can be replaced with silence, a tone or low-pass filtered speech, in one file or several. The result is saved as a copy.
 
-- **New tools for acoustic analysis.** Measure spectral levels and H1–H2 (including corrected H1*–H2*) directly in sound and annotation views or through acoustic queries. Display pitch contours over spectrograms and inspect signal values with the new crosshair mouse tracking.
+- **Interface.** Improved interface with light and dark themes, an inspector panel and a command palette (``Ctrl+K``). Sound and annotation views are drawn faster.
 
-- **A more complete annotation workflow.** Merge and extract annotation layers, reorder them, edit annotations without an associated sound file, and adjust selections directly in the waveform and analysis plots. Import and export ELAN files.
+- **Annotation.** Validation of labels against a coding protocol, comparison of two layers (Cohen's kappa, differences between boundaries), import and export of ELAN labels and times, and annotations without a sound file.
 
-- **New sound-processing tools.** Resample recordings, convert stereo to mono, extract channels, apply low-pass, high-pass, band-pass and band-stop filters, and adjust recording levels. Process several recordings at once.
+- **Acoustic analysis.** H1–H2 and H1\*–H2\*, spectral flatness, and display of pitch over the spectrogram. Pitch and voice report measurements follow Praat's algorithms.
 
-- **Anonymize recordings.** Automatically replace selected portions of recordings or intervals matching annotation labels with silence, beeps or muffled speech, making it easier to prepare recordings for sharing and research.
+- **Sound processing.** Resampling, filtering, channel extraction, conversion to mono and level adjustment, for one or several files.
 
-- **Publication-ready figures.** Export waveforms, spectrograms, pitch and intensity tracks, formant contours and annotations as PDF, SVG, PNG or TIFF, with control over dimensions, colours and scales. Figures can also be generated from scripts.
+- **Figures.** Export of sound and annotation views, and of statistical plots, as PDF, SVG, PNG or TIFF.
 
-- **A substantially improved statistical analysis environment.** More informative model summaries, effect plots, model comparisons and diagnostics, with clearer warnings and convergence checks. Improved mixed models and GAMs, more reliable uncertainty estimates, and much faster fitting of models with large numbers of random effects.
+- **Statistics.** Faster model fitting, more accurate results for complex models, a larger test suite that compares the results with R and Stan, and new features for all types of models.
 
-- **Units and improved data handling.** Assign units to dataset columns and acoustic measurements, retain them through transformations and exports, and display them in statistical results and plots. Improved compatibility with Praat TextGrids, including short-format files.
+- **Scripting and plugins.** Script editor with completion, error checking and a debugger. Scripts can create and run queries. Plugins can be created with the plugin builder, and installed and updated from GitHub.
 
-- **Transcriptions with several speakers.** When transcribing an interview or a conversation, give the number of speakers, and each speaker gets a transcription layer of their own, the one who speaks most first: you can then tag, phonetize or align just the speaker you are studying. See :ref:`transcribe-speakers`.
-
-- **Improved research notes** Research notes are now written in Markdown, and can therefore be edited in any text editor.
-
-- **Improved plugins and scripting.** Install plugins from GitHub and get their updates, or create your own with the new plugin builder. Plugins can now also contain pronunciation dictionaries and models for part-of-speech tagging, which you can download directly from the speech tools (see :ref:`dictionaries-and-models`). Help pages are now in Markdown (like research notes) instead of HTML. See :ref:`page-plugins`. Improved script editor, with outline and better error reporting.
-
-- **Safer projects and a more reliable workflow.** Automatic recovery of unsaved work after a crash, safer file saving, recovery of missing project files.
-
-- Lots of bug fixes.
+- **Projects.** Recovery of unsaved changes after a crash, and relinking of missing files.
 
 0.9.12 (02/12/2026)
 ~~~~~~~~~~~~~~~~~~~
@@ -46,63 +38,6 @@ Release notes
 - **By-factor smooths** added from the variable list now also add the factor itself as a fixed effect when the formula lacks it. By-factor smooths are centred, so the factor is needed to give each level its own mean.
 - GAMs now select their smoothness more accurately when a smooth is close to a straight line, by solving the model as mgcv does rather than through equations that lose precision in this case. Results only change for such smooths: their smoothing parameter can move along the range where it no longer matters (EDF ≈ 1), and in models with several smooths the selection can land on a slightly better optimum.
 - In scripts, ``smooth_log_lambda`` lists one smoothing parameter per variable of a ``te()`` or ``ti()`` term, and ``smoothing_score`` now also reports the REML criterion of non-Gaussian GAMs.
-- **Bayesian GAMs** no longer fix the smoothing parameters at their REML estimates: each smooth has a standard deviation, with a prior, and the results are averaged over its posterior, as for the variance components of a mixed model. Credible intervals, the bands of the **Effects** tab and predictions now include the uncertainty about how wiggly each smooth is. The standard deviation of each smooth is reported with the hyperparameters (``sd(s(x))``), with its credible interval, as are the residual SD and the dispersion parameters; a random-effect smooth ``s(g, bs=re)`` is reported as ``sd(Intercept|g)``. The prior is the one set for variance components. Compared with Stan sampling exactly the same model, posterior means agree to within a tenth of a posterior standard deviation and standard deviations to within 5%. See :ref:`bayesian-smooths`.
-- Bayesian negative binomial, beta and Student *t* GAMs now use the priors on the fixed effects and on their dispersion parameters, which were ignored for these three families.
-- Bayesian **binomial GAMs** use a tighter default prior for the standard deviation of their smooths, PC(2.5, 0.05), instead of one scaled from the data (about PC(14, 0.05) for a binary response, which constrained almost nothing and gave very wide bands on small samples). On small binary samples, the results are also corrected for the non-Gaussian shape of the posterior. See :ref:`bayesian-smooths`.
-- New **difference smooths**, the model of the GAM tutorials for phoneticians: with ``F2 ~ vowel + s(time) +
-  s(time, by=vowel)``, ``s(time)`` is the curve of the reference level of ``vowel`` and ``s(time):vowel[i-a]`` the
-  difference between the curve of level *i* and that of the reference level *a*, with its own test. It is mgcv's model
-  with an ordered factor; the summary, the coefficient names and the plots label these terms as differences,
-  predictions and marginal means give every level its curve, and **Export to R** writes the ordered factor. A second
-  ``by``-factor smooth of the same variable is a set of difference smooths too, as in Wieling's (2018)
-  ``Lang + ENTenth + s(Time, by=Lang) + s(Time, by=ENTenth)``. See :ref:`the manual <difference-smooths>`.
-- New **random smooths**, ``s(time, speaker, bs=fs)``: a curve of *time* for each speaker, shrunk as a random effect,
-  with three variance components (the wiggliness of the curves, and a random intercept and slope). They are mgcv's
-  factor-smooth interaction on the cubic regression spline basis (``bs = "fs", xt = "cr"``), which the GAM tutorials
-  for phoneticians use for speakers and words: Sóskuthy (2021) shows that without them the tests of the smooths that
-  compare groups of trajectories have type I error rates far above 5 %. mgcv's spelling is accepted (``bs="fs"``,
-  the variables in either order, ``xt="cr"``, ``m=``, which has no effect on this basis, with a note), as are ``by``
-  factors and random reference/difference smooths (``s(time, speaker, bs=fs) + s(time, speaker, by=vowel,
-  bs=fs)``). Predictions include the speaker's curve unless ``re_smooths = "none"``; marginal means leave it out;
-  the scaled residuals redraw it; the **Effects** tab shows the curves of chosen speakers under **Random**; saved
-  analyses, **Export to R**, AR(1) residuals, every family and Bayesian GAMs support them. At the same smoothing
-  parameters the fit is mgcv's to rounding. See :ref:`the manual <random-smooths>`.
-- GAMs with **random smooths fit much faster**. The smoothing parameters are refined by Newton's method on the
-  derivatives of the criterion (REML, GCV or UBRE), as ``mgcv`` does, within a search that still explores the whole
-  range of every smoothing parameter, and the computations use the structure of random smooths and random effects
-  (each observation involves the coefficients of one speaker only). The results are those of the previous search,
-  to its precision: the criterion reached is the same or lower on every model tested, including small and noisy
-  data, and the smoothing parameters differ only in their last digits or along directions where the criterion is
-  flat. A Gaussian model with random smooths of the size of Wieling's (2018) final model (31,000 observations,
-  1,240 coefficients, 16 smoothing parameters) now takes about a minute and a half instead of 25 minutes, and half
-  the memory; a binomial model with random smooths for 20 speakers about 15 seconds instead of 2 minutes. Other
-  models are as fast as before or faster.
-- New **numeric by-variables** on splines, ``s(x, by=z)``: the term *z*·*f*\ (*x*), mgcv's varying-coefficient
-  term, not centred. With *z* coded 0/1 it is the **binary difference smooth** of the GAM tutorials
-  (``s(Time) + s(Time, by=IsTenth)``), which carries the difference between two groups in height and in shape. See
-  :ref:`the manual <numeric-by>`.
-- Fixed: GAMs whose smooth terms overlap, such as ``y ~ x + s(x)`` or ``y ~ g + s(x) + s(x, by=g)`` before difference
-  smooths, were fitted without a warning and returned meaningless numbers (effective degrees of freedom of
-  :math:`10^{13}`, standard errors a thousand times too small, "converged"). Such formulas are now refused before the
-  fit, with a message that names the terms and says what to write.
-- Fixed: a **Student-t GAM** was not the same model in every unit of the response: its smoothing parameters were
-  searched for within fixed limits that a response in large units fell outside of, so that a spectral moment in Hz, or
-  formants with a speaker smooth, could be oversmoothed without a warning (with ``s(speaker, bs=re)`` and speakers
-  differing by 700 Hz, the speaker smooth was already shrunk in Hz). The fit is now made on a rescaled response and
-  carried back: the same effective degrees of freedom and :math:`\nu` in every unit, :math:`\sigma` proportional to
-  the unit, as mgcv's ``scat()``.
-- Fixed: binomial and Poisson GAMs whose response is **separated** by the predictors, **constant**, or **all zero**
-  were reported as converged, with coefficients of :math:`\pm 25` to :math:`\pm 270` and standard errors in the
-  thousands. As without smooths, a constant binary response and counts that are all zero are now refused, a separated
-  response gets the warning "the data are separated" and the model is marked as not well identified; a Gaussian or
-  Student-*t* GAM with a constant response is refused too.
-- The documentation and the source code now credit R's **mgcv**, by Simon N. Wood (GPL-2 or later), in full: the
-  acknowledgements list every part of the GAM implementation that follows it, and the manual asks you to cite Wood
-  (2017) when you report GAM results.
-- A smoothing parameter that stops on the lower bound of its search while the criterion still decreases and the fit
-  would still change is now reported with a warning (the search was cut short; a smooth that is already at its
-  unpenalized fit, as with a response with almost no noise, is not), and a random-effect smooth whose variance is
-  estimated as zero with a note, as for the boundary fits of mixed models.
 
 **Exploratory data analysis**
 
@@ -121,8 +56,6 @@ Release notes
 
 **Concordances**
 
-- The targets and their left and right contexts are shown in a monospaced font that covers the IPA (Noto Sans Mono,
-  included with Phonometrica), so that contexts of a given number of characters line up from one row to the next.
 - The new **Import columns** button adds columns from a CSV file to a concordance (see :ref:`import-columns`). The file's lines can be matched with the concordance's rows in three ways: **by ID**, through a column of unique identifiers present in both; **by line**, in order; or **by key lookup**, where each row looks up a value such as its word in the file, so that properties from a lexicon (frequency, neighborhood density, etc.) can be added to every occurrence of each word. The dialog previews the file, guesses its separator, lets you choose and rename the columns to import, and tells you how many rows were matched before importing. Missing values can be left empty, set to ``nan`` or to a value of your choice, or reported as an error.
 
 **Annotation views**
@@ -134,7 +67,6 @@ Release notes
 - **Find silences** can now use a neural speech detector (Silero VAD, shipped with Phonometrica), which is the new default and usually needs no tuning. The intensity method is still available for heavily processed recordings, and its default minimum pause is now 0.20 s. Both dialogs share the same settings, including the speech and silence labels. See :ref:`pause-detection`.
 - New **Fill intervals from text** command (``Manage layers`` menu of the annotation editor), which fills a layer with the lines of a text file and previews the alignment before filling. Find silences can also fill the speech intervals directly. See :ref:`fill-intervals`.
 - **Transcribe audio** can detect pauses: silences are skipped, the transcription can be split at pauses (one word per interval for a word list), and a speech/silence layer can be added. See :ref:`transcribe-pauses`.
-- **Transcribe audio** runs in the background, with its progress and a button to cancel it in the status bar: you can keep working while a recording is being transcribed. The command is also available in the "…" menu of sound and annotation views.
 - Transcription uses whisper.cpp 1.9.6, which is about 1.5 times faster.
 - Help buttons in these dialogs open the relevant section of the documentation.
 
