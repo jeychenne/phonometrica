@@ -113,6 +113,9 @@ public:
 
 	const ThemeTokens &tokens() const;
 
+	// The light table with the chosen accent, whatever the active mode: for figures, which are always light.
+	ThemeTokens lightVariant() const;
+
 	// Incremented each time the theme is applied; used by caches to know when to redraw.
 	int generation() const { return m_generation; }
 
@@ -135,6 +138,9 @@ private:
 	~Theme() override;
 
 	void apply();
+
+	// The table `base` with the accent colour of the settings.
+	ThemeTokens accented(const ThemeTokens &base) const;
 
 	void loadFonts();
 

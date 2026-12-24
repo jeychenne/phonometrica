@@ -192,7 +192,7 @@ ReportStyle ReportStyle::current()
 
 ReportStyle ReportStyle::light()
 {
-	return Theme::isDark() ? fromTokens(lightTokens()) : current();
+	return Theme::isDark() ? fromTokens(Theme::instance().lightVariant()) : current();
 }
 
 ReportStyle ReportStyle::fromTokens(const ThemeTokens &tokens)

@@ -159,9 +159,8 @@ DLLs of Qt, QScintilla and libsndfile must be on the `PATH`.
 
 - `script_mode` and the other script tests read your real preferences, and may fail if you changed the defaults of the
   analyses. They don't write them.
-- **`model_download` fails (certain)** on "models folder is under the data folder", and leaves small fake models
-  (`a.gguf`, `b.gguf`...) in your models folder. Delete them. The test runs a local server, which may raise a firewall
-  prompt.
+- **`model_download` fails (certain)** on "models folder is under the data folder", and stops there rather than write to
+  your models folder. Before 24 December, it left small fake models in it (`a.gguf`, `b.gguf`...): delete them.
 - **Don't run `test/gui/run_smoke_*.sh`** from Git Bash or MSYS: they would use, and write to, your real settings.
 
 Tests to look at first:
@@ -193,8 +192,11 @@ skipped without the TIFF plugin.
   are in `cmake/Info.plist.in`.
 - **Saving** in iCloud Drive. Finder tags and extended attributes of the replaced file are lost.
 - **Scripts from the command line** with a bare `phonometrica`: same limit as on Windows (section 7).
-- **`model_download`** should fail as on Windows, for the same reason, and leaves its files in
-  `~/Library/Application Support/Phonometrica/Models`.
+- **Tests and your models folder.** macOS ignores `HOME` when it gives `~/Library/Application Support`: only
+  `CFFIXED_USER_HOME` moves it. `model_download` sets it. Before 24 December, it left 16 MB fake models (`a.gguf`,
+  `b.gguf`...) in `~/Library/Application Support/Phonometrica/Models`: delete them. `plugin_builder` still writes
+  `tag-one.gguf` there, and `transcribe_dialog` deletes the speaker model (`speaker-resnet34-f32.gguf`): run `ctest`
+  with `CFFIXED_USER_HOME` set to an empty folder until they do the same.
 - **Packaged application:** one HTTPS download, TIFF export, forced alignment with espeak-ng.
 - **Plugins:** install, update and remove one, as in section 6.
 - **Microphone** (24 December, written on Linux and never run on a Mac). `cmake/Info.plist.in` has the question that

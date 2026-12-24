@@ -216,6 +216,28 @@ const ThemeTokens &Theme::tokens() const
 	return m_tokens;
 }
 
+ThemeTokens Theme::lightVariant() const
+{
+	return accented(lightTokens());
+}
+
+ThemeTokens Theme::accented(const ThemeTokens &base) const
+{
+	// The built-in amber, a preset, a custom colour, or the system's (macOS).
+	QColor accent;
+	if (m_accent_setting.startsWith(QLatin1Char('#')))
+		accent = QColor(m_accent_setting);
+	else if (m_accent_setting == QLatin1String("auto"))
+	{
+#if PHON_MACOS
+		accent = m_system_accent;
+#endif
+	}
+	else if (m_accent_setting != QLatin1String("amber"))
+		accent = accentPreset(m_accent_setting);
+	return accent.isValid() ? withAccent(base, accent) : base;
+}
+
 void Theme::setAccent(const QString &value)
 {
 	if (value == m_accent_setting)
@@ -352,20 +374,7 @@ void Theme::apply()
 	m_dark = (m_mode == ThemeMode::Dark) ||
 			 (m_mode == ThemeMode::System && hints->colorScheme() == Qt::ColorScheme::Dark);
 
-	// Accent: the built-in amber, a preset, a custom colour, or the system's (macOS).
-	const ThemeTokens &base = m_dark ? darkTokens() : lightTokens();
-	QColor accent;
-	if (m_accent_setting.startsWith(QLatin1Char('#')))
-		accent = QColor(m_accent_setting);
-	else if (m_accent_setting == QLatin1String("auto"))
-	{
-#if PHON_MACOS
-		accent = m_system_accent;
-#endif
-	}
-	else if (m_accent_setting != QLatin1String("amber"))
-		accent = accentPreset(m_accent_setting);
-	m_tokens = accent.isValid() ? withAccent(base, accent) : base;
+	m_tokens = accented(m_dark ? darkTokens() : lightTokens());
 
 	const auto &t = tokens();
 	m_generation++;

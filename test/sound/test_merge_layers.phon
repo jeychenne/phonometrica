@@ -106,7 +106,7 @@ create_layer(other, 1, "A", false)
 add_interval(other, 1, 0, 3, "e")
 create_layer(other, 2, "F", true)
 add_instant(other, 2, 1.5, "f")
-var out = get_temp_directory() & "/phon_test_merge_annotations.phon-annot"
+var out = join_path(get_temp_directory(), "phon_test_merge_annotations.phon-annot")
 var merged = merge(annot, [other], out, layers = [[1, 3], [1]])
 assert(merged.nlayer == 3, "T8: 3 layers kept, got " & merged.nlayer)
 assert(get_layer_label(merged, 1) == "A" and get_layer_label(merged, 2) == "C", "T8: the base's layers come first, in the order given")
@@ -123,14 +123,14 @@ end
 assert(caught, "T8: merging no layer at all is an error")
 
 # --- 9. The extension decides the format of the file written ---
-var tg_path = get_temp_directory() & "/phon_test_merge_base.TextGrid"
+var tg_path = join_path(get_temp_directory(), "phon_test_merge_base.TextGrid")
 write_as_textgrid(other, tg_path)
 var tg = load(tg_path)
-var native_out = get_temp_directory() & "/phon_test_merge_native.phon-annot"
+var native_out = join_path(get_temp_directory(), "phon_test_merge_native.phon-annot")
 merge(tg, [annot], native_out)
 var native_back = load(native_out)
 assert(native_back.nlayer == 2 + annot.nlayer, "T9: a TextGrid base merged into a .phon-annot file can be read back")
-var bare = merge(tg, [annot], get_temp_directory() & "/phon_test_merge_bare")
+var bare = merge(tg, [annot], join_path(get_temp_directory(), "phon_test_merge_bare"))
 assert(ends_with(bare.path, ".TextGrid"), "T9: a path without extension gets the format's extension, got " & bare.path)
 
 # --- 10. Properties: the first annotation wins when two have the same category ---
@@ -173,7 +173,7 @@ assert(get_event_count(bound, 1) == 1, "T11: one interval after add_interval, go
 assert(get_event_start(bound, 1, 1) == 0.1 and get_event_text(bound, 1, 1) == "a", "T11: the added interval is the only one")
 
 # --- 12. duplicate, extract and concatenate (generic names) ---
-var tmp = get_temp_directory() & "/phon_test_annotation_ops"
+var tmp = join_path(get_temp_directory(), "phon_test_annotation_ops")
 if exists(tmp) then
     remove_directory(tmp, recursive = true)
 end
@@ -219,7 +219,8 @@ create_directory(tmp & "/data")
 write_as_native(bound, tmp & "/data/rel.phon-annot")
 phon.project.save(tmp & "/rel.phon-project")
 var rel = load("data/rel.phon-annot")
-assert(rel.path == get_full_path(tmp & "/data/rel.phon-annot"), "T14: load starts from the folder of the project, got " & rel.path)
+# Not get_full_path(), which resolves symbolic links (the temporary folder of macOS is behind one): load does not.
+assert(rel.path == nativize(tmp & "/data/rel.phon-annot"), "T14: load starts from the folder of the project, got " & rel.path)
 var rel_bound = Annotation()
 bind_to_sound(rel_bound, get_current_directory() & "/test/data/vowel_f500_1500_2500.wav")
 missing_msg = ""

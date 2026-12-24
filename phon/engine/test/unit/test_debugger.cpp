@@ -241,6 +241,8 @@ TEST_CASE("debugger: breakpoints in a module")
 		std::ofstream out(module);
 		out << "var factor = 10\nfunction scale(x)\n	var r = x * factor\n	return r\nend\n";
 	}
+	// The path of a module is canonical; the temporary folder may be reached through a symbolic link (/var on macOS).
+	const std::string canonical_module = fs::canonical(module).string();
 	const std::string script = (dir / "main.phon").string();
 	const std::string code = "import dbg_mod\nvar a = scale(2)\nvar b = scale(3)\n";
 	Session s;
@@ -249,7 +251,7 @@ TEST_CASE("debugger: breakpoints in a module")
 	s.debugger.set_breakpoints((dir / "." / "dbg_mod.phon").string(), {4});
 	std::string module_values;
 	s.on_pause = [&](const Debugger::Pause &p) {
-		CHECK(p.frames[0].file == module);
+		CHECK(p.frames[0].file == canonical_module);
 		CHECK(p.frames[1].file == script);
 		module_values = s.text(s.rt.module_variables(String(p.frames[0].file)));
 	};
