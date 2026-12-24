@@ -37,6 +37,7 @@
 #include <vector>
 #include <phon/third_party/Eigen/Dense>
 #include <phon/analysis/log_gamma.hpp>
+#include <phon/analysis/model.hpp>
 
 namespace phonometrica::stats {
 
@@ -331,6 +332,42 @@ inline ThresholdSample threshold_sample(const Eigen::VectorXd &size, intptr_t K,
 		}
 	}
 	return out;
+}
+
+// The draws that a model keeps for the shape of its posterior (ShapeDraws):
+// a threshold sample of `draws` (a row each), whose weights are W under the
+// posterior and U under the normal distribution or the mixture that is the
+// reference, standardized by the mean and the SDs of the coefficient table.
+// Each draw is kept with a probability proportional to the larger of its two
+// weights, so that neither of the two distributions rests on a few draws with a
+// large weight. The number of draws was chosen for GAMs (see the end of
+// hyper_integrate in regression.cpp): SHAPE_DRAWS at most; SHAPE_VALUES bounds
+// the size of a model with up to 500 coefficients (4 MB in memory, 5.3 MB in a
+// file); beyond, MIN_SHAPE_DRAWS. `u` is the uniform number of threshold_sample.
+constexpr intptr_t SHAPE_DRAWS = 8000, MIN_SHAPE_DRAWS = 2000, SHAPE_VALUES = 1000000;
+
+inline ShapeDraws make_shape_draws(const Eigen::MatrixXd &draws, const Eigen::VectorXd &W, const Eigen::VectorXd &U,
+                                   const Eigen::VectorXd &mean, const Eigen::MatrixXd &var, double u)
+{
+	const intptr_t p = draws.cols();
+	const intptr_t K = std::clamp(SHAPE_VALUES / p, MIN_SHAPE_DRAWS, SHAPE_DRAWS);
+	const ThresholdSample kept = threshold_sample(W.cwiseMax(U), K, u);
+	ShapeDraws d;
+	d.count = (intptr_t) kept.item.size();
+	d.z.reserve((size_t) (d.count * p));
+	d.weight.reserve((size_t) d.count);
+	d.base_weight.reserve((size_t) d.count);
+	for (size_t i = 0; i < kept.item.size(); i++)
+	{
+		d.weight.push_back((float) (W[kept.item[i]] * kept.multiplicity[i]));
+		d.base_weight.push_back((float) (U[kept.item[i]] * kept.multiplicity[i]));
+	}
+	for (intptr_t j = 0; j < p; j++)
+	{
+		const double sd = std::sqrt(std::max(var(j, j), 0.0));
+		for (intptr_t t : kept.item) d.z.push_back(sd > 0 ? (float) ((draws(t, j) - mean[j]) / sd) : 0.0f);
+	}
+	return d;
 }
 
 // Log density of the d-dimensional Student t with `df` degrees of freedom,

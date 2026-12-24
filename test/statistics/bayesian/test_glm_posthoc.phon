@@ -1,0 +1,117 @@
+# =====================================================================
+# test_glm_posthoc.phon: contrasts and predictions of Bayesian binomial and
+# Poisson models with a skewed posterior, against Stan
+# =====================================================================
+# Models without smooths or random effects. The coefficient table takes its
+# intervals from up to 64,000 weighted draws (bayesian_adjust in
+# phon/analysis/bayesian.cpp), of which the model keeps 8,000 at most: the post
+# hoc functions and predict() take theirs from this sample, by the same
+# calculation (posterior_distribution in phon/analysis/emmeans.cpp). They
+# used to rest on the normal distribution with the mean and the SD of the
+# table, which is not skewed (2026-12-23).
+#
+# reference_glm_posthoc.json (gen_reference_glm_posthoc.R, 240,000 draws)
+# holds the summaries of 12 linear functions of the coefficients of
+# y ~ g + x for three small samples: the 4 coefficients, the contrasts b - a,
+# c - a and c - b, and the linear predictor at the 5 rows of newdata.tsv.
+# =====================================================================
+
+import stat_assert
+
+var GP_REF = load_reference(resolve_sibling("reference_glm_posthoc.json"))
+var gp_new = load(resolve_data_path("glm_posthoc/newdata.tsv"))
+
+# Limits, in posterior SDs: LARGEST and RMS for the 16 bounds of the contrasts
+# and predictions against Stan's, SAMPLE for the bounds of the coefficients
+# against the table (the Monte Carlo error of the sample of draws). Measured
+# (binary, separated, counts): largest gaps 0.054 0.107 0.047, root mean
+# squares 0.023 0.044 0.022, and 0.066 with the table; over eleven samples of
+# the same draws, up to 0.11 0.16 0.08, 0.045 0.096 0.037 and 0.12. With the
+# normal distribution, every one of the 6 checks against Stan fails: 0.31 0.46
+# 0.21 and 0.23 0.26 0.13. Largest Monte Carlo error of a bound of the
+# reference: 0.018 SD.
+var LARGEST = {"binary": 0.12, "separated": 0.18, "counts": 0.09}
+var RMS = {"binary": 0.055, "separated": 0.11, "counts": 0.045}
+var SAMPLE = 0.13
+var SAMPLE_PD = 0.007
+
+function gp_linear(m as Object, row as List)
+    var l = zeros(len(row))
+    for j = 1 to len(row) do
+        l[j] = row[j]
+    end
+    return linear_posterior(m, l)
+end
+
+function gp_check(name as String, family as String)
+    var r = GP_REF[name]
+    var m = fit("y ~ g + x", load(resolve_data_path("glm_posthoc/" & name & ".tsv")), family, Prior())
+    var lower = []
+    var upper = []
+
+    # A coefficient is a linear function: the mean and the SD of the table,
+    # and its bounds and pd to within the error of the sample of draws.
+    for j = 1 to 4 do
+        var q = gp_linear(m, GP_REF["l"][j])
+        var sd = m.posterior_sd[j]
+        var label = name & " " & m.coef_names[j]
+        check(label & ": mean of the table", q["mean"], m.posterior_mean[j], 1e-12, 1e-14)
+        check(label & ": SD of the table", q["sd"], sd, 1e-12, 0.0)
+        check(label & ": lower bound of the table", q["lower"], m.ci_lower[j], 0.0, SAMPLE * sd)
+        check(label & ": upper bound of the table", q["upper"], m.ci_upper[j], 0.0, SAMPLE * sd)
+        check(label & ": pd of the table", q["pd"], m.pd[j], 0.0, SAMPLE_PD)
+    end
+
+    # The contrasts, in the direction of the reference. "a - b" is -g[b]: its
+    # interval is that of the coefficient, with the sign reversed.
+    var c = pairwise(m, "g", "none")
+    var contrasts = get_column(c, "Contrast")
+    var lo = get_column(c, "Lower")
+    var hi = get_column(c, "Upper")
+    var pairs = ["a - b", "a - c", "b - c"]
+    for i = 1 to 3 do
+        if contrasts[i] != pairs[i] then
+            record_fail(name & ": unexpected contrast " & contrasts[i])
+        end
+        append(lower, 0.0 - hi[i])
+        append(upper, 0.0 - lo[i])
+        var q = gp_linear(m, GP_REF["l"][4 + i])
+        check(name & " " & pairs[i] & ": lower bound of the linear function", 0.0 - hi[i], q["lower"], 0.0, 1e-9 * q["sd"])
+        check(name & " " & pairs[i] & ": upper bound of the linear function", 0.0 - lo[i], q["upper"], 0.0, 1e-9 * q["sd"])
+    end
+
+    # The predictions, on the scale of the link and on that of the response.
+    var p = predict(m, gp_new, {"scale": "link", "bare": true})
+    var pr = predict(m, gp_new, {"scale": "response", "bare": true})
+    for i = 1 to 5 do
+        append(lower, get_column(p, "CI lower")[i])
+        append(upper, get_column(p, "CI upper")[i])
+        var e = exp(lower[3 + i])
+        if family == "binomial" then
+            e = e / (1 + e)
+        end
+        check(name & " prediction " & i & ": lower bound of the response", get_column(pr, "CI lower")[i], e, 1e-10, 1e-14)
+    end
+
+    var worst = 0.0
+    var total = 0.0
+    for i = 1 to 8 do
+        var k = i + 4
+        var a = abs(lower[i] - r["lower"][k]) / r["sd"][k]
+        var b = abs(upper[i] - r["upper"][k]) / r["sd"][k]
+        worst = max(worst, max(a, b))
+        total += a ^ 2 + b ^ 2
+    end
+    check(name & ": largest gap of a bound with Stan, in SDs", worst, 0.0, 0.0, LARGEST[name])
+    check(name & ": root mean square gap of the bounds with Stan, in SDs", sqrt(total / 16), 0.0, 0.0, RMS[name])
+end
+
+start_section("BAYESIAN BINOMIAL AND POISSON MODELS: CONTRASTS AND PREDICTIONS (Stan reference)")
+for cs in [["binary", "binomial"], ["separated", "binomial"], ["counts", "poisson"]] do
+    try
+        gp_check(cs[1], cs[2])
+    catch err
+        record_fail(cs[1] & ": " & err.message)
+    end
+end
+end_section()

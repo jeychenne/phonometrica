@@ -3376,10 +3376,21 @@ static void hyper_integrate(Model &model, const HyperEval &eval, const HyperMode
 			String warn = String::format(
 				"The posterior of the coefficients is far from normal, and its correction by importance sampling rests on "
 				"too few draws (effective sample size %.0f of %ld)%s: the estimates and the credible intervals are "
-				"unreliable. This happens when few observations, binary ones in particular, have to support several "
-				"smooths. Reduce the number of smooths or their k, set a narrower prior on their standard deviations "
-				"(variance components), or confirm the results with Stan (Export to R).",
-				cand_ess, (long) cand_w.size(), dropped ? ", so that it was not applied" : "");
+				"unreliable. ", cand_ess, (long) cand_w.size(), dropped ? ", so that it was not applied" : "");
+			// The likely cause depends on the family: a small binary sample, or an
+			// offset in a model of counts (test_gam_correction.phon has both).
+			if (model.family == "binomial")
+				warn.append("This happens when few observations, binary ones in particular, have to support several "
+				            "smooths. Reduce the number of smooths or their k, set a narrower prior on their standard "
+				            "deviations (variance components), or confirm the results with Stan (Export to R).");
+			else if (has_off && (model.family == "poisson" || model.is_negbin()))
+				warn.append("This can happen when the offset is at odds with the counts: check that it is on the scale of "
+				            "the link (log), and that the counts are consistent with it. Otherwise, simplify the model, or "
+				            "confirm the results with Stan (Export to R).");
+			else
+				warn.append("This can happen when the model is too complex for the data, or does not suit the response. "
+				            "Simplify the model, set a narrower prior on the standard deviations of the smooths (variance "
+				            "components), or confirm the results with Stan (Export to R).");
 			if (!model.fit_warning.empty()) model.fit_warning.append(String("\n"));
 			model.fit_warning.append(warn);
 			if (dropped) ok = false;
@@ -4021,7 +4032,7 @@ static void hyper_integrate(Model &model, const HyperEval &eval, const HyperMode
 		// 0.13, 0.11, 0.27 and 0.16 posterior SD with the rescaled mixture
 		// alone, 0.05, 0.07, 0.10 and 0.07 with all the candidates.
 		//
-		// A sample of them is kept, SHAPE_DRAWS at most. Each is kept with a
+		// A sample of them is kept (make_shape_draws in hyper_rule.hpp). Each is kept with a
 		// probability proportional to the larger of its two weights, so that
 		// neither of the two distributions rests on a few draws with a large
 		// weight. On M_K (103,562 candidates), the bounds of the curves, the
@@ -4036,26 +4047,9 @@ static void hyper_integrate(Model &model, const HyperEval &eval, const HyperMode
 		// with 1000); from 1000 coefficients on, vcov takes more room.
 		if (cand_w.size() > 0 && cand_base.size() == cand_w.size())
 		{
-			constexpr intptr_t SHAPE_DRAWS = 8000, MIN_SHAPE_DRAWS = 2000, SHAPE_VALUES = 1000000;
-			const intptr_t K = std::clamp(SHAPE_VALUES / p, MIN_SHAPE_DRAWS, SHAPE_DRAWS);
 			std::mt19937_64 rng(gam_rule_seed() + 2u);
 			const double u = std::ldexp((double) (rng() >> 11), -53);
-			const ThresholdSample kept = threshold_sample(cand_w.cwiseMax(cand_base), K, u);
-			ShapeDraws &d = pf.draws;
-			d.count = (intptr_t) kept.item.size();
-			d.z.reserve((size_t) (d.count * p));
-			d.weight.reserve((size_t) d.count);
-			d.base_weight.reserve((size_t) d.count);
-			for (size_t i = 0; i < kept.item.size(); i++)
-			{
-				d.weight.push_back((float) (cand_w[kept.item[i]] * kept.multiplicity[i]));
-				d.base_weight.push_back((float) (cand_base[kept.item[i]] * kept.multiplicity[i]));
-			}
-			for (intptr_t j = 0; j < p; j++)
-			{
-				const double sd = std::sqrt(std::max(post_var(j, j), 0.0));
-				for (intptr_t t : kept.item) d.z.push_back(sd > 0 ? (float) ((cand_beta(t, j) - post_mean[j]) / sd) : 0.0f);
-			}
+			pf.draws = make_shape_draws(cand_beta, cand_w, cand_base, post_mean, post_var, u);
 		}
 		model.posterior = std::move(pf);
 	}

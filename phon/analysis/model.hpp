@@ -113,18 +113,19 @@ struct RandomEffectGroup
 };
 
 
-// Weighted draws of the coefficients of a Bayesian GAM of a non-Gaussian family, for the shape of its posterior
-// (PosteriorForm::draws). Draw t is z(t, j) = (β_j − mean of β_j) / SD of β_j, the mean and the SD being those of the
-// coefficient table (Model::beta, Model::vcov): in single precision, this is exact to about 1e-7 SD whatever the unit
-// of a coefficient, and a response carried to another unit leaves the draws as they are. Each draw has two weights:
-// under the posterior, and under the mixture of normal distributions from which it was drawn. The weights need not sum
-// to 1.
+// Weighted draws of the coefficients of a Bayesian GAM of a non-Gaussian family, or of a Bayesian binomial or Poisson
+// model without smooths or random effects, for the shape of its posterior (PosteriorForm::draws). Draw t is
+// z(t, j) = (β_j − mean of β_j) / SD of β_j, the mean and the SD being those of the coefficient table (Model::beta,
+// Model::vcov): in single precision, this is exact to about 1e-7 SD whatever the unit of a coefficient, and a response
+// carried to another unit leaves the draws as they are. Each draw has two weights: under the posterior, and under the
+// reference, which is the mixture of normal distributions from which it was drawn (GAMs) or a normal distribution (the
+// other models). The weights need not sum to 1.
 struct ShapeDraws
 {
 	intptr_t count = 0;               // number of draws
 	std::vector<float> z;             // count × PosteriorForm::dim: the draws of β_j at j·count
 	std::vector<float> weight;        // count weights under the posterior
-	std::vector<float> base_weight;   // count weights under the mixture
+	std::vector<float> base_weight;   // count weights under the reference
 
 	bool empty() const { return count == 0; }
 
@@ -148,7 +149,10 @@ struct PosteriorForm
 	//      normal approximation N(l'β, l'Vl) and say so);
 	// "gaussian": the posterior is N(beta, vcov) (fixed-effects fits and
 	//      Laplace fits without integration over hyperparameters): the table's
-	//      interval is mean ± z SD and its pd Φ(|mean|/SD);
+	//      interval is mean ± z SD and its pd Φ(|mean|/SD). With `draws`
+	//      (binomial and Poisson fixed-effects fits), N(beta, vcov) has the
+	//      mean and the covariance of the table only; the quantiles and pd are
+	//      those of the single component, corrected by the draws;
 	// "mixture": Σ_k w_k N(m_k, S_k), one component per point of the
 	//      integration grid of the hyperparameters; the table's interval is
 	//      equal-tailed, from the quantiles of the mixture, and its pd from the
@@ -173,9 +177,15 @@ struct PosteriorForm
 	// GAMs of the other families than the Gaussian, with `rescaled`: draws of
 	// the correction by importance sampling. The table and every linear
 	// function l'β take the shape of their distribution from them
-	// (posterior_distribution in emmeans.hpp). Empty for the other models, for
-	// a GAM whose correction was dropped, and in analyses saved before they
-	// were recorded: the rescaled mixture is then used alone.
+	// (posterior_distribution in emmeans.hpp).
+	// Binomial and Poisson models without smooths or random effects ("gaussian",
+	// not `rescaled`): a sample of the draws from which bayesian_adjust computes
+	// the table. The single component is the normal distribution that is their
+	// reference, whose mean is not the one of the table: the draws also give
+	// the location of the quantiles, as in the table.
+	// Empty for the other models, for a model whose draws were dropped, and in
+	// analyses saved before they were recorded: the rescaled mixture, or
+	// N(beta, vcov), is then used alone.
 	ShapeDraws draws;
 
 	// The other parameters of each component, for the posterior predictive
@@ -194,6 +204,16 @@ struct PosteriorForm
 
 	bool recorded() const { return !kind.empty(); }
 	bool is_mixture() const { return kind == "mixture" && ncomp > 0 && dim > 0; }
+	// The draws of a "gaussian" posterior, with their reference.
+	bool has_reference() const { return kind == "gaussian" && ncomp == 1 && dim > 0 && draws.consistent(dim); }
+	void drop_reference()
+	{
+		ncomp = dim = 0;
+		weight.clear();
+		mean.clear();
+		cov = ComponentCovariances();
+		draws = ShapeDraws();
+	}
 };
 
 

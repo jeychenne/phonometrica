@@ -609,7 +609,7 @@ PosteriorDistribution posterior_distribution(const Model &model, const double *l
 	r.sd = (var > 0) ? std::sqrt(var) : 0.0;
 
 	const auto &pf = model.posterior;
-	r.mixture = pf.is_mixture();
+	r.mixture = pf.is_mixture() || pf.has_reference();
 	for (intptr_t j = pf.dim; r.mixture && j < len; j++)
 		if (l[j] != 0.0) r.mixture = false;
 	// The variances of the components; not available for a function of two
@@ -649,8 +649,8 @@ PosteriorDistribution posterior_distribution(const Model &model, const double *l
 		}
 		r.rescaled = true;
 		if (mix_var > 0 && var > 0) r.stretch = std::sqrt(var / mix_var);
-		if (var > 0 && pf.draws.consistent(d) && model.se.size() >= dl) r.set_shape(pf.draws, model.se.data(), l, dl);
 	}
+	if (var > 0 && pf.draws.consistent(d) && model.se.size() >= dl) r.set_shape(pf.draws, model.se.data(), l, dl);
 	return r;
 }
 
@@ -688,6 +688,13 @@ void PosteriorDistribution::set_shape(const ShapeDraws &draws, const double *se,
 		for (intptr_t t = 0; t < n; t++) v += w[(size_t) t] * (x[(size_t) t] - m) * (x[(size_t) t] - m);
 		s[a].mean = m;
 		s[a].sd = std::sqrt(v / total);
+		if (!rescaled)
+		{
+			// The same origin and unit for both: the draws move the quantiles as
+			// well as shape them (x is a deviation from l'β).
+			s[a].mean = 0.0;
+			s[a].sd = sd;
+		}
 		if (!(s[a].sd > 0) || !std::isfinite(s[a].sd)) return;
 		s[a].cum.resize((size_t) n);
 		s[a].weight.resize((size_t) n);

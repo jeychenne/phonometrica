@@ -353,6 +353,10 @@ contribute more than 0.4 to :math:`p_{\text{WAIC}}`; their number is displayed.
   observation is sampled in turn (for 20 observations at most). The priors remain those of the model. In large data sets (several
   thousand observations), 1000 draws from the normal approximation are used instead: a low :math:`k` then says nothing about a level
   that contains very few successes or events.
+
+  The standard deviations and the credible intervals of the coefficients of these models also come from the weighted draws. A sample of
+  them (8,000 at most) is kept with the model for the predictions and the post-hoc tests, whose bounds may therefore differ slightly from
+  those of the coefficients: by about 0.03 posterior standard deviations, and 0.12 at most, in tests with 21 to 45 observations.
 - For the other models, each observation is removed analytically from the approximation of the posterior (Vehtari, Mononen, Tolvanen, Sivula
   & Winther, 2016). There is no Pareto :math:`k`; instead, the observations for which the approximation may fail are flagged. For
   binomial, Poisson and negative binomial models with one random term, the random effects are integrated by quadrature.

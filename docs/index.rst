@@ -94,7 +94,7 @@ please :ref:`cite it <how-to-cite>`.
    statistics/references
 
 .. toctree::
-   :caption: Scripting
+   :caption: Extensibility
    :hidden:
 
    scripting/index

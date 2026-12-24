@@ -16,7 +16,8 @@
 #   * the warning of a correction that rests on too few draws: 60 binary
 #     observations with five smooths and a wide prior on their SDs. The
 #     coefficients are corrected all the same (closer to Stan than without the
-#     correction, but not close), the SDs of the smooths are not;
+#     correction, but not close), the SDs of the smooths are not. The cause
+#     and the advice depend on the family and on the presence of an offset;
 #   * a correction that a handful of draws would make (counts near 1e14, whose
 #     log-likelihoods differ by less than their rounding error) is not applied;
 #   * the same for the draws of a binomial model without smooths (separated
@@ -229,6 +230,7 @@ var binary = load(resolve_data_path("gam_correction/binary60.tsv"))
 var m60 = fit("y ~ s(x1) + s(x2) + s(x3) + s(x4) + s(x5)", binary, "binomial", wide)
 expect_warning("binary60", m60, "rests on too few draws (effective sample size ", true)
 expect_warning("binary60", m60, "not applied", false)
+expect_warning("binary60", m60, "binary ones in particular, have to support several smooths", true)
 var r60 = refs["gam"]["binary60"]
 for j = 1 to 5 do
     check("binary60 sd(s)[" & j & "]", m60.hyper_posterior_mean[j], r60["hyper_mean"][j], 0.0, 0.5 * r60["hyper_sd"][j])
@@ -246,8 +248,17 @@ end
 add_column(d, huge, "huge")
 var mh = fit("huge ~ s(duration, k=8)", d, "poisson", Prior())
 expect_warning("huge counts", mh, "so that it was not applied", true)
+expect_warning("huge counts", mh, "too complex for the data, or does not suit the response", true)
+expect_warning("huge counts", mh, "binary ones", false)
+expect_warning("huge counts", mh, "at odds with the counts", false)
 var sd1 = fit("y_count ~ s(duration, k=8)", d, "poisson", Prior()).posterior_sd[1]
 check("huge counts: SD of the intercept", mh.posterior_sd[1] * 10000000, sd1, 0.0, 0.01 * sd1)
+# The same counts with an offset. (A duration in ms as the offset of a negative binomial model,
+# "y_count ~ s(age, k=8) + offset(duration)", has 37 effective draws, but the fit takes 40 s.)
+var mo = fit("huge ~ s(duration, k=8) + offset(offset5)", d, "poisson", Prior())
+expect_warning("huge counts, offset", mo, "so that it was not applied", true)
+expect_warning("huge counts, offset", mo, "the offset is at odds with the counts", true)
+expect_warning("huge counts, offset", mo, "binary ones", false)
 
 # ── A binomial model without smooths ─────────────────────────────────
 var separated = load(resolve_data_path("gam_correction/separated40.tsv"))

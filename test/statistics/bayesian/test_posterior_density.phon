@@ -22,13 +22,13 @@ var few = load(resolve_data_path("ppc/few_binary.tsv"))
 # interpolation of the distribution function.
 # Since fix batch 26 (audit A5b-F7, F11) the interval, median and pd of the
 # table of binomial and Poisson models without random effects come from
-# weighted draws of the posterior, which the curve does not have: the curve
-# is the normal distribution with the table's mean and SD, used by the post
-# hoc functions. Its quantiles and pd then differ by the skewness of the
-# draws: DRAWN_Q_TOL and DRAWN_PD_TOL. A non-Gaussian GAM keeps weighted
-# draws, from which both the table and the curve take their shape; the curve
-# smooths them, hence GAM_Q_TOL.
-function check_curves(tag as String, m, sd_tol as Number = 0.01, q_tol as Number = 0.01, pd_tol as Number = 0.002)
+# weighted draws of the posterior, of which the model keeps a sample for the
+# curve and the post hoc functions (2026-12-23): its quantiles and pd differ from
+# the table by the Monte Carlo error of the sample, DRAWN_Q_TOL and
+# DRAWN_PD_TOL. A non-Gaussian GAM keeps weighted draws, from which both the
+# table and the curve take their shape; the curve smooths them, hence
+# GAM_Q_TOL.
+function check_curves(tag as String, m, sd_tol as Number = 0.01, q_tol as Number = 0.01, pd_tol as Number = 0.002, mean_tol as Number = 0.003)
     for j = 1 to len(m.posterior_mean) do
         var c = posterior_density(m, j)
         var x = c["x"]
@@ -53,7 +53,7 @@ function check_curves(tag as String, m, sd_tol as Number = 0.01, q_tol as Number
             m2 += w * (x[i] - m.posterior_mean[j]) ^ 2
         end
         check(label & ": area", total, 1.0, 0.0, 0.001)
-        check(label & ": mean", m1 / s, 0.0, 0.0, 0.003)
+        check(label & ": mean", m1 / s, 0.0, 0.0, mean_tol)
         check(label & ": SD", sqrt(m2 - m1 ^ 2) / s, 1.0, 0.0, sd_tol)
         var cum = 0.0
         var targets = [0.025, 0.5, 0.975]
@@ -83,9 +83,12 @@ function check_curves(tag as String, m, sd_tol as Number = 0.01, q_tol as Number
 end
 
 start_section("POSTERIOR DENSITIES: THE CURVES ARE THE COEFFICIENT TABLE'S")
-# Largest gaps measured (fix batch 26): 0.047 SD for a quantile, 0.0035 for pd.
-var DRAWN_Q_TOL = 0.06
-var DRAWN_PD_TOL = 0.005
+# Largest gaps measured (2026-12-23): 0.020 SD for a quantile, 0.0003 for pd, 0.004 SD for the mean,
+# which the table computes without the draws. With a normal distribution as the curve: 0.047 SD and
+# 0.0035 (fix batch 26).
+var DRAWN_Q_TOL = 0.03
+var DRAWN_PD_TOL = 0.002
+var DRAWN_MEAN_TOL = 0.006
 # Largest gap measured: 0.026 SD (2026-12-23); 0.05 with the rescaled mixture as the curve.
 var GAM_Q_TOL = 0.035
 for fam in ["gaussian", "student", "binomial", "poisson", "negbin", "beta"] do
@@ -93,7 +96,7 @@ for fam in ["gaussian", "student", "binomial", "poisson", "negbin", "beta"] do
         if fam != "gaussian" and contains(rhs, "s(x)") then
             check_curves(fam & rhs, fit(fam & rhs, d, fam, Prior()), q_tol = GAM_Q_TOL)
         elsif (fam == "binomial" or fam == "poisson") and rhs == " ~ durc + a" then
-            check_curves(fam & rhs, fit(fam & rhs, d, fam, Prior()), q_tol = DRAWN_Q_TOL, pd_tol = DRAWN_PD_TOL)
+            check_curves(fam & rhs, fit(fam & rhs, d, fam, Prior()), q_tol = DRAWN_Q_TOL, pd_tol = DRAWN_PD_TOL, mean_tol = DRAWN_MEAN_TOL)
         else
             check_curves(fam & rhs, fit(fam & rhs, d, fam, Prior()))
         end

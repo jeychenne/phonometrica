@@ -1261,6 +1261,11 @@ void bayesian_adjust(Model &model, const PriorSpec &priors)
 	Eigen::MatrixXd kept_draws;
 	Eigen::VectorXd kept_log_w;
 	double kept_ess = 0.0;
+	// A sample of them, for the post hoc functions and predict(), and the normal
+	// distribution under which their second weights are taken.
+	ShapeDraws shape_draws;
+	Eigen::VectorXd ref_mean;
+	Eigen::MatrixXd ref_var;
 	{
 		const double cost = (double) n * ((double) p + 60.0) + 3.0 * (double) p * (double) p;
 		const intptr_t T = 2 * (intptr_t) std::min(32000.0, 0.5 * 2.5e8 / cost);
@@ -1282,10 +1287,11 @@ void bayesian_adjust(Model &model, const PriorSpec &priors)
 			Eigen::MatrixXd draws(T, p);
 			Eigen::VectorXd log_w(T), log_u(T), W, U;
 			NormalStream normal_draw(20261226u);
-			// Draws from a t centred at `centre` with scale L L'; W and U as
-			// above (U against N(β̂, Σ)); the effective sample size of W.
-			const Eigen::MatrixXd L0_inv = L0.triangularView<Eigen::Upper>().solve(Eigen::MatrixXd::Identity(p, p));
+			// Draws from a t centred at `centre` with scale L L'; W as above, and
+			// U against N(centre, L L'), which is N(β̂, Σ) in the first pass; the
+			// effective sample size of W.
 			auto draw = [&](const Eigen::VectorXd &centre, const Eigen::MatrixXd &L) -> double {
+				const Eigen::MatrixXd L_inv = L.triangularView<Eigen::Upper>().solve(Eigen::MatrixXd::Identity(p, p));
 				Eigen::VectorXd g(p);
 				double scale = 1.0;
 				for (intptr_t t = 0; t < T; t++)
@@ -1307,7 +1313,7 @@ void bayesian_adjust(Model &model, const PriorSpec &priors)
 					const double lp = fam.loglik_at(y, e, fam.linkinv(e)) - fp.nll(b);
 					const double log_q = -0.5 * (DF + (double) p) * std::log1p(u.squaredNorm() / DF);
 					log_w[t] = std::isfinite(lp) ? lp - logpost - log_q : -std::numeric_limits<double>::infinity();
-					log_u[t] = -0.5 * (L0_inv * (b - beta_map)).squaredNorm() - log_q;
+					log_u[t] = -0.5 * (L_inv * (b - centre)).squaredNorm() - log_q;
 				}
 				if (!std::isfinite(log_w.maxCoeff())) return 0.0;
 				W = (log_w.array() - log_w.maxCoeff()).exp();
@@ -1324,6 +1330,8 @@ void bayesian_adjust(Model &model, const PriorSpec &priors)
 			// draws count; the estimates are then those of the weighted draws
 			// alone (the normal approximation is no reference there).
 			bool adapted = false;
+			ref_mean = beta_map;
+			ref_var = Sigma;
 			for (int pass = 0; pass < 3 && ess > 0.0 && ess < 0.5 * (double) T; pass++)
 			{
 				const Eigen::VectorXd m = draws.transpose() * W;
@@ -1334,6 +1342,8 @@ void bayesian_adjust(Model &model, const PriorSpec &priors)
 				if (!m.allFinite() || !upper_factor(V, A)) break;
 				ess = draw(m, A);
 				adapted = true;
+				ref_mean = m;
+				ref_var = V;
 			}
 			// Diagnostic (PHON_DIAG_HYPER, as for the GAMs in regression.cpp).
 			if (const char *diag = std::getenv("PHON_DIAG_HYPER"); diag && diag[0] && diag[0] != '0')
@@ -1390,6 +1400,7 @@ void bayesian_adjust(Model &model, const PriorSpec &priors)
 			}
 			if (ess > 0.0)
 			{
+				shape_draws = make_shape_draws(draws, W, U, beta_post, post_var, 0.5);
 				kept_ess = ess;
 				kept_draws = std::move(draws);
 				kept_log_w = std::move(log_w);
@@ -1433,11 +1444,29 @@ void bayesian_adjust(Model &model, const PriorSpec &priors)
 		for (intptr_t j = 0; j < p; j++) model.vcov(i, j) = post_var(i, j);
 	}
 	clear_tests(model, p);
-	// The post hoc functions take N(beta, vcov), with the table's mean and
-	// covariance (audit A7-F9); the table's interval and pd come from the
-	// draws above, which the post hoc functions do not have.
-	model.posterior = PosteriorForm();
-	model.posterior.kind = "gaussian";
+	// The post hoc functions and predict() take the mean and the covariance of
+	// the table (audit A7-F9), and their intervals and pd from a sample of the
+	// draws above, by the same control variates as the table: the quantiles of
+	// the reference, N(β̂, Σ), plus the difference between those of the draws
+	// under W and U. After an adaptation, the table takes the draws under W
+	// alone; here the reference is the last normal distribution, that of the
+	// mean and covariance of the draws before. Without draws (above), the
+	// table and the post hoc functions both take N(beta, vcov).
+	{
+		PosteriorForm pf;
+		pf.kind = "gaussian";
+		if (!shape_draws.empty())
+		{
+			pf.ncomp = 1;
+			pf.dim = p;
+			pf.weight.assign(1, 1.0);
+			pf.mean.assign(ref_mean.data(), ref_mean.data() + p);
+			pf.cov = ComponentCovariances(p);
+			pf.cov.append(ref_var);
+			pf.draws = std::move(shape_draws);
+		}
+		model.posterior = std::move(pf);
+	}
 
 	// Laplace approximation of the marginal likelihood at the mode:
 	// log p(y) ≈ ℓ(β̂) + log p(β̂) + (p/2) log 2π − ½ log|H|.

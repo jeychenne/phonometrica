@@ -124,6 +124,7 @@ int main(int argc, char **argv)
 	const std::vector<Case> cases = {
 		{"gaussian ~ dur * a", "gaussian", true},
 		{"binomial ~ dur", "binomial", true},
+		{"poisson ~ dur * a", "poisson", true},
 		{"poisson ~ dur + (1 | g)", "poisson", true},
 		{"gaussian ~ dur + (1 + dur | g) + (1 | w)", "gaussian", true},
 		{"negbin ~ a", "negbin", true},
@@ -204,11 +205,12 @@ int main(int argc, char **argv)
 		}
 	}
 
-	// ── The draws of the posterior of a non-Gaussian GAM ─────────────────────────────────────────────────────────────
+	// ── The draws of the posterior of a non-Gaussian model ───────────────────────────────────────────────────────────
 	// They are saved in single precision, as the model holds them: predictions, linear functions and coefficients are
 	// the same after a reload, to the last bit. Without them, as an earlier version saved the analysis, or if they
-	// cannot be read, the intervals are those of the rescaled mixture: the means and the SDs do not change, and the
-	// bounds little. The other models have no draws, and nothing changes.
+	// cannot be read, the intervals are those of the rescaled mixture, or of a normal distribution (binomial and Poisson
+	// models without smooths or random effects): the means and the SDs do not change, and the bounds little. The other
+	// models have no draws, and nothing changes.
 	{
 		auto same_numbers = [](const Array<double> &a, const Array<double> &b) {
 			return a.size() == b.size() && std::memcmp(a.data(), b.data(), (size_t) a.size() * sizeof(double)) == 0;
@@ -247,7 +249,8 @@ int main(int argc, char **argv)
 		{
 			const std::string name = std::string(cases[(size_t) i].formula) + " (" + cases[(size_t) i].family + ")";
 			const auto &m = analysis->model(i), &r = reloaded->model(i);
-			const bool drawn = m.is_bayesian() && m.has_smooth_terms() && !m.is_gaussian();
+			const bool drawn = m.is_bayesian() && (m.has_smooth_terms() ? !m.is_gaussian()
+			                   : !m.has_random_effects() && (m.family == "binomial" || m.family == "poisson"));
 			check(m.posterior.draws.empty() == !drawn && m.posterior.draws.z == r.posterior.draws.z
 			      && m.posterior.draws.weight == r.posterior.draws.weight && m.posterior.draws.base_weight == r.posterior.draws.base_weight,
 			      name + ": the draws, to the last bit");

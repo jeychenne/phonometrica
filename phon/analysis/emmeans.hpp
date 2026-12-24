@@ -276,14 +276,19 @@ ByEMMResult emtrends_by(const Model &model, const String &factor, const String &
 //! The posterior of a linear function l'β of a Bayesian fit (audit A7-F9),
 //! summarised as the coefficient table summarises each β_j, from the
 //! posterior form the fit recorded (Model::posterior):
-//!   - "gaussian": N(l'β, l'Vl): interval l'β ± z SD, pd Φ(|l'β|/SD);
+//!   - "gaussian": N(l'β, l'Vl): interval l'β ± z SD, pd Φ(|l'β|/SD), unless
+//!     the fit has kept weighted draws (binomial and Poisson models without
+//!     smooths or random effects, see PosteriorDistribution);
 //!   - "mixture": Σ_k w_k N(l'm_k, l'S_k l): the equal-tailed interval from
 //!     the quantiles of the mixture (found by bisection, as the table), pd
 //!     from its CDF at 0, the CDF moved and rescaled to the table's mean and SD
 //!     where the table does so (Bayesian GAMs), with the shape of the weighted
 //!     draws where the fit has kept some (GAMs of the other families than the
 //!     Gaussian, see PosteriorDistribution).
-//! For l the unit vector of β_j these are the table's numbers. The mean is
+//! For l the unit vector of β_j these are the table's numbers, except that a
+//! binomial or Poisson model without smooths or random effects computes its
+//! table from all its draws, of which it keeps a sample: the bounds then differ
+//! by its Monte Carlo error (test_glm_posthoc.phon). The mean is
 //! l'β and the SD sqrt(l'Vl) (model.beta and model.vcov) in every case.
 //! When the form was not recorded (an analysis saved by an earlier
 //! version), or the mixture does not cover the coefficients that l uses, or
@@ -311,7 +316,8 @@ struct PosteriorDistribution
 	double mean = std::numeric_limits<double>::quiet_NaN();   // l'β
 	double sd = std::numeric_limits<double>::quiet_NaN();     // sqrt(l'Vl), 0 if l'Vl is not positive
 	double var = std::numeric_limits<double>::quiet_NaN();    // l'Vl
-	bool mixture = false;       // false: N(mean, sd²)
+	bool mixture = false;       // false: N(mean, sd²); true: the components below (one, the reference of the draws,
+	                            // for a binomial or Poisson model without smooths or random effects)
 	bool approximate = false;   // see LinearPosterior
 	std::vector<double> weight, comp_mean, comp_sd;   // the components of the mixture
 	// Bayesian GAMs: the mixture is moved from its own mean to `mean` and
@@ -338,7 +344,12 @@ struct PosteriorDistribution
 	//! their difference is much less noisy than either of them, and it is
 	//! zero where the mixture is the posterior. Each set of weights has its own
 	//! mean and SD, so that the mean and the SD of l'β remain those of the
-	//! coefficient table.
+	//! coefficient table. When the mixture is not `rescaled` (binomial and
+	//! Poisson models without smooths or random effects), the difference is that
+	//! of the quantiles themselves, as in control_variate_summary, from which
+	//! the coefficient table of these models comes: the mean of the table is
+	//! computed separately, and would be off as a center where the data are
+	//! separated.
 	void set_shape(const ShapeDraws &draws, const double *se, const double *l, intptr_t len);
 
 private:

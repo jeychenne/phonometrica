@@ -855,6 +855,28 @@ expect_in_file("bayes_rs_raw_far", "fit_bayes.R", "numeric = list(character(0), 
 expect_in_file("bayes_rs_raw_far", "fit_bayes.R", "names(scales)[i] <- paste0(\"sdc_\", k)")
 expect_not_in_file("bayes_rs_gaussian", "fit_bayes.R", "names(scales)[i] <- paste0(\"sdc_\", k)")
 expect_in_file("bayes_rs_raw_far", "README.txt", "the priors are on D itself. Stan samples D_c in this")
+# The same with two numeric slopes, both far from zero: an LKJ prior set by the user on counts (m1)
+# and a wide prior of the SDs set by the user on a Gaussian response (m2). Their seven
+# hyperparameters (six in m1) are out of reach of the grids of test_raw_priors.phon: Stan is the
+# reference of the engine. The posterior of both is on the ridge. With set_lkj(2) on the Gaussian
+# response it is not, and Stan mixes badly (R-hat 1.011, lowest ESS 90 after 16,000 transitions).
+# The largest gap is 0.52 of its tolerance with the seed of the integration rule. Over 10 other seeds
+# (PHON_HYPER_SEED), it exceeds the tolerance in three for m1 (a bound of a correlation with dur, up to
+# 1.2 times the tolerance) and in one for m2 (the SD of the correlation of the intercept and year).
+var p_wide = Prior()
+set_variance(p_wide, "half_normal", 3000)
+var raw_two = []
+append(raw_two, fit("cnt ~ year + dur + (1 + year + dur | g)", rs, "poisson", p_lkj))
+append(raw_two, fit("y ~ year + dur + (1 + year + dur | g)", rs, "gaussian", p_wide))
+export_bayes_list("bayes_rs_raw_two", raw_two, rs)
+expect_in_file("bayes_rs_raw_two", "stan/m1/model.stan", "sd_1 ~ exponential(sd_1_rate);")
+expect_in_file("bayes_rs_raw_two", "stan/m1/data.json", "\"lkj_eta\": 2")
+expect_in_file("bayes_rs_raw_two", "stan/m2/model.stan", "sd_1 ~ normal(0, sd_1_scale);")
+expect_in_file("bayes_rs_raw_two", "stan/m2/data.json", "\"sd_1_scale\": [3000, 3000, 3000]")
+for id in ["m1", "m2"] do
+    expect_in_file("bayes_rs_raw_two", "stan/" & id & "/model.stan", "matrix[N, M_1] Zc_1 = Z_1 / T_1;")
+    expect_in_file("bayes_rs_raw_two", "bayesian_estimates.csv", "\"" & id & "\",\"cor(year,dur|g)\",\"cor_1[2,3]\",")
+end
 # Crossed terms, one of them with slopes: the other keeps its one-column form.
 export_bayes("bayes_rs_crossed", fit("y ~ year + (1 | item) + (1 + year | g)", rs, "gaussian", Prior()), rs)
 expect_in_file("bayes_rs_crossed", "stan/m1/model.stan", "alpha += sd_1[1] * z_1[idx_1];")

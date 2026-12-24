@@ -153,6 +153,9 @@ Cases that are there on purpose, because nothing else would catch them:
   the means of the predictors, as with the default priors, and adds the Jacobian that keeps the priors on
   the effects as written (in the SDs and correlations of the latter, `raw_far` was not sampled: of 16,000
   transitions, 2,580 diverged and 11,998 reached the maximum tree depth, with R-hat up to 2.66);
+  `raw_two` (two numeric slopes, `year` and `dur`, both far from zero: counts with an LKJ(2) prior set by the
+  user, and a Gaussian response with a half-normal prior of the SDs set by the user), the only exact reference of
+  the engine for such a term, whose hyperparameters are too many for the grids of `test_raw_priors.phon`;
   `crossed` (a term with a slope and a
   random intercept); `odd_names` (names that need backticks, with accents); `no_comparison`; `few`
   (6 speakers), the base of the mutations of T and of the LKJ prior. The predictors of the

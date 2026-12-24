@@ -59,6 +59,10 @@ import test_student_gam_nu
 # posterior (Stan-referenced), and their agreement with the table.
 import test_gam_predictions
 
+# Contrasts and predictions of small binomial and Poisson models without
+# smooths or random effects, against Stan.
+import test_glm_posthoc
+
 # Smooth standard deviations with long right tails (tensor products, several
 # smooths), against long runs of Stan: the second stage of the rule of GAMs.
 import test_gam_tails

@@ -1335,7 +1335,7 @@ void Analysis::write()
 				auto pf_node = mn.append_child("Posterior");
 				auto &pf = m.posterior;
 				add_data_node(pf_node, "Kind", pf.kind);
-				if (pf.is_mixture())
+				if (pf.is_mixture() || pf.has_reference())
 				{
 					add_data_node(pf_node, "Components", String::convert(pf.ncomp));
 					add_data_node(pf_node, "Dim", String::convert(pf.dim));
@@ -1354,7 +1354,8 @@ void Analysis::write()
 					auto cov_node = pf_node.child("Covariances");
 					cov_node.append_attribute("layout").set_value(COVARIANCE_LAYOUT);
 					cov_node.append_attribute("encoding").set_value(COVARIANCE_ENCODING);
-					// The draws that give its shape to the posterior of a non-Gaussian GAM.
+					// The draws that give its shape to the posterior of a non-Gaussian GAM, or of a binomial or
+					// Poisson model without smooths or random effects.
 					if (!pf.draws.empty())
 					{
 						auto dn = pf_node.append_child("Draws");
@@ -2084,7 +2085,7 @@ void Analysis::load()
 						// A mixture whose arrays do not have their sizes, or whose
 						// covariances are in another layout, is not used (the post
 						// hoc functions then say they approximate).
-						if (pf.kind == "mixture")
+						if (pf.kind == "mixture" || pf.ncomp > 0)
 						{
 							const bool no_levels = levels.factor.empty() && levels.level.empty();
 							bool ok = pf.ncomp > 0 && pf.dim > 0 && (intptr_t) pf.weight.size() == pf.ncomp
@@ -2095,10 +2096,12 @@ void Analysis::load()
 								pf.cov = no_levels ? stats::ComponentCovariances(pf.dim) : stats::ComponentCovariances(std::move(levels));
 								ok = (intptr_t) covariances.size() == pf.ncomp * pf.cov.entries() && pf.cov.set_values(std::move(covariances));
 							}
-							if (!ok) pf = stats::PosteriorForm();
+							const bool gaussian = pf.kind == "gaussian";
+							if (!ok && !gaussian) pf = stats::PosteriorForm();
 							// Draws whose arrays do not have their sizes are not used: the
-							// mixture remains, as in a file saved without draws.
+							// mixture remains, or N(beta, vcov), as in a file saved without draws.
 							if (!pf.draws.consistent(pf.dim)) pf.draws = stats::ShapeDraws();
+							if (gaussian && (!ok || !pf.has_reference())) pf.drop_reference();
 						}
 						m.posterior = std::move(pf);
 					}
