@@ -187,7 +187,7 @@ The files used to make the installers are in `packaging/`:
 | System | Command | Result |
 |---|---|---|
 | Debian, Ubuntu, Mint | `packaging/linux/build_deb.sh`, from any folder (see `debian/README.md`) | `.deb` file next to the source tree |
-| macOS | `packaging/macos/deploy_mac.sh`, from any folder, after setting `VERSION` and `OUTDIR` at its top | `.dmg` file next to the application |
+| macOS | `packaging/macos/deploy_mac.sh`, from any folder, after setting `VERSION` and `OUTDIR` at its top. With `SIGN_IDENTITY` set to the name of a Developer ID certificate, the application is signed with `packaging/macos/entitlements.plist` (needed to record sounds); notarization is left to do by hand, as the end of the script explains | `.dmg` file next to the application |
 | Windows | `packaging/windows/build_installer.ps1`, from a Visual Studio developer prompt (the options are at its top), or the workflow below | `packaging\windows\setup_phonometrica.exe` |
 
 `packaging/NOTES-windows-macos.md` lists the points to check on Windows and macOS before a release.

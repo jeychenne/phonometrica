@@ -101,6 +101,12 @@ private:
 
 	// True between start() and stop(); used to drive UI state transitions.
 	bool   m_recording = false;
+
+	// The time of the recording at which the device last gave a signal, and whether the status says that there is
+	// none: a muted device gives samples that are exactly zero, and so does macOS when the application is not allowed
+	// to use the microphone.
+	double m_last_signal = 0.0;
+	bool   m_no_signal = false;
 	String m_saved_path;
 };
 

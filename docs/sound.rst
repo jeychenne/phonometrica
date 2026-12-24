@@ -237,6 +237,10 @@ To record a sound, choose ``Speech > Record sound...`` or click the microphone i
 and the number of channels, choose the file in which the sound will be saved, then click **Record**. The bar displays the level of the
 signal while you speak. Click **Stop** when you have finished: the sound is added to the project, unless you untick **Add to project after recording**.
 
+On macOS, the system asks whether Phonometrica may use the microphone the first time that you record a sound. If you refuse, the recordings are
+silent, and the window indicates that there is no signal. To change your answer, open **System Settings**, choose **Privacy & Security**, then
+**Microphone**, and turn Phonometrica on.
+
 .. seealso::
 
    - :ref:`acoustic-measurements` in a view, and :ref:`acoustic-queries` to measure a whole corpus

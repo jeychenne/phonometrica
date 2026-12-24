@@ -197,6 +197,12 @@ skipped without the TIFF plugin.
   `~/Library/Application Support/Phonometrica/Models`.
 - **Packaged application:** one HTTPS download, TIFF export, forced alignment with espeak-ng.
 - **Plugins:** install, update and remove one, as in section 6.
+- **Microphone** (24 December, written on Linux and never run on a Mac). `cmake/Info.plist.in` has the question that
+  macOS asks (`NSMicrophoneUsageDescription`), and the signed application gets the audio-input entitlement from
+  `packaging/macos/entitlements.plist`. On the signed and notarized application, record a sound: macOS must ask once,
+  and the level bar must move. Then turn Phonometrica off in System Settings > Privacy & Security > Microphone and
+  record again: after two seconds the window must say that there is no signal. `tccutil reset Microphone
+  org.phonometrica-ling.phonometrica` brings the question back.
 
 ## 10. Installers
 
@@ -219,6 +225,9 @@ pages of the former manual stay in `docs`. An `[InstallDelete]` entry for `{app}
 
 **macOS** (`packaging/macos/deploy_mac.sh`). Set the Qt version and the build folder at the top of the script (`VERSION`,
 `OUTDIR`), then run it from any folder. It runs `macdeployqt` on the application and writes the disk image next to it.
+With `SIGN_IDENTITY="Developer ID Application: ..."` in the environment, it signs Qt's libraries with the hardened
+runtime, signs the application again with `entitlements.plist`, then makes and signs the disk image; the notarization
+commands are at its end. This part was written on Linux and has never been run: check each step the first time.
 
 **Both platforms.** The installers are not signed (see `dev/TODO-v1.0.md`).
 

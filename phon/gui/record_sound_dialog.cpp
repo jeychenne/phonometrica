@@ -367,6 +367,8 @@ void RecordSoundDialog::onRecordToggled()
 		Settings::set_value("recording", "default_sample_rate", intptr_t(rate));
 
 		m_recording  = true;
+		m_last_signal = 0.0;
+		m_no_signal = false;
 		m_saved_path = String(path.toUtf8().constData());
 		m_status_label->setText(tr("Recording..."));
 		m_tick->start();
@@ -418,6 +420,29 @@ void RecordSoundDialog::onTick()
 
 	const double peak = m_recorder->peak_level();
 	m_peak_bar->setValue(int(peak * 1000.0));
+
+	// Two seconds of samples that are exactly zero: the device is muted or, on macOS, the application was refused the
+	// microphone (macOS reports no error in this case). A quiet room never gives such a signal.
+	if (peak > 0.0)
+		m_last_signal = secs;
+	const bool no_signal = m_recording && secs - m_last_signal >= 2.0;
+	if (no_signal != m_no_signal)
+	{
+		m_no_signal = no_signal;
+		if (no_signal)
+		{
+#if defined(Q_OS_MACOS)
+			m_status_label->setText(tr("No signal. Check that the microphone is not muted, and that Phonometrica is\n"
+			                           "allowed to use it in System Settings > Privacy & Security > Microphone."));
+#else
+			m_status_label->setText(tr("No signal. Check that the microphone is not muted."));
+#endif
+		}
+		else
+		{
+			m_status_label->setText(tr("Recording..."));
+		}
+	}
 }
 
 // --------------------------------------------------------------------------
