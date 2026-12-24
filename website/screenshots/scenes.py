@@ -112,6 +112,9 @@ view(get_sound("{base}/Corpus/s11m25f1.flac"), t1 = 73.03, t2 = 74.16)
 
     # Queries and data
     'query-text': dialog('Find in annotations...', *SEARCH, 'size 1000x640'),
+    'query-ipa': dialog('Find in annotations...', 'type Query name=Postalveolar fricatives', 'type Layer=phoneme', 'choose Search operator=matches',
+                        'type Search text or pattern...=[', 'click Show or hide the IPA keyboard', 'wait 300', 'click ʃ', 'click ʒ', 'keys ]',
+                        'size 1000x850'),
     'query-complex': dialog('Find in annotations...', 'click Add constraint at the end', 'click Add constraint at the end', 'wait 300',
                             'type Query name=서울', 'type #4=5', 'type #5=서울', 'type #6=phoneme', 'type #7=s0', 'type #8=phoneme', 'type #9=vv',
                             'choose Temporal relation between constraint #2 and this one=precedes', 'size 1000x640'),

@@ -45,6 +45,11 @@ Uppercase and lowercase letters are considered identical, unless you tick **Aa**
 To enter phonetic symbols, click the keyboard button below the constraints: it shows the IPA keyboard at the bottom of the window. Each symbol is
 inserted at the cursor, in the field that you are editing. Click the button again to hide the keyboard.
 
+.. screenshot:: query-ipa
+   :alt: The IPA keyboard below the search constraints, with the consonant chart
+
+   A query for the consonants [ʃ] and [ʒ], entered with the IPA keyboard.
+
 Context
 ~~~~~~~
 
