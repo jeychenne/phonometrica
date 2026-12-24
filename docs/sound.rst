@@ -14,6 +14,10 @@ in the file manager. Annotations are opened in a similar view, which also contai
 From top to bottom, the view contains a toolbar, an overview of the whole file and the plots of the part that is currently visible.
 By default, the first 10 seconds of the recording are displayed.
 
+A sound is loaded into memory as a whole when it is opened. One hour of a mono recording sampled at 44.1 kHz takes about 0.6 GB,
+and twice as much in stereo. If a recording is too long for the memory of your computer, reduce its sampling rate or divide it
+into several files (see :ref:`sound-file-operations`): a rate of 16 or 22.05 kHz is sufficient for most analyses of speech.
+
 Playback
 --------
 

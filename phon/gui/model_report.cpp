@@ -760,6 +760,90 @@ std::vector<ReportBlockPtr> buildModelReport(const stats::Model &m, const QStrin
 		blocks.push_back(std::make_unique<CardBlock>(tr("Fixed effects"), cap, std::move(children)));
 	}
 
+	// ── Joint tests of the terms ──
+	// One test per term: all the levels of a factor together, an interaction as a whole, and each main effect on
+	// average over the other factors (the coefficients above test it at their reference levels). Shown when it says
+	// more than the table of coefficients: a term with several coefficients, or an interaction.
+	if (!m.is_bayesian() && m.has_vcov() && m.has_variable_info())
+	{
+		stats::JointTestsResult tests;
+		try { tests = stats::joint_tests(m); }
+		catch (std::exception &) { tests = stats::JointTestsResult(); }
+		if (stats::joint_tests_informative(tests))
+		{
+			using Col = TableBlock::Column;
+			using K = TableBlock::Kind;
+			const Qt::Alignment right = Qt::AlignRight;
+			const bool chi = tests.chi_square;
+			std::vector<Col> cols;
+			cols.push_back({tr("Term"), 3.0, K::Text});
+			if (chi)
+			{
+				cols.push_back({QStringLiteral("df"), 0.9, K::Number, right, tr("Number of independent contrasts of the term")});
+				cols.push_back({QStringLiteral("χ²"), 1.2, K::Number, right, tr("Wald chi-square statistic")});
+			}
+			else
+			{
+				cols.push_back({QStringLiteral("df1"), 0.9, K::Number, right, tr("Number of independent contrasts of the term")});
+				cols.push_back({QStringLiteral("df2"), 1.1, K::Number, right,
+				                m.has_random_effects() || m.has_gam_satterthwaite()
+				                    ? tr("Denominator degrees of freedom (Satterthwaite's approximation)")
+				                    : tr("Denominator degrees of freedom")});
+				cols.push_back({QStringLiteral("F"), 1.2, K::Number, right, tr("F ratio")});
+			}
+			cols.push_back({QStringLiteral("p"), 1.1, K::Chip, right, tr("p-value of the test that every contrast of the term is zero")});
+
+			std::vector<TableBlock::Row> rows;
+			for (intptr_t i = 0; i < tests.term.size(); i++)
+			{
+				const double p = tests.p_value[i];
+				const bool s = p < 0.05;
+				const ReportTone sec = s ? ReportTone::Normal : ReportTone::Dim;
+				TableBlock::Row row;
+				TableBlock::Cell term;
+				term.text = qs(tests.term[i]).replace(QLatin1Char(':'), QStringLiteral(" × "));
+				term.tip = qs(tests.term[i]);
+				row.push_back(term);
+				TableBlock::Cell d1;
+				d1.text = integer((intptr_t) tests.df1[i]);
+				d1.tone = sec;
+				row.push_back(d1);
+				if (!chi)
+				{
+					TableBlock::Cell d2;
+					const double df2 = tests.df2[i];
+					d2.text = std::isnan(df2) ? QStringLiteral("–") : std::isinf(df2) ? QStringLiteral("∞")
+					          : (df2 == std::floor(df2)) ? integer((intptr_t) df2) : num(df2, 1);
+					if (std::isfinite(df2)) d2.tip = QString::number(df2, 'g', 6);
+					d2.tone = sec;
+					row.push_back(d2);
+				}
+				TableBlock::Cell st;
+				const double stat = chi ? tests.stat[i] * tests.df1[i] : tests.stat[i];
+				st.text = num(stat, 2);
+				st.tip = QString::number(stat, 'g', 8);
+				st.tone = s ? ReportTone::Strong : ReportTone::Dim;
+				row.push_back(st);
+				TableBlock::Cell pc;
+				pc.text = pText(p);
+				pc.tip = QStringLiteral("p = ") + QString::number(p, 'g', 4);
+				pc.tone = s ? ReportTone::Accent : ReportTone::Neutral;
+				row.push_back(pc);
+				rows.push_back(std::move(row));
+			}
+			QStringList caption;
+			caption << tr("One test per term: all its levels together");
+			caption << tr("each term on average over the other factors and at the means of the other covariates");
+			caption << (chi ? tr("Wald chi-square tests")
+			                : (m.has_random_effects() || m.has_gam_satterthwaite())
+			                      ? tr("F tests on Satterthwaite's degrees of freedom") : tr("F tests"));
+			std::vector<ReportBlockPtr> children;
+			children.push_back(std::make_unique<TableBlock>(std::move(cols), std::move(rows)));
+			blocks.push_back(std::make_unique<CardBlock>(tr("Tests of the terms"), caption.join(QStringLiteral(" · ")),
+			                                             std::move(children)));
+		}
+	}
+
 	// ── Smooth terms ──
 	if (m.has_smooth_terms())
 	{

@@ -507,6 +507,13 @@ bool Console::execute(const std::function<Variant()> &job, bool show_result, con
 	}
 	catch (RuntimeError &e)
 	{
+		// The code called exit(): it stops there, and this is not an error.
+		if (m_runtime.exit_requested())
+		{
+			addPrompt();
+			emit codeExecuted();
+			return true;
+		}
 		showError(e.what());
 		// The engine copies the error's structured backtrace (the script-side
 		// `e.frames` field) onto the exception at the do_string boundary. A

@@ -1811,6 +1811,14 @@ bool DesignLayout::interacts(intptr_t a, intptr_t b) const
 }
 
 
+std::vector<std::vector<intptr_t>> DesignLayout::term_variables() const
+{
+	std::vector<std::vector<intptr_t>> out;
+	for (auto &t : m_terms) out.push_back(t.vars);
+	return out;
+}
+
+
 bool DesignLayout::has_contrasts(intptr_t v) const
 {
 	if (m_info[(size_t) v]->numeric) return false;

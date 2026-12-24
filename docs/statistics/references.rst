@@ -24,6 +24,9 @@ References
   University Press.
 - Dunn, P.K. & Smyth, G.K. (1996). Randomized quantile residuals. *Journal of
   Computational and Graphical Statistics*, 5(3), 236–244.
+- Fai, A.H.-T. & Cornelius, P.L. (1996). Approximate *F*-tests of multiple degree of freedom hypotheses in
+  generalized least squares analyses of unbalanced split-plot experiments. *Journal of Statistical Computation
+  and Simulation*, 54(4), 363–378.
 - Ferrari, S.L.P. & Cribari-Neto, F. (2004). Beta regression for modelling rates and
   proportions. *Journal of Applied Statistics*, 31(7), 799–815.
 - Fleiss, J.L., Cohen, J. & Everitt, B.S. (1969). Large sample standard errors of kappa and

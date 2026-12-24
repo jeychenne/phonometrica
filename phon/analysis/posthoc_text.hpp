@@ -42,6 +42,12 @@ String format_emm_text(const Model &model, const EMMResult &emm);
 String format_contrast_text(const Model &model, const EMMResult &emm, const ContrastResult &contrasts,
                             double conf_level = 0.95);
 
+// The text of the joint tests of the terms of a model (joint_tests()): term,
+// df1, df2, F.ratio and p.value, or term, df, Chisq and p.value when every
+// test is a Wald chi-square test, under lines that say how the tests are
+// formed.
+String format_joint_tests_text(const Model &model, const JointTestsResult &tests);
+
 } // namespace phonometrica::stats
 
 #endif // PHONOMETRICA_POSTHOC_TEXT_HPP

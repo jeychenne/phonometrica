@@ -19,6 +19,7 @@
 #ifndef PHON_RUNTIME_RUNTIME_HPP
 #define PHON_RUNTIME_RUNTIME_HPP
 
+#include <optional>
 #include <phon/engine/core/variant.hpp>
 #include <phon/engine/runtime/native_traits.hpp> // typed add_function front end (M8 §11.3)
 #include <phon/engine/types/string.hpp>
@@ -321,6 +322,10 @@ public:
 	// do_string throws a RuntimeError carrying an "[Interrupt]" message. A no-op if no
 	// run is in progress by the time the next run clears it.
 	void request_interrupt() noexcept;
+
+	// The script that last ran on this session ended with exit([code]): the code it gave (0 by default). The run then
+	// threw a RuntimeError whose message starts with "[Exit]", which is not an error to report. Empty otherwise.
+	std::optional<int> exit_requested() const noexcept;
 
 	// Call `hook` every `interval_ms` milliseconds or so while a script runs on this
 	// session (at loop back-edges), so the GUI can process its events during a long run

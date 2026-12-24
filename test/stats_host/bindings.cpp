@@ -1259,6 +1259,32 @@ void register_emmeans(Runtime &rt)
 		try { return text(model, stats::emtrends(model, factor, var), &adjustment); }
 		catch (std::exception &e) { raise_from(iso, e); }
 	});
+
+	// joint_tests(model) -> Dataset: the joint tests of the terms of the
+	// fixed part (stats::joint_tests), one row per term: "Term", "df1",
+	// "df2" (infinite for a Wald chi-square test), "F" and "p".
+	// joint_tests_text(model) -> String: the text that the application's
+	// joint_tests() prints.
+	rt.add_function("joint_tests", [](Isolate &iso, const stats::Model &model) -> Handle<Dataset> {
+		try
+		{
+			auto tests = stats::joint_tests(model);
+			auto ds = Handle<Dataset>::make();
+			intptr_t k = tests.term.size();
+			ds->set_row_count(k);
+			ds->add_text_column(String("Term"), tests.term);
+			ds->add_numeric_column(String("df1"), tests.df1.data(), k);
+			ds->add_numeric_column(String("df2"), tests.df2.data(), k);
+			ds->add_numeric_column(String("F"), tests.stat.data(), k);
+			ds->add_numeric_column(String("p"), tests.p_value.data(), k);
+			return ds;
+		}
+		catch (std::exception &e) { raise_from(iso, e); }
+	});
+	rt.add_function("joint_tests_text", [](Isolate &iso, const stats::Model &model) -> String {
+		try { return stats::format_joint_tests_text(model, stats::joint_tests(model)); }
+		catch (std::exception &e) { raise_from(iso, e); }
+	});
 }
 
 // evaluate(model) -> Table: the Laplace NLL and its components at the

@@ -1,0 +1,342 @@
+# =====================================================================
+# test_joint_tests.phon — joint tests of the terms of a model,
+# joint_tests() (reference_joint_tests.json, from
+# gen_reference_joint_tests.R; data test/data/sum_contrasts.csv).
+#
+#   * F ratios, degrees of freedom and p-values against joint_tests() of
+#     emmeans for lm, glm, lmer and glmer (emmeans rounds F to three
+#     decimals and df2 to two; its p-values are not rounded).
+#   * Models with factors only: the type III tests of car::Anova on sum
+#     contrasts (lm, and the Wald tests of a binomial glm) and of
+#     anova() of lmerTest.
+#   * Gaussian mixed models: F, df2 and p against contestMD() of lmerTest
+#     on the same orthonormal contrasts between the marginal means. For a
+#     term with several contrasts df2 depends on the basis, so that the
+#     values of emmeans and of anova() are only close.
+#   * The tests do not depend on the coding of the factors nor on their
+#     reference levels.
+#   * Models with smooth terms, text, errors.
+# =====================================================================
+
+import stat_assert
+
+var REF = load_reference(resolve_sibling("reference_joint_tests.json"))
+var data = load(resolve_data_path("sum_contrasts.csv"))
+
+function check_true(tag as String, ok as Boolean)
+    if ok then
+        record_pass()
+    else
+        record_fail(tag)
+    end
+end
+
+function check_text(tag as String, text as String, wanted as String)
+    check_true(tag & ": '" & text & "' does not contain '" & wanted & "'", contains(text, wanted))
+end
+
+# An infinite df2 (a chi-square test). The statistics host returns a column
+# whose values are all infinite as text.
+function is_infinite(x)
+    return "{x}" == "inf"
+end
+
+# The row of a term in the table of joint_tests(), 0 if there is none.
+function row_of(j as Object, term as String)
+    var terms = get_column(j, "Term")
+    for k = 1 to len(terms) do
+        if terms[k] == term then
+            return k
+        end
+    end
+    return 0
+end
+
+# p-values are compared on the log scale: several are far below 1e-10.
+function check_p(tag as String, actual as Number, expected as Number, rtol as Number)
+    check(tag, log(actual), log(expected), rtol, 0.0)
+end
+
+# Against joint_tests() of emmeans. `exact_df`: df2 is compared (linear
+# models, and the chi-square tests, whose df2 is infinite, written -1);
+# otherwise only the terms with one contrast are, the others being checked
+# against contestMD() below.
+function check_emmeans(tag as String, m as Object, r as Object, exact_df as Boolean, atol_f as Number, rtol_p as Number)
+    var j = joint_tests(m)
+    var terms = coerce_to_list(r["term"])
+    check_int(tag & ": number of terms", len(get_column(j, "Term")), len(terms))
+    for k = 1 to len(terms) do
+        var i = row_of(j, terms[k])
+        var t = tag & ", " & terms[k]
+        if i == 0 then
+            record_fail(t & ": no such term")
+        else
+            var df1 = coerce_to_list(r["df1"])[k]
+            var df2 = coerce_to_list(r["df2"])[k]
+            check_int(t & ": df1", get_column(j, "df1")[i], df1)
+            check(t & ": F", get_column(j, "F")[i], coerce_to_list(r["F"])[k], 0.0, atol_f)
+            if df2 < 0 then
+                check_true(t & ": df2 is not infinite", is_infinite(get_column(j, "df2")[i]))
+            elsif exact_df or df1 == 1 then
+                check(t & ": df2", get_column(j, "df2")[i], df2, 0.0, 6e-3)
+            else
+                check(t & ": df2 close to emmeans", get_column(j, "df2")[i], df2, 0.05, 0.0)
+            end
+            if exact_df or df1 == 1 then
+                check_p(t & ": p", get_column(j, "p")[i], coerce_to_list(r["p"])[k], rtol_p)
+            end
+        end
+    end
+    return j
+end
+
+# Against a table with unrounded F, df2 and p (contestMD, anova of lmerTest).
+function check_f_table(tag as String, j as Object, r as Object, rtol as Number, rtol_df as Number, rtol_p as Number)
+    var terms = coerce_to_list(r["term"])
+    for k = 1 to len(terms) do
+        var i = row_of(j, terms[k])
+        var t = tag & ", " & terms[k]
+        if i == 0 then
+            record_fail(t & ": no such term")
+        else
+            check_int(t & ": df1", get_column(j, "df1")[i], coerce_to_list(r["df1"])[k])
+            check(t & ": F", get_column(j, "F")[i], coerce_to_list(r["F"])[k], rtol, 0.0)
+            check(t & ": df2", get_column(j, "df2")[i], coerce_to_list(r["df2"])[k], rtol_df, 0.0)
+            if rtol_p > 0 then
+                check_p(t & ": p", get_column(j, "p")[i], coerce_to_list(r["p"])[k], rtol_p)
+            end
+        end
+    end
+end
+
+# The same model fitted twice (two codings): the same tests.
+function check_same_tests(tag as String, a as Object, b as Object, rtol as Number)
+    var ja = joint_tests(a)
+    var jb = joint_tests(b)
+    var terms = get_column(ja, "Term")
+    check_int(tag & ": number of terms", len(get_column(jb, "Term")), len(terms))
+    for k = 1 to len(terms) do
+        var i = row_of(jb, terms[k])
+        var t = tag & ", " & terms[k]
+        if i == 0 then
+            record_fail(t & ": no such term")
+        else
+            check(t & ": F", get_column(jb, "F")[i], get_column(ja, "F")[k], rtol, 0.0)
+            check(t & ": df1", get_column(jb, "df1")[i], get_column(ja, "df1")[k], 0.0, 0.0)
+            if is_infinite(get_column(ja, "df2")[k]) then
+                check_true(t & ": df2 is not infinite", is_infinite(get_column(jb, "df2")[i]))
+            else
+                check(t & ": df2", get_column(jb, "df2")[i], get_column(ja, "df2")[k], rtol, 0.0)
+            end
+            check_p(t & ": p", get_column(jb, "p")[i], get_column(ja, "p")[k], rtol * 100)
+        end
+    end
+end
+
+var SUM = {"contrasts": "sum"}
+var OTHER = {"contrasts": {"vowel": "sum"}, "reference_levels": {"vowel": "u", "context": "labial"}}
+
+
+# ── Linear models ─────────────────────────────────────────────────────
+start_section("JOINT TESTS: LINEAR MODELS")
+
+for name in ["lm", "lm_factors", "lm_slopes", "lm_three"] do
+    try
+        var r = REF[name]
+        var m = fit(r["formula"], data)
+        check(name & " loglik", m.loglik, r["loglik"], 1e-9, 0.0)
+        check_emmeans(name, m, r["joint"], true, 6e-4, 1e-7)
+        check_same_tests(name & ", sum contrasts", m, fit(r["formula"], data, SUM), 1e-8)
+        check_same_tests(name & ", other reference levels", m, fit(r["formula"], data, OTHER), 1e-8)
+    catch e
+        record_fail(name & ": " & e.message)
+    end
+end
+
+# Factors only: the type III tests of car on sum contrasts.
+try
+    var r = REF["lm_factors"]
+    var j = joint_tests(fit(r["formula"], data))
+    var t3 = r["type3"]
+    for k = 1 to len(t3["term"]) do
+        var i = row_of(j, t3["term"][k])
+        check("type III, " & t3["term"][k] & ": F", get_column(j, "F")[i], t3["stat"][k], 1e-9, 0.0)
+        check_p("type III, " & t3["term"][k] & ": p", get_column(j, "p")[i], t3["p"][k], 1e-8)
+    end
+catch e
+    record_fail("type III: " & e.message)
+end
+
+# A formula without the main effect of vowel that gives the same cell means:
+# the same tests (emmeans tests vowel within context in this case).
+try
+    var ja = joint_tests(fit("y ~ vowel * context", data))
+    var jb = joint_tests(fit("y ~ context + context:vowel", data))
+    check_int("context + context:vowel: number of terms", len(get_column(jb, "Term")), 3)
+    var pairs = [["vowel", "vowel"], ["context", "context"], ["vowel:context", "context:vowel"]]
+    for pair in pairs do
+        var a = row_of(ja, pair[1])
+        var b = row_of(jb, pair[2])
+        check_true("context + context:vowel: term " & pair[2], b > 0)
+        check("context + context:vowel, " & pair[2] & ": F", get_column(jb, "F")[b], get_column(ja, "F")[a], 1e-8, 0.0)
+        check_int("context + context:vowel, " & pair[2] & ": df1", get_column(jb, "df1")[b], get_column(ja, "df1")[a])
+        check_p("context + context:vowel, " & pair[2] & ": p", get_column(jb, "p")[b], get_column(ja, "p")[a], 1e-7)
+    end
+catch e
+    record_fail("context + context:vowel: " & e.message)
+end
+
+# Without interaction, the test of a term with one contrast is the t test
+# of its coefficient.
+try
+    var m = fit("y ~ vowel + context + x", data)
+    var j = joint_tests(m)
+    for name in ["context", "x"] do
+        var c = 0
+        for k = 1 to len(m.coef_names) do
+            if m.coef_names[k] == name or m.coef_names[k] == "context[labial]" and name == "context" then
+                c = k
+            end
+        end
+        var i = row_of(j, name)
+        check("coefficient of " & name & ": F = t squared", get_column(j, "F")[i], m.stat[c] * m.stat[c], 1e-9, 0.0)
+        check_p("coefficient of " & name & ": p", get_column(j, "p")[i], m.p[c], 1e-8)
+    end
+catch e
+    record_fail("coefficient table: " & e.message)
+end
+
+end_section()
+
+
+# ── Generalized linear models ─────────────────────────────────────────
+start_section("JOINT TESTS: GENERALIZED LINEAR MODELS")
+
+try
+    var r = REF["glm"]
+    var m = fit(r["formula"], data, "binomial")
+    check_emmeans("glm", m, r["joint"], true, 6e-4, 1e-5)
+    check_same_tests("glm, sum contrasts", m, fit(r["formula"], data, "binomial", SUM), 1e-6)
+    # The Wald type III tests of car on sum contrasts: chi-square = F * df1.
+    var j = joint_tests(m)
+    var w = r["wald3"]
+    for k = 1 to len(w["term"]) do
+        var i = row_of(j, w["term"][k])
+        check("Wald type III, " & w["term"][k], get_column(j, "F")[i] * get_column(j, "df1")[i], w["stat"][k], 1e-6, 0.0)
+        check_p("Wald type III, " & w["term"][k] & ": p", get_column(j, "p")[i], w["p"][k], 1e-5)
+    end
+    check_text("glm, text", joint_tests_text(m), "Wald chi-square tests")
+    check_text("glm, text", joint_tests_text(m), "Chisq")
+catch e
+    record_fail("glm: " & e.message)
+end
+
+try
+    var r = REF["poisson"]
+    var m = fit(r["formula"], data, "poisson")
+    check_emmeans("poisson", m, r["joint"], true, 6e-4, 1e-5)
+catch e
+    record_fail("poisson: " & e.message)
+end
+
+end_section()
+
+
+# ── Mixed models ──────────────────────────────────────────────────────
+start_section("JOINT TESTS: MIXED MODELS")
+
+for name in ["lmer", "lmer_x", "lmer_slopes"] do
+    try
+        var r = REF[name]
+        var m = fit(r["formula"], data)
+        var j = check_emmeans(name, m, r["joint"], false, 6e-4, 1e-3)
+        # contestMD() of lmerTest on the same contrasts.
+        check_f_table(name & ", contestMD", j, r["orthonormal"], 1e-5, 2e-4, 1e-3)
+        check_same_tests(name & ", sum contrasts", m, fit(r["formula"], data, SUM), 2e-4)
+        check_same_tests(name & ", other reference levels", m, fit(r["formula"], data, OTHER), 2e-4)
+    catch e
+        record_fail(name & ": " & e.message)
+    end
+end
+
+# anova() of lmerTest, type III: the same F; df2 equal for a term with one
+# contrast, close otherwise (another basis of the same contrasts).
+try
+    var r = REF["lmer"]
+    var j = joint_tests(fit(r["formula"], data))
+    var t3 = r["type3"]
+    for k = 1 to len(t3["term"]) do
+        var i = row_of(j, t3["term"][k])
+        check("lmerTest type III, " & t3["term"][k] & ": F", get_column(j, "F")[i], t3["F"][k], 1e-5, 0.0)
+        var rtol = 0.05
+        if t3["df1"][k] == 1 then
+            rtol = 2e-4
+        end
+        check("lmerTest type III, " & t3["term"][k] & ": df2", get_column(j, "df2")[i], t3["df2"][k], rtol, 0.0)
+    end
+    check_text("lmer, text", joint_tests_text(fit(r["formula"], data)), "F tests on Satterthwaite's degrees of freedom")
+catch e
+    record_fail("lmerTest type III: " & e.message)
+end
+
+try
+    var r = REF["glmer"]
+    var m = fit(r["formula"], data, "binomial")
+    # glmer and Phonometrica do not stop at exactly the same point.
+    check_emmeans("glmer", m, r["joint"], true, 3e-3, 5e-3)
+    check_same_tests("glmer, sum contrasts", m, fit(r["formula"], data, "binomial", SUM), 1e-4)
+catch e
+    record_fail("glmer: " & e.message)
+end
+
+end_section()
+
+
+# ── Smooth terms, text, errors ────────────────────────────────────────
+start_section("JOINT TESTS: SMOOTH TERMS, TEXT AND ERRORS")
+
+# Only the parametric terms are tested; the tests do not depend on the coding.
+for f in ["y ~ vowel * context + s(x)", "y ~ vowel + context + s(x, by = vowel)", "y ~ vowel * context + s(x) + s(speaker, bs = re)"] do
+    try
+        var a = fit(f, data)
+        var b = fit(f, data, SUM)
+        var j = joint_tests(a)
+        check_true(f & ": no test of x", row_of(j, "x") == 0)
+        check_true(f & ": test of vowel", row_of(j, "vowel") > 0)
+        for k = 1 to len(get_column(j, "p")) do
+            check_true(f & ": p between 0 and 1", get_column(j, "p")[k] >= 0 and get_column(j, "p")[k] <= 1)
+            check_true(f & ": finite df2", get_column(j, "df2")[k] > 2 and get_column(j, "df2")[k] < 1e6)
+        end
+        check_same_tests(f & ", sum contrasts", a, b, 1e-4)
+    catch e
+        record_fail(f & ": " & e.message)
+    end
+end
+
+try
+    var text = joint_tests_text(fit("y ~ vowel * context + x", data))
+    check_text("text", text, "Joint tests of the terms")
+    check_text("text", text, "vowel:context")
+    check_text("text", text, "F.ratio")
+    check_text("text", text, "on average over the other factors")
+catch e
+    record_fail("text: " & e.message)
+end
+
+function joint_error(m as Object)
+    try
+        joint_tests(m)
+    catch e
+        return e.message
+    end
+    return ""
+end
+
+try
+    check_text("Bayesian fit", joint_error(fit("y ~ vowel + x", data, Prior())), "frequentist fits only")
+    check_text("no predictor", joint_error(fit("y ~ 1", data)), "no predictor")
+catch e
+    record_fail("errors: " & e.message)
+end
+
+end_section()

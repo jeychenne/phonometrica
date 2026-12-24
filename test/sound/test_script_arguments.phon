@@ -1,0 +1,34 @@
+# =====================================================================
+# test_script_arguments.phon — the arguments of a script run from the
+# command line (get_arguments) and exit().
+# =====================================================================
+# Run by the ctest targets "script_arguments" and "script_exit_code" as
+#
+#   phonometrica -r test/sound/test_script_arguments.phon alpha "two words" 0
+#   phonometrica -r test/sound/test_script_arguments.phon alpha "two words" 3
+#
+# The last argument is the exit code that the script asks for. With 0, the
+# test passes if the process ends with 0 although exit() is called inside
+# a try block and is followed by code that fails: exit() ends the script
+# and no handler catches it.
+#
+# One statement per line, as everywhere in the script test suites.
+# =====================================================================
+
+var args = get_arguments()
+assert(len(args) == 3, "three arguments")
+assert(args[1] == "alpha", "first argument")
+assert(args[2] == "two words", "an argument with a space is one argument")
+var code = to_int(args[3])
+
+function leave(code as Integer)
+    exit(code)
+end
+
+try
+    leave(code)
+catch e
+    print("exit() was caught by a handler: {e.message}")
+end
+print("the script went on after exit()")
+assert(false, "exit() ends the script")

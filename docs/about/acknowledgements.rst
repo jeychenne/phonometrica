@@ -349,6 +349,11 @@ computed by Phonometrica, please cite:
 - Kuznetsova, A., Brockhoff, P.B. & Christensen, R.H.B. (2017). lmerTest package: tests in linear mixed effects
   models. *Journal of Statistical Software*, 82(13), 1–26.
 
+The tests of the terms of a model follow the method of ``joint_tests()`` in emmeans (validated against emmeans 2.0.1).
+For Gaussian mixed models, the denominator degrees of freedom of a test with several contrasts are adapted from
+``contestMD`` and ``get_Fstat_ddf`` in lmerTest (the method of Fai & Cornelius, 1996), and validated against lmerTest
+3.2-0; the choice of orthonormal contrasts between the marginal means is Phonometrica's own.
+
 The simulation-based scaled residuals are adapted in part from the R package DHARMa, version 0.4.7, by Florian Hartig,
 with contributions by Lukas Lohse and Melina de Souza Leite (GPL-3 or later): the randomized PIT residual
 (``getQuantile``) and the dispersion test (``testDispersion``, ``getP``). DHARMa's definition of outliers and its plot

@@ -47,6 +47,7 @@
 #include <phon/gui/figure_export.hpp>
 #include <phon/gui/model_report.hpp>
 #include <phon/utils/file_system.hpp>
+#include <phon/utils/helpers.hpp>
 
 using namespace phonometrica;
 
@@ -168,6 +169,21 @@ int main(int argc, char **argv)
 	check(!old->sum_contrasts("vowel") && old->model_count() == 1 && !old->model(0).variable_info[0].sum_contrasts
 	      && close(results(old->model(0)), results(plain->model(0)), 1e-12), "a file without them opens with treatment contrasts");
 	check(xml.contains(QStringLiteral("<Contrasts>")), "with sum contrasts, the file has them");
+
+	// The version of the application is written in the file, and read back; a file without it (written before version
+	// 1.0) still opens.
+	const QString version = QString::fromStdString(utils::get_version());
+	check(xml.contains(QStringLiteral("class=\"Analysis\" version=\"%1\"").arg(version)), "the file states the version that wrote it");
+	check(QString::fromUtf8(reloaded->file_version().data()) == version, "the version is read back");
+	{
+		QString stripped = xml;
+		stripped.remove(QStringLiteral(" version=\"%1\"").arg(version));
+		QFile out(file("unversioned.phon-analysis"));
+		check(stripped != xml && out.open(QIODevice::WriteOnly) && out.write(stripped.toUtf8()) > 0, "a file without version is written");
+		out.close();
+		auto unversioned = reload(file("unversioned.phon-analysis"));
+		check(unversioned->model_count() == 6 && unversioned->file_version().empty(), "a file without version opens, with an empty version");
+	}
 
 	// ── Summary and copied script ────────────────────────────────────────────────────────────────────────────────────
 	AnalysisView view(analysis);

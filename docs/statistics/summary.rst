@@ -43,6 +43,21 @@ if the interval does not cross the vertical line, which represents zero (see :re
 computation of the *p*-values). In a Bayesian model, the interval is a credible interval and does not correspond to a
 significance test (see :ref:`stat-summary-of-a-bayesian-model`).
 
+.. _stat-tests-of-the-terms:
+
+**Tests of the terms.** A factor with three levels or more has several coefficients, none of which tests the factor as a whole.
+This table provides one test for each term of a frequentist model: the test that all the levels of a factor have the same mean, or
+that an interaction is absent altogether. The table is displayed if the model contains a term with several coefficients or an
+interaction. Each term is tested on average over the other factors, with equal weights, and at the mean of the other numeric
+predictors. In ``F1 ~ Vowel * Sex``, the test of *Vowel* is therefore that of its main effect, averaged over the two sexes,
+whereas the coefficients of *Vowel* only describe the reference level of *Sex* with treatment contrasts. These tests do not
+depend on the :ref:`coding of the factors <stat-coding-of-factors>` or on their reference levels. In a design that only
+contains factors, they are known as type III tests. The statistic is an *F* ratio for linear models and Gaussian mixed models,
+with Satterthwaite's degrees of freedom for the latter, and a Wald :math:`\chi^2` for the other models (see
+:ref:`technical-joint-tests`). The method is that of ``joint_tests()`` in the R package ``emmeans``. Smooth terms have their own
+table, and Bayesian models have no such table: in order to assess a term as a whole, :ref:`compare <stat-model-comparison>` the
+model with a model that does not contain it. In a script, the table is returned by :func:`joint_tests`.
+
 **Random effects.** The table contains the standard deviation of each random effect. In a model with random intercepts, it also
 shows how the variation that remains after accounting for the fixed effects is divided between the grouping factors and
 the residual. In a model of F1, for instance, a large share for the speakers means that their vowels are systematically higher

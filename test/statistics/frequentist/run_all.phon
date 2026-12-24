@@ -245,6 +245,11 @@ import test_random_terms
 # matrices, and against the same models with treatment contrasts.
 import test_sum_contrasts
 
+# Joint tests of the terms of a model, joint_tests(), against joint_tests()
+# of emmeans, the type III tests of car and lmerTest, and contestMD() of
+# lmerTest for the degrees of freedom of mixed models.
+import test_joint_tests
+
 # Real-corpus Student-t (monophtongues.csv). Last because it is the
 # slowest of the frequentist families: five models, two of them with
 # random slopes, each with a multistart over nu.

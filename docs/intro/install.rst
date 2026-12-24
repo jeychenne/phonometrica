@@ -39,7 +39,8 @@ Optional components
 - **Praat.** If Praat is installed, sounds and annotations can be opened in it directly from Phonometrica (see
   :ref:`praat-integration`).
 - **Speech models.** The models used for transcription, alignment and other speech tools are not included in the installer. They are
-  downloaded the first time that you need them (see :doc:`../speech/index`).
+  downloaded the first time that you need them (see :doc:`../speech/index`). On a computer with an Intel or AMD processor, they
+  require a processor that supports AVX2 (most processors since 2013; see :ref:`speech-requirements`).
 
 Building from source
 --------------------

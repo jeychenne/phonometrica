@@ -7,6 +7,7 @@
 // macOS, and Windows alike. OS failures surface as FileSystemError and are re-raised
 // here as a script `[System error]`.
 
+#include <vector>
 #include <phon/engine/lib/lib.hpp>
 #include <phon/engine/base/file_system.hpp>
 #include <phon/engine/runtime/native_traits.hpp>
@@ -20,6 +21,13 @@ namespace phonometrica {
 namespace fs = filesystem;
 
 namespace {
+
+// The arguments of the script given on the command line (set_script_arguments).
+std::vector<String> &script_arguments()
+{
+	static std::vector<String> args;
+	return args;
+}
 
 // Run a filesystem op, converting a FileSystemError into a script [System error].
 template<class F>
@@ -56,8 +64,30 @@ bool bool_option(Isolate &iso, const Table &options, const char *fn, const char 
 
 } // namespace
 
+void set_script_arguments(std::vector<String> args)
+{
+	script_arguments() = std::move(args);
+}
+
 void register_system_lib()
 {
+	// The arguments that follow the path of the script on the command line (`phonometrica -r script.phon a b`), as
+	// strings; an empty list in the application, where scripts are not started with arguments.
+	register_function("get_arguments", [] {
+		List out;
+		for (auto &a : script_arguments()) out.append(Variant(a.to_value()));
+		return out;
+	});
+
+	// exit([code]): end the script here. On the command line, `code` (0 by default) is the exit code of the process;
+	// in the application the script stops, and the application keeps running. See Isolate::exit_script.
+	register_function("exit", [](Isolate &iso) { iso.exit_script(0); });
+	register_function("exit", [](Isolate &iso, intptr_t code) {
+		if (code < 0 || code > 255)
+			iso.raise(String("[Value error] exit: the code must be between 0 and 255"), 0);
+		iso.exit_script(static_cast<int>(code));
+	});
+
 	// The file whose code is currently running (maintained by the Runtime around
 	// each do_file chunk / imported module top-level), so scripts can locate data
 	// relative to themselves. A path-less context (do_string, the REPL) raises.

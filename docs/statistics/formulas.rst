@@ -182,6 +182,9 @@ It must be noted that the meaning of the coefficients of *Vowel* depends on the 
 interpret all the coefficients as main effects, use sum contrasts for every factor of the interaction. A numeric predictor that
 interacts with a factor should also be centered, since the coefficients of the factor are its effects when this predictor is zero.
 
+With either coding, the :ref:`tests of the terms <stat-tests-of-the-terms>` in the summary of the model assess each factor
+as a whole, on average over the other factors.
+
 .. note::
 
    In a mixed model that is fitted by REML, the REML criterion, and therefore the log-likelihood, AIC and BIC that are displayed, depend on

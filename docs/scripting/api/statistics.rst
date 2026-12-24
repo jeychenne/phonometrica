@@ -320,6 +320,40 @@ Calculates the slope of a numeric variable for each level of a factor, and compa
 
 If the variable is in a smooth term, the slope is that of the curve at the mean of the variable.
 
+------------
+
+.. function:: joint_tests(model [, options as Table])
+
+Tests each term of the fixed part of a frequentist model as a whole (see the :ref:`tests of the terms <stat-tests-of-the-terms>`): all the levels of a
+factor together, or all the coefficients of an interaction. Each term is tested on average over the other factors and at the
+mean of the other numeric predictors, so that the tests do not depend on the coding of the factors. The only option is
+``print`` (``true`` to display the table).
+
+The result is a ``Table`` with the following keys:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 18 82
+
+   * - Key
+     - Content
+   * - ``tests``
+     - ``Dataset`` with one row per term, and the columns ``Term``, ``df1``, ``df2``, ``F`` and ``p``. For a model whose
+       coefficients are tested with a *z* statistic, ``df2`` is infinite and the test is a Wald test: its :math:`\chi^2`
+       statistic is ``F`` multiplied by ``df1``.
+   * - ``warning``
+     - Warning of the model if it affects the standard errors, or an empty text
+
+.. code:: phon
+
+   var m = fit("F1 ~ Vowel * Sex + (1 | Speaker)", data)
+   var tests = joint_tests(m, print = true)["tests"]
+   for i = 1 to tests.nrow do
+       print(get_cell(tests, i, "Term"), get_cell(tests, i, "F"), get_cell(tests, i, "p"))
+   end
+
+The function raises an error for a Bayesian model. The computations are described in :ref:`technical-joint-tests`.
+
 
 Prediction
 ----------

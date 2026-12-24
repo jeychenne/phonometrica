@@ -1034,6 +1034,20 @@ if(WITH_APPLICATION)
                              PASS_REGULAR_EXPRESSION "script mode: all tests passed")
     endif()
 
+    # The arguments of a script run from the command line and exit() (see test/sound/test_script_arguments.phon): the
+    # script ends with the code it gives to exit(), which a try block does not catch.
+    if(WITH_GUI)
+        add_test(NAME script_arguments COMMAND phonometrica -r test/sound/test_script_arguments.phon alpha "two words" 0
+                 WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+        add_test(NAME script_exit_code
+                 COMMAND ${CMAKE_COMMAND} -DPROGRAM=$<TARGET_FILE:phonometrica> -DSCRIPT=test/sound/test_script_arguments.phon
+                         -DEXPECTED=3 -P ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_exit_code.cmake
+                 WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+        set_tests_properties(script_arguments script_exit_code PROPERTIES
+                             ENVIRONMENT "HOME=${CMAKE_BINARY_DIR}/script_mode_home;XDG_CONFIG_HOME=${CMAKE_BINARY_DIR}/script_mode_home/.config")
+        set_tests_properties(script_arguments PROPERTIES FAIL_REGULAR_EXPRESSION "exit\\(\\) was caught;went on after exit")
+    endif()
+
     # merge_layers() on interval and instant layers (see test/sound/test_merge_layers.phon).
     if(WITH_GUI)
         add_test(NAME merge_layers COMMAND phonometrica -r test/sound/test_merge_layers.phon

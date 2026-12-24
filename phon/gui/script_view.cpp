@@ -1062,6 +1062,14 @@ void ScriptView::run(RunMode mode, const QStringList &chunks, const QString &cal
 	}
 	catch (RuntimeError &e)
 	{
+		// The script called exit(): it ends there, as if it had reached its last line. The code only matters on the
+		// command line.
+		if (m_runtime.exit_requested())
+		{
+			setRunStatus(RunStatus::Finished);
+			return;
+		}
+
 		// Pick the deepest frame whose file is this editor's buffer: the line to show in the editor. Frames of the
 		// buffer carry its saved path, or no file at all for an unsaved script; frames of imported modules carry
 		// their own path. If no frame is in this buffer, the error is in another file: the trace says where

@@ -186,7 +186,7 @@ const struct { const char *name, *type; } element_declarations[] = {
 	{ "get_analyses", "Analysis" }, { "get_annotations", "Annotation" }, { "get_concordances", "Concordance" },
 	{ "get_datasets", "Dataset" }, { "get_events", "Event" }, { "get_models", "Model" }, { "get_protocols", "CodingProtocol" },
 	{ "get_queries", "Query" }, { "get_sounds", "Sound" }, { "split", "String" }, { "read_lines", "String" },
-	{ "list_directory", "String" }, { "open_files_dialog", "String" },
+	{ "list_directory", "String" }, { "open_files_dialog", "String" }, { "get_arguments", "String" },
 };
 
 std::string_view trimmed(std::string_view s)

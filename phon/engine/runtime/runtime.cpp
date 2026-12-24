@@ -1697,7 +1697,10 @@ Variant Runtime::State::execute_main(Proto *main_proto, const std::string &path)
 	set_current_isolate(&st.isolate);
 	set_current_collector(&st.isolate.collector());
 	if (!nested)
+	{
 		st.isolate.clear_interrupt(); // a stale request only affects the run it targeted
+		st.isolate.exit_pending = false;
+	}
 
 	Handle<ClosureCell> main = Handle<ClosureCell>::adopt(make_closure(main_proto));
 	Variant out;
@@ -1804,6 +1807,12 @@ void Runtime::remove_import_path(const String &dir)
 
 void Runtime::request_interrupt() noexcept { m_state->isolate.request_interrupt(); }
 
+std::optional<int> Runtime::exit_requested() const noexcept
+{
+	auto &iso = m_state->isolate;
+	return iso.exit_pending ? std::optional<int>(iso.exit_code) : std::nullopt;
+}
+
 void Runtime::set_yield_hook(std::function<void()> hook, int interval_ms)
 {
 	m_state->isolate.set_yield_hook(std::move(hook), interval_ms);
@@ -1850,6 +1859,7 @@ Variant Runtime::call(const Variant &fn, const Variant *args, int nargs)
 		set_current_isolate(&iso);
 		set_current_collector(&iso.collector());
 		iso.clear_interrupt();
+		iso.exit_pending = false;
 	}
 	try
 	{

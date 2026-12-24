@@ -3526,6 +3526,9 @@ Value run_loop(Isolate &iso)
 		}
 		catch (RuntimeError &err)
 		{
+			// exit(): not an error of the script, and no `try` stops it.
+			if (iso.exit_pending)
+				throw;
 			if constexpr (Debug)
 				if (iso.debugger)
 					iso.debugger->at_error(iso, err);
@@ -3551,6 +3554,9 @@ Value run_loop(Isolate &iso)
 			Cell *ec = make_error(msg);
 			capture_error_trace(iso, ec, cur_line());
 			RuntimeError err{std::move(msg), cur_line(), Value::make_cell(ec)};
+			// exit() in a function of the script that a native called, which reported it as its own error.
+			if (iso.exit_pending)
+				throw err;
 			if constexpr (Debug)
 				if (iso.debugger)
 					iso.debugger->at_error(iso, err);

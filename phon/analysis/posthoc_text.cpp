@@ -224,4 +224,43 @@ String format_contrast_text(const Model &model, const EMMResult &emm, const Cont
 	return String(out);
 }
 
+
+String format_joint_tests_text(const Model &model, const JointTestsResult &tests)
+{
+	std::string out = "\nJoint tests of the terms:\n";
+	warning_lines(model, out);
+	out += "Each term is tested on average over the other factors (equal weights) and at the means of the other "
+	       "covariates.\n";
+	if (tests.chi_square)
+		out += "Wald chi-square tests.\n\n";
+	else if (model.is_gaussian() && model.has_random_effects())
+		out += "F tests on Satterthwaite's degrees of freedom.\n\n";
+	else
+		out += "F tests.\n\n";
+
+	size_t width = 16;
+	for (intptr_t i = 0; i < tests.term.size(); i++) width = std::max(width, (size_t) tests.term[i].size());
+	const int w = (int) width;
+	if (tests.chi_square)
+	{
+		out += fmt("%-*s %6s %12s %12s\n", w, "Term", "df", "Chisq", "p.value");
+		for (intptr_t i = 0; i < tests.term.size(); i++)
+		{
+			out += fmt("%-*s %6.0f %12s %12s\n", w, str(tests.term[i]).c_str(), tests.df1[i],
+			           number(tests.stat[i] * tests.df1[i]).c_str(), format_p(tests.p_value[i]).c_str());
+		}
+	}
+	else
+	{
+		out += fmt("%-*s %6s %10s %12s %12s\n", w, "Term", "df1", "df2", "F.ratio", "p.value");
+		for (intptr_t i = 0; i < tests.term.size(); i++)
+		{
+			out += fmt("%-*s %6.0f %10s %12s %12s\n", w, str(tests.term[i]).c_str(), tests.df1[i],
+			           format_df(tests.df2[i]).c_str(), number(tests.stat[i]).c_str(), format_p(tests.p_value[i]).c_str());
+		}
+	}
+	out += "\n";
+	return String(out);
+}
+
 } // namespace phonometrica::stats

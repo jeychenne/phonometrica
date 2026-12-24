@@ -41,6 +41,8 @@
 #include <string>
 #include <boost/math/distributions/normal.hpp>
 #include <boost/math/distributions/students_t.hpp>
+#include <boost/math/distributions/fisher_f.hpp>
+#include <boost/math/distributions/chi_squared.hpp>
 #include <phon/analysis/emmeans.hpp>
 #include <phon/analysis/predict.hpp>
 #include <phon/analysis/formula.hpp>
@@ -974,6 +976,231 @@ EMMResult emmeans(const Model &model, const String &factor, double conf_level)
 	auto L = grid.rows(target, -1, 0, String());
 	return compute_emm_from_L(model, factor, grid.layout.info(target), L, conf_level, String(),
 	                          offset_reference_value(model));
+}
+
+
+// =====================================================================
+// joint_tests()
+// =====================================================================
+
+// The df of the denominator of an F test from the Satterthwaite df of its
+// orthogonal contrasts: get_Fstat_ddf of lmerTest (see emmeans.hpp).
+static double combined_df(const std::vector<double> &nu)
+{
+	bool all_inf = true, same = true;
+	for (double v : nu)
+	{
+		if (std::isnan(v)) return std::numeric_limits<double>::quiet_NaN();
+		if (std::isfinite(v)) all_inf = false;
+	}
+	if (all_inf) return std::numeric_limits<double>::infinity();
+	if (nu.size() == 1) return nu[0];
+	for (size_t i = 1; i < nu.size(); i++)
+		if (!(std::abs(nu[i] - nu[i - 1]) < 1e-8)) same = false;
+	if (same) return std::accumulate(nu.begin(), nu.end(), 0.0) / double(nu.size());
+	double E = 0.0;
+	for (double v : nu)
+	{
+		if (v <= 2.0) return 2.0;
+		E += std::isfinite(v) ? v / (v - 2.0) : 1.0;
+	}
+	const double q = double(nu.size());
+	return (E > q) ? 2.0 * E / (E - q) : std::numeric_limits<double>::infinity();
+}
+
+
+JointTestsResult joint_tests(const Model &model)
+{
+	if (model.is_bayesian()) {
+		throw error("Joint tests of terms are computed for frequentist fits only. For a Bayesian fit, compare the "
+		            "model with the model that leaves the term out");
+	}
+	if (!model.has_vcov()) {
+		throw error("The model has no variance-covariance matrix (required for joint tests)");
+	}
+	if (!model.has_variable_info()) {
+		throw error("The model has no predictor in its parametric part: there is no term to test");
+	}
+	ReferenceGrid grid(model);
+	grid.require_covariates(-1);
+	auto &layout = grid.layout;
+	const intptr_t P = grid.P;
+
+	// The terms to test: every subset of the variables of a term of the
+	// model, main effects first.
+	std::vector<std::vector<intptr_t>> subsets;
+	for (auto vars : layout.term_variables())
+	{
+		std::sort(vars.begin(), vars.end());
+		vars.erase(std::unique(vars.begin(), vars.end()), vars.end());
+		const size_t k = vars.size();
+		if (k == 0 || k > 16) continue;
+		for (size_t mask = 1; mask < (size_t(1) << k); mask++)
+		{
+			std::vector<intptr_t> sub;
+			for (size_t i = 0; i < k; i++)
+				if (mask & (size_t(1) << i)) sub.push_back(vars[i]);
+			if (std::find(subsets.begin(), subsets.end(), sub) == subsets.end()) subsets.push_back(std::move(sub));
+		}
+	}
+	std::sort(subsets.begin(), subsets.end(), [](const std::vector<intptr_t> &a, const std::vector<intptr_t> &b) {
+		return (a.size() != b.size()) ? a.size() < b.size() : a < b;
+	});
+
+	Eigen::Map<const ColVector<double>> beta(model.beta.data(), P);
+	Eigen::Map<const Matrix<double>> V_full(model.vcov.data(), model.vcov.nrow(), model.vcov.ncol());
+	auto V = V_full.topLeftCorner(P, P);
+
+	JointTestsResult result;
+	result.chi_square = true;
+	std::vector<double> row((size_t) P, 0.0);
+	for (auto &sub : subsets)
+	{
+		// The points of each variable of the term: the levels of a factor,
+		// the mean of a covariate minus and plus one.
+		const size_t k = sub.size();
+		std::vector<intptr_t> npoints(k);
+		intptr_t ngrid = 1, ncontrasts = 1;
+		for (size_t i = 0; i < k; i++)
+		{
+			auto &vi = layout.info(sub[i]);
+			npoints[i] = vi.numeric ? 2 : vi.levels.size();
+			ngrid *= npoints[i];
+			ncontrasts *= npoints[i] - 1;
+		}
+		if (ncontrasts <= 0) continue;   // a factor with a single level
+
+		// The rows of the grid at every combination of the points, the first
+		// variable varying slowest.
+		Eigen::MatrixXd G(ngrid, P);
+		std::vector<intptr_t> at(k, 0);
+		for (intptr_t g = 0; g < ngrid; g++)
+		{
+			auto values = grid.centre;
+			for (size_t i = 0; i < k; i++)
+			{
+				auto &val = values[(size_t) sub[i]];
+				if (layout.info(sub[i]).numeric)
+					val.x += (at[i] == 0) ? -1.0 : 1.0;
+				else
+				{
+					std::fill(val.w.begin(), val.w.end(), 0.0);
+					val.w[(size_t) at[i]] = 1.0;
+				}
+			}
+			layout.row(values, row.data(), -1);
+			if (P > grid.p) grid.smooth_row(values, String(), row.data());
+			for (intptr_t j = 0; j < P; j++) G(g, j) = row[(size_t) j];
+			for (size_t i = k; i-- > 0;)
+			{
+				if (++at[i] < npoints[i]) break;
+				at[i] = 0;
+			}
+		}
+
+		// The contrasts: for each variable an orthonormal basis of the
+		// contrasts between its points (normalized Helmert contrasts), and
+		// their products across the variables of the term. The F ratio does
+		// not depend on the basis; Satterthwaite's df of a term with several
+		// contrasts do, and an orthonormal basis of the contrasts between the
+		// marginal means gives df that depend neither on the choice of the
+		// basis nor on the coding of the factors.
+		std::vector<Eigen::MatrixXd> H(k);
+		for (size_t i = 0; i < k; i++)
+		{
+			const intptr_t n = npoints[i];
+			H[i] = Eigen::MatrixXd::Zero(n - 1, n);
+			for (intptr_t j = 0; j < n - 1; j++)
+			{
+				const double norm = std::sqrt(double((j + 1) * (j + 2)));
+				for (intptr_t c = 0; c <= j; c++) H[i](j, c) = -1.0 / norm;
+				H[i](j, j + 1) = double(j + 1) / norm;
+			}
+		}
+		Eigen::MatrixXd L = Eigen::MatrixXd::Zero(ncontrasts, P);
+		std::vector<intptr_t> c(k, 0);
+		for (intptr_t r = 0; r < ncontrasts; r++)
+		{
+			std::fill(at.begin(), at.end(), 0);
+			for (intptr_t g = 0; g < ngrid; g++)
+			{
+				double w = 1.0;
+				for (size_t i = 0; i < k; i++) w *= H[i](c[i], at[i]);
+				if (w != 0.0) L.row(r) += w * G.row(g);
+				for (size_t i = k; i-- > 0;)
+				{
+					if (++at[i] < npoints[i]) break;
+					at[i] = 0;
+				}
+			}
+			for (size_t i = k; i-- > 0;)
+			{
+				if (++c[i] < npoints[i] - 1) break;
+				c[i] = 0;
+			}
+		}
+
+		// The independent contrasts: the eigenvectors of L V Lᵀ whose
+		// eigenvalue is not zero (contestMD of lmerTest).
+		Eigen::MatrixXd C = L * V * L.transpose();
+		C = (0.5 * (C + C.transpose())).eval();
+		Eigen::SelfAdjointEigenSolver<Eigen::MatrixXd> es(C);
+		if (es.info() != Eigen::Success) continue;
+		const Eigen::VectorXd &d = es.eigenvalues();
+		const double dmax = d.size() > 0 ? d[d.size() - 1] : 0.0;
+		if (!(dmax > 0) || !std::isfinite(dmax)) continue;
+		// A term that the model does not contain has contrasts that are zero
+		// up to rounding.
+		if (L.cwiseAbs().maxCoeff() < 1e-10 * std::max(1.0, G.cwiseAbs().maxCoeff())) continue;
+		const double tol = std::sqrt(std::numeric_limits<double>::epsilon()) * dmax;
+		double sum_t2 = 0.0;
+		std::vector<double> nu;
+		for (intptr_t m = d.size() - 1; m >= 0; m--)
+		{
+			if (!(d[m] > tol)) break;
+			Eigen::RowVectorXd l = es.eigenvectors().col(m).transpose() * L;
+			const double est = l * beta;
+			sum_t2 += est * est / d[m];
+			nu.push_back(linear_function_df(model, l));
+		}
+		const double q = double(nu.size());
+		if (nu.empty()) continue;
+
+		const double F = sum_t2 / q;
+		const double df2 = combined_df(nu);
+		double pval = std::numeric_limits<double>::quiet_NaN();
+		if (std::isfinite(F) && !std::isnan(df2) && df2 > 0)
+		{
+			if (std::isfinite(df2))
+				pval = boost::math::cdf(boost::math::complement(boost::math::fisher_f_distribution<double>(q, df2), F));
+			else
+				pval = boost::math::cdf(boost::math::complement(boost::math::chi_squared_distribution<double>(q), F * q));
+		}
+		if (!std::isinf(df2)) result.chi_square = false;
+
+		String name;
+		for (size_t i = 0; i < k; i++)
+		{
+			if (i > 0) name.append(":");
+			name.append(layout.info(sub[i]).name);
+		}
+		result.term.append(name);
+		result.order.append((intptr_t) k);
+		result.df1.append(q);
+		result.df2.append(df2);
+		result.stat.append(F);
+		result.p_value.append(pval);
+	}
+	if (result.term.empty()) result.chi_square = false;
+	return result;
+}
+
+
+bool joint_tests_informative(const JointTestsResult &tests)
+{
+	for (intptr_t i = 0; i < tests.term.size(); i++)
+		if (tests.df1[i] > 1 || tests.order[i] > 1) return true;
+	return false;
 }
 
 

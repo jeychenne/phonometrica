@@ -56,3 +56,12 @@ The menu **Speech** applies to the whole project: choose the sound or the annota
 - in an annotation view, use **Manage layers** for the commands that apply to a layer.
 
 All the tools work on your computer: your recordings and annotations are never sent over the network. An Internet connection is only necessary to download the models and the dictionaries, once: see :ref:`dictionaries-and-models`.
+
+.. _speech-requirements:
+
+Requirements
+------------
+
+The models run on the processor of the computer. A graphics card is not used, even if the computer has one, so that the duration of a transcription mostly depends on the model that you choose (see :ref:`transcribe-audio`).
+
+On a computer with an Intel or AMD processor, the models require the AVX2 instructions, which most processors have supported since 2013. On an older processor, the tools that rely on a model (transcription, speech detection with Silero, alignment, the separation of speakers and tagging) display an error message, and the rest of Phonometrica works normally. Macs with an Apple processor are not concerned.

@@ -152,3 +152,11 @@ A script can be executed from a terminal, for example to process many files on a
     phonometrica -r my_script.phon
 
 The project is empty in this case: open one with ``phon.project.load("/path/to/corpus.phon-project")``, or a single file with ``load``. Dialogs, plots and the functions that apply to the current view are not available.
+
+The words that follow the path of the script are passed to it as arguments, which :func:`get_arguments` returns as a list of strings:
+
+.. code-block:: bash
+
+    phonometrica -r my_script.phon corpus.phon-project 0.025
+
+When the script ends, Phonometrica returns an exit code to the terminal: 0 if the script ran to its end, and 1 if it was stopped by an error, whose message and location are written to the standard error stream. A script can also end with a code of its own by calling :func:`exit`, for instance ``exit(2)`` if an argument is missing. A shell script or a ``Makefile`` can thus stop when a step fails.

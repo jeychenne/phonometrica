@@ -163,6 +163,48 @@ The results may differ from those of ``emmeans`` for the following reasons:
 In a mixed model, the means on the scale of the response are those of a typical speaker, not the average over speakers. There is no
 equivalent of the option ``bias.adjust``.
 
+.. _technical-joint-tests:
+
+Tests of the terms
+------------------
+
+The :ref:`test of a term <stat-tests-of-the-terms>` follows the method of ``joint_tests()`` in ``emmeans``. The contrasts of the term
+are taken on the reference grid of the marginal means: contrasts between the levels of a factor, the difference between two
+values of a numeric predictor placed one unit below and above its mean, and the products of these contrasts for an interaction. The
+variables that are not in the term are averaged as for a marginal mean. If :math:`\mathbf{L}` contains the :math:`q` independent
+contrasts of the term, the statistic is
+
+.. math::
+
+   F = \frac{(\mathbf{L}\hat{\boldsymbol{\beta}})^{\top}(\mathbf{L}\,\mathbf{V}\,\mathbf{L}^{\top})^{-1}(\mathbf{L}\hat{\boldsymbol{\beta}})}{q},
+
+which is compared with an *F* distribution with :math:`q` and :math:`\nu` degrees of freedom. For a linear model, :math:`\nu`
+is the residual degrees of freedom. For the models whose coefficients are tested with a *z* statistic, :math:`\nu` is infinite, and
+the table reports the Wald statistic :math:`qF`, which follows a :math:`\chi^2` distribution with :math:`q` degrees of freedom.
+
+For a Gaussian mixed model, :math:`\nu` is computed with the method of Fai & Cornelius (1996), as in ``lmerTest``. The matrix
+:math:`\mathbf{L}\,\mathbf{V}\,\mathbf{L}^{\top}` is decomposed into its eigenvectors, which define :math:`q` uncorrelated
+contrasts. Satterthwaite's degrees of freedom :math:`\nu_m` of each of them are then combined as follows:
+
+.. math::
+
+   \nu = \frac{2E}{E - q}, \qquad E = \sum_{m=1}^{q} \frac{\nu_m}{\nu_m - 2}.
+
+If :math:`q > 1`, the result of this method depends on the rows chosen for :math:`\mathbf{L}`, although the *F* ratio does not.
+Phonometrica uses an orthonormal basis of the contrasts between the marginal means of the term, so that :math:`\nu` depends
+neither on the choice of the contrasts nor on the coding of the factors.
+
+The results may differ from those of R for the following reasons:
+
+- For a term with several contrasts in a Gaussian mixed model, ``joint_tests()`` and ``anova()`` in ``lmerTest`` use other rows for
+  :math:`\mathbf{L}`. Their denominator degrees of freedom differ slightly from each other and from those of Phonometrica (e.g.
+  22.8, 23.5 and 22.9 for the same test), and those of ``emmeans`` vary with the coding of the factors. The *F* ratios are identical.
+  ``contestMD()`` in ``lmerTest`` returns the degrees of freedom of Phonometrica if it is given the same contrasts.
+- The default method of ``emmeans`` for ``lmer`` models is that of Kenward and Roger. Use ``lmer.df = "satterthwaite"``.
+- In ``y ~ a + a:b``, ``emmeans`` tests *b* within *a*, whereas Phonometrica tests *a*, *b* and their interaction.
+- ``anova()`` and ``car::Anova(type = 3)`` test a factor when the numeric predictors that interact with it are equal to zero, and
+  not at their mean. Moreover, ``car::Anova`` only provides such tests if the factors have sum contrasts.
+
 .. _technical-predictions:
 
 Predictions

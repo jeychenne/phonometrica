@@ -588,6 +588,10 @@ QMenu *MainWindow::createHelpMenu()
 		HelpBrowser::showPage(QStringLiteral("about/acknowledgements"), this);
 	});
 
+	menu->addAction(tr("License"), [this]() {
+		HelpBrowser::showPage(QStringLiteral("about/license"), this);
+	});
+
 	menu->addSeparator();
 
 	menu->addAction(tr("Sound information"), [this]() {
@@ -615,7 +619,10 @@ QMenu *MainWindow::createHelpMenu()
 			   "<p>An open-source platform for the annotation "
 			   "and analysis of speech corpora.</p>"
 			   "<p>&copy; 2019-2027 Julien Eychenne</p>"
-			   "<p>&copy; 2019-2025 Léa Courdès-Murphy</p>")
+			   "<p>&copy; 2019-2025 Léa Courdès-Murphy</p>"
+			   "<p>Phonometrica is free software, distributed under the terms of the GNU General Public License, "
+			   "version 3 or later. It comes with no warranty. The license and those of the components that "
+			   "Phonometrica includes are in the menu Help (License, Acknowledgements).</p>")
 			.arg(version, date));
 	});
 

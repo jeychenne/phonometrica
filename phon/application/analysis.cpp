@@ -39,6 +39,7 @@
 #include <phon/analysis/predict.hpp>
 #include <phon/utils/xml.hpp>
 #include <phon/utils/file_system.hpp>
+#include <phon/utils/helpers.hpp>
 
 namespace phonometrica {
 
@@ -960,6 +961,10 @@ void Analysis::write()
 
 	auto root = doc.append_child("Phonometrica");
 	root.append_attribute("class").set_value("Analysis");
+	// The version of the application that writes the file: the models are saved with their numerical results, and a
+	// later version can tell from it how they were computed and stored. Files written before version 1.0 have none.
+	m_file_version = String(utils::get_version().c_str());
+	root.append_attribute("version").set_value(m_file_version.data());
 
 	// Source reference
 	{
@@ -1543,6 +1548,7 @@ void Analysis::load()
 
 	m_models.clear();
 	m_coding = {};
+	m_file_version = String(root.attribute("version").as_string(""));
 
 	for (auto node = root.first_child(); node; node = node.next_sibling())
 	{

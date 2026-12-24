@@ -145,6 +145,27 @@ Return the folder for temporary files, or the path of a file in this folder that
 
 ------------
 
+.. function:: get_settings_directory()
+              get_plugin_directory()
+              get_script_directory()
+              get_metadata_directory()
+              get_config_path()
+
+Return the folders in which Phonometrica stores the files of the user:
+
+- ``get_settings_directory``: the settings folder, which contains the other three. Its location depends on the system:
+  ``~/.config/phonometrica`` on Linux, ``~/Library/Application Support/Phonometrica`` on macOS and
+  ``%APPDATA%\Phonometrica`` on Windows.
+- ``get_plugin_directory``: the folder ``Plugins``, in which the :ref:`plugins <page-plugins>` of the user are installed. With
+  the name of a plugin as argument, the function returns the folder of this plugin instead (see :ref:`page-plugins`).
+- ``get_script_directory``: the folder ``Scripts``. The scripts that it contains are executed each time Phonometrica starts.
+- ``get_metadata_directory``: the folder ``Metadata``, which is reserved for the application.
+
+These folders are created when Phonometrica starts. ``get_config_path`` returns the path of the settings file itself,
+``settings.phon``, which is located in the settings folder.
+
+------------
+
 .. function:: get_os_name()
 
 Returns ``"windows"``, ``"macos"`` or ``"linux"``.
@@ -154,6 +175,37 @@ Returns ``"windows"``, ``"macos"`` or ``"linux"``.
 .. function:: get_path_separator()
 
 Returns the separator of the paths of the system: ``\\`` on Windows, and ``/`` elsewhere.
+
+
+Command line
+------------
+
+The following functions are intended for scripts that are run :ref:`from a terminal <command-line>`.
+
+.. function:: get_arguments()
+
+Returns a ``List`` with the arguments that follow the path of the script on the command line, as strings. The list is empty if
+there are none, and in the application.
+
+.. code:: phon
+
+   # phonometrica -r measure.phon corpus.phon-project 0.025
+   var args = get_arguments()
+   if len(args) < 2 then
+       print("Usage: phonometrica -r measure.phon <project> <window length>")
+       exit(2)
+   end
+   var project = args[1]
+   var window = to_float(args[2])
+
+------------
+
+.. function:: exit([code as Integer])
+
+Ends the script immediately. From a terminal, ``code`` (a number from 0 to 255, 0 by default) becomes the exit code of
+Phonometrica, which the calling program or shell script can test. In the application, the script stops and the code is ignored:
+Phonometrica itself is not closed. A ``try`` block does not catch the end of the script. In a :ref:`thread <threads-type>`, ``exit``
+only ends this thread, which reports an error.
 
 
 Other programs

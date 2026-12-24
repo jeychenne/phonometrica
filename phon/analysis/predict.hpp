@@ -281,6 +281,9 @@ public:
 	bool interacts(intptr_t a, intptr_t b) const;
 	// True if the factor v is coded by k - 1 contrasts in some term.
 	bool has_contrasts(intptr_t v) const;
+	// The variables of each fixed term (indices of info()), in the order of
+	// the formula; the intercept is not a term.
+	std::vector<std::vector<intptr_t>> term_variables() const;
 
 	// The row at the given values (one per variable, in the order of
 	// info()). With deriv >= 0 (the index of a numeric variable), the

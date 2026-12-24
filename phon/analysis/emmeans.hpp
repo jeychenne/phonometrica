@@ -273,6 +273,65 @@ ByEMMResult emtrends_by(const Model &model, const String &factor, const String &
                         const String &adjustment = "holm", double conf_level = 0.95);
 
 
+//! Joint tests of the terms of the fixed part of a frequentist fit: for each
+//! term (a predictor, or an interaction that the model contains), the test
+//! that all its contrasts are zero. This is the method of joint_tests() in
+//! the R package emmeans (see the header). The contrasts of a term are taken
+//! on the reference grid of the marginal means: contrasts between the levels
+//! of a factor, the difference between two values of a covariate two units
+//! apart around its mean, and, for an interaction, the products of those of
+//! its variables. They are averaged over the factors that are not in
+//! the term, with equal weights, and taken at the means of the other
+//! covariates. A main effect in a model with interactions is therefore tested
+//! on average over the other factors, not at their reference levels, and the
+//! tests do not depend on the coding of the factors (treatment or sum
+//! contrasts). In a design with factors only these are the tests known as
+//! type III.
+//!
+//! The statistic of a term with q independent contrasts L is
+//! F = (Lβ)ᵀ (L V Lᵀ)⁻¹ (Lβ) / q, referred to F(q, df2). df2 follows the
+//! rule of the coefficient table (Model::contrast_df): the residual df of a
+//! linear model; for a Gaussian mixed model, Satterthwaite's df of each of
+//! the q orthogonal contrasts given by the eigenvectors of L V Lᵀ, combined
+//! as lmerTest does (contestMD.lmerModLmerTest and get_Fstat_ddf, lmerTest
+//! 3.1-3; see model.hpp for the credits): with E = Σ ν_m / (ν_m − 2),
+//! df2 = 2E / (E − q), or 2 if some ν_m ≤ 2; +∞ for the other models, whose
+//! test is then the Wald chi-square test of q F on q df. NaN, with a p-value
+//! that is NaN too, where the df could not be computed.
+//!
+//! The eigenvectors, and with them the combined df of a term with q > 1,
+//! depend on the rows chosen for L (emmeans and lmerTest give different df
+//! to the same test for this reason, and those of emmeans change with the
+//! coding of the factors). L is here an orthonormal basis of the contrasts
+//! between the marginal means of the term, so that df2 depends neither on the
+//! basis nor on the coding: it is the value that contestMD() of lmerTest
+//! returns for these rows, and lies close to those of the two packages.
+//!
+//! Smooth terms are not tested here (their tests are in the summary of the
+//! model); a factor that selects the slices of a smooth (s(x, by = f)) is
+//! tested with the smooths evaluated at the means of their covariates, as its
+//! marginal means are.
+//!
+//! Throws for a Bayesian fit, and for a model without covariance or without
+//! predictor in its parametric part.
+struct JointTestsResult
+{
+	Array<String> term;          // "vowel", "vowel:context"...: main effects first, then by order of interaction
+	Array<intptr_t> order;       // the number of variables of the term (1: a main effect)
+	Array<double> df1;           // the number of independent contrasts of the term
+	Array<double> df2;           // see above; +∞: chi-square test
+	Array<double> stat;          // the F ratio; the chi-square statistic is stat * df1
+	Array<double> p_value;
+	bool chi_square = false;     // every df2 is +∞: the table shows chi-square statistics
+};
+JointTestsResult joint_tests(const Model &model);
+
+//! True if the joint tests say more than the coefficient table: some term
+//! has several contrasts, or the model has an interaction (whose main effects
+//! the coefficient table tests at the reference levels of the other factors).
+bool joint_tests_informative(const JointTestsResult &tests);
+
+
 //! The posterior of a linear function l'β of a Bayesian fit (audit A7-F9),
 //! summarised as the coefficient table summarises each β_j, from the
 //! posterior form the fit recorded (Model::posterior):

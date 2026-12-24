@@ -592,4 +592,11 @@ void Isolate::raise(String message, int line)
 	throw RuntimeError{std::move(message), line, Value::make_cell(e)};
 }
 
+void Isolate::exit_script(int code)
+{
+	exit_pending = true;
+	exit_code = code;
+	raise(String("[Exit] the script called exit()"), 0);
+}
+
 } // namespace phonometrica

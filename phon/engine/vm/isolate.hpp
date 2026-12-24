@@ -355,6 +355,16 @@ public:
 	// it must not run scripts on this Isolate nor throw.
 	void set_yield_hook(std::function<void()> hook, int interval_ms);
 
+	// --- exit() of a script ---
+
+	// exit([code]) ends the script that runs on this Isolate: it sets these and raises an "[Exit]" error, which no
+	// `try` of the script lands on (the interpreter lets it through while exit_pending is set), so that it reaches the
+	// embedding boundary. The host that ran the script tells it from an error by exit_pending, and reads the code
+	// (Runtime::exit_requested). Cleared when the next run starts.
+	bool exit_pending = false;
+	int exit_code = 0;
+	[[noreturn]] void exit_script(int code);
+
 	// --- errors ---
 
 	[[noreturn]] void raise(String message, int line);

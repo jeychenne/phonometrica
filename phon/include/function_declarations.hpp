@@ -539,6 +539,13 @@ static std::vector<std::pair<const char*, std::vector<const char *>>> function_d
 	{ "get_directory",  {
 		"get_directory(path as String)\nReturns the directory component of the path."
 	}},
+	{ "get_arguments",  {
+		"get_arguments()\nReturns the arguments that follow the path of the script on the command line, as a List of strings."
+	}},
+	{ "exit",  {
+		"exit()\nEnds the script. On the command line, the exit code is 0.",
+		"exit(code as Integer)\nEnds the script. On the command line, `code` (0 to 255) is the exit code of Phonometrica."
+	}},
 	{ "get_settings_directory",  {
 		"get_settings_directory()\nReturns the path of the application settings directory."
 	}},
@@ -1211,6 +1218,10 @@ static std::vector<std::pair<const char*, std::vector<const char *>>> function_d
 	{ "emtrends",  {
 		"emtrends(model as Model, factor as String, variable as String)\nReturns a Table with the slopes of `variable` at each level of `factor` (\"means\") and \"warning\".",
 		"emtrends(model as Model, factor as String, variable as String, options as Table)\nAs above. Options: \"adjust\" (adds \"contrasts\"), \"by\", \"level\", \"print\"."
+	}},
+	{ "joint_tests",  {
+		"joint_tests(model as Model)\nReturns a Table with the joint test of each term of the fixed part (\"tests\", a Dataset: Term, df1, df2, F, p) and \"warning\".",
+		"joint_tests(model as Model, options as Table)\nAs above; option \"print\"."
 	}},
 	{ "export_r",  {
 		"export_r(model as Model, data as DataTable, folder as String [, options as Table])\nExports a model to R and returns the path of the folder. Options: comparison, reference_levels, analysis.",

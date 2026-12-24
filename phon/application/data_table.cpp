@@ -3568,6 +3568,45 @@ void DataTable::initialize(Runtime &rt)
 		return guarded(iso, [&] { return posthoc(model, factor, var, o); });
 	});
 
+	// joint_tests(model [, options]): the joint tests of the terms of the fixed part (stats::joint_tests). Returns a
+	// Table: "tests" (a Dataset, one row per term: Term, df1, df2, F, p; df2 is infinite for a Wald chi-square test,
+	// whose statistic is F * df1) and "warning". Option: "print" (false).
+	auto joint = [&rt, key](const Model &model, bool print) -> Table {
+		Table out;
+		out.set(key("warning"), Variant::make(stats::posthoc_fit_warning(model)));
+		auto tests = stats::joint_tests(model);
+		const intptr_t n = tests.term.size();
+		auto ds = Dataset::create_empty(n);
+		ds->add_text_column(String("Term"), std::vector<String>(tests.term.begin(), tests.term.end()));
+		ds->add_numeric_column(String("df1"), std::vector<double>(tests.df1.begin(), tests.df1.end()));
+		ds->add_numeric_column(String("df2"), std::vector<double>(tests.df2.begin(), tests.df2.end()));
+		ds->add_numeric_column(String("F"), std::vector<double>(tests.stat.begin(), tests.stat.end()));
+		ds->add_numeric_column(String("p"), std::vector<double>(tests.p_value.begin(), tests.p_value.end()));
+		ds->set_label(String("tests"), false);
+		out.set(key("tests"), Variant::make(ds));
+		if (print) rt.printf("%s", stats::format_joint_tests_text(model, tests).data());
+		return out;
+	};
+	rt.add_function("joint_tests", [joint](Isolate &iso, const Model &model) -> Table {
+		return guarded(iso, [&] { return joint(model, false); });
+	});
+	rt.add_function("joint_tests", [joint](Isolate &iso, const Model &model, const Table &options) -> Table {
+		bool print = false;
+		List keys = options.keys();
+		for (intptr_t n = 1; n <= keys.size(); n++)
+		{
+			auto k = keys.get(n);
+			String name = k.is<String>() ? k.to<String>() : String("?");
+			auto v = options.get(k);
+			if (name != "print")
+				iso.raise(String::format("[Value error] joint_tests options: unknown key \"%s\". Supported key: \"print\".",
+				                         name.data()), 0);
+			if (!v.is_bool()) iso.raise(String("[Type error] joint_tests: \"print\" must be true or false"), 0);
+			print = v.to<bool>();
+		}
+		return guarded(iso, [&] { return joint(model, print); });
+	});
+
 	// ── DHARMa-style diagnostics ────────────────────────────────
 
 	// dharma(model [, options]): the simulation-based scaled residuals and their tests (scaled_residuals.hpp), as

@@ -10,6 +10,8 @@
 #ifndef PHON_LIB_LIB_HPP
 #define PHON_LIB_LIB_HPP
 
+#include <vector>
+
 namespace phonometrica {
 
 class Isolate;
@@ -25,6 +27,10 @@ void register_file_lib();   // the File type + open/read/write/… (phon/os/file
 void register_table_lib();  // contains/keys/values/…, in-place remove/clear
 void register_regex_lib();  // the Regex + Match types + regex/match/group/… (phon/regex)
 void register_json_lib();   // to_json / from_json (List/Table <-> JSON text)
+
+// The arguments that get_arguments() returns to scripts: those that follow the path of the script on the command
+// line. Set by the host before it runs the script.
+void set_script_arguments(std::vector<String> args);
 
 // The `from_json` builtin's parser, callable without a script: an embedder that stores
 // data as JSON reads it back with this instead of running the file (Runtime::from_json

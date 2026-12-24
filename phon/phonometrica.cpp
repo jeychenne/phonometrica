@@ -20,7 +20,9 @@
  ***********************************************************************************************************************/
 
 #include <iostream>
+#include <vector>
 #include <phon/file.hpp>
+#include <phon/engine/lib/lib.hpp>
 
 #ifdef PHON_GUI
 #include <clocale>
@@ -65,11 +67,12 @@ using namespace phonometrica;
 
 static void show_usage()
 {
-	std::cout << "Usage: phonometrica [option] file" << std::endl;
+	std::cout << "Usage: phonometrica [option] file [arguments]" << std::endl;
 	std::cout << "Options: " << std::endl;
 	std::cout << " -l\t(list)\tlist bytecode (disassemble) file" << std::endl;
-	std::cout << " -r\t(run)\texecute file" << std::endl;
+	std::cout << " -r\t(run)\texecute file; the arguments are those of the script (get_arguments())" << std::endl;
 	std::cout << " -a\t(all)\tdisassemble and execute file" << std::endl;
+	std::cout << "The exit code is 0, 1 if the script ends with an error, or the code given to exit()." << std::endl;
 }
 
 #ifdef PHON_GUI
@@ -265,6 +268,10 @@ int main(int argc, char **argv)
 			if (argc > 2)
 			{
 				String option(argv[1]), path(argv[2]);
+				// The arguments after the path of the script are those of the script (get_arguments()).
+				std::vector<String> script_args;
+				for (int i = 3; i < argc; i++) script_args.emplace_back(argv[i]);
+				set_script_arguments(std::move(script_args));
 
 				if (option == "-l")
 				{
@@ -295,19 +302,27 @@ int main(int argc, char **argv)
 		}
 		catch (RuntimeError &e)
 		{
-			utils::fprintf(stderr, "Error on line %:\n", e.line);
-			utils::print(stderr, e.what());
-			utils::print(stderr, "\n");
-			// Structured backtrace (innermost first), copied off the script
-			// Error value at the do_string/do_file boundary.
-			for (const auto &fr : e.frames)
+			if (auto code = runtime.exit_requested())
 			{
-				utils::fprintf(stderr, "  at % (line %)", fr.function.c_str(), fr.line);
-				if (!fr.file.empty())
-					utils::fprintf(stderr, " in %", fr.file.c_str());
-				utils::print(stderr, "\n");
+				// The script called exit([code]): its code is that of the process.
+				error_code = *code;
 			}
-			error_code = 1;
+			else
+			{
+				utils::fprintf(stderr, "Error on line %:\n", e.line);
+				utils::print(stderr, e.what());
+				utils::print(stderr, "\n");
+				// Structured backtrace (innermost first), copied off the script
+				// Error value at the do_string/do_file boundary.
+				for (const auto &fr : e.frames)
+				{
+					utils::fprintf(stderr, "  at % (line %)", fr.function.c_str(), fr.line);
+					if (!fr.file.empty())
+						utils::fprintf(stderr, " in %", fr.file.c_str());
+					utils::print(stderr, "\n");
+				}
+				error_code = 1;
+			}
 		}
 		catch (std::bad_alloc &)
 		{

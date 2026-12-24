@@ -53,6 +53,10 @@ public:
 	// The source path (always available, even if source is missing).
 	const String &source_path() const { return m_source_path; }
 
+	// The version of Phonometrica that wrote the file from which the analysis was loaded, or that last saved it;
+	// empty for an analysis that was never saved, and for a file written before version 1.0.
+	const String &file_version() const { return m_file_version; }
+
 	// Fit a model using the given formula and family. Adds it to the model list.
 	// Returns the index (0-based) of the newly fitted model.
 	// If priors is non-null, Bayesian estimation is used; null means frequentist.
@@ -158,6 +162,7 @@ private:
 
 	Handle<DataTable> m_source;
 	String m_source_path;
+	String m_file_version;
 	std::vector<stats::Model> m_models;
 	stats::FactorCoding m_coding; // reference levels and contrasts, shared by the models fitted in this analysis
 	bool m_modified = false;
