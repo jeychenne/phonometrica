@@ -144,6 +144,9 @@ jobs:
 
       # The compiler is named because CMake would otherwise take the GCC of the runner. pkg-config is left out: the one of
       # the runner belongs to another compiler.
+      #
+      # The debug information goes to phonometrica.pdb, which is not in the installer: it gives the names of the functions
+      # and the lines when the application crashes (step "Find the place of a crash"). The code stays that of a release.
       - name: Configure
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
@@ -151,6 +154,8 @@ jobs:
           $prefix = "$env:DEPS/qt/$env:QT_VERSION/msvc2022_64;$env:DEPS/qscintilla;$env:DEPS/libsndfile"
           cmake --preset whisper -B build/windows -G Ninja `
             -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl `
+            -DCMAKE_POLICY_DEFAULT_CMP0141=NEW -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded `
+            "-DCMAKE_EXE_LINKER_FLAGS_RELEASE=/INCREMENTAL:NO /DEBUG /OPT:REF /OPT:ICF" `
             -DPHON_BUILD_TESTS=OFF `
             -DCMAKE_DISABLE_FIND_PACKAGE_PkgConfig=ON `
             "-DBOOST_ROOT=$env:DEPS/boost" "-DCMAKE_PREFIX_PATH=$prefix" 2>&1 | Tee-Object logs/configure.log
@@ -162,6 +167,7 @@ jobs:
           cmake --build build/windows --parallel 4 -- -k 0 2>&1 | Tee-Object logs/build.log
 
       - name: Package
+        id: package
         run: |
           try {
             packaging/windows/build_installer.ps1 -BuildDir build/windows -QtDir "$env:DEPS/qt/$env:QT_VERSION/msvc2022_64" `
@@ -175,6 +181,29 @@ jobs:
           $hash = (Get-FileHash $installer -Algorithm SHA256).Hash.ToLower()
           "- setup_phonometrica.exe: {0:N1} MB, SHA-256 ``{1}``" -f ($installer.Length / 1MB), $hash >> $env:GITHUB_STEP_SUMMARY
 
+      # Runs the packaged application again in the debugger of Windows, which writes the calls that led to the crash.
+      - name: Find the place of a crash
+        if: failure() && steps.package.outcome == 'failure'
+        timeout-minutes: 10
+        continue-on-error: true
+        run: |
+          $exe = 'build/windows/package/phonometrica.exe'
+          if (-not (Test-Path $exe)) { exit 0 }
+          $exe = (Resolve-Path $exe).Path
+          $cdb = "${env:ProgramFiles(x86)}/Windows Kits/10/Debuggers/x64/cdb.exe"
+          if (-not (Test-Path $cdb)) {
+            # The debugger is an optional part of the Windows SDK, whose installer is on the runner.
+            $sdk = Get-ItemProperty 'HKLM:/Software/Wow6432Node/Microsoft/Windows/CurrentVersion/Uninstall/*' |
+              Where-Object { $_.PSObject.Properties['DisplayName'] -and $_.DisplayName -match 'Windows Software Development Kit' } |
+              Sort-Object DisplayVersion -Descending | Select-Object -First 1
+            Start-Process $sdk.BundleCachePath -ArgumentList '/features', 'OptionId.WindowsDesktopDebuggers', '/q', '/norestart' -Wait
+          }
+          # The lines after "g" are read when the application stops on an error.
+          '.lines -e', 'g', '.exr -1', 'kn 60', 'lmvm msvcp140', 'q' | Set-Content logs/commands.txt -Encoding ascii
+          $env:PHON_GUI_SMOKE = '5'
+          & $cdb -G -y build/windows -cf logs/commands.txt $exe -r packaging/check_package.phon 2>&1 | Tee-Object logs/crash.log
+          & $cdb -G -y build/windows -cf logs/commands.txt $exe 2>&1 | Tee-Object logs/crash.log -Append
+
       - name: Show the errors on the page of the run
         if: failure()
         shell: bash
@@ -186,6 +215,15 @@ jobs:
               break
             fi
           done
+          # The last lines written by the packaged application, and the place of the crash.
+          if [ "$step" = package ] && [ -f logs/package.log ]; then
+            tail -n 20 logs/package.log > logs/package-end.log
+            .github/scripts/annotate-failures.sh lines logs/package-end.log '.'
+          fi
+          if [ -f logs/crash.log ]; then
+            .github/scripts/annotate-failures.sh lines logs/crash.log \
+              '^[0-9a-f]{2} |Access violation|ExceptionAddress|ExceptionCode|Attempt to|File version|Image path'
+          fi
 
       # A single file, not zipped.
       - name: Keep the installer
@@ -195,6 +233,18 @@ jobs:
           archive: false
           if-no-files-found: error
           retention-days: 14
+          overwrite: true
+
+      # To run it on another computer.
+      - name: Keep the application if its check failed
+        if: failure() && steps.package.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: application-not-working
+          path: |
+            build/windows/package
+            build/windows/phonometrica.pdb
+          retention-days: 3
           overwrite: true
 
       - name: Keep the logs
