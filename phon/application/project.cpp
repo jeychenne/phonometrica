@@ -2383,6 +2383,14 @@ void Project::modify()
 void Project::create(Runtime &rt)
 {
 	instance = std::make_unique<Project>(rt, String());
+	// The project holds engine values (strings, handles to its files): it must be destroyed before the session. Left
+	// to the static destructor of `instance`, it would be destroyed at the exit of the process, after the classes of
+	// the engine, and the release of its values would read freed memory (an assertion stops a debug build there). The
+	// application also calls destroy() itself; a program that does not, such as a test, is covered by this.
+	Project *created = instance.get();
+	rt.at_shutdown([created] {
+		if (instance.get() == created) instance.reset();
+	});
 }
 
 void Project::updated()

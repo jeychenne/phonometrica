@@ -47,7 +47,6 @@ public:
 
     static String plugin_directory();
 
-    static String metadata_directory();
 
     static String user_script_directory();
 

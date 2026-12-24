@@ -34,7 +34,7 @@ OTHER_PAGES = {
     'print': 'scripting/tutorial/language', 'assert': 'scripting/tutorial/errors#signaling-errors',
     'get_plugin_directory': 'scripting/plugins', 'get_plugin_resource': 'scripting/plugins',
     'get_plugin_version': 'scripting/plugins', 'get_script_directory': 'scripting/api/system',
-    'get_config_path': 'scripting/api/system', 'get_metadata_directory': 'scripting/api/system',
+    'get_config_path': 'scripting/api/system',
     'get_settings_directory': 'scripting/api/system',
 }
 

@@ -103,6 +103,12 @@ public:
 	Runtime(const Runtime &) = delete;
 	Runtime &operator=(const Runtime &) = delete;
 
+	// Call `fn` when this session is destroyed, before its state is released. For an object of the host that holds
+	// values of the engine (strings, handles) and would otherwise outlive the session: a singleton left to its static
+	// destructor is destroyed at the exit of the process, after the classes of the engine, which the release of any
+	// value needs. The functions are called in the reverse order of their registration; they must not throw.
+	void at_shutdown(std::function<void()> fn);
+
 	// Compile `code` against this session's persistent module namespace and run it
 	// on this session's Isolate, returning the value of its trailing expression (or
 	// null). Bindings persist across calls: `do_string("var x = 5")` then
@@ -426,6 +432,7 @@ private:
 
 	struct State;
 	std::unique_ptr<State> m_state;
+	std::vector<std::function<void()>> m_shutdown;   // see at_shutdown()
 };
 
 // One-shot convenience: run `src` in a fresh, throwaway session and return the

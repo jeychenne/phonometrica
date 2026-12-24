@@ -364,7 +364,6 @@ static const struct { const char *name, *type, *page; } api_manual_pages[] = {
 	{ "get_settings_directory", "", "scripting/api/system#get_settings_directory" },
 	{ "get_plugin_directory", "", "scripting/api/system#get_plugin_directory" },
 	{ "get_script_directory", "", "scripting/api/system#get_script_directory" },
-	{ "get_metadata_directory", "", "scripting/api/system#get_metadata_directory" },
 	{ "get_config_path", "", "scripting/api/system#get_config_path" },
 	{ "get_os_name", "", "scripting/api/system#get_os_name" },
 	{ "get_path_separator", "", "scripting/api/system#get_path_separator" },

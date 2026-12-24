@@ -114,9 +114,6 @@ void Settings::initialize(Runtime *rt, const String &program_path)
 	rt->add_function("get_settings_directory", []() -> String {
 		return Settings::settings_directory();
 	});
-	rt->add_function("get_metadata_directory", []() -> String {
-		return Settings::metadata_directory();
-	});
 	rt->add_function("get_plugin_directory", []() -> String {
 		return Settings::plugin_directory();
 	});
@@ -160,14 +157,6 @@ String Settings::plugin_directory()
 {
 	auto path = settings_directory();
 	filesystem::append(path, "Plugins");
-
-	return path;
-}
-
-String Settings::metadata_directory()
-{
-	auto path = settings_directory();
-	filesystem::append(path, "Metadata");
 
 	return path;
 }

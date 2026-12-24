@@ -549,9 +549,6 @@ static std::vector<std::pair<const char*, std::vector<const char *>>> function_d
 	{ "get_settings_directory",  {
 		"get_settings_directory()\nReturns the path of the application settings directory."
 	}},
-	{ "get_metadata_directory",  {
-		"get_metadata_directory()\nReturns the path of the metadata directory."
-	}},
 	{ "get_plugin_directory",  {
 		"get_plugin_directory()\nReturns the path of the folder that contains the plugins.",
 		"get_plugin_directory(plugin as String)\nReturns the path of the folder of a plugin."

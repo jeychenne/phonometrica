@@ -821,7 +821,21 @@ struct Runtime::State
 };
 
 Runtime::Runtime() : m_state(std::make_unique<State>()) { init_runtime(); }
-Runtime::~Runtime() = default;
+Runtime::~Runtime()
+{
+	// The objects of the host that hold engine values go first (at_shutdown).
+	while (!m_shutdown.empty())
+	{
+		auto fn = std::move(m_shutdown.back());
+		m_shutdown.pop_back();
+		try { fn(); } catch (...) {}
+	}
+}
+
+void Runtime::at_shutdown(std::function<void()> fn)
+{
+	m_shutdown.push_back(std::move(fn));
+}
 
 Variant Runtime::do_string(const String &code)
 {

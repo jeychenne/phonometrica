@@ -148,18 +148,16 @@ Return the folder for temporary files, or the path of a file in this folder that
 .. function:: get_settings_directory()
               get_plugin_directory()
               get_script_directory()
-              get_metadata_directory()
               get_config_path()
 
 Return the folders in which Phonometrica stores the files of the user:
 
-- ``get_settings_directory``: the settings folder, which contains the other three. Its location depends on the system:
+- ``get_settings_directory``: the settings folder, which contains the other two. Its location depends on the system:
   ``~/.config/phonometrica`` on Linux, ``~/Library/Application Support/Phonometrica`` on macOS and
   ``%APPDATA%\Phonometrica`` on Windows.
 - ``get_plugin_directory``: the folder ``Plugins``, in which the :ref:`plugins <page-plugins>` of the user are installed. With
   the name of a plugin as argument, the function returns the folder of this plugin instead (see :ref:`page-plugins`).
 - ``get_script_directory``: the folder ``Scripts``. The scripts that it contains are executed each time Phonometrica starts.
-- ``get_metadata_directory``: the folder ``Metadata``, which is reserved for the application.
 
 These folders are created when Phonometrica starts. ``get_config_path`` returns the path of the settings file itself,
 ``settings.phon``, which is located in the settings folder.
