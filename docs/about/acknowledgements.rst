@@ -440,10 +440,10 @@ The implementation of Phonometrica's scripting engine was partly inspired by Rob
 
 Portions of the statistical estimation logic — including negative binomial regression, mixed-effects models,
 generalized additive models, DHARMa-style residual diagnostics, estimated marginal means, approximate Bayesian
-inference (INLA-style), WAIC, and PSIS-LOO — were developed with the assistance of Claude Opus 4.6 and later versions
-(Anthropic), based on published statistical literature and reference R implementations. All AI-assisted logic was
-manually audited, refactored, and validated against reference R packages (lme4, lmerTest, glmmTMB, mgcv, emmeans,
-DHARMa, loo, MASS, INLA, brms) to ensure mathematical accuracy and implementation integrity.
+inference (INLA-style), WAIC, and PSIS-LOO — were written largely by Claude Opus 4.6 and later versions (Anthropic) under
+the author's direction, based on published statistical literature and reference R implementations. This code was audited
+module by module with Claude Fable 5.2 following a written protocol, and validated against reference R packages (lme4,
+lmerTest, glmmTMB, mgcv, emmeans, DHARMa, loo, MASS, INLA, brms).
 
 We are grateful to JetBrains for providing us with a non-commercial license of their
 `C++ editor <https://www.jetbrains.com/clion/>`_.
