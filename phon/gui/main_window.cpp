@@ -1335,9 +1335,16 @@ void MainWindow::onAddFiles()
 
 	auto *project = Project::get();
 	int added = 0;
+	QStringList elan_files; // converted to annotations (importElanFiles)
 
 	for (auto &f : files)
 	{
+		if (f.endsWith(QLatin1String(".eaf"), Qt::CaseInsensitive))
+		{
+			elan_files << f;
+			continue;
+		}
+
 		try
 		{
 			project->import_file(String(f.toUtf8().constData()));
@@ -1352,7 +1359,11 @@ void MainWindow::onAddFiles()
 
 	m_file_manager->refresh();
 	updateWindowTitle();
-	statusBar()->showMessage(tr("Added %1 file(s)").arg(added), 3000);
+	if (added > 0 || elan_files.isEmpty())
+		statusBar()->showMessage(tr("Added %1 file(s)").arg(added), 3000);
+
+	if (!elan_files.isEmpty())
+		importElanFiles(elan_files);
 }
 
 void MainWindow::onAddFolder()
@@ -1367,9 +1378,7 @@ void MainWindow::onAddFolder()
 
 	try
 	{
-		Project::get()->import_directory(String(dir.toUtf8().constData()));
-		m_file_manager->refresh();
-		updateWindowTitle();
+		importDirectory(dir);
 		statusBar()->showMessage(tr("Added directory: %1").arg(dir), 3000);
 	}
 	catch (std::exception &e)
@@ -1750,7 +1759,61 @@ void MainWindow::onExportElan()
 	FileManager::exportToElan(this, annot);
 }
 
+// The ELAN files of a folder that was added to the project, with the folder of the project that each one belongs to:
+// Project::add_folder() made one folder of the project for each subfolder, with the same name.
+static void collect_elan_files(const QString &path, Directory *dir, QStringList &paths, QList<Directory *> &dirs)
+{
+	QDir folder(path);
+
+	for (const auto &info : folder.entryInfoList(QDir::Files, QDir::Name))
+	{
+		if (info.suffix().compare(QLatin1String("eaf"), Qt::CaseInsensitive) != 0)
+			continue;
+		// Already converted: the annotation was added with the folder, and may have been edited since.
+		if (QFileInfo::exists(folder.filePath(info.completeBaseName() + QStringLiteral(PHON_EXT_ANNOTATION))))
+			continue;
+		paths << info.absoluteFilePath();
+		dirs << dir;
+	}
+
+	for (const auto &info : folder.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name))
+	{
+		// The last folder of that name is the one that was just added.
+		Directory *subdir = dir;
+		auto name = String(info.fileName().toUtf8().constData());
+		for (intptr_t i = dir->size() - 1; i >= 0; i--)
+		{
+			auto *child = dynamic_cast<Directory *>(dir->get(i).get());
+			if (child && child->label() == name)
+			{
+				subdir = child;
+				break;
+			}
+		}
+		collect_elan_files(info.absoluteFilePath(), subdir, paths, dirs);
+	}
+}
+
+void MainWindow::importDirectory(const QString &path)
+{
+	auto *project = Project::get();
+	project->import_directory(String(path.toUtf8().constData()));
+	m_file_manager->refresh();
+	updateWindowTitle();
+
+	QStringList elan_files;
+	QList<Directory *> dirs;
+	collect_elan_files(path, project->corpus().get(), elan_files, dirs);
+	if (!elan_files.isEmpty())
+		convertElanFiles(elan_files, dirs);
+}
+
 void MainWindow::importElanFiles(const QStringList &paths, Directory *dir)
+{
+	convertElanFiles(paths, QList<Directory *>(paths.size(), dir));
+}
+
+void MainWindow::convertElanFiles(const QStringList &paths, const QList<Directory *> &dirs)
 {
 	auto *project = Project::get();
 	int imported = 0;
@@ -1759,8 +1822,10 @@ void MainWindow::importElanFiles(const QStringList &paths, Directory *dir)
 	Document *last = nullptr;
 	bool replace_all = false;
 
-	for (const auto &eaf : paths)
+	for (qsizetype file_index = 0; file_index < paths.size(); file_index++)
 	{
+		const auto &eaf = paths[file_index];
+		Directory *dir = dirs.value(file_index, nullptr);
 		QFileInfo info(eaf);
 		try
 		{
@@ -2218,7 +2283,7 @@ void MainWindow::openPaths(const QStringList &paths)
 			auto native = String(QFileInfo(p).absoluteFilePath().toUtf8().constData());
 
 			if (filesystem::is_directory(native))
-				project->import_directory(native);
+				importDirectory(QFileInfo(p).absoluteFilePath());
 			else
 				project->import_file(native);
 

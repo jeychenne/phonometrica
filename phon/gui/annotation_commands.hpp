@@ -259,21 +259,22 @@ private:
 //  FillLayerCommand
 // ─────────────────────────────────────────────────
 
-// Set the text of many events of a layer at once (e.g. "Fill intervals from text", or "Clear layer"
-// with empty texts), as a single undoable step.
+// Set the text of many events of a layer at once (e.g. "Fill intervals from text", "Clear layer" with empty texts,
+// or "Replace all"), as a single undoable step.
 class FillLayerCommand : public Command
 {
 public:
 
 	FillLayerCommand(AnnotationView *view, intptr_t layer_index, Array<intptr_t> event_indices,
-	                 Array<String> old_texts, Array<String> new_texts) :
+	                 Array<String> old_texts, Array<String> new_texts, String description = "Fill intervals") :
 		m_view(view), m_layer_index(layer_index), m_event_indices(std::move(event_indices)),
-		m_old_texts(std::move(old_texts)), m_new_texts(std::move(new_texts)) {}
+		m_old_texts(std::move(old_texts)), m_new_texts(std::move(new_texts)),
+		m_description(std::move(description)) {}
 
 	bool execute() override;
 	void undo() override;
 
-	String description() const override { return "Fill intervals"; }
+	String description() const override { return m_description; }
 
 private:
 
@@ -282,6 +283,7 @@ private:
 	Array<intptr_t> m_event_indices; // 0-based
 	Array<String> m_old_texts;
 	Array<String> m_new_texts;
+	String m_description;
 };
 
 

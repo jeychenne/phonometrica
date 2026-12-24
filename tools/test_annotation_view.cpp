@@ -836,6 +836,32 @@ int main(int argc, char **argv)
 			      "Replace all: a replacement naming a missing group changes nothing");
 			replace_all("x*", "-");
 			check(events[0].text == "-b-a-", "Replace all: empty matches insert the replacement between characters");
+
+			// Replace all is one step of the undo stack, whatever the number of layers it changed.
+			auto &tones = doc->layers()[1].events;
+			check(tones[0].text == "-t-1-", "Replace all changes every layer");
+			view.undo();
+			check(events[0].text == "ba" && events[1].text == "bb" && events[3].text == "" && tones[0].text == "t1",
+			      "Replace all is undone in one step, on every layer");
+			view.redo();
+			check(events[0].text == "-b-a-" && events[3].text == "-" && tones[0].text == "-t-1-", "Replace all is redone");
+			view.undo();
+			view.undo(); // the replacement of (\w) by $1$1
+			check(events[0].text == "ba" && events[1].text == "b" && events[2].text == "c",
+			      "each Replace all is a step of its own");
+			view.redo();
+
+			// Replace: the current match, as one step.
+			edits[0]->setText(QStringLiteral("bb"));
+			edits[1]->setText(QStringLiteral("B"));
+			QMetaObject::invokeMethod(&view, "onAnnotFind", Qt::DirectConnection);
+			QMetaObject::invokeMethod(&view, "onAnnotReplace", Qt::DirectConnection);
+			check(events[1].text == "B", "Replace changes the current match");
+			check(view.canUndo(), "Replace can be undone");
+			view.undo();
+			check(events[1].text == "bb" && events[0].text == "ba", "Replace is undone");
+			view.redo();
+			check(events[1].text == "B", "Replace is redone");
 			closer.stop();
 		}
 	}

@@ -1955,17 +1955,12 @@ void AnnotationView::onAnnotReplace()
 				}
 			}
 
+			// Through the undo stack, like a label typed in the editor.
 			if (new_text != ev.text)
 			{
-				m_annot->set_event_text(m_search_layer, m_search_event, new_text);
-				// Refresh the affected layer widget.
-				for (auto *w : m_layers) {
-					if (w->layerIndex() == m_search_layer) {
-						w->update();
-						break;
-					}
-				}
-				onLayerModified();
+				String old_text(ev.text);
+				submit(std::make_unique<EditEventTextCommand>(this, m_search_layer, m_search_event,
+					std::move(old_text), std::move(new_text)));
 			}
 		}
 	}
@@ -2054,7 +2049,6 @@ void AnnotationView::onAnnotReplaceAll()
 		}
 	}
 
-	for (auto &c : changes) m_annot->set_event_text(c.layer, c.event, c.text);
 	int count = int(changes.size());
 
 	if (count == 0)
@@ -2063,13 +2057,31 @@ void AnnotationView::onAnnotReplaceAll()
 	}
 	else
 	{
-		// Refresh all affected layer widgets.
-		for (auto *w : m_layers) {
-			intptr_t li = w->layerIndex();
-			if (li >= first_layer && li <= last_layer)
-				w->update();
+		// One command per layer (the changes are sorted by layer), undone and redone together as a single step.
+		std::vector<AutoCommand> commands;
+		size_t i = 0;
+		while (i < changes.size())
+		{
+			intptr_t l = changes[i].layer;
+			const auto &layer = m_annot->layers()[l];
+			Array<intptr_t> event_indices;
+			Array<String> old_texts, new_texts;
+
+			for (; i < changes.size() && changes[i].layer == l; i++)
+			{
+				event_indices.append(changes[i].event);
+				old_texts.append(layer.events[changes[i].event].text);
+				new_texts.append(std::move(changes[i].text));
+			}
+			commands.push_back(std::make_unique<FillLayerCommand>(this, l, std::move(event_indices),
+				std::move(old_texts), std::move(new_texts), "Replace text"));
 		}
-		onLayerModified();
+
+		if (commands.size() == 1)
+			submit(std::move(commands.front()));
+		else
+			submit(std::make_unique<CompositeCommand>(std::move(commands)));
+
 		QMessageBox::information(this, tr("Replace"),
 			tr("%1 replacement(s) made.").arg(count));
 	}

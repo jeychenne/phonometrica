@@ -114,6 +114,15 @@ public:
 	// if given, otherwise to the corpus). The ELAN files are not modified.
 	void importElanFiles(const QStringList &paths, Directory *dir = nullptr);
 
+	// The same conversion, with the folder of the project that each file goes to (null for the corpus).
+	void convertElanFiles(const QStringList &paths, const QList<Directory *> &dirs);
+
+	// Add the content of a folder to the corpus (Project::import_directory), then convert the ELAN files that it
+	// contains: each annotation goes to the folder of the project that matches the folder of its file. An ELAN file
+	// that already has an annotation of the same name next to it was converted before and is left alone (File >
+	// Import converts it again). Throws if the folder cannot be added.
+	void importDirectory(const QString &path);
+
 	// Queue file paths that come from outside the window (command line, macOS
 	// file-open events): they are opened by a single openPaths() call on the next
 	// turn of the event loop. Once paths have been queued, the most recent project

@@ -75,6 +75,10 @@ Import
 Choose ``File > Import > Import ELAN files (.eaf)...``, or drag the files to the window. Each file is converted to a Phonometrica annotation with the same
 name, in the same folder, and added to the project along with its sound. The original file is not modified.
 
+ELAN files are also converted if you add them with ``File > Add files to project...``, or if they are in a folder that you add to the project. In a
+folder, an ELAN file that already has an annotation with the same name next to it is not converted again, so that the changes made to this annotation
+are kept. To convert it again, import the file itself.
+
 Export
 ~~~~~~
 
