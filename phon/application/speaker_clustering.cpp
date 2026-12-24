@@ -337,7 +337,7 @@ std::vector<SpeakerTurn> make_turns(const std::vector<SpeechDetector::Region> &r
 	const auto min_frames = int64_t(std::llround(min_turn / frame));
 
 	struct Run { int64_t first, last; int speaker; };   // frames [first, last)
-	std::vector<double> votes, near;
+	std::vector<double> votes, nearest;
 	std::vector<size_t> inside;
 
 	for (auto &r : regions)
@@ -362,7 +362,7 @@ std::vector<SpeakerTurn> make_turns(const std::vector<SpeechDetector::Region> &r
 		// Frame labels: most windows covering the frame; ties (and frames no window covers) to the nearest centre.
 		const auto n = std::max<int64_t>(1, std::llround((e - s) / frame));
 		votes.assign(size_t(n * k), 0.0);
-		near.assign(size_t(n * k), std::numeric_limits<double>::infinity());
+		nearest.assign(size_t(n * k), std::numeric_limits<double>::infinity());
 		for (size_t j : inside)
 		{
 			const int l = labels[j];
@@ -371,7 +371,7 @@ std::vector<SpeakerTurn> make_turns(const std::vector<SpeechDetector::Region> &r
 				const double t = s + (double(i) + 0.5) * frame;
 				if (t >= windows[j].first && t < windows[j].second)
 					votes[size_t(i * k + l)] += 1;
-				double &nr = near[size_t(i * k + l)];
+				double &nr = nearest[size_t(i * k + l)];
 				nr = std::min(nr, std::abs(t - centres[j]));
 			}
 		}
@@ -382,7 +382,7 @@ std::vector<SpeakerTurn> make_turns(const std::vector<SpeechDetector::Region> &r
 			double best_score = -std::numeric_limits<double>::infinity();
 			for (int l = 0; l < k; l++)
 			{
-				const double score = votes[size_t(i * k + l)] - 1e-3 * std::min(near[size_t(i * k + l)], 1e3);
+				const double score = votes[size_t(i * k + l)] - 1e-3 * std::min(nearest[size_t(i * k + l)], 1e3);
 				if (score > best_score)
 				{
 					best_score = score;
