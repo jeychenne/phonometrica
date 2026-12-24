@@ -72,7 +72,7 @@
 #      fixed terms stand for the Monte Carlo errors, which the references
 #      do not store. Medians are not checked (the suite does not check
 #      them), and a summary that Phonometrica did not store (NA) is
-#      skipped. One SD is exempted, for one export: see EXEMPT_SD below.
+#      skipped. Two SDs are exempted, for one export each: see EXEMPT_SD below.
 #    - models with smooth terms, in every family: the tolerances that
 #      test_gam.phon applies to the same models against the reference, plus
 #      the Monte Carlo term. For a coefficient, 0.10 SD_S on the mean and 5% on
@@ -218,7 +218,13 @@ if (sampling) {
 #    and the bounds (1.29 and 8.84 against 1.30 and 8.74) agree. The SD of
 #    such a tail, and its MCSE, are unreliable from a few thousand draws
 #    (2026-12-21).
-EXEMPT_SD <- list(bayes_negbin = "theta(NB)")
+#  - bayes_rs_few, cor(Intercept,year|g) of m1: the year is not centered, so
+#    that the correlation is within 1e-5 of -1, except where the SD of the
+#    slope is near 0: 1 + cor falls there as a power, and its SD is that of a
+#    few points in this tail. Over 24 seeds of the integration rule, it goes
+#    from 4e-5 to 4e-3 (3.2e-5 in Stan's 8,000 draws); the mean and the bounds
+#    agree (2026-12-23).
+EXEMPT_SD <- list(bayes_negbin = "theta(NB)", bayes_rs_few = "cor(Intercept,year|g)")
 
 # Checks expected to fail because of a gap of the engine, not of the export. `limit` is the
 # coefficient, in posterior SDs of Stan, that replaces that of the rule (0.10) for this check;
@@ -233,13 +239,13 @@ EXEMPT_SD <- list(bayes_negbin = "theta(NB)")
 #      sigma in M2 and for nu in bayes_rs_student. The bounds are shifted in the same direction
 #      (nu 0.26 to 0.99, sigma 0.48 to 0.61). test_student.phon documents the same gap against
 #      brms.
-#  (b) Random slopes on few groups or with several correlated effects: bounds of the SDs of
-#      the random effects (0.21 to 0.66) and of the correlations (0.23 to 0.58, and 1.45 for the
-#      correlation below), and means of a few of them (0.17 to 0.23). In m5 of bayes_rs_gaussian
-#      (10 variance and correlation parameters), the SD of cor(c[lo],c[lo]:year|g) is 0.32 of
-#      Stan's. The group includes the upper bound of the residual SD in four Gaussian models with
-#      such terms (0.25 to 0.37), and single correlations of models with one slope
-#      (bayes_rs_binomial, bayes_refmix_negbin_M3, bayes_refmix_negbin_owls_M3).
+#  (b) Random slopes on few groups or with several correlated effects: no row. Until 2026-12-23,
+#      36 checks were listed: bounds of the SDs of the random effects (0.21 to 0.66) and of the
+#      correlations (0.23 to 0.58, and 1.45 for one), means of a few of them, and the upper bound
+#      of the residual SD of four Gaussian models. They were the sampling error of the integration
+#      rule for three or more hyperparameters, not a bias: the rule now evaluates the density at
+#      many more points for the summaries of the hyperparameters ("The denser sample" in
+#      mixed_model.cpp), and all of them pass.
 #  (c) Smooth terms: no row. Until 2026-12-23 the upper bound of the SD of a smooth, a skewed
 #      posterior, was listed for bayes_gam_M_K (0.37 below, sd(s(StartVert))) and for bayes_gam_te_by
 #      (0.49 below, sd(te(duration*age:a))[age]): the sampling error of the integration rule over
@@ -271,6 +277,7 @@ KNOWN_GAPS <- read.table(header = TRUE, sep = ";", strip.white = TRUE, quote = "
     bayes_refmix_student_M3                     ; m1    ; sd(Intercept|Sujet)                      ; mean    ; 0.20
     bayes_refmix_student_M3                     ; m1    ; sd(Intercept|Sujet)                      ; 2.5%    ; 0.25
     bayes_refmix_student_M3                     ; m1    ; sd(Voyelle[ɑ]|Sujet)                     ; mean    ; 0.45
+    bayes_refmix_student_M3                     ; m1    ; sd(Voyelle[ɑ]|Sujet)                     ; 2.5%    ; 0.50
     bayes_refmix_student_M3                     ; m1    ; sd(Voyelle[ɑ]|Sujet)                     ; 97.5%   ; 0.35
     bayes_refmix_student_M3                     ; m1    ; cor(Intercept,Voyelle[ɑ]|Sujet)          ; mean    ; 0.25
     bayes_refmix_student_M3                     ; m1    ; sigma(student)                           ; mean    ; 0.50
@@ -286,45 +293,9 @@ KNOWN_GAPS <- read.table(header = TRUE, sep = ";", strip.white = TRUE, quote = "
     bayes_refmix_student_M4                     ; m1    ; sigma(student)                           ; 2.5%    ; 0.55
     bayes_refmix_student_M4                     ; m1    ; sigma(student)                           ; 97.5%   ; 0.50
     bayes_refmix_student_M4                     ; m1    ; nu(student)                              ; mean    ; 0.60
+    bayes_refmix_student_M4                     ; m1    ; nu(student)                              ; sd      ; 0.20
     bayes_refmix_student_M4                     ; m1    ; nu(student)                              ; 2.5%    ; 0.40
     bayes_refmix_student_M4                     ; m1    ; nu(student)                              ; 97.5%   ; 0.85
-    # (b) random slopes on few groups or with several correlated effects
-    bayes_rs_binomial                           ; m1    ; cor(Intercept,year|g)                    ; 97.5%   ; 0.35
-    bayes_rs_few                                ; m1    ; sd(residual)                             ; 97.5%   ; 0.30
-    bayes_rs_few                                ; m2    ; sd(residual)                             ; 97.5%   ; 0.30
-    bayes_rs_gaussian                           ; m3    ; sd(dur|g)                                ; 2.5%    ; 0.25
-    bayes_rs_gaussian                           ; m4    ; sd(Intercept|g)                          ; 97.5%   ; 0.35
-    bayes_rs_gaussian                           ; m4    ; sd(c[lo]|g)                              ; 2.5%    ; 0.30
-    bayes_rs_gaussian                           ; m4    ; sd(year|g)                               ; 97.5%   ; 0.40
-    bayes_rs_gaussian                           ; m4    ; cor(c[lo],year|g)                        ; 97.5%   ; 0.25
-    bayes_rs_gaussian                           ; m4    ; sd(residual)                             ; 97.5%   ; 0.25
-    bayes_rs_gaussian                           ; m5    ; cor(c[lo],c[lo]:year|g)                  ; sd      ; 0.55
-    bayes_rs_gaussian                           ; m5    ; cor(c[lo],c[lo]:year|g)                  ; 97.5%   ; 0.70
-    bayes_rs_odd_names                          ; m1    ; sd(voix (type)[élevé]|g)                 ; mean    ; 0.20
-    bayes_rs_odd_names                          ; m1    ; sd(voix (type)[élevé]|g)                 ; 2.5%    ; 0.35
-    bayes_rs_odd_names                          ; m1    ; cor(Intercept,durée (ms)|g)              ; 97.5%   ; 0.35
-    bayes_rs_raw                                ; m1    ; sd(f[b]|g)                               ; 2.5%    ; 0.45
-    bayes_rs_raw                                ; m1    ; sd(f[c]|g)                               ; 2.5%    ; 0.35
-    bayes_rs_raw                                ; m1    ; cor(Intercept,f[b]|g)                    ; mean    ; 0.20
-    bayes_rs_raw                                ; m1    ; cor(Intercept,f[b]|g)                    ; 2.5%    ; 0.40
-    bayes_rs_raw                                ; m1    ; cor(Intercept,f[c]|g)                    ; mean    ; 0.20
-    bayes_rs_raw                                ; m1    ; cor(Intercept,f[c]|g)                    ; 2.5%    ; 0.35
-    bayes_refmix_gaussian_M5                    ; m1    ; cor(Intercept,service[Yes]|s)            ; 2.5%    ; 0.30
-    bayes_refmix_highdim_G7                     ; m1    ; cor(vowel[i],vowel[u]|speaker)           ; 2.5%    ; 0.30
-    bayes_refmix_mixed_units_crossed_seconds_hz ; m1    ; sd(x1|speaker)                           ; 2.5%    ; 0.50
-    bayes_refmix_mixed_units_crossed_seconds_hz ; m1    ; sd(x2|speaker)                           ; 2.5%    ; 0.35
-    bayes_refmix_mixed_units_crossed_seconds_hz ; m1    ; cor(Intercept,x1|speaker)                ; 97.5%   ; 0.30
-    bayes_refmix_mixed_units_crossed_seconds_hz ; m1    ; sd(residual)                             ; 97.5%   ; 0.35
-    bayes_refmix_negbin_M3                      ; m1    ; cor(Intercept,condition[primed]|subject) ; 97.5%   ; 0.25
-    bayes_refmix_negbin_owls_M3                 ; m1    ; cor(Intercept,food[Satiated]|nest)       ; 2.5%    ; 0.25
-    bayes_refmix_negbin_owls_M5                 ; m1    ; sd(food[Satiated]|nest)                  ; 97.5%   ; 0.35
-    bayes_refmix_real_schwa_M3                  ; m1    ; sd(task[informal]|subject)               ; mean    ; 0.20
-    bayes_refmix_real_schwa_M3                  ; m1    ; sd(task[informal]|subject)               ; 2.5%    ; 0.35
-    bayes_refmix_real_schwa_M3                  ; m1    ; sd(task[text]|subject)                   ; 2.5%    ; 0.25
-    bayes_refmix_real_schwa_M3                  ; m1    ; cor(Intercept,task[informal]|subject)    ; 2.5%    ; 0.30
-    bayes_refmix_real_schwa_M3                  ; m1    ; cor(Intercept,task[informal]|subject)    ; 97.5%   ; 0.35
-    bayes_refmix_real_schwa_M3                  ; m1    ; cor(Intercept,task[text]|subject)        ; 97.5%   ; 0.40
-    bayes_refmix_real_schwa_M5                  ; m1    ; cor(Intercept,task[informal]|subject)    ; 97.5%   ; 0.50
 ")
 
 # Sampling iterations per chain of single exports, where the 2,000 of fit_bayes.R are too

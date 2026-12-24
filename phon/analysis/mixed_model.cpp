@@ -6907,7 +6907,9 @@ static Eigen::MatrixXd compute_fd_hessian_scaled(const Objective &obj,
 //          from the axes (a correlation close to ±1); importance weights
 //          p̃(θ_k | y) / (0.7 q_axes(z_k) + 0.3 q_t(z_k)), truncated at their
 //          mean times √N (Ionides 2008). The generator has a fixed seed, so
-//          that a model fitted twice gives the same results.
+//          that a model fitted twice gives the same results. The
+//          hyperparameters are summarised from a denser sample drawn around
+//          these points (DENSE_MOST, below).
 //
 // Against exact posteriors (audit A5b, 21 cases), the central composite
 // design that this replaces, all of whose points were 3 SDs from the mode,
@@ -6973,7 +6975,19 @@ struct HyperRuleOutput
 	// Sampling rule, for PHON_DIAG_GRID: seconds spent on the axis tables, on
 	// the evaluation of the points, on taking them in order, and on the
 	// targets of the second stage.
-	double seconds_axes = 0, seconds_points = 0, seconds_collect = 0, seconds_second = 0;
+	double seconds_axes = 0, seconds_points = 0, seconds_collect = 0, seconds_second = 0, seconds_dense = 0;
+	// Sampling rule: the denser sample of the hyperparameters from which they
+	// are summarised (see "The denser sample" in inla_hyper_rule). Empty: they
+	// are summarised from the points above.
+	struct Dense
+	{
+		std::vector<Eigen::VectorXd> z, theta;   // its points, in the coordinates of the rule and in θ
+		std::vector<double> w;                   // their normalised weights
+		intptr_t drawn = 0;                      // kernel points
+		double ess = 0;                          // effective sample size of the weights
+		double error = 0;                        // the largest standard error of a bound, in posterior SDs (ev.logs)
+		bool empty() const { return w.empty(); }
+	} dense;
 };
 
 // What the rule evaluates: a grid point (with its moments) and the target
@@ -6994,6 +7008,14 @@ struct HyperRuleEval
 	// that a point has the same value whatever is evaluated beside it. `strip`
 	// is called by the thread of the rule alone, in the order of the points.
 	int threads = 1;
+	// An estimate of the time of a call of `target` on one thread, in
+	// nanoseconds, from the size of the model (hyper_target_cost): it sets the
+	// number of points of the denser sample, which must be the same on every
+	// machine.
+	double cost = 0;
+	// The coordinates of θ that are the log of a hyperparameter (the SDs of the
+	// random effects, the dispersion parameters).
+	std::vector<intptr_t> logs;
 	// For evaluators that write to something of their own at every call (the
 	// linear system of the Gaussian objective): `lane`, if set, gives a pair
 	// of evaluators with a state of their own, with the same values as
@@ -7158,6 +7180,76 @@ static void finish_hyper_rule(HyperRuleOutput &out, const std::vector<double> &l
 		for (auto &v : out.w) v /= s;
 	}
 }
+
+// The denser sample of the hyperparameters (three or more). The N points of
+// the sampling rule are enough for the coefficients and too few for the
+// marginal posteriors of the hyperparameters: the SD of a random effect of a
+// factor with few levels has a long right tail (it falls as a power of the
+// SD), where a handful of points carry the weight. On two Gaussian models
+// with a random slope over five vowels (1,725 rows, 5 and 6 hyperparameters;
+// test_few_levels.phon has simulated data of this kind), over 40 seeds and
+// the two signs of the predictor, the upper bounds of the SDs of the vowels
+// were off by 1.3 to 2.5 posterior SDs (root mean square; a bound of 0.17
+// came out anywhere between 0.12 and 0.68), and the posterior SDs of the
+// coefficients by 11 to 19 %. The mean over the seeds agreed with the exact
+// posterior: noise, not bias.
+//
+// The remedy, as for Bayesian GAMs (hyper_integrate, regression.cpp), is a
+// second set of points at which the target alone is evaluated, one or two
+// orders of magnitude faster than a point of the rule in a small model. They
+// come from Student t kernels with KERNEL_DF degrees of freedom centred on
+// the points of the rule in proportion to their weights, with the covariance
+// of these points, KERNEL_BANDWIDTH times as wide (KernelMixture): a copy of
+// the posterior found so far with heavier tails, whatever its shape. They are
+// weighted together with the N points of the rule and the N/2 of the second
+// stage of the integral against the mixture of the three proposals, each in
+// proportion to its number of points (the balance heuristic, Veach & Guibas
+// 1995). On the two models above, 8N kernel points give errors of 0.12 and
+// 0.08 for the two bounds of the first; more points of the rule itself, half
+// of the 8N (the choice made for GAMs, whose smooths have shorter tails), 0.20
+// and 0.16, and the 8N from the rule 0.40 and 0.32 (with a bandwidth of 1).
+//
+// The weights are truncated at their mean times the root of their number, as
+// those of the rule (Ionides 2008): where an SD is not told apart from 0, the
+// posterior falls as a power of the SD, that is, exponentially in its
+// logarithm, and there the kernels end first. In 1 seed of 15, one draw in
+// that tail took up to 21 % of the weight; the lower bound of the SD was then
+// 0.5 posterior SD off. For the same reason a second set of kernels is built
+// after the first N draws, on all the weighted points obtained so far, and
+// gives the following ones: a region found by then is sampled in proportion to
+// its mass. Both sets are components of the mixture that weights the points.
+// (Negative binomial counts with an SD near 0, over 40 seeds: the SD of the
+// lower bound of the correlation over the seeds falls from 0.017 to 0.012.)
+//
+// Number of points. A first batch of N, then as many again as there are,
+// until the standard error of each bound of each SD and dispersion parameter
+// (weighted_quantile_error) is below DENSE_ERROR of its posterior SD, or the
+// next batch would exceed DENSE_MOST times N or DENSE_NANOSECONDS of
+// computing on one thread, by the estimate of the cost of an evaluation from
+// the size of the model (hyper_target_cost: not a measure, so that the number
+// of points is the same on every machine). Small models take 8N to 32N points
+// in 0.1 to 0.2 s; the two models above then have errors of 0.04 to 0.07. A
+// model with crossed terms of 60 and 500 levels and 30,000 rows takes the
+// first batch only (binary: 3.5 s in 23 s; Gaussian: 0.2 s in 9.5 s).
+//
+// Uses. The summaries of the hyperparameters come from the denser sample.
+// The mixture of the coefficients, WAIC, LOO and the stored posterior keep the
+// points of the rule, whose weights are adjusted to the denser sample
+// (calibrate_rule_weights). The integral of the log marginal likelihood keeps
+// its own points. The rule with two frames (inla_hyper_rule_two: priors set by
+// the user and a predictor far from zero) has no denser sample.
+//
+// Over 16 seeds, on six other models (Gaussian, binomial, Poisson and negative
+// binomial, with crossed terms, a correlated slope, or both), the spread of
+// the bounds of the hyperparameters is divided by 4 on average. The two
+// binomial ones also lose a bias of the rule, which had too few points where
+// the SD of the slope is near 0: its lower bound was 0.034 and 0.060 and is
+// now 0.012 and 0.023, for 0.015 and 0.029 with Stan (30,000 draws).
+constexpr intptr_t DENSE_MOST = 32;
+constexpr double DENSE_ERROR = 0.05;
+constexpr double DENSE_NANOSECONDS = 4e9;
+constexpr int KERNEL_DF = 5;
+constexpr double KERNEL_BANDWIDTH = 1.3;
 
 static HyperRuleOutput inla_hyper_rule(const HyperRuleEval &ev, const Eigen::VectorXd &theta_star,
                                        const Eigen::MatrixXd &T, const Box *box, intptr_t p)
@@ -7527,6 +7619,31 @@ static HyperRuleOutput inla_hyper_rule(const HyperRuleEval &ev, const Eigen::Vec
 		const intptr_t N = std::min<intptr_t>(256 + 128 * d, 1024);
 		const intptr_t n_t = (intptr_t) std::llround(0.3 * (double) N), n_a = N - n_t;
 		constexpr double T_DF = 5.0, T_SCALE = 1.6, T_SHARE = 0.3;
+		const intptr_t n_dense_max = std::clamp<intptr_t>((intptr_t) (DENSE_NANOSECONDS / std::max(ev.cost, 1.0)), N,
+		                                                  DENSE_MOST * N);
+		// The largest standard error of a bound of the 95 % interval, over the
+		// hyperparameters that are the exponential of a coordinate of θ (SDs,
+		// dispersion parameters), in posterior SDs.
+		auto dense_error = [&](const std::vector<Eigen::VectorXd> &z, const std::vector<double> &w) {
+			double worst = 0;
+			std::vector<std::pair<double, double>> xs(z.size());
+			for (intptr_t j : ev.logs)
+			{
+				double m1 = 0, m2 = 0;
+				for (size_t k = 0; k < z.size(); k++)
+				{
+					const double v = std::exp(theta_star[j] + T.row(j).dot(z[k]));
+					xs[k] = {v, w[k]};
+					m1 += w[k] * v;
+					m2 += w[k] * v * v;
+				}
+				std::sort(xs.begin(), xs.end());
+				const double sd = std::sqrt(std::max(m2 - m1 * m1, 0.0));
+				if (!(sd > 0)) continue;
+				for (double q : {0.025, 0.975}) worst = std::max(worst, weighted_quantile_error(xs, q) / sd);
+			}
+			return worst;
+		};
 		std::vector<Eigen::VectorXd> at_z;     // the points kept, their log target and log proposal density
 		std::vector<double> at_lp, at_lq;
 		using Clock = std::chrono::steady_clock;
@@ -7590,6 +7707,12 @@ static HyperRuleOutput inla_hyper_rule(const HyperRuleEval &ev, const Eigen::Vec
 				zs.push_back(g * (T_SCALE / std::sqrt(chi2 / T_DF)));
 			}
 		}
+		// The density of the proposal at z.
+		auto proposal = [&](const Eigen::VectorXd &z) {
+			double q_axes = 1.0;
+			for (intptr_t c = 0; c < d; c++) q_axes *= axes[(size_t) c].density(z[c]);
+			return (1.0 - T_SHARE) * q_axes + T_SHARE * std::exp(mvt_log_density(z, T_DF, T_SCALE));
+		};
 		// The points: each one is evaluated on its own (no neighbour: the same
 		// start for all), by batches on the threads of the rule, and the
 		// points of a batch are then taken in their order, as a loop over
@@ -7627,9 +7750,7 @@ static HyperRuleOutput inla_hyper_rule(const HyperRuleEval &ev, const Eigen::Vec
 					if (bulk(z)) out.n_failed_bulk++;
 					continue;
 				}
-				double q_axes = 1.0;
-				for (intptr_t c = 0; c < d; c++) q_axes *= axes[(size_t) c].density(z[c]);
-				const double q = (1.0 - T_SHARE) * q_axes + T_SHARE * std::exp(mvt_log_density(z, T_DF, T_SCALE));
+				const double q = proposal(z);
 				if (!(q > 0)) continue;
 				keep(th, std::move(r));
 				log_w.push_back(lp - std::log(q));
@@ -7659,14 +7780,18 @@ static HyperRuleOutput inla_hyper_rule(const HyperRuleEval &ev, const Eigen::Vec
 		// slope over 30 seeds (fix batch 26): errors within 0.08 against exact
 		// values, 1 % of them beyond twice their stated SE (25 % before); the
 		// ordinary cases (uncorrelated slopes, crossed intercepts, LKJ(4)) as
-		// before, errors within 0.05. The points of the second stage are used
-		// for nothing else: everything else the fit reports comes from the
-		// rule's own points. (Binomial, 6 hyperparameters, schwa data of the
-		// test suite: the rule alone put the integral 0.06 to 0.24 too low over
-		// six seeds, below a reference with 16 N more points; with the second
-		// stage the errors spread on both sides of it, as their SE says.)
+		// before, errors within 0.05. (Binomial, 6 hyperparameters, schwa data
+		// of the test suite: the rule alone put the integral 0.06 to 0.24 too
+		// low over six seeds, below a reference with 16 N more points; with the
+		// second stage the errors spread on both sides of it, as their SE
+		// says.) The points of the second stage also enter the denser sample
+		// (below).
 		const intptr_t M = N / 2;
 		std::vector<double> log_r;
+		std::vector<Eigen::VectorXd> more_z;   // the points of the second stage that have a density, and its log
+		std::vector<double> more_lp;
+		std::function<double(const Eigen::VectorXd &)> log_second;   // the log density of its proposal
+		auto in_range = [](const Eigen::VectorXd &z) { return z.cwiseAbs().maxCoeff() <= 15.0; };
 		if (!at_z.empty() && M > 0)
 		{
 			double top = -inf;
@@ -7693,7 +7818,7 @@ static HyperRuleOutput inla_hyper_rule(const HyperRuleEval &ev, const Eigen::Vec
 			const double dd = (double) d;
 			const double t_const = log_gamma(0.5 * (S_DF + dd)) - log_gamma(0.5 * S_DF) - 0.5 * dd * std::log(S_DF * M_PI)
 			                       - 0.5 * lam.array().log().sum();
-			auto log_q2 = [&](const Eigen::VectorXd &z) {
+			log_second = [L_inv, t_const, dd](const Eigen::VectorXd &z) {
 				return t_const - 0.5 * (S_DF + dd) * std::log1p((L_inv * z).squaredNorm() / S_DF);
 			};
 			const double a1 = std::log((double) N / (double) (N + M)), a2 = std::log((double) M / (double) (N + M));
@@ -7707,9 +7832,8 @@ static HyperRuleOutput inla_hyper_rule(const HyperRuleEval &ev, const Eigen::Vec
 			// is not computed reliably (a correlation of tanh(26) is 1 to
 			// double precision), and the posterior holds nothing there that the
 			// rule would not have reported (hyper_tail_mass).
-			auto in_range = [](const Eigen::VectorXd &z) { return z.cwiseAbs().maxCoeff() <= 15.0; };
 			for (size_t i = 0; i < at_z.size(); i++)
-				if (in_range(at_z[i])) log_r.push_back(at_lp[i] - log_mix(at_lq[i], log_q2(at_z[i])));
+				if (in_range(at_z[i])) log_r.push_back(at_lp[i] - log_mix(at_lq[i], log_second(at_z[i])));
 			// The points of the second stage, drawn in their order, their
 			// targets on the threads of the rule, and the ratios in the order
 			// of the points.
@@ -7739,16 +7863,149 @@ static HyperRuleOutput inla_hyper_rule(const HyperRuleEval &ev, const Eigen::Vec
 				const double f = f2[(size_t) k];
 				out.n_eval++;
 				if (!objective_valid(f)) continue;
-				double q_axes = 1.0;
-				for (intptr_t c = 0; c < d; c++) q_axes *= axes[(size_t) c].density(z[c]);
-				const double q1 = (1.0 - T_SHARE) * q_axes + T_SHARE * std::exp(mvt_log_density(z, T_DF, T_SCALE));
-				log_r.push_back(nlp0 - f - log_mix(std::log(q1), log_q2(z)));
+				log_r.push_back(nlp0 - f - log_mix(std::log(proposal(z)), log_second(z)));
+				more_z.push_back(z);
+				more_lp.push_back(nlp0 - f);
 			}
 		}
 		const ImportanceMean im = log_r.empty() ? importance_log_mean(log_w, N) : importance_log_mean(log_r, N + M);
 		out.log_integral = im.log_mean + std::log(std::abs(T.determinant()));
 		out.log_integral_se = im.se;
 		out.log_integral_k = im.k;
+
+		// ── The denser sample ───────────────────────────────────
+		// (See DENSE_MOST above.)
+		if (!at_z.empty())
+		{
+			const auto t_dense = Clock::now();
+			// The points so far: those of the rule, then those of the second
+			// stage, then the draws from the kernels; for each, the density of
+			// the proposal of the rule, of that of the second stage and of each
+			// set of kernels.
+			std::vector<Eigen::VectorXd> pz;
+			std::vector<double> plp, d1, d2;
+			// A number for each point, from which its random numbers come (those
+			// of the draws from its kernel), whatever its place in the list.
+			std::vector<std::uint32_t> id;
+			std::vector<KernelMixture> kernels;
+			std::vector<std::uint32_t> kernel_id;   // of the last set
+			std::vector<std::vector<double>> dk;
+			std::vector<double> drawn_from;   // the number of draws from each set
+			std::vector<double> w1(at_z.size());
+			double top = -inf;
+			for (size_t i = 0; i < at_z.size(); i++) top = std::max(top, at_lp[i] - at_lq[i]);
+			std::vector<std::uint32_t> id1(at_z.size());
+			for (size_t i = 0; i < at_z.size(); i++)
+			{
+				w1[i] = std::exp(at_lp[i] - at_lq[i] - top);
+				id1[i] = (std::uint32_t) i;
+			}
+			for (size_t i = 0; i < at_z.size(); i++)
+			{
+				if (!in_range(at_z[i])) continue;
+				pz.push_back(at_z[i]);
+				plp.push_back(at_lp[i]);
+				id.push_back((std::uint32_t) i);
+			}
+			for (size_t i = 0; i < more_z.size(); i++) id.push_back((std::uint32_t) (at_z.size() + i));
+			pz.insert(pz.end(), more_z.begin(), more_z.end());
+			plp.insert(plp.end(), more_lp.begin(), more_lp.end());
+			intptr_t drawn = 0;
+			std::uint32_t seed = hyper_rule_seed() + 3u;
+			// Adds a set of kernels centred on the points z with weights w.
+			auto add_kernels = [&](const std::vector<Eigen::VectorXd> &z, const std::vector<double> &w,
+			                       const std::vector<std::uint32_t> &ids) {
+				KernelMixture km;
+				if (!km.build(z, w, KERNEL_BANDWIDTH, KERNEL_DF)) return;
+				km.round_probabilities();
+				kernel_id.clear();
+				for (size_t k = 0; k < z.size(); k++) if (w[k] > 0) kernel_id.push_back(ids[k]);
+				kernels.push_back(std::move(km));
+				dk.emplace_back();
+				drawn_from.push_back(0);
+			};
+			add_kernels(at_z, w1, id1);
+			while (!kernels.empty())
+			{
+				// N points, then as many again as there are.
+				const intptr_t count = drawn > 0 ? drawn : N;
+				std::vector<std::uint32_t> zk_id;
+				const std::vector<Eigen::VectorXd> zk = kernels.back().draw_by_kernel(count, seed, kernel_id, zk_id);
+				std::vector<double> lf(zk.size(), -inf);
+				std::vector<char> use(zk.size());
+				for (size_t k = 0; k < zk.size(); k++) use[k] = in_range(zk[k]) && inside(theta_star + T * zk[k]) ? 1 : 0;
+				each((intptr_t) zk.size(), [&](const HyperRuleEval::Lane &lane, intptr_t k) {
+					if (!use[(size_t) k]) return;
+					const double f = lane.target(theta_star + T * zk[(size_t) k]);
+					if (objective_valid(f)) lf[(size_t) k] = nlp0 - f;
+				});
+				for (size_t k = 0; k < zk.size(); k++)
+				{
+					out.n_eval += use[k];
+					if (!std::isfinite(lf[k])) continue;
+					pz.push_back(zk[k]);
+					plp.push_back(lf[k]);
+					id.push_back(zk_id[k]);
+				}
+				drawn += count;
+				drawn_from.back() += (double) count;
+				seed += 1000003u;   // apart from the seeds of the rule and of a test over seeds
+
+				// The densities that are missing: those of the points added, and
+				// of every point for a set of kernels added.
+				const size_t from = d1.size();
+				d1.resize(pz.size());
+				d2.resize(pz.size());
+				for_each_index(ev.threads, (intptr_t) (pz.size() - from), [&](intptr_t i) {
+					const size_t k = from + (size_t) i;
+					d1[k] = proposal(pz[k]);
+					d2[k] = log_second ? std::exp(log_second(pz[k])) : 0.0;
+				});
+				for (size_t s = 0; s < kernels.size(); s++)
+				{
+					const size_t from_s = dk[s].size();
+					dk[s].resize(pz.size());
+					for_each_index(ev.threads, (intptr_t) (pz.size() - from_s), [&](intptr_t i) {
+						dk[s][from_s + (size_t) i] = kernels[s].density(pz[from_s + (size_t) i]);
+					});
+				}
+
+				auto &ds = out.dense;
+				ds = HyperRuleOutput::Dense();
+				double mx = -inf, total = 0, squares = 0;
+				for (size_t k = 0; k < pz.size(); k++)
+				{
+					double q = (double) N * d1[k] + (double) M * d2[k];
+					for (size_t s = 0; s < kernels.size(); s++) q += drawn_from[s] * dk[s][k];
+					ds.w.push_back(plp[k] - std::log(q));
+					mx = std::max(mx, ds.w.back());
+				}
+				for (double &v : ds.w) total += v = std::exp(v - mx);
+				// Truncated as the weights of the rule (finish_hyper_rule).
+				const double cap = total / std::sqrt((double) (N + M + drawn));
+				total = 0;
+				for (double &v : ds.w) total += v = std::min(v, cap);
+				for (double &v : ds.w) { v /= total; squares += v * v; }
+				ds.ess = 1.0 / squares;
+				ds.drawn = drawn;
+				ds.error = dense_error(pz, ds.w);
+				if (ds.error <= DENSE_ERROR || 2 * drawn > n_dense_max) break;
+
+				// New kernels after the first N draws, on all the points.
+				if (kernels.size() == 1)
+				{
+					const std::vector<double> w = ds.w;
+					add_kernels(pz, w, id);
+				}
+			}
+			if (!out.dense.empty())
+			{
+				out.dense.theta.reserve(pz.size());
+				for (const auto &z : pz) out.dense.theta.push_back(theta_star + T * z);
+				out.dense.z = std::move(pz);
+			}
+			out.seconds_dense = seconds(t_dense, Clock::now());
+		}
 	}
 
 	finish_hyper_rule(out, log_w);
@@ -11502,6 +11759,7 @@ struct HyperSummaryItem
 // rule, so that the axis and T of the other two rules are in both.
 static void write_rule_hyper_summaries(Model &model, const HyperRuleOutput &rule,
                                        const std::vector<Eigen::VectorXd> &thetas,
+                                       const std::vector<Eigen::VectorXd> &dense_thetas,
                                        const std::vector<HyperSummaryItem> &items)
 {
 	const intptr_t nh = (intptr_t) items.size();
@@ -11582,13 +11840,16 @@ static void write_rule_hyper_summaries(Model &model, const HyperRuleOutput &rule
 			}
 			else
 			{
+				const bool dense = !rule.dense.empty();
+				const std::vector<double> &w = dense ? rule.dense.w : rule.w;
 				std::vector<std::pair<double, double>> xs;
-				for (intptr_t k = 0; k < m; k++)
+				xs.reserve(w.size());
+				for (size_t k = 0; k < w.size(); k++)
 				{
-					const double v = it.value(wv[k]);
-					m1 += rule.w[k] * v;
-					m2 += rule.w[k] * v * v;
-					xs.emplace_back(wv[k], rule.w[k]);
+					const double x = dense ? it.work(dense_thetas[k]) : wv[k], v = it.value(x);
+					m1 += w[k] * v;
+					m2 += w[k] * v * v;
+					xs.emplace_back(x, w[k]);
 				}
 				std::sort(xs.begin(), xs.end());
 				lo = it.value(weighted_quantile(xs, 0.025));
@@ -11803,8 +12064,10 @@ static void report_hyper_rule(Model &model, const HyperRuleOutput &rule)
 		std::fprintf(stderr, "log integral %.6f, Monte Carlo SE %.4g, Pareto k %.3f\n", rule.log_integral, rule.log_integral_se,
 		             rule.log_integral_k);
 		if (rule.kind == 3)
-			std::fprintf(stderr, "sampling: axis tables %.3f s, points %.3f s (taken in order: %.3f s), second stage %.3f s\n",
-			             rule.seconds_axes, rule.seconds_points, rule.seconds_collect, rule.seconds_second);
+			std::fprintf(stderr, "sampling: axis tables %.3f s, points %.3f s (taken in order: %.3f s), second stage %.3f s, denser sample %.3f s "
+			             "(%ld points, ess %.0f, largest error of a bound %.3f SD)\n",
+			             rule.seconds_axes, rule.seconds_points, rule.seconds_collect, rule.seconds_second, rule.seconds_dense,
+			             (long) rule.dense.w.size(), rule.dense.ess, rule.dense.error);
 		std::fprintf(stderr, "theta* =");
 		for (intptr_t j = 0; j < d; j++) std::fprintf(stderr, " %.6g", rule.theta_star[j]);
 		std::fprintf(stderr, "\nLaplace SDs of theta =");
@@ -11861,6 +12124,169 @@ static bool write_rule_log_marginal(Model &model, const HyperRuleOutput &rule, d
 // compute_grid_loo_without_draws evaluates them again, compute_grid_waic
 // those its draws fall on.
 static constexpr double GRID_VECTOR_BUDGET = 256.0 * 1024.0 * 1024.0;
+
+// Adjusts the weights of the points of the sampling rule to its denser
+// sample: w_k e^{λ'g(θ_k)}, the closest weights to w_k (in Kullback–Leibler
+// divergence) under which the functions g have the means they have over the
+// denser sample. The functions are the covariances of the random effects of
+// each term and the squares of the dispersion parameters, and the same
+// quantities limited to the CAP quantile of their absolute value. Var(β | θ, y)
+// is close to a linear function of the former, so that the posterior SDs of
+// the coefficients take the precision of the denser sample, without another
+// component in the mixture; the latter do the same for the bounds, which the
+// far tail does not drive.
+//
+// The means are matched up to a penalty RIDGE |λ|²/2 on λ (in units of the SDs
+// of the functions): an exact match can ask for weights that a few points
+// carry. The coordinates of θ and their squares are left out for the same
+// reason: they have long left tails where an SD is close to 0, which say
+// nothing about β, and with them the weights of one of the four models below
+// were worth 5 to 10 times fewer points.
+//
+// On two pairs of models with few levels (DENSE_MOST), over 20 seeds, the
+// errors of the posterior SDs of the coefficients (root mean square) fall from
+// 7 to 19 % to 1 to 3 %, and those of their bounds from 0.07 to 0.15 posterior
+// SD to 0.01 to 0.02. Without the covariances themselves (the limited ones
+// alone), single seeds are far off on an SD (7 to 23 %).
+//
+// The weights are left as they are if no such weights are found (the convex
+// problem in λ is solved by Newton steps with halving), or if they are worth
+// less than half as many points. The effective sample size that the model
+// reports is that of the rule before this.
+static void calibrate_rule_weights(HyperRuleOutput &rule, const GroupLayout &lay, intptr_t n_chol)
+{
+	if (rule.dense.empty()) return;
+	const intptr_t d = rule.theta_star.size(), K = (intptr_t) rule.w.size(), M = (intptr_t) rule.dense.w.size();
+	intptr_t n_cov = d - n_chol;
+	for (intptr_t g = 0; g < lay.G; g++) n_cov += lay.q[g] * (lay.q[g] + 1) / 2;
+	const intptr_t cols = 2 * n_cov;
+	constexpr double CAP = 0.98, RIDGE = 0.002;
+	if (K < 4 * cols) return;
+	Eigen::VectorXd limit = Eigen::VectorXd::Constant(n_cov, std::numeric_limits<double>::infinity());
+	auto functions = [&](const Eigen::VectorXd &th) {
+		Eigen::VectorXd f(cols);
+		intptr_t t = 0, pos = 0;
+		for (intptr_t g = 0; g < lay.G; g++)
+		{
+			const Eigen::MatrixXd D = cholesky_to_cov(unpack_cholesky(th.data() + pos, lay.q[g]));
+			for (intptr_t a = 0; a < lay.q[g]; a++)
+				for (intptr_t b = 0; b <= a; b++) f[t++] = D(a, b);
+			pos += n_chol_params(lay.q[g]);
+		}
+		for (intptr_t j = n_chol; j < d; j++) f[t++] = std::exp(2.0 * th[j]);
+		f.tail(n_cov) = f.head(n_cov).cwiseMin(limit).cwiseMax(-limit);
+		return f;
+	};
+	std::vector<std::vector<std::pair<double, double>>> sizes((size_t) n_cov);
+	for (intptr_t i = 0; i < M; i++)
+	{
+		const Eigen::VectorXd f = functions(rule.dense.theta[(size_t) i]);
+		for (intptr_t c = 0; c < n_cov; c++)
+			sizes[(size_t) c].emplace_back(std::abs(f[c]), rule.dense.w[(size_t) i]);
+	}
+	for (intptr_t c = 0; c < n_cov; c++)
+	{
+		std::sort(sizes[(size_t) c].begin(), sizes[(size_t) c].end());
+		limit[c] = weighted_quantile(sizes[(size_t) c], CAP);
+	}
+	// Their means and SDs over the denser sample, and their standardised values
+	// at the points of the rule.
+	Eigen::VectorXd mean = Eigen::VectorXd::Zero(cols), second = Eigen::VectorXd::Zero(cols);
+	for (intptr_t i = 0; i < M; i++)
+	{
+		const Eigen::VectorXd f = functions(rule.dense.theta[(size_t) i]);
+		mean += rule.dense.w[(size_t) i] * f;
+		second += rule.dense.w[(size_t) i] * f.cwiseAbs2();
+	}
+	const Eigen::VectorXd sd = (second - mean.cwiseAbs2()).cwiseMax(0.0).cwiseSqrt();
+	if (!mean.allFinite() || !sd.allFinite() || !(sd.minCoeff() > 0)) return;
+	Eigen::MatrixXd F(cols, K);
+	for (intptr_t k = 0; k < K; k++)
+		F.col(k) = (functions(rule.theta[(size_t) k]) - mean).cwiseQuotient(sd);
+	if (!F.allFinite()) return;
+
+	// The minimum over λ of log Σ_k w_k e^{λ'F_k} + RIDGE |λ|²/2, where the mean of
+	// F under the new weights is −RIDGE λ.
+	const Eigen::Map<const Eigen::VectorXd> w0(rule.w.data(), K);
+	Eigen::VectorXd lambda = Eigen::VectorXd::Zero(cols), w = w0;
+	auto objective = [&](const Eigen::VectorXd &l, Eigen::VectorXd &out) {
+		const Eigen::VectorXd e = F.transpose() * l;
+		const double top = e.maxCoeff();
+		out = w0.array() * (e.array() - top).exp();
+		const double sum = out.sum();
+		out /= sum;
+		return top + std::log(sum) + 0.5 * RIDGE * l.squaredNorm();
+	};
+	double value = objective(lambda, w);
+	bool found = false;
+	for (int iter = 0; iter < 50; iter++)
+	{
+		const Eigen::VectorXd mean_f = F * w, grad = mean_f + RIDGE * lambda;
+		const double off = grad.cwiseAbs().maxCoeff();
+		found = off < 1e-4;
+		if (off < 1e-8) break;
+		Eigen::MatrixXd H = F * w.asDiagonal() * F.transpose() - mean_f * mean_f.transpose();
+		H.diagonal().array() += RIDGE;
+		const Eigen::VectorXd step = H.ldlt().solve(grad);
+		if (!step.allFinite()) break;
+		bool lower = false;
+		double t = 1.0;
+		for (int half = 0; half < 30 && !lower; half++, t *= 0.5)
+		{
+			Eigen::VectorXd w1;
+			const Eigen::VectorXd l1 = lambda - t * step;
+			const double v1 = objective(l1, w1);
+			if (!(v1 < value)) continue;
+			lower = true;
+			lambda = l1;
+			w = w1;
+			value = v1;
+		}
+		if (!lower) break;
+	}
+	const double ess0 = 1.0 / w0.squaredNorm(), ess = 1.0 / w.squaredNorm();
+	if (diag_grid_on())
+		std::fprintf(stderr, "PHON_DIAG_GRID weights adjusted to the denser sample: %ld functions, %s, ess %.0f -> %.0f\n",
+		             (long) cols, found ? "found" : "not found", ess0, ess);
+	if (!found || !(ess >= 0.5 * ess0)) return;
+	for (intptr_t k = 0; k < K; k++) rule.w[(size_t) k] = w[k];
+}
+
+// An estimate of the time of an evaluation of the target on one thread, in
+// nanoseconds: the elimination of the largest random term, whose levels are
+// independent given the rest, and, for a non-Gaussian response, the
+// iterations of the inner solve over the rows. Right within a factor of 10
+// for the models it was compared with (30,000 rows and crossed terms of 60
+// and 500 levels: 2.2 ms for a measured 0.7 if Gaussian, 32 ms for 36 if
+// binary).
+static double hyper_target_cost(const GroupLayout &lay, bool gaussian, intptr_t n, intptr_t p)
+{
+	double all = 0, largest = 0, terms = (double) p;
+	for (intptr_t g = 0; g < lay.G; g++)
+	{
+		const double m = (double) lay.J[g] * (double) lay.q[g];
+		all += m;
+		largest = std::max(largest, m);
+		terms += (double) lay.q[g];
+	}
+	const double rest = all - largest + (double) p;
+	return 0.3 * rest * rest * largest + 20.0 * all + (gaussian ? 0.0 : 200.0 * (double) n * terms);
+}
+
+// The coordinates of θ that are the logarithm of a hyperparameter: the SDs of
+// each term and the dispersion parameters.
+static std::vector<intptr_t> hyper_log_coordinates(const GroupLayout &lay, intptr_t d)
+{
+	std::vector<intptr_t> out;
+	intptr_t pos = 0;
+	for (intptr_t g = 0; g < lay.G; g++)
+	{
+		for (intptr_t j = 0; j < lay.q[g]; j++) out.push_back(pos + j);
+		pos += n_chol_params(lay.q[g]);
+	}
+	for (intptr_t j = pos; j < d; j++) out.push_back(j);
+	return out;
+}
 
 // The two frames of inla_hyper_rule_two, from the searches of second_mode.
 struct SecondMode
@@ -11952,6 +12378,8 @@ static void inla_grid_integrate_gaussian(
 		lane.target = [own](const Eigen::VectorXd &th) { return own->eval(th); };
 		return lane;
 	};
+	ev.cost = hyper_target_cost(lay, true, n, p);
+	ev.logs = hyper_log_coordinates(lay, d);
 	ev.threads = stats_threads();
 	// The moments of η of WAIC and LOO are kept for the points evaluated
 	// first while they fit in GRID_VECTOR_BUDGET; the others are evaluated
@@ -11971,9 +12399,11 @@ static void inla_grid_integrate_gaussian(
 	                              : inla_hyper_rule(ev, theta_star, T, nullptr, p);
 
 	// ── 3. Summaries ─────────────────────────────────────────────
+	calibrate_rule_weights(rule, lay, n_chol);
 	const std::vector<Eigen::VectorXd> thetas = coords ? coords->to_user(rule.theta, lay) : rule.theta;
 	write_mixture_coefficients(model, rule, thetas, lay, n_chol, p);
-	write_rule_hyper_summaries(model, rule, thetas, mixed_hyper_items(model, lay, n_chol, String("gaussian")));
+	write_rule_hyper_summaries(model, rule, thetas, coords ? coords->to_user(rule.dense.theta, lay) : rule.dense.theta,
+	                           mixed_hyper_items(model, lay, n_chol, String("gaussian")));
 	report_hyper_rule(model, rule);
 
 	// ── 4. Log marginal likelihood ───────────────────────────────
@@ -12093,6 +12523,61 @@ static void correct_beta_moments(HyperRuleOutput &rule, const GroupPass &gp,
 	}
 }
 
+// The weights of the denser sample times e^{c(z)}, c the polynomial of degree
+// 2 in z fitted by least squares, with the weights w, to the values c_k at the
+// points of the rule, kept within their range. Where it cannot be fitted, the
+// denser sample is dropped (the hyperparameters are then summarised from the
+// points of the rule).
+static void reweight_dense(HyperRuleOutput &rule, const std::vector<double> &w, const std::vector<double> &c)
+{
+	if (rule.dense.empty()) return;
+	const intptr_t d = rule.theta_star.size(), cols = 1 + d + d * (d + 1) / 2;
+	auto row = [&](const Eigen::VectorXd &z) {
+		Eigen::VectorXd a(cols);
+		a[0] = 1.0;
+		a.segment(1, d) = z;
+		intptr_t t = 1 + d;
+		for (intptr_t i = 0; i < d; i++)
+			for (intptr_t j = i; j < d; j++) a[t++] = z[i] * z[j];
+		return a;
+	};
+	const Eigen::PartialPivLU<Eigen::MatrixXd> lu(rule.T);
+	std::vector<size_t> use;
+	for (size_t k = 0; k < w.size(); k++) if (w[k] > 0.0) use.push_back(k);
+	const intptr_t rows = (intptr_t) use.size();
+	bool ok = rows >= 2 * cols;
+	if (ok)
+	{
+		Eigen::MatrixXd A(rows, cols);
+		Eigen::VectorXd b(rows);
+		double lo = HUGE_VAL, hi = -HUGE_VAL;
+		for (intptr_t i = 0; i < rows; i++)
+		{
+			const size_t k = use[(size_t) i];
+			const double sw = std::sqrt(w[k]);
+			A.row(i) = sw * row(lu.solve(rule.theta[k] - rule.theta_star)).transpose();
+			b[i] = sw * c[k];
+			lo = std::min(lo, c[k]);
+			hi = std::max(hi, c[k]);
+		}
+		const Eigen::VectorXd coef = A.colPivHouseholderQr().solve(b);
+		double total = 0.0, squares = 0.0;
+		if (coef.allFinite())
+			for (size_t i = 0; i < rule.dense.w.size(); i++)
+				total += rule.dense.w[i] *= std::exp(std::clamp(coef.dot(row(rule.dense.z[i])), lo, hi) - hi);
+		ok = total > 0.0 && std::isfinite(total);
+		if (ok)
+		{
+			for (auto &v : rule.dense.w) { v /= total; squares += v * v; }
+			rule.dense.ess = 1.0 / squares;
+		}
+	}
+	if (!ok)
+	{
+		rule.dense = HyperRuleOutput::Dense();
+			}
+}
+
 // The weights of the rule's points times e^{c_k} (renormalised), and with one
 // hyperparameter its tabulated density at the same points (the axis nodes
 // are the points of the table); the sampling rule's effective sample size
@@ -12104,6 +12589,7 @@ static double reweight_rule(HyperRuleOutput &rule, const std::vector<double> &c)
 	const double nan = std::numeric_limits<double>::quiet_NaN();
 	const size_t K = rule.w.size();
 	if (c.size() != K) return nan;
+	const std::vector<double> w_before = rule.w;
 	double cmax = -HUGE_VAL, total = 0.0;
 	for (size_t k = 0; k < K; k++)
 		if (rule.w[k] > 0.0)
@@ -12124,6 +12610,7 @@ static double reweight_rule(HyperRuleOutput &rule, const std::vector<double> &c)
 			sum2 += rule.w[k] * rule.w[k];
 		}
 	if (rule.kind == 3) rule.ess = 1.0 / sum2;
+	reweight_dense(rule, w_before, c);
 	AxisDensity &ax = rule.axis;
 	if (rule.kind == 1 && ax.pdf.size() == K && K >= 2)
 	{
@@ -12240,6 +12727,8 @@ static bool inla_grid_integrate_pirls(
 	// reads the data, the priors, the names and the neighbour it is given (it
 	// copies no string and no family), so the points of the rule may be
 	// evaluated on several threads.
+	ev.cost = hyper_target_cost(lay, false, n, p);
+	ev.logs = hyper_log_coordinates(lay, d);
 	ev.threads = stats_threads();
 	// The vectors of the WAIC draws are kept for the points evaluated first
 	// (the mode and the points around it, which carry most of the weight)
@@ -12315,9 +12804,11 @@ static bool inla_grid_integrate_pirls(
 	}
 
 	// ── 4. Summaries ─────────────────────────────────────────────
+	calibrate_rule_weights(rule, lay, n_chol);
 	const std::vector<Eigen::VectorXd> thetas = coords ? coords->to_user(rule.theta, lay) : rule.theta;
 	write_mixture_coefficients(model, rule, thetas, lay, n_chol, p);
-	write_rule_hyper_summaries(model, rule, thetas, mixed_hyper_items(model, lay, n_chol, fam.name));
+	write_rule_hyper_summaries(model, rule, thetas, coords ? coords->to_user(rule.dense.theta, lay) : rule.dense.theta,
+	                           mixed_hyper_items(model, lay, n_chol, fam.name));
 	report_hyper_rule(model, rule);
 
 	// ── 5. Log marginal likelihood ───────────────────────────────

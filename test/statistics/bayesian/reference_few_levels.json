@@ -1,0 +1,127 @@
+{
+ "generator": "gen_reference_few_levels.py",
+ "models": {
+  "vowel": {
+   "ess": 152389,
+   "parameters": {
+    "sd(Intercept|subj)": {
+     "mean": 0.021048,
+     "sd": 0.008145,
+     "lower": 0.0081812,
+     "upper": 0.040141,
+     "se_lower": 6.1939e-05,
+     "se_upper": 6.8382e-05
+    },
+    "sd(Intercept|vowel)": {
+     "mean": 0.12354,
+     "sd": 0.09594,
+     "lower": 0.048332,
+     "upper": 0.33881,
+     "se_lower": 6.8451e-05,
+     "se_upper": 0.0011912
+    },
+    "sd(gender|vowel)": {
+     "mean": 0.083218,
+     "sd": 0.066252,
+     "lower": 0.029045,
+     "upper": 0.23331,
+     "se_lower": 4.9075e-05,
+     "se_upper": 0.00080979
+    },
+    "cor(Intercept,gender|vowel)": {
+     "mean": 0.10221,
+     "sd": 0.38312,
+     "lower": -0.65252,
+     "upper": 0.77121,
+     "se_lower": 0.0010862,
+     "se_upper": 0.00095332
+    },
+    "sd(residual)": {
+     "mean": 0.083004,
+     "sd": 0.0027393,
+     "lower": 0.077842,
+     "upper": 0.088598,
+     "se_lower": 1.1732e-05,
+     "se_upper": 1.3961e-05
+    },
+    "Intercept": {
+     "mean": 0.14132,
+     "sd": 0.070195,
+     "lower": 0.012265,
+     "upper": 0.27036
+    },
+    "gender": {
+     "mean": -0.033966,
+     "sd": 0.049803,
+     "lower": -0.12584,
+     "upper": 0.057906
+    }
+   }
+  },
+  "vowel_sv": {
+   "ess": 63209,
+   "parameters": {
+    "sd(Intercept|subj)": {
+     "mean": 0.019151,
+     "sd": 0.008818,
+     "lower": 0.0034245,
+     "upper": 0.039127,
+     "se_lower": 9.8197e-05,
+     "se_upper": 8.7083e-05
+    },
+    "sd(Intercept|vowel)": {
+     "mean": 0.12293,
+     "sd": 0.094114,
+     "lower": 0.048042,
+     "upper": 0.33801,
+     "se_lower": 0.0001149,
+     "se_upper": 0.0023036
+    },
+    "sd(gender|vowel)": {
+     "mean": 0.082105,
+     "sd": 0.065649,
+     "lower": 0.026766,
+     "upper": 0.23476,
+     "se_lower": 7.6748e-05,
+     "se_upper": 0.0014966
+    },
+    "cor(Intercept,gender|vowel)": {
+     "mean": 0.10197,
+     "sd": 0.38441,
+     "lower": -0.65608,
+     "upper": 0.7744,
+     "se_lower": 0.0021049,
+     "se_upper": 0.001034
+    },
+    "sd(residual)": {
+     "mean": 0.082233,
+     "sd": 0.0028044,
+     "lower": 0.076942,
+     "upper": 0.087929,
+     "se_lower": 2.3672e-05,
+     "se_upper": 1.8432e-05
+    },
+    "sd(Intercept|sv)": {
+     "mean": 0.013975,
+     "sd": 0.0077163,
+     "lower": 0.00092618,
+     "upper": 0.029437,
+     "se_lower": 4.8858e-05,
+     "se_upper": 4.3207e-05
+    },
+    "Intercept": {
+     "mean": 0.14132,
+     "sd": 0.069575,
+     "lower": 0.012835,
+     "upper": 0.26979
+    },
+    "gender": {
+     "mean": -0.033966,
+     "sd": 0.049297,
+     "lower": -0.12524,
+     "upper": 0.057307
+    }
+   }
+  }
+ }
+}

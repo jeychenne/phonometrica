@@ -37,7 +37,10 @@ start_section("BAYESIAN STUDENT-T")
 # 0.10 posterior SD of default_tolerance() for one summary; the Monte Carlo
 # term stays. It is the coefficient needed on 2026-12-23 plus 0.05 (0.10 for
 # a bound), rounded up to a multiple of 0.05. The measured gaps are in
-# posterior SDs of the reference.
+# posterior SDs of the reference. Those marked "mean of 8 seeds" are averages
+# over the seeds of the integration rule (PHON_HYPER_SEED), whose noise on a
+# bound was up to 0.15 SD when the limits were set: a single seed had given a
+# gap that was too small.
 function student_tolerance()
     var t = default_tolerance()
     t["pwaic_abs"] = 8.0    # known ~6-unit undercount
@@ -49,13 +52,15 @@ var tol = student_tolerance()
 var tol_m2 = student_tolerance()
 tol_m2["hyper[sd(Intercept|Mot)]_hi_k"] = 0.30    # gap 0.323 SD (2026-12-23)
 tol_m2["hyper[sigma(student)]_mean_k"] = 0.20     # gap 0.205 SD (2026-12-23)
+tol_m2["hyper[sigma(student)]_hi_k"] = 0.35      # gap 0.205 SD (mean of 8 seeds, 2026-12-23)
 tol_m2["hyper[nu(student)]_mean_k"] = 0.20        # gap 0.217 SD (2026-12-23)
 tol_m2["hyper[nu(student)]_lo_k"] = 0.25          # gap 0.285 SD (2026-12-23)
-tol_m2["hyper[nu(student)]_hi_k"] = 0.30          # gap 0.328 SD (2026-12-23)
+tol_m2["hyper[nu(student)]_hi_k"] = 0.55          # gap 0.409 SD (mean of 8 seeds, 2026-12-23)
 
 var tol_m3 = student_tolerance()
 tol_m3["hyper[sd(Intercept|Sujet)]_mean_k"] = 0.20    # gap -0.194 SD (2026-12-23)
 tol_m3["hyper[sd(Voyelleɑ|Sujet)]_mean_k"] = 0.40     # gap -0.398 SD (2026-12-23)
+tol_m3["hyper[sd(Voyelleɑ|Sujet)]_lo_k"] = 0.50       # gap -0.384 SD (mean of 8 seeds, 2026-12-23)
 tol_m3["hyper[sd(Voyelleɑ|Sujet)]_hi_k"] = 0.30       # gap -0.307 SD (2026-12-23)
 tol_m3["hyper[sigma(student)]_mean_k"] = 0.45         # gap 0.462 SD (2026-12-23)
 tol_m3["hyper[sigma(student)]_lo_k"] = 0.45           # gap 0.472 SD (2026-12-23)

@@ -114,6 +114,13 @@ import test_mixed_conditional
 # without random effects; the fields integration_points and
 # integration_ess; separation in a mixed model.
 import test_integration_rule
+
+# Mixed models with a random slope on a factor of five levels, against
+# exact posteriors: the bounds of the SDs of such a factor, whose
+# posterior has a long right tail, and the same model with the sign of a
+# predictor reversed.
+import test_few_levels
+
 import test_bayesian_range
 
 # Comparison of Bayesian models (fix batch 22, audit A6-F1, F2, F8, F10,

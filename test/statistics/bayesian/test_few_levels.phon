@@ -1,0 +1,117 @@
+# =====================================================================
+# test_few_levels.phon — Bayesian Gaussian mixed models with a random
+# slope on a factor of five levels, against exact posteriors.
+#
+# With so few levels, the posterior of a standard deviation has a long
+# right tail. The rule of models with three or more hyperparameters used
+# to summarise it from 896 or 1,024 weighted points, a handful of them in
+# that tail: over the seeds of the rule, the upper bounds were off by one
+# or two posterior SDs, and the same model with the sign of a predictor
+# reversed gave another interval. The hyperparameters are now summarised
+# from a denser sample drawn around these points, and the weights of the
+# coefficients are adjusted to it (DENSE_MOST and calibrate_rule_weights
+# in mixed_model.cpp).
+#
+# Two models, each with the predictor coded -0.5 / 0.5 and with its sign
+# reversed ("flipped"), which is the same model:
+#     distance ~ gender + (1|subj) + (1 + gender|vowel) [+ (1|sv)]
+#  1. Each coding against the exact posterior. Errors in exact posterior
+#     SDs: mean of a hyperparameter 0.10 and its bounds 0.30; bounds of a
+#     coefficient 0.15, and its posterior SD within 10 %.
+#     The errors of the rule are at most a third of these (root mean square
+#     over its seeds), so that another seed passes as well.
+#  2. The two codings against each other: the same tolerances.
+#  3. The number of points of the rule is unchanged (integration_points).
+#
+# References: reference_few_levels.json, written with the data
+# (test/data/few_levels/, simulated) by gen_reference_few_levels.py.
+# =====================================================================
+
+import stat_assert
+
+var FL_REF = load_reference(resolve_sibling("reference_few_levels.json"))["models"]
+
+function fl_within(label as String, a as Number, b as Number, scale as Number, tol as Number)
+    if abs(a - b) <= tol * scale then
+        record_pass()
+    else
+        record_fail(label & ": " & to_string(a) & " and " & to_string(b) & ", " & to_string(abs(a - b) / scale) & " of " & to_string(scale) & " apart, tolerance " & to_string(tol))
+    end
+end
+
+# The summaries of a fit, [mean, SD, lower, upper] by parameter, in the coding of `gender`.
+function fl_summaries(m, flipped as Boolean)
+    var out = {}
+    for k, name in m.coef_names do
+        var v = [m.posterior_mean[k], m.posterior_sd[k], m.ci_lower[k], m.ci_upper[k]]
+        if flipped and k == 2 then
+            v = [-v[1], v[2], -v[4], -v[3]]
+        end
+        if k == 1 then
+            out["Intercept"] = v
+        else
+            out["gender"] = v
+        end
+    end
+    for k, name in m.hyper_names do
+        var v = [m.hyper_posterior_mean[k], m.hyper_posterior_sd[k], m.hyper_ci_lower[k], m.hyper_ci_upper[k]]
+        if flipped and contains(name, "cor(") then
+            v = [-v[1], v[2], -v[4], -v[3]]
+        end
+        var key = "" & name
+        replace(key, "flipped", "gender")
+        out[key] = v
+    end
+    return out
+end
+
+function fl_compare(tag as String, got, expected, sds)
+    for name, r in expected do
+        var g = got[name]
+        var sd = sds[name]["sd"]
+        if name == "Intercept" or name == "gender" then
+            fl_within(tag & " mean of " & name, g[1], r[1], sd, 0.02)
+            fl_within(tag & " SD of " & name, g[2], r[2], sd, 0.10)
+            fl_within(tag & " lower bound of " & name, g[3], r[3], sd, 0.15)
+            fl_within(tag & " upper bound of " & name, g[4], r[4], sd, 0.15)
+        else
+            fl_within(tag & " mean of " & name, g[1], r[1], sd, 0.10)
+            fl_within(tag & " lower bound of " & name, g[3], r[3], sd, 0.30)
+            fl_within(tag & " upper bound of " & name, g[4], r[4], sd, 0.30)
+        end
+    end
+end
+
+start_section("BAYESIAN MIXED MODELS: A FACTOR WITH FEW LEVELS")
+
+for name, reference in FL_REF do
+    try
+        var d = load(resolve_data_path("few_levels/few_levels.tsv"))
+        var p = Prior()
+        set_fixed(p, 0, 10)
+        set_fixed(p, "Intercept", 0, 10)
+        set_variance(p, "half_cauchy", 10)
+        set_residual(p, "half_cauchy", 10)
+        set_lkj(p, 2)
+        var extra = ""
+        var points = 896
+        if name == "vowel_sv" then
+            extra = " + (1|sv)"
+            points = 1024
+        end
+        var exact = {}
+        for par, r in reference["parameters"] do
+            exact[par] = [r["mean"], r["sd"], r["lower"], r["upper"]]
+        end
+        var a = fit("distance ~ gender + (1|subj) + (1+gender|vowel)" & extra, d, "gaussian", p)
+        var b = fit("distance ~ flipped + (1|subj) + (1+flipped|vowel)" & extra, d, "gaussian", p)
+        var sa = fl_summaries(a, false)
+        var sb = fl_summaries(b, true)
+        fl_compare(name & ", gender:", sa, exact, reference["parameters"])
+        fl_compare(name & ", flipped:", sb, exact, reference["parameters"])
+        fl_compare(name & ", the two codings:", sa, sb, reference["parameters"])
+        fl_within(name & ", integration_points", a.integration_points, points, 1, 0)
+    catch err
+        record_fail(name & ": " & err.message)
+    end
+end

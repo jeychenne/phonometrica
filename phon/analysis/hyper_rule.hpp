@@ -379,6 +379,16 @@ inline double mvt_log_density(const Eigen::VectorXd &z, double df, double scale)
 	       - 0.5 * (df + d) * std::log1p(z.squaredNorm() / (df * scale * scale));
 }
 
+// A seed from two others (the finalizer of MurmurHash3, which spreads
+// neighbouring numbers).
+inline std::uint32_t mix_seeds(std::uint32_t a, std::uint32_t b)
+{
+	std::uint32_t h = a * 2654435769u + b;
+	h = (h ^ (h >> 16)) * 2246822507u;
+	h = (h ^ (h >> 13)) * 3266489909u;
+	return h ^ (h >> 16);
+}
+
 // A mixture of d-dimensional Student t kernels with a common scale matrix,
 // Σ_k c_k t_df(z; z_k, h² S): the proposal of the second stage of the rule of
 // Bayesian GAMs (hyper_integrate in regression.cpp), whose centers z_k are
@@ -442,6 +452,16 @@ struct KernelMixture
 		return std::isfinite(norm) && norm > 0;
 	}
 
+	// Rounds each c_k to a power of 4 (before they are normalized again). The
+	// mixture is as good a proposal, and the numbers of draws of the kernels
+	// (draw_by_kernel) no longer follow the last digits of the weights.
+	void round_probabilities()
+	{
+		double total = 0;
+		for (double &c : prob) total += c = std::exp2(2.0 * std::round(0.5 * std::log2(c)));
+		for (double &c : prob) c /= total;
+	}
+
 	// The density at z. A kernel is norm · (1 + r²/df)^(−(df + d)/2): the
 	// power is taken from one square root, by multiplications (df is whole),
 	// since this is evaluated for every pair of a point and a center.
@@ -486,7 +506,57 @@ struct KernelMixture
 		}
 		return out;
 	}
+
+	// About M draws, ⌊M c_k + u_k⌋ from the k-th kernel, where u_k is uniform
+	// (M c_k on average). The random numbers of a kernel depend on `seed` and on
+	// its own number, id[k], alone, and `drawn_id` gets the numbers of the draws.
+	// In draw(), a rounding difference of the weights can give a draw to the
+	// next kernel wherever the cumulated weights cross the grid, and all the
+	// draws share one stream; here, after round_probabilities(), the same model
+	// in other units or with another origin gives the same points, unless a
+	// weight is at the limit between two powers.
+	std::vector<Eigen::VectorXd> draw_by_kernel(intptr_t M, std::uint32_t seed, const std::vector<std::uint32_t> &id,
+	                                            std::vector<std::uint32_t> &drawn_id) const
+	{
+		const intptr_t d = centers.rows(), K = centers.cols();
+		std::vector<Eigen::VectorXd> out;
+		out.reserve((size_t) (M + K));
+		drawn_id.clear();
+		Eigen::VectorXd g(d);
+		for (intptr_t k = 0; k < K; k++)
+		{
+			const std::uint32_t own = mix_seeds(seed, id[(size_t) k]);
+			NormalStream normal(own);
+			const double u = ((double) normal.rng() + 0.5) / 4294967296.0;
+			const intptr_t count = (intptr_t) std::floor((double) M * prob[(size_t) k] + u);
+			for (intptr_t i = 0; i < count; i++)
+			{
+				for (intptr_t c = 0; c < d; c++) g[c] = normal();
+				double chi2 = 0;
+				for (int c = 0; c < df; c++) { const double e = normal(); chi2 += e * e; }
+				out.push_back(L * (centers.col(k) + g / std::sqrt(chi2 / (double) df)));
+				drawn_id.push_back(mix_seeds(own, (std::uint32_t) i));
+			}
+		}
+		return out;
+	}
 };
+
+// Half the distance between the quantiles of a weighted sample at p ± s, s the
+// standard error of the distribution function at the quantile of p (points
+// drawn independently): the standard error of that quantile. `sorted`:
+// (value, normalized weight) by increasing value.
+inline double weighted_quantile_error(const std::vector<std::pair<double, double>> &sorted, double p)
+{
+	double acc = 0, below = 0, above = 0;
+	for (const auto &e : sorted)
+	{
+		acc += e.second;
+		(acc <= p ? below : above) += e.second * e.second;
+	}
+	const double s = std::sqrt((1.0 - p) * (1.0 - p) * below + p * p * above);
+	return 0.5 * std::abs(weighted_quantile(sorted, std::min(p + s, 1.0)) - weighted_quantile(sorted, std::max(p - s, 0.0)));
+}
 
 } // namespace phonometrica::stats
 

@@ -243,9 +243,22 @@ The values used in the third step depend on the number :math:`d` of hyperparamet
      - Importance sampling with :math:`256 + 128\,d` points (at most 1024): 70% from the densities along each axis, and 30% from a
        multivariate *t* distribution with 5 degrees of freedom. The largest weights are truncated (Ionides, 2008)
 
+With three or more hyperparameters, these points are sufficient for the coefficients, but not for the hyperparameters themselves. In
+particular, if a grouping factor has only a few levels (e.g. five vowels), the posterior distribution of its standard deviations has a
+long right tail, in which very few points fall. The posterior density alone is therefore evaluated at additional values, drawn from
+Student *t* distributions with 5 degrees of freedom centered on the first points, in proportion to their weights, and later on the
+values obtained so far. All the values are weighted against the distributions from which they were drawn (multiple importance sampling;
+Veach & Guibas, 1995), with the largest weights truncated as above, and the means, the standard deviations and the intervals of the
+hyperparameters are calculated from them. Their number is doubled until the estimated standard error of the bounds of each standard
+deviation (and of the other parameters of the family) is below 5% of its posterior standard deviation, up to a limit of 32 times the
+number of points in the table, or less for a large model. The weights of the first points, over which the coefficients are averaged,
+are then adjusted so that the means of the variances and covariances of the random effects, on which the standard deviations of the
+coefficients depend, agree with the additional values.
+
 Since the random numbers have a fixed seed, the results are reproducible. With three or more hyperparameters, however, they contain a
-sampling error: a few percent for the standard deviations of the coefficients, and a few tenths of a posterior standard deviation for the
-limits of the intervals of the hyperparameters. The number of points and the effective sample size are displayed below the
+sampling error: typically 1% to 3% for the standard deviations of the coefficients, and less than a tenth of a posterior standard
+deviation for the limits of the intervals of the hyperparameters (somewhat more for a large or non-Gaussian model, for which fewer
+additional values are drawn). The number of points in the table above and their effective sample size are displayed below the
 hyperparameters. A warning is displayed if the latter is below 15% of the number of points.
 
 **Generalized additive models** have a rule of their own, since the conditional distribution of the coefficients of a smooth changes
