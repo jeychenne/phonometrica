@@ -95,7 +95,7 @@ cases <- list(
     # Random terms (A3a-F10).
     r01 = refused("y ~ x + (2 | g)", "may contain 0, 1 and variable names; found '2'"),
     r02 = refused("y ~ x + (1 + 2 + x | g)", "may contain 0, 1 and variable names; found '2'"),
-    r03 = refused("y ~ x + (1 + x || g)", "'||'", "(1 | g) + (0 + x | g)"),
+    r03 = refused("y ~ x + (1 + x || g)", "'||'", "If the slopes are numeric", "(1 | g) + (0 + x | g)", "not suitable for a factor"),
     r04 = refused("y ~ x + (1 x | g)", "separated by '+'"),
     r05 = refused("y ~ x + (1 + y | g)", "response 'y' also appears on the right-hand side")
 )

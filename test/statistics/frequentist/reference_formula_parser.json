@@ -219,7 +219,9 @@
       "formula": "y ~ x + (1 + x || g)",
       "error": [
         "'||'",
-        "(1 | g) + (0 + x | g)"
+        "If the slopes are numeric",
+        "(1 | g) + (0 + x | g)",
+        "not suitable for a factor"
       ]
     },
     "r04": {

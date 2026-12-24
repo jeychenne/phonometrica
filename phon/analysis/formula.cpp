@@ -1640,11 +1640,23 @@ private:
 		advance();
 
 		// lme4's double bar (uncorrelated effects) is not supported: say how
-		// to write the same model.
+		// to write the same model. The types of the columns are not known here,
+		// and separate terms are suitable for numeric slopes only: a factor has
+		// one column per level in a term without an intercept, and they are
+		// correlated (see check_random_terms in fitting.cpp).
 		if (m_current.type == TokenType::Pipe)
 		{
 			advance();
-			String g = m_current.type == TokenType::Name ? quote_name(m_current.text) : String("g");
+			// The whole grouping factor, with its '/' or ':' if any.
+			String g;
+			while (m_current.type == TokenType::Name || m_current.type == TokenType::Slash
+			       || m_current.type == TokenType::Colon)
+			{
+				if (m_current.type == TokenType::Name) g.append(quote_name(m_current.text));
+				else g.append(m_current.type == TokenType::Slash ? "/" : ":");
+				advance();
+			}
+			if (g.empty()) g = "g";
 			String eq;
 			bool any = false;
 			if (rt.intercept)
@@ -1664,8 +1676,14 @@ private:
 				eq.append(")");
 				any = true;
 			}
-			throw error("'||' (uncorrelated random effects) is not supported: write one term per effect, "
-			            "e.g. % for an uncorrelated intercept and slope", eq);
+			if (rt.slopes.empty()) {
+				throw error("'||' (uncorrelated random effects) is not supported, and a term without slopes has no "
+				            "correlations: use a single '|', as in (1 | %)", g);
+			}
+			throw error("'||' (uncorrelated random effects) is not supported. If the slopes are numeric, write one "
+			            "term per effect: %. This is not suitable for a factor, whose effects are correlated even in "
+			            "a term of their own: code its contrasts as numeric columns first, and write each of them in "
+			            "its own term", eq);
 		}
 
 		// Grouping factor — first name is required.
