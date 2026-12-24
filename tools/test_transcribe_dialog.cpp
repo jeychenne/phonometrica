@@ -26,6 +26,7 @@
 
 #include <clocale>
 #include <cstdio>
+#include <filesystem>
 #include <string>
 #include <QApplication>
 #include <QCheckBox>
@@ -37,6 +38,7 @@
 #include <QSpinBox>
 #include <QSettings>
 #include <QStandardPaths>
+#include <QTemporaryDir>
 #include <phon/runtime.hpp>
 #include <phon/application/project.hpp>
 #include <phon/application/speaker_embedder.hpp>
@@ -59,6 +61,12 @@ int main(int argc, char **argv)
 	// The test deletes and fakes the speaker model: the models folder (and the settings) must never be the user's,
 	// even when the test is run by hand rather than by ctest (which also redirects them).
 	QStandardPaths::setTestModeEnabled(true);
+#ifdef Q_OS_MACOS
+	// The test mode has no effect on macOS if HOME is not the user's real home folder, as with ctest: Qt looks for HOME
+	// in a path that the system gives without it. Only this variable moves the user's Library folder.
+	QTemporaryDir home;
+	qputenv("CFFIXED_USER_HOME", home.path().toUtf8());
+#endif
 	QApplication app(argc, argv);
 	QApplication::setOrganizationName(QStringLiteral("phonometrica-test"));
 	QApplication::setApplicationName(QStringLiteral("test_transcribe_dialog"));
@@ -71,6 +79,17 @@ int main(int argc, char **argv)
 	// No speaker model yet.
 	const auto model = TranscribeDialog::speakerModel();
 	const auto model_path = QDir(ModelDownloadDialog::modelDirectory()).filePath(model.file_name);
+#ifdef Q_OS_MACOS
+	// Without symbolic links: macOS gives /tmp for /private/tmp.
+	auto canonical = [](const QString &path) {
+		return QString::fromStdU16String(std::filesystem::weakly_canonical(path.toStdU16String()).u16string());
+	};
+	if (!canonical(model_path).startsWith(canonical(home.path()) + '/'))
+	{
+		std::printf("Stopped: the test would delete %s\n", qPrintable(model_path));
+		return 1;
+	}
+#endif
 	QFile::remove(model_path);
 
 	// Earlier versions remembered the number of speakers: the dialog now ignores it and opens with one.

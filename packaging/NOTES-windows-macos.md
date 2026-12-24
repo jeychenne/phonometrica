@@ -193,10 +193,10 @@ skipped without the TIFF plugin.
 - **Saving** in iCloud Drive. Finder tags and extended attributes of the replaced file are lost.
 - **Scripts from the command line** with a bare `phonometrica`: same limit as on Windows (section 7).
 - **Tests and your models folder.** macOS ignores `HOME` when it gives `~/Library/Application Support`: only
-  `CFFIXED_USER_HOME` moves it. `model_download` sets it. Before 24 December, it left 16 MB fake models (`a.gguf`,
-  `b.gguf`...) in `~/Library/Application Support/Phonometrica/Models`: delete them. `plugin_builder` still writes
-  `tag-one.gguf` there, and `transcribe_dialog` deletes the speaker model (`speaker-resnet34-f32.gguf`): run `ctest`
-  with `CFFIXED_USER_HOME` set to an empty folder until they do the same.
+  `CFFIXED_USER_HOME` moves it. `model_download`, `plugin_builder` and `transcribe_dialog` set it, and stop if the models
+  folder is still the user's. Before 24 December, they left fake models in `~/Library/Application
+  Support/Phonometrica/Models` (`a.gguf`, `b.gguf`... of 16 MB, and `tag-one.gguf`): delete them. `transcribe_dialog`
+  also deleted the speaker model (`speaker-resnet34-f32.gguf`): download it again if it is missing.
 - **Packaged application:** one HTTPS download, TIFF export, forced alignment with espeak-ng.
 - **Plugins:** install, update and remove one, as in section 6.
 - **Microphone** (24 December, written on Linux and never run on a Mac). `cmake/Info.plist.in` has the question that

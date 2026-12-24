@@ -106,6 +106,10 @@ int main(int, char **argv)
 	setenv("XDG_CONFIG_HOME", (root / "home/.config").string().c_str(), 1);
 	fs::create_directories(root / "home/.config");
 #endif
+#ifdef __APPLE__
+	// The models folder: macOS ignores HOME and XDG_DATA_HOME for it.
+	setenv("CFFIXED_USER_HOME", (root / "home").string().c_str(), 1);
+#endif
 
 	Runtime rt;
 	// The settings, which the application reads from the user's profile: an empty table here.
@@ -383,6 +387,12 @@ int main(int, char **argv)
 		builder.build(S(p), S(zip));
 		user.commit(user.stage(S(zip)));
 		auto found = installed_tagging_models(rt);
+		// The test writes the file of the model: never in the user's own folder.
+		if (found.empty() || !contains(fs::weakly_canonical(str(found[0].path)).string(), fs::canonical(root).string() + "/"))
+		{
+			std::printf("Stopped: the test would write to %s\n", found.empty() ? "?" : found[0].path.data());
+			return 1;
+		}
 		check(found.size() == 1 && !is_downloaded(found[0]), "the model is listed before its file is downloaded");
 		check(contains(error_of([&] { find_tagging_model(rt, "tag-one"); }), "has not been downloaded"), "its name is an error until then");
 		check(rt.do_string("get_tagging_models()[1][\"path\"]").to<String>().empty(), "get_tagging_models(): no path until then");
