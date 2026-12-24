@@ -16,6 +16,27 @@ MACDEPLOYQT="$HOME/Qt/$VERSION/macos/bin/macdeployqt"
 APP="$OUTDIR/Phonometrica.app"
 HERE="${0:A:h}"
 
+# The oldest macOS that a binary runs on, as an integer (13.3 gives 1303)
+min_macos() {
+    otool -l "$1" | awk '/minos/ { split($2, v, "."); n = v[1] * 100 + v[2]; if (n > max) max = n } END { print max + 0 }'
+}
+
+# The application does not start if one of its libraries needs a newer macOS than its own, which this computer does not
+# show: this happens with the libraries of Homebrew (see build_audio_libs.sh).
+TARGET=$(min_macos "$APP/Contents/MacOS/Phonometrica")
+echo "Oldest supported version of macOS: $((TARGET / 100)).$((TARGET % 100))"
+TOO_RECENT=()
+while IFS= read -r -d '' file; do
+    if (( $(min_macos "$file") > TARGET )); then
+        TOO_RECENT+=("${file:t}")
+    fi
+done < <(find "$APP/Contents/Frameworks" "$APP/Contents/PlugIns" -type f \( -name '*.dylib' -o -perm +111 \) -print0)
+if (( ${#TOO_RECENT} > 0 )); then
+    echo "These libraries need a newer macOS than the application: ${(j:, :)TOO_RECENT}" >&2
+    echo "Build them with packaging/macos/build_audio_libs.sh (see BUILD.md)" >&2
+    exit 1
+fi
+
 if [[ -z "$SIGN_IDENTITY" ]]; then
     $MACDEPLOYQT $APP -dmg
     exit $?

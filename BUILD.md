@@ -40,6 +40,26 @@ cmake --build build -j$(sysctl -n hw.logicalcpu)
 
 Replace `6.x.x` with your actual Qt version (e.g. `6.11.0`).
 
+### 4. Oldest supported version of macOS
+
+On Apple silicon, the application is built for macOS 13.3 or later (`CMAKE_OSX_DEPLOYMENT_TARGET`, set at the top of
+`CMakeLists.txt`). Homebrew's libsndfile and codecs only run on the version of macOS they were installed on: they are
+fine for development, with a warning from the linker, but not for a release. Before the first release build, build these
+libraries for macOS 13.3 (about a minute; the sources are downloaded and checked):
+
+```bash
+packaging/macos/build_audio_libs.sh ~/Temp/build/audio-libs
+```
+
+Then put this folder before Qt in the options of CMake, from an empty build folder (or with `-U 'SNDFILE*'`, since the
+path of libsndfile is kept in the cache):
+
+```bash
+-DCMAKE_PREFIX_PATH="$HOME/Temp/build/audio-libs;$HOME/Qt/6.x.x/macos"
+```
+
+`packaging/macos/deploy_mac.sh` refuses to make the disk image if a library needs a newer macOS than the application.
+
 ## Presets
 
 `CMakePresets.json` holds the options of the usual configurations (CMake 3.21 or later). They are optional: a plain

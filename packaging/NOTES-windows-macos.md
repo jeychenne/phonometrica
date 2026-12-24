@@ -184,9 +184,11 @@ skipped without the TIFF plugin.
 
 - **Older systems.** TextGrid numbers are now read with fast_float, since older versions of macOS don't have
   `std::from_chars` for floating-point numbers (same change as `d74dc3e9`). `praat.cpp`, `export_r.cpp` and
-  `export_stan.cpp` still write numbers with `std::to_chars`, which needs macOS 13.3. A build for the current system hides
-  such problems: build the release with the deployment target of the oldest supported version, and open a TextGrid
-  there. `docs/intro/install.rst` announces macOS 11, probably too old for `to_chars` and for the Qt used.
+  `export_stan.cpp` still write numbers with `std::to_chars`, which needs macOS 13.3. On Apple silicon,
+  `CMakeLists.txt` now sets this version as the deployment target, and `packaging/macos/build_audio_libs.sh` builds the
+  audio libraries for it, since Homebrew's only run on the version of macOS they were installed on. Open the released
+  application and a TextGrid on macOS 13. The Intel build is separate and chooses its own target;
+  `docs/intro/install.rst` announces macOS 11 for it, probably too old for `to_chars`.
 - **Qt 6.11.2 or later**: earlier 6.11 versions crash with a busy cursor (see `packaging/macos/deploy_mac.sh`).
 - **ggml** targets `-mcpu=apple-m1` on Apple silicon, and AVX2 on Intel Macs. Test the Intel build on a real Intel Mac.
 - **Files dropped on the Dock icon** (20 December), with the application closed and already running. The accepted types

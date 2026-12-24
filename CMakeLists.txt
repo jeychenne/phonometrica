@@ -3,6 +3,20 @@
 ###################################
 
 cmake_minimum_required(VERSION 3.20)
+
+# Oldest version of macOS on which the application runs on Apple silicon: std::to_chars() for floating-point numbers needs
+# 13.3. The Intel build is separate and chooses its own version. This must be set before project(), where the processor is
+# not known yet. The cache of an existing build folder holds an empty value, hence FORCE.
+if(APPLE AND NOT CMAKE_OSX_DEPLOYMENT_TARGET AND NOT DEFINED ENV{MACOSX_DEPLOYMENT_TARGET})
+    set(PHON_MAC_ARCH "${CMAKE_OSX_ARCHITECTURES}")
+    if(NOT PHON_MAC_ARCH)
+        cmake_host_system_information(RESULT PHON_MAC_ARCH QUERY OS_PLATFORM)
+    endif()
+    if(PHON_MAC_ARCH STREQUAL "arm64")
+        set(CMAKE_OSX_DEPLOYMENT_TARGET "13.3" CACHE STRING "Oldest supported version of macOS" FORCE)
+    endif()
+endif()
+
 if(APPLE)
     project(Phonometrica LANGUAGES C CXX)
 else()

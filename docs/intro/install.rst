@@ -15,8 +15,8 @@ then **Run anyway**.
 macOS
 -----
 
-Phonometrica requires macOS 11 (Big Sur) or later. There are two versions, one for Macs with an Apple processor (M1 or later), and one
-for Macs with an Intel processor. Open the disk image and drag **Phonometrica** to the **Applications** folder.
+There are two versions, one for Macs with an Apple processor (M1 or later), which requires macOS 13.3 (Ventura) or later, and one for
+Macs with an Intel processor, which requires macOS 11 (Big Sur) or later. Open the disk image and drag **Phonometrica** to the **Applications** folder.
 
 Since the application is not signed, macOS may refuse to open it the first time. In this case, open **System Settings**, choose
 **Privacy & Security** and click **Open Anyway**.
