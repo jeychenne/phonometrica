@@ -3,7 +3,7 @@
 Post-hoc tests
 ==============
 
-The coefficients of a model only compare each level of a factor with the reference level. In order to compare all the levels with
+The coefficients of a model only compare each level of a factor with the reference level, or with the mean of the levels. In order to compare all the levels with
 each other, use the **Post-hoc** tab, which provides estimated marginal means, pairwise contrasts and comparisons of slopes. The
 method is that of the R package ``emmeans`` (Lenth, 2016).
 

@@ -97,7 +97,7 @@ public:
 	// Returns empty array if source is unavailable.
 	Array<String> column_names() const;
 
-	// ── Reference levels for treatment contrasts ────────────────────
+	// ── Coding of factors: reference levels and contrasts ───────────
 
 	// Set a custom reference level for a categorical variable.
 	void set_reference_level(const String &variable, const String &level);
@@ -109,7 +109,13 @@ public:
 	String reference_level(const String &variable) const;
 
 	// All user-specified reference levels.
-	const std::map<String, String> &reference_levels() const { return m_reference_levels; }
+	const std::map<String, String> &reference_levels() const { return m_coding.reference_levels; }
+
+	// Choose sum contrasts for a categorical variable, or treatment contrasts (the default).
+	void set_sum_contrasts(const String &variable, bool sum);
+
+	// Whether a variable is coded by sum contrasts in the models fitted from now on.
+	bool sum_contrasts(const String &variable) const { return m_coding.sum_coded(variable); }
 
 	// ── Append model values to the source DataTable ─────────────────
 
@@ -153,7 +159,7 @@ private:
 	Handle<DataTable> m_source;
 	String m_source_path;
 	std::vector<stats::Model> m_models;
-	std::map<String, String> m_reference_levels;
+	stats::FactorCoding m_coding; // reference levels and contrasts, shared by the models fitted in this analysis
 	bool m_modified = false;
 };
 

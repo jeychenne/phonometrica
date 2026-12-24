@@ -163,6 +163,7 @@ See :ref:`stat-model-families` for more details on the families.
 
    var m1 = fit("Realized ~ Position + (1 | Speaker)", data, "binomial")
    var m2 = fit("F1 ~ Vowel + (1 | Speaker)", data, reference_levels = { "Vowel": "i" })
+   var m3 = fit("F1 ~ Vowel * Sex", data, contrasts = "sum")
 
 .. list-table:: Options
    :header-rows: 1
@@ -173,12 +174,15 @@ See :ref:`stat-model-families` for more details on the families.
    * - ``reference_levels``
      - Table that associates categorical variables with their reference level, as in ``{ "Vowel": "i", "Sex": "F" }``. By default, the reference is the first level in alphabetical order (uppercase letters come before lowercase letters, and
        ``10`` before ``2``).
+   * - ``contrasts``
+     - Coding of the categorical variables: ``"treatment"`` (the default) for differences from the reference level, or ``"sum"`` for deviations from the mean of the levels (see :ref:`stat-coding-of-factors`). It is either a single value for all the
+       variables, or a table such as ``{ "Vowel": "sum" }``.
    * - ``fit_method``
      - ``"REML"`` or ``"ML"``, and ``"GCV"`` for a GAM. Gaussian mixed models and GAMs are fitted by REML by default, and the other models by ML (see :ref:`stat-maximum-likelihood-and-reml` and :ref:`stat-smoothing-parameters`).
    * - ``max_iter``
      - Maximum number of iterations (200 by default)
    * - ``prior``
-     - Prior of a Bayesian model. It can only be combined with ``reference_levels`` and ``max_iter``.
+     - Prior of a Bayesian model. It can only be combined with ``reference_levels``, ``contrasts`` and ``max_iter``.
    * - ``rho``
      - :ref:`AR(1) residuals <ar1-residuals>` of a Gaussian GAM: the correlation, between -1 and 1, or ``"auto"`` to estimate it
    * - ``series``
@@ -519,7 +523,7 @@ Returns a new set of priors with the default values.
 .. function:: set_fixed(prior, mean, sd)
               set_fixed(prior, name, mean, sd)
 
-Sets a normal prior for all the slopes or, with a ``name``, for a single coefficient. The names are those of the field ``coef_names``, for example ``"Intercept"`` or ``"Vowel[i]"``. A prior on ``"Intercept"`` concerns the value of the response when all the
+Sets a normal prior for all the slopes or, with a ``name``, for a single coefficient. The names are those of the field ``coef_names``, for example ``"Intercept"`` or ``"Vowel[i]"`` (``"Vowel[i-mean]"`` with sum contrasts). A prior on ``"Intercept"`` concerns the value of the response when all the
 predictors are equal to zero, whereas the default prior concerns its value at the mean of the predictors.
 
 ------------
@@ -609,7 +613,7 @@ The following arrays, and the list ``coef_names``, contain one value per coeffic
    * - Field
      - Content
    * - ``coef_names``
-     - Names, for example ``"Intercept"``, ``"Vowel[i]"`` or ``"Vowel[i]:Sex[M]"``
+     - Names, for example ``"Intercept"``, ``"Vowel[i]"`` or ``"Vowel[i]:Sex[M]"``. With sum contrasts, they are of the form ``"Vowel[i-mean]"``
    * - ``se``
      - Standard errors
    * - ``stat``

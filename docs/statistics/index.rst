@@ -148,6 +148,9 @@ as a predictor, or right-click it to access the following commands:
    * - *Set reference level...*
      - Choice of the level with which the others are compared. By default, this is the first level in the order of the
        character codes
+   * - *Set contrasts...*
+     - Comparison of the levels of a factor with the reference level (treatment contrasts, the default) or with the mean of the levels
+       (sum contrasts; see :ref:`stat-coding-of-factors`). The variables with sum contrasts are marked *sum* in the list
 
 .. _stat-models-panel:
 

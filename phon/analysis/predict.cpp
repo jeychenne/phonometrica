@@ -967,6 +967,51 @@ String smooth_term_label(const Model::SmoothResult &sm)
 	return l;
 }
 
+std::vector<std::pair<String, String>> sum_coded_factors(const Model &model)
+{
+	std::vector<std::pair<String, String>> out;
+	bool any = false;
+	for (auto *infos : {&model.variable_info, &model.random_variable_info})
+		for (intptr_t i = 0; i < infos->size(); i++) any = any || (*infos)[i].sum_contrasts;
+	if (!any) return out;
+
+	auto collect = [&](const DesignLayout &layout) {
+		for (intptr_t v = 0; v < layout.nvars(); v++)
+		{
+			auto &vi = layout.info(v);
+			if (!vi.sum_contrasts || !layout.has_contrasts(v)) continue;
+			bool known = false;
+			for (auto &f : out) known = known || f.first == vi.name;
+			if (!known) out.emplace_back(vi.name, vi.levels[0]);
+		}
+	};
+	try
+	{
+		collect(DesignLayout(model));
+		for (intptr_t g = 0; g < model.random_effects.size(); g++) collect(DesignLayout(model, g));
+	}
+	catch (std::exception &)
+	{
+		// A model whose formula does not give its columns (refused by predict() with a message).
+	}
+	return out;
+}
+
+
+String sum_contrast_note(const Model &model)
+{
+	String out;
+	for (auto &[name, implied] : sum_coded_factors(model))
+	{
+		out.append(out.empty() ? "Sum contrasts: " : " ");
+		out.append(String::format("%s is the deviation of level l of '%s' from the unweighted mean of its levels; the "
+		                          "deviation of the reference level '%s' is minus the sum of the others.",
+		                          factor_column_name(name, String("l"), true).data(), name.data(), implied.data()));
+	}
+	return out;
+}
+
+
 String difference_smooth_note(const Model &model)
 {
 	String out;
@@ -1711,11 +1756,7 @@ Array<String> DesignLayout::build(const Model &model, const Array<FixedTerm> &te
 			{
 				for (intptr_t k = full ? 0 : 1; k < vi.levels.size(); k++)
 				{
-					String n = vi.name;
-					n.append("[");
-					n.append(vi.levels[k]);
-					n.append("]");
-					comp.append(std::move(n));
+					comp.append(factor_column_name(vi.name, vi.levels[k], vi.sum_contrasts && !full));
 				}
 			}
 			Array<String> crossed;
@@ -1770,6 +1811,16 @@ bool DesignLayout::interacts(intptr_t a, intptr_t b) const
 }
 
 
+bool DesignLayout::has_contrasts(intptr_t v) const
+{
+	if (m_info[(size_t) v]->numeric) return false;
+	for (auto &t : m_terms)
+		for (size_t j = 0; j < t.vars.size(); j++)
+			if (t.vars[j] == v && !t.full[j]) return true;
+	return false;
+}
+
+
 void DesignLayout::row(const std::vector<Value> &values, double *out, intptr_t deriv) const
 {
 	intptr_t col = 0;
@@ -1802,14 +1853,17 @@ void DesignLayout::row(const std::vector<Value> &values, double *out, intptr_t d
 			else
 			{
 				const size_t from = t.full[j] ? 0 : 1;
+				// Sum contrasts: the weight of a level minus that of the reference level.
+				const bool sum = vi.sum_contrasts && !t.full[j] && !val.w.empty();
+				auto weight = [&](size_t k) { return sum ? val.w[k] - val.w[0] : val.w[k]; };
 				if (j == 0)
 				{
-					for (size_t k = from; k < val.w.size(); k++) next.push_back(val.w[k]);
+					for (size_t k = from; k < val.w.size(); k++) next.push_back(weight(k));
 				}
 				else
 				{
 					for (double a : acc)
-						for (size_t k = from; k < val.w.size(); k++) next.push_back(a * val.w[k]);
+						for (size_t k = from; k < val.w.size(); k++) next.push_back(a * weight(k));
 				}
 			}
 			acc.swap(next);

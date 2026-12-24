@@ -1292,6 +1292,15 @@ if(WITH_APPLICATION)
         set_tests_properties(model_comparison PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 300)
     endif()
 
+    # Contrasts of the factors of an analysis: save and reload, files without them, summary, copied script
+    # (see tools/test_sum_contrasts.cpp).
+    if(WITH_GUI)
+        add_executable(test_sum_contrasts tools/test_sum_contrasts.cpp)
+        target_link_libraries(test_sum_contrasts PRIVATE phon-gui phon-app phon_engine Qt6::Widgets)
+        add_test(NAME sum_contrasts COMMAND test_sum_contrasts ${CMAKE_CURRENT_SOURCE_DIR}/test/data)
+        set_tests_properties(sum_contrasts PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 300)
+    endif()
+
     # The notice before a Bayesian fit that is likely to take long (fix batch 30; see tools/test_long_fit_notice.cpp).
     if(WITH_GUI)
         add_executable(test_long_fit_notice tools/test_long_fit_notice.cpp)

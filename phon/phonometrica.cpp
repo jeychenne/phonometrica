@@ -31,6 +31,7 @@
 #include <QString>
 #include <QStringList>
 #include <QFileInfo>
+#include <QDir>
 #include <QApplication>
 #include <QIcon>
 #include <QMessageBox>
@@ -155,6 +156,10 @@ static void initialize(Runtime &rt, const String &program_path)
 	Settings::read();
 
 	Sound::set_sound_formats();
+
+	// The folder that contains the settings folder (~/.config on Linux) is missing from an account that has never
+	// started a desktop session, or after the user deleted it: initialize.phon creates one level of folders only.
+	QDir().mkpath(QString::fromUtf8(filesystem::application_directory().data()));
 
 	run_script(rt, initialize);
 	run_script(rt, signal);
@@ -385,7 +390,23 @@ int main(int argc, char **argv)
 	// argv[0] is how Windows and macOS locate their bundled resources. POSIX permits
 	// a null argv[0]; the empty string keeps the failure mode a missing resources
 	// directory rather than a crash before the window exists.
-	initialize(runtime, String((argc > 0 && argv[0]) ? argv[0] : ""));
+	// A failure here (settings folder that cannot be created, in a home folder that is read-only or full) is reported,
+	// instead of ending the application with an uncaught exception.
+	try
+	{
+		initialize(runtime, String((argc > 0 && argv[0]) ? argv[0] : ""));
+	}
+	catch (std::exception &e)
+	{
+		std::cerr << "Phonometrica could not start: " << e.what() << std::endl;
+		if (!std::getenv("PHON_GUI_SMOKE"))
+		{
+			QMessageBox::critical(nullptr, QStringLiteral("Phonometrica"),
+				QObject::tr("Phonometrica could not start:\n%1").arg(QString::fromUtf8(e.what())));
+		}
+		// The runtime is half initialized, and cannot be destroyed in this state: leave without running destructors.
+		std::_Exit(1);
+	}
 
 	// Style, palette, stylesheet and fonts. Needs the settings (read above) and must run before any widget exists.
 	Theme::instance().initialize(app);

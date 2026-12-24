@@ -696,6 +696,9 @@ static void print_model_summary(Runtime &rt, const stats::Model &m)
 		rt.printf("Signif. codes: 0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1\n\n");
 	}
 
+	if (String cnote = stats::sum_contrast_note(m); !cnote.empty())
+		rt.printf("%s\n\n", cnote.data());
+
 	// ── Smooth terms (GAM / penalized regression) ───────────────
 	// Mirrors the smooth-terms table shown in the GUI analysis view.
 	// Applies to both frequentist and Bayesian GAMs; empty for plain
@@ -1256,22 +1259,52 @@ void DataTable::initialize(Runtime &rt)
 		return out;
 	};
 
-	// "reference_levels" is the scripting counterpart of the analysis view's
-	// reference-level setting; it is parsed only when the caller asks for it.
-	// What an options table of fit() asks for. With "prior", the fit is Bayesian: only "reference_levels" and
-	// "max_iter" apply to it (the Bayesian fit takes no FitOptions), and the frequentist keys are refused by name.
+	// "contrasts": one coding for every factor ("treatment" or "sum"), or a table {variable: coding}.
+	auto parse_factor_contrasts = [](Isolate &iso, const Variant &v, stats::FactorCoding &coding) {
+		auto is_sum = [&iso](const Variant &value) {
+			bool sum = false;
+			if (!value.is<String>())
+				iso.raise(String("[Type error] fit() options: \"contrasts\" must be \"treatment\" or \"sum\", or a table "
+				                 "mapping variable names to one of them, e.g. { \"Vowel\": \"sum\" }"), 0);
+			String name = value.to<String>();
+			if (!stats::parse_contrasts(name, sum))
+				iso.raise(String::format("[Value error] fit() options: \"contrasts\" must be \"treatment\" or \"sum\" "
+				                         "(got \"%s\")", name.data()), 0);
+			return sum;
+		};
+		if (!v.is<Table>())
+		{
+			coding.default_sum = is_sum(v);
+			return;
+		}
+		Table t = v.to<Table>();
+		List keys = t.keys();
+		for (intptr_t n = 1; n <= keys.size(); n++)
+		{
+			Variant k = keys.get(n);
+			if (!k.is<String>())
+				iso.raise(String("[Type error] fit() options: the keys of \"contrasts\" must be names of variables"), 0);
+			coding.sum_contrasts[k.to<String>()] = is_sum(t.get(k));
+		}
+		coding.strict_contrasts = true;
+	};
+
+	// "reference_levels" and "contrasts" are the scripting counterparts of the analysis view's
+	// settings of the same names; they are parsed only when the caller asks for them.
+	// What an options table of fit() asks for. With "prior", the fit is Bayesian: only "reference_levels",
+	// "contrasts" and "max_iter" apply to it (the Bayesian fit takes no FitOptions), and the frequentist keys are refused by name.
 	struct ScriptFitOptions
 	{
 		stats::FitOptions opts;
-		std::map<String, String> refs;
+		stats::FactorCoding coding;
 		int max_iter = 200;
 		Handle<stats::PriorSpec> prior;
 		String frequentist_key; // the first key that only applies to frequentist fits, if any
 	};
 
-	auto parse_fit_options = [parse_reference_levels](Isolate &iso, const Table &tab,
-	                                                  std::map<String, String> *reference_levels = nullptr,
-	                                                  ScriptFitOptions *extra = nullptr)
+	auto parse_fit_options = [parse_reference_levels, parse_factor_contrasts](
+	                                 Isolate &iso, const Table &tab, stats::FactorCoding *coding = nullptr,
+	                                 ScriptFitOptions *extra = nullptr)
 	        -> stats::FitOptions {
 		stats::FitOptions opts;
 		List keys = tab.keys();
@@ -1332,11 +1365,13 @@ void DataTable::initialize(Runtime &rt)
 				opts.ar.series = tab.get(k).to<String>();
 			else if (key == "time")
 				opts.ar.time = tab.get(k).to<String>();
-			else if (key == "reference_levels" && reference_levels)
+			else if (key == "reference_levels" && coding)
 			{
-				*reference_levels = parse_reference_levels(iso, tab.get(k), "fit() options");
+				coding->reference_levels = parse_reference_levels(iso, tab.get(k), "fit() options");
 				opts.strict_reference_levels = true;
 			}
+			else if (key == "contrasts" && coding)
+				parse_factor_contrasts(iso, tab.get(k), *coding);
 			else if (key == "max_iter" && extra)
 			{
 				// The analysis view's "Maximum iterations".
@@ -1356,7 +1391,7 @@ void DataTable::initialize(Runtime &rt)
 			else
 			{
 				iso.raise(String::format("[Value error] fit() options: unknown key \"%s\". "
-				                         "Supported keys: \"fit_method\", \"reference_levels\", \"rho\", "
+				                         "Supported keys: \"fit_method\", \"reference_levels\", \"contrasts\", \"rho\", "
 				                         "\"ar_start\", \"series\", \"time\", \"max_iter\", \"prior\".",
 				                         key.data()), 0);
 			}
@@ -1371,10 +1406,10 @@ void DataTable::initialize(Runtime &rt)
 	auto fit_with_options = [parse_fit_options](Isolate &iso, const String &formula, DataTable &data,
 	                                            const String &family, const Table &options) -> Handle<Model> {
 		ScriptFitOptions o;
-		o.opts = parse_fit_options(iso, options, &o.refs, &o);
+		o.opts = parse_fit_options(iso, options, &o.coding, &o);
 		if (o.prior && !o.frequentist_key.empty()) {
 			iso.raise(String::format("[Value error] fit() options: \"%s\" does not apply to a Bayesian fit (with "
-			                         "\"prior\"): only \"reference_levels\" and \"max_iter\" do",
+			                         "\"prior\"): only \"reference_levels\", \"contrasts\" and \"max_iter\" do",
 			                         o.frequentist_key.data()), 0);
 		}
 		return guarded(iso, [&] {
@@ -1383,11 +1418,11 @@ void DataTable::initialize(Runtime &rt)
 			if (o.prior)
 			{
 				stats::FitNoticeScope notice(script_fit_notice(iso));
-				model = stats::fit(data, stats::Formula::parse(formula), family, *o.prior, o.refs, nullptr, o.max_iter);
+				model = stats::fit(data, stats::Formula::parse(formula), family, *o.prior, o.coding, nullptr, o.max_iter);
 			}
 			else
 			{
-				model = stats::fit(data, stats::Formula::parse(formula), family, o.opts, o.refs, nullptr, o.max_iter);
+				model = stats::fit(data, stats::Formula::parse(formula), family, o.opts, o.coding, nullptr, o.max_iter);
 			}
 			model.compute_pseudo_r2();
 			return Handle<Model>::make(std::move(model));

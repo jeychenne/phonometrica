@@ -136,6 +136,38 @@ std::vector<std::vector<bool>> full_dummy_coding(const Array<FixedTerm> &terms, 
 }
 
 
+String FactorCoding::reference(const String &variable) const
+{
+	auto it = reference_levels.find(variable);
+	return it != reference_levels.end() ? it->second : String();
+}
+
+
+bool FactorCoding::sum_coded(const String &variable) const
+{
+	auto it = sum_contrasts.find(variable);
+	return it != sum_contrasts.end() ? it->second : default_sum;
+}
+
+
+bool parse_contrasts(const String &name, bool &sum)
+{
+	sum = name == "sum";
+	return sum || name == "treatment";
+}
+
+
+String factor_column_name(const String &variable, const String &level, bool sum_contrast)
+{
+	String name = variable;
+	name.append("[");
+	name.append(level);
+	if (sum_contrast) name.append("-mean");
+	name.append("]");
+	return name;
+}
+
+
 Array<FixedTerm> hierarchical_closure(const Array<FixedTerm> &terms)
 {
 	Array<FixedTerm> out;

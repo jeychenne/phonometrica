@@ -35,7 +35,8 @@ The remaining tests check properties of the engine, such as the default
 priors (`test_prior_defaults`), the invariance to the units of the
 variables (`test_mixed_units`, `test_student_gam_units`), the warnings of
 large models (`test_bayesian_range`), the supported responses
-(`test_response_support`) and the storage of saved models
+(`test_response_support`), the coding of factors by sum contrasts
+(`test_sum_contrasts_bayes`) and the storage of saved models
 (`test_posterior_storage`).
 
 Run the suite from the repository root (about 15 minutes on one core):

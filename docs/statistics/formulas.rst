@@ -130,16 +130,69 @@ Rows in which a variable of the model is missing are ignored. Empty cells and th
 contrast, raise an error. Since each model ignores its own missing values, two models may be fitted to different observations, in
 which case they cannot be :ref:`compared <stat-model-comparison>`.
 
+.. _stat-coding-of-factors:
+
 Coding of factors
 ~~~~~~~~~~~~~~~~~
 
-By default, each level of a factor is compared with the reference level (*treatment contrasts*). In ``F1 ~ Vowel``, for
-instance, the intercept is the mean of the reference vowel, and each coefficient is the difference between another vowel and
-this one. If the formula has no intercept, the coefficients of the first factor are the means of its levels instead.
+A factor with *k* levels is represented by *k* − 1 coefficients. Their meaning depends on the coding of the factor, which can be
+one of the following:
 
-More generally, a factor is coded with contrasts in a term if the model also contains this term without the factor. Thus, in
-``F1 ~ Vowel + Vowel:Duration``, there is one slope of the duration for each vowel, because there is no main effect of the
-duration.
+- **Treatment contrasts** (the default): each level is compared with the reference level. The intercept is the mean of the reference
+  level, and each coefficient is the difference between another level and this one.
+- **Sum contrasts** (also known as *deviation coding*): each level is compared with the mean of all the levels. The intercept is the
+  mean of the means of the levels, each of which has the same weight regardless of its number of observations, and each coefficient
+  is the deviation of a level from this mean. The deviation of the reference level is not displayed: since the deviations add up to
+  zero, it is minus the sum of the others.
+
+To choose the coding, right-click the factor in the list of variables and use *Set contrasts...*. In a script, use the option
+``contrasts`` of the function :func:`fit`.
+
+As an example, suppose that the mean F1 is 750 Hz for *a*, 300 Hz for *i* and 330 Hz for *u*, so that the mean of the three vowels
+is 460 Hz. The model ``F1 ~ Vowel`` has the following coefficients:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 40 30 30
+
+   * - Coefficient
+     - Treatment contrasts
+     - Sum contrasts
+   * - Intercept
+     - 750 (*a*)
+     - 460 (mean of the vowels)
+   * - *i*
+     - −450 (*i* − *a*)
+     - −160 (*i* − mean)
+   * - *u*
+     - −420 (*u* − *a*)
+     - −130 (*u* − mean)
+
+With sum contrasts, the deviation of *a* is −(−160 − 130) = 290 Hz. In the R-style text, the coefficients of the two codings are
+named ``Vowel[i]`` and ``Vowel[i-mean]`` respectively.
+
+The two codings describe the same model: the fitted values, the predictions, the marginal means and the :ref:`post-hoc tests
+<stat-post-hoc-tests>` are identical. The choice of a coding is therefore a matter of interpretation. It is mostly relevant if
+the factor is involved in an interaction. In ``F1 ~ Vowel * Sex``, the coefficient of *i* is the following:
+
+- with treatment contrasts, the difference between *i* and *a* for the reference level of *Sex* only (a *simple effect*);
+- if *Sex* has sum contrasts, the effect averaged over the two sexes (a *main effect* in the sense of an analysis of variance).
+
+It must be noted that the meaning of the coefficients of *Vowel* depends on the coding of the *other* factor. In order to
+interpret all the coefficients as main effects, use sum contrasts for every factor of the interaction. A numeric predictor that
+interacts with a factor should also be centered, since the coefficients of the factor are its effects when this predictor is zero.
+
+.. note::
+
+   In a mixed model that is fitted by REML, the REML criterion, and therefore the log-likelihood, AIC and BIC that are displayed, depend on
+   the coding, as in R. When :ref:`models are compared <stat-model-comparison>`, Phonometrica refits them by ML if their codings
+   differ.
+
+Some terms need one coefficient per level instead. If the formula has no intercept, the coefficients of the first factor are the
+means of its levels, regardless of the coding. More generally, a factor is coded with contrasts in a term if the model also
+contains this term without the factor. Thus, in ``F1 ~ Vowel + Vowel:Duration``, there is one slope of the duration for each
+vowel, because there is no main effect of the duration. Similarly, the coding of a factor has no effect on the smooth terms of a
+GAM.
 
 Redundant coefficients
 ~~~~~~~~~~~~~~~~~~~~~~

@@ -91,23 +91,38 @@ struct DesignColumn
 
 // A variable expanded into its design columns.
 // Continuous: one column. Categorical: one indicator column per level, the
-// reference level first; a term uses all of them (indicator coding) or all
-// but the first (treatment contrasts), as full_dummy_coding() decides.
+// reference level first; a term uses all of them (indicator coding) or the
+// k - 1 contrasts derived from them, as full_dummy_coding() decides.
 struct ExpandedVariable
 {
+	String name;
 	std::vector<DesignColumn> columns;
 	bool numeric = true;
+	bool sum_contrasts = false; // categorical only: sum contrasts instead of treatment contrasts
 	Array<String> levels; // sorted levels for categorical variables (empty for numeric)
 	double mean = 0;      // numeric only: mean over the rows used
 };
 
 // The columns a variable contributes to a term: the variable itself if it is
-// numeric, its k indicator columns if `full`, its k - 1 treatment contrasts
-// (the reference level left out) otherwise.
+// numeric, its k indicator columns if `full`, its k - 1 contrasts otherwise:
+// treatment contrasts are the indicators of the levels but the reference; sum
+// contrasts are the same columns minus the indicator of the reference level.
 static std::vector<DesignColumn> coded_columns(const ExpandedVariable &ev, bool full)
 {
 	if (ev.numeric || full) return ev.columns;
-	return std::vector<DesignColumn>(ev.columns.begin() + 1, ev.columns.end());
+	std::vector<DesignColumn> cols(ev.columns.begin() + 1, ev.columns.end());
+	if (ev.sum_contrasts)
+	{
+		const auto &ref = ev.columns[0].values;
+		for (size_t k = 0; k < cols.size(); k++)
+		{
+			auto &dc = cols[k];
+			dc.name = factor_column_name(ev.name, ev.levels[(intptr_t) k + 1], true);
+			dc.factor_parts.assign(1, std::string(dc.name.data(), (size_t) dc.name.size()));
+			for (size_t r = 0; r < ref.size(); r++) dc.values[r] -= ref[r];
+		}
+	}
+	return cols;
 }
 
 
@@ -391,25 +406,16 @@ static Array<String> extract_levels(const DataTable &data, intptr_t col,
 // Variable expansion
 // =====================================================================
 
-// Look up the reference level for a variable, if any.
-static String lookup_reference(const String &name, const std::map<String, String> &reference_levels)
-{
-	auto it = reference_levels.find(name);
-	if (it != reference_levels.end())
-		return it->second;
-	return String();
-}
-
-
 // Expand a single variable into design columns: the column itself if it is
 // numeric, one indicator column per level (reference first) if it is
 // categorical. Which of them a term uses is decided by coded_columns().
 static ExpandedVariable expand_variable(const DataTable &data, intptr_t col,
                                          const std::vector<intptr_t> &rows,
-                                         const std::map<String, String> &reference_levels)
+                                         const FactorCoding &coding)
 {
 	ExpandedVariable ev;
 	String name = data.get_header(col);
+	ev.name = name;
 
 	if (is_numeric_column(data, col, rows))
 	{
@@ -434,7 +440,8 @@ static ExpandedVariable expand_variable(const DataTable &data, intptr_t col,
 	else
 	{
 		ev.numeric = false;
-		ev.levels = extract_levels(data, col, rows, lookup_reference(name, reference_levels));
+		ev.sum_contrasts = coding.sum_coded(name);
+		ev.levels = extract_levels(data, col, rows, coding.reference(name));
 
 		if (ev.levels.size() < 2) {
 			throw error("Categorical variable '%' has fewer than 2 levels", name);
@@ -443,11 +450,7 @@ static ExpandedVariable expand_variable(const DataTable &data, intptr_t col,
 		for (intptr_t k = 0; k < ev.levels.size(); k++)
 		{
 			DesignColumn dc;
-			dc.name = name;
-			dc.name.append("[");
-			dc.name.append(ev.levels[k]);
-			dc.name.append("]");
-
+			dc.name = factor_column_name(name, ev.levels[k], false);
 			dc.factor_parts.emplace_back(dc.name.data(), dc.name.size());
 			dc.values.resize(rows.size(), 0.0);
 			for (size_t r = 0; r < rows.size(); r++)
@@ -563,7 +566,7 @@ struct DesignMatrix
 static DesignMatrix build_design_matrix(const DataTable &data, const Formula &formula,
                                          const std::vector<intptr_t> &rows,
                                          const String &family,
-                                         const std::map<String, String> &reference_levels)
+                                         const FactorCoding &coding)
 {
 	size_t n = rows.size();
 
@@ -583,7 +586,7 @@ static DesignMatrix build_design_matrix(const DataTable &data, const Formula &fo
 			throw error("Variable '%' not found in data", name);
 		}
 		var_col_map[key] = col;
-		var_exp_map[key] = expand_variable(data, col, rows, reference_levels);
+		var_exp_map[key] = expand_variable(data, col, rows, coding);
 	};
 
 	for (intptr_t i = 0; i < formula.fixed.size(); i++)
@@ -634,7 +637,7 @@ static DesignMatrix build_design_matrix(const DataTable &data, const Formula &fo
 		}
 		// For the response, also honour user-specified reference level.
 		resp_levels = extract_levels(data, resp_col, rows,
-		                              lookup_reference(formula.response, reference_levels));
+		                              coding.reference(formula.response));
 		if (resp_levels.size() != 2)
 		{
 			throw error("Binomial response '%' must have exactly 2 levels (found %)",
@@ -699,6 +702,7 @@ static DesignMatrix build_design_matrix(const DataTable &data, const Formula &fo
 		vi.name = String(kv.first);
 		vi.numeric = kv.second.numeric;
 		vi.levels = kv.second.levels;
+		vi.sum_contrasts = kv.second.sum_contrasts;
 		vi.mean = kv.second.numeric ? kv.second.mean : std::numeric_limits<double>::quiet_NaN();
 		dm.variable_info.append(std::move(vi));
 	}
@@ -869,7 +873,7 @@ static std::string format_lines(const RankResult &rr, const std::vector<std::str
 // for the fixed part of mixed models and GAMs.
 static void check_fixed_rank(const DesignMatrix &dm, const DataTable &data, const Formula &formula,
                              const std::vector<intptr_t> &rows, const String &family,
-                             const std::map<String, String> &reference_levels)
+                             const FactorCoding &coding)
 {
 	const intptr_t n = dm.nobs, p = dm.ncol;
 	if (p == 0) return;
@@ -1037,7 +1041,7 @@ static void check_fixed_rank(const DesignMatrix &dm, const DataTable &data, cons
 		auto estimable = [&](const Formula &alt) {
 			try
 			{
-				auto adm = build_design_matrix(data, alt, rows, family, reference_levels);
+				auto adm = build_design_matrix(data, alt, rows, family, coding);
 				if (adm.nobs <= adm.ncol) return false;
 				Eigen::Map<const Eigen::MatrixXd> AX(adm.X.data(), adm.nobs, adm.ncol);
 				return design_rank(AX).rank == adm.ncol;
@@ -1100,7 +1104,7 @@ static double vector_mean(const std::vector<double> &x)
 
 
 // Build a GroupingInfo from a RandomTerm and the DataTable.
-// Expands slope variables into treatment-coded design columns (same logic as fixed effects).
+// Expands slope variables into design columns with the coding of the fixed effects.
 // The Z_design matrix is n_obs × nterms, row-major.
 //
 // For a synthetic group (rt.is_synthetic_group, e.g. rt.group == "school:classroom"),
@@ -1110,7 +1114,7 @@ static double vector_mean(const std::vector<double> &x)
 // literal colons in cell values cannot collide with the separator.
 static GroupingInfo build_grouping(const DataTable &data, const RandomTerm &rt,
                                     const std::vector<intptr_t> &rows,
-                                    const std::map<String, String> &reference_levels)
+                                    const FactorCoding &coding)
 {
 	GroupingInfo gi;
 
@@ -1249,7 +1253,7 @@ static GroupingInfo build_grouping(const DataTable &data, const RandomTerm &rt,
 			if (scol < 0) {
 				throw error("Slope variable '%' not found in data", name);
 			}
-			slope_vars[key] = expand_variable(data, scol, rows, reference_levels);
+			slope_vars[key] = expand_variable(data, scol, rows, coding);
 		}
 	}
 	auto lookup = [&](const String &name) -> const ExpandedVariable & {
@@ -1320,9 +1324,25 @@ static GroupingInfo build_grouping(const DataTable &data, const RandomTerm &rt,
 
 GroupingInfo build_re_design_info(const DataTable &data, const RandomTerm &rt,
                                    const std::vector<intptr_t> &rows,
-                                   const std::map<String, String> &reference_levels)
+                                   const FactorCoding &coding)
 {
-	return build_grouping(data, rt, rows, reference_levels);
+	return build_grouping(data, rt, rows, coding);
+}
+
+
+FactorCoding fitted_coding(const Model &model, FactorCoding fallback)
+{
+	for (auto *infos : {&model.random_variable_info, &model.variable_info})
+	{
+		for (intptr_t i = 0; i < infos->size(); i++)
+		{
+			auto &vi = (*infos)[i];
+			if (vi.numeric || vi.levels.empty()) continue;
+			fallback.reference_levels[vi.name] = vi.levels[0];
+			fallback.sum_contrasts[vi.name] = vi.sum_contrasts;
+		}
+	}
+	return fallback;
 }
 
 
@@ -1427,7 +1447,7 @@ static double profile_ar_rho(const Array<double> &y, const Array<double> &X,
 // touching it.
 static std::vector<String> difference_smooth_references(const Formula &formula, const DataTable &data,
                                                         const std::vector<intptr_t> &rows,
-                                                        const std::map<String, String> &reference_levels)
+                                                        const FactorCoding &coding)
 {
 	std::vector<String> refs((size_t) formula.smooth.size());
 	auto same_vars = [](const SmoothTerm &a, const SmoothTerm &b) {
@@ -1456,7 +1476,7 @@ static std::vector<String> difference_smooth_references(const Formula &formula, 
 		}
 		if (!complete_elsewhere) continue;
 		intptr_t bcol = find_column(data, st.by);
-		auto levels = extract_levels(data, bcol, rows, lookup_reference(st.by, reference_levels));
+		auto levels = extract_levels(data, bcol, rows, coding.reference(st.by));
 		if (levels.size() >= 2) refs[(size_t) i] = levels[0];
 	}
 	return refs;
@@ -1973,7 +1993,7 @@ static Model with_offset_hint(const Formula &formula, const String &family, cons
 // before any engine runs. When `priors` is given it points to the same
 // object, so that the engines see the priors so resolved.
 static Model fit_impl(const DataTable &data, const Formula &formula_in, const String &family,
-                       const std::map<String, String> &reference_levels,
+                       const FactorCoding &coding,
                        FittingCallback progress,
                        const PriorSpec *priors,
                        int max_iter,
@@ -2327,7 +2347,7 @@ static Model fit_impl(const DataTable &data, const Formula &formula_in, const St
 			intptr_t col = find_column(data, name);
 			if (col < 0 || std::find(checked.begin(), checked.end(), col) != checked.end()) return;
 			checked.push_back(col);
-			check_column_values(data, col, rows, what, reference_levels.count(name) > 0);
+			check_column_values(data, col, rows, what, coding.reference_levels.count(name) > 0);
 		};
 		if (formula.has_offset())
 		{
@@ -2366,7 +2386,7 @@ static Model fit_impl(const DataTable &data, const Formula &formula_in, const St
 	// among all its models, so it ignores those.
 	{
 		const bool strict = opts && opts->strict_reference_levels;
-		for (auto &kv : reference_levels)
+		for (auto &kv : coding.reference_levels)
 		{
 			const String &var = kv.first;
 			const String &level = kv.second;
@@ -2443,16 +2463,49 @@ static Model fit_impl(const DataTable &data, const Formula &formula_in, const St
 		}
 	}
 
+	// ── Contrasts ────────────────────────────────────────────────────
+	//
+	// The contrasts asked for by name for this fit alone must be those of a
+	// factor of the fixed effects or of a random slope: elsewhere they would
+	// have no effect. (A single value for all the factors needs no check.)
+	if (coding.strict_contrasts)
+	{
+		for (auto &kv : coding.sum_contrasts)
+		{
+			const String &var = kv.first;
+			bool predictor = false;
+			for (intptr_t i = 0; i < formula.fixed.size(); i++)
+				predictor = predictor || formula.fixed[i].contains(var);
+			for (intptr_t i = 0; i < formula.random.size(); i++)
+				for (intptr_t j = 0; j < formula.random[i].slopes.size(); j++)
+					predictor = predictor || formula.random[i].slopes[j].contains(var);
+			if (!predictor)
+			{
+				auto vars = formula.all_variables();
+				bool present = false;
+				for (intptr_t i = 0; i < vars.size(); i++) present = present || vars[i] == var;
+				if (present)
+					throw error("contrasts: '%' is not a factor of the fixed effects or of a random slope: contrasts do not "
+					            "apply to the response, to grouping factors or to the variables of smooth terms", var);
+				throw error("contrasts: '%' is not a variable of the formula %", var, formula.to_string());
+			}
+			intptr_t col = find_column(data, var);
+			if (col >= 0 && is_numeric_column(data, col, rows))
+				throw error("contrasts: '%' is numeric (every cell is a number), so it is a covariate and has no "
+				            "contrasts", var);
+		}
+	}
+
 	// ── Build design matrix ──────────────────────────────────────────
 
-	auto dm = build_design_matrix(data, formula, rows, family, reference_levels);
+	auto dm = build_design_matrix(data, formula, rows, family, coding);
 
 	if (dm.nobs <= dm.ncol) {
 		throw error("Not enough complete observations (% rows, % parameters)", dm.nobs, dm.ncol);
 	}
 
 	// Rank of the fixed-effects design (before smooth bases are added).
-	check_fixed_rank(dm, data, formula, rows, family, reference_levels);
+	check_fixed_rank(dm, data, formula, rows, family, coding);
 
 	// The automatic priors of a Bayesian fit, from the parametric design.
 	if (resolve) resolve_default_priors(*resolve, dm, formula, family);
@@ -2555,7 +2608,7 @@ static Model fit_impl(const DataTable &data, const Formula &formula_in, const St
 	// Difference smooths (see difference_smooth_references): for each smooth
 	// term, the level of its by-factor that is left out, or empty.
 	const std::vector<String> diff_ref = formula.has_smooth_terms()
-	    ? difference_smooth_references(formula, data, rows, reference_levels) : std::vector<String>();
+	    ? difference_smooth_references(formula, data, rows, coding) : std::vector<String>();
 
 	if (formula.has_smooth_terms())
 	{
@@ -2617,7 +2670,7 @@ static Model fit_impl(const DataTable &data, const Formula &formula_in, const St
 				}
 
 				auto levels = extract_levels(data, scol, rows,
-				                              lookup_reference(st.variable, reference_levels));
+				                              coding.reference(st.variable));
 
 				// Build per-observation level index (0-based).
 				std::vector<intptr_t> indices;
@@ -2702,7 +2755,7 @@ static Model fit_impl(const DataTable &data, const Formula &formula_in, const St
 						throw error("A numeric by-variable is not available for random smooths (in %): use a factor, "
 						            "which gives one random smooth per level", st.to_string());
 					}
-					auto levels = extract_levels(data, bcol, rows, lookup_reference(st.by, reference_levels));
+					auto levels = extract_levels(data, bcol, rows, coding.reference(st.by));
 					std::vector<String> by_vals;
 					by_vals.reserve(rows.size());
 					for (intptr_t row : rows) by_vals.push_back(data.get_cell(row, bcol));
@@ -2824,7 +2877,7 @@ static Model fit_impl(const DataTable &data, const Formula &formula_in, const St
 					// Factor by-variable: create one masked slice per level.
 					intptr_t bcol = by_col;
 					auto levels = extract_levels(data, bcol, rows,
-					                              lookup_reference(st.by, reference_levels));
+					                              coding.reference(st.by));
 
 					// Extract by-variable values for all complete rows.
 					std::vector<String> by_vals;
@@ -3363,7 +3416,7 @@ static Model fit_impl(const DataTable &data, const Formula &formula_in, const St
 		std::vector<GroupingInfo> groups;
 		for (intptr_t i = 0; i < formula.random.size(); i++)
 		{
-			groups.push_back(build_grouping(data, formula.random[i], rows, reference_levels));
+			groups.push_back(build_grouping(data, formula.random[i], rows, coding));
 		}
 		check_random_terms(formula, groups);
 		auto fam = Family::from_name(family);
@@ -3865,11 +3918,12 @@ static Model fit_impl(const DataTable &data, const Formula &formula_in, const St
 				if (known) continue;
 				intptr_t col = find_column(data, name);
 				if (col < 0) continue;
-				auto ev = expand_variable(data, col, rows, reference_levels);
+				auto ev = expand_variable(data, col, rows, coding);
 				Model::VariableInfo vi;
 				vi.name = name;
 				vi.numeric = ev.numeric;
 				vi.levels = ev.levels;
+				vi.sum_contrasts = ev.sum_contrasts;
 				vi.mean = ev.numeric ? ev.mean : std::numeric_limits<double>::quiet_NaN();
 				model.random_variable_info.append(std::move(vi));
 			}
@@ -4294,21 +4348,21 @@ static void resolve_random_effect_priors(PriorSpec &priors, const std::vector<Gr
 // =====================================================================
 
 Model fit(const DataTable &data, const Formula &formula, const String &family,
-          const std::map<String, String> &reference_levels,
+          const FactorCoding &coding,
           FittingCallback progress,
           int max_iter)
 {
-	return fit_impl(data, formula, family, reference_levels, progress, nullptr, max_iter);
+	return fit_impl(data, formula, family, coding, progress, nullptr, max_iter);
 }
 
 
 Model fit(const DataTable &data, const Formula &formula, const String &family,
           const FitOptions &opts,
-          const std::map<String, String> &reference_levels,
+          const FactorCoding &coding,
           FittingCallback progress,
           int max_iter)
 {
-	return fit_impl(data, formula, family, reference_levels, progress, nullptr, max_iter, &opts);
+	return fit_impl(data, formula, family, coding, progress, nullptr, max_iter, &opts);
 }
 
 
@@ -4635,7 +4689,7 @@ static void check_prior_scale_mismatch(Model &model,
 
 Model fit(const DataTable &data, const Formula &formula, const String &family,
           const PriorSpec &priors,
-          const std::map<String, String> &reference_levels,
+          const FactorCoding &coding,
           FittingCallback progress,
           int max_iter)
 {
@@ -4698,7 +4752,7 @@ Model fit(const DataTable &data, const Formula &formula, const String &family,
 	gam_opts.method = Method::REML;
 	const FitOptions *opts = is_gam ? &gam_opts : nullptr;
 
-	Model model = fit_impl(data, formula, family, reference_levels, progress,
+	Model model = fit_impl(data, formula, family, coding, progress,
 	                         (uses_laplace || is_gam) ? &scaled_priors : nullptr, max_iter, opts, &scaled_priors);
 
 	// If the fitter already populated the posterior fields (mixed models and

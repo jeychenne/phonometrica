@@ -122,12 +122,44 @@ std::map<String, String> parse_reference_levels(Isolate &iso, const Variant &v, 
 	return out;
 }
 
+// The fit() option "contrasts", as in DataTable::initialize: one coding for every factor ("treatment" or "sum"), or a table {variable: coding}.
+void parse_factor_contrasts(Isolate &iso, const Variant &v, stats::FactorCoding &coding)
+{
+	auto is_sum = [&iso](const Variant &value) {
+		bool sum = false;
+		if (!value.is<String>())
+			iso.raise(String("[Type error] fit() options: \"contrasts\" must be \"treatment\" or \"sum\", or a table "
+			                 "mapping variable names to one of them, e.g. { \"Vowel\": \"sum\" }"), 0);
+		String name = value.to<String>();
+		if (!stats::parse_contrasts(name, sum))
+			iso.raise(String::format("[Value error] fit() options: \"contrasts\" must be \"treatment\" or \"sum\" "
+			                         "(got \"%s\")", name.data()), 0);
+		return sum;
+	};
+	if (!v.is<Table>())
+	{
+		coding.default_sum = is_sum(v);
+		return;
+	}
+	Table t = v.to<Table>();
+	List keys = t.keys();
+	for (intptr_t n = 1; n <= keys.size(); n++)
+	{
+		Variant k = keys.get(n);
+		if (!k.is<String>())
+			iso.raise(String("[Type error] fit() options: the keys of \"contrasts\" must be names of variables"), 0);
+		coding.sum_contrasts[k.to<String>()] = is_sum(t.get(k));
+	}
+	coding.strict_contrasts = true;
+}
+
 // The options-Table parser of the old fit_opts callbacks: strict key/value
 // validation ("fit_method" = ML | REML, or GCV (UBRE) for GAMs, case-insensitive; "reference_levels"
 // = {variable: level}, the scripting counterpart of the analysis view's
 // reference-level setting).
 stats::FitOptions parse_fit_options(Isolate &iso, const Table &tab,
-                                    std::map<String, String> *reference_levels = nullptr)
+                                    stats::FactorCoding *coding = nullptr,
+                                    Handle<stats::PriorSpec> *prior = nullptr)
 {
 	stats::FitOptions opts;
 	List keys = tab.keys();
@@ -189,16 +221,20 @@ stats::FitOptions parse_fit_options(Isolate &iso, const Table &tab,
 			opts.ar.series = tab.get(k).to<String>();
 		else if (key == "time")
 			opts.ar.time = tab.get(k).to<String>();
-		else if (key == "reference_levels" && reference_levels)
+		else if (key == "reference_levels" && coding)
 		{
-			*reference_levels = parse_reference_levels(iso, tab.get(k), "fit() options");
+			coding->reference_levels = parse_reference_levels(iso, tab.get(k), "fit() options");
 			opts.strict_reference_levels = true;
 		}
+		else if (key == "contrasts" && coding)
+			parse_factor_contrasts(iso, tab.get(k), *coding);
+		else if (key == "prior" && prior)
+			*prior = tab.get(k).to<Handle<stats::PriorSpec>>();
 		else
 		{
 			iso.raise(String::format("[Value error] fit() options: unknown key \"%s\". "
-			                         "Supported keys: \"fit_method\", \"reference_levels\", \"rho\", "
-		                         "\"ar_start\", \"series\", \"time\".",
+			                         "Supported keys: \"fit_method\", \"reference_levels\", \"contrasts\", \"rho\", "
+			                         "\"ar_start\", \"series\", \"time\", \"prior\".",
 			                         key.data()),
 			          0);
 		}
@@ -377,12 +413,14 @@ void register_fit(Runtime &rt)
 	rt.add_function("fit",
 	                [](Isolate &iso, const String &formula, DataTable &data,
 	                   const Table &options) -> Handle<stats::Model> {
-		                std::map<String, String> refs;
-		                auto opts = parse_fit_options(iso, options, &refs);
+		                stats::FactorCoding coding;
+		                Handle<stats::PriorSpec> prior;
+		                auto opts = parse_fit_options(iso, options, &coding, &prior);
 		                try
 		                {
-			                auto model =
-			                    stats::fit(data, stats::Formula::parse(formula), "gaussian", opts, refs);
+			                const auto f = stats::Formula::parse(formula);
+			                auto model = prior ? stats::fit(data, f, "gaussian", *prior, coding)
+			                                   : stats::fit(data, f, "gaussian", opts, coding);
 			                model.compute_pseudo_r2();
 			                return Handle<stats::Model>::make(std::move(model));
 		                }
@@ -396,12 +434,14 @@ void register_fit(Runtime &rt)
 	rt.add_function("fit",
 	                [](Isolate &iso, const String &formula, DataTable &data, const String &family,
 	                   const Table &options) -> Handle<stats::Model> {
-		                std::map<String, String> refs;
-		                auto opts = parse_fit_options(iso, options, &refs);
+		                stats::FactorCoding coding;
+		                Handle<stats::PriorSpec> prior;
+		                auto opts = parse_fit_options(iso, options, &coding, &prior);
 		                try
 		                {
-			                auto model =
-			                    stats::fit(data, stats::Formula::parse(formula), family, opts, refs);
+			                const auto f = stats::Formula::parse(formula);
+			                auto model = prior ? stats::fit(data, f, family, *prior, coding)
+			                                   : stats::fit(data, f, family, opts, coding);
 			                model.compute_pseudo_r2();
 			                return Handle<stats::Model>::make(std::move(model));
 		                }
@@ -452,6 +492,10 @@ void register_fit(Runtime &rt)
 
 	rt.add_function("summarize",
 	                [](Isolate &iso, const stats::Model &m) { print_model_summary(iso, m); });
+
+	// sum_contrast_note(model) -> String: the text below the fixed effects of
+	// the summary that describes the sum contrasts (empty without any).
+	rt.add_function("sum_contrast_note", [](const stats::Model &m) -> String { return stats::sum_contrast_note(m); });
 
 	rt.add_function("compare", [](Isolate &iso, const stats::Model &m1, const stats::Model &m2) {
 		try

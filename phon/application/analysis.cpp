@@ -78,12 +78,12 @@ int Analysis::fit(const String &formula_str, const String &family, stats::Fittin
 	stats::Model model;
 	if (priors) {
 		model = stats::fit(*m_source, formula, family, *priors,
-		                    m_reference_levels, std::move(progress), max_iter);
+		                    m_coding, std::move(progress), max_iter);
 	} else if (opts) {
 		model = stats::fit(*m_source, formula, family, *opts,
-		                    m_reference_levels, std::move(progress), max_iter);
+		                    m_coding, std::move(progress), max_iter);
 	} else {
-		model = stats::fit(*m_source, formula, family, m_reference_levels, std::move(progress), max_iter);
+		model = stats::fit(*m_source, formula, family, m_coding, std::move(progress), max_iter);
 	}
 	model.formula = formula.to_string();
 	model.compute_pseudo_r2();
@@ -135,7 +135,7 @@ void Analysis::refit(int index, stats::FittingCallback progress, int max_iter)
 	stats::Model model;
 	if (bayesian) {
 		model = stats::fit(*m_source, formula, family, existing.priors,
-		                    m_reference_levels, std::move(progress), max_iter);
+		                    m_coding, std::move(progress), max_iter);
 	} else if (existing.method == stats::Method::REML || existing.has_ar() || existing.has_smooth_terms()
 	           || (existing.has_random_effects() && existing.is_gaussian())) {
 		// A Gaussian mixed model fitted by ML is refitted by ML: the default
@@ -152,9 +152,9 @@ void Analysis::refit(int index, stats::FittingCallback progress, int max_iter)
 			              : (existing.smoothing_by_ml() ? stats::Method::ML : stats::Method::REML);
 		opts.ar = existing.ar;
 		model = stats::fit(*m_source, formula, family, opts,
-		                    m_reference_levels, std::move(progress), max_iter);
+		                    m_coding, std::move(progress), max_iter);
 	} else {
-		model = stats::fit(*m_source, formula, family, m_reference_levels, std::move(progress), max_iter);
+		model = stats::fit(*m_source, formula, family, m_coding, std::move(progress), max_iter);
 	}
 	model.formula = formula.to_string();
 	model.compute_pseudo_r2();
@@ -200,22 +200,22 @@ bool Analysis::content_modified() const
 
 
 // =====================================================================
-// Reference levels
+// Reference levels and contrasts
 // =====================================================================
 
 void Analysis::set_reference_level(const String &variable, const String &level)
 {
-	m_reference_levels[variable] = level;
+	m_coding.reference_levels[variable] = level;
 	m_modified = true;
 	m_content_modified = true;
 }
 
 void Analysis::clear_reference_level(const String &variable)
 {
-	auto it = m_reference_levels.find(variable);
-	if (it != m_reference_levels.end())
+	auto it = m_coding.reference_levels.find(variable);
+	if (it != m_coding.reference_levels.end())
 	{
-		m_reference_levels.erase(it);
+		m_coding.reference_levels.erase(it);
 		m_modified = true;
 		m_content_modified = true;
 	}
@@ -223,8 +223,17 @@ void Analysis::clear_reference_level(const String &variable)
 
 String Analysis::reference_level(const String &variable) const
 {
-	auto it = m_reference_levels.find(variable);
-	return (it != m_reference_levels.end()) ? it->second : String();
+	auto it = m_coding.reference_levels.find(variable);
+	return (it != m_coding.reference_levels.end()) ? it->second : String();
+}
+
+void Analysis::set_sum_contrasts(const String &variable, bool sum)
+{
+	if (sum == sum_contrasts(variable)) return;
+	if (sum) m_coding.sum_contrasts[variable] = true;
+	else m_coding.sum_contrasts.erase(variable);
+	m_modified = true;
+	m_content_modified = true;
 }
 
 
@@ -960,14 +969,27 @@ void Analysis::write()
 	}
 
 	// Reference levels
-	if (!m_reference_levels.empty())
+	if (!m_coding.reference_levels.empty())
 	{
 		auto rl_node = root.append_child("ReferenceLevels");
-		for (auto &kv : m_reference_levels)
+		for (auto &kv : m_coding.reference_levels)
 		{
 			auto entry = rl_node.append_child("Ref");
 			entry.append_attribute("variable").set_value(kv.first.data());
 			entry.append_attribute("level").set_value(kv.second.data());
+		}
+	}
+
+	// Factors with sum contrasts (treatment contrasts are not written)
+	if (!m_coding.sum_contrasts.empty())
+	{
+		auto contrasts_node = root.append_child("Contrasts");
+		for (auto &kv : m_coding.sum_contrasts)
+		{
+			if (!kv.second) continue;
+			auto entry = contrasts_node.append_child("Factor");
+			entry.append_attribute("variable").set_value(kv.first.data());
+			entry.append_attribute("coding").set_value("sum");
 		}
 	}
 
@@ -1309,6 +1331,7 @@ void Analysis::write()
 				if (!vi.numeric && !vi.levels.empty()) {
 					add_string_list(vn, "Levels", vi.levels);
 				}
+				if (vi.sum_contrasts) add_data_node(vn, "Contrasts", "sum");   // treatment contrasts otherwise
 			}
 		};
 		write_variables("VariableInfo", m.variable_info);
@@ -1519,7 +1542,7 @@ void Analysis::load()
 	}
 
 	m_models.clear();
-	m_reference_levels.clear();
+	m_coding = {};
 
 	for (auto node = root.first_child(); node; node = node.next_sibling())
 	{
@@ -1536,8 +1559,17 @@ void Analysis::load()
 				auto var_attr = entry.attribute("variable");
 				auto lvl_attr = entry.attribute("level");
 				if (var_attr && lvl_attr) {
-					m_reference_levels[String(var_attr.as_string())] = String(lvl_attr.as_string());
+					m_coding.reference_levels[String(var_attr.as_string())] = String(lvl_attr.as_string());
 				}
+			}
+		}
+		else if (node.name() == str("Contrasts"))
+		{
+			for (auto entry = node.first_child(); entry; entry = entry.next_sibling())
+			{
+				if (entry.name() != str("Factor")) continue;
+				if (str(entry.attribute("coding").as_string()) == str("sum"))
+					m_coding.sum_contrasts[String(entry.attribute("variable").as_string())] = true;
 			}
 		}
 		else if (node.name() == str("Models"))
@@ -2015,6 +2047,7 @@ void Analysis::load()
 								if (vfn == "Name")         vi.name = vft;
 								else if (vfn == "Numeric")  vi.numeric = (str(vft) == str("true"));
 								else if (vfn == "Levels")   vi.levels = read_string_list(vf);
+								else if (vfn == "Contrasts") vi.sum_contrasts = (str(vft) == str("sum"));
 								else if (vfn == "Unit")     vi.unit.unit = vft;
 								else if (vfn == "Mean")
 								{
@@ -2365,6 +2398,9 @@ void Analysis::load()
 				// build_re_design_info expects.
 				const std::vector<intptr_t> &rows = m.source_rows;
 
+				// The coding of the fit, which the analysis may have changed since.
+				const auto coding = stats::fitted_coding(m, m_coding);
+
 				for (intptr_t rt_idx = 0; rt_idx < formula.random.size(); rt_idx++)
 				{
 					const auto &rt = formula.random[rt_idx];
@@ -2377,7 +2413,7 @@ void Analysis::load()
 						if (re.group_name != rt.group) continue;
 						if (!re.indices.empty() && !re.Z_design.empty()) break;
 
-						auto gi = stats::build_re_design_info(*m_source, rt, rows, m_reference_levels);
+						auto gi = stats::build_re_design_info(*m_source, rt, rows, coding);
 						re.indices = std::move(gi.indices);
 						re.Z_design = std::move(gi.Z_design);
 						re.nterms = gi.nterms;

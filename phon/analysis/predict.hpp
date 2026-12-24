@@ -194,6 +194,16 @@ String smooth_term_label(const Model::SmoothResult &sm);
 // complete smooth is itself a by-factor smooth); empty if the model has none.
 String difference_smooth_note(const Model &model);
 
+// The line that summaries print under the table of coefficients of a model
+// with sum contrasts, one sentence per factor that has such columns in the
+// fixed effects or in a random slope: "Sum contrasts: vowel[l-mean] is the
+// deviation of level l ...". Empty for a model without sum contrasts.
+String sum_contrast_note(const Model &model);
+
+// The factors that are coded by sum contrasts in at least one term of the fixed
+// effects or of the random slopes, with their implied level (the reference).
+std::vector<std::pair<String, String>> sum_coded_factors(const Model &model);
+
 // Predict at training rows, from model.X, model.offset and model.vcov, and
 // for conditional prediction the per-row levels and random-effects design
 // of every grouping factor. All of them are saved in .phon-analysis files
@@ -213,8 +223,8 @@ PredictResult predict_at(const Model &model, const DataTable &newdata,
 // The columns of the parametric part of a fitted model's design matrix, in
 // the order of the fit (fitting.cpp, build_design_matrix): the intercept,
 // then each fixed term as written, a factor coded by one indicator column
-// per level or by treatment contrasts as R's margin rule decides
-// (full_dummy_coding), an interaction as the products of the columns of its
+// per level or by contrasts as R's margin rule decides (full_dummy_coding;
+// treatment or sum contrasts, as VariableInfo::sum_contrasts tells), an interaction as the products of the columns of its
 // variables, the last variable varying fastest. The layout is rebuilt from
 // the formula and the levels stored in the model (model.formula, which
 // Formula::to_string writes so that parsing it gives back the terms of the
@@ -269,6 +279,8 @@ public:
 	// True if some term contains both variables (or the single variable a
 	// with b == a).
 	bool interacts(intptr_t a, intptr_t b) const;
+	// True if the factor v is coded by k - 1 contrasts in some term.
+	bool has_contrasts(intptr_t v) const;
 
 	// The row at the given values (one per variable, in the order of
 	// info()). With deriv >= 0 (the index of a numeric variable), the

@@ -42,4 +42,19 @@ assert(contains(error_of(function() fit("y ~ g", ds, prior = Prior(), fit_method
 assert(contains(error_of(function() fit("y ~ g", ds, max_iter = 0) end), "max_iter"), "T3: max_iter must be positive")
 assert(contains(error_of(function() fit("y ~ g", ds, prior = 3) end), "must be a Prior"), "T3: prior must be a Prior")
 
+# T4: sum contrasts, for every factor or by name, with a prior and with a reference level.
+var m5 = fit("y ~ g", ds, contrasts = "sum")
+var m6 = fit("y ~ g", ds)
+assert(m5.coef_names[2] == "g[b-mean]", "T4: name of the coefficient, got " & m5.coef_names[2])
+assert(abs(get_coef(m5)[2] - get_coef(m6)[2] / 2) < 1e-10, "T4: half the difference between two levels")
+assert(abs(get_coef(m5)[1] - get_coef(m6)[1] - get_coef(m6)[2] / 2) < 1e-10, "T4: the intercept is the mean of the two levels")
+var m7 = fit("y ~ g", ds, "gaussian", contrasts = { "g": "sum" }, reference_levels = {"g": "b"})
+assert(m7.coef_names[2] == "g[a-mean]", "T4: reference level b, got " & m7.coef_names[2])
+var m8 = fit("y ~ g", ds, prior = Prior(), contrasts = "sum")
+assert(m8.estimation == m1.estimation and m8.coef_names[2] == "g[b-mean]", "T4: a Bayesian fit")
+var m9 = fit("y ~ g", ds, contrasts = "treatment")
+assert(m9.coef_names[2] == "g[b]", "T4: treatment contrasts")
+assert(contains(error_of(function() fit("y ~ g", ds, contrasts = "helmert") end), "\"treatment\" or \"sum\""), "T4: unknown contrasts")
+assert(contains(error_of(function() fit("y ~ g", ds, contrasts = { "h": "sum" }) end), "'h' is not a variable of the formula"), "T4: unknown factor")
+
 print("fit options: all tests passed")

@@ -122,6 +122,10 @@ i.e. −1.39. In a binomial GAM, the prior of the smooths is always :math:`\math
 In a Student *t* model, the residual parameter is the scale :math:`\sigma`, which is smaller than the standard deviation of the
 residuals.
 
+The prior of the differences between levels applies to the coefficients of the model. With :ref:`sum contrasts <stat-coding-of-factors>`, it
+therefore concerns the deviations from the mean of the levels, with the same standard deviation, so that the results are very
+close to those of the model with treatment contrasts, but not identical.
+
 The default priors of a random term with numeric slopes apply to the effects at the mean of the predictors. If you set the priors of the
 random effects yourself, they apply to the effects at zero. For a predictor whose values are far from zero, such as a year of birth, the
 intercept of a speaker is then the value in the year 0: its standard deviation is usually very large, and it is almost perfectly

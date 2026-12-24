@@ -86,7 +86,9 @@ Equivalence of the models
 
 When two programs disagree, the cause is often a difference in the data or in the specification of the model. The script therefore
 makes sure that the observations, the reference levels, the coding of the factors, the estimation method (ML or REML) and the bases of
-the smooths are the same as in Phonometrica.
+the smooths are the same as in Phonometrica. For a factor with :ref:`sum contrasts <stat-coding-of-factors>`, it writes the contrast matrix
+explicitly, because the level whose coefficient is implied is the last one in R (``contr.sum``) and the reference level in
+Phonometrica.
 
 Keep in mind that the models are fitted to the whole table, even if a filter is applied in its view. To analyze a part of
 the data, create a new dataset with **Subset**.

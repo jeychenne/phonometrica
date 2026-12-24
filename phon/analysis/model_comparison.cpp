@@ -400,6 +400,17 @@ static Eigen::MatrixXd full_design(const Model &m)
 	return X;
 }
 
+// Whether the factors of the fixed parts of two models with the same terms have
+// the same contrasts (treatment or sum). The choice of the reference level is
+// not concerned: it changes no determinant, hence no REML criterion.
+static bool same_contrasts(const Model &a, const Model &b)
+{
+	for (auto &va : a.variable_info)
+		for (auto &vb : b.variable_info)
+			if (va.name == vb.name && va.numeric == vb.numeric && va.sum_contrasts != vb.sum_contrasts) return false;
+	return true;
+}
+
 static bool same_offset(const Model &a, const Model &b, const Formula &fa, const Formula &fb)
 {
 	if (a.offset.empty() && b.offset.empty()) return fa.offset == fb.offset;
@@ -666,7 +677,7 @@ AnovaResult anova_compare(const std::vector<const Model *> &models,
 			if (restricted(i)) n_reml++;
 			else n_ml++;
 		}
-		bool refit = n_ml > 0 && n_reml > 0;
+		bool refit = n_ml > 0 && n_reml > 0, coded_differently = false;
 		if (n_reml > 0 && !refit)
 		{
 			// All-REML set: are the fixed effects identical across models?
@@ -677,7 +688,10 @@ AnovaResult anova_compare(const std::vector<const Model *> &models,
 				                  && (first_formula.fixed.size() == fi.fixed.size())
 				                  && fixed_terms_subset(first_formula.fixed, fi.fixed)
 				                  && fixed_terms_subset(fi.fixed, first_formula.fixed);
-				if (!same_fixed) refit = true;
+				// The same terms with other contrasts: the design is X T, and the REML
+				// criterion changes by the constant log |det T|.
+				if (same_fixed && !same_contrasts(*models[0], *models[i])) coded_differently = true;
+				if (!same_fixed || coded_differently) refit = true;
 			}
 		}
 		if (refit)
@@ -690,10 +704,11 @@ AnovaResult anova_compare(const std::vector<const Model *> &models,
 				if (!can_refit_ml(m))
 				{
 					throw error("Model % was fitted by restricted maximum likelihood (REML), and REML criteria cannot "
-					            "be compared between models whose fixed effects differ, nor with maximum-likelihood "
+					            "be compared between models whose %, nor with maximum-likelihood "
 					            "fits. It cannot be refitted by ML here because its data are not stored with it (a "
 					            "model loaded from a saved analysis): refit it with fit_method = \"ML\" (in the "
-					            "analysis view: Maximum likelihood) and compare again.", lbl[i]);
+					            "analysis view: Maximum likelihood) and compare again.", lbl[i],
+					            coded_differently ? "factors are coded by different contrasts" : "fixed effects differ");
 				}
 				refits.push_back(refit_ml(m));
 				use[i] = &refits.back();
@@ -704,8 +719,9 @@ AnovaResult anova_compare(const std::vector<const Model *> &models,
 			result.notes.push_back(String(("Model" + std::string(several ? "s " : " ") + which + (several ? " were" : " was")
 				+ " fitted by restricted maximum likelihood (REML) and " + (several ? "were" : "was")
 				+ " refitted by maximum likelihood (ML) for this comparison, as lme4's anova() does: REML criteria "
-				  "are not comparable between models whose fixed effects differ, nor with ML log-likelihoods. The "
-				  "table shows the ML fits; the models themselves are unchanged.").c_str()));
+				+ (coded_differently ? "are not comparable between models whose factors are coded by different contrasts"
+				                     : "are not comparable between models whose fixed effects differ")
+				+ ", nor with ML log-likelihoods. The table shows the ML fits; the models themselves are unchanged.").c_str()));
 		}
 		else if (n_reml > 0)
 		{

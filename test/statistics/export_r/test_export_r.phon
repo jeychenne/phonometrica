@@ -35,7 +35,10 @@
 #     estimated), and rows re-sorted by a time column.
 #
 #   - formulas without an intercept or without their lower-order terms
-#     (factors coded by R's margin rule, audit finding A2-F1).
+#     (factors coded by R's margin rule, audit finding A2-F1);
+#   - sum contrasts (sum_*, bayes_sum_*): the contrast matrices written in
+#     fit.R and fit_bayes.R, for factors of the fixed effects, of random
+#     slopes and of the parametric part of a GAM.
 #
 #   - Bayesian models (Stan: fit_bayes.R, stan/m<k>/, bayesian_estimates.csv):
 #     Gaussian fixed-effects fits with the default priors (a factor and a
@@ -311,6 +314,32 @@ export_case("slope_per_level", fit("Reaction ~ 'study phase' + 'study phase':Day
 export_case("slope_by_level_only", fit("Reaction ~ Days:'study phase'", sl), sl, {})
 export_case("binomial_no_intercept", fit("realized ~ 0 + position + style", schwa, "binomial"), schwa, {})
 export_case("poisson_nested", fit("count ~ task + task:age", disfl, "poisson"), disfl, {})
+
+# ── Sum contrasts (the option contrasts of fit()) ────────────────────
+# fit.R sets the contrast matrix of each factor concerned, the reference
+# level (coded -1) included, and nothing for the other factors.
+var sumc = load(data_path("sum_contrasts.csv"))
+var both = {"contrasts": "sum", "fit_method": "ML"}
+export_case("sum_lm", fit("y ~ vowel * context + x", sumc, both), sumc, {})
+expect_in_file("sum_lm", "fit.R", "contrasts(d1[[\"vowel\"]]) <- ")
+expect_in_file("sum_lm", "fit.R", "contrasts(d1[[\"context\"]]) <- ")
+expect_in_file("sum_lm", "fit.R", "c(\"[i-mean]\", \"[u-mean]\")")
+export_case("sum_one_factor", fit("y ~ vowel * context", sumc, {"contrasts": {"vowel": "sum"}, "reference_levels": {"vowel": "u"}}), sumc, {"reference_levels": {"vowel": "u"}})
+expect_in_file("sum_one_factor", "fit.R", "contrasts(d1[[\"vowel\"]]) <- ")
+expect_not_in_file("sum_one_factor", "fit.R", "contrasts(d1[[\"context\"]]) <- ")
+expect_not_in_file("gaussian_lm", "fit.R", "]]) <- matrix(rbind(-1")
+export_case("sum_margin", fit("y ~ context + vowel:context", sumc, both), sumc, {})
+export_case("sum_no_intercept", fit("y ~ 0 + vowel + context", sumc, both), sumc, {})
+export_case("sum_binomial", fit("z ~ vowel * context + (1 | speaker)", sumc, "binomial", {"contrasts": "sum"}), sumc, {})
+export_case("sum_slopes", fit("y ~ vowel * context + (1 + vowel | speaker)", sumc, both), sumc, {})
+export_case("sum_slopes_reml", fit("y ~ vowel * context + (1 + vowel | speaker)", sumc, {"contrasts": "sum"}), sumc, {})
+# A factor of a random slope that is not in the fixed effects.
+export_case("sum_slope_only", fit("Reaction ~ 'days since start' + (1 + 'study phase' | Subject)", sl, "gaussian", {"contrasts": {"study phase": "sum"}, "reference_levels": refs_sl, "fit_method": "ML"}), sl, {"reference_levels": refs_sl})
+expect_in_file("sum_slope_only", "fit.R", "contrasts(d1[[\"study phase\"]]) <- ")
+export_case("sum_gam", fit("y ~ vowel * context + s(x, by=vowel, k=6)", sumc, {"contrasts": "sum", "fit_method": "REML"}), sumc, {})
+export_case("sum_gam_difference", fit("y ~ vowel + context + s(x, k=6) + s(x, by=vowel, k=6) + s(speaker, bs=re)", sumc, {"contrasts": "sum", "fit_method": "REML"}), sumc, {})
+# Names that are not syntactic in R.
+export_case("sum_odd_names", fit("'F1 (Hz)' ~ 'voyelle prononcée' * gender + (1 | speaker)", odd, "gaussian", {"reference_levels": refs_odd, "contrasts": "sum", "fit_method": "ML"}), odd, {"reference_levels": refs_odd})
 
 # ── GAMs (mgcv::gam) ─────────────────────────────────────────────────
 # Datasets and models from test/statistics/frequentist/test_gam.phon.
@@ -649,6 +678,13 @@ var ref_beta = load(data_path("beta_accuracy.csv"))
 export_bayes("bayes_ref_beta", fit("accuracy ~ difficulty * domain", ref_beta, "beta", Prior()), ref_beta)
 var ref_stu = load(data_path("monophtongues.csv"))
 export_bayes("bayes_ref_student", fit("E1 ~ Voyelle * Condition + Sexe + Age", ref_stu, "student", Prior()), ref_stu)
+
+# ── Bayesian models with sum contrasts ───────────────────────────────
+export_bayes("bayes_sum_lm", fit("y ~ vowel * context", sumc, {"contrasts": "sum", "prior": Prior()}), sumc)
+expect_in_file("bayes_sum_lm", "fit_bayes.R", "contrasts(d1[[\"vowel\"]]) <- ")
+expect_in_file("bayes_sum_lm", "bayesian_estimates.csv", "\"vowel[i-mean]:context[labial-mean]\"")
+export_bayes("bayes_sum_slopes", fit("y ~ vowel * context + (1 + vowel | speaker)", sumc, {"contrasts": "sum", "prior": Prior()}), sumc)
+expect_in_file("bayes_sum_slopes", "bayesian_estimates.csv", "\"sd(vowel[i-mean]|speaker)\"")
 
 # ── Bayesian models with random terms of one column (Stan, step 3) ───
 # A random intercept in each of the six families, on small simulated datasets

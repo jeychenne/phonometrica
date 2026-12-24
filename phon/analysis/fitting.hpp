@@ -41,6 +41,10 @@
 
 namespace phonometrica::stats {
 
+// In the functions below, `coding` gives the reference levels and the contrasts
+// of the factors (FactorCoding in formula.hpp); a table of reference levels
+// converts to it.
+
 // Progress callback for model fitting: receives (current_step, max_steps).
 using FittingCallback = std::function<void(int, int)>;
 
@@ -48,7 +52,7 @@ using FittingCallback = std::function<void(int, int)>;
 //!
 //! \param progress  optional callback for reporting fitting progress
 Model fit(const DataTable &data, const Formula &formula, const String &family = "gaussian",
-          const std::map<String, String> &reference_levels = {},
+          const FactorCoding &coding = {},
           FittingCallback progress = nullptr,
           int max_iter = 200);
 
@@ -60,7 +64,7 @@ Model fit(const DataTable &data, const Formula &formula, const String &family = 
 //! \param progress  optional callback for reporting fitting progress
 Model fit(const DataTable &data, const Formula &formula, const String &family,
           const FitOptions &opts,
-          const std::map<String, String> &reference_levels = {},
+          const FactorCoding &coding = {},
           FittingCallback progress = nullptr,
           int max_iter = 200);
 
@@ -72,7 +76,7 @@ Model fit(const DataTable &data, const Formula &formula, const String &family,
 //! \param progress  optional callback for reporting fitting progress
 Model fit(const DataTable &data, const Formula &formula, const String &family,
           const PriorSpec &priors,
-          const std::map<String, String> &reference_levels = {},
+          const FactorCoding &coding = {},
           FittingCallback progress = nullptr,
           int max_iter = 200);
 
@@ -111,7 +115,12 @@ private:
 //! unavailable" reporting.
 GroupingInfo build_re_design_info(const DataTable &data, const RandomTerm &rt,
                                    const std::vector<intptr_t> &rows,
-                                   const std::map<String, String> &reference_levels);
+                                   const FactorCoding &coding);
+
+//! The coding of the factors of a fitted model, from the levels and contrasts
+//! stored with it (variable_info, random_variable_info). `fallback` is used
+//! for the variables that the model has no record of.
+FactorCoding fitted_coding(const Model &model, FactorCoding fallback = {});
 
 } // namespace phonometrica::stats
 

@@ -240,6 +240,11 @@ import test_gam_ml
 # the external review of the manual, 2026-12-20).
 import test_random_terms
 
+# Sum contrasts (deviation coding) of factors, the option contrasts of
+# fit(), against lm, glm, lmer, glmer and emmeans with the same contrast
+# matrices, and against the same models with treatment contrasts.
+import test_sum_contrasts
+
 # Real-corpus Student-t (monophtongues.csv). Last because it is the
 # slowest of the frequentist families: five models, two of them with
 # random slopes, each with a multistart over nu.

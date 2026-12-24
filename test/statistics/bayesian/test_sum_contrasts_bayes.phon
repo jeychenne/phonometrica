@@ -1,0 +1,72 @@
+# =====================================================================
+# test_sum_contrasts_bayes.phon — Bayesian fits with sum contrasts (the
+# option contrasts of fit()) against the same models with treatment
+# contrasts (data test/data/sum_contrasts.csv, from
+# ../frequentist/gen_reference_sum_contrasts.R).
+#
+# The marginal means, their standard deviations, the contrasts and the
+# predictions agree within a few hundredths of a posterior standard
+# deviation, not to rounding: the default priors of the slopes have the
+# same scale under both codings, but apply to the deviations from the
+# mean under sum contrasts, and to the differences from the reference
+# level under treatment contrasts. With random slopes of the factor, the
+# priors of their standard deviations and correlations also apply to other
+# quantities (the deviations of the speakers), which changes the SDs of the
+# contrasts by a few percent in this small dataset: the two exports of
+# ../export_r (bayes_sum_*) compare such a model with Stan.
+# =====================================================================
+
+import stat_assert
+
+var data = load(resolve_data_path("sum_contrasts.csv"))
+
+# Estimates in units of the posterior SD, SDs in relative value.
+function check_tables(tag as String, a as Object, b as Object, sd_name as String, tol as Number)
+    var ea = get_column(a, "Estimate")
+    var eb = get_column(b, "Estimate")
+    var sa = get_column(a, sd_name)
+    var sb = get_column(b, sd_name)
+    check_int(tag & ": rows", len(ea), len(eb))
+    for k = 1 to len(eb) do
+        check(tag & " " & k & " (in SD)", 1.0 + (ea[k] - eb[k]) / sb[k], 1.0, tol, 0.0)
+        check(tag & " SD ratio " & k, sa[k] / sb[k], 1.0, tol, 0.0)
+    end
+end
+
+function check_codings(formula as String, family as String, tol as Number, tol_contrasts as Number)
+    try
+        var a = fit(formula, data, family, {"contrasts": "sum", "prior": Prior()})
+        var b = fit(formula, data, family, Prior())
+        check_text(formula, a.coef_names[2], "vowel[i-mean]")
+        for f in ["vowel", "context"] do
+            check_tables(formula & ": means of " & f, emmeans(a, f), emmeans(b, f), "SE", tol)
+            check_tables(formula & ": contrasts of " & f, pairwise(a, f, "none"), pairwise(b, f, "none"), "SE", tol_contrasts)
+        end
+        # The deviation of a level is its mean minus the mean of the three means.
+        var e = get_column(emmeans(a, "vowel"), "Estimate")
+        check(formula & ": deviation of i", get_coef(a)[2], e[2] - (e[1] + e[2] + e[3]) / 3, 1e-6, 0.0)
+        var fa = a.fitted
+        var fb = b.fitted
+        for k = 1 to 20 do
+            check(formula & ": fitted value " & k, fa[k], fb[k], tol * 0.5, 0.0)
+        end
+    catch e
+        record_fail(formula & ": " & e.message)
+    end
+end
+
+function check_text(tag as String, text as String, wanted as String)
+    if contains(text, wanted) then
+        record_pass()
+    else
+        record_fail(tag & ": '" & text & "' does not contain '" & wanted & "'")
+    end
+end
+
+start_section("BAYESIAN SUM CONTRASTS")
+
+check_codings("y ~ vowel * context", "gaussian", 0.05, 0.05)
+check_codings("z ~ vowel * context", "binomial", 0.05, 0.05)
+check_codings("y ~ vowel * context + (1 + vowel | speaker)", "gaussian", 0.05, 0.10)
+
+end_section()

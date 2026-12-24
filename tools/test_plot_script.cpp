@@ -933,6 +933,24 @@ int main(int argc, char **argv)
 		ppc.kind = ModelPlotSpec::Kind::PPC;
 		check(!view.setModelPlotSpec(0, ppc).isEmpty(), "a posterior predictive check of a frequentist model is refused");
 	}
+	// Sum contrasts and reference levels: the copied script fits the same model, Bayesian or not.
+	for (bool bayesian : { false, true })
+	{
+		auto analysis = Handle<Analysis>::make(nullptr, vowels);
+		analysis->set_sum_contrasts("vowel", true);
+		analysis->set_reference_level("vowel", "u");
+		stats::PriorSpec priors;
+		analysis->fit("f1 ~ vowel * gender", "gaussian", nullptr, bayesian ? &priors : nullptr);
+		AnalysisView view(analysis);
+		ModelPlotSpec e;
+		e.term = "vowel";
+		const std::string what = bayesian ? "sum contrasts, Bayesian" : "sum contrasts";
+		check(view.setModelPlotSpec(0, e).isEmpty(), what + ": the tab draws the effects");
+		QString script = view.plotScript(AnalysisView::Page::Effects);
+		check(script.contains(QStringLiteral("contrasts = { \"vowel\": \"sum\" }")), what + ": the script has the contrasts");
+		bool ran = run(rt, script);
+		check(ran && same(view.modelPlotSummary(e.kind), g_viewed.summary), what + ": the copied script draws the tab's plot");
+	}
 	{
 		auto analysis = Handle<Analysis>::make(nullptr, gam);
 		analysis->fit("y_gauss ~ vowel + s(duration, by=vowel)");

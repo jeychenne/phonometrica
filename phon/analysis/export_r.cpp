@@ -26,7 +26,8 @@
  *   column names    check.names = FALSE, and non-syntactic names are written in backticks.                            *
  *   factor levels   every categorical variable gets factor(..., levels = ...) with Phonometrica's order, which puts    *
  *                   a user-set reference level first.                                                                 *
- *   contrasts       options(contrasts = ...) is reset, in case the user's .Rprofile changed it.                       *
+ *   contrasts       options(contrasts = ...) is reset, in case the user's .Rprofile changed it; a factor with sum     *
+ *                   contrasts gets its contrast matrix.                                                               *
  *   coding          Phonometrica codes factors by R's own margin rule (full_dummy_coding, formula.hpp), so a formula  *
  *                   without an intercept or without its lower-order terms has the same columns in both programs;    *
  *                   compute_names derives the expected names with the same rule.                                      *
@@ -311,10 +312,19 @@ void describe(VarDesc &v, const DataTable &data, const std::vector<intptr_t> &ro
 // Design-term enumeration (the source of both naming schemes)
 // ─────────────────────────────────────────────────────────────────────
 
+// The name of the column of a level in R's matrix of sum contrasts. R appends it
+// to the name of the factor, which gives Phonometrica's name of the coefficient.
+std::string sum_contrast_column(const std::string &level)
+{
+	return "[" + level + "-mean]";
+}
+
 // Columns of one term, in the engine's order (build_interaction: the first
 // component varies slowest). `full_rank` mirrors expand_variable's flag.
 // The columns of one term; full[i] says whether factor i is coded by one
-// indicator per level (true) or by treatment contrasts.
+// indicator per level (true) or by contrasts. A sum contrast has the same name
+// in R, whose contrast matrix has the columns "[i-mean]", ... (see
+// make_rows_block).
 std::vector<NamedColumn> term_columns(const std::vector<const VarDesc *> &vars, const std::vector<bool> &full)
 {
 	std::vector<NamedColumn> result{{"", ""}};
@@ -329,9 +339,12 @@ std::vector<NamedColumn> term_columns(const std::vector<const VarDesc *> &vars, 
 		}
 		else
 		{
+			const bool sum = v->sum_contrasts && !full[i];
 			for (size_t k = full[i] ? 0 : 1; k < v->levels.size(); k++)
-				one.push_back({v->name + "[" + v->levels[k] + "]", v->rname + v->levels[k], {},
-				               {v->name + "[" + v->levels[k] + "]"}});
+			{
+				const std::string phon = str(factor_column_name(String(v->name.c_str()), String(v->levels[k].c_str()), sum));
+				one.push_back({phon, v->rname + (sum ? sum_contrast_column(v->levels[k]) : v->levels[k]), {}, {phon}});
+			}
 		}
 		std::vector<NamedColumn> crossed;
 		for (auto &l : result)
@@ -636,6 +649,12 @@ Plan make_plan(const Model &model, const DataTable &data, const ExportROptions &
 			}
 		}
 	}
+
+	// The contrasts of the factors, as recorded by the fit.
+	for (auto *infos : {&model.variable_info, &model.random_variable_info})
+		for (auto &vi : *infos)
+			for (auto &v : plan.vars)
+				if (v.name == str(vi.name)) v.sum_contrasts = vi.sum_contrasts && !v.numeric;
 
 	// ── Cross-check the predictors against the model's own metadata ──
 	for (auto &vi : model.variable_info)
@@ -1208,6 +1227,17 @@ std::string make_knots_block(const Export &ex, size_t k, const std::string &df, 
 }
 
 // See export_r_internal.hpp.
+std::string treatment_contrasts_comment(const Export &ex)
+{
+	for (auto &p : ex.plans)
+		for (auto &v : p.vars)
+			if (v.sum_contrasts)
+				return "# Treatment contrasts by default, as in Phonometrica, whatever your .Rprofile says (factors\n"
+				       "# with sum contrasts are given their contrast matrix below).\n";
+	return "# Treatment contrasts, as in Phonometrica, whatever your .Rprofile says.\n";
+}
+
+// See export_r_internal.hpp.
 std::string make_rows_block(const Export &ex, size_t k)
 {
 	const Plan &plan = ex.plans[k];
@@ -1238,6 +1268,26 @@ std::string make_rows_block(const Export &ex, size_t k)
 			out += "# '" + v.name + "' is categorical in this model.\n" +
 			       col_ref(df, v.name) + " <- droplevels(factor(" + col_ref(df, v.name) + ", levels = " +
 			       r_char_vector(c->levels, 0) + "))\n";
+	}
+
+	// Sum contrasts. The matrix is written out, because contr.sum() leaves out the last level, whereas
+	// Phonometrica leaves out the reference level, which comes first.
+	bool sum_comment = false;
+	for (auto &v : plan.vars)
+	{
+		if (!v.sum_contrasts || v.levels.size() < 2) continue;
+		if (!sum_comment)
+		{
+			out += "# Sum contrasts, as in Phonometrica: each column is a level, with -1 for the reference level, so\n";
+			out += "# that a coefficient is the deviation of a level from the unweighted mean of the levels.\n";
+			sum_comment = true;
+		}
+		std::vector<std::string> names;
+		for (size_t j = 1; j < v.levels.size(); j++) names.push_back(sum_contrast_column(v.levels[j]));
+		const std::string n = std::to_string(v.levels.size() - 1);
+		const std::string head = "    dimnames = list(levels(" + col_ref(df, v.name) + "), ";
+		out += "contrasts(" + col_ref(df, v.name) + ") <- matrix(rbind(-1, diag(" + n + ")), ncol = " + n + ",\n" + head +
+		       r_char_vector(names, head.size()) + "))\n";
 	}
 
 	// Aliases for non-syntactic random-slope names.
@@ -1646,7 +1696,7 @@ std::string make_fit_r(const Export &ex, const ExportROptions &opts)
 	out += "# has its own block below, which can be copied and run on its own after the\n";
 	out += "# \"Data\" section. See README.txt for what the comparison means.\n\n";
 
-	out += "# Treatment contrasts, as in Phonometrica, whatever your .Rprofile says.\n";
+	out += treatment_contrasts_comment(ex);
 	out += "options(contrasts = c(\"contr.treatment\", \"contr.poly\"))\n";
 	if (ex.any_glmmtmb())
 	{

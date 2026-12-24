@@ -1,0 +1,312 @@
+# =====================================================================
+# test_sum_contrasts.phon — sum contrasts (deviation coding) of factors,
+# the option contrasts of fit() (reference_sum_contrasts.json, from
+# gen_reference_sum_contrasts.R; data test/data/sum_contrasts.csv).
+#
+#   * Coefficients, standard errors, log-likelihoods, fitted values and
+#     marginal means against lm, glm, lmer and glmer with the same
+#     contrast matrices.
+#   * The same model with treatment contrasts: log-likelihood, fitted
+#     values, marginal means, contrasts and slopes are identical.
+#   * Factors with one column per level are not affected by the option.
+#   * Models with smooth terms, comparison of models, summary and errors.
+# =====================================================================
+
+import stat_assert
+
+var REF = load_reference(resolve_sibling("reference_sum_contrasts.json"))
+var data = load(resolve_data_path("sum_contrasts.csv"))
+
+function check_lists(tag as String, actual as Object, expected as Object, rtol as Number)
+    if len(actual) != len(expected) then
+        record_fail(tag & ": " & len(actual) & " values, expected " & len(expected))
+        return null
+    end
+    for k = 1 to len(expected) do
+        check(tag & " " & k, actual[k], expected[k], rtol, 1e-12)
+    end
+end
+
+function check_text(tag as String, text as String, wanted as String)
+    if contains(text, wanted) then
+        record_pass()
+    else
+        record_fail(tag & ": '" & text & "' does not contain '" & wanted & "'")
+    end
+end
+
+# A model against its reference of R: the coefficients are matched by name.
+function check_reference(tag as String, m as Object, r as Object, rtol as Number, rtol_se as Number)
+    check(tag & " loglik", m.loglik, r["loglik"], rtol, 0.0)
+    var names = m.coef_names
+    var beta = get_coef(m)
+    check_int(tag & " number of coefficients", len(names), len(r["names"]))
+    for k = 1 to len(r["names"]) do
+        var found = 0
+        for j = 1 to len(names) do
+            if names[j] == r["names"][k] then
+                found = j
+            end
+        end
+        if found == 0 then
+            record_fail(tag & ": no coefficient '" & r["names"][k] & "'")
+        else
+            check(tag & " " & names[found], beta[found], r["estimate"][k], rtol, 0.0)
+            check(tag & " SE " & names[found], m.se[found], r["se"][k], rtol_se, 0.0)
+        end
+    end
+    var fitted = m.fitted
+    for k = 1 to len(r["fitted"]) do
+        check(tag & " fitted value " & k, fitted[k], r["fitted"][k], rtol, 0.0)
+    end
+    if contains(r, "emm_vowel") then
+        var e = emmeans(m, "vowel")
+        for k = 1 to 3 do
+            for j = 1 to 3 do
+                if get_column(e, "Level")[j] == r["emm_vowel"]["levels"][k] then
+                    check(tag & " mean " & k, get_column(e, "Estimate")[j], r["emm_vowel"]["estimate"][k], rtol, 0.0)
+                    check(tag & " SE of mean " & k, get_column(e, "SE")[j], r["emm_vowel"]["se"][k], rtol_se, 0.0)
+                end
+            end
+        end
+    end
+    if contains(r, "ranef_sd") then
+        var sds = coerce_to_list(r["ranef_sd"])
+        for k = 1 to len(m.ranef_sd) do
+            check(tag & " random SD " & k, m.ranef_sd[k], sds[k], rtol_se, 0.0)
+        end
+    end
+end
+
+# Two codings of the same model.
+function check_same_model(tag as String, a as Object, b as Object, rtol as Number)
+    check(tag & " loglik", a.loglik, b.loglik, rtol, 0.0)
+    check_lists(tag & " fitted values", a.fitted, b.fitted, rtol)
+    var qa = predict(a)
+    var qb = predict(b)
+    check_lists(tag & " predictions", get_column(qa, "Fit"), get_column(qb, "Fit"), rtol)
+    check_lists(tag & " lower bounds", get_column(qa, "CI lower"), get_column(qb, "CI lower"), rtol * 10)
+    for f in ["vowel", "context"] do
+        var ea = emmeans(a, f)
+        var eb = emmeans(b, f)
+        check_lists(tag & " means of " & f, get_column(ea, "Estimate"), get_column(eb, "Estimate"), rtol)
+        check_lists(tag & " SE of means of " & f, get_column(ea, "SE"), get_column(eb, "SE"), rtol * 10)
+        var pa = pairwise(a, f, "none")
+        var pb = pairwise(b, f, "none")
+        check_lists(tag & " contrasts of " & f, get_column(pa, "Estimate"), get_column(pb, "Estimate"), rtol * 10)
+        check_lists(tag & " SE of contrasts of " & f, get_column(pa, "SE"), get_column(pb, "SE"), rtol * 10)
+    end
+end
+
+
+# ── Against R ─────────────────────────────────────────────────────────
+start_section("SUM CONTRASTS: LINEAR MODELS")
+
+try
+    var r = REF["lm_sum"]
+    var m = fit(r["formula"], data, {"contrasts": "sum"})
+    check_reference("lm", m, r, 1e-9, 1e-9)
+    check_same_model("lm", m, fit(r["formula"], data), 1e-10)
+    # The intercept of a model without a covariate is the unweighted mean of the means of the levels.
+    var m1 = fit("y ~ vowel", data, {"contrasts": "sum"})
+    var e = get_column(emmeans(m1, "vowel"), "Estimate")
+    var mean_of_levels = (e[1] + e[2] + e[3]) / 3
+    check("intercept", get_coef(m1)[1], mean_of_levels, 1e-12, 0.0)
+    check("deviation of i", get_coef(m1)[2], e[2] - mean_of_levels, 1e-12, 0.0)
+    check("deviation of a", 0 - get_coef(m1)[2] - get_coef(m1)[3], e[1] - mean_of_levels, 1e-12, 0.0)
+catch e
+    record_fail("lm: " & e.message)
+end
+
+try
+    var r = REF["lm_vowel"]
+    var m = fit(r["formula"], data, {"contrasts": {"vowel": "sum"}})
+    check_reference("lm, vowel only", m, r, 1e-9, 1e-9)
+    var m2 = fit(r["formula"], data, {"contrasts": {"vowel": "sum", "context": "treatment"}})
+    check_lists("treatment stated", get_coef(m2), get_coef(m), 0.0)
+catch e
+    record_fail("lm, vowel only: " & e.message)
+end
+
+try
+    var r = REF["lm_ref"]
+    var m = fit(r["formula"], data, {"contrasts": "sum", "reference_levels": {"vowel": "u"}})
+    check_reference("lm, implied level u", m, r, 1e-9, 1e-9)
+catch e
+    record_fail("lm, implied level u: " & e.message)
+end
+
+# Slopes within the levels of a factor.
+try
+    var a = fit("y ~ vowel * x + context", data, {"contrasts": "sum"})
+    var b = fit("y ~ vowel * x + context", data)
+    check_same_model("slopes", a, b, 1e-10)
+    check_lists("slopes", get_column(emtrends(a, "vowel", "x"), "Estimate"), get_column(emtrends(b, "vowel", "x"), "Estimate"), 1e-9)
+    check_lists("SE of slopes", get_column(emtrends(a, "vowel", "x"), "SE"), get_column(emtrends(b, "vowel", "x"), "SE"), 1e-9)
+catch e
+    record_fail("slopes: " & e.message)
+end
+
+end_section()
+
+
+start_section("SUM CONTRASTS: ONE COLUMN PER LEVEL")
+
+try
+    var r = REF["lm_margin"]
+    var m = fit(r["formula"], data, {"contrasts": "sum"})
+    check_reference("no main effect of vowel", m, r, 1e-9, 1e-9)
+catch e
+    record_fail("no main effect of vowel: " & e.message)
+end
+
+try
+    var a = fit("y ~ 0 + vowel", data, {"contrasts": "sum"})
+    var b = fit("y ~ 0 + vowel", data)
+    check_lists("no intercept", get_coef(a), get_coef(b), 0.0)
+    for k = 1 to 3 do
+        if a.coef_names[k] == b.coef_names[k] then
+            record_pass()
+        else
+            record_fail("no intercept: '" & a.coef_names[k] & "' instead of '" & b.coef_names[k] & "'")
+        end
+    end
+catch e
+    record_fail("no intercept: " & e.message)
+end
+
+end_section()
+
+
+start_section("SUM CONTRASTS: LOGISTIC AND MIXED MODELS")
+
+try
+    var r = REF["glm_sum"]
+    var m = fit(r["formula"], data, "binomial", {"contrasts": "sum"})
+    check_reference("glm", m, r, 1e-7, 1e-6)
+    check_same_model("glm", m, fit(r["formula"], data, "binomial"), 1e-7)
+catch e
+    record_fail("glm: " & e.message)
+end
+
+try
+    var r = REF["lmer_ml"]
+    var m = fit(r["formula"], data, {"contrasts": "sum", "fit_method": "ML"})
+    check_reference("lmer, ML", m, r, 1e-5, 1e-4)
+    check_same_model("lmer, ML", m, fit(r["formula"], data, {"fit_method": "ML"}), 1e-5)
+catch e
+    record_fail("lmer, ML: " & e.message)
+end
+
+# The REML criterion depends on the coding, as in lme4; the estimates do not.
+try
+    var r = REF["lmer_reml"]
+    var m = fit(r["formula"], data, {"contrasts": "sum"})
+    check_reference("lmer, REML", m, r, 1e-5, 1e-4)
+    var b = fit(r["formula"], data)
+    check_lists("lmer, REML: means", get_column(emmeans(m, "vowel"), "Estimate"), get_column(emmeans(b, "vowel"), "Estimate"), 1e-5)
+    check_lists("lmer, REML: df", get_column(emmeans(m, "vowel"), "df"), get_column(emmeans(b, "vowel"), "df"), 1e-3)
+catch e
+    record_fail("lmer, REML: " & e.message)
+end
+
+try
+    var r = REF["glmer_sum"]
+    var m = fit(r["formula"], data, "binomial", {"contrasts": "sum"})
+    check_reference("glmer", m, r, 1e-4, 1e-3)
+    check_same_model("glmer", m, fit(r["formula"], data, "binomial"), 1e-5)
+catch e
+    record_fail("glmer: " & e.message)
+end
+
+end_section()
+
+
+# ── Smooth terms: only the parametric part is coded differently ───────
+start_section("SUM CONTRASTS: MODELS WITH SMOOTH TERMS")
+
+for f in ["y ~ vowel + context + s(x)", "y ~ vowel + context + s(x, by = vowel)", "y ~ vowel + context + s(x) + s(x, by = context)", "y ~ vowel + context + s(x) + s(speaker, bs = re)"] do
+    try
+        var a = fit(f, data, {"contrasts": "sum", "fit_method": "ML"})
+        var b = fit(f, data, {"fit_method": "ML"})
+        check_same_model(f, a, b, 1e-6)
+    catch e
+        record_fail(f & ": " & e.message)
+    end
+end
+
+end_section()
+
+
+start_section("SUM CONTRASTS: COMPARISON, PREDICTIONS, SUMMARY AND ERRORS")
+
+# REML fits are compared through their ML refits, whatever the coding.
+try
+    var a = fit("y ~ vowel + (1 | speaker)", data, {"contrasts": "sum"})
+    var b = fit("y ~ vowel + context + (1 | speaker)", data, {"contrasts": "sum"})
+    var a0 = fit("y ~ vowel + (1 | speaker)", data)
+    var b0 = fit("y ~ vowel + context + (1 | speaker)", data)
+    var reference = compare_table(a0, b0)
+    for t in [compare_table(a, b), compare_table(a0, b)] do
+        check("comparison: chi-square", get_column(t, "Chisq")[2], get_column(reference, "Chisq")[2], 1e-6, 0.0)
+        check("comparison: df", get_column(t, "df")[2], 1.0, 0.0, 0.0)
+        check("comparison: p", get_column(t, "p")[2], get_column(reference, "p")[2], 1e-5, 0.0)
+    end
+    # The same formula with two codings: the REML criteria differ, the refits do not.
+    var t = compare_table(a0, a)
+    check("two codings: logLik", get_column(t, "logLik")[1], get_column(t, "logLik")[2], 1e-9, 0.0)
+    check_text("two codings: note", get_column(t, "Note")[1], "factors are coded by different contrasts")
+catch e
+    record_fail("comparison: " & e.message)
+end
+
+# Predictions for new rows, the implied level included.
+try
+    var a = fit("y ~ vowel * context + x + (1 | speaker)", data, {"contrasts": "sum", "fit_method": "ML"})
+    var b = fit("y ~ vowel * context + x + (1 | speaker)", data, {"fit_method": "ML"})
+    for re in ["none", "all"] do
+        var pa = predict(a, data, {"re_form": re})
+        var pb = predict(b, data, {"re_form": re})
+        check_lists("new data, " & re, get_column(pa, "Fit"), get_column(pb, "Fit"), 1e-6)
+        check_lists("new data, SE, " & re, get_column(pa, "SE fit"), get_column(pb, "SE fit"), 1e-5)
+    end
+catch e
+    record_fail("predictions: " & e.message)
+end
+
+# The summary states the coding, for the factors concerned only.
+try
+    var m = fit("y ~ vowel + context", data, {"contrasts": {"vowel": "sum"}})
+    check_text("summary", m.coef_names[2], "vowel[i-mean]")
+    check_text("summary", m.coef_names[4], "context[labial]")
+    var text = sum_contrast_note(m)
+    check_text("summary", text, "Sum contrasts: vowel[l-mean] is the deviation of level l of 'vowel' from the unweighted mean of its levels")
+    check_text("summary", text, "the reference level 'a' is minus the sum of the others")
+    if contains(text, "of 'context'") then
+        record_fail("summary: the text describes 'context', which has treatment contrasts")
+    else
+        record_pass()
+    end
+    check_int("summary, treatment contrasts", len(sum_contrast_note(fit("y ~ vowel + context", data))), 0)
+catch e
+    record_fail("summary: " & e.message)
+end
+
+function fit_error(options as Object)
+    try
+        fit("y ~ vowel + x", data, options)
+    catch e
+        return e.message
+    end
+    return "(no error)"
+end
+
+check_text("unknown coding", fit_error({"contrasts": "helmert"}), "must be \"treatment\" or \"sum\" (got \"helmert\")")
+check_text("unknown coding of a factor", fit_error({"contrasts": {"vowel": "helmert"}}), "must be \"treatment\" or \"sum\" (got \"helmert\")")
+check_text("unknown factor", fit_error({"contrasts": {"Vowel": "sum"}}), "'Vowel' is not a variable of the formula")
+check_text("factor of another model", fit_error({"contrasts": {"context": "sum"}}), "'context' is not a variable of the formula")
+check_text("numeric variable", fit_error({"contrasts": {"x": "sum"}}), "'x' is numeric")
+check_text("not a name", fit_error({"contrasts": 1}), "or a table mapping variable names")
+check_text("not a name in a table", fit_error({"contrasts": {"vowel": 1}}), "or a table mapping variable names")
+
+end_section()

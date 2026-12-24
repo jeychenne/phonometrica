@@ -187,7 +187,23 @@ bool mainEffectIsIndicator(const stats::Model &m, const QString &variable)
 	return false;
 }
 
-// "vowel" + "i vs a" for "vowel[i]"; "vowel × context" + "i, coronal" for an interaction.
+// Factors with sum contrasts: the level of a column such as "vowel[i-mean]", from the text between the brackets;
+// empty if the column is not a sum contrast of the variable.
+QString sumContrastLevel(const stats::Model &m, const QString &variable, const QString &bracketed)
+{
+	for (intptr_t i = 0; i < m.variable_info.size(); i++)
+	{
+		auto &vi = m.variable_info[i];
+		if (!vi.sum_contrasts || qs(vi.name) != variable) continue;
+		const QString column = variable + QLatin1Char('[') + bracketed + QLatin1Char(']');
+		for (intptr_t k = 1; k < vi.levels.size(); k++)
+			if (qs(stats::factor_column_name(vi.name, vi.levels[k], true)) == column) return qs(vi.levels[k]);
+	}
+	return {};
+}
+
+// "vowel" + "i vs a" for "vowel[i]", "i vs mean" for "vowel[i-mean]"; "vowel × context" + "i, coronal" for an
+// interaction.
 struct TermLabel
 {
 	QString main, sub;
@@ -213,7 +229,10 @@ TermLabel termLabel(const stats::Model &m, const QString &name)
 		for (intptr_t i = 0; i < m.variable_info.size(); i++)
 		{
 			auto &vi = m.variable_info[i];
-			if (!vi.numeric && !vi.levels.empty())
+			if (vi.numeric || vi.levels.empty()) continue;
+			if (vi.sum_contrasts)
+				refs << tr("mean of %1").arg(qs(vi.name));   // the unweighted mean of the levels
+			else
 				refs << qs(vi.name) + QLatin1Char(' ') + qs(vi.levels[0]);
 		}
 		if (!refs.isEmpty())
@@ -238,13 +257,17 @@ TermLabel termLabel(const stats::Model &m, const QString &name)
 	parts << name.mid(start);
 
 	QStringList names, levels;
+	bool sum_contrast = false;
 	for (auto &part : parts)
 	{
 		int b = part.indexOf(QLatin1Char('['));
 		if (b > 0 && part.endsWith(QLatin1Char(']')))
 		{
 			names << part.left(b);
-			levels << part.mid(b + 1, part.size() - b - 2);
+			QString level = part.mid(b + 1, part.size() - b - 2);
+			const QString deviating = sumContrastLevel(m, names.last(), level);
+			sum_contrast = !deviating.isEmpty();
+			levels << (sum_contrast ? tr("%1 vs mean").arg(deviating) : level);
 		}
 		else
 			names << part;
@@ -256,8 +279,8 @@ TermLabel termLabel(const stats::Model &m, const QString &name)
 		if (!levels.isEmpty())
 		{
 			QString ref = referenceLevel(m, names.first());
-			t.sub = ref.isEmpty() || mainEffectIsIndicator(m, names.first()) ? levels.first()
-			                                                                    : tr("%1 vs %2").arg(levels.first(), ref);
+			t.sub = ref.isEmpty() || sum_contrast || mainEffectIsIndicator(m, names.first())
+			            ? levels.first() : tr("%1 vs %2").arg(levels.first(), ref);
 		}
 		else
 		{
@@ -714,15 +737,20 @@ std::vector<ReportBlockPtr> buildModelReport(const stats::Model &m, const QStrin
 			caption << tr("Estimates on the %1").arg(scale);
 		else if (!estimate_unit.isEmpty())
 			caption << tr("Effects on %1, in %2").arg(response(m), estimate_unit);
-		QStringList refs;
+		QStringList refs, sums;
 		for (intptr_t i = 0; i < m.variable_info.size(); i++)
 		{
 			auto &vi = m.variable_info[i];
-			if (!vi.numeric && !vi.levels.empty() && !mainEffectIsIndicator(m, qs(vi.name)))
+			if (vi.numeric || vi.levels.empty() || mainEffectIsIndicator(m, qs(vi.name))) continue;
+			if (vi.sum_contrasts)
+				sums << tr("%1 (level %2 implied)").arg(qs(vi.name), qs(vi.levels[0]));
+			else
 				refs << qs(vi.name) + QLatin1Char(' ') + qs(vi.levels[0]);
 		}
 		if (!refs.isEmpty())
 			caption << tr("reference levels: %1").arg(refs.join(QStringLiteral(", ")));
+		if (!sums.isEmpty())
+			caption << tr("sum contrasts: %1").arg(sums.join(QStringLiteral(", ")));
 		caption << (bayes ? tr("95% credible intervals") : tr("95% confidence intervals"));
 		QString cap = caption.join(QStringLiteral(" · "));
 		if (!cap.isEmpty()) cap[0] = cap[0].toUpper();

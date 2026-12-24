@@ -161,6 +161,10 @@ import test_posthoc
 # (audit A7-F9).
 import test_posthoc_mixture
 
+# Sum contrasts (deviation coding) of factors, the option contrasts of
+# fit(), against the same models with treatment contrasts.
+import test_sum_contrasts_bayes
+
 # R-INLA-referenced tests: inla/initialize.phon imports test_blr,
 # test_glm, test_glmm and inla's own test_gam.
 import inla

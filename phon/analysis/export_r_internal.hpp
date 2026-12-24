@@ -95,6 +95,7 @@ struct VarDesc
 	bool grouping = false;             // a (component of a) random-effects grouping factor
 	bool response = false;
 	bool offset = false;
+	bool sum_contrasts = false;        // a factor coded by sum contrasts (Model::VariableInfo)
 	bool ar = false;                   // an AR(1) series column (start, series id or time)
 };
 
@@ -239,8 +240,12 @@ std::string make_data_section(const Export &ex);
 
 // The lines of an R script that select the rows of model k in a data frame
 // named "d<idx>" (complete cases, levels dropped, row count checked), convert
-// the columns whose type differs between models and add the syntactic aliases.
+// the columns whose type differs between models, give their contrast matrix to
+// the factors with sum contrasts and add the syntactic aliases.
 std::string make_rows_block(const Export &ex, size_t k);
+
+// The comment that precedes options(contrasts = ...) in an R script.
+std::string treatment_contrasts_comment(const Export &ex);
 
 // The lines of an R script that add to the data frame `df` the ordered copy of
 // each by-factor of difference smooths, for which mgcv builds no smooth for the

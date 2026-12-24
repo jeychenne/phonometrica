@@ -518,6 +518,10 @@ struct Model
 		String name;               // column name in the data, e.g. "vowel"
 		bool numeric = true;       // true for continuous, false for categorical
 		Array<String> levels;      // categorical only: all levels, reference first; empty for numeric
+		// categorical only: its contrasts are sum contrasts (FactorCoding in
+		// formula.hpp); false for treatment contrasts. No effect in a term
+		// where the factor has one indicator column per level.
+		bool sum_contrasts = false;
 		UnitInfo unit;             // numeric only: unit and origin
 		// numeric only: mean over the rows used (the value of the covariate in
 		// the reference grid of estimated marginal means). NaN when unknown

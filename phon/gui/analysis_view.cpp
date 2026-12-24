@@ -2391,6 +2391,12 @@ void AnalysisView::setupUi()
 }
 
 
+// Added to the number of levels of a variable in the Columns list ("3 levels, sum").
+static QString sumContrastsMark()
+{
+	return AnalysisView::tr(", sum");
+}
+
 void AnalysisView::populateColumns()
 {
 	m_column_list->clear();
@@ -2445,6 +2451,8 @@ void AnalysisView::populateColumns()
 			QString detail = (numeric && !unit.empty()) ? QString::fromUtf8(unit.data(), (int) unit.size())
 			                 : numeric ? tr("numeric")
 			                         : levels.size() >= 1000 ? tr("1000+ levels") : tr("%n levels", nullptr, int(levels.size()));
+			if (m_analysis->sum_contrasts(names[i]))
+				detail += sumContrastsMark();
 			auto *item = m_column_list->item(m_column_list->count() - 1);
 			item->setData(ColumnNumericRole, numeric);
 			item->setData(ColumnDetailRole, detail);
@@ -4106,6 +4114,21 @@ void AnalysisView::onColumnContextMenu(const QPoint &pos)
 		}
 	}
 
+	// ── Contrasts ────────────────────────────────────────────────────
+
+	QAction *treatment_action = nullptr, *sum_action = nullptr;
+	if (ref_menu)
+	{
+		auto *contrast_menu = menu.addMenu(tr("Set contrasts..."));
+		const bool sum = m_analysis->sum_contrasts(String(name.toUtf8().constData()));
+		treatment_action = contrast_menu->addAction(tr("Treatment (difference from the reference level)"));
+		treatment_action->setCheckable(true);
+		treatment_action->setChecked(!sum);
+		sum_action = contrast_menu->addAction(tr("Sum (deviation from the mean of the levels)"));
+		sum_action->setCheckable(true);
+		sum_action->setChecked(sum);
+	}
+
 	// ── Execute ──────────────────────────────────────────────────────
 
 	auto *chosen = menu.exec(m_column_list->mapToGlobal(pos));
@@ -4212,6 +4235,13 @@ void AnalysisView::onColumnContextMenu(const QPoint &pos)
 			m_analysis->clear_reference_level(name_s);
 		else
 			m_analysis->set_reference_level(name_s, String(chosen->data().toString().toUtf8().constData()));
+	}
+	else if (chosen == treatment_action || chosen == sum_action) {
+		m_analysis->set_sum_contrasts(String(name.toUtf8().constData()), chosen == sum_action);
+		QString detail = item->data(ColumnDetailRole).toString();
+		if (detail.endsWith(sumContrastsMark())) detail.chop(sumContrastsMark().size());
+		if (chosen == sum_action) detail += sumContrastsMark();
+		item->setData(ColumnDetailRole, detail);
 	}
 }
 
@@ -6888,20 +6918,36 @@ QString AnalysisView::plotScript(Page page) const
 		QStringList fit_args;
 		fit_args << literal(QString::fromUtf8(m.formula.data(), (int) m.formula.size())) << QStringLiteral("data")
 		         << literal(QString::fromUtf8(m.family.data(), (int) m.family.size()));
+		// The coding of the factors: the reference levels of the analysis, and the contrasts of the model (those of the
+		// analysis may have changed since the fit).
+		QStringList coding;
+		{
+			QStringList pairs;
+			for (auto &[var, level] : m_analysis->reference_levels())
+				pairs << QStringLiteral("%1: %2").arg(literal(QString::fromUtf8(var.data(), (int) var.size())),
+				                                      literal(QString::fromUtf8(level.data(), (int) level.size())));
+			if (!pairs.isEmpty())
+				coding << QStringLiteral("reference_levels = { %1 }").arg(pairs.join(QStringLiteral(", ")));
+			pairs.clear();
+			for (auto &f : stats::sum_coded_factors(m))
+				pairs << QStringLiteral("%1: \"sum\"").arg(literal(QString::fromUtf8(f.first.data(), (int) f.first.size())));
+			if (!pairs.isEmpty())
+				coding << QStringLiteral("contrasts = { %1 }").arg(pairs.join(QStringLiteral(", ")));
+		}
 		if (m.is_bayesian())
 		{
 			// The setters that give the priors of the analysis (none: the defaults).
 			auto setters = stats::prior_script_lines(m.priors, "prior");
-			if (setters.empty())
-			{
-				fit_args << QStringLiteral("Prior()");
-			}
-			else
+			QString prior = QStringLiteral("Prior()");
+			if (!setters.empty())
 			{
 				lines << QStringLiteral("var prior = Prior()");
 				for (auto &l : setters) lines << QString::fromStdString(l);
-				fit_args << QStringLiteral("prior");
+				prior = QStringLiteral("prior");
 			}
+			// With an option, the prior is an option too.
+			if (!coding.isEmpty()) prior.prepend(QStringLiteral("prior = "));
+			fit_args << prior;
 		}
 		else
 		{
@@ -6912,16 +6958,8 @@ QString AnalysisView::plotScript(Page page) const
 			else if (m.has_smooth_terms()) { /* REML, the default */ }
 			else if (m.method == stats::Method::REML) fit_args << QStringLiteral("fit_method = \"REML\"");
 			else if (m.is_gaussian() && m.has_random_effects()) fit_args << QStringLiteral("fit_method = \"ML\"");
-			const auto &refs = m_analysis->reference_levels();
-			if (!refs.empty())
-			{
-				QStringList pairs;
-				for (auto &[var, level] : refs)
-					pairs << QStringLiteral("%1: %2").arg(literal(QString::fromUtf8(var.data(), (int) var.size())),
-					                                      literal(QString::fromUtf8(level.data(), (int) level.size())));
-				fit_args << QStringLiteral("reference_levels = { %1 }").arg(pairs.join(QStringLiteral(", ")));
-			}
 		}
+		fit_args << coding;
 		lines << QStringLiteral("var m = fit(%1)").arg(fit_args.join(QStringLiteral(", ")));
 		auto spec = (page == Page::Effects) ? effectsSpec() : diagnosticsSpec();
 		spec.custom.colors = m_plot_colors.restrictedTo(modelPlotWidget(spec.kind)->colorNames());
@@ -7102,7 +7140,22 @@ QString AnalysisView::formatLatex(const stats::Model &m) const
 	} else {
 		estimation_text = QStringLiteral("Frequentist (maximum likelihood)");
 	}
-	tex += QStringLiteral("\\caption{%1. Estimation: %2.}\n").arg(formula, estimation_text);
+	// Factors with sum contrasts, whose coefficients are not differences from the reference level.
+	QString contrasts_text;
+	if (auto factors = stats::sum_coded_factors(m); !factors.empty())
+	{
+		QStringList names;
+		for (auto &f : factors)
+		{
+			QString name = QString::fromUtf8(f.first.data(), (int) f.first.size());
+			name.replace('_', QStringLiteral("\\_"));
+			name.replace('&', QStringLiteral("\\&"));
+			names << name;
+		}
+		contrasts_text = QStringLiteral(" Sum contrasts: %1.").arg(names.join(QStringLiteral(", ")));
+	}
+	tex += QStringLiteral("\\caption{") + formula + QStringLiteral(". Estimation: ") + estimation_text
+	       + QStringLiteral(".") + contrasts_text + QStringLiteral("}\n");
 
 	if (m.is_bayesian() && !m.posterior_mean.empty())
 	{
@@ -7944,7 +7997,7 @@ void AnalysisView::updateEffectsPlot()
 
 	// Collect numeric predictor names (we'll need their means / observed
 	// ranges from the source data). Categoricals don't need a source-data
-	// pass — they are held at vi.levels[0] (treatment-contrast reference),
+	// pass — they are held at vi.levels[0] (the reference level),
 	// which is already on the model.
 	std::vector<String> all_numeric;
 	for (intptr_t i = 0; i < m.variable_info.size(); i++) {
@@ -8919,6 +8972,9 @@ QString AnalysisView::formatSummary(const stats::Model &m) const
 		text += QStringLiteral("---\n");
 		text += QStringLiteral("Signif. codes: 0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1\n\n");
 	}
+
+	if (const String cnote = stats::sum_contrast_note(m); !cnote.empty())
+		text += QString::fromUtf8(cnote.data(), (int) cnote.size()) + QStringLiteral("\n\n");
 
 	// ── Hyperparameter posteriors (Bayesian only) ───────────────────
 

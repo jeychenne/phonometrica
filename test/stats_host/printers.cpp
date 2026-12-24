@@ -298,6 +298,9 @@ void print_model_summary(Isolate &iso, const stats::Model &m)
 		emit(iso, "Signif. codes: 0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1\n\n");
 	}
 
+	if (String cnote = stats::sum_contrast_note(m); !cnote.empty())
+		emit(iso, "%s\n\n", cnote.data());
+
 	// ── Smooth terms (GAM / penalized regression) ───────────────
 	// Mirrors the smooth-terms table shown in the GUI analysis view.
 	// Applies to both frequentist and Bayesian GAMs; empty for plain

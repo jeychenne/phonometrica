@@ -32,6 +32,7 @@
 
 #include <algorithm>
 #include <functional>
+#include <map>
 #include <vector>
 #include <phon/string.hpp>
 #include <phon/array.hpp>
@@ -88,8 +89,8 @@ struct FixedTerm
 
 // How each categorical variable of each term is coded in the design matrix:
 // result[t][v] is true when variable v of terms[t] is coded by one indicator
-// column per level, false when it is coded by treatment contrasts (k - 1
-// columns, the reference level left out). Numeric variables are always false.
+// column per level, false when it is coded by contrasts (k - 1 columns, the
+// reference level left out; see FactorCoding). Numeric variables are always false.
 // This is R's rule (Chambers & Hastie 1992, sec. 2.4.1; TermCode in R's
 // model.c, and model.matrix for formulas without an intercept), so that the
 // columns span the space R's model.matrix spans for the same formula:
@@ -104,6 +105,55 @@ struct FixedTerm
 // intercept flag), for prediction and for the export to R.
 std::vector<std::vector<bool>> full_dummy_coding(const Array<FixedTerm> &terms, bool intercept,
                                                  const std::function<bool(const String &)> &is_factor);
+
+// The contrasts of the factors of a model: how a factor that full_dummy_coding()
+// codes by k - 1 columns is coded. The levels are taken with the reference
+// level first; it is the level without a column.
+//   treatment (the default): column j is the indicator of level j, so that a
+//     coefficient is the difference between a level and the reference level;
+//   sum (deviation coding, R's contr.sum with the reference level last):
+//     column j is 1 for level j, -1 for the reference level and 0 for the
+//     others, so that the intercept is the unweighted mean of the levels and a
+//     coefficient the deviation of a level from that mean. The deviation of the
+//     reference level is minus the sum of the others.
+// Factors coded by one indicator column per level, and the factors of smooth
+// terms, are not concerned.
+//
+// The options of a fit that decide the coding of its factors. Built implicitly
+// from a table of reference levels (every factor is then coded by treatment
+// contrasts).
+struct FactorCoding
+{
+	std::map<String, String> reference_levels;  // variable → reference level (default: the first in sorted order)
+	std::map<String, bool> sum_contrasts;       // variable → true for sum contrasts, false for treatment contrasts
+	bool default_sum = false;                   // the coding of the factors that are not in sum_contrasts
+
+	// The entries of sum_contrasts were given for this fit alone (the
+	// "contrasts" option of the scripting fit()): one for a variable that is
+	// not a factor of the fixed effects or of a random slope is an error. When
+	// false (the analysis view, whose settings are shared by all the models of
+	// an analysis), such entries are ignored.
+	bool strict_contrasts = false;
+
+	FactorCoding() = default;
+	FactorCoding(std::map<String, String> references) : reference_levels(std::move(references)) { }
+
+	// The reference level given for a variable, empty if there is none.
+	String reference(const String &variable) const;
+
+	// Is the variable coded by sum contrasts, if it is a factor?
+	bool sum_coded(const String &variable) const;
+};
+
+// Read the name of a coding, "treatment" or "sum"; false if it is neither.
+bool parse_contrasts(const String &name, bool &sum);
+
+// The name of the design column of a level of a factor: "vowel[i]" for an
+// indicator column or a treatment contrast, "vowel[i-mean]" for a sum contrast
+// (the deviation of level i from the mean of the levels, spelled as the
+// difference smooths "s(x):g[b-a]").
+String factor_column_name(const String &variable, const String &level, bool sum_contrast);
+
 
 // The terms together with all their lower-order terms (a:b:c → a, b, c, a:b,
 // a:c, b:c, a:b:c), lower orders first. Used to suggest an estimable formula.

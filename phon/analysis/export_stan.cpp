@@ -2409,7 +2409,7 @@ std::string make_fit_bayes_r(const Export &ex, const std::vector<const StanModel
 		out += "# The checks of the models with smooth terms rebuild the smooths with mgcv (installed with R).\n";
 		out += ".has_mgcv <- requireNamespace(\"mgcv\", quietly = TRUE)\n";
 	}
-	out += "# Treatment contrasts, as in Phonometrica, whatever your .Rprofile says.\n";
+	out += treatment_contrasts_comment(ex);
 	out += "options(contrasts = c(\"contr.treatment\", \"contr.poly\"))\n";
 
 	if (any_multi)

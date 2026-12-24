@@ -32,8 +32,11 @@ The cards below provide an overview of the quality of the model:
 The following tables depend on the type of model.
 
 **Fixed effects.** Each row describes a coefficient. For a categorical predictor, the coefficient is the difference between a
-level and the reference level (e.g. *i vs a*), which is indicated above the table. If the predictor is involved in an
-interaction, this difference is that of the reference level of the other factor, or of the value zero of a numeric variable. In a
+level and the reference level (e.g. *i vs a*), which is indicated above the table. If the predictor has
+:ref:`sum contrasts <stat-coding-of-factors>`, the coefficient is the deviation of a level from the mean of the levels instead
+(e.g. *i vs mean*), and the text above the table indicates the level whose deviation is implied. If the predictor is involved in an
+interaction, its coefficient is that of the reference level of the other factor (or of the mean of its levels, if this factor has
+sum contrasts), or of the value zero of a numeric variable. In a
 formula without an intercept, the coefficients of the first factor are the means of its levels instead. The plot in the
 **Effect** column represents the estimate and its 95% interval. In a frequentist model, the effect is significant at the 5% level
 if the interval does not cross the vertical line, which represents zero (see :ref:`stat-tests-of-the-fixed-effects` for the
@@ -55,7 +58,7 @@ Text
 ----
 
 The **R-style text** format is similar to the output of ``summary()`` in R. The coefficients are named as in R, for example
-``Vowel[i]``, and significance codes are added to the *p*-values. Depending on the model, the text also contains the residual
+``Vowel[i]`` (or ``Vowel[i-mean]`` with sum contrasts, which are described below the table), and significance codes are added to the *p*-values. Depending on the model, the text also contains the residual
 standard error, the null and residual deviance or the correlations between random effects.
 
 Random effects of each group
