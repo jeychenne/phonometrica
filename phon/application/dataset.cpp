@@ -110,6 +110,15 @@ void Dataset::set_separator(String sep)
 	m_loaded = false;
 }
 
+void Dataset::file_replaced()
+{
+	m_separator = "\t";
+	m_separator_known = false;
+	m_origins.clear();
+	if (m_loaded)
+		reload();
+}
+
 bool Dataset::needs_metadata_node() const
 {
 	return m_separator != "\t" || !m_origins.empty() || DataTable::needs_metadata_node();

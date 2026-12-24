@@ -36,6 +36,7 @@
 #include <phon/gui/file_dialog.hpp>
 #include <phon/gui/info_panel.hpp>
 #include <phon/gui/csv_dialog.hpp>
+#include <phon/gui/main_window.hpp>
 #include <phon/application/project.hpp>
 #include <phon/application/protocol_file.hpp>
 #include <phon/application/analysis.hpp>
@@ -1116,6 +1117,7 @@ void InfoPanel::onExportMetadata()
 		try
 		{
 			m_project->export_metadata(path);
+			MainWindow::addExportedFile(this, QString(), path);
 		}
 		catch (std::exception &e)
 		{

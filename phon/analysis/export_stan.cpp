@@ -2428,17 +2428,21 @@ std::string make_fit_bayes_r(const Export &ex, const std::vector<const StanModel
 		out += "# Phonometrica's posterior summaries, compared with Stan's after each model.\n";
 		out += ".ref <- read.csv(\"bayesian_estimates.csv\", check.names = FALSE, fileEncoding = \"UTF-8\",\n";
 		out += "                 colClasses = c(rep(\"character\", 3), rep(\"numeric\", 5)))\n\n";
-	}
-	if (!cmp)
-	{
-		out += "# Each value with 4 significant digits in fixed notation, so that the values of a column\n";
-		out += "# are written alike whatever their magnitudes.\n";
-		out += ".fmt <- function(x, digits = 4L) {\n";
-		out += "    out <- sub(\"\\\\.$\", \"\", formatC(signif(x, digits), digits = digits, format = \"fg\", flag = \"#\"))\n";
+		out += "# d, r and u with three decimals, whatever the smallest value of the column.\n";
+		out += ".dec <- function(x) {\n";
+		out += "    x[!is.na(x) & abs(x) < 0.0005] <- 0\n";
+		out += "    out <- formatC(x, digits = 3, format = \"f\")\n";
 		out += "    out[is.na(x)] <- \"NA\"\n";
-		out += "    trimws(out)\n";
+		out += "    out\n";
 		out += "}\n\n";
 	}
+	out += "# Each value with 4 significant digits in fixed notation, so that the values of a column\n";
+	out += "# are written alike whatever their magnitudes.\n";
+	out += ".fmt <- function(x, digits = 4L) {\n";
+	out += "    out <- sub(\"\\\\.$\", \"\", formatC(signif(x, digits), digits = digits, format = \"fg\", flag = \"#\"))\n";
+	out += "    out[is.na(x)] <- \"NA\"\n";
+	out += "    trimws(out)\n";
+	out += "}\n\n";
 	out += "# R's coefficient name without backticks, interaction components sorted bytewise\n";
 	out += "# (enc2utf8: the radix sort rejects non-ASCII strings in the native encoding).\n";
 	out += ".canon <- function(x)\n";
@@ -2980,15 +2984,16 @@ std::string make_fit_bayes_r(const Export &ex, const std::vector<const StanModel
 	}
 	if (cmp)
 	{
-		out += "    shown <- data.frame(parameter = out$parameter, P.mean = out$phon_mean, S.mean = out$stan_mean,\n";
-		out += "                        P.sd = out$phon_sd, S.sd = out$stan_sd, d = out$d, r = out$r, u = out$u,\n";
-		out += "                        check.names = FALSE)\n";
-		out += "    print(format(shown, digits = 4), row.names = FALSE)\n";
+		out += "    shown <- data.frame(parameter = out$parameter, P.mean = .fmt(out$phon_mean), S.mean = .fmt(out$stan_mean),\n";
+		out += "                        P.sd = .fmt(out$phon_sd), S.sd = .fmt(out$stan_sd), d = .dec(out$d), r = .dec(out$r),\n";
+		out += "                        u = .dec(out$u), check.names = FALSE)\n";
+		out += "    print(shown, row.names = FALSE, right = TRUE)\n";
 		out += "    cat(\"\\n\")\n";
-		out += "    shown <- data.frame(parameter = out$parameter, P.lower = out$phon_lower, S.lower = out$stan_lower,\n";
-		out += "                        P.upper = out$phon_upper, S.upper = out$stan_upper, Rhat = out$rhat,\n";
-		out += "                        ESS.bulk = out$ess_bulk, ESS.tail = out$ess_tail, check.names = FALSE)\n";
-		out += "    print(format(shown, digits = 4), row.names = FALSE)\n";
+		out += "    shown <- data.frame(parameter = out$parameter, P.lower = .fmt(out$phon_lower), S.lower = .fmt(out$stan_lower),\n";
+		out += "                        P.upper = .fmt(out$phon_upper), S.upper = .fmt(out$stan_upper),\n";
+		out += "                        Rhat = sprintf(\"%.3f\", out$rhat), ESS.bulk = sprintf(\"%.0f\", out$ess_bulk),\n";
+		out += "                        ESS.tail = sprintf(\"%.0f\", out$ess_tail), check.names = FALSE)\n";
+		out += "    print(shown, row.names = FALSE, right = TRUE)\n";
 		out += "    cat(\"\\nP: Phonometrica, S: Stan. lower and upper: the 2.5% and 97.5% quantiles.\\n\",\n";
 		out += "        \"d = (mean_P - mean_S) / SD_S, r = SD_P / SD_S, u = MCSE(mean_S) / SD_S (the Monte Carlo\\n\",\n";
 		out += "        \"error of Stan's mean, on the scale of d). A value of d that is not several times u is\\n\",\n";

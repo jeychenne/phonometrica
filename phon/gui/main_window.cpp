@@ -4282,31 +4282,90 @@ void MainWindow::openProtocolBuilder(const String &path)
 	dlg->activateWindow();
 }
 
-void MainWindow::addProtocolToProject(const String &path)
+// Whether a file that was saved or exported can join the project with MainWindow::addSavedFile().
+static bool canJoinProject(const String &path)
 {
-	auto *project = Project::get();
-	if (filesystem::ext(path, true) != PHON_EXT_PROTOCOL || project->get(path))
-		return;
+	auto ext = filesystem::ext(path, true);
+	if (ext != ".csv" && ext != ".tsv" && ext != PHON_EXT_PROTOCOL)
+		return false;
 
-	// A protocol written into a plugin is the plugin's.
+	// A file written into a plugin is the plugin's.
 	auto inside = [](const String &file, const String &dir) {
 		auto prefix = dir;
 		if (!prefix.ends_with('/') && !prefix.ends_with('\\')) prefix.append(filesystem::separator());
 		return file.starts_with(prefix);
 	};
-	for (auto &plugin : plugins())
-		if (inside(path, plugin->path()))
-			return;
+	if (auto *window = MainWindow::instance())
+	{
+		for (auto &plugin : window->plugins())
+			if (inside(path, plugin->path()))
+				return false;
+	}
+	return true;
+}
 
+void MainWindow::addExportedFile(QWidget *parent, const QString &message, const String &path)
+{
+	auto native = filesystem::nativize(path);
+	if (canJoinProject(native) && !Project::get()->get(native))
+	{
+		auto question = tr("Do you want to add \"%1\" to the project?")
+		                .arg(QFileInfo(QString::fromUtf8(path.data(), (int) path.size())).fileName());
+		if (!message.isEmpty())
+			question = message + QStringLiteral("\n\n") + question;
+		if (QMessageBox::question(parent, tr("Export"), question) != QMessageBox::Yes)
+			return;
+	}
+	else if (!message.isEmpty())
+	{
+		QMessageBox::information(parent, tr("Export"), message);
+	}
+	addSavedFile(path);
+}
+
+void MainWindow::addSavedFile(const String &saved_path)
+{
+	auto path = filesystem::nativize(saved_path);
+	if (!canJoinProject(path))
+		return;
+
+	auto *window = instance();
+	auto report = [window](const std::exception &e) {
+		QMessageBox::warning(window, tr("Add file to project"),
+			tr("The file was saved, but it could not be added to the project:\n%1").arg(QString::fromUtf8(e.what())));
+	};
+
+	auto *project = Project::get();
 	try
 	{
-		if (project->add_file(path, project->queries(), FileType::Query, false))
+		if (auto doc = project->get(path))
+		{
+			if (!doc->is<Dataset>())
+				return;
+			auto ds = handle_cast<Dataset>(doc);
+			auto read_again = [ds, window, report]() mutable {
+				if (ds->data_modified())
+					return;
+				try
+				{
+					ds->file_replaced();
+					if (window) window->reopenViews(ds.get());
+				}
+				catch (std::exception &e) { report(e); }
+			};
+			// Later, since the view that is exporting may be the one to open again.
+			if (window) QTimer::singleShot(0, window, read_again);
+			else read_again();
+		}
+		else if (project->add_file(path, project->corpus(), FileType::Any, false))
+		{
+			project->modify();
 			Project::updated();
+		}
 	}
 	catch (std::exception &e)
 	{
-		statusBar()->showMessage(tr("The protocol could not be added to the project: %1")
-		                         .arg(QString::fromUtf8(e.what())), 5000);
+		report(e);
 	}
 }
 

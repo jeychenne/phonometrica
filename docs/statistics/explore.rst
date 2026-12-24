@@ -168,7 +168,8 @@ The table below the plot contains descriptive statistics for the variables that 
 standard deviation and the quartiles. If there are groups or panels, the statistics are given separately for each of them. The
 **Missing** column indicates the number of rows that were left out of the plot because a value is missing.
 
-Use **Copy** to paste the table into a spreadsheet, or **Save as CSV…** to save it.
+Use **Copy** to paste the table into a spreadsheet, or **Save as CSV…** to save it. The
+file can then be added to the :ref:`project <saved-files>`.
 
 .. _stat-customize-dialog:
 

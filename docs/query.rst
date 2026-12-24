@@ -170,7 +170,8 @@ the vowel that follows it, or the time between a burst and the onset of voicing.
 :doc:`script </scripting/index>` to the query. The script defines a function that receives one match and returns the values to add to its row, and the query
 calls this function on each of its matches after the search.
 
-Every query editor, text or acoustic, has a **Script** field below **Context**: click **Browse...** to choose the script file (``.phon``). The following script,
+Every query editor, text or acoustic, has a **Script** field below **Context**. Choose one of the scripts of the project in the list, or click **Browse...** to use a
+script file (``.phon``) that is not in the project. The following script,
 attached to a query that finds the laterals of the layer ``phoneme``, adds two columns to the concordance: the F2 of the preceding phoneme and the F0 of the
 following one.
 

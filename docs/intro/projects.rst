@@ -27,6 +27,13 @@ The project only contains *references* to your files, which remain where they ar
 folders, move them and rename these folders in the file manager without affecting the files themselves. Likewise, removing a
 file from the project does not delete it.
 
+.. _saved-files:
+
+The new files that you save, such as scripts, notes, queries, coding protocols, concordances, datasets and analyses, are added to the project automatically.
+If you *export* a table to a CSV file or an annotation to another format, or save an annotation under another name, Phonometrica asks whether you want to add the
+new file to the project, since it may be intended for another program. If you export a table to a CSV file that is already in the project, the dataset is
+updated, unless it has unsaved changes. Text (``.txt``) and LaTeX (``.tex``) summaries and images are only written to your disk.
+
 Association of sounds and annotations
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

@@ -45,6 +45,7 @@
 #include <phon/gui/transform_dialog.hpp>
 #include <phon/gui/convert_to_text_dialog.hpp>
 #include <phon/gui/help_browser.hpp>
+#include <phon/gui/main_window.hpp>
 #include <phon/application/project.hpp>
 #include <phon/analysis/column_metrics.hpp>
 #include <phon/application/column_formula.hpp>
@@ -507,15 +508,17 @@ void DatasetView::onExportCsv()
 		defaultSaveName(m_ds->label(), QStringLiteral(".csv")));
 	if (path.isEmpty()) return;
 
+	String csv_path(path.toUtf8().constData());
 	try
 	{
-		m_ds->to_csv(String(path.toUtf8().constData()), ",");
-		QMessageBox::information(this, tr("Export"), tr("Dataset exported successfully."));
+		m_ds->to_csv(csv_path, ",");
 	}
 	catch (std::exception &e)
 	{
 		QMessageBox::critical(this, tr("Export error"), QString::fromUtf8(e.what()));
+		return;
 	}
+	MainWindow::addExportedFile(this, tr("Dataset exported successfully."), csv_path); // last: this view may be replaced
 }
 
 // ── Set operations ─────────────────────────────────────────

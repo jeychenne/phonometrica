@@ -29,6 +29,8 @@
  * opened again. A protocol may let a field choose the layer: the search form searches the layers of the values        *
  * checked in it (or the field's pattern), and that field is not part of the codes.                                    *
  *                                                                                                                     *
+ * The script of a query is chosen among those of the project; one that is not in the project is kept.                 *
+ *                                                                                                                     *
  * Usage: QT_QPA_PLATFORM=offscreen test_protocol_query                                                                *
  *                                                                                                                     *
  ***********************************************************************************************************************/
@@ -39,12 +41,14 @@
 #include <string>
 #include <QApplication>
 #include <QCheckBox>
+#include <QComboBox>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QRadioButton>
 #include <phon/runtime.hpp>
 #include <phon/application/project.hpp>
 #include <phon/application/protocol.hpp>
+#include <phon/application/script.hpp>
 #include <phon/application/protocol_apply.hpp>
 #include <phon/regex.hpp>
 #include <phon/application/settings.hpp>
@@ -409,6 +413,51 @@ int main(int argc, char **argv)
 		auto reopened = Project::get()->get(rich_path);
 		check(reopened && reopened->is<ProtocolFile>() && reopened->parent() == Project::get()->queries().get(),
 		      "... still there once the project is saved and opened again");
+	}
+
+	// ── The script of a query: chosen among the scripts of the project ───────────────────────────────────────────
+
+	{
+		auto *project = Project::get();
+		auto script = [&](const char *folder, const char *name, bool add) {
+			auto parent = filesystem::join(dir, folder);
+			if (!filesystem::exists(parent)) filesystem::create_directory(parent);
+			auto path = filesystem::join(parent, name);
+			write_file_atomically(path, std::string_view("print(1)\n"));
+			if (add) project->import_file(path);
+			return path;
+		};
+		auto measure = script("a", "measure.phon", true);
+		auto other_measure = script("b", "measure.phon", true);
+		auto vowels = script("a", "vowels.phon", true);
+		auto outside = script("a", "outside.phon", false);
+		project->scripts()->append(handle_cast<Element>(Handle<Script>::make(project->scripts().get())), false); // no file yet
+
+		auto combo = [](QWidget &w) { return w.findChild<QComboBox *>(QStringLiteral("scriptCombo")); };
+		auto qpath = [](const String &p) { return QString::fromUtf8(p.data(), int(p.size())); };
+
+		ProtocolQueryEditor editor(protocol);
+		auto *box = combo(editor);
+		QStringList items;
+		for (int i = 0; box && i < box->count(); i++) items << box->itemText(i);
+		check(items == QStringList({"None", "measure.phon (a)", "vowels.phon", "measure.phon (b)"}),
+		      "the scripts of the project that have a file are listed, those with the same name with their folder");
+		check(box->currentIndex() == 0, "... and none is chosen in a new query");
+		box->setCurrentIndex(box->findData(qpath(vowels)));
+		check(search(editor) && editor.query()->script_path() == vowels, "the script chosen is that of the query");
+
+		ProtocolQueryEditor reopened(protocol, editor.query()->copy());
+		check(combo(reopened)->currentText() == QStringLiteral("vowels.phon") && combo(reopened)->count() == 4,
+		      "... and it is chosen when the query opens again");
+		combo(reopened)->setCurrentIndex(0);
+		check(search(reopened) && reopened.query()->script_path().empty(), "None removes it");
+
+		auto with_outside = editor.query()->copy();
+		with_outside->set_script_path(outside);
+		ProtocolQueryEditor kept(protocol, with_outside);
+		check(combo(kept)->currentText() == QStringLiteral("outside.phon (not in the project)"),
+		      "a script that is not in the project is still shown");
+		check(search(kept) && kept.query()->script_path() == outside, "... and kept");
 	}
 
 	if (g_failures > 0) {

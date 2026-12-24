@@ -199,6 +199,9 @@ public:
 
     Array<Handle<Query>> get_queries() const;
 
+    // The scripts of the project that have a file, sorted by path.
+    Array<Handle<Script>> get_scripts() const;
+
     void add_bookmark(Handle<Bookmark> bookmark);
 
 	static void interpolate(String &path, std::string_view project_dir);

@@ -37,6 +37,7 @@
 #include <QInputDialog>
 #include <QLabel>
 #include <QMenu>
+#include <QFileDialog>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QTableView>
@@ -48,6 +49,7 @@
 #include <phon/application/project.hpp>
 #include <phon/application/settings.hpp>
 #include <phon/gui/dataset_view.hpp>
+#include <phon/gui/main_window.hpp>
 #include <phon/gui/outlier_dialog.hpp>
 #include <phon/gui/vowel_normalization_dialog.hpp>
 
@@ -344,6 +346,62 @@ int main(int argc, char **argv)
 		for (int i = 0; i < 13; i++) { spk.push_back("p" + std::to_string(std::max(i, 1))); vow.push_back(i == 0 ? "i" : "a"); }
 		auto text = QString::fromStdString(VowelNormalizer::missing_vowels_warning({ many }, spk, vow)).split('\n');
 		check(text.size() == 12 && text[1] == "p2: i" && text.last() == "... and 1 more speaker", "ten speakers at most");
+	}
+
+	// ── Exported tables join the project if the user wants ────────────────────────────
+
+	{
+		auto *project = Project::get();
+		auto in_project = [&](const QString &file) {
+			auto doc = project->get(String(file.toUtf8().constData()));
+			return doc && doc->is<Dataset>() ? handle_cast<Dataset>(doc) : Handle<Dataset>();
+		};
+		auto write = [&](const QString &file, const char *text) {
+			std::ofstream f(file.toUtf8().constData());
+			f << text;
+		};
+		auto saved = [](const QString &file) { MainWindow::addSavedFile(String(file.toUtf8().constData())); };
+
+		const QString exported = dir.filePath("exported.csv");
+		auto source = Handle<Dataset>::make(nullptr, String(path.toUtf8().constData()));
+		DatasetView view(source);
+		auto export_to = [&view](const QString &file, QMessageBox::StandardButton answer) {
+			whenOpen<QFileDialog>([file, answer](QFileDialog *dlg) {
+				whenOpen<QMessageBox>([answer](QMessageBox *box) {
+					auto *button = box->button(answer);
+					check(button, "the user is asked whether to add an exported table");
+					if (button) button->click();
+					else box->accept();
+				});
+				dlg->selectFile(file);
+				static_cast<QDialog *>(dlg)->accept();
+			});
+			trigger(view, "Export to CSV");
+		};
+		const QString refused = dir.filePath("refused.csv");
+		export_to(refused, QMessageBox::No);
+		check(QFileInfo::exists(refused) && !in_project(refused), "No: the table is only written to the disk");
+		export_to(exported, QMessageBox::Yes);
+		auto doc = in_project(exported);
+		check(doc && doc->parent() == project->data().get() && project->modified(), "Yes: it is added to the data tables");
+		doc->open();
+		check(doc->row_count() == source->row_count() && doc->column_count() == source->column_count(), "... with its content");
+
+		write(exported, "a;b\n1;2\n");
+		saved(exported);
+		check(in_project(exported).get() == doc.get() && doc->column_count() == 2 && doc->row_count() == 1
+		      && project->get_datasets().size() == 1, "exported again: the dataset is read again, not added twice");
+
+		doc->set_cell(0, 0, String("5"));
+		doc->set_content_modified(true);
+		write(exported, "a,b,c\n1,2,3\n");
+		saved(exported);
+		check(doc->column_count() == 2, "... but not if it has unsaved changes");
+
+		const QString text = dir.filePath("summary.txt");
+		write(text, "text\n");
+		saved(text);
+		check(!project->get(String(text.toUtf8().constData())), "a file that the project cannot list is left out");
 	}
 
 	// ── Metric column dialog ─────────────────────────────────────────────────────────

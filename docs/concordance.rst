@@ -121,7 +121,7 @@ and no column is added.
 Export
 ------
 
-**Export to CSV** saves the displayed columns as a text file, which can be opened in a spreadsheet or in R. You can choose the separator and include the
+**Export to CSV** saves the displayed columns as a text file, which can be opened in a spreadsheet or in R. It can also be added to the :ref:`project <saved-files>`. You can choose the separator and include the
 :ref:`units <units>` in the headers. All the rows are exported, even if a filter hides some of them: to export the visible rows only, create a
 :ref:`subset <table-filter>` first.
 

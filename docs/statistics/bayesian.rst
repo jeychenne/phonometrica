@@ -302,17 +302,17 @@ Stan, sampling took 81 seconds on a single core, in addition to the compilation.
    Sampling: 4 chains of 2000 warmup and 2000 sampling iterations, 80.8 s.
    No divergent transitions, none at the maximum tree depth; R-hat <= 1.01 and ESS >= 400.
 
-                parameter P.mean S.mean    P.sd    S.sd          d     r       u
-                Intercept 0.4992 0.5046 0.16554 0.16154 -0.0330342 1.025 0.03470
-        position[initial] 0.7937 0.7953 0.07663 0.07647 -0.0214085 1.002 0.01354
-         position[medial] 0.2803 0.2814 0.07252 0.07238 -0.0152907 1.002 0.01363
-    sd(Intercept|speaker) 0.6929 0.6928 0.12931 0.12366  0.0009991 1.046 0.02938
+                parameter P.mean S.mean    P.sd    S.sd      d     r     u
+                Intercept 0.4992 0.5046  0.1655  0.1615 -0.033 1.025 0.035
+        position[initial] 0.7937 0.7953 0.07663 0.07647 -0.021 1.002 0.014
+         position[medial] 0.2803 0.2814 0.07252 0.07238 -0.015 1.002 0.014
+    sd(Intercept|speaker) 0.6929 0.6928  0.1293  0.1237  0.001 1.046 0.029
 
                 parameter P.lower S.lower P.upper S.upper  Rhat ESS.bulk ESS.tail
-                Intercept  0.1725  0.1873  0.8275  0.8243 1.005    832.1     1574
-        position[initial]  0.6435  0.6472  0.9439  0.9452 1.001   5455.2     5365
-         position[medial]  0.1382  0.1409  0.4224  0.4207 1.000   5383.8     5187
-    sd(Intercept|speaker)  0.4900  0.4946  0.9935  0.9700 1.002   1206.6     2259
+                Intercept  0.1725  0.1873  0.8275  0.8243 1.005      832     1574
+        position[initial]  0.6435  0.6472  0.9439  0.9452 1.001     5455     5365
+         position[medial]  0.1382  0.1409  0.4224  0.4207 1.000     5384     5187
+    sd(Intercept|speaker)  0.4900  0.4946  0.9935  0.9700 1.002     1207     2259
 
 The prefix ``P`` refers to Phonometrica and ``S`` to Stan. The first table contains the means and the standard deviations of the
 posterior distributions, along with three measures:
@@ -329,14 +329,26 @@ posterior distributions, along with three measures:
 The second table contains the bounds of the 95% credible intervals (``lower`` and ``upper``), followed by R-hat and the effective sample
 sizes.
 
-A difference d that is not several times larger than u cannot be told apart from Monte Carlo error. In this example, d is at most
-1.6 times as large as u, so that no difference between the means can be attributed to the approximation. The standard deviations
-differ by less than 5%, and they are also subject to Monte Carlo error: the file ``bayesian_comparison.csv`` contains the error of
-the mean, of the standard deviation and of each bound in Stan.
+A difference d that is not several times larger than u cannot be told apart from Monte Carlo error. In this example, d is less than
+twice as large as u for every parameter, so that no difference between the means can be attributed to the approximation. The standard
+deviations differ by less than 5%, and they are also subject to Monte Carlo error. The table displays the three measures with three
+decimals and the other estimates with four significant digits; the file ``bayesian_comparison.csv`` contains the unrounded values, along
+with the error of the mean, of the standard deviation and of each bound in Stan.
 
 The script does not give any verdict, since the importance of a difference depends on your conclusions. A d of 0.1, for instance, is a
 shift of a tenth of a posterior standard deviation: it may be clearly larger than u, and yet have no effect on the interpretation of the
 results.
+
+Diverging results
+~~~~~~~~~~~~~~~~~
+
+If the two programs differ, the results to report depend on the size of the difference and on its consequences. A difference that is not
+several times larger than the Monte Carlo error, or that leaves your conclusions unchanged, requires no action: report the results of
+Phonometrica and, if you wish, mention that they were confirmed with Stan. If a difference is clearly larger than the Monte Carlo error
+and bears on a conclusion, e.g. if a credible interval excludes zero in one program but not in the other, report the results of Stan and
+mention the difference. Stan samples from the posterior distribution, whereas Phonometrica approximates it, so that Stan is the reference
+for the model, provided that the sampler reported no problem (see below). If it did, neither result should be reported as it stands:
+increase the number of iterations or simplify the model, and compare the two programs again.
 
 Precautions
 ~~~~~~~~~~~

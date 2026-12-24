@@ -63,7 +63,7 @@ private:
 };
 
 // The "Script" section: a script that is run after the search, with the concordance in the variable `concordance`, so
-// that it can add columns with add_columns(). Empty if the query has none.
+// that it can add columns with add_columns(). It is chosen among the scripts of the project, or in another file.
 class QueryScriptSection : public QuerySection
 {
 public:
@@ -72,17 +72,24 @@ public:
 
 	void load(const Query &query);
 
-	// Sets the script of `query`, or removes it if the field is empty.
+	// Sets the script of `query`, or removes it if none is chosen.
 	void store(Query &query) const;
 
-	// False, after telling the user, if the field names a file that does not exist.
+	// False, after telling the user, if the file of the script does not exist.
 	bool validate(QWidget *parent) const;
 
 private:
 
+	// The path of the script; empty if there is none.
 	QString path() const;
 
-	QLineEdit *m_path_edit;
+	// Choose the script `path` (none if it is empty), after adding it to the list if it is not in it.
+	void select(const QString &path);
+
+	// Choose a script that is not in the list.
+	void browse();
+
+	QComboBox *m_combo;
 };
 
 // The query editors' window: margins, the header with the query name and a help button, two columns that scroll

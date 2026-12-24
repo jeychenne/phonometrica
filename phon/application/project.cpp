@@ -2625,6 +2625,14 @@ Array<Handle<Query>> Project::get_queries() const
 	return get_files<Query>(*m_queries);
 }
 
+Array<Handle<Script>> Project::get_scripts() const
+{
+	Array<Handle<Script>> result;
+	for (auto &script : get_files<Script>(*m_scripts))
+		if (script->has_path()) result.append(script);
+	return result;
+}
+
 void Project::set_default_bindings()
 {
 	for (auto &item : m_files)

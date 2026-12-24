@@ -93,6 +93,7 @@
 #include <phon/gui/add_model_values_dialog.hpp>
 #include <phon/gui/font_helpers.hpp>
 #include <phon/gui/help_browser.hpp>
+#include <phon/gui/main_window.hpp>
 #include <phon/analysis/model_comparison.hpp>
 #include <phon/analysis/predict.hpp>
 #include <phon/analysis/formula.hpp>
@@ -105,12 +106,16 @@
 
 namespace phonometrica {
 
-// Write an exported text file atomically (QSaveFile), and tell the user if it could not be written.
+// Write an exported text file atomically (QSaveFile), and tell the user if it could not be written. For a table
+// (.csv), ask whether to add it to the project.
 static bool saveTextFile(QWidget *parent, const QString &title, const QString &path, const QByteArray &data)
 {
 	QSaveFile file(path);
 	if (file.open(QIODevice::WriteOnly | QIODevice::Text) && file.write(data) == data.size() && file.commit())
+	{
+		MainWindow::addExportedFile(parent, QString(), String(path.toUtf8().constData()));
 		return true;
+	}
 	QMessageBox::critical(parent, title, QObject::tr("Could not save \"%1\": %2").arg(path, file.errorString()));
 	return false;
 }

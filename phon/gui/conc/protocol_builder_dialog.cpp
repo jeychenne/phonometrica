@@ -819,8 +819,7 @@ void ProtocolBuilderDialog::onSave()
 	m_path = path;
 
 	// Like a saved query, a protocol saved by the user joins the project's queries (not one saved in a plugin).
-	if (auto *mw = MainWindow::instance())
-		mw->addProtocolToProject(path);
+	MainWindow::addSavedFile(path);
 }
 
 std::shared_ptr<Protocol> ProtocolBuilderDialog::currentProtocol(const QString &title)

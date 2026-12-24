@@ -147,9 +147,17 @@ public:
 	// Open the protocol builder, which does not block the window, with the protocol of `path` if one is given.
 	void openProtocolBuilder(const String &path = String());
 
-	// A protocol file saved by the user joins the project's queries, unless it is already there or belongs to a
-	// plugin.
-	void addProtocolToProject(const String &path);
+	// Add to the project a file that the user has saved, but that has no view of its own to register it (such as a coding
+	// protocol): it joins the project, as a script or a note does when it is first saved. A file that
+	// the project cannot list (.txt, .tex) or that belongs to a plugin is left out. If the file is a dataset that is
+	// already in the project, the dataset is read again, unless it has unsaved changes, and its view is replaced once the
+	// event loop runs: a view must therefore call this last, after any dialog.
+	static void addSavedFile(const String &path);
+
+	// The same for a file that was exported: since it may be meant for another program, the user is asked whether to add
+	// it. If there is nothing to ask (the project cannot list the file, or already does), `message` is displayed, unless
+	// it is empty. A view must call this last too.
+	static void addExportedFile(QWidget *parent, const QString &message, const String &path);
 
 	// The file filter of dialogs that open coding protocols.
 	static QString protocolFileFilter();

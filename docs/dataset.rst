@@ -33,7 +33,7 @@ header contains two commands:
 - **Move column...** changes its position.
 
 Changes can be undone with ``Ctrl+Z``, and are written to the file when you save the dataset (``Ctrl+S``). If you want to keep the original data, work on a copy of the file. **Export to CSV**
-saves the table under another name.
+saves the table under another name, and the new file can be added to the :ref:`project <saved-files>`.
 
 .. seealso::
 

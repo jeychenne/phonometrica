@@ -244,6 +244,10 @@ public:
 	String separator() const { return m_separator; }
 	void set_separator(String sep);
 
+	// The file was overwritten by another table: read it again, and guess its separator again. Changes not saved yet are
+	// lost.
+	void file_replaced();
+
 	// The data were changed and not saved yet (changing the separator reads the file again and loses them).
 	bool data_modified() const { return m_content_modified; }
 

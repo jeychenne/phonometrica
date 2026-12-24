@@ -23,12 +23,14 @@
 #include <QApplication>
 #include <QComboBox>
 #include <QDialog>
+#include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QMap>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QScrollArea>
@@ -74,14 +76,36 @@ QueryScriptSection::QueryScriptSection(QWidget *parent) :
 	layout->setSpacing(query_kit::CARD_SPACING);
 
 	auto *row = new QHBoxLayout;
-	m_path_edit = new QLineEdit(body());
-	m_path_edit->setPlaceholderText(QObject::tr("None"));
-	m_path_edit->setClearButtonEnabled(true);
-	m_path_edit->setToolTip(QObject::tr("Script (.phon) run after the search: it can add columns to the concordance with "
-	                                    "add_columns()"));
-	auto *browse = new QPushButton(QObject::tr("Browse..."), body());
-	row->addWidget(m_path_edit, 1);
-	row->addWidget(browse);
+	m_combo = new QComboBox(body());
+	m_combo->setObjectName(QStringLiteral("scriptCombo"));
+	m_combo->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+	m_combo->setMinimumContentsLength(20);
+	m_combo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+	m_combo->setToolTip(QObject::tr("Script of the project run after the search: it can add columns to the concordance with "
+	                                "add_columns()"));
+	m_combo->addItem(QObject::tr("None"), QString());
+
+	auto scripts = Project::get()->get_scripts();
+	QMap<QString, int> names;
+	for (auto &script : scripts)
+		names[QFileInfo(QString::fromUtf8(script->path().data(), (int) script->path().size())).fileName()]++;
+	for (auto &script : scripts)
+	{
+		auto file = QString::fromUtf8(script->path().data(), (int) script->path().size());
+		QFileInfo info(file);
+		// Scripts with the same name are told apart by their folder.
+		auto label = info.fileName();
+		if (names[label] > 1)
+			label = QStringLiteral("%1 (%2)").arg(label, info.dir().dirName());
+		m_combo->addItem(label, file);
+		m_combo->setItemData(m_combo->count() - 1, QDir::toNativeSeparators(file), Qt::ToolTipRole);
+	}
+
+	auto *browse_button = new QPushButton(QObject::tr("Browse..."), body());
+	browse_button->setToolTip(QObject::tr("Choose a script that is not in the project"));
+	browse_button->setAutoDefault(false);
+	row->addWidget(m_combo, 1);
+	row->addWidget(browse_button);
 	layout->addLayout(row);
 
 	auto *hint = query_kit::fieldLabel(QObject::tr("Runs after the search, with the results in <code>concordance</code>."),
@@ -90,29 +114,51 @@ QueryScriptSection::QueryScriptSection(QWidget *parent) :
 	hint->setTextFormat(Qt::RichText);
 	layout->addWidget(hint);
 
-	QObject::connect(browse, &QPushButton::clicked, this, [this]() {
-		QString start = path();
-		if (start.isEmpty()) {
-			auto dir = Project::get()->directory();
-			start = QString::fromUtf8(dir.data(), (int) dir.size());
-		}
-		auto file = QFileDialog::getOpenFileName(this, QObject::tr("Select a script"), start,
-		                                         QObject::tr("Scripts (*.phon);;All files (*)"));
-		if (!file.isEmpty()) {
-			m_path_edit->setText(file);
-		}
-	});
+	QObject::connect(browse_button, &QPushButton::clicked, this, [this]() { browse(); });
+}
+
+void QueryScriptSection::browse()
+{
+	QString start = path();
+	if (start.isEmpty()) {
+		auto dir = Project::get()->directory();
+		start = QString::fromUtf8(dir.data(), (int) dir.size());
+	}
+	auto file = QFileDialog::getOpenFileName(this, QObject::tr("Select a script"), start,
+	                                         QObject::tr("Scripts (*.phon);;All files (*)"));
+	if (!file.isEmpty()) {
+		select(file);
+	}
 }
 
 QString QueryScriptSection::path() const
 {
-	return m_path_edit->text().trimmed();
+	return m_combo->currentData().toString();
+}
+
+void QueryScriptSection::select(const QString &path)
+{
+	auto normalized = [](const QString &p) {
+		return p.isEmpty() ? QString() : QDir::cleanPath(QDir::fromNativeSeparators(p));
+	};
+	for (int i = 0; i < m_combo->count(); i++)
+	{
+		if (normalized(m_combo->itemData(i).toString()) == normalized(path))
+		{
+			m_combo->setCurrentIndex(i);
+			return;
+		}
+	}
+	// A file outside the project, which may not exist any more: validate() then says so.
+	m_combo->addItem(QObject::tr("%1 (not in the project)").arg(QFileInfo(path).fileName()), path);
+	m_combo->setItemData(m_combo->count() - 1, QDir::toNativeSeparators(path), Qt::ToolTipRole);
+	m_combo->setCurrentIndex(m_combo->count() - 1);
 }
 
 void QueryScriptSection::load(const Query &query)
 {
 	auto &p = query.script_path();
-	m_path_edit->setText(QString::fromUtf8(p.data(), (int) p.size()));
+	select(QString::fromUtf8(p.data(), (int) p.size()));
 }
 
 void QueryScriptSection::store(Query &query) const

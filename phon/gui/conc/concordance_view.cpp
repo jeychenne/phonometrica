@@ -1429,15 +1429,17 @@ void ConcordanceView::onExportCsv()
 	units = units_check->isChecked();
 	Settings::set_value("concordance", "csv_units", units);
 
+	String csv_path(path.toUtf8().constData());
 	try
 	{
-		m_conc->to_csv(String(path.toUtf8().constData()), separators[index], units);
-		QMessageBox::information(this, tr("Export"), tr("Concordance exported successfully."));
+		m_conc->to_csv(csv_path, separators[index], units);
 	}
 	catch (std::exception &e)
 	{
 		QMessageBox::critical(this, tr("Export error"), QString::fromUtf8(e.what()));
+		return;
 	}
+	MainWindow::addExportedFile(this, tr("Concordance exported successfully."), csv_path); // last: this view may be replaced
 }
 
 void ConcordanceView::onRename()
