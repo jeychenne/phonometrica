@@ -1,11 +1,10 @@
 # Frequentist statistics validation
 
-Validates Phonometrica's frequentist regression engine against four
-R reference engines: `lm` (Gaussian fixed-only, closed-form OLS),
-`glmmTMB` (the default for everything mixed and for non-Gaussian
-fixed-effects), `lme4::glmer.nb` (the NB GLMM reference for the Owls
-test specifically — see *Engine choice and dual references* below),
-and `MASS::glm.nb` (NB fixed-effects on Owls).
+Validates Phonometrica's frequentist regression engine against two
+R reference engines in the family tests: `lm` (Gaussian fixed-only,
+closed-form OLS) and `glmmTMB` (everything mixed and non-Gaussian
+fixed-effects). The regression tests of the audit findings name their
+own references in the tables below.
 
 ## Layout
 
@@ -14,13 +13,10 @@ frequentist/
 ├── README.md
 ├── _helpers.R                       ← shared R helpers (jsonlite, glmmTMB)
 ├── gen_reference_<family>.R         ← per-family reference generators
-├── gen_reference_negbin_owls.R      ← Owls sidecar (lme4 + MASS)
-├── gen_reference_all.R              ← runs the synthetic-data generators
+├── gen_reference_all.R              ← runs the family generators
 ├── reference_<family>.json          ← generated artifacts (committed)
-├── reference_negbin_owls.json       ← Owls sidecar reference (committed)
 ├── test_<family>.phon               ← per-family validation tests
-├── test_negbin_owls.phon            ← Owls sidecar test (manual run)
-└── run_all.phon                     ← orchestrator (synthetic suite)
+└── run_all.phon                     ← orchestrator
 ```
 
 ## Naming convention
@@ -71,7 +67,7 @@ on different data.
 The rule, then: never edit a `<family>.csv` file directly, and
 never check in a CSV without re-running its `gen_reference_<family>.R`
 in the same step. The Owls dataset is the only exception (it's
-fixed empirical data, not generated) and its sidecar script reads
+fixed empirical data, not generated) and its generator reads
 the CSV instead of writing it.
 
 ### 1. Generate the references (R)
@@ -84,14 +80,8 @@ Rscript gen_reference_all.R
 ```
 
 This runs every synthetic-data generator and writes a matched
-`<family>.csv` + `reference_<family>.json` pair for each. It does
-**not** include `gen_reference_negbin_owls.R` — see *Engine choice
-and dual references* below. To regenerate the Owls reference
-specifically:
-
-```
-Rscript gen_reference_negbin_owls.R
-```
+`<family>.csv` + `reference_<family>.json` pair for each, then
+`gen_reference_negbin_owls.R`, which only writes its reference.
 
 Or any single-family generator when only one family changed:
 
@@ -113,15 +103,13 @@ phonometrica run_all.phon
 
 `run_all.phon` accumulates pass/fail counters via the shared
 `assert.phon` module and asserts a clean run at the end (non-zero
-exit code on any failure, suitable for CI). It does **not** include
-`test_negbin_owls.phon`; that's a manual test for the documented
-hard-fit case.
+exit code on any failure, suitable for CI).
 
 Or per family — same surgical iteration:
 
 ```
 phonometrica test_gaussian.phon
-phonometrica test_negbin_owls.phon       # sidecar
+phonometrica test_negbin_owls.phon
 ```
 
 ## Models
@@ -145,7 +133,7 @@ varies cleanly. Datasets and structure as currently committed:
 | Binomial           | `binomial_schwa.csv`     | `position * style`          | `style`        | speaker, word |
 | Poisson            | `poisson_disfluency.csv` | `task * age`                | `task`         | speaker, word |
 | Negative binomial  | `negbin_counts.csv`      | `condition * context`       | `condition`    | subject, item |
-| Negative binomial *(sidecar)* | `owls.csv`    | `food * sex`                | `food`         | nest    |
+| Negative binomial (Owls) | `owls.csv`    | `food * sex`                | `food`         | nest    |
 | Beta               | `beta_accuracy.csv`      | `difficulty * domain`       | `difficulty`   | subject, item |
 | Real binomial      | `schwa_eychenne2019.csv` | `dialect * gender + task`   | `task`         | subject, word |
 | Student-t          | `monophtongues.csv`      | `Voyelle * Condition + Sexe + Age` | `Voyelle` | `Sujet`, `Mot` |
@@ -193,48 +181,41 @@ The Bayesian counterpart of the first is
 `../bayesian/test_student_nu_bound.phon`, whose generator computes the
 posterior mode of the default model directly from the same data.
 
-## Engine choice and dual references
+## Reference engine of the negative binomial family
 
-For most families a single reference engine suffices: well-behaved
-data lets `glmmTMB`, `lme4`, and Phonometrica all converge to the
-same point, so the choice is arbitrary and we use `glmmTMB` for
-consistency. On harder fits — flat likelihoods, large slope
-variances relative to intercept variance, weakly identified
-dispersion parameters — different algorithm families settle at
-slightly different stationary points of the same Laplace marginal
-NLL, separated by ~0.05–0.20 in log-likelihood. Both engines are
-correct implementations of slightly different algorithms; neither
-is "the truth."
+For most families the choice of a reference engine is arbitrary:
+`glmmTMB`, `lme4` and Phonometrica maximise the same Laplace
+approximation, and `glmmTMB` is used for consistency. The negative
+binomial family is the exception. Its log link is not canonical, so
+that the observed and the expected information differ, and the two
+packages do not use the same one in the Laplace approximation:
 
-Phonometrica's NB GLMM uses PIRLS with profile-θ Newton in spirit —
-Phase 1 profiles β via PIRLS at each θ, Phase 2 refines (β, θ)
-jointly with û profiled out. This sits in the same algorithm family
-as `lme4::glmer.nb`, not `glmmTMB` (which does joint TMB
-optimisation with AD-exact gradients). On hard datasets Phon
-therefore agrees with `lme4` and disagrees with `glmmTMB` by 1–5%
-on individual coefficients.
+- `glmmTMB` takes the observed information, the curvature of the
+  log-likelihood at the mode of the random effects. Phonometrica does
+  the same (`Family::observed_weights`, audit A3b-F3).
+- `lme4::glmer.nb` takes the expected information (the PIRLS weights).
 
-The Owls test (`test_negbin_owls.phon`) exercises this regime
-deliberately. Owls (Roulin & Bersier 2007) has a food-treatment
-slope SD ≈ 1.06, almost seven times the intercept SD ≈ 0.16 — a
-genuinely hard fit where `lme4::glmer.nb` itself emits
-`max|grad|` convergence warnings on every mixed model (M2 ≈ 0.009,
-M3 ≈ 0.031, M4 ≈ 0.009, M5 ≈ 0.032). We use `lme4::glmer.nb`
-(plus `MASS::glm.nb` for M1, since `lme4` doesn't fit fixed-only
-NB) as the reference, for an apples-to-apples comparison of two
-PIRLS-based engines. With this reference, Phon matches lme4 to ~5
-decimal places on coefficients across M2/M4/M5; M3 throws a
-documented L-BFGS non-finite-state on cold-start û=0 with strong
-slope variance and is flagged as `converged=false` in the JSON
-specifically so the harness downgrades the throw to a NOTE (the
-right behaviour for a known limitation, not a regression).
+These are two objectives, not two optimisers on one objective. On M2
+of the Owls data, `glmmTMB`'s objective evaluated at the estimates of
+`glmer.nb` is −1744.088, where `glmer.nb` reports −1744.235, and
+`glmmTMB`'s own maximum is −1744.064. The estimates differ accordingly
+on these data: by 0.05 to 0.17 in log-likelihood, by 1% on the
+intercept of M2 and by 5% on the food slope of M3 and M5.
+`lme4::glmer.nb` is therefore not a reference for this family.
 
-The synthetic NB test (`test_negbin.phon`) keeps `glmmTMB` as the
-reference because moderate slope variance keeps every engine on the
-same interior optimum and there's no disagreement to navigate.
-With the May 2026 data + reference regeneration, Phon and glmmTMB
-agree on logLik to 6 decimal places on M1 and within ordinary
-tolerances on M2–M5.
+The Owls test (`test_negbin_owls.phon`) is the harder of the two
+negative binomial data sets. Owls (Roulin & Bersier 2007) has a
+food-treatment slope SD ≈ 1.06, almost seven times the intercept
+SD ≈ 0.16, with a correlation of 0.8 to 0.9 between the two effects.
+The synthetic counts of `test_negbin.phon` have a moderate slope
+variance and crossed random effects.
+
+Until December 2026 the engine took the expected information, and the
+Owls test was compared with `lme4::glmer.nb` (M3 failed with an error
+of the optimiser, and was listed as a known limitation). Both ended
+with the audit fixes of the mixed models: the five models now agree
+with `glmmTMB` 1.1.14 to 5e-8 on the log-likelihood and to 1.4e-5 on
+the coefficients.
 
 ## Tolerances
 
@@ -263,15 +244,15 @@ Notable per-family deviations from the default tight tolerances:
   reasons; that diagnosis came from a desynchronized data/reference
   pair (see *Data and reference are a unit*) and does not reflect
   current engine behaviour.
-- **Negative binomial Owls** uses `rtol_coef = 0.01–0.02` because
-  the engine choice is matched (lme4 ↔ Phon, both PIRLS); the
-  actual coefficient agreement is on the order of 1e-5.
+- **Negative binomial Owls** uses `rtol_fit = 1e-4` and
+  `rtol_coef = rtol_ranef = 5e-4` for the mixed models, about ten
+  times the measured gaps (see the header of the test).
 
 When choosing tolerances for a new test, the practical rule is:
-start at the engine-disagreement floor for the family (tight on
-clean data; up to 5% on flat-likelihood cases like Owls), and only
-widen further if a specific dataset has weakly identified
-parameters. See the comment block at the top of each
+start at about ten times the measured gap, and only widen further
+if a specific dataset has weakly identified parameters. A random-effect
+SD below 1 is compared in absolute value (the scale of `check` is
+max(|expected|, 1)). See the comment block at the top of each
 `test_<family>.phon` for the rationale behind specific values.
 
 ## Adding a new family or model
@@ -294,26 +275,3 @@ custom dispersion parameter), extend `check_fit` in
 `../lib/assert.phon` — the existing scaffolding (loglik, AIC, BIC,
 rse, r2, adj_r2, theta, phi, sigma, nu) covers every family in this
 suite.
-
-### Adding a sidecar (alternative-engine) test
-
-The Owls test is the template when a family's Phonometrica
-implementation is in a different algorithm family from the default
-reference engine, and the engine disagreement is large enough on
-specific datasets that comparing against the wrong engine produces
-spurious failures.
-
-1. Write `gen_reference_<family>_<dataset>.R` reading the existing
-   data file (no `write.csv` step — sidecars are read-only on data).
-   Use the alternative reference engine in its top-level fit calls.
-2. Define a `boundary_models <- c(...)` vector listing any models
-   where Phonometrica is documented to throw or fail to converge,
-   so the JSON marks them `converged=false` and the harness
-   downgrades the failure to a NOTE.
-3. Write `test_<family>_<dataset>.phon` mirroring the standard
-   pattern, with tolerances appropriate to the engine choice.
-4. Do **not** add the sidecar to `gen_reference_all.R` or
-   `run_all.phon` — sidecars are intentional manual runs that
-   document known difficult cases without polluting the default
-   suite. Reference them in this README so future contributors know
-   they exist.

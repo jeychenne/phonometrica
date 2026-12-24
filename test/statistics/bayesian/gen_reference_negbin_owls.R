@@ -1,7 +1,7 @@
 # =====================================================================
 # gen_reference_negbin_owls.R — Bayesian NB reference on the owls
 # dataset (Roulin & Bersier 2007 / Zuur et al. 2009). Mirrors
-# frequentist/gen_reference_negbin_owls_lme4.R: same owls.csv
+# frequentist/gen_reference_negbin_owls.R: same owls.csv
 # (single nest grouping factor, 599 obs), same five model formulas.
 #
 # Five models:

@@ -2,24 +2,17 @@
 # gen_reference_negbin.R — Negative-binomial reference using synthetic
 # count data with crossed REs and moderate random-slope variance.
 #
-# Why synthetic instead of glmmTMB::Owls:
-#   The Owls dataset (the canonical glmmTMB NB tutorial example) has
-#   a very strong food-treatment slope variance (SD ≈ 1.06, larger
-#   than the intercept SD of 0.16). On reference fits this is fine
-#   for glmmTMB, but it sits right in Phonometrica's documented
-#   weak spot: the joint (β, θ) L-BFGS optimiser lacks step-halving
-#   for cold-start û = 0 with strong RE variance, and throws an
-#   L-BFGS non-finite-state on M3. That's a real engine limitation
-#   tracked as a post-v1.0 hardening item — not something the
-#   v1.0 frequentist suite should fail on.
+# Synthetic data next to glmmTMB::Owls:
+#   The Owls dataset (the canonical glmmTMB NB tutorial example) has a
+#   single grouping factor and a very strong food-treatment slope
+#   variance (SD ≈ 1.06, against 0.16 for the intercept). It is tested
+#   separately (gen_reference_negbin_owls.R, test_negbin_owls.phon).
+#   Salamanders has crossed random effects (spp × site), but its fits
+#   stop on a boundary for the cover slope.
 #
-#   Salamanders has crossed RE structure (spp × site) but boundary
-#   convergence on the cover slope. Same problem we're avoiding.
-#
-#   Going synthetic keeps tolerance tight on the well-tested core
-#   path: moderate slope variance (SD ≈ 0.3, ratio ~0.7 to the
-#   intercept) lets glmmTMB and Phonometrica both converge to the
-#   same interior optimum.
+#   The synthetic data add the case that neither covers: crossed
+#   random effects with a moderate slope variance (SD ≈ 0.3, ratio
+#   ~0.7 to the intercept), on about 5000 observations.
 #
 # Design:
 #   * 200 subjects × 50 items, crossed.

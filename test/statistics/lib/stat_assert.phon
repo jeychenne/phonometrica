@@ -390,9 +390,13 @@ function check_fit(tag as String, model as Object, reference as Object, rtol_fit
             var s_exp = ref_sds[i]
             var s_act = lookup_or_fail(tag & " ranef[" & r_name & "] lookup", act_names, act_sds, phon_name)
             if s_act != null and s_exp != null then
-                # 1.0 absolute floor lets a near-zero RE SD pass even if R
-                # reports a numerically different tiny value.
-                check(tag & " " & r_name, s_act, s_exp, rtol_ranef, 1.0)
+                # check() measures the gap of a SD below 1 in absolute
+                # value (its scale is max(|expected|, 1)), so that a SD
+                # near zero passes even if R reports a different tiny
+                # value. The absolute tolerance was 1.0 until 2026-12-24:
+                # every SD within 1.0 of its reference passed, whatever
+                # rtol_ranef.
+                check(tag & " " & r_name, s_act, s_exp, rtol_ranef, 0.0001)
             end
         end
     end

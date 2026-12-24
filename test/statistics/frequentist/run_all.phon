@@ -52,6 +52,7 @@ import test_gaussian
 import test_poisson
 import test_binomial
 import test_negbin
+import test_negbin_owls
 import test_beta
 import test_real_schwa
 import test_gam

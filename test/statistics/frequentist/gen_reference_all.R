@@ -14,6 +14,7 @@ scripts <- c(
     "gen_reference_binomial.R",
     "gen_reference_poisson.R",
     "gen_reference_negbin.R",
+    "gen_reference_negbin_owls.R",
     "gen_reference_beta.R",
     "gen_reference_student.R",
     "gen_reference_nested.R",
