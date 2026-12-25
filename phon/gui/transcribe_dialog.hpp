@@ -16,7 +16,7 @@
  * Created: 17/04/2026                                                                                                 *
  *                                                                                                                     *
  * Purpose: Dialog to configure a whisper.cpp transcription run: sound file, model file, language, translate flag and  *
- * layer label. Model path and language are persisted via QSettings across sessions.                                   *
+ * layer label. Model path and language are remembered across sessions.                                                *
  *                                                                                                                     *
  ***********************************************************************************************************************/
 

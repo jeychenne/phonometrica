@@ -29,12 +29,12 @@
 #include <QLabel>
 #include <QMessageBox>
 #include <QPushButton>
-#include <QSettings>
 #include <QSignalBlocker>
 #include <QToolButton>
 #include <QUrl>
 #include <QVBoxLayout>
 #include <phon/application/tagger.hpp>
+#include <phon/gui/dialog_settings.hpp>
 #include <phon/gui/help_browser.hpp>
 #include <phon/gui/main_window.hpp>
 #include <phon/gui/model_download.hpp>
@@ -149,7 +149,7 @@ TaggingModelField::TaggingModelField(QWidget *parent) : QWidget(parent)
 	layout->addWidget(m_hint);
 	setFocusProxy(m_combo);
 
-	QSettings settings;
+	DialogSettings settings;
 	auto path = settings.value(PATH_KEY).toString();
 	auto id = settings.value(ID_KEY).toString().toUtf8();
 	fill(path);
@@ -210,7 +210,7 @@ void TaggingModelField::fill(const QString &path)
 		m_combo->setItemData(m_combo->count() - 1, native, Qt::ToolTipRole);
 		return m_combo->count() - 1;
 	};
-	for (auto &file : QSettings().value(RECENT_KEY).toStringList())
+	for (auto &file : DialogSettings().value(RECENT_KEY).toStringList())
 		if (QFileInfo(file).isFile()) add_file(file);
 
 	// A file that no longer exists is kept, so that the dialog can say so rather than silently use another one.
@@ -248,7 +248,7 @@ void TaggingModelField::updateHint()
 
 void TaggingModelField::saveSettings() const
 {
-	QSettings settings;
+	DialogSettings settings;
 	auto file = path();
 	auto *m = current();
 	settings.setValue(PATH_KEY, file);

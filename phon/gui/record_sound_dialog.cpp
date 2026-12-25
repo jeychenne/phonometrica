@@ -30,7 +30,6 @@
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QMessageBox>
-#include <QSettings>
 #include <QStandardPaths>
 #include <QVBoxLayout>
 #include <phon/gui/record_sound_dialog.hpp>

@@ -28,10 +28,10 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPushButton>
-#include <QSettings>
 #include <QSignalBlocker>
 #include <QUrl>
 #include <QVBoxLayout>
+#include <phon/gui/dialog_settings.hpp>
 #include <phon/gui/dictionary_field.hpp>
 #include <phon/gui/main_window.hpp>
 #include <phon/gui/plugin_resource_dialogs.hpp>
@@ -152,7 +152,7 @@ void DictionaryField::fill(const QString &path)
 		m_combo->setItemData(m_combo->count() - 1, native, Qt::ToolTipRole);
 		return m_combo->count() - 1;
 	};
-	for (auto &file : QSettings().value(RECENT_KEY).toStringList())
+	for (auto &file : DialogSettings().value(RECENT_KEY).toStringList())
 		if (QFileInfo(file).isFile()) add_file(file);
 
 	// A file that no longer exists is kept, so that the dialog can say so rather than silently use another one.
@@ -184,7 +184,7 @@ void DictionaryField::saveSettings() const
 	auto file = path();
 	if (file.isEmpty() || current() || !QFileInfo(file).isFile())
 		return;
-	QSettings settings;
+	DialogSettings settings;
 	auto recent = settings.value(RECENT_KEY).toStringList();
 	recent.removeIf([&](const QString &other) { return normalized(other) == normalized(file); });
 	recent.prepend(file);

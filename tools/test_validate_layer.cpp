@@ -131,8 +131,6 @@ static T *find(QWidget &w, const QString &text)
 int main(int argc, char **argv)
 {
 	QApplication app(argc, argv);
-	app.setOrganizationName(QStringLiteral("phonometrica-test")); // the dialog remembers the protocol in QSettings
-	app.setApplicationName(QStringLiteral("test_validate_layer"));
 	std::setlocale(LC_NUMERIC, "C");
 
 	Runtime rt;

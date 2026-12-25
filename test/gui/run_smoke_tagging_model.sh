@@ -117,13 +117,13 @@ check() { # check <description> <file> <fixed string>
         fails=$((fails + 1))
     fi
 }
-SETTINGS="$CONF/Phonometrica/Phonometrica.conf"
+SETTINGS="$CONF/phonometrica/settings.phon"
 MODELS="$WORK/home/.local/share/phonometrica/Models"
 check "the plugin is installed" "$WORK/out1.txt" "Installed French tagger 1.0"
 if cmp -s "$MODEL" "$MODELS/model.gguf"; then echo "PASS the file of the model is downloaded"; else echo "FAIL the file of the model is downloaded"; fails=$((fails + 1)); fi
 check "its references are next to it" "$MODELS/model-LICENSE.txt" "The reference"
 check "so is the text of the license" "$MODELS/model-LICENSE.txt" "Attribution-ShareAlike 4.0 International"
-check "the model is remembered by name" "$SETTINGS" "model_id=tagger-french"
+check "the model is remembered by name" "$SETTINGS" '"model_id":"tagger-french"'
 check "the transcription is tagged" "$WORK/data/sample.TextGrid" "DET ADJ NOUN"
 check "a script lists the model" "$WORK/out2.txt" "tagger-french 1.0"
 check "a script names the model" "$WORK/out2.txt" "DET ADJ NOUN"

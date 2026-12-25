@@ -589,7 +589,6 @@ if(WITH_GUI)
         std/initialize.phon
         std/speech_analysis.phon
         std/read_settings.phon
-        std/write_settings.phon
         std/transphon.phon
     )
 
@@ -1467,6 +1466,14 @@ if(WITH_APPLICATION)
         target_link_libraries(test_data_filter PRIVATE phon-gui phon-app phon_engine Qt6::Widgets)
         add_test(NAME data_filter COMMAND test_data_filter)
         set_tests_properties(data_filter PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
+    endif()
+
+    # Settings: choices of the dialogs, import of those of version 1.0.0 and earlier (see tools/test_settings_import.cpp).
+    if(WITH_GUI)
+        add_executable(test_settings_import tools/test_settings_import.cpp)
+        target_link_libraries(test_settings_import PRIVATE phon-gui phon-app phon_engine Qt6::Widgets)
+        add_test(NAME settings_import COMMAND test_settings_import)
+        set_tests_properties(settings_import PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
     endif()
 
     # Validation of a layer against a coding protocol: the check, the dialog and the concordance of the labels that do

@@ -13,10 +13,10 @@
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QMessageBox>
-#include <QSettings>
 #include <QVBoxLayout>
 #include <phon/application/plugin.hpp>
 #include <phon/application/project.hpp>
+#include <phon/gui/dialog_settings.hpp>
 #include <phon/gui/file_dialog.hpp>
 #include <phon/gui/main_window.hpp>
 #include <phon/gui/theme/theme.hpp>
@@ -98,7 +98,7 @@ ValidateLayerDialog::ValidateLayerDialog(QWidget *parent, Handle<Annotation> ann
 	layout->addWidget(buttons);
 
 	// The protocol that was used last, if it can still be found.
-	auto last = QSettings().value(LAST_PROTOCOL_KEY).toString();
+	auto last = DialogSettings().value(LAST_PROTOCOL_KEY).toString();
 	if (!last.isEmpty())
 	{
 		String path(last.toUtf8().constData());
@@ -219,7 +219,7 @@ void ValidateLayerDialog::validate()
 	}
 
 	if (!protocol->path().empty())
-		QSettings().setValue(LAST_PROTOCOL_KEY, toQString(protocol->path()));
+		DialogSettings().setValue(LAST_PROTOCOL_KEY, toQString(protocol->path()));
 
 	try
 	{

@@ -23,12 +23,12 @@
 #include <QFormLayout>
 #include <QGridLayout>
 #include <QGroupBox>
-#include <QSettings>
 #include <QMessageBox>
 #include <QFileInfo>
 #include <QCoreApplication>
 #include <QHBoxLayout>
 #include <QToolButton>
+#include <phon/gui/dialog_settings.hpp>
 #include <phon/gui/pause_detection_widget.hpp>
 #include <phon/gui/help_browser.hpp>
 #include <phon/gui/theme/theme.hpp>
@@ -38,18 +38,6 @@ namespace phonometrica {
 // Silero VAD model shipped with Phonometrica (see phon/third_party/whisper/models/README.md).
 // Keep in sync with PHON_VAD_MODEL_FILE in the top-level CMakeLists.txt.
 static const char *VAD_MODEL_FILE = "ggml-silero-v6.2.0.bin";
-
-// Settings live under "pause_detection/". Before this widget existed, "Find silences" and
-// "Transcribe" stored their own settings; use those as defaults so nobody loses their choices.
-static QVariant load_setting(const QSettings &settings, const char *key, const char *legacy_key, const QVariant &def)
-{
-	auto full_key = QStringLiteral("pause_detection/") + QLatin1String(key);
-	if (settings.contains(full_key))
-		return settings.value(full_key);
-	if (legacy_key && settings.contains(QLatin1String(legacy_key)))
-		return settings.value(QLatin1String(legacy_key));
-	return def;
-}
 
 static String from_qstring(const QString &s)
 {
@@ -241,25 +229,22 @@ PauseDetectionWidget::PauseDetectionWidget(QWidget *parent) :
 	connect(m_method_combo, &QComboBox::currentIndexChanged, this, update_method);
 
 	// --- Restore settings ---
-	QSettings settings;
-
-	auto default_method = SpeechDetector::silero_available() ? int(SpeechDetector::Method::Silero)
-	                                                         : int(SpeechDetector::Method::Intensity);
-	int idx = m_method_combo->findData(load_setting(settings, "method", nullptr, default_method).toInt());
+	auto saved = SpeechDetector::saved_options();
+	int idx = m_method_combo->findData(int(saved.method));
 	m_method_combo->setCurrentIndex(idx >= 0 ? idx : 0);
 
-	m_vad_threshold_spin->setValue  (load_setting(settings, "vad_threshold",      "transcribe/vad_threshold",      0.5).toDouble());
-	m_vad_min_silence_spin->setValue(load_setting(settings, "vad_min_silence_ms", "transcribe/vad_min_silence_ms", 100).toInt());
-	m_vad_min_speech_spin->setValue (load_setting(settings, "vad_min_speech_ms",  "transcribe/vad_min_speech_ms",  250).toInt());
-	m_vad_padding_spin->setValue    (load_setting(settings, "vad_padding_ms",     nullptr,                         30).toInt());
+	m_vad_threshold_spin->setValue(saved.vad_threshold);
+	m_vad_min_silence_spin->setValue(saved.vad_min_silence_ms);
+	m_vad_min_speech_spin->setValue(saved.vad_min_speech_ms);
+	m_vad_padding_spin->setValue(saved.vad_padding_ms);
 
-	m_silence_threshold_spin->setValue(load_setting(settings, "silence_threshold_db", "find_silences/silence_threshold_db", -25.0).toDouble());
-	m_min_silence_spin->setValue      (load_setting(settings, "min_silence_duration", "find_silences/min_silence_duration", 0.20).toDouble());
-	m_min_speech_spin->setValue       (load_setting(settings, "min_speech_duration",  "find_silences/min_speech_duration",  0.10).toDouble());
-	m_padding_spin->setValue          (load_setting(settings, "speech_padding",       "find_silences/speech_padding",       0.10).toDouble());
+	m_silence_threshold_spin->setValue(saved.intensity.silence_threshold_db);
+	m_min_silence_spin->setValue(saved.intensity.min_silence_duration);
+	m_min_speech_spin->setValue(saved.intensity.min_speech_duration);
+	m_padding_spin->setValue(saved.intensity.speech_padding);
 
-	m_speech_label_edit->setText (load_setting(settings, "speech_label",  "find_silences/speech_label",  QStringLiteral("speech")).toString());
-	m_silence_label_edit->setText(load_setting(settings, "silence_label", "find_silences/silence_label", QString()).toString());
+	m_speech_label_edit->setText(QString::fromUtf8(saved.speech_label.data(), qsizetype(saved.speech_label.size())));
+	m_silence_label_edit->setText(QString::fromUtf8(saved.silence_label.data(), qsizetype(saved.silence_label.size())));
 
 	update_method();
 }
@@ -294,20 +279,18 @@ SpeechDetector::Options PauseDetectionWidget::options() const
 
 void PauseDetectionWidget::save() const
 {
-	QSettings settings;
-	settings.beginGroup(QStringLiteral("pause_detection"));
-	settings.setValue("method",               int(method()));
-	settings.setValue("vad_threshold",        m_vad_threshold_spin->value());
-	settings.setValue("vad_min_silence_ms",   m_vad_min_silence_spin->value());
-	settings.setValue("vad_min_speech_ms",    m_vad_min_speech_spin->value());
-	settings.setValue("vad_padding_ms",       m_vad_padding_spin->value());
-	settings.setValue("silence_threshold_db", m_silence_threshold_spin->value());
-	settings.setValue("min_silence_duration", m_min_silence_spin->value());
-	settings.setValue("min_speech_duration",  m_min_speech_spin->value());
-	settings.setValue("speech_padding",       m_padding_spin->value());
-	settings.setValue("speech_label",         m_speech_label_edit->text());
-	settings.setValue("silence_label",        m_silence_label_edit->text());
-	settings.endGroup();
+	DialogSettings settings;
+	settings.setValue("pause_detection/method",               int(method()));
+	settings.setValue("pause_detection/vad_threshold",        m_vad_threshold_spin->value());
+	settings.setValue("pause_detection/vad_min_silence_ms",   m_vad_min_silence_spin->value());
+	settings.setValue("pause_detection/vad_min_speech_ms",    m_vad_min_speech_spin->value());
+	settings.setValue("pause_detection/vad_padding_ms",       m_vad_padding_spin->value());
+	settings.setValue("pause_detection/silence_threshold_db", m_silence_threshold_spin->value());
+	settings.setValue("pause_detection/min_silence_duration", m_min_silence_spin->value());
+	settings.setValue("pause_detection/min_speech_duration",  m_min_speech_spin->value());
+	settings.setValue("pause_detection/speech_padding",       m_padding_spin->value());
+	settings.setValue("pause_detection/speech_label",         m_speech_label_edit->text());
+	settings.setValue("pause_detection/silence_label",        m_silence_label_edit->text());
 }
 
 bool PauseDetectionWidget::validate(QWidget *parent) const

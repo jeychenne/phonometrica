@@ -160,7 +160,7 @@ Return the folders in which Phonometrica stores the files of the user:
 - ``get_script_directory``: the folder ``Scripts``. The scripts that it contains are executed each time Phonometrica starts.
 
 These folders are created when Phonometrica starts. ``get_config_path`` returns the path of the settings file itself,
-``settings.phon``, which is located in the settings folder.
+``settings.phon``, which is located in the settings folder. The content of this folder is described in :ref:`settings-folder`.
 
 ------------
 

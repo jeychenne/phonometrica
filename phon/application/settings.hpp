@@ -22,6 +22,7 @@
 #ifndef PHONOMETRICA_SETTINGS_HPP
 #define PHONOMETRICA_SETTINGS_HPP
 
+#include <type_traits>
 #include <phon/runtime.hpp>
 #include <phon/hashmap.hpp>
 #include <phon/list.hpp>
@@ -82,6 +83,22 @@ public:
 	// The value of "category.name", or null if the category or the key does not exist.
 	static Variant get_value(const String &category, const String &name);
 
+	// The value of "category.name", or `fallback` if it does not exist or has another type: for the choices that dialogs
+	// remember, which have no entry until the user makes them. Unlike the other functions, this one can be called from
+	// any thread, since functions that read these choices, such as phonetize(), can be used in script threads.
+	template<typename T>
+	static T value_or(const String &category, const String &name, T fallback)
+	{
+		static_assert(std::is_same_v<T, bool> || std::is_same_v<T, int> || std::is_same_v<T, double> || std::is_same_v<T, String>,
+		              "the fallback must be a bool, an int, a double or a String");
+		read_value(category, name, fallback);
+		return fallback;
+	}
+
+	static bool contains(const String &category, const String &name);
+
+	static void remove_value(const String &category, const String &name);
+
 	static void set_value(const String &key, Variant value);
 
 	static void set_value(const String &key, Array<Variant> value);
@@ -122,6 +139,13 @@ public:
     static void read();
 
     static void write();
+
+    // Write the settings right away, so that a choice survives a crash. It does nothing unless enable_saving() was called,
+    // which only the graphical application does: scripts run from the command line and tests never write the file. A
+    // failure is not reported here, since write() reports it when the application is closed.
+    static void save();
+
+    static void enable_saving();
 
     static String get_documentation_page(String page);
 
@@ -182,6 +206,12 @@ public:
     static std::function<String(const String &)> load_script;
 
 private:
+
+	// Replace `value` with the setting, if it exists and has the right type.
+	static void read_value(const String &category, const String &name, bool &value);
+	static void read_value(const String &category, const String &name, int &value);
+	static void read_value(const String &category, const String &name, double &value);
+	static void read_value(const String &category, const String &name, String &value);
 
 	static Runtime *runtime;
 

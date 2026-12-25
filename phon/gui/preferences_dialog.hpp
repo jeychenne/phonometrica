@@ -77,6 +77,10 @@ private:
 	// Measurement — display
 	QSpinBox *m_hz_decimals = nullptr;
 
+	// Measurement — queries on several files at once
+	QCheckBox *m_parallel_queries = nullptr;
+	QSpinBox *m_query_threads = nullptr;       // 0 = automatic
+
 	// Measurement — default query context
 	QRadioButton *m_ctx_none = nullptr;
 	QRadioButton *m_ctx_labels = nullptr;

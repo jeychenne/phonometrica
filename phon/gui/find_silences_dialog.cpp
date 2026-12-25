@@ -24,12 +24,12 @@
 #include <QGroupBox>
 #include <QLabel>
 #include <QDialogButtonBox>
-#include <QSettings>
 #include <QMessageBox>
 #include <QHBoxLayout>
 #include <QPushButton>
 #include <QToolButton>
 #include <QFileInfo>
+#include <phon/gui/dialog_settings.hpp>
 #include <phon/gui/find_silences_dialog.hpp>
 #include <phon/gui/file_dialog.hpp>
 #include <phon/gui/dialog_scroll.hpp>
@@ -136,7 +136,7 @@ FindSilencesDialog::FindSilencesDialog(QWidget *parent) :
 		}
 
 		// Persist for next time.
-		QSettings settings;
+		DialogSettings settings;
 		settings.setValue("find_silences/layer_name", m_layer_edit->text());
 		m_detection->save();
 
@@ -145,8 +145,8 @@ FindSilencesDialog::FindSilencesDialog(QWidget *parent) :
 	connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
 	dialog_layout->addWidget(buttons);
 
-	// Restore previous choices from QSettings.
-	QSettings settings;
+	// Restore previous choices.
+	DialogSettings settings;
 	auto saved_layer = settings.value("find_silences/layer_name").toString();
 	if (!saved_layer.isEmpty())
 		m_layer_edit->setText(saved_layer);

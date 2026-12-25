@@ -2072,6 +2072,53 @@ Variant Runtime::from_json(const String &text)
 	}
 }
 
+String Runtime::to_json(const Variant &value)
+{
+	// Same bookkeeping as from_json().
+	Isolate &iso = m_state->isolate;
+	const bool owns_run = iso.frames.size() == 0;
+	Isolate *prev = nullptr;
+	CycleCollector *prev_cc = nullptr;
+	if (owns_run)
+	{
+		prev = current_isolate();
+		prev_cc = current_collector();
+		set_current_isolate(&iso);
+		set_current_collector(&iso.collector());
+	}
+	try
+	{
+		String out = json_text(iso, value);
+		if (owns_run)
+		{
+			set_current_isolate(prev);
+			set_current_collector(prev_cc);
+		}
+		return out;
+	}
+	catch (RuntimeError &e)
+	{
+		if (owns_run)
+		{
+			if (e.error.is_cell())
+				release(e.error.as_cell());
+			e.error = Value::make_null();
+			set_current_isolate(prev);
+			set_current_collector(prev_cc);
+		}
+		throw;
+	}
+	catch (...)
+	{
+		if (owns_run)
+		{
+			set_current_isolate(prev);
+			set_current_collector(prev_cc);
+		}
+		throw;
+	}
+}
+
 // --- output redirection (roadmap E3) ------------------------------------------
 
 void Runtime::set_output_hook(std::function<void(std::string_view)> hook)

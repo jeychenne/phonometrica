@@ -32,8 +32,8 @@
 #include <QListWidget>
 #include <QMessageBox>
 #include <QPushButton>
-#include <QSettings>
 #include <QVBoxLayout>
+#include <phon/gui/dialog_settings.hpp>
 #include <phon/gui/build_plugin_dialog.hpp>
 #include <phon/gui/plugin_picker.hpp>
 #include <phon/gui/theme/theme.hpp>
@@ -163,7 +163,7 @@ void BuildPluginDialog::refresh()
 	{
 		auto count = int(PluginBuilder::packaged_files(folder->path).size());
 		m_summary->setText(tr("No problem was found. The archive will contain %n file(s).", nullptr, count));
-		auto dir = QSettings().value(QLatin1String(FOLDER_KEY)).toString();
+		auto dir = DialogSettings().value(QLatin1String(FOLDER_KEY)).toString();
 		if (dir.isEmpty() || !QFileInfo(dir).isDir())
 			dir = QDir::homePath();
 		auto manifest = Plugin::read_manifest(m_builder.session(), folder->path);
@@ -201,7 +201,7 @@ void BuildPluginDialog::accept()
 		QMessageBox::critical(this, windowTitle(), QString::fromUtf8(e.what()));
 		return;
 	}
-	QSettings().setValue(QLatin1String(FOLDER_KEY), QFileInfo(path).absolutePath());
+	DialogSettings().setValue(QLatin1String(FOLDER_KEY), QFileInfo(path).absolutePath());
 	m_archive = path;
 	QDialog::accept();
 }

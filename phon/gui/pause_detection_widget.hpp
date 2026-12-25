@@ -17,7 +17,7 @@
  *                                                                                                                     *
  * Purpose: Pause detection settings shared by the "Find silences" and "Transcribe" dialogs: detection method (Silero  *
  * or intensity threshold), the parameters of each method, and the labels for speech and silence intervals. Settings   *
- * are stored once (QSettings group "pause_detection"), so a choice made in one dialog carries over to the other.      *
+ * are stored once (settings "pause_detection"), so a choice made in one dialog carries over to the other.            *
  *                                                                                                                     *
  ***********************************************************************************************************************/
 

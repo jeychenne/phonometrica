@@ -34,6 +34,7 @@
 #include <QStackedWidget>
 #include <QMenuBar>
 #include <QStatusBar>
+#include <phon/gui/dialog_settings.hpp>
 #include <phon/gui/file_dialog.hpp>
 #include <QMessageBox>
 #include <QProgressDialog>
@@ -45,7 +46,6 @@
 #include <QPushButton>
 #include <QCloseEvent>
 #include <QLabel>
-#include <QSettings>
 #include <QProcess>
 #include <QThread>
 #include <QMetaObject>
@@ -3488,7 +3488,7 @@ void MainWindow::findSilences(const Handle<Sound> &preset)
 	auto fill_file = dlg.fillTextFile();
 	if (view && !fill_file.isEmpty())
 	{
-		QSettings settings;
+		DialogSettings settings;
 		settings.setValue("fill_layer/text_file", fill_file);
 
 		Array<String> lines;
@@ -5689,16 +5689,21 @@ void MainWindow::onReplace()
 
 void MainWindow::saveWindowState()
 {
-	QSettings settings;
-	settings.setValue("mainwindow/geometry", QMainWindow::saveGeometry());
-	settings.setValue("mainwindow/state", QMainWindow::saveState());
+	auto save = [](const char *name, const QByteArray &value) {
+		Settings::set_value(String("mainwindow"), String(name), String(value.toBase64().constData()));
+	};
+	save("geometry", QMainWindow::saveGeometry());
+	save("state", QMainWindow::saveState());
 }
 
 void MainWindow::restoreWindowState()
 {
-	QSettings settings;
-	auto geometry = settings.value("mainwindow/geometry").toByteArray();
-	auto state = settings.value("mainwindow/state").toByteArray();
+	auto load = [](const char *name) {
+		auto value = Settings::value_or(String("mainwindow"), String(name), String());
+		return QByteArray::fromBase64(QByteArray(value.data(), qsizetype(value.size())));
+	};
+	auto geometry = load("geometry");
+	auto state = load("state");
 
 	if (!geometry.isEmpty())
 		QMainWindow::restoreGeometry(geometry);

@@ -9,7 +9,8 @@ The **Preferences** dialog lets you customize Phonometrica's behavior. To open i
 The options are grouped in four pages, listed on the left of the dialog: General, Measurement, Statistics and
 Appearance. Within a page, related options are grouped in sections. The dialog reopens on the page you last used.
 Changes are applied when you click **OK**. **Reset to defaults**, at the bottom, sets every option, on all the pages,
-back to its default value (you can still click **Cancel** to keep your settings).
+back to its default value (you can still click **Cancel** to keep your settings). For the file in which they are
+stored, see :ref:`settings-folder`.
 
 .. screenshot:: preferences
    :alt: The General page of the Preferences dialog
@@ -78,6 +79,14 @@ can override it in the query editor for individual queries.
 **Discard empty queries**: when checked, queries that return no matches are silently discarded
 instead of creating an empty concordance. Enabled by default.
 
+**Search several files at the same time**: when checked, a query examines several files at once, which is faster on large
+projects. The results are the same. Enabled by default. Projects with fewer than 8 annotations are searched one file at a
+time.
+
+**Number of threads**: the maximum number of files examined at the same time. **Automatic**, the default, uses all the
+threads of the processor but one. Choose a smaller number if long queries slow down the other programs on your computer. The
+change applies to the next query.
+
 **Display**
 
 - **Decimal places for Hz values**: the number of decimal digits shown for frequency values
@@ -118,3 +127,55 @@ Appearance
   and set its size. By default, Phonometrica uses its bundled JetBrains Mono font at the size of the interface text.
   The font is used by the console, the Output panel, the script editor and the bytecode viewer. A change takes effect
   in script views opened from then on, and in the console and Output panel after a restart.
+
+
+.. _settings-folder:
+
+Location of the settings
+------------------------
+
+Phonometrica stores its settings in a folder of your user account, whose location depends on the system:
+
+- Linux: ``~/.config/phonometrica``
+- macOS: ``~/Library/Application Support/Phonometrica``
+- Windows: ``%APPDATA%\Phonometrica``
+
+The folders ``.config``, ``Library`` and ``AppData`` are usually hidden. To open the folder on Windows, type its address in the
+address bar of the file explorer; on macOS, use ``Go > Go to Folder...`` in the Finder.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 30 70
+
+   * - File or folder
+     - Content
+   * - ``settings.phon``
+     - The preferences, the layout of the main window, the list of recent projects, the parameters of the acoustic analyses and the
+       last choices made in the dialogs, such as the model used for transcription
+   * - ``pronunciations.dict``
+     - The pronunciations that you added for the :ref:`alignment <alignment-unknown-words>`, unless you chose another file
+   * - ``Plugins``
+     - The :ref:`plugins <page-plugins>` that you installed
+   * - ``Scripts``
+     - The scripts that are executed each time Phonometrica starts
+   * - ``Recovery``
+     - Copies of the unsaved changes (see :ref:`crash-recovery`)
+
+The models for transcription, alignment and tagging are stored in a folder called ``Models``. It is in the same place on macOS, but not on
+Linux and Windows (see :ref:`alignment-model`).
+
+**Backup and transfer.** To keep your settings or to use them on another computer, close Phonometrica and copy this folder. It must be
+noted that ``settings.phon`` contains the full paths of files, such as those of the models and of Praat: if they are different
+on the other computer, choose these files again.
+
+**Default settings.** **Reset to defaults** only applies to the options of the **Preferences** dialog. To reset all the settings, close
+Phonometrica, then rename or delete ``settings.phon``: a new file is created the next time you start the program. Your projects,
+plugins and scripts are not affected.
+
+Do not modify ``settings.phon`` while Phonometrica is open, since the program would overwrite your changes. If the file cannot be
+read, the default settings are used instead.
+
+.. note::
+
+   Up to version 1.0.0, the last choices made in the dialogs and the layout of the main window were stored in another location. More recent
+   versions import them the first time they are started, or after ``settings.phon`` has been deleted.

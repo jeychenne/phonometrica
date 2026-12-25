@@ -375,6 +375,10 @@ public:
 	// Throws RuntimeError (a std::exception) if the text is not a JSON document.
 	Variant from_json(const String &text);
 
+	// The inverse: the compact JSON text of a value (the `to_json` builtin, reachable from C++, also while a script is
+	// running). Throws RuntimeError if the value contains something that JSON cannot represent.
+	String to_json(const Variant &value);
+
 	// --- output redirection (roadmap E3) -----------------------------------------
 	//
 	// Install sinks for script/host output, mirroring the old Runtime's print /

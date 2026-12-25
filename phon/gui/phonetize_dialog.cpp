@@ -26,11 +26,11 @@
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QMessageBox>
-#include <QSettings>
 #include <QToolButton>
 #include <QVBoxLayout>
 #include <phon/application/forced_aligner.hpp>
 #include <phon/application/project.hpp>
+#include <phon/gui/dialog_settings.hpp>
 #include <phon/gui/align_dialog.hpp>
 #include <phon/gui/dialog_scroll.hpp>
 #include <phon/gui/dictionary_field.hpp>
@@ -51,7 +51,7 @@ PhonetizeDialog::PhonetizeDialog(QWidget *parent, Handle<Annotation> annot, intp
 	// The content scrolls when the screen is too small for it; the buttons stay visible below it.
 	auto *dialog_layout = new QVBoxLayout(this);
 	auto *layout = addScrollingContent(this, dialog_layout);
-	QSettings settings;
+	DialogSettings settings;
 
 	auto *intro = new QLabel(tr("Converts an orthographic transcription into a phonemic one, in IPA, in a new layer with "
 	                            "the same intervals and one IPA word per word. Check and correct it, then align it with "
@@ -255,7 +255,7 @@ void PhonetizeDialog::accept()
 
 void PhonetizeDialog::saveSettings() const
 {
-	QSettings s;
+	DialogSettings s;
 	s.setValue("phonetize/input", m_espeak_radio->isChecked() ? "espeak" : "dictionary");
 	s.setValue("phonetize/layer", m_output_edit->text().trimmed());
 	// The alignment shares the dictionary: the phone map of the previous one must not be used with this one.

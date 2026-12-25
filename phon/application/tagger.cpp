@@ -28,12 +28,9 @@
 #include <phon/application/plugin_resources.hpp>
 #include <phon/application/bindings.hpp>
 #include <phon/application/pronunciation.hpp>
+#include <phon/application/settings.hpp>
 #include <phon/application/tagger.hpp>
 #include <phon/application/text_encoder.hpp>
-
-#if PHON_WITH_QT
-#include <QSettings>
-#endif
 
 namespace phonometrica {
 
@@ -482,21 +479,21 @@ Tagger::Result Tagger::tag(const Layer &source, const Options &opts, const std::
 Tagger::Options Tagger::saved_options()
 {
 	Options o;
-#if PHON_WITH_QT
-	// Keys written by TagDialog (phon/gui/tag_dialog.cpp).
-	QSettings s;
-	auto str = [&](const char *key, const String &fallback) {
-		auto v = s.value(key).toString();
-		return v.isEmpty() ? fallback : String(v.toUtf8().constData());
+	// Saved by TagDialog (phon/gui/tag_dialog.cpp).
+	const String category("tag");
+	// An empty text stands for the default value.
+	auto text = [&](const char *name, const String &fallback) {
+		auto v = Settings::value_or(category, String(name), String());
+		return v.empty() ? fallback : v;
 	};
-	o.model_path = str("tag/model_path", o.model_path);
-	o.pos = s.value("tag/pos", o.pos).toBool();
-	o.lemma = s.value("tag/lemma", o.lemma).toBool();
-	o.features = s.value("tag/features", o.features).toBool();
-	o.pos_layer = str("tag/pos_layer", o.pos_layer);
-	o.lemma_layer = str("tag/lemma_layer", o.lemma_layer);
-	o.features_layer = str("tag/features_layer", o.features_layer);
-#endif
+	auto flag = [&](const char *name, bool fallback) { return Settings::value_or(category, String(name), fallback); };
+	o.model_path = text("model_path", o.model_path);
+	o.pos = flag("pos", o.pos);
+	o.lemma = flag("lemma", o.lemma);
+	o.features = flag("features", o.features);
+	o.pos_layer = text("pos_layer", o.pos_layer);
+	o.lemma_layer = text("lemma_layer", o.lemma_layer);
+	o.features_layer = text("features_layer", o.features_layer);
 	return o;
 }
 

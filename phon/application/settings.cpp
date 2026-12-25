@@ -26,6 +26,11 @@
 #include <cmath>
 #include <cstring>
 #include <filesystem>
+#include <map>
+#include <mutex>
+#include <optional>
+#include <thread>
+#include <variant>
 #include <phon/application/constants.hpp>
 #include <phon/application/settings.hpp>
 #include <phon/definitions.hpp>
@@ -43,6 +48,15 @@ std::function<String(const String &)> Settings::load_script;
 
 static String settings_key("settings");
 static String last_dir_key("last_directory");
+
+static bool saving_enabled = false; // see Settings::save()
+
+// Engine values cannot be shared between threads. Threads other than the one that initialized the settings read this copy
+// of the "category.name" settings instead of phon.settings (see Settings::value_or()).
+using PlainValue = std::variant<bool, double, std::string>;
+static std::thread::id owner_thread;
+static std::mutex plain_mutex;
+static std::map<std::string, PlainValue> plain_values;
 
 // --- CoW plumbing -----------------------------------------------------------------
 
@@ -69,17 +83,57 @@ static Table fetch_settings(Runtime *rt)
 	return phon.to<Table>().get(str_key(settings_key)).to<Table>();
 }
 
+static std::string plain_text(const String &s)
+{
+	return std::string(s.data(), size_t(s.size()));
+}
+
+static std::optional<PlainValue> to_plain(const Variant &v)
+{
+	if (v.is_null()) return std::nullopt;
+	if (v.is_bool()) return v.to<bool>();
+	if (v.is_number()) return v.to<double>();
+	if (v.is<String>()) return plain_text(v.to<String>());
+	return std::nullopt;
+}
+
+// Bring the copy that the other threads read up to date.
+static void update_plain_values(const Table &settings)
+{
+	std::map<std::string, PlainValue> values;
+	List categories = settings.keys();
+	for (intptr_t i = 1; i <= categories.size(); i++)
+	{
+		auto category = categories.get(i);
+		auto content = settings.get(category);
+		if (!category.is<String>() || !content.is<Table>()) continue;
+		auto table = content.to<Table>();
+		List keys = table.keys();
+		for (intptr_t j = 1; j <= keys.size(); j++)
+		{
+			auto key = keys.get(j);
+			if (!key.is<String>()) continue;
+			if (auto value = to_plain(table.get(key)))
+				values.emplace(plain_text(category.to<String>()) + '/' + plain_text(key.to<String>()), std::move(*value));
+		}
+	}
+	std::lock_guard<std::mutex> lock(plain_mutex);
+	plain_values = std::move(values);
+}
+
 // Store a (possibly detached) settings table back into the phon global.
 static void store_settings(Runtime *rt, const Table &settings)
 {
 	auto phon = rt->get_global("phon").to<Table>();
 	phon.set(str_key(settings_key), Variant::make(settings));
 	rt->add_global("phon", Variant::make(phon));
+	update_plain_values(settings);
 }
 
 void Settings::initialize(Runtime *rt, const String &program_path)
 {
 	runtime = rt;
+	owner_thread = std::this_thread::get_id();
 	using namespace filesystem;
 
 	try {
@@ -328,6 +382,66 @@ Variant Settings::get_value(const String &category, const String &name)
 	return cat_v.to<Table>().get(str_key(name));
 }
 
+static std::optional<PlainValue> find_plain_value(Runtime *rt, const String &category, const String &name)
+{
+	if (std::this_thread::get_id() != owner_thread)
+	{
+		std::lock_guard<std::mutex> lock(plain_mutex);
+		auto it = plain_values.find(plain_text(category) + '/' + plain_text(name));
+		if (it == plain_values.end()) return std::nullopt;
+		return it->second;
+	}
+	try
+	{
+		auto table = fetch_settings(rt).get(str_key(category));
+		if (table.is<Table>()) return to_plain(table.to<Table>().get(str_key(name)));
+	}
+	catch (std::exception &) { } // no settings (a tool without them)
+	return std::nullopt;
+}
+
+void Settings::read_value(const String &category, const String &name, bool &value)
+{
+	auto v = find_plain_value(runtime, category, name);
+	if (v && std::holds_alternative<bool>(*v)) value = std::get<bool>(*v);
+}
+
+void Settings::read_value(const String &category, const String &name, double &value)
+{
+	auto v = find_plain_value(runtime, category, name);
+	if (v && std::holds_alternative<double>(*v)) value = std::get<double>(*v);
+}
+
+void Settings::read_value(const String &category, const String &name, int &value)
+{
+	double number = value;
+	read_value(category, name, number);
+	if (std::abs(number) < 1e9) value = int(std::lround(number)); // false for NaN as well
+}
+
+void Settings::read_value(const String &category, const String &name, String &value)
+{
+	auto v = find_plain_value(runtime, category, name);
+	if (v && std::holds_alternative<std::string>(*v)) value = String(std::get<std::string>(*v));
+}
+
+bool Settings::contains(const String &category, const String &name)
+{
+	auto cat = fetch_settings(runtime).get(str_key(category));
+	return cat.is<Table>() && cat.to<Table>().contains(str_key(name));
+}
+
+void Settings::remove_value(const String &category, const String &name)
+{
+	auto settings = fetch_settings(runtime);
+	auto cat = settings.get(str_key(category));
+	if (!cat.is<Table>()) return;
+	auto table = cat.to<Table>();
+	if (!table.remove(str_key(name))) return;
+	settings.set(str_key(category), Variant::make(table));
+	store_settings(runtime, settings);
+}
+
 void Settings::set_value(const String &category, const String &key, Variant value)
 {
 	auto settings = fetch_settings(runtime);
@@ -393,7 +507,7 @@ static String normalize_legacy_floats(const String &content)
 	return String(out);
 }
 
-// The settings file is data — a JSON object written by write_settings.phon — but every
+// The settings file is data — a JSON object written by Settings::write() — but every
 // version so far wrapped it in enough script to make it executable: a comment banner,
 // and (before this) a leading `phon.settings =` so that running the file installed the
 // table by itself. Strip that wrapper so what is left is a JSON document.
@@ -485,23 +599,34 @@ void Settings::read()
 		if (phon.is_null() || phon.to<Table>().get(str_key(settings_key)).is_null()) {
 			throw error("Settings could not be initialized properly: check the file '%'", config_path());
 		}
+		update_plain_values(fetch_settings(runtime));
 		return;
 	}
 
-	auto phon = runtime->get_global("phon").to<Table>();
-	phon.set(str_key(settings_key), std::move(settings));
-	runtime->add_global("phon", Variant::make(phon));
+	store_settings(runtime, settings.to<Table>());
 }
 
 void Settings::write()
 {
-	// write_settings.phon returns the settings as JSON text; the file is written here, atomically, so that a crash
-	// or a full disk while quitting cannot leave a truncated settings file (which would reset every preference).
-	auto json = run_script((*runtime), write_settings).to<String>();
+	// The file is written atomically, so that a crash or a full disk cannot leave a truncated settings file (which would
+	// reset every preference). The content is data, not a script: see strip_legacy_wrapper().
+	auto json = runtime->to_json(Variant::make(fetch_settings(runtime)));
 	std::string content = "# This file was generated automatically.\n"
 	                      "# Do not edit it unless you know what you are doing.\n";
 	content.append(json.data(), size_t(json.size()));
 	write_file_atomically(config_path(), content);
+}
+
+void Settings::enable_saving()
+{
+	saving_enabled = true;
+}
+
+void Settings::save()
+{
+	if (!saving_enabled) return;
+	try { write(); }
+	catch (std::exception &) { }
 }
 
 String Settings::get_documentation_page(String page)

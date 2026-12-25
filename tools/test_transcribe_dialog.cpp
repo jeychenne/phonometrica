@@ -36,12 +36,12 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QSpinBox>
-#include <QSettings>
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <phon/runtime.hpp>
 #include <phon/application/project.hpp>
 #include <phon/application/speaker_embedder.hpp>
+#include <phon/application/settings.hpp>
 #include <phon/gui/model_download.hpp>
 #include <phon/gui/transcribe_dialog.hpp>
 
@@ -75,6 +75,12 @@ int main(int argc, char **argv)
 	Runtime rt;
 	Project::preinitialize(rt);
 	Project::create(rt);
+	{
+		Table phon_namespace;
+		phon_namespace.set(Variant::make(String("settings")), Variant::make(Table()));
+		rt.add_global("phon", Variant::make(phon_namespace));
+	}
+	Settings::initialize(&rt, String(argv[0]));
 
 	// No speaker model yet.
 	const auto model = TranscribeDialog::speakerModel();
@@ -93,7 +99,7 @@ int main(int argc, char **argv)
 	QFile::remove(model_path);
 
 	// Earlier versions remembered the number of speakers: the dialog now ignores it and opens with one.
-	QSettings().setValue("transcribe/speakers", 3);
+	Settings::set_value(String("transcribe"), String("speakers"), 3);
 
 	{
 		// Opened from a sound view whose sound is no longer in the project: that sound is offered, not another one.

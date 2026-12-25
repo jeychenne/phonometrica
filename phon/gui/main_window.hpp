@@ -495,7 +495,7 @@ private:
 	// Prompt to save the project if modified. Returns false if user cancelled.
 	bool promptSaveProject();
 
-	// Window geometry persistence (uses QSettings).
+	// Window geometry persistence (settings "mainwindow").
 	void saveWindowState();
 	void restoreWindowState();
 

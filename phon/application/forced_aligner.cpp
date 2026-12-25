@@ -40,7 +40,6 @@
 #if PHON_WITH_QT
 #include <QCoreApplication>
 #include <QDir>
-#include <QSettings>
 #include <QStandardPaths>
 #endif
 
@@ -681,38 +680,38 @@ ForcedAligner::Result ForcedAligner::align(Sound &sound, const Layer &source, co
 ForcedAligner::Options ForcedAligner::saved_options()
 {
 	Options o;
-#if PHON_WITH_QT
-	// Keys written by AlignDialog (phon/gui/align_dialog.cpp).
-	QSettings s;
-	auto str = [&](const char *key, const String &fallback) {
-		auto v = s.value(key).toString();
-		return v.isEmpty() ? fallback : String(v.toUtf8().constData());
+	// Saved by AlignDialog (phon/gui/align_dialog.cpp).
+	const String category("align");
+	// An empty text stands for the default value.
+	auto text = [&](const char *name, const String &fallback) {
+		auto v = Settings::value_or(category, String(name), String());
+		return v.empty() ? fallback : v;
 	};
-	o.model_path = str("align/model_path", o.model_path);
-	auto input = s.value("align/input", "dictionary").toString();
+	auto flag = [&](const char *name, bool fallback) { return Settings::value_or(category, String(name), fallback); };
+	o.model_path = text("model_path", o.model_path);
+	auto input = text("input", String("dictionary"));
 	o.input = input == "phones" ? Input::Phones : input == "espeak" ? Input::Espeak : Input::Dictionary;
-	o.dictionary_path = str("align/dictionary", o.dictionary_path);
+	o.dictionary_path = text("dictionary", o.dictionary_path);
 	// With a dictionary, the language is used only if missing words are suggested or pronounced by espeak-ng
-	// ("align/missing_words": "type", the default, "suggest" or "espeak"). Scripts cannot ask for pronunciations, so
-	// for them "suggest" amounts to "type".
-	auto missing = s.value("align/missing_words", "type").toString();
+	// ("missing_words": "type", the default, "suggest" or "espeak"). Scripts cannot ask for pronunciations, so for them
+	// "suggest" amounts to "type".
+	auto missing = text("missing_words", String("type"));
 	if (o.input == Input::Espeak || (o.input == Input::Dictionary && missing != "type"))
-		o.language = str("align/language", o.language);
+		o.language = text("language", o.language);
 	o.espeak_fallback = o.input == Input::Espeak || missing == "espeak";
-	o.word_labels = str("align/word_labels", o.word_labels);
-	if (s.value("align/tags", false).toBool())
-		for (auto &name : s.value("align/tag_layers").toString().split(' ', Qt::SkipEmptyParts))
-			o.tag_layers.push_back(String(name.toUtf8().constData()));
-	o.user_dictionary_path = str("align/user_dictionary", o.user_dictionary_path);
-	o.phone_map_path = str("align/phone_map", o.phone_map_path);
-	o.word_layer = str("align/word_layer", o.word_layer);
-	o.phone_layer = str("align/phone_layer", o.phone_layer);
-	o.review_layer = str("align/review_layer", o.review_layer);
-	o.pauses = s.value("align/pauses", o.pauses).toBool();
-	o.params.refine = s.value("align/refine", o.params.refine).toBool();
-	o.mark_low_confidence = s.value("align/review", o.mark_low_confidence).toBool();
-	o.confidence_threshold = s.value("align/threshold", o.confidence_threshold).toDouble();
-#endif
+	o.word_labels = text("word_labels", o.word_labels);
+	if (flag("tags", false))
+		for (auto &name : text("tag_layers", String()).split(" "))
+			if (!name.empty()) o.tag_layers.push_back(name);
+	o.user_dictionary_path = text("user_dictionary", o.user_dictionary_path);
+	o.phone_map_path = text("phone_map", o.phone_map_path);
+	o.word_layer = text("word_layer", o.word_layer);
+	o.phone_layer = text("phone_layer", o.phone_layer);
+	o.review_layer = text("review_layer", o.review_layer);
+	o.pauses = flag("pauses", o.pauses);
+	o.params.refine = flag("refine", o.params.refine);
+	o.mark_low_confidence = flag("review", o.mark_low_confidence);
+	o.confidence_threshold = Settings::value_or(category, String("threshold"), double(o.confidence_threshold));
 	return o;
 }
 

@@ -445,6 +445,13 @@ struct Parser
 
 } // namespace
 
+String json_text(Isolate &iso, const Variant &value)
+{
+	String out;
+	serialize(iso, out, value.value(), 0, 0);
+	return out;
+}
+
 Variant json_parse(Isolate &iso, const String &text)
 {
 	Parser parser(iso, text);

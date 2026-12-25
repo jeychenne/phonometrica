@@ -43,6 +43,7 @@
 #include <phon/gui/ipa_panel.hpp>
 #include <phon/gui/inspector_panel.hpp>
 #include <phon/gui/script_view.hpp>
+#include <phon/gui/settings_import.hpp>
 #include <phon/gui/ui_steps.hpp>
 #include <phon/gui/conc/voice_quality_query_editor.hpp>
 #include <QPushButton>
@@ -157,6 +158,8 @@ static void initialize(Runtime &rt, const String &program_path)
 	register_script_api(rt);
 	Settings::initialize(&rt, program_path);
 	Settings::read();
+	import_old_settings();
+	Settings::enable_saving();
 
 	Sound::set_sound_formats();
 
@@ -259,6 +262,7 @@ int main(int argc, char **argv)
 			set_script_loader();
 			Settings::initialize(&runtime, String(argv[0]));
 			Settings::read();
+			import_old_settings();
 			Settings::post_initialize();
 			Sound::set_sound_formats();
 			// Plugins are not loaded, but their modules can be imported.

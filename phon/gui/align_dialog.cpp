@@ -30,13 +30,13 @@
 #include <QLocale>
 #include <QMessageBox>
 #include <QPushButton>
-#include <QSettings>
 #include <QStandardPaths>
 #include <QToolButton>
 #include <QVBoxLayout>
 #include <phon/application/g2p.hpp>
 #include <phon/application/project.hpp>
 #include <phon/application/settings.hpp>
+#include <phon/gui/dialog_settings.hpp>
 #include <phon/gui/align_dialog.hpp>
 #include <phon/gui/dialog_scroll.hpp>
 #include <phon/gui/dictionary_field.hpp>
@@ -100,7 +100,7 @@ AlignDialog::AlignDialog(QWidget *parent, Handle<Annotation> annot, intptr_t lay
 	// The content scrolls when the screen is too small for it; the buttons stay visible below it.
 	auto *dialog_layout = new QVBoxLayout(this);
 	auto *layout = addScrollingContent(this, dialog_layout);
-	QSettings settings;
+	DialogSettings settings;
 
 	// --- What to align ---
 	auto *source_box = new QGroupBox(tr("Transcription"), this);
@@ -485,7 +485,7 @@ void AlignDialog::fillLanguageCombo(QComboBox *combo)
 	catch (std::exception &) { }
 	// Last choice, or the language of the system the first time (e.g. fr_FR -> fr-fr, en_US -> en-us; otherwise
 	// English).
-	QSettings settings;
+	DialogSettings settings;
 	auto code = settings.value("align/language").toString();
 	if (code.isEmpty() || combo->findData(code) < 0)
 	{
@@ -534,7 +534,7 @@ void AlignDialog::onDownloadModel()
 	if (path.isEmpty()) return;
 	m_model_edit->setText(QDir::toNativeSeparators(path));
 	// Remember it even if this dialog is cancelled.
-	QSettings().setValue("align/model_path", m_model_edit->text());
+	DialogSettings().setValue("align/model_path", m_model_edit->text());
 }
 
 void AlignDialog::onBrowsePhoneMap()
@@ -631,7 +631,7 @@ void AlignDialog::accept()
 
 void AlignDialog::saveSettings() const
 {
-	QSettings s;
+	DialogSettings s;
 	s.setValue("align/model_path", m_model_edit->text().trimmed());
 	s.setValue("align/input", m_phones_radio->isChecked() ? "phones" : m_espeak_radio->isChecked() ? "espeak" : "dictionary");
 	s.setValue("align/dictionary", m_dict_field->path());

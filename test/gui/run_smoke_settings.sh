@@ -3,7 +3,7 @@
 #
 # Usage: test/gui/run_smoke_settings.sh <path-to-phonometrica-binary>
 #
-# The settings file is written by std/write_settings.phon when the app
+# The settings file is written by Settings::write when the app
 # quits and read back by Settings::read at the next startup. It used to
 # be *run* by the scripting engine, so a value containing a brace was
 # read as an interpolation — a directory named "corpus {2024}" came back

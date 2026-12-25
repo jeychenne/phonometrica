@@ -20,6 +20,8 @@
  ***********************************************************************************************************************/
 
 #include <algorithm>
+#include <thread>
+#include <algorithm>
 #include <QScrollArea>
 #include <QListWidget>
 #include <QStackedWidget>
@@ -344,6 +346,21 @@ QWidget *PreferencesDialog::createMeasurementPage()
 	m_discard_empty->setChecked(Settings::get_boolean("concordance", "discard_empty"));
 	addCheck(card, m_discard_empty, tr("A query that finds nothing does not create an empty concordance."));
 
+	m_parallel_queries = new QCheckBox(tr("Search several files at the same time"));
+	m_parallel_queries->setChecked(Settings::value_or(String("query"), String("parallel"), true));
+	addCheck(card, m_parallel_queries, tr("Queries are faster on large projects. The results are the same."));
+
+	// 0 stands for the machine's own number (see query_pool.cpp), which also limits larger values.
+	const int processors = std::max(1, int(std::thread::hardware_concurrency()));
+	m_query_threads = new QSpinBox;
+	m_query_threads->setRange(0, processors);
+	m_query_threads->setSpecialValueText(tr("Automatic"));
+	m_query_threads->setValue(Settings::value_or(String("query"), String("threads"), 0));
+	m_query_threads->setEnabled(m_parallel_queries->isChecked());
+	connect(m_parallel_queries, &QCheckBox::toggled, m_query_threads, &QWidget::setEnabled);
+	addField(card, tr("Number of threads"), m_query_threads,
+	         tr("Automatic uses all the processor's threads but one. Choose fewer to keep the computer available for other programs."));
+
 	// ── Display ──────────────────────────────────────────────────────────
 	card = addSection(page, tr("Display"));
 	m_hz_decimals = new QSpinBox;
@@ -553,6 +570,9 @@ void PreferencesDialog::accept()
 		Settings::set_value("concordance", "default_context", String("kwic"));
 	Settings::set_value("concordance", "context_length", intptr_t(m_ctx_length->value()));
 
+	Settings::set_value("query", "parallel", m_parallel_queries->isChecked());
+	Settings::set_value("query", "threads", intptr_t(m_query_threads->value()));
+
 	// Measurement — display
 	Settings::set_value("display", "hz_decimals", intptr_t(m_hz_decimals->value()));
 
@@ -589,6 +609,7 @@ void PreferencesDialog::accept()
 			   "after a restart."));
 	}
 
+	Settings::save();
 	QDialog::accept();
 }
 
@@ -612,6 +633,8 @@ void PreferencesDialog::reset()
 	// Measurement
 	m_ctx_kwic->setChecked(true);
 	m_ctx_length->setValue(40);
+	m_parallel_queries->setChecked(true);
+	m_query_threads->setValue(0);
 	m_hz_decimals->setValue(0);
 
 	// Appearance — platform defaults

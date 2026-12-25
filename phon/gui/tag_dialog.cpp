@@ -26,9 +26,9 @@
 #include <QHBoxLayout>
 #include <QMessageBox>
 #include <QPushButton>
-#include <QSettings>
 #include <QVBoxLayout>
 #include <phon/application/project.hpp>
+#include <phon/gui/dialog_settings.hpp>
 #include <phon/gui/dialog_scroll.hpp>
 #include <phon/gui/tag_dialog.hpp>
 #include <phon/gui/tagging_model_field.hpp>
@@ -47,7 +47,7 @@ TagDialog::TagDialog(QWidget *parent, Handle<Annotation> annot, intptr_t layer) 
 	// The content scrolls when the screen is too small for it; the buttons stay visible below it.
 	auto *dialog_layout = new QVBoxLayout(this);
 	auto *layout = addScrollingContent(this, dialog_layout);
-	QSettings settings;
+	DialogSettings settings;
 
 	auto *intro = new QLabel(tr("Tags each word of an orthographic transcription with its part of speech, lemma and "
 	                            "morphological features, in new layers with the same events. Each layer has one item "
@@ -215,7 +215,7 @@ void TagDialog::accept()
 
 void TagDialog::saveSettings() const
 {
-	QSettings s;
+	DialogSettings s;
 	m_model_field->saveSettings();
 	s.setValue("tag/pos", m_pos_check->isChecked());
 	s.setValue("tag/lemma", m_lemma_check->isChecked());

@@ -38,6 +38,10 @@ void set_script_arguments(std::vector<String> args);
 // RuntimeError, if the text is not a JSON document.
 Variant json_parse(Isolate &iso, const String &text);
 
+// The serializer of the `to_json` builtin, compact form. Raises a script error if the value contains something that JSON
+// cannot represent. See Runtime::to_json.
+String json_text(Isolate &iso, const Variant &value);
+
 } // namespace phonometrica
 
 #endif // PHON_LIB_LIB_HPP

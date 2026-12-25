@@ -18,11 +18,11 @@
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QMessageBox>
-#include <QSettings>
 #include <QSignalBlocker>
 #include <QTabWidget>
 #include <QVBoxLayout>
 #include <phon/application/project.hpp>
+#include <phon/gui/dialog_settings.hpp>
 #include <phon/gui/compare_layers_dialog.hpp>
 #include <phon/gui/file_dialog.hpp>
 #include <phon/gui/main_window.hpp>
@@ -191,7 +191,7 @@ CompareLayersDialog::CompareLayersDialog(QWidget *parent, Handle<Annotation> ann
 	layout->addWidget(buttons);
 
 	// The protocol that was used last, if it can still be found.
-	auto last = QSettings().value(LAST_PROTOCOL_KEY).toString();
+	auto last = DialogSettings().value(LAST_PROTOCOL_KEY).toString();
 	if (!last.isEmpty())
 	{
 		String path(last.toUtf8().constData());
@@ -223,8 +223,8 @@ CompareLayersDialog::CompareLayersDialog(QWidget *parent, Handle<Annotation> ann
 	connect(m_tolerance_box, &QSpinBox::valueChanged, this, &CompareLayersDialog::compare);
 	connect(m_protocol_combo, &QComboBox::currentIndexChanged, this, [this](int index) {
 		auto chosen = protocol();
-		if (index == 0) QSettings().remove(LAST_PROTOCOL_KEY);
-		else if (chosen && !chosen->path().empty()) QSettings().setValue(LAST_PROTOCOL_KEY, toQString(chosen->path()));
+		if (index == 0) DialogSettings().remove(LAST_PROTOCOL_KEY);
+		else if (chosen && !chosen->path().empty()) DialogSettings().setValue(LAST_PROTOCOL_KEY, toQString(chosen->path()));
 		compare();
 	});
 	connect(browse_button, &QPushButton::clicked, this, &CompareLayersDialog::browse);

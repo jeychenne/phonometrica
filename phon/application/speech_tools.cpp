@@ -34,7 +34,6 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFileInfo>
-#include <QSettings>
 #include <QStandardPaths>
 #endif
 
@@ -48,18 +47,6 @@ const char *VAD_MODEL_FILE = "ggml-silero-v6.2.0.bin";
 String from_qstring(const QString &s)
 {
 	return String(s.toUtf8().constData());
-}
-
-// Settings live under "pause_detection/"; "Find silences" and "Transcribe" stored their own before the pause detection
-// widget existed: those are read as defaults, as the widget does.
-QVariant load_setting(const QSettings &settings, const char *key, const char *legacy_key, const QVariant &def)
-{
-	auto full_key = QStringLiteral("pause_detection/") + QLatin1String(key);
-	if (settings.contains(full_key))
-		return settings.value(full_key);
-	if (legacy_key && settings.contains(QLatin1String(legacy_key)))
-		return settings.value(QLatin1String(legacy_key));
-	return def;
 }
 #endif
 
@@ -98,30 +85,30 @@ SpeechDetector::Options SpeechDetector::saved_options()
 {
 	Options opts;
 	opts.method = silero_available() ? Method::Silero : Method::Intensity;
-#if PHON_WITH_QT
-	QSettings s;
-	opts.method = Method(load_setting(s, "method", nullptr, int(opts.method)).toInt());
-	opts.vad_threshold      = float(load_setting(s, "vad_threshold",      "transcribe/vad_threshold",      0.5).toDouble());
-	opts.vad_min_silence_ms = load_setting(s, "vad_min_silence_ms", "transcribe/vad_min_silence_ms", 100).toInt();
-	opts.vad_min_speech_ms  = load_setting(s, "vad_min_speech_ms",  "transcribe/vad_min_speech_ms",  250).toInt();
-	opts.vad_padding_ms     = load_setting(s, "vad_padding_ms",     nullptr,                         30).toInt();
-	opts.intensity.silence_threshold_db = load_setting(s, "silence_threshold_db", "find_silences/silence_threshold_db", -25.0).toDouble();
-	opts.intensity.min_silence_duration = load_setting(s, "min_silence_duration", "find_silences/min_silence_duration", 0.20).toDouble();
-	opts.intensity.min_speech_duration  = load_setting(s, "min_speech_duration",  "find_silences/min_speech_duration",  0.10).toDouble();
-	opts.intensity.speech_padding       = load_setting(s, "speech_padding",       "find_silences/speech_padding",       0.10).toDouble();
-	opts.speech_label  = from_qstring(load_setting(s, "speech_label",  "find_silences/speech_label",  QStringLiteral("speech")).toString());
-	opts.silence_label = from_qstring(load_setting(s, "silence_label", "find_silences/silence_label", QString()).toString());
-#endif
+	// Saved by PauseDetectionWidget (phon/gui/pause_detection_widget.cpp).
+	const String category("pause_detection");
+	auto number = [&](const char *name, double fallback) { return Settings::value_or(category, String(name), fallback); };
+	auto integer = [&](const char *name, int fallback) { return Settings::value_or(category, String(name), fallback); };
+	opts.method = Method(integer("method", int(opts.method)));
+	opts.vad_threshold      = float(number("vad_threshold", 0.5));
+	opts.vad_min_silence_ms = integer("vad_min_silence_ms", 100);
+	opts.vad_min_speech_ms  = integer("vad_min_speech_ms", 250);
+	opts.vad_padding_ms     = integer("vad_padding_ms", 30);
+	opts.intensity.silence_threshold_db = number("silence_threshold_db", -25.0);
+	opts.intensity.min_silence_duration = number("min_silence_duration", 0.20);
+	opts.intensity.min_speech_duration  = number("min_speech_duration", 0.10);
+	opts.intensity.speech_padding       = number("speech_padding", 0.10);
+	opts.speech_label  = Settings::value_or(category, String("speech_label"), String("speech"));
+	opts.silence_label = Settings::value_or(category, String("silence_label"), String());
 	opts.vad_model_path = default_vad_model();
 	return opts;
 }
 
 String SpeechDetector::saved_layer_name()
 {
-#if PHON_WITH_QT
-	auto name = QSettings().value("find_silences/layer_name").toString().trimmed();
-	if (!name.isEmpty()) return from_qstring(name);
-#endif
+	auto name = Settings::value_or(String("find_silences"), String("layer_name"), String());
+	name.trim();
+	if (!name.empty()) return name;
 	return String("silences");
 }
 
@@ -168,19 +155,20 @@ String Transcriber::installed_model(const String &file_name)
 Transcriber::Options Transcriber::saved_options()
 {
 	Options opts;
-#if PHON_WITH_QT
-	// Keys written by TranscribeDialog (phon/gui/transcribe_dialog.cpp).
-	QSettings s;
-	opts.model_path = from_qstring(s.value("transcribe/model_path").toString().trimmed());
-	auto language = s.value("transcribe/language", "auto").toString();
-	opts.language = from_qstring(language);
-	opts.keep_hesitations = s.value("transcribe/keep_hesitations", true).toBool();
-	opts.detect_pauses = s.value("transcribe/detect_pauses", s.value("transcribe/vad", false)).toBool();
-	opts.split_at_pauses = s.value("transcribe/split_at_pauses", true).toBool();
-	opts.pause_layer = s.value("transcribe/pause_layer", s.value("transcribe/vad_speech_layer", true)).toBool();
-	auto pause_label = s.value("transcribe/pause_layer_name", "pauses").toString().trimmed();
-	opts.pause_layer_label = from_qstring(pause_label.isEmpty() ? QStringLiteral("pauses") : pause_label);
-#endif
+	// Saved by TranscribeDialog (phon/gui/transcribe_dialog.cpp).
+	const String category("transcribe");
+	auto text = [&](const char *name, const char *fallback) { return Settings::value_or(category, String(name), String(fallback)); };
+	auto flag = [&](const char *name, bool fallback) { return Settings::value_or(category, String(name), fallback); };
+	opts.model_path = text("model_path", "");
+	opts.model_path.trim();
+	opts.language = text("language", "auto");
+	opts.keep_hesitations = flag("keep_hesitations", true);
+	opts.detect_pauses = flag("detect_pauses", false);
+	opts.split_at_pauses = flag("split_at_pauses", true);
+	opts.pause_layer = flag("pause_layer", true);
+	opts.pause_layer_label = text("pause_layer_name", "pauses");
+	opts.pause_layer_label.trim();
+	if (opts.pause_layer_label.empty()) opts.pause_layer_label = String("pauses");
 	opts.pauses = SpeechDetector::saved_options();
 	opts.n_speakers = 1;
 	opts.speaker_model_path = installed_model(speaker_model_file());

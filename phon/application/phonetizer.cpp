@@ -30,11 +30,8 @@
 #include <phon/application/plugin_resources.hpp>
 #include <phon/application/forced_aligner.hpp>
 #include <phon/application/g2p.hpp>
+#include <phon/application/settings.hpp>
 #include <phon/application/phonetizer.hpp>
-
-#if PHON_WITH_QT
-#include <QSettings>
-#endif
 
 namespace phonometrica {
 
@@ -207,21 +204,18 @@ Phonetizer::Result Phonetizer::convert(const Layer &source, const Options &opts)
 Phonetizer::Options Phonetizer::saved_options()
 {
 	Options o;
-#if PHON_WITH_QT
-	// Keys written by PhonetizeDialog (phon/gui/phonetize_dialog.cpp); the dictionaries and the language are shared
-	// with the "Align transcription" dialog.
-	QSettings s;
-	auto str = [&](const char *key, const String &fallback) {
-		auto v = s.value(key).toString();
-		return v.isEmpty() ? fallback : String(v.toUtf8().constData());
+	// Saved by PhonetizeDialog (phon/gui/phonetize_dialog.cpp); the dictionaries and the language are shared with the
+	// "Align transcription" dialog. An empty text stands for the default value.
+	auto text = [&](const char *category, const char *name, const String &fallback) {
+		auto v = Settings::value_or(String(category), String(name), String());
+		return v.empty() ? fallback : v;
 	};
-	o.input = s.value("phonetize/input", "dictionary").toString() == "espeak" ? Input::Espeak : Input::Dictionary;
-	o.dictionary_path = str("align/dictionary", o.dictionary_path);
-	o.user_dictionary_path = str("align/user_dictionary", o.user_dictionary_path);
-	if (o.input == Input::Espeak || s.value("phonetize/espeak_missing", false).toBool())
-		o.language = str("align/language", o.language);
-	o.layer = str("phonetize/layer", o.layer);
-#endif
+	o.input = text("phonetize", "input", String("dictionary")) == "espeak" ? Input::Espeak : Input::Dictionary;
+	o.dictionary_path = text("align", "dictionary", o.dictionary_path);
+	o.user_dictionary_path = text("align", "user_dictionary", o.user_dictionary_path);
+	if (o.input == Input::Espeak || Settings::value_or(String("phonetize"), String("espeak_missing"), false))
+		o.language = text("align", "language", o.language);
+	o.layer = text("phonetize", "layer", o.layer);
 	return o;
 }
 

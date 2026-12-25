@@ -27,8 +27,8 @@
 #include <QLineEdit>
 #include <QPushButton>
 #include <QRadioButton>
-#include <QSettings>
 #include <QVBoxLayout>
+#include <phon/gui/dialog_settings.hpp>
 #include <phon/gui/merge_layers_dialog.hpp>
 #include <phon/gui/theme/theme.hpp>
 
@@ -44,7 +44,7 @@ MergeLayersDialog::MergeLayersDialog(QWidget *parent, const Annotation &annot, i
 {
 	setWindowTitle(tr("Merge layers"));
 	setMinimumWidth(460);
-	QSettings settings;
+	DialogSettings settings;
 
 	auto *layout = new QVBoxLayout(this);
 	auto *intro = new QLabel(tr("Creates a new layer with the labelled events of two layers. The two layers are "
@@ -151,7 +151,7 @@ void MergeLayersDialog::updateState()
 
 void MergeLayersDialog::accept()
 {
-	QSettings settings;
+	DialogSettings settings;
 	settings.setValue("merge_layers/separator", m_separator_edit->text());
 	settings.setValue("merge_layers/fuse", m_fuse_radio->isChecked());
 	QDialog::accept();

@@ -25,13 +25,13 @@
 #include <QLabel>
 #include <QDialogButtonBox>
 #include <QFileDialog>
-#include <QSettings>
 #include <QMessageBox>
 #include <QDir>
 #include <QFileInfo>
 #include <QGroupBox>
 #include <QMenu>
 #include <QToolButton>
+#include <phon/gui/dialog_settings.hpp>
 #include <phon/gui/dialog_scroll.hpp>
 #include <phon/gui/transcribe_dialog.hpp>
 #include <phon/gui/help_browser.hpp>
@@ -397,8 +397,8 @@ TranscribeDialog::TranscribeDialog(QWidget *parent) :
 	connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
 	dialog_layout->addWidget(buttons);
 
-	// Restore previous choices from QSettings.
-	QSettings settings;
+	// Restore previous choices.
+	DialogSettings settings;
 	auto saved_model = settings.value("transcribe/model_path").toString();
 	if (saved_model.isEmpty() || !QFileInfo(saved_model).isFile())
 	{
@@ -418,12 +418,9 @@ TranscribeDialog::TranscribeDialog(QWidget *parent) :
 	m_language_combo->setCurrentIndex(idx >= 0 ? idx : 0);
 	m_hesitations_check->setChecked(settings.value("transcribe/keep_hesitations", true).toBool());
 
-	// "transcribe/vad" was the setting's name when only Silero was available.
-	m_pauses_group->setChecked(settings.value("transcribe/detect_pauses",
-	                                          settings.value("transcribe/vad", false)).toBool());
+	m_pauses_group->setChecked(settings.value("transcribe/detect_pauses", false).toBool());
 	m_split_at_pauses_check->setChecked(settings.value("transcribe/split_at_pauses", true).toBool());
-	m_pause_layer_check->setChecked(settings.value("transcribe/pause_layer",
-	                                               settings.value("transcribe/vad_speech_layer", true)).toBool());
+	m_pause_layer_check->setChecked(settings.value("transcribe/pause_layer", true).toBool());
 	m_pause_layer_edit->setText(settings.value("transcribe/pause_layer_name", tr("pauses")).toString());
 	m_pause_layer_edit->setEnabled(m_pause_layer_check->isChecked());
 
@@ -468,7 +465,7 @@ void TranscribeDialog::onDownloadModel(const DownloadableModel &model)
 	if (path.isEmpty()) return;
 	m_model_edit->setText(QDir::toNativeSeparators(path));
 	// Remember it even if this dialog is cancelled.
-	QSettings().setValue("transcribe/model_path", m_model_edit->text());
+	DialogSettings().setValue("transcribe/model_path", m_model_edit->text());
 }
 
 QStringList TranscribeDialog::speakerLayerNames() const
@@ -566,7 +563,7 @@ Handle<Sound> TranscribeDialog::sound() const
 
 void TranscribeDialog::saveSettings() const
 {
-	QSettings settings;
+	DialogSettings settings;
 	settings.setValue("transcribe/model_path",       m_model_edit->text());
 	settings.setValue("transcribe/language",         m_language_combo->currentData().toString());
 	settings.setValue("transcribe/keep_hesitations", m_hesitations_check->isChecked());
@@ -575,7 +572,6 @@ void TranscribeDialog::saveSettings() const
 	const bool forced = !m_pauses_group->isCheckable();
 	settings.setValue("transcribe/detect_pauses",    forced ? m_detect_pauses_before : m_pauses_group->isChecked());
 	settings.setValue("transcribe/split_at_pauses",  forced ? m_split_before : m_split_at_pauses_check->isChecked());
-	settings.remove("transcribe/speakers"); // saved by earlier versions, no longer used
 	settings.setValue("transcribe/pause_layer",      m_pause_layer_check->isChecked());
 	settings.setValue("transcribe/pause_layer_name", m_pause_layer_edit->text());
 	m_detection->save();

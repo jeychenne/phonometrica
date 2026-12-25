@@ -26,8 +26,8 @@
 #include <QGroupBox>
 #include <QHeaderView>
 #include <QDialogButtonBox>
-#include <QSettings>
 #include <QFileInfo>
+#include <phon/gui/dialog_settings.hpp>
 #include <phon/gui/fill_layer_dialog.hpp>
 #include <phon/gui/file_dialog.hpp>
 #include <phon/gui/help_browser.hpp>
@@ -124,7 +124,7 @@ FillLayerDialog::FillLayerDialog(QWidget *parent, const Layer &layer, const QStr
 	layout->addWidget(buttons);
 
 	// --- Restore settings ---
-	QSettings settings;
+	DialogSettings settings;
 	m_skip_empty_check->setChecked(settings.value("fill_layer/skip_empty", true).toBool());
 	m_file_edit->setText(text_file.isEmpty() ? settings.value("fill_layer/text_file").toString() : text_file);
 
@@ -171,7 +171,7 @@ FillLayerDialog::FillLayerDialog(QWidget *parent, const Layer &layer, const QStr
 			m_fill_texts.append(m_lines[i]);
 		}
 
-		QSettings settings;
+		DialogSettings settings;
 		settings.setValue("fill_layer/text_file", m_file_edit->text());
 		settings.setValue("fill_layer/skip_empty", m_skip_empty_check->isChecked());
 		accept();

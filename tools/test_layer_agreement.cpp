@@ -34,7 +34,6 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QPushButton>
-#include <QSettings>
 #include <QTableWidget>
 #include <QTabWidget>
 #include <QTimer>
@@ -399,9 +398,6 @@ static void test_dialog(Runtime &rt, const char *image)
 int main(int argc, char **argv)
 {
 	QApplication app(argc, argv);
-	app.setOrganizationName(QStringLiteral("phonometrica-test")); // the dialog remembers the protocol in QSettings
-	app.setApplicationName(QStringLiteral("test_layer_agreement"));
-	QSettings().clear();
 	std::setlocale(LC_NUMERIC, "C");
 
 	Runtime rt;
