@@ -277,6 +277,31 @@ To organize a long script, you can divide it into sections. A section starts wit
 
 The sections group the items of the outline, they can be folded like blocks, and they can be :ref:`executed separately <script-runs>`. They have no effect when the whole script is executed.
 
+.. _script-metadata:
+
+Description and properties
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Like the other files of a project, a script can have a description and :ref:`properties <properties>`, which you can edit in the tab **File** of the :ref:`inspector <inspector>`. They are stored in the script itself, in a block of comments at the top of the file, so that they are kept if you share the script:
+
+.. code-block:: phon
+
+    # ---
+    # description: Mean formants of the stressed vowels
+    # Project: PFC
+    # Version: 2
+    # ---
+
+    var min_pitch = 75
+
+This block has no effect on the execution of the script. It must start on the first line (or on the second one, if the first line starts with ``#!``), and its first and last lines must contain exactly three dashes. Other comments at the top of a script are not read as metadata. The values follow the same rules as in :ref:`notes <notes-metadata>`: for example, ``2`` is a number, whereas ``"2"`` is a text.
+
+You can also edit the block in the editor: the inspector displays the new values once the script is saved. Conversely, if the script is open, a change made in the inspector immediately appears in its text, where it can be undone.
+
+.. note::
+
+   Version 1.0.0 stored this information in the project. It is moved to the scripts the next time you save the project.
+
 Changes by another program
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
 

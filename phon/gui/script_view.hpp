@@ -64,6 +64,7 @@ public:
 	bool isModified() const override;
 	bool save() override;
 	void discardChanges() override;
+	void refreshMetadata() override;
 	void execute() override;
 	void find() override;
 	void replace() override;
@@ -137,6 +138,9 @@ public:
 
 signals:
 
+	// The metadata of the script was read again from its text (see Script::merge_metadata).
+	void metadataChanged();
+
 	// A run ended (normally, with an error or stopped).
 	void scriptFinished();
 
@@ -192,6 +196,9 @@ private:
 	// were not saved, the user is asked first, once the view is visible.
 	void watchFile();
 	void checkFile();
+
+	// Replace the text of the editor. Only the part that differs is, so that the caret, the folds and the view stay in place.
+	void replaceText(const QString &text);
 
 	// The script in its file is the one in the editor.
 	void setUnmodified();

@@ -503,6 +503,15 @@ void InfoPanel::refresh()
 	refreshDescription();
 }
 
+void InfoPanel::refreshMetadata()
+{
+	if (m_selected_docs.isEmpty() || m_stack->currentIndex() != m_file_page_index)
+		return;
+	refreshProperties();
+	if (!m_description_dirty)
+		refreshDescription();
+}
+
 void InfoPanel::refreshHeading()
 {
 	QString icon;
@@ -749,6 +758,7 @@ void InfoPanel::commitDescription()
 	String desc(text.toUtf8().constData());
 	for (auto *doc : m_selected_docs)
 		doc->set_description(desc);
+	emit propertiesChanged();
 }
 
 bool InfoPanel::eventFilter(QObject *watched, QEvent *event)

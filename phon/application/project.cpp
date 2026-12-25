@@ -496,7 +496,10 @@ void Project::parse_scripts(xml_node root, Directory *folder)
 			{
 				if (cls == script_tag)
 				{
+					// A script keeps its metadata in its text (read when it was created). Version 1.0.0 stored it here.
 					auto script = Handle<Script>::make(folder, std::move(path));
+					if (auto meta_child = node.child("Metadata"))
+						script->merge_project_metadata(meta_child);
 					folder->append(script, false);
 					register_file(script->path(), script);
 				}

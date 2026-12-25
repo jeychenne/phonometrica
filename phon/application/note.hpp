@@ -35,13 +35,11 @@
 #ifndef PHONOMETRICA_NOTE_HPP
 #define PHONOMETRICA_NOTE_HPP
 
-#include <vector>
-#include <phon/application/vfs.hpp>
-#include <phon/utils/front_matter.hpp>
+#include <phon/application/front_matter_document.hpp>
 
 namespace phonometrica {
 
-class Note final : public Document
+class Note final : public FrontMatterDocument
 {
 public:
 
@@ -63,9 +61,6 @@ public:
 
 	String browser_label() const override;
 
-	// The metadata of a note is in the note: the project file does not store it.
-	bool needs_metadata_node() const override { return false; }
-
 	// The front matter that the note is saved with: the entries read from the file, in their order and unchanged when
 	// their value did not change, updated with the current description and properties. Empty without metadata.
 	String front_matter() const;
@@ -74,12 +69,7 @@ public:
 
 private:
 
-	// What an entry of the front matter was read as.
-	enum class Use : uint8_t { Kept, Description, Property };
-
 	void preload();
-
-	void read_front_matter(markdown::FrontMatter fm, bool apply);
 
 	void load() override;
 
@@ -88,14 +78,6 @@ private:
 	bool content_modified() const override;
 
 	String m_content;
-
-	markdown::FrontMatter m_front_matter;
-
-	// One per entry of m_front_matter: its use, and the property or description it was read as (to tell whether it
-	// changed since).
-	std::vector<Use> m_uses;
-	std::vector<Property> m_read_properties;
-	String m_read_description;
 
 	bool m_preloaded = false;
 };

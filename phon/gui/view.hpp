@@ -64,6 +64,10 @@ public:
 	// Discard unsaved changes without saving.
 	virtual void discardChanges() {}
 
+	// The metadata of documents changed outside of the views (in the inspector, by a script...): a view whose text
+	// contains the metadata of its document is updated.
+	virtual void refreshMetadata() {}
+
 	// Execute the content (meaningful for scripts).
 	virtual void execute() {}
 

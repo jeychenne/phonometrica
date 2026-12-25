@@ -118,6 +118,8 @@ not change the file. Characters that would otherwise be read as formatting are e
 left as they are. Empty paragraphs are not kept: Markdown separates paragraphs with a blank line, and has no way to
 store an empty one.
 
+.. _notes-metadata:
+
 **Metadata.** The properties and the description of a note (see :ref:`properties <properties>`) are stored at the top
 of the note, as YAML front matter: a block between two lines of three dashes, which Pandoc, Quarto, Obsidian and many
 other programs use for the same purpose (GitHub shows it as a table). For example::

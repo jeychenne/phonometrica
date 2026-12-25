@@ -61,8 +61,9 @@ A file can also have a **description**, which is a free text. Descriptions can b
 
 .. note::
 
-   Phonometrica annotations and notes contain their own properties and description, which are kept if you share these files. For all
-   the other files, including TextGrids and sounds, this information is stored in the project.
+   Phonometrica annotations, :ref:`notes <notes-metadata>` and :ref:`scripts <script-metadata>` contain their own properties and
+   description, which are kept if you share these files. For all the other files, including TextGrids and sounds, this information is
+   stored in the project.
 
 .. _import-metadata:
 

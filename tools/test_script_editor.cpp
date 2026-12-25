@@ -1493,6 +1493,11 @@ static void test_debugger(ScriptView *view, ScriptEditor &e, Runtime &rt)
 	debugger.removeAllBreakpoints();
 }
 
+static QString str_of(const String &s)
+{
+	return QString::fromUtf8(s.data(), (int) s.size());
+}
+
 static void test_external_changes(Runtime &rt)
 {
 	// Long enough for a change to be noticed, to check that nothing happens: on macOS, Qt reports the changes every 500 ms,
@@ -1559,6 +1564,58 @@ static void test_external_changes(Runtime &rt)
 	QFile::remove(path);
 	wait_ms(noticed);
 	check_text(view.text(), "var theirs = 3\n", "external: file removed");
+}
+
+static void test_metadata(Runtime &rt)
+{
+	using Lines = std::set<int>;
+	QTemporaryDir dir;
+	const QString path = dir.filePath("metadata.phon");
+	auto on_disk = [&]() { QFile f(path); (void) f.open(QIODevice::ReadOnly); return QString::fromUtf8(f.readAll()); };
+	write_file(path, "var a = 1\nprint(a)\n");
+	auto script = Handle<Script>::make(Project::get()->scripts().get(), String(path.toUtf8().constData()));
+	script->set_description(String("Before"));
+	ScriptView view(rt, script);
+	view.show();
+	auto &e = *view.editor();
+	check_text(view.text(), "# ---\n# description: Before\n# ---\n\nvar a = 1\nprint(a)\n", "metadata: changes made before the script is opened are shown");
+	check(view.isModified(), "metadata: they are not saved yet");
+	view.save();
+	check(!view.isModified() && on_disk() == view.text(), "metadata: saved");
+
+	// In the inspector, while the text has changes of its own.
+	e.setCursorPosition(5, 3); // from 0
+	e.toggleBreakpoint(6); // from 1
+	e.append("print(2)\n");
+	script->add_property(Property(String("Style"), String("formal")));
+	view.refreshMetadata();
+	int line, index;
+	e.getCursorPosition(&line, &index);
+	check_text(view.text(), "# ---\n# description: Before\n# Style: formal\n# ---\n\nvar a = 1\nprint(a)\nprint(2)\n", "metadata: a property is added to the text");
+	check(line == 6 && index == 3 && e.breakpoints() == Lines{ 7 }, "metadata: the caret and the breakpoints follow");
+	e.undo();
+	check(!view.text().contains("Style"), "metadata: undo");
+	view.save();
+	check(!script->has_category("Style") && !view.text().contains("Style"), "metadata: the text wins when it is saved");
+
+	// Only the metadata changes: the script can be saved.
+	script->set_description(String("After"));
+	view.refreshMetadata();
+	check(view.isModified() && view.text().contains("# description: After"), "metadata: a new description");
+	QAction *save = nullptr;
+	for (auto *action : view.findChildren<QAction *>())
+	{
+		if (action->text().contains("Save"))
+			save = action;
+	}
+	check(!save || save->isEnabled(), "metadata: the save button is enabled");
+	view.discardChanges();
+	check(str_of(script->description()) == "Before" && !script->modified(), "metadata: discarded");
+
+	// By another program.
+	write_file(path, "# ---\n# Style: theirs\n# ---\n");
+	wait_until([&]() { return view.text().contains("theirs"); });
+	check(str_of(script->get_property_value("Style")) == "theirs" && script->description().empty() && !view.isModified(), "metadata: read again when the file changes");
 }
 
 static void test_templates(Runtime &rt)
@@ -1662,6 +1719,7 @@ int main(int argc, char **argv)
 	test_runs(view, editor, rt);
 	test_debugger(view, editor, rt);
 	test_external_changes(rt);
+	test_metadata(rt);
 	test_templates(rt);
 
 	// --- Shortcuts ---

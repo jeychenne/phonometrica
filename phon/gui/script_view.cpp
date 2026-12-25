@@ -93,6 +93,10 @@ ScriptView::ScriptView(Runtime &rt, const Handle<Script> &script, QWidget *paren
 	setupDebugger(); // the breakpoints need the lines
 
 	connect(m_editor, &ScriptEditor::contentModified, this, &ScriptView::onModification);
+
+	// Metadata that is not in the file yet (added in the inspector before the script was opened, for example).
+	if (script->has_path())
+		refreshMetadata();
 }
 
 ScriptView::~ScriptView()
@@ -521,8 +525,18 @@ bool ScriptView::save()
 		m_script->set_path(String(bytes.constData(), bytes.size()), false);
 	}
 
-	auto text = m_editor->text().toUtf8();
-	m_script->set_content(String(text.constData(), text.size()), true);
+	const auto bytes = m_editor->text().toUtf8();
+	const String text(bytes.constData(), bytes.size());
+	const String merged = m_script->merge_metadata(text);
+	if (merged != text)
+	{
+		// The editor is read-only while the script is being debugged.
+		const bool read_only = m_editor->isReadOnly();
+		m_editor->setReadOnly(false);
+		replaceText(QString::fromUtf8(merged.data(), (int) merged.size()));
+		m_editor->setReadOnly(read_only);
+	}
+	m_script->set_content(merged, true);
 	try
 	{
 		m_script->save();
@@ -548,7 +562,39 @@ bool ScriptView::save()
 	m_disk_text = m_script->content();
 	watchFile();
 	emit m_editor->breakpointsChanged(); // the script may have a file now
+	emit metadataChanged();
 	return true;
+}
+
+void ScriptView::replaceText(const QString &text)
+{
+	// Only what differs is replaced, so that the caret, the folds and the view stay where they are.
+	const QByteArray before = m_editor->text().toUtf8(), after = text.toUtf8();
+	const auto common = std::min(before.size(), after.size());
+	auto inside_character = [](const QByteArray &s, qsizetype i) { return i < s.size() && (uchar(s[i]) & 0xC0) == 0x80; };
+	qsizetype start = 0, end = 0;
+	while (start < common && before[start] == after[start])
+		start++;
+	while (start > 0 && (inside_character(before, start) || inside_character(after, start)))
+		start--;
+	while (end < common - start && before[before.size() - 1 - end] == after[after.size() - 1 - end])
+		end++;
+	while (end > 0 && (inside_character(before, before.size() - end) || inside_character(after, after.size() - end)))
+		end--;
+	m_editor->replaceRanges({ { long(start), long(before.size() - start - end) } },
+	                        QString::fromUtf8(after.mid(start, after.size() - start - end)));
+}
+
+void ScriptView::refreshMetadata()
+{
+	// It is done later (at the latest when the script is saved) if the text cannot be modified now.
+	if (!m_script->has_metadata_changes() || m_editor->isReadOnly())
+		return;
+	const auto bytes = m_editor->text().toUtf8();
+	const String text(bytes.constData(), bytes.size());
+	const String merged = m_script->merge_metadata(text);
+	if (merged != text)
+		replaceText(QString::fromUtf8(merged.data(), (int) merged.size()));
 }
 
 void ScriptView::setUnmodified()
@@ -627,23 +673,11 @@ void ScriptView::checkFile()
 
 	if (text != current)
 	{
-		// Only what differs is replaced, so that the caret, the folds and the view stay where they are.
-		const QByteArray before = current.toUtf8(), after = text.toUtf8();
-		const auto common = std::min(before.size(), after.size());
-		auto inside_character = [](const QByteArray &s, qsizetype i) { return i < s.size() && (uchar(s[i]) & 0xC0) == 0x80; };
-		qsizetype start = 0, end = 0;
-		while (start < common && before[start] == after[start])
-			start++;
-		while (start > 0 && (inside_character(before, start) || inside_character(after, start)))
-			start--;
-		while (end < common - start && before[before.size() - 1 - end] == after[after.size() - 1 - end])
-			end++;
-		while (end > 0 && (inside_character(before, before.size() - end) || inside_character(after, after.size() - end)))
-			end--;
-		m_editor->replaceRanges({ { long(start), long(before.size() - start - end) } },
-		                        QString::fromUtf8(after.mid(start, after.size() - start - end)));
+		replaceText(text);
 	}
 	setUnmodified();
+	m_script->merge_metadata(content);
+	emit metadataChanged();
 	m_run_finished = true; // removed after a while, as the message of a run
 	m_run_status_timer->start();
 	m_run_status_line = 0;
@@ -1512,7 +1546,8 @@ void ScriptView::setRunning(bool running)
 
 void ScriptView::onModification()
 {
-	if (!m_script->modified())
+	// A change of metadata marks the script as modified before its text is.
+	if (!m_script->modified() || !m_save_action->isEnabled())
 	{
 		m_script->set_pending_modifications();
 		m_save_action->setEnabled(true);
@@ -1532,6 +1567,7 @@ void ScriptView::discardChanges()
 		m_script->reload();
 	else
 		m_script->discard_changes();
+	emit metadataChanged();
 }
 
 QString ScriptView::label() const

@@ -195,7 +195,7 @@ MainWindow::MainWindow(Runtime &rt, QWidget *parent) :
 			showViewProperties();
 		});
 		// Imported metadata may change the shown file's properties.
-		project->metadata_updated.connect([this]() { refreshPropertiesCard(); });
+		project->metadata_updated.connect([this]() { onMetadataChanged(); });
 		project->notify_error.connect([this](const String &msg) {
 			// In smoke mode a modal box would hang the run forever:
 			// QApplication::quit() cannot break a nested dialog event loop,
@@ -218,6 +218,7 @@ MainWindow::MainWindow(Runtime &rt, QWidget *parent) :
 	// When any document is modified, update the save actions and refresh
 	// the file manager so that the modification star appears immediately.
 	Document::file_modified.connect([this]() {
+		refreshViewMetadata(); // a script may have changed the metadata of a document
 		updateSaveActions();
 		updateWindowTitle();
 		m_file_manager->refresh();
@@ -943,7 +944,7 @@ void MainWindow::createDockWidgets()
 		m_info_dock->raise();
 		m_inspector->showFileForSelection();
 	});
-	connect(m_info_panel, &InfoPanel::propertiesChanged, this, &MainWindow::refreshPropertiesCard);
+	connect(m_info_panel, &InfoPanel::propertiesChanged, this, &MainWindow::onMetadataChanged);
 	connect(m_info_panel, &InfoPanel::soundBound, this, &MainWindow::reopenWithSound);
 	connect(m_file_manager, &FileManager::selectionChanged, this, [this](QList<Document *> docs) {
 		if (docs.isEmpty())
@@ -3079,6 +3080,24 @@ void MainWindow::refreshPropertiesCard()
 {
 	if (m_file_manager)
 		m_file_manager->propertiesCard()->refresh();
+}
+
+void MainWindow::refreshViewMetadata()
+{
+	for (int i = 0; i < m_viewer->count(); i++)
+	{
+		if (auto *panel = qobject_cast<ViewPanel *>(m_viewer->widget(i)))
+		{
+			for (auto *view : panel->views())
+				view->refreshMetadata();
+		}
+	}
+}
+
+void MainWindow::onMetadataChanged()
+{
+	refreshPropertiesCard();
+	refreshViewMetadata();
 }
 
 void MainWindow::showViewProperties()
@@ -5248,6 +5267,11 @@ void MainWindow::openScript(const Handle<Script> &script)
 	connect(view->editor(), &ScriptEditor::usesFound, this, [this](const QString &name, const QVector<ScriptLocation> &uses) {
 		m_search_panel->showUses(name, uses);
 		showSearchPanel();
+	});
+	// The block of metadata was edited in the text of the script.
+	connect(view, &ScriptView::metadataChanged, this, [this]() {
+		refreshPropertiesCard();
+		m_info_panel->refreshMetadata();
 	});
 	connect(view, &ScriptView::scriptSearchRequested, this, [this](const QString &text) {
 		showSearchPanel();

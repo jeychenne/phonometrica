@@ -22,6 +22,7 @@
  *     in the file (a property removed does not come back);                                                            *
  *  3. projects written before 1.0, which stored that metadata in the project file: it moves to the files;             *
  *  4. native annotations in an unsupported format: they are refused, and a change of metadata leaves them as they are. *
+ *  5. scripts: the same as notes, in a block of comments at the top of the file.                                      *
  *                                                                                                                     *
  ***********************************************************************************************************************/
 
@@ -34,6 +35,7 @@
 #include <phon/application/annotation.hpp>
 #include <phon/application/note.hpp>
 #include <phon/application/project.hpp>
+#include <phon/application/script.hpp>
 #include <phon/utils/file_system.hpp>
 
 using namespace phonometrica;
@@ -316,6 +318,138 @@ static void test_project(const fs::path &dir)
 }
 
 
+// ── 5. Scripts ─────────────────────────────────────────────────────────────────────────────────────────────────────
+
+static void test_scripts(Project *project, const fs::path &dir)
+{
+	std::printf("\n== Scripts\n");
+	auto script_of = [](const fs::path &path) { return Handle<Script>::make(nullptr, S(path)); };
+	auto path = dir / "script.phon";
+	const std::string code = "# Help of f\nfunction f()\nend\n";
+	const std::string text =
+		"# ---\n"
+		"# description: Formants of the vowels\n"
+		"# Task: reading\n"
+		"# Pass: 2\n"
+		"# tags: [a, b]\n"
+		"# list:\n"
+		"#   - one\n"
+		"# ---\n"
+		"\n" + code;
+	std::ofstream(path) << text;
+	{
+		auto s = script_of(path);
+		check(str(s->description()) == "Formants of the vowels" && str(s->get_property_value("Task")) == "reading"
+		      && s->get_property("Pass").is_numeric() && s->properties().size() == 2 && !s->modified(),
+		      "the metadata is read from the comments at the top");
+		s->open();
+		expect("the text contains the block", str(s->content()), text);
+		s->add_property(Property(String("Pass"), 3.0));
+		s->add_property(Property(String("Style"), String("yes")));
+		s->remove_property(String("Task"));
+		check(s->modified(), "a change of metadata modifies the script");
+		s->save();
+		expect("it is written in place, the other entries are kept", read(path),
+			"# ---\n# description: Formants of the vowels\n# Pass: 3\n# tags: [a, b]\n# list:\n#   - one\n"
+			"# Style: \"yes\"\n# ---\n\n" + code);
+		check(!s->modified(), "the script is saved");
+	}
+
+	std::ofstream(path) << code;
+	{
+		auto s = script_of(path);
+		s->set_description(String("First line\nsecond: line"));
+		// Another program changes the file in the meantime.
+		std::ofstream(path) << code << "print(1)\n";
+		s->save();
+		expect("a block is added, apart from the code, to the current text of the file", read(path),
+			"# ---\n# description: \"First line\\nsecond: line\"\n# ---\n\n" + code + "print(1)\n");
+		check(str(script_of(path)->description()) == "First line\nsecond: line", "it is read back");
+		s->set_description(String());
+		s->save();
+		expect("without metadata, the block is removed", read(path), code + "print(1)\n");
+		s->set_description(String("Discarded"));
+		s->discard_changes();
+		check(s->description().empty() && !s->modified(), "changes can be discarded");
+	}
+
+	for (std::string header : { "# ----------\n# Title: a script\n# ----------\n", "# ---\n# Title: a script\nprint(1)\n# ---\n",
+	                            "# ---\n# Title: a script\n", "\n# ---\n# Title: a script\n# ---\n", "#---x\n# Title: a\n# ---\n", "" })
+	{
+		std::ofstream(path) << header;
+		auto s = script_of(path);
+		check(s->properties().empty() && s->description().empty(), "not a block of metadata: " + header.substr(0, header.find('\n')));
+	}
+
+	// Line endings of Windows, a `#!` line and a byte order mark (which is dropped when a file is read).
+	std::ofstream(path, std::ios::binary) << "\xEF\xBB\xBF#!/usr/bin/env phonometrica\r\nprint(1)\r\n";
+	{
+		auto s = script_of(path);
+		s->add_property(Property(String("Style"), String("été")));
+		s->save();
+		expect("the line endings are kept, and the `#!` line is still the first one", read(path),
+			"#!/usr/bin/env phonometrica\r\n# ---\r\n# Style: été\r\n# ---\r\n\r\nprint(1)\r\n");
+		check(str(script_of(path)->get_property_value("Style")) == "été", "and it is read back");
+	}
+
+	// Edited in the text and in the inspector at the same time.
+	std::ofstream(path) << "# ---\n# Style: a\n# Task: b\n# ---\n";
+	{
+		auto s = script_of(path);
+		s->add_property(Property(String("Task"), String("inspector")));
+		expect("changes on both sides are merged", str(s->merge_metadata("# ---\n# Style: text\n# Task: b\n# New: c\n# ---\nx = 1\n")),
+			"# ---\n# Style: text\n# Task: inspector\n# New: c\n# ---\nx = 1\n");
+		check(str(s->get_property_value("Style")) == "text" && str(s->get_property_value("New")) == "c" && s->modified(),
+		      "the script takes the metadata of its text");
+	}
+
+	// Saving fails: the changes are not lost.
+	std::ofstream(path) << "x = 1\n";
+	{
+		auto s = script_of(path);
+		s->set_description(String("Kept"));
+		auto good = s->path();
+		s->set_path(S(dir / "no such folder" / "a.phon"), false);
+		bool failed = false;
+		try { s->save(); } catch (std::exception &) { failed = true; }
+		s->set_path(good, false);
+		check(failed && s->modified(), "a script that cannot be saved stays modified");
+		s->save();
+		expect("and is saved later", read(path), "# ---\n# description: Kept\n# ---\n\nx = 1\n");
+	}
+
+	// A project saved by version 1.0.0 stored the metadata of the scripts.
+	std::ofstream(path) << "# ---\n# Style: file\n# ---\n";
+	std::ofstream(dir / "scripts.phon-project") << R"(<?xml version="1.0"?>
+<Phonometrica class="Project">
+	<Metadata><UUID>scriptmetadata</UUID></Metadata>
+	<Scripts>
+		<Document class="Script">
+			<Path>$PHON_PROJECT/script.phon</Path>
+			<Metadata>
+				<Description>From the project</Description>
+				<Properties>
+					<Property type="text"><Category>Style</Category><Value>project</Value></Property>
+					<Property type="text"><Category>Task</Category><Value>project</Value></Property>
+				</Properties>
+			</Metadata>
+		</Document>
+	</Scripts>
+</Phonometrica>
+)";
+	project->open(S(dir / "scripts.phon-project"));
+	auto s = handle_cast<Script>(project->get(S(path)));
+	check(s && str(s->get_property_value("Style")) == "file" && str(s->get_property_value("Task")) == "project" && s->modified(),
+	      "the metadata of a 1.0.0 project completes that of the file");
+	project->save();
+	expect("it moves to the file", read(path), "# ---\n# description: From the project\n# Style: file\n# Task: project\n# ---\n");
+	check(!contains(read(dir / "scripts.phon-project"), "<Category>"), "and the project no longer stores it");
+	project->open(S(dir / "scripts.phon-project"));
+	s = handle_cast<Script>(project->get(S(path)));
+	check(s && s->properties().size() == 2 && !s->modified(), "reopened: nothing to save");
+}
+
+
 // ── 4. Annotation formats ──────────────────────────────────────────────────────────────────────────────────────────
 
 static std::string annotation_text(const std::string &format)
@@ -378,6 +512,7 @@ int main()
 	test_notes(tmp);
 	test_project(tmp / "project");
 	test_annotation_formats(tmp);
+	test_scripts(Project::get(), tmp);
 
 	fs::remove_all(tmp);
 	std::printf("\n%s: %d failure(s)\n", g_failures == 0 ? "PASSED" : "FAILED", g_failures);

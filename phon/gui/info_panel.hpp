@@ -55,7 +55,7 @@ public:
 
 signals:
 
-	// Properties were added to or removed from the selected file(s).
+	// Properties were added to or removed from the selected file(s), or their description changed.
 	void propertiesChanged();
 
 	// An annotation was bound to a sound file (Bind...): a view of it that has no sound needs to be reopened.
@@ -67,6 +67,9 @@ public slots:
 	void onSelectionChanged(QList<Document*> docs);
 	void onImportMetadata();
 	void onExportMetadata();
+
+	// Show the current metadata of the selected files, unless some are being typed.
+	void refreshMetadata();
 
 protected:
 

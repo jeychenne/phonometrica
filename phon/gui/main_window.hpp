@@ -333,6 +333,12 @@ private:
 	// Read the Properties card's file again (its properties were edited).
 	void refreshPropertiesCard();
 
+	// Metadata changed outside of the views: update the views whose text contains it (scripts).
+	void refreshViewMetadata();
+
+	// Metadata was edited in the inspector or imported.
+	void onMetadataChanged();
+
 	// Icon of each document tab (by type of view), in the accent colour on the current tab.
 	void refreshTabIcons();
 

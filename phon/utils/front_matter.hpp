@@ -595,6 +595,120 @@ inline String write_front_matter(const std::vector<String> &lines)
 	return String(out);
 }
 
+// The metadata of a script: the same block, at the very top of the file (after a `#!` line, if there is one), in lines
+// of comments:
+//
+//     # ---
+//     # description: Formants of the stressed vowels
+//     # Project: PFC
+//     # ---
+//
+// Without a closing line, or if a line in between is not a comment, there is no block: a header made of ordinary
+// comments is left alone.
+struct CommentBlock
+{
+	FrontMatter front_matter;
+	size_t begin = 0; // where the block is, or where it would be inserted
+	size_t end = 0;   // after its final new line
+};
+
+inline CommentBlock find_comment_block(std::string_view text)
+{
+	CommentBlock block;
+	auto line_end = [&](size_t pos) {
+		size_t nl = text.find('\n', pos);
+		return nl == std::string_view::npos ? text.size() : nl + 1;
+	};
+	// The text of a line of comment, without the `#` and the space that follows it.
+	auto comment = [&](size_t from, size_t to, std::string_view &content) {
+		std::string_view line = text.substr(from, to - from);
+		while (!line.empty() && (line.back() == '\n' || line.back() == '\r'))
+			line.remove_suffix(1);
+		if (line.empty() || line[0] != '#')
+			return false;
+		line.remove_prefix(1);
+		if (!line.empty() && line[0] == ' ')
+			line.remove_prefix(1);
+		content = line;
+		return true;
+	};
+
+	size_t pos = text.substr(0, 3) == "\xEF\xBB\xBF" ? 3 : 0;
+	if (text.substr(pos, 2) == "#!")
+		pos = line_end(pos);
+	block.begin = block.end = pos;
+
+	std::string_view content;
+	size_t next = line_end(pos);
+	if (!comment(pos, next, content) || detail::trim_view(content) != "---" || content[0] != '-')
+		return block;
+
+	std::string yaml = "---\n";
+	for (pos = next; pos < text.size(); pos = next)
+	{
+		next = line_end(pos);
+		if (!comment(pos, next, content))
+			return block;
+		yaml += content;
+		yaml += '\n';
+		if (content.substr(0, 3) == "---" && detail::is_closing(content))
+		{
+			block.front_matter = split_front_matter(yaml);
+			block.end = next;
+			return block;
+		}
+	}
+	return block;
+}
+
+// The text of a script with these entries (see write_front_matter) in place of `block`, which comes from
+// find_comment_block(text). Without entries, the block is removed.
+inline String replace_comment_block(std::string_view text, const CommentBlock &block, const std::vector<String> &lines)
+{
+	std::string_view before = text.substr(0, block.begin), after = text.substr(block.end);
+	size_t nl = text.find('\n');
+	std::string_view eol = (nl != std::string_view::npos && nl > 0 && text[nl - 1] == '\r') ? "\r\n" : "\n";
+	std::string out(before);
+
+	auto starts_with_blank_line = [&]() { return after.substr(0, 1) == "\n" || after.substr(0, 2) == "\r\n"; };
+
+	if (lines.empty())
+	{
+		if (block.front_matter.present && starts_with_blank_line())
+			after.remove_prefix(after[0] == '\r' ? 2 : 1);
+		out += after;
+		return String(out);
+	}
+
+	if (!before.empty() && before.back() != '\n' && before.substr(0, 3) != "\xEF\xBB\xBF")
+		out += eol; // a `#!` line alone
+	out += "# ---";
+	out += eol;
+	for (auto &entry : lines)
+	{
+		// An entry that was kept as it was may have several lines.
+		std::string_view s = entry.view();
+		for (;;)
+		{
+			size_t end = s.find('\n');
+			std::string_view line = s.substr(0, end);
+			out += line.empty() ? "#" : "# ";
+			out += line;
+			out += eol;
+			if (end == std::string_view::npos)
+				break;
+			s.remove_prefix(end + 1);
+		}
+	}
+	out += "# ---";
+	out += eol;
+	// Set apart from the code: a comment right above a function is its documentation.
+	if (!block.front_matter.present && !after.empty() && !starts_with_blank_line())
+		out += eol;
+	out += after;
+	return String(out);
+}
+
 } // namespace phonometrica::markdown
 
 #endif // PHONOMETRICA_FRONT_MATTER_HPP
