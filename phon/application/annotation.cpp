@@ -83,6 +83,7 @@ void Annotation::preload_textgrid()
 void Annotation::read_metadata_tier(const String &text)
 {
 	m_metadata_in_file = true;
+	m_has_metadata_tier = true;
 	auto fm = markdown::split_front_matter(text.view());
 
 	// The sound is written last.
@@ -134,12 +135,28 @@ String Annotation::metadata_tier_text(const String &path) const
 	return text;
 }
 
+bool Annotation::has_metadata() const
+{
+	return !properties().empty() || !description().empty() || has_sound() || !m_sound_entry.empty() ||
+	       (!m_front_matter.entries.empty() && !metadata_lines().empty());
+}
+
+bool Annotation::metadata_in_file() const
+{
+	if (!is_textgrid())
+		return false;
+	// Only the files of the project: not those that a script or a dialog creates.
+	if (parent() && Project::get()->metadata_in_textgrids())
+		return has_metadata();
+	return m_metadata_in_file;
+}
+
 void Annotation::set_metadata_in_file(bool value)
 {
 	if (!is_textgrid() || value == m_metadata_in_file)
 		return;
 	m_metadata_in_file = value;
-	m_metadata_place_changed = !m_metadata_place_changed;
+	m_metadata_tier_failed = false;
 	// Also for the project, which records it.
 	m_metadata_modified = true;
 }
@@ -201,8 +218,11 @@ void Annotation::load()
 			String text;
 			read_textgrid(m_path, m_layers, &m_textgrid_xmin, &m_textgrid_xmax, &text, &m_metadata_tier);
 			// Usually read already (see preload_textgrid), unless the tier was added to the file since.
-			if (!text.empty() && !m_metadata_in_file && !m_metadata_place_changed && !m_metadata_modified)
+			if (!text.empty() && !m_has_metadata_tier && !m_metadata_modified)
 				read_metadata_tier(text);
+			else if (!text.empty() && !m_has_metadata_tier)
+				m_metadata_in_file = true; // added to the file while its metadata was changed here
+			m_has_metadata_tier = !text.empty();
 			break;
 		}
 		default:
@@ -218,18 +238,30 @@ void Annotation::write()
 			write_as_native();
 			break;
 		case Type::TextGrid:
-			if (!m_modified && (m_metadata_in_file || m_metadata_place_changed) && filesystem::exists(m_path))
+			if (!m_modified && (metadata_in_file() || m_has_metadata_tier) && filesystem::exists(m_path))
 			{
-				// Only the metadata changed: the layers are those of the file, which may have been edited in Praat
-				// since it was read.
-				Array<Layer> layers;
-				double xmin, xmax;
-				String old;
-				read_textgrid(m_path, layers, &xmin, &xmax, &old);
-				phonometrica::write_textgrid(m_path, layers, xmin, xmax,
-				                             m_metadata_in_file ? metadata_tier_text(m_path) : String());
-				m_metadata_tier = m_metadata_in_file ? layers.size() : -1;
-				m_metadata_place_changed = false;
+				try
+				{
+					// Only the metadata changed: the layers are those of the file, which may have been edited in Praat
+					// since it was read.
+					Array<Layer> layers;
+					double xmin, xmax;
+					String old;
+					read_textgrid(m_path, layers, &xmin, &xmax, &old);
+					bool with_metadata = metadata_in_file();
+					phonometrica::write_textgrid(m_path, layers, xmin, xmax,
+					                             with_metadata ? metadata_tier_text(m_path) : String());
+					m_metadata_tier = with_metadata ? layers.size() : -1;
+					m_has_metadata_tier = with_metadata;
+				}
+				catch (std::exception &e)
+				{
+					// A TextGrid that cannot be read or written does not prevent the project from being saved, since the
+					// project has the metadata. If the file has a tier, however, that one would be used instead.
+					if (m_has_metadata_tier || !Project::get()->report_metadata_failure(m_path, e.what()))
+						throw;
+					m_metadata_tier_failed = true;
+				}
 			}
 			else
 			{
@@ -1115,7 +1147,7 @@ void Annotation::initialize(Runtime &rt)
 
 bool Annotation::modified() const
 {
-	return Document::modified() || m_modified;
+	return Document::modified() || content_modified();
 }
 
 bool Annotation::content_modified() const
@@ -1123,7 +1155,8 @@ bool Annotation::content_modified() const
 	// A native annotation keeps its metadata (properties, description, bound sound) in its own file, and so does a
 	// TextGrid if the user chose it.
 	return m_modified || Document::content_modified() || (is_native() && m_metadata_modified) ||
-	       (metadata_in_file() && m_metadata_modified) || (is_textgrid() && m_metadata_place_changed);
+	       (is_textgrid() && !m_metadata_tier_failed &&
+	        (metadata_in_file() ? (m_metadata_modified || !m_has_metadata_tier) : m_has_metadata_tier));
 }
 
 String Annotation::left_context(intptr_t layer, intptr_t event, intptr_t offset, intptr_t length, const String &separator) const
@@ -1193,7 +1226,7 @@ void Annotation::metadata_to_xml(xml_node meta_node)
 	add_data_node(meta_node, "Sound", snd);
 	// The project keeps a copy of the metadata that a TextGrid contains, in case the tier is lost (see
 	// merge_project_metadata).
-	if (metadata_in_file())
+	if (is_textgrid() && m_has_metadata_tier)
 		meta_node.append_attribute("in_file").set_value(true);
 }
 
@@ -1208,7 +1241,7 @@ bool Annotation::needs_metadata_node() const
 
 void Annotation::merge_project_metadata(xml_node meta_node)
 {
-	if (metadata_in_file())
+	if (is_textgrid() && m_has_metadata_tier)
 	{
 		// A TextGrid with a metadata tier. If the project only has a copy of it, the tier is the reference: it may have
 		// been changed in another project. Otherwise, the project adds what the tier does not have.
@@ -1294,7 +1327,8 @@ void Annotation::restore_layers(const String &path)
 
 void Annotation::write_as_textgrid(const String &path)
 {
-	write_as_textgrid(path, m_metadata_in_file);
+	// An annotation that is not saved yet may have to contain its metadata (see keep_metadata_in_textgrid).
+	write_as_textgrid(path, is_textgrid() ? metadata_in_file() : m_metadata_in_file);
 }
 
 void Annotation::write_as_textgrid(const String &path, bool with_metadata)
@@ -1318,7 +1352,8 @@ void Annotation::write_as_textgrid(const String &path, bool with_metadata)
 		if (m_metadata_in_file != with_metadata)
 			m_metadata_modified = true;
 		m_metadata_in_file = with_metadata;
-		m_metadata_place_changed = false;
+		m_has_metadata_tier = with_metadata;
+		m_metadata_tier_failed = false;
 		m_metadata_tier = with_metadata ? m_layers.size() : -1;
 	}
 }

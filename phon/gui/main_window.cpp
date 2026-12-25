@@ -320,6 +320,29 @@ QMenu *MainWindow::createFileMenu()
 	connect(menu, &QMenu::aboutToShow, locate_action, [locate_action]() {
 		locate_action->setEnabled(!Project::get()->missing_files().empty());
 	});
+
+	auto *metadata_action = menu->addAction(tr("Store metadata in TextGrids"));
+	metadata_action->setCheckable(true);
+	connect(menu, &QMenu::aboutToShow, metadata_action, [metadata_action]() {
+		metadata_action->setChecked(Project::get()->metadata_in_textgrids());
+	});
+	connect(metadata_action, &QAction::triggered, this, [this, metadata_action]() {
+		// The state of the project, not that of the action, which is only updated when the menu is shown.
+		auto *project = Project::get();
+		bool store = !project->metadata_in_textgrids();
+		auto question = store
+			? tr("The properties, the description and the sound of all the TextGrids of this project will be stored in the files, "
+			     "in an additional tier. This includes the TextGrids that you add later.\n\nThe files will be modified when you save "
+			     "the project. Continue?")
+			: tr("The metadata will be removed from all the TextGrids of this project, and only stored in the project.\n\n"
+			     "The files will be modified when you save the project. Continue?");
+		if (QMessageBox::question(this, tr("Store metadata in TextGrids"), question) == QMessageBox::Yes)
+		{
+			project->set_metadata_in_textgrids(store);
+			project->notify_update();
+		}
+		metadata_action->setChecked(project->metadata_in_textgrids());
+	});
 	menu->addSeparator();
 	auto *import_menu = menu->addMenu(tr("Import"));
 	import_menu->addAction(tr("Import ELAN files (.eaf)..."), this, &MainWindow::onImportElan);

@@ -56,7 +56,7 @@ public:
 	// Whether the metadata changed since the last call of merge_metadata().
 	bool has_metadata_changes() const;
 
-	// Metadata that a project saved by version 1.0.0 stored: it completes the metadata of the file, and moves to the
+	// Metadata that a project saved before version 1.0 stored: it completes the metadata of the file, and moves to the
 	// file at the next save.
 	void merge_project_metadata(xml_node meta_node) override;
 

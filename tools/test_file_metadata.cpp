@@ -420,7 +420,7 @@ static void test_scripts(Project *project, const fs::path &dir)
 		expect("and is saved later", read(path), "# ---\n# description: Kept\n# ---\n\nx = 1\n");
 	}
 
-	// A project saved by version 1.0.0 stored the metadata of the scripts.
+	// A project saved before version 1.0 stored the metadata of the scripts.
 	std::ofstream(path) << "# ---\n# Style: file\n# ---\n";
 	std::ofstream(dir / "scripts.phon-project") << R"(<?xml version="1.0"?>
 <Phonometrica class="Project">
@@ -442,7 +442,7 @@ static void test_scripts(Project *project, const fs::path &dir)
 	project->open(S(dir / "scripts.phon-project"));
 	auto s = handle_cast<Script>(project->get(S(path)));
 	check(s && str(s->get_property_value("Style")) == "file" && str(s->get_property_value("Task")) == "project" && s->modified(),
-	      "the metadata of a 1.0.0 project completes that of the file");
+	      "the metadata of an older project completes that of the file");
 	project->save();
 	expect("it moves to the file", read(path), "# ---\n# description: From the project\n# Style: file\n# Task: project\n# ---\n");
 	check(!contains(read(dir / "scripts.phon-project"), "<Category>"), "and the project no longer stores it");
@@ -712,6 +712,87 @@ static void test_textgrids(const fs::path &dir)
 	}
 }
 
+// The option of the project: all its TextGrids contain their metadata.
+static void test_all_textgrids(const fs::path &dir)
+{
+	std::printf("\n== All the TextGrids of a project\n");
+	auto *project = Project::get();
+	fs::create_directories(dir);
+	auto project_file = dir / "all.phon-project";
+	std::string warnings;
+	project->notify_error.connect([&warnings](const String &msg) { warnings += str(msg); });
+	project->close();
+	auto get = [&](const char *name) { return handle_cast<Annotation>(project->get(S(dir / name))); };
+	auto file = [&](const char *name) { return read(dir / name); };
+
+	for (auto name : {"a.TextGrid", "b.TextGrid", "none.TextGrid"})
+	{
+		writeTextGrid(dir / name);
+		project->import_file(S(dir / name));
+	}
+	auto original = file("a.TextGrid");
+	get("a.TextGrid")->add_property(Property(String("Speaker"), String("A")));
+	get("b.TextGrid")->add_property(Property(String("Speaker"), String("B")));
+	project->save(S(project_file));
+	expect("without the option, the files are not modified", file("a.TextGrid"), original);
+
+	project->set_metadata_in_textgrids(true);
+	check(project->modified() && get("a.TextGrid")->content_modified() && !get("none.TextGrid")->content_modified(),
+	      "the option modifies the TextGrids that have metadata");
+	project->save();
+	check(!project->modified(), "everything is saved");
+	check(contains(file("a.TextGrid"), "Speaker: A") && contains(file("b.TextGrid"), "Speaker: B"), "all of them have the tier");
+	expect("a TextGrid without metadata is not modified", file("none.TextGrid"), original);
+
+	project->open(S(project_file));
+	check(project->metadata_in_textgrids() && !project->modified(), "the project records the option; reopened, nothing is modified");
+
+	// Files that are added later, and metadata that is added later.
+	writeTextGrid(dir / "late.TextGrid");
+	project->import_file(S(dir / "late.TextGrid"));
+	get("late.TextGrid")->add_property(Property(String("Speaker"), String("L")));
+	get("none.TextGrid")->add_property(Property(String("Speaker"), String("N1")));
+	project->save();
+	check(contains(file("late.TextGrid"), "Speaker: L") && contains(file("none.TextGrid"), "Speaker: N1"),
+	      "TextGrids and properties that are added later");
+
+	// All the metadata of a file is removed.
+	get("none.TextGrid")->remove_property(String("Speaker"));
+	project->save();
+	check(!contains(file("none.TextGrid"), "metadata") && !project->modified(), "a TextGrid without metadata any more has no tier");
+
+	// The tier is lost: it is added again.
+	std::ofstream(dir / "b.TextGrid", std::ios::binary) << original;
+	project->open(S(project_file));
+	check(get("b.TextGrid")->has_category("Speaker") && project->modified(), "a tier that was lost will be written again");
+	project->save();
+	check(contains(file("b.TextGrid"), "Speaker: B"), "and it is");
+
+	// An invalid TextGrid does not prevent the project from being saved.
+	std::ofstream(dir / "bad.TextGrid") << "not a TextGrid";
+	project->import_file(S(dir / "bad.TextGrid"));
+	get("bad.TextGrid")->add_property(Property(String("Speaker"), String("X")));
+	get("a.TextGrid")->add_property(Property(String("Speaker"), String("A2")));
+	warnings.clear();
+	bool saved = true;
+	try { project->save(); } catch (std::exception &e) { saved = false; std::printf("%s\n", e.what()); }
+	check(saved && !project->modified() && contains(warnings, "bad.TextGrid") && contains(file("a.TextGrid"), "Speaker: A2"),
+	      "an invalid TextGrid is reported, and the rest is saved");
+	project->open(S(project_file));
+	check(str(get("bad.TextGrid")->get_property_value("Speaker")) == "X", "its metadata is in the project");
+
+	project->set_metadata_in_textgrids(false);
+	project->save();
+	expect("without the option again, the tiers are removed", std::to_string(contains(file("a.TextGrid"), "metadata")) +
+	       std::to_string(contains(file("b.TextGrid"), "metadata")) + std::to_string(contains(file("late.TextGrid"), "metadata")), "000");
+	project->open(S(project_file));
+	check(!project->metadata_in_textgrids() && str(get("a.TextGrid")->get_property_value("Speaker")) == "A2" && !project->modified(),
+	      "and the metadata is in the project");
+	project->close();
+	check(!project->metadata_in_textgrids(), "a new project does not have the option");
+}
+
+
 int main()
 {
 	auto tmp = fs::temp_directory_path() / "phon_test_file_metadata";
@@ -727,6 +808,7 @@ int main()
 	test_annotation_formats(tmp);
 	test_scripts(Project::get(), tmp);
 	test_textgrids(tmp / "textgrids");
+	test_all_textgrids(tmp / "all");
 
 	fs::remove_all(tmp);
 	std::printf("\n%s: %d failure(s)\n", g_failures == 0 ? "PASSED" : "FAILED", g_failures);

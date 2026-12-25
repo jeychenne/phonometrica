@@ -28,8 +28,15 @@ Metadata in TextGrids
 ~~~~~~~~~~~~~~~~~~~~~
 
 If you share your TextGrids, or use them in several projects, you can store their properties, their description and the location of their sound in the files
-themselves. Select the TextGrids in the file manager, right-click one of them and tick **Store metadata in TextGrid**. The files are modified when you save the
-project. To remove the metadata from the files, untick the same command: the project keeps it.
+themselves:
+
+- for the whole project, tick ``File > Store metadata in TextGrids``. The option is saved with the project, and also applies to the TextGrids that you add later. A TextGrid
+  that has no metadata is not modified;
+- for some files only, select them in the file manager, right-click one of them and tick **Store metadata in TextGrid**. This command is not available if the option is active for the
+  whole project.
+
+The files are modified when you save the project. To remove the metadata from the files, untick the same command: the project keeps it. If you untick the option of the project, the
+metadata is removed from all the TextGrids, including those that you had selected individually.
 
 The metadata is stored in an additional tier named ``metadata``, whose only label has the same form as the properties of a :ref:`note <notes-metadata>`:
 
@@ -46,7 +53,8 @@ Phonometrica does not display this tier as a layer. In Praat, it is an ordinary 
 when Phonometrica saves the file, so that the numbers of the other tiers do not change in your Praat scripts. The location of the sound starts from the folder of the TextGrid.
 
 If the TextGrid and the project disagree, the TextGrid is right. The project keeps a copy of the metadata, which is used if the tier is lost, for example because another
-program created the TextGrid again.
+program created the TextGrid again. If the metadata cannot be added to a TextGrid, for example because you are not allowed to modify the file, Phonometrica displays a warning and the
+metadata remains in the project.
 
 To create a TextGrid with metadata from a Phonometrica annotation, choose **Praat TextGrid with metadata** as the type of file in **Export to Praat TextGrid...**.
 

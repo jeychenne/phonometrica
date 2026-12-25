@@ -15,7 +15,7 @@
  *                                                                                                                    *
  * Created: 25/12/2026                                                                                                 *
  *                                                                                                                     *
- * Purpose: test of the settings: choices of the dialogs, import of those of version 1.0.0 and earlier, reading from   *
+ * Purpose: test of the settings: choices of the dialogs, import of those of versions before 1.0, reading from         *
  * another thread, and JSON file.                                                                                      *
  *                                                                                                                     *
  * Usage: test_settings_import                                                                                         *
@@ -59,7 +59,7 @@ static void clear_settings(Runtime &rt)
 
 static const QByteArray GEOMETRY("\x01\xd9\xd0\xcb\x00\x03\xff", 7);
 
-// The file of version 1.0.0, read back from the disk so that the values have lost their types.
+// The file of a version before 1.0, read back from the disk so that the values have lost their types.
 static void write_old_file(const QString &path)
 {
 	QSettings old(path, QSettings::IniFormat);

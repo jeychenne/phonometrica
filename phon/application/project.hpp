@@ -78,6 +78,17 @@ public:
 
 	void modify();
 
+	// Whether all the TextGrids of the project, including those that are added later, contain their metadata (see
+	// Annotation::metadata_in_file). The files are modified the next time the project is saved. Without this option,
+	// this is chosen for each TextGrid; turning it off removes the metadata from all of them.
+	bool metadata_in_textgrids() const { return m_metadata_in_textgrids; }
+
+	void set_metadata_in_textgrids(bool value);
+
+	// Called by an annotation whose metadata could not be added to its TextGrid. While the project is being saved, the
+	// failure is reported at the end; otherwise, nothing is done and the result is false.
+	bool report_metadata_failure(const String &path, const char *reason);
+
 	const String &path() const;
 
 	void set_path(String value);
@@ -398,6 +409,12 @@ private:
 
 	// Optional user-defined label for the project
 	String m_label;
+
+	bool m_metadata_in_textgrids = false;
+
+	// While the project is being saved: the TextGrids that the metadata could not be added to.
+	bool m_saving = false;
+	std::vector<std::string> m_metadata_failures;
 
 	// Register modifications.
 	bool m_modified = false;

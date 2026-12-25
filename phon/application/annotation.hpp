@@ -93,10 +93,11 @@ public:
 	// same way from now on.
 	void write_as_textgrid(const String &path, bool with_metadata);
 
-	// Whether a TextGrid contains its metadata. False for other annotations.
-	bool metadata_in_file() const { return is_textgrid() && m_metadata_in_file; }
+	// Whether a TextGrid contains its metadata (or will, once saved): because it was chosen for this file, or, if it
+	// has any, for all the TextGrids of the project (see Project::set_metadata_in_textgrids). False for other annotations.
+	bool metadata_in_file() const;
 
-	// Choose whether a TextGrid contains its metadata. The file is modified the next time the annotation is saved.
+	// Choose whether this TextGrid contains its metadata. The file is modified the next time the annotation is saved.
 	void set_metadata_in_file(bool value);
 
 	// For an annotation that is not saved yet: if it is saved as a TextGrid, the file will contain the metadata.
@@ -254,11 +255,14 @@ private:
 
 	Type m_type = Undefined;
 
-	// TextGrids: whether the file contains (or will contain, once saved) the metadata; whether this changed since the
-	// file was read or saved; the position of the metadata tier in the file (-1 if there is none).
+	bool has_metadata() const;
+
+	// TextGrids: whether the user wants the metadata in this file; whether the file has a metadata tier now, and its
+	// position (-1 if there is none); whether the tier could not be added when the project was saved.
 	bool m_metadata_in_file = false;
-	bool m_metadata_place_changed = false;
+	bool m_has_metadata_tier = false;
 	intptr_t m_metadata_tier = -1;
+	bool m_metadata_tier_failed = false;
 
 	// The sound that the metadata tier refers to, as it is in the file, and its full path.
 	String m_sound_entry;

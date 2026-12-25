@@ -120,7 +120,7 @@ void Script::merge_project_metadata(xml_node meta_node)
 	const auto properties = m_properties;
 	const auto description = m_description;
 	metadata_from_xml(meta_node);
-	// The file wins: the project may have been saved by version 1.0.0 since then.
+	// The file wins: the project may have been saved by an older version since then.
 	for (auto &p : properties)
 		add_property(p, false);
 	if (!description.empty())

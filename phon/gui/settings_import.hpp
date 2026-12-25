@@ -15,7 +15,7 @@
  *                                                                                                                    *
  * Created: 25/12/2026                                                                                                 *
  *                                                                                                                     *
- * Purpose: up to version 1.0.0, the choices of the dialogs and the layout of the main window were stored apart from   *
+ * Purpose: before version 1.0, the choices of the dialogs and the layout of the main window were stored apart from    *
  * the other settings, with QSettings (a file in ~/.config/Phonometrica on Linux, the registry on Windows, a property  *
  * list on macOS). They are copied once to the settings of the application. The old values are left in place, so that  *
  * an earlier version can still be used.                                                                               *

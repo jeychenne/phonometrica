@@ -1468,7 +1468,7 @@ if(WITH_APPLICATION)
         set_tests_properties(data_filter PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
     endif()
 
-    # Settings: choices of the dialogs, import of those of version 1.0.0 and earlier (see tools/test_settings_import.cpp).
+    # Settings: choices of the dialogs, import of those of versions before 1.0 (see tools/test_settings_import.cpp).
     if(WITH_GUI)
         add_executable(test_settings_import tools/test_settings_import.cpp)
         target_link_libraries(test_settings_import PRIVATE phon-gui phon-app phon_engine Qt6::Widgets)

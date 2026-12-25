@@ -28,7 +28,10 @@
 #include <QApplication>
 #include <QDir>
 #include <QFile>
+#include <QAction>
+#include <QMessageBox>
 #include <QTemporaryDir>
+#include <QTimer>
 #include <phon/runtime.hpp>
 #include <phon/application/api_index.hpp>
 #include <phon/application/project.hpp>
@@ -90,6 +93,28 @@ int main(int argc, char **argv)
 		MainWindow window(rt);
 		Settings::post_initialize();
 		window.postInitialize();
+
+		// The option of the project in the File menu, checked here because this test has the main window.
+		{
+			QAction *option = nullptr;
+			for (auto *action : window.findChildren<QAction *>())
+				if (action->text() == QStringLiteral("Store metadata in TextGrids"))
+					option = action;
+			auto choose = [&](QMessageBox::StandardButton button) {
+				QTimer::singleShot(0, [button] {
+					if (auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget()))
+						box->button(button)->click();
+				});
+				option->trigger();
+				return Project::get()->metadata_in_textgrids();
+			};
+			check(option && !choose(QMessageBox::No) && !option->isChecked() && choose(QMessageBox::Yes) && option->isChecked() &&
+			      !choose(QMessageBox::Yes) && !option->isChecked(), "File menu: metadata in the TextGrids of the project");
+			// From a script.
+			rt.do_string(String("phon.project.set_metadata_in_textgrids(true)"));
+			check(Project::get()->metadata_in_textgrids(), "the same from a script");
+			Project::get()->set_metadata_in_textgrids(false);
+		}
 
 		const ApiIndex &index = ApiIndex::instance();
 		auto mismatches = index.mismatches();

@@ -269,6 +269,8 @@ The functions of ``phon.project`` modify the current project, like the commands 
      - :ref:`Imports the properties <import-metadata>` from a text file
    * - ``export_metadata(path)``
      - Exports the properties to a text file
+   * - ``set_metadata_in_textgrids(value)``, ``metadata_in_textgrids()``
+     - Stores the metadata of all the TextGrids of the project :ref:`in the files <textgrid-metadata>` (if ``value`` is ``true``) or in the project only, the next time it is saved; indicates the current choice
    * - ``relink(old_folder, new_folder)``, ``relink(folder)``
      - Finds :ref:`missing files <missing-files>` after the corpus was moved, and returns their number
    * - ``has_path()``, ``is_empty()``

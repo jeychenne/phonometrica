@@ -170,6 +170,8 @@ void Project::save(String path)
 void Project::save()
 {
 	start_activity();
+	m_saving = true;
+	m_metadata_failures.clear();
 	try
 	{
 		// Save content before writing the project, because write() will reset modifications on all VFiles.
@@ -184,15 +186,54 @@ void Project::save()
 	catch (...)
 	{
 		// The project stays modified: the error is reported by the caller.
+		m_saving = false;
 		notify_update();
 		stop_activity();
 		throw;
 	}
 
 	m_modified = false;
+	m_saving = false;
 
 	notify_update();
 	stop_activity();
+
+	if (!m_metadata_failures.empty())
+	{
+		// The list is capped, as in bind_annotations().
+		const size_t limit = 10;
+		auto count = m_metadata_failures.size();
+		std::string msg = utils::format("The metadata of % TextGrid(s) could not be stored in the file. It is still stored in "
+		                                "the project.\n", (intptr_t) count);
+		for (size_t i = 0; i < std::min(count, limit); i++)
+			msg += "\n  - " + m_metadata_failures[i];
+		if (count > limit)
+			msg += utils::format("\n\n... and % more.", (intptr_t) (count - limit));
+		m_metadata_failures.clear();
+		notify_error(msg);
+	}
+}
+
+void Project::set_metadata_in_textgrids(bool value)
+{
+	if (value == m_metadata_in_textgrids)
+		return;
+	m_metadata_in_textgrids = value;
+	if (!value)
+	{
+		for (auto &annot : get_files<Annotation>(*m_corpus))
+			annot->set_metadata_in_file(false);
+	}
+	modify();
+}
+
+bool Project::report_metadata_failure(const String &path, const char *reason)
+{
+	if (!m_saving)
+		return false;
+	std::string line(path.data(), size_t(path.size()));
+	m_metadata_failures.push_back(line + ": " + reason);
+	return true;
 }
 
 void Project::load()
@@ -437,6 +478,10 @@ void Project::parse_metadata(xml_node root)
 					m_relinked[from] = to;
 			}
 		}
+		else if (node.name() == std::string_view("MetadataInTextGrids"))
+		{
+			m_metadata_in_textgrids = node.text().as_bool();
+		}
 		else if (node.name() == uuid_tag)
 		{
 			// Restore the project's UUID.
@@ -496,7 +541,7 @@ void Project::parse_scripts(xml_node root, Directory *folder)
 			{
 				if (cls == script_tag)
 				{
-					// A script keeps its metadata in its text (read when it was created). Version 1.0.0 stored it here.
+					// A script keeps its metadata in its text (read when it was created). Versions before 1.0 stored it here.
 					auto script = Handle<Script>::make(folder, std::move(path));
 					if (auto meta_child = node.child("Metadata"))
 						script->merge_project_metadata(meta_child);
@@ -962,6 +1007,9 @@ void Project::write_metadata(xml_node root)
 	minor_attr.set_value((int)PHON_VERSION_MINOR);
 	auto micro_attr = version_node.append_attribute("micro");
 	micro_attr.set_value((int)PHON_VERSION_MICRO);
+
+	if (m_metadata_in_textgrids)
+		add_data_node(root, "MetadataInTextGrids", "true");
 
 	m_changelog.to_xml(root);
 
@@ -2287,6 +2335,12 @@ void Project::initialize(Runtime &rt)
 		});
 	});
 
+	rt.add_function("__project_metadata_in_textgrids", []() -> bool { return Project::get()->metadata_in_textgrids(); });
+	rt.add_function("__project_set_metadata_in_textgrids", [changed](bool value) {
+		Project::get()->set_metadata_in_textgrids(value);
+		changed();
+	});
+
 	auto key = [](const char *k) { return Variant::make(String(k)); };
 	Table proj;
 	proj.set(key("load"), rt.get_function("__project_load"));
@@ -2302,6 +2356,8 @@ void Project::initialize(Runtime &rt)
 	proj.set(key("move"), rt.get_function("__project_move"));
 	proj.set(key("import_metadata"), rt.get_function("__project_import_metadata"));
 	proj.set(key("export_metadata"), rt.get_function("__project_export_metadata"));
+	proj.set(key("metadata_in_textgrids"), rt.get_function("__project_metadata_in_textgrids"));
+	proj.set(key("set_metadata_in_textgrids"), rt.get_function("__project_set_metadata_in_textgrids"));
 	proj.set(key("relink"), rt.get_function("__project_relink"));
 
 	auto phon = rt.get_global("phon").to<Table>();
@@ -2332,6 +2388,7 @@ void Project::clear()
     m_program_version[0] = -1;
     m_program_version[1] = m_program_version[2] = 0;
     m_legacy = false;
+    m_metadata_in_textgrids = false;
     m_skipped_bookmarks.clear();
     Property::clear_all();
 }
