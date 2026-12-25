@@ -177,8 +177,14 @@ fi
 
 # ---- 4. Disk image ----
 
-# Made after the signature, so that it contains the signed application.
-hdiutil create -quiet -volname Phonometrica -srcfolder "$APP" -ov -format UDZO "$DMG"
+# Made after the signature, so that it contains the signed application. Next to it, a shortcut to the Applications folder,
+# on which users drop the application.
+CONTENT="$PACKAGE/content"
+mkdir "$CONTENT"
+ditto "$APP" "$CONTENT/Phonometrica.app"
+ln -s /Applications "$CONTENT/Applications"
+hdiutil create -quiet -volname Phonometrica -srcfolder "$CONTENT" -ov -format UDZO "$DMG"
+rm -r "$CONTENT"
 if [[ "$SIGN_IDENTITY" == none ]]; then
     echo "NOT SIGNED, for tests only: $DMG"
     exit 0
