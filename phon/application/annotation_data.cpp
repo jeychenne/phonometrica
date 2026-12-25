@@ -489,9 +489,15 @@ void layers_from_xml(xml_node graph_node, Array<Layer> &layers)
     auto fmt = graph_node.attribute("format");
     if (!fmt || fmt.as_int() < ANNOTATION_FORMAT_VERSION)
     {
-        throw error("This annotation uses an older format (version %s) that is no longer supported. "
+        throw error("This annotation uses an older format (version %) that is no longer supported. "
                     "Please contact the developer for help converting your files.",
                     fmt ? fmt.as_string() : "1");
+    }
+    // Reading a newer format would drop the content this version doesn't know, and saving the file would then lose it.
+    if (fmt.as_int() > ANNOTATION_FORMAT_VERSION)
+    {
+        throw error("This annotation was saved by a more recent version of Phonometrica (annotation format %). "
+                    "Please update Phonometrica to open it.", fmt.as_string());
     }
 
     layers.clear();

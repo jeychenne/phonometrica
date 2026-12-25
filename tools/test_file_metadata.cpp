@@ -20,7 +20,8 @@
  *  1. notes: front matter read, written back in place, entries that are not metadata kept as they were;               *
  *  2. a project: files keep their metadata across a save and a reopening, and a change of metadata alone is saved     *
  *     in the file (a property removed does not come back);                                                            *
- *  3. projects written before 1.0, which stored that metadata in the project file: it moves to the files.             *
+ *  3. projects written before 1.0, which stored that metadata in the project file: it moves to the files;             *
+ *  4. native annotations in an unsupported format: they are refused, and a change of metadata leaves them as they are. *
  *                                                                                                                     *
  ***********************************************************************************************************************/
 
@@ -315,6 +316,55 @@ static void test_project(const fs::path &dir)
 }
 
 
+// ── 4. Annotation formats ──────────────────────────────────────────────────────────────────────────────────────────
+
+static std::string annotation_text(const std::string &format)
+{
+	return "<?xml version=\"1.0\"?>\n"
+		"<Phonometrica class=\"Annotation\">\n"
+		"\t<Metadata><Description /><Properties /></Metadata>\n"
+		"\t<Graph format=\"" + format + "\"><Layers>\n"
+		"\t\t<Layer index=\"1\" label=\"words\" instants=\"false\">\n"
+		"\t\t\t<Event start=\"0\" end=\"1\" confidence=\"0.5\"><Text>a</Text></Event>\n"
+		"\t\t</Layer>\n"
+		"\t</Layers></Graph>\n"
+		"</Phonometrica>\n";
+}
+
+// The message of the error raised by a function, or an empty string.
+template<typename F>
+static std::string error_of(F f)
+{
+	try { f(); }
+	catch (std::exception &e) { return e.what(); }
+	return {};
+}
+
+static void test_annotation_formats(const fs::path &dir)
+{
+	std::printf("\n== Annotation formats\n");
+	auto path = dir / "current.phon-annot";
+	std::ofstream(path) << annotation_text("2");
+	auto annot = Handle<Annotation>::make(nullptr, S(path));
+	check(error_of([&] { annot->open(); }).empty() && annot->loaded(), "format 2 is read");
+
+	path = dir / "older.phon-annot";
+	std::ofstream(path) << annotation_text("1");
+	annot = Handle<Annotation>::make(nullptr, S(path));
+	check(contains(error_of([&] { annot->open(); }), "older format (version 1)"), "an older format is refused");
+
+	path = dir / "newer.phon-annot";
+	auto newer = annotation_text("3");
+	std::ofstream(path) << newer;
+	annot = Handle<Annotation>::make(nullptr, S(path));
+	check(contains(error_of([&] { annot->open(); }), "more recent version of Phonometrica (annotation format 3)")
+	      && !annot->loaded(), "a newer format is refused");
+	annot->add_property(Property(String("Speaker"), String("A")));
+	check(!error_of([&] { annot->save(); }).empty(), "a change of metadata cannot be saved in it");
+	expect("the file is left as it was", read(path), newer);
+}
+
+
 int main()
 {
 	auto tmp = fs::temp_directory_path() / "phon_test_file_metadata";
@@ -327,6 +377,7 @@ int main()
 
 	test_notes(tmp);
 	test_project(tmp / "project");
+	test_annotation_formats(tmp);
 
 	fs::remove_all(tmp);
 	std::printf("\n%s: %d failure(s)\n", g_failures == 0 ? "PASSED" : "FAILED", g_failures);
