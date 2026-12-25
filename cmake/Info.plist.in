@@ -17,6 +17,10 @@
     <string>@MACOSX_BUNDLE_GUI_IDENTIFIER@</string>
     <key>CFBundleIconFile</key>
     <string>@MACOSX_BUNDLE_ICON_FILE@</string>
+    <!-- On an older macOS, the Finder then says which version is needed, instead of a crash when the application starts.
+         The version is set at the top of CMakeLists.txt. -->
+    <key>LSMinimumSystemVersion</key>
+    <string>@CMAKE_OSX_DEPLOYMENT_TARGET@</string>
     <!-- The files that can be dropped on the icon or opened from the Finder: the Dock refuses any type not listed here.
          Keep in sync with Project::add_file(). "Owner" makes Phonometrica the default application for its own files;
          "Alternate" leaves the default application of the other files unchanged. -->

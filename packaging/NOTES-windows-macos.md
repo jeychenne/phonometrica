@@ -240,6 +240,17 @@ To be done once on a computer:
    `.p12` backup. `security find-identity -v -p codesigning` must list it. If it does not, install Apple's intermediate
    certificate, [DeveloperIDG2CA.cer](https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer), in the "login"
    keychain. The certificate of December 2026 expires on 24 January 2028.
+
+   The certificate and its key must be in the "login" keychain, not in "System": otherwise macOS asks for the name and
+   password of an administrator for every file that is signed, without an "Always Allow" button. To install the `.p12`
+   backup in the right place, then let `codesign` use the key without asking (the first command asks for the password of
+   the `.p12` file, the second one for that of the Mac session):
+
+   ```bash
+   security import <file>.p12 -k ~/Library/Keychains/login.keychain-db -T /usr/bin/codesign
+   security set-key-partition-list -S apple-tool:,apple:,codesign: -s ~/Library/Keychains/login.keychain-db
+   ```
+
 2. The notarization profile: `xcrun notarytool store-credentials phonometrica`, with an app-specific password made on
    <https://account.apple.com>.
 
