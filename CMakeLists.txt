@@ -1030,12 +1030,18 @@ if(WITH_APPLICATION)
     add_test(NAME relink COMMAND test_relink)
 
     # The analysis functions in a script run from the command line (text mode), where the settings they take their
-    # defaults from used to be missing (see test/sound/test_script_mode.phon). HOME is an empty folder, so that the
-    # defaults are used and the user's profile is not touched.
+    # defaults from used to be missing (see test/sound/test_script_mode.phon). HOME is a folder without
+    # options, so that the defaults are used and the user's profile is not touched.
     if(WITH_GUI)
         add_test(NAME script_mode COMMAND ${PROJECT_NAME} -r test/sound/test_script_mode.phon
                  WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
         file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/script_mode_home)
+        # On macOS, the settings of versions before 1.0 are in the preferences of the user, which HOME does not move: say
+        # that they were already imported, or the tests run with the user's own options.
+        if(APPLE)
+            file(WRITE "${CMAKE_BINARY_DIR}/script_mode_home/Library/Application Support/Phonometrica/settings.phon"
+                 "{\"dialogs\": {\"old_settings_imported\": true}}\n")
+        endif()
         set_tests_properties(script_mode PROPERTIES
                              ENVIRONMENT "HOME=${CMAKE_BINARY_DIR}/script_mode_home;XDG_CONFIG_HOME=${CMAKE_BINARY_DIR}/script_mode_home/.config"
                              PASS_REGULAR_EXPRESSION "script mode: all tests passed")
