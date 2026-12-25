@@ -7,8 +7,8 @@ date = "December 2026"
 # The main changes, at the end of the sentence "Phonometrica <version> (<date>) brings ..." on the front page.
 highlights = "a redesigned interface, faster sound and annotation views, and plugins that can be installed from GitHub"
 
-# The installers are not signed: the download page explains what to do at the first launch.
-signed = false
+# The systems whose installer is not signed: the download page explains what to do at the first launch.
+unsigned = ["windows"]
 
 [[files]]
 system = "windows"
@@ -19,13 +19,13 @@ file = "setup_phonometrica.exe"
 [[files]]
 system = "mac-arm"
 name = "macOS (Apple silicon)"
-detail = "Mac with an M1 chip or later"
+detail = "M1 chip or later, macOS 13.3 or later"
 file = "Phonometrica-1.0.0.dmg"
 
 [[files]]
 system = "mac-intel"
 name = "macOS (Intel)"
-detail = "Mac with an Intel processor"
+detail = "Intel processor, macOS 13.3 or later"
 file = "Phonometrica-1.0.0-intel.dmg"
 
 [[files]]

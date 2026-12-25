@@ -42,7 +42,7 @@ Replace `6.x.x` with your actual Qt version (e.g. `6.11.0`).
 
 ### 4. Oldest supported version of macOS
 
-On Apple silicon, the application is built for macOS 13.3 or later (`CMAKE_OSX_DEPLOYMENT_TARGET`, set at the top of
+The application is built for macOS 13.3 or later (`CMAKE_OSX_DEPLOYMENT_TARGET`, set at the top of
 `CMakeLists.txt`). Homebrew's libsndfile and codecs only run on the version of macOS they were installed on: they are
 fine for development, with a warning from the linker, but not for a release. Before the first release build, build these
 libraries for macOS 13.3 (about a minute; the sources are downloaded and checked):
@@ -51,8 +51,9 @@ libraries for macOS 13.3 (about a minute; the sources are downloaded and checked
 packaging/macos/build_audio_libs.sh ~/Temp/build/audio-libs
 ```
 
-Then put this folder before Qt in the options of CMake, from an empty build folder (or with `-U 'SNDFILE*'`, since the
-path of libsndfile is kept in the cache):
+Then put this folder before Qt in the options of CMake, from an empty build folder. In an existing one, add
+`-U 'SNDFILE*'`, since the path of libsndfile is kept in the cache, and delete `Phonometrica.app/Contents/Frameworks`,
+since the libraries that are already there are not replaced:
 
 ```bash
 -DCMAKE_PREFIX_PATH="$HOME/Temp/build/audio-libs;$HOME/Qt/6.x.x/macos"
@@ -207,7 +208,7 @@ The files used to make the installers are in `packaging/`:
 | System | Command | Result |
 |---|---|---|
 | Debian, Ubuntu, Mint | `packaging/linux/build_deb.sh`, from any folder (see `debian/README.md`) | `.deb` file next to the source tree |
-| macOS | `packaging/macos/deploy_mac.sh`, from any folder, after setting `VERSION` and `OUTDIR` at its top. With `SIGN_IDENTITY` set to the name of a Developer ID certificate, the application is signed with `packaging/macos/entitlements.plist` (needed to record sounds); notarization is left to do by hand, as the end of the script explains | `.dmg` file next to the application |
+| macOS | `packaging/macos/deploy_mac.sh`, from any folder, after setting `VERSION` and `OUTDIR` at its top. It signs the application with the "Developer ID Application" certificate of the computer and `packaging/macos/entitlements.plist` (needed to record sounds), and has the disk image notarized by Apple. The certificate and the notarization profile are installed once (`packaging/NOTES-windows-macos.md`, section 10) | `package/Phonometrica-<version>.dmg` in the build folder |
 | Windows | `packaging/windows/build_installer.ps1`, from a Visual Studio developer prompt (the options are at its top), or the workflow below | `packaging\windows\setup_phonometrica.exe` |
 
 `packaging/NOTES-windows-macos.md` lists the points to check on Windows and macOS before a release.

@@ -4,6 +4,11 @@
 <dict>
     <key>CFBundleName</key>
     <string>@MACOSX_BUNDLE_BUNDLE_NAME@</string>
+    <!-- Without these two keys, Gatekeeper answers that a signed and notarized Phonometrica "does not seem to be an app". -->
+    <key>CFBundleExecutable</key>
+    <string>@MACOSX_BUNDLE_EXECUTABLE_NAME@</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
     <key>CFBundleVersion</key>
     <string>@MACOSX_BUNDLE_BUNDLE_VERSION@</string>
     <key>CFBundleShortVersionString</key>

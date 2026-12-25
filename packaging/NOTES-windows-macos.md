@@ -183,11 +183,10 @@ skipped without the TIFF plugin.
 
 - **Older systems.** TextGrid numbers are now read with fast_float, since older versions of macOS don't have
   `std::from_chars` for floating-point numbers (same change as `d74dc3e9`). `praat.cpp`, `export_r.cpp` and
-  `export_stan.cpp` still write numbers with `std::to_chars`, which needs macOS 13.3. On Apple silicon,
-  `CMakeLists.txt` now sets this version as the deployment target, and `packaging/macos/build_audio_libs.sh` builds the
+  `export_stan.cpp` still write numbers with `std::to_chars`, which needs macOS 13.3. `CMakeLists.txt` sets this
+  version as the deployment target, on Apple silicon and on Intel, and `packaging/macos/build_audio_libs.sh` builds the
   audio libraries for it, since Homebrew's only run on the version of macOS they were installed on. Open the released
-  application and a TextGrid on macOS 13. The Intel build is separate and chooses its own target;
-  `docs/intro/install.rst` announces macOS 11 for it, probably too old for `to_chars`.
+  application and a TextGrid on macOS 13.
 - **Qt 6.11.2 or later**: earlier 6.11 versions crash with a busy cursor (see `packaging/macos/deploy_mac.sh`).
 - **ggml** targets `-mcpu=apple-m1` on Apple silicon, and AVX2 on Intel Macs. Test the Intel build on a real Intel Mac.
 - **Files dropped on the Dock icon** (20 December), with the application closed and already running. The accepted types
@@ -228,12 +227,26 @@ one transcription, one alignment and a TIFF export. Also install over 0.9.12: th
 pages of the former manual stay in `docs`. An `[InstallDelete]` entry for `{app}\docs` would remove them.
 
 **macOS** (`packaging/macos/deploy_mac.sh`). Set the Qt version and the build folder at the top of the script (`VERSION`,
-`OUTDIR`), then run it from any folder. It runs `macdeployqt` on the application and writes the disk image next to it.
-With `SIGN_IDENTITY="Developer ID Application: ..."` in the environment, it signs Qt's libraries with the hardened
-runtime, signs the application again with `entitlements.plist`, then makes and signs the disk image; the notarization
-commands are at its end. This part was written on Linux and has never been run: check each step the first time.
+`OUTDIR`), then run it from any folder. It works on a copy of the application, in `<OUTDIR>/package`: it checks the
+libraries, signs everything, runs `packaging/check_package.phon` with the signed application, makes the disk image, has
+it notarized by Apple and attaches the approval. When it ends with "Ready to be published", upload
+`Phonometrica-<version>.dmg` (`Phonometrica-<version>-intel.dmg` on an Intel Mac). Apple only checks the file, and
+publishes nothing. It usually answers in a few minutes; the first submission (25 December 2026) took about half an hour.
+If the script is interrupted while it waits, `deploy_mac.sh finish` does the last steps.
 
-**Both platforms.** The installers are not signed (see `dev/TODO-v1.0.md`).
+To be done once on a computer:
+
+1. The "Developer ID Application" certificate, from <https://developer.apple.com/account/resources/certificates>, or its
+   `.p12` backup. `security find-identity -v -p codesigning` must list it. If it does not, install Apple's intermediate
+   certificate, [DeveloperIDG2CA.cer](https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer), in the "login"
+   keychain. The certificate of December 2026 expires on 24 January 2028.
+2. The notarization profile: `xcrun notarytool store-credentials phonometrica`, with an app-specific password made on
+   <https://account.apple.com>.
+
+`SIGN_IDENTITY=none` makes a disk image without a signature, and `NOTARY_PROFILE=none` one that is not notarized: for
+tests only, since macOS refuses to open them on the computers of users.
+
+**Windows** installers are not signed yet.
 
 ---
 

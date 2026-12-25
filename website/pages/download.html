@@ -21,10 +21,10 @@
   <div>
     <h2>Install</h2>
     <p><strong>Windows.</strong> Open the installer and follow the instructions.
-      {%- if not release.signed %} If Windows says that it protected your PC, click <em>More info</em>, then <em>Run
+      {%- if 'windows' in release.unsigned %} If Windows says that it protected your PC, click <em>More info</em>, then <em>Run
       anyway</em>: the installer is not signed yet.{% endif %}</p>
     <p><strong>macOS.</strong> Open the disk image and drag Phonometrica to the Applications folder.
-      {%- if not release.signed %} The application is not signed yet: if macOS refuses to open it, go to <em>System
+      {%- if 'macos' in release.unsigned %} The application is not signed yet: if macOS refuses to open it, go to <em>System
       Settings &gt; Privacy &amp; Security</em> and click <em>Open Anyway</em>.{% endif %}</p>
     <p><strong>Linux.</strong> Install the package with <code>sudo apt install ./{{ (release.files | selectattr('system', 'equalto', 'linux') | first).file }}</code>
       in the folder of the download.</p>
