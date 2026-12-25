@@ -34,6 +34,7 @@
 #include <QPixmap>
 #include <QPainter>
 #include <QColorDialog>
+#include <phon/application/annotation.hpp>
 #include <phon/gui/file_dialog.hpp>
 #include <phon/gui/preferences_dialog.hpp>
 #include <phon/gui/theme/theme.hpp>
@@ -205,7 +206,7 @@ PreferencesDialog::PreferencesDialog(QWidget *parent) :
 	connect(reset_btn, &QPushButton::clicked, this, &PreferencesDialog::reset);
 
 	// Tall enough for the longest page (General) without scrolling.
-	resize(780, 680);
+	resize(780, 710);
 }
 
 QWidget *PreferencesDialog::createGeneralPage()
@@ -280,6 +281,11 @@ QWidget *PreferencesDialog::createGeneralPage()
 	praat_row->addWidget(m_praat_path, 1);
 	praat_row->addWidget(browse_btn);
 	addWideField(card, tr("Path to Praat"), praat_row, tr("Used by \"Open in Praat\"."));
+
+	m_textgrid_metadata = new QCheckBox(tr("Store metadata in TextGrids"));
+	m_textgrid_metadata->setObjectName(QStringLiteral("textgrid_metadata"));
+	m_textgrid_metadata->setChecked(Settings::value_or(String(Annotation::METADATA_SETTING[0]), String(Annotation::METADATA_SETTING[1]), false));
+	addCheck(card, m_textgrid_metadata, tr("Adds a tier with the properties, description and sound when you save a project."));
 
 	page->addStretch();
 	return scroll;
@@ -534,6 +540,7 @@ void PreferencesDialog::accept()
 	// General
 	Settings::set_value("autoload", m_autoload->isChecked());
 	Settings::set_value("autosave", m_autosave->isChecked());
+	Settings::set_value(Annotation::METADATA_SETTING[0], Annotation::METADATA_SETTING[1], m_textgrid_metadata->isChecked());
 	Settings::set_value("autohints", m_autohints->isChecked());
 	Settings::set_value("restore_views", m_restore_views->isChecked());
 	Settings::set_value("concordance", "discard_empty", m_discard_empty->isChecked());
@@ -619,6 +626,7 @@ void PreferencesDialog::reset()
 	m_autoload->setChecked(false);
 	m_restore_views->setChecked(false);
 	m_autosave->setChecked(false);
+	m_textgrid_metadata->setChecked(false);
 	m_autohints->setChecked(true);
 	m_discard_empty->setChecked(true);
 	m_check_for_updates->setChecked(true);

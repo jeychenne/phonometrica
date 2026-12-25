@@ -34,6 +34,7 @@
 #include <phon/application/bindings.hpp>
 #include <phon/index_conversion.hpp>
 #include <phon/application/project.hpp>
+#include <phon/application/settings.hpp>
 #include <phon/application/elan.hpp>
 #include <phon/application/layer_fill.hpp>
 #include <phon/utils/file_system.hpp>
@@ -145,10 +146,17 @@ bool Annotation::metadata_in_file() const
 {
 	if (!is_textgrid())
 		return false;
-	// Only the files of the project: not those that a script or a dialog creates.
-	if (parent() && Project::get()->metadata_in_textgrids())
-		return has_metadata();
-	return m_metadata_in_file;
+	// The preference only applies to the files of the project, not to those that a script or a dialog creates.
+	bool has = has_metadata();
+	if (!parent() || m_metadata_in_file == has)
+		return m_metadata_in_file;
+	return Settings::value_or(String(METADATA_SETTING[0]), String(METADATA_SETTING[1]), false) ? has : m_metadata_in_file;
+}
+
+void Annotation::require_metadata_tier()
+{
+	if (is_textgrid() && !m_has_metadata_tier && !m_metadata_tier_failed && metadata_in_file())
+		m_metadata_modified = true;
 }
 
 void Annotation::set_metadata_in_file(bool value)
@@ -253,6 +261,7 @@ void Annotation::write()
 					                             with_metadata ? metadata_tier_text(m_path) : String());
 					m_metadata_tier = with_metadata ? layers.size() : -1;
 					m_has_metadata_tier = with_metadata;
+					m_metadata_in_file = with_metadata; // also if the preference changes later
 				}
 				catch (std::exception &e)
 				{
@@ -1155,8 +1164,8 @@ bool Annotation::content_modified() const
 	// A native annotation keeps its metadata (properties, description, bound sound) in its own file, and so does a
 	// TextGrid if the user chose it.
 	return m_modified || Document::content_modified() || (is_native() && m_metadata_modified) ||
-	       (is_textgrid() && !m_metadata_tier_failed &&
-	        (metadata_in_file() ? (m_metadata_modified || !m_has_metadata_tier) : m_has_metadata_tier));
+	       (is_textgrid() && (m_metadata_modified || m_has_metadata_tier) &&
+	        (metadata_in_file() ? m_metadata_modified : m_has_metadata_tier));
 }
 
 String Annotation::left_context(intptr_t layer, intptr_t event, intptr_t offset, intptr_t length, const String &separator) const

@@ -30,13 +30,11 @@ Metadata in TextGrids
 If you share your TextGrids, or use them in several projects, you can store their properties, their description and the location of their sound in the files
 themselves:
 
-- for the whole project, tick ``File > Store metadata in TextGrids``. The option is saved with the project, and also applies to the TextGrids that you add later. A TextGrid
-  that has no metadata is not modified;
-- for some files only, select them in the file manager, right-click one of them and tick **Store metadata in TextGrid**. This command is not available if the option is active for the
-  whole project.
+- for all your projects, tick **Store metadata in TextGrids** on the General page of the :ref:`preferences <preferences>`. A TextGrid that has no metadata is not modified;
+- for some files only, select them in the file manager, right-click one of them and tick **Store metadata in TextGrid**. This command is not available if the preference is active.
 
-The files are modified when you save the project. To remove the metadata from the files, untick the same command: the project keeps it. If you untick the option of the project, the
-metadata is removed from all the TextGrids, including those that you had selected individually.
+The files are modified when you save the project. To remove the metadata from TextGrids, make sure that the preference is not active, then select them and untick **Store metadata in
+TextGrid**: the project keeps it. If you only change the preference, the TextGrids that already contain their metadata still do.
 
 The metadata is stored in an additional tier named ``metadata``, whose only label has the same form as the properties of a :ref:`note <notes-metadata>`:
 

@@ -28,16 +28,16 @@
 #include <QApplication>
 #include <QDir>
 #include <QFile>
-#include <QAction>
-#include <QMessageBox>
+#include <QCheckBox>
 #include <QTemporaryDir>
-#include <QTimer>
 #include <phon/runtime.hpp>
+#include <phon/application/annotation.hpp>
 #include <phon/application/api_index.hpp>
 #include <phon/application/project.hpp>
 #include <phon/application/settings.hpp>
 #include <phon/definitions.hpp>
 #include <phon/gui/main_window.hpp>
+#include <phon/gui/preferences_dialog.hpp>
 #include <phon/gui/theme/theme.hpp>
 #include <phon/utils/file_system.hpp>
 
@@ -94,26 +94,21 @@ int main(int argc, char **argv)
 		Settings::post_initialize();
 		window.postInitialize();
 
-		// The option of the project in the File menu, checked here because this test has the main window.
+		// The preference about the metadata of TextGrids, checked here because this test has the settings.
 		{
-			QAction *option = nullptr;
-			for (auto *action : window.findChildren<QAction *>())
-				if (action->text() == QStringLiteral("Store metadata in TextGrids"))
-					option = action;
-			auto choose = [&](QMessageBox::StandardButton button) {
-				QTimer::singleShot(0, [button] {
-					if (auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget()))
-						box->button(button)->click();
-				});
-				option->trigger();
-				return Project::get()->metadata_in_textgrids();
+			auto stored = [] {
+				return Settings::value_or(String(Annotation::METADATA_SETTING[0]), String(Annotation::METADATA_SETTING[1]), false);
 			};
-			check(option && !choose(QMessageBox::No) && !option->isChecked() && choose(QMessageBox::Yes) && option->isChecked() &&
-			      !choose(QMessageBox::Yes) && !option->isChecked(), "File menu: metadata in the TextGrids of the project");
-			// From a script.
-			rt.do_string(String("phon.project.set_metadata_in_textgrids(true)"));
-			check(Project::get()->metadata_in_textgrids(), "the same from a script");
-			Project::get()->set_metadata_in_textgrids(false);
+			bool before = stored();
+			for (bool value : { true, false })
+			{
+				PreferencesDialog dialog(&window);
+				auto *box = dialog.findChild<QCheckBox *>(QStringLiteral("textgrid_metadata"));
+				check(box && box->isChecked() == (value ? before : true), "preferences: the current choice for the metadata of TextGrids");
+				box->setChecked(value);
+				static_cast<QDialog &>(dialog).accept();
+				check(stored() == value, "and the new one");
+			}
 		}
 
 		const ApiIndex &index = ApiIndex::instance();

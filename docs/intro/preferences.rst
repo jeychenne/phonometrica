@@ -55,6 +55,8 @@ General
   to locate the Praat executable on your system. On macOS, Phonometrica automatically detects Praat
   if it is installed in the ``/Applications`` folder; on Windows, Phonometrica checks the default
   installation directory. If Praat is installed elsewhere, you need to set the path manually.
+- **Store metadata in TextGrids**: when checked, the properties, the description and the sound of the TextGrids of a project are also
+  stored in the files, in an additional tier, when you save the project (see :ref:`textgrid-metadata`). Disabled by default.
 
 
 Measurement

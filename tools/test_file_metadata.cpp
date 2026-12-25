@@ -38,6 +38,7 @@
 #include <phon/application/note.hpp>
 #include <phon/application/project.hpp>
 #include <phon/application/script.hpp>
+#include <phon/application/settings.hpp>
 #include <phon/utils/file_system.hpp>
 
 using namespace phonometrica;
@@ -712,7 +713,12 @@ static void test_textgrids(const fs::path &dir)
 	}
 }
 
-// The option of the project: all its TextGrids contain their metadata.
+// The preference: all the TextGrids of a project contain their metadata.
+static void set_preference(bool value)
+{
+	Settings::set_value(Annotation::METADATA_SETTING[0], Annotation::METADATA_SETTING[1], Variant::make(value));
+}
+
 static void test_all_textgrids(const fs::path &dir)
 {
 	std::printf("\n== All the TextGrids of a project\n");
@@ -736,16 +742,16 @@ static void test_all_textgrids(const fs::path &dir)
 	project->save(S(project_file));
 	expect("without the option, the files are not modified", file("a.TextGrid"), original);
 
-	project->set_metadata_in_textgrids(true);
-	check(project->modified() && get("a.TextGrid")->content_modified() && !get("none.TextGrid")->content_modified(),
-	      "the option modifies the TextGrids that have metadata");
+	set_preference(true);
+	project->open(S(project_file));
+	check(!project->modified(), "with it, a project is not modified as soon as it is opened");
 	project->save();
 	check(!project->modified(), "everything is saved");
 	check(contains(file("a.TextGrid"), "Speaker: A") && contains(file("b.TextGrid"), "Speaker: B"), "all of them have the tier");
 	expect("a TextGrid without metadata is not modified", file("none.TextGrid"), original);
 
 	project->open(S(project_file));
-	check(project->metadata_in_textgrids() && !project->modified(), "the project records the option; reopened, nothing is modified");
+	check(!project->modified() && get("a.TextGrid")->metadata_in_file(), "reopened, nothing is modified");
 
 	// Files that are added later, and metadata that is added later.
 	writeTextGrid(dir / "late.TextGrid");
@@ -764,9 +770,9 @@ static void test_all_textgrids(const fs::path &dir)
 	// The tier is lost: it is added again.
 	std::ofstream(dir / "b.TextGrid", std::ios::binary) << original;
 	project->open(S(project_file));
-	check(get("b.TextGrid")->has_category("Speaker") && project->modified(), "a tier that was lost will be written again");
+	check(get("b.TextGrid")->has_category("Speaker"), "if a tier was lost, the metadata is still in the project");
 	project->save();
-	check(contains(file("b.TextGrid"), "Speaker: B"), "and it is");
+	check(contains(file("b.TextGrid"), "Speaker: B"), "and the tier is written again");
 
 	// An invalid TextGrid does not prevent the project from being saved.
 	std::ofstream(dir / "bad.TextGrid") << "not a TextGrid";
@@ -781,15 +787,26 @@ static void test_all_textgrids(const fs::path &dir)
 	project->open(S(project_file));
 	check(str(get("bad.TextGrid")->get_property_value("Speaker")) == "X", "its metadata is in the project");
 
-	project->set_metadata_in_textgrids(false);
+	// Without the preference again, the files stay as they are, and each one can be changed.
+	set_preference(false);
 	project->save();
-	expect("without the option again, the tiers are removed", std::to_string(contains(file("a.TextGrid"), "metadata")) +
+	get("a.TextGrid")->add_property(Property(String("Speaker"), String("A3")));
+	project->save();
+	check(!project->modified() && contains(file("a.TextGrid"), "Speaker: A3") && contains(file("b.TextGrid"), "Speaker: B"),
+	      "without the option again, the TextGrids keep their tiers");
+	writeTextGrid(dir / "new.TextGrid");
+	project->import_file(S(dir / "new.TextGrid"));
+	get("new.TextGrid")->add_property(Property(String("Speaker"), String("X1")));
+	for (auto name : {"a.TextGrid", "b.TextGrid", "late.TextGrid"})
+		get(name)->set_metadata_in_file(false);
+	project->save();
+	expect("a new one has none", file("new.TextGrid"), original);
+	expect("the tiers can be removed", std::to_string(contains(file("a.TextGrid"), "metadata")) +
 	       std::to_string(contains(file("b.TextGrid"), "metadata")) + std::to_string(contains(file("late.TextGrid"), "metadata")), "000");
 	project->open(S(project_file));
-	check(!project->metadata_in_textgrids() && str(get("a.TextGrid")->get_property_value("Speaker")) == "A2" && !project->modified(),
+	check(str(get("a.TextGrid")->get_property_value("Speaker")) == "A3" && !project->modified(),
 	      "and the metadata is in the project");
 	project->close();
-	check(!project->metadata_in_textgrids(), "a new project does not have the option");
 }
 
 
@@ -802,6 +819,11 @@ int main()
 	Runtime rt;
 	Project::preinitialize(rt);
 	Project::create(rt);
+	// Settings in memory, not those of the user.
+	Table phon_namespace;
+	phon_namespace.set(Variant::make(String("settings")), Variant::make(Table()));
+	rt.add_global("phon", Variant::make(phon_namespace));
+	Settings::initialize(&rt, String("test_file_metadata"));
 
 	test_notes(tmp);
 	test_project(tmp / "project");

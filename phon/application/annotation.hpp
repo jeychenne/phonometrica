@@ -94,11 +94,18 @@ public:
 	void write_as_textgrid(const String &path, bool with_metadata);
 
 	// Whether a TextGrid contains its metadata (or will, once saved): because it was chosen for this file, or, if it
-	// has any, for all the TextGrids of the project (see Project::set_metadata_in_textgrids). False for other annotations.
+	// has any, for all TextGrids in the preferences. False for other annotations.
 	bool metadata_in_file() const;
+
+	// The preference: the TextGrids of a project contain their metadata (category and name of the setting).
+	static constexpr const char *METADATA_SETTING[2] = { "textgrids", "store_metadata" };
 
 	// Choose whether this TextGrid contains its metadata. The file is modified the next time the annotation is saved.
 	void set_metadata_in_file(bool value);
+
+	// Called when the project is saved: if the TextGrid must contain its metadata and does not yet, it is modified. A
+	// project is not marked as modified for this reason as soon as it is opened.
+	void require_metadata_tier();
 
 	// For an annotation that is not saved yet: if it is saved as a TextGrid, the file will contain the metadata.
 	void keep_metadata_in_textgrid() { m_metadata_in_file = true; }

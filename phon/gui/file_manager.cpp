@@ -20,6 +20,7 @@
  ***********************************************************************************************************************/
 
 #include <algorithm>
+#include <phon/application/settings.hpp>
 #include <phon/gui/file_dialog.hpp>
 #include <QMessageBox>
 #include <QHeaderView>
@@ -1284,10 +1285,10 @@ void FileManager::buildDocumentContextMenu(QMenu &menu, const QModelIndex &sourc
 		{
 			auto *act = menu.addAction(tr("Store metadata in TextGrid"));
 			act->setCheckable(true);
-			// Chosen for the whole project in the File menu: not for each file.
-			const bool whole_project = m_project->metadata_in_textgrids();
-			act->setChecked(whole_project || annot->metadata_in_file());
-			act->setEnabled(!whole_project);
+			// Chosen for all TextGrids in the preferences: not for each file.
+			const bool all = Settings::value_or(String(Annotation::METADATA_SETTING[0]), String(Annotation::METADATA_SETTING[1]), false);
+			act->setChecked(all || annot->metadata_in_file());
+			act->setEnabled(!all);
 			connect(act, &QAction::triggered, this, [this, annot](bool checked) {
 				// All the TextGrids that are selected.
 				std::vector<Annotation *> targets { annot };
