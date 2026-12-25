@@ -84,7 +84,15 @@ To use a file instead, click **Browse...**. A dictionary is a text file in the f
 
    petit    p ə t i
    petit    p t i
+
+A phoneme in parentheses is optional. This is an extension of the MFA format, which avoids listing all the combinations. The following line is thus sufficient for four pronunciations, /pətit/, /pəti/, /ptit/ and /pti/:
+
+.. code-block:: text
+
    petit    p (ə) t i (t)
+
+The two notations are not completely equivalent. Pronunciations on separate lines have the same weight by default, whereas the alignment slightly favors the presence of an optional phoneme, because it would otherwise be omitted too often. Do not
+list a pronunciation that is already covered by parentheses, since this cancels the preference.
 
 Dictionaries for many languages can be downloaded from the `website of the MFA <https://mfa-models.readthedocs.io/en/latest/dictionary/index.html>`_. Choose one whose symbols are in IPA.
 
