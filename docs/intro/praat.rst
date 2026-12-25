@@ -52,7 +52,7 @@ To create a TextGrid with metadata from a Phonometrica annotation, choose **Praa
 
 .. note::
 
-   Phonometrica 1.0.0 displays the tier as a layer named ``metadata``.
+   Versions of Phonometrica older than 1.0 display the tier as a layer named ``metadata``.
 
 Opening files in Praat
 ----------------------

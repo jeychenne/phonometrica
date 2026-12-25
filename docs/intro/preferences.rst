@@ -177,5 +177,5 @@ read, the default settings are used instead.
 
 .. note::
 
-   Up to version 1.0.0, the last choices made in the dialogs and the layout of the main window were stored in another location. More recent
-   versions import them the first time they are started, or after ``settings.phon`` has been deleted.
+   Before version 1.0, the last choices made in the dialogs and the layout of the main window were stored in another location. They are
+   imported the first time you start a more recent version, or after ``settings.phon`` has been deleted.

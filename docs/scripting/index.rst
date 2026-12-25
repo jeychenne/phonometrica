@@ -300,7 +300,7 @@ You can also edit the block in the editor: the inspector displays the new values
 
 .. note::
 
-   Version 1.0.0 stored this information in the project. It is moved to the scripts the next time you save the project.
+   Before version 1.0, this information was stored in the project. It is moved to the scripts the next time you save the project.
 
 Changes by another program
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
