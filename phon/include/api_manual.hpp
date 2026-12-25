@@ -822,6 +822,7 @@ static const struct { const char *function, *name, *description; } api_manual_op
 	{ "unite", "label", "The option `label` is the name of the result." },
 	{ "view", "t1", "For a sound or an annotation, the options `t1` and `t2` select a part of it, and `layer` activates a layer. (For a plot, see plotting.)" },
 	{ "view", "t2", "For a sound or an annotation, the options `t1` and `t2` select a part of it, and `layer` activates a layer. (For a plot, see plotting.)" },
+	{ "write_as_textgrid", "metadata", "With the option `metadata = true`, the TextGrid also contains the properties, the description and the sound of the annotation, in a tier named `metadata`." },
 	{ "write_sound", "bit_depth", "Number of bits per sample: 16 (the default), 24 or, for a WAV file only, 32. This option does not apply to compressed formats (OGG and MP3)." },
 	{ "write_sound", "overwrite", "`true` to replace a file that belongs to the project, which is an error by default" },
 };

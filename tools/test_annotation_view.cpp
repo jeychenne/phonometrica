@@ -60,6 +60,10 @@
 #include <phon/application/annotation.hpp>
 #include <phon/application/project.hpp>
 #include <phon/application/settings.hpp>
+#include <QMenu>
+#include <QTimer>
+#include <QTreeView>
+#include <phon/gui/file_manager.hpp>
 #include <phon/gui/annotation_commands.hpp>
 #include <phon/gui/annotation_view.hpp>
 #include <phon/gui/layer_widget.hpp>
@@ -895,6 +899,58 @@ int main(int argc, char **argv)
 		check(ok && doc && doc->get_property_value("Speaker") == "s01" && doc->get_property_value("Task") == "reading!"
 		      && doc->get_property_value("Price") == "$5",
 		      "metadata import: $1 and ${n} are the groups of the file name pattern, $$ a dollar sign");
+	}
+
+	// File manager: "Store metadata in TextGrid" applies to all the TextGrids selected.
+	{
+		auto *project = Project::get();
+		std::vector<Handle<Annotation>> grids;
+		for (auto name : {"stored1.TextGrid", "stored2.TextGrid"})
+		{
+			String file = filesystem::join(dir, name);
+			write_textgrid(file);
+			project->import_file(file);
+			grids.push_back(handle_cast<Annotation>(project->get(file)));
+		}
+		FileManager manager(project);
+		manager.resize(400, 600);
+		manager.show();
+		manager.refresh();
+		manager.expandAll();
+		auto *tree = manager.findChild<QTreeView *>();
+
+		auto toggle = [&](bool expected) {
+			tree->selectionModel()->clearSelection();
+			QModelIndex last;
+			for (auto name : {"stored1", "stored2"})
+			{
+				auto found = tree->model()->match(tree->model()->index(0, 0), Qt::DisplayRole, QString(name), 1,
+				                                  Qt::MatchStartsWith | Qt::MatchRecursive);
+				if (found.isEmpty()) return false;
+				last = found.first();
+				tree->selectionModel()->select(last, QItemSelectionModel::Select | QItemSelectionModel::Rows);
+			}
+			tree->scrollTo(last);
+			bool done = false;
+			QTimer::singleShot(0, [&] {
+				auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+				if (!menu) return;
+				for (auto *action : menu->actions())
+				{
+					if (action->text() == QStringLiteral("Store metadata in TextGrid") && action->isChecked() == expected)
+					{
+						action->trigger();
+						done = true;
+					}
+				}
+				menu->close();
+			});
+			emit tree->customContextMenuRequested(tree->visualRect(last).center());
+			return done;
+		};
+		check(toggle(false) && grids[0]->metadata_in_file() && grids[1]->metadata_in_file() && grids[0]->content_modified(),
+		      "file manager: the metadata of the selected TextGrids will be stored in the files");
+		check(toggle(true) && !grids[0]->metadata_in_file() && !grids[1]->metadata_in_file(), "and removed from them");
 	}
 
 	if (argc > 1)

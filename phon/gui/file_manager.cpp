@@ -72,8 +72,8 @@ namespace {
 //       description, sound binding) and has been written to disk.
 //    2. Add the disk file to the project via Project::add_file. The project
 //       constructs its own Annotation/Sound, which for native annotations
-//       reads metadata from the file but for TextGrid annotations does not
-//       (TextGrid has no slot for metadata).
+//       reads metadata from the file but for TextGrid annotations usually does
+//       not (only those that the user chose to store their metadata in have it).
 //    3. Copy properties, description, and sound binding from the staged
 //       Handle<> to the project's document. This is idempotent for native
 //       (Document::add_property dedupes by category) and necessary for
@@ -1204,8 +1204,12 @@ void FileManager::buildDocumentContextMenu(QMenu &menu, const QModelIndex &sourc
 				auto default_name = QString::fromUtf8(base.data(), (int) base.size())
 				                    + QStringLiteral(".TextGrid");
 
-				auto qpath = getSaveFileName(this, tr("Export to TextGrid"),
-				                             tr("Praat TextGrid (*.TextGrid)"), default_name);
+				// The type of file tells whether the TextGrid contains the metadata.
+				const QString plain = tr("Praat TextGrid (*.TextGrid)");
+				const QString with_metadata = tr("Praat TextGrid with metadata (*.TextGrid)");
+				QString selected = plain;
+				auto qpath = getSaveFileName(this, tr("Export to TextGrid"), plain + ";;" + with_metadata,
+				                             default_name, QString(), &selected);
 				if (qpath.isEmpty())
 					return;
 
@@ -1215,7 +1219,7 @@ void FileManager::buildDocumentContextMenu(QMenu &menu, const QModelIndex &sourc
 				try {
 					// write_as_textgrid resets m_modified — preserve the original flag.
 					bool was_modified = annot->graph_modified();
-					annot->write_as_textgrid(export_path);
+					annot->write_as_textgrid(export_path, selected == with_metadata);
 					if (was_modified)
 						annot->set_graph_modified(true);
 				}
@@ -1271,6 +1275,32 @@ void FileManager::buildDocumentContextMenu(QMenu &menu, const QModelIndex &sourc
 	if (auto *annot = dynamic_cast<Annotation *>(doc))
 	{
 		menu.addAction(tr("Export to ELAN..."), [this, annot]() { exportToElan(this, annot); });
+	}
+
+	// ── Metadata in TextGrids ─────────────────────────────────────────────
+	if (auto *annot = dynamic_cast<Annotation *>(doc))
+	{
+		if (annot->is_textgrid() && annot->has_path())
+		{
+			auto *act = menu.addAction(tr("Store metadata in TextGrid"));
+			act->setCheckable(true);
+			act->setChecked(annot->metadata_in_file());
+			connect(act, &QAction::triggered, this, [this, annot](bool checked) {
+				// All the TextGrids that are selected.
+				std::vector<Annotation *> targets { annot };
+				for (auto &pi : m_tree->selectionModel()->selectedIndexes())
+				{
+					auto *a = dynamic_cast<Annotation *>(m_model->elementFromIndex(toSource(pi)));
+					if (a && a != annot && a->is_textgrid() && a->has_path())
+						targets.push_back(a);
+				}
+				for (auto *a : targets)
+					a->set_metadata_in_file(checked);
+				m_project->modify();
+				m_project->notify_update();
+				refresh();
+			});
+		}
 	}
 
 	// ── Export TextGrid annotation to native format ───────────────────────

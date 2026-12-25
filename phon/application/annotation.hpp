@@ -24,6 +24,7 @@
 
 #include <phon/application/sound.hpp>
 #include <phon/application/annotation_data.hpp>
+#include <phon/application/front_matter_document.hpp>
 #include <phon/error.hpp>
 
 namespace phonometrica {
@@ -31,7 +32,11 @@ namespace phonometrica {
 class Runtime;
 class Object;
 
-class Annotation final : public Document
+// A native annotation keeps its metadata in its own file. The metadata of a TextGrid is in the project, and also in the
+// file if the user asks for it (see set_metadata_in_file): a tier named "metadata" contains the same YAML as the front
+// matter of a note, plus the path of the sound relative to the folder of the TextGrid (key `sound_file`). This tier is
+// never a layer of the annotation.
+class Annotation final : public FrontMatterDocument
 {
 public:
 
@@ -81,7 +86,25 @@ public:
 
 	void write_as_native(const String &path = String());
 
+	// Write a TextGrid, with its metadata tier if this annotation is a TextGrid that has one.
 	void write_as_textgrid(const String &path = String());
+
+	// The same, with or without a metadata tier. If the TextGrid is the file of this annotation, it will be saved the
+	// same way from now on.
+	void write_as_textgrid(const String &path, bool with_metadata);
+
+	// Whether a TextGrid contains its metadata. False for other annotations.
+	bool metadata_in_file() const { return is_textgrid() && m_metadata_in_file; }
+
+	// Choose whether a TextGrid contains its metadata. The file is modified the next time the annotation is saved.
+	void set_metadata_in_file(bool value);
+
+	// For an annotation that is not saved yet: if it is saved as a TextGrid, the file will contain the metadata.
+	void keep_metadata_in_textgrid() { m_metadata_in_file = true; }
+
+	// The number (from 1) in the file, for Praat, of the tier that layer `layer` (from 1) was read from. It differs
+	// from the number of the layer if tiers were added after the metadata tier in Praat.
+	intptr_t praat_tier(intptr_t layer) const;
 
 	// Crash recovery: write the layers to `path` in the native format, leaving the annotation as it is (still
 	// modified, with its own path and format).
@@ -196,6 +219,18 @@ protected:
 
 	void preload();
 
+	void preload_textgrid();
+
+	// Take the metadata of a TextGrid's metadata tier.
+	void read_metadata_tier(const String &text);
+
+	// The text of the metadata tier of a TextGrid written to `path`.
+	String metadata_tier_text(const String &path) const;
+
+	void read_stored_sound(xml_node meta_node);
+
+	void bind_stored_sound(const String &path);
+
 	void load() override;
 
 	void write() override;
@@ -218,6 +253,16 @@ private:
 	double m_textgrid_xmax = std::nan("");
 
 	Type m_type = Undefined;
+
+	// TextGrids: whether the file contains (or will contain, once saved) the metadata; whether this changed since the
+	// file was read or saved; the position of the metadata tier in the file (-1 if there is none).
+	bool m_metadata_in_file = false;
+	bool m_metadata_place_changed = false;
+	intptr_t m_metadata_tier = -1;
+
+	// The sound that the metadata tier refers to, as it is in the file, and its full path.
+	String m_sound_entry;
+	String m_sound_entry_path;
 
 	// The path of the bound sound as metadata stored it (see merge_project_metadata).
 	String m_stored_sound;

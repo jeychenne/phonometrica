@@ -877,7 +877,8 @@ static std::vector<std::pair<const char*, std::vector<const char *>>> function_d
 	}},
 	{ "write_as_textgrid",  {
 		"write_as_textgrid(annot as Annotation)\nExports the annotation as a Praat TextGrid file.",
-		"write_as_textgrid(annot as Annotation, path as String)\nExports the annotation as a TextGrid at the specified `path`."
+		"write_as_textgrid(annot as Annotation, path as String)\nExports the annotation as a TextGrid at the specified `path`.",
+		"write_as_textgrid(annot as Annotation [, path as String], options as Table)\nAs above. Option \"metadata\": whether the file contains the description, the properties and the sound."
 	}},
 	{ "Annotation",  {
 		"Annotation()\nCreates and returns a new, empty Annotation."

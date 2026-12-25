@@ -20,6 +20,7 @@
  ***********************************************************************************************************************/
 
 #include <algorithm>
+#include <filesystem>
 #include <functional>
 #include <limits>
 #include <phon/application/annotation.hpp>
@@ -41,10 +42,111 @@ namespace phonometrica {
 
 
 Annotation::Annotation(Directory *parent, String path) :
-		Document(parent, std::move(path))
+		FrontMatterDocument(parent, std::move(path))
 {
 	m_type = guess_type();
 	if (is_native() && has_path()) preload();
+	else if (is_textgrid() && has_path()) preload_textgrid();
+}
+
+static const char *SOUND_KEY = "sound_file";
+
+static std::filesystem::path to_path(const String &path)
+{
+	return std::filesystem::path(std::u8string(path.begin(), path.end()));
+}
+
+static String from_path(const std::filesystem::path &path)
+{
+	auto s = path.generic_u8string();
+	return String(reinterpret_cast<const char*>(s.data()), intptr_t(s.size()));
+}
+
+void Annotation::preload_textgrid()
+{
+	if (!may_contain_metadata_tier(m_path))
+		return;
+	try
+	{
+		Array<Layer> layers;
+		String text;
+		read_textgrid(m_path, layers, nullptr, nullptr, &text, &m_metadata_tier);
+		if (!text.empty())
+			read_metadata_tier(text);
+	}
+	catch (std::exception &)
+	{
+		// An invalid TextGrid is reported when it is opened.
+	}
+}
+
+void Annotation::read_metadata_tier(const String &text)
+{
+	m_metadata_in_file = true;
+	auto fm = markdown::split_front_matter(text.view());
+
+	// The sound is written last.
+	for (size_t i = fm.entries.size(); i-- > 0; )
+	{
+		auto &e = fm.entries[i];
+		if (!e.is_scalar() || e.key != SOUND_KEY)
+			continue;
+		m_sound_entry = e.value;
+		fm.entries.erase(fm.entries.begin() + ptrdiff_t(i));
+		break;
+	}
+	read_front_matter(std::move(fm), true);
+
+	if (!m_sound_entry.empty())
+	{
+		auto folder = std::filesystem::absolute(to_path(m_path)).parent_path();
+		m_sound_entry_path = filesystem::nativize(from_path((folder / to_path(m_sound_entry)).lexically_normal()));
+		// The TextGrid may have been shared without its sound: this is not an error.
+		if (filesystem::exists(m_sound_entry_path))
+			bind_stored_sound(m_sound_entry_path);
+	}
+}
+
+String Annotation::metadata_tier_text(const String &path) const
+{
+	String text("---\n");
+	for (auto &line : metadata_lines())
+	{
+		text.append(line);
+		text.append("\n");
+	}
+
+	// A sound that was not found is kept as it was.
+	String snd = m_sound_entry;
+	if (has_sound())
+	{
+		auto folder = std::filesystem::absolute(to_path(path)).parent_path();
+		auto full = std::filesystem::absolute(to_path(m_sound->path()));
+		auto relative = full.lexically_relative(folder);
+		snd = from_path(relative.empty() ? full : relative);
+	}
+	if (!snd.empty())
+	{
+		text.append(markdown::yaml_line(SOUND_KEY, markdown::yaml_text(snd.view()).view()));
+		text.append("\n");
+	}
+	text.append("---");
+	return text;
+}
+
+void Annotation::set_metadata_in_file(bool value)
+{
+	if (!is_textgrid() || value == m_metadata_in_file)
+		return;
+	m_metadata_in_file = value;
+	m_metadata_place_changed = !m_metadata_place_changed;
+	// Also for the project, which records it.
+	m_metadata_modified = true;
+}
+
+intptr_t Annotation::praat_tier(intptr_t layer) const
+{
+	return (m_metadata_tier >= 0 && layer > m_metadata_tier) ? layer + 1 : layer;
 }
 
 void Annotation::preload()
@@ -95,8 +197,14 @@ void Annotation::load()
 			read_from_native();
 			break;
 		case Type::TextGrid:
-			read_textgrid(m_path, m_layers, &m_textgrid_xmin, &m_textgrid_xmax);
+		{
+			String text;
+			read_textgrid(m_path, m_layers, &m_textgrid_xmin, &m_textgrid_xmax, &text, &m_metadata_tier);
+			// Usually read already (see preload_textgrid), unless the tier was added to the file since.
+			if (!text.empty() && !m_metadata_in_file && !m_metadata_place_changed && !m_metadata_modified)
+				read_metadata_tier(text);
 			break;
+		}
 		default:
 			throw error("Cannot load annotation: unsupported format");
 	}
@@ -110,7 +218,23 @@ void Annotation::write()
 			write_as_native();
 			break;
 		case Type::TextGrid:
-			write_as_textgrid(m_path);
+			if (!m_modified && (m_metadata_in_file || m_metadata_place_changed) && filesystem::exists(m_path))
+			{
+				// Only the metadata changed: the layers are those of the file, which may have been edited in Praat
+				// since it was read.
+				Array<Layer> layers;
+				double xmin, xmax;
+				String old;
+				read_textgrid(m_path, layers, &xmin, &xmax, &old);
+				phonometrica::write_textgrid(m_path, layers, xmin, xmax,
+				                             m_metadata_in_file ? metadata_tier_text(m_path) : String());
+				m_metadata_tier = m_metadata_in_file ? layers.size() : -1;
+				m_metadata_place_changed = false;
+			}
+			else
+			{
+				write_as_textgrid(m_path);
+			}
 			break;
 		default:
 			throw error("Cannot write annotation: unsupported format");
@@ -131,6 +255,8 @@ void Annotation::set_sound(const Handle<Sound> &value, bool mutate)
 {
 	m_sound = value;
 	m_metadata_modified |= mutate;
+	if (mutate && !value)
+		m_sound_entry = String();
 }
 
 Annotation::Type Annotation::guess_type()
@@ -521,6 +647,29 @@ void Annotation::initialize(Runtime &rt)
 	});
 	rt.add_function("write_as_textgrid", [](Isolate &iso, Annotation &annot, const String &path) {
 		guarded(iso, [&] { annot.open(); annot.write_as_textgrid(path); return 0; });
+	});
+	// Option: "metadata" (whether the TextGrid contains the metadata; by default, as the annotation does).
+	auto textgrid_with_options = [](Isolate &iso, Annotation &annot, const String &path, const Table &options) {
+		bool metadata = annot.metadata_in_file();
+		List keys = options.keys();
+		for (intptr_t n = 1; n <= keys.size(); n++)
+		{
+			auto k = keys.get(n);
+			String key = k.is<String>() ? k.to<String>() : String("?");
+			auto v = options.get(k);
+			if (key != "metadata")
+				iso.raise(String::format("write_as_textgrid options: unknown key \"%s\". Supported key: \"metadata\".", key.data()), 0);
+			if (!v.is_bool())
+				iso.raise(String("write_as_textgrid: \"metadata\" must be true or false"), 0);
+			metadata = v.to<bool>();
+		}
+		guarded(iso, [&] { annot.write_as_textgrid(path, metadata); return 0; });
+	};
+	rt.add_function("write_as_textgrid", [textgrid_with_options](Isolate &iso, Annotation &annot, const Table &options) {
+		textgrid_with_options(iso, annot, String(), options);
+	});
+	rt.add_function("write_as_textgrid", [textgrid_with_options](Isolate &iso, Annotation &annot, const String &path, const Table &options) {
+		textgrid_with_options(iso, annot, path, options);
 	});
 
 	// write_as_elan(annot [, path]): an ELAN file (.eaf), as Export to ELAN. Without a path, next to the annotation
@@ -971,8 +1120,10 @@ bool Annotation::modified() const
 
 bool Annotation::content_modified() const
 {
-	// A native annotation keeps its metadata (properties, description, bound sound) in its own file.
-	return m_modified || Document::content_modified() || (is_native() && m_metadata_modified);
+	// A native annotation keeps its metadata (properties, description, bound sound) in its own file, and so does a
+	// TextGrid if the user chose it.
+	return m_modified || Document::content_modified() || (is_native() && m_metadata_modified) ||
+	       (metadata_in_file() && m_metadata_modified) || (is_textgrid() && m_metadata_place_changed);
 }
 
 String Annotation::left_context(intptr_t layer, intptr_t event, intptr_t offset, intptr_t length, const String &separator) const
@@ -1040,6 +1191,10 @@ void Annotation::metadata_to_xml(xml_node meta_node)
 	auto project = Project::get();
 	Project::compress(snd, project->directory());
 	add_data_node(meta_node, "Sound", snd);
+	// The project keeps a copy of the metadata that a TextGrid contains, in case the tier is lost (see
+	// merge_project_metadata).
+	if (metadata_in_file())
+		meta_node.append_attribute("in_file").set_value(true);
 }
 
 bool Annotation::needs_metadata_node() const
@@ -1053,6 +1208,33 @@ bool Annotation::needs_metadata_node() const
 
 void Annotation::merge_project_metadata(xml_node meta_node)
 {
+	if (metadata_in_file())
+	{
+		// A TextGrid with a metadata tier. If the project only has a copy of it, the tier is the reference: it may have
+		// been changed in another project. Otherwise, the project adds what the tier does not have.
+		if (!meta_node.attribute("in_file").as_bool())
+		{
+			auto old_properties = properties();
+			auto old_description = description();
+			Document::metadata_from_xml(meta_node);
+			for (auto &p : old_properties)
+				add_property(p, false);
+			if (!old_description.empty())
+				set_description(old_description, false);
+			if (properties() != old_properties || description() != old_description)
+				m_metadata_modified = true;
+		}
+		if (m_sound_entry_path.empty() || !filesystem::exists(m_sound_entry_path))
+			read_stored_sound(meta_node);
+		return;
+	}
+
+	if (!is_native())
+	{
+		metadata_from_xml(meta_node);
+		return;
+	}
+
 	String sound = m_stored_sound;
 	Document::merge_project_metadata(meta_node);
 	if (m_stored_sound != sound)
@@ -1069,6 +1251,7 @@ void Annotation::write_as_native(const String &path)
 	attr.set_value(class_name().data());
 	auto meta_node = root.append_child("Metadata");
 	metadata_to_xml(meta_node);
+	meta_node.remove_attribute("in_file");
 	auto graph_node = root.append_child("Graph");
 	layers_to_xml(graph_node, m_layers);
 
@@ -1111,9 +1294,33 @@ void Annotation::restore_layers(const String &path)
 
 void Annotation::write_as_textgrid(const String &path)
 {
+	write_as_textgrid(path, m_metadata_in_file);
+}
+
+void Annotation::write_as_textgrid(const String &path, bool with_metadata)
+{
 	open();
-	phonometrica::write_textgrid(path, m_layers, m_textgrid_xmin, m_textgrid_xmax);
+	auto &p = path.empty() ? m_path : path;
+	if (p.empty()) {
+		throw error("Cannot write annotation: no file path specified");
+	}
+	// Under the name of a native annotation, the file could not be opened again.
+	if (is_native() && p == m_path) {
+		throw error("Cannot replace \"%\" with a TextGrid: give the path of the file to write", m_path);
+	}
+	phonometrica::write_textgrid(p, m_layers, m_textgrid_xmin, m_textgrid_xmax,
+	                             with_metadata ? metadata_tier_text(p) : String());
 	m_modified = false;
+
+	if (is_textgrid() && p == m_path)
+	{
+		// The project records whether the metadata is in the file.
+		if (m_metadata_in_file != with_metadata)
+			m_metadata_modified = true;
+		m_metadata_in_file = with_metadata;
+		m_metadata_place_changed = false;
+		m_metadata_tier = with_metadata ? m_layers.size() : -1;
+	}
 }
 
 void Annotation::read_from_native()
@@ -1146,8 +1353,13 @@ void Annotation::read_from_native()
 
 void Annotation::metadata_from_xml(xml_node meta_node)
 {
-	static std::string_view sound_tag = "Sound";
 	Document::metadata_from_xml(meta_node);
+	read_stored_sound(meta_node);
+}
+
+void Annotation::read_stored_sound(xml_node meta_node)
+{
+	static std::string_view sound_tag = "Sound";
 
 	for (auto node = meta_node.first_child(); node; node = node.next_sibling())
 	{
@@ -1155,10 +1367,6 @@ void Annotation::metadata_from_xml(xml_node meta_node)
 		{
 			m_stored_sound = node.text().get();
 
-			// Don't import the sound file here — it's already in the corpus (or will be
-			// once loading finishes). Instead, record the binding so that bind_annotations()
-			// can resolve it after the entire corpus is loaded.
-			auto project = Project::get();
 			String sound_path = node.text().get();
 
 			// An empty <Sound></Sound> means the annotation has no associated sound.
@@ -1168,23 +1376,32 @@ void Annotation::metadata_from_xml(xml_node meta_node)
 			if (String(sound_path).trim().empty())
 				return;
 
-			Project::interpolate(sound_path, project->directory());
-
-			// Try to bind immediately if the sound is already registered.
-			auto it = project->files().find(sound_path);
-			if (it != project->files().end())
-			{
-				auto snd = handle_cast<Sound>(it->second);
-				if (snd)
-					set_sound(snd, false);
-			}
-			else
-			{
-				// Defer: the sound might not be registered yet (depends on parse order).
-				project->defer_annotation_binding(this, sound_path);
-			}
+			Project::interpolate(sound_path, Project::get()->directory());
+			bind_stored_sound(sound_path);
 			return;
 		}
+	}
+}
+
+void Annotation::bind_stored_sound(const String &sound_path)
+{
+	// Don't import the sound file here — it's already in the corpus (or will be
+	// once loading finishes). Instead, record the binding so that bind_annotations()
+	// can resolve it after the entire corpus is loaded.
+	auto project = Project::get();
+
+	// Try to bind immediately if the sound is already registered.
+	auto it = project->files().find(sound_path);
+	if (it != project->files().end())
+	{
+		auto snd = handle_cast<Sound>(it->second);
+		if (snd)
+			set_sound(snd, false);
+	}
+	else
+	{
+		// Defer: the sound might not be registered yet (depends on parse order).
+		project->defer_annotation_binding(this, sound_path);
 	}
 }
 

@@ -2199,7 +2199,7 @@ void ConcordanceView::onContextMenu(const QPoint &pos)
 				String snd_path;
 				if (annot->has_sound())
 					snd_path = annot->sound()->path();
-				praat::open_at_time(layer, start, end, annot->path(), snd_path);
+				praat::open_at_time(annot->praat_tier(layer), start, end, annot->path(), snd_path);
 			}
 			catch (...) {}
 		});

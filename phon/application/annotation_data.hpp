@@ -218,12 +218,23 @@ constexpr int ANNOTATION_FORMAT_VERSION = 2;
 
 // Read a Praat TextGrid file (long or short text format) into layers. If they are not null, `xmin` and `xmax` receive
 // the time range of the TextGrid. Throws an error naming the file and the line if the file is invalid.
-void read_textgrid(const String &path, Array<Layer> &layers, double *xmin = nullptr, double *xmax = nullptr);
+//
+// A TextGrid written by Phonometrica can contain its metadata: an interval tier named "metadata" with a single label,
+// which is a YAML block between two lines of three dashes. If `metadata` is not null, that tier is not read as a
+// layer: its label is stored in `metadata` (otherwise empty), and its position among the tiers (from 0) in
+// `metadata_tier` (-1 if there is none).
+void read_textgrid(const String &path, Array<Layer> &layers, double *xmin = nullptr, double *xmax = nullptr,
+                   String *metadata = nullptr, intptr_t *metadata_tier = nullptr);
+
+// Whether a TextGrid may contain a metadata tier, without parsing it: a quick test for the files of a project. False
+// if the file cannot be read.
+bool may_contain_metadata_tier(const String &path);
 
 // Write layers to a Praat TextGrid file, in Praat's long text format. Times are written with enough digits to be read
 // back exactly. The time range of the TextGrid is [xmin, xmax] (when they are not NaN), extended to cover every event.
+// If `metadata` is not empty, it is written in a metadata tier after the layers (see read_textgrid).
 void write_textgrid(const String &path, const Array<Layer> &layers,
-                    double xmin = std::nan(""), double xmax = std::nan(""));
+                    double xmin = std::nan(""), double xmax = std::nan(""), const String &metadata = String());
 
 // Serialize layers to an XML node (native format).
 void layers_to_xml(xml_node graph_node, const Array<Layer> &layers);

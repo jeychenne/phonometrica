@@ -142,6 +142,24 @@ var with_props = merge(annot, [other], out, layers = [[1], [1]])
 assert(get_property(with_props, "speaker") == "A", "T10: the base's value wins, got " & get_property(with_props, "speaker"))
 assert(get_property(with_props, "task") == "reading" and get_property(with_props, "age") == 25, "T10: the other properties of both are kept")
 
+# --- 10b. The metadata in a TextGrid ---
+var meta_path = join_path(get_temp_directory(), "phon_test_textgrid_metadata.TextGrid")
+write_as_textgrid(annot, meta_path, metadata = true)
+var with_meta = load(meta_path)
+assert(with_meta.nlayer == annot.nlayer, "T10b: the metadata tier is not a layer")
+assert(get_property(with_meta, "speaker") == "A" and get_property(with_meta, "task") == "reading", "T10b: the properties are in the file")
+var meta_copy = duplicate(with_meta, join_path(get_temp_directory(), "phon_test_textgrid_metadata2.TextGrid"))
+assert(contains(read_file(meta_copy.path), "speaker: A"), "T10b: a copy has them too")
+write_as_textgrid(with_meta, metadata = false)
+assert(not contains(read_file(meta_path), "speaker: A"), "T10b: the tier can be removed")
+caught = false
+try
+    write_as_textgrid(annot, meta_path, metadata = 3)
+catch e
+    caught = true
+end
+assert(caught, "T10b: the option is true or false")
+
 # --- 11. create_layer gives an empty layer, even with a bound sound ---
 # Annotation::create_layer seeds a full-duration interval for hand
 # annotation when a sound is bound; scripts must not get it, or it stays

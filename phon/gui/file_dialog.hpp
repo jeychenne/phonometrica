@@ -161,7 +161,8 @@ inline QString getSaveFileName(QWidget *parent,
                                const QString &caption,
                                const QString &filter = QString(),
                                const QString &defaultName = QString(),
-                               const QString &directory = QString())
+                               const QString &directory = QString(),
+                               QString *selectedFilter = nullptr)
 {
     QString dir = directory.isEmpty() ? lastDirectory() : directory;
     QString startPath;
@@ -169,7 +170,7 @@ inline QString getSaveFileName(QWidget *parent,
         startPath = dir.isEmpty() ? defaultName : dir + QLatin1Char('/') + defaultName;
     else
         startPath = dir;
-    auto path = QFileDialog::getSaveFileName(parent, caption, startPath, filter);
+    auto path = QFileDialog::getSaveFileName(parent, caption, startPath, filter, selectedFilter);
     setLastDirectory(path);
     return path;
 }

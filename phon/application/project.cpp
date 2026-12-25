@@ -374,12 +374,12 @@ void Project::parse_corpus(xml_node root, Directory *folder)
 
 				// Read inline metadata from the project file. A native annotation keeps its metadata in its own file
 				// (read when it was created): projects written before 1.0 stored it here too, and what is only here
-				// moves to the annotation file at the next save.
+				// moves to the annotation file at the next save. A TextGrid can also contain its metadata.
 				auto meta_child = node.child("Metadata");
 				if (meta_child)
 				{
 					auto *annot = dynamic_cast<Annotation *>(vfile.get());
-					if (annot && annot->is_native())
+					if (annot)
 						annot->merge_project_metadata(meta_child);
 					else
 						vfile->metadata_from_xml(meta_child);

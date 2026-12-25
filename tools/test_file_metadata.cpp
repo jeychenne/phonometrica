@@ -23,6 +23,7 @@
  *  3. projects written before 1.0, which stored that metadata in the project file: it moves to the files;             *
  *  4. native annotations in an unsupported format: they are refused, and a change of metadata leaves them as they are. *
  *  5. scripts: the same as notes, in a block of comments at the top of the file.                                      *
+ *  6. TextGrids: in the project, and in a tier of the file if the user chose it.                                      *
  *                                                                                                                     *
  ***********************************************************************************************************************/
 
@@ -33,6 +34,7 @@
 #include <string>
 #include <phon/runtime.hpp>
 #include <phon/application/annotation.hpp>
+#include <phon/application/annotation_ops.hpp>
 #include <phon/application/note.hpp>
 #include <phon/application/project.hpp>
 #include <phon/application/script.hpp>
@@ -499,6 +501,217 @@ static void test_annotation_formats(const fs::path &dir)
 }
 
 
+
+// ── 6. TextGrids ───────────────────────────────────────────────────────────────────────────────────────────────────
+
+static void write_silence(const fs::path &path)
+{
+	// 0.1 s of silence: 800 samples at 8000 Hz, 16 bits, mono.
+	std::string data(1600, '\0');
+	auto u32 = [](uint32_t v) { return std::string { char(v), char(v >> 8), char(v >> 16), char(v >> 24) }; };
+	auto u16 = [](uint32_t v) { return std::string { char(v), char(v >> 8) }; };
+	std::ofstream(path, std::ios::binary) << "RIFF" << u32(36 + 1600) << "WAVEfmt " << u32(16) << u16(1) << u16(1)
+		<< u32(8000) << u32(16000) << u16(2) << u16(16) << "data" << u32(1600) << data;
+}
+
+static void replace(const fs::path &path, const std::string &from, const std::string &to)
+{
+	auto s = read(path);
+	auto at = s.find(from);
+	check(at != std::string::npos, "    (the test finds \"" + from.substr(0, 30) + "\")");
+	if (at != std::string::npos)
+		s.replace(at, from.size(), to);
+	std::ofstream(path, std::ios::binary) << s;
+}
+
+static void test_textgrids(const fs::path &dir)
+{
+	std::printf("\n== TextGrids\n");
+	auto *project = Project::get();
+	fs::create_directories(dir / "annot");
+	fs::create_directories(dir / "sound");
+	auto grid = dir / "annot" / "s01.TextGrid", wav = dir / "sound" / "s01.wav";
+	writeTextGrid(grid);
+	write_silence(wav);
+	auto original = read(grid);
+	auto project_file = dir / "test.phon-project";
+	std::ofstream(project_file) << R"(<?xml version="1.0"?>
+<Phonometrica class="Project">
+	<Metadata><UUID>textgridtest</UUID></Metadata>
+	<Corpus>
+		<Document class="Annotation">
+			<Path>$PHON_PROJECT/annot/s01.TextGrid</Path>
+			<Metadata>
+				<Description>First "session"</Description>
+				<Properties>
+					<Property type="text"><Category>Speaker</Category><Value>Zoé</Value></Property>
+					<Property type="numeric"><Category>Age</Category><Value>34</Value></Property>
+				</Properties>
+				<Sound>$PHON_PROJECT/sound/s01.wav</Sound>
+			</Metadata>
+		</Document>
+		<Document class="Sound"><Path>$PHON_PROJECT/sound/s01.wav</Path></Document>
+	</Corpus>
+</Phonometrica>
+)";
+	auto open = [&]() {
+		project->open(S(project_file));
+		return handle_cast<Annotation>(project->get(S(grid)));
+	};
+	auto complete = [](const Handle<Annotation> &a) {
+		return a && str(a->get_property_value("Speaker")) == "Zoé" && a->get_property("Age").is_numeric() &&
+		       str(a->description()) == "First \"session\"" && a->has_sound();
+	};
+
+	auto annot = open();
+	check(complete(annot) && !annot->metadata_in_file() && !annot->modified(), "by default, the metadata is in the project");
+	annot->add_property(Property(String("Task"), String("reading")));
+	project->save();
+	expect("and a change leaves the TextGrid alone", read(grid), original);
+
+	// The tier is added, without opening the annotation.
+	annot->set_metadata_in_file(true);
+	check(annot->content_modified(), "storing the metadata in the file modifies it");
+	project->save();
+	check(!annot->modified(), "and it is saved with the project");
+	auto text = read(grid);
+	check(contains(text, "size = 2 \nitem []") && contains(text, "item [2]:\n        class = \"IntervalTier\" \n        name = \"metadata\""),
+	      "the tier is the last one");
+	check(contains(text, "text = \"---\ndescription: ") && contains(text, "Speaker: Zoé\n") && contains(text, "Age: 34\n")
+	      && contains(text, "Task: reading\nsound_file: ../sound/s01.wav\n---\" \n"), "it has the metadata and the sound");
+	check(contains(entry(read(project_file), "s01.TextGrid"), "in_file=\"true\""), "the project keeps a copy, and records it");
+
+	annot = open();
+	check(complete(annot) && annot->metadata_in_file() && !annot->modified(), "reopened: nothing changed");
+	annot->open();
+	check(annot->layer_count() == 1 && str(annot->get_layer_label(0)) == "words", "the tier is not a layer");
+	check(annot->praat_tier(1) == 1, "the number of the tier in Praat");
+
+	// Alone, in another project, with a list that is not a property.
+	replace(grid, "Age: 34\n", "Age: 34\ntags: [a, b]\n");
+	{
+		auto alone = Handle<Annotation>::make(nullptr, S(grid));
+		check(str(alone->get_property_value("Speaker")) == "Zoé" && alone->has_sound(), "the file can be read without the project");
+	}
+
+	// The layers were edited in Praat while the metadata was changed here.
+	annot = open();
+	annot->open();
+	replace(grid, "text = \"hello\"", "text = \"edited\"");
+	annot->remove_property(String("Task"));
+	project->save();
+	text = read(grid);
+	check(contains(text, "\"edited\"") && !contains(text, "Task") && contains(text, "tags: [a, b]\n"),
+	      "a change of metadata keeps the layers of the file and the unknown entries");
+
+	// A change of the layers keeps the tier.
+	annot = open();
+	annot->open();
+	annot->set_event_text(0, 0, "bye");
+	project->save();
+	check(contains(read(grid), "\"bye\"") && contains(read(grid), "Speaker: Zoé"), "a change of the layers keeps the tier");
+
+	// The file differs from the copy in the project: the file is right, removals included.
+	replace(grid, "Speaker: Zoé\n", "");
+	replace(grid, "Age: 34\n", "Age: 35\n");
+	annot = open();
+	check(annot && !annot->has_category("Speaker") && annot->get_property("Age").numeric_value() == 35 && !annot->modified(),
+	      "the file wins over the copy in the project");
+
+	// A project that has its own metadata: added to that of the file, which wins.
+	replace(project_file, " in_file=\"true\"", "");
+	annot = open();
+	check(annot && annot->has_category("Speaker") && annot->get_property("Age").numeric_value() == 35 && annot->modified(),
+	      "metadata of a project that is not a copy completes that of the file");
+	project->save();
+	check(contains(read(grid), "Speaker: Zoé") && contains(read(grid), "Age: 35"), "and goes to the file");
+
+	// The tier is lost, for example because the TextGrid was made again: the project still has the metadata.
+	auto with_tier = read(grid);
+	std::ofstream(grid, std::ios::binary) << original;
+	annot = open();
+	check(annot && annot->has_category("Speaker") && annot->has_sound() && !annot->metadata_in_file(),
+	      "if the tier was lost, the copy in the project is used");
+
+	// A tier added after ours in Praat, in UTF-16.
+	{
+		auto s = with_tier;
+		s.replace(s.find("size = 2"), 8, "size = 3");
+		s += "    item [3]:\n        class = \"TextTier\"\n        name = \"tones\"\n        xmin = 0\n        xmax = 0.1\n"
+		     "        points: size = 0\n";
+		auto wide = String(s).to_utf16();
+		std::ofstream out(grid, std::ios::binary);
+		out << "\xFF\xFE";
+		for (auto c : wide)
+			out << char(c & 0xFF) << char((c >> 8) & 0xFF);
+	}
+	annot = open();
+	check(annot && annot->metadata_in_file() && str(annot->get_property_value("Speaker")) == "Zoé", "a UTF-16 file");
+	annot->open();
+	check(annot->layer_count() == 2 && annot->praat_tier(1) == 1 && annot->praat_tier(2) == 3, "a tier after the metadata");
+	annot->add_property(Property(String("Task"), String("reading")));
+	project->save();
+	check(contains(read(grid), "size = 3 \n") && read(grid).find("\"tones\"") < read(grid).find("\"metadata\"")
+	      && annot->praat_tier(2) == 2, "once saved, the metadata is the last tier again");
+
+	// Copies keep the tier; a native annotation has none.
+	auto copy_path = dir / "copy.TextGrid";
+	duplicate_annotation(*annot, S(copy_path));
+	check(contains(read(copy_path), "Speaker: Zoé") && contains(read(copy_path), "sound_file: sound/s01.wav"),
+	      "a copy has the metadata, with the path of the sound from its own folder");
+	annot->write_as_native(S(dir / "copy.phon-annot"));
+	check(contains(read(dir / "copy.phon-annot"), "Speaker") && !contains(read(dir / "copy.phon-annot"), "in_file"),
+	      "a native copy is an ordinary annotation");
+
+	// The sound is not there: no error, and its name is not lost.
+	fs::create_directories(dir / "far" / "away");
+	auto far = dir / "far" / "away" / "s01.TextGrid";
+	fs::copy_file(copy_path, far);
+	{
+		auto a = Handle<Annotation>::make(nullptr, S(far));
+		check(a->metadata_in_file() && !a->has_sound(), "a TextGrid without its sound");
+		a->add_property(Property(String("Task"), String("other")));
+		a->save();
+		check(contains(read(far), "Task: other") && contains(read(far), "sound_file: sound/s01.wav"), "keeps its name");
+	}
+
+	// Back to the project.
+	annot->set_metadata_in_file(false);
+	project->save();
+	check(!contains(read(grid), "metadata") && contains(read(grid), "\"tones\""), "the tier can be removed");
+	annot = open();
+	check(annot && annot->has_category("Speaker") && annot->has_sound() && !annot->metadata_in_file(),
+	      "the metadata is then in the project");
+
+	// Layers that are called "metadata" but are not ours.
+	auto user = dir / "user.TextGrid";
+	writeTextGrid(user);
+	replace(user, "name = \"words\"", "name = \"metadata\"");
+	{
+		auto a = Handle<Annotation>::make(nullptr, S(user));
+		a->open();
+		check(a->layer_count() == 1 && !a->metadata_in_file(), "a layer that a user called \"metadata\" is a layer");
+		a->set_metadata_in_file(true);
+		a->save();
+		auto b = Handle<Annotation>::make(nullptr, S(user));
+		b->open();
+		check(b->layer_count() == 1 && b->metadata_in_file() && str(b->get_event(0, 0).text) == "hello",
+		      "even next to a metadata tier (empty here)");
+	}
+
+	// No layers at all.
+	auto empty = dir / "empty.TextGrid";
+	{
+		auto a = Handle<Annotation>::make();
+		a->open();
+		a->add_property(Property(String("Speaker"), String("F01")));
+		a->write_as_textgrid(S(empty), true);
+		auto b = Handle<Annotation>::make(nullptr, S(empty));
+		b->open();
+		check(b->layer_count() == 0 && str(b->get_property_value("Speaker")) == "F01", "an annotation without layers");
+	}
+}
+
 int main()
 {
 	auto tmp = fs::temp_directory_path() / "phon_test_file_metadata";
@@ -513,6 +726,7 @@ int main()
 	test_project(tmp / "project");
 	test_annotation_formats(tmp);
 	test_scripts(Project::get(), tmp);
+	test_textgrids(tmp / "textgrids");
 
 	fs::remove_all(tmp);
 	std::printf("\n%s: %d failure(s)\n", g_failures == 0 ? "PASSED" : "FAILED", g_failures);

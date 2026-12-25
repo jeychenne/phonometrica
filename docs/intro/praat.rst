@@ -11,15 +11,48 @@ Praat TextGrids
 
 TextGrids are opened and saved directly, without any conversion. Tiers are displayed as layers (see :ref:`annotation-terms` for the corresponding terms).
 
-A TextGrid only contains the labels and their times. Its properties, its description and its sound are stored in the project instead. If you want
-to keep this information in the file itself, for example to share it, right-click the TextGrid in the file manager and choose **Export to
-Phonometrica annotation...**. Conversely, **Export to Praat TextGrid...** converts a Phonometrica annotation to a TextGrid. In both cases, the new file can be added to
-the project, with the same properties.
+A TextGrid only contains the labels and their times. Its properties, its description and its sound are stored in the project instead, unless you choose to
+:ref:`store them in the TextGrid <textgrid-metadata>`.
+
+To convert a TextGrid to a Phonometrica annotation, right-click it in the file manager and choose **Export to Phonometrica annotation...**. Conversely, **Export to
+Praat TextGrid...** converts a Phonometrica annotation to a TextGrid. In both cases, the new file can be added to the project, with the same properties.
 
 .. note::
 
    Phonometrica reads TextGrids in the long and short text formats, encoded in UTF-8, UTF-16 or ISO Latin-1. It does not read the binary format. TextGrids are
    always saved in the long text format, in UTF-8.
+
+.. _textgrid-metadata:
+
+Metadata in TextGrids
+~~~~~~~~~~~~~~~~~~~~~
+
+If you share your TextGrids, or use them in several projects, you can store their properties, their description and the location of their sound in the files
+themselves. Select the TextGrids in the file manager, right-click one of them and tick **Store metadata in TextGrid**. The files are modified when you save the
+project. To remove the metadata from the files, untick the same command: the project keeps it.
+
+The metadata is stored in an additional tier named ``metadata``, whose only label has the same form as the properties of a :ref:`note <notes-metadata>`:
+
+.. code-block:: yaml
+
+   ---
+   description: Reading of the word list
+   Speaker: F03
+   Age: 34
+   sound_file: ../sounds/s01.wav
+   ---
+
+Phonometrica does not display this tier as a layer. In Praat, it is an ordinary tier: you can edit its label, but keep the lines of dashes. It is always the last one
+when Phonometrica saves the file, so that the numbers of the other tiers do not change in your Praat scripts. The location of the sound starts from the folder of the TextGrid.
+
+If the TextGrid and the project disagree, the TextGrid is right. The project keeps a copy of the metadata, which is used if the tier is lost, for example because another
+program created the TextGrid again.
+
+To create a TextGrid with metadata from a Phonometrica annotation, choose **Praat TextGrid with metadata** as the type of file in **Export to Praat TextGrid...**.
+
+.. note::
+
+   Phonometrica 1.0.0 displays the tier as a layer named ``metadata``.
 
 Opening files in Praat
 ----------------------

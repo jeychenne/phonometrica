@@ -19,12 +19,16 @@
  *                                                                                                                     *
  ***********************************************************************************************************************/
 
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <string>
 #include <vector>
 #include <phon/error.hpp>
 #include <phon/application/annotation_data.hpp>
 #include <phon/application/praat.hpp>
 #include <phon/utils/atomic_file.hpp>
+#include <phon/utils/front_matter.hpp>
 
 namespace phonometrica {
 
@@ -321,10 +325,68 @@ Layer Layer::duplicate(const String &new_label) const
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
-void read_textgrid(const String &path, Array<Layer> &layers, double *xmin, double *xmax)
+static const char *METADATA_TIER = "metadata";
+
+// The text of a metadata tier, or an empty string if the tier is an ordinary one. Empty intervals are ignored: Praat
+// adds some when a TextGrid is extended.
+static String metadata_text(const praat::Tier &tier)
+{
+    if (tier.is_point_tier || tier.name != METADATA_TIER) return String();
+    const String *text = nullptr;
+
+    for (auto &iv : tier.intervals)
+    {
+        if (iv.text.empty()) continue;
+        if (text) return String();
+        text = &iv.text;
+    }
+    if (!text) return String();
+
+    std::string_view body;
+    if (!markdown::split_front_matter(text->view(), &body).present) return String();
+    return body.find_first_not_of(" \t\n") == std::string_view::npos ? *text : String();
+}
+
+bool may_contain_metadata_tier(const String &path)
+{
+    std::ifstream in(std::filesystem::path(std::u8string(path.begin(), path.end())), std::ios::binary);
+    if (!in) return false;
+    std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+
+    std::string name = "\"" + std::string(METADATA_TIER) + "\"";
+    if (bytes.find(name) != std::string::npos) return true;
+
+    // UTF-16, in either byte order (Praat writes it when a label is not in ASCII): the zero bytes in between.
+    std::string wide;
+    for (char c : name)
+    {
+        if (!wide.empty()) wide.push_back('\0');
+        wide.push_back(c);
+    }
+    return bytes.find(wide) != std::string::npos;
+}
+
+void read_textgrid(const String &path, Array<Layer> &layers, double *xmin, double *xmax, String *metadata,
+                   intptr_t *metadata_tier)
 {
     auto grid = praat::read_textgrid(path);
     layers.clear();
+
+    if (metadata) *metadata = String();
+    if (metadata_tier) *metadata_tier = -1;
+    if (metadata)
+    {
+        // The last one, in case a user has a layer that looks the same.
+        for (size_t i = grid.tiers.size(); i-- > 0; )
+        {
+            String text = metadata_text(grid.tiers[i]);
+            if (text.empty()) continue;
+            *metadata = std::move(text);
+            if (metadata_tier) *metadata_tier = intptr_t(i);
+            grid.tiers.erase(grid.tiers.begin() + ptrdiff_t(i));
+            break;
+        }
+    }
 
     for (auto &tier : grid.tiers)
     {
@@ -352,7 +414,7 @@ void read_textgrid(const String &path, Array<Layer> &layers, double *xmin, doubl
     if (xmax) *xmax = grid.xmax;
 }
 
-void write_textgrid(const String &path, const Array<Layer> &layers, double xmin, double xmax)
+void write_textgrid(const String &path, const Array<Layer> &layers, double xmin, double xmax, const String &metadata)
 {
     // The time range of the TextGrid: the one given (that of the file it was read from), extended to cover every event.
     // Like Praat, every tier has this time range.
@@ -370,6 +432,11 @@ void write_textgrid(const String &path, const Array<Layer> &layers, double xmin,
     if (start_time > end_time) {
         start_time = end_time = 0;
     }
+    // The metadata tier needs an interval to hold its label, even if the annotation is empty.
+    if (!metadata.empty() && end_time <= start_time) {
+        end_time = start_time + 1;
+    }
+    const intptr_t tier_count = layers.size() + (metadata.empty() ? 0 : 1);
 
     auto num = [](double value) { return praat::format_number(value); };
     auto quote = [](const String &text) {
@@ -390,7 +457,7 @@ void write_textgrid(const String &path, const Array<Layer> &layers, double xmin,
     out.append("xmin = ").append(num(start_time)).append(" \n");
     out.append("xmax = ").append(num(end_time)).append(" \n");
     out.append("tiers? <exists> \n");
-    out.append("size = ").append(std::to_string(layers.size())).append(" \n");
+    out.append("size = ").append(std::to_string(tier_count)).append(" \n");
     out.append("item []: \n");
 
     for (intptr_t i = 0; i < layers.size(); ++i)
@@ -444,6 +511,20 @@ void write_textgrid(const String &path, const Array<Layer> &layers, double xmin,
                 out.append("            text = \"").append(quote(*item.text)).append("\" \n");
             }
         }
+    }
+
+    if (!metadata.empty())
+    {
+        out.append("    item [").append(std::to_string(tier_count)).append("]:\n");
+        out.append("        class = \"IntervalTier\" \n");
+        out.append("        name = \"").append(METADATA_TIER).append("\" \n");
+        out.append("        xmin = ").append(num(start_time)).append(" \n");
+        out.append("        xmax = ").append(num(end_time)).append(" \n");
+        out.append("        intervals: size = 1 \n");
+        out.append("        intervals [1]:\n");
+        out.append("            xmin = ").append(num(start_time)).append(" \n");
+        out.append("            xmax = ").append(num(end_time)).append(" \n");
+        out.append("            text = \"").append(quote(metadata)).append("\" \n");
     }
 
     // Written to a temporary file and renamed over `path` once complete (see atomic_file.hpp).

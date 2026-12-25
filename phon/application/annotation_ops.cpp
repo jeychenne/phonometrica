@@ -321,6 +321,10 @@ void overlay_properties(Annotation &dst, const Annotation &src)
 	for (auto &p : src.properties()) {
 		dst.add_property(p, false);
 	}
+	// If the output is a TextGrid, it contains its metadata when a source does.
+	if (src.metadata_in_file()) {
+		dst.keep_metadata_in_textgrid();
+	}
 }
 
 

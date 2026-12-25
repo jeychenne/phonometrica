@@ -312,9 +312,15 @@ Saves the annotation in its current format, which is either that of Phonometrica
 ------------
 
 .. function:: write_as_native(annot as Annotation [, path as String])
-              write_as_textgrid(annot as Annotation [, path as String])
+              write_as_textgrid(annot as Annotation [, path as String] [, options as Table])
 
 Write the annotation in the format of Phonometrica (``.phon-annot``) or of Praat (``.TextGrid``). Without ``path``, the file of the annotation itself is replaced.
+
+With the option ``metadata = true``, the TextGrid also contains the properties, the description and the sound of the annotation, in a tier named ``metadata`` (see :ref:`textgrid-metadata`). By default, it contains them only if the annotation is a TextGrid that already does.
+
+.. code-block:: phon
+
+   write_as_textgrid(annot, "/home/ana/s01.TextGrid", metadata = true)
 
 ------------
 

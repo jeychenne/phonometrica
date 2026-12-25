@@ -1714,6 +1714,8 @@ bool AnnotationView::saveAs()
 		copy->set_description(m_annot->description());
 		for (const auto &prop : m_annot->properties())
 			copy->add_property(prop);
+		if (m_annot->metadata_in_file())
+			copy->keep_metadata_in_textgrid();
 		copy->set_path(new_path, true);
 		copy->save();
 	}
