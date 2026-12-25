@@ -179,5 +179,5 @@ read, the default settings are used instead.
 
 .. note::
 
-   Before version 1.0, the last choices made in the dialogs and the layout of the main window were stored in another location. They are
-   imported the first time you start a more recent version, or after ``settings.phon`` has been deleted.
+   If you used a version older than 1.0, the last choices made in the dialogs and the layout of the main window are
+   imported from their former location the first time you start Phonometrica, or after ``settings.phon`` has been deleted.
