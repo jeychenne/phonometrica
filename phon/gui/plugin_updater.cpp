@@ -379,11 +379,7 @@ void PluginUpdater::installFromGitHub(const QString &address)
 	auto text = tr("Install %1 %2 from %3?").arg(qstr(m.name), qstr(m.version), repo->url());
 	if (!m.description.empty())
 		text += QStringLiteral("\n\n") + qstr(m.description);
-	for (auto &p : m_manager.plugins())
-	{
-		if (Plugin::same_id(p->id(), m.id))
-			text += QStringLiteral("\n\n") + tr("This replaces the installed version %1 (%2).").arg(qstr(p->version()), qstr(p->path()));
-	}
+	text += replacementNote(m.id);
 	if (!update->newer_note.isEmpty())
 		text += QStringLiteral("\n\n") + tr("A newer version exists, but it cannot be used: %1").arg(update->newer_note);
 	text += QStringLiteral("\n\n") + tr("A plugin runs scripts on your computer: install plugins from people you trust.");
@@ -467,10 +463,7 @@ bool PluginUpdater::installFromZip(const QString &path, bool confirmed)
 	auto text = tr("Install %1 %2?").arg(qstr(m.name), qstr(m.version));
 	if (!m.description.empty())
 		text += QStringLiteral("\n\n") + qstr(m.description);
-	if (existing)
-		text += QStringLiteral("\n\n") + tr("This replaces the installed version %1 (%2).").arg(qstr(existing->version()), qstr(existing->path()));
-	else if (auto folder = m_installer.target_path(m.id); filesystem::exists(folder))
-		text += QStringLiteral("\n\n") + tr("This replaces the plugin in the folder %1, which is not loaded.").arg(qstr(folder));
+	text += replacementNote(m.id);
 	text += QStringLiteral("\n\n") + tr("A plugin runs scripts on your computer: install plugins from people you trust.");
 	if (!confirmed && !confirm(title, text))
 	{
@@ -478,7 +471,7 @@ bool PluginUpdater::installFromZip(const QString &path, bool confirmed)
 		return false;
 	}
 
-	auto *plugin = installStaged(std::move(staged), existing, QString(), true);
+	auto *plugin = installStaged(std::move(staged), existing, QString());
 	if (!plugin)
 		return false;
 	inform(title, tr("%1 %2 has been installed.").arg(qstr(plugin->label()), qstr(plugin->version())));
@@ -545,8 +538,19 @@ bool PluginUpdater::apply(const Update &update)
 	return installStaged(std::move(staged), existing, update.repo.url()) != nullptr;
 }
 
-Plugin *PluginUpdater::installStaged(PluginInstaller::Staged staged, Plugin *existing, const QString &source,
-                                     bool replace_unloaded)
+QString PluginUpdater::replacementNote(const String &id) const
+{
+	for (auto &p : m_manager.plugins())
+	{
+		if (Plugin::same_id(p->id(), id))
+			return QStringLiteral("\n\n") + tr("This replaces the installed version %1 (%2).").arg(qstr(p->version()), qstr(p->path()));
+	}
+	if (auto folder = m_installer.find_unloaded(m_manager, id); !folder.empty())
+		return QStringLiteral("\n\n") + tr("This replaces the plugin in the folder %1, which is not loaded.").arg(qstr(folder));
+	return QString();
+}
+
+Plugin *PluginUpdater::installStaged(PluginInstaller::Staged staged, Plugin *existing, const QString &source)
 {
 	auto title = tr("Install plugin");
 	auto id = staged.manifest.id;
@@ -556,8 +560,9 @@ Plugin *PluginUpdater::installStaged(PluginInstaller::Staged staged, Plugin *exi
 	// over it from now on.
 	String replace = existing && m_installer.is_user_plugin(existing_path) ? existing_path : String();
 
-	if (!existing && replace_unloaded && filesystem::exists(m_installer.target_path(id)))
-		replace = m_installer.target_path(id);
+	// A user plugin that is not loaded is replaced in the same way (the loaded one, if any, is then a system plugin).
+	if (replace.empty())
+		replace = m_installer.find_unloaded(m_manager, id);
 
 	if (existing)
 		m_manager.unload(existing);
@@ -603,6 +608,11 @@ Plugin *PluginUpdater::installStaged(PluginInstaller::Staged staged, Plugin *exi
 			{
 				msg += QStringLiteral("\n\n") + tr("The previous version was put back, but it could not be loaded either: %1")
 					.arg(QString::fromUtf8(e2.what()));
+				// The system plugin that was in use instead of it.
+				if (!existing_path.empty() && existing_path != replace)
+				{
+					try { m_manager.load(existing_path); } catch (...) { }
+				}
 			}
 		}
 		else

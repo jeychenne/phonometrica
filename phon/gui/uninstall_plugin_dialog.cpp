@@ -38,8 +38,8 @@ static QString qstr(const String &s)
 	return QString::fromUtf8(s.data(), int(s.size()));
 }
 
-UninstallPluginDialog::UninstallPluginDialog(std::function<std::vector<Plugin *>()> list, std::function<void(Plugin *)> uninstall,
-                                             std::function<QString(Plugin *)> source, QWidget *parent) :
+UninstallPluginDialog::UninstallPluginDialog(std::function<std::vector<Item>()> list, std::function<void(const Item &)> uninstall,
+                                             std::function<QString(const String &)> source, QWidget *parent) :
 	QDialog(parent), m_list(std::move(list)), m_uninstall(std::move(uninstall)), m_source(std::move(source))
 {
 	setWindowTitle(tr("Uninstall plugins"));
@@ -76,8 +76,14 @@ void UninstallPluginDialog::fill()
 {
 	m_tree->clear();
 	m_plugins = m_list();
-	for (auto *p : m_plugins)
+	for (auto &item : m_plugins)
 	{
+		auto *p = item.plugin;
+		if (!p)
+		{
+			new QTreeWidgetItem(m_tree, { qstr(item.name), qstr(item.version), tr("Not loaded") });
+			continue;
+		}
 		QStringList content;
 		auto add = [&content](qsizetype n, const QString &one, const QString &several) {
 			if (n > 0) content << (n == 1 ? one : several.arg(n));
@@ -87,16 +93,16 @@ void UninstallPluginDialog::fill()
 		add(qsizetype(p->protocols().size()), tr("1 protocol"), tr("%1 protocols"));
 		add(qsizetype(manifest.dictionaries.size()), tr("1 dictionary"), tr("%1 dictionaries"));
 		add(qsizetype(manifest.models.size()), tr("1 model"), tr("%1 models"));
-		new QTreeWidgetItem(m_tree, { qstr(p->label()), qstr(p->version()), content.join(QStringLiteral(", ")) });
+		new QTreeWidgetItem(m_tree, { qstr(item.name), qstr(item.version), content.join(QStringLiteral(", ")) });
 	}
 	if (!m_plugins.empty()) m_tree->setCurrentItem(m_tree->topLevelItem(0));
 	updateDetails();
 }
 
-Plugin *UninstallPluginDialog::current() const
+const UninstallPluginDialog::Item *UninstallPluginDialog::current() const
 {
 	int index = m_tree->indexOfTopLevelItem(m_tree->currentItem());
-	return index < 0 || index >= int(m_plugins.size()) ? nullptr : m_plugins[size_t(index)];
+	return index < 0 || index >= int(m_plugins.size()) ? nullptr : &m_plugins[size_t(index)];
 }
 
 void UninstallPluginDialog::updateDetails()
@@ -109,8 +115,11 @@ void UninstallPluginDialog::updateDetails()
 		return;
 	}
 	QStringList lines;
-	if (auto &text = p->manifest().description; !text.empty()) lines << qstr(text);
-	lines << tr("Folder: %1").arg(QDir::toNativeSeparators(qstr(p->path())));
+	if (!p->plugin)
+		lines << tr("This plugin could not be loaded: %1").arg(qstr(p->problem));
+	else if (auto &text = p->plugin->manifest().description; !text.empty())
+		lines << qstr(text);
+	lines << tr("Folder: %1").arg(QDir::toNativeSeparators(qstr(p->path)));
 	m_details->setText(lines.join(QLatin1Char('\n')));
 }
 
@@ -121,9 +130,9 @@ void UninstallPluginDialog::uninstallCurrent()
 		return;
 
 	// The folder is deleted: it may contain files that the user wrote.
-	QMessageBox box(QMessageBox::Question, windowTitle(), tr("Uninstall \"%1\"?").arg(qstr(p->label())), QMessageBox::Cancel, this);
-	auto info = tr("Its folder and all the files that it contains will be deleted:\n%1").arg(QDir::toNativeSeparators(qstr(p->path())));
-	if (auto source = m_source(p); !source.isEmpty())
+	QMessageBox box(QMessageBox::Question, windowTitle(), tr("Uninstall \"%1\"?").arg(qstr(p->name)), QMessageBox::Cancel, this);
+	auto info = tr("Its folder and all the files that it contains will be deleted:\n%1").arg(QDir::toNativeSeparators(qstr(p->path)));
+	if (auto source = m_source(p->id); !source.isEmpty())
 	{
 		info += QStringLiteral("\n\n") + tr("The folder in which you develop this plugin is kept, and you can still edit its files:\n%1")
 			.arg(QDir::toNativeSeparators(source));
@@ -134,7 +143,7 @@ void UninstallPluginDialog::uninstallCurrent()
 	box.exec();
 	if (box.clickedButton() != yes)
 		return;
-	m_uninstall(p);
+	m_uninstall(*p);
 	fill();
 }
 

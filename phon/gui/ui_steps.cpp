@@ -121,11 +121,14 @@ bool triggerAction(MainWindow *window, const QString &text)
 	for (auto *action : actions)
 	{
 		// Not the title of a menu: the command Help of a plugin, rather than the menu Help.
-		if (!action->menu() && plain(action->text()) == text && action->isEnabled())
+		if (action->menu() || plain(action->text()) != text)
+			continue;
+		if (action->isEnabled())
 		{
 			action->trigger();
 			return true;
 		}
+		std::fprintf(stderr, "[steps] disabled: %s\n", text.toUtf8().constData());
 	}
 	return false;
 }

@@ -27,6 +27,8 @@
 
 namespace phonometrica {
 
+class PluginManager;
+
 class PluginInstaller final
 {
 public:
@@ -52,6 +54,10 @@ public:
 	// Move the staged plugin to <plugin_dir>/<id>. If `replace` is the folder of an installed user plugin, it is moved
 	// to <plugin_dir>/.backup/<id> first (replacing an older backup). Returns the folder of the installed plugin.
 	String commit(const Staged &staged, const String &replace = String()) const;
+
+	// The folder of the user plugin `id` if it is installed but not loaded (it has an error, needs a newer Phonometrica or
+	// is disabled): commit() can replace it. Empty if there is none.
+	String find_unloaded(const PluginManager &manager, const String &id) const;
 
 	// Remove the staging folder of a plugin that will not be installed.
 	void discard(const Staged &staged) const;

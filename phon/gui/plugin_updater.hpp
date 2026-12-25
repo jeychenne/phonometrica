@@ -138,8 +138,12 @@ private:
 
 	// Install the plugin in a staged archive, replacing `existing` (may be null). `source` is the repository address
 	// to remember for updates, if the manifest has none. Returns the loaded plugin, or null (errors are reported).
-	// `replace_unloaded`: also replace a folder of the same name whose plugin is not loaded (disabled, or with an error).
-	Plugin *installStaged(PluginInstaller::Staged staged, Plugin *existing, const QString &source, bool replace_unloaded = false);
+	// A user plugin with the same id that is not loaded (disabled, or with an error) is replaced too.
+	Plugin *installStaged(PluginInstaller::Staged staged, Plugin *existing, const QString &source);
+
+	// The sentence that tells the user what installing plugin `id` replaces, with a paragraph break before it. Empty if
+	// it replaces nothing.
+	QString replacementNote(const String &id) const;
 
 	// Repository of an installed plugin: its "repository" key, else the address it was installed from.
 	std::optional<Repository> repositoryOf(const Plugin &plugin) const;

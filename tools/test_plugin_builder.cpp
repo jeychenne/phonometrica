@@ -440,6 +440,50 @@ int main(int, char **argv)
 		check(!error_of([&] { rt.run_file_text("counter", S(p / "Scripts/run.phon")); }).empty(), "without the module, the name is unknown");
 	}
 
+	// ── Plugins that could not be loaded ────────────────────────────────────────────────────────────────────────────
+	{
+		auto dir = root / "unloaded";
+		auto good = [](const std::string &name) { return "{ \"name\": \"" + name + "\", \"version\": \"0.1\" }"; };
+		write(dir / "good/description.phon", good("Good"));
+		write(dir / "syntax/description.phon", "{ oops");
+		write(dir / "crash/description.phon", good("Crash"));
+		write(dir / "crash/initialize.phon", "var broken = (\n");
+		write(dir / "future/description.phon", "{ \"name\": \"Future\", \"requires\": \"99.0\" }");
+		write(dir / "moved-0.1/description.phon", "{ \"name\": \"Moved\", \"id\": \"moved\", \"actions\": 1 }");
+		write(dir / "moved-0.2/description.phon", "{ \"name\": \"Moved\", \"id\": \"moved\" }");
+		write(dir / "moved-0.2/initialize.phon", "var broken = (\n");
+		int notified = 0;
+		PluginManager::Callbacks callbacks;
+		callbacks.failed = [&](const String &, const String &, const String &) { notified++; };
+		callbacks.refused = [&](const String &, const Plugin::Manifest &, const String &) { notified++; };
+		PluginManager manager(rt, callbacks);
+		manager.set_directories({ S(dir) });
+		manager.load_all();
+		auto find = [&](const std::string &folder) {
+			for (auto &u : manager.unloaded())
+				if (str(u.path) == str(S(dir / folder))) return u;
+			return PluginManager::Unloaded{};
+		};
+		check(manager.plugins().size() == 1 && manager.unloaded().size() == 5 && notified == 5, "the plugins that are not loaded are known");
+		check(str(find("syntax").id) == "syntax" && !find("syntax").reason.empty(), "without a manifest, the folder's name is the id");
+		check(str(find("crash").name) == "Crash" && str(find("crash").version) == "0.1", "with a manifest, its name and version");
+
+		PluginInstaller installer(rt, S(dir));
+		check(str(installer.find_unloaded(manager, "crash")) == str(S(dir / "crash")), "a plugin that is not loaded can be replaced");
+		check(str(installer.find_unloaded(manager, "Moved")) == str(S(dir / "moved-0.2")), "also in a folder with another name");
+		check(installer.find_unloaded(manager, "good").empty(), "the folder of a loaded plugin is not offered");
+		check(installer.find_unloaded(manager, "nope").empty(), "nor one that does not exist");
+
+		write(dir / "crash/initialize.phon", "var fixed = 1\n");
+		manager.load(S(dir / "crash"));
+		fs::remove_all(dir / "syntax");
+		check(find("crash").path.empty() && find("syntax").path.empty() && manager.unloaded().size() == 3,
+		      "a plugin leaves the list when it is loaded or deleted");
+		write(dir / "good/initialize.phon", "var broken = (\n");
+		manager.reload_all();
+		check(manager.unloaded().size() == 4 && !find("good").path.empty(), "reloading makes the list anew");
+	}
+
 	// ── Sources ─────────────────────────────────────────────────────────────────────────────────────────────────────
 	{
 		Settings::set_value("plugin_sources", Array<Variant>());

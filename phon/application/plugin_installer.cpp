@@ -23,6 +23,7 @@
 #include <chrono>
 #include <filesystem>
 #include <phon/application/plugin_installer.hpp>
+#include <phon/application/plugin_manager.hpp>
 #include <phon/error.hpp>
 #include <phon/utils/file_system.hpp>
 #include <phon/utils/zip.hpp>
@@ -162,6 +163,29 @@ String PluginInstaller::commit(const Staged &staged, const String &replace) cons
 	discard(staged);
 
 	return to_string(target);
+}
+
+String PluginInstaller::find_unloaded(const PluginManager &manager, const String &id) const
+{
+	// The folder that the plugin will be installed in comes first, since it must be free. It may belong to a loaded
+	// plugin that has another id.
+	auto target = target_path(id);
+	if (filesystem::exists(target))
+	{
+		for (auto &plugin : manager.plugins())
+		{
+			std::error_code ec;
+			if (fs::equivalent(to_path(plugin->path()), to_path(target), ec))
+				return String();
+		}
+		return is_user_plugin(target) ? target : String();
+	}
+	for (auto &u : manager.unloaded())
+	{
+		if (Plugin::same_id(u.id, id) && is_user_plugin(u.path))
+			return u.path;
+	}
+	return String();
 }
 
 void PluginInstaller::discard(const Staged &staged) const

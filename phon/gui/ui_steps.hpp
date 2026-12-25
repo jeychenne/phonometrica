@@ -32,7 +32,7 @@ class MainWindow;
 // Runs the steps of a text file, one per line, with a pause after each. A step acts on the dialog in front if there is
 // one, and on the main window otherwise; only what is visible is found. The steps:
 //
-//   action <text>           trigger the menu or toolbar action with that text
+//   action <text>           trigger the menu or toolbar action with that text (a disabled one is reported on stderr)
 //   tab <title>             show the tab with that title
 //   click <text>            click the button (or check box) with that text, tooltip or object name
 //   choose [<name>=]<text>  choose an item of a combo box: the one with that object name or label, or the first that has

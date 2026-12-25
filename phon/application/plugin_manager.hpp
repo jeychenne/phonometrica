@@ -41,8 +41,8 @@ public:
 		// A plugin is about to be unloaded (remove its menu). Its finalize.phon has not run yet.
 		std::function<void(Plugin &)> unloading;
 
-		// A plugin was not loaded because it needs a newer Phonometrica (`msg` says which).
-		std::function<void(const Plugin::Manifest &, const String &msg)> refused;
+		// The plugin in folder `path` was not loaded because it needs a newer Phonometrica (`msg` says which).
+		std::function<void(const String &path, const Plugin::Manifest &, const String &msg)> refused;
 
 		// The plugin in folder `path` could not be loaded: `name` is its name if its manifest could be read, otherwise
 		// its folder's name.
@@ -55,6 +55,16 @@ public:
 		String path;
 		Plugin::Manifest manifest;
 		size_t dir_index; // index of its folder in `dirs`
+	};
+
+	// A plugin that is in a plugin folder but could not be loaded, for whatever reason.
+	struct Unloaded
+	{
+		String path;
+		String id;      // its folder's name if the manifest cannot be read
+		String name;    // same
+		String version; // empty if the manifest cannot be read
+		String reason;  // the error
 	};
 
 	// The plugins in `dirs`, without loading them: folders starting with '.' and folders that hold an ignore.txt file are
@@ -103,6 +113,13 @@ public:
 
 	const Array<AutoPlugin> &plugins() const { return m_plugins; }
 
+	// The plugins that could not be loaded and whose folder still exists. They can be uninstalled or replaced like the
+	// others.
+	std::vector<Unloaded> unloaded() const;
+
+	// Remember that the plugin in folder `path` is not loaded (see unloaded()).
+	void set_unloaded(const String &path, const String &reason);
+
 private:
 
 	Plugin *load(const String &path, Plugin::Manifest manifest);
@@ -120,6 +137,8 @@ private:
 	std::vector<String> m_dirs;
 
 	Array<AutoPlugin> m_plugins;
+
+	std::vector<Unloaded> m_unloaded;
 };
 
 } // namespace phonometrica

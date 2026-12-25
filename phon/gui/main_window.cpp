@@ -6439,6 +6439,7 @@ void MainWindow::createPluginManager(std::vector<String> dirs)
 	PluginManager::Callbacks callbacks;
 
 	callbacks.loaded = [this](Plugin &plugin) {
+		updatePluginNotices();
 		if (!plugin.has_entries())
 			return;
 		auto *menu = buildPluginMenu(&plugin);
@@ -6460,21 +6461,21 @@ void MainWindow::createPluginManager(std::vector<String> dirs)
 
 	// A plugin written for a newer Phonometrica: say so without a dialog, so that a plugin can never block startup,
 	// and leave a disabled entry in the menu so that the user can see why it is missing.
-	callbacks.refused = [this](const Plugin::Manifest &manifest, const String &msg) {
+	callbacks.refused = [this](const String &path, const Plugin::Manifest &manifest, const String &msg) {
 		auto qmsg = QString::fromUtf8(msg.data(), (int) msg.size());
 		if (auto *panel = OutputPanel::instance())
 			panel->appendText(qmsg + QLatin1Char('\n'));
 		std::fprintf(stderr, "[plugin] %s\n", msg.data());
 		auto label = QString::fromUtf8(manifest.name.data(), (int) manifest.name.size());
 		auto required = QString::fromUtf8(manifest.min_version.data(), (int) manifest.min_version.size());
-		addPluginNotice(tr("%1 (needs Phonometrica %2)").arg(label, required), qmsg);
+		addPluginNotice(path, tr("%1 (needs Phonometrica %2)").arg(label, required), qmsg);
 	};
 
 	// A plugin that failed to load: the error, and a disabled entry, so that it can be fixed and reloaded.
-	callbacks.failed = [this](const String &, const String &name, const String &msg) {
+	callbacks.failed = [this](const String &path, const String &name, const String &msg) {
 		auto qmsg = QString::fromUtf8(msg.data(), (int) msg.size());
 		auto label = QString::fromUtf8(name.data(), (int) name.size());
-		addPluginNotice(tr("%1 (failed to load)").arg(label), qmsg);
+		addPluginNotice(path, tr("%1 (failed to load)").arg(label), qmsg);
 		reportPluginError(qmsg);
 	};
 
@@ -6496,13 +6497,25 @@ void MainWindow::createPluginManager(std::vector<String> dirs)
 	});
 }
 
-void MainWindow::addPluginNotice(const QString &text, const QString &tooltip)
+void MainWindow::addPluginNotice(const String &path, const QString &text, const QString &tooltip)
 {
 	auto *action = new QAction(text, m_tools_menu);
 	action->setEnabled(false);
 	action->setToolTip(tooltip);
 	m_tools_menu->insertAction(m_plugin_separator, action);
-	m_plugin_notices.append(action);
+	m_plugin_notices.emplace_back(path, action);
+}
+
+void MainWindow::updatePluginNotices()
+{
+	auto unloaded = m_plugin_manager->unloaded();
+	std::erase_if(m_plugin_notices, [&](auto &notice) {
+		if (std::any_of(unloaded.begin(), unloaded.end(), [&](auto &u) { return u.path == notice.first; }))
+			return false;
+		m_tools_menu->removeAction(notice.second);
+		notice.second->deleteLater();
+		return true;
+	});
 }
 
 void MainWindow::onReloadPlugins()
@@ -6510,7 +6523,7 @@ void MainWindow::onReloadPlugins()
 	if (!m_plugin_manager)
 		return;
 
-	for (auto *action : m_plugin_notices)
+	for (auto &[path, action] : m_plugin_notices)
 	{
 		m_tools_menu->removeAction(action);
 		action->deleteLater();
@@ -6702,31 +6715,57 @@ void MainWindow::onUninstallPlugin()
 {
 	// Only the user's plugins can be uninstalled: system plugins come with Phonometrica.
 	auto list = [this]() {
-		std::vector<Plugin *> result;
+		std::vector<UninstallPluginDialog::Item> result;
+		if (!m_plugin_manager || !m_plugin_updater)
+			return result;
+		auto &installer = m_plugin_updater->installer();
 		for (auto &p : plugins())
 		{
-			if (m_plugin_updater && m_plugin_updater->installer().is_user_plugin(p->path()))
-				result.push_back(p.get());
+			if (installer.is_user_plugin(p->path()))
+				result.push_back({p.get(), p->path(), p->id(), p->label(), p->version(), String()});
+		}
+		// Plugins that could not be loaded must not be stuck there.
+		for (auto &u : m_plugin_manager->unloaded())
+		{
+			if (installer.is_user_plugin(u.path))
+				result.push_back({nullptr, u.path, u.id, u.name, u.version, u.reason});
 		}
 		return result;
 	};
-	auto source = [this](Plugin *plugin) {
-		auto folder = m_plugin_sources ? m_plugin_sources->source_folder(plugin->id()) : String();
+	auto source = [this](const String &id) {
+		auto folder = m_plugin_sources ? m_plugin_sources->source_folder(id) : String();
 		return QString::fromUtf8(folder.data(), (int) folder.size());
 	};
-	UninstallPluginDialog dialog(list, [this](Plugin *plugin) { uninstallPlugin(plugin); }, source, this);
+	UninstallPluginDialog dialog(list, [this](const UninstallPluginDialog::Item &item) { uninstallPlugin(item.path, item.id); }, source, this);
 	dialog.exec();
 }
 
-void MainWindow::uninstallPlugin(Plugin *plugin)
+void MainWindow::uninstallPlugin(const String &path, const String &id)
 {
-	auto path = plugin->path();
-	auto id = plugin->id();
-
 	// Unloading runs finalize.phon, so the plugin's files must still be there: remove them afterwards.
-	m_plugin_manager->unload(plugin);
-	filesystem::remove(path);
-	if (m_plugin_updater)
+	for (auto &p : plugins())
+	{
+		if (p->path() == path)
+		{
+			m_plugin_manager->unload(p.get());
+			break;
+		}
+	}
+	try
+	{
+		filesystem::remove(path);
+	}
+	catch (std::exception &e)
+	{
+		// It stays in the list, so that the user can try again.
+		m_plugin_manager->set_unloaded(path, String(e.what()));
+		QMessageBox::warning(this, tr("Uninstall plugin"), tr("The folder of the plugin could not be deleted: %1")
+			.arg(QString::fromUtf8(e.what())));
+		return;
+	}
+	updatePluginNotices();
+	// Another copy of the plugin, in another folder, may still be in use.
+	if (m_plugin_updater && !std::any_of(plugins().begin(), plugins().end(), [&](auto &p) { return Plugin::same_id(p->id(), id); }))
 		m_plugin_updater->forget(id);
 }
 

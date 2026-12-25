@@ -121,7 +121,12 @@ std::vector<PluginManager::Candidate> PluginManager::find_candidates(Runtime &rt
 
 void PluginManager::load_all()
 {
-	auto candidates = find_candidates(runtime, m_dirs, m_callbacks.failed);
+	m_unloaded.clear();
+	auto failed = [this](const String &path, const String &name, const String &msg) {
+		set_unloaded(path, msg);
+		if (m_callbacks.failed) m_callbacks.failed(path, name, msg);
+	};
+	auto candidates = find_candidates(runtime, m_dirs, failed);
 
 	// The modules of all the plugins can be imported by the initialize.phon of any of them, whatever their order.
 	for (auto &c : candidates)
@@ -137,7 +142,8 @@ void PluginManager::load_all()
 		auto msg = Plugin::check_requirement(c.manifest);
 		if (!msg.empty())
 		{
-			if (m_callbacks.refused) m_callbacks.refused(c.manifest, msg);
+			set_unloaded(c.path, msg);
+			if (m_callbacks.refused) m_callbacks.refused(c.path, c.manifest, msg);
 			continue;
 		}
 
@@ -148,9 +154,41 @@ void PluginManager::load_all()
 		}
 		catch (std::exception &e)
 		{
-			if (m_callbacks.failed) m_callbacks.failed(c.path, name, String(e.what()));
+			failed(c.path, name, String(e.what()));
 		}
 	}
+}
+
+std::vector<PluginManager::Unloaded> PluginManager::unloaded() const
+{
+	std::vector<Unloaded> result;
+	for (auto &u : m_unloaded)
+	{
+		if (filesystem::exists(u.path))
+			result.push_back(u);
+	}
+	return result;
+}
+
+void PluginManager::set_unloaded(const String &path, const String &reason)
+{
+	Unloaded u;
+	u.path = path;
+	u.id = u.name = filesystem::base_name(path);
+	u.reason = reason;
+	try
+	{
+		auto manifest = Plugin::read_manifest(runtime, path);
+		u.id = manifest.id;
+		u.name = manifest.name;
+		u.version = manifest.version;
+	}
+	catch (std::exception &)
+	{
+		// The folder's name is all that is known.
+	}
+	std::erase_if(m_unloaded, [&](const Unloaded &other) { return other.path == path; });
+	m_unloaded.push_back(std::move(u));
 }
 
 void PluginManager::unload_all()
@@ -195,11 +233,19 @@ void PluginManager::forget_code(const String &dir)
 
 Plugin *PluginManager::load(const String &path)
 {
-	auto manifest = Plugin::read_manifest(runtime, path);
-	if (auto msg = Plugin::check_requirement(manifest); !msg.empty()) {
-		throw error(msg);
+	try
+	{
+		auto manifest = Plugin::read_manifest(runtime, path);
+		if (auto msg = Plugin::check_requirement(manifest); !msg.empty()) {
+			throw error(msg);
+		}
+		return load(path, std::move(manifest));
 	}
-	return load(path, std::move(manifest));
+	catch (std::exception &e)
+	{
+		set_unloaded(path, String(e.what()));
+		throw;
+	}
 }
 
 Plugin *PluginManager::load(const String &path, Plugin::Manifest manifest)
@@ -230,6 +276,7 @@ Plugin *PluginManager::load(const String &path, Plugin::Manifest manifest)
 	}
 
 	m_plugins.append(plugin);
+	std::erase_if(m_unloaded, [&](const Unloaded &u) { return u.path == path; });
 	if (m_callbacks.loaded) m_callbacks.loaded(*plugin);
 
 	return plugin.get();

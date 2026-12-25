@@ -26,6 +26,7 @@
 #include <functional>
 #include <vector>
 #include <QDialog>
+#include <phon/string.hpp>
 
 class QLabel;
 class QPushButton;
@@ -41,22 +42,31 @@ class UninstallPluginDialog final : public QDialog
 
 public:
 
+	// An installed plugin. `plugin` is null if it could not be loaded: `problem` is then the error.
+	struct Item
+	{
+		Plugin *plugin;
+		String path, id, name, version;
+		String problem;
+	};
+
 	// `list` gives the plugins that can be uninstalled, and `uninstall` removes one of them. `source` gives the folder
-	// where a plugin is developed if it is not the installed one (it is not deleted), otherwise an empty string.
-	UninstallPluginDialog(std::function<std::vector<Plugin *>()> list, std::function<void(Plugin *)> uninstall,
-	                      std::function<QString(Plugin *)> source, QWidget *parent);
+	// where the plugin with a given id is developed if it is not the installed one (it is not deleted), otherwise an
+	// empty string.
+	UninstallPluginDialog(std::function<std::vector<Item>()> list, std::function<void(const Item &)> uninstall,
+	                      std::function<QString(const String &)> source, QWidget *parent);
 
 private:
 
 	void fill();
-	Plugin *current() const;
+	const Item *current() const;
 	void updateDetails();
 	void uninstallCurrent();
 
-	std::function<std::vector<Plugin *>()> m_list;
-	std::function<void(Plugin *)> m_uninstall;
-	std::function<QString(Plugin *)> m_source;
-	std::vector<Plugin *> m_plugins; // in the order of the list
+	std::function<std::vector<Item>()> m_list;
+	std::function<void(const Item &)> m_uninstall;
+	std::function<QString(const String &)> m_source;
+	std::vector<Item> m_plugins; // in the order of the list
 	QTreeWidget *m_tree;
 	QLabel *m_details;               // description and folder of the selected plugin
 	QPushButton *m_button;

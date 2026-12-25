@@ -506,11 +506,14 @@ private:
 	void runStartupScripts(const String &root);
 	QMenu *buildPluginMenu(Plugin *plugin);
 	// A disabled entry in the Tools menu for a plugin that was not loaded (needs a newer version, or failed).
-	void addPluginNotice(const QString &text, const QString &tooltip);
+	void addPluginNotice(const String &path, const QString &text, const QString &tooltip);
+	// Remove the entries of the plugins that were uninstalled, replaced or loaded since.
+	void updatePluginNotices();
 	void reportPluginError(const QString &msg);
 	// Tools > Plugins > Reload all plugins.
 	void onReloadPlugins();
-	void uninstallPlugin(Plugin *plugin);
+	// Uninstall the plugin in folder `path`, loaded or not.
+	void uninstallPlugin(const String &path, const String &id);
 	// Create the installer/updater of the user's plugins (in `user_plugin_dir`).
 	void createPluginUpdater(const String &user_plugin_dir);
 	// The button Edit of a page: edit its source (see PluginSources) in the notes editor or, if this editor cannot keep the
@@ -611,7 +614,8 @@ private:
 	// Parallel tracking: maps Plugin* to the QAction* that owns its submenu in m_tools_menu.
 	std::unordered_map<Plugin *, QAction *> m_plugin_actions;
 	// Disabled menu entries for plugins that were not loaded (they need a newer Phonometrica, or failed to load).
-	Array<QAction *> m_plugin_notices;
+	// The first item is the plugin's folder.
+	std::vector<std::pair<String, QAction *>> m_plugin_notices;
 
 	// Default dock layout state, captured at construction before restoreWindowState().
 	QByteArray m_default_state;

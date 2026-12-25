@@ -21,11 +21,13 @@ Installation
    * - **Check for plugin updates**
      - Searches for new versions of the plugins that were installed from GitHub
    * - **Uninstall plugin...**
-     - Displays the plugins that you installed, with their version and content. Select one and click **Uninstall**. Its folder is deleted, with all the files that it contains.
+     - Displays the plugins that you installed, with their version and content. Select one and click **Uninstall**. Its folder is deleted, with all the files that it contains. A plugin that could not be loaded is also listed, with the error.
 
 .. warning::
 
    A plugin can read and modify the files on your computer. Only install plugins from people that you trust.
+
+If a plugin contains errors or requires a more recent version of Phonometrica, it is not loaded. You can uninstall it, or install a new version, which replaces it.
 
 Phonometrica checks once a day whether there are new versions. If this is the case, a button in the status bar displays the changes and lets you install them or ignore them. You can turn off this check in the
 :ref:`preferences <preferences>`.
