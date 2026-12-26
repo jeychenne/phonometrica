@@ -9047,11 +9047,13 @@ struct EtaLoglik
 		if (kind == 1) return y - 1.0 / (1.0 + std::exp(-eta));
 		if (kind == 4)
 		{
-			// φ μ(1 − μ) [logit y − (ψ(μφ) − ψ((1 − μ)φ))] (Ferrari & Cribari-Neto 2004).
+			// φ μ(1 − μ) [logit y − (ψ(μφ) − ψ((1 − μ)φ))] (Ferrari & Cribari-Neto 2004), with y as
+			// given, as in the likelihood (family.hpp): it was clamped to [1e-10, 1 − 1e-10] here only,
+			// and the cavity of an observation closer to a bound was wrong (external audit of
+			// 2026-12-26, finding 03).
 			const double mu = std::clamp(1.0 / (1.0 + std::exp(-eta)), 1e-10, 1.0 - 1e-10);
-			const double yc = std::clamp(y, 1e-10, 1.0 - 1e-10);
 			return theta * mu * (1.0 - mu)
-			       * (std::log(yc / (1.0 - yc)) - (boost::math::digamma(mu * theta) - boost::math::digamma((1.0 - mu) * theta)));
+			       * (std::log(y) - std::log1p(-y) - (boost::math::digamma(mu * theta) - boost::math::digamma((1.0 - mu) * theta)));
 		}
 		if (kind == 5)
 		{

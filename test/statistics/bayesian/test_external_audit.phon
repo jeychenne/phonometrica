@@ -18,6 +18,18 @@ function expect_true(label as String, ok as Boolean)
     end
 end
 
+var REF = load_reference(resolve_sibling("reference_external_audit.json"))
+
+# The priors of the references, for a model with one coefficient.
+function priors(coefficient as String)
+    var p = Prior()
+    set_fixed(p, coefficient, 0, 2.5)
+    set_beta_phi(p, 1, 0.01)
+    set_negbin_theta(p, 1, 0.01)
+    set_variance(p, "half_normal", 1)
+    return p
+end
+
 # ── 01: counts or 0/1 responses against continuous responses ──────────
 # The WAIC, LOO-IC and marginal likelihood of a Gaussian model depend on the
 # unit of the response, those of a Poisson model do not: their differences
@@ -54,5 +66,19 @@ function check_compared(tag as String, m1, m2)
 end
 check_compared("Gaussian, Student", gaussian, fit("cnt ~ z", d, "student", Prior()))
 check_compared("Poisson, negative binomial", poisson, fit("cnt ~ z", d, "negbin", Prior()))
+
+end_section()
+
+# ── 03: beta responses near a bound ───────────────────────────────────
+# Leaving an observation out needs the derivative of its log-likelihood, which
+# was computed with the response clamped to [1e-10, 1 - 1e-10]: LOO-IC and
+# WAIC were 0.49 too low here. The likelihood itself never clamps it.
+start_section("EXTERNAL AUDIT 03: BETA RESPONSES NEAR A BOUND")
+
+var beta = fit("y ~ 1", load(resolve_data_path("external_audit/beta_tails.tsv")), "beta", priors("Intercept"))
+check("posterior mean", beta.posterior_mean[1], REF["beta"]["mean"], 0.0, 0.0001)
+check("log marginal likelihood", beta.log_marginal, REF["beta"]["log_marginal"], 0.0, 0.01)
+check("WAIC", beta.waic, REF["beta"]["waic"], 0.0, 0.01)
+check("LOO-IC", beta.loo_ic, REF["beta"]["loo"], 0.0, 0.01)
 
 end_section()
