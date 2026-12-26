@@ -8757,9 +8757,13 @@ static std::optional<NakagawaR2> compute_nakagawa_r2(const stats::Model &m)
 	// ── σ²_f: variance of the fixed-effects linear predictor ────────
 	Eigen::Map<Matrix<double>> Xm(const_cast<double*>(m.X.data()), m.nobs, m.nfixed);
 	Eigen::Map<ColVector<double>> bm(const_cast<double*>(m.beta.data()), m.nfixed);
-	ColVector<double> eta_fixed = Xm * bm;
-	double mean_eta = eta_fixed.mean();
-	double var_f = (eta_fixed.array() - mean_eta).square().mean();
+	ColVector<double> eta = Xm * bm;
+	double var_f = (eta.array() - eta.mean()).square().mean();
+	// An offset counts in the mean response, not in the variance explained by the fixed effects (audit N8).
+	if (!m.offset.empty())
+		for (intptr_t i = 0; i < m.nobs; i++) eta[i] += m.offset[i];
+	double mean_eta = eta.mean();
+	double var_eta = (eta.array() - mean_eta).square().mean();
 
 	// ── σ²_r: random-effects variance contribution ──────────────────
 	// For each grouping factor:
@@ -8818,14 +8822,14 @@ static std::optional<NakagawaR2> compute_nakagawa_r2(const stats::Model &m)
 	else if (m.family == "poisson")
 	{
 		// Lognormal approximation: log(1 + 1/λ̄)
-		// where λ̄ = exp(mean(η) + (σ²_f + σ²_r) / 2)
-		double lambda = std::exp(mean_eta + (var_f + var_r) / 2.0);
+		// where λ̄ = exp(mean(η) + (var(η) + σ²_r) / 2)
+		double lambda = std::exp(mean_eta + (var_eta + var_r) / 2.0);
 		var_d = std::log(1.0 + 1.0 / std::max(lambda, 1e-10));
 	}
 	else if (m.is_negbin())
 	{
 		// NB2 lognormal approximation: log(1 + 1/λ̄ + 1/θ)
-		double lambda = std::exp(mean_eta + (var_f + var_r) / 2.0);
+		double lambda = std::exp(mean_eta + (var_eta + var_r) / 2.0);
 		double theta = std::max(m.theta, 1e-10);
 		var_d = std::log(1.0 + 1.0 / std::max(lambda, 1e-10) + 1.0 / theta);
 	}
