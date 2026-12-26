@@ -1060,8 +1060,12 @@ JointTestsResult joint_tests(const Model &model)
 	std::vector<double> row((size_t) P, 0.0);
 	for (auto &sub : subsets)
 	{
-		// The points of each variable of the term: the levels of a factor,
-		// the mean of a covariate minus and plus one.
+		// The points of each variable of the term: the levels of a factor, −1
+		// and 1 for a covariate. The row of the grid is linear in each
+		// covariate, so that the contrast between two points a given distance
+		// apart does not depend on their position, and F does not depend on
+		// the distance. Points around the mean lost digits when the mean is
+		// large (external audit of 2026-12-26, finding 12).
 		const size_t k = sub.size();
 		std::vector<intptr_t> npoints(k);
 		intptr_t ngrid = 1, ncontrasts = 1;
@@ -1085,7 +1089,7 @@ JointTestsResult joint_tests(const Model &model)
 			{
 				auto &val = values[(size_t) sub[i]];
 				if (layout.info(sub[i]).numeric)
-					val.x += (at[i] == 0) ? -1.0 : 1.0;
+					val.x = (at[i] == 0) ? -1.0 : 1.0;
 				else
 				{
 					std::fill(val.w.begin(), val.w.end(), 0.0);
@@ -1144,6 +1148,18 @@ JointTestsResult joint_tests(const Model &model)
 			}
 		}
 
+		// The coefficients that do not depend on the term have contrasts that
+		// are zero up to rounding, relative to their own values in the grid: a
+		// covariate in a small unit has large values in the grid, and says
+		// nothing about the others.
+		bool empty = true;
+		for (intptr_t j = 0; j < P; j++)
+		{
+			if (L.col(j).cwiseAbs().maxCoeff() > 1e-10 * G.col(j).cwiseAbs().maxCoeff()) empty = false;
+			else L.col(j).setZero();
+		}
+		if (empty) continue;   // the model does not contain the term
+
 		// The independent contrasts: the eigenvectors of L V Lᵀ whose
 		// eigenvalue is not zero (contestMD of lmerTest).
 		Eigen::MatrixXd C = L * V * L.transpose();
@@ -1153,9 +1169,6 @@ JointTestsResult joint_tests(const Model &model)
 		const Eigen::VectorXd &d = es.eigenvalues();
 		const double dmax = d.size() > 0 ? d[d.size() - 1] : 0.0;
 		if (!(dmax > 0) || !std::isfinite(dmax)) continue;
-		// A term that the model does not contain has contrasts that are zero
-		// up to rounding.
-		if (L.cwiseAbs().maxCoeff() < 1e-10 * std::max(1.0, G.cwiseAbs().maxCoeff())) continue;
 		const double tol = std::sqrt(std::numeric_limits<double>::epsilon()) * dmax;
 		double sum_t2 = 0.0;
 		std::vector<double> nu;
