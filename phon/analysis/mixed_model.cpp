@@ -15400,9 +15400,9 @@ static ModeFit mixed_model_mode(const Array<double> &y, const Array<double> &X,
 	// random-slope term, check whether its Z column is constant within
 	// every level of the grouping factor.  It is deterministic (no FD
 	// noise), catches the condition exactly, and does not depend on
-	// prior strength.  Tolerance 1e-10 on the within-level range
-	// handles floating-point exact-equality while letting any genuine
-	// within-level variation pass.
+	// prior strength.  A tolerance of 1e-10 of the range of the predictor
+	// on the within-level range handles floating-point exact-equality while
+	// letting any genuine within-level variation pass.
 	//
 	// Applies to every mixed-model family (Gaussian, Poisson, NB, Beta,
 	// binomial, Student) — the diagnostic is a property of the design,
@@ -15429,10 +15429,11 @@ static ModeFit mixed_model_mode(const Array<double> &y, const Array<double> &X,
 					if (z > z_max[j]) z_max[j] = z;
 				}
 
+				const double range = *std::max_element(z_max.begin(), z_max.end()) - *std::min_element(z_min.begin(), z_min.end());
 				bool constant_within_all_levels = true;
 				for (intptr_t j = 0; j < J; j++)
 				{
-					if (z_max[j] - z_min[j] > 1e-10) {
+					if (z_max[j] - z_min[j] > 1e-10 * range) {
 						constant_within_all_levels = false;
 						break;
 					}
