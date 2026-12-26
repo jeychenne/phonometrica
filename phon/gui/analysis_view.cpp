@@ -3415,7 +3415,10 @@ void AnalysisView::compareModels(const std::vector<int> &indices, bool show)
 
 		// ── Pairwise information criteria differences ────────────────
 
-		if (any_have_ic && result.comparable())
+		const bool any_ic_pair = std::any_of(result.pairs.begin(), result.pairs.end(), [](const stats::WaicPair &p) {
+			return !std::isnan(p.delta_waic) || !std::isnan(p.delta_loo);
+		});
+		if (any_have_ic && any_ic_pair)
 		{
 			text += QStringLiteral("\n\nPairwise information criteria\n");
 			text += QStringLiteral("=============================\n\n");

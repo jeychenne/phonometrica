@@ -1,0 +1,58 @@
+# =====================================================================
+# test_external_audit.phon — regression tests for the findings of the
+# external audit of the statistical code of 2026-12-26 that concern
+# Bayesian fits (see audit-ledger.md at the root of the repository).
+# =====================================================================
+
+import stat_assert
+
+function is_nan(x)
+    return x != x
+end
+
+function expect_true(label as String, ok as Boolean)
+    if ok then
+        record_pass()
+    else
+        record_fail(label)
+    end
+end
+
+# ── 01: counts or 0/1 responses against continuous responses ──────────
+# The WAIC, LOO-IC and marginal likelihood of a Gaussian model depend on the
+# unit of the response, those of a Poisson model do not: their differences
+# have no meaning.
+start_section("EXTERNAL AUDIT 01: PROBABILITIES AND DENSITIES")
+
+var d = load(resolve_data_path("model_comparison/nesting.tsv"))
+add_column(d, get_column(d, "cnt") * 1000, "cnt1000")
+var gaussian = fit("cnt ~ z", d, Prior())
+var gaussian1000 = fit("cnt1000 ~ z", d, Prior())
+var poisson = fit("cnt ~ z", d, "poisson", Prior())
+# −2 log(1/1000) per observation, up to the effect of the prior.
+check("the WAIC of a Gaussian model depends on the unit", gaussian1000.waic - gaussian.waic, 480 * log(1000), 0.001, 0.0)
+
+function check_not_compared(tag as String, m1, m2)
+    var c = bayes_comparison(m1, m2)
+    for k in ["log_bf", "se_log_bf", "delta_waic", "se_waic", "delta_loo", "se_loo"] do
+        expect_true(tag & ": no " & k & ", got " & to_string(c[k]), is_nan(c[k]))
+    end
+    expect_true(tag & ": the warning says why", contains(c["warnings"], "Models 1 and 2 have families for different kinds of responses"))
+    var text = comparison_text(m1, m2)
+    expect_true(tag & ": the text favors no model", not contains(text, "favors model"))
+    expect_true(tag & ": the text has the warning", contains(text, "not on the same scale"))
+end
+check_not_compared("Gaussian, Poisson", gaussian, poisson)
+check_not_compared("Poisson, Gaussian", poisson, gaussian)
+check_not_compared("Student, negative binomial", fit("cnt ~ z", d, "student", Prior()), fit("cnt ~ z", d, "negbin", Prior()))
+check_not_compared("Gaussian, binomial", fit("b ~ z", d, Prior()), fit("b ~ z", d, "binomial", Prior()))
+
+function check_compared(tag as String, m1, m2)
+    var c = bayes_comparison(m1, m2)
+    expect_true(tag & ": compared", not is_nan(c["log_bf"]) and not is_nan(c["delta_waic"]) and not is_nan(c["delta_loo"]))
+    expect_true(tag & ": no warning, got " & c["warnings"], c["warnings"] == "")
+end
+check_compared("Gaussian, Student", gaussian, fit("cnt ~ z", d, "student", Prior()))
+check_compared("Poisson, negative binomial", poisson, fit("cnt ~ z", d, "negbin", Prior()))
+
+end_section()

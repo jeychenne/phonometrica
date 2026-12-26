@@ -31,6 +31,7 @@
 #ifndef PHONOMETRICA_MODEL_COMPARISON_HPP
 #define PHONOMETRICA_MODEL_COMPARISON_HPP
 
+#include <algorithm>
 #include <vector>
 #include <phon/string.hpp>
 #include <phon/analysis/model.hpp>
@@ -227,13 +228,16 @@ struct WaicPair
 	double se_log_bf;      // its Monte Carlo standard error (+∞: unknown; NaN when log_bf is)
 	bool se_is_approximate; // true if elpd_i was unavailable and SE is conservative
 	bool se_loo_is_approximate;
+	// False for a family for counts or 0/1 responses and a family for a
+	// continuous response, as in AnovaPair: no difference and no Bayes factor.
+	bool same_scale = true;
 };
 
 
 // Result of a Bayesian model comparison.
 struct BayesianCompareResult
 {
-	std::vector<WaicRow> rows;   // sorted by WAIC ascending (best first)
+	std::vector<WaicRow> rows;   // sorted by WAIC ascending (best first); in the caller's order when a pair is not on the same scale
 	std::vector<WaicPair> pairs; // every pair (i, j), i < j in the caller's order
 	std::vector<String> warnings;
 	std::vector<String> notes;   // how to read the comparison, one sentence each
@@ -244,6 +248,8 @@ struct BayesianCompareResult
 	String data_message;
 
 	bool comparable() const { return same_response && same_data; }
+	// Whether every criterion is on the same scale, so that the models can be ranked together.
+	bool same_scale() const { return std::all_of(pairs.begin(), pairs.end(), [](const WaicPair &p) { return p.same_scale; }); }
 	bool has_warnings() const { return !warnings.empty(); }
 };
 
@@ -256,7 +262,8 @@ struct BayesianCompareResult
 // elpd_i is empty (e.g. model loaded from older file).
 //
 // A pair has no difference and no Bayes factor when the models predict
-// different responses or were not fitted to the same observations. It has no
+// different responses, were not fitted to the same observations, or have
+// families for different kinds of responses (WaicPair::same_scale). It has no
 // Bayes factor when a log marginal likelihood is missing, or when the parts
 // of the smooths that their penalties leave free, whose prior is flat, are
 // not the same in the two models: the factor would then depend on the unit of

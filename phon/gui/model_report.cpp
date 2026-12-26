@@ -1379,7 +1379,7 @@ std::vector<ReportBlockPtr> buildBayesianComparisonReport(const std::vector<cons
 	std::vector<int> by_size = order;
 	std::stable_sort(by_size.begin(), by_size.end(), [&](int a, int b) { return npar[a] < npar[b]; });
 
-	if (!result.comparable())
+	if (!result.comparable() || !result.same_scale())
 	{
 		blocks.push_back(modelCards(by_size, models, labels, -1, npar));
 		blocks.push_back(plainCriteria(by_size, labels, npar, {{QStringLiteral("LOO-IC"), loo}, {QStringLiteral("WAIC"), waic}}));

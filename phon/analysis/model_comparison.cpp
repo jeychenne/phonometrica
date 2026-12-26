@@ -464,7 +464,8 @@ static std::string smooth_key(const Model::SmoothResult &s)
 // density depends on the unit of the response and a probability does not
 // (external review of the manual, 2026-12-20). Two families of the same kind
 // (Gaussian and Student t, Poisson and negative binomial) are compared with
-// AIC as before.
+// AIC as before. The same holds for the WAIC, LOO-IC and marginal likelihoods
+// of Bayesian models (external audit of 2026-12-26, finding 01).
 static bool discrete_family(const String &family)
 {
 	return family == "binomial" || family == "poisson" || family == "negbin";
@@ -1223,9 +1224,14 @@ BayesianCompareResult bayesian_compare(const std::vector<const Model *> &models,
 
 	// ── Build index array sorted by WAIC ascending (best first) ──────
 
+	// Models of counts or 0/1 responses and models of continuous responses are
+	// not ranked together: they stay in the order of the caller.
+	const bool same_scale = std::all_of(models.begin(), models.end(), [&](const Model *m) {
+		return discrete_family(m->family) == discrete_family(models[0]->family);
+	});
 	std::vector<int> order(models.size());
 	std::iota(order.begin(), order.end(), 0);
-	std::stable_sort(order.begin(), order.end(), [&](int a, int b)
+	if (same_scale) std::stable_sort(order.begin(), order.end(), [&](int a, int b)
 	{
 		double wa = std::isnan(models[a]->waic) ? 1e300 : models[a]->waic;
 		double wb = std::isnan(models[b]->waic) ? 1e300 : models[b]->waic;
@@ -1257,7 +1263,7 @@ BayesianCompareResult bayesian_compare(const std::vector<const Model *> &models,
 	// ── Pairwise comparisons, in the order of the caller ─────────────
 
 	const double nan = std::numeric_limits<double>::quiet_NaN();
-	PairList flat_priors;
+	PairList flat_priors, family_kinds;
 	std::vector<std::string> uncertain_bf;   // pairs whose Bayes factor could read otherwise
 	std::vector<std::string> groups;   // of the models whose population parts differ
 	bool approximate_waic = false, approximate_loo = false;
@@ -1274,7 +1280,9 @@ BayesianCompareResult bayesian_compare(const std::vector<const Model *> &models,
 			pair.index_b = row_of[j];
 			pair.delta_waic = pair.se_diff = pair.delta_loo = pair.se_loo_diff = pair.log_bf = pair.se_log_bf = nan;
 			pair.se_is_approximate = pair.se_loo_is_approximate = false;
-			if (!result.comparable())
+			pair.same_scale = discrete_family(ma.family) == discrete_family(mb.family);
+			if (result.comparable() && !pair.same_scale) family_kinds.add(lbl[i], lbl[j]);
+			if (!result.comparable() || !pair.same_scale)
 			{
 				result.pairs.push_back(pair);
 				continue;
@@ -1360,6 +1368,12 @@ BayesianCompareResult bayesian_compare(const std::vector<const Model *> &models,
 		result.notes.push_back(String("LOO-IC and WAIC are about new observations from the same groups (" + list + "): they hardly "
 			"see a predictor that does not vary within a group. For such a predictor, look at its credible interval."));
 	}
+
+	if (!family_kinds.empty())
+		result.warnings.push_back(String(family_kinds.text + " have families for different kinds of responses: the likelihood of a "
+			"model for counts or for a 0/1 response is a probability, and that of a model for a continuous response is a density, "
+			"so that their WAIC, LOO-IC and marginal likelihoods are not on the same scale. No difference and no Bayes factor "
+			"are given, and the criteria do not compare these models."));
 
 	// Warn if any pair used approximate SEs.
 	if (approximate_waic)

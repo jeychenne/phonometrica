@@ -165,6 +165,9 @@ import test_posthoc_mixture
 # fit(), against the same models with treatment contrasts.
 import test_sum_contrasts_bayes
 
+# Regression tests for the findings of the external audit of 2026-12-26 (audit-ledger.md).
+import test_external_audit
+
 # R-INLA-referenced tests: inla/initialize.phon imports test_blr,
 # test_glm, test_glmm and inla's own test_gam.
 import inla

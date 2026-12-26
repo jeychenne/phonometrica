@@ -49,6 +49,7 @@
 #include <phon/application/project.hpp>
 #include <phon/application/settings.hpp>
 #include <phon/gui/analysis_view.hpp>
+#include <phon/gui/model_report.hpp>
 #include <phon/utils/file_system.hpp>
 
 using namespace phonometrica;
@@ -195,6 +196,31 @@ int main(int argc, char **argv)
 		// place of Pareto k.
 		check(text.contains(QStringLiteral("Model 1: Pareto k:")) && text.contains(QStringLiteral("Model 2: LOO-IC without draws:")),
 		      "the Comparison tab: Pareto k, or the flagged observations without draws, of each model");
+	}
+
+	// ── External audit of 2026-12-26, 01: a model of counts among models of a continuous response ────────────────────
+	{
+		auto analysis = Handle<Analysis>::make(nullptr, data);
+		analysis->fit("cnt ~ z", "poisson", nullptr, &priors);
+		analysis->fit("cnt ~ z", "gaussian", nullptr, &priors);
+		analysis->fit("cnt ~ z", "student", nullptr, &priors);
+		std::vector<const stats::Model *> models;
+		for (int i = 0; i < 3; i++) models.push_back(&analysis->model(i));
+		auto r = stats::bayesian_compare(models);
+		auto none = [](const stats::WaicPair &p) { return std::isnan(p.log_bf) && std::isnan(p.delta_waic) && std::isnan(p.delta_loo) && !p.same_scale; };
+		check(r.pairs.size() == 3 && none(r.pairs[0]) && none(r.pairs[1]) && !none(r.pairs[2]) && !std::isnan(r.pairs[2].log_bf) && !r.same_scale(),
+		      "Poisson, Gaussian, Student: only the last two are compared");
+		check(r.rows[0].original_index == 0 && r.rows[1].original_index == 1 && r.rows[2].original_index == 2, "the three models are not ranked");
+		check(contains(r.warnings, "Models 1 and 2, 1 and 3 have families for different kinds of responses"), "the warning names the two pairs");
+		AnalysisView view(analysis);
+		const QString text = comparison_tab(view);
+		check(text.contains(QStringLiteral("Model 2 vs Model 3")) && !text.contains(QStringLiteral("Model 1 vs")),
+		      "the Comparison tab: no difference and no Bayes factor with the Poisson model");
+		const QStringList labels = {"Model 1", "Model 2", "Model 3"};
+		// Heading, warning, cards, criteria without differences: no verdict.
+		check(buildBayesianComparisonReport(models, labels, r).size() == 4, "the report has no verdict");
+		models.erase(models.begin());
+		check(buildBayesianComparisonReport(models, labels.mid(1), stats::bayesian_compare(models)).size() > 4, "the Gaussian and Student models: a verdict");
 	}
 
 	// ── A6-F3, F8: GAMs and different rows in the Comparison tab ─────────────────────────────────────────────────────
