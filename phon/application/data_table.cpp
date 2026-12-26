@@ -4014,7 +4014,14 @@ void DataTable::initialize(Runtime &rt)
 			if (a.size() < 3) throw error("correlation: at least three complete pairs are needed");
 			Array<double> aa(intptr_t(a.size()), 0.0), bb(intptr_t(b.size()), 0.0);
 			for (size_t i = 0; i < a.size(); i++) { aa[intptr_t(i)] = a[i]; bb[intptr_t(i)] = b[i]; }
-			double r = stats::pearson_correlation(aa, bb);
+			// A mean that is not exact gives a constant array a standard deviation of a few units in the last place.
+			for (auto *v : {&a, &b})
+			{
+				auto [lo, hi] = std::minmax_element(v->begin(), v->end());
+				if (*hi - *lo <= 1e-14 * std::max(std::abs(*lo), std::abs(*hi)))
+					throw error("correlation: % is constant", String(v == &a ? "x" : "y"));
+			}
+			double r = std::clamp(stats::pearson_correlation(aa, bb), -1.0, 1.0);
 			double df = double(a.size()) - 2;
 			double t = r * std::sqrt(df / (1 - r * r));
 			boost::math::students_t dist(df);

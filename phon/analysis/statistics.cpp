@@ -260,6 +260,9 @@ std::tuple<double,double,double> chi2_test(const Array<double> &data)
 	double chi2 = 0;
 	auto ncol = data.ncol();
 	auto nrow = data.nrow();
+	for (auto *sums : {&row_sum, &col_sum})
+		for (intptr_t i = 0; i < sums->size(); i++)
+			if (!((*sums)[i] > 0)) throw error("Chi squared test: a row or a column of the table contains only zeros");
 
 	for (intptr_t j = 0; j < ncol; j++)
 	{
@@ -321,8 +324,17 @@ static double compute_ttest(double t, double df, Alternative alt)
     }
 }
 
+// R's rule (t.test): with a standard error that is only the rounding of the means, t has no meaning.
+static void check_not_constant(double std_err, double mean1, double mean2 = 0)
+{
+	if (!(std_err >= 10 * std::numeric_limits<double>::epsilon() * std::max(std::abs(mean1), std::abs(mean2))) || std_err == 0) {
+		throw error("t test: the data are essentially constant");
+	}
+}
+
 std::tuple<double, double, double> student_ttest1(const Array<double> &x, double mu, Alternative alt)
 {
+    check_not_constant(stdev(x) / sqrt(x.size()), mean(x));
     auto t = t_statistic1(x, mu);
     double df = x.size() - 1;
     auto p = compute_ttest(t, df, alt);
@@ -332,8 +344,10 @@ std::tuple<double, double, double> student_ttest1(const Array<double> &x, double
 
 std::tuple<double, double, double> student_ttest2(const Array<double> &x, const Array<double> &y, Alternative alt)
 {
-    auto t = t_statistic2(x, y, true);
     double df = x.size() + y.size() - 2;
+    double se2 = ((x.size() - 1) * sample_variance(x) + (y.size() - 1) * sample_variance(y)) / df;
+    check_not_constant(sqrt(se2 / x.size() + se2 / y.size()), mean(x), mean(y));
+    auto t = t_statistic2(x, y, true);
     auto p = compute_ttest(t, df, alt);
 
     return { t, df, p };
@@ -350,6 +364,7 @@ std::tuple<double, double, double> welch_ttest2(const Array<double> &x, const Ar
     double nvar1 = var1 / size1;
     double nvar2 = var2 / size2;
     double std_err = sqrt(nvar1 + nvar2);
+    check_not_constant(std_err, mu1, mu2);
 
     auto t =  (mu1 - mu2) / std_err;
     double df = pow(nvar1 + nvar2, 2.0) / (pow(nvar1, 2.0) / (size1 - 1) + pow(nvar2, 2.0) / (size2 - 1));

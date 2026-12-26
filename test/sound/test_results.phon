@@ -127,6 +127,18 @@ assert(near(ct["r"], 0.485684120772, 1e-9) and near(ct["t"], 1.24239787371, 1e-9
 var cv = count_values(["a", "b", "a", "c", "a"])
 assert(cv["a"] == 3 and cv["b"] == 1 and len(cv) == 3, "T7: count_values")
 assert(contains(error_of(function() t_test(xs, ys, mu = 1) end), "unknown key \"mu\""), "T7: mu is for one sample")
+# Constant data: R stops ("data are essentially constant"). The mean of seven times 512.3 is not exactly 512.3, which gave
+# t = 2.7e14 and p = 2e-85.
+var constant = @[512.3, 512.3, 512.3, 512.3, 512.3, 512.3, 512.3]
+assert(contains(error_of(function() t_test(constant, mu = 500) end), "essentially constant"), "T7: one constant sample")
+assert(contains(error_of(function() t_test(constant, @[500.0, 500.0, 500.0]) end), "essentially constant"), "T7: two constant samples")
+assert(contains(error_of(function() t_test(constant, @[500.0, 500.0, 500.0], equal_variance = true) end), "essentially constant"), "T7: two constant samples, equal variances")
+assert(contains(error_of(function() t_test(x7 + 0.3, x7, paired = true) end), "essentially constant"), "T7: constant differences")
+# One constant sample out of two is not a problem (R: t.test(c(1.2, 3.4, 2.2, 5.1, 4.4, 0.7), c(2, 2, 2))).
+assert(near(t_test(@[1.2, 3.4, 2.2, 5.1, 4.4, 0.7], @[2.0, 2.0, 2.0])["p"], 0.2991297, 1e-6), "T7: one constant sample out of two")
+assert(contains(error_of(function() correlation(@[1.2, 3.4, 2.2, 5.1, 4.4, 0.7], @[0.1, 0.1, 0.1, 0.1, 0.1, 0.1]) end), "y is constant"), "T7: correlation with a constant")
+assert(correlation(@[1.2, 3.4, 2.2, 5.1, 4.4, 0.7], @[2.4, 6.8, 4.4, 10.2, 8.8, 1.4])["r"] <= 1, "T7: a correlation of at most 1")
+assert(contains(error_of(function() chi_square([[3, 0], [5, 0]]) end), "contains only zeros"), "T7: an empty column")
 
 # T8: models saved as an analysis of the project, and read back.
 var adir = join_path(get_temp_directory(), "phon_test_analyses")
