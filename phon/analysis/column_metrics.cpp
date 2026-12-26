@@ -64,6 +64,13 @@ double compute_mad(const std::vector<double> &sorted_vals, double median)
 	return sorted_median(abs_dev);
 }
 
+// Whether values between lo and hi are the same up to rounding: their mean can differ from all of them by a few units in
+// the last place, which must not be taken for a standard deviation.
+bool is_constant(double lo, double hi)
+{
+	return hi - lo <= 1e-14 * std::max(std::abs(lo), std::abs(hi));
+}
+
 struct GroupStats
 {
 	double mean = 0;
@@ -89,8 +96,8 @@ GroupStats compute_group_stats(const std::vector<double> &values, const std::vec
 	for (double v : gs.sorted_vals) sum += v;
 	gs.mean = sum / gs.n;
 
-	// Standard deviation (sample)
-	if (gs.n > 1) {
+	// Standard deviation (sample): 0 if the values are all the same
+	if (gs.n > 1 && !is_constant(gs.sorted_vals.front(), gs.sorted_vals.back())) {
 		double ss = 0;
 		for (double v : gs.sorted_vals) {
 			double d = v - gs.mean;
@@ -309,12 +316,14 @@ std::vector<double> compute_multivariate_metric(
 			mean[j] = s / nv;
 		}
 		for (size_t j = 0; j < p; j++) {
-			double ss = 0;
+			double ss = 0, lo = columns[j][valid[0]], hi = lo;
 			for (auto i : valid) {
 				double d = columns[j][i] - mean[j];
 				ss += d * d;
+				lo = std::min(lo, columns[j][i]);
+				hi = std::max(hi, columns[j][i]);
 			}
-			sd[j] = std::sqrt(ss / (nv - 1));
+			sd[j] = is_constant(lo, hi) ? 0 : std::sqrt(ss / (nv - 1));
 		}
 
 		if (metric == ColumnMetric::EuclideanDistance)
@@ -333,6 +342,9 @@ std::vector<double> compute_multivariate_metric(
 		}
 		else if (metric == ColumnMetric::MahalanobisDistance)
 		{
+			// The covariance matrix is singular with fewer than p + 1 rows, or if a column is constant.
+			if (nv <= p || std::find(sd.begin(), sd.end(), 0.0) != sd.end()) continue;
+
 			// Build covariance matrix and invert.
 			// Using simple arrays — p is typically 2–5 for formants.
 			std::vector<std::vector<double>> cov(p, std::vector<double>(p, 0));
@@ -357,7 +369,9 @@ std::vector<double> compute_multivariate_metric(
 					for (size_t k = 0; k < j; k++)
 						s -= L[i][k] * L[j][k];
 					if (i == j) {
-						if (s <= 0) { pd = false; break; }
+						// s / cov[i][i] is 1 - R² of column i given the previous ones: 0 up to rounding if it is a
+						// linear function of them.
+						if (!(s > 1e-10 * cov[i][i])) { pd = false; break; }
 						L[i][j] = std::sqrt(s);
 					}
 					else {

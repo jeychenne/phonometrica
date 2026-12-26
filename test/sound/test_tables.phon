@@ -114,6 +114,25 @@ assert(contains(error_of(function() add_metric_column(v, "speaker", "zscore", "s
 assert(contains(error_of(function() add_metric_column(v, "F1", "zscore", "F1_z") end), "F1_z"), "T8: name already used")
 assert(contains(error_of(function() add_metric_column(v, "F1", "tscore", "t") end), "unknown metric"), "T8: unknown metric")
 
+# T8b: groups in which a metric is not defined. A constant group has no z-score: with ten tokens at 512.3 Hz, whose mean is
+# not exactly 512.3, they were all -0.95. A covariance matrix is singular with as many columns as rows, or with columns
+# that depend on one another. The distances are those of mahalanobis() in R.
+var same = create_dataset(["F1", "speaker"], [[512.3, 512.3, 512.3, 512.3, 512.3, 512.3, 512.3, 512.3, 512.3, 512.3], ["a", "a", "a", "a", "a", "a", "a", "a", "a", "a"]])
+for metric in ["zscore", "abs_zscore", "modified_zscore"] do
+	add_metric_column(same, "F1", metric, metric, groups = "speaker")
+	assert(is_nan(get_column(same, metric)[1]) and is_nan(get_column(same, metric)[10]), "T8b: {metric} in a constant group")
+end
+var few = create_dataset(["F1", "F2", "F1b", "speaker"], [[498.1, 530.7, 512.3, 498.1, 530.7, 471.9], [1467.8, 1522.9, 1511.2, 1467.8, 1522.9, 1500.1], [498.4, 531.0, 512.6, 498.4, 531.0, 472.2], ["s1", "s1", "s2", "s2", "s2", "s2"]])
+add_metric_column(few, ["F1", "F2"], "mahalanobis", "d", groups = "speaker")
+var maha = get_column(few, "d")
+assert(is_nan(maha[1]) and is_nan(maha[2]), "T8b: no Mahalanobis distance with two tokens and two formants, got {maha}")
+var expected = [0.478321488472, 1.492190586784, 1.193428318251, 1.456126593252]
+for i = 1 to 4 do
+	assert(abs(maha[i + 2] - expected[i]) < 1e-9, "T8b: Mahalanobis distance {i}, got " & maha[i + 2])
+end
+add_metric_column(few, ["F1", "F1b"], "mahalanobis", "d2", groups = "speaker")
+assert(is_nan(get_column(few, "d2")[3]), "T8b: no Mahalanobis distance between a column and the same column + 0.3")
+
 # T9: vowel normalisation. Lobanov is the z-score within each speaker.
 var names = normalize_vowels(v, "lobanov", ["F1", "F2"], speaker = "speaker")
 assert(names == ["F1_lob", "F2_lob"], "T9: names of the new columns, got " & names)
