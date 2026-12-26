@@ -1328,6 +1328,14 @@ if(WITH_APPLICATION)
         set_tests_properties(sum_contrasts PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 300)
     endif()
 
+    # Effects tab: range of the curves, values of the other predictors, nested groups (see tools/test_effects_tab.cpp).
+    if(WITH_GUI)
+        add_executable(test_effects_tab tools/test_effects_tab.cpp)
+        target_link_libraries(test_effects_tab PRIVATE phon-gui phon-app phon_engine Qt6::Widgets)
+        add_test(NAME effects_tab COMMAND test_effects_tab)
+        set_tests_properties(effects_tab PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 300)
+    endif()
+
     # The notice before a Bayesian fit that is likely to take long (fix batch 30; see tools/test_long_fit_notice.cpp).
     if(WITH_GUI)
         add_executable(test_long_fit_notice tools/test_long_fit_notice.cpp)

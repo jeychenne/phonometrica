@@ -7522,7 +7522,25 @@ static bool cell_number(const DataTable &dt, intptr_t r, intptr_t col, double &o
 	return !std::isnan(out);
 }
 
-static SourceStats compute_source_stats(const DataTable &dt,
+// The rows of the source data that the model was fitted to. All rows if the model does not know them (a model saved by
+// an earlier version), or if they are not rows of this table.
+static std::vector<intptr_t> fitted_rows(const stats::Model &m, const DataTable &dt)
+{
+	const intptr_t nr = dt.row_count();
+	std::vector<intptr_t> rows = m.source_rows;
+	bool valid = !rows.empty();
+	for (intptr_t r : rows) valid = valid && r >= 0 && r < nr;
+	if (!valid)
+	{
+		rows.resize((size_t) nr);
+		std::iota(rows.begin(), rows.end(), intptr_t(0));
+	}
+	return rows;
+}
+
+// Over the rows of the fit: a row left out (a missing value in another variable) has no weight in the model, and its
+// values would move the means at which predictors are held, and stretch the curves beyond the data of the model.
+static SourceStats compute_source_stats(const DataTable &dt, const std::vector<intptr_t> &rows,
                                         const std::vector<String> &numeric_cols)
 {
 	SourceStats s;
@@ -7535,8 +7553,6 @@ static SourceStats compute_source_stats(const DataTable &dt,
 		return -1;
 	};
 
-	intptr_t nr = dt.row_count();
-
 	for (auto &name : numeric_cols)
 	{
 		intptr_t col = find_col(name);
@@ -7547,7 +7563,7 @@ static SourceStats compute_source_stats(const DataTable &dt,
 		intptr_t cnt = 0;
 		double lo = 1e300, hi = -1e300;
 
-		for (intptr_t r = 0; r < nr; r++)
+		for (intptr_t r : rows)
 		{
 			double v;
 			if (!cell_number(dt, r, col, v)) continue;
@@ -8025,7 +8041,8 @@ void AnalysisView::updateEffectsPlot()
 		}
 	}
 
-	auto src_stats = compute_source_stats(*src, all_numeric);
+	const auto src_rows = fitted_rows(m, *src);
+	auto src_stats = compute_source_stats(*src, src_rows, all_numeric);
 
 	// ── Resolve the by-factor (optional categorical predictor) ──────
 	// "(None)" at index 0 means no by-factor; everything else is a level
@@ -8246,7 +8263,7 @@ void AnalysisView::updateEffectsPlot()
 		}
 		if (col_x >= 0 && col_y >= 0)
 		{
-			for (intptr_t r = 0; r < src->row_count(); r++)
+			for (intptr_t r : src_rows)
 			{
 				double vx, vy;
 				if (!cell_number(*src, r, col_x, vx) || !cell_number(*src, r, col_y, vy))
