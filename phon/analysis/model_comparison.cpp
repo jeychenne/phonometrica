@@ -44,6 +44,7 @@
 #include <algorithm>
 #include <numeric>
 #include <limits>
+#include <random>
 #include <string>
 #include <boost/math/distributions/chi_squared.hpp>
 #include <phon/analysis/model_comparison.hpp>
@@ -440,6 +441,91 @@ static intptr_t covariance_parameters(const Model &m)
 		k += q * (q + 1) / 2;
 	}
 	return k;
+}
+
+// Whether the design of every random term of a model is stored.
+static bool has_random_design(const Model &m)
+{
+	for (intptr_t g = 0; g < m.random_effects.size(); g++)
+	{
+		const auto &re = m.random_effects[g];
+		if ((intptr_t) re.indices.size() != m.nobs || (intptr_t) re.Z_design.size() != m.nobs * re.nterms) return false;
+	}
+	return m.nobs > 0;
+}
+
+// The covariances that the random effects of a model can give to the
+// observations, applied to pairs of vectors: entry (r, k) is u_r' M_k v_r,
+// where u_r and v_r are the columns of U and V and M_k = Z (I ⊗ E_ij) Z' for
+// each variance and covariance (i, j) of each term. The covariance of the
+// observations is a combination of the M_k (and of the identity for a
+// residual variance). The columns of a term are replaced by an orthonormal
+// basis: a term (1 + x | g) gives the same covariances whatever the unit and
+// the origin of x.
+static Eigen::MatrixXd covariance_forms(const Model &m, const Eigen::MatrixXd &U, const Eigen::MatrixXd &V)
+{
+	using namespace Eigen;
+	std::vector<VectorXd> columns;
+	for (intptr_t g = 0; g < m.random_effects.size(); g++)
+	{
+		const auto &re = m.random_effects[g];
+		MatrixXd Z = Map<const Eigen::Matrix<double, Dynamic, Dynamic, RowMajor>>(re.Z_design.data(), m.nobs, re.nterms);
+		for (intptr_t j = 0; j < Z.cols(); j++)
+			if (const double s = Z.col(j).norm(); s > 0) Z.col(j) /= s;
+		ColPivHouseholderQR<MatrixXd> qr;
+		qr.setThreshold(1e-11);
+		qr.compute(Z);
+		const intptr_t q = qr.rank();
+		const MatrixXd Q = qr.householderQ() * MatrixXd::Identity(m.nobs, q);
+		// Per level: sums of u_i z_ij and v_i z_ij.
+		std::vector<MatrixXd> zu((size_t) q), zv((size_t) q);
+		for (intptr_t j = 0; j < q; j++)
+		{
+			auto &a = zu[(size_t) j] = MatrixXd::Zero(re.nlevels, U.cols());
+			auto &b = zv[(size_t) j] = MatrixXd::Zero(re.nlevels, V.cols());
+			for (intptr_t i = 0; i < m.nobs; i++)
+			{
+				a.row(re.indices[(size_t) i]) += Q(i, j) * U.row(i);
+				b.row(re.indices[(size_t) i]) += Q(i, j) * V.row(i);
+			}
+		}
+		for (intptr_t j = 0; j < q; j++)
+			for (intptr_t k = 0; k <= j; k++)
+			{
+				const auto &uj = zu[(size_t) j], &uk = zu[(size_t) k], &vj = zv[(size_t) j], &vk = zv[(size_t) k];
+				columns.push_back((uj.cwiseProduct(vk) + uk.cwiseProduct(vj)).colwise().sum().transpose());
+			}
+	}
+	MatrixXd out(U.cols(), (intptr_t) columns.size());
+	for (size_t k = 0; k < columns.size(); k++) out.col((intptr_t) k) = columns[k];
+	return out;
+}
+
+// Whether the random part of `small` is certainly not contained in that of
+// `large`: one of its covariances is not a combination of those of `large`,
+// for any value of its variances (external audit of 2026-12-26, finding 07).
+// The matrices are compared through their values at random pairs of vectors,
+// more of them than matrices: a matrix outside the space spanned by the others
+// is found with probability 1. False also when the question remains open: the
+// designs are not stored, or the covariances are combinations of the others,
+// but perhaps with negative variances.
+static bool random_part_not_nested(const Model &small, const Model &large)
+{
+	using namespace Eigen;
+	if (!has_random_design(small) || !has_random_design(large) || !aligned(small, large)) return false;
+	const intptr_t pairs = 2 * (covariance_parameters(small) + covariance_parameters(large)) + 10;
+	std::mt19937_64 engine(20261226);   // the same vectors on every platform: the engine is specified by the standard
+	auto random = [&]() {
+		MatrixXd M(small.nobs, pairs);
+		for (intptr_t j = 0; j < pairs; j++)
+			for (intptr_t i = 0; i < small.nobs; i++) M(i, j) = (double) (engine() >> 11) * 0x1.0p-52 - 1.0;
+		return M;
+	};
+	const MatrixXd U = random(), V = random();
+	const MatrixXd A = covariance_forms(small, U, V), L = covariance_forms(large, U, V);
+	MatrixXd B(pairs, L.cols() + 1);
+	B << L, U.cwiseProduct(V).colwise().sum().transpose();
+	return A.cols() > 0 && !spanned_by(A, B);
 }
 
 static bool has_random_smooth(const Model &m)
@@ -1040,7 +1126,7 @@ AnovaResult anova_compare(const std::vector<const Model *> &models,
 					(same ? same_model : same_size).add(la, lb);
 					return same ? LrtStatus::SameModel : LrtStatus::NotNested;
 				}
-				if (!fixed_ok && exact)
+				if ((!fixed_ok && exact) || (!random_ok && random_part_not_nested(oa, ob)))
 				{
 					not_nested.add(la, lb);
 					return LrtStatus::NotNested;

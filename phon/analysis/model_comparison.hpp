@@ -93,8 +93,9 @@ struct AnovaPair
 	bool ml_scores = false;
 	LrtStatus status;      // why there is no test
 	// False when the terms of the simpler model do not all appear in the
-	// larger one and the design matrices could not settle the question (random
-	// effects, or no design stored): the test is given with a warning.
+	// larger one and the designs could not settle the question (no design
+	// stored, or random effects written with other grouping factors): the test
+	// is given with a warning.
 	bool nested;
 	// False for a mixed model and a GAM with random smooths, whose AIC is
 	// conditional on them, and for a family for counts or 0/1 responses and a
@@ -164,9 +165,11 @@ struct AnovaResult
 //   - they are not nested: the fixed part of the simpler model is compared
 //     with that of the larger one through the column spaces of their design
 //     matrices when both are stored, through the terms of the formulas
-//     otherwise; the random parts are always compared through their terms,
-//     and a pair that fails only such a symbolic check keeps its test, with
-//     a warning;
+//     otherwise; the random parts are compared through their terms, and, when
+//     these differ, through the covariances that they give to the
+//     observations: a covariance of the simpler model that no combination of
+//     those of the larger one gives shows that they are not nested. A pair
+//     that fails only a check of the terms keeps its test, with a warning;
 //   - the larger model has the lower log-likelihood (by more than rounding),
 //     or a log-likelihood is not finite.
 //

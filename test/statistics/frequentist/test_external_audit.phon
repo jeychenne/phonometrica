@@ -61,3 +61,46 @@ check_not_tested("other series", gam_ar("y ~ s(x)", "a", "t"), large)
 check_not_tested("a single series in the order of the table", fit("y ~ s(x)", d, "gaussian", {"fit_method": "ML", "rho": 0.4}), large)
 
 end_section()
+
+# ── 07: random effects that are not nested ────────────────────────────
+# The chi-square distribution holds for nested models only. In 200 simulated
+# data sets where x has no effect, the comparison of (1 | h) with x + (1 | g)
+# rejected 200 times at 5 %.
+start_section("EXTERNAL AUDIT 07: RANDOM EFFECTS THAT ARE NOT NESTED")
+
+add_column(d, get_column(d, "z") * 1000 + 5000, "z_units")
+var b2 = []
+for v in get_column(d, "b") do
+    if v == 1 then
+        append(b2, "yes")
+    else
+        append(b2, "no")
+    end
+end
+add_column(d, b2, "b2")
+function check_random(tag as String, f1 as String, f2 as String, family as String, status as String)
+    var m1 = fit(f1, d, family)
+    var m2 = fit(f2, d, family)
+    for pair in [[m1, m2], [m2, m1]] do
+        var c = comparison(pair[1], pair[2])
+        expect_true(tag & ": status, got " & c["status"], c["status"] == status)
+        expect_true(tag & ": a p-value only with a test", is_nan(c["p"]) == (status != "tested"))
+        if status == "not nested" then
+            expect_true(tag & ": the warning says why", contains(c["warning"], "are not nested"))
+        end
+    end
+end
+check_random("another grouping factor", "y ~ z + (1 | a)", "y ~ z + x + (1 | g)", "gaussian", "not nested")
+check_random("another grouping factor, Poisson", "cnt ~ z + (1 | a)", "cnt ~ z + x + (1 | g)", "poisson", "not nested")
+check_random("another slope", "y ~ z + (1 + z | g)", "y ~ z + w + (1 + w | g)", "gaussian", "not nested")
+check_random("random effects left out of the larger model", "y ~ z + (1 | g)", "y ~ z + x + w", "gaussian", "not nested")
+check_random("a slope without its correlation in the larger model", "y ~ z + (1 + z | g)", "y ~ z + x + (1 | g) + (0 + z | g)", "gaussian", "not nested")
+
+# The covariances of the simpler model are among those of the larger one: the
+# test is kept.
+check_random("the same grouping factor", "y ~ z + (1 | g)", "y ~ z + x + (1 | g)", "gaussian", "tested")
+check_random("a slope", "y ~ z + (1 | g)", "y ~ z + (1 + z | g)", "gaussian", "tested")
+check_random("a slope in other units", "y ~ z + (1 + z | g)", "y ~ z + x + (1 + z_units | g)", "gaussian", "tested")
+check_random("an interaction of two groups in a slope by level", "y ~ z + (1 | g) + (1 | g:b2)", "y ~ z + (1 + b2 | g)", "gaussian", "tested")
+
+end_section()
