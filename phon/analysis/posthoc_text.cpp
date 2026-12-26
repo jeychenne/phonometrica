@@ -124,7 +124,9 @@ String format_emm_text(const Model &model, const EMMResult &emm)
 	}
 	if (bayes)
 	{
-		out += "Posterior means, posterior SDs and credible intervals.\n";
+		// The mean is that of the linear predictor, back-transformed: not the posterior mean of the response.
+		if (identity || trend) out += "Posterior means, posterior SDs and credible intervals.\n";
+		else out += "Inverse link of the posterior means on " + link_scale(model) + ", with SDs by the delta method.\n";
 		if (!emm.posterior_note.empty()) out += str(emm.posterior_note) + "\n";
 	}
 	out += "\n";

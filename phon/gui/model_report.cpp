@@ -1625,11 +1625,15 @@ std::vector<ReportBlockPtr> buildPostHocReport(const stats::Model &m, const QStr
 		if (by) cols.push_back({spec.by, 1.4, K::Text});
 		cols.push_back({spec.factor, 1.6, K::Text});
 		cols.push_back({trend ? tr("Slope") : tr("Mean"), 1.2, K::Number, right,
-		                trend ? tr("Estimated slope of %1").arg(spec.trend) : tr("Estimated marginal mean")});
+		                trend ? tr("Estimated slope of %1").arg(spec.trend)
+		                : bayes && !identity ? tr("Estimated marginal mean: the inverse link of the posterior mean of the linear "
+		                                          "predictor, not the posterior mean of the response")
+		                : tr("Estimated marginal mean")});
 		cols.push_back({interval, 2.0, K::Number, right, bayes ? tr("Credible interval") : tr("Confidence interval")});
 		cols.push_back({QString(), 3.0, K::Forest, Qt::AlignHCenter, tr("Estimates and intervals on a common axis")});
 		cols.push_back({bayes ? tr("SD") : tr("SE"), 1.0, K::Number, right,
-		                bayes ? tr("Posterior standard deviation") : tr("Standard error")});
+		                bayes && !identity && !trend ? tr("Posterior standard deviation (delta method)")
+		                : bayes ? tr("Posterior standard deviation") : tr("Standard error")});
 
 		std::vector<TableBlock::Row> rows;
 		for (auto &g : groups)
