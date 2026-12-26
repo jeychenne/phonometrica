@@ -6587,7 +6587,7 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
 	// Deviance and R² on the original scale (mgcv's m$deviance, r.sq).
 	model.deviance = raw_rss;
 
-	double ss_total = (ym.array() - ym.mean()).square().sum();
+	double ss_total = (ym_work.array() - ym_work.mean()).square().sum();
 	model.r2 = (ss_total > 0) ? 1.0 - raw_rss / ss_total : 0.0;
 	double adj_denom = (double)n - edf_total;
 	model.adj_r2 = (adj_denom > 0 && ss_total > 0)

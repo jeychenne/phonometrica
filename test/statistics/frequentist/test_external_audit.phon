@@ -250,3 +250,17 @@ for spec in [["intercept", "diff ~ x + (1|g)", "gaussian"], ["intercept", "y ~ x
 end
 
 end_section()
+
+# ── N10b: R2 of GAMs with an offset ───────────────────────────────────
+# The offset is left out, as in lm(): the model of y with the offset and that of
+# the difference are the same model. The tolerance allows for the search of the
+# smoothing parameter, which stops at slightly different points.
+start_section("EXTERNAL AUDIT N10b: R2 OF GAMS WITH AN OFFSET")
+
+for formula in ["diff ~ s(x, k=8)", "y ~ s(x, k=8) + offset(off)"] do
+    var mg = fit(formula, r2_data, "gaussian", {"fit_method": "REML"})
+    check(formula & ": R2", mg.r2, REF["r2_gam"]["r2"], 0.0, 0.00001)
+    check(formula & ": adjusted R2", mg.adj_r2, REF["r2_gam"]["adj_r2"], 0.0, 0.00001)
+end
+
+end_section()

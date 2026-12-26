@@ -26,7 +26,9 @@ used for mixed models. The log-likelihoods of models with and without random eff
 correspond to the values reported by R. The beta and Student *t* families have no residual deviance.
 
 **R².** :math:`R^2 = 1 - \mathrm{RSS}/\mathrm{TSS}`, where the total sum of squares is always centered, even if the formula has no
-intercept, so that ``y ~ 0 + a`` and ``y ~ a`` have the same R². For mixed models, the marginal and conditional R² are those of
+intercept, so that ``y ~ 0 + a`` and ``y ~ a`` have the same R². The offset of a model is subtracted from the response first,
+in GAMs as well: a model of ``y`` with ``offset(z)`` has the same R² as a model of the difference between ``y`` and ``z``. In
+mgcv, on the other hand, the R² of a GAM includes the variance of the offset. For mixed models, the marginal and conditional R² are those of
 Nakagawa & Schielzeth (2013), extended to random slopes by Johnson (2014) and to the other families by Nakagawa, Johnson &
 Schielzeth (2017). For these families, the variances are those of the scale of the link. For a Student *t* model, the residual
 component is :math:`\sigma^2`, the square of the scale, and not the variance :math:`\sigma^2\nu/(\nu - 2)` of the residuals.

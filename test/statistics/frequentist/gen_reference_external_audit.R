@@ -135,4 +135,12 @@ out$r2 <- list(
     poisson = r2(m4, VarCorr(m4)$cond$g[1], log_link(0)),
     offset = r2(m5, VarCorr(m5)$cond$g[1], log_link(r$logdur)))
 
+# ── N10b ──────────────────────────────────────────────────────────────
+# R2 of a GAM with an offset: that of the same model of the difference (the
+# r.sq of gam() with the offset includes the variance of the offset).
+g1 <- gam(diff ~ s(x, bs = "cr", k = 8), data = r, method = "REML")
+g2 <- gam(y ~ s(x, bs = "cr", k = 8) + offset(off), data = r, method = "REML")
+stopifnot(abs(sum(g1$edf) - sum(g2$edf)) < 1e-4, summary(g2)$r.sq > 0.9)
+out$r2_gam <- list(r2 = 1 - sum(residuals(g1)^2) / sum((r$diff - mean(r$diff))^2), adj_r2 = summary(g1)$r.sq)
+
 write_json(out, file.path(self_dir, "reference_external_audit.json"), auto_unbox = TRUE, digits = NA, pretty = TRUE)
