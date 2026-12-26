@@ -8041,6 +8041,11 @@ void AnalysisView::updateEffectsPlot()
 		}
 	}
 
+	// The variables of random slopes that are not in the fixed part: conditional curves need them.
+	if (m_effects_re_combo->currentIndex() > 0)
+		for (intptr_t i = 0; i < m.random_variable_info.size(); i++)
+			if (m.random_variable_info[i].numeric) all_numeric.push_back(m.random_variable_info[i].name);
+
 	const auto src_rows = fitted_rows(m, *src);
 	auto src_stats = compute_source_stats(*src, src_rows, all_numeric);
 
@@ -8413,15 +8418,43 @@ void AnalysisView::updateEffectsPlot()
 	// Random-effects grouping column: each block carries the level identifier
 	// for that block. predict() reads this column to look up the BLUP row to
 	// add to η for each grid point (Z·u contribution).
+	// A nested group g1:g2 has one column for each of its factors.
 	else if (re_active)
 	{
-		std::vector<String> col_vals((size_t) n_rows);
-		for (intptr_t b = 0; b < n_by; b++) {
-			String level = re_selected_levels[b];
-			for (intptr_t i = 0; i < n_grid; i++)
-				col_vals[(size_t)(b * n_grid + i)] = level;
+		std::vector<String> columns = {re_group_name};
+		for (auto &rt : stats::Formula::parse(m.formula).random)
+		{
+			if (!rt.is_synthetic_group || rt.group != re_group_name) continue;
+			columns.clear();
+			for (auto &c : QString::fromUtf8(rt.group.data(), (int) rt.group.size()).split(QLatin1Char(':')))
+				columns.push_back(String(c.toUtf8().constData()));
+			break;
 		}
-		grid->add_text_column(re_group_name, col_vals);
+		std::vector<std::vector<String>> cells(columns.size(), std::vector<String>((size_t) n_rows));
+		for (intptr_t b = 0; b < n_by; b++)
+		{
+			const auto values = stats::split_nested_level(re_selected_levels[b], columns.size());
+			if (values.empty()) {
+				show_message(tr("The level '%1' of %2 cannot be read (this model was fitted by an earlier version): "
+				                "refit the model.")
+					.arg(QString::fromUtf8(re_selected_levels[b].data(), (int) re_selected_levels[b].size()),
+					     m_effects_re_combo->currentText()));
+				return;
+			}
+			for (size_t k = 0; k < columns.size(); k++)
+				for (intptr_t i = 0; i < n_grid; i++)
+					cells[k][(size_t)(b * n_grid + i)] = values[k];
+		}
+		for (size_t k = 0; k < columns.size(); k++)
+		{
+			if (columns.size() > 1 && columns[k] == focal_name) {
+				show_message(tr("The levels of %1 differ by their value of %2: a curve along %2 would join several of "
+				                "them. Choose another predictor or another random effect.")
+					.arg(m_effects_re_combo->currentText(), focal_qname));
+				return;
+			}
+			grid->add_text_column(columns[k], cells[k]);
+		}
 	}
 
 	// Other numeric predictors at their mean (constant across all rows).
@@ -8449,6 +8482,7 @@ void AnalysisView::updateEffectsPlot()
 		if (vi.numeric) continue;
 		if (vi.name == focal_name) continue;
 		if (has_by && vi.name == by_name) continue;
+		if (re_active && grid->find_column(vi.name) >= 0) continue;   // a factor of the nested group
 		if (vi.levels.empty()) {
 			show_message(tr(
 				"Categorical predictor '%1' has no recorded levels.")
@@ -8457,6 +8491,13 @@ void AnalysisView::updateEffectsPlot()
 		}
 		std::vector<String> vals((size_t) n_rows, vi.levels[0]);
 		grid->add_text_column(vi.name, vals);
+	}
+	// Factors with random slopes only, at their reference level too.
+	for (intptr_t i = 0; re_active && i < m.random_variable_info.size(); i++)
+	{
+		auto &vi = m.random_variable_info[i];
+		if (vi.numeric || vi.levels.empty() || grid->find_column(vi.name) >= 0) continue;
+		grid->add_text_column(vi.name, std::vector<String>((size_t) n_rows, vi.levels[0]));
 	}
 	// By-factors of s(x, by=f) smooths without a parametric term of their
 	// own (so not in variable_info): also at their reference (first) level.

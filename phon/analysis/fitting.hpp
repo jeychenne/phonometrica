@@ -117,6 +117,16 @@ GroupingInfo build_re_design_info(const DataTable &data, const RandomTerm &rt,
                                    const std::vector<intptr_t> &rows,
                                    const FactorCoding &coding);
 
+//! The name of a level of a nested grouping factor (g1:g2), from its value in each column: these joined by ':'. A value
+//! that contains ':' or starts with a double quote is written between double quotes (doubled inside it), so that two
+//! different combinations never have the same name: "a:b" and "c" give `"a:b":c`, "a" and "b:c" give `a:"b:c"`.
+String nested_level_name(const std::vector<String> &values);
+
+//! The values that make up a level of a grouping factor with `n` columns (the reverse of nested_level_name). A model
+//! fitted before the quotes were written has names in which the values are only joined: empty if such a name can be
+//! read in several ways.
+std::vector<String> split_nested_level(const String &name, size_t n);
+
 //! The coding of the factors of a fitted model, from the levels and contrasts
 //! stored with it (variable_info, random_variable_info). `fallback` is used
 //! for the variables that the model has no record of.

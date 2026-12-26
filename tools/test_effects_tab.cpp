@@ -15,8 +15,8 @@
  *                                                                                                                     *
  * Created: 26/12/2026                                                                                                 *
  *                                                                                                                     *
- * Purpose: test of the predictions drawn in the Effects tab against predict_at() (finding 09 of the external audit,  *
- * audit-ledger.md). Runs offscreen on data made here.                                                          *
+ * Purpose: test of the predictions drawn in the Effects tab against predict_at() (findings 05 and 09 of the external  *
+ * audit, audit-ledger.md). Runs offscreen on data made here.                                                          *
  *                                                                                                                     *
  *  - The range of a curve and the means of the other predictors are those of the rows of the fit: a row left out      *
  *    because its response is missing does not count.                                                                  *
@@ -141,6 +141,71 @@ int main(int argc, char **argv)
 		      "x: the curve covers the rows of the fit" + (rows.empty() ? "" : " (to " + rows.back()[0].toStdString() + ")"));
 		check(!rows.empty() && close(rows.front()[1].toDouble(), predicted(0, lo, mean_z, "u", "f", "none")),
 		      "x: z is held at its mean over the rows of the fit");
+	}
+
+	// ── 05 ───────────────────────────────────────────────────────────────────────────────────────────────────────────
+	{
+		ModelPlotSpec e;
+		e.term = "x";
+		e.re_form = "room:school";
+		auto rows = rows_of(1, e, "x per room:school");
+		check(rows.size() == groups.size() * 100, "x per room:school: a curve for each of the 8 groups");
+		const auto &names = analysis->model(1).random_effects[1].level_names;
+		std::map<std::string, double> first;
+		for (auto &row : rows) first.emplace(row[0].toStdString(), row[2].toDouble());
+		check(first.size() == groups.size() && names.size() == (intptr_t) groups.size(), "x per room:school: 8 different names");
+		for (auto &g : groups)
+		{
+			const auto name = stats::nested_level_name({String(g.second), String(g.first)});
+			auto it = first.find(std::string(name.data(), (size_t) name.size()));
+			check(it != first.end() && close(it->second, predicted(1, lo, mean_z, g.first, g.second, "room:school")),
+			      std::string("x per room:school: the curve of ") + name.data());
+		}
+	}
+	{
+		ModelPlotSpec e;
+		e.term = "z";
+		e.re_form = "school";
+		auto rows = rows_of(2, e, "z per school, random slopes of x");
+		check(!rows.empty() && close(rows.front()[2].toDouble(),
+		                            predicted(2, mean_x, rows.front()[1].toDouble(), rows.front()[0].toUtf8().constData(), "f", "school")),
+		      "z per school: x is held at its mean");
+	}
+	{
+		ModelPlotSpec e;
+		e.term = "room";
+		e.re_form = "school:room";
+		QString error = view.setModelPlotSpec(3, e);
+		check(error.contains(QStringLiteral("differ by their value of room")), "room per school:room: a message says why there is no curve ("
+		      + error.toStdString() + ")");
+		e.term = "z";
+		auto rows = rows_of(3, e, "z per school:room, room in the fixed part");
+		bool same = !rows.empty();
+		for (auto &row : rows)
+		{
+			auto v = stats::split_nested_level(String(row[0].toUtf8().constData()), 2);
+			same = same && v.size() == 2 && close(row[2].toDouble(), predicted(3, 0, row[1].toDouble(), v[0].data(), v[1].data(), "school:room"));
+		}
+		check(same, "z per school:room: each curve is that of the room of its group");
+	}
+
+	// ── The names of nested levels ───────────────────────────────────────────────────────────────────────────────────
+	{
+		const std::vector<std::vector<String>> tuples = {
+			{"a", "b"}, {"a:b", "c"}, {"a", "b:c"}, {"\"a", "b\":c"}, {"\"a:b\"", "c"}, {"5\"", "x"}, {"", "a"}, {":", ":"}, {"\"", "\"\""}, {"é:", "ü"}
+		};
+		std::map<std::string, int> seen;
+		bool back = true;
+		for (auto &t : tuples)
+		{
+			auto name = stats::nested_level_name(t);
+			seen[std::string(name.data(), (size_t) name.size())]++;
+			back = back && stats::split_nested_level(name, 2) == t;
+		}
+		check(seen.size() == tuples.size() && back, "names of nested levels: distinct, and read back");
+		check(stats::nested_level_name({"a", "b"}) == "a:b" && stats::nested_level_name({"5\"", "x"}) == "5\":x", "no quotes without a colon");
+		check(stats::split_nested_level("a:b:c", 2).empty() && stats::split_nested_level("a:b", 1) == std::vector<String>{"a:b"},
+		      "a former name that can be read in two ways is not split");
 	}
 
 	std::printf("\n%d failure(s)\n", g_failures);

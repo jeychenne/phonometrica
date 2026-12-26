@@ -1162,19 +1162,22 @@ static GroupingInfo build_grouping(const DataTable &data, const RandomTerm &rt,
 			seen[key] = true;
 		}
 
-		// Levels: emit in sorted-key order, with display strings using ':' as join.
+		// Levels: emit in sorted-key order.
 		Array<String> levels;
 		std::map<std::string, intptr_t> level_map;
 		intptr_t idx = 0;
 		for (auto &kv : seen)
 		{
-			// Reconstruct display string from NUL-separated key.
-			std::string disp;
-			disp.reserve(kv.first.size());
-			for (size_t i = 0; i < kv.first.size(); i++) {
-				disp.push_back(kv.first[i] == '\0' ? ':' : kv.first[i]);
+			// Reconstruct the name of the level from the NUL-separated key.
+			std::vector<String> values;
+			for (size_t from = 0; ; )
+			{
+				size_t to = kv.first.find('\0', from);
+				values.push_back(String(kv.first.substr(from, to == std::string::npos ? to : to - from)));
+				if (to == std::string::npos) break;
+				from = to + 1;
 			}
-			levels.append(String(disp));
+			levels.append(nested_level_name(values));
 			level_map[kv.first] = idx++;
 		}
 		gi.levels = std::move(levels);
@@ -1321,6 +1324,72 @@ static GroupingInfo build_grouping(const DataTable &data, const RandomTerm &rt,
 // =====================================================================
 // Public reconstruction helper
 // =====================================================================
+
+String nested_level_name(const std::vector<String> &values)
+{
+	std::string name;
+	for (size_t k = 0; k < values.size(); k++)
+	{
+		if (k > 0) name.push_back(':');
+		const std::string v(values[k].data(), (size_t) values[k].size());
+		if (values.size() == 1 || (v.find(':') == std::string::npos && (v.empty() || v[0] != '"')))
+		{
+			name += v;
+			continue;
+		}
+		name.push_back('"');
+		for (char c : v)
+		{
+			if (c == '"') name.push_back('"');
+			name.push_back(c);
+		}
+		name.push_back('"');
+	}
+	return String(name);
+}
+
+
+std::vector<String> split_nested_level(const String &name, size_t n)
+{
+	if (n == 1) return {name};
+	const std::string s(name.data(), (size_t) name.size());
+	std::vector<String> values;
+	for (size_t i = 0; ; i++)   // i: start of a value
+	{
+		std::string v;
+		if (i < s.size() && s[i] == '"')
+		{
+			bool closed = false;
+			for (i++; i < s.size() && !closed; i++)
+			{
+				if (s[i] != '"') v.push_back(s[i]);
+				else if (i + 1 < s.size() && s[i + 1] == '"') { v.push_back('"'); i++; }
+				else closed = true;
+			}
+			if (!closed || (i < s.size() && s[i] != ':')) { values.clear(); break; }
+		}
+		else
+		{
+			while (i < s.size() && s[i] != ':') v.push_back(s[i++]);
+		}
+		values.push_back(String(v));
+		if (i >= s.size()) break;
+	}
+	if (values.size() == n) return values;
+
+	// Values joined without quotes: they are known if there are n of them.
+	values.clear();
+	size_t from = 0;
+	for (size_t i = 0; i <= s.size(); i++)
+		if (i == s.size() || s[i] == ':')
+		{
+			values.push_back(String(s.substr(from, i - from)));
+			from = i + 1;
+		}
+	if (values.size() != n) values.clear();
+	return values;
+}
+
 
 GroupingInfo build_re_design_info(const DataTable &data, const RandomTerm &rt,
                                    const std::vector<intptr_t> &rows,

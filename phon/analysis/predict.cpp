@@ -35,6 +35,7 @@
 #include <boost/math/distributions/students_t.hpp>
 
 #include <phon/analysis/predict.hpp>
+#include <phon/analysis/fitting.hpp>
 #include <phon/analysis/formula.hpp>
 #include <phon/analysis/family.hpp>
 #include <phon/analysis/smooth.hpp>
@@ -745,7 +746,14 @@ static bool resolve_re_groups(const Model &model, const PredictOptions &opts,
 
 		// level name → 0-based row
 		for (intptr_t l = 0; l < re.level_names.size(); l++) {
-			spec.level_idx[re.level_names[l]] = l;
+			if (!spec.level_idx.emplace(re.level_names[l], l).second && col_idx)
+			{
+				// A model saved before the level names of nested groups were made unique (nested_level_name).
+				error_message = String::format("several levels of '%s' have the name '%s': refit the model.",
+				                               std::string(re.group_name.data(), (size_t) re.group_name.size()).c_str(),
+				                               std::string(re.level_names[l].data(), (size_t) re.level_names[l].size()).c_str());
+				return false;
+			}
 		}
 
 		if (col_idx)
@@ -829,16 +837,21 @@ static bool resolve_re_groups(const Model &model, const PredictOptions &opts,
 static bool re_row(const DataTable &newdata, intptr_t row, const REGroupSpec &spec, intptr_t &level,
                    std::vector<DesignLayout::Value> &values, std::vector<double> &z)
 {
-	String key;
-	for (size_t k = 0; k < spec.group_cols.size(); k++)
+	std::vector<String> cells;
+	for (intptr_t col : spec.group_cols)
 	{
-		String cell = newdata.get_cell(row, spec.group_cols[k]);
-		if (cell.empty()) return false;
-		if (k > 0) key.append(":");
-		key.append(cell);
+		cells.push_back(newdata.get_cell(row, col));
+		if (cells.back().empty()) return false;
 	}
-	auto it = spec.level_idx.find(key);
-	if (it == spec.level_idx.end()) return false;
+	auto it = spec.level_idx.find(nested_level_name(cells));
+	if (it == spec.level_idx.end())
+	{
+		// A nested group of a model saved before its level names were quoted (nested_level_name).
+		String key = cells[0];
+		for (size_t k = 1; k < cells.size(); k++) { key.append(":"); key.append(cells[k]); }
+		it = spec.level_idx.find(key);
+		if (it == spec.level_idx.end()) return false;
+	}
 	level = it->second;
 	values.resize((size_t) spec.layout->nvars());
 	String row_error;

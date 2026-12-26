@@ -161,3 +161,26 @@ for covariate in ["z", "z_large", "z_small"] do
 end
 
 end_section()
+
+# ── 05: levels of nested groups that contain a colon ──────────────────
+# "a:b" and "c", "a" and "b:c": two groups that had the same name, a:b:c. The
+# predictions of both were those of one of them. The tolerance is that of the
+# search of the REML criterion.
+start_section("EXTERNAL AUDIT 05: NESTED GROUPS WITH THE SAME NAME")
+
+var nested = load(resolve_data_path("external_audit/nested_names.tsv"))
+var new_rows = load(resolve_data_path("external_audit/nested_new.tsv"))
+var m5 = fit("y ~ x + (1 | school:class)", nested)
+var p5 = get_column(predict(m5, new_rows, {"re_form": "all"}), "Fit")
+for i = 1 to 8 do
+    var g = REF["nested"][i]
+    check(g["school"] & " / " & g["class"], p5[i], g["fit"], 0.0, 0.00005)
+end
+expect_true("an unseen combination has no prediction", is_nan(p5[9]))
+var training = m5.fitted
+var as_new = get_column(predict(m5, nested, {"re_form": "all"}), "Fit")
+for i in [1, 9, 17, 64] do
+    check("row " & to_string(i) & ": same prediction as new data", as_new[i], training[i], 0.0, 0.0000000001)
+end
+
+end_section()
