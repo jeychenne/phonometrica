@@ -2614,7 +2614,7 @@ void ConcordanceView::onAddMetricColumn()
 				std::string key;
 				for (int gc : group_cols) {
 					auto cell = m_conc->get_cell(i, gc);
-					if (!key.empty()) key += '|';
+					if (gc != group_cols.first()) key += '\x1f';   // no cell contains it: "a|b" and "c", "a" and "b|c" are different groups
 					key.append(cell.data(), cell.size());
 				}
 				groups[i] = std::move(key);

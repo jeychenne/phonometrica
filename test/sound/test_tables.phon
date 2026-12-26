@@ -132,6 +132,10 @@ for i = 1 to 4 do
 end
 add_metric_column(few, ["F1", "F1b"], "mahalanobis", "d2", groups = "speaker")
 assert(is_nan(get_column(few, "d2")[3]), "T8b: no Mahalanobis distance between a column and the same column + 0.3")
+# Groups given by two columns: "a|b" and "c" are not "a" and "b|c".
+var bars = create_dataset(["x", "g1", "g2"], [[1, 2, 3, 10, 20, 30], ["a|b", "a|b", "a|b", "a", "a", "a"], ["c", "c", "c", "b|c", "b|c", "b|c"]])
+add_metric_column(bars, "x", "zscore", "z", groups = ["g1", "g2"])
+assert(abs(get_column(bars, "z")[1] + 1) < 1e-9 and abs(get_column(bars, "z")[4] + 1) < 1e-9, "T8b: two groups, got " & get_column(bars, "z"))
 
 # T9: vowel normalisation. Lobanov is the z-score within each speaker.
 var names = normalize_vowels(v, "lobanov", ["F1", "F2"], speaker = "speaker")

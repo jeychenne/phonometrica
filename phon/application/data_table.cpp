@@ -2977,7 +2977,7 @@ void DataTable::initialize(Runtime &rt)
 			for (auto j : cols)
 			{
 				auto cell = table.get_cell(i, j);
-				if (!key.empty()) key += '|';
+				if (j != cols.front()) key += '\x1f';   // no cell contains it: "a|b" and "c", "a" and "b|c" are different groups
 				key.append(cell.data(), cell.size());
 			}
 			labels[size_t(i)] = std::move(key);

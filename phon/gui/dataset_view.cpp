@@ -965,7 +965,7 @@ void DatasetView::onAddMetricColumn()
 				std::string key;
 				for (int gc : group_cols) {
 					auto text_span = m_ds->text_column(gc);
-					if (!key.empty()) key += '|';
+					if (gc != group_cols.first()) key += '\x1f';   // no cell contains it: "a|b" and "c", "a" and "b|c" are different groups
 					key.append(text_span[i].data(), text_span[i].size());
 				}
 				groups[i] = std::move(key);
