@@ -96,6 +96,7 @@
 #include <phon/gui/main_window.hpp>
 #include <phon/analysis/model_comparison.hpp>
 #include <phon/analysis/predict.hpp>
+#include <phon/analysis/residual_acf.hpp>
 #include <phon/analysis/formula.hpp>
 #include <phon/analysis/emmeans.hpp>
 #include <phon/application/dataset.hpp>
@@ -4906,53 +4907,49 @@ void AnalysisView::plotResidualsVsFitted(const stats::Model &m)
 	m_plot->clearFixedYTicks();
 }
 
-// Autocorrelation function of the residuals in fitting order, with the
-// definition and defaults of R's stats::acf() (R Core Team, GPL-2 or later;
-// the formula is reimplemented, no R code is used): lags 0 … 10 log10(n),
-// and the ±1.96/√n white-noise bounds of plot.acf(). For a
-// model with AR(1) residuals, the normalized residuals (mgcv's std.rsd, as
-// AR.resid computes them; itsadug's resid_gam differs by a factor √(1 − ρ²)
-// and drops the first observation of each series) are used: if ρ is right
-// they show no autocorrelation.
+// Autocorrelation function of the residuals in fitting order (stats::residual_acf). It is calculated within the
+// series when they are known: those of the AR(1) model, or the matches of a concordance in long layout. Without them,
+// all the rows form one series, as in R's acf(). For a model with AR(1) residuals, the normalized residuals (mgcv's
+// std.rsd, as AR.resid computes them; itsadug's resid_gam differs by a factor √(1 − ρ²) and drops the first
+// observation of each series) are used: if ρ is right they show no autocorrelation.
 // Without AR(1), a large lag-1 value suggests refitting with AR(1)
 // residuals, with that value as a first guess for ρ.
 void AnalysisView::plotResidualACF(const stats::Model &m)
 {
-	const Array<double> &r = (m.has_ar() && m.ar_residuals.size() == m.nobs) ? m.ar_residuals : m.residuals;
-	intptr_t n = r.size();
-	if (n < 3) {
+	std::vector<intptr_t> starts;
+	if (m.has_ar())
+		starts = m.ar_starts;
+	else if (m.has_source_rows() && m_analysis->has_source())
+	{
+		const DataTable *data = m_analysis->data();
+		auto series = [&](intptr_t i) {
+			const intptr_t row = m.source_rows[(size_t) i];
+			return row >= 0 && row < data->row_count() ? data->row_series(row) : -1;
+		};
+		for (intptr_t i = 1; i < (intptr_t) m.source_rows.size(); i++)
+			if (series(i) != series(i - 1)) starts.push_back(i);
+	}
+	const stats::ResidualAcf acf = stats::residual_acf(m.has_ar() && m.ar_residuals.size() == m.nobs ? m.ar_residuals : m.residuals, starts);
+	if (acf.value.empty()) {
 		m_plot->clear();
 		return;
 	}
-	double mean = 0;
-	for (intptr_t i = 0; i < n; i++) mean += r[i];
-	mean /= n;
-	double c0 = 0;
-	for (intptr_t i = 0; i < n; i++) c0 += (r[i] - mean) * (r[i] - mean);
-	if (!(c0 > 0)) {
-		m_plot->clear();
-		return;
-	}
-	intptr_t max_lag = std::min<intptr_t>(n - 1, (intptr_t) std::floor(10.0 * std::log10((double) n)));
 
 	// Stems drawn as one path: up and down at each lag, along y = 0 between lags.
-	PlotWidget::LineCurve stems;
+	PlotWidget::LineCurve stems, upper, lower;
 	stems.name = m.has_ar() ? tr("ACF (normalized residuals)") : tr("ACF (residuals)");
-	for (intptr_t k = 0; k <= max_lag; k++)
-	{
-		double ck = 0;
-		for (intptr_t i = 0; i + k < n; i++) ck += (r[i] - mean) * (r[i + k] - mean);
-		double acf = ck / c0;
-		stems.x.insert(stems.x.end(), { (double) k, (double) k, (double) k });
-		stems.y.insert(stems.y.end(), { 0.0, acf, 0.0 });
-	}
-	double bound = 1.96 / std::sqrt((double) n);
-	stems.fill = false;
-	PlotWidget::LineCurve upper, lower;
 	upper.name = tr("95% bounds (white noise)");
-	upper.x = lower.x = { 0.0, (double) max_lag };
-	upper.y = { bound, bound };
-	lower.y = { -bound, -bound };
+	for (size_t k = 0; k < acf.value.size(); k++)
+	{
+		const double lag = (double) k;
+		stems.x.insert(stems.x.end(), { lag, lag, lag });
+		stems.y.insert(stems.y.end(), { 0.0, acf.value[k], 0.0 });
+		upper.x.push_back(lag);
+		upper.y.push_back(acf.bound[k]);
+		lower.x.push_back(lag);
+		lower.y.push_back(-acf.bound[k]);
+	}
+	stems.fill = false;
 	for (auto *c : { &upper, &lower })
 	{
 		c->fill = false;
@@ -4963,6 +4960,7 @@ void AnalysisView::plotResidualACF(const stats::Model &m)
 	QString title = m.has_ar()
 		? tr("ACF of normalized residuals (AR(1), rho = %1)").arg(m.ar.rho, 0, 'f', 3)
 		: tr("ACF of residuals");
+	if (acf.series > 1) title += tr(", within %1 series").arg(acf.series);
 	m_plot->setLinePlotData({ stems, upper, lower }, tr("Lag"), tr("ACF"), title);
 	m_plot->clearFixedYTicks();
 }

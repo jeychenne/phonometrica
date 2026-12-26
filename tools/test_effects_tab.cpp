@@ -16,12 +16,15 @@
  * Created: 26/12/2026                                                                                                 *
  *                                                                                                                     *
  * Purpose: test of the predictions drawn in the Effects tab against predict_at() (findings 05 and 09 of the external  *
- * audit, audit-ledger.md). Runs offscreen on data made here.                                                          *
+ * audit, audit-ledger.md), and of the autocorrelation plot of the Diagnostics tab (finding 11). Runs offscreen on     *
+ * data made here, except the autocorrelations. Argument: the folder test/data.                                        *
  *                                                                                                                     *
  *  - The range of a curve and the means of the other predictors are those of the rows of the fit: a row left out      *
  *    because its response is missing does not count.                                                                  *
  *  - One curve per level of a nested group g1:g2, also when a value contains a colon, of the group of a random slope  *
  *    that is not in the fixed part, and a message for a predictor that is one of the factors of the nested group.     *
+ *  - The autocorrelations are those of the pairs of rows of the same series, from R (gen_reference_external_audit.R), *
+ *    when the series are known: those of the AR(1) model, or of the table (one per match in a long concordance).      *
  *                                                                                                                     *
  ***********************************************************************************************************************/
 
@@ -29,6 +32,7 @@
 #include <clocale>
 #include <cmath>
 #include <cstdio>
+#include <fstream>
 #include <limits>
 #include <map>
 #include <string>
@@ -37,11 +41,13 @@
 #include <phon/runtime.hpp>
 #include <phon/analysis/fitting.hpp>
 #include <phon/analysis/predict.hpp>
+#include <phon/analysis/residual_acf.hpp>
 #include <phon/application/analysis.hpp>
 #include <phon/application/dataset.hpp>
 #include <phon/application/project.hpp>
 #include <phon/application/settings.hpp>
 #include <phon/gui/analysis_view.hpp>
+#include <phon/gui/plot_widget.hpp>
 
 using namespace phonometrica;
 
@@ -52,6 +58,28 @@ static void check(bool condition, const std::string &what)
 	std::printf("%-110s %s\n", what.c_str(), condition ? "ok" : "FAILED");
 	if (!condition) g_failures++;
 }
+
+// A table whose rows come in series, as a concordance in long layout, where each match is a series.
+class SeriesTable final : public DataTable
+{
+public:
+	SeriesTable(Handle<Dataset> data, std::vector<intptr_t> series) : DataTable(nullptr), m_data(std::move(data)), m_series(std::move(series)) { m_loaded = true; }
+	String class_name() const override { return "Dataset"; }
+	String get_header(intptr_t j) const override { return m_data->get_header(j); }
+	String get_cell(intptr_t i, intptr_t j) const override { return m_data->get_cell(i, j); }
+	double get_number(intptr_t i, intptr_t j) const override { return m_data->get_number(i, j); }
+	void set_cell(intptr_t, intptr_t, const String &) override {}
+	intptr_t row_count() const override { return m_data->row_count(); }
+	intptr_t column_count() const override { return m_data->column_count(); }
+	bool empty() const override { return m_data->empty(); }
+	intptr_t row_series(intptr_t i) const override { return m_series[(size_t) i]; }
+
+private:
+	void load() override {}
+	void write() override {}
+	Handle<Dataset> m_data;
+	std::vector<intptr_t> m_series;
+};
 
 static bool close(double a, double b) { return std::abs(a - b) <= 1e-7 * std::max(1.0, std::abs(b)); }
 
@@ -71,6 +99,7 @@ int main(int argc, char **argv)
 	Project::create(rt);
 	Project::initialize(rt);
 	Settings::initialize(&rt, String(argv[0]));
+	rt.add_class<SeriesTable>("SeriesTable", rt.get_class("DataTable"));
 
 	// 8 groups of 10 rows, then a row without a response, whose predictors are far from the others.
 	const std::vector<std::pair<const char *, const char *>> groups = {
@@ -206,6 +235,81 @@ int main(int argc, char **argv)
 		check(stats::nested_level_name({"a", "b"}) == "a:b" && stats::nested_level_name({"5\"", "x"}) == "5\":x", "no quotes without a colon");
 		check(stats::split_nested_level("a:b:c", 2).empty() && stats::split_nested_level("a:b", 1) == std::vector<String>{"a:b"},
 		      "a former name that can be read in two ways is not split");
+	}
+
+	// ── 11 ───────────────────────────────────────────────────────────────────────────────────────────────────────────
+	{
+		const std::string dir = std::string(argc > 1 ? argv[1] : "test/data") + "/external_audit/";
+		std::ifstream in(dir + "acf.tsv"), expected(dir + "acf_expected.tsv");
+		std::string id, last, line;
+		double value;
+		std::vector<double> r;
+		std::vector<intptr_t> starts;
+		std::getline(in, line);
+		while (in >> id >> value)
+		{
+			if (id != last) starts.push_back((intptr_t) r.size());
+			last = id;
+			r.push_back(value);
+		}
+		Array<double> residuals((intptr_t) r.size(), 0.0);
+		for (size_t i = 0; i < r.size(); i++) residuals[(intptr_t) i] = r[i];
+		auto within = stats::residual_acf(residuals, starts), joined = stats::residual_acf(residuals, {});
+		std::getline(expected, line);
+		double lag, pairs, w, j;
+		size_t k = 0;
+		bool same = !r.empty(), same_joined = !r.empty();
+		for (; expected >> lag >> pairs >> w >> j; k++)
+		{
+			same = same && k < within.value.size() && close(within.value[k], w) && close(within.bound[k], 1.96 / std::sqrt(pairs));
+			same_joined = same_joined && k < joined.value.size() && close(joined.value[k], j) && close(joined.bound[k], 1.96 / std::sqrt(double(r.size())));
+		}
+		check(same && k == 9 && within.value.size() == 9 && within.series == 30, "autocorrelation within series, as R; up to the last lag with 30 pairs");
+		check(same_joined && joined.series == 1, "autocorrelation of one series, as acf() in R");
+	}
+	{
+		// 30 trajectories of 12 rows: a sine wave and a smooth disturbance of each trajectory.
+		std::vector<double> t, f, first;
+		std::vector<intptr_t> match, starts;
+		for (int i = 0; i < 30; i++)
+			for (int k = 0; k < 12; k++)
+			{
+				if (k == 0) starts.push_back((intptr_t) t.size());
+				t.push_back(k);
+				f.push_back(std::sin(k / 3.0) + std::cos(0.4 * k + 7.1 * i) + 0.3 * std::sin(12.9 * double(i * 12 + k)));
+				first.push_back(k == 0);
+				match.push_back(i);
+			}
+		auto table = Dataset::create_empty((intptr_t) t.size());
+		table->add_numeric_column("t", t);
+		table->add_numeric_column("f", f);
+		table->add_numeric_column("first", first);
+		table->mark_loaded();
+		auto drawn = [&](Handle<DataTable> source, const stats::FitOptions *options, const std::vector<intptr_t> &series, const char *what) {
+			auto a = Handle<Analysis>::make(nullptr, source);
+			a->fit("f ~ s(t, k=6)", "gaussian", nullptr, nullptr, 0, options);
+			AnalysisView v(a);
+			ModelPlotSpec spec;
+			spec.kind = ModelPlotSpec::Kind::ACF;
+			QString error = v.setModelPlotSpec(0, spec);
+			auto &m = a->model(0);
+			auto acf = stats::residual_acf(m.has_ar() ? m.ar_residuals : m.residuals, series);
+			bool same = false;
+			for (auto *plot : v.findChildren<PlotWidget *>())
+			{
+				if (plot->lineCurves().size() != 3 || plot->lineCurves()[0].y.size() != 3 * acf.value.size()) continue;
+				same = true;
+				for (size_t k = 0; k < acf.value.size(); k++)
+					same = same && close(plot->lineCurves()[0].y[3 * k + 1], acf.value[k]) && close(plot->lineCurves()[1].y[k], acf.bound[k]);
+			}
+			check(error.isEmpty() && same, std::string("ACF plot, ") + what + " (lag 1: " + std::to_string(acf.value.size() > 1 ? acf.value[1] : 0.0) + ")");
+		};
+		stats::FitOptions ar;
+		ar.ar.rho = 0.5;
+		ar.ar.start = "first";
+		drawn(Handle<DataTable>(table.get()), nullptr, {}, "a table without series: all the rows, as in R");
+		drawn(Handle<DataTable>(table.get()), &ar, starts, "AR(1) model: within its series");
+		drawn(Handle<DataTable>(Handle<SeriesTable>::make(table, match).get()), nullptr, starts, "long concordance without AR(1): within the matches");
 	}
 
 	std::printf("\n%d failure(s)\n", g_failures);

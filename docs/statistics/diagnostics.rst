@@ -111,7 +111,10 @@ Residual ACF
 ~~~~~~~~~~~~
 
 This plot is available for frequentist :ref:`GAMs <stat-generalized-additive-models>`. It represents the autocorrelation
-function of the residuals, i.e. the correlation between residuals that are 1, 2, 3... rows apart (the *lag*). Successive
+function of the residuals, i.e. the correlation between residuals that are 1, 2, 3... rows apart (the *lag*). If the series are known,
+only the pairs of residuals that belong to the same series are used: this is the case for a model with AR(1) residuals, and for a concordance in long layout,
+in which each match is a series. In any other table, the last rows of a series are also compared with the first rows of the next one, as in
+the function ``acf()`` of R, and the correlation at lag 1 is then slightly underestimated (e.g. 0.54 instead of 0.60 with series of 10 rows). Successive
 measurements of a formant or of f0 are usually correlated, and if a GAM ignores this correlation, its *p*-values are too
 small. If the first bars exceed the dashed lines, :ref:`AR(1) residuals <ar1-residuals>` should be added to the model. The
 plot then displays the correlation that remains after this correction.

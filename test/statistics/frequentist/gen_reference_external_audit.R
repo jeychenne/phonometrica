@@ -143,4 +143,17 @@ g2 <- gam(y ~ s(x, bs = "cr", k = 8) + offset(off), data = r, method = "REML")
 stopifnot(abs(sum(g1$edf) - sum(g2$edf)) < 1e-4, summary(g2)$r.sq > 0.9)
 out$r2_gam <- list(r2 = 1 - sum(residuals(g1)^2) / sum((r$diff - mean(r$diff))^2), adj_r2 = summary(g1)$r.sq)
 
+# ── 11 ────────────────────────────────────────────────────────────────
+# Autocorrelation of residuals within series of 3 to 12 rows, from the list of
+# the pairs of each lag (tools/test_effects_tab.cpp). `joined` is acf() on all rows.
+set.seed(11)
+a <- do.call(rbind, lapply(1:30, function(s) { L <- 3 + s %% 10
+    data.frame(id = sprintf("t%02d", s), r = round(0.3 + as.numeric(arima.sim(list(ar = 0.6), L)), 4)) }))
+a$pos <- seq_len(nrow(a))
+dev <- a$r - mean(a$r)
+within <- t(sapply(0:8, function(k) { i <- which(a$pos + k <= nrow(a)); i <- i[a$id[i] == a$id[i + k]]
+    c(pairs = length(i), within = mean(dev[i] * dev[i + k]) / mean(dev^2)) }))
+write_tsv(a[c("id", "r")], "acf.tsv")
+write_tsv(data.frame(lag = 0:8, within, joined = acf(a$r, plot = FALSE, lag.max = 8)$acf[, 1, 1]), "acf_expected.tsv")
+
 write_json(out, file.path(self_dir, "reference_external_audit.json"), auto_unbox = TRUE, digits = NA, pretty = TRUE)

@@ -417,7 +417,7 @@ log-density of the negative binomial is adapted from R's ``dnbinom_mu`` and ``db
 the binomial test of the outlier count, kept for comparison with DHARMa, is adapted from R's ``binom.test`` (GPL-2 or
 GPL-3). The GLM fit uses R's conventions (the starting values of ``binomial()`` and ``poisson()``, the convergence rule
 of ``glm.fit``, the perfect-fit rule of ``summary.lm``) on Phonometrica's own algorithms (McCullagh & Nelder 1989), and
-the Residual ACF diagnostic plot uses the definition and defaults of R's ``acf()``. The saddle-point method is that of
+the Residual ACF diagnostic plot uses the definition and defaults of R's ``acf()`` for a single series. The saddle-point method is that of
 Loader (2000); please cite it if you report how the negative binomial log-likelihood is computed:
 
 - Loader, C. (2000). Fast and accurate computation of binomial probabilities. Technical report, Bell Laboratories.

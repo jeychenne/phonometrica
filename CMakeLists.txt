@@ -1332,7 +1332,7 @@ if(WITH_APPLICATION)
     if(WITH_GUI)
         add_executable(test_effects_tab tools/test_effects_tab.cpp)
         target_link_libraries(test_effects_tab PRIVATE phon-gui phon-app phon_engine Qt6::Widgets)
-        add_test(NAME effects_tab COMMAND test_effects_tab)
+        add_test(NAME effects_tab COMMAND test_effects_tab ${CMAKE_CURRENT_SOURCE_DIR}/test/data)
         set_tests_properties(effects_tab PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 300)
     endif()
 
