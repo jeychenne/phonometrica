@@ -10,7 +10,7 @@ which contains the models and can be reopened from the project.
 .. screenshot:: analysis
    :alt: The formula at the top, the columns and the models on the left, the summary of a model on the right
 
-   A mixed model of vowel height.
+   A (simplistic) mixed model of vowel height.
 
 .. _stat-toolbar:
 
