@@ -12,6 +12,8 @@ Release notes
 
 - **Scripting.** In regular expressions, accented letters and IPA symbols are now recognized as letters. ``remove_path()`` no longer deletes a folder that is not empty, unless you ask for it with ``recursive = true``. The conversion from ERB to hertz has been corrected.
 
+- **Statistics.** Several corrections, notably for model comparison, the R² of models with an offset, and AR(1) models with missing values. The AIC and BIC of GAMs now match those of mgcv, and Bayesian means on the response scale are now posterior means.
+
 - **Manual.** The manual has been revised, with new pictures.
 
 1.0.0 (25/12/2026)
