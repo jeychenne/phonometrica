@@ -1,0 +1,63 @@
+# =====================================================================
+# test_external_audit.phon — regression tests for the findings of the
+# external audit of the statistical code of 2026-12-26 that concern
+# frequentist fits (see audit-ledger.md at the root of the repository).
+# =====================================================================
+
+import stat_assert
+
+function is_nan(x)
+    return x != x
+end
+
+function expect_true(label as String, ok as Boolean)
+    if ok then
+        record_pass()
+    else
+        record_fail(label)
+    end
+end
+
+var d = load(resolve_data_path("model_comparison/nesting.tsv"))
+
+# The status of a comparison, and its test.
+function comparison(m1, m2)
+    var t = compare_table(m1, m2)
+    return {"status": get_column(t, "Status")[2], "chisq": get_column(t, "Chisq")[2], "p": get_column(t, "p")[2], "warning": get_column(t, "Warning")[1]}
+end
+
+# ── 06: AR(1) residuals in series sorted differently ──────────────────
+# The covariance of the residuals depends on the observations that follow each
+# other: with another order, the models are not nested, and the "test" of a
+# predictor without effect rejects in every simulated data set.
+start_section("EXTERNAL AUDIT 06: ORDER OF THE AR(1) SERIES")
+
+add_column(d, get_column(d, "t") * (-1), "reversed")
+function gam_ar(formula as String, series as String, time as String)
+    return fit(formula, d, "gaussian", {"fit_method": "ML", "rho": 0.4, "series": series, "time": time})
+end
+var small = gam_ar("y ~ s(x)", "g", "t")
+var large = gam_ar("y ~ s(x) + w", "g", "t")
+var same = comparison(small, large)
+expect_true("the same series: tested, got " & same["status"], same["status"] == "tested")
+expect_true("the same series: no warning, got " & same["warning"], same["warning"] == "none")
+check("the same series: the statistic is that of the scores", same["chisq"], 2 * (small.smoothing_score - large.smoothing_score), 0.0, 0.00000001)
+
+# A series read backwards has the same covariance.
+var backwards = comparison(gam_ar("y ~ s(x)", "g", "reversed"), large)
+expect_true("a series read backwards: tested, got " & backwards["status"], backwards["status"] == "tested")
+check("a series read backwards: the same statistic", backwards["chisq"], same["chisq"], 0.0, 0.0001)
+
+function check_not_tested(tag as String, m1, m2)
+    for pair in [[m1, m2], [m2, m1]] do
+        var c = comparison(pair[1], pair[2])
+        expect_true(tag & ": status, got " & c["status"], c["status"] == "different AR(1) series")
+        expect_true(tag & ": no statistic and no p-value", is_nan(c["chisq"]) and is_nan(c["p"]))
+        expect_true(tag & ": the warning says why", contains(c["warning"], "series sorted differently"))
+    end
+end
+check_not_tested("sorted by another column", gam_ar("y ~ s(x)", "g", "z"), large)
+check_not_tested("other series", gam_ar("y ~ s(x)", "a", "t"), large)
+check_not_tested("a single series in the order of the table", fit("y ~ s(x)", d, "gaussian", {"fit_method": "ML", "rho": 0.4}), large)
+
+end_section()

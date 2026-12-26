@@ -250,6 +250,9 @@ import test_sum_contrasts
 # lmerTest for the degrees of freedom of mixed models.
 import test_joint_tests
 
+# Regression tests for the findings of the external audit of 2026-12-26 (audit-ledger.md).
+import test_external_audit
+
 # Real-corpus Student-t (monophtongues.csv). Last because it is the
 # slowest of the frequentist families: five models, two of them with
 # random slopes, each with a multistart over nu.

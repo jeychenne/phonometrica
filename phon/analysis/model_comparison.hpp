@@ -54,7 +54,8 @@ enum class LrtStatus
 	// Tests of ML scores (models with smooth terms; fix batch 28):
 	EqualDf,             // as many degrees of freedom: the lower score is preferred, no test (as itsadug's compareML)
 	WorseScore,          // the larger model has the worse (higher) ML score: the simpler one is preferred, no test
-	DifferentRho         // AR(1) residuals with different coefficients ρ
+	DifferentRho,        // AR(1) residuals with different coefficients ρ
+	DifferentSeries      // AR(1) residuals with the same ρ, but other observations follow each other
 };
 
 // A few words for a table or a label, e.g. "not nested"; empty for Tested.
@@ -157,7 +158,8 @@ struct AnovaResult
 //     so. No test, as compareML, when the counts are equal (EqualDf) or the
 //     larger model has the worse score (WorseScore); unlike compareML, none
 //     either for models that are not nested (when their design matrices show
-//     it) or whose AR(1) coefficients differ (DifferentRho);
+//     it) or whose AR(1) coefficients or series differ (DifferentRho,
+//     DifferentSeries);
 //   - they have different families or offsets;
 //   - they are not nested: the fixed part of the simpler model is compared
 //     with that of the larger one through the column spaces of their design

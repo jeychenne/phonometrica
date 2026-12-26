@@ -1213,6 +1213,8 @@ std::vector<ReportBlockPtr> buildComparisonReport(const std::vector<const stats:
 					st.verdict = tr("The lower ML score is preferred");
 				else if (pair.status == stats::LrtStatus::DifferentRho)
 					st.verdict = tr("Fit both with the same rho");
+				else if (pair.status == stats::LrtStatus::DifferentSeries)
+					st.verdict = tr("Fit both with the same series");
 				else
 					st.verdict = pair.same_scale ? tr("Compare with AIC") : tr("Not comparable");
 			}

@@ -597,6 +597,34 @@ static double ar_rho(const Model &m)
 	return m.has_ar() ? m.ar.rho : 0.0;
 }
 
+// The pairs of observations that follow each other in an AR(1) series of a
+// model, each pair in either order (a series read backwards has the same
+// correlations), sorted. The observations are named by their rows in the table
+// (by_row), or by their positions in the fit.
+static std::vector<std::pair<intptr_t, intptr_t>> ar_neighbors(const Model &m, bool by_row)
+{
+	std::vector<char> start((size_t) m.nobs, 0);
+	for (auto i : m.ar_starts) if (i >= 0 && i < m.nobs) start[(size_t) i] = 1;
+	auto name = [&](intptr_t i) { return by_row ? m.source_rows[(size_t) i] : i; };
+	std::vector<std::pair<intptr_t, intptr_t>> out;
+	for (intptr_t i = 1; i < m.nobs; i++)
+		if (!start[(size_t) i]) out.push_back(std::minmax(name(i - 1), name(i)));
+	std::sort(out.begin(), out.end());
+	return out;
+}
+
+// Whether two models of the same observations with the same AR(1) coefficient
+// have the same covariance of the residuals. The correlation of two residuals
+// is rho^d, d their distance in their series: it is the same in the two models
+// when the same observations follow each other. Otherwise the models are not
+// nested, whatever their terms (external audit of 2026-12-26, finding 06).
+static bool same_ar_series(const Model &a, const Model &b)
+{
+	if (ar_rho(a) == 0.0 && ar_rho(b) == 0.0) return true;
+	const bool by_row = same_table(a, b);
+	return ar_neighbors(a, by_row) == ar_neighbors(b, by_row);
+}
+
 const char *lrt_status_text(LrtStatus status)
 {
 	switch (status)
@@ -612,6 +640,7 @@ const char *lrt_status_text(LrtStatus status)
 	case LrtStatus::EqualDf:           return "the same degrees of freedom";
 	case LrtStatus::WorseScore:        return "the larger model has the worse ML score";
 	case LrtStatus::DifferentRho:      return "different AR(1) coefficients";
+	case LrtStatus::DifferentSeries:   return "different AR(1) series";
 	case LrtStatus::Tested:            break;
 	}
 	return "";
@@ -842,7 +871,7 @@ AnovaResult anova_compare(const std::vector<const Model *> &models,
 
 	// The pairs each message is about.
 	PairList families, family_kinds, offsets, not_nested, maybe_not_nested, same_size, same_model, worse, smooths, two_scales;
-	PairList score_equal_df, score_worse, score_rho, score_unknown;
+	PairList score_equal_df, score_worse, score_rho, score_series, score_unknown;
 	bool score_tested = false;
 	bool smooths_with_aic = false;   // a pair with smooths whose AIC can be compared
 	bool variance_tested = false;
@@ -906,6 +935,11 @@ AnovaResult anova_compare(const std::vector<const Model *> &models,
 					{
 						score_rho.add(ls, ll);
 						return LrtStatus::DifferentRho;
+					}
+					if (!same_ar_series(ms, ml))
+					{
+						score_series.add(ls, ll);
+						return LrtStatus::DifferentSeries;
 					}
 					Formula fs, fl;
 					bool parsed = true;
@@ -1062,6 +1096,9 @@ AnovaResult anova_compare(const std::vector<const Model *> &models,
 			"smooth terms in the summaries."));
 	warn(score_rho, " have AR(1) residuals with different coefficients rho: their ML scores are given, but they are not "
 	                "nested and are not tested. Fit both with the same rho to compare them.");
+	warn(score_series, " have AR(1) residuals in different series, or in series sorted differently: their ML scores are given, "
+	                   "but they are not nested and are not tested. Fit both with the same series and time columns to compare "
+	                   "them.");
 	warn(score_unknown, ": the ML score or its degrees of freedom of a model are not known (a model saved by an earlier "
 	                    "version): fit it again to compare it.");
 	if (!score_equal_df.empty())
