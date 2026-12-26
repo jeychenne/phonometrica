@@ -200,3 +200,21 @@ expect_true("both bounds: outliers, " & to_string(r2["outliers"]), r2["outliers"
 expect_true("both bounds: uniform residuals, p = " & to_string(r2["ks_p"]), r2["ks_p"] > 0.05)
 
 end_section()
+
+# ── 13: scaled residuals whatever the unit of the response ────────────
+# The simulations had a residual SD of at least 1e-10: in a unit such that
+# the SD is smaller, all residuals were close to 0.5. The simulations use the
+# same random numbers for both models, hence the same residuals up to rounding.
+start_section("EXTERNAL AUDIT 13: SCALED RESIDUALS AND UNITS")
+
+add_column(d, get_column(d, "y") * 1e-12, "y_small")
+for family in ["gaussian", "student"] do
+    var unit = scaled_residuals(fit("y ~ x", d, family))
+    var small = scaled_residuals(fit("y_small ~ x", d, family))
+    check(family & ": p of the uniformity test", small["ks_p"], unit["ks_p"], 0.0, 0.002)
+    check_int(family & ": outliers", small["outliers"], unit["outliers"])
+    var largest = max(abs(small["residuals"] - unit["residuals"]))
+    expect_true(family & ": same residuals, largest difference " & to_string(largest), largest < 0.002)
+end
+
+end_section()

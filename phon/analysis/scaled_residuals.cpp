@@ -499,11 +499,11 @@ std::shared_ptr<const ScaledResidualInput> prepare_scaled_residuals(const Model 
 		if (!(scale * scale >= 1e-30 * (fm * fm + fv)) || !(scale > 0))
 			throw std::runtime_error(perfect_fit_message);
 	}
-	if (in->family == SimFamily::Gaussian)      in->disp0 = std::max(m.rse, 1e-10);
+	if (in->family == SimFamily::Gaussian)      in->disp0 = m.rse;   // positive (above), in the unit of the response
 	else if (in->family == SimFamily::NegBin)   in->disp0 = std::max(m.theta, 1e-10);
 	else if (in->family == SimFamily::Beta)     in->disp0 = std::max(m.phi, 1e-10);
 	else if (in->family == SimFamily::Student) {
-		in->disp0 = std::max(m.sigma, 1e-10);
+		in->disp0 = m.sigma;
 		in->disp1 = std::max(m.nu, 1.01);
 	}
 
