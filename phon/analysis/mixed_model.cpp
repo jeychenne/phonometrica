@@ -411,7 +411,7 @@ static void pack_chol_to_theta(const Eigen::MatrixXd &L,
 	for (intptr_t t = 0; t < q; t++) {
 		double row_norm_sq = 0.0;
 		for (intptr_t k = 0; k <= t; k++) row_norm_sq += L(t, k) * L(t, k);
-		double sigma_t = std::sqrt(std::max(row_norm_sq, 1e-20));
+		double sigma_t = std::sqrt(std::max(row_norm_sq, 1e-300));   // in the unit of the effect: no larger floor
 		theta_g[t] = std::log(sigma_t);
 	}
 
@@ -420,7 +420,7 @@ static void pack_chol_to_theta(const Eigen::MatrixXd &L,
 		// Recompute σ_i for this row, then walk the off-diagonals.
 		double row_norm_sq = 0.0;
 		for (intptr_t k = 0; k <= i; k++) row_norm_sq += L(i, k) * L(i, k);
-		double sigma_i = std::sqrt(std::max(row_norm_sq, 1e-20));
+		double sigma_i = std::sqrt(std::max(row_norm_sq, 1e-300));
 
 		double remaining = 1.0;  // = 1 − Σ_{k<j} L_R[i, k]²
 		for (intptr_t j = 0; j < i; j++) {
@@ -11968,14 +11968,14 @@ static void write_mixture_coefficients(Model &model, const HyperRuleOutput &rule
 	static const boost::math::normal_distribution<double> normal;
 	std::vector<double> sd_k((size_t) (m * p));
 	for (intptr_t k = 0; k < m; k++)
-		for (intptr_t j = 0; j < p; j++) sd_k[k * p + j] = std::sqrt(std::max(rule.res[k].vcov_beta(j, j), 1e-20));
+		for (intptr_t j = 0; j < p; j++) sd_k[k * p + j] = std::sqrt(std::max(rule.res[k].vcov_beta(j, j), 1e-300));
 	auto mix_cdf = [&](intptr_t j, double x) {
 		double cdf = 0;
 		for (intptr_t k = 0; k < m; k++) cdf += w[k] * boost::math::cdf(normal, (x - means[k][j]) / sd_k[k * p + j]);
 		return cdf;
 	};
 	auto mix_quantile = [&](intptr_t j, double q) {
-		const double sd_j = std::sqrt(std::max(mix_var(j, j), 1e-20));
+		const double sd_j = std::sqrt(std::max(mix_var(j, j), 1e-300));
 		double lo = mix_mean[j] - 10.0 * sd_j, hi = mix_mean[j] + 10.0 * sd_j;
 		for (int iter = 0; iter < 60; iter++)
 		{

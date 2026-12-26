@@ -737,12 +737,15 @@ inline FixedEffectPrior resolve_fixed_prior(const PriorSpec &priors, const Array
 // Σ log σ_t (τ → σ); K adds q Σ log σ_t (D from σ).
 
 // σ and L_R of a covariance matrix; ok is false when D is not positive
-// definite (L_R is then the identity, as in the engine's fallback).
+// definite (L_R is then the identity, as in the engine's fallback). The floor
+// on the variances only avoids log(0): D is in the units of the effects, and
+// an SD of 1e-10 is an ordinary value for the slope of a predictor in the
+// hundreds of millions, below which the prior must go on decreasing.
 inline void covariance_factors(const Eigen::MatrixXd &D, Eigen::VectorXd &sigma, Eigen::MatrixXd &L_R, bool &ok)
 {
 	const intptr_t q = D.rows();
 	sigma.resize(q);
-	for (intptr_t t = 0; t < q; t++) sigma[t] = std::sqrt(std::max(D(t, t), 1e-20));
+	for (intptr_t t = 0; t < q; t++) sigma[t] = std::sqrt(std::max(D(t, t), 1e-300));
 	L_R = Eigen::MatrixXd::Identity(q, q);
 	ok = true;
 	if (q < 2) return;

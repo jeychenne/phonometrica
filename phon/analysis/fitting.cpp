@@ -4689,7 +4689,7 @@ static void check_prior_scale_mismatch(Model &model,
 	if (count < 2) return;
 
 	double y_var = (sum2 - sum * sum / count) / (count - 1);
-	double y_sd = std::sqrt(std::max(y_var, 1e-10));
+	double y_sd = std::sqrt(std::max(y_var, 0.0));
 	if (!(y_sd > 0) || !std::isfinite(y_sd)) return;
 
 	// Threshold: σ > 1.5 × sd(y) is a strong signal of prior-driven distortion.

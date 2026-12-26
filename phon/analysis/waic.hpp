@@ -124,7 +124,7 @@ inline double pointwise_loglik_student(double y, double mu, double sigma, double
 inline double pointwise_loglik(double y, double mu, const Model &m)
 {
 	if (m.family == "gaussian")
-		return pointwise_loglik_gaussian(y, mu, std::max(m.rse, 1e-10));
+		return pointwise_loglik_gaussian(y, mu, std::max(m.rse, 1e-150));
 	if (m.family == "binomial")
 		return pointwise_loglik_binomial(y, mu);
 	if (m.family == "poisson")
@@ -134,7 +134,7 @@ inline double pointwise_loglik(double y, double mu, const Model &m)
 	if (m.family == "beta")
 		return pointwise_loglik_beta(y, mu, std::max(m.phi, 1e-10));
 	if (m.family == "student")
-		return pointwise_loglik_student(y, mu, std::max(m.sigma, 1e-10), std::max(m.nu, NU_MIN));
+		return pointwise_loglik_student(y, mu, std::max(m.sigma, 1e-150), std::max(m.nu, NU_MIN));
 	return 0.0;
 }
 
@@ -144,7 +144,7 @@ inline double pointwise_loglik(double y, double mu, const String &family,
                                const double *disp)
 {
 	if (family == "gaussian")
-		return pointwise_loglik_gaussian(y, mu, std::max(disp[0], 1e-10));
+		return pointwise_loglik_gaussian(y, mu, std::max(disp[0], 1e-150));
 	if (family == "binomial")
 		return pointwise_loglik_binomial(y, mu);
 	if (family == "poisson")
@@ -154,7 +154,7 @@ inline double pointwise_loglik(double y, double mu, const String &family,
 	if (family == "beta")
 		return pointwise_loglik_beta(y, mu, std::max(disp[0], 1e-10));
 	if (family == "student")
-		return pointwise_loglik_student(y, mu, std::max(disp[0], 1e-10), std::max(disp[1], NU_MIN));
+		return pointwise_loglik_student(y, mu, std::max(disp[0], 1e-150), std::max(disp[1], NU_MIN));
 	return 0.0;
 }
 

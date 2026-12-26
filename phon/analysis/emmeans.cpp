@@ -642,7 +642,7 @@ PosteriorDistribution posterior_distribution(const Model &model, const double *l
 		double a = 0.0;
 		for (intptr_t j = 0; j < dl; j++) a += l[j] * m[j];
 		r.comp_mean[(size_t) k] = a;
-		r.comp_sd[(size_t) k] = std::sqrt(std::max(vk[(size_t) k], 1e-20));
+		r.comp_sd[(size_t) k] = std::sqrt(std::max(vk[(size_t) k], 1e-300));
 		r.mix_mean += pf.weight[(size_t) k] * a;
 	}
 	if (pf.rescaled)
@@ -787,7 +787,7 @@ double PosteriorDistribution::mixture_cdf(double x) const
 
 double PosteriorDistribution::mixture_quantile(double q) const
 {
-	const double sd_b = std::sqrt(std::max(var, 1e-20));
+	const double sd_b = std::sqrt(std::max(var, 1e-300));
 	double lo = mean - 10.0 * sd_b, hi = mean + 10.0 * sd_b;
 	for (int it = 0; it < 60; it++)
 	{

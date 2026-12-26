@@ -121,3 +121,42 @@ text = emmeans_text(fit("y ~ a", nesting, "gaussian", Prior()), "a")
 expect_true("identity link: posterior means", contains(text, "Posterior means, posterior SDs and credible intervals."))
 
 end_section()
+
+# ── N2: posteriors whatever the unit ──────────────────────────────────
+# The SDs were bounded below by 1e-10. The prior of the SD of a random slope
+# did not decrease below this value: with a predictor in the hundreds of
+# millions, whose slopes are that small, the integration found mass there. The
+# intervals and probabilities of direction of a response in a small unit were
+# those of components with an SD of 1e-10. A change of unit changes nothing but
+# the unit, up to the tolerance of the search of the mode.
+start_section("EXTERNAL AUDIT N2: SMALL EFFECTS AND UNITS")
+
+function check_scaled(label as String, small, reference, unit as Number, i as Integer)
+    check(label & ": mean / SD", small.posterior_mean[i] / unit / reference.posterior_sd[i], reference.posterior_mean[i] / reference.posterior_sd[i], 0.0, 0.0005)
+    check(label & ": SD ratio", small.posterior_sd[i] / unit / reference.posterior_sd[i], 1.0, 0.0, 0.0005)
+    check(label & ": lower bound / SD", small.ci_lower[i] / unit / reference.posterior_sd[i], reference.ci_lower[i] / reference.posterior_sd[i], 0.0, 0.0005)
+    check(label & ": pd", small.pd[i], reference.pd[i], 0.0, 0.0005)
+end
+
+add_column(nesting, get_column(nesting, "z") * 1e8, "z_large")
+var in_unit = fit("cnt ~ z + (1 + z | g)", nesting, "poisson", Prior())
+var in_large = fit("cnt ~ z_large + (1 + z_large | g)", nesting, "poisson", Prior())
+check_scaled("slope of a predictor in the hundreds of millions", in_large, in_unit, 1e-8, 2)
+check("SD of the random slopes", in_large.hyper_posterior_mean[2] * 1e8, in_unit.hyper_posterior_mean[2], 0.0005, 0.0)
+check("log marginal likelihood", in_large.log_marginal, in_unit.log_marginal, 0.0, 0.0005)
+check("WAIC", in_large.waic, in_unit.waic, 0.0, 0.002)
+expect_true("no warning, got: " & in_large.warning, in_large.warning == in_unit.warning)
+
+add_column(nesting, get_column(nesting, "y") * 1e-12, "y_small")
+for random in ["", " + (1 | g)"] do
+    var m1 = fit("y ~ a + x" & random, nesting, "gaussian", Prior())
+    var m2 = fit("y_small ~ a + x" & random, nesting, "gaussian", Prior())
+    check_scaled("small response" & random & ": x", m2, m1, 1e-12, 4)
+    var e1 = emmeans(m1, "a")
+    var e2 = emmeans(m2, "a")
+    for bound in ["Lower", "Upper"] do
+        check("small response" & random & ": marginal mean, " & bound, get_column(e2, bound)[2] * 1e12 / get_column(e1, "SE")[2], get_column(e1, bound)[2] / get_column(e1, "SE")[2], 0.0, 0.0005)
+    end
+end
+
+end_section()
