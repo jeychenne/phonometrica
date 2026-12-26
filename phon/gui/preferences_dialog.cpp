@@ -429,7 +429,7 @@ QWidget *PreferencesDialog::createAppearancePage()
 	auto *scroll = makePage(page);
 
 	// ── Colours ───────────────────────────────────────────────────────────
-	auto *card = addSection(page, tr("Colours"));
+	auto *card = addSection(page, tr("Colors"));
 
 	m_theme_combo = new QComboBox;
 	m_theme_combo->addItem(tr("Follow system"), Theme::modeToString(ThemeMode::System));
@@ -439,28 +439,28 @@ QWidget *PreferencesDialog::createAppearancePage()
 	addField(card, tr("Theme"), m_theme_combo);
 
 	m_accent_combo = new QComboBox;
-	m_accent_combo->setToolTip(tr("Colour of selections, the play button and other highlights"));
+	m_accent_combo->setToolTip(tr("Color of selections, the play button and other highlights"));
 	fillAccentCombo(Theme::instance().accentSetting());
 	connect(m_accent_combo, &QComboBox::activated, this, [this](int index) {
 		if (m_accent_combo->itemData(index).toString() != QLatin1String("custom"))
 			return;
 		QColor initial(m_custom_accent.isEmpty() ? QStringLiteral("#F59E0B") : m_custom_accent);
-		QColor c = QColorDialog::getColor(initial, this, tr("Accent colour"));
+		QColor c = QColorDialog::getColor(initial, this, tr("Accent color"));
 		if (c.isValid())
 			m_custom_accent = c.name();
 		// Show the chosen colour as its own entry and select it.
 		fillAccentCombo(m_custom_accent.isEmpty() ? Theme::instance().accentSetting() : m_custom_accent);
 	});
-	addField(card, tr("Accent colour"), m_accent_combo, tr("Selections, the play button and other highlights."));
+	addField(card, tr("Accent color"), m_accent_combo, tr("Selections, the play button and other highlights."));
 
 	m_colormap_combo = new QComboBox;
 	m_colormap_combo->addItem(tr("Automatic (follows the theme)"), QStringLiteral("auto"));
 	m_colormap_combo->addItem(tr("Ice"), QStringLiteral("ice"));
-	m_colormap_combo->addItem(tr("Grey"), QStringLiteral("grey"));
+	m_colormap_combo->addItem(tr("Gray"), QStringLiteral("grey"));
 	m_colormap_combo->addItem(tr("Magma"), QStringLiteral("magma"));
 	int cm_index = m_colormap_combo->findData(Theme::instance().spectrogramColormapSetting());
 	m_colormap_combo->setCurrentIndex(cm_index < 0 ? 0 : cm_index);
-	addField(card, tr("Spectrogram colours"), m_colormap_combo);
+	addField(card, tr("Spectrogram colors"), m_colormap_combo);
 
 	// ── Code font ─────────────────────────────────────────────────────────
 	card = addSection(page, tr("Code font"));

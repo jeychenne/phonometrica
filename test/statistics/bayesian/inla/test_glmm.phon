@@ -1,15 +1,21 @@
 # =====================================================================
 # test_glmm.phon
 # =====================================================================
-# Validates Phonometrica's Bayesian mixed-effects engine against
-# reference_glmm.json (produced by R-INLA in gen_reference_glmm.R from
-# Chapter 5 of "Bayesian Regression Modeling with INLA").
-#
-# Four models exercising both Bayesian solver paths:
+# Validates Phonometrica's Bayesian mixed-effects engine on four models from
+# Chapter 5 of "Bayesian Regression Modeling with INLA":
 #   R1 — reeds:    nitrogen ~ 1 + (1|site)                    (gauss,  n=15,   3 sites)
-#   R2 — reading:  piat ~ agegrp + (1|id)                     (gauss,  n=233,  89 ids)
+#   R2 — reading:  piat ~ agegrp + (1|id)                     (gauss,  n=267,  89 ids)
 #   R4 — nitrofen: live ~ conc_scaled * brood + (1|id)        (pois,   n=150,  50 ids)
 #   R5 — ohio:     resp ~ age + smoke + (1|id)                (binom,  n=2148, 537 ids)
+#
+# Each model is compared with the best reference available:
+#   R1, R2 → exact posterior (gen_reference_glmm_exact.R,
+#            reference_glmm_exact.json). R-INLA is less accurate than the
+#            engine here: its bounds of the SDs are up to 0.58 (R1) and
+#            0.16 (R2) posterior SD off, the engine's 0.03 and 0.05.
+#   R4     → R-INLA (reference_glmm.json)
+#   R5     → Stan; the values are below. The Laplace approximation of R-INLA
+#            is poor for these data.
 #
 # Solver paths exercised:
 #   R1, R2 → inla_grid_integrate_gaussian
@@ -20,15 +26,8 @@
 # gen_reference_glmm.R header for the iid2d prior-parameterization
 # discussion.
 #
-# Tolerance philosophy:
-#   tol_inla — standard brinla bands for R2/R4/R5. RE SD posteriors
-#   are well-identified when there are dozens to hundreds of groups
-#   (89, 50, 537 respectively).
-#
-#   tol_r1 — reeds has only 3 sites. sd(Intercept|site) posterior is
-#   prior-dominated and grid-quadrature-sensitive; the engine-to-
-#   engine drift on this hyper is expected. β posteriors stay tight
-#   under matched priors so β tolerances are unchanged.
+# Tolerances: exact_tolerance(), inla_tolerance() and default_tolerance()
+# (Stan), in units of the posterior SD.
 # =====================================================================
 
 import stat_assert
@@ -39,42 +38,24 @@ var DATA_READING  = resolve_sibling("../../../data/reading_brinla.csv")
 var DATA_NITROFEN = resolve_sibling("../../../data/nitrofen_brinla.csv")
 var DATA_OHIO     = resolve_sibling("../../../data/ohio_brinla.csv")
 var REF           = resolve_sibling("reference_glmm.json")
+var REF_EXACT     = resolve_sibling("reference_glmm_exact.json")
 
 var refs_root = load_reference(REF)
 var refs = refs_root["models"]
+var refs_exact = load_reference(REF_EXACT)["models"]
 
-start_section("BAYESIAN GLMM (Ch5 INLA-reference)")
-
-# ── Standard tolerance ─────────────────────────────────────────────
-var tol_inla = wide_inla_tolerance()
-tol_inla["mean_rel"]       = 0.10
-tol_inla["sd_rel"]         = 0.15
-tol_inla["ci_rel"]         = 0.20
-tol_inla["hyper_mean_rel"] = 0.25
-tol_inla["hyper_sd_rel"]   = 0.30
-tol_inla["hyper_ci_rel"]   = 0.65
-tol_inla["waic_abs"]       = 5.0
-
-# ── R1 carve-out: 3 sites, prior-dominated RE SD posterior ────────
-var tol_r1 = wide_inla_tolerance()
-tol_r1["mean_rel"]       = 0.10
-tol_r1["sd_rel"]         = 0.15
-tol_r1["ci_rel"]         = 0.20
-tol_r1["hyper_mean_rel"] = 0.40
-tol_r1["hyper_sd_rel"]   = 0.50
-tol_r1["hyper_ci_rel"]   = 0.80
-tol_r1["waic_abs"]       = 5.0
+start_section("BAYESIAN GLMM (Ch5: exact, INLA and Stan references)")
 
 # ── R1, R2 Gaussian + RE int ──────────────────────────────────────
 var d_reeds = load(DATA_REEDS)
-bayes_fit_and_check("R1", "nitrogen ~ 1 + (1|site)", d_reeds, "gaussian", refs["R1"], tol_r1)
+bayes_fit_and_check("R1", "nitrogen ~ 1 + (1|site)", d_reeds, "gaussian", refs_exact["R1"], exact_tolerance())
 
 var d_reading = load(DATA_READING)
-bayes_fit_and_check("R2", "piat ~ agegrp + (1|id)", d_reading, "gaussian", refs["R2"], tol_inla)
+bayes_fit_and_check("R2", "piat ~ agegrp + (1|id)", d_reading, "gaussian", refs_exact["R2"], exact_tolerance())
 
 # ── R4 Poisson + RE int (interaction expansion exercised) ─────────
 var d_nitrofen = load(DATA_NITROFEN)
-bayes_fit_and_check("R4", "live ~ conc_scaled * brood + (1|id)", d_nitrofen, "poisson", refs["R4"], tol_inla)
+bayes_fit_and_check("R4", "live ~ conc_scaled * brood + (1|id)", d_nitrofen, "poisson", refs["R4"], inla_tolerance())
 
 # ── R5 Binomial + RE int (large data, PIRLS heavy) ────────────────
 # WAIC (fix batch 25, audit A6-F5): INLA's own WAIC for these data, 1466.8,
@@ -84,10 +65,13 @@ bayes_fit_and_check("R4", "live ~ conc_scaled * brood + (1|id)", d_nitrofen, "po
 # exact log density at the mode, by quadrature). Stan (brms 2.22, 4 chains
 # of 2500 draws, the engine's default priors as in _helpers.R) gives 1420.3,
 # Monte Carlo SE 1.4. The engine gave 1466.2 with its draws, 1427.9 without
-# them: the check is against Stan's value, within 10.
+# them: the check is against Stan's value, within 6 (four Monte Carlo SE).
+# p_WAIC is not compared: INLA's suffers from the same approximation, and
+# Stan's was not recorded.
 var d_ohio = load(DATA_OHIO)
 var ref_r5 = refs["R5"]
 ref_r5["fit"]["waic"] = 1420.317
+ref_r5["fit"]["p_waic"] = null
 # The posterior too (fix batch 25b, which corrects the posterior of the child
 # SD for the same Laplace error): Stan, 4 chains of 4500 draws, the engine's
 # default priors: INLA has the child SD at 1.960 and the intercept at -2.976,
@@ -101,14 +85,11 @@ ref_r5["hyper"]["post_mean"] = [2.20652]
 ref_r5["hyper"]["post_sd"] = [0.189438]
 ref_r5["hyper"]["ci_lower"] = [1.85796]
 ref_r5["hyper"]["ci_upper"] = [2.60050]
-var tol_r5 = wide_inla_tolerance()
-tol_r5["mean_rel"]       = 0.10
-tol_r5["sd_rel"]         = 0.15
-tol_r5["ci_rel"]         = 0.20
-tol_r5["hyper_mean_rel"] = 0.25
-tol_r5["hyper_sd_rel"]   = 0.30
-tol_r5["hyper_ci_rel"]   = 0.65
-tol_r5["waic_abs"]       = 10.0
+var tol_r5 = default_tolerance()
+tol_r5["waic_abs"] = 6.0
+# Known gap: the upper bound of the child SD is 0.27 posterior SD below
+# Stan's (26/12/2026; limit 0.32 with the Monte Carlo error).
+tol_r5["hyper[sd(Intercept|id)]_hi_k"] = 0.17
 bayes_fit_and_check("R5", "resp ~ age + smoke + (1|id)", d_ohio, "binomial", ref_r5, tol_r5)
 
 end_section()

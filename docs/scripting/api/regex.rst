@@ -97,7 +97,7 @@ To replace the occurrences of an expression, see :func:`replace`, and to divide 
 
 .. function:: Regex(pattern as String [, flags as String])
 
-Creates a regular expression. An error occurs if it is not valid. ``flags`` can contain the following options, separated by ``|``:
+Creates a regular expression. An error occurs if it is not valid. ``flags`` can contain the following options, separated by ``|`` (any other option is an error):
 
 .. list-table::
    :header-rows: 1

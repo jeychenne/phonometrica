@@ -196,6 +196,33 @@ private:
 };
 
 
+// ─────────────────────────────────────────────────
+//  EditDatasetCellCommand
+// ─────────────────────────────────────────────────
+// Recorded after DatasetModel::setData() has written the new text. Row and column are those of the source model.
+
+class EditDatasetCellCommand : public Command
+{
+public:
+
+	EditDatasetCellCommand(DatasetView *view, int row, int col, QString old_text, QString new_text) :
+		m_view(view), m_row(row), m_col(col), m_old_text(std::move(old_text)), m_new_text(std::move(new_text)) {}
+
+	bool execute() override;
+	void undo() override;
+
+	String description() const override { return "Edit cell"; }
+
+private:
+
+	DatasetView *m_view;
+	int m_row;
+	int m_col;
+	QString m_old_text;
+	QString m_new_text;
+};
+
+
 } // namespace phonometrica
 
 #endif // PHONOMETRICA_DATASET_COMMANDS_HPP

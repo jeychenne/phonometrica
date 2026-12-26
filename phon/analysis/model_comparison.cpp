@@ -1476,13 +1476,13 @@ static std::string format_bayesian_comparison(const std::vector<const Model *> &
 		const int a = result.rows[p.index_a].original_index + 1, b = result.rows[p.index_b].original_index + 1;
 		if (!std::isnan(p.log_bf))
 		{
-			out += fmt("\nLog Bayes factor (positive favours model %d):\n  %d vs %d:  log BF = %.2f", a, a, b, p.log_bf);
-			if (p.log_bf != 0) out += fmt("  (favours model %d)", p.log_bf > 0 ? a : b);
+			out += fmt("\nLog Bayes factor (positive favors model %d):\n  %d vs %d:  log BF = %.2f", a, a, b, p.log_bf);
+			if (p.log_bf != 0) out += fmt("  (favors model %d)", p.log_bf > 0 ? a : b);
 			out += "\n";
 		}
 		if (!std::isnan(p.delta_waic) || !std::isnan(p.delta_loo))
 		{
-			out += fmt("\nInformation criteria, model %d minus model %d (negative favours model %d):\n", a, b, a);
+			out += fmt("\nInformation criteria, model %d minus model %d (negative favors model %d):\n", a, b, a);
 			if (!std::isnan(p.delta_waic))
 				out += fmt("  WAIC:    delta = %10.1f  SE = %10.1f\n", p.delta_waic, p.se_diff);
 			if (!std::isnan(p.delta_loo))
@@ -1534,7 +1534,7 @@ static std::string format_frequentist_comparison(const std::vector<const Model *
 			                              result.rows[p.index_a].original_index + 1);
 			out += fmt("%-12s %8.0f %12.4f %12s\n", label.c_str(), p.df_diff, p.chisq, format_p(p.p_value).c_str());
 		}
-		out += "---\nNote: a significant test favours the more complex model (named first).\n";
+		out += "---\nNote: a significant test favors the more complex model (named first).\n";
 	}
 	out += "\n";
 	return out;

@@ -26,30 +26,11 @@
 #   * Phon: cubic regression splines (mgcv-style "cr" basis), k=10
 #   * INLA: 2nd-order random walks ("rw2") on inla.group'd knot points
 #
-# These bases produce qualitatively similar smooth curves but
-# basis-specific coefficients that can't be name-matched. Per Phon's
-# memory, the current cr basis additionally has a 2-3× effective
-# penalty parameterization gap vs mgcv that's deferred to a post-v1.0
-# basis rewrite. Both engines also choose smoothing differently —
-# Phon fixes lambda at the frequentist optimum and treats smooth-basis
-# coefficients as having an implicit N(0, σ² S⁻) prior already embedded
-# in vcov (see bayesian_adjust's smooth-column mask, bayesian.cpp:60-72);
-# INLA integrates over the smoothing precision through grid quadrature.
-#
-# Scope of this slice: SMOKE TEST.
-#   ✓ Both engines converge on the same data
-#   ✓ nobs matches exactly
-#   ✓ WAIC agrees to ±25 (very loose; basis sizes differ)
-#   ✓ Intercept β agrees to mean_rel = 0.30
-#   ✓ For Gaussian: residual SD agrees to hyper_mean_rel = 0.30
-#   ✗ Per-smooth coefficients NOT compared (basis-specific)
-#   ✗ Per-smooth EDFs NOT compared (no clean INLA equivalent for rw2)
-#   ✗ Smooth precisions NOT compared (basis-specific parameterization)
-#
-# Tightening is deferred to post-v1.0 when the basis-parity rewrite
-# makes cross-engine matching meaningful. Until then, this slice is a
-# regression net against gross drift and crashes, not a fine-grained
-# numerical validation.
+# The coefficients, EDFs and SDs of the smooths belong to each basis. The
+# test compares nobs, WAIC and p_WAIC, and the residual SD of M_A; the
+# intercept is not compared (see above). Both programs integrate over the
+# smoothing parameters. Bayesian GAMs are validated on the same basis,
+# penalties and priors by ../gen_reference_gam.R (Stan).
 #
 # Hyperpar order (INLA puts family hypers first, then random effects
 # in formula order):

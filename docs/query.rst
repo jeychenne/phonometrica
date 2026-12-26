@@ -68,7 +68,8 @@ Files
 By default, the query searches all the annotations of the project. You can restrict it in three ways, which can be combined:
 
 - Under **Annotations**, tick the files that you want to search.
-- Under **Description**, enter a text that the description of the files must contain (or not contain).
+- Under **Description**, enter a text that the description of the files must contain, or choose another condition in the menu: the description can also
+  be equal to the text, or match a :doc:`regular expression </scripting/api/regex>`. Each condition has a negative form.
 - Under **File properties**, choose the values of the :ref:`properties <properties>` of the files.
 
 If you tick several values of the same property, a file is included if it has any of them. If you use several properties, it must satisfy all the

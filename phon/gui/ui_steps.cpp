@@ -345,8 +345,8 @@ bool runStep(MainWindow *window, const QString &verb, const QString &argument)
 		QWidget *target = QApplication::focusWidget() ? QApplication::focusWidget() : window->focusWidget();
 		if (!target)
 			return false;
-		const QStringList names = { QStringLiteral("n"), QStringLiteral("t"), QStringLiteral("e"), QStringLiteral("d"), QStringLiteral("u"), QStringLiteral("c") };
-		const int codes[] = { Qt::Key_Return, Qt::Key_Tab, Qt::Key_Escape, Qt::Key_Down, Qt::Key_Up, Qt::Key_Space };
+		const QStringList names = { QStringLiteral("n"), QStringLiteral("t"), QStringLiteral("e"), QStringLiteral("d"), QStringLiteral("u"), QStringLiteral("c"), QStringLiteral("r") };
+		const int codes[] = { Qt::Key_Return, Qt::Key_Tab, Qt::Key_Escape, Qt::Key_Down, Qt::Key_Up, Qt::Key_Space, Qt::Key_Right };
 		for (int i = 0; i < argument.size(); i++)
 		{
 			const int special = argument[i] == QLatin1Char('\\') && i + 1 < argument.size() ? (int) names.indexOf(argument.mid(i + 1, 1)) : -1;

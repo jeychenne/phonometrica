@@ -553,7 +553,7 @@ QWidget *SignalFigureDialog::createSettingsPanel()
 	m_dpi_spin->setKeyboardTracking(false);
 	m_dpi_spin->setValue(m_spec.dpi);
 	m_dpi_spin->setToolTip(tr("Resolution of PNG and TIFF files, and of the spectrogram in PDF and SVG files"));
-	m_colour_check = new QCheckBox(tr("Colour (greyscale otherwise)"), style_group);
+	m_colour_check = new QCheckBox(tr("Color (grayscale otherwise)"), style_group);
 	m_colour_check->setChecked(m_spec.colour);
 	m_title_edit = new QLineEdit(style_group);
 	m_title_edit->setPlaceholderText(tr("No title"));

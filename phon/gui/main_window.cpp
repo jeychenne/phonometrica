@@ -1693,7 +1693,7 @@ void MainWindow::offerLocateMissing()
 	box.setWindowTitle(tr("Missing files"));
 	box.setText(tr("%n file(s) of this project were not found.", nullptr, int(count)));
 	box.setInformativeText(tr("They may have been moved or renamed, or be on a drive that is not connected. They are "
-	                          "kept in the project, in grey, until you locate them."));
+	                          "kept in the project, in gray, until you locate them."));
 	auto *locate = box.addButton(tr("Locate..."), QMessageBox::AcceptRole);
 	box.addButton(tr("Not now"), QMessageBox::RejectRole);
 	box.setDefaultButton(locate);
@@ -6782,7 +6782,7 @@ void MainWindow::uninstallPlugin(const String &path, const String &id)
 	}
 	try
 	{
-		filesystem::remove(path);
+		filesystem::remove(path, true);
 	}
 	catch (std::exception &e)
 	{

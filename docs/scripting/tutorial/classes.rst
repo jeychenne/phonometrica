@@ -46,7 +46,7 @@ If a field has one of the following types and no default value, it starts with a
       - Initial value
     * - ``Boolean``
       - ``false``
-    * - ``Integer``
+    * - ``Integer``, ``Real``
       - ``0``
     * - ``Float``, ``Number``
       - ``0.0``
@@ -64,6 +64,30 @@ If a field has one of the following types and no default value, it starts with a
 A field of any other type, such as ``Sound`` or ``Vowel``, starts with ``null``. If zero could be mistaken for a measurement, write the default value explicitly, as in ``field f1 as Number = null``.
 
 A field that only concerns the internal functioning of the class can be declared with ``local field``. Such a field is *private*: it can only be read and modified through ``this``, in the methods of the class, which are presented below. Anywhere else, ``v.cache`` would cause the error *field 'cache' of 'Vowel' is private*, and so would ``Vowel(cache = 1)``.
+
+A field can also be calculated each time it is read, instead of being stored. Such a field contains a block ``get``, which returns its value and, if it can be modified, a block ``set``, which receives the new value. These two blocks are called *accessors*, and each of them ends with ``end``. In the following class, the period is not stored, since it can be deduced from the frequency:
+
+.. code:: phon
+
+    class Tone
+        field frequency as Number = 100
+
+        field period as Number
+            get
+                return 1 / this.frequency
+            end
+            set(value as Number)
+                this.frequency = 1 / value
+            end
+        end
+    end
+
+    var tone = Tone(frequency = 200)
+    print(tone.period)                 # 0.005
+    tone.period = 0.01
+    print(tone.frequency)              # 100
+
+Without a block ``set``, the field can only be read. The user of the class does not see any difference between a field with accessors and an ordinary one.
 
 Functions and methods
 ---------------------
@@ -167,10 +191,10 @@ Like a list or a table, an instance can give access to its items with square bra
 
     var c = Confusions()
     c["i", "e"] = 12
-    c["e", "i"] = c["e", "i"] + 3
+    c["e", "i"] += 3
     print(c["i", "e"], c["e", "i"], c["u", "o"])   # 12 3 0
 
-The methods determine the meaning of the brackets: here, a pair that was never counted gives 0 instead of an error, and the instance hides the way in which the counts are stored. With a single index, ``x[i] += 1`` also works; with several indices, write ``x[i, j] = x[i, j] + 1`` as above. As with any instance of an ordinary class, a modification only concerns the variable that holds the instance (see :ref:`below <reference-classes>`).
+The methods determine the meaning of the brackets: here, a pair that was never counted gives 0 instead of an error, and the instance hides the way in which the counts are stored. Compound assignments also work, as in ``c["e", "i"] += 3``: they call ``get_item``, then ``set_item``. As with any instance of an ordinary class, a modification only concerns the variable that holds the instance (see :ref:`below <reference-classes>`).
 
 Loops
 -----

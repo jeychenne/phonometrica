@@ -17,17 +17,27 @@
 
 namespace phonometrica {
 
+namespace {
+
+// The position a negative index stands for: -1 is the last character.
+int64_t from_end(int64_t pos, intptr_t length)
+{
+	return pos < 0 ? pos + length + 1 : pos;
+}
+
+} // namespace
+
 void register_string_lib()
 {
 	// --- non-mutating queries and derivations ---
 	register_function("find", [](const String &s, const String &needle) { return s.find(needle); });
 	register_function("find", [](const String &s, const String &needle, int64_t from) {
-		return s.find(needle, from);
+		return s.find(needle, from_end(from, s.length()));
 	});
 	// find_back(s, needle [, from]): the last occurrence, or the last one that starts at or before `from`.
 	register_function("find_back", [](const String &s, const String &needle) { return s.rfind(needle); });
 	register_function("find_back", [](const String &s, const String &needle, int64_t from) {
-		return s.rfind(needle, from);
+		return s.rfind(needle, from_end(from, s.length()));
 	});
 	register_function("count", [](const String &s, const String &needle) { return s.count(needle); });
 	register_function("contains", [](const String &s, const String &needle) { return s.contains(needle); });

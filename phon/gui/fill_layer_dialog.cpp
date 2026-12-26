@@ -90,11 +90,11 @@ FillLayerDialog::FillLayerDialog(QWidget *parent, const Layer &layer, const QStr
 	auto *target_group = new QGroupBox(tr("Intervals to fill"), this);
 	auto *target_form = new QFormLayout(target_group);
 
-	m_labelled_radio = new QRadioButton(tr("Intervals labelled:"), target_group);
+	m_labelled_radio = new QRadioButton(tr("Intervals labeled:"), target_group);
 	m_labelled_edit = new QLineEdit(target_group);
 	target_form->addRow(m_labelled_radio, m_labelled_edit);
 
-	m_all_except_radio = new QRadioButton(tr("All intervals except those labelled:"), target_group);
+	m_all_except_radio = new QRadioButton(tr("All intervals except those labeled:"), target_group);
 	m_all_except_edit = new QLineEdit(target_group);
 	m_all_except_edit->setPlaceholderText(tr("(empty)"));
 	target_form->addRow(m_all_except_radio, m_all_except_edit);

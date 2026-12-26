@@ -157,6 +157,7 @@ The menu **Combine** creates a new table from the current one (A) and another on
 The first three commands require tables that have the same columns. In concordances, the matches themselves are compared, i.e. their file, their position and their text.
 
 A merge associates the rows according to their order: both tables must have the same number of rows and, in the case of two concordances, the same matches. It can for example add
-the pitch to the formants of the same vowels. If a column has the same name but different values in both tables, Phonometrica asks whether you want to add it with the suffix ``(B)``.
+the pitch to the formants of the same vowels. If a column has the same name but different values in both tables, Phonometrica asks whether you want to add it with the suffix ``(B)`` or, if both tables are datasets, whether to
+replace the values of A with those of B. If you merge a dataset with a concordance, the result is a concordance, whose columns come first.
 
 To associate rows by a key, for example words and their frequency, use :ref:`Import columns <import-columns>` in a concordance.

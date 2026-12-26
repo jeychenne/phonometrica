@@ -588,6 +588,14 @@ private:
 		m_leading = leading; // `end)`: the next word can be aligned as well
 	}
 
+	bool precedes_assignment(size_t i) const
+	{
+		for (++i; i < m_tokens.size(); ++i)
+			if (m_tokens[i].style != ScanStyle::Comment)
+				return m_tokens[i].id == Lexeme::Assign;
+		return false;
+	}
+
 	// `leading`: only words that close a block precede the token on its line.
 	void apply(size_t i, bool leading)
 	{
@@ -606,6 +614,11 @@ private:
 				m_comment_line[static_cast<size_t>(t.line)] = 1;
 			return;
 		}
+
+		// An option can be named like a keyword, which then opens or closes nothing: `f(method = "harvest")`.
+		if (is_keyword(t.id) && !m_stack.empty() && m_scan.blocks[static_cast<size_t>(m_stack.back())].bracket == '(' &&
+		    precedes_assignment(i))
+			return;
 
 		switch (t.id)
 		{

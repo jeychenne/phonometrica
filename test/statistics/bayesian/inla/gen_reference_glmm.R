@@ -5,11 +5,16 @@
 #   R1 — reeds (Gaussian + RE intercept):
 #       nitrogen ~ 1 + (1|site)                                  (n=15,   3 sites)
 #   R2 — reading (Gaussian + RE intercept):
-#       piat ~ agegrp + (1|id)                                   (n=233,  89 ids)
+#       piat ~ agegrp + (1|id)                                   (n=267,  89 ids)
 #   R4 — nitrofen (Poisson + RE intercept):
 #       live ~ conc_scaled * brood + (1|id)                      (n=150,  50 ids)
 #   R5 — ohio (Binomial + RE intercept):
 #       resp ~ age + smoke + (1|id)                              (n=2148, 537 ids)
+#
+# test_glmm.phon takes from this reference R4 only (and the probabilities of
+# direction of R5): R1 and R2 are compared with exact posteriors
+# (gen_reference_glmm_exact.R), R5 with Stan. The values of R-INLA for these
+# three models are kept as a record.
 #
 # Deferred from this slice:
 #   R3 — reading (Gaussian + correlated RE slope+intercept):
@@ -62,8 +67,7 @@ read_phon_csv <- function(rel) {
 }
 
 # ── R1: reeds (Gaussian + RE intercept) ──────────────────────────────
-# Only 3 sites — sd(Intercept|site) posterior is prior-dominated; the
-# test side widens hyper tolerance for this model.
+# Only 3 sites: the posterior of sd(Intercept|site) depends on the prior.
 reeds <- read_phon_csv("reeds_brinla.csv")
 pri_r1 <- phon_inla_priors(reeds$nitrogen, "gaussian")
 m_r1 <- fit_inla(

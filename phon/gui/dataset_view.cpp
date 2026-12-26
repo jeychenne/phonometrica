@@ -50,6 +50,7 @@
 #include <phon/analysis/column_metrics.hpp>
 #include <phon/application/column_formula.hpp>
 #include <phon/gui/vowel_normalization_dialog.hpp>
+#include <phon/gui/semitone_dialog.hpp>
 #include <phon/application/vowel_normalizer.hpp>
 #include <phon/gui/theme/theme.hpp>
 #include <phon/gui/theme/toolbar_kit.hpp>
@@ -116,6 +117,9 @@ void DatasetView::setupUi()
 	metric_action->setToolTip(tr("Compute a distance metric (z-score, etc.) for outlier detection"));
 	auto *norm_action = transform_menu->addAction(Theme::icon(":/icons/vowel-space.svg"), tr("Normalize vowels..."));
 	norm_action->setToolTip(tr("Apply vowel normalization (Lobanov, Nearey, Watt & Fabricius)"));
+
+	auto *semitone_action = transform_menu->addAction(Theme::icon(":/icons/pitch.svg"), tr("Convert to semitones..."));
+	semitone_action->setToolTip(tr("Convert pitch values to semitones, with the same reference for all, one per sex or the median of each speaker"));
 	ToolbarKit::addMenuButton(m_toolbar, QStringLiteral(":/icons/sigma.svg"), tr("Transform"),
 	                          tr("Add computed columns"), transform_menu);
 
@@ -221,6 +225,7 @@ void DatasetView::setupUi()
 	connect(formula_action, &QAction::triggered, this, &DatasetView::onFormulaColumn);
 	connect(metric_action, &QAction::triggered, this, &DatasetView::onAddMetricColumn);
 	connect(norm_action, &QAction::triggered, this, &DatasetView::onNormalizeVowels);
+	connect(semitone_action, &QAction::triggered, this, &DatasetView::onConvertToSemitones);
 	connect(analyze_action, &QAction::triggered, this, [this]() {
 		emit requestAnalysis(m_ds);
 	});
@@ -343,6 +348,9 @@ void DatasetView::setupUi()
 	// Update the tab label (adds/removes the modification star) when a cell is edited.
 	connect(m_model, &QAbstractItemModel::dataChanged, this, [this]() {
 		emit titleChanged(label());
+	});
+	connect(m_model, &DatasetModel::cellEdited, this, [this](int row, int col, const QString &old_text, const QString &new_text) {
+		record(std::make_unique<EditDatasetCellCommand>(this, row, col, old_text, new_text));
 	});
 }
 
@@ -1122,6 +1130,33 @@ void DatasetView::onAddBooleanColumn()
 }
 
 // ── Column rename / recode / transform ─────────────────
+
+void DatasetView::onConvertToSemitones()
+{
+	SemitoneDialog dlg(*m_ds, this);
+	if (!dlg.hasNumericColumns())
+	{
+		QMessageBox::information(this, tr("Convert to semitones"), tr("There is no numeric column."));
+		return;
+	}
+	if (dlg.exec() != QDialog::Accepted) return;
+
+	try
+	{
+		auto names = add_semitone_columns(*m_ds, dlg.columns(), dlg.groups(), dlg.reference(), dlg.suffix());
+		for (intptr_t k = 0; k < names.size(); k++)
+			record(std::make_unique<AddDatasetColumnCommand>(this));
+		m_model->refreshAll();
+		m_table->resizeColumnsToContents();
+		setupFilterBar();
+		updateCountLabel();
+		emit titleChanged(label());
+	}
+	catch (std::exception &e)
+	{
+		QMessageBox::critical(this, tr("Error"), QString::fromUtf8(e.what()));
+	}
+}
 
 void DatasetView::onNormalizeVowels()
 {

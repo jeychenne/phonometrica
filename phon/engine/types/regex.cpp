@@ -104,10 +104,15 @@ void Regex::compile()
 {
 	int error_code = 0;
 	PCRE2_SIZE error_offset = 0;
+	// \w, \s, \b and the POSIX classes follow Unicode, so that "é" and "ʃ" are letters. \d still means 0-9: the digits
+	// it matches are usually converted to a number.
+	auto *context = pcre2_compile_context_create(nullptr);
+	pcre2_set_compile_extra_options(context, PCRE2_EXTRA_ASCII_BSD);
 	m_code = pcre2_compile(reinterpret_cast<PCRE2_SPTR>(m_pattern.data()),
 	                       static_cast<PCRE2_SIZE>(m_pattern.size()),
-	                       static_cast<uint32_t>(m_flags) | PCRE2_UTF, &error_code, &error_offset,
-	                       nullptr);
+	                       static_cast<uint32_t>(m_flags) | PCRE2_UTF | PCRE2_UCP, &error_code, &error_offset,
+	                       context);
+	pcre2_compile_context_free(context);
 	if (!m_code)
 	{
 		String msg = pcre_error_message(error_code);
@@ -132,6 +137,8 @@ int Regex::parse_flags(const String &options)
 	{
 		size_t bar = text.find('|', pos);
 		std::string_view s = text.substr(pos, (bar == std::string_view::npos ? text.size() : bar) - pos);
+		while (!s.empty() && s.front() == ' ') s.remove_prefix(1);
+		while (!s.empty() && s.back() == ' ') s.remove_suffix(1);
 		if (s == "caseless")
 			flags |= Caseless;
 		else if (s == "multiline")
@@ -146,6 +153,11 @@ int Regex::parse_flags(const String &options)
 			flags |= DollarEndOnly;
 		else if (s == "ungreedy")
 			flags |= Ungreedy;
+		else if (!s.empty())
+		{
+			throw std::runtime_error("unknown flag \"" + std::string(s) + "\": the flags are caseless, multiline, dotall, "
+			                         "extended, anchored, dollar_endonly and ungreedy, separated by |");
+		}
 		if (bar == std::string_view::npos)
 			break;
 		pos = bar + 1;

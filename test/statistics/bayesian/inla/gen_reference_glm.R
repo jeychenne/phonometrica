@@ -16,10 +16,9 @@
 #   * Beta regression (gas) — not covered in this slice
 #   * Zero-inflated Poisson/NB (articles) — INLA-only families
 #
-# Carve-outs:
-#   G5 (NB) — INLA uses its default loggamma prior on size = θ; Phon
-#   uses Gamma(1, 0.01) on theta(NB). β stays prior-matched via
-#   phon_inla_priors. test_glm.phon's tol_g5 widens hyper tolerance.
+# Prior of the dispersion: G5 (NB) uses Gamma(1, 0.01) on size = theta(NB),
+# as Phonometrica does. In R-INLA it is "loggamma" with param c(1, 0.01):
+# the internal parameter is log(size), and the prior includes the Jacobian.
 #
 # Datasets (from gen_data_brinla.R):
 #   test/data/lowbwt_brinla.csv
@@ -106,12 +105,12 @@ m_g4 <- build_model_entry_inla(
 
 # ── G5 crab NB ───────────────────────────────────────────────────────
 # INLA labels the NB hyperparameter "size", which equals glmmTMB θ,
-# brms shape, and Phon's theta(NB) — no transform needed. The prior
-# on size is INLA's default loggamma (the NB carve-out); Phon's
-# default is Gamma(1, 0.01). test_glm.phon's tol_g5 widens hyper
-# tolerance to absorb the resulting θ-posterior shift. β stays
-# matched.
+# brms shape, and Phon's theta(NB): no transform needed. Its prior is set
+# to Phonometrica's default, Gamma(1, 0.01), in place of R-INLA's own default
+# (pc.mgamma).
 pri_crab <- phon_inla_priors(crab$SATELLITES, "negbin")
+pri_crab$control.family <- list(hyper = list(theta = list(
+    prior = "loggamma", param = c(1, 0.01))))
 f_g5 <- SATELLITES ~ COLOR + SPINE + WIDTH
 cat("Fitting G5 (crab_NB)...\n")
 fit_g5 <- fit_inla(f_g5, crab, "nbinomial", pri_crab)

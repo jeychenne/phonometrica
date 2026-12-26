@@ -14,14 +14,10 @@
 #   G5 — crab NB:        SATELLITES ~ COLOR + SPINE + WIDTH                (negbin,   n=173)
 #   G6 — crab Poisson:   SATELLITES ~ COLOR + SPINE + WIDTH                (poisson,  n=173)
 #
-# Tolerance philosophy:
-#   * Binomial/Poisson have no family-level hyperparameter — tol_inla
-#     covers β posteriors and WAIC only. Bands match the BLR slice;
-#     the Laplace-vs-Laplace numerical gap is expected to be similar.
-#   * NB (G5) carve-out: INLA's default loggamma prior on size differs
-#     from Phon's Gamma(1, 0.01) prior on theta(NB). tol_g5 widens
-#     hyper tolerance to absorb the resulting θ-posterior shift; β
-#     stays under matched priors so β tolerances are unchanged.
+# Tolerances: inla_tolerance(), in units of the posterior SD, for all models.
+# The prior of theta(NB) in G5 is Gamma(1, 0.01) in both programs since
+# 26/12/2026 (before, R-INLA kept its own default prior and theta differed by
+# up to 0.58 posterior SD; now 0.02).
 # =====================================================================
 
 import stat_assert
@@ -37,31 +33,7 @@ var refs = refs_root["models"]
 
 start_section("BAYESIAN GLM (Ch4 INLA-reference)")
 
-# ── INLA-matched tolerance (β posteriors + WAIC) ──────────────────
-# β tight under matched priors; hyper tolerances aren't exercised by
-# binomial / Poisson (no family-level dispersion). For G5 (NB) the
-# hyper tolerance is overridden in tol_g5 below.
-var tol_inla = wide_inla_tolerance()
-tol_inla["mean_rel"]       = 0.10
-tol_inla["sd_rel"]         = 0.15
-tol_inla["ci_rel"]         = 0.20
-tol_inla["hyper_mean_rel"] = 0.25
-tol_inla["hyper_sd_rel"]   = 0.30
-tol_inla["hyper_ci_rel"]   = 0.65
-tol_inla["waic_abs"]       = 5.0
-
-# ── NB carve-out tolerance ────────────────────────────────────────
-# theta(NB) under different priors (Phon Gamma(1, 0.01) vs INLA
-# default loggamma); posterior on θ can shift modestly. β posteriors
-# remain matched, so β tolerances are unchanged from tol_inla.
-var tol_g5 = wide_inla_tolerance()
-tol_g5["mean_rel"]       = 0.10
-tol_g5["sd_rel"]         = 0.15
-tol_g5["ci_rel"]         = 0.20
-tol_g5["hyper_mean_rel"] = 0.50
-tol_g5["hyper_sd_rel"]   = 0.50
-tol_g5["hyper_ci_rel"]   = 0.70
-tol_g5["waic_abs"]       = 5.0
+var tol_inla = inla_tolerance()
 
 # ── G1, G2 lowbwt (binomial) ──────────────────────────────────────
 var d_lb = load(DATA_LOWBWT)
@@ -75,7 +47,7 @@ bayes_fit_and_check("G4", "DEATHS ~ log_time", d_aids, "poisson", refs["G4"], to
 
 # ── G5, G6 crab (NB + Poisson) ────────────────────────────────────
 var d_crab = load(DATA_CRAB)
-bayes_fit_and_check("G5", "SATELLITES ~ COLOR + SPINE + WIDTH", d_crab, "negbin",  refs["G5"], tol_g5)
+bayes_fit_and_check("G5", "SATELLITES ~ COLOR + SPINE + WIDTH", d_crab, "negbin",  refs["G5"], tol_inla)
 bayes_fit_and_check("G6", "SATELLITES ~ COLOR + SPINE + WIDTH", d_crab, "poisson", refs["G6"], tol_inla)
 
 end_section()

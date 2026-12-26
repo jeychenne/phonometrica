@@ -83,7 +83,7 @@ Model fit(const DataTable &data, const Formula &formula, const String &family,
 //! Thrown by fit() when the notice hook of the calling thread (FitNoticeScope) declined to go on.
 struct FitCancelled : public std::runtime_error
 {
-	FitCancelled() : std::runtime_error("The fit was cancelled.") { }
+	FitCancelled() : std::runtime_error("The fit was canceled.") { }
 };
 
 //! While an object of this class lives, a Bayesian fit on the calling thread whose integration over the

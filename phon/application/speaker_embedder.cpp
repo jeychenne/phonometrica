@@ -249,7 +249,7 @@ struct SpeakerEmbedder::Impl
 		require_speech_cpu();
 		backend = ggml_backend_cpu_init();
 		if (!backend)
-			throw std::runtime_error("cannot initialise the ggml CPU backend");
+			throw std::runtime_error("cannot initialize the ggml CPU backend");
 		buffer = ggml_backend_alloc_ctx_tensors(weights, backend);
 		if (!buffer)
 			throw std::runtime_error("not enough memory to load the speaker model");
@@ -349,7 +349,7 @@ struct SpeakerEmbedder::Impl
 		auto status = ggml_backend_graph_compute(backend, gf);
 		ggml_backend_cpu_set_abort_callback(backend, nullptr, nullptr);
 		if (status == GGML_STATUS_ABORTED)
-			throw std::runtime_error("cancelled");
+			throw std::runtime_error("canceled");
 		if (status != GGML_STATUS_SUCCESS)
 			throw std::runtime_error("the speaker model failed to run");
 
@@ -413,7 +413,7 @@ std::vector<float> SpeakerEmbedder::embed(std::span<const float> samples,
 		for (size_t first = 0; first < indices.size(); first += max_batch)
 		{
 			if (cancelled && cancelled())
-				throw std::runtime_error("cancelled");
+				throw std::runtime_error("canceled");
 			const size_t n = std::min(max_batch, indices.size() - first);
 			input.assign(n * T * size_t(bins), 0.0f);
 			for (size_t k = 0; k < n; k++)
@@ -510,18 +510,18 @@ std::vector<SpeakerTurn> find_speaker_turns(SpeakerEmbedder &embedder, std::span
 	for (size_t first = 0; first < spans.size(); first += block)
 	{
 		if (cancelled())
-			throw std::runtime_error("cancelled");
+			throw std::runtime_error("canceled");
 		const size_t n = std::min(block, spans.size() - first);
 		auto part = embedder.embed(samples, std::span(spans.data() + first, n));
 		emb.insert(emb.end(), part.begin(), part.end());
 	}
 	if (cancelled())
-		throw std::runtime_error("cancelled");
+		throw std::runtime_error("canceled");
 
 	auto labels = cluster_speakers(emb, int(D), k);
 	turns = make_turns(regions, windows, labels, min_turn);
 	if (progress && !progress(1.0))
-		throw std::runtime_error("cancelled");
+		throw std::runtime_error("canceled");
 	return turns;
 }
 

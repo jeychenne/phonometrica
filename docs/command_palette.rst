@@ -4,7 +4,7 @@ Command palette
 ===============
 
 The command palette runs any command, or opens any file of the project, when you type a few letters of its name. To open it,
-press ``Ctrl+K`` (``Cmd+K`` on macOS) or click the search field in the menu bar.
+press ``Ctrl+K`` (``Cmd+K`` on macOS), choose ``Window > Command palette...`` or, on Windows and Linux, click the search field in the menu bar.
 
 .. screenshot:: command-palette
    :alt: The command palette over the main window, with the files and commands found

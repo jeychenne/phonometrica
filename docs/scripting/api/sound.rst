@@ -178,7 +178,7 @@ Returns the formants measured at regular intervals between two times, as a ``Tab
    * - ``lpc_order``
      - Order of the LPC analysis, in general twice the number of formants
    * - ``time_step``
-     - Interval between two frames, in seconds
+     - Interval between two frames, in seconds (except for :func:`get_formants`, which measures a single point)
 
 For :func:`get_mean_formants` and :func:`get_formant_track`, the maximum frequency can also be chosen automatically with the :ref:`Fast Track <automatic-formants>` method:
 
@@ -189,7 +189,7 @@ For :func:`get_mean_formants` and :func:`get_formant_track`, the maximum frequen
    * - Option
      - Value
    * - ``automatic``
-     - ``true`` to use Fast Track, in which case ``max_frequency`` and ``lpc_order`` are ignored
+     - ``true`` to use Fast Track, in which case ``max_frequency`` and ``lpc_order`` cannot be given
    * - ``max_freq_low``, ``max_freq_high``
      - Lowest and highest maximum frequencies to try (5000 and 7000 Hz)
    * - ``fast_track_steps``
@@ -685,10 +685,12 @@ script exports one figure per annotation:
 This function is only available in the application.
 
 
+.. _frequency-conversion:
+
 Conversion of frequencies
 -------------------------
 
-The following functions convert a frequency in Hertz to another scale, or the reverse. They accept a number or an ``Array``.
+The following functions convert a frequency in Hertz to another scale, or the reverse. They accept a number or an ``Array``. The result is ``nan`` for a frequency that has no value on the scale (below zero, or zero in semitones).
 
 .. list-table::
    :header-rows: 1
@@ -709,6 +711,8 @@ The following functions convert a frequency in Hertz to another scale, or the re
 
    print(hertz_to_bark(500))
    print(hertz_to_semitones(@[100, 200], 100))
+
+To convert the columns of a concordance or of a dataset, with a reference for each group or for each speaker, see :func:`hertz_to_semitones`.
 
 
 References

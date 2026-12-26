@@ -249,6 +249,38 @@ If there is a vowel column, a warning is printed if some speakers lack some of t
    # Each vowel has the same weight, whatever its frequency.
    normalize_vowels(data, "nearey1", ["F1", "F2"], speaker = "Speaker", vowel = "Vowel")
 
+------------
+
+.. function:: hertz_to_semitones(table as DataTable, columns [, options as Table])
+
+Converts one or more columns of frequencies to :ref:`semitones <semitones>`, and returns the list of the names of the new columns. ``columns`` is a column or a list of columns. A number or an array can also be
+:ref:`converted <frequency-conversion>`.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 25 75
+
+   * - Option
+     - Value
+   * - ``reference``
+     - Frequency of 0 semitones: a number in Hz (100 by default), a table with the frequency of each group, or ``"median"`` for the median of each group
+   * - ``groups``
+     - Column of the groups, usually the sex or the speaker, or a list of columns. It is mandatory if ``reference`` is a table. With ``"median"``, the median of the whole table is used if there are no groups.
+   * - ``suffix``
+     - Suffix of the new columns (``st`` by default)
+
+An error occurs if a group is not in the table of references.
+
+.. code:: phon
+
+   hertz_to_semitones(data, "F0")                 # new column F0_st, relative to 100 Hz
+
+   # A reference for each sex.
+   hertz_to_semitones(data, "F0", reference = {"F": 150, "M": 100}, groups = "Sex", suffix = "st_sex")
+
+   # The median of each speaker, calculated on the three columns.
+   hertz_to_semitones(data, ["F0(25%)", "F0(50%)", "F0(75%)"], reference = "median", groups = "Speaker")
+
 
 Rows
 ----

@@ -996,7 +996,7 @@ Layer Transcriber::transcribe(Sound &sound, const Options &opts, ProgressCallbac
 	auto *cancel_flag = const_cast<std::atomic<bool> *>(m_cancel);
 	auto stop_if_cancelled = [cancel_flag]() {
 		if (cancel_requested(cancel_flag))
-			throw error("Transcription cancelled by user");
+			throw error("Transcription canceled by user");
 	};
 
 	load_model(opts.model_path);
@@ -1131,7 +1131,7 @@ Layer Transcriber::transcribe(Sound &sound, const Options &opts, ProgressCallbac
 
 	stop_if_cancelled();
 	if (pstate.cancelled)
-		throw error("Transcription cancelled by user");
+		throw error("Transcription canceled by user");
 
 	if (rc != 0)
 		throw error("Whisper failed during inference (code %)", intptr_t(rc));
@@ -1188,8 +1188,8 @@ Layer Transcriber::transcribe(Sound &sound, const Options &opts, ProgressCallbac
 		}
 		catch (std::runtime_error &e)
 		{
-			if (std::string(e.what()) == "cancelled")
-				throw error("Transcription cancelled by user");
+			if (std::string(e.what()) == "canceled")
+				throw error("Transcription canceled by user");
 			throw;
 		}
 		std::vector<SpeechDetector::Region> spans;

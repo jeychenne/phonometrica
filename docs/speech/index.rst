@@ -51,7 +51,7 @@ Access to the tools
 
 The menu **Speech** applies to the whole project: choose the sound or the annotations in the window that opens. You can also start from a file:
 
-- in the file manager, right-click a sound, or one or several annotations, and open the submenu **Speech**;
+- in the file manager, right-click a sound, or one or several annotations, and open the submenu **Speech**. The command **Anonymize...** is in the context menu itself, and only for annotations;
 - in a sound or annotation view, use the menu **…** of the toolbar for the commands that apply to a sound;
 - in an annotation view, use **Manage layers** for the commands that apply to a layer.
 

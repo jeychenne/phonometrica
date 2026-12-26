@@ -73,6 +73,11 @@ The following settings are available above the results:
 - **Fitting options** (|settings|): the default type of estimation, the maximum number of iterations and the method used to
   estimate :ref:`mixed models <stat-maximum-likelihood-and-reml>` and :ref:`GAMs <stat-smoothing-parameters>`.
 
+Two other groups of settings appear below the formula if they apply to the model. Click their title to open them:
+
+- **Priors**: the :ref:`priors <stat-priors>` of a Bayesian model.
+- **AR(1) residuals**: the :ref:`autocorrelation <ar1-residuals>` of the residuals in a frequentist Gaussian model with smooth terms.
+
 .. list-table::
    :header-rows: 1
    :widths: 26 42 32
@@ -111,7 +116,7 @@ The panel on the left displays the type of each column (**#** for numeric column
 eight columns, you can type part of a name in the **Filter columns** field.
 
 Although you can type the formula yourself, it is often easier to build it from this list. Double-click a column to add it
-as a predictor, or right-click it to access the following commands:
+as a predictor (or as the response, if the formula is empty), or right-click it to access the following commands:
 
 .. list-table::
    :header-rows: 1
@@ -158,11 +163,11 @@ List of models
 --------------
 
 Each model is represented by a card with its name, the terms that it adds to the previous model, its formula, its family and its
-AIC. Click a card to display the results of the model, or use ``Ctrl`` + click to select several models.
+AIC (or LOO-IC for a Bayesian model). Click a card to display the results of the model, or use ``Ctrl`` + click to select several models.
 
 - **Compare…** compares the selected models, or all models if fewer than two are selected.
-- The **⋯** menu contains the commands **Rename…**, **Delete** and **Add to data…**, which adds the fitted values or the
-  residuals of the model to the source data. These commands are also available with a right-click, along with
+- The **⋯** menu contains the commands **Rename…**, **Delete** and **Add to data…**, which adds the fitted values, the
+  residuals or the :ref:`scaled residuals <stat-scaled-residuals>` of the model to the source data. These commands are also available with a right-click, along with
   **Refit**.
 
 .. _stat-tips:

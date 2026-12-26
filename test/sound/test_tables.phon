@@ -278,4 +278,35 @@ assert(contains(error_of(function() format_column(rc, "%3", ["F1", "F2"], "x") e
 assert(contains(error_of(function() recode(rc, "vowel", {"i": 1}, "y") end), "must be a string"), "T13: new values are strings")
 assert(contains(error_of(function() recode(rc, "vowel", {"i": "x"}, "place") end), "already has a column"), "T13: name clash")
 
+# T14: columns in semitones, with a reference that depends on the group or on the speaker.
+var tone = create_dataset(["F0", "F0 end", "Speaker", "Sex"], [[200, 100, 300, 150, null, 0], [100, 100, 150, 300, 150, 100], ["m1", "m1", "f1", "f1", "f1", "m1"], ["M", "M", "F", "F", "F", "M"]])
+assert(hertz_to_semitones(tone, "F0") == ["F0_st"], "T14: name of the new column")
+var st = get_column(tone, "F0_st")
+assert(abs(st[1] - 12) < 1e-9 and st[2] == 0 and is_nan(st[5]) and is_nan(st[6]), "T14: 100 Hz by default, nothing for a missing value or zero")
+assert(get_unit(tone, "F0_st") == "st", "T14: unit")
+hertz_to_semitones(tone, "F0", reference = 50, suffix = "st50")
+assert(abs(get_cell(tone, 1, "F0_st50") - 24) < 1e-9, "T14: one reference for all")
+hertz_to_semitones(tone, "F0", reference = {"M": 100, "F": 150}, groups = "Sex", suffix = "sex")
+var by_sex = get_column(tone, "F0_sex")
+assert(abs(by_sex[1] - 12) < 1e-9 and abs(by_sex[3] - 12) < 1e-9 and by_sex[4] == 0, "T14: a reference for each sex")
+# The median of a speaker is that of the two columns together: 100, 100, 100, 100, 200 for m1 and 150, 150, 150, 300, 300 for f1.
+var added = hertz_to_semitones(tone, ["F0", "F0 end"], reference = "median", groups = "Speaker", suffix = "med")
+assert(added == ["F0_med", "F0 end_med"], "T14: names, got " & added)
+assert(abs(get_cell(tone, 1, "F0_med") - 12) < 1e-9 and get_cell(tone, 1, "F0 end_med") == 0, "T14: median of the first speaker")
+assert(abs(get_cell(tone, 3, "F0_med") - 12) < 1e-9 and get_cell(tone, 5, "F0 end_med") == 0, "T14: median of the second speaker")
+# An even number of values: the median is the mean of the two in the middle, here 150 (100, 100, 200, 300).
+var even = create_dataset(["F0"], [[100, 300, 100, 200]])
+hertz_to_semitones(even, "F0", reference = "median")
+assert(abs(get_cell(even, 2, "F0_st") - 12) < 1e-9, "T14: median of the whole table")
+var width = tone.ncol
+assert(contains(error_of(function() hertz_to_semitones(tone, "F0", reference = {"M": 100}, groups = "Sex", suffix = "a") end), "no reference for the group \"F\""), "T14: a group without reference")
+assert(contains(error_of(function() hertz_to_semitones(tone, "F0", reference = {"M": 100}, suffix = "a") end), "column of the groups"), "T14: references without groups")
+assert(contains(error_of(function() hertz_to_semitones(tone, "F0", groups = "Sex", suffix = "a") end), "applies only"), "T14: groups without references")
+assert(contains(error_of(function() hertz_to_semitones(tone, "F0", reference = -5, suffix = "a") end), "positive"), "T14: negative reference")
+assert(contains(error_of(function() hertz_to_semitones(tone, "F0", reference = "mean", suffix = "a") end), "median"), "T14: unknown reference")
+assert(contains(error_of(function() hertz_to_semitones(tone, "Sex", suffix = "a") end), "not numeric"), "T14: text column")
+assert(contains(error_of(function() hertz_to_semitones(tone, "F0") end), "F0_st"), "T14: name already used")
+assert(contains(error_of(function() hertz_to_semitones(tone, "F0", ref = 50) end), "unknown key"), "T14: unknown option")
+assert(tone.ncol == width, "T14: nothing is added by a call that fails")
+
 print("tables: all tests passed")

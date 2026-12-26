@@ -40,8 +40,8 @@ and with smooth terms (see :ref:`stat-generalized-additive-models`).
      - Beta, logit
      - Numbers strictly between 0 and 1
 
-If the response is not suitable for the family, the model is not fitted and an error message describes the problem. The last four
-families call for a few additional remarks.
+If the response is not suitable for the family, the model is not fitted and an error message describes the problem. All the
+families other than the Gaussian call for a few additional remarks.
 
 **Binary responses.** If the response is a text variable, the first value in alphabetical order is coded as 0, unless you choose
 another reference level. The coefficients are expressed on the logit scale (log-odds). The data must contain one row per
@@ -52,14 +52,14 @@ this, the negative binomial family adds a parameter :math:`\theta`, such that th
 A small :math:`\theta` indicates strong overdispersion. If the data are not overdispersed, :math:`\theta` reaches its upper
 limit (:math:`10^6`) and a warning recommends the Poisson model, which is simpler.
 
-**Proportions.** The beta family is appropriate for continuous proportions, such as the proportion of a fricative that is
+**Proportions.** The beta family (Ferrari & Cribari-Neto, 2004) is appropriate for continuous proportions, such as the proportion of a fricative that is
 voiced. It does not allow values of exactly 0 or 1. If there are any, a common solution is to compress the data slightly
 with :math:`(y(n - 1) + 0.5)/n`, where :math:`n` is the number of observations (Smithson & Verkuilen, 2006). Values that are
 very close to 0 or 1 are used as they are, but they dominate the estimates, since the logarithm of :math:`y` or of
 :math:`1 - y` is then large. A warning is displayed if a response is within :math:`10^{-8}` of 0 or 1: if these values are zeros
 or ones that were recorded with rounding, compress the data in the same way.
 
-**Robust regression.** The Student *t* distribution has heavier tails than the normal distribution. As a result, extreme values,
+**Robust regression.** The Student *t* distribution has heavier tails than the normal distribution (Lange et al., 1989). As a result, extreme values,
 such as formant tracking errors, have less influence on the estimates. The parameter :math:`\nu` (degrees of freedom) is
 estimated from the data and controls the weight of the tails: a value below 10 indicates a substantial departure from normality,
 whereas a very large value indicates that a Gaussian model is sufficient. :math:`\nu` is restricted to the interval [2, 1000],

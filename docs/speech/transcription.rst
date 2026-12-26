@@ -9,16 +9,17 @@ over the network.
 
 1. Choose ``Speech > Transcribe audio...`` and select the **sound file**. You can also use the context menu of a sound in the file manager, or the menu **…** in the toolbar of a sound view.
 2. Choose a **model**. The first time, click **Download...** (see :ref:`below <whisper-models>`).
-3. Select the **language**. The option **Auto-detect** relies on the beginning of the recording, and can be wrong if the latter is short.
+3. Select the **language**. The list contains the most common ones; for the others, use **Auto-detect**, or indicate the language in a script (see :func:`transcribe`). **Auto-detect** relies on the beginning of the recording, and can be wrong if the latter is short.
 4. If there are several speakers, enter their **number** (see :ref:`transcribe-speakers`).
 5. Tick **Detect pauses** to obtain one interval per stretch of speech (see :ref:`transcribe-pauses`).
-6. Click **OK**.
+6. If necessary, change the name of the new layer in **Layer name** (``transcription`` by default).
+7. Click **OK**.
 
 .. screenshot:: transcribe
    :alt: The sound, the model, the language, the number of speakers and the detection of pauses
 
 The transcription runs in the background, and you can continue to work in the meantime. Its progress is displayed in the status bar, where you can also cancel it. The annotation then opens in a new
-tab. It is not saved yet: press ``Ctrl+S`` to save it and add it to the project.
+tab, in the background: click **Show** in the status bar to display it. It is not saved yet: press ``Ctrl+S`` to save it and add it to the project.
 
 .. _whisper-models:
 
@@ -105,7 +106,7 @@ Numbers and punctuation
 ~~~~~~~~~~~~~~~~~~~~~~~
 
 Numbers are written in words. If there are several readings, including regional ones, the one that best matches the sound is chosen: depending on the recording, *1977* is written *mille neuf cent
-soixante-dix-sept*, *dix-neuf-cent soixante-dix-sept* or, for a Belgian or Swiss speaker, *mille neuf cent septante-sept*. Symbols are also written in words, such as *pour cent* for %. This is possible in 78 languages. In the others,
+soixante-dix-sept*, *dix-neuf-cent soixante-dix-sept* or, for a Belgian or Swiss speaker, *mille neuf cent septante-sept*. Symbols are also written in words, such as *pour cent* for %. This is possible in 64 of the languages that Whisper recognizes. In the others,
 for example Basque or Bengali, numbers remain in digits. Roman numerals are never converted.
 
 The only punctuation marks are the comma, the period and the question mark, in addition to the apostrophes and hyphens that are part of a word.

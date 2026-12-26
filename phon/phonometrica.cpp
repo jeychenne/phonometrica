@@ -23,6 +23,7 @@
 #include <vector>
 #include <phon/file.hpp>
 #include <phon/engine/lib/lib.hpp>
+#include <phon/engine/compile/diagnostic.hpp>
 
 #ifdef PHON_GUI
 #include <clocale>
@@ -327,6 +328,17 @@ int main(int argc, char **argv)
 				}
 				error_code = 1;
 			}
+		}
+		catch (SyntaxError &e)
+		{
+			// The code was not run. Like an error at run time, it tells the line, and the file of an imported module.
+			utils::fprintf(stderr, "Error on line %", e.line);
+			if (!e.file.empty())
+				utils::fprintf(stderr, " in %", e.file.c_str());
+			utils::print(stderr, ":\n");
+			utils::print(stderr, e.what());
+			utils::print(stderr, "\n");
+			error_code = 1;
 		}
 		catch (std::bad_alloc &)
 		{

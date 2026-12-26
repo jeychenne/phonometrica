@@ -179,4 +179,19 @@ void MoveDatasetColumnCommand::undo()
 }
 
 
+// ─────────────────────────────────────────────────
+//  EditDatasetCellCommand
+// ─────────────────────────────────────────────────
+
+bool EditDatasetCellCommand::execute()
+{
+	return m_view->dsModel()->applyCellEdit(m_row, m_col, m_new_text);
+}
+
+void EditDatasetCellCommand::undo()
+{
+	m_view->dsModel()->applyCellEdit(m_row, m_col, m_old_text);
+}
+
+
 } // namespace phonometrica

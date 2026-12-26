@@ -248,7 +248,7 @@ QWidget *FormantQueryEditor::createFormantSettingsPanel()
 	m_ft_steps_spin = new QSpinBox;
 	m_ft_steps_spin->setRange(2, 100);
 	m_ft_steps_spin->setValue(defaults->fast_track_steps());
-	m_ft_steps_spin->setToolTip(tr("Number of maximum frequencies analysed, evenly spaced over the range"));
+	m_ft_steps_spin->setToolTip(tr("Number of maximum frequencies analyzed, evenly spaced over the range"));
 	ft_layout->addWidget(m_ft_steps_spin, 1, 1, Qt::AlignLeft);
 	ft_layout->addWidget(new QLabel(tr("Coefficients:")), 1, 2);
 	m_ft_coeffs_spin = new QSpinBox;
@@ -865,20 +865,7 @@ QWidget *FormantQueryEditor::createContextPanel()
 	m_ctx_event->setToolTip(tr("Text to the left and right of the match inside the matched event only"));
 	m_ctx_kwic = new QRadioButton(tr("Number of characters"));
 
-	// Apply default context from preferences
-	try {
-		auto ctx = Settings::get_string("concordance", "default_context");
-		if (ctx == "none")
-			m_ctx_none->setChecked(true);
-		else if (ctx == "labels")
-			m_ctx_labels->setChecked(true);
-		else if (ctx == "event")
-			m_ctx_event->setChecked(true);
-		else
-			m_ctx_kwic->setChecked(true);
-	} catch (...) {
-		m_ctx_kwic->setChecked(true);
-	}
+	query_kit::selectDefaultContext(m_ctx_none, m_ctx_labels, m_ctx_event, m_ctx_kwic);
 
 	m_ctx_length = new QSpinBox;
 	m_ctx_length->setRange(1, 1000);

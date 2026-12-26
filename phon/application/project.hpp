@@ -189,7 +189,7 @@ public:
 
     void import_metadata(const String &path, const String &separator);
 
-    void export_metadata(const String &path);
+    void export_metadata(const String &path, const String &separator);
 
     bool empty() const;
 
@@ -304,6 +304,11 @@ private:
     void emit_signal(const String &signal, Variant value);
 
     void emit_signal(const String &signal);
+
+    // Tell the scripts that a file was read (when the project is opened or when the file is added to it), and that it was
+    // added to the project by the user or by a script.
+    void emit_loaded(const Handle<Document> &file);
+    void emit_imported(const Handle<Document> &file);
 
     void tag_file(Handle<Document> &file, const String &category, const String &value);
 

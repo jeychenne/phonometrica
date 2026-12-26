@@ -1197,7 +1197,7 @@ int processSounds(QWidget *parent, std::vector<Handle<Sound>> sounds, ProcessSou
 	if (cancelled && count < int(jobs.size()) && errors.isEmpty() && count > 0)
 	{
 		QMessageBox::information(parent, QObject::tr("Process sound"),
-			QObject::tr("Cancelled: %1 of %2 sounds were processed and added to the project.").arg(count).arg(jobs.size()));
+			QObject::tr("Canceled: %1 of %2 sounds were processed and added to the project.").arg(count).arg(jobs.size()));
 	}
 
 	return count;

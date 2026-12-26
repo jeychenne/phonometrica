@@ -1673,7 +1673,7 @@ void Annotation::move_anchor(intptr_t layer_index, double from, double to)
 		{
 			if (ev[i].start != from) continue;
 			if ((i > 0 && to <= ev[i - 1].start) || (i + 1 < n && to >= ev[i + 1].start)) {
-				throw error("Cannot move the instant at % to %: it would reach or pass a neighbouring instant", from, to);
+				throw error("Cannot move the instant at % to %: it would reach or pass a neighboring instant", from, to);
 			}
 			ev[i].start = to;
 			ev[i].end = to;

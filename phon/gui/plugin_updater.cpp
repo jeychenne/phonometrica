@@ -208,7 +208,7 @@ PluginUpdater::Response PluginUpdater::getAndWait(const QUrl &url, const QString
 	if (!wait_for(wait, label, m_window))
 	{
 		Response cancelled;
-		cancelled.error = tr("Cancelled");
+		cancelled.error = tr("Canceled");
 		return cancelled;
 	}
 	return wait->result;
@@ -333,7 +333,7 @@ std::optional<PluginUpdater::Update> PluginUpdater::findUpdateAndWait(Update bas
 	});
 	if (!wait_for(wait, tr("Looking for versions on GitHub..."), m_window))
 	{
-		error = tr("Cancelled");
+		error = tr("Canceled");
 		return std::nullopt;
 	}
 	error = wait->result.second;

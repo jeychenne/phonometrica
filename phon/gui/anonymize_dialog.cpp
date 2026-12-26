@@ -35,6 +35,7 @@
 #include <QPushButton>
 #include <QRadioButton>
 #include <QRegularExpression>
+#include <QScreen>
 #include <QStandardItemModel>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -733,8 +734,8 @@ void AnonymizeDialog::countParts()
 		{
 			const int shown = 3;
 			auto head = problems.mid(0, shown).join(QStringLiteral("; "));
-			if (problems.size() > shown) head += QStringLiteral("; …");
-			text += QStringLiteral(" ") + tr("Skipped: %1.").arg(head);
+			head += (problems.size() > shown) ? QStringLiteral("; …") : QStringLiteral(".");
+			text += QStringLiteral(" ") + tr("Skipped: %1").arg(head);
 		}
 	}
 	m_parts_label->setText(text);
@@ -780,6 +781,15 @@ void AnonymizeDialog::countParts()
 	m_error->setText(error);
 	m_error->setVisible(!error.isEmpty());
 	m_ok_button->setEnabled(error.isEmpty());
+
+	// These texts take one or several lines: without more room, the fields would be squeezed. Later, because the layouts
+	// that contain them are not up to date yet.
+	QTimer::singleShot(0, this, [this]() {
+		const int needed = std::min(hasHeightForWidth() ? heightForWidth(width()) : sizeHint().height(),
+		                            int(screen()->availableGeometry().height() * 0.9));
+		if (isVisible() && height() < needed)
+			resize(width(), needed);
+	});
 }
 
 void AnonymizeDialog::rememberSettings() const
@@ -977,7 +987,7 @@ int runAnonymization(QWidget *parent, AnonymizeDialog &dlg)
 			text += QStringLiteral(" ") + ((labels == 1) ? QObject::tr("1 label replaced.")
 			                                             : QObject::tr("%1 labels replaced.").arg(labels));
 		if (cancelled && count < int(jobs.size()))
-			text += QStringLiteral(" ") + QObject::tr("Cancelled before the other files.");
+			text += QStringLiteral(" ") + QObject::tr("Canceled before the other files.");
 		if (!skipped.isEmpty())
 			text += QStringLiteral("\n\n") + QObject::tr("Skipped:\n%1").arg(skipped.join(QStringLiteral("\n")));
 		text += QStringLiteral("\n\n") + QObject::tr("Listen to the result before you share it.");

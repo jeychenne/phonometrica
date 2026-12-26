@@ -1,6 +1,6 @@
 The Poisson sampler PTRS (RandomStream::poisson, for means of 10 or more) and log_gamma_fn in sampling.hpp and
 sampling.cpp are adapted from NumPy's random_poisson_ptrs and random_loggam (numpy.random). NumPy's copyright notices,
-licence conditions and disclaimer are reproduced below, as its licence requires.
+license conditions and disclaimer are reproduced below, as its license requires.
 
 NumPy:
 

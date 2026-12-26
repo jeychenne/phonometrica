@@ -18,12 +18,13 @@ Choice of a predictor
 ---------------------
 
 Choose a predictor in the **Effect of** menu. A categorical predictor is represented by one point per level, with an error bar, and
-a numeric predictor by a line or a curve, with a band. In both cases, the interval is a 95% interval.
+a numeric predictor by a line or a curve, with a band. In both cases, the interval is a 95% interval. The options **Intervals** and
+**Legend** display or hide the intervals and the names of the curves.
 
 .. _stat-what-the-others-held-fixed-means:
 
 The other predictors are held constant: numeric variables (and the offset) are set to their mean, and categorical variables to
-their reference level. These values are indicated below the title. Changing the value of the other predictors shifts the whole plot
+their reference level. This rule is recalled below the title. Changing the value of the other predictors shifts the whole plot
 up or down, but it does not change the effect itself, unless the predictor interacts with them. In a logistic or Poisson model,
 this is only true on the scale of the model (log-odds or log counts): the same increase in log-odds raises a probability from
 0.05 to 0.12 if the log-odds go from −3 to −2, and from 0.50 to 0.73 if they go from 0 to 1.
@@ -59,8 +60,8 @@ use the :ref:`post-hoc tests <stat-post-hoc-tests>`.
 Transformed variables
 ---------------------
 
-If the response or the predictor was transformed, for instance into log durations, the **Scale of transformed variables** switch
-appears below the menus. **Model** displays the variables as they are in the model, and **Original** converts them back to their
+If the response or the predictor was transformed, for instance into log durations, the switch **Scale** appears on the right of the
+menus. **Model** displays the variables as they are in the model, and **Original** converts them back to their
 original :ref:`unit <units>`, which is usually easier to interpret. The mean of a log-transformed variable then becomes a geometric
 mean. If the log values are normally distributed, it corresponds to the median of the original variable, and it is lower than
 its arithmetic mean.
@@ -91,7 +92,7 @@ few observations per speaker.
 Generalized additive models
 ---------------------------
 
-For a GAM, the plot initially displays the first smooth term.
+For a GAM, the plot initially displays the first tensor product, if there is one, or else the first smooth term.
 
 .. screenshot:: stat-gam
    :alt: The predicted F1 over time for three vowels, with confidence bands
@@ -104,7 +105,11 @@ For a GAM, the plot initially displays the first smooth term.
   display one curve per speaker.
 - If the model contains a tensor product, such as ``te(Time, Duration)``, the plot is a surface, in which the color represents the
   predicted value. The small dots are the observations: the surface is not reliable in the regions without dots. The second
-  variable is selected in the **and** menu. Choose *(None)* to return to curves. Surfaces do not display intervals.
+  variable is selected in the **and** menu. Choose *(None)* to return to curves. Surfaces do not display intervals, and they cannot be drawn
+  for each level of the **per** menu.
+
+The **and** menu is available in all models with two numeric predictors or more, for example to represent the interaction of two
+numeric variables in a linear model.
 
 .. _stat-exporting:
 

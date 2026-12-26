@@ -47,7 +47,7 @@ MergeLayersDialog::MergeLayersDialog(QWidget *parent, const Annotation &annot, i
 	DialogSettings settings;
 
 	auto *layout = new QVBoxLayout(this);
-	auto *intro = new QLabel(tr("Creates a new layer with the labelled events of two layers. The two layers are "
+	auto *intro = new QLabel(tr("Creates a new layer with the labeled events of two layers. The two layers are "
 	                            "left as they are."), this);
 	intro->setWordWrap(true);
 	layout->addWidget(intro);

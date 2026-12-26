@@ -493,7 +493,7 @@ ForcedAligner::Result ForcedAligner::align(Sound &sound, const Layer &source, co
 	auto t0 = std::chrono::steady_clock::now();
 
 	if (progress && !progress(0, "Preparing the sound..."))
-		throw error("Alignment cancelled");
+		throw error("Alignment canceled");
 	auto samples = Transcriber::prepare_samples(sound);
 	const double duration = sound.duration();
 	const double sr = alignment::sample_rate;
@@ -547,7 +547,7 @@ ForcedAligner::Result ForcedAligner::align(Sound &sound, const Layer &source, co
 				cancel = true;
 		}
 		if (cancel)
-			throw error("Alignment cancelled");
+			throw error("Alignment canceled");
 		done += ev.duration();
 
 		const intptr_t i0 = std::clamp(intptr_t(std::llround(ev.start * sr)), intptr_t(0), intptr_t(samples.size()));
@@ -579,7 +579,7 @@ ForcedAligner::Result ForcedAligner::align(Sound &sound, const Layer &source, co
 		catch (std::exception &e)
 		{
 			if (cancel)
-				throw error("Alignment cancelled");
+				throw error("Alignment canceled");
 			if (!opts.skip_unknown)
 				throw error("Cannot align the interval [%, %] (%): %", ev.start, ev.end, text, e.what());
 			result.problems.push_back({ ev.start, ev.end, text, String(e.what()) });

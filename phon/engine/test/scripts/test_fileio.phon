@@ -104,7 +104,17 @@ end
 assert(failed, "opening a missing file raises")
 
 # clean up: remove the directory and its contents
-remove_path(dir)
+failed = false
+try
+	remove_path(dir)
+catch e
+	failed = true
+end
+assert(failed and exists(dir), "remove_path refuses a directory that is not empty")
+remove_path(dir, recursive = true)
 assert(not exists(dir), "temp directory removed")
+create_directory(dir)
+remove_path(dir)
+assert(not exists(dir), "remove_path removes an empty directory")
 
 print("file I/O tests passed")

@@ -55,7 +55,7 @@ assert(contains(error_of(function() move_anchor(a, 1, 0.6, 1.0) end), "must stay
 assert(contains(error_of(function() move_anchor(a, 1, 0.7, 0.8) end), "No anchor"), "T3: no anchor there")
 move_anchor(a, 2, 1.0, 1.2)
 assert(get_event_start(a, 2, 2) == 1.2 and get_event_end(a, 2, 2) == 1.2, "T3: instant moved")
-assert(contains(error_of(function() move_anchor(a, 2, 1.2, 1.6) end), "neighbouring instant"), "T3: an instant cannot pass another")
+assert(contains(error_of(function() move_anchor(a, 2, 1.2, 1.6) end), "neighboring instant"), "T3: an instant cannot pass another")
 move_anchor(a, 1, 2, 2.5)
 assert(get_event_end(a, 1, 3) == 2.5, "T3: the last boundary can move right")
 

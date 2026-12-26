@@ -13,7 +13,8 @@ Unit of a column
 ----------------
 
 The measurements of an :ref:`acoustic query <acoustic-queries>` have the appropriate unit. For the other columns, right-click the header, choose **Set unit...** and select a common unit or enter another
-one. An empty field removes the unit. In a concordance, **Reset unit** restores the original unit of a measurement.
+one. An empty field removes the unit. If you changed the unit of a measurement in a concordance, **Reset unit to "Hz"**, for example, restores
+the original one. For the other columns, the command is called **Remove unit**.
 
 If the name of a column already ends with its unit, for example *Duration (ms)*, the unit is not repeated in the header.
 
@@ -61,9 +62,10 @@ The unit of a column that is calculated with a formula is derived from that of t
      - none
    * - ``x / y``
      - syll and s
-     - syll/s
+     - syll / s
 
-In the other cases, the unit is the formula itself, in which the unit replaces the variable.
+The unit of a square or a cube is written with an exponent, such as ms² for ``x^2``. In most other cases, the unit is the formula itself, in which the unit replaces the variable. If the original column has no
+unit, neither does the new one, except for the scales whose result has its own unit, such as Bark.
 
 .. _original-scale:
 

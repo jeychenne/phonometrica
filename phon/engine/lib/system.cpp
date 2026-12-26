@@ -174,7 +174,11 @@ void register_system_lib()
 		guarded(iso, [&] { return fs::remove_file(p); });
 	});
 	register_function("remove_path", [](Isolate &iso, const String &p) {
-		guarded(iso, [&] { return fs::remove(p); });
+		guarded(iso, [&] { return fs::remove(p, false); });
+	});
+	register_function("remove_path", [](Isolate &iso, const String &p, const Table &options) {
+		bool recursive = bool_option(iso, options, "remove_path", "recursive");
+		guarded(iso, [&] { return fs::remove(p, recursive); });
 	});
 	register_function("rename", [](Isolate &iso, const String &from, const String &to) {
 		guarded(iso, [&] {

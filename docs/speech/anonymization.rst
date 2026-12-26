@@ -20,11 +20,15 @@ Many parts or files
 -------------------
 
 1. In each annotation, :ref:`create a layer <sound_annot>` of intervals called ``anon``, for example, and add an interval with a label over each part to hide. This layer also documents the parts that were anonymized.
-2. Choose ``Speech > Anonymize...``. If a sound is open in the current tab, the command only applies to it. To process several annotations, select them in the file manager and choose **Anonymize...** in their context menu.
-3. Choose **Intervals of layer**, select the layer, then the labels that indicate the parts: all those that are not empty, or those that contain a text or match a regular expression.
+2. Choose ``Speech > Anonymize...``. If a sound is open in the current tab, the command only applies to it. Otherwise, it displays all the annotations of the project that have a sound, and you can tick those to process. You can also select the annotations in the file manager and choose **Anonymize...** in their context menu.
+3. Choose **Intervals of layer**, select the layer, then the labels that indicate the parts: all those that are not empty, or those that are equal to a text, contain it or match a regular expression.
 4. Choose the replacement and click **Anonymize**.
 
 You can also use an existing layer. If names are written between angle brackets in a layer of words, for example, the regular expression ``^<.*>$`` selects them.
+
+.. warning::
+
+   The labels of the layer that indicates the parts are never replaced in the copy of the annotation, since they document the parts that were anonymized. If they contain the names themselves, correct them by hand in the copy.
 
 Replacement
 -----------
@@ -63,7 +67,7 @@ The replacement is ``xxx`` by default. If you choose the second option, remember
 Output
 ------
 
-The copies are in the same folder as the original files, and are added to the project. The suffix ``_anon`` is added to their names, for example ``interview_anon.wav`` and ``interview_anon.TextGrid``.
+The copies are in the same folder as the original files, and are added to the project. The suffix ``_anon`` is added to their names, for example ``interview_anon.wav`` and ``interview_anon.TextGrid``. You can change it in the field **Add to the names**. The **sound format** is that of the source by default.
 
 .. warning::
 

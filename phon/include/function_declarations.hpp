@@ -180,11 +180,11 @@ static std::vector<std::pair<const char*, std::vector<const char *>>> function_d
 	}},
 	{ "sum",  {
 		"sum(x as Array)\nReturns the sum of the elements in the array `x`.",
-		"sum(x as Array, dim as Integer)\nReturns the sums along dimension `dim` (1 = columns, 2 = rows)."
+		"sum(x as Array, dim as Integer)\nReturns the sums along dimension `dim` (1 = rows, 2 = columns)."
 	}},
 	{ "mean",  {
 		"mean(x as Array)\nReturns the mean of the array `x`.",
-		"mean(x as Array, dim as Integer)\nReturns the means along dimension `dim` (1 = columns, 2 = rows)."
+		"mean(x as Array, dim as Integer)\nReturns the means along dimension `dim` (1 = rows, 2 = columns)."
 	}},
 	{ "std",  {
 		"std(x as Array)\nReturns the standard deviation of the array `x`.",
@@ -231,14 +231,14 @@ static std::vector<std::pair<const char*, std::vector<const char *>>> function_d
 	}},
 	{ "find",  {
 		"find(list as List, item as Object)\nReturns the index of `item` in the list, or 0 if it is not found.",
-		"find(list as List, item as Object, pos as Integer)\nReturns the index of `item` in the list, starting the search at index `pos`.",
+		"find(list as List, item as Object, pos as Integer)\nReturns the index of `item` in the list, starting the search at index `pos` (a negative index counts from the end).",
 		"find(string as String, substring as String)\nReturns the start position of `substring` in `string`, or 0 if it is not found.",
-		"find(string as String, substring as String, pos as Integer)\nReturns the start position of `substring` in `string`, starting at `pos`."
+		"find(string as String, substring as String, pos as Integer)\nReturns the start position of `substring` in `string`, starting at `pos` (a negative position counts from the end)."
 	}},
 	{ "find_back",  {
 		"find_back(list as List, item as Object)\nReturns the index of `item` in the list, starting the search from the end.",
 		"find_back(string as String, substring as String)\nReturns the position of the last occurrence of `substring`, or 0 if it is not found.",
-		"find_back(string as String, substring as String, pos as Integer)\nReturns the position of the last occurrence of `substring` that starts at or before `pos`, or 0."
+		"find_back(string as String, substring as String, pos as Integer)\nReturns the position of the last occurrence of `substring` that starts at or before `pos` (a negative position counts from the end), or 0."
 	}},
 	{ "left",  {
 		"left(string as String, n as Integer)\nGet the substring corresponding to the `n` first characters of the string.",
@@ -441,7 +441,7 @@ static std::vector<std::pair<const char*, std::vector<const char *>>> function_d
 	// ── Regular expressions ─────────────────────────────────────
 	{ "Regex",  {
 		"Regex(pattern as String)\nCompiles `pattern` and returns a Regex object.",
-		"Regex(pattern as String, flags as String)\nCompiles `pattern` with the given flags (e.g. \"i\" for case-insensitive)."
+		"Regex(pattern as String, flags as String)\nCompiles `pattern` with the given flags (e.g. \"caseless\" to ignore the case)."
 	}},
 	{ "match",  {
 		"match(re as Regex, subject as String)\nMatches `re` against `subject`; returns a Match object, or `null` if there is no match.",
@@ -482,7 +482,8 @@ static std::vector<std::pair<const char*, std::vector<const char *>>> function_d
 		"remove_file(path as String)\nRemoves a file."
 	}},
 	{ "remove_path",  {
-		"remove_path(path as String)\nRemoves a file or directory."
+		"remove_path(path as String)\nRemoves a file or an empty directory.",
+		"remove_path(path as String, options as Table)\nThe same; option \"recursive\" (true: also removes a directory that is not empty, with all its contents)."
 	}},
 	{ "rename",  {
 		"rename(old_name as String, new_name as String)\nRenames a file."
@@ -634,7 +635,7 @@ static std::vector<std::pair<const char*, std::vector<const char *>>> function_d
 		"add_metric_column(table as DataTable, columns as Object, metric as String, name as String, options as Table)\nAs above; option \"groups\" (columns)."
 	}},
 	{ "normalize_vowels",  {
-		"normalize_vowels(table as DataTable, method as String, formants as Object, options as Table)\nAdds normalised formant columns (lobanov, nearey1, nearey2, watt_fabricius) and returns their names. Options: \"speaker\" (required), \"vowel\" (each vowel has the same weight; required by watt_fabricius), \"point_vowels\", \"suffix\"."
+		"normalize_vowels(table as DataTable, method as String, formants as Object, options as Table)\nAdds normalized formant columns (lobanov, nearey1, nearey2, watt_fabricius) and returns their names. Options: \"speaker\" (required), \"vowel\" (each vowel has the same weight; required by watt_fabricius), \"point_vowels\", \"suffix\"."
 	}},
 	{ "get_datasets",  {
 		"get_datasets()\nReturn a list of all the datasets in the current project."
@@ -767,35 +768,35 @@ static std::vector<std::pair<const char*, std::vector<const char *>>> function_d
 		"bind_to_sound(annot as Annotation, path as String)\nBinds the annotation to the sound file at `path`."
 	}},
 	{ "get_layer_label",  {
-		"get_layer_label(annot as Annotation, layer as Integer)\nReturns the label of the given layer."
+		"get_layer_label(annot as Annotation, layer)\nReturns the label of the given layer."
 	}},
 	{ "set_layer_label",  {
-		"set_layer_label(annot as Annotation, layer as Integer, label as String)\nSets the label of the given layer."
+		"set_layer_label(annot as Annotation, layer, label as String)\nSets the label of the given layer."
 	}},
 	{ "get_event_count",  {
-		"get_event_count(annot as Annotation, layer as Integer)\nReturns the number of events on the given layer."
+		"get_event_count(annot as Annotation, layer)\nReturns the number of events on the given layer."
 	}},
 	{ "get_event_start",  {
-		"get_event_start(annot as Annotation, layer as Integer, event as Integer)\nReturns the start time of the event."
+		"get_event_start(annot as Annotation, layer, event as Integer)\nReturns the start time of the event."
 	}},
 	{ "get_event_end",  {
-		"get_event_end(annot as Annotation, layer as Integer, event as Integer)\nReturns the end time of the event."
+		"get_event_end(annot as Annotation, layer, event as Integer)\nReturns the end time of the event."
 	}},
 	{ "get_event_text",  {
-		"get_event_text(annot as Annotation, layer as Integer, event as Integer)\nReturns the text label of the event."
+		"get_event_text(annot as Annotation, layer, event as Integer)\nReturns the text label of the event."
 	}},
 	{ "set_event_text",  {
-		"set_event_text(annot as Annotation, layer as Integer, event as Integer, text as String)\nSets the text label of the event."
+		"set_event_text(annot as Annotation, layer, event as Integer, text as String)\nSets the text label of the event."
 	}},
 	{ "get_event_index",  {
-		"get_event_index(annot as Annotation, layer as Integer, time as Number)\nReturns the index of the event at the given time."
+		"get_event_index(annot as Annotation, layer, time as Number)\nReturns the index of the event at the given time."
 	}},
 	{ "get_event",  {
-		"get_event(annot as Annotation, layer as Integer, event as Integer)\nReturns an Event: fields annotation, layer, index, start_time, end_time and text."
+		"get_event(annot as Annotation, layer, event as Integer)\nReturns an Event: fields annotation, layer, index, start_time, end_time and text."
 	}},
 	{ "get_events",  {
-		"get_events(annot as Annotation, layer as Integer)\nReturns the list of the events of a layer.",
-		"get_events(annot as Annotation, layer as Integer, t1 as Number, t2 as Number)\nReturns the events of a layer between two times."
+		"get_events(annot as Annotation, layer)\nReturns the list of the events of a layer.",
+		"get_events(annot as Annotation, layer, t1 as Number, t2 as Number)\nReturns the events of a layer between two times."
 	}},
 	{ "get_previous",  {
 		"get_previous(event as Event)\nReturns the preceding event of the same layer, or null."
@@ -804,41 +805,41 @@ static std::vector<std::pair<const char*, std::vector<const char *>>> function_d
 		"get_next(event as Event)\nReturns the following event of the same layer, or null."
 	}},
 	{ "add_interval",  {
-		"add_interval(annot as Annotation, layer as Integer, start as Number, end as Number, text as String)\nAdds an interval with the given boundaries and text on the specified layer."
+		"add_interval(annot as Annotation, layer, start as Number, end as Number, text as String)\nAdds an interval with the given boundaries and text on the specified layer."
 	}},
 	{ "add_instant",  {
-		"add_instant(annot as Annotation, layer as Integer, time as Number, text as String)\nAdds a point event at the given time on the specified layer."
+		"add_instant(annot as Annotation, layer, time as Number, text as String)\nAdds a point event at the given time on the specified layer."
 	}},
 	{ "remove_interval",  {
-		"remove_interval(annot as Annotation, layer as Integer, start as Number, end as Number)\nRemoves the interval with the given boundaries from the specified layer."
+		"remove_interval(annot as Annotation, layer, start as Number, end as Number)\nRemoves the interval with the given boundaries from the specified layer."
 	}},
 	{ "remove_events",  {
-		"remove_events(annot as Annotation, layer as Integer)\nRemoves all events from the specified layer."
+		"remove_events(annot as Annotation, layer)\nRemoves all events from the specified layer."
 	}},
 	{ "create_layer",  {
 		"create_layer(annot as Annotation, index as Integer, name as String, has_instants as Boolean)\nCreates a new, empty annotation layer at the given index. If `has_instants` is true, the layer\ncontains point events; otherwise, it contains intervals."
 	}},
 	{ "remove_layer",  {
-		"remove_layer(annot as Annotation, index as Integer)\nRemoves the annotation layer at the given index."
+		"remove_layer(annot as Annotation, layer)\nRemoves a layer, given by its name or its number."
 	}},
 	{ "clear_layer",  {
-		"clear_layer(annot as Annotation, index as Integer)\nClears the text of all the events on the layer at the given index. The events are kept."
+		"clear_layer(annot as Annotation, layer)\nClears the text of all the events on a layer. The events are kept."
 	}},
 	{ "duplicate_layer",  {
-		"duplicate_layer(annot as Annotation, index as Integer, new_index as Integer)\nDuplicates the layer at `index` and inserts the copy at `new_index`."
+		"duplicate_layer(annot as Annotation, layer, new_index as Integer)\nDuplicates `layer` and inserts the copy at `new_index`."
 	}},
 	{ "move_layer",  {
-		"move_layer(annot as Annotation, index as Integer, new_index as Integer)\nMoves the layer at `index` to `new_index`. The layers in between shift by one position."
+		"move_layer(annot as Annotation, layer, new_index as Integer)\nMoves `layer` to `new_index`. The layers in between shift by one position."
 	}},
 	{ "layer_has_instants",  {
-		"layer_has_instants(annot as Annotation, index as Integer)\nReturns `true` if the layer contains point events, `false` if it contains intervals."
+		"layer_has_instants(annot as Annotation, layer)\nReturns `true` if the layer contains point events, `false` if it contains intervals."
 	}},
 	{ "get_layer_index",  {
 		"get_layer_index(annot as Annotation, label as String)\nReturns the number of the first layer whose label is `label`, or 0."
 	}},
 	{ "replace_in_layer",  {
-		"replace_in_layer(annot as Annotation, layer as Integer, pattern as Regex, replacement as String)\nReplaces every match in the labels of a layer (0: every layer); returns the number of events changed.",
-		"replace_in_layer(annot as Annotation, layer as Integer, text as String, replacement as String)\nReplaces every occurrence of `text` (case-sensitive)."
+		"replace_in_layer(annot as Annotation, layer, pattern as Regex, replacement as String)\nReplaces every match in the labels of a layer (0: every layer); returns the number of events changed.",
+		"replace_in_layer(annot as Annotation, layer, text as String, replacement as String)\nReplaces every occurrence of `text` (case-sensitive)."
 	}},
 	{ "find_silences",  {
 		"find_silences(sound as Sound)\nReturns a new annotation bound to the sound, with a layer of speech and silence intervals (the dialog's last settings).",
@@ -849,17 +850,17 @@ static std::vector<std::pair<const char*, std::vector<const char *>>> function_d
 		"transcribe(sound as Sound, options as Table)\nAs above. Options: \"model\", \"language\", \"keep_hesitations\", \"layer\", \"pauses\", \"split_at_pauses\", \"pause_layer\", \"speakers\", \"speaker_model\", \"threads\", and those of find_silences."
 	}},
 	{ "add_anchor",  {
-		"add_anchor(annot as Annotation, layer as Integer, time as Number)\nSplits the interval at `time`, or adds an empty instant."
+		"add_anchor(annot as Annotation, layer, time as Number)\nSplits the interval at `time`, or adds an empty instant."
 	}},
 	{ "remove_anchor",  {
-		"remove_anchor(annot as Annotation, layer as Integer, time as Number)\nMerges the two intervals around `time` (texts joined), or removes the instant.",
-		"remove_anchor(annot as Annotation, layer as Integer, time as Number, options as Table)\nAs above; option \"text\": \"join\", \"left\" or \"right\"."
+		"remove_anchor(annot as Annotation, layer, time as Number)\nMerges the two intervals around `time` (texts joined), or removes the instant.",
+		"remove_anchor(annot as Annotation, layer, time as Number, options as Table)\nAs above; option \"text\": \"join\", \"left\" or \"right\"."
 	}},
 	{ "move_anchor",  {
-		"move_anchor(annot as Annotation, layer as Integer, from as Number, to as Number)\nMoves the anchor at `from` to `to`, keeping the order of the events."
+		"move_anchor(annot as Annotation, layer, from as Number, to as Number)\nMoves the anchor at `from` to `to`, keeping the order of the events."
 	}},
 	{ "remove_event",  {
-		"remove_event(annot as Annotation, layer as Integer, event as Integer)\nRemoves one event, given by its number."
+		"remove_event(annot as Annotation, layer, event as Integer)\nRemoves one event, given by its number."
 	}},
 	{ "load",  {
 		"load(path as String)\nOpens a file, adds it to the project if necessary, and returns it."
@@ -890,8 +891,8 @@ static std::vector<std::pair<const char*, std::vector<const char *>>> function_d
 		"extract_layers(annot as Annotation, layers as List, path as String)\nCreates a new annotation at `path` containing only the given layers (a list of indices)."
 	}},
 	{ "merge_layers",  {
-		"merge_layers(annot as Annotation, layer1 as Integer, layer2 as Integer, name as String)\nAppends a layer called `name` that merges the labelled events of two layers.",
-		"merge_layers(annot as Annotation, layer1 as Integer, layer2 as Integer, name as String, options as Table)\nAs above. Options: \"separator\" (\" \"), \"fuse_overlaps\" (false)."
+		"merge_layers(annot as Annotation, layer1, layer2, name as String)\nAppends a layer called `name` that merges the labeled events of two layers.",
+		"merge_layers(annot as Annotation, layer1, layer2, name as String, options as Table)\nAs above. Options: \"separator\" (\" \"), \"fuse_overlaps\" (false)."
 	}},
 	{ "merge",  {
 		"merge(base as Annotation, others as List, path as String)\nMerges the layers of `base` and of the annotations in `others` into a new annotation saved at `path`.",
@@ -911,7 +912,7 @@ static std::vector<std::pair<const char*, std::vector<const char *>>> function_d
 	// ── Sound & acoustic measurement ────────────────────────────
 	{ "get_pitch",  {
 		"get_pitch(sound as Sound, channel as Integer, time as Number)\nReturns the F0 value (Hz) at the given time, using the global pitch-tracking settings.",
-		"get_pitch(sound as Sound, channel as Integer, time as Number, options as Table)\nReturns the F0 value (Hz). Options keys (any subset, named-argument syntax supported): \"method\", \"min_pitch\", \"max_pitch\", \"threshold\", \"octave_jump_cost\", \"voicing_cost\", \"silence_threshold\", \"octave_cost\", \"use_gaussian\". Unspecified keys fall back to the global pitch-tracking settings."
+		"get_pitch(sound as Sound, channel as Integer, time as Number, options as Table)\nReturns the F0 value (Hz). Options keys (any subset, named-argument syntax supported): \"method\", \"min_pitch\", \"max_pitch\", \"threshold\", \"octave_jump_cost\", \"voicing_cost\", \"silence_threshold\", \"octave_cost\", \"use_gaussian\", \"context\". Unspecified keys fall back to the global pitch-tracking settings."
 	}},
 	{ "get_mean_pitch",  {
 		"get_mean_pitch(sound as Sound, channel as Integer, t1 as Number, t2 as Number)\nReturns the mean F0 value (Hz) between `t1` and `t2`, using the global pitch-tracking settings.",
@@ -943,7 +944,7 @@ static std::vector<std::pair<const char*, std::vector<const char *>>> function_d
 		"get_mean_intensity(sound as Sound, channel as Integer, t1 as Number, t2 as Number, options as Table)\nReturns the mean intensity (dB) between `t1` and `t2`. Options keys (any subset, named-argument syntax supported): \"min_pitch\" (Hz), \"time_step\" (s; 0 = 0.8 / min_pitch). Unspecified keys fall back to the intensity settings."
 	}},
 	{ "get_spectral_level",  {
-		"get_spectral_level(sound as Sound, channel as Integer, time as Number, frequency as Number)\nReturns the spectral level (dB) at `frequency` (Hz) in a 25 ms window centred on `time`, on the scale of the FFT spectrum view, with the window type and pre-emphasis of the spectrogram settings.",
+		"get_spectral_level(sound as Sound, channel as Integer, time as Number, frequency as Number)\nReturns the spectral level (dB) at `frequency` (Hz) in a 25 ms window centered on `time`, on the scale of the FFT spectrum view, with the window type and pre-emphasis of the spectrogram settings.",
 		"get_spectral_level(sound as Sound, channel as Integer, time as Number, frequency as Number, options as Table)\nReturns the spectral level (dB) at `frequency` (Hz) around `time`. Options keys (any subset, named-argument syntax supported): \"window_size\" (s, default 0.025), \"window_type\", \"preemphasis\" (Hz, 0 = none). Unspecified keys fall back to the spectrogram settings.",
 		"get_spectral_level(sound as Sound, channel as Integer, t1 as Number, t2 as Number, frequency as Number)\nReturns the spectral level (dB) at `frequency` (Hz) of the window [t1, t2].",
 		"get_spectral_level(sound as Sound, channel as Integer, t1 as Number, t2 as Number, frequency as Number, options as Table)\nReturns the spectral level (dB) at `frequency` (Hz) of the window [t1, t2]. Options keys: \"window_type\", \"preemphasis\" (Hz, 0 = none)."
@@ -1036,7 +1037,9 @@ static std::vector<std::pair<const char*, std::vector<const char *>>> function_d
 		"hertz_to_semitones(f0 as Number)\nConverts frequency `f0` (in Hertz) to semitones, using the default reference frequency.",
 		"hertz_to_semitones(f0 as Number, reference as Number)\nConverts frequency `f0` (in Hertz) to semitones, using `reference` as the reference frequency.",
 		"hertz_to_semitones(f0 as Array)\nConverts an array of frequencies (in Hertz) to semitones, using the default reference frequency.",
-		"hertz_to_semitones(f0 as Array, reference as Number)\nConverts an array of frequencies (in Hertz) to semitones, using `reference` as the reference frequency."
+		"hertz_to_semitones(f0 as Array, reference as Number)\nConverts an array of frequencies (in Hertz) to semitones, using `reference` as the reference frequency.",
+		"hertz_to_semitones(table as DataTable, columns as Object)\nAdds a column in semitones for each column of frequencies (a column or a list), relative to 100 Hz, and returns the names of the new columns.",
+		"hertz_to_semitones(table as DataTable, columns as Object, options as Table)\nThe same; options \"reference\" (a frequency in Hz, a table with the frequency of each group, or \"median\"), \"groups\" (column of the groups, usually the sex or the speaker), \"suffix\" (\"st\" by default)."
 	}},
 	{ "semitones_to_hertz",  {
 		"semitones_to_hertz(st as Number)\nConverts the number of semitones `st` to Hertz, using the default reference frequency.",
@@ -1052,7 +1055,7 @@ static std::vector<std::pair<const char*, std::vector<const char *>>> function_d
 	}},
 	{ "get_pitch_contour",  {
 		"get_pitch_contour(sound as Sound, channel as Integer, t1 as Number, t2 as Number)\nReturns a Table with \"times\" and \"values\" (Hz, nan if voiceless): the pitch frames between t1 and t2.",
-		"get_pitch_contour(sound as Sound, channel as Integer, t1 as Number, t2 as Number, options as Table)\nAs above. Options: those of get_pitch."
+		"get_pitch_contour(sound as Sound, channel as Integer, t1 as Number, t2 as Number, options as Table)\nAs above. Options: those of get_mean_pitch."
 	}},
 	{ "report_pitch",  {
 		"report_pitch(time as Number)\nDisplays the pitch of the sound in the current view, with the settings of this view."
@@ -1126,7 +1129,7 @@ static std::vector<std::pair<const char*, std::vector<const char *>>> function_d
 		"export_figure(plot as Plot, path as String, options as Table)\nWrites a plot with options: width, height (cm), dpi, title."
 	}},
 	{ "get_spectral_moments",  {
-		"get_spectral_moments(sound as Sound, channel as Integer, time as Number, window as Number, min_freq as Number, max_freq as Number)\nComputes the four spectral moments (centre of gravity, spread, skewness, kurtosis)\nat the given time. Returns a Table with keys \"cog\", \"spread\", \"skewness\", \"kurtosis\".",
+		"get_spectral_moments(sound as Sound, channel as Integer, time as Number, window as Number, min_freq as Number, max_freq as Number)\nComputes the four spectral moments (center of gravity, spread, skewness, kurtosis)\nat the given time. Returns a Table with keys \"cog\", \"spread\", \"skewness\", \"kurtosis\".",
 		"get_spectral_moments(sound as Sound, channel as Integer, time as Number, window as Number, min_freq as Number, max_freq as Number, options as Table)\nSame, with options: window_type, preemphasis (Hz), frames (Welch's method)."
 	}},
 	{ "get_spectral_flatness",  {
@@ -1175,12 +1178,12 @@ static std::vector<std::pair<const char*, std::vector<const char *>>> function_d
 
 	// ── Statistical modeling ────────────────────────────────────
 	{ "fit",  {
-		"fit(formula as String, data as DataTable)\nFits a frequentist statistical model (Gaussian family) to the data.",
-		"fit(formula as String, data as DataTable, family as String)\nFits a frequentist model with the specified family (\"gaussian\", \"binomial\", \"poisson\", \"negbin\").",
-		"fit(formula as String, data as DataTable, options as Table)\nFits a frequentist Gaussian model with options.\nSupported options: fit_method=\"ML\" (default) or fit_method=\"REML\".\nREML applies only to mixed models with at least one random effect;\nit is silently coerced to ML otherwise.",
-		"fit(formula as String, data as DataTable, family as String, options as Table)\nFits a frequentist model with the specified family and options.\nSupported options: fit_method=\"ML\" (default) or fit_method=\"REML\".",
-		"fit(formula as String, data as DataTable, priors as PriorSpec)\nFits a Bayesian model (Gaussian family) using INLA-style approximate inference.",
-		"fit(formula as String, data as DataTable, family as String, priors as PriorSpec)\nFits a Bayesian model with the specified family using INLA-style approximate inference."
+		"fit(formula as String, data as DataTable)\nFits a frequentist Gaussian model to the data.\nGaussian mixed models and GAMs are fitted by REML by default, and the other models by ML.",
+		"fit(formula as String, data as DataTable, family as String)\nFits a frequentist model with the specified family: \"gaussian\", \"student\", \"binomial\", \"poisson\", \"negbin\" or \"beta\".",
+		"fit(formula as String, data as DataTable, options as Table)\nFits a Gaussian model with options.\nOptions: reference_levels, contrasts, fit_method (\"REML\", \"ML\", or \"GCV\" for a GAM), max_iter, prior and, for a Gaussian GAM, rho, series, time and ar_start.\nGaussian mixed models and GAMs are fitted by REML by default, and the other models by ML.",
+		"fit(formula as String, data as DataTable, family as String, options as Table)\nFits a model with the specified family (\"gaussian\", \"student\", \"binomial\", \"poisson\", \"negbin\" or \"beta\") and options.\nOptions: reference_levels, contrasts, fit_method (\"REML\", \"ML\", or \"GCV\" for a GAM), max_iter, prior and, for a Gaussian GAM, rho, series, time and ar_start.\nGaussian mixed models and GAMs are fitted by REML by default, and the other models by ML.",
+		"fit(formula as String, data as DataTable, priors as PriorSpec)\nFits a Bayesian Gaussian model using INLA-style approximate inference.",
+		"fit(formula as String, data as DataTable, family as String, priors as PriorSpec)\nFits a Bayesian model with the specified family (\"gaussian\", \"student\", \"binomial\", \"poisson\", \"negbin\" or \"beta\") using INLA-style approximate inference."
 	}},
 	{ "summarize",  {
 		"summarize(model as Model)\nPrints a detailed summary of the fitted model.",
@@ -1201,7 +1204,7 @@ static std::vector<std::pair<const char*, std::vector<const char *>>> function_d
 		"view(document as Document [, options as Table])\nOpens a file of the project in a view. Options for sounds and annotations: t1, t2, layer."
 	}},
 	{ "get_coef",  {
-		"get_coef(model as Model)\nReturns the coefficient table of the fitted model as an Array."
+		"get_coef(model as Model)\nReturns the estimates of the fixed effects as an Array, in the order of the field coef_names."
 	}},
 	{ "compare",  {
 		"compare(model1 as Model, model2 as Model)\nCompares two models and returns a Table: \"models\" and \"tests\" (frequentist) or \"pairs\" (Bayesian), \"notes\", \"warnings\".",

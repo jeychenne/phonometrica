@@ -7,40 +7,50 @@ The inspector is the panel on the right of the main window. It describes the obj
 information that it contains can be edited. To show or hide it, click the last button in the top right corner of the window, or choose
 ``Window > Inspector``.
 
-It consists of three tabs:
+Its content is divided into tabs, which depend on the type of the file that is displayed in the current view:
 
 .. list-table::
    :header-rows: 1
-   :widths: 18 82
+   :widths: 18 52 30
 
    * - Tab
      - Content
+     - Available for
    * - **Selection**
      - The selected event and its measurements, the current match of a concordance, or the current column of a table
+     - Sounds, annotations, concordances and datasets
+   * - **Outline**
+     - The functions, the classes and the main variables of a script, and the help of the function at the cursor (see
+       :ref:`script-outline`)
+     - Scripts
    * - **File**
      - The type, the properties and the description of a file
+     - All files
    * - **Signal**
      - The settings of the spectrogram and of the pitch, formant and intensity analyses
+     - Sounds, and annotations that have a sound
 
-In a script, the first tab is called **Outline**. It lists the functions and the classes of the script (see :ref:`script-outline`).
+A script has the tabs **Outline** and **File** only. In the other views, a tab that is not available is grayed out: for example, only
+**File** can be used in an analysis or a note.
 
-The inspector displays the most relevant tab automatically: **File** when you click a file in the file manager, and **Selection** when you
-return to an annotation, a sound or a table. You can also choose a tab yourself at any time.
+The inspector displays the most relevant tab automatically: **File** when you click a file in the file manager, and **Selection** (or
+**Outline**) when you return to an annotation, a sound, a table or a script. You can also choose a tab yourself at any time.
 
 Selection in a sound or an annotation
 -------------------------------------
 
 .. screenshot:: inspector-selection
-   :alt: The label, the times and the mean pitch, formants and intensity of an interval
+   :alt: The label, the times and the mean pitch, formants and intensity of a vowel
 
-   The Selection tab, with an interval of an annotation selected.
+   The Selection tab, with a vowel selected in an annotation.
 
 If you click an event in an annotation, the tab displays its number, its layer and its **label**, which you can edit. Press ``Enter`` to apply
 the change, ``Shift+Enter`` to start a new line, or ``Escape`` to cancel. The keyboard button opens the IPA keyboard.
 
 Below the label, you can find the **start**, the **end** and the **duration** of the selection, followed by **measurements** of the
 pitch, the first three formants and the intensity. These are the values at the position of the cursor or, if a portion of the signal
-is selected, their means. They are intended for a quick inspection and have the following limitations:
+is selected, their means, which are only meaningful if the portion is homogeneous, such as a vowel. They are intended for a quick
+inspection and have the following limitations:
 
 - they are based on the settings of the **Signal** tab: make sure that these are appropriate for the speaker;
 - a selection shorter than 30 ms is measured over 30 ms around its center;

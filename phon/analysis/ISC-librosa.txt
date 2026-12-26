@@ -1,6 +1,6 @@
 The function lpc_burg in signal_processing.cpp (linear prediction coefficients by Burg's method) is a C++ translation of
-librosa's __lpc (librosa/core/audio.py, https://github.com/librosa/librosa). librosa's copyright notice and licence are
-reproduced below, as the licence requires.
+librosa's __lpc (librosa/core/audio.py, https://github.com/librosa/librosa). librosa's copyright notice and license are
+reproduced below, as the license requires.
 
 librosa:
 

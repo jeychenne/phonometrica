@@ -51,7 +51,8 @@ its first values are then used as examples. To modify a protocol, right-click it
    A protocol for schwas. The last example does not match it.
 
 1. Enter the **name** of the protocol and, if necessary, the **layer** that contains the codes. If it is empty, all the layers are searched.
-2. Enter the **separator** of the fields, or leave it empty if the values follow each other directly, as in ``0412``.
+2. Enter the **separator** of the fields, or leave it empty if the values follow each other directly, as in ``0412``. Tick **Case-sensitive** if uppercase and
+   lowercase letters have different meanings in the codes.
 3. Add the **fields** in the order in which they appear in the code. For each of them, **Matches all** is a :doc:`regular expression </scripting/api/regex>` that
    matches all its possible values, such as ``[0-2]``.
 4. Enter the **values** of each field, with the label that you want to display for each of them.
@@ -59,4 +60,5 @@ its first values are then used as examples. To modify a protocol, right-click it
    the protocol (✗).
 6. Click **Save...**. The protocol is added to the project.
 
-**Search...** and **Apply...** let you try the protocol before you save it. The format of the files is described in the page on :ref:`plugins <page-plugins>`.
+**Search...** lets you try the protocol in a query before you save it. **Apply...** splits the codes of the concordance directly, and is only available if you opened the window from the
+header of a column. **Load...** starts from an existing protocol. The format of the files is described in the page on :ref:`plugins <page-plugins>`.

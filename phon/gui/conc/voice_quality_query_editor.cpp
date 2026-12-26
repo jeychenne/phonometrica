@@ -546,7 +546,6 @@ QWidget *VoiceQualityQueryEditor::createContextPanel()
 	m_ctx_event = new QRadioButton(tr("Within event"));
 	m_ctx_event->setToolTip(tr("Text to the left and right of the match inside the matched event only"));
 	m_ctx_kwic = new QRadioButton(tr("Number of characters"));
-	m_ctx_kwic->setChecked(true);
 	m_ctx_length = new QSpinBox;
 	m_ctx_length->setRange(1, 1000);
 	m_ctx_length->setValue(Settings::get_int("concordance", "context_length"));
@@ -568,6 +567,7 @@ QWidget *VoiceQualityQueryEditor::createContextPanel()
 	connect(m_ctx_event, &QRadioButton::toggled, this, [this](bool on) {
 		if (on) { m_ctx_length->setEnabled(false); }
 	});
+	query_kit::selectDefaultContext(m_ctx_none, m_ctx_labels, m_ctx_event, m_ctx_kwic);
 	return group;
 }
 

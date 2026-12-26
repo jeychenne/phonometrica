@@ -1,0 +1,141 @@
+# Apple silicon: scripting engine and statistics, built with Apple's compiler and without Qt, unit tests and script-level
+# tests. The application itself is not built. See "Continuous integration" in BUILD.md.
+name: macOS
+
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - 'phon/*.hpp'
+      - 'phon/analysis/**'
+      - 'phon/engine/**'
+      - 'phon/utils/**'
+      - 'phon/third_party/**'
+      - 'test/engine/**'
+      - 'test/stats_host/**'
+      # The data and the scripts of the ctest cases.
+      - 'test/data/**'
+      - '**/*.phon'
+      # The test programs of this build (EXCLUDE_FROM_ALL targets of the ctest cases).
+      - 'tools/test_version.cpp'
+      - 'tools/test_family_numerics.cpp'
+      - 'tools/test_sampling.cpp'
+      - 'tools/test_prior_density.cpp'
+      - 'tools/test_psis.cpp'
+      - 'tools/test_component_covariances.cpp'
+      - 'cmake/**'
+      - 'CMakeLists.txt'
+      - 'CMakePresets.json'
+      - '.github/workflows/macos.yml'
+      - '.github/scripts/**'
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push cancels the run in progress on the same branch.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash # with -e and -o pipefail: a failure on the left of "| tee" fails the step
+
+env:
+  LC_ALL: en_US.UTF-8
+
+jobs:
+  macos:
+    name: Build and tests (Apple silicon)
+    # An arm64 machine. A fixed version rather than macos-latest, which changes without notice.
+    runs-on: macos-26
+    timeout-minutes: 60
+    env:
+      CMAKE_C_COMPILER_LAUNCHER: ccache
+      CMAKE_CXX_COMPILER_LAUNCHER: ccache
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 300M
+      CCACHE_COMPILERCHECK: content
+      HOMEBREW_NO_AUTO_UPDATE: 1
+      HOMEBREW_NO_INSTALL_CLEANUP: 1
+    steps:
+      - name: Check out the sources
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # CMakeLists.txt looks for the headers of Boost in the folder of Homebrew.
+      - name: Install ccache and Boost
+        run: brew install --quiet ccache boost
+
+      - name: Restore the compiler cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .ccache
+          key: ccache-macos-26-arm64-${{ github.sha }}
+          restore-keys: ccache-macos-26-arm64-
+
+      - name: Configure
+        run: |
+          mkdir -p logs
+          uname -m
+          cmake --version
+          c++ --version
+          cmake --preset stats 2>&1 | tee logs/configure.log
+
+      # Three compilers at once: the machine has 3 cores and 7 GB of memory. The test programs are left out of a plain
+      # build and are built by name.
+      - name: Build
+        id: build
+        run: |
+          cmake --build build/stats -j3 --target phon_stats phon_unit_tests phon_repl phon_bench test_version \
+            test_family_numerics test_sampling test_prior_density test_psis test_component_covariances \
+            2>&1 | tee logs/build.log
+          ccache --show-stats
+
+      - name: Show the errors of the build on the page of the run
+        if: ${{ failure() && steps.build.outcome == 'failure' }}
+        run: .github/scripts/annotate-failures.sh lines logs/build.log 'error:|Undefined symbols|FAILED:|\*\*\* \['
+
+      # Saved here, and not at the end of the job, so that a failed test does not lose the cache.
+      - name: Save the compiler cache
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .ccache
+          key: ccache-macos-26-arm64-${{ github.sha }}
+
+      # The two timing guards are left out, as in stats.yml: their limits are not meant for a shared machine.
+      - name: Unit tests
+        run: |
+          status=0
+          ctest --test-dir build/stats --output-on-failure --no-tests=error \
+            -E '^stats_(lm|mixed)_timing$' 2>&1 | tee logs/ctest.log || status=$?
+          echo "- ctest: $(grep 'tests passed' logs/ctest.log || echo 'no result')" >> "$GITHUB_STEP_SUMMARY"
+          [ "$status" -eq 0 ] || .github/scripts/annotate-failures.sh ctest logs/ctest.log
+          exit "$status"
+
+      # Each script stops at its first failed assert, with a nonzero exit status; the last line is checked too.
+      - name: Script-level tests
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          status=0
+          build/stats/phon/engine/phon_repl test/engine/run_all.phon 2>&1 | tee logs/scripts.log || status=$?
+          result="$(grep 'All engine tests passed' logs/scripts.log || true)"
+          echo "- scripts: ${result:-no result line} (exit status $status)" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$status" -ne 0 ] || [ -z "$result" ]; then
+            .github/scripts/annotate-failures.sh lines logs/scripts.log '[Aa]ssert|[Ee]rror|line [0-9]+'
+            exit 1
+          fi
+
+      - name: Keep the logs
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: logs-macos
+          path: logs/
+          retention-days: 14
+          overwrite: true

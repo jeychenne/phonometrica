@@ -12,7 +12,7 @@ estimate such curves from the data by means of *smooth terms*.
 
    The formant tracks predicted by a GAM, one curve per vowel.
 
-This page assumes that you are familiar with :ref:`mixed models <stat-models>`. For an introduction to GAMs in phonetics, see Wieling
+This page assumes that you are familiar with :ref:`mixed models <stat-models>`. For an introduction to GAMs in phonetics, see Sóskuthy (2017), as well as Wieling
 (2018) and Sóskuthy (2021), whose models can be fitted in Phonometrica. The implementation follows that of the R package
 ``mgcv`` (Wood, 2011, 2017): when you report a GAM, please cite Wood (2017) in addition to Phonometrica.
 
@@ -62,7 +62,8 @@ Smooth terms
    * - ``s(x) + s(z) + ti(x, z)``
      - The same surface, divided into two main effects and their interaction
 
-These terms can also be added from the list of columns: right-click a numeric column and choose *Add as smooth*.
+Most of these terms can also be added from the list of columns. Right-click a numeric column and choose *Add as smooth* for the splines and the tensor products, or a categorical column and choose
+*Add smooth for grouping* or *Add smooth for random slope in...* for the terms with ``bs=re``. The random smooths (``bs=fs``) must be typed in the formula.
 
 A smooth is a combination of simple functions, the number of which is given by the argument ``k`` (10 by default, and 9 for each
 curve of a :ref:`random smooth <random-smooths>` in its default form). The larger the value of ``k``, the more complex the curve can be. This value is
@@ -211,7 +212,8 @@ When the formula contains a smooth term, the **AR(1) residuals** section appears
 - **Residuals**: choose *Estimate rho (profile REML)* to estimate the correlation from the data, or *Fixed rho* to specify it
   yourself.
 - **Series column**: the column that identifies each trajectory, such as the number of the token. In a concordance in
-  long layout, leave this setting on *(none)*: each match is a series.
+  long layout, leave this setting on *(none)*: each match is a series. For any other table, always choose a column, since all
+  the rows form a single series otherwise.
 - **Time column**: the column that determines the order of the rows within each series. It is not needed if the data are
   already sorted.
 
@@ -255,7 +257,7 @@ model, with Satterthwaite's degrees of freedom if there is a random effect. This
 of a variable such as dialect depends on the number of *speakers*, not on the number of measurements. Since ``mgcv`` does not apply this
 correction, its *p*-values for such variables are smaller, and often too small.
 
-The correction is not available for the other families, nor for models estimated by GCV. If there are fewer than 30 speakers,
+The correction is not available for the other families, nor for models estimated by ML or GCV. If there are fewer than 30 speakers,
 a note indicates that the tests of the variables that differ between speakers should be interpreted with care.
 
 .. seealso::

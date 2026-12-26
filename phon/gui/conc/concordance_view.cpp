@@ -67,6 +67,7 @@
 #include <phon/gui/help_browser.hpp>
 #include <phon/gui/font_helpers.hpp>
 #include <phon/gui/vowel_normalization_dialog.hpp>
+#include <phon/gui/semitone_dialog.hpp>
 #include <phon/application/vowel_normalizer.hpp>
 #include <phon/application/project.hpp>
 #include <phon/application/dataset.hpp>
@@ -330,6 +331,9 @@ void ConcordanceView::setupUi()
 
 	auto *norm_action = transform_menu->addAction(Theme::icon(":/icons/vowel-space.svg"), tr("Normalize vowels..."));
 	norm_action->setToolTip(tr("Apply vowel normalization (Lobanov, Nearey, Watt & Fabricius)"));
+
+	auto *semitone_action = transform_menu->addAction(Theme::icon(":/icons/pitch.svg"), tr("Convert to semitones..."));
+	semitone_action->setToolTip(tr("Convert pitch values to semitones, with the same reference for all, one per sex or the median of each speaker"));
 
 	transform_menu->addSeparator();
 	auto *script_action = transform_menu->addAction(Theme::icon(":/icons/file-terminal.svg"), tr("Columns from a script..."));
@@ -711,6 +715,7 @@ void ConcordanceView::setupUi()
 	connect(formula_action, &QAction::triggered, this, [this]() { openFormulaDialog({}); });
 	connect(metric_action, &QAction::triggered, this, &ConcordanceView::onAddMetricColumn);
 	connect(norm_action, &QAction::triggered, this, &ConcordanceView::onNormalizeVowels);
+	connect(semitone_action, &QAction::triggered, this, &ConcordanceView::onConvertToSemitones);
 	connect(m_table, &QTableView::doubleClicked, this, &ConcordanceView::onDoubleClick);
 	connect(m_table, &QTableView::customContextMenuRequested, this, &ConcordanceView::onContextMenu);
 	connect(m_model, &ConcordanceModel::cellEdited, this, &ConcordanceView::onCellEdited);
@@ -832,6 +837,7 @@ void ConcordanceView::setupUi()
 		intptr_t nrows = m_conc->row_count();
 		intptr_t sample_limit = std::min(nrows, (intptr_t)20);
 		bool all_numeric = true;
+		bool all_integers = true;
 		bool found_any = false;
 
 		for (intptr_t i = 0; i < sample_limit; i++) {
@@ -839,18 +845,23 @@ void ConcordanceView::setupUi()
 			if (cell.empty() || cell == "nan") continue;
 			found_any = true;
 			bool ok;
-			cell.to_float(&ok);
+			double value = cell.to_float(&ok);
 			if (!ok) {
 				all_numeric = false;
 				break;
 			}
+			if (value != std::floor(value)) all_integers = false;
 		}
 
 		bool is_numeric = found_any && all_numeric;
 		bool is_text = found_any && !all_numeric;
 
-		// ── Recode (text columns only) ─────────────────
-		if (is_text)
+		// Codes are often written with digits only ("0412"), so a column of integers can be recoded or split by a
+		// protocol like any text.
+		bool is_code = is_text || (found_any && all_integers && !m_conc->is_measurement_column(col));
+
+		// ── Recode ─────────────────────────────────────
+		if (is_code)
 		{
 			menu.addSeparator();
 			menu.addAction(tr("Recode values..."), this, [this, section]() {
@@ -895,6 +906,8 @@ void ConcordanceView::setupUi()
 				setupFilterBar();
 				updateCountLabel();
 				emit titleChanged(label());
+				if (!result.headers.empty())
+					record(std::make_unique<AddConcAuxColumnCommand>(this, int(result.headers.size()), "Apply coding protocol"));
 
 				if (!result.failed_rows.empty() || !result.untranslated_rows.empty()) {
 					QStringList msgs;
@@ -923,6 +936,7 @@ void ConcordanceView::setupUi()
 
 				ProtocolBuilderDialog dlg(Project::get()->runtime(), m_conc, col, this);
 				dlg.setSampleText(samples);
+				const auto count = m_conc->aux_stored_count();
 				if (dlg.exec() == QDialog::Accepted) {
 					// Apply was clicked and succeeded inside the dialog; refresh the view.
 					m_model->refreshAll();
@@ -931,6 +945,8 @@ void ConcordanceView::setupUi()
 					setupFilterBar();
 					updateCountLabel();
 					emit titleChanged(label());
+					if (m_conc->aux_stored_count() > count)
+						record(std::make_unique<AddConcAuxColumnCommand>(this, int(m_conc->aux_stored_count() - count), "Apply coding protocol"));
 				}
 			});
 		}
@@ -2775,6 +2791,33 @@ void ConcordanceView::onAddBooleanColumn()
 	}
 }
 
+
+void ConcordanceView::onConvertToSemitones()
+{
+	SemitoneDialog dlg(*m_conc, this);
+	if (!dlg.hasNumericColumns())
+	{
+		QMessageBox::information(this, tr("Convert to semitones"), tr("There is no numeric column."));
+		return;
+	}
+	if (dlg.exec() != QDialog::Accepted) return;
+
+	try
+	{
+		auto names = add_semitone_columns(*m_conc, dlg.columns(), dlg.groups(), dlg.reference(), dlg.suffix());
+		record(std::make_unique<AddConcAuxColumnCommand>(this, int(names.size()), "Convert to semitones"));
+		m_model->refreshAll();
+		fitColumns();
+		updateColumnVisibility();
+		setupFilterBar();
+		updateCountLabel();
+		emit titleChanged(label());
+	}
+	catch (std::exception &e)
+	{
+		QMessageBox::critical(this, tr("Error"), QString::fromUtf8(e.what()));
+	}
+}
 
 void ConcordanceView::onNormalizeVowels()
 {

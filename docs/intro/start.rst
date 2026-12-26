@@ -7,10 +7,10 @@ statistical model.
 Main window
 -----------
 
-.. screenshot:: annotation
-   :alt: The main window with the file manager on the left, an annotation in the viewer and the inspector on the right
+.. screenshot:: main-window
+   :alt: The main window with the file manager on the left, an annotation in the viewer, the inspector on the right and the utilities at the bottom
 
-   The main window: the file manager, the viewer and the inspector.
+   The main window: the file manager, the viewer, the inspector and the utilities.
 
 The main window is divided into four areas:
 
@@ -18,11 +18,20 @@ The main window is divided into four areas:
   scripts, notes and bookmarks. The properties of the current file are displayed below them.
 - The **viewer**, in the center, displays the files that are open. Each file has its own tab, as in a web browser.
 - The **inspector**, on the right, provides details about the current selection or file (see :ref:`inspector`).
-- The **utilities**, at the bottom, include a console in which you can type commands, the output of scripts and measurements, and an
-  IPA keyboard, which inserts a phonetic symbol in the current text field when you click it.
+- The **utilities**, at the bottom, contain tools for scripts, measurements and phonetic symbols.
 
-You can show or hide each panel with the buttons at the top right of the window, or from the **Window** menu. To hide all the panels at
-once, double-click a tab or press ``Ctrl+Up``; do it again to restore them. If the layout becomes confusing, choose
+The utilities are divided into six tabs:
+
+- **Console** executes the commands that you type, one line at a time.
+- **Output** displays the results of scripts and measurements.
+- **Variables** lists the variables of the current script after a run, and those of the console, with their type and their value (see
+  :ref:`script-variables`).
+- **Problems** lists the errors found in the script that you are editing (see :ref:`script-errors`).
+- **Script search** finds a text in several scripts at once (see :ref:`script-search`).
+- **IPA** is a keyboard of phonetic symbols: click a symbol to insert it in the current text field.
+
+You can show or hide the file manager, the utilities and the inspector with the buttons at the top right of the window, or from the
+**Window** menu. To hide all of them at once, double-click a tab or press ``Ctrl+Up``; do it again to restore them. If the layout becomes confusing, choose
 ``Window > Restore default layout``.
 
 Press ``Ctrl+K`` to search for any command or file by its name. This is usually the fastest way to find a command whose menu you do not

@@ -35,6 +35,7 @@
 #include <limits>
 #include <stdexcept>
 #include <phon/analysis/formula_engine.hpp>
+#include <phon/analysis/speech_utils.hpp>
 
 namespace phonometrica {
 
@@ -412,14 +413,11 @@ double FormulaEngine::eval(const Node *n, const double *x)
 		case Func::Round: return std::round(a);
 		case Func::Floor: return std::floor(a);
 		case Func::Ceil:  return std::ceil(a);
-		// Traunmüller (1990): Hz → Bark
-		case Func::Bark:  return (a > 0) ? 26.81 / (1.0 + 1960.0 / a) - 0.53 : NAN_VAL;
-		// Glasberg & Moore (1990): Hz → ERB-rate
-		case Func::Erb:   return 21.4 * std::log10(0.00437 * a + 1.0);
-		// O'Shaughnessy (1987): Hz → mel
-		case Func::Mel:   return 2595.0 * std::log10(1.0 + a / 700.0);
+		case Func::Bark:  return speech::hertz_to_bark(a);
+		case Func::Erb:   return speech::hertz_to_erb(a);
+		case Func::Mel:   return speech::hertz_to_mel(a);
 		// Semitones: st(x) = 12·log₂(x/100), st(x, ref) = 12·log₂(x/ref)
-		case Func::St:    return (a > 0 && b > 0) ? 12.0 * std::log2(a / b) : NAN_VAL;
+		case Func::St:    return speech::hertz_to_semitones(a, b);
 		case Func::Pow:   return std::pow(a, b);
 		case Func::Sin:   return std::sin(a);
 		case Func::Cos:   return std::cos(a);
@@ -524,15 +522,10 @@ double FormulaEngine::invert(const Node *n, double y)
 		case Func::Log2:  a = std::pow(2.0, y); break;
 		case Func::Sqrt:  a = (y >= 0) ? y * y : NAN_VAL; break;
 		case Func::Exp:   a = (y > 0) ? std::log(y) : NAN_VAL; break;
-		case Func::Bark:
-		{
-			double d = 26.81 / (y + 0.53) - 1.0;
-			a = (d > 0) ? 1960.0 / d : NAN_VAL;
-			break;
-		}
-		case Func::Erb:   a = (std::pow(10.0, y / 21.4) - 1.0) / 0.00437; break;
-		case Func::Mel:   a = 700.0 * (std::pow(10.0, y / 2595.0) - 1.0); break;
-		case Func::St:    a = b * std::pow(2.0, y / 12.0); break;
+		case Func::Bark:  a = speech::bark_to_hertz(y); break;
+		case Func::Erb:   a = speech::erb_to_hertz(y); break;
+		case Func::Mel:   a = speech::mel_to_hertz(y); break;
+		case Func::St:    a = speech::semitones_to_hertz(y, b); break;
 		case Func::Pow:
 			if (var_left) a = (b == 0.0) ? NAN_VAL : std::pow(y, 1.0 / b);
 			else

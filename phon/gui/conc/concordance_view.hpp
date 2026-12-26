@@ -163,6 +163,7 @@ private:
 	void onAddMetricColumn();
 	void onAddBooleanColumn();
 	void onNormalizeVowels();
+	void onConvertToSemitones();
 
 	void onDoubleClick(const QModelIndex &index);
 	void onContextMenu(const QPoint &pos);

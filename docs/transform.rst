@@ -29,7 +29,7 @@ Common formulas
    * - ``bark(x)``, ``erb(x)``, ``mel(x)``
      - Frequency on a perceptual scale
    * - ``st(x)``
-     - Pitch in semitones, relative to 100 Hz
+     - Pitch in semitones, relative to 100 Hz (see :ref:`semitones` for other references)
    * - ``x / 1000``
      - Conversion of milliseconds to seconds
    * - ``(x - 500) / 100``
@@ -101,7 +101,7 @@ The following functions convert a frequency in Hz:
      - Formula
      - Reference
    * - ``bark(x)``
-     - 26.81 / (1 + 1960 / *x*) − 0.53
+     - 26.81 / (1 + 1960 / *x*) − 0.53, with the corrections of the author below 2 Bark and above 20.1 Bark
      - Traunmüller (1990)
    * - ``erb(x)``
      - 21.4 × log\ :sub:`10`\ (0.00437 *x* + 1)
@@ -116,11 +116,47 @@ The following functions convert a frequency in Hz:
      - 12 × log\ :sub:`2`\ (*x* / *ref*)
      -
 
+The same definitions are used everywhere in Phonometrica: in the **Scales** of a concordance, in the plots and in the :ref:`functions <frequency-conversion>` of scripts.
+
+.. _semitones:
+
+Pitch in semitones
+------------------
+
+Semitones express the distance between two frequencies as an interval: an octave is equal to 12 semitones, whatever the voice. They make it possible to compare the intonation of a woman with that of a man, for example, provided that
+the reference (the frequency of 0 semitones) is adapted to each voice. If the reference is the same for all the speakers, the shape of the contours can be compared, but the difference in height between the voices remains.
+
+1. In a concordance or in a dataset, choose ``Transform > Convert to semitones...`` in the toolbar.
+2. Tick the **pitch columns**, in Hz. Those whose name looks like a pitch measurement are already ticked.
+3. Choose the **reference** (see below).
+4. Click **OK**. The values are added as new columns, whose names end with the **suffix** that is displayed.
+
+.. screenshot:: semitones
+   :alt: The pitch column, a reference for each sex and the suffix of the new column
+
+.. list-table::
+   :header-rows: 1
+   :widths: 34 66
+
+   * - Reference
+     - Use
+   * - **Same frequency for all**
+     - Description of a single speaker, or comparison of the height of the voices. The default value is 100 Hz.
+   * - **One frequency per group**
+     - Each value of the **group column** has its own reference. If this column contains the sex of the speakers, the usual references are proposed: 150 Hz for women and 100 Hz for men.
+   * - **Median of each speaker**
+     - The reference is calculated from the data, and 0 semitones represents the usual pitch of the speaker.
+
+The median is that of all the values of the speaker in the columns that are ticked. If there are several measurement points per vowel, they thus have the same reference. Exclude :ref:`outliers <outliers>` first, and make sure
+that there are enough values for each speaker. The median is preferable to the mean, since octave errors have little influence on it.
+
+The columns are not updated if you remove rows later: convert the values again in this case. In a script, use :func:`hertz_to_semitones`.
+
 Missing results
 ---------------
 
 If a value is missing, or if the formula is not defined for it (for example the logarithm of a negative number, or a division by zero), the result is missing. After the calculation, a message
-indicates the number of such values.
+indicates the number of values for which the formula is not defined.
 
 Unit and original scale
 -----------------------

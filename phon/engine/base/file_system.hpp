@@ -119,7 +119,8 @@ String directory_name(const String &path);
 bool create_directory(const String &path);
 bool remove_directory(const String &dir, bool recursive);
 bool remove_file(const String &path);
-bool remove(const String &path); // dispatches to remove_directory / remove_file
+// Removes a file, a symbolic link (not its target) or a directory, which must be empty unless `recursive` is true.
+bool remove(const String &path, bool recursive);
 
 // Directory entries (names only), sorted; hidden (dotfile) entries optional. Returns
 // one String per entry. (Returned as the plain container, not a script List, so the

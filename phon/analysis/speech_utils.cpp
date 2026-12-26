@@ -63,6 +63,7 @@ std::vector<double> get_time_points(double from, double to, double step, bool in
 
 double hertz_to_bark(double hz)
 {
+	if (hz < 0) return NAN;
 	double z = ((26.81 * hz) / (1960 + hz)) - 0.53;
 	if (z < 2) z = z + 0.15 * (2 - z);
 	else if (z > 20.1) z = z + 0.22 * (z - 20.1);
@@ -74,30 +75,27 @@ double bark_to_hertz(double z)
 {
 	if (z < 2) z = (z - 0.3) / 0.85;
 	else if (z > 20.1) z = (z + 4.422) / 1.22;
+	// The scale stops at 26.28: no frequency corresponds to a higher value.
+	if (z >= 26.28) return NAN;
 	double hz = 1960 * ((z + 0.53) / (26.28 - z));
 
 	return hz;
 }
 
+// Glasberg & Moore (1990), with the constants that they published.
 double hertz_to_erb(double hz)
 {
-	constexpr double A = 1000 * 2.302585093 / (24.7 * 4.37);
-	double erb = A * log10(1 + 0.00437 * hz);
-
-	return erb;
+	return hz < 0 ? NAN : 21.4 * log10(1 + 0.00437 * hz);
 }
 
 double erb_to_hertz(double erb)
 {
-	constexpr double A = 1000 * 2.302585093 / (24.7 * 4.37);
-	double hz = (10 * (erb / A) - 1) / 0.00437;
-
-	return hz;
+	return (pow(10, erb / 21.4) - 1) / 0.00437;
 }
 
 double hertz_to_mel(double hz)
 {
-	return 2595 * log10(1 + hz / 700);
+	return hz < 0 ? NAN : 2595 * log10(1 + hz / 700);
 }
 
 double mel_to_hertz(double mel)
@@ -107,7 +105,7 @@ double mel_to_hertz(double mel)
 
 double hertz_to_semitones(double f0, double ref)
 {
-	return 12 * log2(f0 / ref);
+	return (f0 > 0 && ref > 0) ? 12 * log2(f0 / ref) : NAN;
 }
 
 double semitones_to_hertz(double st, double ref)

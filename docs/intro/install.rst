@@ -27,7 +27,7 @@ folder that contains the file and type the following command, replacing the vers
 
 .. code:: bash
 
-    sudo apt install ./phonometrica_1.0.0_amd64.deb
+    sudo apt install ./phonometrica_1.0.1_amd64.deb
 
 On other distributions, Phonometrica must be built from source.
 
@@ -50,4 +50,5 @@ The source code is available on `GitHub <https://github.com/jeychenne/phonometri
 - QScintilla, built with the same version of Qt;
 - the headers of Boost.Math, and libsndfile.
 
-The other dependencies are included in the source code. The file ``BUILD.md`` contains detailed instructions for each system.
+The other dependencies are included in the source code. The file ``BUILD.md`` contains detailed instructions for macOS, most of
+which also apply to the other systems, and describes the options of the build.

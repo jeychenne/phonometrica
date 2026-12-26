@@ -1084,6 +1084,7 @@ static void test_runs(ScriptView *view, ScriptEditor &e, Runtime &rt)
 		"var text = \"a\\n\\\"é\\\"\"\nvar numbers = [1, 2.5, null, true]\nvar long = []\nfor i = 1 to 250 do append(long, i) end\n"
 		"var info = { \"b\": [1, [2, [3, [4]]]], \"a\": 2, 3: \"c\" }\nvar empty = []\nvar p = PointOfTest()\n"
 		"var nested = [p]\nvar f = unlisted\nvar vector = Array([1, 2, 3])\nvar matrix = Array([[1, 2], [3, 4]])\nvar pattern = Regex(\"a+\")\n"
+		"var found = match(pattern, \"baac\")\nvar patterns = [pattern]\nvar file = File(\"" + QDir::tempPath().toUtf8() + "/phon-variables.txt\", \"w\")\n"
 		"var data = create_dataset([\"V\", \"F1\"], [[\"a\", \"i\"], [750, null]], label = \"Means\")\n"));
 	view->execute();
 	auto expected = [&](const char *name, const QString &value) {
@@ -1102,6 +1103,13 @@ static void test_runs(ScriptView *view, ScriptEditor &e, Runtime &rt)
 	expected("vector", "Array 3 items  [1, 2, 3]");
 	expected("matrix", QString::fromUtf8("Array 2 × 2"));
 	expected("data", "Dataset Means (2 rows, 2 columns)");
+	// Objects of the application, whose fields are functions.
+	expected("pattern", "Regex \"a+\"");
+	expected("found", "Match \"aa\"");
+	expected("patterns", "List 1 item  [\"a+\"]");
+	expected("file", "File <File>");
+	for (const char *name : { "pattern", "found", "file" })
+		check(row_of(tree, name) && row_of(tree, name)->childIndicatorPolicy() != QTreeWidgetItem::ShowIndicator, "variables: no stored fields");
 	check(row_of(tree, "long") && row_of(tree, "long")->text(2).startsWith("250 items  [1, 2, 3") && row_of(tree, "long")->text(2).endsWith(QString::fromUtf8("…]")),
 	      "variables: long list");
 	auto children = [](QTreeWidgetItem *item) {

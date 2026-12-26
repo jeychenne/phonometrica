@@ -28,6 +28,7 @@
 #include <phon/engine/object/instance.hpp>
 #include <phon/engine/types/array.hpp>
 #include <phon/engine/types/list.hpp>
+#include <phon/engine/types/regex.hpp>
 #include <phon/engine/types/set.hpp>
 #include <phon/engine/types/table.hpp>
 #include <phon/engine/vm/function.hpp>
@@ -128,9 +129,10 @@ QString array_row(const NumArray &a, intptr_t row, int budget)
 	});
 }
 
+// The fields of a class of the application (Regex, Match, File, Event...) are functions: its instances have no slots to read.
 bool is_script_class(const Class *c)
 {
-	return c && c->field_count > 0 && c->fields;
+	return c && c->field_count > 0 && c->fields && !(c->flags & CLASS_FOREIGN);
 }
 
 QString summary(const Variant &variant, int budget, int depth)
@@ -192,6 +194,13 @@ QString summary(const Variant &variant, int budget, int depth)
 		if (auto *table = dynamic_cast<DataTable *>(document); table && (table->loaded() || table->row_count() > 0))
 			return tr("%1 (%2 rows, %3 columns)").arg(label).arg(table->row_count()).arg(table->column_count());
 		return label;
+	}
+	if (variant.is<Handle<Regex>>())
+		return quoted(variant.to<Handle<Regex>>()->pattern());
+	if (variant.is<Handle<Match>>())
+	{
+		const auto match = variant.to<Handle<Match>>();
+		return match->has_match() ? quoted(match->group(0)) : qstr(stringify(v));
 	}
 	const Class *c = class_of_desc(v);
 	if (is_script_class(c))

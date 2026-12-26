@@ -240,6 +240,7 @@ TEST_CASE("token scan: folds")
 	CHECK_TEXT(levels("if a then\n\tb()\nelsif c then\n\td()\nelse\n\te()\nend\nf()"), "0+ 1 0+ 1 0+ 1 1 0");
 	CHECK_TEXT(levels("try\n\ta()\ncatch e\n\tb()\nfinally\n\tc()\nend"), "0+ 1 0+ 1 0+ 1 1");
 	CHECK_TEXT(levels("repeat\n\ta()\nuntil b\nc()"), "0+ 1 1 0");
+	CHECK_TEXT(levels("a(method = 1, end = 2, if = 3)\nb()"), "0 0"); // options named like keywords
 	CHECK_TEXT(levels("for i = 1 to 3 do\n\twhile b do\n\t\tc()\n\tend\nend"), "0+ 1+ 2 2 1");
 	// Nothing to fold on one line.
 	CHECK_TEXT(levels("if a then b() end\nvar x = [y for y in z]\ndebug print(1)\noption debug"), "0 0 0 0");

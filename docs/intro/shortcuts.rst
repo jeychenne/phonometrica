@@ -16,24 +16,59 @@ Global shortcuts
 
    * - Shortcut
      - Action
+   * - ``Ctrl+K``
+     - Open the :ref:`command palette <command-palette>`
    * - ``Ctrl+N``
      - New script
    * - ``Ctrl+O``
      - Open project
    * - ``Ctrl+Shift+O``
      - Open the most recent project
+   * - ``Ctrl+Shift+A``
+     - Add files to the project
    * - ``Ctrl+S``
      - Save the current view (annotation, note, script, concordance, dataset, etc.)
    * - ``Ctrl+Shift+S``
      - Save the project (all modified files)
    * - ``Ctrl+W``
      - Close the current view
+   * - ``Ctrl+Shift+W``
+     - Close all the views
+   * - ``Ctrl+Z``
+     - Undo
+   * - ``Ctrl+Y`` (Windows), ``Ctrl+Shift+Z``
+     - Redo
+   * - ``Ctrl+Up``
+     - Hide all the panels around the viewer, or restore them
+   * - ``Ctrl+Shift+Up``
+     - Restore the default layout
+   * - ``F1`` (``Cmd+?`` on macOS)
+     - Open the manual
    * - ``Ctrl+Return``
      - Execute the current view's script (in the script editor) or the selected portion
    * - ``Escape``
      - Context-dependent: cancel editing, stop playback, or dismiss a transient overlay
    * - ``Ctrl+Q``
      - Quit Phonometrica
+
+
+File manager
+------------
+
+.. list-table::
+   :widths: 35 65
+   :header-rows: 1
+
+   * - Shortcut
+     - Action
+   * - ``Enter``
+     - Open the selected file
+   * - ``F2``
+     - Rename the selected item
+   * - ``Delete``
+     - Remove the selected items from the project
+   * - ``Ctrl+F``
+     - Filter the files by name
 
 
 Query shortcuts
@@ -49,6 +84,12 @@ Query shortcuts
      - Find in annotations (open the text query editor)
    * - ``Ctrl+L``
      - Edit last query (reopen the most recent query for modification or re-execution)
+   * - ``Alt+Insert`` (in a query editor)
+     - Add a constraint below the current one
+   * - ``Alt+Up``, ``Alt+Down`` (in a query editor)
+     - Move the current constraint up or down
+   * - ``Alt+Delete`` (in a query editor)
+     - Remove the current constraint
 
 
 Concordance and dataset views
@@ -66,10 +107,10 @@ Concordance and dataset views
      - Stop playback
    * - ``Ctrl+Return``
      - Open the selected match in its annotation
-   * - ``Double-click`` (row)
-     - Play the match
-   * - ``Double-click`` (base cell)
-     - Edit the cell in place (match text or auxiliary column)
+   * - ``Double-click`` (measurement or added column; any cell of a dataset)
+     - Edit the cell in place
+   * - ``Double-click`` (any other cell of a concordance)
+     - Open the match in its annotation
 
 Row deletion and other operations are available via the toolbar buttons and right-click
 context menus.
@@ -101,7 +142,7 @@ Sound and annotation views
    * - ``Scroll wheel`` (over wave bar, plots or layers)
      - Pan the visible window left (scroll up) or right (scroll down)
    * - ``Ctrl+Scroll wheel`` (over plots or layers; ``Cmd+Scroll`` on macOS)
-     - Zoom in (scroll up) or out (scroll down) around the cursor's time
+     - Zoom in (scroll down) or out (scroll up) around the cursor's time
    * - ``F5`` / ``Shift+F5``
      - View the FFT spectrum / FFT and LPC spectra at the cursor
    * - ``F6`` / ``Shift+F6``
@@ -221,7 +262,7 @@ Script editor
    * - ``Ctrl+Shift+U``
      - Unfold the whole script
 
-These commands, as well as indent and unindent, are also in the toolbar of the script view: in the menu that the arrow of **Run** opens, and in the menus **Edit** and **View**.
+Most of these commands, as well as indent and unindent, are also in the toolbar of the script view: in the menu that the arrow of **Run** opens, and in the menus **Edit** and **View**.
 
 
 Note editor

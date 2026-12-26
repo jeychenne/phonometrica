@@ -123,14 +123,14 @@ void ensure_initialised(State &s)
 	if (status != ENS_OK)
 	{
 		espeak_ng_ClearErrorContext(&context);
-		throw std::runtime_error("cannot initialise espeak-ng: " + status_message(status));
+		throw std::runtime_error("cannot initialize espeak-ng: " + status_message(status));
 	}
 	// No audio is produced; synchronous mode allocates nothing beyond a small buffer.
 	status = espeak_ng_InitializeOutput(ENOUTPUT_MODE_SYNCHRONOUS, 0, nullptr);
 	if (status != ENS_OK)
 	{
 		espeak_ng_Terminate();
-		throw std::runtime_error("cannot initialise espeak-ng: " + status_message(status));
+		throw std::runtime_error("cannot initialize espeak-ng: " + status_message(status));
 	}
 	s.initialised_dir = dir;
 

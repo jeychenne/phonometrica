@@ -226,7 +226,7 @@ struct Wav2Vec2::Impl
 		require_speech_cpu();
 		backend = ggml_backend_cpu_init();
 		if (!backend)
-			throw std::runtime_error("cannot initialise the ggml CPU backend");
+			throw std::runtime_error("cannot initialize the ggml CPU backend");
 		buffer = ggml_backend_alloc_ctx_tensors(weights, backend);
 		if (!buffer)
 			throw std::runtime_error("not enough memory to load the acoustic model");
@@ -406,7 +406,7 @@ struct Wav2Vec2::Impl
 		auto status = ggml_backend_graph_compute(backend, gf);
 		ggml_backend_cpu_set_abort_callback(backend, nullptr, nullptr);
 		if (status == GGML_STATUS_ABORTED)
-			throw std::runtime_error("cancelled");
+			throw std::runtime_error("canceled");
 		if (status != GGML_STATUS_SUCCESS)
 			throw std::runtime_error("the acoustic model failed to run");
 

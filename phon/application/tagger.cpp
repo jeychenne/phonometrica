@@ -384,7 +384,7 @@ std::vector<Tagger::Labels> Tagger::label(const std::vector<std::string> &tokens
 	for (size_t w = 0; w < wins.size(); w++)
 	{
 		if (cancelled && cancelled())
-			throw error("cancelled");
+			throw error("canceled");
 		auto [a, b] = wins[w];
 		std::vector<std::vector<int>> input;
 		for (size_t i = a; i < b; i++) input.push_back(*subwords[i]);

@@ -1126,7 +1126,7 @@ void InfoPanel::onExportMetadata()
 
 		try
 		{
-			m_project->export_metadata(path);
+			m_project->export_metadata(path, dlg.separator());
 			MainWindow::addExportedFile(this, QString(), path);
 		}
 		catch (std::exception &e)

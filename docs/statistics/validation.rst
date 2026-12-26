@@ -19,7 +19,7 @@ Scope of the comparisons
      - Reference
      - Agreement
    * - Regression and mixed models, all families
-     - ``lm``, ``glm``, ``MASS``, ``betareg``, ``lme4``, ``lmerTest``, ``glmmTMB``
+     - ``lm``, ``glm``, ``MASS``, ``lme4``, ``lmerTest``, ``glmmTMB``
      - Many digits for linear and logistic regression; three or four significant digits or more for models that require
        numerical optimization
    * - GAMs, all families
@@ -73,8 +73,8 @@ at least a third of the comparisons were significant in the absence of an effect
 liberal (Sóskuthy, 2021). With ML scores, the proportion was close to 5% for parametric terms, and lower for difference smooths
 and random intercepts, since the null hypothesis is then on the boundary of the parameter space.
 
-The degrees of freedom are those of ``compareML()``. Contrary to this function, however, Phonometrica does not compare models that are not
-nested.
+The degrees of freedom are those of ``compareML()``. Contrary to this function, however, Phonometrica does not test models that are not
+nested, and only displays their criteria.
 
 .. _validation-dharma:
 

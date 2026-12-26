@@ -307,6 +307,20 @@ void Project::load()
 		bind_annotations();
 		notify_update();
 		stop_activity();
+
+		// The files are announced once the project is complete: their properties are known, the annotations have their
+		// sound, and a function connected to the signal can use the project. A copy, since it may also change the project.
+		std::vector<Handle<Document>> files;
+		for (auto &entry : m_files) files.push_back(entry.second);
+		for (auto &file : files)
+		{
+			try {
+				emit_loaded(file);
+			}
+			catch (std::exception &e) {
+				notify_error(e.what());
+			}
+		}
         emit_signal(project_loaded);
 
 		// First, since it explains the problems that may follow.
@@ -392,13 +406,11 @@ void Project::parse_corpus(xml_node root, Directory *folder)
 				{
 					auto annot = Handle<Annotation>::make(folder, std::move(path));
 					vfile = handle_cast<Document>(annot);
-	                emit_signal(annotation_loaded, Variant::make(annot));
 				}
 				else if (cls == "Sound")
 				{
 					auto sound = Handle<Sound>::make(folder, std::move(path));
 					vfile = handle_cast<Document>(sound);
-	                emit_signal(sound_loaded, Variant::make(sound));
 				}
 				else
 				{
@@ -1121,24 +1133,12 @@ bool Project::add_file(String path, const Handle<Directory> &parent, FileType ty
 	    auto annot = Handle<Annotation>::make(parent.get(), std::move(path));
 		vfile = handle_cast<Document>(annot);
 		parent->append(vfile);
-		if (importing) {
-            emit_signal(annotation_imported, Variant::make(annot));
-		}
-		else {
-            emit_signal(annotation_loaded, Variant::make(annot));
-		}
 	}
 	else if (Sound::supports_format(ext) && (static_cast<int>(type)&static_cast<int>(FileType::Sound)))
 	{
 	    auto sound = Handle<Sound>::make(parent.get(), std::move(path));
 		vfile = handle_cast<Document>(sound);
 		parent->append(vfile);
-		if (importing) {
-            emit_signal(sound_imported, Variant::make(sound));
-		}
-		else {
-            emit_signal(sound_loaded, Variant::make(sound));
-		}
 	}
 	else if (ext == PHON_EXT_QUERY)
 	{
@@ -1246,7 +1246,6 @@ bool Project::add_file(String path, const Handle<Directory> &parent, FileType ty
 		auto dataset = Handle<Dataset>::make(p, std::move(path));
 		vfile = handle_cast<Document>(dataset);
 		p->append(vfile);
-//		emit_signal(dataset_loaded, std::move(dataset));
 	}
 	else if (ext == PHON_EXT_ANALYSIS)
 	{
@@ -1273,7 +1272,6 @@ bool Project::add_file(String path, const Handle<Directory> &parent, FileType ty
         auto script = Handle<Script>::make(p, std::move(path));
 		vfile = handle_cast<Document>(script);
 		p->append(vfile);
-        //emit_signal(script_loaded, Handle<Handle<Script>>::make(std::move(script)));
 	}
 	else if (ext == PHON_EXT_NOTE || ext == PHON_EXT_MARKDOWN)
 	{
@@ -1300,6 +1298,8 @@ bool Project::add_file(String path, const Handle<Directory> &parent, FileType ty
 
 	}
 	register_file(vfile->path(), vfile);
+	emit_loaded(vfile);
+	if (importing) emit_imported(vfile);
 
 	return true;
 }
@@ -1356,17 +1356,8 @@ String Project::import_file(String path)
 	path = filesystem::nativize(path);
 
 	// Assume that the file will be added to the corpus. add_file() will change the parent if necessary.
-	if (add_file(path, m_corpus, FileType::Any, false))
-	{
+	if (add_file(path, m_corpus, FileType::Any, true))
         m_modified = true;
-        auto &f = m_files[path];
-        if (f->is<Annotation>()) {
-            emit_signal(annotation_imported, Variant::make(handle_cast<Annotation>(f)));
-        }
-        else if (f->is<Sound>()) {
-            emit_signal(sound_imported, Variant::make(handle_cast<Sound>(f)));
-        }
-	}
 	// Try to find a sound that matches the annotation's name.
 	set_default_bindings();
 
@@ -2297,7 +2288,10 @@ void Project::initialize(Runtime &rt)
 		guarded(iso, [&] { return import_metadata(path, separator); });
 	});
 	rt.add_function("__project_export_metadata", [](Isolate &iso, const String &path) {
-		guarded(iso, [&] { Project::get()->export_metadata(path); return 0; });
+		guarded(iso, [&] { Project::get()->export_metadata(path, "\t"); return 0; });
+	});
+	rt.add_function("__project_export_metadata", [](Isolate &iso, const String &path, const String &separator) {
+		guarded(iso, [&] { Project::get()->export_metadata(path, separator); return 0; });
 	});
 	// relink(old_folder, new_folder): the missing files that were under old_folder are looked for under new_folder.
 	// relink(folder): each missing file is looked for by name in folder and its subfolders (as "Search in a folder").
@@ -2485,6 +2479,20 @@ void Project::emit_signal(const String &signal, Variant value)
 	rt.call(fn, args, 2);
 }
 
+void Project::emit_loaded(const Handle<Document> &file)
+{
+	if (file->is<Annotation>()) emit_signal(annotation_loaded, Variant::make(handle_cast<Annotation>(file)));
+	else if (file->is<Sound>()) emit_signal(sound_loaded, Variant::make(handle_cast<Sound>(file)));
+	else if (file->is<Dataset>()) emit_signal(dataset_loaded, Variant::make(handle_cast<Dataset>(file)));
+	else if (file->is<Script>()) emit_signal(script_loaded, Variant::make(handle_cast<Script>(file)));
+}
+
+void Project::emit_imported(const Handle<Document> &file)
+{
+	if (file->is<Annotation>()) emit_signal(annotation_imported, Variant::make(handle_cast<Annotation>(file)));
+	else if (file->is<Sound>()) emit_signal(sound_imported, Variant::make(handle_cast<Sound>(file)));
+}
+
 void Project::emit_signal(const String &signal)
 {
 	auto fn = rt.get_function(emit_name.data());
@@ -2498,6 +2506,18 @@ void Project::import_metadata(const String &path, const String &separator)
 {
 	auto csv = utils::parse_csv(path, separator);
 	auto header = csv.take_first();
+	// Versions before 1.0 exported the type of a property with its name ("Age.num"): the values are enough to know it.
+	for (auto &category : header)
+	{
+		for (std::string_view suffix : {".num", ".bool"})
+		{
+			if (category.ends_with(suffix) && category.size() > intptr_t(suffix.size()))
+			{
+				category = String(category.data(), category.size() - intptr_t(suffix.size()));
+				break;
+			}
+		}
+	}
 
 	// Scan each row
 	for (auto &row : csv)
@@ -2550,7 +2570,7 @@ void Project::import_metadata(const String &path, const String &separator)
 	metadata_updated();
 }
 
-void Project::export_metadata(const String &path)
+void Project::export_metadata(const String &path, const String &separator)
 {
 	Array<String> paths;
 	for (auto &entry : m_files) {
@@ -2564,17 +2584,8 @@ void Project::export_metadata(const String &path)
 	header.append("%SOUND%");
 	header.append("%DESCRIPTION%");
 
-	for (auto cat : categories)
-	{
-		auto &type = Property::get_type(cat);
-		if (type == typeid(double)) {
-			cat.append(".num");
-		}
-		else if (type == typeid(bool)) {
-			cat.append(".bool");
-		}
-
-		header.append(std::move(cat));
+	for (auto &cat : categories) {
+		header.append(cat);
 	}
 	csv.append(std::move(header));
 
@@ -2609,7 +2620,7 @@ void Project::export_metadata(const String &path)
 		csv.append(std::move(row));
 	}
 
-	utils::write_csv(path, csv, "\t");
+	utils::write_csv(path, csv, separator);
 }
 
 void Project::tag_file(Handle<Document> &file, const String &category, const String &value)

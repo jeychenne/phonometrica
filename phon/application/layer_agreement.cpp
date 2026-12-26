@@ -299,7 +299,7 @@ LayerAgreement compare_layers(std::span<const LayerPair> layers, const Agreement
 		if (options.pairing == PairingRule::Order && a.size() != b.size())
 		{
 			throw error("%: the events cannot be paired by order, because the layers do not have the same number of "
-			            "labelled events (% and %)", pair.name, intptr_t(a.size()), intptr_t(b.size()));
+			            "labeled events (% and %)", pair.name, intptr_t(a.size()), intptr_t(b.size()));
 		}
 		if (options.pairing != PairingRule::Order)
 		{

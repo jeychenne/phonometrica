@@ -412,7 +412,7 @@ static QList<ResultBlock> resultBlocks(const LayerAgreement &a, const QString &l
 		blocks << events;
 		return blocks;
 	}
-	events.rows << QStringList{ QObject::tr("Layer"), QObject::tr("Labelled events"), QObject::tr("Paired"), QObject::tr("In this layer only") }
+	events.rows << QStringList{ QObject::tr("Layer"), QObject::tr("Labeled events"), QObject::tr("Paired"), QObject::tr("In this layer only") }
 	            << QStringList{ layer1, QString::number(a.count1), QString::number(a.paired), QString::number(a.count1 - a.paired) }
 	            << QStringList{ layer2, QString::number(a.count2), QString::number(a.paired), QString::number(a.count2 - a.paired) };
 	events.remarks << QObject::tr("Agreement on the events: %1").arg(percent(a.event_agreement));

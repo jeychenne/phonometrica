@@ -3,7 +3,7 @@
 # and p_WAIC diagnostics of a fit.
 #
 # Regression test for audit findings
-#   A6-F1: compare() printed "1 vs 2 (favours model 1)" for models sorted
+#   A6-F1: compare() printed "1 vs 2 (favors model 1)" for models sorted
 #     by WAIC, and so named the wrong model as the better one when it was
 #     the second argument;
 #   A6-F2, F12: Pareto k near 0 whatever the data (tools/test_psis.cpp
@@ -56,9 +56,9 @@ for k in ["se_waic", "se_loo"] do
     expect_true(k & " is positive", wb[k] > 0)
 end
 var text = comparison_text(worse, better_line)
-expect_true("the text favours model 2", contains(text, "(favours model 2)") and not contains(text, "(favours model 1)"))
+expect_true("the text favours model 2", contains(text, "(favors model 2)") and not contains(text, "(favors model 1)"))
 text = comparison_text(better_line, worse)
-expect_true("the text favours model 1", contains(text, "(favours model 1)") and not contains(text, "(favours model 2)"))
+expect_true("the text favours model 1", contains(text, "(favors model 1)") and not contains(text, "(favors model 2)"))
 
 # ── Bayes factors (A6-F11) ────────────────────────────────────────────
 function check_bf(tag as String, m1, m2, has as Boolean)

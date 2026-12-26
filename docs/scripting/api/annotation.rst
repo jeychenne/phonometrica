@@ -282,22 +282,24 @@ Writes each item of ``lines`` in an interval, from left to right, like the comma
    * - Option
      - Value
    * - ``target``
-     - Intervals to fill: ``"empty"`` (the default), ``"labelled"`` (those that contain ``label``) or ``"all_except"`` (those that do not contain ``label``)
+     - Intervals to fill: ``"empty"`` (the default), ``"labelled"`` (those whose text is ``label``) or ``"all_except"`` (all those whose text is not ``label``)
    * - ``label``
-     - Text for ``target`` (``"speech"`` by default)
+     - Text of the intervals. It is ``"speech"`` by default for ``"labelled"``, must be given for ``"all_except"``, and cannot be given for ``"empty"``.
    * - ``partial``
      - ``true`` to accept a number of lines that is different from the number of intervals
 
 .. code:: phon
 
-   var lines = split(read_file("/home/ana/transcript.txt"), "\n")
+   var file = File("/home/ana/transcript.txt")
+   var lines = read_lines(file)
+   close(file)
    fill_layer(annot, "utterances", lines, target = "labelled", label = "speech")
 
 ------------
 
 .. function:: add_bookmark(annot as Annotation, layer, t1 as Number, t2 as Number, title as String [, notes as String])
 
-Adds a bookmark to the project, which opens the annotation at this place.
+Adds a bookmark to the project, which opens the annotation at this place, and returns it.
 
 To check the labels of a layer against a coding protocol, see :func:`validate_layer`. To compare two layers, see :func:`compare_layers`.
 
@@ -545,7 +547,7 @@ Returns the pronunciation dictionaries of the installed plugins, as a list of ta
 
 .. function:: get_missing_words(annot as Annotation, layer [, options as Table])
 
-Returns the words that :func:`align` could not pronounce with the same options. The keys of the result are ``words``, ``suggestions`` (a ``Table`` that associates each word with the pronunciation of espeak-ng, if a language is given) and ``symbols`` (the symbols that the model does not know).
+Returns the words that :func:`align` could not pronounce with the same options or, with a dictionary, all the words that the dictionaries do not contain, even if espeak-ng can pronounce them. The keys of the result are ``words``, ``suggestions`` (a ``Table`` that associates each word with the pronunciation of espeak-ng, if a language is given) and ``symbols`` (the symbols that the model does not know).
 
 ------------
 
@@ -636,7 +638,7 @@ Returns the tagging models of the installed plugins, as a list of tables with th
    * - ``replacement``
      - Text of the masked labels (``"xxx"``)
 
-The keys of the result are ``sound``, ``annotation``, ``spans`` (number of replaced parts) and ``labels`` (number of masked labels). The labels of the layer that marks the parts are never masked: check that they do not contain the names themselves.
+The keys of the result are ``sound``, ``annotation`` (only with ``annotation_path``), ``spans`` (number of replaced parts) and ``labels`` (number of masked labels). The labels of the layer that marks the parts are never masked: check that they do not contain the names themselves.
 
 .. code:: phon
 

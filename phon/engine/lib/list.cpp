@@ -60,8 +60,11 @@ void register_list_lib()
 	// --- queries and derivations ---
 	register_function("contains", [](const List &xs, Variant v) { return xs.contains(v); });
 	register_function("find", [](const List &xs, Variant v) { return xs.index_of(v); });
-	// find(xs, v, from): first match at or after 1-based position `from` (0 if none).
+	// find(xs, v, from): first match at or after 1-based position `from` (0 if none). A negative position counts from
+	// the end, as in an index.
 	register_function("find", [](const List &xs, Variant v, int64_t from) -> int64_t {
+		if (from < 0)
+			from += xs.size() + 1;
 		if (from < 1)
 			from = 1;
 		for (int64_t i = from; i <= xs.size(); ++i)

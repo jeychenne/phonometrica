@@ -5,10 +5,11 @@
 {% from "capture.html" import capture, credit %}
 
 {% set shots = [
-  ('annotation', 'Annotation', 'Recording and time-aligned annotation', 'An annotation view with the waveform, spectrogram, pitch, intensity and annotation layers'),
+  ('main-window', 'Annotation', 'Recording and time-aligned annotation', 'The main window with the project, an annotation, the inspector and the utilities'),
   ('concordance', 'Queries', 'Formants of 9,635 vowels found by a query', 'A concordance of vowels with their context and measurements'),
   ('vowels', 'Plots', 'Vowel space of one speaker', 'A formant chart with the mean and the ellipse of each vowel'),
   ('analysis', 'Statistics', 'Linear mixed model of vowel height', 'The summary of a linear mixed model'),
+  ('scripting', 'Scripting', 'Script with its outline and its variables', 'A script in the editor, with its functions in the outline, their help and the variables of the last run'),
 ] %}
 
 {% block main %}

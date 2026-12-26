@@ -66,7 +66,7 @@ Click a plot to place the **cursor**, or drag the mouse to **select** a portion 
 To remove it, click a plot with the right button of the mouse. The selection is described in the **Selection** tab of the
 :ref:`inspector <inspector>`, which also measures it.
 
-To move the cursor to the nearest point where the waveform crosses zero, press ``Ctrl+0``, or choose **Move cursor to nearest zero crossing** in
+To move the cursor to the nearest point where the waveform crosses zero, press ``Ctrl+0``, or choose **Move to nearest zero crossing** in
 the ``⋯`` menu. If a portion of the signal is selected, both of its edges are moved. Sounds that are cut at a zero crossing do
 not produce a click when they are played.
 

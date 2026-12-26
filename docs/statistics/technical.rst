@@ -305,7 +305,7 @@ hyperparameters. A warning is displayed if the latter is below 15% of the number
 
 **Generalized additive models** have a rule of their own, since the conditional distribution of the coefficients of a smooth changes
 considerably over the posterior of its standard deviation. The coefficients are averaged over :math:`128 + 64\,d` values of the
-hyperparameters (at most 512), drawn as a Latin hypercube from the densities along each axis and weighted by the ratio of the posterior
+hyperparameters (at most 512, or 1024 if a limit of a hyperparameter truncates its distribution), drawn as a Latin hypercube from the densities along each axis and weighted by the ratio of the posterior
 density to the product of these densities. With two or more hyperparameters, the posterior density alone is then evaluated at eight
 times as many values: half of them are drawn in the same way, and the other half from Student *t* distributions with 5 degrees of
 freedom centered on the first values, in proportion to their weights. This second half covers the regions in which the densities along
@@ -339,7 +339,8 @@ the posterior reliably.
    s = \max\!\bigl(2.5,\; 2.5 \cdot \mathrm{sd}(y_{\text{link}})\bigr) \quad \text{(other families)},
 
 where :math:`y_{\text{link}}` is the response on the scale of the link, with 0 and 1 replaced with 0.001 and 0.999 for the logit, and
-:math:`\log(y + 0.5)` for counts. The predictors are taken at their mean, as recommended by Gelman, Jakulin, Pittau & Su (2008),
+:math:`\log(y + 0.5)` for counts. The factor of 2.5 is also the default of ``rstanarm`` for Gaussian models (Goodrich et al.,
+2024). The predictors are taken at their mean, as recommended by Gelman, Jakulin, Pittau & Su (2008),
 so that the prior of the intercept applies to the mean of the predictors, and that of a main effect to the mean of the variables with
 which it interacts. If the formula has no intercept, the prior of the intercept applies to the mean of each level of the first
 factor. Priors that you set yourself are used as given. The prior :math:`\mathrm{PC}(U, \alpha)` is an exponential distribution with
@@ -438,7 +439,7 @@ are Phonometrica's own.
 mean for a Bayesian model. The simulation is *unconditional*: each vector has fresh random effects, drawn from
 :math:`\mathcal{N}(\mathbf{0}, \hat{\boldsymbol{\Sigma}})`. The coefficients of a random-effect smooth
 ``s(g, bs = "re")`` are drawn in the same way, with the variance that its smoothing parameter implies, so that it gives the
-same kind of residuals as ``(1 | g)``.
+same kind of residuals as ``(1 | g)``, and so are those of a random smooth (``bs=fs``).
 
 **Residuals.** The residual of an observation is the proportion of its simulated values that lie below the observed value.
 When some simulated values are equal to it, as happens with counts and 0/1 responses, the residual is drawn at random
@@ -484,12 +485,12 @@ variable than the simulated responses. The factor is:
 
 - without random effects or smooths, :math:`\sum_i \hat\mu_i / \sum_i \hat\mu_i (1 - h_{ii})`, where :math:`h_{ii}` are the
   hat values of the fit;
-- for a GAM without random-effect smooths or random smooths, :math:`\sum_i \hat\mu_i / \sum_i \hat\mu_i (1 - 2 h_i + g_i)`, with
+- for a frequentist GAM without random-effect smooths or random smooths, :math:`\sum_i \hat\mu_i / \sum_i \hat\mu_i (1 - 2 h_i + g_i)`, with
   :math:`h_i = \hat\mu_i \mathbf{x}_i' \mathbf{V} \mathbf{x}_i` and
   :math:`g_i = \hat\mu_i \mathbf{x}_i' \mathbf{V} \mathbf{X}'\mathbf{W}\mathbf{X} \mathbf{V} \mathbf{x}_i`
   (:math:`\mathbf{V}` is the covariance of the coefficients and :math:`\mathbf{W}` the diagonal matrix of the
   :math:`\hat\mu_i`);
-- for a mixed model or a GAM with random-effect smooths, :math:`(n - 1)/(n - p)`, with :math:`p` as defined below.
+- for a mixed model, a Bayesian GAM, or a GAM with random-effect smooths or random smooths, :math:`(n - 1)/(n - p)`, with :math:`p` as defined below.
 
 :func:`dharma` also gives the uncorrected ratio, which is DHARMa's.
 
@@ -498,7 +499,7 @@ come from a fit that has absorbed :math:`p` coefficients. When :math:`p` is larg
 concentrated around 0.5 and correct models are rejected too often. The uniformity and outlier tests therefore give no verdict when
 :math:`p/\sqrt{n} > 3`, and the dispersion test when :math:`n/p < 5`. Here :math:`p` counts the coefficients that the
 simulations do not redraw: the fixed effects, plus the effective degrees of freedom of the smooths other than
-random-effect smooths.
+random-effect smooths and random smooths.
 
 **Reproducibility.** The simulations use a fixed seed (42) and random number generators written for Phonometrica, so that
 the same model gives the same results each time. Between operating systems, the last digits of the estimates can differ,

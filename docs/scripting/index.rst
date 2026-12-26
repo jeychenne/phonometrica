@@ -17,7 +17,7 @@ Scripts can be used in three ways:
 Script editor
 -------------
 
-To write a script, choose ``File > New > New script`` (``Ctrl+N``). To open an existing one, double-click it in the file manager. Click **Run** or press ``Ctrl+Return`` to execute it. If some text is selected, only this text is executed.
+To write a script, choose ``File > New > New script`` (``Ctrl+N``). To open an existing one, double-click it in the file manager. Click **Run** or press ``Ctrl+Return`` to execute it. If some text is selected, only this text is executed. To execute a script without opening it, choose ``Tools > Run script...``.
 
 The submenu ``File > New > New script from template`` provides a starting point for three common tasks: measuring the events of all the annotations of the project and displaying them in a :ref:`concordance <concordance-view>`, from which each event can be played and opened in its annotation; adding measurements to the results of a :ref:`query <query-script>`; and writing a command of a :ref:`plugin <page-plugins>`.
 
@@ -26,7 +26,7 @@ The submenu ``File > New > New script from template`` provides a starting point 
 
    A script and its output.
 
-While a script is running, **Run** is replaced with **Stop**; you can also press ``Escape``. The status bar of the editor then displays the result, for example *Finished in 0.42 s*. This message disappears after a few seconds, or as soon as you edit the script.
+While a script is running, **Run** is replaced with **Stop**; you can also press ``Escape``. The status bar of the editor then displays the result, for example *Finished in 420 ms*. This message disappears after a few seconds, or as soon as you edit the script.
 
 .. _script-runs:
 
@@ -63,7 +63,7 @@ Debugging
 
 If a script runs but gives an unexpected result, you can execute it line by line and look at its variables at each step. Press ``F5``, or choose **Debug script** in the menu opened by the arrow of **Run**. The script pauses at its first statement, or at the first breakpoint if there is one. The instructions that are preceded with ``debug`` are only executed in this mode (see :ref:`debug-statements`).
 
-A breakpoint is a line at which the script must pause. To add one, click on the left of the line number, where a red dot is then displayed, or press ``F9`` to add it at the line of the cursor. The same command removes it. If no statement starts on this line, the breakpoint is placed on the next one. Breakpoints have no effect when you use **Run**. They also work in the modules that the script imports, and they are kept until you quit Phonometrica.
+A breakpoint is a line at which the script must pause. To add one, click on the left of the line number, where a red dot is then displayed, or press ``F9`` to add it at the line of the cursor. The same command removes it, and **Remove all breakpoints**, in the menu of **Run**, removes all those of the script. If no statement starts on this line, the breakpoint is placed on the next one. Breakpoints have no effect when you use **Run**. They also work in the modules that the script imports, and they are kept until you quit Phonometrica.
 
 During a pause, the line that is about to be executed is highlighted, and the following commands are displayed in the toolbar:
 
@@ -84,13 +84,15 @@ Note the following limitations:
 - Breakpoints are ignored in the functions that are executed in a :ref:`thread <threads-type>`.
 - The script cannot pause while one of its dialogs is open. In this case, a message is displayed in the tab **Output**.
 
+.. _script-errors:
+
 Errors
 ~~~~~~
 
 If an error occurs while a script is running, its line is highlighted. Hover over this line to display the message, which is also in the tab **Output**, after the text printed by the script, with the list of the functions that were being executed. Click a line of this list to go to
 the corresponding line of the script.
 
-Many errors are found before you run the script, as you write it: missing parentheses, unknown names, values assigned to variables that were not declared, etc. They are underlined, and the number of their line is displayed in red. While you are typing a line, new errors are only displayed after a short pause, or when you move to another line. Hover over the underlined text to display the message.
+Many errors are found before you run the script, as you write it: missing parentheses, unknown names, values assigned to variables that were not declared, etc. They are underlined, and the number of their line is displayed in red. While you are typing a line, new errors are only displayed after a short pause, or when you move to another line. Hover over the underlined text to display the message. To turn this off, clear **Check for errors as you type** in the menu **View**.
 
 The status bar of the editor displays the number of errors. Click it to open the tab **Problems** of the **Utilities** panel, which lists them; click an error in the list to go to it. You can also press ``F8`` to go to the next error, and ``Shift+F8`` to go to the previous one.
 
@@ -259,6 +261,11 @@ Outline
 
 While you edit a script, the tab **Outline** of the :ref:`inspector <inspector>` lists its functions, classes, imported modules and main variables. Click a name to go to the corresponding line. The item that contains the cursor is highlighted, and a red dot indicates the item that contains an error. Items declared with ``local`` are displayed in a lighter color.
 
+.. screenshot:: scripting
+   :alt: A script in the editor, with its outline in the inspector and its variables in the Utilities panel
+
+   A script after a run: its outline and the help of the function at the cursor on the right, its variables at the bottom.
+
 Type a few letters in the field **Filter** to find a name. The button **A–Z** sorts the names alphabetically instead of following the order of the script. Right-click an item to find its uses, rename it, copy its name or its parameters, or fold it. You can also press ``Ctrl+K`` and type ``@`` followed by a few letters to find a function or a class, or ``:`` followed by a number to go to a line.
 
 .. _script-sections:
@@ -335,7 +342,7 @@ The following pages describe all the functions that are available in a script.
 
 The information that an object contains is read in one of three ways. A property that requires no argument and no calculation is a *field* of the object, written after a period: ``sound.duration``, ``data.nrow`` or ``model.aic``. Fields can be read but not modified. A function whose name starts with ``get_`` reads information that requires an argument, a calculation or a search in the project, as in ``get_cell(data, 2, "F1")``, ``get_formants(sound, 1, 0.5)`` or ``get_sound(path)``. Finally, the basic types of the language (texts, lists, tables and arrays) have no fields: their properties are read with a function named after the property, such as ``len(names)`` or ``keys(counts)``. In a table, the period gives access to a key (see :ref:`tables`), so that ``counts.keys`` would be the value of the key ``"keys"``, and not the list of the keys.
 
-Functions that make an object follow two naming conventions. A function named after a type, such as ``Query``, ``File`` or ``Regex``, makes a value and has no other effect. A function whose name starts with ``create_`` also adds its result somewhere: to the project (``create_dataset``, ``create_query``), to the disk (``create_directory``) or to the screen (``create_dialog``).
+Functions that make an object follow two naming conventions. A function named after a type, such as ``Query``, ``File`` or ``Regex``, makes a value without adding it to the project or displaying it. (``File`` nevertheless creates the file, or empties it, if it is opened for writing.) A function whose name starts with ``create_`` also adds its result somewhere: to the project (``create_dataset``, ``create_query``), to the disk (``create_directory``) or to the screen (``create_dialog``).
 
 Corpus and files
 ~~~~~~~~~~~~~~~~

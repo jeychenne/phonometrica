@@ -122,19 +122,20 @@ bool ExplorePlotter::columnIsNumeric(const DataTable *dt, const String &col_name
 	}
 	if (col < 0) return false;
 
-	// Check the first few non-empty values.
+	// The rule of the models: a column is numeric if all its cells are numbers or missing values. Reading the number
+	// first avoids converting each cell to text.
 	intptr_t nr = dt->row_count();
-	int checked = 0;
-	for (intptr_t r = 0; r < nr && checked < 20; r++)
+	bool found = false;
+	for (intptr_t r = 0; r < nr; r++)
 	{
+		if (!std::isnan(dt->get_number(r, col))) {
+			found = true;
+			continue;
+		}
 		auto val = dt->get_cell(r, col);
-		if (val.empty() || val == "nan" || val == "NaN" || val == "NA") continue;
-		bool ok;
-		val.to_float(&ok);
-		if (!ok) return false;
-		checked++;
+		if (!DataTable::is_missing_value_token(val.view())) return false;
 	}
-	return checked > 0;
+	return found;
 }
 
 bool ExplorePlotter::isColumnNumeric(const String &col_name) const
@@ -2810,7 +2811,7 @@ void ExplorePlotter::computeSummary(ExploreSummary &result) const
 		const auto &res = traj.result;
 		bool median = m_spec.centre == QLatin1String("median");
 		if (g_col >= 0) { headers << group_name_q; n_keys++; }
-		headers << (res.binned ? tr("%1 (bin centre)") : QStringLiteral("%1")).arg(edaTrajectoryTimeLabel(x_name_q))
+		headers << (res.binned ? tr("%1 (bin center)") : QStringLiteral("%1")).arg(edaTrajectoryTimeLabel(x_name_q))
 		        << (res.has_series ? tr("Tracks") : tr("N"));
 		if (median) headers << tr("Median") << tr("Q1") << tr("Q3");
 		else headers << tr("Mean") << tr("SD");

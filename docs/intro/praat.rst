@@ -68,7 +68,7 @@ If Praat is installed, you can open sounds and TextGrids in it from Phonometrica
 - in the file manager, right-click a sound or a TextGrid and choose **Open in Praat**. The sound of the TextGrid is opened as well;
 - in a concordance whose annotations are TextGrids, right-click a match and choose **Open in Praat** to display it in the editor of Praat.
 
-Phonometrica finds Praat automatically if it is in its usual location. Otherwise, indicate its location in ``Edit > Preferences...`` (**Path to Praat**).
+Phonometrica finds Praat automatically if it is in its usual location. Otherwise, indicate its location in ``File > Preferences...`` (**Path to Praat**).
 
 The command is not available for Phonometrica annotations, since Praat cannot read them: export them to TextGrids first.
 

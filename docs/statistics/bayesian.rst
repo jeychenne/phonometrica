@@ -63,7 +63,7 @@ terms with ``brm()``, the results will not be identical, since ``brms`` defines 
 priors, on a different scale.
 
 Always read the warnings in the summary. They indicate, among other things, that the data are separated, that the random structure is
-too complex, or that the numerical integration is imprecise. If a model is likely to take more than two minutes, a message is
+too complex, or that the numerical integration is imprecise. If a non-Gaussian mixed model is likely to take more than two minutes, a message is
 displayed before the fit and you can cancel it. Simplifying the random effects is usually the best solution.
 
 .. _stat-summary-of-a-bayesian-model:
@@ -73,8 +73,8 @@ Summary of a Bayesian model
 
 The table of fixed effects contains the following columns:
 
-- **Median** is the estimate. In the text format, the mean of the posterior distribution is given instead (*Estimate*). They are
-  almost identical unless the distribution is skewed.
+- **Median** is the estimate. The text format gives the mean, the mode and the median of the posterior distribution (*Post.Mean*,
+  *Post.Mode* and *Post.Median*). They are almost identical unless the distribution is skewed.
 - **95% CrI** is the *credible interval*. Given the data and the priors, there is a 95% probability that the parameter lies in this
   interval.
 - **SD** is the standard deviation of the posterior distribution. It plays the same role as the standard error.
@@ -109,7 +109,7 @@ but have little influence on the results if there are enough data. The results d
    * - Standard deviations (random effects, smooths, residual)
      - :math:`\mathrm{PC}(s, 0.05)` (:math:`s/d` for a random slope)
    * - Correlations between random effects
-     - LKJ(1), i.e. all the correlation matrices are equally likely
+     - LKJ(1), i.e. all the correlation matrices are equally likely (Lewandowski et al., 2009)
    * - :math:`\theta` (negative binomial) and :math:`\varphi` (beta)
      - Gamma, with a shape of 1 and a rate of 0.01
    * - :math:`\nu` (Student *t*)

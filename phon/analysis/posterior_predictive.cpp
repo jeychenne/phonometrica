@@ -593,7 +593,7 @@ void summarise_counts(PosteriorPredictiveResult &res, const std::vector<double> 
 		}
 		res.bin_width = (int) std::min(width, 1e9);
 		if (width > 1)
-			res.x_label = String::format("y (groups of %.0f values, labelled by the first%s)", width,
+			res.x_label = String::format("y (groups of %.0f values, labeled by the first%s)", width,
 			                             res.open_ended ? String::format("; last bar: %.0f or more", end).data() : "");
 		else if (res.open_ended)
 			res.x_label = String::format("y (last bar: %.0f or more)", end);

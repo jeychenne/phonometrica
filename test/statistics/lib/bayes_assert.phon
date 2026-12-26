@@ -20,17 +20,17 @@
 import stat_assert
 
 # --------------------------------------------------------------------
-# Tolerances. There are two rules for the posterior summaries (mean, SD,
-# bounds of the 95% interval), named by tol["rule"]:
+# Tolerances. The posterior summaries (mean, SD, bounds of the 95% interval)
+# follow one rule, in units of the posterior SD of the reference whatever
+# its size: a difference allowed to the engine (*_k), the same everywhere,
+# plus the error of the reference (*_mc), which depends on its origin:
 #
-#   "posterior_sd"  default_tolerance(): the references sampled by brms or
-#                   Stan. The limits are in units of the posterior SD of
-#                   the reference, whatever its size.
-#   "wide_inla"     wide_inla_tolerance(): the references of R-INLA only
-#                   (bayesian/inla/), which are approximations too.
+#   default_tolerance()  references sampled by brms or Stan;
+#   inla_tolerance()     references of R-INLA (bayesian/inla/);
+#   exact_tolerance()    exact references: no error.
 #
-# The limits on WAIC, LOO-IC, p_WAIC, p_LOO, pd and Pareto k are the same
-# in both (criteria_tolerance()).
+# The limits on WAIC, LOO-IC, p_WAIC, p_LOO, pd and Pareto k are absolute
+# (criteria_tolerance()).
 # --------------------------------------------------------------------
 
 function criteria_tolerance()
@@ -72,7 +72,6 @@ end
 
 function default_tolerance()
     var t = criteria_tolerance()
-    t["rule"] = "posterior_sd"
     t["mean_k"] = 0.10
     t["sd_k"] = 0.10
     t["lo_k"] = 0.10
@@ -84,35 +83,44 @@ function default_tolerance()
 end
 
 # --------------------------------------------------------------------
-# wide_inla_tolerance: the former rule of the whole suite, kept for the
-# tests of bayesian/inla/: rel * max(SD, 1), and at least abs. It is absolute
-# wherever the posterior SD is below 1, hence loose for most coefficients on
-# the logit and log scales. Do not use it in a test against brms or Stan.
-# (R5 of inla/test_glmm.phon, whose reference values were replaced by Stan's,
-# keeps it with the rest of its file.)
+# exact_tolerance: the same rule for an exact reference (closed form,
+# quadrature or dense grid), whose own error is negligible.
 # --------------------------------------------------------------------
 
-function wide_inla_tolerance()
-    var t = criteria_tolerance()
-    t["rule"] = "wide_inla"
-    t["mean_rel"] = 0.20
-    t["mean_abs"] = 0.02
-    t["sd_rel"] = 0.20
-    t["sd_abs"] = 0.05
-    t["ci_rel"] = 0.40
-    t["ci_abs"] = 0.10
-    t["hyper_mean_rel"] = 0.25
-    t["hyper_mean_abs"] = 0.05
-    t["hyper_sd_rel"] = 0.30
-    t["hyper_sd_abs"] = 0.05
-    t["hyper_ci_rel"] = 0.40
-    t["hyper_ci_abs"] = 0.15
+function exact_tolerance()
+    var t = default_tolerance()
+    t["mean_mc"] = 0.0
+    t["sd_mc"] = 0.0
+    t["ci_mc"] = 0.0
+    t["waic_abs"] = 0.1
+    t["pwaic_abs"] = 0.05
+    t["pwaic_rel"] = 0.001
+    return t
+end
+
+# --------------------------------------------------------------------
+# inla_tolerance: the same rule for a reference of R-INLA. Its means and
+# SDs need no allowance; its bounds do, because R-INLA (default settings)
+# gives symmetric intervals for the coefficients of models without random
+# effects. In the logistic model G1 its bounds are up to 0.20 SD from the
+# exact ones, and the engine's up to 0.04 (2026-12-26). The criteria carry no
+# Monte Carlo error.
+# --------------------------------------------------------------------
+
+function inla_tolerance()
+    var t = default_tolerance()
+    t["mean_mc"] = 0.0
+    t["sd_mc"] = 0.0
+    t["ci_mc"] = 0.15
+    t["waic_abs"] = 2.0
+    t["pwaic_abs"] = 1.0
+    t["pwaic_rel"] = 0.05
     return t
 end
 
 # --------------------------------------------------------------------
 # scale_tolerance — convert (rel, abs) into a single absolute tol.
-# Used by check_within: the information criteria and the wide rule.
+# Used by check_within, for the information criteria.
 # --------------------------------------------------------------------
 
 function scale_tolerance(rel as Number, atol as Number, ref_scale as Number)
@@ -144,8 +152,7 @@ end
 
 # --------------------------------------------------------------------
 # check_within — Bayesian-style numeric check with rel/abs tolerance
-# computed against an explicit ref_scale: the information criteria, pd, and
-# the posterior summaries under the wide rule of the INLA references.
+# computed against an explicit ref_scale: the information criteria and pd.
 # --------------------------------------------------------------------
 
 function check_within(label as String, actual as Number, expected as Number, ref_scale as Number, rel as Number, atol as Number)
@@ -164,19 +171,6 @@ end
 # --------------------------------------------------------------------
 
 function check_summary(label as String, actual as Number, expected as Number, sd_ref as Number, kind as String, name as String, summary as String, tol as Object)
-    if tol["rule"] == "wide_inla" then
-        var key = summary
-        if summary == "lo" or summary == "hi" then
-            key = "ci"
-        end
-        if kind == "hyper" then
-            key = "hyper_" & key
-        end
-        check_within(label, actual, expected, sd_ref, tol[key & "_rel"], tol[key & "_abs"])
-        return
-    end
-
-    assert(tol["rule"] == "posterior_sd", "unknown tolerance rule")
     var mc_key = summary & "_mc"
     if summary == "lo" or summary == "hi" then
         mc_key = "ci_mc"

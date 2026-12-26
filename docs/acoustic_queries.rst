@@ -133,7 +133,7 @@ sum of cosines, and the selected analysis is the one with the smallest total mea
 formants, or on four if you measure at least four.
 
 As in Fast Track, implausible analyses are excluded: those in which F3 is below 2000 Hz although F1 and F2 are less than 500 Hz apart and, if four formants are measured,
-those in which F4 is below 2900 Hz, or less than 500 Hz from F3, although F1 and F2 are less than 1500 Hz apart. Bandwidths are always those of the LPC analysis.
+those in which F4 is below 2900 Hz, and those in which F4 is less than 500 Hz from F3 although F1 and F2 are less than 1500 Hz apart. Bandwidths are always those of the LPC analysis.
 
 .. _pitch-queries:
 
@@ -143,14 +143,16 @@ Pitch
 .. screenshot:: query-pitch
    :alt: The query editor with the algorithm, the pitch range and the voicing threshold
 
-The most important settings are the **minimum** and the **maximum pitch**, which should be adjusted to the speaker (see :ref:`pitch-track`). If the event is not voiced at the
+The most important settings are the **minimum** and the **maximum pitch**, which should be adjusted to the speaker (see :ref:`pitch-track`). Their initial values are
+75 and 600 Hz, whereas those of the sound view are 70 and 500 Hz: use the same range in both to obtain the same values. **Time step** is the interval between two frames. If the event is not voiced at the
 measurement point, the value is missing.
 
 The default algorithm is Praat's autocorrelation method [BOE1993]_. The others are Harvest [MOR2017]_, RAPT [TAL1995]_, REAPER [TAL2014]_ and SWIPE
 [CAM2007]_. Each of them has its own scale for the **voicing threshold**, whose default value is updated when you change the algorithm. Praat's
 algorithm has additional settings (**Silence threshold**, **Octave cost**, **Octave-jump cost**, **Voiced/unvoiced cost** and **Very accurate**), which are described in :ref:`praat-pitch-settings`.
 
-You can add the values in semitones, relative to the frequency that you enter, and in ERB.
+You can add the values in semitones, relative to the frequency that you enter, and in ERB. To use a different reference for women and men, or the median of each speaker, convert the values
+in the concordance (see :ref:`semitones`).
 
 .. _intensity-queries:
 
@@ -212,7 +214,8 @@ common ones: the number of pulses, the proportion of voicing, the mean f0, the l
 - **F0 range** should be adjusted to the speaker: a range that is too wide yields more errors in the detection of glottal pulses, and therefore affects jitter and shimmer.
 - **Formants for H1*–H2*** contains the settings of the formant analysis that the correction of H1–H2 requires (see :ref:`h1h2`).
 
-H1–H2 and H1*–H2* are averaged over the voiced frames of the event, every 10 ms. An instant has no duration and thus cannot be measured: its cells are left empty, and
+H1–H2 and H1*–H2* are averaged over the voiced frames of the event, every 10 ms. If the event is too short to contain a whole analysis window, they are
+measured at its midpoint. An instant has no duration and thus cannot be measured: its cells are left empty, and
 a message indicates the number of such matches.
 
 The algorithms and the values are those of Praat's voice report, except for the proportion of voiced frames (see :ref:`voice-report`).

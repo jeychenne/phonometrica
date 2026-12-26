@@ -99,6 +99,6 @@ This command fills the intervals of an existing layer with the lines of a text f
 5. Click **Fill**.
 
 If the number of lines and the number of intervals are different, look for the first interval that does not correspond to its line. An anchor is probably missing there, or a noise was taken for speech. Correct the anchors
-in the annotation, then start again. If the layer was already filled, choose **All intervals except those labelled** with the label of the silences.
+in the annotation, then start again. If the layer was already filled, choose **All intervals except those labeled** with the label of the silences.
 
 The operation can be undone with ``Ctrl+Z``.

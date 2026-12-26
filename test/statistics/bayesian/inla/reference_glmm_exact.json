@@ -1,0 +1,60 @@
+{
+  "engine": "exact",
+  "generated_at": "2026-12-26 07:03:19 EST",
+  "R_version": "R version 4.5.2 (2025-10-31)",
+  "note": "Grid over the two SDs, default priors of Phonometrica: see gen_reference_glmm_exact.R",
+  "models": {
+    "R1": {
+      "formula": "nitrogen ~ 1 + (1|site)",
+      "engine": "exact",
+      "family": "gaussian",
+      "converged": true,
+      "fit": {
+        "nobs": 15,
+        "waic": 11.127150200817,
+        "p_waic": 3.103114273706
+      },
+      "fixef": {
+        "names": ["Intercept"],
+        "post_mean": [3.029333333333],
+        "post_sd": [0.3020926935754],
+        "ci_lower": [2.409936063333],
+        "ci_upper": [3.648730603333],
+        "pd": [0.9999995547976]
+      },
+      "hyper": {
+        "names": ["sd(residual)", "sd(Intercept|site)"],
+        "post_mean": [0.3206295344151, 0.4800237187006],
+        "post_sd": [0.07452545695794, 0.2567779230553],
+        "ci_lower": [0.2131692934117, 0.1454118801839],
+        "ci_upper": [0.5018162181762, 1.135401995601]
+      }
+    },
+    "R2": {
+      "formula": "piat ~ agegrp + (1|id)",
+      "engine": "exact",
+      "family": "gaussian",
+      "converged": true,
+      "fit": {
+        "nobs": 267,
+        "waic": 1840.96144347496,
+        "p_waic": 54.798701159381
+      },
+      "fixef": {
+        "names": ["Intercept", "agegrp"],
+        "post_mean": [-11.529646061307, 5.029925313227],
+        "post_sd": [2.268992033979, 0.2533204676044],
+        "ci_lower": [-15.98106912946, 4.532818131051],
+        "ci_upper": [-7.077978885373, 5.527000591534],
+        "pd": [0.9999996291048, 1]
+      },
+      "hyper": {
+        "names": ["sd(residual)", "sd(Intercept|id)"],
+        "post_mean": [6.75032741688, 5.471000076563],
+        "post_sd": [0.3632567707355, 0.6525289925556],
+        "ci_lower": [6.085062898164, 4.246060881148],
+        "ci_upper": [7.508255523389, 6.81156040522]
+      }
+    }
+  }
+}

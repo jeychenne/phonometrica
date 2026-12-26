@@ -13,7 +13,7 @@ models in the list and click **Compare…**. If fewer than two models are select
 
 Like the summary of a model, the comparison can be displayed as a report or as text. The report starts with a verdict, followed by
 the formulas, the information criteria and the tests. Bayesian models are compared with different criteria (see
-:ref:`Comparison of Bayesian models <stat-comparison-of-bayesian-models>`).
+:ref:`Comparison of Bayesian models <stat-comparison-of-bayesian-models>`), and cannot be compared with frequentist models.
 
 The models must have the same response and must be fitted to the same observations. Since rows with missing values are ignored, adding a
 predictor may reduce the number of observations, in which case Phonometrica displays the criteria of each model without comparing
@@ -30,7 +30,8 @@ counts: in this last case, the report displays the criteria of each model withou
 (see :ref:`re-or-bar`). BIC penalizes complex models more heavily than AIC, which explains why the two criteria sometimes disagree.
 
 A model is *preferred* if it has both the lowest AIC and the lowest BIC, and if its AIC is lower than that of the next model
-by at least 2. Otherwise, the report indicates that there is no clear winner. This rule is a convention of the report and not a
+by at least 2. If the two criteria disagree, the report indicates the model
+that each of them prefers; otherwise, there is no clear winner. This rule is a convention of the report and not a
 test. The Akaike weights represent the relative support for each model, and sum to 1. They only concern the models in the table,
 which may all be inadequate.
 
@@ -75,8 +76,9 @@ Models with smooth terms are compared on the basis of their ML scores, like the 
 the difference between the two scores. Models that were fitted with another method are refitted by ML for the comparison, as
 described above.
 
-There is no test if the two models have the same number of degrees of freedom, in which case the model with the lower score is
-preferred, or if their :ref:`AR(1) <ar1-residuals>` coefficients are different. The test itself is approximate. Once you
+There is no test if the two models have the same number of degrees of freedom or if the simpler one has the lower score, in which
+case the model with the lower score is preferred. The models are not tested either if they are not nested, or if their
+:ref:`AR(1) <ar1-residuals>` coefficients are different. The test itself is approximate. Once you
 have selected a model, it is therefore advisable to examine its smooth terms and its plots as well.
 
 Export

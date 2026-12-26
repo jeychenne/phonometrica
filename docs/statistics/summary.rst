@@ -4,8 +4,10 @@ Model summary
 =============
 
 The **Summary** tab displays the results of the selected model, either as a report (the default) or as text. You can switch
-between the two formats with the buttons on the right of the toolbar. Both contain the same values, except that the estimates of
-a Bayesian model are medians in the report and means in the text. To change the default format, use the option **Show model
+between the two formats with the buttons on the right of the toolbar. The coefficients and their tests are the same in both, but
+some information is only given in one of them: the intervals and the :ref:`tests of the terms <stat-tests-of-the-terms>` are in the report, and
+the deviances and the correlations between random effects in the text. For a Bayesian model, the estimates are medians in the report, whereas the text gives the
+mean, the mode and the median of each coefficient. To change the default format, use the option **Show model
 results as** in the :ref:`preferences <preferences>`.
 
 .. screenshot:: stat-summary
@@ -25,7 +27,9 @@ The cards below provide an overview of the quality of the model:
 - **R²** represents the proportion of variance explained by the model. For a mixed model, the *marginal* R² only includes the
   fixed effects, whereas the *conditional* R² also includes the random effects. See
   :ref:`Goodness of fit <stat-models-without-random-effects>` for its interpretation in the families other than Gaussian.
-- **Typical error** is the residual standard deviation, in the unit of the response.
+- **Typical error** is the residual standard deviation of a Gaussian model, in the unit of the response.
+- The other families have one or two cards for their own parameters: **Scale** (:math:`\sigma`) and **Tail heaviness** (:math:`\nu`)
+  for Student *t* models, **Overdispersion** (:math:`\theta`) for negative binomial models, and **Precision** (:math:`\varphi`) for beta models.
 - **AIC**, **BIC** and the **log-likelihood** are used to :ref:`compare models <stat-model-comparison>`. They cannot be
   interpreted in isolation. Bayesian models display LOO-IC, WAIC and the log marginal likelihood instead.
 
@@ -72,8 +76,8 @@ smooth. An EDF close to 1 indicates a straight line, and a higher value a more c
 Text
 ----
 
-The **R-style text** format is similar to the output of ``summary()`` in R. The coefficients are named as in R, for example
-``Vowel[i]`` (or ``Vowel[i-mean]`` with sum contrasts, which are described below the table), and significance codes are added to the *p*-values. Depending on the model, the text also contains the residual
+The **R-style text** format is similar to the output of ``summary()`` in R. The coefficients of a factor are named after the variable and
+the level, for example ``Vowel[i]`` (``Voweli`` in R), or ``Vowel[i-mean]`` with sum contrasts, which are described below the table, and significance codes are added to the *p*-values. Depending on the model, the text also contains the residual
 standard error, the null and residual deviance or the correlations between random effects.
 
 Random effects of each group

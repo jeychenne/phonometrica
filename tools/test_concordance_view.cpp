@@ -32,8 +32,10 @@
 
 #include <QAction>
 #include <QApplication>
+#include <QHeaderView>
 #include <QInputDialog>
 #include <QLabel>
+#include <QMenu>
 #include <QTableView>
 #include <QTimer>
 
@@ -45,6 +47,7 @@
 #include <phon/application/settings.hpp>
 #include <phon/gui/conc/concordance_view.hpp>
 #include <phon/gui/conc/query_editor_kit.hpp>
+#include <phon/gui/semitone_dialog.hpp>
 #include <phon/utils/file_system.hpp>
 
 using namespace phonometrica;
@@ -313,6 +316,47 @@ int main(int argc, char **argv)
 	trigger(view, "Clear");
 	check(proxy->ruleCount() == 0 && missing->isHidden() && conc->filter_rules().empty() && proxy->rowCount() == 12,
 	      "Clear removes all the rules, those set aside included");
+
+	// Pitch in semitones, with the same reference for all: in long format, a value for each point.
+	{
+		QTimer::singleShot(0, []() {
+			auto *dlg = qobject_cast<SemitoneDialog *>(QApplication::activeModalWidget());
+			if (!dlg) std::exit(1);
+			dlg->accept();
+		});
+		trigger(view, "Convert to semitones");
+		bool same = column("F0_st") >= 0;
+		for (intptr_t i = 0; same && i < conc->row_count(); i++)
+			same = std::abs(number(*conc, i, "F0_st") - 12 * std::log2(number(*conc, i, "F0") / 100)) < 1e-9;
+		check(same, "Convert to semitones, at each point");
+		view.undo();
+		check(column("F0_st") < 0, "undo removes the column");
+	}
+
+	// The header menu of a column of codes made of digits, and that of a measurement.
+	{
+		std::vector<String> codes;
+		for (intptr_t i = 0; i < conc->row_count(); i++) codes.push_back(String("0412"));
+		conc->add_text_column(String("Code"), codes);
+		view.addScriptColumns(1);
+		auto entries = [&](const char *name) {
+			auto *header = table->horizontalHeader();
+			table->scrollTo(table->model()->index(0, column(name)));
+			QStringList texts;
+			QTimer::singleShot(0, [&texts]() {
+				auto *menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+				if (!menu) std::exit(1);
+				for (auto *action : menu->actions()) texts << action->text();
+				menu->close();
+			});
+			emit header->customContextMenuRequested(QPoint(header->sectionViewportPosition(column(name)) + 5, 5));
+			return texts;
+		};
+		check(entries("Code").contains("Apply coding protocol...") && entries("Code").contains("Recode values..."),
+		      "codes made of digits can be recoded, or split by a protocol");
+		check(!entries("F0").contains("Apply coding protocol..."), "a measurement cannot");
+		view.undo();
+	}
 
 	// Columns from a script: the menu entry asks for the script, which the main window runs (run_concordance_script);
 	// the view then shows the columns that it added, and they can be undone.

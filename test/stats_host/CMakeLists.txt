@@ -20,6 +20,7 @@ add_executable(phon_stats
     printers.cpp
     ${CMAKE_SOURCE_DIR}/phon/analysis/formula.cpp
     ${CMAKE_SOURCE_DIR}/phon/analysis/formula_engine.cpp
+    ${CMAKE_SOURCE_DIR}/phon/analysis/speech_utils.cpp
     ${CMAKE_SOURCE_DIR}/phon/analysis/fitting.cpp
     ${CMAKE_SOURCE_DIR}/phon/analysis/mixed_model.cpp
     ${CMAKE_SOURCE_DIR}/phon/analysis/regression.cpp

@@ -152,7 +152,7 @@ void ProtocolBuilderDialog::setupUi()
 	m_layer_edit = new QLineEdit;
 	m_layer_edit->setPlaceholderText(tr("All layers"));
 	m_layer_edit->setToolTip(tr("Name of the layer(s) to search when the protocol is used in a query (a regular "
-	                            "expression). Leave empty to search every layer."));
+	                            "expression, which must match the whole name). Leave empty to search every layer."));
 	top_row->addWidget(m_layer_edit, 1);
 
 	top_row->addSpacing(12);

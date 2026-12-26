@@ -188,7 +188,7 @@ struct ScaledResidualOptions
 
 struct ScaledResidualsCancelled : std::runtime_error
 {
-	ScaledResidualsCancelled() : std::runtime_error("The computation of the scaled residuals was cancelled.") { }
+	ScaledResidualsCancelled() : std::runtime_error("The computation of the scaled residuals was canceled.") { }
 };
 
 struct ScaledResidualResult

@@ -110,7 +110,7 @@ Calculation
 
 The harmonics are the highest points of the spectrum within 10% of f0 and of twice f0, in a Hann window that lasts four periods, without pre-emphasis. The
 mean includes the voiced frames whose window is entirely in the selection, so that the neighboring sounds are excluded; the report indicates
-their number.
+their number. If the selection is too short to contain a whole window, the value is measured at its midpoint, with a window that extends beyond the selection.
 
 The correction is that of Iseli and Alwan [ISE2004]_ [ISE2007]_, which is also used in VoiceSauce [SHU2011]_: each formant is modeled as a resonator, whose
 gain at the frequency of the harmonic is subtracted from its amplitude.

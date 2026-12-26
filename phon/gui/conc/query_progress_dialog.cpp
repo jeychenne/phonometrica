@@ -157,7 +157,7 @@ void QueryProgressDialog::onCancel()
 {
 	m_query.request_cancel();
 	m_cancel_button->setEnabled(false);
-	m_cancel_button->setText(tr("Cancelling..."));
+	m_cancel_button->setText(tr("Canceling..."));
 }
 
 } // namespace phonometrica

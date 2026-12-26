@@ -70,7 +70,8 @@ settings.
 
    Resampling a sound to 16 kHz.
 
-The operations are applied in the following order:
+The operations are applied in the following order. If the sample rate is reduced, however, the filter is applied after the
+conversion.
 
 **Channels**
    Calculates the average of the channels, or keeps only one of them.

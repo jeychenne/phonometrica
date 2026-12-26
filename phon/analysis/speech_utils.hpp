@@ -45,6 +45,11 @@ intptr_t time_to_frame(double time, double Fs)
 	return (intptr_t) round(time * Fs);
 }
 
+// Conversions from Hz to a perceptual scale and back. They are the only definitions of these scales: the scripts, the
+// column formulas, the concordances and the plots all use them. A frequency that a scale cannot convert (negative, or
+// zero in semitones) gives NaN.
+
+// Traunmüller (1990), with his corrections below 2 Bark and above 20.1 Bark.
 double hertz_to_bark(double hz);
 
 double bark_to_hertz(double z);

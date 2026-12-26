@@ -16,7 +16,7 @@ Phonometrica offers a user-friendly interface to manage, annotate, analyze and q
 - **Speech tools**: go from a recording to an aligned annotation with automatic tools. Detect pauses, transcribe speech (with a layer for each speaker in conversations), convert transcriptions to IPA, align words and phones with the signal, tag parts of speech (French), and anonymize recordings before sharing them. All processing runs on your own computer.
 - **Queries and measurements**: search your annotations with simple or multi-constraint queries, and extract durations, formants, pitch, intensity, voice quality and spectral shape for every match.
 - **Data tables**: browse, filter, recode and transform your results, normalize vowels, and combine datasets, with units carried through to your analyses.
-- **Statistics built in**: linear, logistic, count, beta and robust regression, mixed-effects models and generalized additive models (GAMs), estimated by maximum likelihood (or REML) or by approximate Bayesian inference (INLA-style, without MCMC), with exploratory plots, post-hoc tests, model comparison, diagnostics and effect plots. Models are validated against R and Stan, and frequentist analyses can be exported to R.
+- **Statistics built in**: linear, logistic, count, beta and robust regression, mixed-effects models and generalized additive models (GAMs), estimated by maximum likelihood (or REML) or by approximate Bayesian inference (INLA-style, without MCMC), with exploratory plots, post-hoc tests, model comparison, diagnostics and effect plots. Models are validated against R and Stan, and analyses can be exported to R (with Stan for Bayesian models) to verify them.
 - **Publication-quality figures**: export waveforms, spectrograms, pitch and intensity tracks with their annotations, at print size, as PDF, SVG, PNG or TIFF, along with the plots of your analyses.
 - **A modern interface**: light and dark themes, an inspector that shows the details and measurements of what you select, a command palette (`Ctrl+K`) to reach any command or file in a few keystrokes, and keyboard shortcuts throughout.
 - **Extensibility**: automate your work and add your own tools with an easy-to-learn scripting language, plugins and coding protocols.
@@ -44,7 +44,7 @@ Phonometrica is written in C++ (C++20) and uses Qt 6 for its graphical interface
 - [Boost](https://www.boost.org/) (for Boost.Math)
 - [libsndfile](https://libsndfile.github.io/libsndfile/)
 
-All other dependencies (Eigen, PCRE2, pocketfft, CppAD, etc.) are bundled in the source tree. See [BUILD.md](BUILD.md) for detailed instructions.
+All other dependencies (Eigen, PCRE2, pocketfft, CppAD, etc.) are bundled in the source tree. See [BUILD.md](BUILD.md) for the options of the build and for detailed instructions on macOS.
 
 ```
 git clone https://github.com/jeychenne/phonometrica.git
@@ -66,7 +66,7 @@ If you use Phonometrica in your research, please cite:
 
 ## License
 
-Phonometrica is free software distributed under the terms of the [GNU General Public License (version 3)](LICENSE).
+Phonometrica is free software distributed under the terms of the [GNU General Public License](LICENSE), version 3 or later.
 
 ## Contact
 

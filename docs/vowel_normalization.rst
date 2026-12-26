@@ -11,7 +11,8 @@ The command is available both in :ref:`concordances <concordance-view>` and in :
 1. Choose ``Transform > Normalize vowels...`` in the toolbar.
 2. Choose the **method** (see below).
 3. Tick the **formant columns**. Those whose name looks like a formant are already ticked.
-4. Choose the column that identifies the **speaker**.
+4. Choose the column that identifies the **speaker**. Only the columns that contain text are listed: if the speakers are identified by numbers, convert the column with **Convert to text...**
+   in the menu of its header first.
 5. If the vowels do not have the same number of tokens, choose the **vowel column** too (see :ref:`below <vowel-weights>`).
 6. Click **OK**. The normalized values are added as new columns, whose names end with the **suffix** that is displayed.
 

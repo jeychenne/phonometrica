@@ -1237,11 +1237,13 @@ void Parser::parse_call_arguments(AstList &args, AstList &options)
 
 	do
 	{
-		// Keyword-only option: `name = value` (an identifier immediately before '=').
-		if (m_tok.is(Lexeme::Identifier) && peek().is(Lexeme::Assign))
+		// Keyword-only option: `name = value` (an identifier immediately before '='). A word of the language is accepted
+		// too, since '=' cannot follow it otherwise: `method = "harvest"`.
+		if ((m_tok.is(Lexeme::Identifier) || is_keyword(m_tok.id)) && peek().is(Lexeme::Assign))
 		{
 			int line = m_tok.line, col = m_tok.column;
-			Symbol name = intern(m_tok.spelling.view());
+			Symbol name = intern(m_tok.is(Lexeme::Identifier) ? std::string_view(m_tok.spelling.view())
+			                                                  : std::string_view(lexeme_name(m_tok.id)));
 			advance(); // identifier
 			advance(); // '='
 			for (auto &o : options)

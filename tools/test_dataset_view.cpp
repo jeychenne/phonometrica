@@ -24,6 +24,7 @@
  *                                                                                                                     *
  ***********************************************************************************************************************/
 
+#include <clocale>
 #include <cmath>
 #include <cstdio>
 #include <fstream>
@@ -51,6 +52,7 @@
 #include <phon/gui/dataset_view.hpp>
 #include <phon/gui/main_window.hpp>
 #include <phon/gui/outlier_dialog.hpp>
+#include <phon/gui/semitone_dialog.hpp>
 #include <phon/gui/vowel_normalization_dialog.hpp>
 
 using namespace phonometrica;
@@ -114,6 +116,7 @@ static FilterRuleData savedRule(const char *column, const char *op, const char *
 int main(int argc, char **argv)
 {
 	QApplication app(argc, argv);
+	std::setlocale(LC_NUMERIC, "C"); // as the application does
 
 	Runtime rt;
 	Project::preinitialize(rt);
@@ -295,6 +298,48 @@ int main(int argc, char **argv)
 	trigger(view, "Clear");
 	check(proxy->ruleCount() == 0 && missing->isHidden() && ds->filter_rules().empty() && proxy->rowCount() == 6,
 	      "Clear removes all the rules, those set aside included");
+
+	// ── A cell that is edited, and pitch in semitones ────────────────────────────────
+
+	{
+		auto csv = dir.filePath("pitch.csv");
+		std::ofstream(csv.toUtf8().constData()) << "word,F0,Sex,Speaker\na,150.123456789,F,s1\nb,300,F,s1\nc,200,M,s2\nd,100,M,s2\ne,,M,s2\n";
+		auto pitch = Handle<Dataset>::make(nullptr, String(csv.toUtf8().constData()));
+		pitch->open();
+		DatasetView v(pitch);
+		v.show();
+		auto *model = v.dataTableView()->model();
+		auto cell = [&](int row, const char *name) { return std::string(pitch->csv_cell(row, pitch->find_column(String(name))).data()); };
+		check(model->setData(model->index(0, 1), "7") && cell(0, "F0") == "7", "a cell is edited");
+		v.undo();
+		check(cell(0, "F0") == "150.123456789", "undo gives back all the digits of the number");
+		v.redo();
+		check(cell(0, "F0") == "7", "redo");
+		v.undo();
+		model->setData(model->index(0, 0), "x");
+		v.undo();
+		check(cell(0, "word") == "a", "undo of a text");
+
+		auto convert = [&](const char *kind) {
+			whenOpen<SemitoneDialog>([kind](SemitoneDialog *dlg) {
+				auto *combo = dlg->findChild<QComboBox *>("semitone_reference");
+				combo->setCurrentIndex(combo->findText(QString::fromUtf8(kind), Qt::MatchStartsWith));
+				dlg->accept();
+			});
+			trigger(v, "Convert to semitones");
+		};
+		auto st = [&](int row) { return pitch->get_number(row, pitch->find_column(String("F0_st"))); };
+		auto near = [](double x, double y) { return std::abs(x - y) < 1e-9; };
+		convert("Same frequency");
+		check(near(st(1), 12 * std::log2(3)) && near(st(3), 0) && std::isnan(st(4)), "semitones relative to 100 Hz, for all");
+		v.undo();
+		check(pitch->find_column(String("F0_st")) < 0, "undo removes the column");
+		convert("One frequency per group");
+		check(near(st(1), 12) && near(st(2), 12), "women relative to 150 Hz and men to 100 Hz");
+		v.undo();
+		convert("Median");
+		check(near(st(2), 12 * std::log2(200 / 150.0)) && near(st(3), 12 * std::log2(100 / 150.0)), "relative to the median of the speaker");
+	}
 
 	// ── Vowel normalization dialog ───────────────────────────────────────────────────
 

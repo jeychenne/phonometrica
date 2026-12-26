@@ -13,9 +13,6 @@ References
   378–400.
 - Bürkner, P.-C. (2017). brms: An R package for Bayesian multilevel models using Stan.
   *Journal of Statistical Software*, 80(1), 1–28.
-- Chung, Y., Rabe-Hesketh, S., Dorie, V., Gelman, A. & Liu, J. (2013). A nondegenerate
-  penalized likelihood estimator for variance parameters in multilevel models.
-  *Psychometrika*, 78(4), 685–709.
 - Cornuet, J.-M., Marin, J.-M., Mira, A. & Robert, C.P. (2012). Adaptive multiple importance sampling.
   *Scandinavian Journal of Statistics*, 39(4), 798–812.
 - Crainiceanu, C.M. & Ruppert, D. (2004). Likelihood ratio tests in linear mixed models with
@@ -63,14 +60,14 @@ References
   linear mixed effects models. *Journal of Statistical Software*, 82(13), 1–26.
 - Lange, K.L., Little, R.J.A. & Taylor, J.M.G. (1989). Robust statistical modeling using
   the *t* distribution. *Journal of the American Statistical Association*, 84(408), 881–896.
-- Liu, D.C. & Nocedal, J. (1989). On the limited memory BFGS method for large scale optimization.
-  *Mathematical Programming*, 45, 503–528.
-- Loader, C. (2000). Fast and accurate computation of binomial probabilities. Technical report,
-  Bell Laboratories.
 - Lenth, R.V. (2016). Least-squares means: the R package lsmeans.
   *Journal of Statistical Software*, 69(1), 1–33.
 - Lewandowski, D., Kurowicka, D. & Joe, H. (2009). Generating random correlation matrices based
   on vines and extended onion method. *Journal of Multivariate Analysis*, 100(9), 1989–2001.
+- Liu, D.C. & Nocedal, J. (1989). On the limited memory BFGS method for large scale optimization.
+  *Mathematical Programming*, 45, 503–528.
+- Loader, C. (2000). Fast and accurate computation of binomial probabilities. Technical report,
+  Bell Laboratories.
 - Magnusson, M., Andersen, M.R., Jonasson, J. & Vehtari, A. (2019). Bayesian leave-one-out cross-validation for large
   data. *Proceedings of the 36th International Conference on Machine Learning*, PMLR 97, 4244–4253.
 - McCullagh, P. & Nelder, J.A. (1989). *Generalized Linear Models* (2nd ed.). Chapman and Hall.
@@ -88,13 +85,13 @@ References
 - Searle, S.R., Speed, F.M. & Milliken, G.A. (1980). Population marginal means in the
   linear model: an alternative to least squares means. *The American Statistician*,
   34(4), 216–221.
+- Self, S.G. & Liang, K.-Y. (1987). Asymptotic properties of maximum likelihood estimators and likelihood ratio
+  tests under nonstandard conditions. *Journal of the American Statistical Association*, 82(398), 605–610.
 - Simpson, D., Rue, H., Riebler, A., Martins, T.G. & Sørbye, S.H. (2017). Penalising model
   component complexity: a principled, practical approach to constructing priors. *Statistical
   Science*, 32(1), 1–28.
 - Smithson, M. & Verkuilen, J. (2006). A better lemon squeezer? Maximum-likelihood regression
   with beta-distributed dependent variables. *Psychological Methods*, 11(1), 54–71.
-- Self, S.G. & Liang, K.-Y. (1987). Asymptotic properties of maximum likelihood estimators and likelihood ratio
-  tests under nonstandard conditions. *Journal of the American Statistical Association*, 82(398), 605–610.
 - Sørbye, S.H. & Rue, H. (2014). Scaling intrinsic Gaussian Markov random field priors in
   spatial modelling. *Spatial Statistics*, 8, 39–51.
 - Sóskuthy, M. (2017). Generalised additive mixed models for dynamic analysis in linguistics: a

@@ -113,7 +113,7 @@ void ConstraintWidget::setupUi()
 	// Layer field.
 	m_layer_edit = new QLineEdit;
 	m_layer_edit->setPlaceholderText(tr("Layer"));
-	m_layer_edit->setToolTip(tr("Layer index (0 = all) or name pattern"));
+	m_layer_edit->setToolTip(tr("Number of the layer (0 = all), or its name: a regular expression, which must match the whole name"));
 	m_layer_edit->setFixedWidth(80);
 
 	// Operator combo.

@@ -284,7 +284,7 @@ Conditions can contain the following operators:
 
 Only ``false`` and ``null`` are false. Contrary to other languages, ``0``, an empty text and an empty list are true: write ``if not is_empty(label) then``, for example.
 
-``and`` and ``or`` only evaluate their second operand if necessary: in ``x > 0 and f(x)``, ``f`` is not called if ``x`` is not positive. Their result is one of their operands, and not necessarily a Boolean: ``a or b`` gives ``a`` if it is true, and ``b`` otherwise. This provides a default value for a result that may be ``null``, as in ``var sex = speaker["sex"] or "unknown"``.
+``and`` and ``or`` only evaluate their second operand if necessary: in ``x > 0 and f(x)``, ``f`` is not called if ``x`` is not positive. Their result is one of their operands, and not necessarily a Boolean: ``a or b`` gives ``a`` if it is true, and ``b`` otherwise. This provides a default value for a result that may be ``null``, as in ``var sex = get_property(annot, "Sex") or "unknown"``. In a table, on the other hand, reading a missing key is an error: use ``get(speaker, "sex", "unknown")`` instead.
 
 If a function returns ``null`` when it finds nothing, you can create the variable in the condition itself. It is available in this branch only, and not in the following ones, but an ``elsif`` can create its own variable:
 

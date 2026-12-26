@@ -92,6 +92,7 @@ private slots:
 	void onAddMetricColumn();
 	void onAddBooleanColumn();
 	void onNormalizeVowels();
+	void onConvertToSemitones();
 
 	void onContextMenu(const QPoint &pos);
 	void onRenameColumn(int section);

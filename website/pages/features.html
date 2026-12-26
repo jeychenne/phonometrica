@@ -91,11 +91,17 @@
   {{ capture('analysis', 'Linear mixed model of vowel height', 'The summary of a linear mixed model') }}
 </section>
 
-<section class="section">
-  <h2>Scripts and plugins</h2>
-  <p>A small scripting language gives access to sounds, annotations, queries, data tables, models and plots. Plugins package
-    scripts, menus and coding protocols, and can be installed from their GitHub address.</p>
-  <p><a href="docs/scripting/index.html">Scripting</a> · <a href="docs/scripting/plugins.html">Plugins</a></p>
+<section class="section split with-capture">
+  <div>
+    <h2>Scripts and plugins</h2>
+    <ul>
+      <li>A small scripting language with access to sounds, annotations, queries, data tables, models and plots.</li>
+      <li>A script editor with completion, an outline, the help of each function, a debugger and the values of the variables.</li>
+      <li>Plugins that package scripts, menus and coding protocols, installed from their GitHub address.</li>
+    </ul>
+    <p><a href="docs/scripting/index.html">Scripting</a> · <a href="docs/scripting/plugins.html">Plugins</a></p>
+  </div>
+  {{ capture('scripting', 'Script with its outline and its variables', 'A script in the editor, with its functions in the outline, their help and the variables of the last run') }}
 </section>
 <p class="small credit">{{ credit() }}</p>
 {% endblock %}

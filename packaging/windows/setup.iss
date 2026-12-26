@@ -1,7 +1,7 @@
 ; packaging/windows/build_installer.ps1 gives the version and the two folders on the command line of the compiler (/D). The
 ; values below are used when the script is compiled from Inno Setup itself.
 #ifndef MyAppVersion
-  #define MyAppVersion     "1.0.0"
+  #define MyAppVersion     "1.0.1"
 #endif
 #ifndef SourceRoot
   #define SourceRoot       "C:\Users\Julien\CLionProjects\phonometrica"

@@ -182,7 +182,8 @@ void Constraint::compile()
 	// (layer_index == -1), regardless of the target operator.
 	if (!use_index() && !layer_regex)
 	{
-		layer_regex = std::make_unique<Regex>(layer_pattern);
+		// The pattern describes the whole name of the layer: "word" doesn't select "words" or "keyword".
+		layer_regex = std::make_unique<Regex>(layer_pattern, Regex::Whole);
 	}
 }
 

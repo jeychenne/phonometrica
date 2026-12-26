@@ -324,7 +324,7 @@ TranscribeDialog::TranscribeDialog(QWidget *parent) :
 	auto *pause_layer_row = new QHBoxLayout;
 	m_pause_layer_check = new QCheckBox(tr("Add a speech/silence layer named"), m_pauses_group);
 	m_pause_layer_check->setToolTip(
-		tr("Add a second layer marking the stretches of speech and the pauses, labelled with the "
+		tr("Add a second layer marking the stretches of speech and the pauses, labeled with the "
 		   "speech and silence labels below."));
 	m_pause_layer_edit = new QLineEdit(m_pauses_group);
 	m_pause_layer_edit->setObjectName(QStringLiteral("pause_layer_name"));

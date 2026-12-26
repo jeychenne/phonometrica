@@ -63,7 +63,7 @@ static bool ensureLicence(const DownloadableModel &model, QString &error)
 	QFile res(model.licence_resource);
 	if (!model.licence_resource.isEmpty() && !res.open(QIODevice::ReadOnly))
 	{
-		error = QObject::tr("Cannot read the licence text %1").arg(model.licence_resource);
+		error = QObject::tr("Cannot read the license text %1").arg(model.licence_resource);
 		return false;
 	}
 	QFile out(path);

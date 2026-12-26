@@ -1,11 +1,18 @@
 # Bayesian INLA-reference validation
 
-A second reference engine for Phonometrica's Bayesian regression
-engine, complementing the brms-based suite in the parent directory.
-References come from R-INLA — the same Latent-Gaussian-Model
-approximation family Phonometrica uses internally (Laplace +
-grid-integrated hyperparameters), so disagreements isolate
-implementation differences rather than approximation-vs-MCMC ones.
+Fifteen models adapted from a book on R-INLA, a second set of references
+besides the brms-based suite in the parent directory. R-INLA belongs to the
+same class of methods as Phonometrica's engine (a Laplace approximation,
+then integration over the hyperparameters), but it is an approximation too:
+it serves as an independent implementation, not as the truth. Where a better
+reference exists, the tests use it.
+
+| Models | Reference | File |
+|---|---|---|
+| B1, B2, B4 (linear models), G1–G6 (GLMs), R4 (Poisson, random intercept) | R-INLA | `reference_blr.json`, `reference_glm.json`, `reference_glmm.json` |
+| R1, R2 (Gaussian, random intercept) | Exact posterior, on a grid of the two SDs | `reference_glmm_exact.json` |
+| R5 (binomial, random intercept) | Stan (values in `test_glmm.phon`) | |
+| M_A, M_K (GAMs) | R-INLA, for the few quantities that the two smooth bases share | `reference_gam.json` |
 
 Models adapted from *Bayesian Regression Modeling with INLA* by
 Wang, Yue & Faraway (2018), via the GPL-3 `brinla` companion package:
@@ -13,54 +20,26 @@ Wang, Yue & Faraway (2018), via the GPL-3 `brinla` companion package:
 
 ## Suite coverage
 
-Four chapters, four test files — the suite is now complete:
+* **`test_blr.phon`** (Ch3, Bayesian linear regression): usair full, usair
+  reduced, painrelief ANOVA.
+* **`test_glm.phon`** (Ch4, GLMs): lowbwt binomial full and reduced, AIDS
+  Poisson linear and log, crab negative binomial and Poisson.
+* **`test_glmm.phon`** (Ch5, mixed models): reeds and reading (Gaussian),
+  nitrofen (Poisson), ohio (binomial), all with a random intercept.
+* **`test_gam.phon`** (Ch9, GAMs): simulated Gaussian model with four
+  smooths, kyphosis binomial model with three. The bases differ (cubic
+  regression splines in Phonometrica, `rw2` random walks in R-INLA), so that
+  only WAIC, p_WAIC and the residual SD are compared, and the test guards
+  against degenerate fits. The validation of Bayesian GAMs on the same basis,
+  penalties and priors is `../test_gam.phon` (Stan).
 
-* **`test_blr.phon`** (Ch3 — Bayesian Linear Regression):
-  usair full, usair reduced, painrelief ANOVA.
-  *Student-t fit (`usair.inla4` analogue) is deferred — see
-  `gen_reference_blr.R` header for the upstream INLA bug
-  diagnostic. Phon's Student-t engine remains validated against brms
-  in `../test_student.phon`.*
-* **`test_glm.phon`** (Ch4 — GLMs):
-  lowbwt binomial full + reduced, AIDS Poisson linear + log,
-  crab negbin + Poisson.
-* **`test_glmm.phon`** (Ch5 — LMM and GLMM):
-  reeds Gaussian RE intercept, reading longitudinal Gaussian RE
-  intercept, nitrofen Poisson RE GLMM, ohio binomial RE GLMM.
-  *Reading random-slope fit (R3, `piat ~ cagegrp + (cagegrp|id)`)
-  is deferred — INLA constructs correlated slope+intercept via the
-  iid2d idiom with a Wishart-like joint covariance prior, and there
-  is no clean parameterization that matches Phon's independent PC
-  priors on each SD component. The suite validates Phon's INLA-method
-  engine, not R-INLA's specific iid2d prior choice; cross-engine
-  matching here would compare prior conventions rather than
-  inference. See `gen_reference_glmm.R` header for the reactivation
-  recipe if a separate carve-out comparison is wanted.*
-* **`test_gam.phon`** (Ch9 — GAMs): simulated 4-smooth Gaussian
-  (`y ~ s(x0) + s(x1) + s(x2) + s(x3)`, n=400).
-  *★ Apples-to-oranges smoke test. ★ Unlike the other three slices,
-  Phon's `cr` basis (k=10) and INLA's `rw2` random-walk basis on
-  inla.group'd knots are fundamentally different smooth
-  parameterizations. The slice validates that both engines converge,
-  agree on `nobs`, hit roughly the same WAIC (±25) and p_WAIC (±10),
-  agree on the intercept (mean_rel = 0.30), and for Gaussian agree on
-  residual SD (hyper_mean_rel = 0.30). Per-smooth coefficients, EDFs,
-  and smooth precisions are NOT compared — they're basis-specific
-  quantities with no clean cross-engine match. Per Phon's memory the
-  current cr basis additionally has a 2-3× effective penalty
-  parameterization gap vs mgcv that's deferred to a post-v1.0 basis
-  rewrite. Tightening this slice is deferred to that point; until
-  then it serves as a regression net against crashes and gross drift.
-  The like-for-like validation of Bayesian GAMs (same basis, penalties
-  and priors, sampled by Stan) is `../test_gam.phon`, with its reference
-  generator `../gen_reference_gam.R`.
-  Kyphosis binomial GAM (M_K) is deferred — surfaced a real Phon-side
-  issue: Phon converges to a degenerate intercept ≈ −14.5 (predicted
-  probability ≈ 5e-7 everywhere) on n=83 with k=10×3=30 smooth-basis
-  parameters; the binomial likelihood is flat under near-saturation
-  quasi-separation and Phon's smoothing-penalty selection doesn't keep
-  the joint solution bounded. See `gen_reference_gam.R` header and
-  `test_gam.phon` for the diagnostic and reactivation recipe.*
+Two models of the book are left out:
+
+* the reading model with a correlated random slope: `iid2d` has a
+  Wishart-like prior on the covariance matrix, which does not match
+  Phonometrica's priors on each SD. Random slopes are compared with brms and
+  Stan in the parent directory;
+* the Student t model on usair (see "Student t" below).
 
 Models that rely on INLA-only structures (copies for ridge regression,
 AR(1) and `iid2d` outside of `(x|g)` translations, `besag` spatial
@@ -76,12 +55,13 @@ Rscript gen_data_brinla.R        # one-time, datasets to test/data/
 Rscript gen_reference_blr.R
 Rscript gen_reference_glm.R
 Rscript gen_reference_glmm.R
+Rscript gen_reference_glmm_exact.R   # base R and jsonlite only, no INLA
 Rscript gen_reference_gam.R
 ```
 
 `gen_data_brinla.R` requires the R packages `brinla`, `boot`, `dplyr`,
 `tidyr`, `mgcv`. The reference generators additionally need `INLA`
-and `jsonlite`.
+and `jsonlite` (the current references come from INLA 25.10.19).
 
 Then run the phon side:
 
@@ -106,6 +86,7 @@ default priors (`resolve_default_priors` in `fitting.cpp`; fix batch 16):
 | fixed effects: independent normals on C β  | INLA is given `Z = X C⁻¹` (columns `phon_z1`...), whose coefficients are C β, with `control.fixed`: `mean.intercept = m`, `prec.intercept = 1/s^2`, `prec` = `(d_k/s)^2` per column; the coefficients of X are read back as linear combinations (`phon_inla_fixed` in `_helpers.R`) |
 | `set_variance(p, "pc", U, α)`              | `f(g, model="iid", hyper = list(prec = list(prior="pc.prec", param = c(U, α))))`                               |
 | `set_residual(p, "pc", U, α)` (gaussian only) | `control.family$hyper$prec = list(prior = "pc.prec", param = c(U, α))` |
+| `set_negbin_theta(p, 1, 0.01)` | `control.family$hyper$theta = list(prior = "loggamma", param = c(1, 0.01))`: a Gamma(1, 0.01) prior on `size` = θ, the Jacobian of the log included |
 
 C (`phon_prior_matrix`): the intercept row holds the means of the columns
 (the intercept prior is on the linear predictor at the means of the
@@ -120,76 +101,57 @@ helpers, so both reference engines stay prior-matched to Phonometrica.
 INLA's `pc.prec(U, α)` is defined as P(σ > U) = α on the SD scale,
 exactly matching Phonometrica's `PC(u, α)` parameterisation.
 
-### Carve-out: dispersion priors and Student-t
+### Student t
 
-INLA parameterises NB `size`, Beta `precision`, and Student-t `dof`
-on internal log-scales with `loggamma` defaults. Matching
-Phonometrica's `Gamma(1, 0.01)` on θ/φ or `Uniform(2, 200)` on ν would
-require raw `expression:` priors with manually-computed Jacobians —
-easy to get silently wrong. We accept INLA's defaults for these
-specific posteriors and widen the per-test tolerance on the affected
-hyper rows. β posteriors stay tightly prior-matched.
+On INLA 25.10.19, no `family = "T"` configuration gives a usable fit of the
+usair data (`probe_b3.R` reproduces both failures):
 
-**Student-t is deferred entirely.** On the current INLA `devel` build,
-no `family="T"` configuration produces a usable fit on the usair
-dataset:
+* `inla.mode = "compact"` (the default) and `"experimental"` stop on a
+  Q-matrix that is not positive definite (`tabulate-Qfunc.c:121`), whatever
+  the priors, those of brinla included;
+* `inla.mode = "classic"` completes, but returns a degenerate fit without a
+  warning: intercept ≈ 0.05 for data with a mean of about 30, slopes of order
+  10⁻³, σ ≈ 37 (larger than `sd(y)` ≈ 23).
 
-* `inla.mode = "compact"` (the current default) and `"experimental"`
-  crash on a Q-matrix non-PD assertion in the inner GMRF init
-  (`tabulate-Qfunc.c:121`), regardless of prior configuration —
-  brinla's own baseline crashes too.
-* `inla.mode = "classic"` completes without crashing but silently
-  returns a degenerate fit: intercept ≈ 0.05 on data with mean(y) ≈
-  30, all slope coefficients of order 10⁻³, σ ≈ 37 (larger than
-  `sd(y)` ≈ 23), and ν posterior essentially uninformative. The
-  bisection probe (`probe_b3.R`) reproduces both failure modes
-  cleanly.
-
-Phon's Student-t engine is validated against brms HMC in the parent
-`bayesian/test_student.phon`, so the differential-diagnostic loss
-is real but bounded. `gen_reference_blr.R` keeps the B3 fit code as
-a commented block for easy reactivation once INLA fixes the upstream
-regression.
-
-For other families (Gaussian, binomial, Poisson, NB, Beta) the β
-prior match holds; only the family-level dispersion hyperparameter
-is carved out where applicable.
+`gen_reference_blr.R` keeps the code of this fit as a commented block.
+Student t models are compared with brms and Stan in `../test_student.phon`.
 
 ## Tolerances
 
-These tests use `wide_inla_tolerance()` (`../../lib/bayes_assert.phon`),
-not the rule of the brms references (`default_tolerance()`, in units of
-the posterior SD): INLA is itself an approximation. Its limits are
-`rel * max(SD, 1)`, hence absolute wherever the posterior SD is below 1.
-INLA and Phonometrica both use Laplace + grid, so β agreement should be
-tighter than its base values. Each test file defines a local `tol_inla`
-that drops:
+The limits are in units of the posterior SD of the reference, by the rule of
+the whole Bayesian suite (`../../lib/bayes_assert.phon`): 0.10 SD allowed to
+the engine for the mean, the SD and each bound of the 95% interval, plus the
+error of the reference:
 
-* `mean_rel`: 0.20 → 0.10
-* `sd_rel`:   0.20 → 0.15
-* `ci_rel`:   0.40 → 0.20
+| Function | Reference | Error of the reference |
+|---|---|---|
+| `exact_tolerance()` | exact (R1, R2) | none |
+| `inla_tolerance()` | R-INLA | bounds: 0.15 SD |
+| `default_tolerance()` | Stan (R5) | Monte Carlo error: 0.07 (mean), 0.05 (SD), 0.15 (bounds) |
 
-Hyper-row tolerances are kept *looser* than the β ones (0.25 / 0.30
-/ 0.65 / 5.0 absolute on WAIC). Reason: on the BLR Gaussian fits,
-Phon's residual-SD posterior runs ~3% lower in mean and ~5% narrower
-in CI width than INLA's, consistently across B1 and B2 — almost
-certainly small differences in the CCD grid coordinates/weights and
-joint-mode Newton tolerances between the two implementations. A real
-prior or scaling bug would produce shifts far larger than the band
-these tolerances allow.
+One gap has a limit of its own, stated in `test_glmm.phon`: the upper bound of
+the child SD in R5 (0.27 SD below Stan's).
 
-## What this validates that brms doesn't
+## Accuracy of R-INLA on these models
 
-* **Grid-weight correctness** — both engines use CCD; matched
-  posteriors verify the grid integration math without MC noise.
-* **Latent posterior shape** — Laplace-mixture differences show up
-  more cleanly than against HMC.
-* **PC-prior application path** — both engines apply PC priors natively.
-* **Small-n behavior** — AIDS (n=14) and reeds (n=15) stress the engine
-  where brms HMC has high MC noise.
-* **Differential diagnostic** — known Student-t artifacts (ν undershoot,
-  p_WAIC undercount) classify as "Laplace-vs-HMC fundamental" if INLA
-  shows the same gap to brms, or "Phon-specific bug" if it doesn't.
+Largest difference in any summary, in posterior SDs, measured on 26/12/2026
+with the default settings of R-INLA:
+
+| Model | Better reference | Parameters | R-INLA | Phonometrica |
+|---|---|---|---|---|
+| R1, reeds | exact | SDs | 0.58 | 0.03 |
+| R2, reading | exact | SDs | 0.16 | 0.05 |
+| G1, lowbwt | exact (importance sampling) | coefficients | 0.20 | 0.04 |
+
+In G1, the intervals of R-INLA are symmetric, whereas the posterior is skewed.
+In R5, the Laplace approximation is poor (four binary observations per child):
+R-INLA has the child SD at 1.960 and Stan at 2.207 (posterior SD 0.189); the
+engine, which corrects its own approximation, has 2.198.
+
+A gap between Phonometrica and Stan can therefore be examined with R-INLA: if
+R-INLA shows the same gap, it probably comes from the Laplace approximation;
+if not, from Phonometrica's implementation. An agreement with R-INLA alone does not
+validate a model.
 
 ## License
 

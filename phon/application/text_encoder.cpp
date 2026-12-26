@@ -81,7 +81,7 @@ public:
 		{
 			PCRE2_UCHAR msg[256];
 			pcre2_get_error_message(code, msg, sizeof msg);
-			throw std::runtime_error("invalid tokeniser pattern in the model file (" +
+			throw std::runtime_error("invalid tokenizer pattern in the model file (" +
 			                         std::string(reinterpret_cast<const char *>(msg)) + "): " + pattern);
 		}
 		m_data = pcre2_match_data_create_from_pattern(m_code, nullptr);
@@ -105,7 +105,7 @@ public:
 		{
 			int rc = pcre2_match(m_code, reinterpret_cast<PCRE2_SPTR>(s.data()), s.size(), start, 0, m_data, nullptr);
 			if (rc == PCRE2_ERROR_NOMATCH) break;
-			if (rc < 0) throw std::runtime_error("the text cannot be tokenised (invalid UTF-8?)");
+			if (rc < 0) throw std::runtime_error("the text cannot be tokenized (invalid UTF-8?)");
 			auto *ov = pcre2_get_ovector_pointer(m_data);
 			size_t a = ov[0], b = ov[1];
 			if (b == a)
@@ -261,16 +261,16 @@ struct TextEncoder::Impl
 		auto np = strings("wordpiece.normalizer.patterns");
 		norm_replacements = strings("wordpiece.normalizer.replacements");
 		if (np.size() != norm_replacements.size())
-			throw std::runtime_error("inconsistent normaliser in the model file");
+			throw std::runtime_error("inconsistent normalizer in the model file");
 		for (auto &p : np) norm_patterns.push_back(std::make_unique<Pattern>(p));
 		auto sp = strings("wordpiece.pretokenizer.patterns");
 		auto sb = strings("wordpiece.pretokenizer.behaviors");
 		if (sp.size() != sb.size())
-			throw std::runtime_error("inconsistent pre-tokeniser in the model file");
+			throw std::runtime_error("inconsistent pre-tokenizer in the model file");
 		for (size_t i = 0; i < sp.size(); i++)
 		{
 			if (sb[i] != "isolated" && sb[i] != "removed")
-				throw std::runtime_error("unsupported pre-tokeniser behaviour in the model file: " + sb[i]);
+				throw std::runtime_error("unsupported pre-tokenizer behavior in the model file: " + sb[i]);
 			split_patterns.push_back(std::make_unique<Pattern>(sp[i]));
 			split_removed.push_back(sb[i] == "removed");
 		}
@@ -305,7 +305,7 @@ struct TextEncoder::Impl
 		require_speech_cpu();
 		backend = ggml_backend_cpu_init();
 		if (!backend)
-			throw std::runtime_error("cannot initialise the ggml CPU backend");
+			throw std::runtime_error("cannot initialize the ggml CPU backend");
 		buffer = ggml_backend_alloc_ctx_tensors(weights, backend);
 		if (!buffer)
 			throw std::runtime_error("not enough memory to load the model");
@@ -534,7 +534,7 @@ struct TextEncoder::Impl
 		auto status = ggml_backend_graph_compute(backend, gf);
 		ggml_backend_cpu_set_abort_callback(backend, nullptr, nullptr);
 		if (status == GGML_STATUS_ABORTED)
-			throw std::runtime_error("cancelled");
+			throw std::runtime_error("canceled");
 		if (status != GGML_STATUS_SUCCESS)
 			throw std::runtime_error("the text encoder failed to run");
 

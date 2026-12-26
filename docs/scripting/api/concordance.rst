@@ -43,8 +43,10 @@ With ``append(rows, [e, next])`` instead, each row would have two targets, the v
      - Number of the event of each row that provides the time, the context and the target of :func:`get_match` (1 by default)
    * - ``context``, ``context_length``
      - Context of the matches, as in :func:`Query`
-   * - ``include_duration``, ``duration_in_ms``
-     - ``true`` to add the duration of each event, in seconds or in milliseconds
+   * - ``include_duration``
+     - ``true`` to add the duration of each event, in seconds
+   * - ``duration_in_ms``
+     - ``true`` to express this duration in milliseconds
 
 
 ------------

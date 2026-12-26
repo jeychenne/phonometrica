@@ -1,0 +1,61 @@
+# Add the metadata of a PFC survey to the annotations of a project. Adapted from the PFC plugin (GPL-3):
+# https://github.com/jeychenne/PFC
+#
+# The names of the annotations follow the convention xxxyyyz[gw].TextGrid, where xxx is the survey, yyy the
+# speaker and z the task ("g", "l", "t" or "m"). The name of a supplementary word list ends with an "x".
+
+# Groups: 1 = survey, 2 = speaker, 3 = task, 4 = "x" for a supplementary word list
+local var pattern = Regex("^(...)(...)([gltm])[gw]?(x?)\\.textgrid$", "caseless")
+
+local var tasks = {
+    "g": "Guided conversation",
+    "l": "Free conversation",
+    "t": "Text",
+    "m": "Word list",
+    "mx": "Supplementary word list"
+}
+
+# Speakers of the project, with their number of annotations
+local var speakers = {}
+
+# Bind an annotation to the first sound file that exists.
+local function bind_sound(annot as Annotation, base as String)
+    for ext in [".wav", ".flac", ".mp3"] do
+        if exists(base & ext) then
+            bind_to_sound(annot, base & ext)
+            return
+        end
+    end
+end
+
+# Add the survey, the speaker and the task to an annotation, according to the name of its file.
+# Returns false if the name does not follow the PFC convention.
+function add_metadata(annot as Annotation)
+    var m = match(pattern, get_base_name(annot.path))
+    if not m then
+        return false
+    end
+    var survey = to_upper(get_group(m, 1))
+    var speaker = survey & to_upper(get_group(m, 2))
+    var task = to_lower(get_group(m, 3) & get_group(m, 4))
+
+    add_property(annot, "Survey", survey)
+    add_property(annot, "Speaker", speaker)
+    add_property(annot, "Task", tasks[task])
+    bind_sound(annot, strip_extension(annot.path))
+    speakers[speaker] = get(speakers, speaker, 0) + 1
+    return true
+end
+
+# Process all the annotations of the project.
+function tag_annotations()
+    for annot in get_annotations() do
+        if not add_metadata(annot) then
+            print("Skipped: " & annot.path)
+        end
+    end
+    phon.project.refresh()
+end
+
+tag_annotations()
+print("Annotations tagged for " & len(speakers) & " speakers")

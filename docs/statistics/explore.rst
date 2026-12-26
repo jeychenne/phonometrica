@@ -34,7 +34,7 @@ Types of plots
      - Categorical X, optional numeric Y
      - Number of observations for each level of X, or mean of Y
    * - **Boxplot**
-     - Categorical X, numeric Y
+     - Optional categorical X, numeric Y
      - Comparison of distributions, e.g. F1 by vowel
    * - **Scatter**
      - Numeric X and Y
@@ -49,7 +49,7 @@ Types of plots
      - Categorical X, numeric Y
      - Interaction plot, e.g. duration by stress and condition
    * - **Proportion**
-     - Categorical X, binary Y
+     - Categorical X, numeric Y with two values (0 and 1)
      - Rate of a variant, e.g. schwa deletion by context
    * - **Trajectory**
      - Time, numeric Y
@@ -58,6 +58,9 @@ Types of plots
 With **Auto** (the default), the type is determined by the variables: for instance, a categorical X and a numeric Y produce a
 boxplot. If the variables are not suitable for the type that you have chosen, a message below the plot indicates the problem. Note
 that choosing another type resets the variables.
+
+If a model is selected in the list, its *(fitted)* values, its *(residuals)* and its *(scaled residuals)* are also available as X
+and Y. You can thus examine whether the residuals depend on a variable that is not in the model.
 
 .. _stat-variables:
 
@@ -71,7 +74,8 @@ certain types of plots.
 - **Facet** draws a separate panel for each level of a variable (e.g. one panel per speaker). A group has the same color in all
   the panels, and the categories of the X axis are in the same order. A category that has no data in a panel leaves an empty space
   there.
-- **Style** assigns a different marker to each level of a second categorical variable (scatter plots and formant charts).
+- **Style** assigns a different marker to each level of a second categorical variable (scatter plots and formant charts). It is only
+  available if you have chosen a **Group**.
 - **Label** displays the value of a variable next to each point (scatter plots and formant charts).
 - **Pool by** replaces the observations with their mean for each level of a variable (scatter plots and formant charts). If you
   group a formant chart by vowel and pool it by speaker, for instance, each point represents the mean of a speaker for a vowel.
@@ -86,7 +90,8 @@ Distributions
 
 In a **histogram**, **Bins** sets the number of bars (0 for an automatic choice). **Show** adds a density curve to the bars, or
 replaces them with it, and **Smoothing** controls the smoothness of this curve. Density curves are preferable if the groups have
-very different sizes, since each curve has an area of 1.
+very different sizes, since each curve has an area of 1. If they are drawn
+on top of the bars, however, they are scaled to the counts.
 
 In a **boxplot**, **Means** adds the mean of each box, **Points** displays the individual observations, and **Violins** represents
 the shape of each distribution. The latter is useful to detect distributions with two peaks, which a box cannot show.
@@ -98,7 +103,7 @@ If a **bar chart** represents counts for several groups, the bars can be display
 as percentages with **100 %**. The last option is appropriate to compare the share of each variant between speakers.
 
 If the plot displays means, **Error bars** offers a choice between the 95% confidence interval of the mean, the standard error (SE)
-and the standard deviation (SD). The first two represent the uncertainty of the mean, whereas the third represents the
+and the standard deviation (SD), or *None*. The first two represent the uncertainty of the mean, whereas the third represents the
 variation between observations. In a **proportion** plot, the error bars are 95% confidence intervals.
 
 Recall that these intervals treat all the observations as independent. If there are several observations per speaker, they are
@@ -110,7 +115,8 @@ Scatter plots
 
 **Regression line** draws a straight line through the points, and **LOESS** a smooth curve with its 95% confidence band. Compare
 the two to determine whether a relation is linear. A smaller **Span** makes the curve follow the data more closely. **Means** and
-**Ellipses** show the center and the dispersion of each group.
+**Ellipses** show the center and the dispersion of each group. **Formant chart** reverses both axes, for a plot of F1 and F2 whose
+columns have other names.
 
 Formant charts
 ~~~~~~~~~~~~~~
@@ -139,7 +145,7 @@ column that identifies each token in **Series**.
 - **Align** allows you to compare tokens of different durations: *From onset* aligns their beginnings, and *Normalized* also
   aligns their ends.
 - **Line** determines the central line of each group. The *median* is less affected by tracking errors than the *mean*, such as
-  octave jumps in pitch.
+  octave jumps in pitch. *None* only displays the tracks.
 - **Bins** sets the number of time points at which the central line is calculated.
 - **Tracks** displays the individual tokens, and **Smooth** draws curves instead of straight segments between the measured
   points.
@@ -164,9 +170,9 @@ hidden by a filter, a message asks you to clear the filter first.
 Summary table
 -------------
 
-The table below the plot contains descriptive statistics for the variables that are displayed, such as the count, the mean, the
-standard deviation and the quartiles. If there are groups or panels, the statistics are given separately for each of them. The
-**Missing** column indicates the number of rows that were left out of the plot because a value is missing.
+The table below the plot contains descriptive statistics for the variables that are displayed. They depend on the type of plot: the count, the
+mean, the standard deviation and the quartiles for a histogram or a boxplot, for example, and proportions with their intervals for a **Proportion** plot. If there are groups or panels, the statistics are given separately for each of them. In some types of plots, a
+**Missing** column indicates the number of rows that were left out because a value is missing.
 
 Use **Copy** to paste the table into a spreadsheet, or **Save as CSV…** to save it. The
 file can then be added to the :ref:`project <saved-files>`.

@@ -188,8 +188,8 @@ int main(int argc, char **argv)
 
 		AnalysisView view(analysis);
 		const QString text = comparison_tab(view);
-		check(text.contains(QRegularExpression("Model 1 vs Model 2 +-[0-9.]+ .*favours Model 2"))
-		      && text.contains(QRegularExpression("Model 2 vs Model 3 +[0-9.]+ .*favours Model 2")),
+		check(text.contains(QRegularExpression("Model 1 vs Model 2 +-[0-9.]+ .*favors Model 2"))
+		      && text.contains(QRegularExpression("Model 2 vs Model 3 +[0-9.]+ .*favors Model 2")),
 		      "the Comparison tab: both Bayes factors of model 2 favour it");
 		// A mixed model has WAIC and LOO without draws since fix batch 25 (audit A6-F5): its flagged observations in
 		// place of Pareto k.

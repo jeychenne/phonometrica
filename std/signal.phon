@@ -81,6 +81,8 @@ function emit(id as String, args as Object)
 
 		return result
 	end
+
+	return []
 end
 
 # Emit a signal without any argument

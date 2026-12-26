@@ -18,6 +18,8 @@ The scenes of the screenshots, used by capture.py.
 WEBSITE = '1562x982'
 
 WORD = dict(open='Corpus/s11m25f1.TextGrid', select='1,73.07,73.9')
+# A vowel of this word: unlike those of the word, its mean measurements make sense.
+VOWEL = dict(open='Corpus/s11m25f1.TextGrid', select='0,73.53,73.59')
 CLOSE_PANELS = ['click Show or hide the project panel', 'action Utilities', 'action Inspector']
 SEARCH = ['type Query name=Long vowels', 'type Layer=phoneme', 'choose Search operator=matches', 'type Search text or pattern...=^(aa|ee|ii)$']
 
@@ -74,7 +76,7 @@ export_figure(a, "{base}/figure_example.png", {
 
 SCENES = {
     # Website and manual
-    'annotation': dict(WORD, size=WEBSITE, inspector='288', steps=['action Utilities', 'wait 2500']),
+    'annotation': dict(VOWEL, size=WEBSITE, inspector='288', steps=['action Utilities', 'wait 2500']),
     'concordance': dict(open='Vowels.phon-conc', size=WEBSITE, inspector='230', steps=['action Utilities', 'wait 1500']),
     'analysis': dict(open='Vowel height.phon-analysis', size=WEBSITE, steps=['action Utilities', 'action Inspector', 'wait 1500']),
     'vowels': dict(size=WEBSITE, steps=['action Utilities', 'action Inspector', 'wait 1500'], script='''
@@ -84,11 +86,17 @@ var long = filter(conc, "Speaker == 's11' and 'Duration (ms)' > 70", label = "Vo
 view(plot("F1 ~ F2", long, "formant", group = "Vowel", means = true, ellipses = true, level = 0.68, xlim = [2800, 500], ylim = [1000, 150]))
 '''),
 
+    # A script adapted from the PFC plugin (https://github.com/jeychenne/PFC, GPL-3), after a run: public and local symbols
+    # in the outline, the help of the function at the caret, the variables below.
+    'scripting': dict(open='add_metadata.phon', project='PFC.phon-project', size=WEBSITE, inspector='300',
+                      steps=['wait 1000', 'click Run', 'wait 1500', 'tab Variables', 'keys ' + r'\d' * 32 + r'\r' * 12, 'wait 1500']),
+
     # Start here
+    'main-window': dict(VOWEL, size=WEBSITE, inspector='288', steps=['wait 2500', 'tab Console', 'wait 500']),
     'start': dict(steps=CLOSE_PANELS + ['tab Start', 'wait 800'], size='1100x620'),
     'missing-files': dialog('Locate missing files...', corpus=False),
     'command-palette': dict(open='Vowels.phon-conc', steps=['action Command palette...', 'wait 600', 'type paletteInput=formant', 'wait 600']),
-    'inspector-selection': dict(WORD, steps=['wait 1500', 'click Selection', 'wait 500'], shot='InfoDock', size='1180x600'),
+    'inspector-selection': dict(VOWEL, steps=['wait 1500', 'click Selection', 'wait 500'], shot='InfoDock', size='1180x600'),
     'inspector-file': dict(WORD, steps=['wait 1500', 'click File', 'wait 500'], shot='InfoDock', size='1180x620'),
     'inspector-signal': dict(WORD, steps=['wait 1500', 'click Signal', 'wait 500'], shot='InfoDock'),
     'preferences': dialog('Preferences...'),
@@ -108,7 +116,7 @@ view(get_sound("{base}/Corpus/s11m25f1.flac"), t1 = 73.03, t2 = 74.16)
     'phonetize': dialog('Phonetize transcriptions...', 'type Your entries:=~/.config/phonometrica/pronunciations.dict', 'size 560x910'),
     'align': dialog('Align transcriptions...', 'type Your entries:=~/.config/phonometrica/pronunciations.dict', 'size 640x1200'),
     'tag': dialog('Tag transcriptions...', 'size 560x800'),
-    'anonymize': dialog('Anonymize...'),
+    'anonymize': dialog('Anonymize...', 'choose match=is', 'wait 300', 'type pattern=<PRIVATE.INFO>', 'wait 1000', 'size 560x895', 'wait 500'),
 
     # Queries and data
     'query-text': dialog('Find in annotations...', *SEARCH, 'size 1000x640'),
@@ -131,6 +139,8 @@ view(get_sound("{base}/Corpus/s11m25f1.flac"), t1 = 73.03, t2 = 74.16)
     'transform': dict(open='Vowels.phon-conc', steps=['wait 1000', 'action Formula column...', 'wait 800', 'choose F1', 'type e.g. log(x), bark(x), x/1000, st(x, 200)=bark(x)',
                                                          'type New column name:=F1 (Bark)', 'wait 600', 'size 480x460'], shot='dialog'),
     'normalize': dict(open='Vowels.phon-conc', steps=['wait 1000', 'action Normalize vowels...', 'wait 800', 'check F1|F2|F3', 'choose Speaker column:=Speaker'], shot='dialog'),
+    'semitones': dict(open='Vowel pitch.phon-conc', steps=['wait 1000', 'action Convert to semitones...', 'wait 800', 'choose One frequency per group (e.g. sex)', 'wait 300',
+                                                              'choose Group column:=Sex', 'wait 500'], shot='dialog'),
     'note': view('Corpus notes.md', 'NoteView'),
     'script': dict(open='Vowel lengths.phon', steps=['action Inspector', 'wait 800', 'click Run', 'wait 1500'], size='1180x860'),
 
@@ -157,13 +167,11 @@ view(get_sound("{base}/Corpus/s11m25f1.flac"), t1 = 73.03, t2 = 74.16)
     'dialog-file-selector': script_dialog('{"type": "file_selector", "name": "path", "title": "Select text file...", "default": "output.txt"}'),
     'dialog-field': script_dialog('{"type": "field", "name": "field1", "default": "some default text"}'),
     'dialog-check-box': script_dialog('{"type": "check_box", "name": "overwrite", "text": "Overwrite file if it exists", "default": true}'),
-    'dialog-check-list': script_dialog('{"type": "check_list", "name": "annotations", "values": ["s03m15m1.TextGrid", "s06f18m1.TextGrid", '
-                                       '"s08f16m1.TextGrid", "s11m25f1.TextGrid"]}'),
+    'dialog-check-list': script_dialog('{"type": "check_list", "name": "annotations", "values": ["s03m15m1.TextGrid", "s06f18m1.TextGrid"]}'),
     'dialog-radio-buttons': script_dialog('{"type": "radio_buttons", "name": "tough_choice", "values": ["blue pill", "red pill"], '
                                           '"title": "Tough choice", "default": 1}'),
     'dialog-combo-box': script_dialog('{"type": "combo_box", "name": "choice", "values": ["blue pill", "red pill"], "default": 2}'),
     'dialog-container': script_dialog(container(*BUTTONS)),
-    'dialog-stretch': script_dialog(container(*BUTTONS, '{"type": "stretch"}')),
     'dialog-spacing': script_dialog(container(BUTTONS[0], '{"type": "spacing", "size": 20}', BUTTONS[1], '{"type": "stretch"}')),
     'dialog-transphon': script_dialog(
         '{"type": "label", "text": "Choose output file:"}',

@@ -66,7 +66,7 @@ The dialog itself has the following keys:
 Elements
 --------
 
-Each element is a table, whose key ``type`` indicates its nature. Those that contain a value must have a ``name``, and the key ``default`` determines their initial value.
+Each element is a table, whose key ``type`` indicates its nature. Those that contain a value must have a ``name``, and the key ``default`` determines their initial value (except for a ``check_list``, in which nothing is ticked at first).
 
 Text
 ~~~~

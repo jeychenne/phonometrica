@@ -33,6 +33,7 @@
 #include <QMap>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QRadioButton>
 #include <QScrollArea>
 #include <QScreen>
 #include <QScrollBar>
@@ -43,6 +44,7 @@
 #include <phon/gui/conc/constraint_list_widget.hpp>
 #include <phon/gui/conc/property_widget.hpp>
 #include <phon/application/property.hpp>
+#include <phon/application/settings.hpp>
 #include <phon/application/conc/query.hpp>
 #include <phon/application/project.hpp>
 #include <phon/gui/help_browser.hpp>
@@ -431,6 +433,20 @@ void loadFilters(const Query &query, QComboBox *desc_op, QLineEdit *desc_edit, c
 			}
 		}
 	}
+}
+
+void selectDefaultContext(QRadioButton *none, QRadioButton *labels, QRadioButton *event, QRadioButton *kwic)
+{
+	String context;
+	try {
+		context = Settings::get_string("concordance", "default_context");
+	}
+	catch (std::exception &) {}
+
+	if (context == "none") none->setChecked(true);
+	else if (context == "labels") labels->setChecked(true);
+	else if (context == "event") event->setChecked(true);
+	else kwic->setChecked(true);
 }
 
 QLabel *fieldLabel(const QString &text, QWidget *parent)

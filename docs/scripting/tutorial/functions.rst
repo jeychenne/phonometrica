@@ -87,6 +87,27 @@ A parameter with a default value is an option. It must come after the other para
 
 An option can only be given by its name: ``format_duration(0.0824, "s")`` is an error, since the function has a single parameter without default value. Similarly, a name that is not an option of the function causes the error *no such option*, an option cannot be given twice in the same call, and once an argument has been given by its name, the following ones must be named too. Options play no role in the choice between :ref:`several versions <function-overloading>` of a function: the version is chosen according to the other arguments, and its options are then filled in. The type of an option is checked when the function is called, for the value given by the caller as well as for the default value: ``format_duration(0.0824, unit = 3)`` causes the error *option 'unit' expects String, not Integer*. As for the other parameters, ``null`` is also accepted, which is a convenient default value for an option that is not always needed, as in ``label as String = null``.
 
+Variable number of arguments
+----------------------------
+
+If the last parameter is followed by three dots, it receives all the remaining arguments, as a list. If its type is indicated, it is that of each argument:
+
+.. code:: phon
+
+    function show_values(title as String, values as Number...)
+        print("{title}: {len(values)} values, {values}")
+    end
+
+    show_values("F1", 280, 310, 295)       # F1: 3 values, [280, 310, 295]
+    show_values("F1")                      # F1: 0 values, []
+
+Conversely, three dots after a list in a call give its items as separate arguments:
+
+.. code:: phon
+
+    var measurements = [280, 310, 295]
+    show_values("F1", measurements...)     # F1: 3 values, [280, 310, 295]
+
 Options in a table
 ------------------
 

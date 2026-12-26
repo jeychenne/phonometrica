@@ -10,16 +10,9 @@
 #   B2 — usair_reduced:  SO2 ~ negtemp + manuf + wind + precip          (gaussian, n=41)
 #   B4 — painrelief:     Relief ~ PainLevel + Codeine*Acupuncture       (gaussian, n=32)
 #
-# Tolerance philosophy:
-#   INLA and Phonometrica both use Laplace + grid integration on the
-#   hyperparameter posterior. β posteriors agree tightly under
-#   matched priors, but the residual-SD posterior consistently
-#   differs ~3% in mean and ~5% in CI width — most likely a
-#   Laplace-vs-Laplace numerical gap from differences in CCD grid
-#   coordinates/weights and joint-mode Newton tolerances between the
-#   two implementations. hyper tolerances are widened to absorb this;
-#   a real prior- or scaling-bug would produce shifts far larger than
-#   the band these tolerances allow.
+# Tolerances: inla_tolerance(), in units of the posterior SD. The priors are
+# the same in both programs, and so is the model: on 26/12/2026 no summary
+# differed by more than 0.05 posterior SD, residual SD included.
 # =====================================================================
 
 import stat_assert
@@ -36,17 +29,7 @@ var refs = refs_root["models"]
 
 start_section("BAYESIAN BLR (Ch3 INLA-reference)")
 
-# ── INLA-matched tolerance ────────────────────────────────────────
-# β posteriors tight (matched priors fully control the small-n shape);
-# hyper posteriors wider (Laplace-vs-Laplace grid integration noise).
-var tol_inla = wide_inla_tolerance()
-tol_inla["mean_rel"]       = 0.10
-tol_inla["sd_rel"]         = 0.15
-tol_inla["ci_rel"]         = 0.20
-tol_inla["hyper_mean_rel"] = 0.25
-tol_inla["hyper_sd_rel"]   = 0.30
-tol_inla["hyper_ci_rel"]   = 0.65
-tol_inla["waic_abs"]       = 5.0
+var tol_inla = inla_tolerance()
 
 # ── B1, B2 usair (Gaussian) ──────────────────────────────────────
 var d1 = load(DATA_USAIR)

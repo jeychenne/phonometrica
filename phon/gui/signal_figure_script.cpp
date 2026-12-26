@@ -164,7 +164,7 @@ void parseOptions(Isolate &iso, const Table &tab, SignalFigureSpec &spec, std::v
 			    "\"t2\", \"panels\", \"channel\", \"layers\", \"project\", \"continuous\", \"anchor_style\", "
 			    "\"anchor_width\", \"layer_names\", \"layer_height\", \"formants\", \"pitch_overlay\", \"pulses\", "
 			    "\"pitch_scale\", \"pitch_dots\", \"y_labels\", \"time_labels\", \"relative_time\", \"width\", "
-			    "\"height\", \"font\", \"font_size\", \"dpi\", \"colour\", \"title\".", key.data()), 0);
+			    "\"height\", \"font\", \"font_size\", \"dpi\", \"color\", \"title\".", key.data()), 0);
 		}
 	}
 }

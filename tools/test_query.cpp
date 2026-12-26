@@ -255,7 +255,7 @@ static std::string related_labels(const String &path, Constraint::Relation relat
 	other.op = Constraint::Operator::Matches;
 	other.relation = relation;
 	other.layer_index = -1;
-	other.layer_pattern = "^(seg|pts)";
+	other.layer_pattern = "seg.*|pts";
 	other.target = "^[pt][0-9]$";
 
 	Array<Handle<Annotation>> annotations;

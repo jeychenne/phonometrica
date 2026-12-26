@@ -116,6 +116,7 @@ public:
 		Anchored      = PCRE2_ANCHORED,
 		DollarEndOnly = PCRE2_DOLLAR_ENDONLY,
 		Ungreedy      = PCRE2_UNGREEDY,
+		Whole         = PCRE2_ANCHORED | PCRE2_ENDANCHORED, // match the whole text or nothing
 	};
 
 	// Compile `pattern` (PCRE2 with JIT is an internal detail). Throws std::runtime_error

@@ -1624,7 +1624,7 @@ void AnalysisView::setupUi()
 	m_effects_y_combo = new QComboBox;
 	m_effects_y_combo->setToolTip(
 		tr("Optional second numeric predictor. When set, the plot shows the "
-		   "prediction over both predictors as a colour map with contour "
+		   "prediction over both predictors as a color map with contour "
 		   "lines (one panel per level of the By factor), as for a tensor "
 		   "product smooth te(x, z)."));
 	m_effects_y_combo->setSizeAdjustPolicy(QComboBox::AdjustToContents);
@@ -2450,7 +2450,8 @@ void AnalysisView::populateColumns()
 			String unit = data->get_unit(i);
 			QString detail = (numeric && !unit.empty()) ? QString::fromUtf8(unit.data(), (int) unit.size())
 			                 : numeric ? tr("numeric")
-			                         : levels.size() >= 1000 ? tr("1000+ levels") : tr("%n levels", nullptr, int(levels.size()));
+			                         : levels.size() >= 1000 ? tr("1000+ levels")
+			                         : levels.size() == 1 ? tr("1 level") : tr("%n levels", nullptr, int(levels.size()));
 			if (m_analysis->sum_contrasts(names[i]))
 				detail += sumContrastsMark();
 			auto *item = m_column_list->item(m_column_list->count() - 1);
@@ -2708,7 +2709,7 @@ void AnalysisView::onFit()
 	{
 		QApplication::restoreOverrideCursor();
 		if (progress) progress->setVisible(false);
-		if (status) status->showMessage(tr("Fit cancelled"), 2000);
+		if (status) status->showMessage(tr("Fit canceled"), 2000);
 	}
 	catch (std::exception &e)
 	{
@@ -2790,7 +2791,7 @@ void AnalysisView::onRefitModel(int row)
 	{
 		QApplication::restoreOverrideCursor();
 		if (progress) progress->setVisible(false);
-		if (status) status->showMessage(tr("Refit cancelled"), 2000);
+		if (status) status->showMessage(tr("Refit canceled"), 2000);
 	}
 	catch (std::exception &e)
 	{
@@ -3363,7 +3364,7 @@ void AnalysisView::compareModels(const std::vector<int> &indices, bool show)
 			text += QStringLiteral("\n\nPairwise log Bayes factors\n");
 			text += QStringLiteral("==========================\n\n");
 			text += QStringLiteral("log BF_ij = log p(y|M_i) - log p(y|M_j)\n");
-			text += QStringLiteral("Positive values favour model i.\n\n");
+			text += QStringLiteral("Positive values favor model i.\n\n");
 
 			// Compute pair label width.
 			int pair_width = 18;
@@ -3399,9 +3400,9 @@ void AnalysisView::compareModels(const std::vector<int> &indices, bool show)
 
 				const char *label = bayes_label(pair.log_bf);
 				QString direction = (pair.log_bf > 0)
-					? QStringLiteral("favours ") + lbl_a
+					? QStringLiteral("favors ") + lbl_a
 					: (pair.log_bf < 0)
-						? QStringLiteral("favours ") + lbl_b
+						? QStringLiteral("favors ") + lbl_b
 						: QStringLiteral("--");
 
 				text += QString::asprintf((pair_fmt + " %12.2f   %s (%s)\n").c_str(),
@@ -3418,7 +3419,7 @@ void AnalysisView::compareModels(const std::vector<int> &indices, bool show)
 		{
 			text += QStringLiteral("\n\nPairwise information criteria\n");
 			text += QStringLiteral("=============================\n\n");
-			text += QStringLiteral("Negative values favour model i.\n\n");
+			text += QStringLiteral("Negative values favor model i.\n\n");
 
 			// Compute pair label width.
 			int pw = 18;
@@ -3663,7 +3664,7 @@ void AnalysisView::compareModels(const std::vector<int> &indices, bool show)
 		}
 
 		text += QStringLiteral("---\nSignif. codes: 0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1\n");
-		text += QStringLiteral("Note: a significant test favours the more complex model (named first).\n");
+		text += QStringLiteral("Note: a significant test favors the more complex model (named first).\n");
 	}
 
 	// ── Notes (models refitted by ML for the comparison) ─────────────
@@ -8115,7 +8116,7 @@ void AnalysisView::updateEffectsPlot()
 	}
 	const bool surface = !surf_name.empty() && focal_is_numeric;
 	m_effects_show_ci_check->setEnabled(!surface);
-	m_effects_show_legend_check->setText(surface ? tr("Colour bar") : tr("Legend"));
+	m_effects_show_legend_check->setText(surface ? tr("Color bar") : tr("Legend"));
 	if (surface)
 	{
 		QString surf_qname = m_effects_y_combo->currentText();
@@ -8293,7 +8294,7 @@ void AnalysisView::updateEffectsPlot()
 		QString scaption = sbayes
 			? tr("Posterior mean")
 			: (smixed ? tr("Population-level prediction (random effects = 0)") : tr("Predicted mean"));
-		scaption += tr("; contour lines and colour on the same scale; dots: observed data; "
+		scaption += tr("; contour lines and color on the same scale; dots: observed data; "
 		               "other categoricals at reference level, numerics at mean");
 		if (!soffset.isEmpty()) scaption += QStringLiteral("; ") + soffset;
 

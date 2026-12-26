@@ -345,17 +345,49 @@ Array<String> list_directory(const String &path, bool include_hidden)
 	return names;
 }
 
+// A symbolic link (or a junction, on Windows): removing it must never touch the files it points to.
+static bool is_link(const String &path)
+{
+#if PHON_WINDOWS
+	DWORD attributes = GetFileAttributesW(to_wide(path).data());
+	return attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+#else
+	struct stat st;
+	return lstat(path.data(), &st) == 0 && S_ISLNK(st.st_mode);
+#endif
+}
+
+static bool remove_link(const String &path)
+{
+	bool err;
+#if PHON_WINDOWS
+	err = is_directory(path) ? RemoveDirectoryW(to_wide(path).data()) == 0 : DeleteFileW(to_wide(path).data()) == 0;
+#else
+	err = unlink(path.data()) != 0;
+#endif
+	if (err)
+		throw FileSystemError("cannot remove \"" + std::string(path.data(), static_cast<size_t>(path.size())) +
+		                      "\": " + sys_error_message());
+	return true;
+}
+
 bool remove_directory(const String &dir, bool recursive)
 {
 	if (!is_directory(dir))
 		throw FileSystemError("\"" + std::string(dir.data(), static_cast<size_t>(dir.size())) +
 		                      "\" is not a directory");
+	// Its contents are those of another directory, which must not be emptied.
+	if (is_link(dir))
+		throw FileSystemError("\"" + std::string(dir.data(), static_cast<size_t>(dir.size())) +
+		                      "\" is a link to a directory");
 	if (recursive)
 	{
 		for (auto &name : list_directory(dir, true))
 		{
 			String path = join(dir, name);
-			if (is_directory(path))
+			if (is_link(path))
+				remove_link(path);
+			else if (is_directory(path))
 				remove_directory(path, true);
 			else
 				remove_file(path);
@@ -393,9 +425,11 @@ bool remove_file(const String &path)
 	return true;
 }
 
-bool remove(const String &path)
+bool remove(const String &path, bool recursive)
 {
-	return is_directory(path) ? remove_directory(path, true) : remove_file(path);
+	if (is_link(path))
+		return remove_link(path);
+	return is_directory(path) ? remove_directory(path, recursive) : remove_file(path);
 }
 
 void rename(const String &old_name, const String &new_name)

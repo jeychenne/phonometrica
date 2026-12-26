@@ -30,9 +30,9 @@
 #   * Residual:    PC(scale, 0.05) (gaussian only)
 #   * Student-t: INLA defaults on ALL controls (β priors + family
 #     hypers). Anything narrower destabilises INLA's inner GMRF
-#     optimiser. See inla_defaults() and the README carve-out.
-#   * NB θ, Beta φ: INLA defaults on family hypers; β stays matched.
-#     Tolerances on these specific posteriors are loosened.
+#     optimiser. See inla_defaults() and README.md (Student t).
+#   * NB θ: Gamma(1, 0.01), R-INLA's loggamma(1, 0.01) on size
+#     (gen_reference_glm.R).
 # =====================================================================
 
 suppressPackageStartupMessages({
@@ -114,8 +114,8 @@ phon_prior_matrix <- function(rhs, data) {
 # default priors. Returns a list with components:
 #   $control.fixed   — prior on β (intercept + slopes)
 #   $control.family  — prior on family-level hyper (residual SD via
-#                      PC for gaussian/student; INLA default otherwise
-#                      — see the dispersion-prior carve-out in README)
+#                      PC for gaussian; INLA default otherwise, and
+#                      gen_reference_glm.R sets that of NB size)
 #   $pc.prec.scale   — the PC prior scale; caller uses this for
 #                      f(g, hyper = pc_re_hyper(scale)) on any RE term
 # --------------------------------------------------------------------
@@ -133,7 +133,7 @@ phon_inla_priors <- function(y, family) {
     # with weakly-informative β priors makes the inner GMRF Q matrix
     # numerically non-PD (assertion in tabulate-Qfunc.c). brinla's
     # own family="T" fit uses INLA defaults — we follow that idiom.
-    # See the "Carve-out" section in README.md.
+    # See the section on Student t in README.md.
     if (family == "gaussian") {
         ctrl.family <- list(hyper = list(prec = list(
             prior = "pc.prec",
@@ -209,8 +209,7 @@ phon_inla_fixed <- function(formula_obj, data, pri) {
 # auto-scaled defaults. For n in the dozens with weakly-informative
 # priors on either side, posteriors are likelihood-dominated and the
 # numerical disagreement is small (mean shift typically < 5% of the
-# parameter scale). The corresponding test in test_blr.phon
-# (tol_b3) already accommodates this.
+# parameter scale). No test uses this at present (README.md, Student t).
 # --------------------------------------------------------------------
 
 inla_defaults <- function() {
@@ -529,9 +528,7 @@ write_reference_inla <- function(chapter, models, dataset, path) {
                 "of the predictors ~ N(link(mean(y)), s), slopes ~ N(0, s/d); fitted on",
                 "Z = X C^-1, coefficients of X as linear combinations;",
                 "RE SD and gaussian residual SD ~ PC(s, 0.05).",
-                "Carve-out: INLA default priors on NB size, beta",
-                "precision, and student dof. Tolerances on those",
-                "specific posteriors are loosened — see test_*.phon."
+                "NB size ~ Gamma(1, 0.01) (loggamma in R-INLA)."
             )
         ),
         models = models

@@ -3018,7 +3018,7 @@ static Model fit_impl(const DataTable &data, const Formula &formula_in, const St
 				{
 					if (formula.fixed[t].is_interaction() || formula.fixed[t].variables[0] != st.by) continue;
 					throw error("The term '%' and the smooth term % are aliased: a smooth with a numeric by-variable is "
-					            "not centred, so it already contains '%' times a constant (for a 0/1 variable, the "
+					            "not centered, so it already contains '%' times a constant (for a 0/1 variable, the "
 					            "difference in height between the two groups). Remove '%' from the formula",
 					            st.by, st.to_string(), st.by, st.by);
 				}
@@ -3029,7 +3029,7 @@ static Model fit_impl(const DataTable &data, const Formula &formula_in, const St
 					auto &st2 = formula.smooth[sb.smooth_index];
 					if (st2.by != st.by) continue;
 					throw error("The smooth terms % and % are aliased: both contain '%' times a constant, since a smooth "
-					            "with a numeric by-variable is not centred. A numeric by-variable can be used in only "
+					            "with a numeric by-variable is not centered. A numeric by-variable can be used in only "
 					            "one smooth term: keep one of them, or make '%' a factor and use difference smooths",
 					            st.to_string(), st2.to_string(), st.by, st.by);
 				}
@@ -3718,7 +3718,7 @@ static Model fit_impl(const DataTable &data, const Formula &formula_in, const St
 		for (auto &g : missing)
 		{
 			String msg = String::format(
-				"The difference smooths of '%s' are centred over the data, like every smooth, and the formula has no "
+				"The difference smooths of '%s' are centered over the data, like every smooth, and the formula has no "
 				"term '%s': the levels of '%s' are therefore given the same mean height, and their curves differ only "
 				"in shape. Add '%s' to the formula to let their heights differ.",
 				g.data(), g.data(), g.data(), g.data());

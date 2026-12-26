@@ -11,20 +11,18 @@
 #   M_K — kyphosis binomial:
 #       Kyphosis ~ s(Age) + s(StartVert) + s(NumVert)  (n=83)
 #
-# ★★★ Apples-to-oranges comparison — read this before interpreting failures ★★★
+# The two programs do not fit the same model:
+#   * Phonometrica: cubic regression splines (mgcv's "cr" basis), k=10
+#   * R-INLA: second-order random walks ("rw2") on inla.group'd values
+# The comparison is limited to the quantities that both models share: WAIC,
+# p_WAIC and, for M_A, the residual SD. The intercept differs in meaning
+# (R-INLA's smooths sum to zero over the inla.group values, Phonometrica's
+# over the observations) and is checked without R-INLA; the coefficients, EDFs
+# and SDs of the smooths belong to each basis.
 #
-# Unlike the BLR/GLM/GLMM slices, this slice compares fundamentally
-# different smooth bases:
-#   * Phon: cubic regression splines (mgcv-style "cr" basis), k=10
-#   * INLA: 2nd-order random walks ("rw2") on inla.group'd knot points
-#
-# The slice scope is a SMOKE TEST: don't crash, converge, hit roughly
-# the same WAIC and intercept. Smooth coefficients, EDFs, and smooth
-# precisions are NOT compared (basis-specific quantities). See
-# gen_reference_gam.R header for the full discussion.
-#
-# Tolerances are deliberately loose. Tightening is deferred to
-# post-v1.0 when the basis-parity rewrite lands.
+# The validation of Bayesian GAMs on the same basis, penalties and priors,
+# sampled by Stan, is ../test_gam.phon; this file only guards against
+# degenerate fits.
 # =====================================================================
 
 import stat_assert
@@ -40,32 +38,34 @@ var REF           = resolve_sibling("reference_gam.json")
 var refs_root = load_reference(REF)
 var refs = refs_root["models"]
 
-start_section("BAYESIAN GAM (Ch9 INLA-reference, smoke test)")
+start_section("BAYESIAN GAM (Ch9 INLA-reference, different bases)")
 
-# ── Loose tolerance for the basis-mismatched comparison ───────────
-# Five times wider than tol_inla on means; ten times wider on CIs;
-# WAIC absolute tolerance bumped to 25 since the two bases choose
-# very different effective complexities for the same data. p_WAIC
-# is bumped specifically — Phon's k=10 cr basis runs ~14 effective
-# parameters on gam_sim while INLA's 20-knot rw2 runs ~19; the
-# 5-unit gap is a structural property of the bases, not drift.
-var tol_gam = wide_inla_tolerance()
-tol_gam["mean_rel"]       = 0.30
-tol_gam["mean_abs"]       = 0.20
-tol_gam["sd_rel"]         = 0.50
-tol_gam["sd_abs"]         = 0.10
-tol_gam["ci_rel"]         = 0.60
-tol_gam["ci_abs"]         = 0.30
-tol_gam["pd_abs"]         = 0.20
-tol_gam["hyper_mean_rel"] = 0.30
-tol_gam["hyper_sd_rel"]   = 0.50
-tol_gam["hyper_ci_rel"]   = 0.70
-tol_gam["waic_abs"]       = 25.0
-tol_gam["pwaic_abs"]      = 10.0
+# ── Tolerances ────────────────────────────────────────────────────
+# The gaps come from the bases. On 26/12/2026: WAIC 4.9 (M_A) and 4.8 (M_K),
+# p_WAIC 0.4 and 5.0; residual SD of M_A, mean 0.26 posterior SD, bounds 0.25
+# and 0.31.
+var tol_gam = inla_tolerance()
+tol_gam["waic_abs"]  = 8.0
+tol_gam["pwaic_abs"] = 7.0
+tol_gam["hyper[sd(residual)]_mean_k"] = 0.35
+tol_gam["hyper[sd(residual)]_lo_k"]   = 0.20
+tol_gam["hyper[sd(residual)]_hi_k"]   = 0.25
 
 # ── M_A: gamSim Gaussian ──────────────────────────────────────────
 var d_gam_sim = load(DATA_GAM_SIM)
-bayes_fit_and_check("M_A", "y ~ s(x0) + s(x1) + s(x2) + s(x3)", d_gam_sim, "gaussian", refs["M_A"], tol_gam)
+var ref_a = refs["M_A"]
+ref_a["fixef"] = {"names": [], "post_mean": [], "post_sd": [], "ci_lower": [], "ci_upper": [], "pd": []}
+var m_a = null
+try
+    m_a = fit("y ~ s(x0) + s(x1) + s(x2) + s(x3)", d_gam_sim, "gaussian", Prior())
+catch err
+    record_fail("M_A: fit() threw exception: " & err.message)
+end
+if m_a != null then
+    bayes_check_fit("M_A", m_a, ref_a, tol_gam)
+    # The smooths sum to zero over the observations: the intercept is mean(y).
+    check("M_A intercept, mean of y", m_a.posterior_mean[1], mean(get_column(d_gam_sim, "y")), 0.0, 0.01 * m_a.posterior_sd[1])
+end
 
 # ── M_K: kyphosis binomial ────────────────────────────────────────
 # Re-enabled 22/11/2026. Until then Phon's Bayesian binomial GAM was

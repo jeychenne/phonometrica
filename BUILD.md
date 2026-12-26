@@ -17,7 +17,7 @@ Then build and install:
 
 ```bash
 cd QScintilla-2.x.x/src
-~/Qt/6.5.0/macos/bin/qmake qscintilla.pro
+~/Qt/6.11.0/macos/bin/qmake qscintilla.pro
 
 # Remove a deprecated macOS dependency that no longer ships with modern Xcode
 sed -i '' 's/-framework AGL//g' Makefile
@@ -162,7 +162,7 @@ gates on a probe's result file:
 
 ```bash
 test/gui/run_smoke_formants.sh build/phonometrica      # formant natives, 2-D shapes
-test/gui/run_smoke_script_debug.sh build/phonometrica  # the debug preference
+test/gui/run_smoke_events.sh build/phonometrica        # signals sent when a file is added or a project opened
 test/gui/run_smoke_settings.sh build/phonometrica      # settings write/read round trip
 test/gui/run_smoke_plugins.sh build/phonometrica       # plugin contract: modules, requires, ids
 test/gui/run_smoke_plugin_reload.sh build/phonometrica # Plugins > Reload all plugins
@@ -181,7 +181,7 @@ See `phon/engine/README.md` for the engine's own options (`PHON_SANITIZE`,
 
 ## Continuous integration
 
-Three workflows of GitHub Actions (`.github/workflows/`) run on every push to `main` and on every pull request that
+Four workflows of GitHub Actions (`.github/workflows/`) run on every push to `main` and on every pull request that
 touches the files they concern:
 
 - **Scripting engine** (`engine.yml`): build of the engine's programs (`phon_unit_tests`, `phon_repl`, `phon_bench`),
@@ -191,10 +191,12 @@ touches the files they concern:
   stored results of Stan (`test/statistics/export_r/stan_store`), and a model without a valid entry is a failure. The
   timing guards are not run, and neither is Stan: after a change of an exported program or of its data, run
   `test/statistics/export_r/run_export_r.sh --sample --long` locally and commit the new entries.
+- **macOS** (`macos.yml`): build of the `stats` preset with Apple's compiler on an Apple silicon machine, unit tests and
+  script-level tests. The application, its tests and the statistics suites are not included.
 - **Documentation** (`docs.yml`): Sphinx build with warnings as errors, `tools/check_docs.py`, and
   `tools/generate_api_manual.py --check`.
 
-A fourth one, **Windows installer** (`windows.yml`), only runs when it is started by hand or when a version tag is pushed.
+A fifth one, **Windows installer** (`windows.yml`), only runs when it is started by hand or when a version tag is pushed.
 It is described in the next section.
 
 To start one by hand, on any branch, open the Actions tab of the repository, select the workflow and press

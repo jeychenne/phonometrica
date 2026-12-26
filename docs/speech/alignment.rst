@@ -47,7 +47,7 @@ Types of transcription
    * - **Orthographic, with a pronunciation dictionary**
      - A dictionary is available for the language. It usually provides several pronunciations for a word, and the one that best matches the sound is chosen.
    * - **Orthographic, pronounced by espeak-ng**
-     - There is no dictionary, or you want to obtain a first result quickly. About a hundred languages and varieties are available.
+     - There is no dictionary, or you want to obtain a first result quickly. About 140 languages and varieties are available.
    * - **Phonemic**
      - The transcription is in IPA: for example, you corrected the result of a :ref:`phonetization <phonetize-transcription>`. This is usually the most accurate method.
 

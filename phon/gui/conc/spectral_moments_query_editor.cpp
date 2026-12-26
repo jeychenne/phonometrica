@@ -145,7 +145,7 @@ QWidget *SpectralMomentsQueryEditor::createSpectralMomentsSettingsPanel()
 	m_frames_edit = new QLineEdit(QString::number(defaults->frame_count()));
 	m_frames_edit->setFixedWidth(50);
 	m_frames_edit->setToolTip(tr("Number of overlapping windows whose spectra are averaged (Welch's method). The "
-	                             "windows overlap by half and are centred on the measurement point, so that n "
+	                             "windows overlap by half and are centered on the measurement point, so that n "
 	                             "frames span window × (n + 1) / 2. Averaging makes the measures less noisy, "
 	                             "flatness in particular. 1 = a single window."));
 	param_row1->addWidget(m_frames_edit);
@@ -153,7 +153,7 @@ QWidget *SpectralMomentsQueryEditor::createSpectralMomentsSettingsPanel()
 	m_keep_inside_check->setChecked(defaults->keep_frames_inside());
 	m_keep_inside_check->setToolTip(tr("Do not measure outside the matched interval: near its boundaries, the frames are "
 	                                   "moved inside the interval, and an interval shorter than the frames is not "
-	                                   "measured. Otherwise, the frames include the neighbouring sounds."));
+	                                   "measured. Otherwise, the frames include the neighboring sounds."));
 	param_row1->addWidget(m_keep_inside_check);
 	param_row1->addStretch();
 	outer->addLayout(param_row1);
@@ -310,7 +310,6 @@ QWidget *SpectralMomentsQueryEditor::createContextPanel()
 	m_ctx_event = new QRadioButton(tr("Within event"));
 	m_ctx_event->setToolTip(tr("Text to the left and right of the match inside the matched event only"));
 	m_ctx_kwic = new QRadioButton(tr("Number of characters"));
-	m_ctx_kwic->setChecked(true);
 	m_ctx_length = new QSpinBox;
 	m_ctx_length->setRange(1, 1000);
 	m_ctx_length->setValue(Settings::get_int("concordance", "context_length"));
@@ -332,6 +331,7 @@ QWidget *SpectralMomentsQueryEditor::createContextPanel()
 	connect(m_ctx_event, &QRadioButton::toggled, this, [this](bool on) {
 		if (on) { m_ctx_length->setEnabled(false); }
 	});
+	query_kit::selectDefaultContext(m_ctx_none, m_ctx_labels, m_ctx_event, m_ctx_kwic);
 	return group;
 }
 

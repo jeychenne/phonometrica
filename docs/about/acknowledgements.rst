@@ -45,6 +45,10 @@ programs that Phonometrica follows as references without including any of their 
      - Benoît Jacob, Gaël Guennebaud and contributors
      - MPL-2.0
      - `eigen.tuxfamily.org <http://eigen.tuxfamily.org>`_
+   * - espeak-ng
+     - Jonathan Duddington, Reece H. Dunn and contributors
+     - GPL-3+
+     - `github.com/espeak-ng/espeak-ng <https://github.com/espeak-ng/espeak-ng>`_
    * - fast_float
      - The fast_float authors
      - Apache-2.0
@@ -53,14 +57,18 @@ programs that Phonometrica follows as references without including any of their 
      - Santiago Barreda
      - MIT
      - `github.com/santiagobarreda/FastTrack <https://github.com/santiagobarreda/FastTrack>`_
-   * - FIR filter class
-     - Mike Perkins
-     - BSD-3-Clause
-     - `cardinalpeak.com <https://www.cardinalpeak.com/blog/a-c-class-to-implement-low-pass-high-pass-and-band-pass-filters>`_
+   * - Inter (font)
+     - The Inter Project Authors
+     - OFL-1.1
+     - `rsms.me/inter <https://rsms.me/inter/>`_
    * - itsadug
      - Jacolien van Rij, Martijn Wieling and R. Harald Baayen (contributor: Hedderik van Rijn)
      - GPL-2+
      - `CRAN.R-project.org/package=itsadug <https://CRAN.R-project.org/package=itsadug>`_
+   * - JetBrains Mono (font)
+     - The JetBrains Mono Project Authors
+     - OFL-1.1
+     - `jetbrains.com/lp/mono <https://www.jetbrains.com/lp/mono/>`_
    * - LBFGS++
      - Yixuan Qiu, based on work by Naoaki Okazaki
      - MIT
@@ -69,6 +77,10 @@ programs that Phonometrica follows as references without including any of their 
      - Brian McFee and the librosa development team
      - ISC
      - `librosa.org <https://librosa.org>`_
+   * - libsndfile
+     - Erik de Castro Lopo and the libsndfile contributors
+     - LGPL-2.1+
+     - `libsndfile.github.io/libsndfile <https://libsndfile.github.io/libsndfile/>`_
    * - llamafile (matrix products of ggml's CPU backend)
      - Justine Tunney, Mozilla Foundation
      - MIT
@@ -89,6 +101,10 @@ programs that Phonometrica follows as references without including any of their 
      - Simon N. Wood
      - GPL-2+
      - `CRAN.R-project.org/package=mgcv <https://CRAN.R-project.org/package=mgcv>`_
+   * - Noto Sans and Noto Sans Mono (fonts)
+     - The Noto Project Authors and Google
+     - OFL-1.1
+     - `fonts.google.com/noto <https://fonts.google.com/noto>`_
    * - NumPy
      - NumPy Developers (``numpy.random``: Kevin Sheppard)
      - BSD-3-Clause
@@ -132,11 +148,15 @@ programs that Phonometrica follows as references without including any of their 
    * - RtAudio
      - Gary P. Scavone
      - MIT
-     - `music.mcgill.ca/~gary/rtaudio <http://www.music.mcgill.ca/~gary/rtaudio/>`_
+     - `github.com/thestk/rtaudio <https://github.com/thestk/rtaudio>`_
    * - sigslot
      - Pierre-Antoine Lacaze
      - MIT
      - `github.com/palacaze/sigslot <https://github.com/palacaze/sigslot>`_
+   * - Silero VAD (speech detection model)
+     - Silero Team
+     - MIT
+     - `github.com/snakers4/silero-vad <https://github.com/snakers4/silero-vad>`_
    * - Snack
      - Jonas Beskow and Kåre Sjölander
      - BSD
@@ -153,6 +173,10 @@ programs that Phonometrica follows as references without including any of their 
      - Georgi Gerganov and the ggml authors
      - MIT
      - `github.com/ggml-org/whisper.cpp <https://github.com/ggml-org/whisper.cpp>`_
+   * - WORLD
+     - Masanori Morise
+     - BSD-3-Clause
+     - `github.com/mmorise/World <https://github.com/mmorise/World>`_
    * - zip
      - Kuba Podgórski, based on miniz by Rich Geldreich
      - Public domain
@@ -171,7 +195,8 @@ Reference implementations
 The following programs are **not included** in Phonometrica, in whole or in part. Phonometrica reimplements some of
 their methods from the publications (with the program's documentation or source consulted for conventions and
 default values), uses some of their documented default values or conventions, or compares its results with theirs in
-its validation suite. No code of theirs is used. The versions are those of the validation suite.
+its validation suite. No code of theirs is used, except for the rule of ``compareML`` in itsadug, which is adapted (see
+:ref:`ack-methods`). The versions are those of the validation suite.
 
 .. list-table::
    :widths: 16 30 14 40
@@ -186,7 +211,7 @@ its validation suite. No code of theirs is used. The versions are those of the v
      - GPL-2
      - Validated against (Bayesian models); documented default value: the Gamma(2, 0.1) prior on the degrees of
        freedom of the Student *t* (Juárez & Steel 2010)
-   * - `emmeans <https://CRAN.R-project.org/package=emmeans>`_ 1.10.7
+   * - `emmeans <https://CRAN.R-project.org/package=emmeans>`_ 1.10.7 (2.0.1 for the tests of the terms)
      - Russell V. Lenth
      - GPL-2 / GPL-3
      - Method and conventions reimplemented (estimated marginal means, contrasts; Searle, Speed & Milliken 1980; Lenth
@@ -196,7 +221,7 @@ its validation suite. No code of theirs is used. The versions are those of the v
        Casper Berg and Koen van Bentham
      - AGPL-3
      - Validated against (mixed models of the non-Gaussian families and of the Student *t*), with its documented
-       parameterisations of the families
+       parameterizations of the families
    * - `INLA <https://www.r-inla.org>`_ 25.10.19
      - Håvard Rue, Finn Lindgren and Elias Teixeira Krainski
      - MIT
@@ -426,7 +451,7 @@ contributors; GPL-3 or later); no code of bayesplot is used.
 
 glmmTMB (Brooks et al. 2017), TMB (Kristensen et al. 2016) and brms (Bürkner 2017) served only as references for
 results: Phonometrica's mixed models of the non-Gaussian families and of the Student *t*, and its Bayesian models, are
-validated against them, and Phonometrica uses their documented parameterisations and, for brms, one documented default
+validated against them, and Phonometrica uses their documented parameterizations and, for brms, one documented default
 value; no code of glmmTMB, TMB or brms is used. The negative binomial is also validated against MASS (Venables &
 Ripley 2002).
 

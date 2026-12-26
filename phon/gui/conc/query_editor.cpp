@@ -124,20 +124,7 @@ QWidget *QueryEditor::createContextPanel()
 	m_ctx_event->setToolTip(tr("Text to the left and right of the match inside the matched event only"));
 	m_ctx_kwic = new QRadioButton(tr("Number of characters"));
 
-	// Apply default context from preferences
-	try {
-		auto ctx = Settings::get_string("concordance", "default_context");
-		if (ctx == "none")
-			m_ctx_none->setChecked(true);
-		else if (ctx == "labels")
-			m_ctx_labels->setChecked(true);
-		else if (ctx == "event")
-			m_ctx_event->setChecked(true);
-		else
-			m_ctx_kwic->setChecked(true);
-	} catch (...) {
-		m_ctx_kwic->setChecked(true);
-	}
+	query_kit::selectDefaultContext(m_ctx_none, m_ctx_labels, m_ctx_event, m_ctx_kwic);
 
 	m_ctx_length = new QSpinBox;
 	m_ctx_length->setRange(1, 1000);

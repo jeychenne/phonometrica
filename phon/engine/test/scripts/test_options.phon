@@ -67,4 +67,11 @@ end
 assert(join("-", 1, 2, 3) == ">-1-2-3", "vararg + defaulted option")
 assert(join("-", 1, 2, prefix = "#") == "#-1-2", "vararg + named option")
 
+# An option can have the name of a word of the language, since `=` cannot follow it otherwise.
+function describe(options as Table)
+    return options["method"] & options["to"]
+end
+assert(describe(method = "a", to = "b") == "ab", "keywords as option names")
+assert(not describe(method = "a", to = "b") == "x", "a keyword that starts an argument is still a keyword")
+
 print("option tests passed")

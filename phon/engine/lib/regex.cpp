@@ -91,7 +91,14 @@ void register_regex_lib()
 		return make_regex(iso, pattern, Regex::None);
 	});
 	register_function("Regex", [](Isolate &iso, const String &pattern, const String &flags) {
-		return make_regex(iso, pattern, Regex::parse_flags(flags));
+		int value = 0;
+		try {
+			value = Regex::parse_flags(flags);
+		}
+		catch (std::exception &e) {
+			iso.raise(String("[Value error] Regex: ") + e.what(), 0);
+		}
+		return make_regex(iso, pattern, value);
 	});
 
 	// --- matching ---

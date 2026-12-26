@@ -2,12 +2,12 @@
   "chapter": "glm",
   "dataset": "lowbwt_brinla.csv + aids_brinla.csv + crab_brinla.csv",
   "engine": "inla",
-  "generated_at": "2026-12-15 15:41:38 EST",
-  "R_version": "R version 4.5.0 (2025-04-11)",
+  "generated_at": "2026-12-26 07:04:32 EST",
+  "R_version": "R version 4.5.2 (2025-10-31)",
   "INLA_version": "25.10.19",
   "brinla_version": "0.1.0",
   "prior_spec": {
-    "note": "Matched to Phonometrica's resolve_default_priors() (fix batch 16): s = 2.5*sd(y) (identity link) or max(2.5, 2.5*sd(y_link)); independent normals on C beta (phon_prior_matrix): intercept at the means of the predictors ~ N(link(mean(y)), s), slopes ~ N(0, s/d); fitted on Z = X C^-1, coefficients of X as linear combinations; RE SD and gaussian residual SD ~ PC(s, 0.05). Carve-out: INLA default priors on NB size, beta precision, and student dof. Tolerances on those specific posteriors are loosened <e2><80><94> see test_*.phon."
+    "note": "Matched to Phonometrica's resolve_default_priors() (fix batch 16): s = 2.5*sd(y) (identity link) or max(2.5, 2.5*sd(y_link)); independent normals on C beta (phon_prior_matrix): intercept at the means of the predictors ~ N(link(mean(y)), s), slopes ~ N(0, s/d); fitted on Z = X C^-1, coefficients of X as linear combinations; RE SD and gaussian residual SD ~ PC(s, 0.05). NB size ~ Gamma(1, 0.01) (loggamma in R-INLA)."
   },
   "models": {
     "G1": {
@@ -97,23 +97,23 @@
       "converged": true,
       "fit": {
         "nobs": 173,
-        "waic": 761.593975379492,
-        "p_waic": 7.792072642115
+        "waic": 761.359935498003,
+        "p_waic": 7.4879705769
       },
       "fixef": {
         "names": ["Intercept", "COLORcol2", "COLORcol3", "COLORcol4", "SPINEsp2", "SPINEsp3", "WIDTH"],
-        "post_mean": [-0.3311948122729, -0.3141478550225, -0.5825359755521, -0.5564601391923, -0.2312377001028, 0.02696724901278, 0.7017540557055],
-        "post_sd": [0.5697998186191, 0.3676740724047, 0.4030632259278, 0.4604909034446, 0.3754188518675, 0.2418812895324, 0.1772035737423],
-        "ci_lower": [-1.451954803284, -1.037133559661, -1.375009294863, -1.460857798686, -0.96855027142, -0.4486833630424, 0.354988777099],
-        "ci_upper": [0.7864679775433, 0.4071512538532, 0.2081627574319, 0.3478356093466, 0.505711778336, 0.5014252846293, 1.051205342092],
-        "pd": [0.7210566867367, 0.8051830080757, 0.9266275559868, 0.88769196129, 0.7325838907357, 0.5441422625892, 0.9999609793807]
+        "post_mean": [-0.3355383487466, -0.316629123072, -0.5851658221608, -0.5564836494395, -0.2316954611909, 0.02511986098505, 0.7054892163409],
+        "post_sd": [0.5894631361816, 0.3800328502294, 0.4162895063568, 0.475481883629, 0.3869165145875, 0.2499579182318, 0.1835618039577],
+        "ci_lower": [-1.495104512871, -1.064024842726, -1.403738187102, -1.490373466814, -0.9916306028596, -0.4665370194748, 0.3462465969707],
+        "ci_upper": [0.8209131849867, 0.4290000340689, 0.2315962099062, 0.3774434469516, 0.5279975003769, 0.5154420562315, 1.06756210655],
+        "pd": [0.7170831758961, 0.799336953704, 0.9210126909921, 0.8803243347293, 0.7270054717006, 0.5398044407123, 0.9999311711789]
       },
       "hyper": {
         "names": ["theta(NB)"],
-        "post_mean": [1.023854657094],
-        "post_sd": [0.1859346742907],
-        "ci_lower": [0.7137125071888],
-        "ci_upper": [1.440616952356]
+        "post_mean": [0.937662169553],
+        "post_sd": [0.1745154872262],
+        "ci_lower": [0.6467011138791],
+        "ci_upper": [1.328882700613]
       }
     },
     "G6": {

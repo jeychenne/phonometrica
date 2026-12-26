@@ -10,7 +10,7 @@ edit annotations. Annotation views offer the same commands as sound views for pl
 .. screenshot:: annotation
    :alt: The waveform, spectrogram, pitch and intensity of a sound above the layers of its annotation
 
-   An annotation view, with a word selected.
+   An annotation view, with a vowel selected.
 
 .. _annotation-terms:
 
@@ -51,7 +51,8 @@ New annotation
 1. Add the sound to the project, then right-click it in the file manager and choose **Create annotation**.
 2. Click |layer| in the toolbar and choose **Add new layer...**. Enter its name and choose its type.
 3. Add anchors and labels to the layer, as described below.
-4. Press ``Ctrl+S`` to save the annotation, and choose its name and its format.
+4. Press ``Ctrl+S`` to save the annotation, and choose its name. It is saved in the format of Phonometrica (``.phon-annot``). To obtain a TextGrid, choose
+   **Save annotation as...** afterwards.
 
 .. screenshot:: layer-dialog
    :alt: The name, the position and the type of the new layer
@@ -76,7 +77,7 @@ nearest zero crossing.
 There are two faster methods:
 
 - Hold ``Ctrl`` and click a plot to add an anchor to the current layer directly.
-- Click |anchor| in the toolbar, then click in a layer as many times as necessary. Click |anchor| again when you have finished.
+- Click |anchor| in the toolbar, then click in a layer as many times as necessary. Click **Select** when you have finished.
 
 Moving and removing anchors
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -84,7 +85,7 @@ Moving and removing anchors
 To move an anchor, drag it. A vertical line shows its position in the plots. An anchor cannot be moved beyond the next one.
 
 To remove an anchor, click it and press ``Delete``. To remove several anchors, click |remove| in the toolbar, click the anchors, then
-click |remove| again. When you remove an anchor between two intervals, they are merged.
+click **Select**. When you remove an anchor between two intervals, they are merged.
 
 Shared anchors
 ~~~~~~~~~~~~~~
@@ -243,7 +244,7 @@ Annotations can be saved in two formats:
    * - Phonometrica (``.phon-annot``)
      - The file contains the layers, the properties, the description and the name of the sound. It is an XML file, which can be read by other programs.
    * - Praat (``.TextGrid``)
-     - The file only contains the layers. The other information is stored in the project.
+     - By default, the file only contains the layers, and the other information is stored in the project. It can also be stored in the file, in an additional tier (see :ref:`textgrid-metadata`).
 
 To convert an annotation to another format, or to open it in Praat or ELAN, see :ref:`praat-integration`.
 

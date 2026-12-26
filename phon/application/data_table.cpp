@@ -37,6 +37,7 @@
 #include <phon/analysis/column_metrics.hpp>
 #include <phon/application/conc/column_import.hpp>
 #include <phon/application/vowel_normalizer.hpp>
+#include <phon/application/semitone_columns.hpp>
 #include <phon/application/data_table.hpp>
 #include <phon/application/dataset.hpp>
 #include <phon/application/conc/concordance.hpp>
@@ -2100,29 +2101,25 @@ void DataTable::initialize(Runtime &rt)
 	//
 	// `predict(model)`                 at training rows (in-session only).
 	// `predict(model, newdata)`        at the rows of newdata (echoes columns).
-	// `predict(model, newdata, opts)`  opts: type / scale / bare / ci_level / re_form / re_smooths.
+	// `predict(model, newdata, opts)`  opts: scale / bare / ci_level / re_form / re_smooths.
 	// Adds "Fit", "SE fit", "CI lower", "CI upper" columns; registers the
 	// result Dataset under the project's Data folder.
 
-	auto build_predict_options = [key](const Table &opts_tbl) -> stats::PredictOptions {
+	auto build_predict_options = [](const Table &opts_tbl) -> stats::PredictOptions {
 		stats::PredictOptions opts;
-		if (auto v = opts_tbl.get(key("type")); !v.is_null()) {
-			opts.type = v.to<String>();
-		}
-		if (auto v = opts_tbl.get(key("scale")); !v.is_null()) {
-			opts.scale = v.to<String>();
-		}
-		if (auto v = opts_tbl.get(key("bare")); !v.is_null()) {
-			opts.bare = v.to<bool>();
-		}
-		if (auto v = opts_tbl.get(key("ci_level")); !v.is_null()) {
-			opts.ci_level = v.to<double>();
-		}
-		if (auto v = opts_tbl.get(key("re_form")); !v.is_null()) {
-			opts.re_form = v.to<String>();
-		}
-		if (auto v = opts_tbl.get(key("re_smooths")); !v.is_null()) {
-			opts.re_smooths = v.to<String>();
+		List names = opts_tbl.keys();
+		for (intptr_t i = 1; i <= names.size(); i++)
+		{
+			Variant k = names.get(i);
+			String name = k.is<String>() ? k.to<String>() : String();
+			Variant v = opts_tbl.get(k);
+			if (name == "scale") opts.scale = v.to<String>();
+			else if (name == "bare") opts.bare = v.to<bool>();
+			else if (name == "ci_level") opts.ci_level = v.to<double>();
+			else if (name == "re_form") opts.re_form = v.to<String>();
+			else if (name == "re_smooths") opts.re_smooths = v.to<String>();
+			else throw error("predict options: unknown key \"%\". Supported keys: \"scale\", \"bare\", \"ci_level\", "
+			                 "\"re_form\", \"re_smooths\"", name);
 		}
 		return opts;
 	};
@@ -3151,6 +3148,76 @@ void DataTable::initialize(Runtime &rt)
 	                [normalize_vowels](Isolate &iso, DataTable &table, const String &method, const Variant &formants,
 	                                   const Table &options) -> List {
 		return guarded(iso, [&] { table.open(); return normalize_vowels(iso, table, method, formants, &options); });
+	});
+
+	// hertz_to_semitones(table, columns [, options]): adds a column in semitones for each column of frequencies, and returns
+	// their names. Options: "reference" (Hz, 100 by default; a table that gives the frequency of each group; or "median" for
+	// that of each group), "groups" (a column or a list of columns, usually the sex or the speaker), "suffix" ("st").
+	auto to_semitones = [columns_arg](DataTable &table, const Variant &cols, const Table *options) -> List {
+		SemitoneReference reference;
+		std::vector<intptr_t> groups;
+		String suffix("st");
+		const char *expected = "hertz_to_semitones: \"reference\" must be a frequency in Hz, a table with the frequency of "
+		                       "each group, e.g. {\"F\": 150, \"M\": 100}, or \"median\"";
+		if (options)
+		{
+			List keys = options->keys();
+			for (intptr_t k = 1; k <= keys.size(); k++)
+			{
+				auto key = keys.get(k);
+				String name = key.is<String>() ? key.to<String>() : String("?");
+				auto v = options->get(key);
+				if (name == "groups") groups = columns_arg(table, v, "hertz_to_semitones");
+				else if (name == "suffix")
+				{
+					if (!v.is<String>()) throw error("hertz_to_semitones: \"suffix\" must be a string");
+					suffix = v.to<String>();
+				}
+				else if (name == "reference")
+				{
+					if (v.is_number())
+					{
+						reference.value = v.to<double>();
+					}
+					else if (v.is<String>() && v.to<String>() == "median")
+					{
+						reference.kind = SemitoneReference::Kind::Median;
+					}
+					else if (v.is<Table>())
+					{
+						reference.kind = SemitoneReference::Kind::Groups;
+						Table levels = v.to<Table>();
+						List names = levels.keys();
+						for (intptr_t i = 1; i <= names.size(); i++)
+						{
+							auto level = names.get(i);
+							auto hz = levels.get(level);
+							if (!level.is<String>() || !hz.is_number()) throw error(expected);
+							String s = level.to<String>();
+							reference.levels[std::string(s.data(), size_t(s.size()))] = hz.to<double>();
+						}
+					}
+					else throw error(expected);
+				}
+				else throw error("hertz_to_semitones options: unknown key \"%\". Keys: \"reference\", \"groups\", "
+				                 "\"suffix\"", name);
+			}
+		}
+		if (reference.kind == SemitoneReference::Kind::Value && !groups.empty())
+			throw error("hertz_to_semitones: \"groups\" applies only if \"reference\" is \"median\" or a table");
+
+		List out;
+		for (auto &name : add_semitone_columns(table, columns_arg(table, cols, "hertz_to_semitones"), groups, reference, suffix))
+			out.append(Variant::make(name));
+		Project::updated();
+		return out;
+	};
+	rt.add_function("hertz_to_semitones", [to_semitones](Isolate &iso, DataTable &table, const Variant &cols) -> List {
+		return guarded(iso, [&] { table.open(); return to_semitones(table, cols, nullptr); });
+	});
+	rt.add_function("hertz_to_semitones",
+	                [to_semitones](Isolate &iso, DataTable &table, const Variant &cols, const Table &options) -> List {
+		return guarded(iso, [&] { table.open(); return to_semitones(table, cols, &options); });
 	});
 
 	// merge(t1, t2 [, options]): a new table with the rows of t1 and its columns, then the columns of t2, row by row (the

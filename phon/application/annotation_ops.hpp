@@ -305,7 +305,7 @@ struct SoundProcessingReport
 
 struct ProcessingCancelled : std::runtime_error
 {
-	ProcessingCancelled() : std::runtime_error("Processing cancelled") { }
+	ProcessingCancelled() : std::runtime_error("Processing canceled") { }
 };
 
 

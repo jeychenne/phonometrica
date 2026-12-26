@@ -4,7 +4,7 @@ Preferences
 ===========
 
 The **Preferences** dialog lets you customize Phonometrica's behavior. To open it, go to
-``Edit > Preferences...`` (on Windows and Linux) or ``Phonometrica > Preferences...`` (on macOS).
+``File > Preferences...`` (on Windows and Linux) or ``Phonometrica > Preferences...`` (on macOS).
 
 The options are grouped in four pages, listed on the left of the dialog: General, Measurement, Statistics and
 Appearance. Within a page, related options are grouped in sections. The dialog reopens on the page you last used.
@@ -29,6 +29,8 @@ General
   the application. Disabled by default.
 - **Check for updates automatically on startup**: when checked, Phonometrica checks whether a newer version is
   available when it starts. Enabled by default.
+- **Check for plugin updates automatically on startup**: when checked, Phonometrica looks for new versions of the installed
+  :ref:`plugins <page-plugins>` when it starts, at most once a day. Enabled by default.
 
 **Project**
 
@@ -52,9 +54,9 @@ General
 
 - **Path to Praat**: the file system path to the Praat executable on your computer. Phonometrica
   needs this to use the "Open in Praat" feature (see :ref:`praat-integration`). Click **Browse...**
-  to locate the Praat executable on your system. On macOS, Phonometrica automatically detects Praat
-  if it is installed in the ``/Applications`` folder; on Windows, Phonometrica checks the default
-  installation directory. If Praat is installed elsewhere, you need to set the path manually.
+  to locate the Praat executable on your system. Phonometrica
+  automatically detects Praat if it is in its usual location: the ``/Applications`` folder on macOS, the default installation
+  directory on Windows, and ``/usr/bin/praat`` on Linux. If Praat is installed elsewhere, you need to set the path manually.
 - **Store metadata in TextGrids**: when checked, the properties, the description and the sound of the TextGrids of a project are also
   stored in the files, in an additional tier, when you save the project (see :ref:`textgrid-metadata`). Disabled by default.
 
@@ -114,13 +116,13 @@ These options apply to analyses opened from then on.
 Appearance
 ----------
 
-**Colours**
+**Colors**
 
 - **Theme**: **Light**, **Dark**, or **Follow system** (the default), which follows the light or dark mode of your
   operating system, also when it changes while Phonometrica is running.
-- **Accent colour**: the colour of selections, of the play button and of other highlights. Choose one of the
-  presets, or **Custom...** to pick any colour. **Automatic** uses amber (on macOS, the accent colour of the system).
-- **Spectrogram colours**: the colour map of spectrograms. **Automatic** follows the theme; **Ice**, **Grey** and
+- **Accent color**: the color of selections, of the play button and of other highlights. Choose one of the
+  presets, or **Custom...** to pick any color. **Automatic** uses amber (on macOS, the accent color of the system).
+- **Spectrogram colors**: the color map of spectrograms. **Automatic** follows the theme; **Ice**, **Gray** and
   **Magma** are always used, whatever the theme.
 
 **Code font**

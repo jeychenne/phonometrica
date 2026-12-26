@@ -36,7 +36,7 @@ Select a row to use the following commands, which are in the toolbar or in the c
      - ``Esc``
      - Stops the playback
    * - **Match > Open in annotation**
-     - ``Ctrl+Return`` or double-click
+     - ``Ctrl+Return``, or double-click a cell that cannot be edited
      - Displays the match in its annotation
    * - **Match > Bookmark**
      -
@@ -58,7 +58,7 @@ The **Selection** tab of the :ref:`inspector <inspector>` displays the current m
 target** determines the target that it displays.
 
 Measurements can be corrected by hand: double-click a cell, enter the new value and press ``Enter``. Such a change, the removal of a match and the addition of a
-column can be undone with ``Ctrl+Z``.
+column can be undone with ``Ctrl+Z``. It must be noted that the changes that precede a switch between the wide and the long formats can no longer be undone.
 
 Displayed columns
 -----------------
@@ -71,7 +71,8 @@ The menu **Display** determines the columns that are visible:
 - **Metadata**: the description and the :ref:`properties <properties>` of the file. A property is only displayed if at least one of the files has a value for it.
 - **Long format**: one row per measurement point instead of one row per match (see :ref:`measurement-points`).
 - **Parameter override values**: the settings that were used for each speaker (see :ref:`setting-by-speaker`).
-- **Scales**: the formants in ERB or Bark, or the pitch in semitones or ERB. These columns are calculated from the values in Hz.
+- **Scales**: the formants in ERB or Bark, or the pitch in semitones or ERB. These columns are calculated from the values in Hz. The reference of the semitones is the same for all the speakers (see :ref:`semitones` for
+  other possibilities).
 
 Two other options determine whether the annotation opens beside the concordance (**Open matches in split view**) and whether the targets are highlighted.
 
@@ -121,8 +122,8 @@ and no column is added.
 Export
 ------
 
-**Export to CSV** saves the displayed columns as a text file, which can be opened in a spreadsheet or in R. It can also be added to the :ref:`project <saved-files>`. You can choose the separator and include the
-:ref:`units <units>` in the headers. All the rows are exported, even if a filter hides some of them: to export the visible rows only, create a
+**Export to CSV** saves the concordance as a text file, which can be opened in a spreadsheet or in R. It can also be added to the :ref:`project <saved-files>`. You can choose the separator and include the
+:ref:`units <units>` in the headers. All the columns are exported, including those that you hid in the menu **Display**, and all the rows, even if a filter hides some of them: to export the visible rows only, create a
 :ref:`subset <table-filter>` first.
 
 .. seealso::

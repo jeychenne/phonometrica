@@ -112,6 +112,8 @@ Each action is a command in the menu of the plugin. Its ``target`` is a script i
      - Address of the plugin on GitHub, for the updates
    * - ``id``
      - Permanent identifier, by default the name of the folder. It may contain letters, digits, ``-`` and ``_``, and must start with a letter.
+   * - ``dictionaries``, ``models``
+     - Pronunciation dictionaries and tagging models of the plugin (see :ref:`create-dictionary` and :ref:`create-tagging-model`)
 
 This file only contains data: it can have comments, but no variables, function calls or braces inside a text in double quotes (write ``\{`` or use single quotes).
 
@@ -271,9 +273,9 @@ A plugin can execute a function when something happens in Phonometrica. Connect 
    * - ``SIGNAL_PROJECT_LOADED``
      - A project was opened (the argument is ``null``)
    * - ``SIGNAL_ANNOTATION_LOADED``, ``SIGNAL_SOUND_LOADED``, ``SIGNAL_DATASET_LOADED``, ``SIGNAL_SCRIPT_LOADED``
-     - A file was added to the project
+     - A file is available in the project, because the project was opened or because the file was added to it
    * - ``SIGNAL_ANNOTATION_IMPORTED``, ``SIGNAL_SOUND_IMPORTED``
-     - A file was imported
+     - A file was added to the project that is open (this event follows the previous one)
 
 The argument of the function is the file. A plugin can also create its own events (see :doc:`api/signal`).
 
@@ -362,6 +364,8 @@ include the consonant that immediately precedes the schwa: in *usine*, it is the
      - Name in the menu, and optional version
    * - ``separator``
      - Text between the fields of a code, for example ``"_"`` for *1_2*. It is empty by default.
+   * - ``case_sensitive``
+     - ``true`` to distinguish uppercase and lowercase letters in the codes
    * - ``layer_index``
      - Number of the layer that contains the codes. 0, the default value, represents all the layers.
    * - ``layer_name``
@@ -382,9 +386,10 @@ include the consonant that immediately precedes the schwa: in *usine*, it is the
    * - ``name``
      - Name of the field
    * - ``values``
-     - List of the possible values. ``match`` is a regular expression for the code, and ``text`` is its description.
+     - List of the possible values. ``match`` is a regular expression for the code, and ``text`` is its description. A value can be divided into several choices:
+       ``choices`` contains their regular expressions and ``display`` their descriptions, both separated by ``|``.
    * - ``match_all``
-     - Regular expression for all the values, which is used if no value is ticked in a query
+     - Regular expression for all the values, which is used if no value is ticked in a query (mandatory)
 
 When labels are :ref:`validated <validate-labels>`, only the listed values are accepted. If the list is empty, ``match_all`` is used instead. In a JSON file, a backslash in a regular expression must be doubled, as in ``"\\d"``.
 

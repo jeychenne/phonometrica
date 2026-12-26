@@ -66,7 +66,7 @@ Returns the quantile ``p`` (between 0 and 1) of ``x``, or an ``Array`` if ``p`` 
 
 .. function:: count_values(values)
 
-Returns a ``Table`` that associates each distinct value of ``values`` with its number of occurrences. ``values`` is a ``List``, for example a text column, or an ``Array``. Missing numbers are ignored.
+Returns a ``Table`` that associates each distinct value of ``values`` with its number of occurrences. ``values`` is a ``List``, for example a text column, or an ``Array``. The missing numbers of an ``Array`` are ignored, whereas those of a ``List`` are counted.
 
 .. code:: phon
 
@@ -691,7 +691,7 @@ Variance and dispersion
    * - Field
      - Content
    * - ``ranef_names``, ``ranef_sd``
-     - Names and values of the standard deviations of the random effects, for example ``"sd(Intercept|Speaker)"``
+     - Names and values of the standard deviations of the random effects, for example ``"sd(Intercept|Speaker)"``, and of the residual in a Gaussian model
    * - ``rse``
      - Residual standard error of a Gaussian model
    * - ``theta``
@@ -786,7 +786,7 @@ Bayesian criteria
    * - ``log_marginal``, ``log_marginal_se``
      - Log marginal likelihood, from which the Bayes factors are calculated, and its Monte Carlo error (0 if there was no sampling)
    * - ``pareto_k``, ``pareto_k_threshold``
-     - Reliability of LOO-IC for each observation: it is doubtful if some values exceed the threshold. These fields only exist for Gaussian, binomial and Poisson models without random effects or smooth terms.
+     - Reliability of LOO-IC for each observation: it is doubtful if some values exceed the threshold. These fields only exist if LOO-IC was calculated from draws: Gaussian, binomial and Poisson models without random effects or smooth terms, and some GAMs.
    * - ``loo_flagged``
      - For the other models: 1 for the observations whose contribution to LOO-IC is doubtful
    * - ``p_waic_i``

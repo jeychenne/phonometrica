@@ -218,12 +218,12 @@ void validate_filter(const FilterSpec &spec, double sample_rate)
 	const double high = is_band(spec.type) ? spec.f2 : spec.f1;
 	if (low - tw / 2 < 0)
 	{
-		throw error("[Argument error] The transition band of the " + name + " filter (" + hz(tw) + " wide, centred on " +
+		throw error("[Argument error] The transition band of the " + name + " filter (" + hz(tw) + " wide, centered on " +
 		            hz(low) + ") extends below 0 Hz: use a narrower transition band");
 	}
 	if (high + tw / 2 > nyquist)
 	{
-		throw error("[Argument error] The transition band of the " + name + " filter (" + hz(tw) + " wide, centred on " +
+		throw error("[Argument error] The transition band of the " + name + " filter (" + hz(tw) + " wide, centered on " +
 		            hz(high) + ") extends beyond the Nyquist frequency (" + hz(nyquist) +
 		            "): use a narrower transition band");
 	}

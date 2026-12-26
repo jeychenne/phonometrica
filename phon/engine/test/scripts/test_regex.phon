@@ -146,4 +146,19 @@ assert(split("abc", Regex('x*')) == ["abc"], "split: empty matches do not split"
 assert(split("é1è22à", Regex('\d+')) == ["é", "è", "à"], "split: UTF-8")
 assert(split(",a,", Regex(',')) == ["", "a", ""], "split: leading and trailing separators")
 
+# Unicode: letters with diacritics and phonetic symbols are word characters; \d is limited to 0-9.
+assert(match(Regex('^\w+$'), "élèveʃː") != null, "\\w matches the letters of all alphabets")
+assert(split("né à Aix", Regex('\W+')) == ["né", "à", "Aix"], "\\W separates words with accents")
+assert(match(Regex('\bé'), "l'été") != null and match(Regex('t\b'), "été") == null, "\\b with accents")
+assert(match(Regex('^\d$'), "٣") == null and match(Regex('^\d$'), "3") != null, "\\d is 0-9")
+assert(match(Regex("É", "caseless"), "été") != null, "case is ignored for all letters")
+assert(match(Regex("a.b", "caseless | dotall"), "A\nB") != null, "spaces around |")
+var flag_error = ""
+try
+    Regex("a", "i")
+catch e
+    flag_error = e.message
+end
+assert(contains(flag_error, "unknown flag \"i\"") and contains(flag_error, "caseless"), "an unknown flag is an error")
+
 print("regex tests passed")

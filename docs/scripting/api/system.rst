@@ -64,7 +64,7 @@ Combines a folder and a name with the separator of the system.
 
 .. function:: get_full_path(path as String)
 
-Converts a relative path into an absolute path.
+Converts a relative path into an absolute path. The file or folder must exist.
 
 ------------
 
@@ -107,9 +107,10 @@ Renames or moves a file.
 
 .. function:: remove_file(path as String)
               remove_directory(path as String [, options as Table])
-              remove_path(path as String)
+              remove_path(path as String [, options as Table])
 
-Delete a file, a folder, or either of them. A folder must be empty, unless the option ``recursive = true`` is given.
+Delete a file, a folder, or either of them. A folder must be empty, unless the option ``recursive = true`` is given: the folder is then deleted with all its contents. A symbolic link is deleted
+without the file or the folder it leads to, and ``remove_directory`` refuses it.
 
 .. warning::
 
@@ -267,8 +268,8 @@ The functions of ``phon.project`` modify the current project, like the commands 
      - Removes a file or a folder from the project, without deleting it from the disk
    * - ``import_metadata(path [, separator])``
      - :ref:`Imports the properties <import-metadata>` from a text file
-   * - ``export_metadata(path)``
-     - Exports the properties to a text file
+   * - ``export_metadata(path [, separator])``
+     - Exports the properties to a text file (separated by tabs by default)
    * - ``relink(old_folder, new_folder)``, ``relink(folder)``
      - Finds :ref:`missing files <missing-files>` after the corpus was moved, and returns their number
    * - ``has_path()``, ``is_empty()``
@@ -306,3 +307,24 @@ that are run :ref:`from a terminal <command-line>` never modify the saved settin
 .. function:: reset_settings(category as String)
 
 Restores the default values of a category: ``"formants"``, ``"pitch_tracking"``, ``"intensity"``, ``"spectrogram"``, ``"waveform"``, ``"sound_plots"``, ``"concordance"``, ``"query"``, ``"statistics"``, ``"display"``, ``"appearance"``, ``"font"`` or ``"recording"``.
+
+
+Application
+-----------
+
+The table ``phon`` contains a few functions that concern the application itself. They are not available if a script is executed from the command line.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 40 60
+
+   * - Function
+     - Result
+   * - ``phon.get_version()``
+     - Version of Phonometrica, as a text
+   * - ``phon.get_date()``
+     - Date of this version
+   * - ``phon.get_supported_sound_formats()``
+     - List of the names of the sound formats that can be opened
+   * - ``phon.close_current_view()``
+     - None: closes the current tab without saving it

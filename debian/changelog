@@ -1,3 +1,15 @@
+phonometrica (1.0.1) unstable; urgency=medium
+
+  * pitch can be converted to semitones with a reference per group or per
+    speaker
+  * queries match the whole name of a layer, and all of them use the
+    context set in the preferences
+  * more changes in tables can be undone
+  * fixes in regular expressions, ERB conversions and script functions
+  * revised manual
+
+ -- Julien Eychenne <julien.eychenne@usherbrooke.ca>  Sat, 26 Dec 2026 12:00:00 +0000
+
 phonometrica (1.0.0) unstable; urgency=medium
 
   * new interface, with dark and light themes, a redesigned main window,

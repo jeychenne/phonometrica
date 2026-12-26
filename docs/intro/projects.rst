@@ -103,8 +103,8 @@ sufficient. Use a regular expression that starts with ``^`` and ends with ``$`` 
 
 With this table, the first file has the properties *Speaker* = *s01* and *Task* = *reading*.
 
-Conversely, ``File > Export > Export project metadata to CSV file...`` writes the properties of all the files to a table, with tabs
-as separators.
+Conversely, ``File > Export > Export project metadata to CSV file...`` writes the properties of all the files to a table, with the
+separator that you choose. This table can be edited in a spreadsheet, then imported again.
 
 .. _missing-files:
 

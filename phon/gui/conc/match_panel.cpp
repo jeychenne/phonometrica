@@ -227,7 +227,7 @@ void MatchPanel::refresh()
 	m_target->setText(target.isEmpty() ? tr("(empty)") : target);
 	static_cast<ElidingLabel *>(m_file)->setFullText(match.file);
 	m_file->setToolTip(match.file_path);
-	m_where->setText(tr("%1–%2 s\nlayer %3").arg(seconds(match.start), seconds(match.end)).arg(match.layer));
+	m_where->setText(tr("%1–%2 s\nlayer %3").arg(seconds(match.start), seconds(match.end)).arg(match.layer + 1));
 
 	// The context: "… left [target] right …", the target in the emphasis colour (as in the concordance table).
 	if (match.left_context.isEmpty() && match.right_context.isEmpty())

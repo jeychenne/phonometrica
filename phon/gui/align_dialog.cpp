@@ -293,7 +293,7 @@ AlignDialog::AlignDialog(QWidget *parent, Handle<Annotation> annot, intptr_t lay
 		if (!installed.isEmpty()) model_path = QDir::toNativeSeparators(installed);
 	}
 	m_model_edit = new QLineEdit(model_path, this);
-	m_model_edit->setPlaceholderText(tr("wav2vec2 phone recogniser in GGUF format"));
+	m_model_edit->setPlaceholderText(tr("wav2vec2 phone recognizer in GGUF format"));
 	auto *model_button = new QPushButton(tr("Browse..."), this);
 	QPushButton *download_button = nullptr;
 	if (ForcedAligner::available())

@@ -1,6 +1,6 @@
 # Mean duration of each vowel, in milliseconds
 
-var conc = get_concordances()[1]
+var conc = get_concordances()[2]
 var vowels = get_column(conc, "Vowel")
 var durations = get_column(conc, "Duration (ms)")
 

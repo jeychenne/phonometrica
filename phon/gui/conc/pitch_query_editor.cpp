@@ -225,7 +225,7 @@ QWidget *PitchQueryEditor::createPitchSettingsPanel()
 	praat_row_b->addStretch();
 	outer->addLayout(praat_row_b);
 
-	// Initially hide Praat fields
+	// The parameters of the Praat method are only displayed when it is selected.
 	auto setPraatVisible = [this](bool v) {
 		for (auto *w : {(QWidget*)m_silence_label, (QWidget*)m_silence_edit,
 		               (QWidget*)m_octave_cost_label, (QWidget*)m_octave_cost_edit,
@@ -234,7 +234,7 @@ QWidget *PitchQueryEditor::createPitchSettingsPanel()
 		               (QWidget*)m_gaussian_check})
 			w->setVisible(v);
 	};
-	setPraatVisible(false);
+	setPraatVisible(m_algorithm_combo->currentIndex() == 4);
 
 	connect(m_algorithm_combo, QOverload<int>::of(&QComboBox::currentIndexChanged),
 	        this, [this, setPraatVisible](int index) {
@@ -321,6 +321,8 @@ QWidget *PitchQueryEditor::createPitchSettingsPanel()
 	m_semitones_check = new QCheckBox(tr("Add semitones (ref:"));
 	m_semitone_ref_edit = new QLineEdit(QString::number(defaults->semitone_reference()));
 	m_semitone_ref_edit->setFixedWidth(50);
+	m_semitone_ref_edit->setToolTip(tr("The frequency of 0 semitones, the same for all the speakers. To use one per sex, or the median of each\n"
+	                                   "speaker, choose Transform > Convert to semitones... in the concordance."));
 	m_semitone_ref_edit->setEnabled(false);
 	m_erb_check = new QCheckBox(tr("Add ERB"));
 	m_time_check = new QCheckBox(tr("Add measurement time"));
@@ -649,7 +651,6 @@ QWidget *PitchQueryEditor::createContextPanel()
 	m_ctx_event = new QRadioButton(tr("Within event"));
 	m_ctx_event->setToolTip(tr("Text to the left and right of the match inside the matched event only"));
 	m_ctx_kwic = new QRadioButton(tr("Number of characters"));
-	m_ctx_kwic->setChecked(true);
 	m_ctx_length = new QSpinBox;
 	m_ctx_length->setRange(1, 1000);
 	m_ctx_length->setValue(Settings::get_int("concordance", "context_length"));
@@ -671,6 +672,7 @@ QWidget *PitchQueryEditor::createContextPanel()
 	connect(m_ctx_event, &QRadioButton::toggled, this, [this](bool on) {
 		if (on) { m_ctx_length->setEnabled(false); }
 	});
+	query_kit::selectDefaultContext(m_ctx_none, m_ctx_labels, m_ctx_event, m_ctx_kwic);
 	return group;
 }
 

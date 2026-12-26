@@ -1,6 +1,19 @@
 Release notes
 -------------
 
+1.0.1 (26/12/2026)
+~~~~~~~~~~~~~~~~~~
+
+- **Pitch in semitones.** Pitch can be converted to semitones with a different reference for each group (e.g. women and men), or relative to the median of each speaker. See :ref:`semitones`.
+
+- **Queries.** The name of a layer must now match entirely: a query on *word* no longer searches the layer *keyword*. All types of queries use the default context set in the preferences.
+
+- **Tables.** Changes to a cell and columns added by a coding protocol can be undone.
+
+- **Scripting.** In regular expressions, accented letters and IPA symbols are now recognized as letters. ``remove_path()`` no longer deletes a folder that is not empty, unless you ask for it with ``recursive = true``. The conversion from ERB to hertz has been corrected.
+
+- **Manual.** The manual has been revised, with new pictures.
+
 1.0.0 (25/12/2026)
 ~~~~~~~~~~~~~~~~~~
 

@@ -44,6 +44,9 @@ public:
 
 	bool setData(const QModelIndex &index, const QVariant &value, int role = Qt::EditRole) override;
 
+	// Write a cell without emitting cellEdited: used by undo and redo.
+	bool applyCellEdit(int row, int col, const QString &text);
+
 	QVariant headerData(int section, Qt::Orientation orientation, int role = Qt::DisplayRole) const override;
 
 	bool setHeaderData(int section, Qt::Orientation orientation, const QVariant &value, int role = Qt::EditRole) override;
@@ -72,6 +75,11 @@ public:
 	void refreshAll();
 
 	Handle<Dataset> dataset() const { return m_ds; }
+
+signals:
+
+	// The user changed a cell: the view records the change, so that it can be undone.
+	void cellEdited(int row, int col, QString old_text, QString new_text);
 
 private:
 

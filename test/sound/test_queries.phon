@@ -468,5 +468,34 @@ assert(contains(m, "applies only with \"overrides\""), "T25: show_params alone, 
 m = error_of({"measure": "intensity", "text": "a", "overrides": {}})
 assert(contains(m, "unknown key \"overrides\""), "T25: not for intensity, got: " & m)
 
+# T26: a layer pattern describes the whole name of the layer.
+assert(run(Query({"layer": "word", "op": "matches", "text": ".", "files": [a1]})).nrow == 0, "T26: a part of the name is not enough")
+assert(run(Query({"layer": "words", "op": "matches", "text": ".", "files": [a1]})).nrow > 0, "T26: the whole name")
+assert(run(Query({"layer": "w.*|phones", "op": "matches", "text": ".", "files": [a1]})).nrow > 0, "T26: a pattern")
+assert(run(Query({"layer": "word|words", "op": "matches", "text": ".", "files": [a1]})).nrow > 0, "T26: the longest alternative is found")
+
+# T27: an option can be named like a word of the language.
+var harvest = run(Query({"measure": "pitch", "layer": 2, "op": "equals", "text": "a", "files": [b1]}))
+assert(harvest.nrow > 0, "T27: pitch query")
+assert(get_pitch(a2.sound, 1, 0.7, method = "harvest") > 0, "T27: method = ... in a call")
+
+# T28: the metadata are read back as they were exported, with any separator; the suffixes of old files are ignored.
+phon.project.add_file(a1.path)      # T20 removed it
+var f28 = get_annotation(a1.path)
+add_property(f28, "Age", 42)
+add_property(f28, "Native", true)
+var meta28 = join_path(dir, "meta28.csv")
+phon.project.export_metadata(meta28, ";")
+var header28 = split(read_file(meta28), "\n")[1]
+assert(contains(header28, ";Age") and contains(header28, ";Native") and not contains(header28, ".num"), "T28: header, got " & header28)
+add_property(f28, "Age", 7)
+phon.project.import_metadata(meta28, ";")
+assert(get_property(f28, "Age") == 42 and get_property(f28, "Native") == true, "T28: values restored")
+var fm28 = File(meta28, "w")
+write(fm28, "File;Age.num\nf.phon-annot;43\n")
+close(fm28)
+phon.project.import_metadata(meta28, ";")
+assert(get_property(f28, "Age") == 43, "T28: a file of an older version, got " & get_property(f28, "Age"))
+
 remove_directory(dir, recursive = true)
 print("queries: all tests passed")

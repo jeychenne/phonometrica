@@ -769,7 +769,7 @@ void InspectorPanel::measure()
 	// Say what was measured when it is not exactly the selection.
 	QString note;
 	if (!m.point && (t2 - t1) < 0.03)
-		note = tr("Means over 30 ms around the centre of the selection.");
+		note = tr("Means over 30 ms around the center of the selection.");
 	if (m.channel == 0)
 		note += (note.isEmpty() ? QString() : QStringLiteral(" ")) + tr("Average of all channels.");
 	else if (m_sound_view->visibleChannels().size() > 1)

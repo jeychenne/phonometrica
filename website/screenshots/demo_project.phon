@@ -48,6 +48,17 @@ var m1 = fit("F1 ~ Vowel + (1|Speaker)", conc)
 var m2 = fit("F1 ~ Vowel * Sex + (1|Speaker)", conc)
 create_analysis(conc, [m1, m2], base & "/Vowel height.phon-analysis")
 
+# The pitch of the long vowels, to convert it to semitones
+var pitch = run(Query({
+	"label": "Vowel pitch",
+	"measure": "pitch",
+	"layer": 1,
+	"op": "matches",
+	"text": '^(aa|ee|ii|oo|uu)$',
+	"context": "none"
+}))
+save(pitch, base & "/Vowel pitch.phon-conc")
+
 # The long vowels of four speakers, measured at 5 points: a dataset of formant tracks, with a GAM.
 var tracks = run(Query({
 	"label": "Formant tracks",
@@ -103,4 +114,19 @@ var d1 = fit("Duration ~ Vowel + (1|Speaker)", dur)
 var d2 = fit("LogDuration ~ Vowel + (1|Speaker)", dur)
 create_analysis(dur, [d1, d2], base & "/Vowel duration.phon-analysis")
 phon.project.save(base & "/Seoul durations.phon-project")
+
+# For the page on scripting: a project of the PFC type. The annotations are empty; only their names matter, since the
+# script of the picture reads them.
+phon.project.close()
+for name in ["75cab1gg", "75cab1lg", "75cab1mg", "75cab1tg", "75ccb1gg", "75ccb1lg", "75ccb1mg", "75ccb1tg"] do
+	var path = base & "/" & name & ".TextGrid"
+	var file = File(path, "w")
+	write_line(file, "File type = \"ooTextFile\"\nObject class = \"TextGrid\"\n\nxmin = 0\nxmax = 60\ntiers? <exists>\nsize = 1\nitem []:")
+	write_line(file, "    item [1]:\n        class = \"IntervalTier\"\n        name = \"Transcription\"\n        xmin = 0\n        xmax = 60\n        intervals: size = 1")
+	write_line(file, "        intervals [1]:\n            xmin = 0\n            xmax = 60\n            text = \"\"")
+	close(file)
+	phon.project.add_file(path)
+end
+phon.project.add_file(base & "/add_metadata.phon")
+phon.project.save(base & "/PFC.phon-project")
 print("done")

@@ -19,7 +19,7 @@ Creating a note
 There are several ways to create a new note:
 
 - Choose ``File > New > New note`` from the menu bar.
-- Right-click on the **Notes** folder (or any subfolder within it) in the file manager and choose ``New note``.
+- Right-click the **Notes** folder in the file manager and choose ``New note``.
 
 A new, untitled note will open in the viewer. You can start typing immediately. When you save for the first time
 (``Ctrl+S`` on Windows/Linux, ``Cmd+S`` on macOS), Phonometrica will ask you to choose a file name and location.
@@ -34,7 +34,7 @@ Editing a note
 --------------
 
 The note is shown as a page: a column of text of a comfortable width, on the left of the view. The text uses the font
-and the colours of the interface, in the light and the dark theme alike. The toolbar formats the text:
+and the colors of the interface, in the light and the dark theme alike. The toolbar formats the text:
 
 **Paragraph style**
 
@@ -68,7 +68,7 @@ type next.
 links.
 
 When you paste text copied from another application (a web page, a word processor...), its structure is kept
-(headings, lists, bold, italic, links...), but not its font, its size and its colours: the pasted text looks like the
+(headings, lists, bold, italic, links...), but not its font, its size and its colors: the pasted text looks like the
 rest of the note. Underlining, superscripts, subscripts and small capitals are not kept either, because Markdown has
 no way to store them.
 
@@ -95,7 +95,7 @@ an asterisk (``*``) when the note has unsaved changes. When you close a modified
 whether you want to save or discard your changes.
 
 The first time you save a new note, Phonometrica asks for a file name; the note is saved as a Markdown file
-(``.md``). Fonts and colours are not stored in the file, so that a note always uses the font and the colours of the
+(``.md``). Fonts and colors are not stored in the file, so that a note always uses the font and the colors of the
 interface.
 
 

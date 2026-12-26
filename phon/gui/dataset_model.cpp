@@ -101,17 +101,30 @@ bool DatasetModel::setData(const QModelIndex &index, const QVariant &value, int 
 {
 	if (!index.isValid() || role != Qt::EditRole) return false;
 
-	intptr_t row = index.row();
-	intptr_t col = index.column();
+	auto shown = m_ds->get_cell(index.row(), index.column());
+	if (value.toString() == QString::fromUtf8(shown.data(), (int) shown.size())) return true;
+	// Numbers are kept in full, so that undoing the change gives back exactly the same value.
+	auto old_cell = m_ds->csv_cell(index.row(), index.column());
+	auto old_text = QString::fromUtf8(old_cell.data(), (int) old_cell.size());
+	if (!applyCellEdit(index.row(), index.column(), value.toString())) return false;
+
+	// The text that was stored, which may be written differently ("NA" is a missing number).
+	auto new_cell = m_ds->csv_cell(index.row(), index.column());
+	emit cellEdited(index.row(), index.column(), old_text, QString::fromUtf8(new_cell.data(), (int) new_cell.size()));
+	return true;
+}
+
+bool DatasetModel::applyCellEdit(int row, int col, const QString &value)
+{
+	if (row < 0 || row >= rowCount() || col < 0 || col >= columnCount()) return false;
 
 	try
 	{
-		auto text = String(value.toString().toUtf8().constData());
+		auto text = String(value.toUtf8().constData());
 		m_ds->set_cell(row, col, text);
 		m_ds->set_content_modified(true);
 		Document::file_modified();
-		emit dataChanged(this->index(index.row(), 0),
-		                 this->index(index.row(), columnCount() - 1));
+		emit dataChanged(this->index(row, 0), this->index(row, columnCount() - 1));
 		return true;
 	}
 	catch (...)

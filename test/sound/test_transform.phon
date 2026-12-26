@@ -68,4 +68,29 @@ end
 assert(msg7 != "", "T7: an existing column name is refused")
 assert(ds.ncol == 8, "T7: no column was added by the failed calls, got " & ds.ncol)
 
+# T8: frequency scales. The values were computed with the published formulas: Traunmüller (1990) for Bark, with its
+# corrections below 2 and above 20.1 Bark, Glasberg & Moore (1990) for ERB, O'Shaughnessy (1987) for mel. The functions and
+# the column formulas agree, and each conversion can be undone.
+var hz = [100, 150, 500, 1000, 8000]
+var expected = {"bark": [0.955738, 1.469536, 4.919187, 8.527432, 21.203047], "erb": [3.369575, 4.685085, 10.766542, 15.621450, 33.294541], "mel": [150.489102, 218.812698, 607.445920, 999.985537, 2840.023047], "st": [0, 7.019550, 27.863137, 39.863137, 75.863137]}
+var there = {"bark": hertz_to_bark, "erb": hertz_to_erb, "mel": hertz_to_mel, "st": hertz_to_semitones}
+var back = {"bark": bark_to_hertz, "erb": erb_to_hertz, "mel": mel_to_hertz, "st": semitones_to_hertz}
+var freq = create_dataset(["f"], [hz])
+for scale in ["bark", "erb", "mel", "st"] do
+	var forward = there[scale]
+	var inverse = back[scale]
+	transform(freq, scale & "(x)", "f", scale)
+	var column = get_column(freq, scale)
+	for i = 1 to len(hz) do
+		var value = forward(hz[i])
+		assert(abs(value - expected[scale][i]) < 1e-5, "T8: {scale} of {hz[i]} Hz, got {value}")
+		assert(abs(column[i] - value) < 1e-12, "T8: the formula {scale}(x) agrees with the function at {hz[i]} Hz")
+		assert(abs(inverse(value) - hz[i]) < 1e-6, "T8: {scale} back to {hz[i]} Hz, got {inverse(value)}")
+	end
+	assert(is_nan(forward(-10)), "T8: a negative frequency has no value in " & scale)
+end
+assert(is_nan(hertz_to_semitones(0)) and is_nan(hertz_to_semitones(100, 0)), "T8: no semitones for zero")
+assert(abs(hertz_to_semitones(300, 150) - 12) < 1e-12 and abs(semitones_to_hertz(12, 150) - 300) < 1e-9, "T8: semitones with another reference")
+assert(abs(hertz_to_semitones(@[100, 200], 100)[2] - 12) < 1e-12, "T8: semitones of an array")
+
 print("transform: all tests passed")

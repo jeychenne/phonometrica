@@ -10,7 +10,7 @@ bayesian/
 ├── gen_reference_<name>.R / .py         ← generators of the references
 ├── reference_<name>.json                ← committed references
 ├── test_<name>.phon                     ← phon-side checks
-├── inla/                                ← references from R-INLA
+├── inla/                                ← models from a book on R-INLA
 └── run_all.phon                         ← the whole suite
 ```
 
@@ -22,8 +22,9 @@ bayesian/
   real data (`test_real_schwa`, `test_negbin_owls`), models with many
   hyperparameters (`test_highdim`), conditional posteriors
   (`test_mixed_conditional`) and the predictive check (`test_ppc`).
-- **R-INLA**, in `inla/`, for the models that both programs approximate
-  in the same way.
+- **R-INLA**, in `inla/`, an approximation of the same class, on 15 models
+  from a book; three of them are compared with exact posteriors or Stan
+  instead, where R-INLA is less accurate than the engine (`inla/README.md`).
 - **Exact calculations** (closed forms, quadrature or grid integration)
   where they exist: `test_fixed_posterior`, `test_mixed_posterior`,
   `test_integration_rule`, `test_few_levels`, `test_log_marginal`, `test_loo_sparse`,
@@ -90,8 +91,9 @@ effect in two models of `test_real_schwa` and in one model of
 the gap cannot grow unnoticed. No model is widened as a whole.
 
 `test_gam` also checks every coefficient and hyperparameter with its own
-rule (`gam_tolerance()`). The tests of `inla/` keep a wider rule
-(`wide_inla_tolerance()`), since R-INLA is itself an approximation. The other
+rule (`gam_tolerance()`). The tests of `inla/` follow the rule above, with
+the error of their own references in place of the Monte Carlo error
+(`inla_tolerance()`, `exact_tolerance()`). The other
 tests state their tolerances where they apply them.
 
 ## Regenerating the references

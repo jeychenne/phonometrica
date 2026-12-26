@@ -10,7 +10,9 @@ all the forms of a verb. The model was trained on spontaneous speech, so it can 
    menu.
 2. Select the **layer to tag**, which must contain an orthographic transcription.
 3. The first time, click **Download...** next to **Model**, select **French tagger** and click **Download** (225 MB). See :ref:`install-resources` for the other methods.
-4. Choose the information that you need, and click **Tag**.
+4. Choose the information that you need, and click **Tag**. The morphological features are not ticked by default.
+
+If you process several annotations, those that are not open are only saved if you tick **Save the annotations that are not open**; otherwise, remember to save the project.
 
 .. screenshot:: tag
    :alt: The annotations, the layer to tag, the model and the layers to create

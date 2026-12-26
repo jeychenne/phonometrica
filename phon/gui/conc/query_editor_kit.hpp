@@ -29,6 +29,7 @@
 #include <QString>
 #include <QWidget>
 
+class QRadioButton;
 class QDialog;
 class QHBoxLayout;
 class QLabel;
@@ -123,6 +124,9 @@ void loadFilters(const Query &query, QComboBox *desc_op, QLineEdit *desc_edit, c
 
 // A label for a field of a section, in the secondary text colour.
 QLabel *fieldLabel(const QString &text, QWidget *parent = nullptr);
+
+// Check the kind of context chosen in the preferences.
+void selectDefaultContext(QRadioButton *none, QRadioButton *labels, QRadioButton *event, QRadioButton *kwic);
 
 // The default measurement points ("25 50 75") and step in milliseconds ("5"), as the query classes define them.
 QString defaultPointsText();

@@ -1345,7 +1345,7 @@ std::string make_program(const Plan &plan, const Spec &s, const std::string &id,
 	if (s.multi())
 	{
 		out += "//\n";
-		out += "// Each random term k is written in non-centred form: the effects of its J_k levels are\n";
+		out += "// Each random term k is written in non-centered form: the effects of its J_k levels are\n";
 		out += "// built from standard normal z_k. They enter the linear predictor through idx_k, the level\n";
 		out += "// of each observation, multiplied by the design columns Z_k of the term. The SDs are\n";
 		out += "// absolute, not relative to the residual SD, as in Phonometrica's fit.\n";
@@ -1382,7 +1382,7 @@ std::string make_program(const Plan &plan, const Spec &s, const std::string &id,
 	else if (s.mixed())
 	{
 		out += "//\n";
-		out += "// Each random term k is written in non-centred form: the effects of its J_k levels are\n";
+		out += "// Each random term k is written in non-centered form: the effects of its J_k levels are\n";
 		out += "// sd_k[1] * z_k with z_k ~ std_normal(), that is normal with mean 0 and SD sd_k[1]. They\n";
 		out += "// enter the linear predictor through idx_k, the level of each observation, multiplied by\n";
 		out += "// the design column Z_k of the term when it is not all ones. The SDs are absolute, not\n";
@@ -1815,7 +1815,7 @@ std::string make_priors_txt(const Plan &plan, const Spec &s, const std::string &
 	{
 		out += "# LKJ(eta) is a prior of a correlation matrix R, with a density proportional to\n";
 		out += "# |R|^(eta - 1): eta = 1, Phonometrica's default, is uniform over correlation matrices, and\n";
-		out += "# eta > 1 favours small correlations.\n";
+		out += "# eta > 1 favors small correlations.\n";
 	}
 	if (s.gam())
 	{

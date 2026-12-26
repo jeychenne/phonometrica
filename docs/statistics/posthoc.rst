@@ -19,9 +19,9 @@ The comparison is specified at the top of the tab:
 - **within**: a second factor. The levels of the first factor are compared separately for each level of this factor (e.g. the
   vowels within each sex). If you choose *(None)*, the results are averaged over the other factors.
 - **slopes of**: a numeric variable. If you choose one, the slopes of this variable are compared instead of the means.
-- **Adjustment**: the correction for multiple comparisons. *Holm* (the default) and *Bonferroni* both control the probability of
-  at least one false positive, but Holm's method is more powerful. If there is a **within** factor, the correction is applied
-  separately for each of its levels.
+- **Adjustment**: the correction for multiple comparisons. *Holm* (the default; Holm, 1979) and *Bonferroni* both control the probability of
+  at least one false positive, but Holm's method is more powerful. *None* leaves the *p*-values as they are. If there is a **within** factor, the correction is applied
+  separately for each of its levels. There is no correction for a Bayesian model.
 - **Level**: the confidence level of the intervals (0.95 by default).
 
 If the fit raised a warning that affects the standard errors, it is repeated above the results.
@@ -60,7 +60,8 @@ that the interval displayed in the plot is not adjusted for multiple comparisons
 
 In a model with a logit or log link, the differences are expressed on the scale of the link, i.e. as differences in log-odds or
 in log counts. The tests are the same as for the :ref:`fixed effects <stat-tests-of-the-fixed-effects>`: a *t* test for Gaussian
-models, with Satterthwaite's degrees of freedom for mixed models, and a *z* test for the other families.
+models, with Satterthwaite's degrees of freedom for mixed models, and a *z* test for the other families. For a Bayesian model, the table contains credible intervals and
+the probability of direction (pd) instead (see :ref:`stat-summary-of-a-bayesian-model`).
 
 .. _stat-emtrends-mode:
 

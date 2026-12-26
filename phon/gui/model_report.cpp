@@ -1276,11 +1276,11 @@ std::vector<ReportBlockPtr> buildComparisonReport(const std::vector<const stats:
 	// ── Verdict ──
 	if (d2 < 2)
 		blocks.push_back(std::make_unique<BannerBlock>(ReportTone::Neutral, tr("No clear winner between %1 and %2").arg(labels[best], labels[second]),
-		        tr("Their AIC values differ by less than 2 (ΔAIC = %1), so the data do not clearly favour either. "
+		        tr("Their AIC values differ by less than 2 (ΔAIC = %1), so the data do not clearly favor either. "
 		           "Prefer the simpler one unless the extra terms matter for your question.").arg(num(d2, 1))));
 	else if (best_bic != best)
 		blocks.push_back(std::make_unique<BannerBlock>(ReportTone::Neutral, tr("AIC prefers %1, BIC prefers %2").arg(labels[best], labels[best_bic]),
-		        tr("AIC tends to favour richer models and BIC simpler ones, especially with many observations. "
+		        tr("AIC tends to favor richer models and BIC simpler ones, especially with many observations. "
 		           "%1 carries %2 of the Akaike weight.").arg(labels[best], pct(weight[best]))));
 	else
 		blocks.push_back(std::make_unique<BannerBlock>(ReportTone::Good, tr("%1 is the preferred model").arg(labels[best]),
@@ -1414,7 +1414,7 @@ std::vector<ReportBlockPtr> buildBayesianComparisonReport(const std::vector<cons
 		                .arg(ic_name, labels[second], diff)));
 	else
 		blocks.push_back(std::make_unique<BannerBlock>(ReportTone::Neutral, tr("No clear winner between %1 and %2").arg(labels[best], labels[second]),
-		        tr("The difference in %1 is within two standard errors (%2), so the data do not clearly favour either.")
+		        tr("The difference in %1 is within two standard errors (%2), so the data do not clearly favor either.")
 		                .arg(ic_name, diff)));
 
 	blocks.push_back(modelCards(by_size, models, labels, best, npar));
