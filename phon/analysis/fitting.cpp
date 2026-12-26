@@ -2381,15 +2381,20 @@ static Model fit_impl(const DataTable &data, const Formula &formula_in, const St
 			bool st = false;
 			if (ar_start_col >= 0)
 			{
-				String cell = data.get_cell(rows[i], ar_start_col).to_lower();
-				bool ok = false;
-				double v = cell.to_float(&ok);
-				if (ok) st = (v != 0);
-				else if (cell == "true" || cell == "t" || cell == "yes") st = true;
-				else if (cell == "false" || cell == "f" || cell == "no") st = false;
-				else {
-					throw error("AR(1) start column '%' must be logical (TRUE/FALSE or 1/0); "
-					            "found '%' at row %", ar->start, data.get_cell(rows[i], ar_start_col), rows[i] + 1);
+				// The mark of a series whose first rows are incomplete is on a row that is left out: the first complete row
+				// that follows starts the series (audit N7). In mgcv, the mark is lost, which joins two series.
+				for (intptr_t r = rows[i - 1] + 1; r <= rows[i] && !st; r++)
+				{
+					String cell = data.get_cell(r, ar_start_col).to_lower();
+					bool ok = false;
+					double v = cell.to_float(&ok);
+					if (ok) st = (v != 0);
+					else if (cell == "true" || cell == "t" || cell == "yes") st = true;
+					else if (cell == "false" || cell == "f" || cell == "no") st = false;
+					else if (r == rows[i]) {
+						throw error("AR(1) start column '%' must be logical (TRUE/FALSE or 1/0); "
+						            "found '%' at row %", ar->start, data.get_cell(r, ar_start_col), r + 1);
+					}
 				}
 			}
 			else if (ar_series_col >= 0)

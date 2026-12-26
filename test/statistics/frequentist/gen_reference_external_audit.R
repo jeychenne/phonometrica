@@ -86,4 +86,18 @@ terms_of <- function(m) {
 out$emmeans <- as.character(packageVersion("emmeans"))
 out$joint <- list(lm = terms_of(lm(y ~ a * z, data = d)), lmer = terms_of(lmer(y ~ a * z + (1 | g), data = d)))
 
+# ── N7 ────────────────────────────────────────────────────────────────
+# Series whose first measurement is missing in one out of two. bam() drops the
+# marks of these rows (AR.start) with them: the reference is the fit in which
+# the first complete row of each series is marked.
+set.seed(41)
+ar <- do.call(rbind, lapply(1:40, function(s) data.frame(id = sprintf("s%02d", s), t = 1:12, start = c(1, rep(0, 11)),
+    y = round(rnorm(1, 0, 3) + sin(1:12 / 3) + as.numeric(arima.sim(list(ar = 0.7), 12, sd = 0.5)), 4))))
+ar$y[ar$t == 1 & as.integer(sub("s", "", ar$id)) %% 2 == 0] <- NA
+write_tsv(ar, "ar_missing_starts.tsv")
+ar <- ar[!is.na(ar$y), ]
+ar$first <- c(TRUE, ar$id[-1] != ar$id[-nrow(ar)])
+m <- bam(y ~ s(t, bs = "cr", k = 6), data = ar, rho = 0.6, AR.start = ar$first, method = "REML")
+out$ar <- list(loglik = as.numeric(logLik(m)), sigma2 = m$sig2, edf = sum(m$edf), se_intercept = sqrt(vcov(m)[1, 1]))
+
 write_json(out, file.path(self_dir, "reference_external_audit.json"), auto_unbox = TRUE, digits = NA, pretty = TRUE)

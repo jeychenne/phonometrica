@@ -218,3 +218,20 @@ for family in ["gaussian", "student"] do
 end
 
 end_section()
+
+# ── N7: AR(1) series whose first row is incomplete ────────────────────
+# The mark of a series was lost with its first row, if a value was missing in
+# it, and the series continued the previous one. The reference is bam() with
+# the first complete row of each series marked. Tolerance of the log-likelihood
+# and of the SE: the two programs stop the search of the smoothing parameter at
+# slightly different points.
+start_section("EXTERNAL AUDIT N7: MARKS OF INCOMPLETE ROWS")
+
+var ar = load(resolve_data_path("external_audit/ar_missing_starts.tsv"))
+var by_mark = fit("y ~ s(t, bs=cr, k=6)", ar, "gaussian", {"rho": 0.6, "ar_start": "start", "fit_method": "REML"})
+var by_series = fit("y ~ s(t, bs=cr, k=6)", ar, "gaussian", {"rho": 0.6, "series": "id", "fit_method": "REML"})
+check("log-likelihood", by_mark.loglik, REF["ar"]["loglik"], 0.0, 0.001)
+check("SE of the intercept", by_mark.se[1], REF["ar"]["se_intercept"], 0.0, 0.0001)
+check("same log-likelihood as with the series column", by_mark.loglik, by_series.loglik, 0.0, 0.000000001)
+
+end_section()
