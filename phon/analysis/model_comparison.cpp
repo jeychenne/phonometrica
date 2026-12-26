@@ -1411,12 +1411,9 @@ BayesianCompareResult bayesian_compare(const std::vector<const Model *> &models,
 				continue;
 			}
 
-			// Conservative SE ignoring the correlation, without pointwise values.
-			auto separate_se = [](double se_a, double se_b) {
-				if (std::isnan(se_a)) se_a = 0;
-				if (std::isnan(se_b)) se_b = 0;
-				return std::sqrt(se_a * se_a + se_b * se_b);
-			};
+			// Conservative SE ignoring the correlation, without pointwise values
+			// (NaN when an SE is not known).
+			auto separate_se = [](double se_a, double se_b) { return std::sqrt(se_a * se_a + se_b * se_b); };
 
 			// ── ΔWAIC ──────────────────────────────────────────
 			if (!std::isnan(ma.waic) && !std::isnan(mb.waic))
@@ -1443,7 +1440,8 @@ BayesianCompareResult bayesian_compare(const std::vector<const Model *> &models,
 				if (same_flat_priors(ma, mb))
 				{
 					pair.log_bf = ma.log_marginal - mb.log_marginal;
-					pair.se_log_bf = separate_se(ma.log_marginal_se, mb.log_marginal_se);
+					auto known = [](double se) { return std::isnan(se) ? 0.0 : se; };
+					pair.se_log_bf = separate_se(known(ma.log_marginal_se), known(mb.log_marginal_se));
 					result.has_bayes_factors = true;
 					if (bayes_factor_error_matters(pair.log_bf, pair.se_log_bf))
 						uncertain_bf.push_back(std::to_string(lbl[i]) + " vs " + std::to_string(lbl[j])
@@ -1551,12 +1549,14 @@ String format_loo_diagnostics(const Model &m, const String &prefix)
 	else if (d.n > 0)
 		out += head + fmt("Pareto k: %ld of %ld observations above %.2f (largest %.2f): LOO-IC may be unreliable, and so may "
 		                  "WAIC. Look at these observations.\n", (long) d.k_above, (long) d.n, d.k_threshold, d.k_max);
+	else if (d.n_flagged_of > 0 && !std::isfinite(m.loo_ic))
+		out += head + fmt("LOO-IC without draws: it could not be computed\n");
 	else if (d.n_flagged_of > 0 && d.flagged == 0)
 		out += head + fmt("LOO-IC without draws: no observation flagged (good)\n");
 	else if (d.n_flagged_of > 0)
 		out += head + fmt("LOO-IC without draws: %ld of %ld observations flagged: LOO-IC may be unreliable for them. Look at "
 		                  "these observations.\n", (long) d.flagged, (long) d.n_flagged_of);
-	const bool loo_good = (d.n > 0 && d.k_above == 0) || (d.n_flagged_of > 0 && d.flagged == 0);
+	const bool loo_good = std::isfinite(m.loo_ic) && ((d.n > 0 && d.k_above == 0) || (d.n_flagged_of > 0 && d.flagged == 0));
 	if (d.p_waic_above > 0)
 		out += head + fmt("p_WAIC: %ld of %ld observations above 0.4: WAIC may be unreliable%s.\n", (long) d.p_waic_above,
 		                  (long) m.p_waic_i.size(), loo_good ? "; prefer LOO-IC" : "");

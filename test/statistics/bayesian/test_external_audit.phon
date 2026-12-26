@@ -82,3 +82,27 @@ check("WAIC", beta.waic, REF["beta"]["waic"], 0.0, 0.01)
 check("LOO-IC", beta.loo_ic, REF["beta"]["loo"], 0.0, 0.01)
 
 end_section()
+
+# ── 08: rows of zeros in the design ───────────────────────────────────
+# The linear predictor of these rows is 0 whatever the coefficients: they
+# made WAIC and LOO-IC NaN. The tolerance is that of the approximation of the
+# posterior of theta and of the SD of the slopes, far below the difference of
+# 4 that the report takes as clear.
+start_section("EXTERNAL AUDIT 08: ROWS OF ZEROS IN THE DESIGN")
+
+var zeros = load(resolve_data_path("external_audit/zero_rows.tsv"))
+function check_criteria(tag as String, m)
+    check(tag & ": posterior mean", m.posterior_mean[1], REF[tag]["mean"], 0.0, 0.001)
+    check(tag & ": log marginal likelihood", m.log_marginal, REF[tag]["log_marginal"], 0.0, 0.01)
+    check(tag & ": WAIC", m.waic, REF[tag]["waic"], 0.0, 0.1)
+    check(tag & ": LOO-IC", m.loo_ic, REF[tag]["loo"], 0.0, 0.1)
+end
+var nb = fit("nb ~ 0 + x", zeros, "negbin", priors("x"))
+check_criteria("negbin", nb)
+var slopes = fit("pois ~ 0 + x + (0 + x | g)", zeros, "poisson", priors("x"))
+check_criteria("poisson_slope", slopes)
+# The likelihood of a count whose mean is exactly 1 has no posterior variance.
+check("poisson_slope: p_WAIC of a row of zeros", slopes.p_waic_i[1], 0.0, 0.0, 0.0000000001)
+expect_true("the text calls the criteria reliable", contains(comparison_text(nb, nb), "no observation flagged (good)"))
+
+end_section()

@@ -397,7 +397,8 @@ ReportBlockPtr reliabilityCard(const std::vector<const stats::Model *> &models, 
 			with_flags = true;
 			// Without draws (mixed models): flagged observations in place of k.
 			QStringList value;
-			value << (d.flagged > 0 ? tr("%1 of %2 observations flagged").arg(d.flagged).arg(d.n_flagged_of)
+			value << (!std::isfinite(models[i]->loo_ic) ? tr("LOO-IC could not be computed")
+			          : d.flagged > 0 ? tr("%1 of %2 observations flagged").arg(d.flagged).arg(d.n_flagged_of)
 			                        : tr("reliable (no observation flagged)"));
 			if (d.p_waic_above > 0)
 				value << tr("%1 with p_WAIC > 0.4").arg(d.p_waic_above);
@@ -1381,15 +1382,16 @@ std::vector<ReportBlockPtr> buildBayesianComparisonReport(const std::vector<cons
 	std::vector<int> by_size = order;
 	std::stable_sort(by_size.begin(), by_size.end(), [&](int a, int b) { return npar[a] < npar[b]; });
 
-	if (!result.comparable() || !result.same_scale())
+	// No verdict without a criterion for every model.
+	const bool has_criterion = std::all_of(order.begin(), order.end(), [&](int i) { return std::isfinite(ic[i]); });
+	if (!result.comparable() || !result.same_scale() || !has_criterion)
 	{
 		blocks.push_back(modelCards(by_size, models, labels, -1, npar));
 		blocks.push_back(plainCriteria(by_size, labels, npar, {{QStringLiteral("LOO-IC"), loo}, {QStringLiteral("WAIC"), waic}}));
 		return blocks;
 	}
 
-	auto sortable = [](double v) { return std::isnan(v) ? std::numeric_limits<double>::infinity() : v; };
-	std::stable_sort(order.begin(), order.end(), [&](int a, int b) { return sortable(ic[a]) < sortable(ic[b]); });
+	std::stable_sort(order.begin(), order.end(), [&](int a, int b) { return ic[a] < ic[b]; });
 	const int best = order[0];
 
 	// Difference from the best model and its standard error, and the log Bayes factor of the best model against each
@@ -1410,14 +1412,17 @@ std::vector<ReportBlockPtr> buildBayesianComparisonReport(const std::vector<cons
 	const bool clear = std::isfinite(se[second]) ? delta[second] > 2 * se[second] : delta[second] > 4;
 	QString diff = std::isfinite(se[second]) ? QStringLiteral("Δ%1 = %2 ± %3").arg(ic_name, num(delta[second], 1), num(se[second], 1))
 	                                          : QStringLiteral("Δ%1 = %2").arg(ic_name, num(delta[second], 1));
+	const bool has_se = std::isfinite(se[second]);
 	if (clear)
 		blocks.push_back(std::make_unique<BannerBlock>(ReportTone::Good, tr("%1 predicts best").arg(labels[best]),
-		        tr("It has the lowest %1. The next model, %2, is worse by more than two standard errors (%3).")
-		                .arg(ic_name, labels[second], diff)));
+		        (has_se ? tr("It has the lowest %1. The next model, %2, is worse by more than two standard errors (%3).")
+		                : tr("It has the lowest %1. The next model, %2, is worse by more than 4 (%3); the standard error of the "
+		                     "difference is not known.")).arg(ic_name, labels[second], diff)));
 	else
 		blocks.push_back(std::make_unique<BannerBlock>(ReportTone::Neutral, tr("No clear winner between %1 and %2").arg(labels[best], labels[second]),
-		        tr("The difference in %1 is within two standard errors (%2), so the data do not clearly favor either.")
-		                .arg(ic_name, diff)));
+		        (has_se ? tr("The difference in %1 is within two standard errors (%2), so the data do not clearly favor either.")
+		                : tr("The difference in %1 is below 4 (%2), so the data do not clearly favor either; its standard error is "
+		                     "not known.")).arg(ic_name, diff)));
 
 	blocks.push_back(modelCards(by_size, models, labels, best, npar));
 

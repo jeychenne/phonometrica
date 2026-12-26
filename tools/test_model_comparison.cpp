@@ -221,6 +221,25 @@ int main(int argc, char **argv)
 		check(buildBayesianComparisonReport(models, labels, r).size() == 4, "the report has no verdict");
 		models.erase(models.begin());
 		check(buildBayesianComparisonReport(models, labels.mid(1), stats::bayesian_compare(models)).size() > 4, "the Gaussian and Student models: a verdict");
+
+		// 08: a model without LOO-IC nor WAIC, and pointwise values that are missing.
+		stats::Model missing = *models[0];
+		missing.waic = missing.loo_ic = std::nan("");
+		std::vector<const stats::Model *> with_missing = {&missing, models[1]};
+		check(buildBayesianComparisonReport(with_missing, labels.mid(1), stats::bayesian_compare(with_missing)).size() == 4,
+		      "a model without LOO-IC and WAIC: no verdict");
+		stats::Model no_se = *models[0];
+		no_se.elpd_i = no_se.elpd_loo_i = Array<double>();
+		no_se.se_waic = no_se.se_loo = std::nan("");
+		r = stats::bayesian_compare({&no_se, models[1]});
+		check(std::isfinite(r.pairs[0].delta_loo) && std::isnan(r.pairs[0].se_loo_diff) && std::isnan(r.pairs[0].se_diff),
+		      "a model without the SE of its criteria: the SE of the difference is not 0");
+		stats::Model mixed = *models[0];
+		mixed.pareto_k = Array<double>();
+		mixed.loo_flagged = Array<double>(mixed.nobs, 0.0);
+		check(std::string(stats::format_loo_diagnostics(mixed).data()).find("(good)") != std::string::npos, "no observation flagged: good");
+		mixed.loo_ic = std::nan("");
+		check(std::string(stats::format_loo_diagnostics(mixed).data()).find("(good)") == std::string::npos, "no LOO-IC: not good");
 	}
 
 	// ── A6-F3, F8: GAMs and different rows in the Comparison tab ─────────────────────────────────────────────────────

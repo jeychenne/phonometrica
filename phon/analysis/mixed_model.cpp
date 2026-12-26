@@ -10701,6 +10701,17 @@ static bool compute_grid_loo_without_draws(
 				cv.e2[ii] = var_l + e1 * e1;
 				continue;
 			}
+			if (!(v > 1e-300))
+			{
+				// A row of zeros in the design (y ~ 0 + x at x = 0): η is known given θ, and leaving y_i
+				// out changes nothing. The formulas below divide by v (external audit of 2026-12-26,
+				// finding 08).
+				const double l = lik(y, m, lgy[ii]);
+				cv.share[ii] = cv.dist[ii] = 0.0;
+				cv.lp[ii] = cv.lep[ii] = cv.e1[ii] = l;
+				cv.e2[ii] = l * l;
+				continue;
+			}
 			const double ws = r->site_w[i];
 			cv.share[ii] = v * ws;
 			double one = 1.0 - v * ws;
