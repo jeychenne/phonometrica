@@ -24,15 +24,120 @@ estimation is particularly useful in the following situations:
 - there are few speakers, few observations, or :ref:`separation <separation>`, in which case the priors stabilize the estimates;
 - you have prior knowledge, for instance from an earlier study, that you want to include in the model.
 
+.. _bayesian-mcmc-and-inla:
+
+Estimation method
+-----------------
+
+The posterior distribution of a model can rarely be calculated with a formula. Consider the model ``F1 ~ Vowel + (1 | Speaker)``, with two
+vowels and 30 speakers. It has 34 unknown quantities: the intercept, the difference between the vowels, the deviation of each speaker, the
+standard deviation of the speakers and that of the residuals. The posterior distribution assigns a probability density to each
+combination of these 34 values. In order to obtain the distribution of a single parameter, such as the difference between the vowels,
+all the possible values of the others must be taken into account. There are two main solutions to this problem: simulation, which is the
+method of Stan and ``brms``, and approximation, which is that of Phonometrica.
+
+Simulation: MCMC
+~~~~~~~~~~~~~~~~
+
+*Markov chain Monte Carlo* (MCMC) describes the posterior distribution with a large sample of values drawn from it, in the same way as
+the F1 of a vowel can be described with a sample of tokens. The mean of the sampled values estimates the mean of the posterior
+distribution, their 2.5% and 97.5% quantiles give a 95% credible interval, and the proportion of positive values is the probability that
+the effect is positive. "Monte Carlo" refers to the use of random numbers.
+
+Since it is usually impossible to draw values directly from the posterior distribution, the program builds a *chain*: it starts from
+arbitrary values of all the parameters, and repeatedly moves to new values that depend on the current ones. The moves are designed so that,
+in the long run, the chain visits each region in proportion to its posterior probability. This has several consequences:
+
+- the first iterations, called *warmup*, still depend on the starting values and are used to tune the algorithm. They are discarded;
+- successive values resemble each other, so that 1,000 iterations often contain less information than 1,000 independent values. The
+  *effective sample size* (ESS) measures this information;
+- nothing guarantees that a chain has explored the whole distribution. Several chains are therefore run from different starting values, and
+  compared with a statistic called *R-hat*, which is close to 1 if they agree.
+
+MCMC is very general, and its results can be made as accurate as necessary if the chains work properly: the error decreases as the number of
+iterations increases. On the other hand, it is slow, since the model must be evaluated many thousands of times, and the chains must be
+checked before the results are interpreted. McElreath (2020) provides an accessible introduction.
+
+Approximation: INLA
+~~~~~~~~~~~~~~~~~~~
+
+*Integrated nested Laplace approximation* (INLA; Rue, Martino & Chopin, 2009) does not build any chain. It takes advantage of a property that
+most regression models share: their parameters can be divided into two groups.
+
+- The **coefficients** (fixed effects, deviations of the speakers, coefficients of the smooths) may be very numerous, but their distribution
+  is simple. If the standard deviations were known, it would be a normal distribution in a Gaussian model, and close to one in most other
+  models. A normal distribution can be calculated directly, without any simulation.
+- The **hyperparameters** (standard deviations and correlations of the random effects, residual standard deviation, etc.) do not have such a
+  simple distribution, but there are only a few of them.
+
+In the example above, there are 32 coefficients and only two hyperparameters: the standard deviation of the speakers and that of the
+residuals. The estimation can thus be summarized in three steps:
+
+1. Calculate how plausible different values of the two standard deviations are, given the data and the priors.
+2. For each pair of values, calculate the normal distribution of the coefficients.
+3. Average these distributions, giving more weight to the most plausible pairs.
+
+The third step matters because the standard deviations are not known exactly: the credible intervals of the coefficients take this uncertainty
+into account.
+
+The name of the method follows from these steps. A *Laplace approximation* replaces a distribution with a normal distribution that has the
+same peak and the same curvature at the peak. The approximations are *nested*, because those of the coefficients are calculated within
+that of the hyperparameters, and the results are *integrated*, i.e. averaged, over the hyperparameters. Gómez-Rubio (2020) presents the
+method in detail.
+
+Phonometrica has its own implementation of this approach. It differs from the R package R-INLA in its default priors, in the choice of the
+values over which the results are averaged, and in several corrections for the cases in which the normal approximation is not accurate enough.
+The results of the two programs are therefore similar, but not identical. The full procedure is described in
+:ref:`stat-bayesian-estimation-method`.
+
+Comparison of the two methods
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Both methods estimate the same posterior distribution: with the same model, the same data and the same priors, their results should agree.
+They differ in the following respects:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 18 41 41
+
+   * - Property
+     - MCMC (Stan, ``brms``)
+     - Phonometrica
+   * - Principle
+     - Sample of values from the posterior distribution of all the parameters
+     - Normal distributions of the coefficients, averaged over the hyperparameters
+   * - Main source of error
+     - Finite number of samples: the error decreases with more iterations
+     - Normal approximation, in non-Gaussian models: the error depends on the model and the data, and a longer computation would not
+       remove it
+   * - Verification
+     - R-hat, effective sample size, warnings of the sampler
+     - Warnings in the summary, :ref:`type of model <bayesian-range>`, :ref:`comparison with Stan <stat-verification-with-stan>`
+   * - Duration
+     - Minutes to hours for many models
+     - A few seconds for most models
+   * - Range of models
+     - Very wide
+     - Models available in Phonometrica, with few hyperparameters
+
+The second row is the most important one in practice. In a Gaussian model, the distribution of the coefficients in the second step is exact,
+and only a small numerical error remains. In the other families, the normal approximation is accurate if the data provide enough information
+about each coefficient. It is less so if, for example, the response is binary and there are only two or three observations per speaker. For
+this reason, the next section classifies the models according to the reliability of their results.
+
+It must be noted that Phonometrica also uses random numbers in some models, in order to choose the values of the hyperparameters or to correct
+the normal approximation. This is not MCMC: the values are drawn from distributions that are easy to sample, and then weighted according to
+the posterior density (*importance sampling*). There is thus no chain, no warmup and no R-hat to check. The effective sample size displayed below the hyperparameters indicates how many
+equally weighted values would provide the same information, and a warning is displayed if it is too low. The random numbers have a fixed seed:
+fitting the same model twice gives the same results.
+
 .. _bayesian-range:
 
 Reliability of the approximation
 --------------------------------
 
-Programs such as Stan and ``brms`` estimate Bayesian models by drawing a large number of samples from the posterior distribution, which
-may take minutes or hours. Phonometrica calculates an approximation of this distribution instead, with a method similar to INLA (Rue,
-Martino & Chopin, 2009). Most models are fitted in a few seconds, and fitting the same model twice gives the same results.
-The accuracy of the approximation, however, depends on the model.
+Since Phonometrica approximates the posterior distribution (see :ref:`bayesian-mcmc-and-inla`), the accuracy of the results depends on the
+model. The following table indicates the types of models that can be reported as they are, and those that require more caution.
 
 .. list-table::
    :header-rows: 1
@@ -249,7 +354,8 @@ Verification with Stan
 
 Phonometrica approximates the posterior distribution, whereas Stan estimates it by simulation. **Export to R…** writes a script that
 refits a Bayesian model with Stan and compares the two results. Since Stan receives the same rows, the same design matrix and the same
-priors as Phonometrica, you can use it to measure the accuracy of the approximation on your own model and data.
+priors as Phonometrica, you can use it to measure the accuracy of the approximation on your own model and data. The two methods, and
+terms such as *chain* and *warmup*, are explained in :ref:`bayesian-mcmc-and-inla`.
 
 Export and requirements
 ~~~~~~~~~~~~~~~~~~~~~~~

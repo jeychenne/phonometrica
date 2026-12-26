@@ -37,6 +37,7 @@ References
   2(4), 1360–1383.
 - Gelman, A., Meng, X.-L. & Stern, H. (1996). Posterior predictive assessment of model
   fitness via realized discrepancies. *Statistica Sinica*, 6(4), 733–760.
+- Gómez-Rubio, V. (2020). *Bayesian Inference with INLA*. Chapman & Hall/CRC.
 - Goodrich, B., Gabry, J., Ali, I. & Brilleman, S. (2024). rstanarm: Bayesian applied regression
   modeling via Stan. R package version 2.32.1, https://mc-stan.org/rstanarm/ (vignette *Prior
   Distributions for rstanarm Models*).
@@ -71,6 +72,8 @@ References
 - Magnusson, M., Andersen, M.R., Jonasson, J. & Vehtari, A. (2019). Bayesian leave-one-out cross-validation for large
   data. *Proceedings of the 36th International Conference on Machine Learning*, PMLR 97, 4244–4253.
 - McCullagh, P. & Nelder, J.A. (1989). *Generalized Linear Models* (2nd ed.). Chapman and Hall.
+- McElreath, R. (2020). *Statistical Rethinking: A Bayesian Course with Examples in R and Stan* (2nd ed.).
+  CRC Press.
 - Nakagawa, S. & Schielzeth, H. (2013). A general and simple method for obtaining
   R² from generalized linear mixed-effects models. *Methods in Ecology and Evolution*,
   4(2), 133–142.

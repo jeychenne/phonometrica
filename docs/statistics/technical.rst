@@ -267,6 +267,7 @@ estimated by ML), which ``mgcv`` does not do. The degrees of freedom consider :m
 Bayesian estimation method
 --------------------------
 
+This section gives the details of the method; :ref:`bayesian-mcmc-and-inla` provides an introduction and a comparison with MCMC.
 The method is similar to INLA (Rue, Martino & Chopin, 2009). The *hyperparameters* :math:`\boldsymbol{\theta}` (the standard deviations
 and correlations of the random effects, the residual standard deviation and the other parameters of the family) are distinguished
 from the coefficients, whose posterior distribution is close to a normal distribution. The estimation has three steps:
