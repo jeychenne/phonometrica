@@ -184,3 +184,19 @@ for i in [1, 9, 17, 64] do
 end
 
 end_section()
+
+# ── 02: simulated beta responses near 0 and 1 ─────────────────────────
+# The simulated responses were clamped to [1e-10, 1 - 1e-10], and every
+# response beyond was an outlier. The first data set follows the fitted
+# distribution closely, so that its residuals are uniform: no test can reject.
+start_section("EXTERNAL AUDIT 02: BETA RESPONSES NEAR A BOUND")
+
+var r2 = scaled_residuals(fit("y ~ 1", load(resolve_data_path("external_audit/beta_quantiles.tsv")), "beta"))
+check_int("quantiles of a beta distribution: outliers", r2["outliers"], 0)
+expect_true("quantiles of a beta distribution: uniform residuals, p = " & to_string(r2["ks_p"]), r2["ks_p"] > 0.9)
+# 60 random responses, 8 of them beyond the former bounds, on both sides.
+r2 = scaled_residuals(fit("y ~ 1", load(resolve_data_path("external_audit/beta_tails.tsv")), "beta"))
+expect_true("both bounds: outliers, " & to_string(r2["outliers"]), r2["outliers"] < 2)
+expect_true("both bounds: uniform residuals, p = " & to_string(r2["ks_p"]), r2["ks_p"] > 0.05)
+
+end_section()

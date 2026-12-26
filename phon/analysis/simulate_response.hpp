@@ -31,6 +31,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -73,8 +74,9 @@ inline double sim_linkinv(double eta, SimFamily f)
 
 // One simulated response with mean mu. disp0, disp1: the dispersion in the parametrisation of the likelihood
 // (family.hpp): the SD of a Gaussian response; theta of the negative binomial, variance mu + mu^2 / theta; phi of the
-// beta, shapes mu phi and (1 - mu) phi; the scale sigma and the degrees of freedom nu of Student's t. The clamps are
-// those of the likelihood.
+// beta, shapes mu phi and (1 - mu) phi; the scale sigma and the degrees of freedom nu of Student's t. The mean is
+// clamped as in the likelihood. A beta response is not: when a shape is small, it is often far below 1e-10 or closer to
+// 1 than that, and only the draws that a double rounds to 0 or 1 are moved, to the next number inside (0, 1).
 inline double simulate_response(RandomStream &r, double mu, SimFamily f, double disp0, double disp1)
 {
 	switch (f)
@@ -90,7 +92,7 @@ inline double simulate_response(RandomStream &r, double mu, SimFamily f, double 
 	case SimFamily::Beta:
 	{
 		mu = std::clamp(mu, 1e-10, 1.0 - 1e-10);
-		return std::clamp(r.beta(mu * disp0, (1.0 - mu) * disp0), 1e-10, 1.0 - 1e-10);
+		return std::clamp(r.beta(mu * disp0, (1.0 - mu) * disp0), std::numeric_limits<double>::min(), 1.0 - 0x1p-53);
 	}
 	case SimFamily::Student:
 		return mu + disp0 * r.student_t(disp1);
