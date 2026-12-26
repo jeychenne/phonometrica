@@ -94,6 +94,16 @@ function record_note(msg as String)
 end
 
 # --------------------------------------------------------------------
+# at_most(x, limit): x <= limit, false if either is NaN. In Phonometrica's
+# language `nan <= 1` is true, so that every comparison below accepted a
+# result that was NaN (audit-ledger.md, N1).
+# --------------------------------------------------------------------
+
+function at_most(x as Number, limit as Number)
+    return x < limit or x == limit
+end
+
+# --------------------------------------------------------------------
 # Approximate equality. Returns true if either tolerance is met:
 #   |actual - expected| <= atol
 #   |actual - expected| <= rtol * max(1, |expected|)
@@ -107,7 +117,7 @@ function approx_eq(actual as Number, expected as Number, rtol as Number, atol as
     if scale < 1.0 then
         scale = 1.0
     end
-    return diff <= atol or diff <= rtol * scale
+    return actual == expected or at_most(diff, atol) or at_most(diff, rtol * scale)
 end
 
 # --------------------------------------------------------------------
@@ -116,12 +126,7 @@ end
 # --------------------------------------------------------------------
 
 function check(label as String, actual as Number, expected as Number, rtol as Number, atol as Number)
-    var diff = abs(actual - expected)
-    var scale = abs(expected)
-    if scale < 1.0 then
-        scale = 1.0
-    end
-    if diff <= atol or diff <= rtol * scale then
+    if approx_eq(actual, expected, rtol, atol) then
         n_passed += 1
     else
         n_failed += 1
@@ -135,7 +140,7 @@ end
 # for weighted χ² tails (references keep 6 significant digits).
 function check_pvalue(label as String, actual as Number, expected as Number, rtol as Number)
     var diff = abs(actual - expected)
-    if diff <= 2e-5 or diff <= rtol * abs(expected) then
+    if at_most(diff, 2e-5) or at_most(diff, rtol * abs(expected)) then
         n_passed += 1
     else
         n_failed += 1

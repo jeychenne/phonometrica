@@ -158,7 +158,7 @@ end
 function check_within(label as String, actual as Number, expected as Number, ref_scale as Number, rel as Number, atol as Number)
     var tol = scale_tolerance(rel, atol, ref_scale)
     var diff = abs(actual - expected)
-    if diff <= tol then
+    if at_most(diff, tol) then
         record_pass()
     else
         record_fail("{label}: got {actual}, expected {expected} (|d|={diff}, tol={tol})")
@@ -178,7 +178,7 @@ function check_summary(label as String, actual as Number, expected as Number, sd
     var k = param_tol(tol, kind, name, summary & "_k")
     var limit = (k + tol[mc_key]) * sd_ref
     var diff = abs(actual - expected)
-    if diff <= limit then
+    if at_most(diff, limit) then
         record_pass()
     else
         var in_sd = diff / sd_ref

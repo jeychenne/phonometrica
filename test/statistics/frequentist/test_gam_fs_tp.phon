@@ -260,6 +260,11 @@ tp_true("P5: df of grp between 14 and n - EDF (" & df5 & ", n - EDF " & resdf & 
 var m5k = fit("y1000 ~ grp + s(t) + s(t, spk, bs=fs, m=1, k=5)", tp_d, "gaussian", {"fit_method": "REML"})
 var m5s = fit("y ~ grp + s(t) + s(t, spk, bs=fs, m=1, k=5)", load(join_path(TP_DIR, "traj_shuffled.tsv")), "gaussian", {"fit_method": "REML"})
 for j = 1 to len(m5.coef_df) do
+    if m5.coef_df[j] != m5.coef_df[j] then
+        # The coefficients of the smooths have no df (nan).
+        tp_true("P5: no df for the coefficients of the smooths, coef " & j, j > 2 and m5k.coef_df[j] != m5k.coef_df[j] and m5s.coef_df[j] != m5s.coef_df[j])
+        continue
+    end
     check("P5: df in another unit, coef " & j, m5k.coef_df[j], m5.coef_df[j], 0.000001, 0.0)
     check("P5: df with the rows in another order, coef " & j, m5s.coef_df[j], m5.coef_df[j], 0.000001, 0.0)
 end
