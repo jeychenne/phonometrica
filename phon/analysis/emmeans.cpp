@@ -281,7 +281,10 @@ struct ReferenceGrid
 				}
 				w = bd.by_mean;
 			}
-			if (w == 0.0) continue;
+			// The derivative of z·f(x) with respect to z is f(x), which adds to
+			// z·f'(x) when x is z itself (external audit of 2026-12-26, finding 04).
+			const bool deriv_by = !deriv.empty() && key.by_numeric && key.by == deriv;
+			if (w == 0.0 && !deriv_by) continue;
 
 			// The covariates at their means.
 			auto cov = key.covariates();
@@ -299,15 +302,16 @@ struct ReferenceGrid
 				x[(size_t) c] = { xm };
 				if (!deriv.empty() && cov[c] == deriv) dc = c;
 			}
-			if (!deriv.empty() && dc < 0) continue;   // the smooth does not involve the covariate
+			if (!deriv.empty() && dc < 0 && !deriv_by) continue;   // the smooth does not involve the covariate
 
 			const intptr_t kc = sm.col_count;
-			if (dc < 0)
+			if (dc < 0 || deriv_by)
 			{
 				Array<double> B = bd.predict(x);
-				for (intptr_t j = 0; j < kc; j++) out[sm.col_start + j] = w * B(0, j);
-				continue;
+				const double c = deriv_by ? 1.0 : w;
+				for (intptr_t j = 0; j < kc; j++) out[sm.col_start + j] = c * B(0, j);
 			}
+			if (dc < 0) continue;
 
 			// The derivative of the basis in covariate dc: central differences
 			// over the steps h and h/2, combined by Richardson's extrapolation,
@@ -330,7 +334,7 @@ struct ReferenceGrid
 				return d;
 			};
 			auto d1 = central(h0), d2 = central(0.5 * h0);
-			for (intptr_t j = 0; j < kc; j++) out[sm.col_start + j] = w * (4.0 * d2[(size_t) j] - d1[(size_t) j]) / 3.0;
+			for (intptr_t j = 0; j < kc; j++) out[sm.col_start + j] += w * (4.0 * d2[(size_t) j] - d1[(size_t) j]) / 3.0;
 		}
 	}
 

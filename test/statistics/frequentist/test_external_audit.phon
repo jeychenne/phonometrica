@@ -18,6 +18,7 @@ function expect_true(label as String, ok as Boolean)
     end
 end
 
+var REF = load_reference(resolve_sibling("reference_external_audit.json"))
 var d = load(resolve_data_path("model_comparison/nesting.tsv"))
 
 # The status of a comparison, and its test.
@@ -102,5 +103,23 @@ check_random("the same grouping factor", "y ~ z + (1 | g)", "y ~ z + x + (1 | g)
 check_random("a slope", "y ~ z + (1 | g)", "y ~ z + (1 + z | g)", "gaussian", "tested")
 check_random("a slope in other units", "y ~ z + (1 + z | g)", "y ~ z + x + (1 + z_units | g)", "gaussian", "tested")
 check_random("an interaction of two groups in a slope by level", "y ~ z + (1 | g) + (1 | g:b2)", "y ~ z + (1 + b2 | g)", "gaussian", "tested")
+
+end_section()
+
+# ── 04: slopes along a numeric by-variable ────────────────────────────
+# The term is by·f(x), whose derivative with respect to the by-variable is
+# f(x). It was left out, which changed the sign of the third slope below
+# (−0.134 for 0.148). mgcv and the engine agree to the tolerance of their
+# searches for the smoothing parameters.
+start_section("EXTERNAL AUDIT 04: SLOPES ALONG A BY-VARIABLE")
+
+function check_slope(tag as String, formula as String, variable as String, key as String)
+    var t = emtrends(fit(formula, d), "grp", variable)
+    check(tag & ": slope", get_column(t, "Estimate")[1], REF["slopes"][key]["estimate"], 0.0001, 0.00001)
+    check(tag & ": SE", get_column(t, "SE")[1], REF["slopes"][key]["se"], 0.0001, 0.00001)
+end
+check_slope("s(x, by=x) along x", "y ~ grp + s(x, by=x, k=6)", "x", "same")
+check_slope("s(x, by=z) + ti(z, w) along x", "y ~ grp + s(x, by=z) + ti(z, w, k=4)", "x", "other_covariate")
+check_slope("s(x, by=z) + ti(z, w) along z", "y ~ grp + s(x, by=z) + ti(z, w, k=4)", "z", "other_by")
 
 end_section()
