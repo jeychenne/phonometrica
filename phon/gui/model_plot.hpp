@@ -65,9 +65,11 @@ struct ModelPlotSpec
 	// Posterior densities: the coefficients drawn (empty: the tab's default).
 	QStringList coefficients;
 
-	// Scaled residuals: the number of simulated data sets and the seed (unset: 1000 and 42, as in the tab).
+	// Scaled residuals: the number of simulated data sets and the seed (unset: 1000 and 42, as in the tab), and
+	// whether the random effects are redrawn for every data set (false in the tab: conditional simulation).
 	std::optional<int> nsim;
 	std::optional<unsigned int> seed;
+	bool redraw_random_effects = false;
 
 	// Title, axis labels and axis ranges, applied over the tab's.
 	ExploreCustomization custom;

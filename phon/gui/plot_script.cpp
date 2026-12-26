@@ -615,7 +615,7 @@ ModelPlotSpec buildModelSpec(Isolate &iso, ModelPlotSpec::Kind kind, const Table
 		                         "\"scale\"" } + supported;
 	if (posterior) supported.prepend(QStringLiteral("\"coefficients\""));
 	const bool scaled = (kind == ModelPlotSpec::Kind::ScaledResiduals || kind == ModelPlotSpec::Kind::ScaledQQ);
-	if (scaled) supported = QStringList{ "\"nsim\"", "\"seed\"" } + supported;
+	if (scaled) supported = QStringList{ "\"nsim\"", "\"seed\"", "\"random_effects\"" } + supported;
 	const QString kind_name = QLatin1String(modelKindName(kind));
 
 	List keys = options->keys();
@@ -658,6 +658,8 @@ ModelPlotSpec buildModelSpec(Isolate &iso, ModelPlotSpec::Kind kind, const Table
 				r.bad(QStringLiteral("an integer between 0 and 4294967295"));
 			spec.seed = (unsigned int) x;
 		}
+		else if (scaled && key == "random_effects")
+			spec.redraw_random_effects = (r.choice(v, { "conditional", "unconditional" }) == "unconditional");
 		else
 		{
 			fail(iso, QStringLiteral("unknown option \"%1\". Options of a model plot of kind \"%2\": %3")
@@ -1157,6 +1159,7 @@ QString modelPlotSpecToScript(const ModelPlotSpec &spec, const QString &model, c
 	}
 	if (spec.nsim) args << QStringLiteral("nsim = %1").arg(*spec.nsim);
 	if (spec.seed) args << QStringLiteral("seed = %1").arg(*spec.seed);
+	if (spec.redraw_random_effects) args << QStringLiteral("random_effects = \"unconditional\"");
 	appendCustomization(args, spec.custom);
 	return QStringLiteral("plot(%1)").arg(args.join(QStringLiteral(", ")));
 }

@@ -162,6 +162,8 @@ try
     failures = failures + check(f, q7.summary.nrow == 3 and get_cell(q7.summary, 1, 3) == get_cell(q7b.summary, 1, 3), "scaled residuals with seed and nsim: the same seed gives the same tests")
     failures = failures + check(f, get_cell(q7.summary, 1, 3) != get_cell(q.summary, 1, 3), "scaled residuals: another seed gives another uniformity statistic")
     failures = failures + check(f, model_plot_error(m, vowels, "scaled_qq", { "nsim": 1 }) != "", "scaled residuals: nsim below 2 refused")
+    failures = failures + check(f, model_plot_error(m, vowels, "scaled_qq", { "random_effects": "none" }) != "", "scaled residuals: unknown kind of simulation refused")
+    failures = failures + check(f, model_plot_error(m, vowels, "scaled_qq", { "random_effects": "unconditional" }) == "", "scaled residuals: unconditional simulation accepted")
     failures = failures + check(f, model_plot_error(m, vowels, "residuals", { "seed": 3 }) != "", "seed refused for a plot without scaled residuals")
     var rs = plot(m, vowels, "residuals", title = "Residuals")
     failures = failures + check(f, rs.title == "Residuals", "model plot title option")

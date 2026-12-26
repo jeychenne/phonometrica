@@ -4,8 +4,9 @@
 # gen_reference_scaled_residuals.R; data in test/data/scaled_residuals).
 #
 # Regression tests for audit findings A8-F1 to F13:
-#   * the residuals of eleven models (six families, mixed models, a GAM,
-#     an offset) equal the stored ones, bit for bit (they changed once, in
+#   * the residuals of eighteen models (six families, a GAM, an offset,
+#     mixed models with conditional and with unconditional simulation)
+#     equal the stored ones, bit for bit (they changed once, in
 #     fix batch 12, with the samplers of sampling.hpp), and follow DHARMa's
 #     rule on the engine's simulations;
 #   * the K-S statistic, the dispersion test, the outlier count and its
@@ -23,7 +24,11 @@
 #   * F9: the warning of a flagged fit; no residuals for an exact fit;
 #   * F10: the residuals do not depend on the unit of the response;
 #   * F2: the x axis of the plot is the fixed-effects prediction;
-#   * F5: s(g, bs = "re") is simulated as (1 | g) is.
+#   * F5: s(g, bs = "re") is simulated as (1 | g) is;
+#   * conditional simulation (2026-12-26): the effective degrees of freedom
+#     of the random effects and the correction of the Poisson dispersion
+#     ratio against lme4, the limits of the tests, overdispersed counts
+#     detected in a mixed model.
 # =====================================================================
 
 import stat_assert
@@ -107,7 +112,7 @@ for tag in keys(REF["models"]) do
     var r = REF["models"][tag]
     try
         var m = fit_model(r)
-        var t = scaled_residuals(m)
+        var t = scaled_residuals(m, {"random_effects": r["random_effects"]})
         var res = t["residuals"]
         check_int(tag & " n", len(res), len(r["residuals"]))
         var bad = 0
@@ -135,13 +140,13 @@ for tag in keys(REF["models"]) do
     end
 end
 
-start_section("SCALED RESIDUALS: STATISTICS AGAINST DHARMA 0.4.7 ON THE SAME SIMULATIONS (A8-F3, F7)")
+start_section("SCALED RESIDUALS: STATISTICS AGAINST DHARMA'S TESTS (0.4.7) ON THE SAME SIMULATIONS (A8-F3, F7)")
 
 for tag in keys(REF["models"]) do
     var r = REF["models"][tag]
     try
         var m = fit_model(r)
-        var t = scaled_residuals(m)
+        var t = scaled_residuals(m, {"random_effects": r["random_effects"]})
         # ks.test's statistic; for residuals on the grid (no ties) it is also the statistic of the test.
         check(tag & " K-S D (ks.test)", t["ks_statistic_classical"], r["ks_D"], 1e-12, 1e-14)
         if len(coerce_to_list(r["tied"])) == 0 then
@@ -172,7 +177,7 @@ for tag in keys(REF["models"]) do
     var r = REF["models"][tag]
     try
         var m = fit_model(r)
-        var t = scaled_residuals(m)
+        var t = scaled_residuals(m, {"random_effects": r["random_effects"]})
         var nsim = t["nsim"]
         check_int(tag & " nsim", nsim, 1000)
         check_int(tag & " seed", t["seed"], 42)
@@ -326,7 +331,7 @@ catch e
     record_fail("threads: " & e.message)
 end
 
-var bad_options = [{"nsim": 1}, {"nsim": 6000}, {"nsim": 10.5}, {"seed": -1}, {"seed": 4294967296}, {"threads": 0}, {"threads": 2.5}, {"sed": 3}]
+var bad_options = [{"random_effects": "none"}, {"random_effects": true}, {"nsim": 1}, {"nsim": 6000}, {"nsim": 10.5}, {"seed": -1}, {"seed": 4294967296}, {"threads": 0}, {"threads": 2.5}, {"sed": 3}]
 for opt in bad_options do
     try
         var m = fit_model(REF["models"]["lm"])
@@ -370,7 +375,7 @@ try
     # values, which contain the estimated effects, their correlation is about the square root of the ICC.
     var d = load(join_path(DATA, "lmm_icc80.tsv"))
     var m = fit("y ~ x + (1 | g)", d, "gaussian", {"fit_method": "REML"})
-    var t = scaled_residuals(m)
+    var t = scaled_residuals(m, {"random_effects": "unconditional"})
     var b = get_coef(m)
     var x = get_column(d, "x")
     var fp = t["fixed_predictions"]
@@ -396,7 +401,28 @@ try
     else
         record_fail("random_effects_redrawn is false for a mixed model")
     end
-    # Without random effects the x axis keeps the fitted values.
+    # Conditional simulation (the default): the same x axis, and no trend against the fitted values either.
+    var tc = scaled_residuals(m)
+    var same_axis = 0
+    for i = 1 to m.nobs do
+        if tc["fixed_predictions"][i] == fp[i] then
+            same_axis = same_axis + 1
+        end
+    end
+    check_int("conditional simulation: the x axis is the fixed-effects predictions", same_axis, m.nobs)
+    if tc["has_random_effects"] and not tc["random_effects_redrawn"] and t["has_random_effects"] then
+        record_pass()
+    else
+        record_fail("conditional simulation: wrong flags of the random effects")
+    end
+    var c_fixed = correlation(tc["residuals"], ranks(tc["fixed_predictions"]))
+    var c_fitted = correlation(tc["residuals"], ranks(tc["fitted"]))
+    if abs(c_fixed) < 0.15 and abs(c_fitted) < 0.15 then
+        record_pass()
+    else
+        record_fail("conditional simulation: correlation with the fixed-effects predictions " & c_fixed & ", with the fitted values " & c_fitted & " (correct model: about 0)")
+    end
+    # Without random effects the x axis keeps the fitted values, and the kind of simulation makes no difference.
     var m2 = fit_model(REF["models"]["lm"])
     var t2 = scaled_residuals(m2)
     var same = 0
@@ -406,10 +432,18 @@ try
         end
     end
     check_int("model without random effects: x axis = fitted values", same, m2.nobs)
-    if not t2["random_effects_redrawn"] then
+    var t3 = scaled_residuals(m2, {"random_effects": "unconditional"})
+    var same_res = 0
+    for i = 1 to m2.nobs do
+        if t2["residuals"][i] == t3["residuals"][i] then
+            same_res = same_res + 1
+        end
+    end
+    check_int("model without random effects: unconditional = conditional", same_res, m2.nobs)
+    if not t2["random_effects_redrawn"] and not t3["random_effects_redrawn"] and not t2["has_random_effects"] then
         record_pass()
     else
-        record_fail("random_effects_redrawn is true for a linear model")
+        record_fail("a linear model is reported as having random effects")
     end
 catch e
     record_fail("x axis: " & e.message)
@@ -417,7 +451,8 @@ end
 
 start_section("SCALED RESIDUALS: RANDOM-EFFECT SMOOTHS (A8-F5)")
 
-# The same data fitted as (1 | g) and as s(g, bs = "re") (REML): the smooth is now simulated as the random effect.
+# The same data fitted as (1 | g) and as s(g, bs = "re") (REML): the smooth is simulated as the random effect, whether
+# the random effects are redrawn (unconditional simulation, the case of the finding) or kept at their estimates.
 # Before, it was simulated around its fitted effects: its residuals differed from those of (1 | g) by up to 0.75, and
 # the speakers' mean residuals hardly varied (SD 0.01 against 0.25).
 # Gaussian: with the same seed both forms draw the same random numbers and the fits agree to the last digits, so the
@@ -455,7 +490,7 @@ function speaker_sd(res as Object, g as Object)
     return sqrt(ss / (len(means) - 1))
 end
 
-function compare_forms(file as String, family as String, nseeds as Number, tol as Number)
+function compare_forms(file as String, family as String, simulation as String, nseeds as Number, tol as Number)
     var d = load(join_path(DATA, file))
     var g = get_column(d, "g")
     var m1 = fit("y ~ x + (1 | g)", d, family, {"fit_method": "REML"})
@@ -466,8 +501,8 @@ function compare_forms(file as String, family as String, nseeds as Number, tol a
     var t1 = null
     var t2 = null
     for k = 1 to nseeds do
-        t1 = scaled_residuals(m1, {"seed": 41 + k})
-        t2 = scaled_residuals(m2, {"seed": 41 + k})
+        t1 = scaled_residuals(m1, {"seed": 41 + k, "random_effects": simulation})
+        t2 = scaled_residuals(m2, {"seed": 41 + k, "random_effects": simulation})
         for i = 1 to n do
             s1[i] = s1[i] + t1["residuals"][i]
             s2[i] = s2[i] + t2["residuals"][i]
@@ -491,16 +526,20 @@ function compare_forms(file as String, family as String, nseeds as Number, tol a
         fp_worst = max(fp_worst, abs(t1["fixed_predictions"][i] - t2["fixed_predictions"][i]) / max(1, abs(t1["fixed_predictions"][i])))
     end
     check(file & ": fixed-effects predictions of the two forms", fp_worst, 0, 0, 0.02)
-    if t2["random_effects_redrawn"] then
+    if t2["has_random_effects"] and t2["random_effects_redrawn"] == (simulation == "unconditional") then
         record_pass()
     else
-        record_fail(file & ": random_effects_redrawn is false for s(g, bs = \"re\")")
+        record_fail(file & ": wrong flags of the random effects for s(g, bs = \"re\"), " & simulation)
     end
+    check(file & ", " & simulation & ": coefficients of the two forms", t2["coefficients"], t1["coefficients"], 0, 0.2)
+    check(file & ", " & simulation & ": correction of the two forms", t2["dispersion_correction"], t1["dispersion_correction"], 0, 0.001)
 end
 
 try
-    compare_forms("lmm_icc80.tsv", "gaussian", 1, 0.005)
-    compare_forms("pois_icc.tsv", "poisson", 20, 0.1)
+    for simulation in ["conditional", "unconditional"] do
+        compare_forms("lmm_icc80.tsv", "gaussian", simulation, 1, 0.005)
+        compare_forms("pois_icc.tsv", "poisson", simulation, 20, 0.1)
+    end
 catch e
     record_fail("random-effect smooths: " & e.message)
 end
@@ -511,7 +550,7 @@ start_section("SCALED RESIDUALS: DISPERSION TEST BY FAMILY (A8-F4)")
 # Gaussian, Student t, beta and negative binomial families the scale parameter is estimated from the same residuals,
 # so the ratio stays near its expected value whatever the data; for 0/1 responses the variance is fixed by the mean.
 # No verdict (direction ""), dispersion_informative false. Poisson models keep the verdict, with the observed
-# variance corrected for the estimated coefficients (A8-F6): ratio = raw ratio x (n - 1)/(n - p).
+# variance corrected for the estimated coefficients (A8-F6).
 for tag in ["lm", "student", "beta", "negbin", "lmm", "gam", "logit", "logit_mixed"] do
     try
         var t = scaled_residuals(fit_model(REF["models"][tag]))
@@ -527,11 +566,12 @@ for tag in ["lm", "student", "beta", "negbin", "lmm", "gam", "logit", "logit_mix
 end
 # Poisson: the observed variance is corrected for the coefficients estimated from the same data (A8-F6). For a GLM
 # the factor is sum(mu) / (sum(mu) - sum(mu_i h_ii)), here against the hat values of R's glm() on the same data; for
-# a mixed model (n - 1)/(n - p).
-for tag in ["pois_offset", "pois_mixed"] do
+# a mixed model the same with the hat values of the joint fit (below), or (n - 1)/(n - p) when the random effects are
+# redrawn.
+for tag in ["pois_offset", "pois_mixed_uncond"] do
     try
         var m = fit_model(REF["models"][tag])
-        var t = scaled_residuals(m)
+        var t = scaled_residuals(m, {"random_effects": REF["models"][tag]["random_effects"]})
         var dir = "under"
         if t["dispersion_ratio"] > 1 then
             dir = "over"
@@ -553,11 +593,81 @@ try
     check("pois_offset: correction against R (glm, hatvalues)", t["dispersion_correction"], REF["leverage_correction"]["pois_offset"], 1e-7, 0)
     var t2 = scaled_residuals(fit("y ~ x + g", load(join_path(DATA, "pois_many.tsv")), "poisson"))
     check("40 levels x 5: correction against R (glm, hatvalues)", t2["dispersion_correction"], REF["leverage_correction"]["pois_many"], 1e-7, 0)
-    var tm = scaled_residuals(fit_model(REF["models"]["pois_mixed"]))
-    check_string("pois_mixed: correction by the number of coefficients", tm["dispersion_correction_method"], "coefficients")
-    check("pois_mixed: (n - 1)/(n - p)", tm["dispersion_correction"], (200 - 1) / (200 - 2), 1e-12, 0)
+    var tm = scaled_residuals(fit_model(REF["models"]["pois_mixed"]), {"random_effects": "unconditional"})
+    check_string("pois_mixed redrawn: correction by the number of coefficients", tm["dispersion_correction_method"], "coefficients")
+    check("pois_mixed redrawn: (n - 1)/(n - p)", tm["dispersion_correction"], (200 - 1) / (200 - 2), 1e-12, 0)
 catch e
     record_fail("leverage correction: " & e.message)
+end
+
+start_section("SCALED RESIDUALS: RANDOM EFFECTS KEPT AT THEIR ESTIMATES (CONDITIONAL SIMULATION)")
+
+# The effective degrees of freedom of the fixed and random effects (sum of the hat values of their joint fit) and the
+# correction sum(mu) / sum(mu (1 - h)) against dense matrices from lme4's fits. The fits of the two programs agree to
+# their own stopping errors: hence 5e-4.
+for tag in keys(REF["joint_leverage"]) do
+    try
+        var r = REF["models"][tag]
+        var jl = REF["joint_leverage"][tag]
+        var t = scaled_residuals(fit_model(r))
+        check(tag & ": effective degrees of freedom (lme4)", t["coefficients"], jl["edf"], 5e-4, 0)
+        check(tag & ": correction of the dispersion ratio (lme4)", t["dispersion_correction"], jl["correction"], 5e-4, 0)
+        if t["random_effects_counted"] then
+            record_pass()
+        else
+            record_fail(tag & ": the random effects are not counted")
+        end
+    catch e
+        record_fail(tag & ": " & e.message)
+    end
+end
+try
+    var t = scaled_residuals(fit_model(REF["models"]["pois_crossed"]))
+    check_string("pois_crossed: method of the correction", t["dispersion_correction_method"], "leverage")
+    # The hat values do not depend on the unit of a predictor (x in another unit, far from its zero).
+    var d = load(join_path(DATA, "pois_crossed.tsv"))
+    var x = get_column(d, "x")
+    var x2 = zeros(len(x))
+    for i = 1 to len(x) do
+        x2[i] = 2000 + 100 * x[i]
+    end
+    add_column(d, x2, "x2")
+    var u = scaled_residuals(fit("y ~ x2 + (1 + x2 | g) + (1 | item)", d, "poisson"))
+    check("pois_crossed: effective degrees of freedom in another unit", u["coefficients"], t["coefficients"], 1e-4, 0)
+    # A correct model is not flagged; p = 103 for n = 1,800: p / sqrt(n) = 2.42, just below 2.5.
+    if t["dispersion_p"] > 0.05 and t["dispersion_reliable"] and t["ks_reliable"] and t["outliers_reliable"] then
+        record_pass()
+    else
+        record_fail("pois_crossed: dispersion ratio " & t["dispersion_ratio"] & ", p " & t["dispersion_p"] & ", " & t["guard_note"])
+    end
+    # Overdispersed counts in a mixed model: detected with the random effects kept at their estimates. With the random
+    # effects redrawn, the variance between the speakers hides them (the reason for the default).
+    var mo = fit_model(REF["models"]["pois_overdispersed"])
+    var c = scaled_residuals(mo)
+    var r = scaled_residuals(mo, {"random_effects": "unconditional"})
+    if c["dispersion_p"] < 0.01 and c["dispersion_direction"] == "over" and c["dispersion_reliable"] then
+        record_pass()
+    else
+        record_fail("overdispersed counts: ratio " & c["dispersion_ratio"] & ", p " & c["dispersion_p"])
+    end
+    if r["dispersion_p"] > c["dispersion_p"] then
+        record_pass()
+    else
+        record_fail("overdispersed counts: p " & r["dispersion_p"] & " with the random effects redrawn")
+    end
+    # The limit is lower for 0/1 responses: p = 16 for n = 200, p / sqrt(n) = 1.11, reliable; the crossed Gaussian model
+    # has p = 38 for n = 200, 2.68, above 2.5. With the random effects redrawn, only the fixed effects count.
+    var tl = scaled_residuals(fit_model(REF["models"]["logit_mixed"]))
+    var ts = scaled_residuals(fit_model(REF["models"]["lmm_slope_crossed"]))
+    var tu = scaled_residuals(fit_model(REF["models"]["lmm_slope_crossed"]), {"random_effects": "unconditional"})
+    if tl["ks_reliable"] and not ts["ks_reliable"] and not ts["outliers_reliable"] and tu["ks_reliable"] and tu["guard_note"] == "" then
+        record_pass()
+    else
+        record_fail("limits of the tests with random effects")
+    end
+    check_string("lmm_slope_crossed: note", ts["guard_note"], "Too many estimated coefficients (38, random effects included) for the number of observations (200) for this test to be reliable.")
+catch e
+    record_fail("conditional simulation: " & e.message)
 end
 
 start_section("SCALED RESIDUALS: TOO MANY COEFFICIENTS FOR THE OBSERVATIONS (A8-F14)")

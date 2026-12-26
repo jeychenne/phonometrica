@@ -22,6 +22,14 @@
 # 300 data sets and below 0.01 with 150, so a valid test fails this check
 # by chance very rarely; the tests are in fact conservative (no rejection
 # is usual). The earlier p-values fail it (56 % and 33 %).
+#
+# Each data set is scored with the random effects redrawn (unconditional
+# simulation, the case of the finding) and with the random effects kept at
+# their estimates (conditional simulation, the default since 2026-12-26).
+# With the second, the dispersion test of the Poisson models must also
+# reject fewer than 10 % of the correct ones, and at least 90 % of 40
+# overdispersed ones (negative binomial counts, theta = 4): with the random
+# effects redrawn the variance between the speakers hides them.
 # =====================================================================
 
 var STATE = 20261212
@@ -65,10 +73,17 @@ for j = 1 to J do
 end
 close(f)
 
-function run_design(name as String, family as String, fit_method as String, REPS as Number)
+# Gamma(4, 1/4): the mean of four exponential variables (mean 1).
+function gamma4()
+    return -(log(unif()) + log(unif()) + log(unif()) + log(unif())) / 4
+end
+
+function run_design(name as String, family as String, fit_method as String, REPS as Number, over as Boolean)
     var d = load(path)
-    var ks = 0
-    var out = 0
+    var ks = [0, 0]
+    var out = [0, 0]
+    var disp = [0, 0]
+    var kinds = ["unconditional", "conditional"]
     var failed = 0
     for k = 1 to REPS do
         var y = zeros(N)
@@ -86,7 +101,11 @@ function run_design(name as String, family as String, fit_method as String, REPS
                 if family == "gaussian" then
                     y[i] = 100 + 10 * x[i] + b[j] + 10 * normal()
                 else
-                    y[i] = poisson(exp(1 + 0.3 * x[i] + b[j]))
+                    var mu = exp(1 + 0.3 * x[i] + b[j])
+                    if over then
+                        mu = mu * gamma4()
+                    end
+                    y[i] = poisson(mu)
                 end
             end
         end
@@ -99,23 +118,37 @@ function run_design(name as String, family as String, fit_method as String, REPS
             else
                 m = fit(col & " ~ x + (1 | g)", d, family, {"fit_method": fit_method})
             end
-            var t = scaled_residuals(m)
-            if t["ks_p"] < 0.05 then
-                ks = ks + 1
-            end
-            if t["outliers_p"] < 0.05 then
-                out = out + 1
+            for h = 1 to 2 do
+                var t = scaled_residuals(m, {"random_effects": kinds[h]})
+                if t["ks_p"] < 0.05 then
+                    ks[h] = ks[h] + 1
+                end
+                if t["outliers_p"] < 0.05 then
+                    out[h] = out[h] + 1
+                end
+                if t["dispersion_p"] < 0.05 and t["dispersion_informative"] then
+                    disp[h] = disp[h] + 1
+                end
             end
         catch e
             failed = failed + 1
         end
     end
-    print(name & ": " & REPS & " correct models, " & failed & " not fitted; uniformity test rejects " & ks & ", outlier test " & out)
     assert(failed <= REPS / 20, name & ": " & failed & " fits failed")
-    assert(ks < 0.1 * REPS, name & ": the uniformity test rejects " & ks & " of " & REPS & " correct models")
-    assert(out < 0.1 * REPS, name & ": the outlier test rejects " & out & " of " & REPS & " correct models")
+    for h = 1 to 2 do
+        var tag = name & ", " & kinds[h] & " simulation"
+        print(tag & ": " & REPS & " models, " & failed & " not fitted; rejected by the uniformity test " & ks[h] & ", outlier test " & out[h] & ", dispersion test " & disp[h])
+        if not over then
+            assert(ks[h] < 0.1 * REPS, tag & ": the uniformity test rejects " & ks[h] & " of " & REPS & " correct models")
+            assert(out[h] < 0.1 * REPS, tag & ": the outlier test rejects " & out[h] & " of " & REPS & " correct models")
+            assert(disp[h] < 0.1 * REPS, tag & ": the dispersion test rejects " & disp[h] & " of " & REPS & " correct models")
+        elsif kinds[h] == "conditional" then
+            assert(disp[h] >= 0.9 * REPS, tag & ": the dispersion test detects " & disp[h] & " of " & REPS & " overdispersed data sets")
+        end
+    end
 end
 
-run_design("Gaussian, 6 speakers x 100 tokens, ICC 0.8", "gaussian", "REML", 300)
-run_design("Poisson, 6 speakers x 100 tokens, speaker SD 0.8", "poisson", "-", 150)
+run_design("Gaussian, 6 speakers x 100 tokens, ICC 0.8", "gaussian", "REML", 300, false)
+run_design("Poisson, 6 speakers x 100 tokens, speaker SD 0.8", "poisson", "-", 150, false)
+run_design("Overdispersed counts, 6 speakers x 100 tokens, speaker SD 0.8", "poisson", "-", 40, true)
 remove_file(path)

@@ -196,7 +196,7 @@ Creates a plot of a model. ``data`` must be the data to which the model was fitt
    * - ``"residuals"``, ``"qq"``
      - Residuals as a function of the fitted values, or normal Q-Q plot
    * - ``"scaled_residuals"``, ``"scaled_qq"``
-     - The same for the :ref:`scaled residuals <stat-scaled-residuals>`. The options are ``nsim`` and ``seed``, as for :func:`dharma`.
+     - The same for the :ref:`scaled residuals <stat-scaled-residuals>`. The options are ``nsim``, ``seed`` and ``random_effects``, as for :func:`dharma`.
    * - ``"acf"``
      - Autocorrelation of the residuals of a GAM
    * - ``"ppc"``

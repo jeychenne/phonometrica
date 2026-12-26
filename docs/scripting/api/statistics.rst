@@ -421,6 +421,8 @@ Calculates the :ref:`scaled residuals <stat-scaled-residuals>` of a model with t
      - Number of simulated data sets, from 2 to 5000 (1000 by default)
    * - ``seed``
      - Seed of the simulations (42 by default). The same seed always yields the same results.
+   * - ``random_effects``
+     - ``"conditional"`` (default) to keep the estimated random effects in the simulated data sets, or ``"unconditional"`` to draw new ones
    * - ``print``
      - ``true`` to display the results
 
@@ -444,7 +446,7 @@ The result is a ``Table``:
      - ``false`` if the model has too many coefficients for the test to be reliable
    * - ``dispersion_informative``
      - ``false`` if the dispersion test does not apply to the family of the model
-   * - ``nsim``, ``seed``
+   * - ``nsim``, ``seed``, ``random_effects``
      - Options that were used
 
 .. code:: phon

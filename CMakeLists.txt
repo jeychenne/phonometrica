@@ -887,7 +887,8 @@ if(TARGET phon_stats)
 
     # Calibration of the tests of the scaled residuals under correct mixed models with large groups (audit A8-F1,
     # F13): the uniformity and outlier tests must reject fewer than 10 % of 300 Gaussian and 150 Poisson data sets
-    # (the earlier p-values rejected 56 % and 33 %). About 35 s in a Release build.
+    # (the earlier p-values rejected 56 % and 33 %), with the random effects kept and redrawn; with the random effects
+    # kept, the dispersion test must detect 90 % of 40 overdispersed ones. About 20 s in a Release build.
     add_test(NAME stats_scaled_residuals_calibration
              COMMAND phon_stats -I ${CMAKE_CURRENT_SOURCE_DIR}/test/statistics/lib
                      ${CMAKE_CURRENT_SOURCE_DIR}/test/statistics/frequentist/calibration_scaled_residuals.phon)

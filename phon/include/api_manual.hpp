@@ -480,6 +480,7 @@ static const struct { const char *function, *name, *description; } api_manual_op
 	{ "cross_correlation", "normalize", "`false` to obtain the sum of the products. By default, it is divided so that the values are between -1 and 1, and 1 represents identical signals." },
 	{ "dharma", "nsim", "Number of simulated data sets, from 2 to 5000 (1000 by default)" },
 	{ "dharma", "seed", "Seed of the simulations (42 by default). The same seed always yields the same results." },
+	{ "dharma", "random_effects", "`\"conditional\"` (default) to keep the estimated random effects in the simulated data sets, or `\"unconditional\"` to draw new ones" },
 	{ "dharma", "print", "`true` to display the results" },
 	{ "emmeans", "adjust", "`\"holm\"`, `\"bonferroni\"` or `\"none\"`: also calculate the contrasts, with this correction. For a Bayesian model, any of these values adds the contrasts, which are not corrected." },
 	{ "emmeans", "by", "Second factor: the calculations are performed separately for each of its levels" },

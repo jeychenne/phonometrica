@@ -1233,7 +1233,7 @@ static std::vector<std::pair<const char*, std::vector<const char *>>> function_d
 	}},
 	{ "dharma",  {
 		"dharma(model as Model)\nReturns a Table with the simulation-based residual tests (KS, dispersion, outliers) and the scaled residuals.",
-		"dharma(model as Model, options as Table)\nAs above. Options: \"nsim\", \"seed\", \"print\"."
+		"dharma(model as Model, options as Table)\nAs above. Options: \"nsim\", \"seed\", \"random_effects\", \"print\"."
 	}},
 	{ "evaluate",  {
 		"evaluate(model as Model)\nEvaluates the model's Laplace objective at its converged parameters and returns\na Table with diagnostic quantities (log-likelihood components, random effects, ...).",

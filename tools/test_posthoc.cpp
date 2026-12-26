@@ -384,8 +384,12 @@ int main(int argc, char **argv)
 		stats::ScaledResidualOptions sropt;
 		sropt.nsim = 100;
 		sropt.seed = 11;
+		sropt.redraw_random_effects = true;
 		auto srbefore = stats::compute_scaled_residuals(smooth->model(6), sropt);
 		auto srbefore_tp = stats::compute_scaled_residuals(smooth->model(8), sropt);
+		stats::ScaledResidualOptions scopt = sropt;
+		scopt.redraw_random_effects = false;
+		auto scbefore = stats::compute_scaled_residuals(smooth->model(6), scopt);
 		for (int i = 6; i < 10; i++)
 		{
 			auto &m = smooth->model(i);
@@ -495,6 +499,10 @@ int main(int argc, char **argv)
 					auto srafter = stats::compute_scaled_residuals(sreload->model(6), sropt);
 					check(srbefore.random_effects_redrawn && same(srafter.residuals, srbefore.residuals),
 					      "random smooths: scaled residuals (the random smooths redrawn) after reload = before");
+					auto scafter = stats::compute_scaled_residuals(sreload->model(6), scopt);
+					check(scbefore.has_random_effects && !scbefore.random_effects_redrawn &&
+					      scafter.coefficients == scbefore.coefficients && same(scafter.residuals, scbefore.residuals),
+					      "random smooths: scaled residuals (the random smooths kept) after reload = before");
 					auto srafter_tp = stats::compute_scaled_residuals(sreload->model(8), sropt);
 					check(srbefore_tp.random_effects_redrawn && same(srafter_tp.residuals, srbefore_tp.residuals),
 					      "thin plate random smooths: scaled residuals (the random smooths redrawn) after reload = before");

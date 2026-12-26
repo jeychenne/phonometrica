@@ -81,20 +81,21 @@ nested, and only displays their criteria.
 Scaled residuals and DHARMa
 ---------------------------
 
-Phonometrica's residuals are those of DHARMa 0.4.7's
-``simulateResiduals()`` with ``n = 1000`` (DHARMa's default is 250), ``refit = FALSE`` and
-unconditional simulation of the random effects, which is what ``simulate()`` does by default
-for models fitted with lme4 (``lmer``/``glmer``) and glmmTMB. DHARMa 0.5.0 and later simulate
-*conditionally* by default (holding the estimated random effects fixed); with those versions,
-pass ``simulateREs = "unconditional"`` to compare. With lme4, ``re.form = NULL`` also gives
-conditional simulation, which Phonometrica does not use.
+Phonometrica's residuals are those of DHARMa's
+``simulateResiduals()`` with ``n = 1000`` (DHARMa's default is 250) and ``refit = FALSE``. Like DHARMa 0.5.0 and later,
+Phonometrica simulates *conditionally* by default, i.e. it holds the estimated random effects fixed. DHARMa 0.4.7 and earlier
+simulate unconditionally the models fitted with lme4 (``lmer``/``glmer``) and glmmTMB; for a model fitted with lme4,
+``re.form = NULL`` gives a conditional simulation. The option ``random_effects = "unconditional"`` of
+:func:`dharma` corresponds to ``simulateREs = "unconditional"``.
 
-The residuals, the Kolmogorov–Smirnov statistic (for a continuous response), the dispersion
-test (``testDispersion()``, its default ``type = "DHARMa"``) and the number of outliers (as
+The residuals, the Kolmogorov–Smirnov statistic (for a continuous response) and the number of outliers (as
 ``testOutliers()`` with ``type = "binomial"`` counts them) are those DHARMa 0.4.7 computes from
-the same simulations. For the dispersion test, this holds for the uncorrected ratio: the ratio and the *p*-value
-displayed for a Poisson model are corrected for the estimated coefficients (see
-:ref:`Scaled residuals and their tests <technical-scaled-residuals>`). The *p*-values of the uniformity and outlier tests are not DHARMa's:
+the same simulations. This is also the case of the dispersion test (``testDispersion()``, its default ``type = "DHARMa"``), with
+two differences. First, the ratio and the *p*-value displayed for a Poisson model are corrected for the estimated coefficients (see
+:ref:`Scaled residuals and their tests <technical-scaled-residuals>`). Second, for a model with random effects, the raw residuals
+are calculated from the fitted values, whereas DHARMa 0.5 uses the fixed-effects predictions. With a conditional
+simulation, the latter overestimate the dispersion of a correct model, because the estimated random effects vary less than
+the true ones. The *p*-values of the uniformity and outlier tests are not DHARMa's:
 DHARMa refers the statistic to Kolmogorov's distribution and the count of outliers to a
 binomial distribution (or, by default for counts with up to 500 observations, to a
 bootstrap), which assume independent residuals, where Phonometrica uses the simulated data sets (see :ref:`Scaled residuals and their tests <technical-scaled-residuals>`). For a mixed model with large groups DHARMa's two tests may therefore be
@@ -103,11 +104,22 @@ predictions is DHARMa's (the fixed-effects predictions, ranked). The random numb
 differ, so individual residuals and statistics are not expected to match between Phonometrica
 and R; they agree on average over seeds.
 
+The kind of simulation makes a large difference in mixed models. With overdispersed counts fitted as Poisson (6 speakers, 100
+observations per speaker), the dispersion test detects the problem in all of 40 data sets if the random effects are kept, but in
+only one of them if they are drawn again.
+
 The tests were also run on simulated data sets for which the model is correct, where a test at the 5% level should reject
 at most 5% of the models:
 
-- **Correlated residuals.** With large groups, Kolmogorov's distribution and the binomial distribution reject a correct
-  mixed model in a third to a half of the data sets. Phonometrica's Monte Carlo tests usually reject well under 5%.
+- **Correlated residuals.** In an unconditional simulation with large groups, Kolmogorov's distribution and the binomial
+  distribution reject a correct mixed model in a third to a half of the data sets. Phonometrica's Monte Carlo tests usually
+  reject well under 5%.
+- **Mixed models** (six families, 200 to 3,000 observations, one or two grouping factors): the uniformity and outlier tests
+  reject at most about 6.5% of the correct models, provided that :math:`p/\sqrt{n}` does not exceed 2.5 (1.5 for a 0/1 response),
+  where :math:`p` includes the effective degrees of freedom of the random effects. Above these limits, the tests give no
+  verdict. The effective degrees of freedom agree with those calculated from the same models fitted with lme4.
+- **Dispersion of Poisson mixed models**: the mean corrected ratio lies between 1.00 and 1.02, and the test rejects 1% to 9.5% of
+  the correct models.
 - **Dispersion of Poisson GAMs** (1,000 data sets of 200 observations, three smooths): the mean corrected ratio is 1.00, and
   the test rejects 6.4% of the models.
 - **Poisson models with many coefficients**: without the correction for the estimated coefficients, a model with a factor of

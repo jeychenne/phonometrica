@@ -53,6 +53,7 @@
 #include <thread>
 #include <vector>
 #include <boost/math/distributions/binomial.hpp>
+#include <boost/math/special_functions/trigamma.hpp>
 #include <Eigen/Dense>
 #include <phon/analysis/sampling.hpp>
 #include <phon/analysis/scaled_residuals.hpp>
@@ -366,12 +367,38 @@ static uint64_t response_hash(const std::vector<double> &y)
 // =====================================================================
 
 // One grouping factor of a (... | g) term, or one random-effect smooth, whose coefficients are drawn afresh for every
-// simulation (RedrawnDesign), from the estimated variance parameters.
+// unconditional simulation (RedrawnDesign), from the estimated variance parameters. With conditional simulation the
+// design and the variance serve to count the effective degrees of freedom of the random effects (joint_leverage).
 struct GroupDraw : RedrawnDesign
 {
 	Eigen::MatrixXd L;                  // nterms × nterms Cholesky factor
 	intptr_t offset = 0;                // position of the group's coefficients among those of a simulation
 };
+
+// Expected information of one response about its linear predictor (the IRLS weight of the fit), at mean mu.
+static double response_information(double mu, SimFamily f, double disp0, double disp1)
+{
+	switch (f)
+	{
+	case SimFamily::Gaussian:
+		return 1.0 / (disp0 * disp0);
+	case SimFamily::Binomial:
+		return std::max(mu * (1.0 - mu), 0.0);
+	case SimFamily::Poisson:
+		return std::max(mu, 0.0);
+	case SimFamily::NegBin:
+		return std::max(mu, 0.0) / (1.0 + std::max(mu, 0.0) / disp0);
+	case SimFamily::Beta:
+	{
+		mu = std::clamp(mu, 1e-10, 1.0 - 1e-10);
+		const double dmu = mu * (1.0 - mu);
+		return disp0 * disp0 * dmu * dmu * (boost::math::trigamma(mu * disp0) + boost::math::trigamma((1.0 - mu) * disp0));
+	}
+	case SimFamily::Student:
+		return (disp1 + 1.0) / ((disp1 + 3.0) * disp0 * disp0);
+	}
+	return 0;
+}
 
 // s(g, bs = "re") and the random smooths s(x, g, bs = "fs").
 static bool is_re_smooth(const Model::SmoothResult &sm)
@@ -402,9 +429,10 @@ struct ScaledResidualInput
 	std::vector<double> y;
 	std::vector<double> mean;           // mean of each observation when nothing is redrawn (the fitted values)
 	std::vector<double> eta_fixed;      // X beta + offset without the redrawn random effects (link scale)
-	std::vector<double> reference;      // reference of the dispersion test (fixed-effects predictions)
+	std::vector<double> reference;      // reference of the dispersion test
 	std::vector<double> fixed_predictions;
-	bool unconditional = false;
+	bool has_random_effects = false;    // (... | g) terms, s(g, bs = "re") or s(x, g, bs = "fs") smooths
+	bool unconditional = false;         // the random effects are redrawn for every simulated data set
 	std::vector<GroupDraw> groups;
 	intptr_t n_coefs = 0;               // random-effect coefficients drawn per simulation
 	double disp0 = 0, disp1 = 0;
@@ -413,6 +441,13 @@ struct ScaledResidualInput
 	double dispersion_correction = 1;   // Poisson: the factor applied to the observed spread (1: none)
 	std::string dispersion_correction_method;
 	double coefficients = 0;            // p: estimated coefficients not redrawn in the simulations
+	// Mixed models with conditional simulation: the effective degrees of freedom of the random effects are added to
+	// `coefficients` by compute_scaled_residuals (joint_leverage), from the fixed-effects design (n x n_fixed,
+	// column-major; empty if it is not stored with the model) and the weights of the fit (response_information).
+	bool count_group_effects = false;
+	std::vector<double> X;
+	std::vector<double> weights;
+	std::vector<double> fitted;         // `mean` before the AR(1) transform
 	// AR(1) Gaussian GAMs: everything is on the decorrelated scale (see prepare_scaled_residuals). ar_start[i] is 1
 	// where a series starts; empty without AR(1). y, mean and reference are then already transformed; eta_fixed is
 	// not (the engine transforms the simulated means, which include the redrawn random effects).
@@ -430,11 +465,11 @@ double min_obs_per_coefficient_dispersion()
 	return 5;
 }
 
-bool residual_test_reliable(ResidualTest test, double n, double p)
+bool residual_test_reliable(ResidualTest test, double n, double p, double limit)
 {
 	if (!(p > 0)) return true;
 	if (test == ResidualTest::Dispersion) return !(n / p < min_obs_per_coefficient_dispersion());
-	return !(p / std::sqrt(n) > max_coefficients_per_sqrt_n);
+	return !(p / std::sqrt(n) > limit);
 }
 
 // 2000 -> "2,000"; 4.5 -> "4.5".
@@ -453,9 +488,11 @@ static std::string format_count(double v)
 	return out;
 }
 
-std::string too_many_coefficients_note(double p, double n)
+std::string too_many_coefficients_note(double p, double n, bool random_effects)
 {
-	return "Too many estimated coefficients (" + format_count(p) + ") for the number of observations (" +
+	// The effective degrees of freedom of the random effects are not a whole number.
+	const std::string count = random_effects ? format_count(std::round(p)) + ", random effects included" : format_count(p);
+	return "Too many estimated coefficients (" + count + ") for the number of observations (" +
 	       format_count(n) + ") for this test to be reliable.";
 }
 
@@ -509,12 +546,13 @@ std::shared_ptr<const ScaledResidualInput> prepare_scaled_residuals(const Model 
 
 	// ── Determine simulation mode ───────────────────────────────────
 	//
-	// Random effects are simulated unconditionally: they are redrawn for every simulated data set (see the header).
-	// For (... | g) terms this needs the random-effects design (Z_design, indices, cov_chol) that is populated at fit
-	// time and saved with the model; for random-effect smooths s(g, bs = "re"), the columns of the smooth in X and
-	// its smoothing parameter. If they are missing (a model loaded from a file written before they were saved), the
-	// residuals are refused rather than computed by another kind of simulation, and the user is asked to refit.
-	bool redraw_groups = false;
+	// Random effects are kept at their estimates (conditional simulation, the default) or redrawn for every simulated
+	// data set (options.redraw_random_effects; see the header). For (... | g) terms both need the random-effects
+	// design (Z_design, indices, cov_chol) that is populated at fit time and saved with the model: the first to count
+	// their effective degrees of freedom, the second to draw them; for random-effect smooths s(g, bs = "re"), the
+	// columns of the smooth in X and its smoothing parameter. If they are missing (a model loaded from a file written
+	// before they were saved), the residuals are refused, and the user is asked to refit.
+	bool group_effects = false;
 	if (m.has_random_effects() && !m.beta.empty())
 	{
 		for (intptr_t g = 0; g < m.random_effects.size(); g++)
@@ -523,23 +561,24 @@ std::shared_ptr<const ScaledResidualInput> prepare_scaled_residuals(const Model 
 			if (re.indices.empty() || re.Z_design.empty() || re.cov_chol.empty() || re.conditional_modes.empty())
 				throw std::runtime_error(refit_message);
 		}
-		redraw_groups = true;
+		group_effects = true;
 	}
 
 	std::vector<intptr_t> re_smooths;
 	for (intptr_t t = 0; t < m.smooth_terms.size(); t++)
 		if (is_re_smooth(m.smooth_terms[t])) re_smooths.push_back(t);
-	const bool redraw_smooths = !re_smooths.empty() && !m.beta.empty();
-	if (redraw_smooths)
+	const bool smooth_effects = !re_smooths.empty() && !m.beta.empty();
+	if (smooth_effects)
 	{
 		if (m.X.empty() || m.X.ndim() != 2 || m.X.nrow() != n || m.X.ncol() != m.beta.size()
 		    || m.smooth_log_lambda.size() != m.smooth_lambda_count())
 			throw std::runtime_error(refit_message);
 	}
-	in->unconditional = redraw_groups || redraw_smooths;
+	in->has_random_effects = group_effects || smooth_effects;
+	in->unconditional = in->has_random_effects && opt.redraw_random_effects;
 
 	// ── Fixed-effects linear predictor and Cholesky factors ─────────
-	if (redraw_groups)
+	if (group_effects)
 	{
 		// η_fixed = Xβ̂ + offset (fixed effects and smooth bases, not the random effects).
 		in->eta_fixed.resize((size_t) n);
@@ -587,10 +626,10 @@ std::shared_ptr<const ScaledResidualInput> prepare_scaled_residuals(const Model 
 			in->groups.push_back(std::move(gd));
 		}
 	}
-	else if (redraw_smooths)
+	else if (smooth_effects)
 	{
 		// Random-effect smooths: η_fixed = Xβ̂ + offset without the columns of the s(g, bs = "re") and
-		// s(x, g, bs = "fs") terms, whose coefficients are drawn from the prior that their smoothing parameters give
+		// s(x, g, bs = "fs") terms, whose coefficients have the prior that their smoothing parameters give
 		// (redrawn_smooth_factor).
 		in->eta_fixed.resize((size_t) n);
 		const intptr_t p = m.beta.size();
@@ -623,27 +662,30 @@ std::shared_ptr<const ScaledResidualInput> prepare_scaled_residuals(const Model 
 
 	// ── Reference of the dispersion test, fixed-effects predictions ──
 	//
-	// DHARMa's spread statistic, var(y - fitted) / expectedVar, uses the MARGINAL fit as the reference for lme4 and
-	// glmmTMB fits (predict(re.form = ~0) in DHARMa's getFitted.default), NOT the conditional fit Xβ̂ + Zb̂. Using
-	// the conditional fit introduces a degrees-of-freedom bias: var(y_obs - (Xβ̂+Zb̂)) is systematically smaller than
-	// σ² because the
-	// conditional modes absorb part of the residual noise (the familiar (n - edf)/(n - 1) shrinkage of the sample
-	// residual variance). The marginal reference avoids this because it does not subtract any quantity that was
-	// fitted to y by the random effects:
+	// The spread var(y - r) is compared with that of the simulated responses, var(y* - r). The reference r is the mean
+	// around which the responses are simulated.
 	//
-	//   var(y_obs - Xβ̂)     ≈ var(Zu_true) + σ²   (no dof bias from the random effects)
-	//   var(sim_k  - Xβ̂)    ≈ var(Zu) + σ²       (unconditional simulation)
+	// Unconditional simulation: the fixed-effects predictions linkinv(Xβ̂), as in DHARMa (getFitted.default, predict(re.form
+	// = ~0)). Observed and simulated responses then both contain random effects with the estimated variance:
 	//
-	// The same holds for random-effect smooths, which are simulated unconditionally too: their reference leaves them
-	// out. This is Phonometrica's choice, not DHARMa's: for a gam, DHARMa's getFitted.gam keeps the smooths. For
-	// non-identity links, linkinv(Xβ̂) is not the marginal mean (Jensen's inequality); DHARMa uses the same
-	// approximation.
+	//   var(y_obs - Xβ̂)  ≈ var(Zu) + σ²,   var(y* - Xβ̂) ≈ var(Zu*) + σ²
 	//
-	// The same values (response scale) are the fixed-effects predictions, whose ranks are the x axis of the plot
-	// against the predictions (as DHARMa's for lme4 and glmmTMB fits, predict(type = "response", re.form = ~0)). For
-	// models without random effects that axis keeps the fitted values.
+	// Conditional simulation: the fitted values μ̂, which contain the estimated random effects. DHARMa 0.5 keeps the
+	// fixed-effects predictions there too, but the simulated responses then contain the estimated effects û, which are
+	// shrunken (var(Zû) < var(Zu)), and the observed ones the true effects: the ratio of a correct model is above 1 (up to
+	// 1.12 in the calibration of 2026-12-26, with up to 20 % of the correct Poisson models rejected at n = 400, more in
+	// larger data). DHARMa 0.6 centres the responses halfway between the two references. Around μ̂ the expectation of the
+	// observed spread is known, Σ μ_i (1 - h_i) for a Poisson response, and it is corrected exactly as that of a GLM
+	// (see below): mean ratios of 1.00 to 1.02 for correct models, and a higher power than either rule.
+	//
+	// The fixed-effects predictions (response scale) are the x axis of the plot against the predictions whichever the
+	// simulation (as DHARMa's for lme4 and glmmTMB fits, predict(type = "response", re.form = ~0); for a gam,
+	// DHARMa 0.4.7 keeps the smooths). For non-identity links, linkinv(Xβ̂) is not the marginal mean (Jensen's
+	// inequality); DHARMa uses the same approximation. For models without random effects that axis keeps the
+	// fitted values.
+	in->fitted = in->mean;
 	in->reference.resize((size_t) n);
-	if (in->unconditional)
+	if (in->has_random_effects)
 	{
 		for (intptr_t i = 0; i < n; i++) in->reference[i] = sim_linkinv(in->eta_fixed[i], in->family);
 	}
@@ -666,7 +708,8 @@ std::shared_ptr<const ScaledResidualInput> prepare_scaled_residuals(const Model 
 		// Fixed-effects model loaded from a file without X: the fitted values are linkinv(Xβ + offset).
 		for (intptr_t i = 0; i < n; i++) in->reference[i] = m.fitted[i];
 	}
-	in->fixed_predictions = in->unconditional ? in->reference : in->mean;
+	in->fixed_predictions = in->has_random_effects ? in->reference : in->mean;
+	if (in->has_random_effects && !in->unconditional) in->reference = in->mean;
 
 	// ── AR(1) residuals: the decorrelated scale ──────────────────────
 	// The residuals of one series of an AR(1) GAM are autocorrelated; simulations that draw independent responses
@@ -702,8 +745,10 @@ std::shared_ptr<const ScaledResidualInput> prepare_scaled_residuals(const Model 
 
 	// ── Coefficients estimated from y that the simulations do not redraw ──
 	// The fixed effects; for a model with smooths, the parametric columns and the effective degrees of freedom of
-	// the smooths that are not random-effect smooths (those are redrawn, and left out of the reference). A fitted
-	// model has no aliased column: the fit refuses a design whose columns are collinear.
+	// the smooths (without the random-effect smooths and random smooths when they are redrawn). A fitted model has no
+	// aliased column: the fit refuses a design whose columns are collinear. For (... | g) terms that are not redrawn,
+	// compute_scaled_residuals adds the effective degrees of freedom of the random effects, whose computation can take
+	// a second or more with many levels: it is left to the computation, which the interface runs in the background.
 	{
 		double p = (double) m.beta.size();
 		if (m.has_random_effects()) p = (double) m.nfixed;
@@ -714,11 +759,20 @@ std::shared_ptr<const ScaledResidualInput> prepare_scaled_residuals(const Model 
 			{
 				const auto &sm = m.smooth_terms[t];
 				cols += (double) sm.col_count;
-				if (!is_re_smooth(sm)) edf += sm.edf;
+				if (!in->unconditional || !is_re_smooth(sm)) edf += sm.edf;
 			}
 			p = (double) m.beta.size() - cols + edf;
 		}
 		in->coefficients = std::max(p, 0.0);
+		in->count_group_effects = group_effects && !in->unconditional;
+		if (in->count_group_effects)
+		{
+			in->weights.resize((size_t) n);
+			for (intptr_t i = 0; i < n; i++)
+				in->weights[(size_t) i] = response_information(in->fitted[(size_t) i], in->family, in->disp0, in->disp1);
+			if (m.X.ndim() == 2 && m.X.nrow() == n && m.X.ncol() >= m.nfixed)
+				in->X.assign(m.X.data(), m.X.data() + n * m.nfixed);
+		}
 	}
 
 	// ── Correction of the observed spread of a Poisson fit (A8-F6) ──
@@ -733,13 +787,20 @@ std::shared_ptr<const ScaledResidualInput> prepare_scaled_residuals(const Model 
 	// sum mu_i h_i = trace(P B), sum mu_i g_i = trace(P A P B), A = X'WX, B = X'W^2 X. The EDF-based (n - 1)/(n - p)
 	// weights every observation alike while the statistic is dominated by the large means, which also have the large
 	// leverages: on correct Poisson GAMs it left the mean corrected ratio at about 0.92 (audit A4, check_hat.R).
-	// Otherwise (mixed models, where the test is conservative anyway; GAMs with redrawn random-effect smooths, and
-	// Bayesian GAMs): (n - 1)/(n - p).
+	// For a GAM whose random-effect smooths or random smooths are kept at their estimates, their coefficients u are
+	// averaged over their distribution N(0, S_u^-1), S_u their part of the penalty: the covariance of the working
+	// residuals is then W^-1 - 2 XPX' + XP (A + S_u) PX', so S_u is added to A in g. (With every penalty in S_u and flat
+	// priors on the rest, A + S_u = P^-1 and the factor is that of a mixed model, sum mu_i (1 - h_i).) Vp is also
+	// used for these models when they are Bayesian: (n - 1)/(n - p) is too far off with many random effects.
+	// Mixed models with conditional simulation: sum mu_i (1 - h_i), computed by compute_scaled_residuals.
+	// Otherwise (redrawn random effects, where the test is conservative anyway, and Bayesian GAMs without random
+	// effects): (n - 1)/(n - p).
 	if (in->family == SimFamily::Poisson)
 	{
 		bool done = false;
 		const intptr_t p = m.beta.size();
-		if (!m.has_random_effects() && !m.smooth_terms.empty() && !in->unconditional && !m.is_bayesian()
+		if (!m.has_random_effects() && !m.smooth_terms.empty() && !in->unconditional
+		    && (!m.is_bayesian() || in->has_random_effects)
 		    && !m.X.empty() && m.X.ndim() == 2 && m.X.nrow() == n && m.X.ncol() == p && p > 0
 		    && m.vcov.ndim() == 2 && m.vcov.nrow() == p && m.vcov.ncol() == p)
 		{
@@ -754,7 +815,17 @@ std::shared_ptr<const ScaledResidualInput> prepare_scaled_residuals(const Model 
 			const Eigen::MatrixXd B = WX.transpose() * WX;
 			const Eigen::MatrixXd PB = P * B;
 			const double sum_h = PB.trace();
-			const double sum_g = (P * A * PB).trace();
+			Eigen::MatrixXd As = A;   // A + S_u (scale 1: the prior precision of a coefficient is 1 / L(c, c)^2)
+			for (size_t t = 0; t < re_smooths.size(); t++)
+			{
+				const auto &gd = in->groups[t];
+				const intptr_t c0 = m.smooth_terms[re_smooths[t]].col_start;
+				for (intptr_t j = 0; j < gd.nlevels; j++)
+					for (intptr_t c = 0; c < gd.nterms; c++)
+						if (gd.L(c, c) > 0)
+							As(c0 + j * gd.nterms + c, c0 + j * gd.nterms + c) += 1.0 / (gd.L(c, c) * gd.L(c, c));
+			}
+			const double sum_g = (P * As * PB).trace();
 			const double sum_mu = mu.sum();
 			const double expected = sum_mu - 2.0 * sum_h + sum_g;
 			if (std::isfinite(expected) && expected > 0 && sum_h >= 0 && sum_g >= 0)
@@ -785,7 +856,7 @@ std::shared_ptr<const ScaledResidualInput> prepare_scaled_residuals(const Model 
 				}
 			}
 		}
-		if (!done && double(n) > in->coefficients + 1)
+		if (!done && !in->count_group_effects && double(n) > in->coefficients + 1)
 		{
 			in->dispersion_correction = double(n - 1) / (double(n) - in->coefficients);
 			in->dispersion_correction_method = "coefficients";
@@ -842,6 +913,150 @@ struct Spread
 	}
 };
 
+// Leverages of a mixed model: the hat values h_i of the joint penalised fit of the fixed and random effects at the
+// estimated variances, summed over the observations.
+//
+// With a_i = (L'z_i, x_i) the row of observation i (random effects in units of their SD, so that a variance of zero is
+// no special case), w_i its weight (response_information) and H = sum w_i a_i a_i' + diag(I, 0): h_i = w_i a_i' H^-1 a_i.
+// Then edf = sum h_i counts the coefficients that the fit has estimated, and sum_mu_h = sum mu_i h_i. Averaged over the
+// random effects, the covariance of the residuals y - mu-hat is W - W A H^-1 A' W: for a Poisson response (w = mu)
+// their expected sum of squares is sum mu_i (1 - h_i), the rule of a GLM. (Conditionally on the effects it would
+// also contain the shrinkage of the estimates; averaged over them the two terms cancel.)
+//
+// The block of H that belongs to the grouping factor with the most coefficients is block diagonal (one block M_j per
+// level) and is eliminated first; the rest (the other factors and the fixed effects, r columns) is left with the Schur
+// complement S = H22 - H21 M^-1 H12. With K = H21 M^-1 and t_i = c_i - K b_i (b_i, c_i the two parts of a_i),
+// a_i' H^-1 a_i = b_i' M^-1 b_i + t_i' S^-1 t_i, so that for any weights v_i
+//     sum v_i a_i' H^-1 a_i = sum_j tr(M_j^-1 B_j) + tr(S^-1 T),
+//     T = C'VC - K N' - N K' + K B K',   B = b'Vb (block diagonal),   N = C'Vb.
+// No matrix of the size of the main factor is formed. `ok` is false when r is above max_dense, or when a matrix
+// is not positive definite.
+struct JointLeverage
+{
+	bool ok = false;
+	double edf = 0;
+	double sum_mu_h = 0;
+};
+
+template <class Check>
+static JointLeverage joint_leverage(const ScaledResidualInput &in, Check &&check_cancel)
+{
+	constexpr intptr_t max_dense = 4000;
+	JointLeverage out;
+	const intptr_t n = in.n;
+	const auto &groups = in.groups;
+	const intptr_t p = (intptr_t) (in.X.size() / (size_t) n);
+	if (groups.empty() || p == 0) return out;
+
+	size_t main = 0;
+	for (size_t g = 1; g < groups.size(); g++)
+		if (groups[g].nlevels * groups[g].nterms > groups[main].nlevels * groups[main].nterms) main = g;
+	const GroupDraw &mg = groups[main];
+	const intptr_t q1 = mg.nterms, J = mg.nlevels;
+	intptr_t r = 0;
+	std::vector<intptr_t> start(groups.size(), 0);
+	for (size_t g = 0; g < groups.size(); g++)
+		if (g != main) { start[g] = r; r += groups[g].nlevels * groups[g].nterms; }
+	const intptr_t x0 = r;
+	r += p;
+	if (r > max_dense) return out;
+
+	// Columns of X in units of their weighted norm (H is then well scaled whatever the units of the predictors).
+	Eigen::VectorXd xs = Eigen::VectorXd::Ones(p);
+	for (intptr_t c = 0; c < p; c++)
+	{
+		double s = 0;
+		for (intptr_t i = 0; i < n; i++)
+		{
+			const double x = in.X[(size_t) (c * n + i)];
+			s += in.weights[(size_t) i] * x * x;
+		}
+		if (!(s > 0) || !std::isfinite(s)) return out;
+		xs[c] = 1.0 / std::sqrt(s);
+	}
+
+	// k = 0: the weights w; k = 1: v = w mu.
+	std::vector<Eigen::MatrixXd> B[2];
+	Eigen::MatrixXd N[2], CC[2];
+	for (int k = 0; k < 2; k++)
+	{
+		B[k].assign((size_t) J, Eigen::MatrixXd::Zero(q1, q1));
+		N[k] = Eigen::MatrixXd::Zero(r, J * q1);
+		CC[k] = Eigen::MatrixXd::Zero(r, r);
+	}
+	Eigen::VectorXd b(q1), e;
+	std::vector<std::pair<intptr_t, double>> c;   // the non-zero entries of c_i
+	for (intptr_t i = 0; i < n; i++)
+	{
+		if (i % 65536 == 0) check_cancel();
+		auto scaled = [&](const GroupDraw &gd, Eigen::VectorXd &v) {
+			Eigen::Map<const Eigen::VectorXd> z(gd.Z.data() + i * gd.nterms, gd.nterms);
+			v.noalias() = gd.L.triangularView<Eigen::Lower>().transpose() * z;
+		};
+		scaled(mg, b);
+		const intptr_t j = mg.indices[(size_t) i];
+		c.clear();
+		for (size_t g = 0; g < groups.size(); g++)
+		{
+			if (g == main) continue;
+			e.resize(groups[g].nterms);
+			scaled(groups[g], e);
+			const intptr_t c0 = start[g] + groups[g].indices[(size_t) i] * groups[g].nterms;
+			for (intptr_t t = 0; t < groups[g].nterms; t++) c.emplace_back(c0 + t, e[t]);
+		}
+		for (intptr_t t = 0; t < p; t++) c.emplace_back(x0 + t, in.X[(size_t) (t * n + i)] * xs[t]);
+		const double w = in.weights[(size_t) i];
+		const double weight[2] = { w, w * in.fitted[(size_t) i] };
+		for (int k = 0; k < 2; k++)
+		{
+			B[k][(size_t) j].noalias() += (weight[k] * b) * b.transpose();
+			for (auto &[row, v] : c)
+			{
+				const double wv = weight[k] * v;
+				for (intptr_t t = 0; t < q1; t++) N[k](row, j * q1 + t) += wv * b[t];
+				for (auto &[col, u] : c) CC[k](row, col) += wv * u;
+			}
+		}
+	}
+	check_cancel();
+
+	// M_j^-1, K = H21 M^-1 and the traces of the main factor.
+	double sum[2] = { 0, 0 };
+	Eigen::MatrixXd K(r, J * q1);
+	for (intptr_t j = 0; j < J; j++)
+	{
+		Eigen::LLT<Eigen::MatrixXd> llt(B[0][(size_t) j] + Eigen::MatrixXd::Identity(q1, q1));
+		if (llt.info() != Eigen::Success) return out;
+		K.middleCols(j * q1, q1) = llt.solve(N[0].middleCols(j * q1, q1).transpose()).transpose();
+		for (int k = 0; k < 2; k++) sum[k] += llt.solve(B[k][(size_t) j]).trace();
+	}
+
+	{
+		Eigen::MatrixXd S = CC[0];
+		for (intptr_t c1 = 0; c1 < x0; c1++) S(c1, c1) += 1.0;
+		S.noalias() -= K * N[0].transpose();
+		check_cancel();
+		Eigen::LLT<Eigen::MatrixXd> llt(S.selfadjointView<Eigen::Lower>());
+		if (llt.info() != Eigen::Success) return out;
+		for (int k = 0; k < 2; k++)
+		{
+			Eigen::MatrixXd KB(r, J * q1);
+			for (intptr_t j = 0; j < J; j++)
+				KB.middleCols(j * q1, q1).noalias() = K.middleCols(j * q1, q1) * B[k][(size_t) j];
+			Eigen::MatrixXd T = CC[k];
+			const Eigen::MatrixXd KN = K * N[k].transpose();
+			T -= KN + KN.transpose();
+			T.noalias() += KB * K.transpose();
+			check_cancel();
+			sum[k] += llt.solve(T).trace();
+		}
+	}
+	out.edf = sum[0];
+	out.sum_mu_h = sum[1];
+	out.ok = std::isfinite(out.edf) && std::isfinite(out.sum_mu_h);
+	return out;
+}
+
 // Code of the residual of a simulated vector at one observation: its grid cell k (0..m), whether it lies on the grid
 // point g_k, whether it is an outlier.
 static constexpr uint16_t CODE_ON_GRID = 1u << 13, CODE_OUTLIER = 1u << 14, CODE_CELL = CODE_ON_GRID - 1;
@@ -867,17 +1082,18 @@ ScaledResidualResult compute_scaled_residuals(const ScaledResidualInput &in)
 	ScaledResidualResult result;
 	result.nsim = NSIM;
 	result.seed = in.opt.seed;
+	result.has_random_effects = in.has_random_effects;
 	result.random_effects_redrawn = in.unconditional;
 	result.dispersion_informative = in.dispersion_informative;
 	result.residuals.resize(n);
 	result.fixed_predictions.resize(n);
 	for (intptr_t i = 0; i < n; i++) result.fixed_predictions[i] = in.fixed_predictions[i];
 
-	// ── Random-effect coefficients of every simulation ──────────────
+	// ── Random-effect coefficients of every simulation (unconditional simulation) ──
 	//
 	// Simulation s draws its coefficients from its own stream: for each group, for each level, b_j = L z_j. They are
 	// stored coefficient by coefficient (coefs[c * m + s]), so that the m means of one observation are read in order.
-	const intptr_t q = in.n_coefs;
+	const intptr_t q = in.unconditional ? in.n_coefs : 0;
 	std::vector<double> coefs((size_t) q * (size_t) NSIM);
 	if (q > 0)
 	{
@@ -1162,22 +1378,49 @@ ScaledResidualResult compute_scaled_residuals(const ScaledResidualInput &in)
 	auto [disp_ratio, disp_p] = dharma_dispersion_test(T_obs, T_sim, degenerate, n);
 	result.dispersion_ratio_raw = result.dispersion_ratio = disp_ratio;
 	result.dispersion_pvalue_raw = result.dispersion_pvalue = disp_p;
-	result.coefficients = in.coefficients;
-	result.obs_per_coefficient = in.coefficients > 0 ? double(n) / in.coefficients : INFINITY;
-	result.ks_reliable = residual_test_reliable(ResidualTest::Uniformity, double(n), in.coefficients);
-	result.outliers_reliable = residual_test_reliable(ResidualTest::Outliers, double(n), in.coefficients);
-	result.dispersion_reliable = residual_test_reliable(ResidualTest::Dispersion, double(n), in.coefficients);
+	double coefficients = in.coefficients, correction = in.dispersion_correction;
+	std::string correction_method = in.dispersion_correction_method;
+	bool leverage_known = true;
+	if (in.count_group_effects)
+	{
+		// The random effects kept at their estimates: their effective degrees of freedom, and for a Poisson model the
+		// expectation of the observed spread, sum mu_i (1 - h_i) (see prepare_scaled_residuals).
+		const JointLeverage lev = joint_leverage(in, check_cancel);
+		leverage_known = lev.ok;
+		coefficients = lev.ok ? lev.edf : in.coefficients + double(in.n_coefs);
+		if (lev.ok && in.family == SimFamily::Poisson)
+		{
+			double sum_mu = 0;
+			for (double mu : in.fitted) sum_mu += mu;
+			if (lev.sum_mu_h >= 0 && sum_mu > lev.sum_mu_h)
+			{
+				correction = sum_mu / (sum_mu - lev.sum_mu_h);
+				correction_method = "leverage";
+			}
+			else leverage_known = false;
+		}
+	}
+	const bool counted = in.has_random_effects && !in.unconditional;
+	result.coefficients = coefficients;
+	result.random_effects_counted = counted;
+	result.obs_per_coefficient = coefficients > 0 ? double(n) / coefficients : INFINITY;
+	const double limit = !counted ? max_coefficients_per_sqrt_n
+	                     : in.family == SimFamily::Binomial ? max_coefficients_per_sqrt_n_conditional_binary
+	                                                        : max_coefficients_per_sqrt_n_conditional;
+	result.ks_reliable = residual_test_reliable(ResidualTest::Uniformity, double(n), coefficients, limit);
+	result.outliers_reliable = residual_test_reliable(ResidualTest::Outliers, double(n), coefficients, limit);
+	result.dispersion_reliable = leverage_known && residual_test_reliable(ResidualTest::Dispersion, double(n), coefficients);
 	if (!result.ks_reliable || !result.outliers_reliable || (in.dispersion_informative && !result.dispersion_reliable))
-		result.guard_note = too_many_coefficients_note(in.coefficients, double(n));
-	if (in.dispersion_correction != 1)
+		result.guard_note = too_many_coefficients_note(coefficients, double(n), counted);
+	if (correction != 1)
 	{
 		// The observed spread as if its reference had not been fitted to it (see prepare_scaled_residuals).
-		auto [ratio_c, p_c] = dharma_dispersion_test(T_obs * in.dispersion_correction, T_sim, degenerate, n);
+		auto [ratio_c, p_c] = dharma_dispersion_test(T_obs * correction, T_sim, degenerate, n);
 		result.dispersion_ratio = ratio_c;
 		result.dispersion_pvalue = p_c;
 		result.dispersion_corrected = true;
-		result.dispersion_correction = in.dispersion_correction;
-		result.dispersion_correction_method = in.dispersion_correction_method;
+		result.dispersion_correction = correction;
+		result.dispersion_correction_method = correction_method;
 	}
 
 	return result;

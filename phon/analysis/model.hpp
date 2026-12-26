@@ -103,7 +103,8 @@ struct RandomEffectGroup
 	// ---- Z design info (for simulation-based diagnostics) ----
 	// Populated at fitting time from GroupingInfo and serialised to disk so
 	// that residual diagnostics on a reloaded model produce the same
-	// unconditional simulation as a freshly-fit one. If empty (e.g. model
+	// simulation as a freshly-fit one (the hat values of the random effects,
+	// and the random effects redrawn by an unconditional simulation). If empty (e.g. model
 	// loaded from a save file written before these fields were serialised),
 	// the scaled residuals are refused and the user is asked to refit
 	// (scaled_residuals.cpp).

@@ -445,15 +445,20 @@ thus not comparable, which is why no Bayes factor is given.
 Scaled residuals and their tests
 --------------------------------
 
-The :ref:`scaled residuals <stat-scaled-residuals>` and the dispersion test follow the R package DHARMa, version 0.4.7
-(Hartig, 2024), from which part of the code is adapted. The samplers and the Monte Carlo tests of uniformity and outliers
-are Phonometrica's own.
+The :ref:`scaled residuals <stat-scaled-residuals>` and the dispersion test follow the R package DHARMa (Hartig, 2024). Part
+of the code is adapted from version 0.4.7. The samplers, the Monte Carlo tests of uniformity and outliers, and the
+treatment of random effects in the dispersion test are Phonometrica's own.
 
 **Simulation.** 1,000 response vectors are simulated from the fitted model at its estimates, or at the posterior
-mean for a Bayesian model. The simulation is *unconditional*: each vector has fresh random effects, drawn from
-:math:`\mathcal{N}(\mathbf{0}, \hat{\boldsymbol{\Sigma}})`. The coefficients of a random-effect smooth
-``s(g, bs = "re")`` are drawn in the same way, with the variance that its smoothing parameter implies, so that it gives the
-same kind of residuals as ``(1 | g)``, and so are those of a random smooth (``bs=fs``).
+mean for a Bayesian model. The simulation is *conditional*: the random effects are kept at their estimated values, and the
+responses are simulated around the fitted values. This also applies to random-effect smooths ``s(g, bs = "re")`` and to random
+smooths (``bs=fs``).
+
+With the option ``random_effects = "unconditional"`` of :func:`dharma`, each vector has fresh random effects instead, drawn from
+:math:`\mathcal{N}(\mathbf{0}, \hat{\boldsymbol{\Sigma}})`. The coefficients of a random-effect smooth or of a random smooth
+are drawn in the same way, with the variance that its smoothing parameters imply. The tests then assess the whole model,
+including the distribution of the random effects, but the variability between the levels hides most problems with the
+distribution of the response (see :ref:`validation-dharma`).
 
 **Residuals.** The residual of an observation is the proportion of its simulated values that lie below the observed value.
 When some simulated values are equal to it, as happens with counts and 0/1 responses, the residual is drawn at random
@@ -468,7 +473,8 @@ same quantities.
 
 **Plot against the predictions.** The x-axis shows the ranks of the predictions, scaled to (0, 1), so that the points are
 spread evenly. For a model with random effects, the predictions are those of the fixed effects alone: against predictions that
-contain the estimated random effects, the residuals of a correct model would rise from left to right. The quartile lines
+contain the estimated random effects, the residuals of an unconditional simulation would rise from left to right, even if the
+model is correct. The quartile lines
 join the quartiles of bins of equal count, from 3 bins at *n* = 30 to 20 bins from *n* = 1,600 on.
 
 **Uniformity.** The statistic is the largest distance between the distribution of the residuals and the uniform
@@ -489,8 +495,9 @@ observed residuals closer to the model than the simulated ones: both tests are c
 guaranteed, however, since they reject too often if the number of coefficients is large relative to the number of observations
 (see :ref:`validation-dharma`).
 
-**Dispersion.** The statistic is the variance of the raw residuals (the response minus the fixed-effects predictions)
-divided by its mean in the simulated data sets, with a two-sided *p*-value from their distribution. It is
+**Dispersion.** The statistic is the variance of the raw residuals (the response minus the fitted values) divided by its mean
+in the simulated data sets, with a two-sided *p*-value from their distribution. In an unconditional simulation, the fitted values
+are replaced with the fixed-effects predictions. The test is
 informative for Poisson models only. The scale parameter of Gaussian, Student *t*, beta and negative binomial models is
 estimated from the same residuals and absorbs any excess of spread, and the variance of a 0/1 response is fixed by its mean.
 
@@ -499,21 +506,25 @@ variable than the simulated responses. The factor is:
 
 - without random effects or smooths, :math:`\sum_i \hat\mu_i / \sum_i \hat\mu_i (1 - h_{ii})`, where :math:`h_{ii}` are the
   hat values of the fit;
+- for a mixed model, the same formula, where :math:`h_{ii}` are the hat values of the joint fit of the fixed and random
+  effects, given the estimated variances;
 - for a frequentist GAM without random-effect smooths or random smooths, :math:`\sum_i \hat\mu_i / \sum_i \hat\mu_i (1 - 2 h_i + g_i)`, with
   :math:`h_i = \hat\mu_i \mathbf{x}_i' \mathbf{V} \mathbf{x}_i` and
   :math:`g_i = \hat\mu_i \mathbf{x}_i' \mathbf{V} \mathbf{X}'\mathbf{W}\mathbf{X} \mathbf{V} \mathbf{x}_i`
   (:math:`\mathbf{V}` is the covariance of the coefficients and :math:`\mathbf{W}` the diagonal matrix of the
-  :math:`\hat\mu_i`);
-- for a mixed model, a Bayesian GAM, or a GAM with random-effect smooths or random smooths, :math:`(n - 1)/(n - p)`, with :math:`p` as defined below.
+  :math:`\hat\mu_i`). If the GAM contains random-effect smooths or random smooths, their penalty is added to
+  :math:`\mathbf{X}'\mathbf{W}\mathbf{X}` in :math:`g_i`, and the formula is also used for Bayesian GAMs;
+- for the other Bayesian GAMs, and for unconditional simulations, :math:`(n - 1)/(n - p)`, with :math:`p` as defined below.
 
-:func:`dharma` also gives the uncorrected ratio, which is DHARMa's.
+:func:`dharma` also gives the uncorrected ratio.
 
 **Too many coefficients.** The simulated responses are not refitted, so their residuals do not show that the observed ones
 come from a fit that has absorbed :math:`p` coefficients. When :math:`p` is large, the observed residuals are too
 concentrated around 0.5 and correct models are rejected too often. The uniformity and outlier tests therefore give no verdict when
-:math:`p/\sqrt{n} > 3`, and the dispersion test when :math:`n/p < 5`. Here :math:`p` counts the coefficients that the
-simulations do not redraw: the fixed effects, plus the effective degrees of freedom of the smooths other than
-random-effect smooths and random smooths.
+:math:`p/\sqrt{n} > 3`, and the dispersion test when :math:`n/p < 5`. Here :math:`p` is the number of fixed effects, plus
+the effective degrees of freedom of the smooths. In a model with random effects, the effective degrees of freedom of the
+random effects (the sum of their hat values) are added to :math:`p`, and the limit of the uniformity and outlier tests is lower:
+2.5, or 1.5 for a 0/1 response. In an unconditional simulation, the random effects are not counted, and the limit is 3.
 
 **Reproducibility.** The simulations use a fixed seed (42) and random number generators written for Phonometrica, so that
 the same model gives the same results each time. Between operating systems, the last digits of the estimates can differ,

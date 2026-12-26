@@ -1174,8 +1174,8 @@ void Analysis::write()
 				add_data_node(gn, "CovChol", doubles_to_string(re.cov_chol));
 				add_data_node(gn, "ConditionalModes", doubles_to_string(re.conditional_modes));
 
-				// Z design info needed for the unconditional simulation of the
-				// scaled residuals. Saving these makes the residuals the same
+				// Z design info needed by the scaled residuals (hat values of
+				// the random effects, unconditional simulation). Saving these makes the residuals the same
 				// after a save and a reload. For a model of an older file
 				// without these fields the residuals are refused and the user
 				// is asked to refit (scaled_residuals.cpp).

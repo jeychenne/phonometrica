@@ -54,7 +54,7 @@ The table below lists the most common patterns, along with their likely cause an
      - Add :ref:`AR(1) residuals <ar1-residuals>`
 
 The model of vowel duration shown above illustrates the first pattern. If we use the logarithm of the duration instead,
-the points move much closer to the diagonal: the distance *D* reported by the uniformity test drops from 0.211 to 0.072.
+the points move much closer to the diagonal: the distance *D* reported by the uniformity test drops from 0.208 to 0.065.
 It must be noted, however, that the test is still significant. This is hardly surprising, since even small departures from
 the model reach significance in a large data set (here, 14,223 vowels). In such cases, the size of the departure is more
 informative than the *p*-value.
@@ -103,9 +103,10 @@ There are two plots of the scaled residuals:
   represent the quartiles of the residuals, from the lowest to the highest prediction, and should remain close to the
   dashed lines at 0.25, 0.5 and 0.75. They are only drawn if there are at least 30 observations.
 
-In a mixed model, the data sets are simulated for new speakers (or new levels of any other grouping factor). As a result,
-each observation is compared with the whole population of speakers, and not only with the other observations of the same
-speaker.
+In a mixed model, the data sets are simulated for the same speakers (or the same levels of any other grouping factor): the
+estimated random effects are kept. As a result, each observation is compared with the values expected for its own speaker,
+and an inappropriate outcome is not hidden by the differences between speakers. In a script, the data sets can also be
+simulated for new speakers (see :func:`dharma`), which makes it possible to assess the distribution of the random effects as well.
 
 Residual ACF
 ~~~~~~~~~~~~
@@ -162,7 +163,10 @@ random seed, so that your results are reproducible, but you can try other seeds 
 
 If the model has too many coefficients with respect to the number of observations, for instance because of a factor with
 hundreds of levels, the tests are not reliable and the cards display a note instead of a verdict. In this case, consider
-treating this factor as a random effect. Likewise, if the fit itself raised a warning, for example because the
+treating this factor as a random effect. Random effects also count as coefficients, but only in part, since their estimates
+are pulled towards zero. If the note appears for a mixed model with few observations per speaker or per word, the function
+:func:`dharma` provides tests that remain reliable, with the option ``random_effects = "unconditional"``. They are, however,
+much less sensitive. Likewise, if the fit itself raised a warning, for example because the
 model did not converge, the warning is displayed above the cards and should be dealt with first.
 
 Export

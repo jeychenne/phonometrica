@@ -247,9 +247,13 @@ end
 var tr = emtrends(m2, "c", "t")
 fs_true("trends of t by c: two slopes", len(get_column(tr, "Level")) == 2)
 # Scaled residuals: the random smooth is redrawn; the residuals of the true model are roughly uniform.
-var sr = scaled_residuals(m2, {"nsim": 250, "seed": 7})
+var sr = scaled_residuals(m2, {"nsim": 250, "seed": 7, "random_effects": "unconditional"})
 fs_true("scaled residuals: the random smooth redrawn", sr["random_effects_redrawn"])
 fs_true("scaled residuals: uniformity not rejected at 0.001 (p = " & sr["ks_p"] & ")", sr["ks_p"] > 0.001)
+# Conditional simulation (the default): the random smooth is kept, and counts for its effective degrees of freedom.
+var sc = scaled_residuals(m2, {"nsim": 250, "seed": 7})
+fs_true("scaled residuals: the random smooth kept at its estimate", sc["has_random_effects"] and not sc["random_effects_redrawn"])
+fs_true("scaled residuals: effective degrees of freedom of the random smooth counted", sc["coefficients"] > sr["coefficients"] + 1)
 # A Bayesian GAM with a random smooth: three standard deviations, predictions close to the REML fit.
 var mb = fit("y ~ c + s(t) + s(t, by=c) + s(t, spk, bs=fs, xt=cr, k=5)", fs_d, "gaussian", Prior())
 var hn = mb.hyper_names

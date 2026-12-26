@@ -3677,8 +3677,9 @@ void DataTable::initialize(Runtime &rt)
 	// ── DHARMa-style diagnostics ────────────────────────────────
 
 	// dharma(model [, options]): the simulation-based scaled residuals and their tests (scaled_residuals.hpp), as
-	// the Diagnostics tab shows them. Options: "nsim" (2 to 5000, default 1000), "seed" (0 to 4294967295, default 42).
-	// Returns a Table (H2): nsim, seed, ks_statistic, ks_p, ks_reliable, dispersion_ratio, dispersion_p,
+	// the Diagnostics tab shows them. Options: "nsim" (2 to 5000, default 1000), "seed" (0 to 4294967295, default 42),
+	// "random_effects" ("conditional", the default: kept at their estimates; "unconditional": redrawn in every data set).
+	// Returns a Table (H2): nsim, seed, random_effects, ks_statistic, ks_p, ks_reliable, dispersion_ratio, dispersion_p,
 	// dispersion_ratio_raw, dispersion_informative, dispersion_reliable, outliers, outliers_expected, outlier_p,
 	// outlier_direction (+1 more, -1 fewer than expected), outliers_reliable, scaled_residuals (an Array, one per
 	// observation, as the Diagnostics tab's "Add to data"). Printed only with print = true.
@@ -3690,6 +3691,7 @@ void DataTable::initialize(Runtime &rt)
 			auto num = [&](const char *k, double x) { out.set(key(k), Variant::make(x)); };
 			auto flag = [&](const char *k, bool b) { out.set(key(k), Variant::make(b)); };
 			num("nsim", result.nsim); num("seed", double(result.seed));
+			out.set(key("random_effects"), Variant::make(String(options.redraw_random_effects ? "unconditional" : "conditional")));
 			num("ks_statistic", result.ks_statistic); num("ks_p", result.ks_pvalue); flag("ks_reliable", result.ks_reliable);
 			num("dispersion_ratio", result.dispersion_ratio); num("dispersion_p", result.dispersion_pvalue);
 			num("dispersion_ratio_raw", result.dispersion_ratio_raw);
@@ -3701,13 +3703,18 @@ void DataTable::initialize(Runtime &rt)
 			out.set(key("scaled_residuals"), Variant::make(to_numarray(result.residuals)));
 			if (!print) return out;
 
-			rt.printf("\nSimulation-based scaled residuals (residuals and dispersion test after DHARMa 0.4.7)\n");
-			rt.printf("====================================================================================\n");
+			rt.printf("\nSimulation-based scaled residuals (after DHARMa)\n");
+			rt.printf("=================================================\n");
 			const String warning = stats::posthoc_fit_warning(model);
 			if (!warning.empty()) rt.printf("%s\n\n", warning.data());
 			rt.printf("%d simulated data sets (seed %u); the p-values of the uniformity and outlier tests are\n"
-			          "Monte Carlo p-values among the simulated data sets.\n\n", result.nsim, result.seed);
-			const std::string too_few = stats::too_many_coefficients_note(result.coefficients, double(model.nobs));
+			          "Monte Carlo p-values among the simulated data sets.\n", result.nsim, result.seed);
+			if (result.has_random_effects)
+				rt.printf("%s\n", result.random_effects_redrawn
+				          ? "Unconditional simulation: the random effects are redrawn for every data set."
+				          : "Conditional simulation: the random effects are kept at their estimated values.");
+			rt.printf("\n");
+			const std::string &too_few = result.guard_note;   // not empty when a test is not reliable
 			rt.printf("Uniformity test (Kolmogorov-Smirnov distance from U(0,1)):\n");
 			rt.printf("  D = %.4f,  p-value = %s\n", result.ks_statistic, format_p(result.ks_pvalue).c_str());
 			if (!result.ks_reliable) rt.printf("  %s No verdict.\n", too_few.c_str());
@@ -3777,10 +3784,18 @@ void DataTable::initialize(Runtime &rt)
 					                 "4294967295."), 0);
 				opt.seed = (unsigned int) x;
 			}
+			else if (key == "random_effects")
+			{
+				const String s = v.is<String>() ? v.to<String>() : String();
+				if (s != "conditional" && s != "unconditional")
+					iso.raise(String("[Value error] dharma() options: \"random_effects\" must be \"conditional\" or "
+					                 "\"unconditional\"."), 0);
+				opt.redraw_random_effects = (s == "unconditional");
+			}
 			else
 			{
 				iso.raise(String::format("[Value error] dharma() options: unknown key \"%s\". Supported keys: "
-				                         "\"nsim\", \"seed\", \"print\".", key.data()), 0);
+				                         "\"nsim\", \"seed\", \"random_effects\", \"print\".", key.data()), 0);
 			}
 		}
 		return dharma(iso, model, opt, print);

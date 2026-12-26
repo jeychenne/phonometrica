@@ -1517,11 +1517,11 @@ void AnalysisView::setupUi()
 		tr("Kolmogorov–Smirnov distance between the scaled residuals and the uniform distribution between 0 and 1, "
 		   "compared with its values in data sets simulated from the model."));
 	m_test_dispersion = makeTestCard(tr("Dispersion"),
-		tr("Variance of the raw residuals around the fixed-effects predictions, divided by its mean in data sets "
+		tr("Variance of the raw residuals around the predictions of the model, divided by its mean in data sets "
 		   "simulated from the model. A ratio above 1 indicates overdispersion, below 1 underdispersion. "
 		   "Informative for Poisson models only: for the other families the scale parameter is estimated from the "
 		   "same residuals, or the variance is fixed by the mean (0/1 responses). For Poisson models the observed "
-		   "variance is corrected for the number of estimated coefficients."));
+		   "variance is corrected for the estimated coefficients."));
 	m_test_outliers = makeTestCard(tr("Outliers"),
 		tr("Scaled residuals below 1/1001 or above 1000/1001 (for a continuous response, observations outside the "
 		   "range of all their simulated values), compared with their number in data sets simulated from the "
@@ -5026,7 +5026,7 @@ void AnalysisView::plotQQ(const stats::Model &m)
 
 static bool sameResidualOptions(const stats::ScaledResidualOptions &a, const stats::ScaledResidualOptions &b)
 {
-	return a.nsim == b.nsim && a.seed == b.seed;
+	return a.nsim == b.nsim && a.seed == b.seed && a.redraw_random_effects == b.redraw_random_effects;
 }
 
 const stats::ScaledResidualResult *AnalysisView::ensureScaledResiduals(const stats::Model &m,
@@ -5277,7 +5277,7 @@ void AnalysisView::plotScaledResidualsVsFitted(const stats::Model &m)
 
 	auto lines = scaledResidualQuantileLines(x, y);
 	m_plot->setData(std::move(x), std::move(y),
-	                sr->random_effects_redrawn ? tr("Fixed-effects predictions (rank transformed)")
+	                sr->has_random_effects ? tr("Fixed-effects predictions (rank transformed)")
 	                                           : tr("Model predictions (rank transformed)"),
 	                tr("Scaled residual"),
 	                tr("Scaled Residuals vs Predicted"),
@@ -5612,7 +5612,7 @@ void AnalysisView::updateTestResults(const stats::Model &m, const stats::ScaledR
 	m_test_uniformity.p->setText(p_text(sr.ks_pvalue));
 	// Too many estimated coefficients for the number of observations for a test (audit A8-F14): its statistic and
 	// p-value are shown, with a note in place of the verdict.
-	const QString too_few = QString::fromStdString(stats::too_many_coefficients_note(sr.coefficients, double(m.nobs)));
+	const QString too_few = QString::fromStdString(sr.guard_note);   // not empty when a test is not reliable
 	auto setUnreliable = [&too_few](TestCard &tc) {
 		tc.verdict->setText(too_few);
 		Theme::setTone(tc.verdict, TextTone::Hint);
@@ -6773,6 +6773,7 @@ QString AnalysisView::setModelPlotSpec(int index, const ModelPlotSpec &spec)
 			stats::ScaledResidualOptions options;
 			if (spec.nsim) options.nsim = *spec.nsim;
 			if (spec.seed) options.seed = *spec.seed;
+			options.redraw_random_effects = spec.redraw_random_effects;
 			m_display_residual_options = options;
 			ensureScaledResiduals(m_analysis->model(index), options);
 		}

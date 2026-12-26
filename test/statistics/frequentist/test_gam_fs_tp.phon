@@ -289,7 +289,7 @@ for i = 1 to 2 do
         end
     end
 end
-var sr = scaled_residuals(m2, {"nsim": 250, "seed": 7})
+var sr = scaled_residuals(m2, {"nsim": 250, "seed": 7, "random_effects": "unconditional"})
 tp_true("scaled residuals: the random smooth redrawn", sr["random_effects_redrawn"])
 tp_true("scaled residuals: uniformity not rejected at 0.001 (p = " & sr["ks_p"] & ")", sr["ks_p"] > 0.001)
 var mb = fit("y ~ c + s(t) + s(t, spk, bs=fs, m=1, k=5)", tp_d, "gaussian", Prior())

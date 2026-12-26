@@ -1488,21 +1488,25 @@ void register_compare_table(Runtime &rt)
 // scaled_residuals(model) -> Table, scaled_residuals(model, options) -> Table: the simulation-based scaled residuals
 // and their tests (phon/analysis/scaled_residuals.hpp), as the Diagnostics tab and dharma() compute them, for the
 // validation suites. Options: "nsim" (number of simulated data sets, 2 to 5000, default 1000), "seed" (0 to
-// 4294967295, default 42), "simulations" (true: also return the simulated responses as an n x nsim array), "threads"
+// 4294967295, default 42), "random_effects" ("conditional", the default: kept at their estimates, or
+// "unconditional": redrawn for every simulated data set), "simulations" (true: also return the simulated responses as an n x nsim array), "threads"
 // (1 to 64; the result does not depend on it). Keys of the result:
 //   residuals, fixed_predictions, fitted (the fitted values of the model): arrays of n values;
-//   random_effects_redrawn (true when fixed_predictions leave out random effects redrawn in the simulations);
+//   has_random_effects (true when the model has random effects: fixed_predictions leave them out);
+//   random_effects_redrawn (true when they were redrawn in the simulations);
 //   nsim, seed;
 //   ks_statistic, ks_p, ks_direction (""): the uniformity test (Monte Carlo);
 //   ks_statistic_classical, ks_p_classical: ks.test's statistic and its asymptotic p-value (comparison only);
 //   dispersion_ratio, dispersion_p (for the Poisson family corrected for the estimated coefficients: the observed
 //   variance times dispersion_correction, by the hat matrix of a GLM or the penalised hat matrix of a GAM without
-//   random-effect smooths (dispersion_correction_method "leverage") or (n - 1)/(n - p) for mixed models and the
-//   other GAMs ("coefficients"); dispersion_corrected then true),
-//   dispersion_ratio_raw, dispersion_p_raw (DHARMa's, uncorrected, every family), coefficients (p: estimated
-//   coefficients not redrawn), obs_per_coefficient (n / p),
+//   random-effect smooths, or by the hat matrix of the joint fit of the fixed and random effects with conditional
+//   simulation (dispersion_correction_method "leverage"), or (n - 1)/(n - p) when the random effects are redrawn
+//   ("coefficients"); dispersion_corrected then true),
+//   dispersion_ratio_raw, dispersion_p_raw (uncorrected, every family), coefficients (p: estimated coefficients not
+//   redrawn, the effective degrees of freedom of the random effects included with conditional simulation:
+//   random_effects_counted), obs_per_coefficient (n / p),
 //   ks_reliable, outliers_reliable, dispersion_reliable (false when the test is not reliable with this many
-//   coefficients: p / sqrt(n) above 3 for the first two, n / p below the dispersion threshold; the statistic and
+//   coefficients: p / sqrt(n) above 3, or 2.5 (0/1 responses: 1.5) with random_effects_counted, for the first two, n / p below the dispersion threshold; the statistic and
 //   p-value are returned unchanged, but no verdict should be drawn), guard_note (why, the sentence that replaces
 //   the verdicts; "" when every test is reliable),
 //   dispersion_informative (true for the Poisson family only),
@@ -1532,7 +1536,9 @@ void register_scaled_residuals(Runtime &rt)
 		out.set(key("residuals"), Variant::make(to_numarray(r.residuals)));
 		out.set(key("fixed_predictions"), Variant::make(to_numarray(r.fixed_predictions)));
 		out.set(key("fitted"), Variant::make(to_numarray(model.fitted)));
+		out.set(key("has_random_effects"), Variant::make(r.has_random_effects));
 		out.set(key("random_effects_redrawn"), Variant::make(r.random_effects_redrawn));
+		out.set(key("random_effects_counted"), Variant::make(r.random_effects_counted));
 		out.set(key("nsim"), Variant::make(int64_t(r.nsim)));
 		out.set(key("seed"), Variant::make(int64_t(r.seed)));
 		out.set(key("ks_statistic"), Variant::make(r.ks_statistic));
@@ -1592,9 +1598,10 @@ void register_scaled_residuals(Runtime &rt)
 		{
 			Variant k = keys.get(i);
 			String name = k.is<String>() ? k.to<String>() : String();
-			if (name != "nsim" && name != "seed" && name != "simulations" && name != "threads")
+			if (name != "nsim" && name != "seed" && name != "simulations" && name != "threads"
+			    && name != "random_effects")
 				iso.raise(String::format("[Value error] scaled_residuals() options: unknown key \"%s\". "
-				                         "Supported keys: \"nsim\", \"seed\", \"simulations\", \"threads\".",
+				                         "Supported keys: \"nsim\", \"seed\", \"random_effects\", \"simulations\", \"threads\".",
 				                         name.data()),
 				          0);
 		}
@@ -1613,6 +1620,13 @@ void register_scaled_residuals(Runtime &rt)
 				if (!(x >= 0 && x <= 4294967295.0) || x != std::floor(x))
 					throw std::runtime_error("scaled_residuals(): \"seed\" must be an integer between 0 and 4294967295");
 				opt.seed = (unsigned int) x;
+			}
+			if (auto v = table.get(key("random_effects")); !v.is_null())
+			{
+				const String s = v.is<String>() ? v.to<String>() : String();
+				if (s != "conditional" && s != "unconditional")
+					throw std::runtime_error("scaled_residuals(): \"random_effects\" must be \"conditional\" or \"unconditional\"");
+				opt.redraw_random_effects = (s == "unconditional");
 			}
 			if (auto v = table.get(key("simulations")); !v.is_null()) opt.keep_simulations = v.to<bool>();
 			if (auto v = table.get(key("threads")); !v.is_null())
