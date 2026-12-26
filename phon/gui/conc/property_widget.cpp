@@ -25,6 +25,7 @@
 #include <QLabel>
 #include <QStyle>
 #include <phon/gui/conc/property_widget.hpp>
+#include <phon/application/project.hpp>
 
 namespace phonometrica {
 
@@ -56,8 +57,8 @@ void PropertyWidget::setupTextUi()
 	m_checklist->setObjectName(QStringLiteral("queryList"));
 	m_checklist->setMaximumHeight(120);
 
-	// Populate with known values for this category.
-	auto values = Property::get_values(m_category);
+	// The values that the annotations have for this category.
+	auto values = Project::get()->get_annotation_values(m_category);
 	for (auto &v : values)
 	{
 		auto label = QString::fromUtf8(v.data(), (int) v.size());

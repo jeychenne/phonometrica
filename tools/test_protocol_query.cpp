@@ -31,6 +31,8 @@
  *                                                                                                                     *
  * The script of a query is chosen among those of the project; one that is not in the project is kept.                 *
  *                                                                                                                     *
+ * The file properties are those of the annotations, without the properties and values that only other files have.      *
+ *                                                                                                                     *
  * Usage: QT_QPA_PLATFORM=offscreen test_protocol_query                                                                *
  *                                                                                                                     *
  ***********************************************************************************************************************/
@@ -43,8 +45,10 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QPushButton>
 #include <QRadioButton>
+#include <QToolButton>
 #include <phon/runtime.hpp>
 #include <phon/application/project.hpp>
 #include <phon/application/protocol.hpp>
@@ -55,6 +59,10 @@
 #include <phon/application/protocol_file.hpp>
 #include <phon/gui/conc/protocol_builder_dialog.hpp>
 #include <phon/gui/conc/protocol_query_editor.hpp>
+#include <phon/gui/conc/formant_query_editor.hpp>
+#include <phon/gui/conc/pitch_query_editor.hpp>
+#include <phon/gui/conc/voice_quality_query_editor.hpp>
+#include <phon/gui/conc/property_widget.hpp>
 #include <phon/utils/atomic_file.hpp>
 #include <phon/utils/file_system.hpp>
 
@@ -458,6 +466,62 @@ int main(int argc, char **argv)
 		check(combo(kept)->currentText() == QStringLiteral("outside.phon (not in the project)"),
 		      "a script that is not in the project is still shown");
 		check(search(kept) && kept.query()->script_path() == outside, "... and kept");
+	}
+
+	// ── File properties: those of the annotations only ────────────────────────────────────────────────────────────
+
+	{
+		auto *project = Project::get();
+		auto tg = filesystem::join(dir, "speaker.TextGrid");
+		write_file_atomically(tg, std::string_view(
+			"File type = \"ooTextFile\"\nObject class = \"TextGrid\"\n\nxmin = 0\nxmax = 1\ntiers? <exists>\nsize = 1\nitem []:\n"
+			"    item [1]:\n        class = \"IntervalTier\"\n        name = \"phon\"\n        xmin = 0\n        xmax = 1\n"
+			"        intervals: size = 1\n        intervals [1]:\n            xmin = 0\n            xmax = 1\n            text = \"a\"\n"));
+		project->import_file(tg);
+		auto annotation = project->get(tg);
+		annotation->add_property(Property(String("Gender"), String("F")), false);
+		annotation->add_property(Property(String("Age"), 30.0), false);
+
+		// A script with a property of its own, and a value of "Gender" that no annotation has.
+		auto tagged = filesystem::join(dir, "tagged.phon");
+		write_file_atomically(tagged, std::string_view("# ---\n# Author: Ana\n# Gender: any\n# ---\nprint(1)\n"));
+		project->import_file(tagged);
+		auto script = project->get(tagged);
+		script->open();
+		check(Property::has_category(String("Author")) && script->get_property_value(String("Gender")) == String("any"),
+		      "the script has properties");
+
+		auto check_editor = [](QWidget &editor, const std::string &name, bool by_property) {
+			QStringList categories, values;
+			for (auto *w : editor.findChildren<PropertyWidget *>())
+			{
+				auto c = w->category();
+				categories << QString::fromUtf8(c.data(), int(c.size()));
+				if (auto *list = w->findChild<QListWidget *>(QStringLiteral("queryList")))
+					for (int i = 0; i < list->count(); i++) values << list->item(i)->text();
+			}
+			check(categories == QStringList({"Age", "Gender"}), name + ": only the properties of the annotations are listed");
+			check(values == QStringList({"F"}), name + ": ... with their values in the annotations");
+			if (!by_property) return;
+			// The menu is filled when the section is opened.
+			for (auto *button : editor.findChildren<QToolButton *>())
+				if (button->isCheckable() && button->arrowType() == Qt::RightArrow) button->setChecked(true);
+			bool found = false, author = false;
+			for (auto *combo : editor.findChildren<QComboBox *>())
+			{
+				if (combo->findText(QStringLiteral("Gender")) >= 0) found = combo->count() == 1;
+				if (combo->findText(QStringLiteral("Author")) >= 0) author = true;
+			}
+			check(found && !author, name + ": ... also for the settings by property");
+		};
+		ProtocolQueryEditor by_protocol(protocol);
+		check_editor(by_protocol, "protocol", false);
+		PitchQueryEditor pitch;
+		check_editor(pitch, "pitch", true);
+		FormantQueryEditor formants;
+		check_editor(formants, "formants", true);
+		VoiceQualityQueryEditor voice;
+		check_editor(voice, "voice quality", true);
 	}
 
 	if (g_failures > 0) {

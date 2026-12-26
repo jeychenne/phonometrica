@@ -282,9 +282,9 @@ Writes each item of ``lines`` in an interval, from left to right, like the comma
    * - Option
      - Value
    * - ``target``
-     - Intervals to fill: ``"empty"`` (the default), ``"labelled"`` (those whose text is ``label``) or ``"all_except"`` (all those whose text is not ``label``)
+     - Intervals to fill: ``"empty"`` (the default), ``"labeled"`` (those whose text is ``label``) or ``"all_except"`` (all those whose text is not ``label``)
    * - ``label``
-     - Text of the intervals. It is ``"speech"`` by default for ``"labelled"``, must be given for ``"all_except"``, and cannot be given for ``"empty"``.
+     - Text of the intervals. It is ``"speech"`` by default for ``"labeled"``, must be given for ``"all_except"``, and cannot be given for ``"empty"``.
    * - ``partial``
      - ``true`` to accept a number of lines that is different from the number of intervals
 
@@ -293,7 +293,7 @@ Writes each item of ``lines`` in an interval, from left to right, like the comma
    var file = File("/home/ana/transcript.txt")
    var lines = read_lines(file)
    close(file)
-   fill_layer(annot, "utterances", lines, target = "labelled", label = "speech")
+   fill_layer(annot, "utterances", lines, target = "labeled", label = "speech")
 
 ------------
 
@@ -518,7 +518,7 @@ The following script transcribes a recording and aligns the result with the soun
    * - ``threads``
      - Number of processor threads
 
-The result is a ``Table``. The most important keys are ``aligned``, the number of aligned intervals, ``check``, the number of phones to check, and ``problems``, the list of the intervals that could not be aligned, with the reason. With ``word_labels``, ``labelled`` is the number of intervals
+The result is a ``Table``. The most important keys are ``aligned``, the number of aligned intervals, ``check``, the number of phones to check, and ``problems``, the list of the intervals that could not be aligned, with the reason. With ``word_labels``, ``labeled`` is the number of intervals
 that received orthographic words, and ``label_mismatches`` lists the others. With ``tags``, the corresponding keys are ``tagged`` and ``tag_mismatches``.
 
 .. code:: phon

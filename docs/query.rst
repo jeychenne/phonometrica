@@ -70,7 +70,8 @@ By default, the query searches all the annotations of the project. You can restr
 - Under **Annotations**, tick the files that you want to search.
 - Under **Description**, enter a text that the description of the files must contain, or choose another condition in the menu: the description can also
   be equal to the text, or match a :doc:`regular expression </scripting/api/regex>`. Each condition has a negative form.
-- Under **File properties**, choose the values of the :ref:`properties <properties>` of the files.
+- Under **File properties**, choose the values of the :ref:`properties <properties>` of the files. Only the properties of the annotations are listed, not
+  those of the other files of the project (sounds, scripts, etc.).
 
 If you tick several values of the same property, a file is included if it has any of them. If you use several properties, it must satisfy all the
 conditions. For example, if you tick *reading* and *interview* for the property *Task*, and *F* for the property *Sex*, the query searches the readings

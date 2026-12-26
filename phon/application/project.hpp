@@ -197,6 +197,13 @@ public:
 
     Array<Handle<Annotation>> get_annotations() const;
 
+    // Categories of the properties of the annotations, and the values of one of them. Queries only search annotations:
+    // the properties that only other files have (scripts, sounds, notes...) are of no use to them. Property's own
+    // functions cover all files.
+    std::set<String> get_annotation_categories() const;
+
+    std::set<String> get_annotation_values(const String &category) const;
+
     Array<Handle<Concordance>> get_concordances() const;
 
     Array<Handle<Dataset>> get_datasets() const;

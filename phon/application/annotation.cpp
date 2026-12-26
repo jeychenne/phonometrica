@@ -903,10 +903,10 @@ void Annotation::initialize(Runtime &rt)
 	});
 
 	// fill_layer(annot, layer, lines [, options]): the lines of a text in the intervals of a layer, in time order, as
-	// "Fill intervals from text". Options: "target" ("empty": intervals with no text, the default; "labelled": those
+	// "Fill intervals from text". Options: "target" ("empty": intervals with no text, the default; "labeled": those
 	// whose text is "label", "speech" by default; "all_except": all but those whose text is "label") and "partial"
 	// (false: the number of lines must match the number of intervals; true: as many as possible are filled). Returns
-	// the number of intervals filled.
+	// the number of intervals filled. "labelled", the spelling of version 1.0.0, is still accepted.
 	auto fill_layer = [](Isolate &iso, Annotation &annot, const Variant &layer, const List &lines, const Table *options) -> intptr_t {
 		annot.open();
 		auto k = script_layer_index(iso, annot, layer);
@@ -926,9 +926,9 @@ void Annotation::initialize(Runtime &rt)
 					{
 						String t = v.is<String>() ? v.to<String>() : String();
 						if (t == "empty") target = layer_fill::Target::Empty;
-						else if (t == "labelled") target = layer_fill::Target::Labelled;
+						else if (t == "labeled" || t == "labelled") target = layer_fill::Target::Labelled;
 						else if (t == "all_except") target = layer_fill::Target::AllExcept;
-						else throw error("fill_layer: \"target\" must be \"empty\", \"labelled\" or \"all_except\"");
+						else throw error("fill_layer: \"target\" must be \"empty\", \"labeled\" or \"all_except\"");
 					}
 					else if (name == "label")
 					{

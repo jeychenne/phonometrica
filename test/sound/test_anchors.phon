@@ -141,10 +141,11 @@ add_interval(fa, 1, 0, 1, "speech")
 add_interval(fa, 1, 1, 2, "")
 add_interval(fa, 1, 2, 3, "speech")
 add_interval(fa, 1, 3, 4, "")
-assert(fill_layer(fa, "speech", ["one", "two"], target = "labelled") == 2, "T9: two labelled intervals filled")
-assert(get_event_text(fa, 1, 1) == "one" and get_event_text(fa, 1, 3) == "two" and get_event_text(fa, 1, 2) == "", "T9: the labelled intervals, in order")
+assert(fill_layer(fa, "speech", ["one", "two"], target = "labeled") == 2, "T9: two labeled intervals filled")
+assert(get_event_text(fa, 1, 1) == "one" and get_event_text(fa, 1, 3) == "two" and get_event_text(fa, 1, 2) == "", "T9: the labeled intervals, in order")
 assert(contains(error_of(function() fill_layer(fa, 1, ["a", "b", "c"]) end), "3 lines for 2 intervals"), "T9: the counts must match")
 assert(fill_layer(fa, 1, ["a", "b", "c"], partial = true) == 2 and get_event_text(fa, 1, 4) == "b", "T9: partial fills the empty intervals")
+assert(fill_layer(fa, "speech", ["one"], target = "labelled", label = "one") == 1, "T9: the spelling of 1.0.0 is accepted")
 assert(contains(error_of(function() fill_layer(fa, 1, ["x"], target = "all_except") end), "needs a \"label\""), "T9: all_except needs a label")
 
 # T10: an ELAN round trip keeps the layers (empty intervals are left out of the file and come back as gaps).

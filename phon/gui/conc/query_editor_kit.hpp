@@ -114,7 +114,7 @@ QWidget *makeFooter(QPushButton *&save, QPushButton *&save_as, QPushButton *&can
 // Give the dialog a comfortable size: at least what its columns need (the layout keeps that as the minimum).
 void fitDialog(QDialog *dialog);
 
-// The "File properties" section: one filter per property category of the project, one below the other. Each
+// The "File properties" section: one filter per property category of the annotations, one below the other. Each
 // filter is appended to `properties`; `modified` is called when the user changes one.
 QWidget *makePropertiesSection(Array<PropertyWidget *> &properties, QObject *context, std::function<void()> modified);
 

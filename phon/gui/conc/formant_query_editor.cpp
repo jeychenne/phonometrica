@@ -638,7 +638,7 @@ void FormantQueryEditor::applyOverrideEnabledState()
 		QString cat_qs = m_override_category_combo->currentText();
 		if (!cat_qs.isEmpty()) {
 			String category(cat_qs.toUtf8().constData());
-			auto values = Property::get_values(category);
+			auto values = Project::get()->get_annotation_values(category);
 			int n = (int) values.size();
 			fully_covered = (n > 0 && rows_with_override == n);
 		}
@@ -657,10 +657,11 @@ void FormantQueryEditor::refreshOverrideCategoryCombo()
 
 	QString prev = m_override_category_combo->currentText();
 	m_override_category_combo->clear();
-	auto text_cats = Property::get_categories_by_type(typeid(String));
+	auto categories = Project::get()->get_annotation_categories();
 	int gender_index = -1;
 	int i = 0;
-	for (const auto &cat : text_cats) {
+	for (const auto &cat : categories) {
+		if (!Property::is_text(cat)) continue;
 		auto qs = QString::fromUtf8(cat.data(), (int) cat.size());
 		m_override_category_combo->addItem(qs);
 		if (gender_index < 0 && qs.compare(QStringLiteral("Gender"), Qt::CaseInsensitive) == 0) {
@@ -715,7 +716,7 @@ void FormantQueryEditor::refreshOverrideTable()
 	}
 
 	String category(cat_qs.toUtf8().constData());
-	auto values = Property::get_values(category);
+	auto values = Project::get()->get_annotation_values(category);
 
 	m_override_table->setRowCount((int) values.size());
 	int row = 0;

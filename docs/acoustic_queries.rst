@@ -70,7 +70,7 @@ in long format. **Add measurement time** adds the time of each point in the file
 Settings adjusted to the speakers
 ---------------------------------
 
-The appropriate settings often depend on the speaker. If the files of your project have a :ref:`property <properties>` that identifies the speakers, or groups of
+The appropriate settings often depend on the speaker. If the annotations of your project have a :ref:`property <properties>` that identifies the speakers, or groups of
 speakers such as men and women, you can enter different settings for each value of this property, within the same query: open the section **Adjust maximum frequency by
 property** (formants), **Adjust pitch range by property** (pitch) or **Adjust F0 range by property** (voice quality). An empty cell means that the general setting is
 used. The setting of each match can be displayed in the concordance. The same settings are available in a script (see :ref:`query-overrides`).

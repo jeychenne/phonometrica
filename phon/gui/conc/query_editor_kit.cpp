@@ -349,10 +349,10 @@ QWidget *makePropertiesSection(Array<PropertyWidget *> &properties, QObject *con
 	auto *layout = new QVBoxLayout(section->body());
 	layout->setSpacing(12);
 
-	auto categories = Property::get_categories();
+	auto categories = Project::get()->get_annotation_categories();
 	if (categories.empty())
 	{
-		auto *label = new QLabel(QObject::tr("The current project doesn't have any properties."), section->body());
+		auto *label = new QLabel(QObject::tr("The annotations of the current project don't have any properties."), section->body());
 		label->setWordWrap(true);
 		Theme::setTone(label, TextTone::Hint, true);
 		layout->addWidget(label);

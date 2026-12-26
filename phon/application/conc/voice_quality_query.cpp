@@ -147,12 +147,12 @@ Handle<Concordance> VoiceQualityQuery::execute()
 			rt.print_error(String::format("%s\n", msg.data()));
 		};
 
-		auto known = Property::get_values(m_override_category);
+		auto known = Project::get()->get_annotation_values(m_override_category);
 		if (known.empty())
 		{
 			emit_msg(String::format(
-				"Warning: parameter override category \"%s\" has no known values "
-				"in the project; all matches will use the default parameters.",
+				"Warning: parameter override category \"%s\" has no values "
+				"in the annotations of the project; all matches will use the default parameters.",
 				m_override_category.data()));
 		}
 		else

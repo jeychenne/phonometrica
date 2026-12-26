@@ -661,7 +661,7 @@ static std::vector<std::pair<const char*, std::vector<const char *>>> function_d
 		"import_elan(path as String, output_path as String [, options as Table])\nReads an ELAN file into an annotation written to output_path. Option: sound."
 	}},
 	{ "fill_layer",  {
-		"fill_layer(annot as Annotation, layer, lines as List [, options as Table])\nPuts lines into the intervals of a layer. Options: target (empty, labelled, all_except), label, partial."
+		"fill_layer(annot as Annotation, layer, lines as List [, options as Table])\nPuts lines into the intervals of a layer. Options: target (empty, labeled, all_except), label, partial."
 	}},
 	{ "anonymize",  {
 		"anonymize(annot as Annotation, layer, sound_path as String [, options as Table])\nReplaces the stretches a layer marks in the annotation's sound. Options: match, pattern, signal, annotation_path, labels, replacement..."

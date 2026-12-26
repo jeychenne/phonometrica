@@ -2660,6 +2660,28 @@ Array<Handle<Annotation>> Project::get_annotations() const
 	return get_files<Annotation>(*m_corpus);
 }
 
+std::set<String> Project::get_annotation_categories() const
+{
+	std::set<String> result;
+	for (auto &annot : get_annotations())
+		for (auto &p : annot->properties())
+			result.insert(p.category());
+
+	return result;
+}
+
+std::set<String> Project::get_annotation_values(const String &category) const
+{
+	std::set<String> result;
+	for (auto &annot : get_annotations())
+	{
+		auto p = annot->get_property(category);
+		if (p.valid()) result.insert(p.value());
+	}
+
+	return result;
+}
+
 Array<Handle<Concordance>> Project::get_concordances() const
 {
 	auto files = get_files<Concordance>(*m_data);

@@ -855,7 +855,7 @@ void ForcedAligner::initialize(Runtime &rt)
 			for (auto &p : result.problems)
 				problems.append(Variant::make(String::format("%.3f-%.3f: %s", p.start, p.end, p.message.data())));
 			out.set(key("problems"), Variant::make(problems));
-			out.set(key("labelled"), Variant::make(intptr_t(result.labelled)));
+			out.set(key("labeled"), Variant::make(intptr_t(result.labelled)));
 			List mismatches;
 			for (auto &p : result.label_mismatches)
 				mismatches.append(Variant::make(String::format("%.3f-%.3f: %s", p.start, p.end, p.message.data())));
