@@ -66,11 +66,11 @@ static FittedLine fitLine(const std::vector<double> &x, const std::vector<double
 		sxx += dx * dx;
 		syy += dy * dy;
 	}
-	if (sxx > 1e-15)
+	if (PlotWidget::varies(sxx, mx, n))
 	{
 		line.slope = sxy / sxx;
 		line.intercept = my - line.slope * mx;
-		line.r2 = (syy > 1e-15) ? (sxy * sxy) / (sxx * syy) : 0.0;
+		line.r2 = PlotWidget::varies(syy, my, n) ? (sxy * sxy) / (sxx * syy) : 0.0;
 		line.valid = true;
 	}
 	return line;
@@ -3033,7 +3033,9 @@ void ExplorePlotter::computeSummary(ExploreSummary &result) const
 						double dx = xv[i] - mx.mean, dy = yv[i] - my.mean;
 						sxx += dx * dx; syy += dy * dy; sxy += dx * dy;
 					}
-					double r = (sxx > 1e-15 && syy > 1e-15) ? sxy / std::sqrt(sxx * syy) : 0.0;
+					// No correlation with a constant (shown as a dash).
+					bool vary = PlotWidget::varies(sxx, mx.mean, xv.size()) && PlotWidget::varies(syy, my.mean, xv.size());
+					double r = vary ? sxy / std::sqrt(sxx * syy) : std::nan("");
 					row << num(r);
 				}
 				row << num(mx.mean) << num(mx.sd) << num(my.mean) << num(my.sd);

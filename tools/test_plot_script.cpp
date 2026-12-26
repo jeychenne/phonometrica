@@ -966,6 +966,53 @@ int main(int argc, char **argv)
 		check(view.setModelPlotSpec(0, acf).isEmpty(), "GAM: residual ACF");
 	}
 
+	// ── Units (external audit, N9) ───────────────────────────────────────────────────────────────────────────────────
+	// The correlation, the regression line and the ellipse of energies in Pa²·s (SD of 1e-9) are those of the same
+	// values in a unit 1e9 times smaller. A sum of squares below 1e-15 was taken for that of a constant.
+	{
+		const size_t n = 40;
+		std::vector<QString> labels(n, QStringLiteral("a"));
+		std::vector<double> f0(n), nano(n), small(n), constant(n, 0.1);
+		for (size_t i = 0; i < n; i++)
+		{
+			f0[i] = 150 + 30 * std::sin(1.7 * double(i));
+			nano[i] = 5 + std::sin(1.7 * double(i)) + std::cos(2.9 * double(i));
+			small[i] = nano[i] * 1e-9;
+		}
+		const auto g1 = PlotWidget::buildGroups(labels, f0, nano, 2.28)[0], g2 = PlotWidget::buildGroups(labels, f0, small, 2.28)[0];
+		auto close = [](double a, double b, double tol) { return std::abs(a - b) <= tol * std::abs(b); };
+		check(g2.reg_valid && close(g2.reg_slope, g1.reg_slope * 1e-9, 1e-9) && close(g2.reg_r2, g1.reg_r2, 1e-9) && g1.reg_r2 > 0.1,
+		      "units: same regression line and R2");
+		// The product of the semi-axes, the area of the ellipse up to a constant, follows the unit exactly.
+		check(g2.ellipse_valid && close(g2.ellipse_a * g2.ellipse_b, g1.ellipse_a * g1.ellipse_b * 1e-9, 1e-9), "units: same ellipse");
+		check(!PlotWidget::buildGroups(labels, constant, nano, 2.28)[0].reg_valid, "units: no line if x is constant");
+
+		QTemporaryDir dir;
+		QFile file(dir.filePath("units.tsv"));
+		bool written = file.open(QIODevice::WriteOnly);
+		file.write("f0\tnano\tsmall\tconstant\n");
+		for (size_t i = 0; i < n; i++)
+			file.write(QStringLiteral("%1\t%2\t%3\t0.1\n").arg(f0[i], 0, 'g', 17).arg(nano[i], 0, 'g', 17).arg(small[i], 0, 'g', 17).toUtf8());
+		file.close();
+		auto units = open_path(String(file.fileName().toUtf8().constData()));
+		auto correlation = [&](const char *y) {
+			ExploreSpec spec;
+			spec.type = ExplorePlotType::Scatter;
+			spec.x = "f0";
+			spec.y = y;
+			PlotWidget plot;
+			ExplorePlotter plotter(spec, units.get());
+			plotter.render(&plot);
+			const auto summary = plotter.summary();
+			const auto column = summary.headers.indexOf(QStringLiteral("r"));
+			return column < 0 || summary.rows.empty() ? QString() : summary.rows[0][column];
+		};
+		const QString r = correlation("nano");
+		check(written && r.startsWith("0.") && r != QLatin1String("0.0000"), "units: correlation shown, " + str(r));
+		check(correlation("small") == r, "units: same correlation, got " + str(correlation("small")));
+		check(correlation("constant") == QStringLiteral("—"), "units: no correlation with a constant, got " + str(correlation("constant")));
+	}
+
 	std::printf("\n%s\n", g_failures == 0 ? "All tests passed." : (std::to_string(g_failures) + " test(s) FAILED.").c_str());
 	return g_failures == 0 ? 0 : 1;
 }

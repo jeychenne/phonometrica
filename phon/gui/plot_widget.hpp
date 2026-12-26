@@ -781,6 +781,10 @@ public:
 	static double quantile_sorted(const std::vector<double> &sorted, double p);
 	/// color_levels and style_levels, when given, fix the color_index of these labels and the style_index of these
 	/// levels of style_groups; otherwise, and for other levels, they are numbered in first-seen order.
+	// Whether n values vary, given their mean and the sum of their squared deviations: beyond the rounding of the mean,
+	// whatever their unit (an energy in Pa²·s can have an SD of 1e-9).
+	static bool varies(double sum_sq, double mean, size_t n) { return sum_sq > 1e-28 * mean * mean * (double) n; }
+
 	static std::vector<GroupData> buildGroups(const std::vector<QString> &labels,
 	                                          const std::vector<double> &x,
 	                                          const std::vector<double> &y,

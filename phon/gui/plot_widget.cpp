@@ -1919,10 +1919,11 @@ std::vector<PlotWidget::GroupData> PlotWidget::buildGroups(
 		// ── Regression. Valid whenever there is non-zero variation in x
 		// (otherwise the slope is undefined). When y is constant, R² is 0
 		// by convention rather than 0/0.
-		if (sxx > 1e-15) {
+		const bool x_varies = varies(sxx, gd.mean_x, gn), y_varies = varies(syy, gd.mean_y, gn);
+		if (x_varies) {
 			gd.reg_slope = sxy / sxx;
 			gd.reg_intercept = gd.mean_y - gd.reg_slope * gd.mean_x;
-			gd.reg_r2 = (syy > 1e-15) ? (sxy * sxy) / (sxx * syy) : 0.0;
+			gd.reg_r2 = y_varies ? (sxy * sxy) / (sxx * syy) : 0.0;
 			gd.reg_valid = true;
 		} else {
 			gd.reg_valid = false;
@@ -1938,27 +1939,17 @@ std::vector<PlotWidget::GroupData> PlotWidget::buildGroups(
 		double cyy = syy / (gn - 1);
 		double cxy = sxy / (gn - 1);
 
-		// Eigenvalues of 2×2 symmetric matrix [[cxx, cxy], [cxy, cyy]].
-		double trace = cxx + cyy;
-		double det = cxx * cyy - cxy * cxy;
-		double disc = trace * trace * 0.25 - det;
-
-		if (disc < 0 || trace < 1e-15) {
+		if (!x_varies && !y_varies) {
 			gd.ellipse_valid = false;
 			continue;
 		}
 
-		double sqrt_disc = std::sqrt(disc);
-		double lambda1 = trace * 0.5 + sqrt_disc;
-		double lambda2 = trace * 0.5 - sqrt_disc;
-
-		if (lambda1 < 1e-15 || lambda2 < 0) {
-			// Degenerate — nearly collinear points.
-			gd.ellipse_valid = false;
-			continue;
-		}
-		// Clamp lambda2 to a tiny positive value for near-singular cases.
-		if (lambda2 < 1e-15) lambda2 = 1e-15;
+		// Eigenvalues of 2×2 symmetric matrix [[cxx, cxy], [cxy, cyy]]. The smaller one from their product, the
+		// determinant: as trace / 2 - sqrt(disc), it is lost to rounding when the two variables have very different
+		// units (audit N9). It is 0 (the ellipse is a segment) for collinear points.
+		double det = std::max(cxx * cyy - cxy * cxy, 0.0);
+		double lambda1 = 0.5 * (cxx + cyy) + std::hypot(0.5 * (cxx - cyy), cxy);
+		double lambda2 = det / lambda1;
 
 		// Rotation angle of the principal axis.
 		gd.ellipse_angle = 0.5 * std::atan2(2.0 * cxy, cxx - cyy);
