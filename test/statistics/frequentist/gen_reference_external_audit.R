@@ -100,4 +100,39 @@ ar$first <- c(TRUE, ar$id[-1] != ar$id[-nrow(ar)])
 m <- bam(y ~ s(t, bs = "cr", k = 6), data = ar, rho = 0.6, AR.start = ar$first, method = "REML")
 out$ar <- list(loglik = as.numeric(logLik(m)), sigma2 = m$sig2, edf = sum(m$edf), se_intercept = sqrt(vcov(m)[1, 1]))
 
+# ── N8 ────────────────────────────────────────────────────────────────
+# Marginal and conditional R2 of mixed models: formulas of Nakagawa & Schielzeth
+# (2013), Johnson (2014: mean variance of the random part) and Nakagawa, Johnson
+# & Schielzeth (2017: residual variance on the scale of the link; expected count
+# of a lognormal), from the estimates of lme4 and glmmTMB. Variances with n.
+suppressMessages(library(glmmTMB))
+set.seed(5)
+r <- data.frame(g = rep(sprintf("s%02d", 1:20), each = 15), x = round(rnorm(300), 3), logdur = round(rnorm(300), 3))
+r$cnt <- rpois(300, exp(1 + 0.15 * r$x + rep(rnorm(20, 0, 0.4), each = 15) + r$logdur))
+r$bin <- rbinom(300, 1, plogis(0.6 * r$x + rep(rnorm(20, 0, 0.7), each = 15)))
+r$diff <- round(1 + 0.2 * r$x + rep(rnorm(20, 0, 0.3), each = 15) + rep(rnorm(20, 0, 0.2), each = 15) * r$x + rnorm(300, 0, 0.5), 4)
+r$off <- 3 * r$logdur
+r$y <- r$diff + r$off
+write_tsv(r, "r2.tsv")
+varn <- function(v) mean((v - mean(v))^2)
+r2 <- function(m, random, residual) {   # residual: a number, or a function of the variance of the random part
+    X <- if (inherits(m, "glmmTMB")) model.matrix(m) else getME(m, "X")
+    f <- varn(drop(X %*% if (inherits(m, "glmmTMB")) fixef(m)$cond else fixef(m)))
+    e <- if (is.function(residual)) residual(drop(X %*% fixef(m)$cond), random) else residual
+    list(marginal = f / (f + random + e), conditional = (f + random) / (f + random + e))
+}
+log_link <- function(offset) function(eta, random) log1p(1 / exp(mean(eta + offset) + (varn(eta + offset) + random) / 2))
+m1 <- lmer(diff ~ x + (1 | g), data = r)
+m2 <- lmer(diff ~ x + (1 + x | g), data = r)
+m3 <- glmmTMB(bin ~ x + (1 | g), data = r, family = binomial)
+m4 <- glmmTMB(cnt ~ x + (1 | g), data = r, family = poisson)
+m5 <- glmmTMB(cnt ~ x + offset(logdur) + (1 | g), data = r, family = poisson)
+Z <- cbind(1, r$x)
+out$r2 <- list(
+    intercept = r2(m1, VarCorr(m1)$g[1], sigma(m1)^2),
+    slope = r2(m2, sum(diag(Z %*% VarCorr(m2)$g[1:2, 1:2] %*% t(Z))) / 300, sigma(m2)^2),
+    binomial = r2(m3, VarCorr(m3)$cond$g[1], pi^2 / 3),
+    poisson = r2(m4, VarCorr(m4)$cond$g[1], log_link(0)),
+    offset = r2(m5, VarCorr(m5)$cond$g[1], log_link(r$logdur)))
+
 write_json(out, file.path(self_dir, "reference_external_audit.json"), auto_unbox = TRUE, digits = NA, pretty = TRUE)

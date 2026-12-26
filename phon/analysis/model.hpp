@@ -1231,16 +1231,18 @@ struct Model
 		if (X.empty() || beta.empty()) return;
 		if (nobs <= 0 || nfixed <= 0) return;
 
-		// σ²_f: variance of the fixed-effects linear predictor.
+		// σ²_f: variance of the fixed-effects linear predictor Xβ. An offset is not an effect: its variance is left out,
+		// so that y ~ x + offset(z) and y - z ~ x have the same R² (audit N8). It counts in the mean response below.
 		Eigen::Map<Matrix<double>> Xm(const_cast<double*>(X.data()), nobs, nfixed);
 		Eigen::Map<ColVector<double>> bm(const_cast<double*>(beta.data()), nfixed);
-		ColVector<double> eta_fixed = Xm * bm;
+		ColVector<double> eta = Xm * bm;
+		const double var_f = (eta.array() - eta.mean()).square().mean();
 		if (!offset.empty()) {
 			Eigen::Map<const ColVector<double>> off(const_cast<double*>(offset.data()), nobs);
-			eta_fixed += off;
+			eta += off;
 		}
-		double mean_eta = eta_fixed.mean();
-		double var_f = (eta_fixed.array() - mean_eta).square().mean();
+		const double mean_eta = eta.mean();
+		const double var_eta = (eta.array() - mean_eta).square().mean();
 
 		// σ²_r: random-effects variance contribution.
 		double var_r = 0;
@@ -1292,12 +1294,12 @@ struct Model
 		}
 		else if (family == "poisson")
 		{
-			double lambda = std::exp(mean_eta + (var_f + var_r) / 2.0);
+			double lambda = std::exp(mean_eta + (var_eta + var_r) / 2.0);
 			var_d = std::log(1.0 + 1.0 / std::max(lambda, 1e-10));
 		}
 		else if (is_negbin())
 		{
-			double lambda = std::exp(mean_eta + (var_f + var_r) / 2.0);
+			double lambda = std::exp(mean_eta + (var_eta + var_r) / 2.0);
 			var_d = std::log(1.0 + 1.0 / std::max(lambda, 1e-10) + 1.0 / std::max(theta, 1e-10));
 		}
 		else if (is_beta())

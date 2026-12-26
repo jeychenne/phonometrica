@@ -235,3 +235,18 @@ check("SE of the intercept", by_mark.se[1], REF["ar"]["se_intercept"], 0.0, 0.00
 check("same log-likelihood as with the series column", by_mark.loglik, by_series.loglik, 0.0, 0.000000001)
 
 end_section()
+
+# ── N8: R2 of mixed models ────────────────────────────────────────────
+# The variance of an offset was counted as explained by the fixed effects. The
+# references are the published formulas applied to the estimates of lme4 and
+# glmmTMB, which agree with those of Phonometrica to about 1e-6.
+start_section("EXTERNAL AUDIT N8: R2 OF MIXED MODELS")
+
+var r2_data = load(resolve_data_path("external_audit/r2.tsv"))
+for spec in [["intercept", "diff ~ x + (1|g)", "gaussian"], ["intercept", "y ~ x + offset(off) + (1|g)", "gaussian"], ["slope", "diff ~ x + (1 + x|g)", "gaussian"], ["slope", "y ~ x + offset(off) + (1 + x|g)", "gaussian"], ["binomial", "bin ~ x + (1|g)", "binomial"], ["poisson", "cnt ~ x + (1|g)", "poisson"], ["offset", "cnt ~ x + offset(logdur) + (1|g)", "poisson"]] do
+    var m8 = fit(spec[2], r2_data, spec[3])
+    check(spec[2] & ": marginal R2", m8.r2_marginal, REF["r2"][spec[1]]["marginal"], 0.0, 0.00001)
+    check(spec[2] & ": conditional R2", m8.r2_conditional, REF["r2"][spec[1]]["conditional"], 0.0, 0.00001)
+end
+
+end_section()

@@ -112,5 +112,27 @@
     "sigma2": 3.25902588891616,
     "edf": 3.86248796438311,
     "se_intercept": 0.153238792909159
+  },
+  "r2": {
+    "intercept": {
+      "marginal": 0.115646219134472,
+      "conditional": 0.341290426172714
+    },
+    "slope": {
+      "marginal": 0.0727778686658822,
+      "conditional": 0.453688770136325
+    },
+    "binomial": {
+      "marginal": 0.0362459582303251,
+      "conditional": 0.12046390952087
+    },
+    "poisson": {
+      "marginal": 0.0665240548171444,
+      "conditional": 0.591582797257932
+    },
+    "offset": {
+      "marginal": 0.0497749689185023,
+      "conditional": 0.55644676969712
+    }
   }
 }
