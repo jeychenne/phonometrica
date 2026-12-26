@@ -1101,10 +1101,11 @@ std::vector<EstRow> make_estimates(const Plan &plan)
 	}
 	rows.push_back({"fit", "n", "fit", "nobs", static_cast<double>(m.nobs)});
 	rows.push_back({"fit", "log-likelihood", "fit", "loglik", m.loglik});
-	// mgcv's AIC and BIC of a REML fit count edf2, the EDF corrected for
-	// smoothing-parameter uncertainty (Wood, Pya & Saefken 2016), which
-	// Phonometrica does not compute: they are not comparable.
-	if (plan.engine != Engine::Gam || !gam_reml(m))
+	// The AIC and BIC of a REML or ML fit count the EDF corrected for the
+	// uncertainty of the smoothing parameters (Wood, Pya & Saefken 2016), as
+	// gam() does. bam(), used with AR(1) residuals, leaves a part of the
+	// correction out: they are not comparable.
+	if (plan.engine != Engine::Gam || !gam_reml(m) || !m.has_ar())
 	{
 		rows.push_back({"fit", "AIC", "fit", "aic", m.aic});
 		rows.push_back({"fit", "BIC", "fit", "bic", m.bic});
@@ -1507,6 +1508,14 @@ std::string make_model_block(const Export &ex, size_t k, const ExportROptions &o
 			}
 			ar_args += ",\n" + std::string(mod.size() + 8, ' ') + "discrete = FALSE";
 		}
+		// The correction of the EDF depends on where gam() stops on the way to an infinite smoothing parameter: by 0.3
+		// parameters for the model of the self-test, whose BIC then differs by 2.3 with the default tolerance.
+		if (reml && !m.has_ar() && std::any_of(m.smooth_log_lambda.begin(), m.smooth_log_lambda.end(), [](double v) { return v > 8; }))
+		{
+			out += "# A smoothing parameter is infinite in Phonometrica (e.g. a smooth that is a straight\n";
+			out += "# line). With its default tolerance, gam() stops earlier, which changes AIC and BIC.\n";
+			ar_args += ",\n" + std::string(mod.size() + 8, ' ') + "control = gam.control(epsilon = 1e-10, newton = list(conv.tol = 1e-9))";
+		}
 		out += mod + " <- " + (m.has_ar() ? "bam(" : "gam(") + r_formula + ",\n";
 		if (!knots_arg.empty()) ar_args += ",\n" + std::string(mod.size() + 8, ' ') + "knots = list(" + knots_arg + ")";
 		out += std::string(mod.size() + 8, ' ') + "data = " + df + ", family = " + plan.fam->mgcv +
@@ -1522,7 +1531,7 @@ std::string make_model_block(const Export &ex, size_t k, const ExportROptions &o
 		else if (m.family == "student")
 			disp_e = "setNames(" + mod + "$family$getTheta(TRUE)[c(2, 1)], c(\"sigma\", \"nu\"))";
 		fit_e = "c(nobs = length(" + mod + "$y), loglik = as.numeric(logLik(" + mod + "))" + ll_fix;
-		if (!reml)
+		if (!reml || !m.has_ar())   // as in the table of the estimates
 		{
 			std::string ic_fix = ll_fix.empty() ? "" : " + 2 * log(1/sqrt(1 - " + fmt_num(m.ar.rho) + "^2))";
 			// An estimated rho is one more parameter in Phonometrica's AIC and BIC
@@ -2000,9 +2009,9 @@ std::string make_readme(const Export &ex, const ExportROptions &opts)
 		out += "than 2,000 distinct values, the thin plate basis is built on 2,000 of them: Phonometrica\n";
 		out += "chooses them by rank, mgcv at random, so fit.R passes Phonometrica's (knots_*.txt) to\n";
 		out += "gam() in its knots argument.\n";
-		out += "AIC and BIC are compared for GCV/UBRE fits only: for a REML fit, mgcv counts\n";
-		out += "edf2, an EDF corrected for smoothing-parameter uncertainty, which Phonometrica\n";
-		out += "does not compute.\n\n";
+		out += "The AIC and BIC of a REML or ML fit count an EDF corrected for the uncertainty of\n";
+		out += "the smoothing parameters, as in gam(). They are not compared for models with AR(1)\n";
+		out += "residuals, since bam() leaves a part of this correction out.\n\n";
 		out += "A smoothing parameter marked \"flat\" is not identified: the smooth is a straight\n";
 		out += "line (or, for bs = \"re\", has zero variance), and any large value gives the same\n";
 		out += "fit. The EDF is still compared.\n\n";

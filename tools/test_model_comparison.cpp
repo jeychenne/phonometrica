@@ -249,11 +249,11 @@ int main(int argc, char **argv)
 		gams->fit("y ~ s(x)");
 		AnalysisView view(gams);
 		QString text = comparison_tab(view);
-		// Fix batch 28: tested on their ML scores (compareML), after a refit by ML of the REML fit, whose EDF (6.79) is
-		// then the number of parameters shown.
+		// Fix batch 28: tested on their ML scores (compareML), after a refit by ML of the REML fit, whose EDF is then the
+		// number of parameters shown (7.11 with the uncertainty of the smoothing parameter, as in mgcv: audit N10a).
 		check(text.contains(QStringLiteral("Pairwise chi-square tests")) && text.contains(QStringLiteral("Chisq"))
 		      && text.contains(QStringLiteral("ML score")) && text.contains(QStringLiteral("tested on their ML scores"))
-		      && text.contains(QStringLiteral("refitted by ML for this comparison")) && text.contains(QStringLiteral("6.79")),
+		      && text.contains(QStringLiteral("refitted by ML for this comparison")) && text.contains(QStringLiteral("7.11")),
 		      "GAMs: the test of ML scores, the scores, a note on the refit, the EDF of the ML fit as number of parameters");
 
 		auto rows = Handle<Analysis>::make(nullptr, data);
@@ -369,6 +369,26 @@ int main(int argc, char **argv)
 		check(analysis->model(1).smoothing_by_ml() && std::string(analysis->model(1).fit_method_name()) == "ML"
 		      && std::string(analysis->model(1).estimation_label()).find("smoothing parameters by ML") != std::string::npos,
 		      "an ML fit: fit_method ML and the estimation line");
+		{
+			// A GAM saved by a version up to 1.0.1, whose AIC does not have the correction of the EDF (audit N10a).
+			auto raw = [](const stats::Model &m) {
+				stats::Model old = m;
+				double k = (double) m.nfixed + 1.0;
+				for (intptr_t i = 0; i < m.smooth_terms.size(); i++) k += m.smooth_terms[i].edf;
+				old.aic = -2.0 * m.loglik + 2.0 * k;
+				old.bic = -2.0 * m.loglik + std::log((double) m.nobs) * k;
+				return old;
+			};
+			const stats::Model &m1 = analysis->model(1), &m2 = analysis->model(2);
+			const stats::Model o1 = raw(m1), o2 = raw(m2);
+			auto warned = [](const stats::Model &a, const stats::Model &b, const char *what) {
+				return std::string(stats::format_comparison_text(a, b).data()).find(what) != std::string::npos;
+			};
+			check(m1.aic > o1.aic && m2.aic > o2.aic, "the AIC of a GAM counts the uncertainty of the smoothing parameters");
+			check(warned(o1, m2, "Model 1 was fitted by an earlier version") && warned(m1, o2, "Model 2 was fitted by an earlier version"),
+			      "a GAM of an earlier version next to a new one: a warning");
+			check(!warned(m1, m2, "earlier version") && !warned(o1, o2, "earlier version"), "two GAMs of the same version: none");
+		}
 		const QString path = QDir(tmp.path()).filePath(QStringLiteral("ml.phon-analysis"));
 		analysis->write_recovery_copy(String(path.toUtf8().constData()));
 		auto reloaded = Handle<Analysis>::make(nullptr, String(path.toUtf8().constData()));

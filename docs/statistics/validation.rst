@@ -152,7 +152,8 @@ The remaining differences are the following:
   differed by more than 0.1 in 0.5% of cases. Wherever they differed, the criterion of Phonometrica was the better one.
 - **Parametric terms.** For Gaussian models with random effects, Phonometrica uses Satterthwaite's degrees of freedom, and ``mgcv``
   :math:`n - \mathrm{EDF}`. The estimates and the standard errors are the same, but the *p*-values are not.
-- **AIC of REML fits.** It does not include the correction of ``mgcv`` for the uncertainty of the smoothing parameters.
+- **AIC of models with AR(1) residuals.** The correction for the uncertainty of the smoothing parameters is that of ``gam()``, which is
+  slightly more complete than that of ``bam()``. Without AR(1) residuals, AIC and BIC are the same as in ``mgcv``.
 - **R² with an offset.** Phonometrica subtracts the offset from the response, whereas ``mgcv`` includes it in the explained variance.
 - **ML fits** are equivalent to those of ``gam()``. The ML score of ``bam()`` is defined differently.
 - **Redundant terms.** ``mgcv`` accepts formulas such as ``x + s(x)`` and removes the redundant columns, whereas Phonometrica displays an

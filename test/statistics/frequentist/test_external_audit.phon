@@ -264,3 +264,28 @@ for formula in ["diff ~ s(x, k=8)", "y ~ s(x, k=8) + offset(off)"] do
 end
 
 end_section()
+
+# ── N10a: AIC and BIC of GAMs ─────────────────────────────────────────
+# The EDF is corrected for the uncertainty of the smoothing parameters, which
+# adds 0.4 to 2.7 parameters here. Tolerance: the two programs stop the search of
+# the smoothing parameters at slightly different points, and mgcv's prior on
+# them depends on the parametrization of nu for Student t.
+start_section("EXTERNAL AUDIT N10a: AIC OF GAMS")
+
+var aic_data = load(resolve_data_path("external_audit/gam_aic.tsv"))
+for v in [["y", "gaussian"], ["cnt", "poisson"], ["bin", "binomial"], ["nb", "negbin"], ["be", "beta"], ["st", "student"]] do
+    for k in [["by", "f + s(x, by=f) + s(z)"], ["random", "s(x) + s(g, bs=re)"], ["tensor", "te(x, z, k=5)"]] do
+        var ma = fit(v[1] & " ~ " & k[2], aic_data, v[2], {"fit_method": "REML"})
+        var ra = REF["gam_aic"][v[1]][k[1]]
+        check(v[1] & ", " & k[1] & ": AIC", ma.aic, ra["aic"], 0.0, 0.002)
+        check(v[1] & ", " & k[1] & ": BIC", ma.bic, ra["bic"], 0.0, 0.005)
+    end
+end
+var ma_ml = fit("y ~ s(x) + s(g, bs=re)", aic_data, "gaussian", {"fit_method": "ML"})
+check("ML: AIC", ma_ml.aic, REF["gam_aic_ml"]["aic"], 0.0, 0.002)
+check("ML: BIC", ma_ml.bic, REF["gam_aic_ml"]["bic"], 0.0, 0.005)
+# Without REML or ML, there is no correction: parametric coefficients, EDF and residual variance.
+var ma_gcv = fit("y ~ s(x) + s(g, bs=re)", aic_data, "gaussian", {"fit_method": "GCV"})
+check("GCV: the EDF as it is", (ma_gcv.aic + 2 * ma_gcv.loglik) / 2, 2 + sum(ma_gcv.smooth_edf), 0.0, 0.000001)
+
+end_section()

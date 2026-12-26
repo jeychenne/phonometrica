@@ -711,6 +711,24 @@ static bool same_ar_series(const Model &a, const Model &b)
 	return ar_neighbors(a, by_row) == ar_neighbors(b, by_row);
 }
 
+// Whether AIC and BIC count the EDF of a GAM without the correction for the uncertainty of its smoothing parameters, as
+// in the analyses saved by versions up to 1.0.1. The EDF of a term whose smoothing parameter is not on a bound is not
+// a whole number, and its correction is then positive.
+static bool uncorrected_criteria(const Model &m)
+{
+	if (!m.has_smooth_terms() || m.is_bayesian() || m.smoothing_by_gcv()) return false;
+	double k = (double) m.nfixed + (m.family == "student" ? 2 : (m.is_gaussian() || m.is_negbin() || m.is_beta()) ? 1 : 0)
+	           + (m.has_ar() && m.ar.estimate ? 1 : 0);
+	bool active = false;
+	for (intptr_t i = 0; i < m.smooth_terms.size(); i++)
+	{
+		const double edf = m.smooth_terms[i].edf;
+		k += edf;
+		if (std::abs(edf - std::round(edf)) > 0.001) active = true;
+	}
+	return active && std::abs(m.criterion_parameters() - k) < 1e-6;
+}
+
 const char *lrt_status_text(LrtStatus status)
 {
 	switch (status)
@@ -1159,6 +1177,20 @@ AnovaResult anova_compare(const std::vector<const Model *> &models,
 	auto warn = [&](const PairList &pairs, const char *what) {
 		if (!pairs.empty()) result.warnings.push_back(String(pairs.text + what));
 	};
+	{
+		// GAMs of an analysis saved by an earlier version next to new ones: the old AIC is lower, by several units.
+		std::vector<int> old;
+		size_t gams = 0;
+		for (size_t i = 0; i < use.size(); i++)
+		{
+			if (use[i]->has_smooth_terms()) gams++;
+			if (uncorrected_criteria(*use[i])) old.push_back(lbl[i]);
+		}
+		if (!old.empty() && old.size() < gams)
+			result.warnings.push_back(String(name_models(old) + (old.size() == 1 ? " was" : " were") + " fitted by an earlier "
+				"version, whose AIC and BIC do not take the uncertainty of the smoothing parameters into account: they are too "
+				"low next to those of the other models. Fit " + (old.size() == 1 ? "it" : "them") + " again to compare the models."));
+	}
 	warn(families, " have different families: no likelihood ratio test is given. Compare them with AIC.");
 	warn(family_kinds, " have families for different kinds of responses: the likelihood of a model for counts or for a 0/1 "
 	                   "response is a probability, and that of a model for a continuous response is a density, so that "

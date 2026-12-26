@@ -341,6 +341,9 @@ Phonometrica, please cite Wood (2017) or Wood (2011) alongside Phonometrica:
 The other works named above are listed in the :doc:`references <../statistics/references>` of the Statistics pages (Wood 2003, Wood 2004, Wood 2006,
 Wood 2013a, 2013b, Wood, Pya & Säfken 2016).
 
+The correction of the effective degrees of freedom in the AIC and BIC of REML and ML fits is adapted from
+``gam.fit3.post.proc()``, ``Vb.corr()`` and ``logLik.gam()`` in mgcv 1.9-4.
+
 The "normalized residuals" of AR(1) GAMs are those of mgcv's ``AR.resid`` (``std.rsd``); the term follows the itsadug
 package, by Jacolien van Rij, Martijn Wieling and R. Harald Baayen, with Hedderik van Rijn as contributor (GPL-2+),
 see `CRAN.R-project.org/package=itsadug <https://CRAN.R-project.org/package=itsadug>`_. itsadug's ``resid_gam()``

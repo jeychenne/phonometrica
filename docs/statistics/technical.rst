@@ -251,6 +251,12 @@ row of each series is kept, and each of the others is replaced with :math:`(z_t 
 response and the design matrix. If :math:`\rho` is estimated, it maximizes the REML criterion (or the ML criterion for a model
 estimated by ML), which ``mgcv`` does not do. The degrees of freedom consider :math:`\rho` as known.
 
+**AIC and BIC.** The number of parameters is the total EDF, plus one for the residual variance or for each parameter of the family.
+For a REML or ML fit, the EDF is corrected for the uncertainty of the smoothing parameters (Wood, Pya & Säfken, 2016), as in ``gam()``:
+it is :math:`\mathrm{tr}(\mathbf{V}'\mathbf{X}^\top\mathbf{W}\mathbf{X})/\phi`, where :math:`\mathbf{V}'` is the covariance of the
+coefficients when the smoothing parameters are not known exactly. With AR(1) residuals, the result is slightly higher than that of ``bam()``, which
+leaves out one of the terms of :math:`\mathbf{V}'`.
+
 .. _stat-bayesian-estimation-method:
 
 Bayesian estimation method

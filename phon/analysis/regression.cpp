@@ -5624,14 +5624,15 @@ struct GamSatterthwaite
 	String warning;
 };
 
+// N is the divisor of D in σ̂²: n − M_p for REML; n for ML, with T0 (see gaussian_derivs).
 static GamSatterthwaite gam_satterthwaite_setup(const Eigen::MatrixXd &R0, const Eigen::VectorXd &f0, double r0,
                                                 const PenaltySet &pen, const std::vector<Eigen::MatrixXd> &F,
-                                                const std::vector<double> &ll, double N)
+                                                const std::vector<double> &ll, double N, const Eigen::MatrixXd *T0 = nullptr)
 {
 	using namespace Eigen;
 	GamSatterthwaite out;
 	const intptr_t K = pen.size();
-	GaussianDerivs gd = gaussian_derivs(R0, f0, r0, pen, F, ll, false);
+	GaussianDerivs gd = gaussian_derivs(R0, f0, r0, pen, F, ll, false, T0);
 	if (!gd.ok || !(gd.D > 0) || !(N > 0) || !gd.S1.allFinite() || !gd.S2.allFinite()) return out;
 	for (intptr_t k = 0; k < K; k++)
 		if (ll[(size_t) k] > LOG_LAMBDA_MIN + 1e-6 && ll[(size_t) k] < LOG_LAMBDA_MAX - 1e-6) out.free.push_back(k);
@@ -5685,6 +5686,98 @@ static GamSatterthwaite gam_satterthwaite_setup(const Eigen::MatrixXd &R0, const
 			"the degrees of freedom and p-values may be too large.", parts.data());
 	}
 	return out;
+}
+
+// ── EDF of the AIC and BIC of a GAM ─────────────────────────────────────
+//
+// The AIC of a penalized fit with p' = tr(F), F = (X'WX + S_λ)⁻¹X'WX, treats
+// the smoothing parameters as known, and prefers the larger model too often,
+// above all when a smooth or a random effect is close to zero. Wood, Pya &
+// Säfken (2016, Journal of the American Statistical Association 111, §4 and 5)
+// count p' = tr(V' X'WX)/φ, where V' = V_β + J V_ρ J' + V'' adds the uncertainty
+// of the estimated ρ = ln λ (and of the other parameters of the criterion: σ²,
+// or those of the family) to the covariance V_β = φ (X'WX + S_λ)⁻¹:
+//   J = ∂β̂/∂ρ, V_ρ the inverse of the Hessian H of the REML or ML criterion;
+//   V'' = φ Σ_ij V_ρ,ij (∂R̃⁻¹/∂ρ_i)(∂R̃⁻¹/∂ρ_j)', R̃'R̃ = X'WX + S_λ.
+// As in mgcv, the weights are held fixed in V'', V_ρ is there the inverse of
+// H + I/10 (a vague prior, since H can be singular), the negative eigenvalues
+// of H are ignored, and p' does not exceed 2 tr(F) − tr(FF).
+//
+// Only the trace is needed. With Q = R_x R̃⁻¹ (R_x'R_x = X'WX), A_i = E_i R̃⁻¹
+// (E_i'E_i = S_i) and Φ the upper triangle of a matrix with half its diagonal,
+// ∂R̃⁻¹/∂ρ_i = −R̃⁻¹ Φ(λ_i A_i'A_i), so that, with V_ρ = Σ_l v_l v_l',
+// tr(V'' X'WX)/φ = Σ_l ‖Q Φ(Σ_i v_li λ_i A_i'A_i)‖²: one p × p matrix at a time.
+//
+// Adapted from gam.fit3.post.proc(), Vb.corr() and logLik.gam() of mgcv 1.9-4
+// (Copyright (C) Simon N. Wood; GNU GPL version 2 or later): the definition,
+// the prior of V'' and the limit. bam(), which leaves V'' out, gives slightly
+// lower values.
+//
+// penalties: those of the first rows of H, which are not on a bound of the
+// search: on a bound, J and ∂R̃⁻¹/∂ρ are zero. The other rows are the other
+// parameters. Ja has the columns of Ha. Returns tr(F) if it cannot be computed.
+static double corrected_edf(double edf, const Eigen::MatrixXd &Rx, const Eigen::MatrixXd &Rt_inv, double phi,
+                            const PenaltySet &pen, const std::vector<double> &ll, const std::vector<intptr_t> &penalties,
+                            const Eigen::MatrixXd &Ha, const Eigen::MatrixXd &Ja)
+{
+	using namespace Eigen;
+	if (!(phi > 0) || !Ha.allFinite() || !Ja.allFinite()) return edf;
+
+	// The parameters without curvature are left out. Where the criterion is flat because a term is reduced to its null
+	// space (λ → ∞) or is not penalized (λ → 0), J_i and H_ii are proportional, so that the term J_i²/H_ii is of
+	// the order of H_ii, but its rounding error is not.
+	std::vector<intptr_t> keep, free;
+	for (intptr_t i = 0; i < Ha.rows(); i++)
+	{
+		if (!(Ha(i, i) > 1e-6)) continue;
+		keep.push_back(i);
+		if (i < (intptr_t) penalties.size()) free.push_back(penalties[(size_t) i]);
+	}
+	const intptr_t p = Rt_inv.cols(), m = (intptr_t) free.size();
+	if (m == 0) return edf;
+	MatrixXd H((intptr_t) keep.size(), (intptr_t) keep.size()), J(p, (intptr_t) keep.size());
+	for (size_t i = 0; i < keep.size(); i++)
+	{
+		J.col((intptr_t) i) = Ja.col(keep[i]);
+		for (size_t j = 0; j < keep.size(); j++) H((intptr_t) i, (intptr_t) j) = Ha(keep[i], keep[j]);
+	}
+	SelfAdjointEigenSolver<MatrixXd> eig(H);
+	if (eig.info() != Success) return edf;
+	const VectorXd ev = eig.eigenvalues();
+	const intptr_t d = ev.size();
+
+	VectorXd a(d), b(d);
+	for (intptr_t i = 0; i < d; i++)
+	{
+		a[i] = ev[i] > 0 ? 1.0 / std::sqrt(ev[i]) : 0.0;
+		b[i] = 1.0 / std::sqrt(std::max(ev[i], 0.0) + 0.1);
+	}
+	const double first = (Rx * (J * (eig.eigenvectors() * a.asDiagonal()))).squaredNorm() / phi;
+
+	const MatrixXd Q = Rx * Rt_inv;
+	const MatrixXd V = eig.eigenvectors().topRows(m) * b.asDiagonal();
+	std::vector<MatrixXd> A((size_t) m);
+	for (intptr_t i = 0; i < m; i++)
+	{
+		auto &pm = pen.penalties[(size_t) free[(size_t) i]];
+		A[(size_t) i] = std::sqrt(std::pow(10.0, ll[(size_t) free[(size_t) i]])) * (pm.E * Rt_inv.middleRows(pm.col_start, pm.col_count));
+	}
+	// The covariance of the ρ is VV', also the sum over the d eigenvectors: m columns are enough.
+	SelfAdjointEigenSolver<MatrixXd> cov(V * V.transpose());
+	if (cov.info() != Success) return edf;
+	double second = 0;
+	for (intptr_t l = 0; l < m; l++)
+	{
+		if (!(cov.eigenvalues()[l] > 0)) continue;
+		MatrixXd M = MatrixXd::Zero(p, p);
+		for (intptr_t i = 0; i < m; i++)
+			M.selfadjointView<Upper>().rankUpdate(A[(size_t) i].transpose(), cov.eigenvectors()(i, l));
+		M.diagonal() *= 0.5;
+		second += cov.eigenvalues()[l] * (Q * M.triangularView<Upper>()).squaredNorm();
+	}
+	const double limit = 2.0 * edf - (Q.transpose() * Q).squaredNorm();
+	const double corrected = std::min(edf + first + second, limit);
+	return std::isfinite(corrected) ? std::max(corrected, edf) : edf;
 }
 
 // PHON_DIAG_GAM_SATT=1: the analytic Hessian of gam_satterthwaite_setup
@@ -6580,11 +6673,30 @@ Model penalized_lm(const Array<double> &y, const Array<double> &X,
 	double sigma2_ml = rss / (double)n;
 	if (sigma2_ml <= 0) sigma2_ml = 1e-10;
 	model.loglik = -0.5 * n * (std::log(2.0 * M_PI) + std::log(sigma2_ml) + 1.0) + ar_logdet;
-	// The estimated scale σ² counts as one more parameter, as in mgcv's
-	// logLik.gam (df = sum(edf) + 1 for the Gaussian family) and in lm().
-	model.aic = -2.0 * model.loglik + 2.0 * (edf_total + 1.0);
-	model.bic = -2.0 * model.loglik + std::log((double)n) * (edf_total + 1.0);
-	// Deviance and R² on the original scale (mgcv's m$deviance, r.sq).
+	// The parameters: the EDF, corrected for the uncertainty of the smoothing parameters when they are estimated by
+	// REML or ML (see corrected_edf), at most the number of coefficients, and the estimated scale σ², as in mgcv's
+	// logLik.gam (df = sum(edf2) + 1 for the Gaussian family) and in lm().
+	double edf_ic = edf_total;
+	if (marginal && !bayes && !gcv_overridden && K > 0)
+	{
+		const GamSatterthwaite st = gam_satterthwaite_setup(R0, f0, r0, pen, penalty_roots, log_lambda, n_crit, ml ? &T0 : nullptr);
+		if (st.ok)
+		{
+			MatrixXd J = MatrixXd::Zero(p, st.H.cols());   // σ² has no effect on β̂
+			for (size_t a = 0; a < st.free.size(); a++)
+			{
+				auto &pm = pen.penalties[(size_t) st.free[a]];
+				J.col((intptr_t) a) = -Minv.middleCols(pm.col_start, pm.col_count) *
+				    (std::pow(10.0, log_lambda[(size_t) st.free[a]]) * (pm.E.transpose() * (pm.E * beta_vec.segment(pm.col_start, pm.col_count))));
+			}
+			edf_ic = corrected_edf(edf_total, R0, Rt_inv, sigma2, pen, log_lambda, st.free, st.H, J);
+		}
+	}
+	const double df_ic = std::min(edf_ic, (double) p) + 1.0;
+	model.aic = -2.0 * model.loglik + 2.0 * df_ic;
+	model.bic = -2.0 * model.loglik + std::log((double)n) * df_ic;
+	// Deviance and R² on the original scale (mgcv's m$deviance, r.sq). R² is that of the response minus the
+	// offset, as in lm(): the variance of an offset is not explained by the model (mgcv's r.sq includes it).
 	model.deviance = raw_rss;
 
 	double ss_total = (ym_work.array() - ym_work.mean()).square().sum();
@@ -7988,15 +8100,14 @@ static Model penalized_glm_core(const Array<double> &y, const Array<double> &X,
 	// (X'WX + S_λ)⁻¹ = R̃⁻¹R̃⁻ᵀ from the QR factor (see stacked_qr), not by
 	// solving the normal equations, which are ill-conditioned when a λ is
 	// very large.
-	MatrixXd Minv;
+	MatrixXd Minv, Rw, Rt_inv;
 	{
-		MatrixXd Rw;
 		design_qr(VectorXd(dv.w_exp.cwiseMax(0.0).cwiseSqrt()), nullptr, Rw, nullptr);
 		HouseholderQR<MatrixXd> qr;
 		if (stacked_qr(Rw, pen, log_lambda, qr, nullptr, nullptr, pr))
 		{
 			MatrixXd Rt = qr.matrixQR().topRows(p).triangularView<Upper>();
-			MatrixXd Rt_inv = Rt.triangularView<Upper>().solve(MatrixXd::Identity(p, p));
+			Rt_inv = Rt.triangularView<Upper>().solve(MatrixXd::Identity(p, p));
 			Minv = Rt_inv * Rt_inv.transpose();
 		}
 		else
@@ -8008,6 +8119,72 @@ static Model penalized_glm_core(const Array<double> &y, const Array<double> &X,
 	}
 	MatrixXd Minv_XtWX = Minv * XtWX;
 	double edf_total = Minv_XtWX.trace();
+
+	// The EDF of AIC and BIC, corrected for the uncertainty of the smoothing parameters and of the extra parameters of
+	// the family (see corrected_edf). ∂β̂/∂ρ_k = −H⁻¹λ_kS_kβ̂ with the observed weights; the derivatives in the extra
+	// parameters are differences of fits. Parameters on a bound are left out.
+	double edf_ic = edf_total;
+	if (reml && !bayes && !lambda_fixed && K > 0 && final_fit.converged && Rt_inv.rows() == p)
+	{
+		const PirlsFit best0 = best;
+		const std::vector<double> ll0 = log_lambda, lt0 = log_theta;
+		const Family fam0 = fam_cur;
+		const VectorXd x = current_x();
+		CriterionPoint c = glm_point(x);
+		const PirlsFit f = c.ok ? glm_fit_at(x, true) : PirlsFit();
+		std::vector<intptr_t> free;
+		for (intptr_t k = 0; k < K && c.ok; k++)
+		{
+			// Without curvature: see corrected_edf. The differences below are not precise enough to detect it.
+			if (std::abs(c.H(k, k)) <= 1e-6 * M_LN10 * M_LN10) continue;
+			if (x[k] > LOG_LAMBDA_MIN + 1e-6 && x[k] < LOG_LAMBDA_MAX - 1e-6) free.push_back(k);
+		}
+		// The block of the smoothing parameters in glm_point holds the weights fixed, which is enough for a search but
+		// can change the EDF by 0.1: here, differences of the exact gradient.
+		MatrixXd Hl = c.H.size() > 0 ? MatrixXd(c.H.topLeftCorner(K, K)) : MatrixXd();
+		for (size_t a = 0; a < free.size() && c.ok; a++)
+		{
+			VectorXd up = x, down = x, gu, gd;
+			MatrixXd unused;
+			up[free[a]] += 1e-3;
+			down[free[a]] -= 1e-3;
+			const PirlsFit fu = glm_fit_at(up, true), fd = glm_fit_at(down, true);
+			c.ok = std::isfinite(fu.score) && std::isfinite(fd.score) && glm_lambda_derivs(fu, up, gu, unused) && glm_lambda_derivs(fd, down, gd, unused);
+			if (c.ok) Hl.col(free[a]) = (gu - gd) / 2e-3;
+		}
+		if (c.ok) c.H.topLeftCorner(K, K) = 0.5 * (Hl + Hl.transpose());
+		if (c.ok && f.cov.rows() == p)
+		{
+			std::vector<intptr_t> in = free;
+			for (intptr_t j = K; j < d_all; j++) if (x[j] > lo_all[j] + 1e-6 && x[j] < hi_all[j] - 1e-6) in.push_back(j);
+			const intptr_t m = (intptr_t) in.size();
+			MatrixXd Hc(m, m), J(p, m);
+			for (intptr_t a = 0; a < m; a++)
+			{
+				const intptr_t ka = in[(size_t) a];
+				for (intptr_t b = 0; b < m; b++)
+					Hc(a, b) = c.H(ka, in[(size_t) b]) / ((ka < K ? M_LN10 : 1.0) * (in[(size_t) b] < K ? M_LN10 : 1.0));
+				if (ka < K)
+				{
+					auto &pm = pen.penalties[(size_t) ka];
+					J.col(a) = -f.cov.middleCols(pm.col_start, pm.col_count) *
+					    (std::pow(10.0, x[ka]) * (pm.E.transpose() * (pm.E * f.beta.segment(pm.col_start, pm.col_count))));
+				}
+				else
+				{
+					VectorXd up = x, down = x;
+					up[ka] = std::min(x[ka] + 1e-3, hi_all[ka]);
+					down[ka] = std::max(x[ka] - 1e-3, lo_all[ka]);
+					J.col(a) = (glm_fit_at(up, false).beta - glm_fit_at(down, false).beta) / (up[ka] - down[ka]);
+				}
+			}
+			edf_ic = corrected_edf(edf_total, Rw, Rt_inv, 1.0, pen, ll0, free, Hc, J);
+		}
+		best = best0;
+		log_lambda = ll0;
+		log_theta = lt0;
+		fam_cur = fam0;
+	}
 
 	// Bayesian posterior covariance: Vp = (X'WX + S_λ)⁻¹
 	// Matches mgcv's default. See penalized_lm for rationale.
@@ -8073,7 +8250,7 @@ static Model penalized_glm_core(const Array<double> &y, const Array<double> &X,
 	if (fam.name == "negbin") model.theta = fam_cur.theta;
 	if (fam.name == "beta") model.phi = fam_cur.phi;
 	if (fam.name == "student") { model.sigma = fam_cur.sigma; model.nu = fam_cur.nu; }
-	double df_model = edf_total + (double) n_theta;
+	double df_model = std::min(edf_ic, (double) p) + (double) n_theta;
 
 	model.nobs = n;
 	model.nfixed = p;

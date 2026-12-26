@@ -143,6 +143,27 @@ g2 <- gam(y ~ s(x, bs = "cr", k = 8) + offset(off), data = r, method = "REML")
 stopifnot(abs(sum(g1$edf) - sum(g2$edf)) < 1e-4, summary(g2)$r.sq > 0.9)
 out$r2_gam <- list(r2 = 1 - sum(residuals(g1)^2) / sum((r$diff - mean(r$diff))^2), adj_r2 = summary(g1)$r.sq)
 
+# ── N10a ─────────────────────────────────────────────────────────────
+# AIC and BIC with the EDF corrected for the uncertainty of the smoothing
+# parameters. The strict tolerance matters where a smoothing parameter is nearly
+# unidentified: with the default one, gam() stops where the correction can still
+# change by 0.06.
+set.seed(3)
+a <- data.frame(x = round(runif(240), 4), z = round(runif(240), 4), g = rep(sprintf("g%02d", 1:12), each = 20), f = sample(c("a", "b"), 240, TRUE))
+eta <- sin(5 * a$x) + 0.5 * (a$f == "b") * a$x + rep(rnorm(12, 0, .4), each = 20)
+a$y <- round(2 + eta + rnorm(240, 0, .6), 4); a$cnt <- rpois(240, exp(.7 + .6 * eta)); a$bin <- rbinom(240, 1, plogis(1.5 * eta))
+a$nb <- rnbinom(240, mu = exp(1 + .6 * eta), size = 2); a$be <- round(pmin(pmax(rbeta(240, plogis(eta) * 8, (1 - plogis(eta)) * 8), 1e-4), 1 - 1e-4), 5)
+a$st <- round(2 + eta + .4 * rt(240, 4), 4)
+write_tsv(a, "gam_aic.tsv")
+a$f <- factor(a$f); a$g <- factor(a$g)
+rhs <- c(by = "f + s(x, by = f, bs = 'cr') + s(z, bs = 'cr')", random = "s(x, bs = 'cr') + s(g, bs = 're')", tensor = "te(x, z, bs = 'cr', k = 5)")
+fams <- list(y = gaussian(), cnt = poisson(), bin = binomial(), nb = nb(), be = betar(), st = scat())
+out$gam_aic <- lapply(setNames(nm = names(fams)), function(v) lapply(as.list(rhs), function(k) {
+    m <- gam(as.formula(paste(v, "~", k)), data = a, family = fams[[v]], method = "REML", control = gam.control(epsilon = 1e-10, newton = list(conv.tol = 1e-9)))
+    list(aic = AIC(m), bic = BIC(m), correction = attr(logLik(m), "df") - sum(m$edf) - if (is.null(m$family$n.theta)) as.numeric(m$scale.estimated) else m$family$n.theta) }))
+m <- gam(y ~ s(x, bs = "cr") + s(g, bs = "re"), data = a, method = "ML")
+out$gam_aic_ml <- list(aic = AIC(m), bic = BIC(m))
+
 # ── 11 ────────────────────────────────────────────────────────────────
 # Autocorrelation of residuals within series of 3 to 12 rows, from the list of
 # the pairs of each lag (tools/test_effects_tab.cpp). `joined` is acf() on all rows.
