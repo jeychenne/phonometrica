@@ -70,7 +70,8 @@ struct EMMResult
 	Array<double> lower_link;    // lower CI on link scale
 	Array<double> upper_link;    // upper CI on link scale
 
-	// Response-scale results.
+	// Response-scale results. Bayesian fits: the posterior mean and SD of the response, and not the inverse link of
+	// emmean_link (audit 10).
 	Array<double> emmean;        // estimated marginal means on the response scale
 	Array<double> se;            // standard errors on the response scale (delta method for GLMs)
 	Array<double> lower_ci;      // lower confidence interval bound
@@ -364,8 +365,16 @@ struct LinearPosterior
 	double pd = std::numeric_limits<double>::quiet_NaN();
 	bool mixture = false;
 	bool approximate = false;
+	// The posterior mean and SD of the response, i.e. of the inverse link of l'β + shift: only if a shift is given.
+	double response_mean = std::numeric_limits<double>::quiet_NaN();
+	double response_sd = std::numeric_limits<double>::quiet_NaN();
 };
-LinearPosterior posthoc_linear_posterior(const Model &model, const double *l, intptr_t len, double conf_level = 0.95);
+LinearPosterior posthoc_linear_posterior(const Model &model, const double *l, intptr_t len, double conf_level = 0.95,
+                                         const double *shift = nullptr);
+
+//! The mean and the SD of the inverse of `link` ("log", "logit" or "identity") at a normal variable: exact for a log
+//! link, by quadrature for a logit link.
+std::pair<double, double> normal_response_moments(const String &link, double mean, double sd);
 
 //! The distribution behind LinearPosterior: that of l'β under the posterior
 //! that the coefficient table summarises. The mean is NaN when l uses
@@ -394,6 +403,9 @@ struct PosteriorDistribution
 	std::vector<double> quantiles(const std::vector<double> &probs) const;
 	//! pd: max(P(l'β > 0), P(l'β < 0)).
 	double probability_of_direction() const;
+	//! The mean and the SD of the inverse of `link` at l'β + shift: those of the components or, where there are draws,
+	//! of the draws under the posterior. The mean is not the inverse link of the mean, unlike a quantile.
+	std::pair<double, double> response_moments(const String &link, double shift) const;
 
 	//! The draws of the coefficients (ShapeDraws) give the distribution its
 	//! shape. In SDs from the mean, the quantile q is that of the mixture plus

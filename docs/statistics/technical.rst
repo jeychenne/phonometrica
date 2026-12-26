@@ -153,6 +153,11 @@ where :math:`\mathbf{V}` is the covariance of the coefficients. The reference di
 <stat-tests-of-the-fixed-effects>`, with specific degrees of freedom for each mean, contrast or slope. On the scale of the response,
 the standard errors are computed with the delta method, and the limits of the intervals are converted from the scale of the link.
 
+In a Bayesian model, the mean on the scale of the response is the posterior mean of the probability or count, i.e. the average of
+:math:`g^{-1}(\mathbf{L}\boldsymbol{\beta})` over the posterior distribution, and its SD is that of the same distribution. It differs from
+the inverse link of the mean of :math:`\mathbf{L}\boldsymbol{\beta}`, which was reported in versions 1.0 and 1.0.1: with a log link, it is higher by a
+factor of about :math:`\exp(\mathrm{SD}^2/2)`, i.e. 4.6% if the SD is 0.3 on the log scale. ``emmeans`` displays the posterior median by default.
+
 The results may differ from those of ``emmeans`` for the following reasons:
 
 - The default method of ``emmeans`` for ``lmer`` models is that of Kenward and Roger. Use ``lmer.df = "satterthwaite"``.
@@ -214,7 +219,7 @@ Predictions
 
 The predictions displayed in the :ref:`Effects <stat-effects-plots>` tab are computed on the scale of the link, for 100 values of a numeric
 predictor, and converted to the scale of the response. The intervals are based on the same reference distributions as the
-marginal means.
+marginal means. In a Bayesian model, the curve is likewise the posterior mean of the probability or count, as in ``fitted()`` in ``brms``.
 
 The prediction for a speaker is :math:`\mathbf{x}^{\top}\hat{\boldsymbol{\beta}} + \mathbf{z}^{\top}\hat{\mathbf{u}}`, as in
 ``predict()`` in ``lme4``; the effects of the other grouping factors are set to 0. Its variance is
@@ -246,16 +251,16 @@ an *F* statistic for Gaussian models and :math:`\chi^2` otherwise. The parametri
 :math:`n - \mathrm{EDF}` degrees of freedom, or with those of Satterthwaite if the model contains a random term and is estimated by
 REML: a smooth is then considered as a random effect with a variance of :math:`\sigma^2/\lambda`.
 
-**AR(1) residuals.** The residuals within a series are :math:`e_t = \rho e_{t-1} + \varepsilon_t`. As in ``bam()``, the first
-row of each series is kept, and each of the others is replaced with :math:`(z_t - \rho z_{t-1})/\sqrt{1 - \rho^2}`, in both the
-response and the design matrix. If :math:`\rho` is estimated, it maximizes the REML criterion (or the ML criterion for a model
-estimated by ML), which ``mgcv`` does not do. The degrees of freedom consider :math:`\rho` as known.
-
 **AIC and BIC.** The number of parameters is the total EDF, plus one for the residual variance or for each parameter of the family.
 For a REML or ML fit, the EDF is corrected for the uncertainty of the smoothing parameters (Wood, Pya & Säfken, 2016), as in ``gam()``:
 it is :math:`\mathrm{tr}(\mathbf{V}'\mathbf{X}^\top\mathbf{W}\mathbf{X})/\phi`, where :math:`\mathbf{V}'` is the covariance of the
 coefficients when the smoothing parameters are not known exactly. With AR(1) residuals, the result is slightly higher than that of ``bam()``, which
 leaves out one of the terms of :math:`\mathbf{V}'`.
+
+**AR(1) residuals.** The residuals within a series are :math:`e_t = \rho e_{t-1} + \varepsilon_t`. As in ``bam()``, the first
+row of each series is kept, and each of the others is replaced with :math:`(z_t - \rho z_{t-1})/\sqrt{1 - \rho^2}`, in both the
+response and the design matrix. If :math:`\rho` is estimated, it maximizes the REML criterion (or the ML criterion for a model
+estimated by ML), which ``mgcv`` does not do. The degrees of freedom consider :math:`\rho` as known.
 
 .. _stat-bayesian-estimation-method:
 

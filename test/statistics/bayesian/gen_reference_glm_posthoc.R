@@ -19,6 +19,11 @@
 # bounds, probability of a positive value, and the Monte Carlo errors of the
 # bounds (posterior::mcse_quantile).
 #
+# And on the scale of the response, for the 5 predictions and for the marginal
+# means of the 3 levels of g (at the mean of x): `response_mean` and
+# `response_sd`, the posterior mean and SD of the probability or of the count,
+# with the Monte Carlo error of the mean (posterior::mcse_mean).
+#
 # Output: reference_glm_posthoc.json and test/data/glm_posthoc/*.tsv.
 #
 # Usage:  LC_ALL=C.UTF-8 Rscript gen_reference_glm_posthoc.R
@@ -106,11 +111,19 @@ run <- function(name, family) {
         c(mean(q), sd(as.vector(q)), quantile(q, c(0.025, 0.975), names = FALSE), mean(q > 0),
           posterior::mcse_quantile(q, probs = c(0.025, 0.975)))
     }))
+    inverse <- if (family == "poisson") exp else plogis
+    grid <- model.matrix(~ g + x, data.frame(g = c("a", "b", "c"), x = mean(d$x)))
+    response <- t(apply(rbind(L[8:12, ], grid), 1, function(l) {
+        mu <- inverse(apply(b, 2, function(m) m %*% l))
+        c(mean(mu), sd(as.vector(mu)), posterior::mcse_mean(mu))
+    }))
+    stopifnot(max(response[, 3] / response[, 2]) < 0.01)
     mcse <- max(v[, 6:7] / v[, 2])
     cat(sprintf("%s: divergent = %d, max Rhat = %.4f, largest Monte Carlo error of a bound = %.4f SD\n", name, divergent, rhat, mcse))
     stopifnot(mcse < 0.02)
     list(divergent = divergent, max_rhat = rhat, mean = v[, 1], sd = v[, 2], lower = v[, 3], upper = v[, 4], p_positive = v[, 5],
-         mcse_lower = v[, 6], mcse_upper = v[, 7])
+         mcse_lower = v[, 6], mcse_upper = v[, 7], response_mean = response[, 1], response_sd = response[, 2],
+         mcse_response_mean = response[, 3])
 }
 out <- list(engine = "stan", generated_at = format(Sys.time(), "%Y-%m-%d %H:%M:%S"), R_version = R.version.string,
             rstan_version = as.character(packageVersion("rstan")),

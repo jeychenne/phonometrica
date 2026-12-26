@@ -621,3 +621,30 @@ function report()
     print(" Results: {n_passed} passed, {n_failed} failed")
     print("======================================================================")
 end
+
+# --------------------------------------------------------------------
+# The posterior mean of the response at each row of `newdata`, from the
+# quantiles of its posterior: the bounds of the credible intervals at 24
+# levels, those of a standard normal variable at 0.125, 0.375, ... 5.875, are
+# averaged by the midpoint rule. Independent of the mean that predict()
+# gives. `options` are those of predict().
+# --------------------------------------------------------------------
+var QUANTILE_LEVELS = [0.09947644966022577, 0.29233953334544754, 0.4680289419025989, 0.6184260942949787, 0.7394109657263823, 0.8308685552973285, 0.8958374411695609, 0.9392072764694772, 0.9664133871031023, 0.9824510498085233, 0.9913351032739749, 0.995959725020108, 0.9982219494017831, 0.9992618430914498, 0.9997110385482375, 0.9998933753004978, 0.9999629265243076, 0.9999878567521774, 0.9999962540159889, 0.9999989119154489, 0.9999997024622537, 0.9999999234173179, 0.9999999814492025, 0.9999999957715665]
+var QUANTILE_WEIGHTS = [0.09895942173618738, 0.09296377346744224, 0.08204024213759377, 0.06801374959463588, 0.05296916144392487, 0.038753066364573305, 0.02663456703264627, 0.017196568956672976, 0.010430246314084653, 0.005942975207478452, 0.003181045399207858, 0.0015995300776808893, 0.0007555645087996891, 0.00033527971837259444, 0.00013976538055804122, 5.4732909441153025e-05, 2.0135112138898535e-05, 6.95850855730372e-06, 2.2590969722628434e-06, 6.88985649387493e-07, 1.9739769351734986e-07, 5.31288684577572e-08, 1.3433081626422875e-08, 3.1906365508841103e-09]
+
+function response_mean_from_quantiles(m as Object, newdata as Object, options as Table)
+    var total = []
+    for i = 1 to newdata.nrow do
+        append(total, 0.0)
+    end
+    for k = 1 to len(QUANTILE_LEVELS) do
+        options["ci_level"] = QUANTILE_LEVELS[k]
+        var p = predict(m, newdata, options)
+        var lower = get_column(p, "CI lower")
+        var upper = get_column(p, "CI upper")
+        for i = 1 to newdata.nrow do
+            total[i] += QUANTILE_WEIGHTS[k] * (lower[i] + upper[i])
+        end
+    end
+    return total
+end

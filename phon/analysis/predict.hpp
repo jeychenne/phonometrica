@@ -118,7 +118,8 @@ struct PredictResult
 	// All vectors are length n_new (the number of rows in newdata, or
 	// n_train when called without newdata). NaN at row i indicates a row
 	// that could not be predicted (e.g. missing or non-parseable predictor).
-	Array<double> fit;       // mean prediction (response or link scale per opts.scale)
+	Array<double> fit;       // mean prediction (response or link scale per opts.scale); for a Bayesian fit, the
+	                         // posterior mean of the response or of the linear predictor (audit 10)
 	Array<double> se_fit;    // SE on the link scale
 	Array<double> ci_lower;  // CI lower bound (transformed to response scale if requested)
 	Array<double> ci_upper;  // CI upper bound (transformed to response scale if requested)

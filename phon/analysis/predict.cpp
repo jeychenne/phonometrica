@@ -542,13 +542,16 @@ static double prediction_df(const Model &model, const double *x, intptr_t len)
 // interval taken from the posterior of the coefficient table
 // (posthoc_linear_posterior); a row whose bounds are NaN (a conditional
 // prediction, which has no stored posterior form) gets the normal
-// approximation fit ± z SE.
+// approximation fit ± z SE. On the response scale, the fit is the posterior
+// mean of the response, `response` (audit 10), or that of the same normal
+// approximation where it is NaN: it is not the inverse link of the mean.
 static void assemble_ci(const Model &model, const PredictOptions &opts,
                         const std::vector<double> &eta,
                         const std::vector<double> &se,
                         const std::vector<double> &df,
                         PredictResult &out,
-                        const std::vector<std::pair<double, double>> *bounds = nullptr)
+                        const std::vector<std::pair<double, double>> *bounds = nullptr,
+                        const std::vector<double> *response = nullptr)
 {
 	intptr_t n = (intptr_t) eta.size();
 	out.fit = Array<double>(n, 0.0);
@@ -598,7 +601,9 @@ static void assemble_ci(const Model &model, const PredictOptions &opts,
 
 		if (resp)
 		{
-			out.fit.data()[i] = linkinv_scalar(model.family, eta_i);
+			if (!response) out.fit.data()[i] = linkinv_scalar(model.family, eta_i);
+			else if (!std::isnan((*response)[(size_t) i])) out.fit.data()[i] = (*response)[(size_t) i];
+			else out.fit.data()[i] = normal_response_moments(model.link, eta_i, se_i).first;
 			out.ci_lower.data()[i] = linkinv_scalar(model.family, lo_link);
 			out.ci_upper.data()[i] = linkinv_scalar(model.family, hi_link);
 		}
@@ -1261,6 +1266,7 @@ PredictResult predict_at_training(const Model &model, const PredictOptions &opts
 	const bool bayes = model.is_bayesian();
 	std::vector<std::pair<double, double>> bounds(bayes ? (size_t) n : 0,
 	                                              { std::nan(""), std::nan("") });
+	std::vector<double> response(bounds.size(), std::nan(""));   // the posterior mean of the response
 
 	// Conditional prediction: the rows, for their prediction-error variance.
 	const bool conditional = !re_specs.empty();
@@ -1314,9 +1320,10 @@ PredictResult predict_at_training(const Model &model, const PredictOptions &opts
 			df[(size_t) i] = prediction_df(model, xi.data(), xi.size());
 			if (bayes)
 			{
-				auto lp = posthoc_linear_posterior(model, xi.data(), p, opts.ci_level);
 				const double off = has_offset ? model.offset[i] : 0.0;
+				auto lp = posthoc_linear_posterior(model, xi.data(), p, opts.ci_level, &off);
 				bounds[(size_t) i] = { lp.lower + off, lp.upper + off };
+				response[(size_t) i] = lp.response_mean;
 			}
 		}
 	}
@@ -1330,7 +1337,7 @@ PredictResult predict_at_training(const Model &model, const PredictOptions &opts
 		}
 	}
 
-	assemble_ci(model, opts, eta, se, df, out, bayes ? &bounds : nullptr);
+	assemble_ci(model, opts, eta, se, df, out, bayes ? &bounds : nullptr, bayes ? &response : nullptr);
 	out.ok = true;
 	return out;
 }
@@ -1488,6 +1495,7 @@ PredictResult predict_at(const Model &model, const DataTable &newdata,
 	const bool bayes = model.is_bayesian();
 	std::vector<std::pair<double, double>> bounds(bayes ? (size_t) n_new : 0,
 	                                              { std::nan(""), std::nan("") });
+	std::vector<double> response(bounds.size(), std::nan(""));   // the posterior mean of the response
 
 	// Conditional prediction: the rows that can be predicted, for their
 	// prediction-error variance (per group: the levels and z rows, row-major).
@@ -1592,8 +1600,9 @@ PredictResult predict_at(const Model &model, const DataTable &newdata,
 			df[(size_t) row] = prediction_df(model, x_row.data(), (intptr_t) x_row.size());
 			if (bayes)
 			{
-				auto lp = posthoc_linear_posterior(model, x_row.data(), p, opts.ci_level);
+				auto lp = posthoc_linear_posterior(model, x_row.data(), p, opts.ci_level, &offset_value);
 				bounds[(size_t) row] = { lp.lower + offset_value, lp.upper + offset_value };
+				response[(size_t) row] = lp.response_mean;
 			}
 		}
 	}
@@ -1627,7 +1636,7 @@ PredictResult predict_at(const Model &model, const DataTable &newdata,
 		}
 	}
 
-	assemble_ci(model, opts, eta, se, df, out, bayes ? &bounds : nullptr);
+	assemble_ci(model, opts, eta, se, df, out, bayes ? &bounds : nullptr, bayes ? &response : nullptr);
 	if (n_unseen_level > 0)
 	{
 		// "unseen level 'C' for variable 'c'" (or "for by-variable 'c'")

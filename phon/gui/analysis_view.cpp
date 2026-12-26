@@ -8315,7 +8315,7 @@ void AnalysisView::updateEffectsPlot()
 		bool sbayes = m.is_bayesian();
 		bool smixed = m.has_random_effects() || has_re_smooths(m);
 		QString scaption = sbayes
-			? (m.link == "identity" ? tr("Posterior mean") : tr("Inverse link of the posterior mean of the linear predictor"))
+			? tr("Posterior mean")
 			: (smixed ? tr("Population-level prediction (random effects = 0)") : tr("Predicted mean"));
 		scaption += tr("; contour lines and color on the same scale; dots: observed data; "
 		               "other categoricals at reference level, numerics at mean");
@@ -8652,19 +8652,13 @@ void AnalysisView::updateEffectsPlot()
 		QString head = tr("Conditional on %1 (%2 level%3)")
 			.arg(gq).arg(sel).arg(sel == 1 ? QString() : tr("s"));
 		QString interval = bayesian
-			? (m.link == "identity" ? tr("posterior mean") : tr("inverse link of the posterior mean of the linear predictor"))
+			? tr("posterior mean")
 			: tr("predicted mean");
 		caption = tr("%1 — %2; other categoricals at reference level; "
 		             "numerics at mean")
 			.arg(head).arg(interval);
 	}
-	else if (bayesian && m.link != "identity") {
-		// The predictions are g^-1(E[eta]): for a log or logit link, not the posterior mean of the response.
-		caption = (mixed ? tr("Population-level: inverse link of the posterior mean of the linear predictor (95% credible interval); "
-		                      "other categoricals at reference level; numerics at mean")
-		                 : tr("Inverse link of the posterior mean of the linear predictor (95% credible interval); "
-		                      "other categoricals at reference level; numerics at mean"));
-	} else if (bayesian && mixed) {
+	else if (bayesian && mixed) {
 		caption = tr("Population-level posterior mean (95% credible interval); "
 		             "other categoricals at reference level; numerics at mean");
 	} else if (bayesian) {

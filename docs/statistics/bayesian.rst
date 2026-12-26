@@ -178,7 +178,8 @@ Post-hoc tests
 --------------
 
 The **Post-hoc** tab displays the same :ref:`means, contrasts and slopes <stat-post-hoc-tests>` as for a frequentist model, with credible
-intervals and the probability of direction. A contrast is considered credible if its pd is at least 97.5%. There is no adjustment for
+intervals and the probability of direction. In a logistic or Poisson model, the means are the posterior means of the probabilities or
+counts (see :ref:`technical-marginal-means`). A contrast is considered credible if its pd is at least 97.5%. There is no adjustment for
 multiple comparisons, since pd is not a *p*-value. If you make many comparisons, however, some of them may appear credible by chance.
 
 .. _stat-diagnostics-of-a-bayesian-model:

@@ -10,8 +10,8 @@
 #     p.value; the statistics host names the column of the contrasts
 #     "pd". Contrasts of slopes identical by construction have no pd.
 #   * F3: predict() adds the offset in the Bayesian engines too: at the
-#     rows of the fit it is linkinv(x'b + offset) with b the posterior
-#     mean, and it reads the offset column of new data.
+#     rows of the fit it is the posterior mean of the inverse link of
+#     x'b + offset, and it reads the offset column of new data.
 # No external reference: the properties are internal (the coefficient
 # table gives the posterior mean; the fitted values of a Bayesian fit
 # are those of the posterior mode).
@@ -71,21 +71,25 @@ end
 try
     var d = load(resolve_data_path("posthoc/offset.csv"))
     var m = fit("n_pauses ~ style + offset(log_dur)", d, "poisson", Prior())
+    # The posterior mean of the count (audit 10), against its quantiles, in SDs
+    # of the count: 0.024 apart, the Monte Carlo error of the draws that the
+    # model keeps. The inverse link of the mean of the linear predictor, which
+    # was given before, is 0.044 below in the second style.
     var p = get_column(predict(m), "Fit")
-    var b = get_coef(m)
-    var st = get_column(d, "style")
-    var off = get_column(d, "log_dur")
+    var se = get_column(predict(m), "SE fit")
+    var q = response_mean_from_quantiles(m, d, {"bare": true})
     for k = 1 to len(p) do
-        var eta = b[1] + off[k]
-        if st[k] == "spont" then
-            eta = eta + b[2]
-        end
-        check("bayes predict(m) with offset " & k, p[k], exp(eta), 1e-10, 0.0)
+        check("bayes predict(m) with offset " & k, p[k], q[k], 0.0, 0.04 * p[k] * se[k])
     end
+    # The offset multiplies the count and its posterior mean.
+    var b = get_coef(m)
     var nd = load(resolve_data_path("posthoc/offset_new.csv"))
     var pn = get_column(predict(m, nd, {"bare": true}), "Fit")
     var on = get_column(nd, "log_dur")
-    check("bayes predict(newdata) with offset", pn[3], exp(b[1] + on[3]), 1e-10, 0.0)
+    var qn = response_mean_from_quantiles(m, nd, {"bare": true})
+    check("bayes predict(newdata) with offset", pn[3], qn[3], 0.0, 0.04 * pn[3] * get_column(predict(m, nd, {"bare": true}), "SE fit")[3])
+    var eta = get_column(predict(m, nd, {"bare": true, "scale": "link"}), "Fit")
+    check("bayes predict(newdata) with offset, on the link scale", eta[3], b[1] + on[3], 1e-10, 0.0)
     expect_text("bayes emmeans: offset line", emmeans_text(m, "style"), "mean of the offset 'log_dur'", true)
 catch e
     record_fail("bayes offset: " & e.message)

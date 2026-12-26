@@ -13,7 +13,9 @@
 # reference_glm_posthoc.json (gen_reference_glm_posthoc.R, 240,000 draws)
 # holds the summaries of 12 linear functions of the coefficients of
 # y ~ g + x for three small samples: the 4 coefficients, the contrasts b - a,
-# c - a and c - b, and the linear predictor at the 5 rows of newdata.tsv.
+# c - a and c - b, and the linear predictor at the 5 rows of newdata.tsv. It
+# also has the posterior mean and SD of the probability or of the count for
+# these rows and for the marginal means of g (audit 10).
 # =====================================================================
 
 import stat_assert
@@ -32,6 +34,11 @@ var gp_new = load(resolve_data_path("glm_posthoc/newdata.tsv"))
 # reference: 0.018 SD.
 var LARGEST = {"binary": 0.12, "separated": 0.18, "counts": 0.09}
 var RMS = {"binary": 0.055, "separated": 0.11, "counts": 0.045}
+# RESPONSE: the posterior means of the response (the mean of a probability or of
+# a count over the 8,000 draws has a Monte Carlo error of 0.011 SD, more with
+# their weights), measured 0.02 at most. RESPONSE_SD, relative: measured 0.028.
+var RESPONSE = 0.05
+var RESPONSE_SD = 0.06
 var SAMPLE = 0.13
 var SAMPLE_PD = 0.007
 
@@ -41,6 +48,23 @@ function gp_linear(m as Object, row as List)
         l[j] = row[j]
     end
     return linear_posterior(m, l)
+end
+
+# The column SD of the text of the marginal means of a, b and c.
+function gp_table_sds(text as String)
+    var sds = []
+    for line in split(text, "\n") do
+        var cells = []
+        for cell in split(line, " ") do
+            if len(cell) > 0 then
+                append(cells, cell)
+            end
+        end
+        if len(cells) == 5 and contains(["a", "b", "c"], cells[1]) then
+            append(sds, to_float(cells[3]))
+        end
+    end
+    return sds
 end
 
 function gp_check(name as String, family as String)
@@ -91,6 +115,25 @@ function gp_check(name as String, family as String)
             e = e / (1 + e)
         end
         check(name & " prediction " & i & ": lower bound of the response", get_column(pr, "CI lower")[i], e, 1e-10, 1e-14)
+    end
+
+    # On the scale of the response: the posterior means of the predictions and
+    # of the marginal means, and the posterior SDs of the marginal means, in the
+    # text of the table (four significant digits).
+    var response = []
+    for column in [get_column(pr, "Fit"), get_column(emmeans(m, "g"), "Response")] do
+        for v in column do
+            append(response, v)
+        end
+    end
+    var gap = 0.0
+    for i = 1 to 8 do
+        gap = max(gap, abs(response[i] - r["response_mean"][i]) / r["response_sd"][i])
+    end
+    check(name & ": largest gap of a posterior mean of the response with Stan, in SDs", gap, 0.0, 0.0, RESPONSE)
+    var sds = gp_table_sds(emmeans_text(m, "g"))
+    for i = 1 to 3 do
+        check(name & ", " & ["a", "b", "c"][i] & ": posterior SD of the response with Stan", sds[i], r["response_sd"][5 + i], RESPONSE_SD, 0.0)
     end
 
     var worst = 0.0

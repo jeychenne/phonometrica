@@ -18,8 +18,8 @@
 # (mixtures), Gaussian and binomial GAMs (rescaled mixtures). The binomial
 # GAM keeps weighted draws of its correction, which give the table and the
 # post hoc functions the same skewness. Means on the
-# response scale are the inverse link of the link-scale endpoints, and the
-# mean of a level of a Bayesian GAM is predict() at the covariate mean
+# response scale are posterior means of the response, which agree with the
+# quantiles of its posterior (audit 10), and the mean of a level of a Bayesian GAM is predict() at the covariate mean
 # (audit A7-F7). No external reference: the properties are internal.
 # Data: test/data/posthoc_smooth (gen_reference_posthoc_smooth.R).
 # =====================================================================
@@ -69,6 +69,24 @@ function mx_check_intercept(tag as String, m as Object)
     check(tag & " predict upper = intercept upper", get_column(p, "CI upper")[1], m.ci_upper[1], 1e-12, 1e-12 * sd)
 end
 
+# The mean on the response scale, of predict() and of emmeans(), against the
+# quantiles, in SDs of the response (half the width of the 68% interval). The
+# inverse link of the mean, which was given before, is 0.03 to 0.12 away.
+function mx_check_response(tag as String, m as Object, nd as Object, family as String, resp as Object)
+    var fit = get_column(predict(m, nd, {"bare": true}), "Fit")
+    var q = response_mean_from_quantiles(m, nd, {"bare": true})
+    var p = predict(m, nd, {"bare": true, "ci_level": 0.6826894921370859})
+    var eta = get_column(predict(m, nd, {"bare": true, "scale": "link"}), "Fit")
+    for k = 1 to len(fit) do
+        var sd = (get_column(p, "CI upper")[k] - get_column(p, "CI lower")[k]) / 2
+        check(tag & " response of emmeans = predict " & k, resp[k], fit[k], 1e-10, 0.0)
+        check(tag & " response: posterior mean " & k, fit[k], q[k], 0.0, 0.01 * sd)
+        if family == "gaussian" then
+            check(tag & " response: identity link " & k, fit[k], eta[k], 1e-12, 0.0)
+        end
+    end
+end
+
 start_section("BAYESIAN POST HOC: THE POSTERIOR OF THE COEFFICIENT TABLE (A7-F9)")
 
 var cases = [
@@ -89,19 +107,16 @@ for cs in cases do
         if cs[4] then
             mx_check_intercept(tag, m)
         end
-        # Response scale: the inverse link of the link-scale endpoints.
+        # Response scale: the posterior mean of the response, below.
         var e = emmeans(m, "a")
         var est = get_column(e, "Estimate")
         var lo = get_column(e, "Lower")
         var resp = get_column(e, "Response")
-        if cs[3] == "binomial" then
-            for k = 1 to len(est) do
-                check(tag & " response = inverse logit " & k, resp[k], 1.0 / (1.0 + exp(0.0 - est[k])), 1e-12, 0.0)
-            end
-        end
+        # The levels of a, at the mean of x.
+        var nd = load(resolve_data_path("posthoc_smooth/grid_G1.csv"))
+        mx_check_response(tag, m, nd, cs[3], resp)
         if not cs[4] then
             # GAM: the mean of a level is predict() at the mean of x.
-            var nd = load(resolve_data_path("posthoc_smooth/grid_G1.csv"))
             var p = predict(m, nd, {"scale": "link", "re_smooths": "none", "bare": true})
             for k = 1 to len(est) do
                 check(tag & " mean = predict " & k, get_column(p, "Fit")[k], est[k], 1e-12, 1e-12)

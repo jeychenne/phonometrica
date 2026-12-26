@@ -112,6 +112,9 @@ String format_emm_text(const Model &model, const EMMResult &emm)
 	{
 		if (trend)
 			out += "Slopes on " + link_scale(model) + ".\n";
+		else if (bayes)
+			out += "Posterior means and posterior SDs on the response scale (inverse of the " + str(model.link) +
+			       " link); credible intervals back-transformed from " + link_scale(model) + ".\n";
 		else
 			out += "Means on the response scale (inverse of the " + str(model.link) + " link); intervals " +
 			       "back-transformed from " + link_scale(model) + ".\n";
@@ -124,9 +127,7 @@ String format_emm_text(const Model &model, const EMMResult &emm)
 	}
 	if (bayes)
 	{
-		// The mean is that of the linear predictor, back-transformed: not the posterior mean of the response.
 		if (identity || trend) out += "Posterior means, posterior SDs and credible intervals.\n";
-		else out += "Inverse link of the posterior means on " + link_scale(model) + ", with SDs by the delta method.\n";
 		if (!emm.posterior_note.empty()) out += str(emm.posterior_note) + "\n";
 	}
 	out += "\n";

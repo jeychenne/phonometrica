@@ -290,7 +290,7 @@ The result is a ``Table`` with the following keys:
    * - Key
      - Content
    * - ``means``
-     - ``Dataset`` with one row per level, and the columns ``Level``, ``Estimate``, ``SE``, ``Lower``, ``Upper``, ``Response`` (the estimate on the scale of the response) and ``df``. The other columns are on the scale of the link.
+     - ``Dataset`` with one row per level, and the columns ``Level``, ``Estimate``, ``SE``, ``Lower``, ``Upper``, ``Response`` (the estimate on the scale of the response; for a Bayesian model, its posterior mean) and ``df``. The other columns are on the scale of the link.
    * - ``contrasts``
      - ``Dataset`` with one row per pair, and the columns ``Contrast``, ``Estimate``, ``SE``, ``df``, ``Stat`` and ``p``. For a Bayesian model, ``p`` is replaced with ``pd``, ``Lower`` and ``Upper``.
    * - ``warning``
@@ -365,7 +365,7 @@ the predictors of the formula. The options require ``newdata``.
 
 The following columns are added:
 
-- ``Fit``: the predicted mean, on the scale of the response;
+- ``Fit``: the predicted mean, on the scale of the response; for a Bayesian model, its posterior mean;
 - ``SE fit``: the standard error, on the scale of the link;
 - ``CI lower`` and ``CI upper``: the 95% confidence interval, or credible interval for a Bayesian model.
 

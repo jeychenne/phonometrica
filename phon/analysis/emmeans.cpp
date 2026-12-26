@@ -39,6 +39,8 @@
 #include <numeric>
 #include <vector>
 #include <string>
+#include <tuple>
+#include <utility>
 #include <boost/math/distributions/normal.hpp>
 #include <boost/math/distributions/students_t.hpp>
 #include <boost/math/distributions/fisher_f.hpp>
@@ -515,13 +517,14 @@ static EMMResult compute_emm_from_L(
 		result.se_link[i]     = se_link[i];
 		result.lower_link[i]  = emm_link[i] - crit * se_link[i];
 		result.upper_link[i]  = emm_link[i] + crit * se_link[i];
+		LinearPosterior lp;
 		if (result.is_bayesian)
 		{
 			// The credible interval of the coefficient table's posterior
 			// (audit A7-F9), shifted by the offset for means.
 			for (intptr_t j = 0; j < p; j++) lrow[(size_t) j] = L(i, j);
-			auto lp = posthoc_linear_posterior(model, lrow.data(), p, conf_level);
 			const double shift = add_offset ? offset : 0.0;
+			lp = posthoc_linear_posterior(model, lrow.data(), p, conf_level, is_identity ? nullptr : &shift);
 			result.lower_link[i] = lp.lower + shift;
 			result.upper_link[i] = lp.upper + shift;
 			if (lp.approximate) result.posterior_note = posterior_approximation_note(model);
@@ -537,15 +540,16 @@ static EMMResult compute_emm_from_L(
 		else
 		{
 			// Response scale via the delta method for SE,
-			// and endpoint back-transformation for CI.
+			// and endpoint back-transformation for CI. Bayesian fits: the
+			// posterior mean and SD of the response (audit 10).
 			Eigen::VectorXd eta_vec(1);
 			eta_vec[0] = emm_link[i];
 			Eigen::VectorXd mu_vec = fam.linkinv(eta_vec);
 			double mu = mu_vec[0];
 			double dmu = fam.mu_eta(mu_vec)[0]; // dμ/dη evaluated at μ
 
-			result.emmean[i] = mu;
-			result.se[i]     = std::abs(dmu) * se_link[i];
+			result.emmean[i] = result.is_bayesian ? lp.response_mean : mu;
+			result.se[i]     = result.is_bayesian ? lp.response_sd : std::abs(dmu) * se_link[i];
 
 			// Back-transform CI endpoints.
 			eta_vec[0] = result.lower_link[i];
@@ -859,6 +863,73 @@ double PosteriorDistribution::probability_of_direction() const
 	return std::clamp(std::max(p_positive, 1.0 - p_positive), 0.0, 1.0);
 }
 
+std::pair<double, double> normal_response_moments(const String &link, double mean, double sd)
+{
+	if (std::isnan(mean) || std::isnan(sd)) return {std::nan(""), std::nan("")};
+	if (link == "log")
+	{
+		const double m = std::exp(mean + 0.5 * sd * sd);
+		return {m, m * std::sqrt(std::expm1(sd * sd))};
+	}
+	if (link != "logit") return {mean, sd};
+
+	auto inverse = [](double eta) { return 1.0 / (1.0 + std::exp(-eta)); };
+	if (!(sd > 0)) return {inverse(mean), 0.0};
+	// The trapezoidal rule over ± 8.5 SDs. Its error decreases as exp(-2π²/(h·sd)), since the poles of the inverse logit
+	// are at a distance of π from the real axis: with these steps, it is below 1e-11.
+	const double h = std::min(0.25, 0.75 / sd);
+	const int n = (int) std::min(std::ceil(8.5 / h), 20000.0);
+	double w0 = 0.0, w1 = 0.0, w2 = 0.0;
+	for (int i = -n; i <= n; i++)
+	{
+		const double z = i * h, w = std::exp(-0.5 * z * z), mu = inverse(mean + sd * z);
+		w0 += w;
+		w1 += w * mu;
+		w2 += w * mu * mu;
+	}
+	const double m = w1 / w0;
+	return {m, std::sqrt(std::max(w2 / w0 - m * m, 0.0))};
+}
+
+std::pair<double, double> PosteriorDistribution::response_moments(const String &link, double shift) const
+{
+	if (!mixture || link == "identity") return normal_response_moments(link, mean + shift, sd);
+
+	// The weighted values: draws, or the means of the components with the variances within them.
+	double total = 0.0, m = 0.0, v = 0.0;
+	std::vector<double> w, mu;
+	if (!draw.empty())
+	{
+		w = posterior_shape.weight;
+		mu.reserve(draw.size());
+		for (double x : draw)
+		{
+			const double eta = mean + shift + sd * (x - posterior_shape.mean) / posterior_shape.sd;
+			mu.push_back(link == "log" ? std::exp(eta) : 1.0 / (1.0 + std::exp(-eta)));
+		}
+	}
+	else
+	{
+		w = weight;
+		for (size_t k = 0; k < weight.size(); k++)
+		{
+			// The component on the scale of the table, as in on_mixture().
+			const double a = rescaled ? mean + stretch * (comp_mean[k] - mix_mean) : comp_mean[k];
+			const auto c = normal_response_moments(link, a + shift, rescaled ? stretch * comp_sd[k] : comp_sd[k]);
+			mu.push_back(c.first);
+			v += weight[k] * c.second * c.second;
+		}
+	}
+	for (size_t k = 0; k < w.size(); k++)
+	{
+		total += w[k];
+		m += w[k] * mu[k];
+	}
+	m /= total;
+	for (size_t k = 0; k < w.size(); k++) v += w[k] * (mu[k] - m) * (mu[k] - m);
+	return {m, std::sqrt(v / total)};
+}
+
 CoefficientInterval smooth_coef_summary(const Model &model, intptr_t j)
 {
 	const intptr_t p = model.beta.size();
@@ -869,7 +940,8 @@ CoefficientInterval smooth_coef_summary(const Model &model, intptr_t j)
 }
 
 
-LinearPosterior posthoc_linear_posterior(const Model &model, const double *l, intptr_t len, double conf_level)
+LinearPosterior posthoc_linear_posterior(const Model &model, const double *l, intptr_t len, double conf_level,
+                                         const double *shift)
 {
 	LinearPosterior r;
 	const PosteriorDistribution dist = posterior_distribution(model, l, len);
@@ -878,6 +950,7 @@ LinearPosterior posthoc_linear_posterior(const Model &model, const double *l, in
 	r.sd = dist.sd;
 	r.mixture = dist.mixture;
 	r.approximate = dist.approximate;
+	if (shift) std::tie(r.response_mean, r.response_sd) = dist.response_moments(model.link, *shift);
 
 	// The 95 % interval of the coefficient table uses these constants.
 	const bool c95 = (conf_level == 0.95);

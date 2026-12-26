@@ -107,18 +107,43 @@ expect_true("the text calls the criteria reliable", contains(comparison_text(nb,
 
 end_section()
 
-# ── 10: marginal means on the response scale ──────────────────────────
-# With a log link, the table gives the inverse link of the posterior mean of
-# the linear predictor, and its SD by the delta method. It called them
-# posterior means and SDs, which they are for the identity link only.
-start_section("EXTERNAL AUDIT 10: BACK-TRANSFORMED POSTERIOR MEANS")
+# ── 10: means on the response scale ───────────────────────────────────
+# With a log or a logit link, the table gave the inverse link of the posterior
+# mean of the linear predictor, and its SD by the delta method. It called them
+# posterior means and SDs. They now are: the values are compared with Stan in
+# test_glm_posthoc.phon and with the quantiles of the posterior here and in
+# test_posthoc_mixture.phon. The tolerance is 0.01 SD of the response, whereas
+# the inverse link of the mean is more than 0.03 SD away here.
+start_section("EXTERNAL AUDIT 10: POSTERIOR MEANS ON THE RESPONSE SCALE")
 
 var nesting = load(resolve_data_path("model_comparison/nesting.tsv"))
-var text = emmeans_text(fit("cnt ~ a", nesting, "poisson", Prior()), "a")
-expect_true("log link: inverse link of the posterior means", contains(text, "Inverse link of the posterior means on the log scale, with SDs by the delta method."))
-expect_true("log link: not posterior means", not contains(text, "Posterior means, posterior SDs"))
+var count_model = fit("cnt ~ a", nesting, "poisson", Prior())
+var text = emmeans_text(count_model, "a")
+expect_true("log link: posterior means and SDs", contains(text, "Posterior means and posterior SDs on the response scale (inverse of the log link); credible intervals back-transformed from the log scale."))
+expect_true("log link: no delta method", not contains(text, "delta method"))
 text = emmeans_text(fit("y ~ a", nesting, "gaussian", Prior()), "a")
 expect_true("identity link: posterior means", contains(text, "Posterior means, posterior SDs and credible intervals."))
+
+# Conditional on a group, where the posterior is approximated by a normal
+# distribution: exp(mean + SD^2 / 2) for a count.
+var grouped = fit("cnt ~ z + (1 | g)", nesting, "poisson", Prior())
+for form in ["none", "g"] do
+    var response = predict(grouped, nesting, {"bare": true, "re_form": form})
+    var link = predict(grouped, nesting, {"bare": true, "re_form": form, "scale": "link"})
+    var quantiles = response_mean_from_quantiles(grouped, nesting, {"bare": true, "re_form": form})
+    var gap = 0.0
+    var old_gap = 0.0
+    for i = 1 to nesting.nrow do
+        var sd = get_column(response, "SE fit")[i] * quantiles[i]
+        gap = max(gap, abs(get_column(response, "Fit")[i] - quantiles[i]) / sd)
+        old_gap = max(old_gap, abs(exp(get_column(link, "Fit")[i]) - quantiles[i]) / sd)
+        if form == "g" then
+            check("conditional prediction " & i, get_column(response, "Fit")[i], exp(get_column(link, "Fit")[i] + get_column(link, "SE fit")[i] ^ 2 / 2), 1e-10, 0.0)
+        end
+    end
+    check("re_form " & form & ": largest gap with the quantiles, in SDs", gap, 0.0, 0.0, 0.01)
+    expect_true("re_form " & form & ": the inverse link of the mean is further, " & old_gap, old_gap > 0.03)
+end
 
 end_section()
 
