@@ -23,6 +23,16 @@ assert(not (nan == nan) and nan != nan, "nan is different from itself")
 var missing = nan
 assert(missing != missing and not (missing == 0 / 0), "also in a variable")
 assert(not (nan < inf) and not (nan > -inf), "nan has no order")
+assert(not (nan <= 1) and not (nan >= 1) and not (1 <= nan) and not (1 >= nan) and not (nan <= nan), "nor with <= and >=")
+assert(not (missing <= 0.05) and not (missing >= 0.05), "also in a variable, as in p <= 0.05")
+assert(1 <= 1.0 and 1 >= 1.0 and "a" <= "a" and inf <= inf, "equal values")
+var with_nan = [5, 3, nan, 1, 2]
+sort(with_nan)
+assert(to_string(with_nan) == "[1, 2, 3, 5, nan]", "a sorted list has nan at the end")
+sorted_insert(with_nan, 4)
+assert(to_string(with_nan) == "[1, 2, 3, 4, 5, nan]", "insertion before nan")
+assert(is_sorted(with_nan) and not is_sorted([3, nan, 1]), "is_sorted with nan")
+assert(sorted_find([1, 2, 3], nan) == 0 and sorted_find(with_nan, 5) == 5, "sorted_find with nan")
 
 print("--- 3. Display ---")
 assert(to_string(nan) == "nan" and to_string(-nan) == "nan" and "{nan}" == "nan", "display of nan")

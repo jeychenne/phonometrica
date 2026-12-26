@@ -339,13 +339,14 @@ bool values_equal(Value a, Value b)
 	return value_equivalent(a, b);
 }
 
-// -1 / 0 / 1; raises on incomparable operands. Ordering itself lives in value_compare
-// (object/value_ops) so `<`/`<=` and the sorted list functions agree.
+// -1 / 0 / 1, or 2 if a number is NaN, so that `<` and `<=` are both false, as in IEEE 754;
+// raises on incomparable operands. Ordering itself lives in value_compare (object/value_ops)
+// so `<`/`<=` and the sorted list functions agree.
 int compare_ordered(Isolate &iso, int line, Value a, Value b)
 {
 	int c;
 	if (value_compare(a, b, c))
-		return c;
+		return (c == 0 && !value_equivalent(a, b)) ? 2 : c;
 	iso.raise(String("[Type error] values are not ordered/comparable"), line);
 }
 

@@ -44,12 +44,15 @@ std::mt19937_64 &rng()
 }
 
 // Three-way compare that raises a clear error on an unorderable pair (used by the
-// sorted-list functions). `what` names the operation for the message.
+// sorted-list functions). `what` names the operation for the message. NaN comes after all
+// numbers: the functions need a total order, which the comparison operators do not give.
 int ordered(Isolate &iso, const Variant &a, const Variant &b, const char *what)
 {
 	int c;
 	if (!value_compare(a.value(), b.value(), c))
 		iso.raise(String("[Type error] '") + what + "' requires ordered values", 0);
+	if (c == 0)
+		c = int(!value_equivalent(a.value(), a.value())) - int(!value_equivalent(b.value(), b.value()));
 	return c;
 }
 

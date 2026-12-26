@@ -72,4 +72,4 @@ The division of a number by zero yields ``inf`` (infinity), or ``nan`` if both a
 
 .. function:: is_nan(x as Number)
 
-Returns ``true`` if ``x`` is ``nan``. Note that ``x == nan`` is always false, since ``nan`` is different from all values, including itself.
+Returns ``true`` if ``x`` is ``nan``. Note that ``x == nan`` is always false, since ``nan`` is different from all values, including itself. The comparisons ``<``, ``<=``, ``>`` and ``>=`` with ``nan`` are also false.

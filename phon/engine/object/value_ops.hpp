@@ -32,7 +32,9 @@ bool value_equivalent(Value a, Value b) noexcept;
 // orderable pair, sets `out` to -1/0/1 and returns true; returns false for a pair with
 // no defined order (e.g. mixed number/String, or a type without ordering). This is the
 // single source of ordering used by both the interpreter's `<`/`<=` and the sorted list
-// functions; the caller decides how to report an unorderable pair.
+// functions; the caller decides how to report an unorderable pair. NaN has no order: `out`
+// is 0 although value_equivalent() is false. The interpreter makes every comparison with it
+// false, and the list functions place it last.
 bool value_compare(Value a, Value b, int &out) noexcept;
 
 // Functors for using Value as a FlatHashMap/FlatHashSet key (the script Map/Set).
