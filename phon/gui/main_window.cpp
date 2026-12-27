@@ -5919,6 +5919,7 @@ void MainWindow::setShellFunctions()
 	// ── Plugin queries ──
 
 	// A plugin is named by its id or its display name, whether it is a system or a user plugin.
+	Plugin::initialize(rt);
 	rt.add_function("get_plugin_version", [this](const String &name) -> Variant {
 		auto *plugin = findPlugin(name);
 		if (plugin) return Variant::make(plugin->version());
@@ -6734,7 +6735,7 @@ QMenu *MainWindow::buildPluginMenu(Plugin *plugin)
 
 		// The script runs as a file of its own, with the plugin's module imported. The plugin is looked up when the action
 		// is triggered, so that the action never outlives it.
-		auto target = plugin->target_path(entry);
+		auto target = plugin->function(entry).is_null() ? plugin->target_path(entry) : String();
 		connect(action, &QAction::triggered, this, [this, id, entry, target]() {
 			if (auto problem = PluginCommands::instance().problem(entry); !problem.isEmpty())
 			{
@@ -6746,7 +6747,13 @@ QMenu *MainWindow::buildPluginMenu(Plugin *plugin)
 			}
 			else if (Plugin::is_page(entry))
 				showPage(QString::fromUtf8(target.data(), (int) target.size()));
-			else if (auto *p = findPlugin(id))
+			else if (auto *p = findPlugin(id); p && target.empty())
+			{
+				// A command of add_command(). The errors are shown with the file of the function.
+				auto function = p->function(entry);
+				m_console->runTask([&]() { m_runtime.call(function); }, filesystem::join(p->path(), "initialize.phon"));
+			}
+			else if (p)
 				m_console->runFile(QString::fromUtf8(target.data(), (int) target.size()), p->context());
 		});
 	}
@@ -6860,13 +6867,14 @@ void MainWindow::onManagePlugins()
 			item.status = status;
 			item.path = path;
 			item.manifest = std::move(manifest);
+			item.commands = qsizetype(item.manifest.actions.size());
 			item.protocols = qsizetype(Plugin::protocol_files(path).size());
 			item.system = !m_plugin_updater->installer().is_user_plugin(path);
 			result.push_back(std::move(item));
 			return result.back();
 		};
 		for (auto &p : plugins())
-			add(Dialog::Status::Loaded, p->path(), p->manifest());
+			add(Dialog::Status::Loaded, p->path(), p->manifest()).commands = qsizetype(p->actions().size());
 		// Plugins that could not be loaded must not be stuck there.
 		for (auto &u : m_plugin_manager->unloaded())
 		{
@@ -7215,7 +7223,11 @@ void MainWindow::editPage(const QString &path, bool keeps_everything)
 
 Plugin *MainWindow::findPlugin(const String &name)
 {
-	return m_plugin_manager ? m_plugin_manager->find(name) : nullptr;
+	if (auto *plugin = m_plugin_manager ? m_plugin_manager->find(name) : nullptr)
+		return plugin;
+	// The initialize.phon of a plugin can look for its own files.
+	auto *plugin = Plugin::loading();
+	return plugin && (Plugin::same_id(plugin->id(), name) || plugin->label() == name) ? plugin : nullptr;
 }
 
 } // namespace phonometrica

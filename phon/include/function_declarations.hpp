@@ -1371,6 +1371,9 @@ static std::vector<std::pair<const char*, std::vector<const char *>>> function_d
 		"emit(signal as String)\nExecutes the functions that are connected to the signal, and returns the list of their results.",
 		"emit(signal as String, value as Object)\nAs above; the functions receive `value`."
 	}},
+	{ "add_command",  {
+		"add_command(id as String, name as String, action as Function [, options as Table])\nAdds a command to the plugin that is being loaded (only in initialize.phon). Options: shortcut, where, when."
+	}},
 	{ "get_plugin_version",  {
 		"get_plugin_version(name as String)\nReturns the version string of the installed plugin with the given name."
 	}},

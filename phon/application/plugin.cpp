@@ -24,6 +24,8 @@
 #include <phon/error.hpp>
 #include <phon/runtime.hpp>
 #include <phon/table.hpp>
+#include <phon/application/bindings.hpp>
+#include <phon/engine/vm/function.hpp>
 #include <phon/list.hpp>
 #include <phon/utils/file_system.hpp>
 #include <phon/utils/print.hpp>
@@ -34,6 +36,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace phonometrica {
 
@@ -133,7 +136,17 @@ String lower_case(const String &s)
 	return String(result.c_str());
 }
 
+// The keys that an action of the manifest shares with the options of add_command().
+void read_options(const Table &table, Plugin::Action &action, const String &plugin)
+{
+	action.shortcut = string_field(table, "shortcut", plugin);
+	action.places = string_list_field(table, "where", plugin);
+	action.conditions = string_list_field(table, "when", plugin);
+}
+
 } // namespace
+
+Plugin *Plugin::the_loading_plugin = nullptr;
 
 bool Plugin::is_valid_id(const String &id)
 {
@@ -301,9 +314,7 @@ Plugin::Manifest Plugin::parse_manifest(const Variant &value, const String &fold
 				throw error("Error in plugin %: the page \"%\" of action \"%\" must be written in Markdown (.md)", m.name,
 				            a.target, a.name);
 			}
-			a.shortcut = string_field(action, "shortcut", m.name);
-			a.places = string_list_field(action, "where", m.name);
-			a.conditions = string_list_field(action, "when", m.name);
+			read_options(action, a, m.name);
 			a.id = string_field(action, "id", m.name);
 			if (!a.id.empty())
 			{
@@ -509,8 +520,16 @@ Plugin::Plugin(Runtime &rt, String path, Manifest manifest) :
 
 	// initialize.phon is the plugin's module: its top-level names live in their own namespace (not the console's),
 	// and the plugin's scripts see its public names bare.
+	m_actions = m_manifest.actions;
 	auto script = filesystem::join(m_path, "initialize.phon");
-	if (filesystem::exists(script)) {
+	if (filesystem::exists(script))
+	{
+		struct Loading
+		{
+			explicit Loading(Plugin *plugin) : previous(std::exchange(the_loading_plugin, plugin)) { }
+			~Loading() { the_loading_plugin = previous; }
+			Plugin *previous;
+		} loading(this);
 		// Its imports are looked for in the plugin folder, then in Scripts/ (where the modules it shares with the
 		// actions live).
 		m_module = runtime.load_module(script, { get_script_directory() });
@@ -535,6 +554,76 @@ Plugin::~Plugin()
 			runtime.print_error(std::string_view(msg.data(), (size_t) msg.size()));
 		}
 	}
+}
+
+void Plugin::initialize(Runtime &rt)
+{
+	auto add = [](const String &id, const String &name, const Variant &function, const Table *options) {
+		if (!the_loading_plugin) {
+			throw error("add_command: this function can only be called by the initialize.phon of a plugin, while it is loaded");
+		}
+		the_loading_plugin->add_command(id, name, function, options);
+	};
+	rt.add_function("add_command", [add](Isolate &iso, const String &id, const String &name, const Variant &function) {
+		bindings::guarded(iso, [&] { add(id, name, function, nullptr); return 0; });
+	});
+	rt.add_function("add_command", [add](Isolate &iso, const String &id, const String &name, const Variant &function, const Table &options) {
+		bindings::guarded(iso, [&] { add(id, name, function, &options); return 0; });
+	});
+}
+
+void Plugin::add_command(const String &id, const String &name, const Variant &function, const Table *options)
+{
+	if (!is_command_id(id)) {
+		throw error("add_command: invalid id \"%\" (use lower-case letters, digits and '_')", id);
+	}
+	if (std::any_of(m_actions.begin(), m_actions.end(), [&](const Action &a) { return a.id == id; })) {
+		throw error("add_command: the plugin already has a command with the id \"%\"", id);
+	}
+	if (name.empty()) {
+		throw error("add_command: the command \"%\" has no name", id);
+	}
+	if (!is_callable(function.value())) {
+		throw error("add_command: the third argument of the command \"%\" must be a function", id);
+	}
+
+	Action action;
+	action.id = id;
+	action.name = name;
+	if (options)
+	{
+		auto keys = options->keys();
+		for (intptr_t i = 1; i <= keys.size(); i++)
+		{
+			auto k = keys.get(i);
+			auto option = k.is<String>() ? k.to<String>() : String("?");
+			if (option != "shortcut" && option != "where" && option != "when") {
+				throw error("add_command: unknown option \"%\" (use shortcut, where or when)", option);
+			}
+			auto value = options->get(k);
+			bool valid = value.is<String>();
+			if (value.is<List>() && option != "shortcut")
+			{
+				auto list = value.to<List>();
+				valid = true;
+				for (intptr_t j = 1; j <= list.size(); j++) valid = valid && list.get(j).is<String>();
+			}
+			if (!valid)
+			{
+				throw error("add_command: the option \"%\" must be a string%", option,
+				            option == "shortcut" ? "" : " or a list of strings");
+			}
+		}
+		read_options(*options, action, label());
+	}
+	m_functions.emplace(id, function);
+	m_actions.push_back(std::move(action));
+}
+
+Variant Plugin::function(const Action &action) const
+{
+	auto it = m_functions.find(action.id);
+	return it == m_functions.end() ? Variant() : it->second;
 }
 
 std::vector<ModuleRef> Plugin::context() const
@@ -670,7 +759,7 @@ void Plugin::parse_protocols()
 
 bool Plugin::has_entries() const
 {
-	return !m_manifest.actions.empty() || !m_protocols.empty();
+	return !m_actions.empty() || !m_protocols.empty();
 }
 
 String Plugin::get_documentation_page(const String &name) const

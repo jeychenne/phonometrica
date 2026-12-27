@@ -22,6 +22,7 @@
 #ifndef PHONOMETRICA_PLUGIN_HPP
 #define PHONOMETRICA_PLUGIN_HPP
 
+#include <map>
 #include <vector>
 #include <phon/application/protocol.hpp>
 
@@ -32,7 +33,7 @@ class Plugin final
 public:
 
 	// An entry of the plugin's menu: runs a script from Scripts/, or opens a page from Documentation/ (a Markdown file,
-	// .md).
+	// .md). A command added by initialize.phon with add_command() runs a function, and has no target.
 	struct Action
 	{
 		String name;
@@ -130,8 +131,19 @@ public:
 
 	const Manifest &manifest() const { return m_manifest; }
 
-	// The plugin's actions; target_path() gives the file an action refers to.
-	const std::vector<Action> &actions() const { return m_manifest.actions; }
+	// The plugin's actions: those of the manifest, then those that initialize.phon added. target_path() gives the file an
+	// action of the manifest refers to.
+	const std::vector<Action> &actions() const { return m_actions; }
+
+	// The function that a command added by initialize.phon runs; null for the others. It must not be kept: the plugin
+	// releases it before its code is unloaded.
+	Variant function(const Action &action) const;
+
+	// The plugin whose initialize.phon is running, which the manager does not list yet; null if there is none.
+	static Plugin *loading() { return the_loading_plugin; }
+
+	// Register the script function add_command(), which initialize.phon may call while its plugin is loaded.
+	static void initialize(Runtime &rt);
 
 	String target_path(const Action &action) const;
 
@@ -185,11 +197,19 @@ private:
 
 	void parse_protocols();
 
+	void add_command(const String &id, const String &name, const Variant &function, const Table *options);
+
+	static Plugin *the_loading_plugin;
+
 	Runtime &runtime;
 
 	String m_path;
 
 	Manifest m_manifest;
+
+	std::vector<Action> m_actions;
+
+	std::map<String, Variant> m_functions; // of the commands added by initialize.phon, by id
 
 	ModuleRef m_module;
 

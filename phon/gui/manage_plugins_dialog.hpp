@@ -52,6 +52,7 @@ public:
 		Status status = Status::Loaded;
 		String path;
 		Plugin::Manifest manifest;  // only the id, the name and the version if it cannot be read
+		qsizetype commands = 0;     // with those that initialize.phon added, if it is loaded
 		qsizetype protocols = 0;
 		String problem;
 		bool ignored = false;       // disabled by a file ignore.txt

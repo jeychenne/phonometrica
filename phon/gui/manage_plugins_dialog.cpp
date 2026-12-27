@@ -121,7 +121,7 @@ void ManagePluginsDialog::fill(const String &path)
 			auto add = [&content](qsizetype n, const QString &one, const QString &several) {
 				if (n > 0) content << (n == 1 ? one : several.arg(n));
 			};
-			add(qsizetype(manifest.actions.size()), tr("1 command"), tr("%1 commands"));
+			add(item.commands, tr("1 command"), tr("%1 commands"));
 			add(item.protocols, tr("1 protocol"), tr("%1 protocols"));
 			add(qsizetype(manifest.dictionaries.size()), tr("1 dictionary"), tr("%1 dictionaries"));
 			add(qsizetype(manifest.models.size()), tr("1 model"), tr("%1 models"));

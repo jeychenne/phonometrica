@@ -426,6 +426,7 @@ static const struct { const char *name, *type, *page; } api_manual_pages[] = {
 	{ "semitones_to_hertz", "", "scripting/api/sound#conversion-of-frequencies" },
 	{ "print", "", "scripting/tutorial/language" },
 	{ "assert", "", "scripting/tutorial/errors#signaling-errors" },
+	{ "add_command", "", "scripting/plugins#commands-added-by-a-script" },
 	{ "get_plugin_resource", "", "scripting/plugins" },
 	{ "get_plugin_version", "", "scripting/plugins" },
 };

@@ -32,6 +32,7 @@ SHARED_OPTIONS = {
 # Functions that are not described with a directive, or not on a page of the API.
 OTHER_PAGES = {
     'print': 'scripting/tutorial/language', 'assert': 'scripting/tutorial/errors#signaling-errors',
+    'add_command': 'scripting/plugins#commands-added-by-a-script',
     'get_plugin_directory': 'scripting/plugins', 'get_plugin_resource': 'scripting/plugins',
     'get_plugin_version': 'scripting/plugins', 'get_script_directory': 'scripting/api/system',
     'get_config_path': 'scripting/api/system',

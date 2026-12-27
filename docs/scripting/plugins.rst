@@ -195,6 +195,41 @@ The ``shortcut`` of a command is only used if it is free. If it already belongs 
 
 Each command has a permanent identifier, which consists of ``plugin``, the identifier of the plugin and the name of the target without its extension, as in ``plugin.my-corpus-tools.check_label``. If you rename the target, add the key ``id`` to the action with the previous name (``"id": "check_label"``), so that the command remains the same and users keep the shortcut that they chose. An ``id`` contains lowercase letters, digits and ``_``, and must be unique in the plugin.
 
+.. _plugin-add-command:
+
+Commands added by a script
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Some commands cannot be written in the description, because they depend on files or settings that are only known when the plugin is loaded. Since version 1.1, ``initialize.phon`` can add them with the function ``add_command(id, name, action [, options])``. The following plugin, for example, has one command for each word list in its folder ``Resources``:
+
+.. code:: phon
+
+    # initialize.phon
+    local var folder = get_plugin_resource("my-corpus-tools", "")
+
+    local function count_words(file)
+        var f = File(join_path(folder, file))
+        var words = [line for line in read_lines(f) if not is_empty(line)]
+        close(f)
+        info("{file}: {len(words)} words")
+    end
+
+    local function add_count_command(file)
+        var name = strip_extension(file)
+        add_command("count_" & name, "Count words of " & name, function() count_words(file) end, where = "analysis")
+    end
+
+    for file in list_directory(folder) do
+        add_count_command(file)
+    end
+
+- ``id`` is the last part of the permanent identifier of the command, here ``plugin.my-corpus-tools.count_verbs`` for the file ``verbs.txt``. It contains lowercase letters, digits and ``_``, and must be unique in the plugin. Always give the same ``id`` to the same command, so that users keep the shortcut that they chose.
+- ``name`` is the text that is displayed in the menus.
+- ``action`` is a function without arguments, which is called each time the command is executed. It can use the variables and the functions of ``initialize.phon``. If you add several commands in a loop, create each function in another function, such as ``add_count_command``: otherwise, they would all use the last value of the loop variable (see :ref:`closures`).
+- The options ``shortcut``, ``where`` and ``when`` have the same values as in the description (see :ref:`plugin-commands`).
+
+These commands are displayed after those of the description. They are removed when the plugin is disabled, and created again when it is reloaded. The function can only be called while ``initialize.phon`` is executed: a script of the plugin cannot add a command later. If the list of commands changes, reload the plugin.
+
 Scripts
 ~~~~~~~
 

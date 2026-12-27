@@ -7,6 +7,8 @@
 # append a line to a log, which the test then checks:
 #   first    "Log event" needs an event and has a free key; "Log concordance" needs a concordance, so it does not run;
 #            "Save too" asks for the key of a command of the window, which is reported.
+#            Its initialize.phon adds "Log alpha" and "Log beta", from a file of the plugin, and "Log never", which needs
+#            a concordance and asks for the key of a command of the window.
 #   second   asks for the key of the first plugin, which is reported.
 #   both     are loaded even though "second" has a place and a condition that do not exist.
 
@@ -29,6 +31,30 @@ cat > "$P/first/description.phon" <<'EOT'
     { "name": "Save too", "target": "conc.phon", "id": "save", "shortcut": "Ctrl+S" }
 ] }
 EOT
+mkdir -p "$P/first/Resources"
+echo "alpha,beta" > "$P/first/Resources/names.txt"
+cat > "$P/first/initialize.phon" <<EOT
+var total = 0
+local function trimmed_text(path)
+    var text = read_file(path)
+    trim(text)
+    return text
+end
+local function log(text)
+    total += 1
+    var f = File("$WORK/log.txt", "a")
+    write_line(f, "{text} {total}")
+    close(f)
+end
+local function add_log(name)
+    add_command("log_" & name, "Log " & name, function() log("added " & name) end, where = "speech", when = "annotation")
+end
+for name in split(trimmed_text(get_plugin_resource("first", "names.txt")), ",") do
+    add_log(name)
+end
+add_command("log_never", "Log never", function() log("never") end, when = "concordance", shortcut = "Ctrl+S")
+add_command("fail", "Fail", function() throw Error("wrong on purpose") end)
+EOT
 cat > "$P/second/description.phon" <<'EOT'
 { "name": "Second", "actions": [ { "name": "Same key", "target": "x.phon", "where": "nowhere", "when": "never", "shortcut": "Ctrl+Shift+L" } ] }
 EOT
@@ -50,7 +76,7 @@ EOT
 
 status=0
 HOME="$WORK/home" XDG_CONFIG_HOME="$WORK/home/.config" QT_QPA_PLATFORM=offscreen PHON_GUI_SMOKE=5 \
-    PHON_GUI_ACTION="Log event|Log concordance" timeout 60 "$BIN" > "$WORK/output.txt" 2>&1 || status=$?
+    PHON_GUI_ACTION="Log event|Log concordance|Log alpha|Log beta|Log never|Fail" timeout 60 "$BIN" > "$WORK/output.txt" 2>&1 || status=$?
 if [ "$status" -ne 0 ] && [ "$status" -ne 124 ]; then
     echo "FAIL: app exited with status $status"
     cat "$WORK/output.txt"
@@ -71,6 +97,11 @@ check "a command whose conditions hold runs" "$WORK/log.txt" "event "
 check "it finds the selected event" "$WORK/log.txt" "chat"
 check "a command whose conditions do not hold says why" "$WORK/output.txt" '"Log concordance" is not available: the current view does not show a concordance'
 if grep -q "^conc" "$WORK/log.txt"; then echo "FAIL it ran"; fails=$((fails + 1)); else echo "PASS and does not run"; fi
+check "a command of add_command() runs its function" "$WORK/log.txt" "added alpha 1"
+check "another one shares the variables of the plugin" "$WORK/log.txt" "added beta 2"
+check "its conditions are checked" "$WORK/output.txt" '"Log never" is not available'
+check "its key is refused if it is taken" "$WORK/output.txt" 'the command "Log never" cannot have the key Ctrl+S'
+if grep -q "never" "$WORK/log.txt"; then echo "FAIL it ran"; fails=$((fails + 1)); else echo "PASS and does not run"; fi
 check "the key of a command of the window is refused" "$WORK/output.txt" 'Plugin First: the command "Save too" cannot have the key Ctrl+S: it is the key of the command "Save'
 check "the key of another plugin is refused" "$WORK/output.txt" 'Plugin Second: the command "Same key" cannot have the key Ctrl+Shift+L: it is the key of the command "Log event"'
 check "an unknown place is reported" "$WORK/output.txt" 'has the value "nowhere" in "where"'

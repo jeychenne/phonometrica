@@ -6,7 +6,7 @@ Release notes
 
 - **Pitch in semitones.** Pitch can be converted to semitones with a different reference for each group (e.g. women and men), or relative to the median of each speaker. See :ref:`semitones`.
 
-- **Plugins.** A plugin manager enables, disables, reloads and uninstalls plugins. Plugins can add commands to other menus and to the views. See :ref:`manage-plugins`.
+- **Plugins.** A plugin manager enables, disables, reloads and uninstalls plugins. Plugins can add commands to other menus and to the views, and create commands when they are loaded with ``add_command()``. See :ref:`manage-plugins` and :ref:`plugin-add-command`.
 
 - **Keyboard shortcuts.** The shortcuts of the commands, including those of plugins, can be changed in the preferences. See :ref:`preferences-shortcuts`.
 

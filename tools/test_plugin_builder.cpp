@@ -745,6 +745,58 @@ int main(int, char **argv)
 		check(sources.folders().size() == 3 && str(sources.source_of(S(file))) == file.string(), "a source that was deleted is ignored");
 	}
 
+	// ── Commands added by initialize.phon ─────────────────────────────────────────────────────────────────────────────
+	{
+		Plugin::initialize(rt);
+		auto p = root / "dynamic";
+		auto write = [&p](const char *name, const std::string &text) { std::ofstream(p / name) << text; };
+		fs::create_directories(p / "Scripts");
+		write("description.phon", "{ \"name\": \"Dynamic\", \"actions\": [ { \"name\": \"Fixed\", \"target\": \"fixed.phon\" } ] }\n");
+		write("Scripts/fixed.phon", "print(1)\n");
+		write("initialize.phon",
+			"var last = \"\"\n"
+			"local function add_run(name)\n"
+			"	add_command(\"run_\" & name, \"Run {name}\", function() last = name end, where = \"speech\", when = [\"sound\", \"selection\"], shortcut = \"Ctrl+Alt+1\")\n"
+			"end\n"
+			"for name in [\"one\", \"two\"] do\n	add_run(name)\nend\n"
+			"local function reset()\n	last = \"none\"\nend\n"
+			"add_command(\"reset\", \"Reset\", reset)\n"
+			"function dynamic_last()\n	return last\nend\n");
+		PluginManager manager(rt, {});
+		auto *plugin = manager.load(S(p));
+		auto &actions = plugin->actions();
+		check(actions.size() == 4 && plugin->manifest().actions.size() == 1, "commands are added after those of the description");
+		if (actions.size() == 4)
+		{
+			auto last = [&] { return str(rt.do_string("dynamic_last()").to<String>()); };
+			check(str(plugin->command_id(actions[1])) == "plugin.dynamic.run_one" && str(actions[2].name) == "Run two", "their id and their name");
+			check(actions[1].places.size() == 1 && actions[1].conditions.size() == 2 && str(actions[1].shortcut) == "Ctrl+Alt+1", "their options");
+			check(plugin->function(actions[0]).is_null(), "a command of the description has no function");
+			rt.call(plugin->function(actions[1]));
+			check(last() == "one", "each function keeps the argument with which it was created");
+			rt.call(plugin->function(actions[2]));
+			check(last() == "two", "a function changes the variables of the plugin");
+			rt.call(plugin->function(actions[3]));
+			check(last() == "none", "a named function");
+		}
+		manager.unload(plugin);
+		check(manager.load(S(p))->actions().size() == 4, "a plugin that is reloaded has its commands once");
+		manager.unload_all();
+
+		auto problem = [&](const std::string &code) {
+			write("initialize.phon", code + "\n");
+			return error_of([&] { manager.load(S(p)); });
+		};
+		check(contains(problem("add_command(\"Bad id\", \"x\", function() end)"), "invalid id"), "an invalid id is refused");
+		check(contains(problem("add_command(\"fixed\", \"x\", function() end)"), "already has"), "an id of the description is refused");
+		check(contains(problem("add_command(\"x\", \"\", function() end)"), "no name"), "an empty name is refused");
+		check(contains(problem("add_command(\"x\", \"x\", \"fixed.phon\")"), "must be a function"), "anything but a function is refused");
+		check(contains(problem("add_command(\"x\", \"x\", function() end, wher = \"speech\")"), "unknown option"), "an unknown option is refused");
+		check(contains(problem("add_command(\"x\", \"x\", function() end, when = 1)"), "must be a string or a list"), "the type of an option is checked");
+		check(contains(error_of([&] { rt.do_string("add_command(\"x\", \"x\", function() end)"); }), "only be called by the initialize.phon"),
+		      "a command cannot be added after a plugin was loaded, even if its loading failed");
+	}
+
 	fs::remove_all(root);
 	std::printf("\n%s\n", g_failures ? "SOME TESTS FAILED" : "All tests passed");
 	return g_failures ? 1 : 0;
