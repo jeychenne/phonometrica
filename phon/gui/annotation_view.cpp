@@ -24,6 +24,8 @@
 #include <QMenu>
 #include <QToolButton>
 #include <phon/gui/command_registry.hpp>
+#include <phon/gui/plugin_commands.hpp>
+#include <phon/gui/theme/toolbar_kit.hpp>
 #include <phon/gui/align_dialog.hpp>
 #include <phon/gui/phonetize_dialog.hpp>
 #include <phon/gui/tag_dialog.hpp>
@@ -311,6 +313,19 @@ void AnnotationView::addAnnotationToolbar(QToolBar *toolbar)
 	m_bookmark_action = addCommand(toolbar, "annotation.bookmark", Theme::icon(":/icons/book-marked.svg"));
 	CommandRegistry::setToolTip(m_bookmark_action, tr("Bookmark the selected event"), "annotation.bookmark");
 	connect(m_bookmark_action, &QAction::triggered, this, &AnnotationView::onCreateBookmark);
+
+	// The commands that plugins put here, if any.
+	auto *plugin_menu = new QMenu(this);
+	auto &plugin_commands = PluginCommands::instance();
+	plugin_commands.attach(plugin_menu, "annotation.toolbar");
+	ToolbarKit::addMenuButton(toolbar, QStringLiteral(":/icons/file-terminal.svg"), tr("Plugins"),
+	                          tr("Commands of the plugins for annotations"), plugin_menu);
+	auto *plugin_button = toolbar->actions().last();
+	auto update_button = [plugin_button]() {
+		plugin_button->setVisible(PluginCommands::instance().isUsed("annotation.toolbar"));
+	};
+	connect(&plugin_commands, &PluginCommands::changed, plugin_button, update_button);
+	update_button();
 }
 
 void AnnotationView::addAnnotationLayers(QLayout *layout)
@@ -1114,6 +1129,14 @@ void AnnotationView::showLayerMenu(LayerWidget *layer, const QPoint &global_pos)
 	menu.addAction(tr("Remove"), this, [this, target] {
 		if (target) removeLayerWithUndo(target->layerIndex());
 	});
+	// For a script, the layer of a command is the one that has the focus.
+	auto &plugin_commands = PluginCommands::instance();
+	if (plugin_commands.isUsed("annotation.layer") && !layer->isFocused())
+	{
+		layer->setFocused(true);
+		onLayerGotFocus(layer->layerIndex());
+	}
+	plugin_commands.attach(&menu, "annotation.layer");
 	menu.exec(global_pos);
 }
 

@@ -26,6 +26,7 @@
 #include <QApplication>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QMenuBar>
@@ -40,6 +41,7 @@
 #include <phon/gui/command_registry.hpp>
 #include <phon/gui/main_window.hpp>
 #include <phon/gui/note_view.hpp>
+#include <phon/gui/plugin_commands.hpp>
 #include <phon/gui/script_view.hpp>
 #include <phon/gui/sound_view.hpp>
 #include <phon/gui/theme/theme.hpp>
@@ -174,6 +176,55 @@ static void check_keys()
 	check(CommandRegistry::actions(id).isEmpty(), QStringLiteral("a view that is closed is forgotten"));
 }
 
+static void check_plugins()
+{
+	using Scope = CommandRegistry::Scope;
+	auto add = [](const char *name, const QKeySequence &key) {
+		return CommandRegistry::addPluginCommand(QStringLiteral("plugin.test.") + QString::fromLatin1(name), QStringLiteral("Test"), key);
+	};
+	auto key_of = [](const char *name) { return CommandRegistry::key(QStringLiteral("plugin.test.") + QString::fromLatin1(name)); };
+	const QKeySequence free(Qt::CTRL | Qt::SHIFT | Qt::Key_L);
+
+	check(add("free", free).isEmpty() && key_of("free") == free, QStringLiteral("a plugin can have a key that is free"));
+	auto *pressed = press(Qt::Key_L, Qt::ControlModifier | Qt::ShiftModifier, Scope::Script);
+	check(pressed && pressed->id == QStringLiteral("plugin.test.free"), QStringLiteral("it works in every view"));
+	auto problem = add("other", free);
+	check(problem.contains(QStringLiteral("Test")) && key_of("other").isEmpty(), QStringLiteral("but not that of another plugin"));
+	problem = add("window", QKeySequence::Save);
+	check(problem.contains(QStringLiteral("Save")) && key_of("window").isEmpty(), QStringLiteral("nor that of a command of the window"));
+	problem = add("view", Qt::Key_F6);
+	check(problem.contains(QStringLiteral("Get formants")) && key_of("view").isEmpty(), QStringLiteral("nor that of a command of a view"));
+	check(!add("space", Qt::Key_Space).isEmpty() && !add("letter", Qt::Key_K).isEmpty() && !add("copy", QKeySequence::Copy).isEmpty()
+	      && !add("chord", QKeySequence(QStringLiteral("Ctrl+D, D"))).isEmpty(), QStringLiteral("nor a key used to type or to edit, nor two keys"));
+	CommandRegistry::reserveKey(Qt::ALT | Qt::Key_J, QStringLiteral("Test menu"));
+	check(add("menu", Qt::ALT | Qt::Key_J).contains(QStringLiteral("Test menu")), QStringLiteral("nor that of a menu"));
+	check(add("function", Qt::Key_F4).isEmpty(), QStringLiteral("a function key needs no modifier"));
+
+	// The choice of the user comes first, and survives the plugin.
+	const QKeySequence chosen(Qt::CTRL | Qt::ALT | Qt::Key_L);
+	QMenu menu;
+	auto *action = menu.addAction(QStringLiteral("Test"));
+	const auto id = QStringLiteral("plugin.test.free");
+	CommandRegistry::bind(action, id);
+	CommandRegistry::setKey(id, chosen);
+	check(action->shortcut() == chosen, QStringLiteral("the user can give another key to a command of a plugin"));
+	CommandRegistry::removePluginCommand(id);
+	delete action;
+	check(!CommandRegistry::find(id) && add("again", free).isEmpty(), QStringLiteral("a command that is removed gives its key back"));
+	check(add("free", free).isEmpty() && key_of("free") == chosen, QStringLiteral("and the choice of the user is remembered"));
+	CommandRegistry::setKey(id, {});
+	for (auto *command : CommandRegistry::pluginCommands())
+		CommandRegistry::removePluginCommand(QString(command->id));
+	check(CommandRegistry::pluginCommands().empty(), QStringLiteral("no command of a plugin is left"));
+
+	QStringList wrong;
+	for (auto &command : CommandRegistry::commands())
+		if (!command.key.isEmpty() && !CommandRegistry::keyProblem(command.key, command.scope, command.id).isEmpty())
+			wrong << command.id + QStringLiteral(" (") + command.key.toString() + QStringLiteral(": ")
+			         + CommandRegistry::keyProblem(command.key, command.scope, command.id) + QLatin1Char(')');
+	check(wrong.isEmpty(), QStringLiteral("the keys of the application follow the same rules %1").arg(wrong.join(QStringLiteral(", "))));
+}
+
 // Every command with this scope has one action in the view, with its key, and its label unless `free_labels` has it.
 static void check_view(View &view, CommandRegistry::Scope scope, const QString &name, const QStringList &free_labels = {})
 {
@@ -196,6 +247,68 @@ static void check_view(View &view, CommandRegistry::Scope scope, const QString &
 		if (!action->shortcut().isEmpty() && CommandRegistry::id(action).isEmpty() && !qobject_cast<QLineEdit *>(action->parent()))
 			by_hand << action->text();
 	check(by_hand.isEmpty(), QStringLiteral("no key of %1 is written by hand %2").arg(name, by_hand.join(QStringLiteral(", "))));
+}
+
+// A plugin with a command in several places, in the settings folder of the test.
+static void write_plugin()
+{
+	const auto folder = QString::fromUtf8(Settings::plugin_directory().data()) + QStringLiteral("/test-tools");
+	auto write = [&folder](const char *name, const char *text) {
+		QFile file(folder + QLatin1Char('/') + QString::fromLatin1(name));
+		QDir().mkpath(QFileInfo(file).path());
+		(void) file.open(QIODevice::WriteOnly);
+		file.write(text);
+	};
+	write("description.phon", R"({ "name": "Test tools", "actions": [
+		{ "name": "Import test", "target": "import.phon", "where": "file.import", "shortcut": "Ctrl+Shift+L" },
+		{ "name": "Check event", "target": "check.phon", "where": ["annotation.toolbar", "annotation.layer", "sound.measure"],
+		  "when": ["annotation", "event"], "shortcut": "Ctrl+S" },
+		{ "name": "Odd", "target": "check.phon", "id": "odd", "where": "nowhere", "when": "never", "shortcut": "Ctrl+Nokey" } ] })");
+	write("Scripts/import.phon", "print(1)\n");
+	write("Scripts/check.phon", "print(1)\n");
+}
+
+static void check_plugin_menus(MainWindow &window)
+{
+	auto action = [](const char *id) {
+		auto actions = CommandRegistry::actions(QStringLiteral("plugin.test-tools.") + QString::fromLatin1(id));
+		return actions.size() == 1 ? actions[0] : nullptr;
+	};
+	auto *import = action("import"), *check_event = action("check"), *odd = action("odd");
+	check(import && check_event && odd, QStringLiteral("the commands of a plugin are in the table"));
+	if (!import || !check_event || !odd)
+		return;
+	check(import->shortcut() == QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_L), QStringLiteral("one has its key"));
+	check(check_event->shortcut().isEmpty() && odd->shortcut().isEmpty(), QStringLiteral("a key that is taken or does not exist is left out"));
+
+	QMenu *import_menu = nullptr;
+	for (auto *menu : window.findChildren<QMenu *>())
+		if (menu->title() == QStringLiteral("Import")) import_menu = menu;
+	emit import_menu->aboutToShow();
+	emit import_menu->aboutToHide();
+	emit import_menu->aboutToShow();
+	check(import_menu->actions().count(import) == 1 && import_menu->actions().last() == import, QStringLiteral("\"where\" adds it at the end of a menu, once"));
+	check(import->isEnabled(), QStringLiteral("without \"when\", it is available"));
+
+	SoundView sound(Handle<Sound>::make(nullptr, String(qgetenv("TEST_SOUND").constData())));
+	QMenu *measure = nullptr;
+	for (auto *menu : sound.findChildren<QMenu *>())
+		if (menu->actions().contains(CommandRegistry::actions(QStringLiteral("sound.get_pitch")).value(0))) measure = menu;
+	check(measure != nullptr, QStringLiteral("(the menu Measure)"));
+	emit measure->aboutToShow();
+	check(measure->actions().last() == check_event && !check_event->isEnabled(), QStringLiteral("a command whose conditions do not hold is grayed out"));
+	emit measure->aboutToHide();
+	check(check_event->isEnabled(), QStringLiteral("only while the menu is open, so that its key works later"));
+	check(PluginCommands::instance().isUsed("annotation.toolbar") && !PluginCommands::instance().isUsed("speech"), QStringLiteral("the places that are used are known"));
+
+	QPointer<QAction> old(check_event);
+	CommandRegistry::actions(QStringLiteral("plugin_manager.reload_all")).value(0)->trigger();
+	QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+	check(old.isNull() && action("check") && action("import")->shortcut() == QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_L),
+	      QStringLiteral("once the plugin is reloaded, its commands exist once, with their keys"));
+	emit measure->aboutToShow();
+	check(measure->actions().count(action("check")) == 1, QStringLiteral("and the views that are open have the new ones"));
+	emit measure->aboutToHide();
 }
 
 // The entries that depend on the data have no command.
@@ -276,12 +389,16 @@ int main(int argc, char **argv)
 	check_scopes();
 	check_binding();
 	check_keys();
+	check_plugins();
 	{
+		qputenv("TEST_SOUND", argv[2]);
+		write_plugin();
 		MainWindow window(rt);
 		Settings::post_initialize();
 		window.postInitialize();
 
 		check_window(window);
+		check_plugin_menus(window);
 
 		// The search of the file manager has the key of the command Find.
 		const auto find = QStringLiteral("edit.find");
@@ -305,7 +422,8 @@ int main(int argc, char **argv)
 		SoundView sound(Handle<Sound>::make(nullptr, String(argv[2])));
 		check_view(sound, Scope::Sound, QStringLiteral("sounds"));
 	}
-	check(CommandRegistry::actions(QStringLiteral("project.open")).isEmpty(), QStringLiteral("nothing is left once the window is closed"));
+	check(CommandRegistry::actions(QStringLiteral("project.open")).isEmpty() && CommandRegistry::pluginCommands().empty(),
+	      QStringLiteral("nothing is left once the window is closed"));
 
 	Project::destroy();
 	if (g_failures == 0) std::printf("\nAll tests passed\n");

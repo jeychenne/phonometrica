@@ -20,6 +20,7 @@
  **********************************************************************************************************************/
 
 #include <cassert>
+#include <memory>
 #include <QHash>
 #include <QKeyEvent>
 #include <QWidget>
@@ -41,6 +42,19 @@ QHash<QString, QList<QAction *>> &bound_actions()
 QHash<QString, QKeySequence> &chosen_keys()
 {
 	static QHash<QString, QKeySequence> keys;
+	return keys;
+}
+
+// Pointers, as find() returns them.
+std::vector<std::unique_ptr<CommandRegistry::Command>> &plugin_commands()
+{
+	static std::vector<std::unique_ptr<CommandRegistry::Command>> commands;
+	return commands;
+}
+
+QList<std::pair<QKeySequence, QString>> &reserved_keys()
+{
+	static QList<std::pair<QKeySequence, QString>> keys;
 	return keys;
 }
 
@@ -345,7 +359,75 @@ const CommandRegistry::Command *CommandRegistry::find(const QString &id)
 {
 	for (auto &command : commands())
 		if (command.id == id) return &command;
+	for (auto &command : plugin_commands())
+		if (command->id == id) return command.get();
 	return nullptr;
+}
+
+std::vector<const CommandRegistry::Command *> CommandRegistry::pluginCommands()
+{
+	std::vector<const Command *> result;
+	for (auto &command : plugin_commands()) result.push_back(command.get());
+	return result;
+}
+
+QString CommandRegistry::addPluginCommand(const QString &id, const QString &label, const QKeySequence &key)
+{
+	assert(id.startsWith(QStringLiteral("plugin.")) && !find(id));
+	const auto problem = key.isEmpty() ? QString() : keyProblem(key, Scope::Window, id);
+	const bool chosen = chosen_keys().contains(id);
+	Command command{ id, label, Scope::Window, problem.isEmpty() ? key : QKeySequence() };
+	plugin_commands().push_back(std::make_unique<Command>(std::move(command)));
+	return chosen ? QString() : problem;
+}
+
+void CommandRegistry::removePluginCommand(const QString &id)
+{
+	std::erase_if(plugin_commands(), [&id](auto &command) { return command->id == id; });
+}
+
+void CommandRegistry::reserveKey(const QKeySequence &key, const QString &use)
+{
+	if (!key.isEmpty())
+		reserved_keys().append({ key, use });
+}
+
+QString CommandRegistry::keyProblem(const QKeySequence &key, Scope scope, const QString &id)
+{
+	if (key.isEmpty() || key[0].key() == Qt::Key_unknown)
+		return tr("this key does not exist");
+	if (key.count() > 1)
+		return tr("a command has a single key");
+
+	const auto code = key[0].key();
+	const bool plain = !(key[0].keyboardModifiers() & ~(Qt::ShiftModifier | Qt::KeypadModifier));
+	// Function keys, and the additional keys of some keyboards (Save, Exit...).
+	const bool special = (code >= Qt::Key_F1 && code <= Qt::Key_F35) || (code >= Qt::Key_Back && code < Qt::Key_AltGr)
+		|| code >= Qt::Key_Select;
+	if (plain && !special)
+		return tr("it is used to type or to move");
+	static const QKeySequence::StandardKey editing[] = { QKeySequence::Copy, QKeySequence::Cut, QKeySequence::Paste,
+		QKeySequence::SelectAll, QKeySequence::MoveToNextWord, QKeySequence::MoveToPreviousWord, QKeySequence::SelectNextWord,
+		QKeySequence::SelectPreviousWord, QKeySequence::MoveToStartOfDocument, QKeySequence::MoveToEndOfDocument,
+		QKeySequence::SelectStartOfDocument, QKeySequence::SelectEndOfDocument, QKeySequence::DeleteStartOfWord,
+		QKeySequence::DeleteEndOfWord };
+	for (auto standard : editing)
+		if (QKeySequence::keyBindings(standard).contains(key)) return tr("it is used to edit text");
+	for (auto &[reserved, use] : reserved_keys())
+		if (reserved == key) return tr("it opens the menu \"%1\"").arg(use);
+
+	auto taken = [&](const Command &other) {
+		return other.id != id && overlap(other.scope, scope) && CommandRegistry::key(other.id) == key;
+	};
+	auto text = [](const Command &other) {
+		auto label = QString(other.label).replace(QStringLiteral("&&"), QStringLiteral("&"));
+		return tr("it is the key of the command \"%1\"").arg(label);
+	};
+	for (auto &command : commands())
+		if (taken(command)) return text(command);
+	for (auto &command : plugin_commands())
+		if (taken(*command)) return text(*command);
+	return {};
 }
 
 bool CommandRegistry::overlap(Scope a, Scope b)
@@ -417,12 +499,14 @@ const CommandRegistry::Command *CommandRegistry::pressed(const QKeyEvent *event,
 {
 	for (auto &command : commands())
 		if (overlap(command.scope, view) && is_key(event, key(command.id))) return &command;
+	for (auto &command : plugin_commands())
+		if (is_key(event, key(command->id))) return command.get();
 	return nullptr;
 }
 
-void CommandRegistry::bind(QAction *action, const char *id)
+void CommandRegistry::bind(QAction *action, const QString &id)
 {
-	auto *command = find(QString::fromLatin1(id));
+	auto *command = find(id);
 	assert(command && "this command is missing from the table");
 	if (!command)
 		return;

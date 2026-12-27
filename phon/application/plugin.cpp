@@ -31,6 +31,7 @@
 #include <phon/utils/version.hpp>
 #include <algorithm>
 #include <cctype>
+#include <set>
 #include <string>
 #include <string_view>
 
@@ -56,6 +57,32 @@ String string_field(const Table &table, const char *name, const String &plugin)
 	return v.to<String>();
 }
 
+// An optional field that holds a string or a list of strings; empty if absent.
+std::vector<String> string_list_field(const Table &table, const char *name, const String &plugin)
+{
+	std::vector<String> result;
+	auto v = table.get(key(name));
+	if (v.is<String>()) {
+		result.push_back(v.to<String>());
+	}
+	else if (v.is<List>())
+	{
+		auto list = v.to<List>();
+		for (intptr_t i = 1; i <= list.size(); i++)
+		{
+			auto item = list.get(i);
+			if (!item.is<String>()) {
+				throw error("Error in plugin %: the \"%\" list in description.phon must contain strings", plugin, name);
+			}
+			result.push_back(item.to<String>());
+		}
+	}
+	else if (!v.is_null()) {
+		throw error("Error in plugin %: the \"%\" key in description.phon must be a string or a list of strings", plugin, name);
+	}
+	return result;
+}
+
 bool is_version(const String &s)
 {
 	return utils::parse_version(std::string_view(s.data(), (size_t) s.size())).has_value();
@@ -64,6 +91,46 @@ bool is_version(const String &s)
 char ascii_lower(char c)
 {
 	return (c >= 'A' && c <= 'Z') ? char(c - 'A' + 'a') : c;
+}
+
+bool is_command_char(char c)
+{
+	return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9');
+}
+
+bool is_command_id(const String &s)
+{
+	bool ok = !s.empty();
+	for (char c : s.view()) ok = ok && (is_command_char(c) || c == '_');
+	return ok;
+}
+
+// The identifier of a command that has none, from the name of its file: "Add metadata.phon" becomes add_metadata, or
+// add_metadata_2 if it is already in `taken`.
+String default_command_id(const String &file, std::set<std::string> &taken)
+{
+	auto name = filesystem::base_name(file);
+	auto text = std::string(name.view());
+	if (auto dot = text.rfind('.'); dot != std::string::npos && dot > 0) text.resize(dot);
+	std::string id;
+	for (char c : text)
+	{
+		c = ascii_lower(c);
+		if (is_command_char(c)) id += c;
+		else if (!id.empty() && id.back() != '_') id += '_';
+	}
+	while (!id.empty() && id.back() == '_') id.pop_back();
+	if (id.empty()) id = "command";
+	auto result = id;
+	for (int i = 2; !taken.insert(result).second; i++) result = id + "_" + std::to_string(i);
+	return String(result.c_str());
+}
+
+String lower_case(const String &s)
+{
+	std::string result(s.view());
+	for (char &c : result) c = ascii_lower(c);
+	return String(result.c_str());
 }
 
 } // namespace
@@ -212,6 +279,7 @@ Plugin::Manifest Plugin::parse_manifest(const Variant &value, const String &fold
 		if (!actions_v.is<List>()) {
 			throw error("Error in plugin %: actions must be a list", m.name);
 		}
+		std::set<std::string> ids;
 		auto actions = actions_v.to<List>();
 		for (intptr_t i = 1; i <= actions.size(); i++)
 		{
@@ -234,8 +302,24 @@ Plugin::Manifest Plugin::parse_manifest(const Variant &value, const String &fold
 				            a.target, a.name);
 			}
 			a.shortcut = string_field(action, "shortcut", m.name);
+			a.places = string_list_field(action, "where", m.name);
+			a.conditions = string_list_field(action, "when", m.name);
+			a.id = string_field(action, "id", m.name);
+			if (!a.id.empty())
+			{
+				if (!is_command_id(a.id)) {
+					throw error("Error in plugin %: invalid id \"%\" of action \"%\" in description.phon (use lower-case letters, "
+					            "digits and '_')", m.name, a.id, a.name);
+				}
+				if (!ids.insert(std::string(a.id.view())).second) {
+					throw error("Error in plugin %: two actions have the id \"%\" in description.phon", m.name, a.id);
+				}
+			}
 			m.actions.push_back(std::move(a));
 		}
+		// Once those that are given are known.
+		for (auto &a : m.actions)
+			if (a.id.empty()) a.id = default_command_id(a.target, ids);
 	}
 
 	m.dictionaries = parse_dictionaries(table, m.name);
@@ -467,6 +551,48 @@ String Plugin::target_path(const Action &action) const
 	return is_page(action) ? get_documentation_page(action.target) : get_script(action.target);
 }
 
+String Plugin::command_id(const Action &action) const
+{
+	return utils::format("plugin.%.%", lower_case(id()), action.id);
+}
+
+const std::vector<String> &Plugin::known_places()
+{
+	static const std::vector<String> places = { "file.import", "file.export", "speech", "analysis", "annotation.layer",
+	                                            "annotation.toolbar", "sound.measure" };
+	return places;
+}
+
+const std::vector<String> &Plugin::known_conditions()
+{
+	static const std::vector<String> conditions = { "project", "sound", "annotation", "selection", "event", "concordance" };
+	return conditions;
+}
+
+std::vector<String> Plugin::unknown_values(const Action &action)
+{
+	std::vector<String> result;
+	auto check = [&](const std::vector<String> &values, const std::vector<String> &known, const char *name) {
+		String list;
+		for (auto &value : known)
+		{
+			if (!list.empty()) list.append(", ");
+			list.append(value);
+		}
+		for (auto &value : values)
+		{
+			if (std::find(known.begin(), known.end(), value) == known.end())
+			{
+				result.push_back(utils::format("The action \"%\" has the value \"%\" in \"%\", which this version of Phonometrica "
+				                               "does not know (use %)", action.name, value, name, list));
+			}
+		}
+	};
+	check(action.places, known_places(), "where");
+	check(action.conditions, known_conditions(), "when");
+	return result;
+}
+
 bool Plugin::is_page(const Action &action)
 {
 	return filesystem::ext(action.target, true) == PHON_EXT_MARKDOWN;
@@ -510,6 +636,7 @@ String Plugin::get_protocol(const String &name) const
 void Plugin::parse_protocols()
 {
 	auto protocol_directory = get_protocol_directory();
+	std::set<std::string> ids;
 
 	if (filesystem::exists(protocol_directory))
 	{
@@ -526,6 +653,7 @@ void Plugin::parse_protocols()
 			try
 			{
 				m_protocols.append(std::make_shared<Protocol>(runtime, path));
+				m_protocol_ids.push_back(utils::format("plugin.%.protocol.%", lower_case(id()), default_command_id(name, ids)));
 			}
 			catch (std::exception &e)
 			{

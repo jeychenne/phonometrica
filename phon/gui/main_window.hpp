@@ -511,6 +511,12 @@ private:
 	void createPluginManager(std::vector<String> dirs);
 	void runStartupScripts(const String &root);
 	QMenu *buildPluginMenu(Plugin *plugin);
+	// Forget a command of a plugin that is about to be unloaded.
+	void removePluginCommand(const String &id);
+	// Whether a condition of the key "when" holds (see Plugin::known_conditions).
+	bool pluginCondition(const String &name) const;
+	// A message about a plugin that does not require any answer: in the tab Output.
+	void notePluginMessage(const QString &msg);
 	// A disabled entry in the Tools menu for a plugin that was not loaded (needs a newer version, or failed).
 	void addPluginNotice(const String &path, const QString &text, const QString &tooltip);
 	// Remove the entries of the plugins that were uninstalled, replaced or loaded since.

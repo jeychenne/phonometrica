@@ -44,7 +44,7 @@ namespace phonometrica {
 // its menu, but not its identifier. They read `<subject>.<name>`; those that start with `plugin.` are kept for the
 // commands of plugins.
 //
-// Not commands: the entries that depend on the data (recent projects, templates, coding protocols, channels...), the
+// Not commands: the entries that depend on the data (recent projects, templates, coding protocols of a project...), the
 // context menus, which concern the item under the mouse, and the commands whose key cannot be changed (Space, Escape...).
 class CommandRegistry final
 {
@@ -74,8 +74,25 @@ public:
 		QKeySequence key; // by default; may be empty
 	};
 
-	// In the order of the menus.
+	// The commands of the application, in the order of the menus.
 	static const std::vector<Command> &commands();
+
+	// The commands of the plugins that are loaded. They work anywhere in the main window.
+	static std::vector<const Command *> pluginCommands();
+
+	// `key` is the key by default: the result says why it is not used, or is empty. A plugin cannot take the key of another
+	// command, and Qt runs neither command when two of them have the same key.
+	static QString addPluginCommand(const QString &id, const QString &label, const QKeySequence &key);
+
+	// Its actions are deleted by their owner. A key that the user chose is remembered.
+	static void removePluginCommand(const QString &id);
+
+	// The reason why `key` cannot be the key of the command `id`, which has this scope: another command has it in the same
+	// place, or it is needed to type or to move. Empty if it can.
+	static QString keyProblem(const QKeySequence &key, Scope scope, const QString &id);
+
+	// A key that no command can have, and its use (the menus of the menu bar: Alt+F...).
+	static void reserveKey(const QKeySequence &key, const QString &use);
 
 	// Null if there is no such command.
 	static const Command *find(const QString &id);
@@ -98,7 +115,8 @@ public:
 	static const Command *pressed(const QKeyEvent *event, Scope view);
 
 	// Binds `action`, which keeps its text, to the command `id`, and gives it its key.
-	static void bind(QAction *action, const char *id);
+	static void bind(QAction *action, const QString &id);
+	static void bind(QAction *action, const char *id) { bind(action, QString::fromLatin1(id)); }
 
 	// Adds an entry for the command `id` to a menu or a toolbar, with its label and its key.
 	static QAction *add(QWidget *menu, const char *id);

@@ -38,6 +38,9 @@ public:
 		String name;
 		String target;   // as written in description.phon
 		String shortcut; // optional key sequence, e.g. "Ctrl+Shift+M"
+		String id;       // unique in the plugin: lower-case letters, digits and '_'. By default, the name of the target.
+		std::vector<String> places;     // "where": the menus that have the command besides that of the plugin
+		std::vector<String> conditions; // "when": the command is only available if all of them hold
 	};
 
 	// Data that comes with the plugin and that users choose by name. Each resource has its own license and references,
@@ -96,6 +99,12 @@ public:
 	// to show the user.
 	static String check_requirement(const Manifest &manifest);
 
+	// The values of the keys "where" and "when" of an action that this version knows. The others are ignored, since they may
+	// come from a later one: unknown_values() has a message for each of them.
+	static const std::vector<String> &known_places();
+	static const std::vector<String> &known_conditions();
+	static std::vector<String> unknown_values(const Action &action);
+
 	// Letters, digits, '-' and '_', starting with a letter.
 	static bool is_valid_id(const String &id);
 
@@ -125,6 +134,11 @@ public:
 	const std::vector<Action> &actions() const { return m_manifest.actions; }
 
 	String target_path(const Action &action) const;
+
+	// The permanent identifier of a command, to which users may give a key: plugin.<id of the plugin>.<id of the action>, or
+	// plugin.<id of the plugin>.protocol.<name of the file> for the coding protocol at 0-based index `i`.
+	String command_id(const Action &action) const;
+	String protocol_command_id(size_t i) const { return m_protocol_ids[i]; }
 
 	// Whether an action opens a page of the documentation (otherwise it runs a script).
 	static bool is_page(const Action &action);
@@ -177,6 +191,8 @@ private:
 	ModuleRef m_module;
 
 	Array<AutoProtocol> m_protocols;
+
+	std::vector<String> m_protocol_ids; // of their commands, in the same order
 };
 
 using AutoPlugin = std::shared_ptr<Plugin>;

@@ -336,6 +336,7 @@ void CommandPalette::collectMenu(QMenu *menu, const QString &context, std::vecto
 	emit menu->aboutToShow();
 	for (auto *action : menu->actions())
 		addAction(action, context, seen);
+	emit menu->aboutToHide();
 }
 
 void CommandPalette::collectView(View *view, std::vector<QAction *> &seen)

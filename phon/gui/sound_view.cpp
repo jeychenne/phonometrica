@@ -43,6 +43,7 @@
 #include <QDialogButtonBox>
 #include <QApplication>
 #include <phon/gui/command_registry.hpp>
+#include <phon/gui/plugin_commands.hpp>
 #include <phon/gui/sound_view.hpp>
 #include <phon/gui/playback_speed.hpp>
 #include <QActionGroup>
@@ -791,6 +792,7 @@ void SoundView::createToolBar()
 	m_sound_widgets << addMenuButton(QStringLiteral(":/icons/ruler.svg"), tr("Measure"),
 	                                 tr("Measure at the cursor or over the selection"), measure_menu);
 	m_sound_actions << measure_menu->actions();
+	PluginCommands::instance().attach(measure_menu, "sound.measure");
 
 	// ── Annotation actions (subclass hook) ────────────
 	addAnnotationToolbar(m_toolbar);

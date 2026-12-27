@@ -103,7 +103,7 @@ The file ``description.phon`` contains a table:
         ]
     }
 
-Each action is a command in the menu of the plugin. Its ``target`` is a script in the folder ``Scripts``, or a :ref:`help page <plugin-pages>` in the folder ``Documentation``. The shortcut is optional. The other keys are the following:
+Each action is a command in the menu of the plugin. Its ``target`` is a script in the folder ``Scripts``, or a :ref:`help page <plugin-pages>` in the folder ``Documentation``. The shortcut is optional, and the command can also be added to other menus (see :ref:`plugin-commands`). The other keys of the description are the following:
 
 .. list-table::
    :header-rows: 1
@@ -127,6 +127,73 @@ Each action is a command in the menu of the plugin. Its ``target`` is a script i
      - Pronunciation dictionaries and tagging models of the plugin (see :ref:`create-dictionary` and :ref:`create-tagging-model`)
 
 This file only contains data: it can have comments, but no variables, function calls or braces inside a text in double quotes (write ``\{`` or use single quotes).
+
+.. _plugin-commands:
+
+Commands
+~~~~~~~~
+
+The commands of a plugin are always available in its menu in ``Tools``. Two optional keys of an action, which were introduced in version 1.1, add it to other menus and specify the conditions under which it is available:
+
+.. code:: phon
+
+    {
+        "name": "Check label",
+        "target": "check_label.phon",
+        "shortcut": "Ctrl+Shift+L",
+        "where": ["annotation.layer", "annotation.toolbar"],
+        "when": ["annotation", "event"]
+    }
+
+The key ``where`` contains one or more of the following places. The commands of plugins are displayed at the end of the menu, after a separator.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 30 70
+
+   * - Place
+     - Menu
+   * - ``file.import``
+     - ``File > Import``
+   * - ``file.export``
+     - ``File > Export``
+   * - ``speech``
+     - ``Speech``
+   * - ``analysis``
+     - ``Analysis``
+   * - ``annotation.layer``
+     - Menu of a layer in an annotation. The function ``get_current_layer()`` returns the number of this layer.
+   * - ``annotation.toolbar``
+     - Button **Plugins** in the toolbar of annotations, which is only displayed if a plugin uses it
+   * - ``sound.measure``
+     - Menu **Measure** in the toolbar of sounds and annotations
+
+The key ``when`` contains one or more of the following conditions. If one of them is not met, the command is displayed in gray, and its shortcut has no effect other than a message in the status bar.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 30 70
+
+   * - Condition
+     - Requirement
+   * - ``project``
+     - The project contains at least one file
+   * - ``sound``
+     - The current view displays a sound, on its own or with an annotation
+   * - ``annotation``
+     - The current view is an annotation
+   * - ``selection``
+     - Part of the sound is selected in the current view
+   * - ``event``
+     - An event is selected in the current annotation
+   * - ``concordance``
+     - The current view is a concordance
+
+Phonometrica ignores the places and conditions that it does not know, and displays a message in the tab **Output**. Version 1.0 ignores both keys: the command is then only in the menu ``Tools``, and is always available. If your plugin must also work with this version, its scripts should therefore check these conditions themselves.
+
+The ``shortcut`` of a command is only used if it is free. If it already belongs to a command of Phonometrica, in any view, or to a plugin that was loaded earlier, the command has no shortcut, and a message in the tab **Output** indicates the conflict. The keys that are used to type, to move or to edit text, such as ``Space`` or ``Ctrl+C``, cannot be shortcuts.
+
+Each command has a permanent identifier, which consists of ``plugin``, the identifier of the plugin and the name of the target without its extension, as in ``plugin.my-corpus-tools.check_label``. If you rename the target, add the key ``id`` to the action with the previous name (``"id": "check_label"``), so that the command remains the same. An ``id`` contains lowercase letters, digits and ``_``, and must be unique in the plugin.
 
 Scripts
 ~~~~~~~

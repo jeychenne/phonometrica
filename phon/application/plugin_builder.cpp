@@ -347,6 +347,8 @@ std::vector<PluginBuilder::Problem> PluginBuilder::check(const String &folder) c
 					problems.push_back({"description.phon", 0, utils::format("The file of the action \"%\" does not exist: %",
 					                    action.name, to_string(to_path(relative).generic_u8string()))});
 				}
+				for (auto &msg : Plugin::unknown_values(action))
+					problems.push_back({"description.phon", 0, msg});
 			}
 			for (auto &dictionary : manifest.dictionaries)
 				check_dictionary(dictionary, Plugin::dictionary_path(folder, dictionary), problems);

@@ -252,6 +252,46 @@ int main(int, char **argv)
 	write(root / "damaged.zip", before.substr(0, before.size() / 2));
 	check(contains(error_of([&] { installer.stage(S(root / "damaged.zip")); }), "Cannot unpack"), "a damaged archive is reported as such");
 
+	// ── Commands ───────────────────────────────────────────────────────────────────────────────────────────────────────
+	{
+		auto p = root / "commands/My-Tools";
+		auto describe = [&](const std::string &actions) {
+			write(p / "description.phon", "{ \"name\": \"Tools\", \"actions\": [ " + actions + " ] }");
+		};
+		for (auto *name : { "Add metadata.phon", "add-metadata.phon", "étiquettes.phon", "x.phon" })
+			write(p / "Scripts" / fs::u8path(name), "print(1)\n");
+		write(p / "Protocols/Schwa codes.json", R"({ "type": "coding_protocol", "version": "1.0", "name": "Schwa", "fields": [] })");
+		describe(R"({ "name": "A", "target": "Add metadata.phon", "where": "speech" },
+			{ "name": "B", "target": "add-metadata.phon", "where": ["file.import", "sound.measure"], "when": ["annotation", "event"] },
+			{ "name": "C", "target": "étiquettes.phon" }, { "name": "D", "target": "x.phon", "id": "add_metadata" })");
+		auto m = Plugin::read_manifest(rt, S(p));
+		check(str(m.actions[3].id) == "add_metadata" && str(m.actions[0].id) == "add_metadata_2" && str(m.actions[1].id) == "add_metadata_3",
+		      "the id of a command is the name of its script, unless it is taken");
+		check(str(m.actions[2].id) == "tiquettes", "an id only has plain letters");
+		check(m.actions[0].places.size() == 1 && m.actions[1].places.size() == 2 && m.actions[1].conditions.size() == 2 && m.actions[2].places.empty(),
+		      "\"where\" and \"when\" hold a string or a list");
+		check(builder.check(S(p)).empty(), "commands with known places and conditions have no problem");
+		{
+			PluginManager manager(rt, {});
+			auto *plugin = manager.load(S(p));
+			check(str(plugin->command_id(plugin->actions()[3])) == "plugin.my-tools.add_metadata", "the permanent id of a command");
+			check(str(plugin->protocol_command_id(0)) == "plugin.my-tools.protocol.schwa_codes", "the permanent id of a protocol");
+		}
+		describe(R"({ "name": "A", "target": "x.phon", "where": "speach", "when": ["sound", "moon"] })");
+		auto found = builder.check(S(p));
+		check(found.size() == 2 && has_problem(found, "description.phon", "\"speach\" in \"where\"") && has_problem(found, "description.phon", "\"moon\" in \"when\""),
+		      "unknown places and conditions are reported");
+		check(error_of([&] { PluginManager manager(rt, {}); manager.load(S(p)); }).empty(), "but the plugin loads");
+		for (auto &[text, message] : std::vector<std::pair<std::string, std::string>>{
+			{ R"({ "name": "A", "target": "x.phon", "id": "Add" })", "invalid id" }, { R"({ "name": "A", "target": "x.phon", "where": 1 })", "must be a string or a list" },
+			{ R"({ "name": "A", "target": "x.phon", "when": [1] })", "must contain strings" },
+			{ R"({ "name": "A", "target": "x.phon", "id": "a" }, { "name": "B", "target": "x.phon", "id": "a" })", "two actions have the id" } })
+		{
+			describe(text);
+			check(contains(error_of([&] { Plugin::read_manifest(rt, S(p)); }), message), "refused: " + message);
+		}
+	}
+
 	// ── Dictionaries ────────────────────────────────────────────────────────────────────────────────────────────────
 	{
 		auto p = root / "dicts/lexicons";

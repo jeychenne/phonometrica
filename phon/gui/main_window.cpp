@@ -102,6 +102,7 @@
 #include <phon/gui/inspector_panel.hpp>
 #include <phon/gui/command_palette.hpp>
 #include <phon/gui/command_registry.hpp>
+#include <phon/gui/plugin_commands.hpp>
 #include <phon/gui/theme/signal_painter.hpp>
 #include <phon/gui/help_browser.hpp>
 #include <phon/gui/user_dialog.hpp>
@@ -264,6 +265,10 @@ void MainWindow::createMenus()
 	bar->addMenu(createToolsMenu());
 	bar->addMenu(createWindowMenu());
 	bar->addMenu(createHelpMenu());
+
+	// Alt+F... open the menus.
+	for (auto *action : bar->actions())
+		CommandRegistry::reserveKey(QKeySequence::mnemonic(action->text()), QString(action->text()).remove(QLatin1Char('&')));
 }
 
 QMenu *MainWindow::createFileMenu()
@@ -325,11 +330,13 @@ QMenu *MainWindow::createFileMenu()
 	auto *import_menu = menu->addMenu(tr("Import"));
 	CommandRegistry::add(import_menu, "annotation.import_elan", this, &MainWindow::onImportElan);
 	CommandRegistry::add(import_menu, "project.import_metadata", this, &MainWindow::onImportMetadata);
+	PluginCommands::instance().attach(import_menu, "file.import");
 
 	auto *export_menu = menu->addMenu(tr("Export"));
 	CommandRegistry::add(export_menu, "annotation.export_text", this, &MainWindow::onExportAnnotations);
 	CommandRegistry::add(export_menu, "annotation.export_elan", this, &MainWindow::onExportElan);
 	CommandRegistry::add(export_menu, "project.export_metadata", this, &MainWindow::onExportMetadata);
+	PluginCommands::instance().attach(export_menu, "file.export");
 
 	menu->addSeparator();
 	CommandRegistry::add(menu, "view.close", this, &MainWindow::onCloseCurrentView);
@@ -438,6 +445,7 @@ QMenu *MainWindow::createAnalysisMenu()
 
 	CommandRegistry::add(menu, "data.analyze", this, &MainWindow::onAnalyzeData);
 	CommandRegistry::add(menu, "data.visualize", this, &MainWindow::onVisualizeData);
+	PluginCommands::instance().attach(menu, "analysis");
 
 	return menu;
 }
@@ -479,6 +487,7 @@ QMenu *MainWindow::createSpeechMenu()
 	CommandRegistry::add(menu, "speech.tag", this, &MainWindow::onTagTranscriptions);
 	CommandRegistry::add(menu, "speech.phonetize", this, &MainWindow::onPhonetizeTranscriptions);
 	CommandRegistry::add(menu, "speech.align", this, &MainWindow::onAlignTranscriptions);
+	PluginCommands::instance().attach(menu, "speech");
 
 	return menu;
 }
@@ -2386,7 +2395,12 @@ bool MainWindow::eventFilter(QObject *watched, QEvent *event)
 }
 
 // Defined here, where TranscriptionWorker is complete: a transcription that is still running is cancelled, and waited for.
-MainWindow::~MainWindow() = default;
+MainWindow::~MainWindow()
+{
+	// The plugins are unloaded with the window, which no longer needs to be told.
+	for (auto *command : CommandRegistry::pluginCommands())
+		CommandRegistry::removePluginCommand(QString(command->id));
+}
 
 void MainWindow::queuePaths(const QStringList &paths)
 {
@@ -6460,6 +6474,13 @@ void MainWindow::autoloadRecentProject()
 	}
 }
 
+void MainWindow::notePluginMessage(const QString &msg)
+{
+	if (auto *panel = OutputPanel::instance())
+		panel->appendText(msg + QLatin1Char('\n'));
+	std::fprintf(stderr, "[plugin] %s\n", msg.toUtf8().constData());
+}
+
 void MainWindow::reportPluginError(const QString &msg)
 {
 	// Modal dialogs hang the offscreen smoke (nested event loop); report on stderr there instead.
@@ -6486,6 +6507,10 @@ void MainWindow::createPluginManager(std::vector<String> dirs)
 	};
 
 	callbacks.unloading = [this](Plugin &plugin) {
+		for (auto &entry : plugin.actions())
+			removePluginCommand(plugin.command_id(entry));
+		for (size_t i = 0; i < size_t(plugin.protocols().size()); i++)
+			removePluginCommand(plugin.protocol_command_id(i));
 		auto it = m_plugin_actions.find(&plugin);
 		if (it != m_plugin_actions.end())
 		{
@@ -6517,11 +6542,13 @@ void MainWindow::createPluginManager(std::vector<String> dirs)
 	};
 
 	// Two plugins define the same function: the user cannot do much about it, so a message in the tab Output is enough.
-	callbacks.conflict = [](const String &msg) {
-		if (auto *panel = OutputPanel::instance())
-			panel->appendText(QString::fromUtf8(msg.data(), (int) msg.size()) + QLatin1Char('\n'));
-		std::fprintf(stderr, "[plugin] %s\n", msg.data());
+	callbacks.conflict = [this](const String &msg) {
+		notePluginMessage(QString::fromUtf8(msg.data(), (int) msg.size()));
 	};
+
+	PluginCommands::instance().setConditions([window = QPointer<MainWindow>(this)](const String &name) {
+		return !window || window->pluginCondition(name);
+	});
 
 	m_plugin_manager = std::make_unique<PluginManager>(m_runtime, std::move(callbacks));
 	m_plugin_manager->set_directories(std::move(dirs));
@@ -6626,40 +6653,99 @@ void MainWindow::runStartupScripts(const String &root)
 	}
 }
 
+void MainWindow::removePluginCommand(const String &id)
+{
+	// The menus only forget the actions once they are deleted, which may be later.
+	const auto command = QString::fromUtf8(id.data(), (int) id.size());
+	for (auto *action : CommandRegistry::actions(command))
+	{
+		action->setShortcut({});
+		PluginCommands::instance().remove(action);
+	}
+	CommandRegistry::removePluginCommand(command);
+}
+
+bool MainWindow::pluginCondition(const String &name) const
+{
+	auto *view = currentView();
+	auto *sound_view = qobject_cast<SoundView *>(view);
+	auto *annotation_view = qobject_cast<AnnotationView *>(view);
+	if (name == "project")
+		return !Project::get()->empty();
+	if (name == "sound")
+		return sound_view && sound_view->hasSound();
+	if (name == "annotation")
+		return annotation_view != nullptr;
+	if (name == "selection")
+		return sound_view && sound_view->timeModel()->hasSelection();
+	if (name == "event")
+	{
+		AnnotationView::SelectedEvent event;
+		return annotation_view && annotation_view->selectedEvent(event);
+	}
+	if (name == "concordance")
+		return qobject_cast<ConcordanceView *>(view) != nullptr;
+	return true; // from a later version
+}
+
 QMenu *MainWindow::buildPluginMenu(Plugin *plugin)
 {
 	auto label = plugin->label();
 	auto qlabel = QString::fromUtf8(label.data(), (int) label.size());
 	auto *menu = new QMenu(qlabel, this);
 	auto id = plugin->id();
+	auto &plugin_commands = PluginCommands::instance();
+
+	// A command of the table, whose key is only used if it is free.
+	auto addCommand = [&](const String &command_id, const String &name, const String &shortcut) {
+		auto text = QString::fromUtf8(name.data(), (int) name.size());
+		auto command = QString::fromUtf8(command_id.data(), (int) command_id.size());
+		auto key_text = QString::fromUtf8(shortcut.data(), (int) shortcut.size());
+		QKeySequence key(key_text);
+		auto problem = CommandRegistry::addPluginCommand(command, text, key);
+		if (key.isEmpty() && !key_text.isEmpty())
+			problem = tr("this key does not exist");
+		auto shown_key = key.toString(QKeySequence::NativeText);
+		if (!problem.isEmpty())
+		{
+			notePluginMessage(tr("Plugin %1: the command \"%2\" cannot have the key %3: %4.")
+				.arg(qlabel, text, shown_key.isEmpty() ? key_text : shown_key, problem));
+		}
+		auto *action = new QAction(text, menu);
+		CommandRegistry::bind(action, command);
+		menu->addAction(action);
+		return action;
+	};
 
 	for (auto &entry : plugin->actions())
 	{
-		auto *action = new QAction(QString::fromUtf8(entry.name.data(), (int) entry.name.size()), menu);
-		if (!entry.shortcut.empty())
-			action->setShortcut(QKeySequence(QString::fromUtf8(entry.shortcut.data(), (int) entry.shortcut.size())));
-		menu->addAction(action);
-		auto target = plugin->target_path(entry);
+		auto *action = addCommand(plugin->command_id(entry), entry.name, entry.shortcut);
+		plugin_commands.add(action, entry);
+		for (auto &msg : Plugin::unknown_values(entry))
+			notePluginMessage(tr("Plugin %1: %2.").arg(qlabel, QString::fromUtf8(msg.data(), (int) msg.size())));
 
-		if (Plugin::is_page(entry))
-		{
-			connect(action, &QAction::triggered, [this, target](bool) {
+		// The script runs as a file of its own, with the plugin's module imported. The plugin is looked up when the action
+		// is triggered, so that the action never outlives it.
+		auto target = plugin->target_path(entry);
+		connect(action, &QAction::triggered, this, [this, id, entry, target]() {
+			if (auto problem = PluginCommands::instance().problem(entry); !problem.isEmpty())
+			{
+				auto name = QString::fromUtf8(entry.name.data(), (int) entry.name.size());
+				auto msg = tr("\"%1\" is not available: %2").arg(name, problem);
+				statusBar()->showMessage(msg, 5000);
+				if (std::getenv("PHON_GUI_SMOKE"))
+					std::fprintf(stderr, "[plugin] %s\n", msg.toUtf8().constData());
+			}
+			else if (Plugin::is_page(entry))
 				showPage(QString::fromUtf8(target.data(), (int) target.size()));
-			});
-		}
-		else
-		{
-			// Run the script as a file of its own, with the plugin's module imported. The plugin is looked up when
-			// the action is triggered, so that the action never outlives it.
-			connect(action, &QAction::triggered, [this, id, target](bool) {
-				auto *p = findPlugin(id);
-				if (!p) return;
+			else if (auto *p = findPlugin(id))
 				m_console->runFile(QString::fromUtf8(target.data(), (int) target.size()), p->context());
-			});
-		}
+		});
 	}
+	plugin_commands.watch(menu);
 
 	bool has_separator = false;
+	size_t protocol_index = 0;
 	for (auto &protocol : plugin->protocols())
 	{
 		if (!has_separator)
@@ -6667,9 +6753,7 @@ QMenu *MainWindow::buildPluginMenu(Plugin *plugin)
 			menu->addSeparator();
 			has_separator = true;
 		}
-		auto name = protocol->name();
-		auto *action = new QAction(QString::fromUtf8(name.data(), (int) name.size()), menu);
-		menu->addAction(action);
+		auto *action = addCommand(plugin->protocol_command_id(protocol_index++), protocol->name(), String());
 		connect(action, &QAction::triggered, [protocol, this](bool) {
 			ProtocolQueryEditor editor(protocol, this);
 			runProtocolQueryEditor(editor);

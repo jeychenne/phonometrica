@@ -68,6 +68,7 @@
 #include <phon/gui/annotation_view.hpp>
 #include <phon/gui/layer_widget.hpp>
 #include <phon/gui/merge_layers_dialog.hpp>
+#include <phon/gui/plugin_commands.hpp>
 #include <phon/gui/search_bar.hpp>
 #include <phon/gui/extract_layers_dialog.hpp>
 #include <QCheckBox>
@@ -426,6 +427,27 @@ int main(int argc, char **argv)
 		if (!gutter || !first.isValid() || !second.isValid()) {
 			std::printf("\n%d FAILURE(S)\n", g_failures);
 			return 1;
+		}
+
+		// The commands of plugins are at the end of the menu, and find its layer through the focus.
+		{
+			QAction command(QStringLiteral("Plugin command"));
+			Plugin::Action entry;
+			entry.places = { "annotation.layer" };
+			PluginCommands::instance().add(&command, entry);
+			int layer = -1;
+			QObject::connect(&command, &QAction::triggered, [&] { layer = view.focusedLayerIndex(); });
+			layer_widget(1)->setEventFocus(2.0);
+			choose(QStringLiteral("Plugin command"));
+			click_button(0);
+			check(layer == 0, "a command of a plugin in the menu of a layer gets this layer");
+			PluginCommands::instance().remove(&command);
+			layer_widget(0)->setFocused(false);
+			layer_widget(1)->setEventFocus(2.0);
+			layer = -1;
+			choose(QStringLiteral("Plugin command"));
+			click_button(0);
+			check(layer == -1 && view.focusedLayerIndex() == 1, "without such a command, the menu leaves the focus alone");
 		}
 
 		// Hide: the second layer has the focus, the menu of the first one still acts on the first one.
