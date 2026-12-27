@@ -1,0 +1,53 @@
+# Script of a query on vowels: for each match, the place of articulation of the preceding consonant, the word, and the
+# speech rate of the utterance, in syllables per second. The layers are those of the Seoul Corpus: phonemes (1),
+# utterances (4), which are delimited by pauses, and words (5).
+
+local const SYLLABLE = Regex('^[aeiouvxyw]')    # vowels and diphthongs
+
+local const PLACES = {
+	"labial": ["p0", "pp", "ph", "mm"],
+	"alveolar": ["t0", "tt", "th", "s0", "ss", "nn", "ll"],
+	"palatal": ["c0", "cc", "ch"],
+	"velar": ["k0", "kk", "kh", "ng"],
+	"glottal": ["hh"]
+}
+
+# "none" after a pause or a noise
+local function get_place(phoneme)
+	if not phoneme then
+		return "none"
+	end
+	if match(SYLLABLE, phoneme.text) then
+		return "vowel"
+	end
+	for place, consonants in PLACES do
+		if contains(consonants, phoneme.text) then
+			return place
+		end
+	end
+	return "none"
+end
+
+local function get_rate(annot, utterance)
+	var syllables = 0
+	for phoneme in get_events(annot, 1, utterance.start_time, utterance.end_time) do
+		if match(SYLLABLE, phoneme.text) then
+			syllables += 1
+		end
+	end
+	# The rate of a very short utterance is not meaningful.
+	if syllables < 3 then
+		return null
+	end
+	return syllables / (utterance.end_time - utterance.start_time)
+end
+
+local function measure(m)
+	var annot = m.annotation
+	var middle = (m.target.start_time + m.target.end_time) / 2
+	var utterance = get_event(annot, 4, get_event_index(annot, 4, middle))
+	var word = get_event(annot, 5, get_event_index(annot, 5, middle))
+	return [get_place(get_previous(m.target)), word.text, get_rate(annot, utterance)]
+end
+
+add_columns(concordance, ["Place", "Word", "SpeechRate"], measure)
