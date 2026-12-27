@@ -65,6 +65,8 @@ private:
 	bool downloadFile(const InstalledModel &model);
 
 	std::vector<InstalledModel> m_installed;
+	std::vector<InstalledModel> m_disabled;           // of the plugins that are disabled
+	const InstalledModel *m_unavailable = nullptr;    // in m_disabled: the one that fill() did not select
 	QComboBox *m_combo;   // item data: the path of the file
 	QLabel *m_hint;       // where the model comes from, and whether its file is there
 };

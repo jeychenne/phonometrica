@@ -51,6 +51,10 @@ std::vector<InstalledDictionary> installed_dictionaries(Runtime &rt);
 // been downloaded yet: see is_downloaded().
 std::vector<InstalledModel> installed_tagging_models(Runtime &rt);
 
+// Those of the plugins that are disabled: they cannot be chosen, even if they were before.
+std::vector<InstalledDictionary> disabled_dictionaries(Runtime &rt);
+std::vector<InstalledModel> disabled_tagging_models(Runtime &rt);
+
 // Whether the file of a model is there and complete.
 bool is_downloaded(const InstalledModel &model);
 
@@ -60,6 +64,11 @@ bool is_downloaded(const InstalledModel &model);
 // downloaded.
 String find_dictionary(Runtime &rt, const String &name_or_path);
 String find_tagging_model(Runtime &rt, const String &name_or_path);
+
+// For scripts that name no dictionary or model: `path` is the one saved by the dialogs. Throws if it belongs to a plugin
+// that is disabled, as the dialogs no longer offer it.
+void check_saved_dictionary(Runtime &rt, const String &path);
+void check_saved_tagging_model(Runtime &rt, const String &path);
 
 // Scripts: get_dictionaries(), get_tagging_models().
 void initialize_plugin_resource_natives(Runtime &rt);

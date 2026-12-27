@@ -633,33 +633,37 @@ String Plugin::get_protocol(const String &name) const
 	return filesystem::join(get_protocol_directory(), name);
 }
 
+std::vector<String> Plugin::protocol_files(const String &path)
+{
+	std::vector<String> result;
+	auto folder = filesystem::join(path, "Protocols");
+	if (!filesystem::is_directory(folder))
+		return result;
+	auto names = filesystem::list_directory(folder);
+	std::sort(names.begin(), names.end());
+	for (auto &name : names)
+	{
+		auto file = filesystem::join(folder, name);
+		if (filesystem::is_file(file) && !name.starts_with(".")) result.push_back(file);
+	}
+	return result;
+}
+
 void Plugin::parse_protocols()
 {
-	auto protocol_directory = get_protocol_directory();
 	std::set<std::string> ids;
-
-	if (filesystem::exists(protocol_directory))
+	for (auto &path : protocol_files(m_path))
 	{
-		auto names = filesystem::list_directory(protocol_directory);
-		std::sort(names.begin(), names.end());
-
-		for (auto &name : names)
+		try
 		{
-			auto path = filesystem::join(protocol_directory, name);
-			if (!filesystem::is_file(path) || name.starts_with(".")) {
-				continue;
-			}
-
-			try
-			{
-				m_protocols.append(std::make_shared<Protocol>(runtime, path));
-				m_protocol_ids.push_back(utils::format("plugin.%.protocol.%", lower_case(id()), default_command_id(name, ids)));
-			}
-			catch (std::exception &e)
-			{
-				auto msg = utils::format("Error in protocol %: %", path, e.what());
-				throw error(msg);
-			}
+			m_protocols.append(std::make_shared<Protocol>(runtime, path));
+			auto name = default_command_id(filesystem::base_name(path), ids);
+			m_protocol_ids.push_back(utils::format("plugin.%.protocol.%", lower_case(id()), name));
+		}
+		catch (std::exception &e)
+		{
+			auto msg = utils::format("Error in protocol %: %", path, e.what());
+			throw error(msg);
 		}
 	}
 }

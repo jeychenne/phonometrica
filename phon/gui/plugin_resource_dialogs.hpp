@@ -59,6 +59,9 @@ const PublishedPlugin *download_published_plugin(QWidget *parent, const QString 
 // Where an installed resource comes from, its license and a link "details", in small print.
 QString plugin_resource_hint(const Plugin::Resource &info, const String &plugin, const String &version);
 
+// Shown instead when the resource chosen before belongs to a plugin that is disabled now.
+QString disabled_resource_hint(const Plugin::Resource &info, const String &plugin);
+
 // The license and the references of an installed resource. `folder` is opened by a button.
 void show_plugin_resource(QWidget *parent, const Plugin::Resource &info, const String &plugin, const String &version, const QString &folder);
 

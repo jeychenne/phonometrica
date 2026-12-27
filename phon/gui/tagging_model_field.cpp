@@ -157,7 +157,16 @@ TaggingModelField::TaggingModelField(QWidget *parent) : QWidget(parent)
 	const InstalledModel *chosen = nullptr;
 	for (auto &m : m_installed)
 		if (!id.isEmpty() && Plugin::same_id(m.info.id, String(id.constData()))) chosen = &m;
-	if (!chosen && (path.isEmpty() || !QFileInfo(path).isFile()) && !m_installed.empty())
+	if (!chosen && !id.isEmpty())
+	{
+		for (auto &m : m_disabled)
+		{
+			if (!Plugin::same_id(m.info.id, String(id.constData()))) continue;
+			fill(qstr(m.path));
+			break;
+		}
+	}
+	if (!chosen && (this->path().isEmpty() || !QFileInfo(this->path()).isFile()) && !m_installed.empty())
 	{
 		chosen = &m_installed.front();
 		for (auto &m : m_installed)
@@ -193,8 +202,12 @@ void TaggingModelField::fill(const QString &path)
 	QSignalBlocker blocker(m_combo);
 	m_combo->clear();
 	m_installed.clear();
+	m_disabled.clear();
 	if (auto *window = MainWindow::instance(); window && window->pluginUpdater())
+	{
 		m_installed = installed_tagging_models(window->pluginUpdater()->session());
+		m_disabled = disabled_tagging_models(window->pluginUpdater()->session());
+	}
 
 	for (auto &m : m_installed)
 	{
@@ -210,11 +223,20 @@ void TaggingModelField::fill(const QString &path)
 		m_combo->setItemData(m_combo->count() - 1, native, Qt::ToolTipRole);
 		return m_combo->count() - 1;
 	};
+	// The files of the models are all in the same folder: an enabled plugin may have the same one.
+	auto find_disabled = [this](const QString &file) -> const InstalledModel * {
+		auto has_file = [file = normalized(file)](const InstalledModel &m) { return normalized(qstr(m.path)) == file; };
+		if (std::any_of(m_installed.begin(), m_installed.end(), has_file))
+			return nullptr;
+		auto it = std::find_if(m_disabled.begin(), m_disabled.end(), has_file);
+		return it == m_disabled.end() ? nullptr : &*it;
+	};
 	for (auto &file : DialogSettings().value(RECENT_KEY).toStringList())
-		if (QFileInfo(file).isFile()) add_file(file);
+		if (QFileInfo(file).isFile() && !find_disabled(file)) add_file(file);
 
 	// A file that no longer exists is kept, so that the dialog can say so rather than silently use another one.
-	m_combo->setCurrentIndex(path.isEmpty() ? -1 : add_file(path));
+	m_unavailable = find_disabled(path);
+	m_combo->setCurrentIndex(path.isEmpty() || m_unavailable ? -1 : add_file(path));
 	updateHint();
 }
 
@@ -230,6 +252,10 @@ void TaggingModelField::updateHint()
 			           "<a href=\"download\">Download it now</a></small>").arg(ModelDownloadDialog::formatSize(m->info.size));
 		}
 		m_hint->setText(text);
+	}
+	else if (file.isEmpty() && m_unavailable)
+	{
+		m_hint->setText(disabled_resource_hint(m_unavailable->info, m_unavailable->plugin));
 	}
 	else if (!file.isEmpty() && !QFileInfo(file).isFile())
 	{

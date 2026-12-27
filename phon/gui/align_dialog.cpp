@@ -364,7 +364,7 @@ AlignDialog::AlignDialog(QWidget *parent, Handle<Annotation> annot, intptr_t lay
 	connect(map_button, &QPushButton::clicked, this, &AlignDialog::onBrowsePhoneMap);
 	model_form->addRow(tr("Phone map:"), map_row);
 	{
-		m_auto_phone_map = qstr(ForcedAligner::default_phone_map(pstr(m_dict_field->path())));
+		m_auto_phone_map = qstr(ForcedAligner::default_phone_map(pstr(m_dict_field->rememberedPath())));
 		if (settings.value("align/phone_map").isNull() && !m_auto_phone_map.isEmpty())
 			m_phone_map_edit->setText(m_auto_phone_map);
 	}
@@ -634,7 +634,7 @@ void AlignDialog::saveSettings() const
 	DialogSettings s;
 	s.setValue("align/model_path", m_model_edit->text().trimmed());
 	s.setValue("align/input", m_phones_radio->isChecked() ? "phones" : m_espeak_radio->isChecked() ? "espeak" : "dictionary");
-	s.setValue("align/dictionary", m_dict_field->path());
+	s.setValue("align/dictionary", m_dict_field->rememberedPath());
 	m_dict_field->saveSettings();
 	if (ForcedAligner::espeak_available())
 	{

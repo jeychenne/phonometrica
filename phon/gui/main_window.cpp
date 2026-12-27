@@ -6860,12 +6860,13 @@ void MainWindow::onManagePlugins()
 			item.status = status;
 			item.path = path;
 			item.manifest = std::move(manifest);
+			item.protocols = qsizetype(Plugin::protocol_files(path).size());
 			item.system = !m_plugin_updater->installer().is_user_plugin(path);
 			result.push_back(std::move(item));
 			return result.back();
 		};
 		for (auto &p : plugins())
-			add(Dialog::Status::Loaded, p->path(), p->manifest()).protocols = p->protocols().size();
+			add(Dialog::Status::Loaded, p->path(), p->manifest());
 		// Plugins that could not be loaded must not be stuck there.
 		for (auto &u : m_plugin_manager->unloaded())
 		{

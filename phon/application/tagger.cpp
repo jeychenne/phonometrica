@@ -501,8 +501,14 @@ void Tagger::initialize(Runtime &rt)
 {
 	using namespace bindings;
 
-	auto parse = [&rt](Isolate &iso, const Table &tab) -> Options {
+	// The model saved by the dialog, which is used unless the options name one.
+	auto check_saved = [&rt](Isolate &iso, const Options &o) {
+		guarded(iso, [&] { check_saved_tagging_model(rt, o.model_path); return 0; });
+	};
+
+	auto parse = [&rt, check_saved](Isolate &iso, const Table &tab) -> Options {
 		Options o = saved_options();
+		bool model_given = false;
 		List keys = tab.keys();
 		for (intptr_t n = 1; n <= keys.size(); n++)
 		{
@@ -511,7 +517,7 @@ void Tagger::initialize(Runtime &rt)
 			try { key = k.to<String>(); }
 			catch (std::exception &) { iso.raise(String("[Type error] tag_layer options: keys must be strings"), 0); }
 			Variant v = tab.get(k);
-			if      (key == "model")          o.model_path = guarded(iso, [&] { return find_tagging_model(rt, v.to<String>()); });
+			if      (key == "model")          { o.model_path = guarded(iso, [&] { return find_tagging_model(rt, v.to<String>()); }); model_given = true; }
 			else if (key == "pos")            o.pos = v.to<bool>();
 			else if (key == "lemma")          o.lemma = v.to<bool>();
 			else if (key == "features")       o.features = v.to<bool>();
@@ -523,6 +529,8 @@ void Tagger::initialize(Runtime &rt)
 				    "\"model\", \"pos\", \"lemma\", \"features\", \"pos_layer\", \"lemma_layer\", \"features_layer\".",
 				    key.data()), 0);
 		}
+		if (!model_given)
+			check_saved(iso, o);
 		return o;
 	};
 
@@ -542,8 +550,10 @@ void Tagger::initialize(Runtime &rt)
 		});
 	};
 
-	rt.add_function("tag_layer", [run](Isolate &iso, Annotation &annot, const Variant &layer) -> Table {
-		return run(iso, annot, layer, saved_options());
+	rt.add_function("tag_layer", [run, check_saved](Isolate &iso, Annotation &annot, const Variant &layer) -> Table {
+		auto opts = saved_options();
+		check_saved(iso, opts);
+		return run(iso, annot, layer, opts);
 	});
 	rt.add_function("tag_layer", [run, parse](Isolate &iso, Annotation &annot, const Variant &layer, const Table &options) -> Table {
 		return run(iso, annot, layer, parse(iso, options));

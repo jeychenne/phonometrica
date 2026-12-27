@@ -721,11 +721,18 @@ void ForcedAligner::initialize(Runtime &rt)
 
 	// Layer whose words label the word layer, as given in the options: an index (> 0) or a name (in Options).
 	// tags_given: the tag layers were named in the options (rather than taken from the dialog's settings).
-	struct Labels { intptr_t index = 0; bool given = false; bool tags_given = false; };
+	// dictionary_given: likewise.
+	struct Labels { intptr_t index = 0; bool given = false; bool tags_given = false; bool dictionary_given = false; };
+
+	// The dictionary saved by the dialogs is used unless the options name one. add_pronunciation() does not need it.
+	auto check_saved = [&rt](Isolate &iso, const Options &o, const Labels &labels) {
+		if (o.input == Input::Dictionary && !labels.dictionary_given)
+			guarded(iso, [&] { check_saved_dictionary(rt, o.dictionary_path); return 0; });
+	};
 
 	auto parse = [&rt](Isolate &iso, const Table &tab, Labels &labels) -> Options {
 		Options o = saved_options();
-		bool input_given = false, language_given = false, dictionary_given = false, phone_map_given = false;
+		bool input_given = false, language_given = false, phone_map_given = false;
 		List keys = tab.keys();
 		for (intptr_t n = 1; n <= keys.size(); n++)
 		{
@@ -735,7 +742,7 @@ void ForcedAligner::initialize(Runtime &rt)
 			catch (std::exception &) { iso.raise(String("[Type error] align options: keys must be strings"), 0); }
 			Variant v = tab.get(k);
 			if      (key == "model")           o.model_path = v.to<String>();
-			else if (key == "dictionary")      { o.dictionary_path = guarded(iso, [&] { return find_dictionary(rt, v.to<String>()); }); o.input = Input::Dictionary; input_given = true; dictionary_given = true; }
+			else if (key == "dictionary")      { o.dictionary_path = guarded(iso, [&] { return find_dictionary(rt, v.to<String>()); }); o.input = Input::Dictionary; input_given = true; labels.dictionary_given = true; }
 			else if (key == "phone_map")       { o.phone_map_path = v.to<String>(); phone_map_given = true; }
 			else if (key == "user_dictionary") o.user_dictionary_path = v.to<String>();
 			else if (key == "language")        { o.language = v.to<String>(); o.espeak_fallback = true; language_given = true; }
@@ -789,12 +796,13 @@ void ForcedAligner::initialize(Runtime &rt)
 		if (language_given && !input_given && !o.language.empty())
 			o.input = Input::Espeak;
 		// A dictionary named in the options comes with its own phone map, if it has one, rather than the dialog's.
-		if (dictionary_given && !phone_map_given)
+		if (labels.dictionary_given && !phone_map_given)
 			o.phone_map_path = default_phone_map(o.dictionary_path);
 		return o;
 	};
 
-	auto run = [](Isolate &iso, Annotation &annot, const Variant &layer, const Options &opts, const Labels &labels) -> Table {
+	auto run = [check_saved](Isolate &iso, Annotation &annot, const Variant &layer, const Options &opts, const Labels &labels) -> Table {
+		check_saved(iso, opts, labels);
 		return guarded(iso, [&]() -> Table {
 			annot.open();
 			intptr_t index = script_layer_index(iso, annot, layer); // by number or label
@@ -875,7 +883,8 @@ void ForcedAligner::initialize(Runtime &rt)
 	// alone, the words it cannot pronounce; with phones, only the symbols. Returns a Table: "words" (in order of
 	// appearance, lowercased), "suggestions" (word -> suggested pronunciation, "" if there is none) and "symbols"
 	// (phone symbols the model does not know). Loads the model.
-	auto missing_words = [](Isolate &iso, Annotation &annot, const Variant &layer, Options opts) -> Table {
+	auto missing_words = [check_saved](Isolate &iso, Annotation &annot, const Variant &layer, Options opts, const Labels &labels) -> Table {
+		check_saved(iso, opts, labels);
 		annot.open();
 		intptr_t index = script_layer_index(iso, annot, layer);
 		return guarded(iso, [&]() -> Table {
@@ -905,11 +914,12 @@ void ForcedAligner::initialize(Runtime &rt)
 		});
 	};
 	rt.add_function("get_missing_words", [missing_words](Isolate &iso, Annotation &annot, const Variant &layer) -> Table {
-		return missing_words(iso, annot, layer, saved_options());
+		return missing_words(iso, annot, layer, saved_options(), Labels{});
 	});
 	rt.add_function("get_missing_words", [missing_words, parse](Isolate &iso, Annotation &annot, const Variant &layer, const Table &options) -> Table {
 		Labels labels;
-		return missing_words(iso, annot, layer, parse(iso, options, labels));
+		auto opts = parse(iso, options, labels);
+		return missing_words(iso, annot, layer, opts, labels);
 	});
 
 	// add_pronunciation(word, pronunciation [, options]): a pronunciation (phones of the model, separated by spaces or

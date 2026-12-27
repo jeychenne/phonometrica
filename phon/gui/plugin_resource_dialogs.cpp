@@ -57,6 +57,12 @@ QString plugin_resource_hint(const Plugin::Resource &info, const String &plugin,
 	return QStringLiteral("<small>%1</small>").arg(parts.join(QStringLiteral(" · ")));
 }
 
+QString disabled_resource_hint(const Plugin::Resource &info, const String &plugin)
+{
+	return tr("<small>\"%1\" belongs to the plugin %2, which is disabled. To use it, enable the plugin in Tools &gt; Plugins "
+	          "&gt; Manage plugins.</small>").arg(qstr(info.name).toHtmlEscaped(), qstr(plugin).toHtmlEscaped());
+}
+
 void show_plugin_resource(QWidget *parent, const Plugin::Resource &info, const String &plugin, const String &version, const QString &folder)
 {
 	QDialog dialog(parent);

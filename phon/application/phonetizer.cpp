@@ -223,9 +223,20 @@ void Phonetizer::initialize(Runtime &rt)
 {
 	using namespace bindings;
 
-	auto parse = [&rt](Isolate &iso, const Table &tab) -> Options {
+	// The dictionary saved by the dialogs, which is used unless the options name one.
+	auto check_saved = [&rt](Isolate &iso, const Options &o) {
+		if (o.input == Input::Dictionary)
+			guarded(iso, [&] { check_saved_dictionary(rt, o.dictionary_path); return 0; });
+	};
+	auto defaults = [check_saved](Isolate &iso) -> Options {
 		Options o = saved_options();
-		bool input_given = false, language_given = false;
+		check_saved(iso, o);
+		return o;
+	};
+
+	auto parse = [&rt, check_saved](Isolate &iso, const Table &tab) -> Options {
+		Options o = saved_options();
+		bool input_given = false, language_given = false, dictionary_given = false;
 		List keys = tab.keys();
 		for (intptr_t n = 1; n <= keys.size(); n++)
 		{
@@ -234,7 +245,7 @@ void Phonetizer::initialize(Runtime &rt)
 			try { key = k.to<String>(); }
 			catch (std::exception &) { iso.raise(String("[Type error] phonetize options: keys must be strings"), 0); }
 			Variant v = tab.get(k);
-			if      (key == "dictionary")      { o.dictionary_path = guarded(iso, [&] { return find_dictionary(rt, v.to<String>()); }); o.input = Input::Dictionary; input_given = true; }
+			if      (key == "dictionary")      { o.dictionary_path = guarded(iso, [&] { return find_dictionary(rt, v.to<String>()); }); o.input = Input::Dictionary; input_given = true; dictionary_given = true; }
 			else if (key == "user_dictionary") o.user_dictionary_path = v.to<String>();
 			else if (key == "language")        { o.language = v.to<String>(); language_given = true; }
 			else if (key == "layer")           o.layer = v.to<String>();
@@ -253,6 +264,8 @@ void Phonetizer::initialize(Runtime &rt)
 		// A language with neither a dictionary nor an input mode: espeak-ng alone.
 		if (language_given && !input_given && !o.language.empty())
 			o.input = Input::Espeak;
+		if (!dictionary_given)
+			check_saved(iso, o);
 		return o;
 	};
 
@@ -286,16 +299,16 @@ void Phonetizer::initialize(Runtime &rt)
 			return t.empty() ? String() : phonetizer.convert(t);
 		});
 	};
-	rt.add_function("phonetize", [run_text](Isolate &iso, const String &text) -> String {
-		return run_text(iso, text, saved_options());
+	rt.add_function("phonetize", [run_text, defaults](Isolate &iso, const String &text) -> String {
+		return run_text(iso, text, defaults(iso));
 	});
 	rt.add_function("phonetize", [run_text, parse](Isolate &iso, const String &text, const Table &options) -> String {
 		if (options.contains(Variant::make(String("layer"))))
 			iso.raise(String("[Value error] phonetize: \"layer\" applies to an annotation, not to a text"), 0);
 		return run_text(iso, text, parse(iso, options));
 	});
-	rt.add_function("phonetize", [run](Isolate &iso, Annotation &annot, const Variant &layer) -> Table {
-		return run(iso, annot, layer, saved_options());
+	rt.add_function("phonetize", [run, defaults](Isolate &iso, Annotation &annot, const Variant &layer) -> Table {
+		return run(iso, annot, layer, defaults(iso));
 	});
 	rt.add_function("phonetize", [run, parse](Isolate &iso, Annotation &annot, const Variant &layer, const Table &options) -> Table {
 		return run(iso, annot, layer, parse(iso, options));

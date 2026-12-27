@@ -45,6 +45,10 @@ public:
 	// The file of the chosen dictionary, or an empty string.
 	QString path() const;
 
+	// The path to remember: the same or, if no dictionary is chosen because the previous one belongs to a disabled plugin,
+	// that of the latter, so that it is selected again once the plugin is enabled.
+	QString rememberedPath() const;
+
 	// espeak-ng language of the chosen dictionary, or an empty string if it is unknown.
 	QString language() const;
 
@@ -69,6 +73,8 @@ private:
 	void showDetails();
 
 	std::vector<InstalledDictionary> m_installed;
+	std::vector<InstalledDictionary> m_disabled;
+	const InstalledDictionary *m_unavailable = nullptr;   // in m_disabled: the one that fill() did not select
 	QComboBox *m_combo;   // item data: the path of the file
 	QLabel *m_hint;       // where the dictionary comes from, or where to find one
 };

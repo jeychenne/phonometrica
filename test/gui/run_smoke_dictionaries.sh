@@ -7,6 +7,7 @@
 # dictionaries have the same names as the real ones. In the dialog "Phonetize transcriptions", the Southern French
 # dictionary is downloaded, which selects it and its language, then an annotation is phonetized with it and saved. The
 # dialog is then opened again, to see that the dictionary is still selected and that "Align transcriptions" has it too.
+# The plugin is then disabled: its dictionaries are no longer offered, but the choice is kept until it is enabled again.
 # Finally, the plugin is uninstalled.
 
 set -eu
@@ -105,6 +106,34 @@ wait 1000
 shot dialog=$SHOTS/align.png
 exit
 EOT
+cat > "$WORK/steps-disabled.txt" <<EOT
+wait 1500
+action Manage plugins...
+wait 800
+toggle French lexicons
+click Close
+action Phonetize transcriptions...
+wait 1000
+type Layer to convert:=transcription
+choose dictionaryCombo=French (Southern)
+choose dictionaryCombo=southern.dict
+shot dialog=$SHOTS/disabled.png
+click espeak-ng (no dictionary)
+click Phonetize
+wait 2000
+exit
+EOT
+cat > "$WORK/steps-enabled.txt" <<EOT
+wait 1500
+action Manage plugins...
+wait 800
+toggle French lexicons
+click Close
+action Align transcriptions...
+wait 1000
+shot dialog=$SHOTS/enabled.png
+exit
+EOT
 cat > "$WORK/steps3.txt" <<EOT
 wait 1500
 action Manage plugins...
@@ -126,6 +155,9 @@ run_app() { # run_app <output file> <steps>
 }
 run_app "$WORK/out1.txt" "$WORK/steps1.txt"
 run_app "$WORK/out2.txt" "$WORK/steps2.txt"
+run_app "$WORK/out-disabled.txt" "$WORK/steps-disabled.txt"
+cp "$CONF/phonometrica/settings.phon" "$WORK/settings-disabled.phon"
+run_app "$WORK/out-enabled.txt" "$WORK/steps-enabled.txt"
 mkdir -p "$CONF/phonometrica/Plugins/mine"
 echo '{ "name": "My tools", "version": "0.1" }' > "$CONF/phonometrica/Plugins/mine/description.phon"
 run_app "$WORK/out3.txt" "$WORK/steps3.txt"
@@ -150,18 +182,29 @@ else
     echo "SKIP so is its language (this build has no espeak-ng)"
 fi
 check "the transcription is phonetized with it" "$WORK/data/sample.TextGrid" "ʁɔzə"
+undone=$(grep -h '^\[steps\]' "$WORK/out-disabled.txt" | uniq | tr '\n' ';' || true)
+if [ "$undone" = "[steps] not done: choose dictionaryCombo=French (Southern);[steps] not done: choose dictionaryCombo=southern.dict;" ]; then
+    echo "PASS the dictionaries of a disabled plugin are not offered"
+else
+    echo "FAIL the dictionaries of a disabled plugin are not offered ($undone)"
+    fails=$((fails + 1))
+fi
+if grep -q '"espeak_missing"' "$SETTINGS"; then
+    check "the dialog was used while the plugin was disabled" "$WORK/settings-disabled.phon" '"input":"espeak"'
+fi
+check "the choice is kept while the plugin is disabled" "$WORK/settings-disabled.phon" "french-lexicons/Dictionaries/b/southern.dict"
 if [ ! -d "$CONF/phonometrica/Plugins/french-lexicons" ] && [ -d "$CONF/phonometrica/Plugins/mine" ]; then
     echo "PASS the selected plugin, and no other, is uninstalled"
 else
     echo "FAIL the selected plugin, and no other, is uninstalled"
     fails=$((fails + 1))
 fi
-if grep -h '^\[steps\]' "$WORK/out1.txt" "$WORK/out2.txt" "$WORK/out3.txt"; then
+if grep -h '^\[steps\]' "$WORK/out1.txt" "$WORK/out2.txt" "$WORK/out-enabled.txt" "$WORK/out3.txt"; then
     echo "FAIL every step finds its target"
     fails=$((fails + 1))
 fi
 if [ "$fails" -ne 0 ]; then
-    cat "$WORK/out1.txt" "$WORK/out2.txt" "$SETTINGS"
+    cat "$WORK/out1.txt" "$WORK/out2.txt" "$WORK/out-disabled.txt" "$WORK/out-enabled.txt" "$SETTINGS"
     exit 1
 fi
 echo "smoke_dictionaries: OK"

@@ -63,7 +63,7 @@ Other sources
 Updates and removal
 ~~~~~~~~~~~~~~~~~~~
 
-Dictionaries and tagging models are :ref:`updated, disabled and uninstalled <page-plugins>` like the other plugins. The files of the models are in the :ref:`folder Models <alignment-model>`: they remain there when you uninstall a plugin, and you can delete them if you need the space.
+Dictionaries and tagging models are :ref:`updated, disabled and uninstalled <page-plugins>` like the other plugins. The dictionaries and the models of a disabled plugin are not in the lists of the windows of the menu **Speech**. If you had chosen one of them, it is selected again when you enable the plugin, unless you chose another one in the meantime. A :ref:`script <speech-tools-scripting>` that does not name a dictionary or a model uses the last one that you chose: if its plugin is disabled, the script stops with an error. The files of the models are in the :ref:`folder Models <alignment-model>`: they remain there when you uninstall a plugin, and you can delete them if you need the space.
 
 Computers without an Internet connection
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

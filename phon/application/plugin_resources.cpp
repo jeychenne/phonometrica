@@ -19,6 +19,7 @@
  *                                                                                                                     *
  **********************************************************************************************************************/
 
+#include <algorithm>
 #include <filesystem>
 #include <phon/application/bindings.hpp>
 #include <phon/application/plugin_resources.hpp>
@@ -43,10 +44,12 @@ static std::vector<PluginManager::Candidate> usable_plugins(Runtime &rt, std::ve
 	return plugins;
 }
 
-std::vector<InstalledDictionary> installed_dictionaries(Runtime &rt)
+// P is a plugin that can be used, or one that is disabled.
+template<class P>
+static std::vector<InstalledDictionary> dictionaries_of(const std::vector<P> &plugins)
 {
 	std::vector<InstalledDictionary> result;
-	for (auto &plugin : usable_plugins(rt))
+	for (auto &plugin : plugins)
 	{
 		auto &m = plugin.manifest;
 		for (auto &d : m.dictionaries)
@@ -59,10 +62,11 @@ std::vector<InstalledDictionary> installed_dictionaries(Runtime &rt)
 	return result;
 }
 
-std::vector<InstalledModel> installed_tagging_models(Runtime &rt)
+template<class P>
+static std::vector<InstalledModel> tagging_models_of(const std::vector<P> &plugins)
 {
 	std::vector<InstalledModel> result;
-	for (auto &plugin : usable_plugins(rt))
+	for (auto &plugin : plugins)
 	{
 		auto &m = plugin.manifest;
 		for (auto &model : m.models)
@@ -75,6 +79,33 @@ std::vector<InstalledModel> installed_tagging_models(Runtime &rt)
 		}
 	}
 	return result;
+}
+
+std::vector<InstalledDictionary> installed_dictionaries(Runtime &rt)
+{
+	return dictionaries_of(usable_plugins(rt));
+}
+
+std::vector<InstalledModel> installed_tagging_models(Runtime &rt)
+{
+	return tagging_models_of(usable_plugins(rt));
+}
+
+static std::vector<PluginManager::Disabled> disabled_plugins(Runtime &rt)
+{
+	std::vector<PluginManager::Disabled> result;
+	usable_plugins(rt, &result);
+	return result;
+}
+
+std::vector<InstalledDictionary> disabled_dictionaries(Runtime &rt)
+{
+	return dictionaries_of(disabled_plugins(rt));
+}
+
+std::vector<InstalledModel> disabled_tagging_models(Runtime &rt)
+{
+	return tagging_models_of(disabled_plugins(rt));
 }
 
 bool is_downloaded(const InstalledModel &model)
@@ -106,9 +137,7 @@ static const T *find_resource(Runtime &rt, const std::vector<T> &resources, std:
 	if (found || filesystem::is_file(name_or_path))
 		return found;
 
-	std::vector<PluginManager::Disabled> disabled;
-	usable_plugins(rt, &disabled);
-	for (auto &plugin : disabled)
+	for (auto &plugin : disabled_plugins(rt))
 	{
 		for (auto &r : plugin.manifest.*list)
 		{
@@ -156,6 +185,45 @@ String find_tagging_model(Runtime &rt, const String &name_or_path)
 		            "transcriptions, and click Download", m->info.id);
 	}
 	return m->path;
+}
+
+// The file may not exist, and the settings may write its path in another way.
+static bool is_same_path(const String &a, const String &b)
+{
+	auto canonical = [](const String &s) {
+		auto *text = reinterpret_cast<const char8_t *>(s.data());
+		std::filesystem::path path(text, text + s.size());
+		std::error_code ec;
+		auto result = std::filesystem::weakly_canonical(path, ec);
+		return ec ? path.lexically_normal() : result;
+	};
+	return canonical(a) == canonical(b);
+}
+
+template<class T>
+static void check_not_disabled(const std::vector<T> &installed, const std::vector<T> &disabled, const String &path,
+                               const char *what, const char *option)
+{
+	if (path.empty())
+		return;
+	auto has_path = [&](const T &r) { return is_same_path(r.path, path); };
+	auto it = std::find_if(disabled.begin(), disabled.end(), has_path);
+	// The files of the models are all in the same folder: an enabled plugin may have the same one.
+	if (it == disabled.end() || std::any_of(installed.begin(), installed.end(), has_path))
+		return;
+	throw error("The % \"%\", which was selected last, belongs to the plugin \"%\", which is disabled: enable it in "
+	            "Tools > Plugins > Manage plugins, or choose another one with the option \"%\"",
+	            what, it->info.name, it->plugin, option);
+}
+
+void check_saved_dictionary(Runtime &rt, const String &path)
+{
+	check_not_disabled(installed_dictionaries(rt), disabled_dictionaries(rt), path, "dictionary", "dictionary");
+}
+
+void check_saved_tagging_model(Runtime &rt, const String &path)
+{
+	check_not_disabled(installed_tagging_models(rt), disabled_tagging_models(rt), path, "tagging model", "model");
 }
 
 static void set(Table &table, const char *key, const String &value)

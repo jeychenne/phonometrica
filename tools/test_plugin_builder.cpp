@@ -276,6 +276,9 @@ int main(int, char **argv)
 			auto *plugin = manager.load(S(p));
 			check(str(plugin->command_id(plugin->actions()[3])) == "plugin.my-tools.add_metadata", "the permanent id of a command");
 			check(str(plugin->protocol_command_id(0)) == "plugin.my-tools.protocol.schwa_codes", "the permanent id of a protocol");
+			write(p / "Protocols/.hidden", "");
+			check(Plugin::protocol_files(S(p)).size() == 1 && plugin->protocols().size() == 1, "protocols are counted without loading the plugin");
+			fs::remove(p / "Protocols/.hidden");
 		}
 		describe(R"({ "name": "A", "target": "x.phon", "where": "speach", "when": ["sound", "moon"] })");
 		auto found = builder.check(S(p));
@@ -336,6 +339,10 @@ int main(int, char **argv)
 		check(contains(error_of([&] { find_dictionary(rt, "lex-one"); }), "both have a dictionary"), "the same name in two plugins is ambiguous");
 		write(at.parent_path() / "other/ignore.txt", "");
 		check(error_of([&] { find_dictionary(rt, "lex-one"); }).empty(), "a disabled plugin does not count");
+		check(installed_dictionaries(rt).size() == 2, "its dictionaries are not offered");
+		auto off = disabled_dictionaries(rt);
+		check(off.size() == 1 && str(off[0].plugin) == "Other" && fs::path(str(off[0].path)) == at.parent_path() / "other/Dictionaries/x.dict",
+		      "they are known as those of a disabled plugin");
 
 #endif
 
@@ -457,8 +464,11 @@ int main(int, char **argv)
 
 		// The dictionary of a disabled plugin
 		auto p = fs::path(str(Settings::plugin_directory())) / "pbd-dictionary";
-		write(p / "description.phon", R"({ "name": "Lexicon", "dictionaries": [ { "id": "pbd-french", "file": "f.dict", "license": "CC0" } ] })");
+		write(p / "description.phon", R"({ "name": "Lexicon", "dictionaries": [ { "id": "pbd-french", "file": "f.dict", "license": "CC0" } ],
+			"models": [ { "id": "pbd-tagger", "type": "tagging", "url": "https://example.org/pbd.gguf", "size": 1, "sha256": ")" + std::string(64, 'a') + R"(" } ] })");
 		write(p / "Dictionaries/f.dict", "a a\n");
+		auto model = installed_tagging_models(rt).at(0).path;
+		check(error_of([&] { check_saved_tagging_model(rt, model); }).empty(), "the model of an enabled plugin");
 		check(contains(str(find_dictionary(rt, "pbd-french")), "f.dict"), "the dictionary of an enabled plugin");
 		{
 			PluginManager manager(rt, {});
@@ -466,6 +476,26 @@ int main(int, char **argv)
 			manager.disable(S(p));
 		}
 		check(contains(error_of([&] { find_dictionary(rt, "pbd-french"); }), "belongs to the plugin \"Lexicon\", which is disabled"), "the message names the disabled plugin");
+
+		// It was selected in a dialog before: scripts that name no dictionary do not use it either.
+		auto dictionary = S(p / "Dictionaries/../Dictionaries/f.dict");
+		Settings::set_value(String("align"), String("dictionary"), dictionary);
+		const std::string refused = "\"pbd-french\", which was selected last, belongs to the plugin \"Lexicon\"";
+		check(contains(error_of([&] { rt.do_string("phonetize(\"a\")"); }), refused), "a script does not use the saved dictionary of a disabled plugin");
+		check(contains(error_of([&] { rt.do_string("phonetize(\"a\", { \"layer\": \"x\" })"); }), "applies to an annotation"), "other errors come first");
+		check(contains(error_of([&] { rt.do_string("phonetize(\"a\", { \"input\": \"dictionary\" })"); }), refused), "nor with other options");
+		check(str(rt.do_string(String(("phonetize(\"a\", { \"dictionary\": \"" + (p / "Dictionaries/f.dict").string() + "\" })").c_str())).to<String>()) == "a",
+		      "a script may still give the path of the file");
+		check(contains(error_of([&] { check_saved_tagging_model(rt, model); }), "\"pbd-tagger\", which was selected last, belongs to the plugin \"Lexicon\""),
+		      "nor its tagging model");
+		check(error_of([&] { check_saved_tagging_model(rt, "/some/where/pbd.gguf"); }).empty(), "another file is accepted");
+		{
+			PluginManager manager(rt, {});
+			manager.enable(S(p));
+			check(str(rt.do_string("phonetize(\"a\")").to<String>()) == "a", "the dictionary is used again when the plugin is enabled");
+			manager.disable(S(p));
+		}
+		Settings::set_value(String("align"), String("dictionary"), String());
 
 		// A disabled plugin is replaced by an installation, even in a folder that does not have its name.
 		{

@@ -118,6 +118,11 @@ QString DictionaryField::path() const
 	return m_combo->currentData().toString();
 }
 
+QString DictionaryField::rememberedPath() const
+{
+	return path().isEmpty() && m_unavailable ? qstr(m_unavailable->path) : path();
+}
+
 QString DictionaryField::language() const
 {
 	auto *d = current();
@@ -137,8 +142,12 @@ void DictionaryField::fill(const QString &path)
 	QSignalBlocker blocker(m_combo);
 	m_combo->clear();
 	m_installed.clear();
+	m_disabled.clear();
 	if (auto *window = MainWindow::instance(); window && window->pluginUpdater())
+	{
 		m_installed = installed_dictionaries(window->pluginUpdater()->session());
+		m_disabled = disabled_dictionaries(window->pluginUpdater()->session());
+	}
 
 	for (auto &d : m_installed)
 	{
@@ -154,11 +163,17 @@ void DictionaryField::fill(const QString &path)
 		m_combo->setItemData(m_combo->count() - 1, native, Qt::ToolTipRole);
 		return m_combo->count() - 1;
 	};
+	auto find_disabled = [this](const QString &file) -> const InstalledDictionary * {
+		for (auto &d : m_disabled)
+			if (normalized(qstr(d.path)) == normalized(file)) return &d;
+		return nullptr;
+	};
 	for (auto &file : DialogSettings().value(RECENT_KEY).toStringList())
-		if (QFileInfo(file).isFile()) add_file(file);
+		if (QFileInfo(file).isFile() && !find_disabled(file)) add_file(file);
 
 	// A file that no longer exists is kept, so that the dialog can say so rather than silently use another one.
-	m_combo->setCurrentIndex(path.isEmpty() ? -1 : add_file(path));
+	m_unavailable = find_disabled(path);
+	m_combo->setCurrentIndex(path.isEmpty() || m_unavailable ? -1 : add_file(path));
 	updateHint();
 }
 
@@ -168,6 +183,10 @@ void DictionaryField::updateHint()
 	if (auto *d = current())
 	{
 		m_hint->setText(plugin_resource_hint(d->info, d->plugin, d->plugin_version));
+	}
+	else if (file.isEmpty() && m_unavailable)
+	{
+		m_hint->setText(disabled_resource_hint(m_unavailable->info, m_unavailable->plugin));
 	}
 	else if (!file.isEmpty() && !QFileInfo(file).isFile())
 	{
@@ -221,7 +240,7 @@ void DictionaryField::download()
 		return;
 
 	// List the dictionaries again. Keep the current one if it belongs to this plugin, otherwise choose the first one.
-	fill(path());
+	fill(rememberedPath());
 	const InstalledDictionary *first = nullptr;
 	for (auto &r : plugin->resources)
 	{

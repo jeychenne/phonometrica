@@ -170,6 +170,9 @@ public:
 
 	String get_protocol_directory() const;
 
+	// The files of the coding protocols of the plugin in folder `path`, sorted by name.
+	static std::vector<String> protocol_files(const String &path);
+
 	String get_protocol(const String &name) const;
 
 private:

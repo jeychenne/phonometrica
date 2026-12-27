@@ -40,8 +40,8 @@ QColor iconColor(QIcon::Mode mode, QIcon::State state)
 			c.setAlphaF(0.6f);
 			return c;
 		}
+		// Selected rows are drawn on Raised2 or AccentSoft, not on the accent itself.
 		case QIcon::Selected:
-			return Theme::color(ThemeRole::OnAccent);
 		case QIcon::Active:
 			return Theme::color(ThemeRole::Text);
 		default:

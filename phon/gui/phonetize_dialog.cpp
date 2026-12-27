@@ -259,9 +259,10 @@ void PhonetizeDialog::saveSettings() const
 	s.setValue("phonetize/input", m_espeak_radio->isChecked() ? "espeak" : "dictionary");
 	s.setValue("phonetize/layer", m_output_edit->text().trimmed());
 	// The alignment shares the dictionary: the phone map of the previous one must not be used with this one.
-	if (s.value("align/dictionary").toString() != m_dict_field->path())
-		s.setValue("align/phone_map", qstr(ForcedAligner::default_phone_map(pstr(m_dict_field->path()))));
-	s.setValue("align/dictionary", m_dict_field->path());
+	const auto dictionary = m_dict_field->rememberedPath();
+	if (s.value("align/dictionary").toString() != dictionary)
+		s.setValue("align/phone_map", qstr(ForcedAligner::default_phone_map(pstr(dictionary))));
+	s.setValue("align/dictionary", dictionary);
 	m_dict_field->saveSettings();
 	s.setValue("align/user_dictionary", m_user_dict_edit->text().trimmed());
 	if (ForcedAligner::espeak_available())
