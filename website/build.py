@@ -40,7 +40,7 @@ GITHUB = 'https://github.com/jeychenne/phonometrica'
 # Page: (entry of the menu, description for search engines)
 PAGES = {
     'index.html': ('home', 'Phonometrica is a free application for Windows, macOS and Linux to manage, annotate, query and '
-                           'analyze speech corpora.'),
+                           'analyze speech corpora. Recordings are processed on your own computer and never uploaded.'),
     'features.html': ('features', 'Corpus management, annotation, speech tools, acoustic queries, statistics and scripting in Phonometrica.'),
     'download.html': ('download', 'Download Phonometrica for Windows, macOS and Linux.'),
     'cite.html': ('cite', 'How to cite Phonometrica in your publications.'),
@@ -48,11 +48,23 @@ PAGES = {
 }
 
 
+# Icons that the application does not have: their shapes, in a square of 24.
+SITE_ICONS = {
+    'download': '<path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/>',
+    'laptop': '<rect x="4" y="4" width="16" height="12" rx="2"/><path d="M2 20h20"/>',
+    'processor': '<rect x="5" y="5" width="14" height="14" rx="2"/><rect x="9.5" y="9.5" width="5" height="5"/>'
+                 '<path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/>',
+    'no-account': '<circle cx="10" cy="8" r="4"/><path d="M3 21v-1a6 6 0 0 1 6-6h2a6 6 0 0 1 3 .8M16 16l5 5M21 16l-5 5"/>',
+    'offline': '<path d="M2 2l20 20M12 20h.01M8.5 16.4a5 5 0 0 1 7 0M5 12.9a10 10 0 0 1 5.2-2.7M19 12.9a10 10 0 0 0-2-1.5M2 8.8a15 15 0 0 1 '
+               '4.2-2.6M22 8.8a15 15 0 0 0-11.3-3.8"/>',
+}
+
+
 def icon(name):
     """An icon of the application (icons/) or one that it does not have, inline so that it takes the color of the text."""
-    if name == 'download':
+    if name in SITE_ICONS:
         svg = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" ' \
-              'stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>'
+              f'stroke-linejoin="round">{SITE_ICONS[name]}</svg>'
     else:
         svg = (ICONS / f'{name}.svg').read_text(encoding='utf-8')
         svg = re.sub(r'<\?xml.*?\?>|<!--.*?-->', '', svg, flags=re.S).strip()

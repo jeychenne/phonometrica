@@ -32,6 +32,7 @@
     <h1>Corpus-based phonetics and phonology</h1>
     <p class="lead">Phonometrica brings corpus management, annotation, acoustic analysis and statistics together in one
       application, where your data and analyses remain linked to the recordings.</p>
+    <p class="local-note">{{ icon('laptop') }}<span><strong>Everything runs on your computer.</strong> Your recordings are never uploaded.</span></p>
     <div class="actions">
       <a class="btn" href="download.html">{{ icon('download') }}Download {{ release.version }}</a>
       <a class="btn secondary" href="docs/index.html">Documentation</a>
@@ -57,7 +58,7 @@
   <div class="feature-grid">
     {% for name, heading, text, link in [
       ('folder', 'Manage a corpus', 'Keep recordings, annotations, metadata and research notes together in a project.', 'intro/projects'),
-      ('mic', 'Transcribe and align', 'Transcribe recordings and align words and phones, on your own computer.', 'speech/index'),
+      ('mic', 'Transcribe and align', 'Transcribe recordings and align words and phones with the signal.', 'speech/index'),
       ('waveform', 'Annotate speech', 'Edit time-aligned annotations, work with Praat TextGrids, and import labels from ELAN.', 'annotation'),
       ('search', 'Search and measure', 'Find linguistic patterns and extract acoustic measurements across a corpus.', 'query'),
       ('statistics', 'Analyze the results', 'Explore your data and fit regressions, mixed models and GAMs.', 'statistics/index'),
@@ -65,6 +66,23 @@
     ] %}
     <article class="feature">{{ icon(name) }}<div><h3><a href="docs/{{ link }}.html">{{ heading }}</a></h3><p>{{ text }}</p></div></article>
     {% endfor %}
+  </div>
+</section>
+
+<section class="section" id="local-processing">
+  <div class="local-band">
+    <h2>Your data stay on your computer</h2>
+    <p class="local-intro">A voice can identify a speaker, and many corpora are subject to ethical or legal restrictions. Phonometrica
+      processes recordings on your own computer, even for tasks that often rely on online services, such as transcription.</p>
+    <div class="feature-grid">
+      {% for name, heading, text in [
+        ('processor', 'Local speech models', 'Transcription, separation of speakers, alignment and tagging run on your processor. No graphics card is needed.'),
+        ('no-account', 'No account, no tracking', 'You do not need to register, and Phonometrica does not collect any usage data.'),
+        ('offline', 'Offline work', 'An Internet connection is only necessary to download models, dictionaries and plugins, and to check for updates, which is optional.'),
+      ] %}
+      <article class="feature">{{ icon(name) }}<div><h3>{{ heading }}</h3><p>{{ text }}</p></div></article>
+      {% endfor %}
+    </div>
   </div>
 </section>
 
