@@ -15,9 +15,9 @@
  *                                                                                                                     *
  * Created: 09/12/2026                                                                                                 *
  *                                                                                                                     *
- * Purpose: the Process sound dialog (convert the format, mix to mono or keep one channel, filter, resample, change   *
- * the amplitude of one or several sounds into new files), and processSounds(), which shows it, runs the work with a   *
- * progress dialog and adds the new files to the project. Every entry point (Speech menu, project tree, sound view)    *
+ * Purpose: the Process sound dialog (convert the format, mix to mono or keep one channel, remove the DC offset and the *
+ * hum, filter, resample, change the amplitude of one or several sounds into new files), and processSounds(), which    *
+ * shows it, runs the work with a progress dialog and adds the new files to the project. Every entry point (Speech menu, project tree, sound view)    *
  * goes through it; each one opens the dialog with its own section ticked. runInBackground() runs such work for other  *
  * dialogs too (anonymization).                                                                                        *
  *                                                                                                                     *
@@ -60,6 +60,7 @@ public:
 		Convert,    // change the file format only
 		Resample,
 		Mono,
+		Restore,    // remove the DC offset and the hum
 		Filter,
 		Amplitude
 	};
@@ -80,6 +81,7 @@ private:
 
 	void buildSoundSection(QWidget *parent, class QVBoxLayout *layout);
 	void buildChannelSection(class QVBoxLayout *layout);
+	void buildRestorationSection(class QVBoxLayout *layout);
 	void buildFilterSection(class QVBoxLayout *layout);
 	void buildRateSection(class QVBoxLayout *layout);
 	void buildGainSection(class QVBoxLayout *layout);
@@ -114,6 +116,12 @@ private:
 	QRadioButton *m_average_radio = nullptr;
 	QRadioButton *m_select_radio = nullptr;
 	QSpinBox *m_channel_spin = nullptr;
+
+	QCheckBox *m_offset_check = nullptr;
+	QCheckBox *m_hum_check = nullptr;
+	QComboBox *m_hum_combo = nullptr;
+	QDoubleSpinBox *m_hum_max_spin = nullptr;
+	QLabel *m_hum_info = nullptr;
 
 	QGroupBox *m_filter_group = nullptr;
 	QComboBox *m_filter_type = nullptr;
@@ -151,9 +159,8 @@ private:
 };
 
 
-// Fill `menu` with the processing commands (Resample, Convert to mono, Filter, Change amplitude, Convert format), which
-// open the dialog
-// on the sounds `sounds()` returns when triggered (an empty list lets the user choose one). `mono_reason`, when not
+// Fill `menu` with the processing commands (Resample, Convert to mono, Remove DC offset and hum, Filter, Change
+// amplitude, Convert format), which open the dialog on the sounds `sounds()` returns when triggered (an empty list lets the user choose one). `mono_reason`, when not
 // empty, disables Convert to mono and says why. Used by the Speech menu, the "…" menu of sound views and the context
 // menu of the project tree, so that the three offer the same commands.
 void fillProcessMenu(QMenu *menu, QWidget *parent, std::function<std::vector<Handle<Sound>>()> sounds,

@@ -25,6 +25,7 @@
 #define PHONOMETRICA_ANNOTATION_OPS_HPP
 
 #include <functional>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <vector>
@@ -254,7 +255,8 @@ double intensity_db(double mean_square);
 
 
 // What process_sound() does to a sound, in this order: mix or pick the
-// channels, filter, change the sample rate, change the level.
+// channels, remove the DC offset, remove the hum, filter, change the sample
+// rate, change the level.
 struct SoundProcessing
 {
 	enum class Channels
@@ -268,6 +270,12 @@ struct SoundProcessing
 
 	// Channel kept by Channels::Select, from 1.
 	int channel = 1;
+
+	// Subtract from each channel its mean over the whole sound. This takes another pass over the data.
+	bool remove_dc_offset = false;
+
+	// Remove the hum of the electric network and its harmonics. Runs at the same rate as the filters.
+	std::optional<speech::HumSpec> hum;
 
 	// Filters applied one after the other. They run at the lower of the two
 	// sample rates (before resampling up, after resampling down), so their

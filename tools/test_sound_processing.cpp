@@ -161,6 +161,52 @@ static void test_design()
 	      "an attenuation below 20 dB is an error");
 }
 
+static void test_hum_filter()
+{
+	std::printf("── hum filter ──\n");
+	for (double rate : { 16000.0, 44100.0 })
+	{
+		for (double f0 : { 50.0, 60.0 })
+		{
+			HumSpec hum { f0, 1000 };
+			const int count = hum_notch_count(hum, rate);
+			auto what = [&](const std::string &s) {
+				return std::to_string(int(f0)) + " Hz at " + std::to_string(int(rate)) + " Hz: " + s;
+			};
+			check(count == int(1000 / f0), what("harmonics up to 1000 Hz included"));
+			auto h = design_hum_filter(hum, rate);
+			check(h.size() % 2 == 1 && std::equal(h.begin(), h.end(), h.rbegin()), what("odd length, symmetric"));
+			double notch = -200, edge = 0, lo = 0, hi = -200;
+			for (int k = 1; k <= count; k++)
+			{
+				notch = std::max(notch, range_db(h, rate, k * f0 - 1, k * f0 + 1).second);
+				edge = std::max(edge, std::abs(response(h, rate, k * f0 + 3) + 6.02));
+				auto between = range_db(h, rate, k * f0 + 5, (k + 1) * f0 - 5);
+				lo = std::min(lo, between.first);
+				hi = std::max(hi, between.second);
+			}
+			auto rest = range_db(h, rate, count * f0 + 5, rate / 2);
+			auto low = range_db(h, rate, 0, f0 - 5);
+			check(notch < -59, what("60 dB down within 1 Hz of each harmonic (" + std::to_string(notch) + ")"));
+			check(edge < 0.1, what("-6 dB at 3 Hz from each harmonic"));
+			check(std::min({ lo, rest.first, low.first }) > -0.02 && std::max({ hi, rest.second, low.second }) < 0.02,
+			      what("flat everywhere else"));
+		}
+	}
+
+	check(hum_notch_count({ 60, 5000 }, 8000) == 66, "no notch too close to the Nyquist frequency");
+	check(hum_notch_count({ 50, 50 }, 8000) == 1, "the fundamental alone");
+	check(throws([&] { design_hum_filter({ 5, 1000 }, 16000); }), "a hum at 5 Hz is an error");
+	check(throws([&] { design_hum_filter({ 9000, 10000 }, 16000); }), "a hum above the Nyquist frequency is an error");
+	check(throws([&] { design_hum_filter({ 60, 50 }, 16000); }), "a highest harmonic below the hum is an error");
+	check(throws([&] { design_hum_filter({ std::nan(""), 1000 }, 16000); }), "nan is an error");
+
+	FilterSpec lp { FilterType::LowPass, 3000 };
+	auto h = convolve_kernels(design_filter(lp, 16000), design_hum_filter({ 50, 1000 }, 16000));
+	check(response(h, 16000, 100) < -59 && response(h, 16000, 4000) < -79 && std::abs(response(h, 16000, 1525)) < 0.02,
+	      "hum filter + low-pass in one kernel");
+}
+
 static void test_convolver()
 {
 	std::printf("── convolver ──\n");
@@ -397,6 +443,123 @@ static void test_clipping(const fs::path &dir)
 	      "32-bit float output keeps the overshoot, nothing clipped");
 }
 
+static void test_restoration(const fs::path &dir)
+{
+	std::printf("── DC offset and hum ──\n");
+	const double quantum = 2.0 / 32768;
+	const int rate = 44100;
+	const size_t n = 6 * rate;
+	auto out = [&](const char *name) { return String((dir / name).string().c_str()); };
+	auto wav = Sound::Format::WAV;
+
+	// Two channels with different offsets. The left one also has a hum at 50 Hz, whose frequency is slightly off, with
+	// harmonics; 440 and 3010 Hz stand for the voice.
+	auto voice = [&](size_t i, int c) { return 0.2 * std::sin(2 * M_PI * (c == 0 ? 440 : 3010) * double(i) / rate); };
+	auto path = dir / "hum.wav";
+	{
+		SndfileHandle file(path.string().c_str(), SFM_WRITE, SF_FORMAT_WAV | SF_FORMAT_PCM_16, 2, rate);
+		std::vector<double> frames(2 * n);
+		for (size_t i = 0; i < n; i++)
+		{
+			double hum = 0;
+			for (int k = 1; k <= 10; k++) hum += 0.05 / k * std::sin(2 * M_PI * 50.05 * k * double(i) / rate + k);
+			frames[2 * i] = voice(i, 0) + 0.1 + hum;
+			frames[2 * i + 1] = voice(i, 1) - 0.05;
+		}
+		file.writef(frames.data(), sf_count_t(n));
+	}
+	auto src = Handle<Sound>::make(nullptr, String(path.string().c_str()));
+	auto left = read_channel(src->path(), 1), right = read_channel(src->path(), 2);
+	auto mean = [](const std::vector<double> &x) {
+		double sum = 0;
+		for (double v : x) sum += v;
+		return sum / double(x.size());
+	};
+
+	SoundProcessing p;
+	p.remove_dc_offset = true;
+	check(p.changes_signal(rate) && processing_suffix(p, rate) == "nodc", "suffix: nodc");
+	double last = 0;
+	bool monotonic = true;
+	p.progress = [&](double f) { monotonic &= (f >= last && f <= 1); last = f; return true; };
+	auto centered = process_sound(*src, out("nodc.wav"), wav, p);
+	auto x = read_channel(centered->path(), 1), y = read_channel(centered->path(), 2);
+	const double m1 = mean(left), m2 = mean(right);
+	double err = 0;
+	for (size_t i = 0; i < x.size(); i++)
+		err = std::max({ err, std::abs(x[i] - (left[i] - m1)), std::abs(y[i] - (right[i] - m2)) });
+	check(x.size() == n && err <= quantum, "each channel loses its own mean, and nothing else");
+	check(monotonic && last == 1, "the progress goes from 0 to 1");
+	p.progress = nullptr;
+	// Rounding to 16 bits can move the mean of a periodic signal by up to half a step.
+	check_near(mean(x), 0, 0.5 / 32768, "the left channel is centered on zero, to within the rounding to 16 bits");
+	check_near(mean(y), 0, 0.5 / 32768, "the right channel is centered on zero, to within the rounding to 16 bits");
+	{
+		// Without this rounding, nothing is left.
+		auto float_path = dir / "offset_float.wav";
+		{
+			SndfileHandle file(float_path.string().c_str(), SFM_WRITE, SF_FORMAT_WAV | SF_FORMAT_FLOAT, 1, rate);
+			file.writef(left.data(), sf_count_t(left.size()));
+		}
+		auto exact = process_sound(*Handle<Sound>::make(nullptr, String(float_path.string().c_str())), out("nodc_float.wav"), wav, p);
+		check_near(mean(read_channel(exact->path(), 1)), 0, 1e-8, "in floating point, the mean is zero");
+	}
+
+	// With a peak, measured after the offset is removed.
+	p.channels = SoundProcessing::Channels::Select;
+	p.channel = 2;
+	p.gain = { GainSpec::Mode::Peak, 0.5 };
+	last = 0;
+	monotonic = true;
+	p.progress = [&](double f) { monotonic &= (f >= last && f <= 1); last = f; return true; };
+	auto scaled = process_sound(*src, out("nodc_peak.wav"), wav, p);
+	x = read_channel(scaled->path(), 1);
+	double peak_pos = *std::max_element(x.begin(), x.end()), peak_neg = -*std::min_element(x.begin(), x.end());
+	check_near(peak_pos, 0.5, 1e-3, "offset, then peak at 0.5: maximum");
+	check_near(peak_neg, 0.5, 1e-3, "offset, then peak at 0.5: minimum");
+	check(monotonic && last == 1, "three passes: the progress never goes back");
+
+	int calls = 0;
+	p.progress = [&](double) { return ++calls < 2; };
+	bool cancelled = false;
+	try { process_sound(*src, out("cancel_dc.wav"), wav, p); }
+	catch (ProcessingCancelled &) { cancelled = true; }
+	check(cancelled && !fs::exists(dir / "cancel_dc.wav"), "cancelling while the offset is measured removes the file");
+
+	// Hum, at the original rate and with resampling in both directions.
+	for (int new_rate : { 0, 16000, 48000 })
+	{
+		p = {};
+		p.remove_dc_offset = true;
+		p.hum = HumSpec { 50, 1000 };
+		p.sample_rate = new_rate;
+		const int r = new_rate ? new_rate : rate;
+		auto clean = process_sound(*src, out("nohum.wav"), wav, p);
+		x = read_channel(clean->path(), 1);
+		y = read_channel(clean->path(), 2);
+		auto label = " (" + std::to_string(r) + " Hz)";
+		check_near(sine_error(x, r, 440, 0.2), 0, 1e-3, "the hum is removed, the voice kept in phase" + label);
+		check_near(sine_error(y, r, 3010, 0.2), 0, 1e-3, "the other channel is not modified" + label);
+		if (new_rate == 0)
+		{
+			check(processing_suffix(p, rate) == "nodc_nohum50", "suffix: nodc_nohum50");
+			// The filter lacks context at both ends of the file.
+			for (double t : { 0.0, 0.1, 0.2, 0.3, 0.4, 0.5 })
+			{
+				double e = 0;
+				for (size_t i = size_t(t * rate); i < size_t((t + 0.1) * rate); i++) e = std::max(e, std::abs(x[i] - voice(i, 0)));
+				std::printf("   largest error from %.1f to %.1f s: %.5f\n", t, t + 0.1, e);
+			}
+		}
+	}
+
+	p = {};
+	p.hum = HumSpec { 9000, 10000 };
+	p.sample_rate = 16000;
+	check(throws([&] { process_sound(*src, out("bad_hum.wav"), wav, p); }) && !fs::exists(dir / "bad_hum.wav"),
+	      "a hum above the new Nyquist frequency is an error, no file left");
+}
+
 static void test_gain(const fs::path &dir, Handle<Sound> stereo)
 {
 	std::printf("── gain ──\n");
@@ -631,6 +794,7 @@ int main(int argc, char **argv)
 	try
 	{
 		test_design();
+		test_hum_filter();
 		test_convolver();
 
 		// Documents are classes of the scripting engine: they need it to be created.
@@ -658,6 +822,7 @@ int main(int argc, char **argv)
 
 		test_process(dir, stereo);
 		test_clipping(dir);
+		test_restoration(dir);
 		test_gain(dir, stereo);
 		test_anonymize(dir, stereo);
 

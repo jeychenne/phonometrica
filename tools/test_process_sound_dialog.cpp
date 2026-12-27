@@ -37,6 +37,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QCheckBox>
 #include <QTimer>
 #include <QElapsedTimer>
 #include <sndfile.hh>
@@ -197,6 +198,30 @@ int main(int argc, char **argv)
 		child<QLineEdit>(dlg, "path")->setText(QString::fromStdString((dir / "mine.wav").string()));
 		child<QDoubleSpinBox>(dlg, "f2")->setValue(4000);
 		check(child<QLineEdit>(dlg, "path")->text().endsWith(QStringLiteral("mine.wav")), "a path typed by the user is kept");
+	}
+
+	{
+		ProcessSoundDialog dlg(nullptr, { stereo }, Op::Restore);
+		dlg.show();
+		auto *offset = child<QCheckBox>(dlg, "dcOffset");
+		auto *hum = child<QCheckBox>(dlg, "hum");
+		check(offset->isChecked() && hum->isChecked() && !child<QGroupBox>(dlg, "filter")->isChecked(),
+		      "Remove DC offset and hum ticks both, and nothing else");
+		auto *frequency = child<QComboBox>(dlg, "humFrequency");
+		frequency->setCurrentIndex(frequency->findData(60.0));
+		child<QDoubleSpinBox>(dlg, "humMax")->setValue(2000);
+		auto p = dlg.processing();
+		check(p.remove_dc_offset && p.hum && p.hum->frequency == 60 && p.hum->max_frequency == 2000 && p.filters.empty(),
+		      "processing: offset, hum at 60 Hz up to 2000 Hz");
+		check(child<QLineEdit>(dlg, "path")->text().endsWith(QStringLiteral("speaker_nodc_nohum60.wav")),
+		      "suggested name: speaker_nodc_nohum60.wav");
+		check(child<QLabel>(dlg, "summary")->text().contains(QStringLiteral("remove the hum at 60 Hz")), "the summary says it");
+		check(child<QLabel>(dlg, "error")->text().isEmpty(), "no error");
+		check(child<QLabel>(dlg, "humInfo")->isVisible(), "the warning about acoustic measurements is shown");
+		screenshot(dlg, "restoration.png");
+		hum->setChecked(false);
+		p = dlg.processing();
+		check(p.remove_dc_offset && !p.hum && !child<QLabel>(dlg, "humInfo")->isVisible(), "the offset alone");
 	}
 
 	{

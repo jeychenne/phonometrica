@@ -33,6 +33,9 @@
  * attenuation (1.5 dB, 7 dB for bands, whose two edges' ripples add up), so that the attenuation is reached           *
  * everywhere in the stopband(s). Several filters applied in a row are merged into one kernel by convolving them.      *
  *                                                                                                                     *
+ * The hum filter removes the frequency of the electric network and its harmonics. All its notches share one window:   *
+ * the kernel is δ - LP(3 Hz) · Σ 2 cos(2π k f n / fs), no longer than that of a single notch.                         *
+ *                                                                                                                     *
  ***********************************************************************************************************************/
 
 #ifndef PHONOMETRICA_FIR_FILTER_HPP
@@ -71,6 +74,15 @@ struct FilterSpec
 	double attenuation = 80;
 };
 
+// The hum of the electric network: a frequency (50 or 60 Hz) and its harmonics.
+struct HumSpec
+{
+	double frequency = 50;
+
+	// Harmonics above this frequency (Hz), or too close to the Nyquist frequency, are left alone.
+	double max_frequency = 1000;
+};
+
 // Name of a filter type, as used in scripts and in the GUI ("low-pass", "high-pass", "band-pass", "band-stop").
 const char *filter_type_name(FilterType type);
 
@@ -91,6 +103,22 @@ std::vector<double> design_filter(const FilterSpec &spec, double sample_rate);
 
 // Design the kernel of a cascade of filters: the convolution of their kernels. Empty if `specs` is empty.
 std::vector<double> design_filters(std::span<const FilterSpec> specs, double sample_rate);
+
+// Convolution of two kernels of odd length, i.e. the kernel of the two filters applied one after the other. An empty
+// kernel stands for no filter.
+std::vector<double> convolve_kernels(const std::vector<double> &a, const std::vector<double> &b);
+
+// Check that a hum filter can be built at this sample rate. Throws a phonometrica::error with a message suitable for the
+// user otherwise.
+void validate_hum_filter(const HumSpec &spec, double sample_rate);
+
+// Number of notches of the hum filter: the frequency itself and the harmonics that are removed.
+int hum_notch_count(const HumSpec &spec, double sample_rate);
+
+// Design the kernel of the hum filter: a notch at each multiple of the frequency. Each one removes at least 60 dB within
+// 1 Hz of its center (the frequency of the network is not perfectly stable), 6 dB at 3 Hz, and nothing beyond 5 Hz.
+// The kernel lasts about one second. Validates the specification first.
+std::vector<double> design_hum_filter(const HumSpec &spec, double sample_rate);
 
 // Magnitude response (dB) of a kernel at the given frequencies (Hz), evaluated exactly (not on an FFT grid). Values
 // are floored at -200 dB.

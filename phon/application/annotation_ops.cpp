@@ -24,6 +24,7 @@
 #include <limits>
 #include <memory>
 #include <numbers>
+#include <numeric>
 #include <vector>
 #include <sndfile.hh>
 #include <phon/application/annotation_ops.hpp>
@@ -1024,7 +1025,7 @@ convert_sound(Sound &src,
 
 bool SoundProcessing::changes_signal(int source_rate) const
 {
-	return channels != Channels::Keep || !filters.empty() || (sample_rate > 0 && sample_rate != source_rate) ||
+	return channels != Channels::Keep || remove_dc_offset || hum || !filters.empty() || (sample_rate > 0 && sample_rate != source_rate) ||
 	       gain.active();
 }
 
@@ -1226,6 +1227,8 @@ process_sound(Sound &src,
 	const int filter_rate = filter_first ? src_rate : out_rate;
 	std::vector<double> kernel = speech::design_filters(
 		std::span<const speech::FilterSpec>(processing.filters.data(), processing.filters.size()), double(filter_rate));
+	if (processing.hum)
+		kernel = speech::convolve_kernels(kernel, speech::design_hum_filter(*processing.hum, double(filter_rate)));
 
 	int subtype    = pick_subtype_for_convert(format, src_subtype);
 	int out_format = static_cast<int>(format) | subtype;
@@ -1268,7 +1271,38 @@ process_sound(Sound &src,
 		}
 	};
 
-	// Run the source through the pipeline (channels, filters, resampler), handing the interleaved output to `sink`.
+	// Mix or pick the channels of `frames` frames read from the source.
+	auto pick_channels = [&](const double *in, intptr_t frames, std::vector<std::vector<double>> &chan) {
+		for (auto &x : chan)
+			x.resize((size_t) frames);
+
+		for (intptr_t f = 0; f < frames; ++f)
+		{
+			const double *frame = in + f * channels;
+			switch (processing.channels)
+			{
+				case Channels::Keep:
+					for (int c = 0; c < channels; ++c)
+						chan[(size_t) c][(size_t) f] = frame[c];
+					break;
+				case Channels::Average:
+				{
+					double sum = 0;
+					for (int c = 0; c < channels; ++c) sum += frame[c];
+					chan[0][(size_t) f] = sum / channels;
+					break;
+				}
+				case Channels::Select:
+					chan[0][(size_t) f] = frame[processing.channel - 1];
+					break;
+			}
+		}
+	};
+
+	// Mean of each output channel before the filters, subtracted from it (zeros if the offset is kept).
+	std::vector<double> offsets((size_t) out_channels, 0.0);
+
+	// Run the source through the pipeline (channels, offset, filters, resampler), handing the interleaved output to `sink`.
 	// Progress goes from `p0` to `p0 + dp`.
 	auto run_pipeline = [&](const std::function<void(double *, size_t)> &sink, double p0, double dp) {
 		if (reader.seek(0, SEEK_SET) < 0) {
@@ -1292,30 +1326,11 @@ process_sound(Sound &src,
 			done += got;
 			last = (got == 0 || done >= total_in_frames);
 
-			// Mix or pick the channels.
-			for (int c = 0; c < out_channels; ++c)
-				chan_in[(size_t) c].resize((size_t) got);
-
-			for (intptr_t f = 0; f < got; ++f)
+			pick_channels(in_interleaved.data(), got, chan_in);
+			if (processing.remove_dc_offset)
 			{
-				const double *frame = in_interleaved.data() + f * channels;
-				switch (processing.channels)
-				{
-					case Channels::Keep:
-						for (int c = 0; c < channels; ++c)
-							chan_in[(size_t) c][(size_t) f] = frame[c];
-						break;
-					case Channels::Average:
-					{
-						double sum = 0;
-						for (int c = 0; c < channels; ++c) sum += frame[c];
-						chan_in[0][(size_t) f] = sum / channels;
-						break;
-					}
-					case Channels::Select:
-						chan_in[0][(size_t) f] = frame[processing.channel - 1];
-						break;
-				}
+				for (size_t c = 0; c < chan_in.size(); c++)
+					for (auto &v : chan_in[c]) v -= offsets[c];
 			}
 
 			size_t out_frames = SIZE_MAX;
@@ -1370,6 +1385,26 @@ process_sound(Sound &src,
 			// Scaling the peak or the intensity needs the processed signal's: a first pass measures it.
 			double factor = 1;
 			double p0 = 0;
+			if (processing.remove_dc_offset)
+			{
+				// Reading is much faster than what follows.
+				p0 = 0.1;
+				std::vector<double> in_interleaved((size_t) IO_BUFFER_FRAMES * channels);
+				std::vector<std::vector<double>> chan((size_t) out_channels);
+				intptr_t done = 0;
+				while (done < total_in_frames)
+				{
+					auto got = reader.readf(in_interleaved.data(), IO_BUFFER_FRAMES);
+					if (got <= 0) break;
+					done += got;
+					pick_channels(in_interleaved.data(), got, chan);
+					for (size_t c = 0; c < chan.size(); c++)
+						offsets[c] = std::accumulate(chan[c].begin(), chan[c].end(), offsets[c]);
+					if (processing.progress && !processing.progress(p0 * double(done) / double(total_in_frames)))
+						throw ProcessingCancelled();
+				}
+				for (auto &v : offsets) v = done > 0 ? v / double(done) : 0.0;
+			}
 			if (processing.gain.needs_measurement())
 			{
 				double peak = 0, sum2 = 0;
@@ -1382,9 +1417,9 @@ process_sound(Sound &src,
 						sum2 += y[i] * y[i];
 					}
 					count += intptr_t(n);
-				}, 0, 0.5);
+				}, p0, (1 - p0) / 2);
 				factor = processing.gain.factor(peak, count > 0 ? sum2 / double(count) : 0.0);
-				p0 = 0.5;
+				p0 += (1 - p0) / 2;
 			}
 			else if (processing.gain.active())
 			{
@@ -1553,6 +1588,11 @@ String processing_suffix(const SoundProcessing &processing, int source_rate)
 			add(String::format("ch%d", processing.channel));
 			break;
 	}
+
+	if (processing.remove_dc_offset)
+		add("nodc");
+	if (processing.hum)
+		add(String::format("nohum%g", processing.hum->frequency));
 
 	for (auto &f : processing.filters)
 	{

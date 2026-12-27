@@ -38,6 +38,16 @@ constexpr intptr_t MAX_TAPS = intptr_t(1) << 20;
 constexpr double MIN_ATTENUATION = 20;
 constexpr double MAX_ATTENUATION = 150;
 
+// Notches of the hum filter: distance (Hz) between the center and the -6 dB points, width of the transition bands, and
+// attenuation. The gain is back to 1 at HUM_HALF_WIDTH + HUM_TRANSITION / 2 from the center.
+constexpr double HUM_HALF_WIDTH = 3;
+constexpr double HUM_TRANSITION = 4;
+constexpr double HUM_ATTENUATION = 60;
+constexpr double HUM_REACH = HUM_HALF_WIDTH + HUM_TRANSITION / 2;
+
+// Lowest frequency of the hum: the signal between two notches must be left alone.
+constexpr double MIN_HUM_FREQUENCY = 20;
+
 std::string hz(double f)
 {
 	char buffer[64];
@@ -113,22 +123,17 @@ std::vector<double> low_pass(double fc, const std::vector<double> &window, doubl
 	return h;
 }
 
-std::vector<double> convolve(const std::vector<double> &a, const std::vector<double> &b)
+std::vector<double> kaiser_window(size_t len, double attenuation)
 {
-	if (a.empty()) return b;
-	if (b.empty()) return a;
-	std::vector<double> out(a.size() + b.size() - 1, 0.0);
-	FirConvolver conv(b.size() % 2 == 1 ? b : a);
-	const auto &x = (b.size() % 2 == 1) ? a : b;
-	// Full convolution, not the delay-compensated one: pad the input with the kernel's length and shift back.
-	std::vector<double> padded(out.size(), 0.0);
-	auto shift = (conv.kernel_size() - 1) / 2;
-	std::copy(x.begin(), x.end(), padded.begin() + shift);
-	std::vector<double> result;
-	result.reserve(out.size());
-	conv.push(padded.data(), intptr_t(padded.size()), result);
-	conv.finish(result);
-	return result;
+	const double beta = kaiser_beta(attenuation);
+	const double i0_beta = bessel_i0(beta);
+	std::vector<double> window(len);
+	for (size_t n = 0; n < len; n++)
+	{
+		double r = 2.0 * double(n) / double(len - 1) - 1.0;
+		window[n] = bessel_i0(beta * std::sqrt(std::max(0.0, 1.0 - r * r))) / i0_beta;
+	}
+	return window;
 }
 
 size_t next_power_of_two(size_t n)
@@ -250,14 +255,7 @@ std::vector<double> design_filter(const FilterSpec &spec, double sample_rate)
 	validate_filter(spec, sample_rate);
 
 	const auto len = size_t(filter_length(spec, sample_rate));
-	const double beta = kaiser_beta(design_attenuation(spec));
-	const double i0_beta = bessel_i0(beta);
-	std::vector<double> window(len);
-	for (size_t n = 0; n < len; n++)
-	{
-		double r = 2.0 * double(n) / double(len - 1) - 1.0;
-		window[n] = bessel_i0(beta * std::sqrt(std::max(0.0, 1.0 - r * r))) / i0_beta;
-	}
+	const auto window = kaiser_window(len, design_attenuation(spec));
 
 	const size_t centre = (len - 1) / 2;
 	std::vector<double> h;
@@ -301,8 +299,77 @@ std::vector<double> design_filters(std::span<const FilterSpec> specs, double sam
 {
 	std::vector<double> kernel;
 	for (auto &spec : specs)
-		kernel = convolve(kernel, design_filter(spec, sample_rate));
+		kernel = convolve_kernels(kernel, design_filter(spec, sample_rate));
 	return kernel;
+}
+
+std::vector<double> convolve_kernels(const std::vector<double> &a, const std::vector<double> &b)
+{
+	if (a.empty()) return b;
+	if (b.empty()) return a;
+	std::vector<double> out(a.size() + b.size() - 1, 0.0);
+	FirConvolver conv(b.size() % 2 == 1 ? b : a);
+	const auto &x = (b.size() % 2 == 1) ? a : b;
+	// Full convolution, not the delay-compensated one: pad the input with the kernel's length and shift back.
+	std::vector<double> padded(out.size(), 0.0);
+	auto shift = (conv.kernel_size() - 1) / 2;
+	std::copy(x.begin(), x.end(), padded.begin() + shift);
+	std::vector<double> result;
+	result.reserve(out.size());
+	conv.push(padded.data(), intptr_t(padded.size()), result);
+	conv.finish(result);
+	return result;
+}
+
+void validate_hum_filter(const HumSpec &spec, double sample_rate)
+{
+	const double nyquist = sample_rate / 2;
+
+	if (!(sample_rate > 0))
+		throw error("[Argument error] Invalid sample rate");
+	if (!(spec.frequency >= MIN_HUM_FREQUENCY && spec.frequency + HUM_REACH <= nyquist))
+	{
+		throw error("[Argument error] The frequency of the hum (" + hz(spec.frequency) + ") must lie between " +
+		            hz(MIN_HUM_FREQUENCY) + " and " + hz(nyquist - HUM_REACH));
+	}
+	if (!(spec.max_frequency >= spec.frequency))
+	{
+		throw error("[Argument error] The highest harmonic (" + hz(spec.max_frequency) +
+		            ") cannot be below the frequency of the hum (" + hz(spec.frequency) + ")");
+	}
+	if (kaiser_length(HUM_ATTENUATION + 7, HUM_TRANSITION, sample_rate) > MAX_TAPS)
+		throw error("[Argument error] The sample rate is too high to remove the hum");
+}
+
+int hum_notch_count(const HumSpec &spec, double sample_rate)
+{
+	// The tolerance keeps a harmonic that falls exactly on the limit.
+	const double limit = std::min(spec.max_frequency, sample_rate / 2 - HUM_REACH);
+	return int(std::floor(limit / spec.frequency + 1e-9));
+}
+
+std::vector<double> design_hum_filter(const HumSpec &spec, double sample_rate)
+{
+	validate_hum_filter(spec, sample_rate);
+
+	const double attenuation = HUM_ATTENUATION + 7;   // the same margin as for the band filters
+	const auto len = size_t(kaiser_length(attenuation, HUM_TRANSITION, sample_rate));
+	const size_t centre = (len - 1) / 2;
+	const int count = hum_notch_count(spec, sample_rate);
+
+	// A band-pass filter around f is a low-pass filter multiplied by 2 cos(2πft): all the bands share the same one.
+	auto h = low_pass(HUM_HALF_WIDTH, kaiser_window(len, attenuation), sample_rate);
+	for (size_t n = 0; n <= centre; n++)
+	{
+		const double w = 2 * M_PI * spec.frequency * double(n) / sample_rate;
+		double sum = 0;
+		for (int k = 1; k <= count; k++) sum += std::cos(w * k);
+		double v = -2 * sum * h[centre + n];
+		h[centre + n] = h[centre - n] = v;
+	}
+	h[centre] += 1;
+
+	return h;
 }
 
 std::vector<double> frequency_response_db(std::span<const double> kernel, double sample_rate,

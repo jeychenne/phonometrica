@@ -76,10 +76,15 @@ conversion.
 **Channels**
    Calculates the average of the channels, or keeps only one of them.
 
+**Restoration**
+   Corrects two frequent defects of recordings. The *DC offset* is a constant value added to the signal, which is then no longer centered on zero.
+   The *hum* comes from the electric network. Its frequency is 50 or 60 Hz, depending on the country, and it generally has harmonics,
+   i.e. multiples of this frequency. See :ref:`remove-hum`.
+
 **Filter**
    Removes a range of frequencies. A *low-pass* filter keeps the frequencies below the cutoff frequency, a *high-pass* filter those above it,
    a *band-pass* filter those inside a band, and a *band-stop* filter those outside it. For example, a high-pass filter at 60 Hz removes
-   low-frequency noise, and a band-stop filter around 50 or 60 Hz the hum of the electric network. The plot shows the effect of the filter at
+   low-frequency noise. The plot shows the effect of the filter at
    each frequency.
 
 **Sample rate**
@@ -98,6 +103,24 @@ sound can therefore be used with the new one.
 
 If a sound becomes too loud, its highest peaks are clipped, and Phonometrica indicates the number of samples that are affected. In this case, choose
 a lower level.
+
+.. _remove-hum:
+
+Hum
+~~~
+
+The filter removes a narrow band around the frequency of the network and around each of its harmonics, up to the frequency that you choose. The
+attenuation is at least 60 dB within 1 Hz of the harmonic and 6 dB at 3 Hz. Beyond 5 Hz, the signal is not modified. The limit is 1000 Hz by
+default. If you can still hear a buzz, choose a higher one. If the hum has few harmonics, a lower limit preserves the voice better.
+
+.. warning::
+
+   The filter also removes the parts of the voice that are in these bands, i.e. up to a fifth of the frequencies below the limit. We do not
+   recommend making acoustic measurements on the result, since pitch, intensity and voice quality can all be affected. Use the original sound for
+   measurements, and the new one for listening and transcription.
+
+The filter needs about half a second of signal on each side of a point. Some of the hum may therefore remain at the beginning and at the end of
+the file. For this reason, it is better to process a long recording before you cut it into short files.
 
 Filter settings
 ~~~~~~~~~~~~~~~

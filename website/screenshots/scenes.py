@@ -125,7 +125,7 @@ view(get_sound("{base}/Corpus/s11m25f1.flac"), t1 = 73.03, t2 = 74.16)
 '''),
     'layer-dialog': dict(WORD, steps=['wait 1500', 'action Add new layer...', 'wait 800'], shot='dialog'),
     'figure-dialog': dict(WORD, steps=['wait 1500', 'action Export figure...', 'wait 1500'], shot='dialog'),
-    'process-sound': dialog('Resample...', 'type File:=Corpus/s03m15m1_16k.wav'),
+    'process-sound': dialog('Resample...', 'type File:=Corpus/s03m15m1_16k.wav', 'size 600x960'),
 
     # Speech tools
     'find-silences': dialog('Find silences...', 'size 564x500'),

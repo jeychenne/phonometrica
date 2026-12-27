@@ -2177,6 +2177,8 @@ void Sound::initialize(Runtime &rt)
 	//   high_pass_filter(sound, cutoff, out_path [, options])
 	//   band_pass_filter(sound, f1, f2, out_path [, options])
 	//   band_stop_filter(sound, f1, f2, out_path [, options])
+	//   remove_dc_offset(sound, out_path)
+	//   remove_hum(sound, frequency, out_path [, options])   option "max_frequency" (default 1000 Hz)
 	//
 	// The output path comes after the arguments of the operation and before the options, as in every function that
 	// writes a file.
@@ -2280,6 +2282,48 @@ void Sound::initialize(Runtime &rt)
 	add_filter_function("high_pass_filter", speech::FilterType::HighPass);
 	add_filter_function("band_pass_filter", speech::FilterType::BandPass);
 	add_filter_function("band_stop_filter", speech::FilterType::BandStop);
+
+	// ── Restoration ─────────────────────────────────────────────────────
+
+	rt.add_function("remove_dc_offset", [run_processing](Isolate &iso, Sound &sound, const String &out_path) -> Handle<Sound> {
+		return guarded(iso, [&] {
+			SoundProcessing processing;
+			processing.remove_dc_offset = true;
+			return run_processing(iso, sound, out_path, processing);
+		});
+	});
+
+	auto remove_hum = [run_processing](Isolate &iso, Sound &sound, const speech::HumSpec &hum, const String &out_path) {
+		return guarded(iso, [&] {
+			SoundProcessing processing;
+			processing.hum = hum;
+			return run_processing(iso, sound, out_path, processing);
+		});
+	};
+
+	rt.add_function("remove_hum", [remove_hum](Isolate &iso, Sound &sound, double frequency, const String &out_path) -> Handle<Sound> {
+		speech::HumSpec hum;
+		hum.frequency = frequency;
+		return remove_hum(iso, sound, hum, out_path);
+	});
+
+	rt.add_function("remove_hum", [remove_hum, option_key](Isolate &iso, Sound &sound, double frequency, const String &out_path,
+	                                                       const Table &opts) -> Handle<Sound> {
+		speech::HumSpec hum;
+		hum.frequency = frequency;
+		List keys = opts.keys();
+		for (intptr_t n = 1; n <= keys.size(); n++)
+		{
+			Variant k = keys.get(n);
+			const String key = option_key(iso, k, "remove_hum");
+			if (key == "max_frequency") { hum.max_frequency = opts.get(k).to<double>(); }
+			else {
+				iso.raise(String::format("[Value error] remove_hum options: unknown key \"%s\". "
+				                         "Supported key: \"max_frequency\".", key.data()), 0);
+			}
+		}
+		return remove_hum(iso, sound, hum, out_path);
+	});
 
 	// ── Amplitude ───────────────────────────────────────────────────────
 	//

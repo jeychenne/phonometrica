@@ -96,6 +96,40 @@ catch e
 end
 assert(caught, "an inverted band is an error")
 
+print("==== DC offset and hum ====")
+# The offset and the hum are added to the samples of the left channel.
+var rate = stereo.sample_rate
+var samples = get_samples(stereo, 1)
+var n = len(samples)
+var angle = linspace(0, n - 1, n) * (2 * PI / rate)
+var noisy = samples + 0.1 + sin(angle * 60) * 0.05 + sin(angle * 180) * 0.02
+var hummed = write_sound(noisy, rate, "{out_dir}/script_hum.wav")
+var centered = remove_dc_offset(hummed, "{out_dir}/script_nodc.wav")
+assert(abs(mean(get_samples(hummed, 1)) - 0.1) < 1e-3, "the source has an offset")
+assert(abs(mean(get_samples(centered, 1))) < 1e-4, "remove_dc_offset centers the signal on zero")
+var clean = remove_hum(hummed, 60, "{out_dir}/script_nohum.wav")
+assert(clean.nchannel == 1 and abs(clean.duration - hummed.duration) < 1e-9, "remove_hum keeps the duration")
+for f in [60, 180] do
+    assert(get_spectral_level(hummed, 1, 0.9, 1.1, f) - get_spectral_level(clean, 1, 0.9, 1.1, f) > 30, "remove_hum removes {f} Hz")
+end
+assert(abs(get_spectral_level(hummed, 1, 0.9, 1.1, 440) - get_spectral_level(clean, 1, 0.9, 1.1, 440)) < 0.1, "remove_hum keeps 440 Hz")
+var partial = remove_hum(hummed, 60, "{out_dir}/script_nohum60.wav", max_frequency = 100)
+assert(abs(get_spectral_level(hummed, 1, 0.9, 1.1, 180) - get_spectral_level(partial, 1, 0.9, 1.1, 180)) < 0.1, "max_frequency keeps the harmonics above it")
+caught = false
+try
+    remove_hum(stereo, 1, "{out_dir}/script_bad.wav")
+catch e
+    caught = true
+end
+assert(caught, "a hum at 1 Hz is an error")
+caught = false
+try
+    remove_hum(stereo, 50, "{out_dir}/script_bad.wav", {"max": 500})
+catch e
+    caught = true
+end
+assert(caught, "an unknown option of remove_hum is an error")
+
 print("==== amplitude ====")
 # Both sines have amplitude 0.4: peak 0.4, intensity 10 log10(0.08 / 4e-10) = 83.01 dB.
 var level0 = get_spectral_level(stereo, 1, 0.9, 1.1, 440)

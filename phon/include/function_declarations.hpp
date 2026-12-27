@@ -998,6 +998,12 @@ static std::vector<std::pair<const char*, std::vector<const char *>>> function_d
 	{ "band_stop_filter",  {
 		"band_stop_filter(sound as Sound, f1 as Number, f2 as Number, path as String [, options as Table])\nRemoves the frequencies between `f1` and `f2`; options \"transition\", \"attenuation\"."
 	}},
+	{ "remove_dc_offset",  {
+		"remove_dc_offset(sound as Sound, path as String)\nWrites a copy centered on zero (the mean of each channel is subtracted) to `path`."
+	}},
+	{ "remove_hum",  {
+		"remove_hum(sound as Sound, frequency as Number, path as String [, options as Table])\nRemoves the hum of the electric network (`frequency`: 50 or 60 Hz) and its harmonics; option \"max_frequency\"."
+	}},
 	{ "change_level",  {
 		"change_level(sound as Sound, db as Number, path as String)\nWrites a copy louder or softer by `db` decibels to `path`."
 	}},

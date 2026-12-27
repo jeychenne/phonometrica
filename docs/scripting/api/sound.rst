@@ -493,9 +493,23 @@ Extracts one channel.
               band_pass_filter(sound as Sound, f1 as Number, f2 as Number, path as String [, options as Table])
               band_stop_filter(sound as Sound, f1 as Number, f2 as Number, path as String [, options as Table])
 
-Filter a sound (see :ref:`process-sound`). A low-pass filter keeps the frequencies below ``cutoff``, and a high-pass filter those above it. A band-pass filter keeps the frequencies between ``f1`` and ``f2``, and a band-stop filter removes them. For example, ``band_stop_filter(sound, 48, 52, path, transition = 2)`` removes a hum at 50 Hz.
+Filter a sound (see :ref:`process-sound`). A low-pass filter keeps the frequencies below ``cutoff``, and a high-pass filter those above it. A band-pass filter keeps the frequencies between ``f1`` and ``f2``, and a band-stop filter removes them. To remove the hum of the electric network, use :func:`remove_hum`.
 
 The option ``transition`` is the width of the transition between the two zones, in Hertz (100 at most by default), and ``attenuation`` the reduction of the frequencies that are removed, in dB (80 by default).
+
+------------
+
+.. function:: remove_dc_offset(sound as Sound, path as String)
+
+Centers the signal on zero, by subtracting from each channel its mean over the whole sound.
+
+------------
+
+.. function:: remove_hum(sound as Sound, frequency as Number, path as String [, options as Table])
+
+Removes the hum of the electric network and its harmonics (see :ref:`process-sound`). The value of ``frequency`` is 50 or 60 Hz, depending on the country. For example, ``remove_hum(sound, 60, path, max_frequency = 2000)`` removes 60 Hz and its multiples up to 2000 Hz.
+
+The option ``max_frequency`` is the frequency above which the harmonics are no longer removed, in Hertz (1000 by default).
 
 ------------
 

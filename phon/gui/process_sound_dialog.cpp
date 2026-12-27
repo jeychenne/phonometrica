@@ -48,6 +48,7 @@
 #include <QTimer>
 #include <QVBoxLayout>
 #include <phon/gui/process_sound_dialog.hpp>
+#include <phon/gui/dialog_scroll.hpp>
 #include <phon/gui/file_dialog.hpp>
 #include <phon/gui/theme/theme.hpp>
 #include <phon/application/project.hpp>
@@ -122,6 +123,7 @@ struct LastSettings
 {
 	bool valid = false;
 	bool average = true;
+	double hum_frequency = 50, hum_max = 1000;
 	int filter_type = int(speech::FilterType::HighPass);
 	double f1 = 50, f2 = 8000;
 	bool auto_transition = true;
@@ -277,7 +279,9 @@ ProcessSoundDialog::ProcessSoundDialog(QWidget *parent, std::vector<Handle<Sound
 	setWindowTitle(tr("Process sound"));
 	setMinimumWidth(560);
 
-	auto *layout = new QVBoxLayout(this);
+	// The sections scroll if the screen is too small; the summary, the errors and the buttons remain visible.
+	auto *dialog_layout = new QVBoxLayout(this);
+	auto *layout = addScrollingContent(this, dialog_layout);
 
 	auto *intro = new QLabel(tr("Tick what you want to do. The result is written to a new file, which is added to "
 	                            "the project next to its source; the source is not modified."), this);
@@ -286,6 +290,7 @@ ProcessSoundDialog::ProcessSoundDialog(QWidget *parent, std::vector<Handle<Sound
 
 	buildSoundSection(this, layout);
 	buildChannelSection(layout);
+	buildRestorationSection(layout);
 	buildFilterSection(layout);
 	buildRateSection(layout);
 	buildGainSection(layout);
@@ -294,7 +299,7 @@ ProcessSoundDialog::ProcessSoundDialog(QWidget *parent, std::vector<Handle<Sound
 	m_summary = new QLabel(this);
 	m_summary->setObjectName(QStringLiteral("summary"));
 	m_summary->setWordWrap(true);
-	layout->addWidget(m_summary);
+	dialog_layout->addWidget(m_summary);
 
 	m_error = new QLabel(this);
 	m_error->setObjectName(QStringLiteral("error"));
@@ -302,7 +307,7 @@ ProcessSoundDialog::ProcessSoundDialog(QWidget *parent, std::vector<Handle<Sound
 	QPalette pal = m_error->palette();
 	pal.setColor(QPalette::WindowText, Theme::color(ThemeRole::Error));
 	m_error->setPalette(pal);
-	layout->addWidget(m_error);
+	dialog_layout->addWidget(m_error);
 
 	auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
 	m_ok_button = buttons->button(QDialogButtonBox::Ok);
@@ -312,7 +317,7 @@ ProcessSoundDialog::ProcessSoundDialog(QWidget *parent, std::vector<Handle<Sound
 		accept();
 	});
 	connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
-	layout->addWidget(buttons);
+	dialog_layout->addWidget(buttons);
 
 	m_response_timer = new QTimer(this);
 	m_response_timer->setSingleShot(true);
@@ -321,6 +326,8 @@ ProcessSoundDialog::ProcessSoundDialog(QWidget *parent, std::vector<Handle<Sound
 
 	// The section of the command that opened the dialog is ticked.
 	m_channel_group->setChecked(op == Operation::Mono && m_channel_group->isEnabled());
+	m_offset_check->setChecked(op == Operation::Restore);
+	m_hum_check->setChecked(op == Operation::Restore);
 	m_filter_group->setChecked(op == Operation::Filter);
 	m_plot->setVisible(op == Operation::Filter);
 	m_filter_info->setVisible(op == Operation::Filter);
@@ -330,9 +337,12 @@ ProcessSoundDialog::ProcessSoundDialog(QWidget *parent, std::vector<Handle<Sound
 	onSoundsChanged();
 	onFilterTypeChanged();
 	onGainModeChanged();
+	layout->addStretch();
+	fitDialogToContent(this, 560);
 
 	switch (op)
 	{
+		case Operation::Restore:  m_offset_check->setFocus(); break;
 		case Operation::Filter:   m_f1_spin->setFocus(); break;
 		case Operation::Resample: m_rate_combo->setFocus(); break;
 		case Operation::Amplitude: m_gain_spin->setFocus(); break;
@@ -394,6 +404,63 @@ void ProcessSoundDialog::buildChannelSection(QVBoxLayout *layout)
 	});
 
 	layout->addWidget(m_channel_group);
+}
+
+void ProcessSoundDialog::buildRestorationSection(QVBoxLayout *layout)
+{
+	auto *group = new QGroupBox(tr("Restoration"), this);
+	auto *box = new QVBoxLayout(group);
+
+	m_offset_check = new QCheckBox(tr("Remove the DC offset"), group);
+	m_offset_check->setObjectName(QStringLiteral("dcOffset"));
+	m_offset_check->setToolTip(tr("Center the signal on zero, by subtracting its mean from each channel"));
+	box->addWidget(m_offset_check);
+
+	auto *row = new QHBoxLayout;
+	m_hum_check = new QCheckBox(tr("Remove the hum at"), group);
+	m_hum_check->setObjectName(QStringLiteral("hum"));
+	m_hum_check->setToolTip(tr("Remove the frequency of the electric network and its harmonics"));
+	m_hum_combo = new QComboBox(group);
+	m_hum_combo->setObjectName(QStringLiteral("humFrequency"));
+	m_hum_combo->addItem(tr("50 Hz"), 50.0);
+	m_hum_combo->addItem(tr("60 Hz"), 60.0);
+	m_hum_combo->setToolTip(tr("60 Hz in most of the Americas and in South Korea, Taiwan, the Philippines and Saudi Arabia; "
+	                           "50 or 60 Hz in Japan, depending on the region; 50 Hz in most other countries"));
+	m_hum_combo->setCurrentIndex(std::max(0, m_hum_combo->findData(last_settings.hum_frequency)));
+	m_hum_max_spin = new QDoubleSpinBox(group);
+	m_hum_max_spin->setObjectName(QStringLiteral("humMax"));
+	m_hum_max_spin->setRange(60, 20000);
+	m_hum_max_spin->setDecimals(0);
+	m_hum_max_spin->setSingleStep(100);
+	m_hum_max_spin->setSuffix(tr(" Hz"));
+	m_hum_max_spin->setKeyboardTracking(false);
+	m_hum_max_spin->setValue(last_settings.hum_max);
+	m_hum_max_spin->setToolTip(tr("The harmonics above this frequency are not removed"));
+	row->addWidget(m_hum_check);
+	row->addWidget(m_hum_combo);
+	row->addWidget(new QLabel(tr("and its harmonics up to"), group));
+	row->addWidget(m_hum_max_spin);
+	row->addStretch();
+	box->addLayout(row);
+
+	m_hum_info = new QLabel(tr("The filter also removes the parts of the voice that are within a few hertz of a harmonic. "
+	                           "Use the original sound for acoustic measurements."), group);
+	m_hum_info->setObjectName(QStringLiteral("humInfo"));
+	m_hum_info->setWordWrap(true);
+	m_hum_info->setForegroundRole(QPalette::PlaceholderText);
+	m_hum_info->setVisible(false);
+	box->addWidget(m_hum_info);
+
+	connect(m_offset_check, &QCheckBox::toggled, this, [this](bool) { refresh(); });
+	connect(m_hum_check, &QCheckBox::toggled, this, [this](bool checked) {
+		m_hum_info->setVisible(checked);
+		refresh();
+		if (isVisible()) fitDialogToContent(this, 560);
+	});
+	connect(m_hum_combo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) { refresh(); });
+	connect(m_hum_max_spin, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, [this](double) { refresh(); });
+
+	layout->addWidget(group);
 }
 
 void ProcessSoundDialog::buildFilterSection(QVBoxLayout *layout)
@@ -472,8 +539,8 @@ void ProcessSoundDialog::buildFilterSection(QVBoxLayout *layout)
 		// The response plot is only worth its room when the filter is on.
 		m_plot->setVisible(checked);
 		m_filter_info->setVisible(checked);
-		if (m_ok_button) adjustSize();
 		refresh();
+		if (isVisible()) fitDialogToContent(this, 560);
 	});
 	connect(m_filter_type, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) {
 		onFilterTypeChanged();
@@ -708,6 +775,9 @@ SoundProcessing ProcessSoundDialog::processing() const
 		p.channels = m_average_radio->isChecked() ? SoundProcessing::Channels::Average : SoundProcessing::Channels::Select;
 		p.channel = m_channel_spin->value();
 	}
+	p.remove_dc_offset = m_offset_check->isChecked();
+	if (m_hum_check->isChecked())
+		p.hum = speech::HumSpec { m_hum_combo->currentData().toDouble(), m_hum_max_spin->value() };
 	if (m_filter_group->isChecked())
 		p.filters.push_back(filterSpec());
 	if (m_rate_group->isChecked())
@@ -791,6 +861,7 @@ void ProcessSoundDialog::onFilterTypeChanged()
 	m_f2_label->setVisible(band);
 	m_f2_spin->setVisible(band);
 	refresh();
+	if (isVisible()) fitDialogToContent(this, 560);
 }
 
 void ProcessSoundDialog::onBrowse()
@@ -868,6 +939,7 @@ void ProcessSoundDialog::refresh()
 			try
 			{
 				int filter_rate = std::min(s->sample_rate(), targetRate(*s));
+				if (p.hum) speech::validate_hum_filter(*p.hum, filter_rate);
 				for (auto &spec : p.filters) speech::validate_filter(spec, filter_rate);
 			}
 			catch (std::exception &e)
@@ -891,6 +963,8 @@ void ProcessSoundDialog::refresh()
 		QStringList steps;
 		if (p.channels == SoundProcessing::Channels::Average) steps << tr("average the channels");
 		if (p.channels == SoundProcessing::Channels::Select) steps << tr("keep channel %1").arg(p.channel);
+		if (p.remove_dc_offset) steps << tr("remove the DC offset");
+		if (p.hum) steps << tr("remove the hum at %1 Hz").arg(p.hum->frequency);
 		for (auto &spec : p.filters) steps << QString::fromStdString(speech::describe_filter(spec));
 		int rate = targetRate(*first);
 		if (rate != first->sample_rate()) steps << tr("resample");
@@ -966,6 +1040,8 @@ void ProcessSoundDialog::rememberSettings() const
 {
 	last_settings.valid = true;
 	last_settings.average = m_average_radio->isChecked();
+	last_settings.hum_frequency = m_hum_combo->currentData().toDouble();
+	last_settings.hum_max = m_hum_max_spin->value();
 	last_settings.filter_type = m_filter_type->currentData().toInt();
 	last_settings.f1 = m_f1_spin->value();
 	last_settings.f2 = m_f2_spin->value();
@@ -999,6 +1075,8 @@ void fillProcessMenu(QMenu *menu, QWidget *parent, std::function<std::vector<Han
 	add(QObject::tr("Resample..."), QObject::tr("Write a copy of the sound at another sample rate"), Op::Resample);
 	auto *mono = add(QObject::tr("Convert to mono..."),
 	                 QObject::tr("Write a copy of the sound with the channels averaged, or only one of them"), Op::Mono);
+	add(QObject::tr("Remove DC offset and hum..."),
+	    QObject::tr("Write a copy of the sound centered on zero, without the hum of the electric network"), Op::Restore);
 	add(QObject::tr("Filter..."),
 	    QObject::tr("Write a filtered copy of the sound: low-pass, high-pass, band-pass or band-stop"), Op::Filter);
 	add(QObject::tr("Change amplitude..."),
