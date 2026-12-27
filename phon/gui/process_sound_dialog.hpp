@@ -160,11 +160,12 @@ private:
 
 
 // Fill `menu` with the processing commands (Resample, Convert to mono, Remove DC offset and hum, Filter, Change
-// amplitude, Convert format), which open the dialog on the sounds `sounds()` returns when triggered (an empty list lets the user choose one). `mono_reason`, when not
-// empty, disables Convert to mono and says why. Used by the Speech menu, the "…" menu of sound views and the context
-// menu of the project tree, so that the three offer the same commands.
+// amplitude, Convert format), which open the dialog on the sounds `sounds()` returns when triggered (an empty list lets
+// the user choose one). `mono_reason`, when not empty, disables Convert to mono and says why. Used by the Speech menu, the
+// "…" menu of sound views and the context menu of the project tree, so that the three offer the same commands. The entries
+// are bound to their commands in the first one only (`main_menu`): their keys work in the whole window.
 void fillProcessMenu(QMenu *menu, QWidget *parent, std::function<std::vector<Handle<Sound>>()> sounds,
-                     const QString &mono_reason = QString());
+                     const QString &mono_reason = QString(), bool main_menu = false);
 
 // Show the Process sound dialog for `sounds` (or for a sound chosen in the dialog if empty), process them in the
 // background with a progress dialog, and add the new files to the project, in the folder of their source. Reports

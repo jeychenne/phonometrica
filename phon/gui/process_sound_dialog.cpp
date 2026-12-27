@@ -48,6 +48,7 @@
 #include <QTimer>
 #include <QVBoxLayout>
 #include <phon/gui/process_sound_dialog.hpp>
+#include <phon/gui/command_registry.hpp>
 #include <phon/gui/dialog_scroll.hpp>
 #include <phon/gui/file_dialog.hpp>
 #include <phon/gui/theme/theme.hpp>
@@ -1059,12 +1060,13 @@ void ProcessSoundDialog::rememberSettings() const
 //----------------------------------------------------------------------------------------------------------------------
 
 void fillProcessMenu(QMenu *menu, QWidget *parent, std::function<std::vector<Handle<Sound>>()> sounds,
-                     const QString &mono_reason)
+                     const QString &mono_reason, bool main_menu)
 {
 	using Op = ProcessSoundDialog::Operation;
 	menu->setToolTipsVisible(true);
-	auto add = [&](const QString &text, const QString &tip, Op op) {
-		auto *action = menu->addAction(text);
+	auto add = [&](const char *id, const QString &tip, Op op) {
+		auto *action = main_menu ? CommandRegistry::add(menu, id)
+		                         : menu->addAction(CommandRegistry::find(QString::fromLatin1(id))->label);
 		action->setToolTip(tip);
 		action->setStatusTip(tip);
 		QObject::connect(action, &QAction::triggered, parent, [parent, sounds, op]() {
@@ -1072,18 +1074,18 @@ void fillProcessMenu(QMenu *menu, QWidget *parent, std::function<std::vector<Han
 		});
 		return action;
 	};
-	add(QObject::tr("Resample..."), QObject::tr("Write a copy of the sound at another sample rate"), Op::Resample);
-	auto *mono = add(QObject::tr("Convert to mono..."),
+	add("sound.resample", QObject::tr("Write a copy of the sound at another sample rate"), Op::Resample);
+	auto *mono = add("sound.convert_to_mono",
 	                 QObject::tr("Write a copy of the sound with the channels averaged, or only one of them"), Op::Mono);
-	add(QObject::tr("Remove DC offset and hum..."),
+	add("sound.remove_dc_offset_and_hum",
 	    QObject::tr("Write a copy of the sound centered on zero, without the hum of the electric network"), Op::Restore);
-	add(QObject::tr("Filter..."),
+	add("sound.filter",
 	    QObject::tr("Write a filtered copy of the sound: low-pass, high-pass, band-pass or band-stop"), Op::Filter);
-	add(QObject::tr("Change amplitude..."),
+	add("sound.change_amplitude",
 	    QObject::tr("Write a copy of the sound louder or softer: by a number of decibels, or scaled to a peak or an "
 	                "intensity"), Op::Amplitude);
 	menu->addSeparator();
-	add(QObject::tr("Convert format..."), QObject::tr("Write a copy of the sound in another file format"), Op::Convert);
+	add("sound.convert_format", QObject::tr("Write a copy of the sound in another file format"), Op::Convert);
 
 	if (!mono_reason.isEmpty())
 	{

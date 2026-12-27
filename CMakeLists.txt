@@ -1382,6 +1382,14 @@ if(WITH_APPLICATION)
         set_tests_properties(script_names PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
     endif()
 
+    # Commands of the interface: identifiers, keys, and entries of the main menus (see tools/test_command_registry.cpp).
+    if(WITH_GUI)
+        add_executable(test_command_registry tools/test_command_registry.cpp)
+        target_link_libraries(test_command_registry PRIVATE phon-gui phon-app phon_engine Qt6::Widgets)
+        add_test(NAME command_registry COMMAND test_command_registry ${CMAKE_CURRENT_SOURCE_DIR}/std)
+        set_tests_properties(command_registry PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
+    endif()
+
     # Index of the script API: the descriptions correspond to the registered functions (see tools/test_api_index.cpp) and to
     # the manual (tools/generate_api_manual.py).
     if(WITH_GUI)

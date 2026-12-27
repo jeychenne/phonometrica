@@ -101,6 +101,7 @@
 #include <phon/gui/info_panel.hpp>
 #include <phon/gui/inspector_panel.hpp>
 #include <phon/gui/command_palette.hpp>
+#include <phon/gui/command_registry.hpp>
 #include <phon/gui/theme/signal_painter.hpp>
 #include <phon/gui/help_browser.hpp>
 #include <phon/gui/user_dialog.hpp>
@@ -270,19 +271,19 @@ QMenu *MainWindow::createFileMenu()
 	auto *menu = new QMenu(tr("&File"), this);
 
 	auto *new_menu = menu->addMenu(tr("New"));
-	new_menu->addAction(tr("New annotation..."), this, &MainWindow::onNewAnnotation);
+	CommandRegistry::add(new_menu, "annotation.new", this, &MainWindow::onNewAnnotation);
 	new_menu->addSeparator();
-	new_menu->addAction(tr("New script"), QKeySequence::New, this, &MainWindow::onNewScript);
+	CommandRegistry::add(new_menu, "script.new", this, &MainWindow::onNewScript);
 	add_template_menu(new_menu, [this](const QString &text) { newScriptFromTemplate(Project::get()->scripts().get(), text); });
-	new_menu->addAction(tr("New note"), this, &MainWindow::onNewNote);
+	CommandRegistry::add(new_menu, "note.new", this, &MainWindow::onNewNote);
 	menu->addSeparator();
 
-	menu->addAction(tr("Open project..."), QKeySequence(tr("Ctrl+O")), this, &MainWindow::onOpenProject);
+	CommandRegistry::add(menu, "project.open", this, &MainWindow::onOpenProject);
 
 	m_recent_menu = menu->addMenu(tr("Recent projects"));
 	rebuildRecentMenu();
 
-	m_open_recent_action = menu->addAction(tr("Open most recent project"), QKeySequence(tr("Ctrl+Shift+O")), this, [this]() {
+	m_open_recent_action = CommandRegistry::add(menu, "project.open_recent", this, [this]() {
 		try
 		{
 			auto lst = Settings::get_list("recent_projects");
@@ -302,41 +303,41 @@ QMenu *MainWindow::createFileMenu()
 	});
 	m_open_recent_action->setEnabled(m_recent_menu && !m_recent_menu->isEmpty());
 	menu->addSeparator();
-	menu->addAction(tr("Add files to project..."), QKeySequence(tr("Ctrl+Shift+A")), this, &MainWindow::onAddFiles);
-	menu->addAction(tr("Add content of directory to project..."), this, &MainWindow::onAddFolder);
+	CommandRegistry::add(menu, "project.add_files", this, &MainWindow::onAddFiles);
+	CommandRegistry::add(menu, "project.add_folder", this, &MainWindow::onAddFolder);
 	menu->addSeparator();
 
-	m_save_action = menu->addAction(tr("Save project"), QKeySequence(tr("Ctrl+Shift+S")), this, &MainWindow::onSaveProject);
-	m_save_as_action = menu->addAction(tr("Save project as..."), this, &MainWindow::onSaveProjectAs);
+	m_save_action = CommandRegistry::add(menu, "project.save", this, &MainWindow::onSaveProject);
+	m_save_as_action = CommandRegistry::add(menu, "project.save_as", this, &MainWindow::onSaveProjectAs);
 	// Always enable save actions
 	// m_save_action->setEnabled(false);
 	// m_save_as_action->setEnabled(false);
 	menu->addSeparator();
 
-	menu->addAction(tr("Preferences..."), this, &MainWindow::onEditPreferences);
+	CommandRegistry::add(menu, "app.preferences", this, &MainWindow::onEditPreferences);
 	menu->addSeparator();
 
-	auto *locate_action = menu->addAction(tr("Locate missing files..."), this, [this]() { showMissingFiles(); });
+	auto *locate_action = CommandRegistry::add(menu, "project.locate_missing_files", this, [this]() { showMissingFiles(); });
 	connect(menu, &QMenu::aboutToShow, locate_action, [locate_action]() {
 		locate_action->setEnabled(!Project::get()->missing_files().empty());
 	});
 	menu->addSeparator();
 	auto *import_menu = menu->addMenu(tr("Import"));
-	import_menu->addAction(tr("Import ELAN files (.eaf)..."), this, &MainWindow::onImportElan);
-	import_menu->addAction(tr("Import metadata from CSV file..."), this, &MainWindow::onImportMetadata);
+	CommandRegistry::add(import_menu, "annotation.import_elan", this, &MainWindow::onImportElan);
+	CommandRegistry::add(import_menu, "project.import_metadata", this, &MainWindow::onImportMetadata);
 
 	auto *export_menu = menu->addMenu(tr("Export"));
-	export_menu->addAction(tr("Export annotation(s) to plain text..."), this, &MainWindow::onExportAnnotations);
-	export_menu->addAction(tr("Export annotation to ELAN..."), this, &MainWindow::onExportElan);
-	export_menu->addAction(tr("Export project metadata to CSV file..."), this, &MainWindow::onExportMetadata);
+	CommandRegistry::add(export_menu, "annotation.export_text", this, &MainWindow::onExportAnnotations);
+	CommandRegistry::add(export_menu, "annotation.export_elan", this, &MainWindow::onExportElan);
+	CommandRegistry::add(export_menu, "project.export_metadata", this, &MainWindow::onExportMetadata);
 
 	menu->addSeparator();
-	menu->addAction(tr("Close current view"), QKeySequence(tr("Ctrl+W")), this, &MainWindow::onCloseCurrentView);
-	menu->addAction(tr("Close all views"), QKeySequence(tr("Ctrl+Shift+W")), this, &MainWindow::onCloseAllViews);
+	CommandRegistry::add(menu, "view.close", this, &MainWindow::onCloseCurrentView);
+	CommandRegistry::add(menu, "view.close_all", this, &MainWindow::onCloseAllViews);
 	menu->addSeparator();
-	menu->addAction(tr("Close project"), this, &MainWindow::onCloseProject);
+	CommandRegistry::add(menu, "project.close", this, &MainWindow::onCloseProject);
 	menu->addSeparator();
-	menu->addAction(tr("Quit"), QKeySequence::Quit, this, &MainWindow::onQuit);
+	CommandRegistry::add(menu, "app.quit", this, &MainWindow::onQuit);
 
 	return menu;
 }
@@ -345,36 +346,34 @@ QMenu *MainWindow::createEditMenu()
 {
 	auto *menu = new QMenu(tr("&Edit"), this);
 
-	m_undo_action = menu->addAction(tr("Undo"), QKeySequence::Undo, this, &MainWindow::onUndo);
-	m_redo_action = menu->addAction(tr("Redo"), QKeySequence::Redo, this, &MainWindow::onRedo);
+	m_undo_action = CommandRegistry::add(menu, "edit.undo", this, &MainWindow::onUndo);
+	m_redo_action = CommandRegistry::add(menu, "edit.redo", this, &MainWindow::onRedo);
 	m_undo_action->setEnabled(false);
 	m_redo_action->setEnabled(false);
 
 	menu->addSeparator();
 
-	m_find_action = menu->addAction(tr("Find..."), this, &MainWindow::onFind);
-	m_find_action->setShortcut(QKeySequence::Find);
+	m_find_action = CommandRegistry::add(menu, "edit.find", this, &MainWindow::onFind);
 	m_find_action->setShortcutContext(Qt::WidgetShortcut); // display only; keyboard handled by view
 	m_find_action->setEnabled(false);
 
-	m_replace_action = menu->addAction(tr("Replace..."), this, &MainWindow::onReplace);
-	m_replace_action->setShortcut(QKeySequence(tr("Ctrl+H")));
+	m_replace_action = CommandRegistry::add(menu, "edit.replace", this, &MainWindow::onReplace);
 	m_replace_action->setShortcutContext(Qt::WidgetShortcut); // display only; keyboard handled by view
 	m_replace_action->setEnabled(false);
 
 	// Save current view (Ctrl+S)
 	auto *saveView = new QAction(this);
-	saveView->setShortcut(QKeySequence::Save);
+	CommandRegistry::bind(saveView, "view.save");
 	connect(saveView, &QAction::triggered, this, &MainWindow::onSaveCurrentView);
 	addAction(saveView);
 
 	// Execute script (Ctrl+Return)
 	auto *execView = new QAction(this);
-	execView->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_Return));
+	CommandRegistry::bind(execView, "view.run");
 	connect(execView, &QAction::triggered, this, &MainWindow::onExecuteCurrentView);
 	addAction(execView);
 
-	// Escape
+	// Escape: not a command, as this key cannot be changed
 	auto *escapeAction = new QAction(this);
 	escapeAction->setShortcut(QKeySequence(Qt::Key_Escape));
 	connect(escapeAction, &QAction::triggered, this, &MainWindow::onEscapeCurrentView);
@@ -387,8 +386,7 @@ QMenu *MainWindow::createAnalysisMenu()
 {
 	auto *menu = new QMenu(tr("&Analysis"), this);
 
-	menu->addAction(tr("Find in annotations..."), QKeySequence(tr("Ctrl+Shift+F")),
-		this, &MainWindow::onFindInAnnotations);
+	CommandRegistry::add(menu, "query.find_in_annotations", this, &MainWindow::onFindInAnnotations);
 
 	// The coding protocols of the project and of the plugins, listed afresh each time the menu opens.
 	auto *protocols = menu->addMenu(tr("Find with coding protocol"));
@@ -422,25 +420,24 @@ QMenu *MainWindow::createAnalysisMenu()
 	menu->addSeparator();
 
 	// Acoustic query types
-	menu->addAction(tr("Measure formants..."), this, &MainWindow::onMeasureFormants);
+	CommandRegistry::add(menu, "query.measure_formants", this, &MainWindow::onMeasureFormants);
 
-	menu->addAction(tr("Measure pitch..."), this, &MainWindow::onMeasurePitch);
+	CommandRegistry::add(menu, "query.measure_pitch", this, &MainWindow::onMeasurePitch);
 
-	menu->addAction(tr("Measure voice quality..."), this, &MainWindow::onMeasureVoiceQuality);
+	CommandRegistry::add(menu, "query.measure_voice_quality", this, &MainWindow::onMeasureVoiceQuality);
 
-	menu->addAction(tr("Measure intensity..."), this, &MainWindow::onMeasureIntensity);
+	CommandRegistry::add(menu, "query.measure_intensity", this, &MainWindow::onMeasureIntensity);
 
-	menu->addAction(tr("Measure spectral shape..."), this, &MainWindow::onMeasureSpectralMoments);
-
-	menu->addSeparator();
-
-	menu->addAction(tr("Edit last query..."), QKeySequence(tr("Ctrl+L")),
-	this, &MainWindow::onEditLastQuery);
+	CommandRegistry::add(menu, "query.measure_spectral_shape", this, &MainWindow::onMeasureSpectralMoments);
 
 	menu->addSeparator();
 
-	menu->addAction(tr("Analyze data..."), this, &MainWindow::onAnalyzeData);
-	menu->addAction(tr("Visualize data..."), this, &MainWindow::onVisualizeData);
+	CommandRegistry::add(menu, "query.edit_last", this, &MainWindow::onEditLastQuery);
+
+	menu->addSeparator();
+
+	CommandRegistry::add(menu, "data.analyze", this, &MainWindow::onAnalyzeData);
+	CommandRegistry::add(menu, "data.visualize", this, &MainWindow::onVisualizeData);
 
 	return menu;
 }
@@ -449,7 +446,7 @@ QMenu *MainWindow::createSpeechMenu()
 {
 	auto *menu = new QMenu(tr("&Speech"), this);
 
-	menu->addAction(tr("Record sound..."), this, &MainWindow::onRecordSound);
+	CommandRegistry::add(menu, "sound.record", this, &MainWindow::onRecordSound);
 
 	menu->addSeparator();
 
@@ -461,10 +458,10 @@ QMenu *MainWindow::createSpeechMenu()
 		if (auto *view = dynamic_cast<SoundView *>(currentView()); view && view->hasSound() && view->sound()->has_path())
 			sounds.push_back(view->sound());
 		return sounds;
-	});
+	}, {}, true);
 
 	// Anonymize: the sound of the current view (with its selection), or a batch of the project's annotations.
-	menu->addAction(tr("Anonymize..."), this, [this]() {
+	CommandRegistry::add(menu, "sound.anonymize", this, [this]() {
 		if (auto *view = dynamic_cast<SoundView *>(currentView()); view && view->hasSound() && view->sound()->has_path())
 			view->anonymize();
 		else
@@ -473,15 +470,15 @@ QMenu *MainWindow::createSpeechMenu()
 
 	menu->addSeparator();
 
-	menu->addAction(tr("Find silences..."), this, &MainWindow::onFindSilences);
+	CommandRegistry::add(menu, "speech.find_silences", this, &MainWindow::onFindSilences);
 
 	menu->addSeparator();
 
-	menu->addAction(tr("Transcribe audio..."), this, &MainWindow::onTranscribe);
+	CommandRegistry::add(menu, "speech.transcribe", this, &MainWindow::onTranscribe);
 	// In the order of the workflow: alignment can copy the tags onto the aligned words.
-	menu->addAction(tr("Tag transcriptions..."), this, &MainWindow::onTagTranscriptions);
-	menu->addAction(tr("Phonetize transcriptions..."), this, &MainWindow::onPhonetizeTranscriptions);
-	menu->addAction(tr("Align transcriptions..."), this, &MainWindow::onAlignTranscriptions);
+	CommandRegistry::add(menu, "speech.tag", this, &MainWindow::onTagTranscriptions);
+	CommandRegistry::add(menu, "speech.phonetize", this, &MainWindow::onPhonetizeTranscriptions);
+	CommandRegistry::add(menu, "speech.align", this, &MainWindow::onAlignTranscriptions);
 
 	return menu;
 }
@@ -494,29 +491,29 @@ QMenu *MainWindow::createToolsMenu()
 	// Plugin submenus will be inserted before this separator.
 	m_plugin_separator = menu->addSeparator();
 
-	menu->addAction(tr("Run script..."), this, &MainWindow::onRunScript);
+	CommandRegistry::add(menu, "script.run_file", this, &MainWindow::onRunScript);
 	menu->addSeparator();
-	menu->addAction(tr("Build coding protocol..."), this, [this]() { openProtocolBuilder(); });
+	CommandRegistry::add(menu, "protocol.build", this, [this]() { openProtocolBuilder(); });
 	menu->addSeparator();
 
 	// Installing and maintaining plugins.
 	auto *plugins = menu->addMenu(tr("Plugins"));
-	plugins->addAction(tr("Manage plugins..."), this, &MainWindow::onManagePlugins);
-	plugins->addAction(tr("Install plugin from GitHub..."), this, [this]() {
+	CommandRegistry::add(plugins, "plugins.manage", this, &MainWindow::onManagePlugins);
+	CommandRegistry::add(plugins, "plugins.install_from_github", this, [this]() {
 		if (m_plugin_updater) m_plugin_updater->installFromGitHub();
 	});
-	plugins->addAction(tr("Install plugin from ZIP..."), this, &MainWindow::onInstallPlugin);
-	plugins->addAction(tr("Check for plugin updates"), this, [this]() {
+	CommandRegistry::add(plugins, "plugins.install_from_zip", this, &MainWindow::onInstallPlugin);
+	CommandRegistry::add(plugins, "plugins.check_for_updates", this, [this]() {
 		if (m_plugin_updater) m_plugin_updater->checkForUpdates(true);
 	});
-	plugins->addAction(tr("Reload all plugins"), this, &MainWindow::onReloadPlugins);
+	CommandRegistry::add(plugins, "plugins.reload_all", this, &MainWindow::onReloadPlugins);
 	plugins->addSeparator();
 	// Developing plugins.
-	plugins->addAction(tr("New plugin..."), this, &MainWindow::onNewPlugin);
-	plugins->addAction(tr("Edit plugin files..."), this, &MainWindow::onEditPluginFiles);
-	plugins->addAction(tr("Build plugin ZIP..."), this, &MainWindow::onBuildPlugin);
+	CommandRegistry::add(plugins, "plugins.new", this, &MainWindow::onNewPlugin);
+	CommandRegistry::add(plugins, "plugins.edit_files", this, &MainWindow::onEditPluginFiles);
+	CommandRegistry::add(plugins, "plugins.build_zip", this, &MainWindow::onBuildPlugin);
 	plugins->addSeparator();
-	plugins->addAction(tr("Plugin guide"), [this]() {
+	CommandRegistry::add(plugins, "plugins.guide", this, [this]() {
 		HelpBrowser::showPage(QStringLiteral("scripting/plugins"), this);
 	});
 
@@ -528,17 +525,16 @@ QMenu *MainWindow::createWindowMenu()
 	auto *menu = new QMenu(tr("&Window"), this);
 
 	// Command palette: search every command and file (also reachable from the button in the menu bar).
-	auto *palette_action = menu->addAction(Theme::icon(QStringLiteral(":/icons/search.svg")), tr("Command palette..."));
-	palette_action->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_K));
+	auto *palette_action = CommandRegistry::add(menu, "window.command_palette", this, &MainWindow::showCommandPalette);
+	palette_action->setIcon(Theme::icon(QStringLiteral(":/icons/search.svg")));
 	palette_action->setShortcutContext(Qt::ApplicationShortcut);
 	palette_action->setProperty("noPalette", true);
-	connect(palette_action, &QAction::triggered, this, &MainWindow::showCommandPalette);
 	menu->addSeparator();
 
 	// Use a custom action for the project dock so the menu always says
 	// "File manager" instead of inheriting the dock title (which shows
 	// the project name).
-	auto *fm_action = new QAction(tr("File manager"), menu);
+	auto *fm_action = CommandRegistry::add(menu, "window.file_manager");
 	fm_action->setCheckable(true);
 	fm_action->setChecked(!m_project_dock->isHidden());
 	connect(fm_action, &QAction::toggled, m_project_dock, &QDockWidget::setVisible);
@@ -548,20 +544,21 @@ QMenu *MainWindow::createWindowMenu()
 	connect(m_project_dock, &QDockWidget::visibilityChanged, fm_action, [this, fm_action](bool) {
 		fm_action->setChecked(!m_project_dock->isHidden());
 	});
-	menu->addAction(fm_action);
 
 	menu->addAction(m_console_dock->toggleViewAction());
 	menu->addAction(m_info_dock->toggleViewAction());
+	CommandRegistry::bind(m_console_dock->toggleViewAction(), "window.utilities");
+	CommandRegistry::bind(m_info_dock->toggleViewAction(), "window.inspector");
 
 	menu->addSeparator();
 	// Checkable: ticked while every panel is hidden, whichever way they were hidden.
-	m_maximize_action = menu->addAction(tr("Maximize viewer"), QKeySequence(tr("Ctrl+Up")), this, &MainWindow::onMaximizeViewer);
+	m_maximize_action = CommandRegistry::add(menu, "window.maximize_viewer", this, &MainWindow::onMaximizeViewer);
 	m_maximize_action->setCheckable(true);
 	for (auto *dock : {m_project_dock, m_console_dock, m_info_dock})
 		connect(dock, &QDockWidget::visibilityChanged, this, &MainWindow::updateMaximizeAction);
 	updateMaximizeAction();
 	menu->addSeparator();
-	menu->addAction(tr("Restore default layout"), QKeySequence(tr("Ctrl+Shift+Up")), this, &MainWindow::onRestoreDefaultLayout);
+	CommandRegistry::add(menu, "window.restore_layout", this, &MainWindow::onRestoreDefaultLayout);
 
 	return menu;
 }
@@ -570,32 +567,31 @@ QMenu *MainWindow::createHelpMenu()
 {
 	auto *menu = new QMenu(tr("&Help"), this);
 
-	auto *manual_action = menu->addAction(tr("Documentation"), [this]() {
+	CommandRegistry::add(menu, "help.documentation", this, [this]() {
 		HelpBrowser::showPage({}, this);
 	});
-	manual_action->setShortcut(QKeySequence::HelpContents);
 
-	menu->addAction(tr("Scripting"), [this]() {
+	CommandRegistry::add(menu, "help.scripting", this, [this]() {
 		HelpBrowser::showPage(QStringLiteral("scripting/index"), this);
 	});
 
 	menu->addSeparator();
 
-	menu->addAction(tr("Go to website"), []() {
+	CommandRegistry::add(menu, "help.website", this, []() {
 		QDesktopServices::openUrl(QUrl(QStringLiteral("https://www.phonometrica-ling.org")));
 	});
 
-	menu->addAction(tr("Acknowledgements"), [this]() {
+	CommandRegistry::add(menu, "help.acknowledgements", this, [this]() {
 		HelpBrowser::showPage(QStringLiteral("about/acknowledgements"), this);
 	});
 
-	menu->addAction(tr("License"), [this]() {
+	CommandRegistry::add(menu, "help.license", this, [this]() {
 		HelpBrowser::showPage(QStringLiteral("about/license"), this);
 	});
 
 	menu->addSeparator();
 
-	menu->addAction(tr("Sound information"), [this]() {
+	CommandRegistry::add(menu, "help.sound_information", this, [this]() {
 		auto formats = Sound::supported_sound_format_names();
 		auto joined = String::join(formats, ", ");
 		auto msg = tr("Supported sound formats on this platform:\n%1\n\n"
@@ -609,9 +605,9 @@ QMenu *MainWindow::createHelpMenu()
 
 	menu->addSeparator();
 
-	menu->addAction(tr("Check for Updates..."), this, &MainWindow::onCheckForUpdates);
+	CommandRegistry::add(menu, "app.check_for_updates", this, &MainWindow::onCheckForUpdates);
 
-	menu->addAction(tr("About Phonometrica"), [this]() {
+	CommandRegistry::add(menu, "app.about", this, [this]() {
 		auto version = QString::fromStdString(utils::get_version());
 		auto date = QString::fromStdString(utils::get_date());
 		QMessageBox::about(this, tr("About Phonometrica"),
