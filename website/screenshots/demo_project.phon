@@ -11,7 +11,11 @@ var base = "__BASE__"
 # Speaker codes of the corpus: number, sex, age
 var files = __FILES__
 
-phon.project.add_folder(base & "/Corpus")
+# Not the whole folder: it also contains the recordings of the other project (demo_rate.phon). The list is sorted by capture.py.
+for name in __SORTED_FILES__ do
+	phon.project.add_file(base & "/Corpus/" & name & ".TextGrid")
+	phon.project.add_file(base & "/Corpus/" & name & ".flac")
+end
 
 for i = 1 to len(files) do
 	var name = files[i]

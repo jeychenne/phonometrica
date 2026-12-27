@@ -13,7 +13,7 @@ results as** in the :ref:`preferences <preferences>`.
 .. screenshot:: stat-summary
    :alt: The headline numbers and the fixed effects of a linear mixed model
 
-   The report of a linear mixed model.
+   The report of the :ref:`mixed model of vowel height <stat-worked-example-formant-analysis-with-a-mixed-model>`.
 
 Report
 ------

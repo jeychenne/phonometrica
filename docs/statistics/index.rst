@@ -10,7 +10,7 @@ which contains the models and can be reopened from the project.
 .. screenshot:: analysis
    :alt: The formula at the top, the columns and the models on the left, the summary of a model on the right
 
-   A (simplistic) mixed model of vowel height.
+   A mixed model of vowel height. It is described in the :ref:`example <stat-worked-example-formant-analysis-with-a-mixed-model>` below.
 
 .. _stat-toolbar:
 
@@ -42,21 +42,48 @@ results of the selected model.
 Example: a mixed model of vowel height
 --------------------------------------
 
-Suppose that a concordance contains the first formant (*F1*) of a large number of vowels produced by several speakers, along
-with columns for the vowel (*Vowel*), the speaker (*Speaker*) and their sex (*Sex*). A typical analysis proceeds as follows:
+The model shown at the top of this page describes the first formant (*F1*) of the seven monophthongs of Korean in spontaneous speech. The
+data are 49,899 vowels produced by 40 speakers of the Seoul Corpus (Yun et al., 2015), 20 women and 20 men. The question is whether the low
+vowel [a] is reduced in fast speech, when speakers have less time to open their mouth. The concordance contains the following columns:
+
+- *Vowel*, *Speaker*, *Sex* and *Word*;
+- *Height*: *low* for [a], *mid* for [ɛ] and [ʌ], and *high* for [i], [ɯ], [u] and [o]. This column was created by
+  :ref:`recoding <data-tables>` the vowels. Although [o] is usually described as a mid vowel, its F1 is very close to that of [u] in these data;
+- *Place*: the place of articulation of the preceding consonant, *vowel* if the preceding segment is a vowel, or *none* after a pause;
+- *Rate*: the speech rate of the utterance, in syllables per second, minus its mean (6.4). Utterances are delimited by pauses.
+
+*Place*, *Word* and the speech rate were calculated by a :ref:`script attached to the query <query-script>`. The analysis proceeds as follows:
 
 1. **Data.** Open the concordance, use **Filter** to exclude implausible measurements and click **Subset** to create a new table
    from the remaining rows (see :ref:`Concordances <concordance-view>`). This step is necessary because models are always fitted
    to the whole table, even if a filter is applied. Then click **Analyze** in the new table.
-2. **Formula.** Right-click *F1* in the list of columns and choose *Set as response*. Double-click *Vowel* and *Sex* to add
-   them as predictors, then right-click *Speaker* and choose *Add as grouping factor*. The formula is now
-   ``F1 ~ Vowel + Sex + (1 | Speaker)``: the last term is a random intercept, which accounts for the fact that some
-   speakers have a higher F1 than others.
+2. **Formula.** Type ``F1 ~ Vowel * Sex + Vowel * Rate + Place + (1 + Height | Speaker) + (1 | Word)``, or build the formula from the
+   :ref:`list of columns <stat-columns-panel>`. The interactions allow the effects of sex and speech rate to be different for each vowel. Note that the report writes
+   ``Vowel * Rate`` in full, as ``Rate + Vowel:Rate``, because *Vowel* is already in ``Vowel * Sex``.
+   The reference levels are *a*, *female* and *alveolar*, which come first in alphabetical order; to choose another one, right-click the column.
 3. **Fit.** Make sure that the outcome is **Continuous** and click **Fit**. The **Summary** tab displays the results.
-4. **Diagnostics.** Open the **Diagnostics** tab and check that the model provides an adequate description of the data.
-5. **Comparison.** Fit a second model without *Sex*, select both models and click **Compare…** to test whether this predictor
-   improves the model.
-6. **Post-hoc tests.** In the **Post-hoc** tab, compare the levels of *Vowel* to determine which vowels differ from each other.
+4. **Diagnostics.** Open the **Diagnostics** tab and check that the model provides an adequate description of the data. In this example, many
+   of the largest residuals are high vowels with a very high F1, which are probably tracking errors: click the points to examine them.
+5. **Interpretation.** In the **Effects** tab, choose the effect of *Rate* by *Vowel*. In the **Post-hoc** tab, compare the vowels, or the slopes
+   of *Rate*.
+
+The random effects deserve some explanation. ``(1 + Height | Speaker)`` contains a random intercept and random slopes: speakers may differ
+in their F1 in general, and in the distance between their high, mid and low vowels. Without these slopes, the model would treat the
+thousands of vowels as independent evidence about the difference between women and men, although there are only 40 speakers, and the
+*p*-values of the interaction between *Vowel* and *Sex* would be too small. ``(1 | Word)`` accounts for the fact that the vowels of the same
+word resemble each other.
+
+A slope for each vowel, ``(1 + Vowel | Speaker)``, would be more precise, but it requires 28 variances and correlations instead of 6. With 40
+speakers, this model is :ref:`singular <stat-singular-fits>`: the random-effects structure is more complex than the data can support. Grouping
+the vowels by height is a compromise: the speakers are assumed to differ in the same way for all the vowels of the same height.
+
+.. rubric:: Results
+
+The effect of speech rate depends on the vowel: the interaction between *Vowel* and *Rate* is significant (*F*\ (6, 43319) = 19.6, *p* < .001).
+F1 decreases by about 11 Hz in [a] for each additional syllable per second. The decrease is about 4 Hz in [ɛ] and 2 Hz in
+[ʌ] and [ɯ], and the slope is close to zero in [i], [o] and [u]. In other words, the low vowel is raised in fast speech whereas the high
+vowels hardly change, which is consistent with vowel reduction. The F1 of men is lower than that of women by about 120 Hz in [a], but only by
+35 to 82 Hz in the other vowels. Finally, F1 is lower after a velar (about 12 Hz) or a glottal consonant (about 35 Hz) than after an alveolar.
 
 .. _stat-model-builder:
 

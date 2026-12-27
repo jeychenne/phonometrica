@@ -1,0 +1,59 @@
+# =====================================================================
+# test_mixed_unstructured.phon — Gaussian mixed models with a large
+# unstructured random-effects term (reference_mixed_unstructured.json,
+# from gen_reference_mixed_unstructured.R: lme4 1.1-38 and lmerTest).
+#
+# A by-speaker random slope for a vowel with six levels: a 6 x 6
+# covariance matrix, 23 variance parameters. Regression test for the exact
+# gradient of the Gaussian objective (GaussianSystem in mixed_model.cpp):
+# with finite differences such fits took minutes or more, and could stop
+# 5e-3 below the maximum when it is singular.
+#
+# Checks, under ML and REML: the log-likelihood not more than 1e-5 below
+# lme4's; coefficients within 0.2 % of an SE; SEs and random-effect SDs
+# (0.2 %); Satterthwaite df (0.5 %) of the regular fits against lmerTest;
+# converged, with a warning if and only if the fit is singular.
+# =====================================================================
+
+import stat_assert
+
+var UNSTRUCTURED = load_reference(resolve_sibling("reference_mixed_unstructured.json"))["models"]
+
+var unstructured_names = ["regular_ML", "regular_REML", "singular_ML", "singular_REML"]
+
+start_section("GAUSSIAN MIXED MODELS WITH A 6 X 6 RANDOM-EFFECTS TERM")
+
+for k = 1 to len(unstructured_names) do
+    var tag = unstructured_names[k]
+    var r = UNSTRUCTURED[tag]
+    try
+        var m = fit(r["formula"], load(resolve_data_path(r["file"])), {"fit_method": r["method"]})
+        if m.loglik >= r["loglik"] - 0.00001 then
+            record_pass()
+        else
+            record_fail(tag & ": log-likelihood " & m.loglik & " is " & (r["loglik"] - m.loglik) & " below lme4's")
+        end
+        check(tag & " loglik", m.loglik, r["loglik"], 0.0, 0.001)
+        var b = get_coef(m)
+        for j = 1 to len(r["coef"]) do
+            check(tag & " coef " & j, b[j], r["coef"][j], 0.0, 0.002 * r["se"][j])
+            check(tag & " se " & j, m.se[j], r["se"][j], 0.0, 0.002 * r["se"][j])
+            if contains(r, "df") then
+                check(tag & " df " & j, m.coef_df[j], r["df"][j], 0.0, 0.005 * r["df"][j])
+            end
+        end
+        check_int(tag & " number of SDs", len(m.ranef_sd), len(r["ranef_sd"]))
+        for j = 1 to len(r["ranef_sd"]) do
+            check(tag & " sd " & j, m.ranef_sd[j], r["ranef_sd"][j], 0.0, 0.002 * r["ranef_sd"][j])
+        end
+        if m.converged and (m.warning != "") == r["singular"] then
+            record_pass()
+        else
+            record_fail(tag & ": converged " & m.converged & ", warning '" & m.warning & "'")
+        end
+    catch e
+        record_fail(tag & ": fit() threw exception: " & e.message)
+    end
+end
+
+end_section()

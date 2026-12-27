@@ -8,9 +8,9 @@ response. The **Effects** tab displays the predictions of the model instead: it 
 for each value of a predictor, all other things being equal.
 
 .. screenshot:: stat-effects
-   :alt: The predicted F1 of each vowel with its confidence interval
+   :alt: The predicted F1 of seven vowels as a function of the speech rate, one line per vowel
 
-   The effect of the vowel on F1.
+   The effect of speech rate on the F1 of each vowel.
 
 .. _stat-choosing-a-predictor:
 
@@ -37,7 +37,8 @@ Interactions
 In order to visualize an interaction, choose the second variable in the **by** menu: the plot then displays a separate line for each
 of its levels. With the model ``F1 ~ Vowel * Sex``, for example, choose the effect of *Vowel* by *Sex*. If the lines are
 parallel, the difference between women and men is the same for all vowels, and there is no interaction. If they diverge or cross,
-the difference depends on the vowel.
+the difference depends on the vowel. The effect of a numeric variable can be displayed in the same way. In the picture above, F1 decreases with speech
+rate in [a], but hardly changes in the high vowels.
 
 Note that the lines are always parallel if the formula does not contain an interaction, since the model assumes that there is none.
 In a logistic or Poisson model, lines that are parallel on the scale of the model are generally no longer parallel once they are

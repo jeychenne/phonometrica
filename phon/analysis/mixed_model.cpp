@@ -19,7 +19,8 @@
  *                                                                                                                     *
  * The outer optimization over variance parameters dispatches between Newton's method (outer dimension ≤ 2: one random *
  * intercept) and L-BFGS (anything else, including random-slope models and non-Gaussian Phase 2), both with            *
- * finite-difference derivatives, inside checked_optimize (restarts, boundary rules).  Newton uses a finite-difference *
+ * finite-difference derivatives, inside checked_optimize (restarts, boundary rules); L-BFGS takes the exact gradient  *
+ * of the Gaussian objective without priors (GaussianSystem).  Newton uses a finite-difference                         *
  * Hessian with Levenberg-Marquardt eigenvalue damping when indefinite, and Armijo backtracking. For Gaussian LMMs, β  *
  * is profiled out and the objective is evaluated in the form of Bates et al. (2015) (u = Λv, with Λ the absolute      *
  * Cholesky factor and σ² not profiled out, where lme4's Λ is relative to σ) by one sparse solve (GaussianSystem:      *
@@ -117,6 +118,8 @@
 #include <exception>
 #include <thread>
 #include <type_traits>
+#include <cassert>
+#include <concepts>
 #include <boost/math/distributions/normal.hpp>
 #include <boost/math/distributions/students_t.hpp>
 #include <boost/math/special_functions/trigamma.hpp>
@@ -395,6 +398,33 @@ static Eigen::MatrixXd unpack_cholesky(const double *theta_g, intptr_t q)
 		}
 	}
 	return L;
+}
+
+// The chain rule of unpack_cholesky: from dL = ∂f/∂L (q × q, lower part) to
+// ∂f/∂(τ, ω) of the group. With z = tanh ω and s_ij the square root of what is
+// left of row i before its column j, L_ij = σ_i z_ij s_ij and L_ii = σ_i s_ii,
+// so that ∂L_ij/∂τ_i = L_ij; ω_ik acts on L_ik through z_ik, with
+// derivative σ_i (1 − z_ik²) s_ik, and on the later entries of the row
+// through s, with derivative −z_ik L_ij.
+static void chol_gradient_to_theta(const double *theta_g, intptr_t q, const Eigen::MatrixXd &dL, double *grad_g)
+{
+	const Eigen::MatrixXd L = unpack_cholesky(theta_g, q);
+	intptr_t k0 = q;   // the first ω of row i
+	for (intptr_t i = 0; i < q; i++)
+	{
+		const double sigma = std::exp(theta_g[i]);
+		double tail = dL(i, i) * L(i, i);   // Σ_{j > k} ∂f/∂L_ij L_ij
+		for (intptr_t k = i - 1; k >= 0; k--)
+		{
+			double s = sigma;
+			for (intptr_t m = 0; m < k; m++) s /= std::cosh(theta_g[k0 + m]);
+			const double z = std::tanh(theta_g[k0 + k]), sech = 1.0 / std::cosh(theta_g[k0 + k]);
+			grad_g[k0 + k] = dL(i, k) * s * sech * sech - z * tail;
+			tail += dL(i, k) * L(i, k);
+		}
+		grad_g[i] = tail;
+		k0 += i;
+	}
 }
 
 // Pack a physical Cholesky factor L (= chol(D), positive diagonal) into
@@ -2498,6 +2528,30 @@ static Eigen::MatrixXd centred_beta_map(const Eigen::Map<Matrix<double>> &Xm)
 // if given, receives ε κ, the relative accuracy of S, so that the fit can say
 // when its fixed effects cannot be computed accurately; and an S that is not
 // positive definite (all digits lost) is an invalid point.
+//
+// The gradient. An unstructured term of q effects has q(q + 1)/2 parameters,
+// 28 for q = 7, and a finite-difference gradient takes two evaluations for
+// each. The exact gradient adds about one and a half times the time of an
+// evaluation, whatever the number of parameters. With V = Σ_g Z_g (I ⊗ Λ_g Λ_g') Z_g' + σ²I
+// and P = V⁻¹ − V⁻¹X (X'V⁻¹X)⁻¹ X'V⁻¹, the derivative of twice the objective
+// in a parameter of V is tr(P ∂V) − y'P ∂V P y under REML and
+// tr(V⁻¹ ∂V) − y'P ∂V P y under ML (Harville 1977). For the entries of Λ_g this
+// gives, summing over the levels j of g,
+//
+//     ∂f/∂Λ_g = Σ_j { [Z'ZΛK⁻¹]_jj/σ² − W_j S⁻¹ T_j' − w_j v_j' }   (lower part),
+//
+//     T = Λ'Z'V⁻¹X = K⁻¹Λ'Z'X/σ²,   W = Z'V⁻¹X = (Z'X − Z'ZΛT)/σ²,
+//     w = Z'Py = Z'(y − Xβ̂ − ZΛv̂)/σ²   (and v̂ = Λ'w),
+//
+// the term in S only under REML. No inverse of Λ_g appears, so that the
+// expression holds at the boundary too, like the objective. For σ, V is
+// homogeneous of degree 1 in (σ², D), which gives without any further trace
+//
+//     ∂f/∂log σ = n − J + tr K⁻¹ − rss/σ² [− p + tr(S⁻¹T'T) under REML].
+//
+// Only the blocks of K⁻¹ on the pattern of Z'Z are needed (selected inversion:
+// from the inverse of the dense remainder, or SelectedInverse for the sparse
+// LDL').
 
 // The choice of factorisation (see GaussianSystem's constructor): below
 // GAUSS_DENSE_REMAINDER_SMALL effects the dense remainder is always cheap;
@@ -2507,6 +2561,14 @@ static Eigen::MatrixXd centred_beta_map(const Eigen::Map<Matrix<double>> &Xm)
 static constexpr intptr_t GAUSS_DENSE_REMAINDER_SMALL = 1000;
 static constexpr double GAUSS_DENSE_SPEEDUP = 5.0;
 static constexpr double GAUSS_DENSE_REMAINDER_BYTES = 2e9;
+// F, the coupling of g* with the other factors, is multiplied densely when
+// that takes at most GAUSS_DENSE_F_SPEEDUP times the operations of its pattern
+// (measured: the two take the same time at about 5).
+static constexpr double GAUSS_DENSE_F_SPEEDUP = 5.0;
+// The gradient needs the inverse of the dense remainder beside its factor:
+// it is available as long as the two together fit in the same memory (a
+// remainder of 11,180 effects); beyond, the optimiser takes finite differences.
+static constexpr double GAUSS_GRADIENT_BYTES = 0.5 * GAUSS_DENSE_REMAINDER_BYTES;
 
 // In-place lower Cholesky factor of a small SPD block (column-major q × q;
 // the lower part is read and overwritten). False if it is not PD.
@@ -2611,6 +2673,12 @@ static void working_columns(const std::vector<double> &Z, intptr_t n, intptr_t q
 	}
 }
 
+struct GaussianGradient
+{
+	std::vector<Eigen::MatrixXd> dL;   // per group: ∂f/∂Λ_g (lower triangular)
+	double dlog_sigma = 0.0;           // ∂f/∂log σ, Λ held fixed
+};
+
 class GaussianSystem
 {
 public:
@@ -2623,7 +2691,10 @@ public:
 	ProfiledResult solve(const std::vector<Eigen::MatrixXd> &L, double sigma2,
 	                     const PriorSpec *priors = nullptr, const Array<String> *coef_names = nullptr,
 	                     bool use_reml = false, Eigen::MatrixXd *vcov_beta = nullptr,
-	                     double *cancellation = nullptr);
+	                     double *cancellation = nullptr, GaussianGradient *gradient = nullptr);
+
+	// Whether solve() can give the gradient of the NLL (without priors only).
+	bool has_gradient() const { return !block || 8.0 * double(JR) * double(JR) <= GAUSS_GRADIENT_BYTES; }
 
 	// Prediction-error variances of conditional predictions (audit A7-F6),
 	// by solves with the factor of the system at Λ and σ², without forming
@@ -2698,6 +2769,9 @@ private:
 	bool factor(const std::vector<Eigen::MatrixXd> &L, double inv_s2, double &log_det);
 	void forward(Eigen::MatrixXd &M) const;    // M ← L⁻¹ M  (M in the factor's order)
 	void backward(Eigen::MatrixXd &M) const;   // M ← L'⁻¹ M
+	// Σ_j [Z'ZΛK⁻¹]_jj of every group (added to dL) and tr K⁻¹, from the
+	// factor of the last call of factor().
+	double add_inverse_blocks(const std::vector<Eigen::MatrixXd> &L, std::vector<Eigen::MatrixXd> &dL) const;
 };
 
 GaussianSystem::GaussianSystem(const Eigen::Map<Matrix<double>> &Xm_, const Eigen::Map<ColVector<double>> &ym,
@@ -2902,10 +2976,15 @@ void GaussianSystem::setup_block()
 			for (intptr_t t = 0; t < lk.qg; t++) frow_r[r++] = lk.r0 + t;
 	}
 	fval.assign((size_t) (frow[nls] * qs), 0.0);
-	// F densely when it is dense enough for BLAS-3 products to pay (crossed
-	// designs in which most levels of the two factors meet) and small enough.
-	const double nnz = double(frow[nls]) * double(qs), full = double(JR) * double(Js);
-	dense_F = (nnz >= 0.05 * full) && (full <= 2e7);
+	// F densely when BLAS-3 products pay (crossed designs in which most levels
+	// of the two factors meet) and it is small enough. F F' takes J_R² J*
+	// operations densely, and rows² q* for every level of g* through the
+	// pattern of F.
+	double sparse_ops = 0.0;
+	for (intptr_t j = 0; j < nls; j++)
+		sparse_ops += double(frow[j + 1] - frow[j]) * double(frow[j + 1] - frow[j]) * double(qs);
+	const double full = double(JR) * double(Js);
+	dense_F = (GAUSS_DENSE_F_SPEEDUP * sparse_ops >= double(JR) * full) && (full <= 2e7);
 	if (dense_F) Fd.resize(JR, Js);
 	SR.resize(JR, JR);
 }
@@ -3103,18 +3182,25 @@ bool GaussianSystem::factor(const std::vector<Eigen::MatrixXd> &L, double inv_s2
 	}
 	else
 	{
+		std::vector<double> acc;
 		for (intptr_t j = 0; j < nls; j++)
 		{
 			const intptr_t nrow = frow[j + 1] - frow[j];
 			const double *Fj = fval.data() + frow[j] * qs;
 			const intptr_t *rows = frow_r.data() + frow[j];
-			for (intptr_t a = 0; a < nrow; a++)
-				for (intptr_t b = 0; b <= a; b++)
+			// Column by column of SR (the order of its storage).
+			if ((intptr_t) acc.size() < nrow) acc.resize((size_t) nrow);
+			for (intptr_t b = 0; b < nrow; b++)
+			{
+				for (intptr_t a = b; a < nrow; a++) acc[a] = Fj[a] * Fj[b];
+				for (intptr_t c = 1; c < qs; c++)
 				{
-					double acc = 0.0;
-					for (intptr_t c = 0; c < qs; c++) acc += Fj[a + c * nrow] * Fj[b + c * nrow];
-					SR(rows[a], rows[b]) -= acc;
+					const double *fc = Fj + c * nrow;
+					for (intptr_t a = b; a < nrow; a++) acc[a] += fc[a] * fc[b];
 				}
+				double *col = &SR(0, rows[b]);
+				for (intptr_t a = b; a < nrow; a++) col[rows[a]] -= acc[a];
+			}
 		}
 	}
 
@@ -3138,8 +3224,8 @@ void GaussianSystem::forward(Eigen::MatrixXd &M) const
 		M.array().colwise() *= d_isqrt.array();
 		return;
 	}
-	for (intptr_t j = 0; j < nls; j++)
-		for (intptr_t c = 0; c < k; c++) small_lsolve(ld.data() + j * qs * qs, qs, &M(j * qs, c), 1);
+	for (intptr_t c = 0; c < k; c++)
+		for (intptr_t j = 0; j < nls; j++) small_lsolve(ld.data() + j * qs * qs, qs, &M(j * qs, c), 1);
 	if (JR == 0) return;
 	auto MR = M.bottomRows(JR);
 	if (dense_F)
@@ -3148,19 +3234,20 @@ void GaussianSystem::forward(Eigen::MatrixXd &M) const
 	}
 	else
 	{
-		for (intptr_t j = 0; j < nls; j++)
-		{
-			const intptr_t nrow = frow[j + 1] - frow[j];
-			const double *Fj = fval.data() + frow[j] * qs;
-			const intptr_t *rows = frow_r.data() + frow[j];
-			for (intptr_t c = 0; c < k; c++)
+		for (intptr_t c = 0; c < k; c++)
+			for (intptr_t j = 0; j < nls; j++)
+			{
+				const intptr_t nrow = frow[j + 1] - frow[j];
+				const double *Fj = fval.data() + frow[j] * qs;
+				const intptr_t *rows = frow_r.data() + frow[j];
+				const double *Mj = &M(j * qs, c);
 				for (intptr_t rr = 0; rr < nrow; rr++)
 				{
 					double acc = 0.0;
-					for (intptr_t t = 0; t < qs; t++) acc += Fj[rr + t * nrow] * M(j * qs + t, c);
+					for (intptr_t t = 0; t < qs; t++) acc += Fj[rr + t * nrow] * Mj[t];
 					MR(rows[rr], c) -= acc;
 				}
-		}
+			}
 	}
 	SR.triangularView<Eigen::Lower>().solveInPlace(MR);
 }
@@ -3184,28 +3271,29 @@ void GaussianSystem::backward(Eigen::MatrixXd &M) const
 		}
 		else
 		{
-			for (intptr_t j = 0; j < nls; j++)
-			{
-				const intptr_t nrow = frow[j + 1] - frow[j];
-				const double *Fj = fval.data() + frow[j] * qs;
-				const intptr_t *rows = frow_r.data() + frow[j];
-				for (intptr_t c = 0; c < k; c++)
+			for (intptr_t c = 0; c < k; c++)
+				for (intptr_t j = 0; j < nls; j++)
+				{
+					const intptr_t nrow = frow[j + 1] - frow[j];
+					const double *Fj = fval.data() + frow[j] * qs;
+					const intptr_t *rows = frow_r.data() + frow[j];
 					for (intptr_t t = 0; t < qs; t++)
 					{
 						double acc = 0.0;
 						for (intptr_t rr = 0; rr < nrow; rr++) acc += Fj[rr + t * nrow] * MR(rows[rr], c);
 						M(j * qs + t, c) -= acc;
 					}
-			}
+				}
 		}
 	}
-	for (intptr_t j = 0; j < nls; j++)
-		for (intptr_t c = 0; c < k; c++) small_ltsolve(ld.data() + j * qs * qs, qs, &M(j * qs, c), 1);
+	for (intptr_t c = 0; c < k; c++)
+		for (intptr_t j = 0; j < nls; j++) small_ltsolve(ld.data() + j * qs * qs, qs, &M(j * qs, c), 1);
 }
 
 ProfiledResult GaussianSystem::solve(const std::vector<Eigen::MatrixXd> &L, double sigma2,
                                      const PriorSpec *priors, const Array<String> *coef_names,
-                                     bool use_reml, Eigen::MatrixXd *vcov_beta, double *cancellation)
+                                     bool use_reml, Eigen::MatrixXd *vcov_beta, double *cancellation,
+                                     GaussianGradient *gradient)
 {
 	ProfiledResult res;
 	const double nan = std::numeric_limits<double>::quiet_NaN();
@@ -3228,25 +3316,23 @@ ProfiledResult GaussianSystem::solve(const std::vector<Eigen::MatrixXd> &L, doub
 
 	// [Λ'Z'X A, Λ'Z'y]/σ² in the factor's order, then RZX and r.
 	Eigen::MatrixXd M(J, p + 1);
-	for (intptr_t g = 0; g < G; g++)
-	{
-		const intptr_t q = lay.q[g];
-		const double *Lg = L[g].data();
-		for (intptr_t j = 0; j < lay.J[g]; j++)
+	for (intptr_t c = 0; c <= p; c++)
+		for (intptr_t g = 0; g < G; g++)
 		{
-			const intptr_t base = lay.offset[g] + j * q;
-			for (intptr_t t = 0; t < q; t++)
+			const intptr_t q = lay.q[g];
+			const double *Lg = L[g].data();
+			for (intptr_t j = 0; j < lay.J[g]; j++)
 			{
-				const intptr_t row = pos[base + t];
-				for (intptr_t c = 0; c <= p; c++)
+				const intptr_t base = lay.offset[g] + j * q;
+				const double *zx = &ZtXy(base, c);
+				for (intptr_t t = 0; t < q; t++)
 				{
 					double acc = 0.0;
-					for (intptr_t r = t; r < q; r++) acc += Lg[r + t * q] * ZtXy(base + r, c);
-					M(row, c) = inv_s2 * acc;
+					for (intptr_t r = t; r < q; r++) acc += Lg[r + t * q] * zx[r];
+					M(pos[base + t], c) = inv_s2 * acc;
 				}
 			}
 		}
-	}
 	forward(M);
 
 	Eigen::MatrixXd S = inv_s2 * XtX;
@@ -3309,7 +3395,8 @@ ProfiledResult GaussianSystem::solve(const std::vector<Eigen::MatrixXd> &L, doub
 			for (intptr_t t = 0; t < q; t++) fit[i] += Z[i * q + t] * res.u[base + t];
 		}
 	}
-	const double rss = (y_work - fit).squaredNorm();
+	const Eigen::VectorXd resid = y_work - fit;
+	const double rss = resid.squaredNorm();
 	add_offset(fit, off_ptr);
 	res.mu = std::move(fit);   // identity link
 
@@ -3320,7 +3407,226 @@ ProfiledResult GaussianSystem::solve(const std::vector<Eigen::MatrixXd> &L, doub
 	if (use_reml) res.laplace_nll += 0.5 * log_det_s - log_det_A - 0.5 * double(p) * std::log(2.0 * M_PI);
 	if (priors && coef_names) res.laplace_nll += fixed_prior_nll(res.beta, *priors, *coef_names, p);
 	if (!std::isfinite(res.laplace_nll)) res.laplace_nll = std::numeric_limits<double>::infinity();
+	if (!gradient) return res;
+
+	// The gradient (see above).
+	assert(!priors && has_gradient());
+	gradient->dL.resize(G);
+	for (intptr_t g = 0; g < G; g++) gradient->dL[g] = Eigen::MatrixXd::Zero(lay.q[g], lay.q[g]);
+	const double trace_Kinv = add_inverse_blocks(L, gradient->dL);
+	for (auto &d : gradient->dL) d *= inv_s2;
+	gradient->dlog_sigma = double(n - J) + trace_Kinv - rss * inv_s2;
+
+	// w = Z'Py and the term w v'.
+	for (intptr_t g = 0; g < G; g++)
+	{
+		const auto &idx = *lay.group_indices[g];
+		const intptr_t q = lay.q[g];
+		const double *Z = lay.Z_data[g];
+		Eigen::MatrixXd w = Eigen::MatrixXd::Zero(q, lay.J[g]);
+		for (intptr_t i = 0; i < n; i++)
+			for (intptr_t t = 0; t < q; t++) w(t, idx[i]) += Z[i * q + t] * resid[i];
+		for (intptr_t j = 0; j < lay.J[g]; j++)
+		{
+			const intptr_t base = lay.offset[g] + j * q;
+			for (intptr_t c = 0; c < q; c++)
+			{
+				const double vc = inv_s2 * vv(pos[base + c], 0);
+				for (intptr_t r = c; r < q; r++) gradient->dL[g](r, c) -= w(r, j) * vc;
+			}
+		}
+	}
+
+	if (use_reml)
+	{
+		// T' and (ΛT)' in the natural order of the effects, one column per
+		// effect; then W' = (X'Z − (ΛT)'Z'Z)/σ².
+		Eigen::MatrixXd Tf = M.leftCols(p);
+		backward(Tf);
+		Eigen::MatrixXd Tt(p, J), LTt(p, J);
+		for (intptr_t i = 0; i < J; i++) Tt.col(i) = Tf.row(pos[i]).transpose();
+		Eigen::MatrixXd Wt = ZtXy.leftCols(p).transpose();
+		for (intptr_t g = 0; g < G; g++)
+		{
+			const intptr_t q = lay.q[g];
+			for (intptr_t j = 0; j < lay.J[g]; j++)
+			{
+				const intptr_t base = lay.offset[g] + j * q;
+				LTt.middleCols(base, q).noalias() = Tt.middleCols(base, q).lazyProduct(L[g].transpose());
+				const Eigen::Map<const Eigen::MatrixXd> B(diagB[g].data() + j * q * q, q, q);
+				Wt.middleCols(base, q).noalias() -= LTt.middleCols(base, q).lazyProduct(B);
+			}
+		}
+		for (const CrossSet &cs : cross)
+		{
+			const intptr_t q1 = lay.q[cs.g1], q2 = lay.q[cs.g2];
+			for (intptr_t k = 0; k < (intptr_t) cs.j1.size(); k++)
+			{
+				const intptr_t b1 = lay.offset[cs.g1] + cs.j1[k] * q1, b2 = lay.offset[cs.g2] + cs.j2[k] * q2;
+				const Eigen::Map<const Eigen::MatrixXd> B(cs.B.data() + k * q1 * q2, q2, q1);
+				Wt.middleCols(b1, q1).noalias() -= LTt.middleCols(b2, q2).lazyProduct(B);
+				Wt.middleCols(b2, q2).noalias() -= LTt.middleCols(b1, q1).lazyProduct(B.transpose());
+			}
+		}
+		const Eigen::MatrixXd SiTt = llt_s.solve(Tt);
+		for (intptr_t g = 0; g < G; g++)
+		{
+			const intptr_t q = lay.q[g];
+			for (intptr_t j = 0; j < lay.J[g]; j++)
+			{
+				const intptr_t base = lay.offset[g] + j * q;
+				for (intptr_t c = 0; c < q; c++)
+					for (intptr_t r = c; r < q; r++)
+						gradient->dL[g](r, c) -= inv_s2 * Wt.col(base + r).dot(SiTt.col(base + c));
+			}
+		}
+		gradient->dlog_sigma += Tt.cwiseProduct(SiTt).sum() - double(p);
+	}
+	for (auto &d : gradient->dL) d.triangularView<Eigen::StrictlyUpper>().setZero();
 	return res;
+}
+
+double GaussianSystem::add_inverse_blocks(const std::vector<Eigen::MatrixXd> &L, std::vector<Eigen::MatrixXd> &dL) const
+{
+	double trace = 0.0;
+	std::vector<double> tmp((size_t) (qmax * qmax));
+	// out += B L K, for B (qa × qb), lower triangular L (qb × qb) and K
+	// (qb × qc) given by its entries: K(r, c) = k[r rs + c cs]. With tB, B is
+	// given by its transpose.
+	auto add_BLK = [&](Eigen::MatrixXd &out, const double *B, bool tB, const Eigen::MatrixXd &Lb, const double *k,
+	                   intptr_t rs, intptr_t cs) {
+		const intptr_t qa = out.rows(), qb = Lb.rows(), qc = out.cols();
+		const double *l = Lb.data();
+		for (intptr_t c = 0; c < qc; c++)
+		{
+			for (intptr_t r = 0; r < qb; r++)
+			{
+				double acc = 0.0;
+				for (intptr_t m = 0; m <= r; m++) acc += l[r + m * qb] * k[m * rs + c * cs];
+				tmp[r] = acc;
+			}
+			double *o = &out(0, c);
+			for (intptr_t m = 0; m < qb; m++)
+				for (intptr_t r = 0; r < qa; r++) o[r] += (tB ? B[m + r * qb] : B[r + m * qa]) * tmp[m];
+		}
+	};
+	// The contribution of the diagonal block Ki of K⁻¹ of level j of group g,
+	// and of the block Ki = [K⁻¹]_(j2, j1) (q2 × q1, or its transpose) of a
+	// pair of levels.
+	auto add_diag = [&](intptr_t g, intptr_t j, const double *Ki, intptr_t ldk) {
+		const intptr_t q = lay.q[g];
+		for (intptr_t t = 0; t < q; t++) trace += Ki[t + t * ldk];
+		add_BLK(dL[g], diagB[g].data() + j * q * q, false, L[g], Ki, 1, ldk);
+	};
+	auto add_pair = [&](const CrossSet &cs, intptr_t k, const double *Ki, intptr_t ldk, bool transposed) {
+		const double *B = cs.B.data() + k * lay.q[cs.g1] * lay.q[cs.g2];
+		const intptr_t rs = transposed ? ldk : 1, cst = transposed ? 1 : ldk;
+		add_BLK(dL[cs.g2], B, false, L[cs.g1], Ki, cst, rs);
+		add_BLK(dL[cs.g1], B, true, L[cs.g2], Ki, rs, cst);
+	};
+
+	if (!block)
+	{
+		const SelectedInverse inv(*sldlt);
+		Eigen::MatrixXd Ki;
+		auto fill = [&](intptr_t b2, intptr_t q2, intptr_t b1, intptr_t q1) {
+			Ki.resize(q2, q1);
+			for (intptr_t c = 0; c < q1; c++)
+				for (intptr_t r = 0; r < q2; r++) Ki(r, c) = inv.at((int) pos[b2 + r], (int) pos[b1 + c]);
+		};
+		for (intptr_t g = 0; g < G; g++)
+		{
+			const intptr_t q = lay.q[g];
+			for (intptr_t j = 0; j < lay.J[g]; j++)
+			{
+				fill(lay.offset[g] + j * q, q, lay.offset[g] + j * q, q);
+				add_diag(g, j, Ki.data(), q);
+			}
+		}
+		for (const CrossSet &cs : cross)
+		{
+			const intptr_t q1 = lay.q[cs.g1], q2 = lay.q[cs.g2];
+			for (intptr_t k = 0; k < (intptr_t) cs.j1.size(); k++)
+			{
+				fill(lay.offset[cs.g2] + cs.j2[k] * q2, q2, lay.offset[cs.g1] + cs.j1[k] * q1, q1);
+				add_pair(cs, k, Ki.data(), q2, false);
+			}
+		}
+		return trace;
+	}
+
+	// The blocks of the other grouping factors: the inverse of the remainder.
+	Eigen::MatrixXd Rinv = Eigen::MatrixXd::Identity(JR, JR);
+	if (JR > 0)
+	{
+		SR.triangularView<Eigen::Lower>().solveInPlace(Rinv);
+		SR.triangularView<Eigen::Lower>().transpose().solveInPlace(Rinv);
+	}
+	for (intptr_t g = 0; g < G; g++)
+	{
+		if (g == gs) continue;
+		const intptr_t q = lay.q[g];
+		for (intptr_t j = 0; j < lay.J[g]; j++)
+		{
+			const intptr_t r0 = roff[g] + j * q;
+			add_diag(g, j, &Rinv(r0, r0), JR);
+		}
+	}
+	for (const CrossSet &cs : cross)
+	{
+		if (cs.g1 == gs || cs.g2 == gs) continue;
+		const intptr_t q1 = lay.q[cs.g1], q2 = lay.q[cs.g2];
+		for (intptr_t k = 0; k < (intptr_t) cs.j1.size(); k++)
+			add_pair(cs, k, &Rinv(roff[cs.g2] + cs.j2[k] * q2, roff[cs.g1] + cs.j1[k] * q1), JR, false);
+	}
+
+	// Those of g*, level by level: with l the factor of the level's own block
+	// and Y = R⁻¹F, −Y l⁻¹ for its pairs and l'⁻¹(I + F'Y) l⁻¹ on the diagonal.
+	Eigen::MatrixXd RF;
+	if (JR > 0 && dense_F) RF.noalias() = Rinv * Fd;
+	Eigen::MatrixXd Y, Kd;
+	for (intptr_t j = 0; j < nls; j++)
+	{
+		const double *lj = ld.data() + j * qs * qs;
+		Kd = Eigen::MatrixXd::Identity(qs, qs);
+		const intptr_t nrow = (JR > 0) ? frow[j + 1] - frow[j] : 0;
+		if (nrow > 0)
+		{
+			const intptr_t *rows = frow_r.data() + frow[j];
+			const Eigen::Map<const Eigen::MatrixXd> Fj(fval.data() + frow[j] * qs, nrow, qs);
+			Y.resize(nrow, qs);
+			for (intptr_t c = 0; c < qs; c++)
+			{
+				if (dense_F)
+				{
+					for (intptr_t r = 0; r < nrow; r++) Y(r, c) = RF(rows[r], j * qs + c);
+				}
+				else
+				{
+					for (intptr_t r = 0; r < nrow; r++)
+					{
+						const double *col = &Rinv(0, rows[r]);
+						double acc = 0.0;
+						for (intptr_t k = 0; k < nrow; k++) acc += col[rows[k]] * Fj(k, c);
+						Y(r, c) = acc;
+					}
+				}
+			}
+			Kd.noalias() += Fj.transpose().lazyProduct(Y);
+			for (intptr_t r = 0; r < nrow; r++) small_ltsolve(lj, qs, &Y(r, 0), nrow);
+			Y *= -1.0;   // now −Y l⁻¹
+			intptr_t r0 = 0;
+			for (const Link &lk : links[j])
+			{
+				add_pair(cross[lk.set], lk.pair, &Y(r0, 0), nrow, !lk.gs_first);
+				r0 += lk.qg;
+			}
+		}
+		for (intptr_t c = 0; c < qs; c++) small_ltsolve(lj, qs, &Kd(0, c), 1);
+		for (intptr_t r = 0; r < qs; r++) small_ltsolve(lj, qs, &Kd(r, 0), qs);
+		add_diag(gs, j, Kd.data(), qs);
+	}
+	return trace;
 }
 
 bool GaussianSystem::prediction_error(const std::vector<Eigen::MatrixXd> &L, double sigma2, const Eigen::MatrixXd &Xr,
@@ -3419,6 +3725,47 @@ struct GaussianCholObjective
 	// and shared by the copies of this objective (see GaussianSystem).
 	mutable std::shared_ptr<GaussianSystem> sys;
 
+	GaussianSystem &system() const
+	{
+		if (!sys) sys = std::make_shared<GaussianSystem>(Xm, ym, lay, n, p, off_ptr, !(priors && coef_names));
+		return *sys;
+	}
+
+	// The exact gradient (see GaussianSystem), for the fits without priors.
+	bool has_gradient() const { return !priors && system().has_gradient(); }
+
+	// eval(θ) and its derivatives in the entries of every Cholesky factor
+	// (one lower-triangular matrix per group) and in log σ.
+	double eval_chol_gradient(const Eigen::VectorXd &theta, GaussianGradient &gr) const
+	{
+		std::vector<Eigen::MatrixXd> L(lay.G);
+		intptr_t chol_pos = 0;
+		for (intptr_t g = 0; g < lay.G; g++)
+		{
+			L[g] = unpack_cholesky(theta.data() + chol_pos, lay.q[g]);
+			chol_pos += n_chol_params(lay.q[g]);
+		}
+		return system().solve(L, std::exp(2.0 * theta[n_chol]), nullptr, nullptr, use_reml, nullptr, nullptr,
+		                      &gr).laplace_nll;
+	}
+
+	// eval(θ) and its gradient in θ.
+	double eval_gradient(const Eigen::VectorXd &theta, Eigen::VectorXd &grad) const
+	{
+		GaussianGradient gr;
+		const double f = eval_chol_gradient(theta, gr);
+		grad = Eigen::VectorXd::Zero(theta.size());
+		if (!std::isfinite(f)) return f;
+		intptr_t chol_pos = 0;
+		for (intptr_t g = 0; g < lay.G; g++)
+		{
+			chol_gradient_to_theta(theta.data() + chol_pos, lay.q[g], gr.dL[g], grad.data() + chol_pos);
+			chol_pos += n_chol_params(lay.q[g]);
+		}
+		grad[n_chol] = gr.dlog_sigma;
+		return f;
+	}
+
 	double eval(const Eigen::VectorXd &theta) const
 	{
 		return eval_at(theta, nullptr, nullptr);
@@ -3464,8 +3811,7 @@ struct GaussianCholObjective
 		// that goes with maximum likelihood (variances too small with few
 		// groups and predictors that vary between them).
 		const bool integrate_beta = use_reml || (priors && coef_names);
-		if (!sys) sys = std::make_shared<GaussianSystem>(Xm, ym, lay, n, p, off_ptr, !(priors && coef_names));
-		ProfiledResult res = sys->solve(L, sigma2, priors, coef_names, integrate_beta, vcov_beta);
+		ProfiledResult res = system().solve(L, sigma2, priors, coef_names, integrate_beta, vcov_beta);
 		double nll = res.laplace_nll;
 		if (beta) *beta = std::move(res.beta);
 		if (fitted) *fitted = std::move(res.mu);   // Xβ̂ + Zû and the offset
@@ -5357,6 +5703,17 @@ struct ObjectiveFork
 };
 
 
+// Whether an objective can give its exact gradient (GaussianCholObjective and
+// the wrappers around it); has_gradient() then says whether it does for the
+// fit at hand.
+template<class T>
+concept exact_gradient = requires(const T &o, const Eigen::VectorXd &x, Eigen::VectorXd &g) {
+	{ o.has_gradient() } -> std::convertible_to<bool>;
+	{ o.eval_gradient(x, g) } -> std::convertible_to<double>;
+};
+
+// The objective and its gradient for L-BFGS: the exact gradient where the
+// objective has one, central finite differences otherwise.
 template<typename Objective>
 class LBfgsFdWrapper
 {
@@ -5379,8 +5736,12 @@ public:
 			grad.setZero();
 			return std::numeric_limits<double>::infinity();
 		}
-		double f0 = obj_.eval(theta);
-		if (!objective_valid(f0))
+		bool exact = false;
+		if constexpr (exact_gradient<Objective>) exact = obj_.has_gradient();
+		double f0;
+		if constexpr (exact_gradient<Objective>) f0 = exact ? obj_.eval_gradient(theta, grad) : obj_.eval(theta);
+		else f0 = obj_.eval(theta);
+		if (!objective_valid(f0) || (exact && !grad.allFinite()))
 		{
 			grad.setZero();
 			return std::numeric_limits<double>::infinity();
@@ -5389,6 +5750,11 @@ public:
 		{
 			best_f_ = f0;
 			best_x_ = theta;
+		}
+		if (exact)
+		{
+			report_progress();
+			return f0;
 		}
 		// The stencil: the points θ ± h e_j, at 2j and 2j + 1.
 		intptr_t dim = theta.size();
@@ -5437,18 +5803,7 @@ public:
 			else
 				grad[j] = 0.0;   // no usable neighbour on either side
 		}
-		// Progress reporting: LBFGSpp has no per-iteration callback, so we
-		// fire progress from inside the functor.  Each call corresponds to
-		// one gradient evaluation (typically 1 per L-BFGS iteration plus a
-		// few per line search).  We report call_count/3 as an approximate
-		// iteration count, capped at max_iter — this keeps the status bar
-		// moving without overshooting when the optimizer stalls.
-		call_count_++;
-		if (progress_)
-		{
-			int approx_iter = std::min((int)(call_count_ / 3), max_iter_);
-			progress_(approx_iter, max_iter_);
-		}
+		report_progress();
 		return f0;
 	}
 
@@ -5460,6 +5815,22 @@ public:
 	const Eigen::VectorXd &best_x() const { return best_x_; }
 
 private:
+	// Progress reporting: LBFGSpp has no per-iteration callback, so we
+	// fire progress from inside the functor.  Each call corresponds to
+	// one gradient evaluation (typically 1 per L-BFGS iteration plus a
+	// few per line search).  We report call_count/3 as an approximate
+	// iteration count, capped at max_iter — this keeps the status bar
+	// moving without overshooting when the optimizer stalls.
+	void report_progress()
+	{
+		call_count_++;
+		if (progress_)
+		{
+			int approx_iter = std::min((int)(call_count_ / 3), max_iter_);
+			progress_(approx_iter, max_iter_);
+		}
+	}
+
 	const Objective &obj_;
 	double h_scale_;
 	FittingCallback progress_;
@@ -5512,6 +5883,14 @@ static NewtonResult lbfgs_optimize(const Objective &obj,
 
 	param.max_iterations = max_iter;
 	param.m = 10;  // memory size (history length)
+	// With an exact gradient the secant pairs carry no truncation error, and a
+	// memory of twice the dimension makes L-BFGS nearly full BFGS, for a cost
+	// that is negligible beside an evaluation. On an unstructured 7 × 7 term
+	// (30 parameters), whose correlations near ±1 make the surface badly
+	// conditioned, ten pairs did not converge in 1,000 iterations, where this
+	// memory takes about 200.
+	if constexpr (exact_gradient<Objective>)
+		if (obj.has_gradient()) param.m = std::max<int>(param.m, 2 * (int) theta.size());
 
 	LBfgsFdWrapper<Objective> wrapper(obj, h_scale, progress, max_iter, box);
 
@@ -5995,6 +6374,32 @@ struct FramedObjective
 		const double f = base.eval(frame.from_opt(p));
 		return objective_valid(f) ? f + (t - p).squaredNorm() : f;
 	}
+
+	// The exact gradient, where the objective has one (the Gaussian one,
+	// which has neither a determinant limit nor fixed effects in θ̃).
+	bool has_gradient() const requires exact_gradient<Objective>
+	{
+		return !std::isfinite(frame.min_log_det_R) && frame.beta_map.size() == 0 && base.has_gradient();
+	}
+
+	double eval_gradient(const Eigen::VectorXd &t, Eigen::VectorXd &grad) const requires exact_gradient<Objective>
+	{
+		const double f = base.eval_gradient(frame.from_opt(t), grad);
+		grad = grad.cwiseProduct(frame.inv_scale);
+		return f;
+	}
+
+	// The derivatives in the entries of L̃ (the Cholesky factors of the
+	// effects of the scaled columns: row r of L is e^origin_r times that of L̃).
+	double eval_chol_gradient(const Eigen::VectorXd &t, GaussianGradient &gr) const requires exact_gradient<Objective>
+	{
+		const double f = base.eval_chol_gradient(frame.from_opt(t), gr);
+		if (!std::isfinite(f)) return f;
+		for (size_t g = 0; g < frame.group_pos.size(); g++)
+			for (intptr_t r = 0; r < frame.group_q[g]; r++)
+				gr.dL[g].row(r) *= std::exp(frame.origin[frame.group_pos[g] + r]);
+		return f;
+	}
 };
 
 
@@ -6134,6 +6539,58 @@ struct CholeskyCoords
 		}
 		const double f = obj.eval(from_chol(cp));
 		return objective_valid(f) ? f + (c - cp).squaredNorm() : f;
+	}
+
+	// The exact gradient, where the objective has one: L̃_rc = row_scale_r c_rc,
+	// and the coordinate after the Cholesky entries is log σ.
+	bool has_gradient() const requires exact_gradient<Objective> { return obj.has_gradient(); }
+
+	double eval_gradient(const Eigen::VectorXd &c, Eigen::VectorXd &grad) const requires exact_gradient<Objective>
+	{
+		GaussianGradient gr;
+		const double f = obj.eval_chol_gradient(from_chol(c), gr);
+		grad = Eigen::VectorXd::Zero(c.size());
+		if (!std::isfinite(f)) return f;
+		intptr_t k = 0;
+		for (size_t g = 0; g < fr.group_pos.size(); g++)
+		{
+			k = fr.group_pos[g];
+			for (intptr_t r = 0; r < fr.group_q[g]; r++)
+				for (intptr_t col = 0; col <= r; col++)
+					grad[k++] = gr.dL[g](r, col) * row_scale[fr.group_pos[g] + r];
+		}
+		grad[k] = gr.dlog_sigma;
+		return f;
+	}
+};
+
+
+// An objective along the coordinates K, the others held at `base`.
+template<typename Objective>
+struct CoordinateSlice
+{
+	const Objective &obj;
+	const Eigen::VectorXd &base;
+	const std::vector<intptr_t> &K;
+
+	Eigen::VectorXd full(const Eigen::VectorXd &v) const
+	{
+		Eigen::VectorXd x = base;
+		for (size_t j = 0; j < K.size(); j++) x[K[j]] = v[(intptr_t) j];
+		return x;
+	}
+
+	double eval(const Eigen::VectorXd &v) const { return obj.eval(full(v)); }
+
+	bool has_gradient() const requires exact_gradient<Objective> { return obj.has_gradient(); }
+
+	double eval_gradient(const Eigen::VectorXd &v, Eigen::VectorXd &grad) const requires exact_gradient<Objective>
+	{
+		Eigen::VectorXd g;
+		const double f = obj.eval_gradient(full(v), g);
+		grad.resize((intptr_t) K.size());
+		for (size_t j = 0; j < K.size(); j++) grad[(intptr_t) j] = g[K[j]];
+		return f;
 	}
 };
 
@@ -6416,20 +6873,8 @@ static CheckedResult checked_optimize(const Objective &obj,    // in θ̃ coordi
 				}
 				for (int round = 0; round < 2 && !K.empty() && objective_valid(fc); round++)
 				{
-					struct Sub
-					{
-						const CholeskyCoords<Objective> &cc;
-						const Eigen::VectorXd &base;
-						const std::vector<intptr_t> &K;
-						double eval(const Eigen::VectorXd &v) const
-						{
-							Eigen::VectorXd x = base;
-							for (size_t j = 0; j < K.size(); j++) x[K[j]] = v[j];
-							return cc.eval(x);
-						}
-					};
 					const Eigen::VectorXd base = c;
-					Sub sub{cc, base, K};
+					const CoordinateSlice<CholeskyCoords<Objective>> sub{cc, base, K};
 					Eigen::VectorXd v0(K.size());
 					Box sbox;
 					sbox.lo.resize(K.size());
@@ -6773,6 +7218,26 @@ static Eigen::MatrixXd compute_fd_hessian_steps(const Objective &obj,
 	for (intptr_t j = 0; j < dim; j++)
 	{
 		if (box && box->bounded(j)) theta[j] = box->fd_centre(j, theta_at[j], h[j]);
+	}
+	// Central differences of the exact gradient where there is one: 2 dim
+	// evaluations instead of 2 dim².
+	if constexpr (exact_gradient<Objective>)
+	{
+		if (obj.has_gradient())
+		{
+			Eigen::MatrixXd H(dim, dim);
+			Eigen::VectorXd gp, gm;
+			for (intptr_t j = 0; j < dim; j++)
+			{
+				Eigen::VectorXd tp = theta, tm = theta;
+				tp[j] += h[j];
+				tm[j] -= h[j];
+				const bool ok = objective_valid(obj.eval_gradient(tp, gp)) && objective_valid(obj.eval_gradient(tm, gm));
+				if (ok) H.col(j) = (gp - gm) / (2.0 * h[j]);
+				else H.col(j).setConstant(std::numeric_limits<double>::quiet_NaN());
+			}
+			return 0.5 * (H + H.transpose());
+		}
 	}
 	double f0 = obj.eval(theta);
 
@@ -13031,8 +13496,8 @@ static void no_re_bayesian_laplace(
 // `warning`.
 //
 // Derivatives: central differences with Richardson extrapolation over two
-// step sizes (relative steps of 1e-2 and 5e-3 of each coordinate's scale) on
-// the exact Gaussian objective (solve_gaussian_lambda), which is a smooth
+// step sizes (relative steps of 1e-2 and 5e-3 of each coordinate's scale) of
+// the exact gradient of the Gaussian objective (GaussianSystem), a smooth
 // function computed in closed form: the truncation error is O(h⁴), about
 // 1e-8 relative, far below the 0.5 % to which the result is checked against
 // lmerTest (numDeriv's Richardson extrapolation, four step sizes).
@@ -13162,6 +13627,33 @@ static SatterthwaiteSetup satterthwaite_setup(const std::vector<Eigen::MatrixXd>
 	const double f0 = nll(x0);
 	if (!std::isfinite(f0)) return out;
 
+	// The Hessian comes from differences of the exact gradient, 4k evaluations in all
+	// that also give the C they need, or, where the gradient is not available
+	// (GaussianSystem::has_gradient), from second differences of the NLL.
+	const bool exact = sys.has_gradient();
+	auto nll_gradient = [&](const Eigen::VectorXd &x, Eigen::MatrixXd &C) -> Eigen::VectorXd {
+		std::vector<Eigen::MatrixXd> L;
+		double sig;
+		unpack(x, L, sig);
+		GaussianGradient gr;
+		const double f = sys.solve(L, sig * sig, nullptr, nullptr, reml, &C, nullptr, &gr).laplace_nll;
+		Eigen::VectorXd g = Eigen::VectorXd::Constant(k, std::numeric_limits<double>::quiet_NaN());
+		if (!(sig > 0) || !std::isfinite(f)) return g;
+		// Λ = σ Λ_rel: ∂f/∂Λ_rel = σ ∂f/∂Λ, and Λ moves with σ. (∂f/∂σ̃ with
+		// σ = σ̂ σ̃: Σ ⟨∂f/∂Λ, Λ⟩ + ∂f/∂log σ, over σ̃.)
+		intptr_t at = 0;
+		double ds = gr.dlog_sigma;
+		for (intptr_t m = 0; m < G; m++)
+			for (intptr_t r = 0; r < lay.q[m]; r++)
+				for (intptr_t c = 0; c <= r; c++)
+				{
+					g[at++] = sig * gr.dL[m](r, c);
+					ds += gr.dL[m](r, c) * L[m](r, c);
+				}
+		g[at] = ds / x[k - 1];
+		return g;
+	};
+
 	Eigen::MatrixXd H = Eigen::MatrixXd::Zero(k, k);
 	std::vector<Eigen::MatrixXd> J(k, Eigen::MatrixXd::Zero(p, p));
 	for (int level = 0; level < 2; level++)
@@ -13169,6 +13661,20 @@ static SatterthwaiteSetup satterthwaite_setup(const std::vector<Eigen::MatrixXd>
 		const double w = (level == 0) ? -1.0 / 3.0 : 4.0 / 3.0;
 		const double fac = (level == 0) ? 1.0 : 0.5;
 		Eigen::VectorXd h = REL_STEP * fac * scale;
+		if (exact)
+		{
+			for (intptr_t a = 0; a < k; a++)
+			{
+				Eigen::VectorXd xp = x0, xm = x0;
+				xp[a] += h[a];
+				xm[a] -= h[a];
+				Eigen::MatrixXd Cp, Cm;
+				const Eigen::VectorXd gp = nll_gradient(xp, Cp), gm = nll_gradient(xm, Cm);
+				H.col(a) += w * (gp - gm) / (2.0 * h[a]);
+				J[a] += w * (Cp - Cm) / (2.0 * h[a]);
+			}
+			continue;
+		}
 		std::vector<double> fp(k), fm(k);
 		for (intptr_t a = 0; a < k; a++)
 		{
@@ -13195,8 +13701,10 @@ static SatterthwaiteSetup satterthwaite_setup(const std::vector<Eigen::MatrixXd>
 			}
 		}
 	}
-	for (intptr_t a = 0; a < k; a++)
-		for (intptr_t b = a + 1; b < k; b++) H(b, a) = H(a, b);
+	if (exact) H = 0.5 * (H + H.transpose()).eval();
+	else
+		for (intptr_t a = 0; a < k; a++)
+			for (intptr_t b = a + 1; b < k; b++) H(b, a) = H(a, b);
 	if (!H.allFinite()) return out;
 	for (auto &M : J)
 	{
@@ -14006,9 +14514,10 @@ static ModeFit mixed_model_mode(const Array<double> &y, const Array<double> &X,
 	//
 	// Every stage goes through run_checked (checked_optimize): Newton with a
 	// finite-difference Hessian when the outer dimension is at most 2 (one
-	// random intercept), L-BFGS with a finite-difference gradient otherwise
-	// (Phase 2 always: β is in it), with the restart and boundary rules of
-	// checked_optimize.
+	// random intercept), L-BFGS otherwise (Phase 2 always: β is in it), with
+	// the exact gradient for the Gaussian fits without priors and a finite-
+	// difference gradient for the others, and with the restart and boundary
+	// rules of checked_optimize.
 
 	Eigen::VectorXd beta_hat;
 	Eigen::VectorXd sigma2_u(G);

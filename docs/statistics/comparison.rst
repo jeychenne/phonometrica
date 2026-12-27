@@ -9,7 +9,7 @@ models in the list and click **Compare…**. If fewer than two models are select
 .. screenshot:: stat-comparison
    :alt: The preferred model, the formulas and the information criteria of two models
 
-   Two models of vowel height. The second one adds an interaction.
+   Two models of vowel height. The first one contains by-speaker slopes, the second one only random intercepts.
 
 Like the summary of a model, the comparison can be displayed as a report or as text. The report starts with a verdict, followed by
 the formulas, the information criteria and the tests. Bayesian models are compared with different criteria (see

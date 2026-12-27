@@ -131,12 +131,14 @@ import test_logit_extreme_eta
 # mixed models in other units; p-values far below 1e-16 for the
 # parametric terms of GAMs), against lme4, lmerTest, the closed form of
 # the one-way model and mgcv. The time of the 4,000-level fit is guarded
-# by ctest (stats_mixed_timing).
+# by ctest (stats_mixed_timing). Then a large unstructured random-effects
+# term (6 x 6), which needs the exact gradient of the objective.
 import test_mixed_large
 import test_mixed_timing
 import test_mixed_small_residual
 import test_mixed_pirls_units
 import test_gam_small_p
+import test_mixed_unstructured
 
 # Regression test of the audit finding A1-F6 (Student t on the lower bound
 # of nu, a modelling choice, flagged in the fixed and mixed engines; GAMs
