@@ -59,7 +59,7 @@ words instead of phonemic ones in the new layer, select the orthographic layer i
 Dictionaries
 ~~~~~~~~~~~~
 
-The list **Dictionary** contains the dictionaries that are installed. To :ref:`install some <install-resources>`, click **Download...**, select a plugin and click **Download**: all its dictionaries are then added to the list. The plugin **French lexicons** contains the following ones:
+The list **Dictionary** contains the dictionaries that are installed. To :ref:`install some <install-resources>`, click **Download...**, select a plugin and click **Download**: all its dictionaries are then added to the list. The plugins **French lexicons** and **English lexicons** contain the following ones:
 
 .. list-table::
    :header-rows: 1
@@ -74,6 +74,9 @@ The list **Dictionary** contains the dictionaries that are installed. To :ref:`i
    * - French (Southern)
      - ``lexicon-southern-french``
      - The same words with the *loi de position*, final schwas and nasal appendices
+   * - English (American)
+     - ``lexicon-american-english``
+     - 150,000 words, with flaps and reduced forms as variants
 
 When you select one of them, its language and its :ref:`phone map <alignment-phone-map>` are selected as well. The link **License and citation** displays its license and the references that you should cite if you use it in a publication.
 These dictionaries are contained in :ref:`plugins <page-plugins>`: they are updated and uninstalled in the same way, and you can :ref:`create your own <create-dictionary>`.

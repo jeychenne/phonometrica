@@ -49,6 +49,8 @@ const std::vector<PublishedPlugin> &published_plugins()
 		{ "French lexicons", "https://github.com/jeychenne/french-lexicons", {
 			{ "lexicon-french", "French (standard)", "CC BY-SA 4.0" },
 			{ "lexicon-southern-french", "French (Southern)", "CC BY-SA 4.0" } } },
+		{ "English lexicons", "https://github.com/jeychenne/english-lexicons", {
+			{ "lexicon-american-english", "English (American)", "BSD 2-Clause" } } },
 	};
 	return plugins;
 }
