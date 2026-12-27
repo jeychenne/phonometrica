@@ -11,7 +11,7 @@ and F1. The original columns are not modified.
 
    Conversion of F1 to the Bark scale.
 
-1. Right-click the header of a numeric column and choose **Transform...**, or choose ``Transform > Formula column...`` in the toolbar.
+1. Right-click the header of a numeric column and choose **Transform...**, or choose ``Transform > Formula column...`` in the toolbar. In an analysis, right-click a numeric variable in the :ref:`list of columns <stat-columns-panel>` instead: the new column is added to the dataset or concordance that is being analyzed.
 2. Enter the **formula**, in which ``x`` stands for the value of the column. The preview displays the first values.
 3. If necessary, change the name of the new column, and click **OK**.
 

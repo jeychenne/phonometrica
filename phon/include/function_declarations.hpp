@@ -169,11 +169,11 @@ static std::vector<std::pair<const char*, std::vector<const char *>>> function_d
 	}},
 	{ "nrow",  {
 		"nrow(x as Array)\nReturns the number of rows in the array.",
-		"nrow(table as DataTable)\nReturns the number of rows in the table."
+		"nrow(table as DataTable)\nReturns the number of rows in the data table."
 	}},
 	{ "ncol",  {
 		"ncol(x as Array)\nReturns the number of columns in the array (1 for a one-dimensional array).",
-		"ncol(table as DataTable)\nReturns the number of columns in the table."
+		"ncol(table as DataTable)\nReturns the number of columns in the data table."
 	}},
 	{ "ndim",  {
 		"ndim(x as Array)\nReturns the number of dimensions of the array."
@@ -363,17 +363,17 @@ static std::vector<std::pair<const char*, std::vector<const char *>>> function_d
 	{ "intersect",  {
 		"intersect(list1 as List, list2 as List)\nReturns a new list which contains all the elements that are in both lists.",
 		"intersect(set1 as Set, set2 as Set)\nReturns a new set which contains the items that are in both sets.",
-		"intersect(table1 as DataTable, table2 as DataTable [, options as Table])\nReturns a new table with the rows that are in both tables."
+		"intersect(table1 as DataTable, table2 as DataTable [, options as Table])\nReturns a new data table with the rows that are in both tables."
 	}},
 	{ "unite",  {
 		"unite(list1 as List, list2 as List)\nReturns a new list which contains all the elements that are in either list.",
 		"unite(set1 as Set, set2 as Set)\nReturns a new set which contains the items that are in either set.",
-		"unite(table1 as DataTable, table2 as DataTable [, options as Table])\nReturns a new table with the rows that are in either table (both datasets or both concordances)."
+		"unite(table1 as DataTable, table2 as DataTable [, options as Table])\nReturns a new data table with the rows that are in either data table (both datasets or both concordances)."
 	}},
 	{ "subtract",  {
 		"subtract(list1 as List, list2 as List)\nReturns a new list which contains all the elements that are in `list1` but not in `list2`.",
 		"subtract(set1 as Set, set2 as Set)\nReturns a new set which contains the items that are in `set1` but not in `set2`.",
-		"subtract(table1 as DataTable, table2 as DataTable [, options as Table])\nReturns a new table with the rows of table1 that are not in table2."
+		"subtract(table1 as DataTable, table2 as DataTable [, options as Table])\nReturns a new data table with the rows of table1 that are not in table2."
 	}},
 	{ "is_subset",  {
 		"is_subset(set1 as Set, set2 as Set)\nReturns `true` if all the items of `set1` are in `set2`."
@@ -611,7 +611,7 @@ static std::vector<std::pair<const char*, std::vector<const char *>>> function_d
 		"duplicate_column(table as Dataset, col as Object, name as String)\nInserts a copy of a column of a dataset after it."
 	}},
 	{ "subset",  {
-		"subset(table as DataTable, rows as List)\nReturns a new table with the rows given, added to the project.",
+		"subset(table as DataTable, rows as List)\nReturns a new data table with the rows given, added to the project.",
 		"subset(table as DataTable, rows as List, options as Table)\nThe same; option \"label\"."
 	}},
 	{ "get_match",  {
@@ -870,7 +870,7 @@ static std::vector<std::pair<const char*, std::vector<const char *>>> function_d
 		"save(query as Query)\nWrites the query to its file.",
 		"save(query as Query, path as String)\nWrites the query to `path` (.phon-query) and adds it to the project if it is not there yet.",
 		"save(table as DataTable)\nWrites a dataset (CSV) or a concordance (.phon-conc) to its file.",
-		"save(table as DataTable, path as String)\nWrites the table to `path`; a table without a file is added to the project's data."
+		"save(table as DataTable, path as String)\nWrites the data table to `path`; a data table without a file is added to the project's data."
 	}},
 	{ "write_as_native",  {
 		"write_as_native(annot as Annotation)\nSaves the annotation in Phonometrica's native XML format.",
@@ -897,7 +897,7 @@ static std::vector<std::pair<const char*, std::vector<const char *>>> function_d
 	{ "merge",  {
 		"merge(base as Annotation, others as List, path as String)\nMerges the layers of `base` and of the annotations in `others` into a new annotation saved at `path`.",
 		"merge(base as Annotation, others as List, path as String, options as Table)\nAs above; option \"layers\": one list of layer indices per annotation, base first.",
-		"merge(table1 as DataTable, table2 as DataTable [, options as Table])\nA new table with the columns of both, row by row. Options: \"columns\", \"overwrite\", \"suffix\", \"label\"."
+		"merge(table1 as DataTable, table2 as DataTable [, options as Table])\nA new data table with the columns of both, row by row. Options: \"columns\", \"overwrite\", \"suffix\", \"label\"."
 	}},
 	{ "extract_slice",  {
 		"extract_slice(annot as Annotation, t1 as Number, t2 as Number, path as String)\nExtracts the portion of the annotation between `t1` and `t2` into a new annotation saved at `path`.",
@@ -1045,7 +1045,7 @@ static std::vector<std::pair<const char*, std::vector<const char *>>> function_d
 		"hertz_to_semitones(f0 as Array)\nConverts an array of frequencies (in Hertz) to semitones, using the default reference frequency.",
 		"hertz_to_semitones(f0 as Array, reference as Number)\nConverts an array of frequencies (in Hertz) to semitones, using `reference` as the reference frequency.",
 		"hertz_to_semitones(table as DataTable, columns as Object)\nAdds a column in semitones for each column of frequencies (a column or a list), relative to 100 Hz, and returns the names of the new columns.",
-		"hertz_to_semitones(table as DataTable, columns as Object, options as Table)\nThe same; options \"reference\" (a frequency in Hz, a table with the frequency of each group, or \"median\"), \"groups\" (column of the groups, usually the sex or the speaker), \"suffix\" (\"st\" by default)."
+		"hertz_to_semitones(table as DataTable, columns as Object, options as Table)\nThe same; options \"reference\" (a frequency in Hz, a Table with the frequency of each group, or \"median\"), \"groups\" (column of the groups, usually the sex or the speaker), \"suffix\" (\"st\" by default)."
 	}},
 	{ "semitones_to_hertz",  {
 		"semitones_to_hertz(st as Number)\nConverts the number of semitones `st` to Hertz, using the default reference frequency.",
@@ -1166,16 +1166,16 @@ static std::vector<std::pair<const char*, std::vector<const char *>>> function_d
 		"get_column_type(table as DataTable, col as Object)\nReturns the type of a column (by number or name): \"numeric\", \"text\", or \"boolean\"."
 	}},
 	{ "add_column",  {
-		"add_column(table as DataTable, values as List, name as String)\nAppends a new column named `name` with the given values to the table.",
-		"add_column(table as DataTable, values as Array, name as String)\nAppends a new numeric column named `name` with the given values to the table."
+		"add_column(table as DataTable, values as List, name as String)\nAppends a new column named `name` with the given values to the data table.",
+		"add_column(table as DataTable, values as Array, name as String)\nAppends a new numeric column named `name` with the given values to the data table."
 	}},
 	{ "to_csv",  {
-		"to_csv(table as DataTable, path as String)\nExports the table to a CSV file at `path`.",
+		"to_csv(table as DataTable, path as String)\nExports the data table to a CSV file at `path`.",
 		"to_csv(table as DataTable, path as String, options as Table)\nThe same. Options: \"separator\" (\",\"), \"units\" (true)."
 	}},
 	{ "filter",  {
-		"filter(table as DataTable, expression as String)\nReturns a new table with the rows that match: ==, !=, <, <=, >, >=, contains, matches, in [..], not in [..], is missing, is not missing; and, or.",
-		"filter(table as DataTable, expression as String, options as Table)\nThe same; options \"label\", or \"flag\" (adds a 0/1 column to the table and returns the number of matches)."
+		"filter(table as DataTable, expression as String)\nReturns a new data table with the rows that match: ==, !=, <, <=, >, >=, contains, matches, in [..], not in [..], is missing, is not missing; and, or.",
+		"filter(table as DataTable, expression as String, options as Table)\nThe same; options \"label\", or \"flag\" (adds a 0/1 column to the data table and returns the number of matches)."
 	}},
 	{ "create_dataset",  {
 		"create_dataset(names as List, columns as List)\nReturns a new dataset whose columns are named `names` and hold `columns` (Arrays, or Lists\nof numbers or text, all of the same length). It is added to the project in memory only.",

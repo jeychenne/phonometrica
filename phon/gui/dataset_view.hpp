@@ -60,6 +60,7 @@ public:
 	// Public helpers for undo/redo commands.
 	DatasetModel *dsModel() const { return m_model; }
 	void refreshAfterChange();
+	void columnsAdded(int count) override;
 
 	// Select and scroll to a specific source-model row (0-based) and focus
 	// the table. Used by AnalysisView's click-to-source flow on the EDA

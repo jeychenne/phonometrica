@@ -26,9 +26,11 @@
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QMessageBox>
 #include <phon/gui/transform_dialog.hpp>
 #include <phon/gui/help_browser.hpp>
 #include <phon/analysis/formula_engine.hpp>
+#include <phon/application/dataset.hpp>
 #include <phon/gui/theme/theme.hpp>
 
 namespace phonometrica {
@@ -344,6 +346,88 @@ QString TransformDialog::formula() const
 QString TransformDialog::newColumnName() const
 {
 	return m_name_edit->text().trimmed();
+}
+
+// Whether a column can be used in a formula. The columns of a concordance have no type: their first cells are examined.
+static bool isNumericColumn(const DataTable &table, intptr_t j)
+{
+	if (auto *ds = dynamic_cast<const Dataset *>(&table))
+		return ds->is_numeric(j);
+
+	const intptr_t limit = std::min(table.row_count(), (intptr_t) 20);
+	bool found_any = false;
+	for (intptr_t i = 0; i < limit; i++)
+	{
+		auto cell = table.get_cell(i, j);
+		if (cell.empty() || cell == "nan") continue;
+		found_any = true;
+		bool ok;
+		cell.to_float(&ok);
+		if (!ok) return false;
+	}
+	return found_any;
+}
+
+std::optional<FormulaColumnResult> addFormulaColumn(DataTable &table, const QList<int> &initial, QWidget *parent)
+{
+	QStringList names;
+	QVector<int> indices;
+	QVector<QVector<double>> samples;
+	const intptr_t sample_count = std::min(table.row_count(), (intptr_t) 8);
+
+	for (intptr_t j = 0; j < table.column_count(); j++)
+	{
+		if (!initial.contains(int(j)) && !isNumericColumn(table, j)) continue;
+		auto h = table.get_header(j);
+		names << QString::fromUtf8(h.data(), (int) h.size());
+		indices << int(j);
+		// Values as stored (get_number()), not rounded to the display precision.
+		QVector<double> values;
+		for (intptr_t i = 0; i < sample_count; i++)
+			values.append(table.get_number(i, j));
+		samples.append(values);
+	}
+
+	if (names.isEmpty())
+	{
+		QMessageBox::information(parent, TransformDialog::tr("Information"),
+		                         TransformDialog::tr("No numeric columns available."));
+		return std::nullopt;
+	}
+
+	QList<int> bound;
+	for (int c : initial)
+	{
+		int k = int(indices.indexOf(c));
+		if (k >= 0) bound << k;
+	}
+
+	TransformDialog dlg(names, samples, bound, parent);
+	if (dlg.exec() != QDialog::Accepted || dlg.newColumnName().isEmpty()) return std::nullopt;
+
+	try
+	{
+		Array<intptr_t> columns;
+		for (int k : dlg.boundColumns())
+			columns.append(indices[k]);
+		return compute_formula_column(table, String(dlg.formula().toUtf8().constData()), columns,
+		                              String(dlg.newColumnName().toUtf8().constData()));
+	}
+	catch (std::exception &e)
+	{
+		QMessageBox::critical(parent, TransformDialog::tr("Error"), QString::fromUtf8(e.what()));
+		return std::nullopt;
+	}
+}
+
+void reportMissingResults(const FormulaColumnResult &result, QWidget *parent)
+{
+	if (result.nan_count > 0)
+	{
+		QMessageBox::information(parent, TransformDialog::tr("Transform"),
+			TransformDialog::tr("%1 value(s) produced NaN (non-positive input, division by zero, etc.).")
+				.arg(result.nan_count));
+	}
 }
 
 } // namespace phonometrica

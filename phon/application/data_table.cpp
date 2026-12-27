@@ -701,6 +701,10 @@ static void print_model_summary(Runtime &rt, const stats::Model &m)
 	if (String cnote = stats::sum_contrast_note(m); !cnote.empty())
 		rt.printf("%s\n\n", cnote.data());
 
+	// Collinearity and joint tests of the terms, as in the report of the analysis view.
+	if (String terms = stats::format_summary_terms_text(m); !terms.empty())
+		rt.printf("%s", terms.data());
+
 	// ── Smooth terms (GAM / penalized regression) ───────────────
 	// Mirrors the smooth-terms table shown in the GUI analysis view.
 	// Applies to both frequentist and Bayesian GAMs; empty for plain

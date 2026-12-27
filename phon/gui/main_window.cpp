@@ -5440,6 +5440,15 @@ AnalysisView *MainWindow::openAnalysis(Handle<Analysis> analysis)
 	auto *view = new AnalysisView(std::move(analysis));
 	connect(view, &AnalysisView::requestOpenSourceRow,
 	        this, &MainWindow::revealSourceRow);
+	connect(view, &AnalysisView::sourceColumnsAdded, this, [this](const Handle<DataTable> &source, int count) {
+		for (int i = 0; i < m_viewer->count(); i++)
+		{
+			auto *panel = qobject_cast<ViewPanel *>(m_viewer->widget(i));
+			if (!panel) continue;
+			for (auto *v : panel->views())
+				if (v->document() == source.get()) { v->columnsAdded(count); return; }
+		}
+	});
 	addViewTab(view);
 	return view;
 }

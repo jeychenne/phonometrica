@@ -1,7 +1,7 @@
 Text files
 ==========
 
-This page describes the functions that read and write text files. To read a table of data, :func:`load` is usually preferable (see :doc:`dataset`).
+This page describes the functions that read and write text files. To read a data table, :func:`load` is usually preferable (see :doc:`dataset`).
 
 To read a whole file, use :func:`read_file`. Otherwise, open it with :func:`File`:
 

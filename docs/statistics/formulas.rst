@@ -47,7 +47,7 @@ estimates of such a model should not be interpreted, even if it converged: with 
 binomial model with smooth terms, in particular, can be far from the posterior distribution. Correct the offset and fit the model again.
 
 Functions such as ``log(x)`` are not allowed in a formula. Instead, create a column that contains the transformed
-variable (see :ref:`Transformations <transform>`) and use this column in the model. The operators ``^``, ``/`` (except in random
+variable (right-click the variable in the list of columns and choose *Transform...*, see :ref:`Transformations <transform>`) and use this column in the model. The operators ``^``, ``/`` (except in random
 effects) and ``%in%`` are not supported either, nor is the removal of a term with ``-``. In each case, an error message describes
 the problem.
 

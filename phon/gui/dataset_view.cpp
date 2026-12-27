@@ -1382,70 +1382,21 @@ void DatasetView::onFormulaColumn()
 
 void DatasetView::openFormulaDialog(const QList<int> &initial)
 {
-	QStringList names;
-	QVector<int> indices;
-	QVector<QVector<double>> samples;
-	intptr_t sample_count = std::min(m_ds->row_count(), (intptr_t) 8);
-
-	for (intptr_t j = 0; j < m_ds->column_count(); j++)
+	if (auto result = addFormulaColumn(*m_ds, initial, this))
 	{
-		if (!m_ds->is_numeric(j)) continue;
-		auto h = m_ds->get_header(j);
-		names << QString::fromUtf8(h.data(), (int) h.size());
-		indices << int(j);
-		QVector<double> values;
-		for (intptr_t i = 0; i < sample_count; i++)
-			values.append(m_ds->get_number(i, j));
-		samples.append(values);
+		columnsAdded(1);
+		reportMissingResults(*result, this);
 	}
+}
 
-	if (names.isEmpty())
-	{
-		QMessageBox::information(this, tr("Information"), tr("No numeric columns available."));
-		return;
-	}
-
-	QList<int> bound;
-	for (int c : initial)
-	{
-		int k = int(indices.indexOf(c));
-		if (k >= 0) bound << k;
-	}
-
-	TransformDialog dlg(names, samples, bound, this);
-	if (dlg.exec() != QDialog::Accepted) return;
-
-	auto new_col_name = dlg.newColumnName();
-	if (new_col_name.isEmpty()) return;
-
-	try
-	{
-		Array<intptr_t> columns;
-		for (int k : dlg.boundColumns())
-			columns.append(indices[k]);
-
-		auto result = compute_formula_column(*m_ds, String(dlg.formula().toUtf8().constData()), columns,
-		                                     String(new_col_name.toUtf8().constData()));
-
-		m_model->refreshAll();
-		m_table->resizeColumnsToContents();
-		setupFilterBar();
-		updateCountLabel();
-		emit titleChanged(label());
-
+void DatasetView::columnsAdded(int count)
+{
+	if (count <= 0) return;
+	m_model->refreshAll();
+	refreshAfterChange();
+	// Each command undoes the last column.
+	for (int i = 0; i < count; i++)
 		record(std::make_unique<AddDatasetColumnCommand>(this));
-
-		if (result.nan_count > 0)
-		{
-			QMessageBox::information(this, tr("Transform"),
-				tr("%1 value(s) produced NaN (non-positive input, division by zero, etc.).")
-					.arg(result.nan_count));
-		}
-	}
-	catch (std::exception &e)
-	{
-		QMessageBox::critical(this, tr("Error"), QString::fromUtf8(e.what()));
-	}
 }
 
 void DatasetView::onConvertToText(int section)

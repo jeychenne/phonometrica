@@ -1310,6 +1310,19 @@ bool joint_tests_informative(const JointTestsResult &tests)
 }
 
 
+JointTestsResult summary_joint_tests(const Model &model)
+{
+	if (model.is_bayesian() || !model.has_vcov() || !model.has_variable_info()) return JointTestsResult();
+	try
+	{
+		auto tests = joint_tests(model);
+		if (joint_tests_informative(tests)) return tests;
+	}
+	catch (std::exception &) { }
+	return JointTestsResult();
+}
+
+
 // =====================================================================
 // emmeans_by() and emtrends_by()
 // =====================================================================

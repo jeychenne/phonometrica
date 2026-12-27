@@ -3,7 +3,7 @@
 Datasets
 ========
 
-A dataset is a table that is stored in a CSV file (``.csv`` or ``.tsv``): for example, the results of an experiment, or measurements that were made with another program. Unlike a
+A dataset is a data table that is stored in a CSV file (``.csv`` or ``.tsv``): for example, the results of an experiment, or measurements that were made with another program. Unlike a
 :ref:`concordance <concordance-view>`, it is not linked to annotations. It can be filtered, transformed and analyzed in the same way.
 
 .. screenshot:: dataset
@@ -26,14 +26,14 @@ To analyze a spreadsheet, first save it as a CSV file in Excel or LibreOffice, w
 Modification of a dataset
 -------------------------
 
-Double-click a cell to change its value. The menu **Edit** deletes the selected rows or columns. In addition to the :ref:`operations that all tables share <data-tables>`, the context menu of a
+Double-click a cell to change its value. The menu **Edit** deletes the selected rows or columns. In addition to the :ref:`operations that all data tables share <data-tables>`, the context menu of a
 header contains two commands:
 
 - **Duplicate column...** creates a copy of the column;
 - **Move column...** changes its position.
 
 Changes can be undone with ``Ctrl+Z``, and are written to the file when you save the dataset (``Ctrl+S``). If you want to keep the original data, work on a copy of the file. **Export to CSV**
-saves the table under another name, and the new file can be added to the :ref:`project <saved-files>`.
+saves the dataset under another name, and the new file can be added to the :ref:`project <saved-files>`.
 
 .. seealso::
 

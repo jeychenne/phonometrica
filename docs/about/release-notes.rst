@@ -8,7 +8,7 @@ Release notes
 
 - **Queries.** The name of a layer must now match entirely: a query on *word* no longer searches the layer *keyword*. All types of queries use the default context set in the preferences.
 
-- **Tables.** Changes to a cell and columns added by a coding protocol can be undone.
+- **Data tables.** Changes to a cell and columns added by a coding protocol can be undone.
 
 - **Scripting.** In regular expressions, accented letters and IPA symbols are now recognized as letters. ``remove_path()`` no longer deletes a folder that is not empty, unless you ask for it with ``recursive = true``. The conversion from ERB to hertz has been corrected.
 

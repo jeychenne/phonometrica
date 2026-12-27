@@ -80,7 +80,8 @@ Text
 ----
 
 The **R-style text** format is similar to the output of ``summary()`` in R. The coefficients of a factor are named after the variable and
-the level, for example ``Vowel[i]`` (``Voweli`` in R), or ``Vowel[i-mean]`` with sum contrasts, which are described below the table, and significance codes are added to the *p*-values. Depending on the model, the text also contains the residual
+the level, for example ``Vowel[i]`` (``Voweli`` in R), or ``Vowel[i-mean]`` with sum contrasts, which are described below the table, and significance codes are added to the *p*-values. The table of the
+:ref:`tests of the terms <stat-tests-of-the-terms>` and the note about collinearity are displayed under the same conditions as in the report. Depending on the model, the text also contains the residual
 standard error, the null and residual deviance or the correlations between random effects.
 
 Random effects of each group
@@ -97,5 +98,5 @@ therefore less extreme than the raw means.
 Export
 ------
 
-**Copy** copies the summary as text, or the report as an image. **Save as** saves the summary as text, the coefficients as a
-LaTeX table, or the report as a PDF, SVG, PNG or TIFF file (see :ref:`figure-formats`).
+**Copy** copies the summary as text, or the report as an image. **Save as** saves the summary as text, its tables in
+LaTeX (the coefficients, the tests of the terms, the random effects and the smooth terms), or the report as a PDF, SVG, PNG or TIFF file (see :ref:`figure-formats`).

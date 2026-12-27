@@ -32,6 +32,8 @@
 #include <QGridLayout>
 #include <QPushButton>
 #include <QVector>
+#include <optional>
+#include <phon/application/column_formula.hpp>
 
 namespace phonometrica {
 
@@ -79,6 +81,15 @@ private:
 	int m_sample_count = 0;
 	bool m_auto_name = true;
 };
+
+/// Let the user write a formula over the numeric columns of `table` (a dataset or a concordance) in a TransformDialog,
+/// and add the resulting column at the end of the table. `initial` has the indices of the columns of the table that are
+/// bound to x, y, z... when the dialog opens. Returns nothing if no column was added (the user cancelled, or an error was
+/// reported). The views of the table are not updated: this is up to the caller, which then calls reportMissingResults().
+std::optional<FormulaColumnResult> addFormulaColumn(DataTable &table, const QList<int> &initial, QWidget *parent);
+
+/// Tell the user how many results of the formula are missing although their inputs are not, if there are any.
+void reportMissingResults(const FormulaColumnResult &result, QWidget *parent);
 
 } // namespace phonometrica
 

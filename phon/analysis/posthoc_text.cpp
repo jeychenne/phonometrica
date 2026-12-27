@@ -27,6 +27,7 @@
 #include <cstdio>
 #include <string>
 #include <boost/math/distributions/normal.hpp>
+#include <phon/analysis/collinearity.hpp>
 #include <phon/analysis/posthoc_text.hpp>
 
 namespace phonometrica::stats {
@@ -263,6 +264,56 @@ String format_joint_tests_text(const Model &model, const JointTestsResult &tests
 		}
 	}
 	out += "\n";
+	return String(out);
+}
+
+
+String format_summary_terms_text(const Model &model)
+{
+	std::string out;
+
+	if (const auto high = high_vif_terms(model); !high.empty())
+	{
+		out += "Collinearity: high variance inflation factor (10 or more): ";
+		for (intptr_t i = 0; i < high.size(); i++) out += (i > 0 ? ", " : "") + str(high[i]);
+		out += "\n\n";
+	}
+
+	const auto tests = summary_joint_tests(model);
+	if (tests.term.empty()) return String(out);
+
+	const bool chi = tests.chi_square;
+	if (chi)
+		out += "Tests of the terms (Wald chi-square tests):\n";
+	else if (model.has_random_effects() || model.has_gam_satterthwaite())
+		out += "Tests of the terms (F tests, Satterthwaite's degrees of freedom):\n";
+	else
+		out += "Tests of the terms (F tests):\n";
+
+	size_t width = 24;
+	for (intptr_t i = 0; i < tests.term.size(); i++) width = std::max(width, (size_t) tests.term[i].size() + 2);
+	const int w = (int) width;
+	if (chi)
+		out += fmt("%-*s %8s %12s %12s\n", w, "", "df", "Chisq", "Pr(>Chisq)");
+	else
+		out += fmt("%-*s %8s %10s %12s %12s\n", w, "", "df1", "df2", "F value", "Pr(>F)");
+	for (intptr_t i = 0; i < tests.term.size(); i++)
+	{
+		const double p = tests.p_value[i];
+		const char *stars = p < 0.001 ? " ***" : p < 0.01 ? " **" : p < 0.05 ? " *" : p < 0.1 ? " ." : "";
+		// The name is appended on its own: fmt() has a buffer of limited size.
+		std::string name = str(tests.term[i]);
+		name.resize(std::max(name.size(), width), ' ');
+		out += name;
+		if (chi)
+			out += fmt(" %8.0f %12.3f %12s%s\n", tests.df1[i], tests.stat[i] * tests.df1[i], format_p(p).c_str(), stars);
+		else
+			out += fmt(" %8.0f %10s %12.3f %12s%s\n", tests.df1[i], format_df(tests.df2[i]).c_str(), tests.stat[i],
+			           format_p(p).c_str(), stars);
+	}
+	out += "---\n";
+	out += "Signif. codes: 0 '***' 0.001 '**' 0.01 '*' 0.05 '.' 0.1 ' ' 1\n";
+	out += "Each term is tested on average over the other factors and at the means of the other covariates.\n\n";
 	return String(out);
 }
 

@@ -90,7 +90,7 @@ the smooths are the same as in Phonometrica. For a factor with :ref:`sum contras
 explicitly, because the level whose coefficient is implied is the last one in R (``contr.sum``) and the reference level in
 Phonometrica.
 
-Keep in mind that the models are fitted to the whole table, even if a filter is applied in its view. To analyze a part of
+Keep in mind that the models are fitted to the whole data table, even if a filter is applied in its view. To analyze a part of
 the data, create a new dataset with **Subset**.
 
 .. _student-t-in-r:

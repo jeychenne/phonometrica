@@ -68,6 +68,10 @@ public:
 	// contains the metadata of its document is updated.
 	virtual void refreshMetadata() {}
 
+	// `count` columns were appended to the table of this view from outside of it (by a script, or by an analysis of the
+	// table): a view that shows a data table displays them and lets the user undo them.
+	virtual void columnsAdded(int /*count*/) {}
+
 	// Execute the content (meaningful for scripts).
 	virtual void execute() {}
 

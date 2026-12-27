@@ -31,6 +31,7 @@
 #include <vector>
 
 #include <phon/analysis/model_comparison.hpp>
+#include <phon/analysis/posthoc_text.hpp>
 #include <phon/analysis/predict.hpp>
 #include <phon/error.hpp>
 #include <phon/engine/vm/isolate.hpp>
@@ -300,6 +301,10 @@ void print_model_summary(Isolate &iso, const stats::Model &m)
 
 	if (String cnote = stats::sum_contrast_note(m); !cnote.empty())
 		emit(iso, "%s\n\n", cnote.data());
+
+	// Collinearity and joint tests of the terms, as in the report of the analysis view.
+	if (String terms = stats::format_summary_terms_text(m); !terms.empty())
+		emit(iso, "%s", terms.data());
 
 	// ── Smooth terms (GAM / penalized regression) ───────────────
 	// Mirrors the smooth-terms table shown in the GUI analysis view.

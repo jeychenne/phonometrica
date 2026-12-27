@@ -1749,6 +1749,13 @@ void ConcordanceView::addScriptColumns(int count)
 	record(std::make_unique<AddConcAuxColumnCommand>(this, count, "Columns from a script"));
 }
 
+void ConcordanceView::columnsAdded(int count)
+{
+	if (count <= 0) return;
+	refreshAfterStructuralChange();
+	record(std::make_unique<AddConcAuxColumnCommand>(this, count));
+}
+
 // ── Display toggles ─────────────────────────────────────
 
 void ConcordanceView::onToggleMatchInfo(bool visible)
@@ -1937,91 +1944,15 @@ void ConcordanceView::onTransformColumn(int section)
 
 void ConcordanceView::openFormulaDialog(const QList<int> &initial)
 {
-	intptr_t nrows = m_conc->row_count();
-	if (nrows == 0)
+	if (m_conc->row_count() == 0)
 	{
 		QMessageBox::information(this, tr("Information"), tr("The concordance is empty."));
 		return;
 	}
-
-	// Numeric columns, detected by sampling cells (as for the metric column).
-	QStringList names;
-	QVector<int> indices;
-	QVector<QVector<double>> samples;
-	intptr_t sample_limit = std::min(nrows, (intptr_t) 20);
-	intptr_t sample_count = std::min(nrows, (intptr_t) 8);
-
-	for (intptr_t j = 0; j < m_conc->column_count(); j++)
+	if (auto result = addFormulaColumn(*m_conc, initial, this))
 	{
-		bool all_numeric = true, found_any = false;
-		for (intptr_t i = 0; i < sample_limit; i++)
-		{
-			auto cell = m_conc->get_cell(i, j);
-			if (cell.empty() || cell == "nan") continue;
-			found_any = true;
-			bool ok;
-			cell.to_float(&ok);
-			if (!ok) { all_numeric = false; break; }
-		}
-		if (!found_any || !all_numeric) continue;
-
-		auto h = m_conc->get_header(j);
-		names << QString::fromUtf8(h.data(), (int) h.size());
-		indices << int(j);
-		// Values as stored (get_number()), not rounded to the display precision.
-		QVector<double> values;
-		for (intptr_t i = 0; i < sample_count; i++)
-			values.append(m_conc->get_number(i, j));
-		samples.append(values);
-	}
-
-	if (names.isEmpty())
-	{
-		QMessageBox::information(this, tr("Information"), tr("No numeric columns available."));
-		return;
-	}
-
-	QList<int> bound;
-	for (int c : initial)
-	{
-		int k = int(indices.indexOf(c));
-		if (k >= 0) bound << k;
-	}
-
-	TransformDialog dlg(names, samples, bound, this);
-	if (dlg.exec() != QDialog::Accepted) return;
-
-	auto new_col_name = dlg.newColumnName();
-	if (new_col_name.isEmpty()) return;
-
-	try
-	{
-		Array<intptr_t> columns;
-		for (int k : dlg.boundColumns())
-			columns.append(indices[k]);
-
-		auto result = compute_formula_column(*m_conc, String(dlg.formula().toUtf8().constData()), columns,
-		                                     String(new_col_name.toUtf8().constData()));
-
-		m_model->refreshAll();
-		fitColumns();
-		updateColumnVisibility();
-		setupFilterBar();
-		updateCountLabel();
-		emit titleChanged(label());
-
-		record(std::make_unique<AddConcAuxColumnCommand>(this));
-
-		if (result.nan_count > 0)
-		{
-			QMessageBox::information(this, tr("Transform"),
-				tr("%1 value(s) produced NaN (non-positive input, division by zero, etc.).")
-					.arg(result.nan_count));
-		}
-	}
-	catch (std::exception &e)
-	{
-		QMessageBox::critical(this, tr("Error"), QString::fromUtf8(e.what()));
+		columnsAdded(1);
+		reportMissingResults(*result, this);
 	}
 }
 

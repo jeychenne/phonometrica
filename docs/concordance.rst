@@ -3,7 +3,7 @@
 Concordances
 ============
 
-A concordance is the table of the matches of a :ref:`query <queries>`. Each row contains a match, its context, its position in the corpus, the properties of its file and, for an
+A concordance is a data table that contains the matches of a :ref:`query <queries>`. Each row contains a match, its context, its position in the corpus, the properties of its file and, for an
 :ref:`acoustic query <acoustic-queries>`, the measurements. From a concordance, you can listen to the matches, open and correct them in their annotation, and prepare the
 data for a statistical analysis.
 

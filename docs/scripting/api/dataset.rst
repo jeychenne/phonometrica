@@ -3,7 +3,7 @@
 Datasets and concordances
 =========================
 
-A ``Dataset`` is a table of data, for example from a CSV file, and a ``Concordance`` is the result of a :doc:`query <query>`. They have most of their functions in common: on this page, ``DataTable`` represents both types. The functions that apply only to concordances are described in :ref:`scripting-concordance`.
+A ``Dataset`` is a data table, for example from a CSV file, and a ``Concordance`` is the result of a :doc:`query <query>`. They have most of their functions in common: on this page, ``DataTable`` represents both types. A data table must not be confused with a :doc:`Table <table>`, which associates keys with values and contains, for instance, the options of a function. The functions that apply only to concordances are described in :ref:`scripting-concordance`.
 
 A column is designated by its number or by its name, and a row by its number. They are numbered from 1, and negative numbers count from the end.
 
@@ -21,11 +21,11 @@ In the other examples, ``data`` represents this dataset.
 
 .. note::
 
-   Functions that create a table add it to the project, but it has no file yet. Use :func:`save` to keep it. Similarly, modifications of an existing table are lost if it is not saved.
+   Functions that create a data table add it to the project, but it has no file yet. Use :func:`save` to keep it. Similarly, modifications of an existing data table are lost if it is not saved.
 
 
-Access to tables
-----------------
+Access to data tables
+---------------------
 
 .. function:: get_datasets()
               get_concordances()
@@ -37,7 +37,7 @@ Return the list of the datasets or of the concordances in the project.
 .. function:: get_dataset(path as String)
               get_concordance(path as String)
 
-Return the table of the project whose path is ``path``, or ``null`` if it is not in the project. To open a file in all cases, use :func:`load`.
+Return the data table of the project whose path is ``path``, or ``null`` if it is not in the project. To open a file in all cases, use :func:`load`.
 
 ------------
 
@@ -53,13 +53,13 @@ Creates a dataset from the names of its columns and from their content. Each col
 
 .. function:: save(table as DataTable [, path as String])
 
-Saves a dataset in the CSV format, or a concordance in the format of Phonometrica (``.phon-conc``). A table that has no file yet requires a ``path``.
+Saves a dataset in the CSV format, or a concordance in the format of Phonometrica (``.phon-conc``). A data table that has no file yet requires a ``path``.
 
 ------------
 
 .. function:: to_csv(table as DataTable, path as String [, options as Table])
 
-Exports a table to a text file. The option ``separator`` is the character between the columns (a comma by default), and ``units = false`` omits the units in the header.
+Exports a data table to a text file. The option ``separator`` is the character between the columns (a comma by default), and ``units = false`` omits the units in the header.
 Cells that contain the separator, a double quote or a line break are written in double quotes, so that R, Python and spreadsheet programs read the file correctly.
 
 .. code:: phon
@@ -263,13 +263,13 @@ Converts one or more columns of frequencies to :ref:`semitones <semitones>`, and
    * - Option
      - Value
    * - ``reference``
-     - Frequency of 0 semitones: a number in Hz (100 by default), a table with the frequency of each group, or ``"median"`` for the median of each group
+     - Frequency of 0 semitones: a number in Hz (100 by default), a ``Table`` with the frequency of each group, or ``"median"`` for the median of each group
    * - ``groups``
-     - Column of the groups, usually the sex or the speaker, or a list of columns. It is mandatory if ``reference`` is a table. With ``"median"``, the median of the whole table is used if there are no groups.
+     - Column of the groups, usually the sex or the speaker, or a list of columns. It is mandatory if ``reference`` is a ``Table``. With ``"median"``, the median of the whole data table is used if there are no groups.
    * - ``suffix``
      - Suffix of the new columns (``st`` by default)
 
-An error occurs if a group is not in the table of references.
+An error occurs if a group has no reference in this ``Table``.
 
 .. code:: phon
 
@@ -287,7 +287,7 @@ Rows
 
 .. function:: filter(table as DataTable, expression as String [, options as Table])
 
-Creates a table with the rows that satisfy a condition. The option ``label`` is its name.
+Creates a data table with the rows that satisfy a condition. The option ``label`` is its name.
 
 .. code:: phon
 
@@ -311,7 +311,7 @@ Creates a table with the rows that satisfy a condition. The option ``label`` is 
    * - Combination
      - ``and``, ``or``
 
-With the option ``flag``, the function does not create a table. It adds a column of this name to the original, with the value 1 in the rows that satisfy the condition and 0 in the others, and returns the number of these rows:
+With the option ``flag``, the function does not create a data table. It adds a column of this name to the original, with the value 1 in the rows that satisfy the condition and 0 in the others, and returns the number of these rows:
 
 .. code:: phon
 
@@ -322,7 +322,7 @@ With the option ``flag``, the function does not create a table. It adds a column
 
 .. function:: subset(table as DataTable, rows as List [, options as Table])
 
-Creates a table with the rows whose numbers are in the list. The option ``label`` is its name.
+Creates a data table with the rows whose numbers are in the list. The option ``label`` is its name.
 
 ------------
 
@@ -331,20 +331,20 @@ Creates a table with the rows whose numbers are in the list. The option ``label`
 Removes the rows whose numbers are in the list. In a concordance with several rows per match, the whole match is removed.
 
 
-Several tables
---------------
+Several data tables
+-------------------
 
 .. function:: unite(table1 as DataTable, table2 as DataTable [, options as Table])
               intersect(table1 as DataTable, table2 as DataTable [, options as Table])
               subtract(table1 as DataTable, table2 as DataTable [, options as Table])
 
-Create a table with the rows that are in at least one of the tables, in both of them, or only in the first one. The tables must be datasets with the same columns, or concordances. The option ``label`` is the name of the result.
+Create a data table with the rows that are in at least one of the two data tables, in both of them, or only in the first one. They must be datasets with the same columns, or concordances. The option ``label`` is the name of the result.
 
 ------------
 
 .. function:: merge(table1 as DataTable, table2 as DataTable [, options as Table])
 
-Creates a table with the columns of both tables, which must have the same rows in the same order.
+Creates a data table with the columns of both data tables, which must have the same rows in the same order.
 
 .. list-table::
    :header-rows: 1

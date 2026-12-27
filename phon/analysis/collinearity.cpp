@@ -303,6 +303,20 @@ CollinearityResult collinearity(const Model &model)
 }
 
 
+Array<String> high_vif_terms(const Model &model)
+{
+	Array<String> terms;
+	if (!model.has_vcov() || !model.has_variable_info()) return terms;
+	try
+	{
+		const auto result = collinearity(model);
+		for (intptr_t i = 0; i < result.term.size(); i++)
+			if (result.vif[i] >= vif_high) terms.append(result.term[i]);
+	}
+	catch (std::exception &) { }
+	return terms;
+}
+
 std::vector<String> collinearity_notes(const Model &model, const CollinearityResult &r, const String &sign)
 {
 	const DesignLayout layout(model);

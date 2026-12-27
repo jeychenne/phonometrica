@@ -136,6 +136,15 @@ signals:
 	// index. Never emitted with INVALID_ROW.
 	void requestOpenSourceRow(Handle<DataTable> source, intptr_t source_row);
 
+	// Emitted when this view appended `count` columns to its source (a transformed variable, values of a model).
+	// MainWindow passes it on to the view of the source, if it is open.
+	void sourceColumnsAdded(Handle<DataTable> source, int count);
+
+protected:
+
+	// The columns of the source may have changed in another tab (column added, renamed or removed, undo...).
+	void showEvent(QShowEvent *event) override;
+
 private slots:
 
 	void onFit();
@@ -177,6 +186,16 @@ private:
 
 	void setupUi();
 	void populateColumns();
+
+	// Fill the Columns list and the other lists of columns again if the columns of the source are no longer those
+	// displayed. The choices of the Explore tab are kept.
+	void refreshColumns();
+
+	// Add a column computed from the variable `name` with a formula to the source, and to the Columns list.
+	void transformColumn(const QString &name);
+
+	// Show a message in the status bar of the main window for a few seconds.
+	void showStatusMessage(const QString &message);
 	void populateModelList();
 	void displayModel(int index);
 	QString formatSummary(const stats::Model &m) const;

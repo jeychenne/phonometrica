@@ -69,6 +69,10 @@ struct CollinearityResult
 // place, or if it was saved without its covariance matrix or the means of its covariates.
 CollinearityResult collinearity(const Model &model);
 
+// The terms whose VIF is vif_high or more, for the note of the model summaries. Empty if there is none, or if the
+// factors are not defined for this model (a single term, no intercept...).
+Array<String> high_vif_terms(const Model &model);
+
 // The interpretation of the result, one paragraph per item: the verdict, the values that are high only because of the
 // coding of an interaction, the terms with a high VIF, and the limits of the method for the model (Bayesian, GAM).
 // `sign` is written between the variables of an interaction.

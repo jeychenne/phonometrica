@@ -212,7 +212,7 @@ When the formula contains a smooth term, the **AR(1) residuals** section appears
 - **Residuals**: choose *Estimate rho (profile REML)* to estimate the correlation from the data, or *Fixed rho* to specify it
   yourself.
 - **Series column**: the column that identifies each trajectory, such as the number of the token. In a concordance in
-  long layout, leave this setting on *(none)*: each match is a series. For any other table, always choose a column, since all
+  long layout, leave this setting on *(none)*: each match is a series. For any other data table, always choose a column, since all
   the rows form a single series otherwise.
 - **Time column**: the column that determines the order of the rows within each series. It is not needed if the data are
   already sorted.

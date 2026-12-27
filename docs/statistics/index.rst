@@ -54,9 +54,9 @@ vowel [a] is reduced in fast speech, when speakers have less time to open their 
 
 *Place*, *Word* and the speech rate were calculated by a :ref:`script attached to the query <query-script>`. The analysis proceeds as follows:
 
-1. **Data.** Open the concordance, use **Filter** to exclude implausible measurements and click **Subset** to create a new table
+1. **Data.** Open the concordance, use **Filter** to exclude implausible measurements and click **Subset** to create a new data table
    from the remaining rows (see :ref:`Concordances <concordance-view>`). This step is necessary because models are always fitted
-   to the whole table, even if a filter is applied. Then click **Analyze** in the new table.
+   to the whole data table, even if a filter is applied. Then click **Analyze** in the new data table.
 2. **Formula.** Type ``F1 ~ Vowel * Sex + Vowel * Rate + Place + (1 + Height | Speaker) + (1 | Word)``, or build the formula from the
    :ref:`list of columns <stat-columns-panel>`. The interactions allow the effects of sex and speech rate to be different for each vowel. Note that the report writes
    ``Vowel * Rate`` in full, as ``Rate + Vowel:Rate``, because *Vowel* is already in ``Vowel * Sex``.
@@ -177,6 +177,9 @@ as a predictor (or as the response, if the formula is empty), or right-click it 
      - ``s(g, by=x, bs=re)``, the equivalent of a random slope in a GAM
    * - *Add as offset*
      - ``offset(z)``
+   * - *Transform...*
+     - A new variable calculated from a numeric column, for example its logarithm (see :ref:`Transformations <transform>`). It is
+       added to the list and to the source data. The formula of the model is not modified
    * - *Set reference level...*
      - Choice of the level with which the others are compared. By default, this is the first level in the order of the
        character codes

@@ -353,6 +353,11 @@ JointTestsResult joint_tests(const Model &model);
 //! the coefficient table tests at the reference levels of the other factors).
 bool joint_tests_informative(const JointTestsResult &tests);
 
+//! The joint tests to show in a summary of the model (report, text, LaTeX):
+//! those of joint_tests() if they are informative; no term otherwise, or if
+//! the model has no such tests (a Bayesian fit, no predictor...).
+JointTestsResult summary_joint_tests(const Model &model);
+
 
 //! The posterior of a linear function l'β of a Bayesian fit (audit A7-F9),
 //! summarised as the coefficient table summarises each β_j, from the

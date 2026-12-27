@@ -48,6 +48,12 @@ String format_contrast_text(const Model &model, const EMMResult &emm, const Cont
 // formed.
 String format_joint_tests_text(const Model &model, const JointTestsResult &tests);
 
+// The part of the R-style summary of a model that concerns its terms, printed below the table of coefficients: a note
+// if a term has a high variance inflation factor, and the joint tests of the terms, when they say more than the
+// coefficients (summary_joint_tests()). The report of the analysis view shows the same information under the same
+// conditions. Ends with an empty line; empty if there is nothing to print.
+String format_summary_terms_text(const Model &model);
+
 } // namespace phonometrica::stats
 
 #endif // PHONOMETRICA_POSTHOC_TEXT_HPP

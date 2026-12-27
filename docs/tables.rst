@@ -3,8 +3,8 @@
 Rows and columns
 ================
 
-Concordances and datasets are displayed as tables that have the same features. This page describes the operations that prepare the data for an analysis: filtering the rows, recoding
-and adding columns, excluding outliers, and combining several tables.
+Concordances and datasets are *data tables*, and have the same features. This page describes the operations that prepare the data for an analysis: filtering the rows, recoding
+and adding columns, excluding outliers, and combining several data tables.
 
 Columns
 -------
@@ -37,7 +37,7 @@ Right-click a header to display the commands that apply to the column:
 
 .. _unique-column-names:
 
-Names must be unique. If a new column would have the same name as another one, Phonometrica displays an error and the table is not modified. In a concordance, the original
+Names must be unique. If a new column would have the same name as another one, Phonometrica displays an error and the data table is not modified. In a concordance, the original
 name of a column that you renamed is still reserved, as are the names of the measurement columns that only exist in the other format (wide or long).
 
 Numbers with many decimals are rounded on the screen. Hover over a cell to display the full value, which is the one that all the operations use.
@@ -64,11 +64,11 @@ Click **Filter** to display only the rows that satisfy some conditions. Each rul
 - For text, they are **equals**, **does not equal**, **contains**, **does not contain**, **matches** (a regular expression) and **is** (one or more values in a list).
 - **is missing** and **is not missing** apply to all columns.
 
-If there are several rules, choose whether the rows must satisfy **all rules** or **any rule**. The number of visible rows is displayed above the table.
+If there are several rules, choose whether the rows must satisfy **all rules** or **any rule**. The number of visible rows is displayed above the data table.
 
 A filter only hides rows. Two commands keep its result:
 
-- **Subset** creates a new table that only contains the visible rows. Since statistical models are fitted to all the rows of a table, use this command before an analysis.
+- **Subset** creates a new data table that only contains the visible rows. Since statistical models are fitted to all the rows of a data table, use this command before an analysis.
 - **Add as a column** adds a column with the value 1 for the visible rows and 0 for the others.
 
 **Clear** removes all the rules.
@@ -134,10 +134,10 @@ If the values follow a normal distribution, the following thresholds of the Maha
 
 .. _combine-tables:
 
-Combination of tables
----------------------
+Combination of data tables
+--------------------------
 
-The menu **Combine** creates a new table from the current one (A) and another one (B):
+The menu **Combine** creates a new data table from the current one (A) and another one (B):
 
 .. list-table::
    :header-rows: 1
@@ -146,18 +146,18 @@ The menu **Combine** creates a new table from the current one (A) and another on
    * - Command
      - Result
    * - **Union...**
-     - The rows of both tables. Rows that are in both are only included once.
+     - The rows of both data tables. Rows that are in both are only included once.
    * - **Intersection...**
      - The rows of A that are also in B.
    * - **Complement...**
      - The rows of A that are not in B.
    * - **Merge columns from a table...**
-     - The rows of A, with the columns of both tables.
+     - The rows of A, with the columns of both data tables.
 
-The first three commands require tables that have the same columns. In concordances, the matches themselves are compared, i.e. their file, their position and their text.
+The first three commands require data tables that have the same columns. In concordances, the matches themselves are compared, i.e. their file, their position and their text.
 
-A merge associates the rows according to their order: both tables must have the same number of rows and, in the case of two concordances, the same matches. It can for example add
-the pitch to the formants of the same vowels. If a column has the same name but different values in both tables, Phonometrica asks whether you want to add it with the suffix ``(B)`` or, if both tables are datasets, whether to
+A merge associates the rows according to their order: both data tables must have the same number of rows and, in the case of two concordances, the same matches. It can for example add
+the pitch to the formants of the same vowels. If a column has the same name but different values in both data tables, Phonometrica asks whether you want to add it with the suffix ``(B)`` or, if both are datasets, whether to
 replace the values of A with those of B. If you merge a dataset with a concordance, the result is a concordance, whose columns come first.
 
 To associate rows by a key, for example words and their frequency, use :ref:`Import columns <import-columns>` in a concordance.

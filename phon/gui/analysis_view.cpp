@@ -91,10 +91,12 @@
 #include <phon/gui/report_view.hpp>
 #include <phon/gui/theme/segmented_control.hpp>
 #include <phon/gui/add_model_values_dialog.hpp>
+#include <phon/gui/transform_dialog.hpp>
 #include <phon/gui/font_helpers.hpp>
 #include <phon/gui/help_browser.hpp>
 #include <phon/gui/main_window.hpp>
 #include <phon/analysis/model_comparison.hpp>
+#include <phon/analysis/posthoc_text.hpp>
 #include <phon/analysis/predict.hpp>
 #include <phon/analysis/residual_acf.hpp>
 #include <phon/analysis/formula.hpp>
@@ -2486,6 +2488,76 @@ void AnalysisView::populateColumns()
 	updateColumnMarkers();
 }
 
+void AnalysisView::showEvent(QShowEvent *event)
+{
+	View::showEvent(event);
+	refreshColumns();
+}
+
+void AnalysisView::refreshColumns()
+{
+	const auto names = m_analysis->column_names();
+	bool same = (names.size() == m_column_list->count());
+	for (intptr_t i = 0; same && i < names.size(); i++)
+		same = (m_column_list->item((int) i)->text() == QString::fromUtf8(names[i].data(), (int) names[i].size()));
+	if (same) return;
+
+	const std::array<QComboBox *, 9> combos = { m_eda_x_combo, m_eda_y_combo, m_eda_z_combo, m_eda_group_combo,
+	    m_eda_pool_combo, m_eda_style_combo, m_eda_label_combo, m_eda_facet_combo, m_eda_series_combo };
+	std::array<QString, 9> selected;   // empty: the first entry, "(None)"
+	bool lost = false;
+	{
+		std::vector<QSignalBlocker> blockers;
+		for (size_t k = 0; k < combos.size(); k++)
+		{
+			blockers.emplace_back(combos[k]);
+			if (combos[k]->currentIndex() > 0) selected[k] = combos[k]->currentText();
+		}
+		populateColumns();
+		refreshEdaVirtualColumns();
+		for (size_t k = 0; k < combos.size(); k++)
+		{
+			const int index = selected[k].isEmpty() ? 0 : combos[k]->findText(selected[k]);
+			if (index < 0) lost = true;
+			combos[k]->setCurrentIndex(std::max(index, 0));
+		}
+	}
+	refreshArColumns();
+	if (lost) onEdaChanged();   // a column of the plot is gone
+}
+
+void AnalysisView::showStatusMessage(const QString &message)
+{
+	if (auto *mw = qobject_cast<QMainWindow *>(window()))
+		if (auto *bar = mw->statusBar()) bar->showMessage(message, 6000);
+}
+
+void AnalysisView::transformColumn(const QString &name)
+{
+	if (!m_analysis->has_source()) return;
+	auto *data = m_analysis->data();
+	const intptr_t col = data->find_column(String(name.toUtf8().constData()));
+	if (col < 0) return;
+
+	auto result = addFormulaColumn(*data, { int(col) }, this);
+	if (!result) return;
+	emit sourceColumnsAdded(m_analysis->source(), 1);
+	Document::file_modified();
+	refreshColumns();
+
+	// Show the new variable, even if the filter of the list would hide it.
+	m_column_filter->clear();
+	if (auto *item = m_column_list->item((int) result->column))
+	{
+		m_column_list->setCurrentItem(item);
+		m_column_list->scrollToItem(item);
+		const auto source = data->label();
+		showStatusMessage(tr("Column %1 added to %2")
+		                      .arg(item->text(), QString::fromUtf8(source.data(), (int) source.size())));
+	}
+	reportMissingResults(*result, this);
+}
+
 QString AnalysisView::modelDisplayLabel(int index) const
 {
 	auto &m = m_analysis->model(index);
@@ -4076,6 +4148,12 @@ void AnalysisView::onColumnContextMenu(const QPoint &pos)
 
 	menu.addSeparator();
 
+	// ── Transformation (numeric columns only) ────────────────────────
+
+	QAction *transform_action = nullptr;
+	if (m_analysis->has_source() && isColumnNumeric(String(name.toUtf8().constData())))
+		transform_action = menu.addAction(tr("Transform..."));
+
 	// ── Reference level ──────────────────────────────────────────────
 
 	QMenu *ref_menu = nullptr;
@@ -4153,6 +4231,9 @@ void AnalysisView::onColumnContextMenu(const QPoint &pos)
 	}
 	else if (chosen == remove_action) {
 		removeFromFormula(name);
+	}
+	else if (transform_action && chosen == transform_action) {
+		transformColumn(name);
 	}
 	else if (action_text == tr("Add as predictor")) {
 		addPredictor(name);
@@ -7174,6 +7255,7 @@ QString AnalysisView::formatLatex(const stats::Model &m) const
 	QString formula = QString::fromUtf8(m.formula.data(), (int)m.formula.size());
 	formula.replace('_', QStringLiteral("\\_"));
 	formula.replace('~', QStringLiteral("$\\sim$"));
+	formula.replace('|', QStringLiteral("$|$"));   // a dash in the default font encoding
 
 	// Caption: formula followed by the estimation method, so that
 	// readers of the exported table can tell at a glance whether the
@@ -7267,6 +7349,35 @@ QString AnalysisView::formatLatex(const stats::Model &m) const
 
 	tex += QStringLiteral("\\hline\n");
 	tex += QStringLiteral("\\end{tabular}\n\n");
+
+	// Joint tests of the terms, under the same conditions as in the report and in the text.
+	if (const auto tests = stats::summary_joint_tests(m); !tests.term.empty())
+	{
+		const bool chi = tests.chi_square;
+		tex += QStringLiteral("\\medskip\n");
+		tex += chi ? QStringLiteral("\\begin{tabular}{lrrr}\n") : QStringLiteral("\\begin{tabular}{lrrrr}\n");
+		tex += QStringLiteral("\\hline\n");
+		tex += chi ? QStringLiteral("Term & df & $\\chi^2$ & $p$ \\\\\n")
+		           : QStringLiteral("Term & df$_1$ & df$_2$ & $F$ & $p$ \\\\\n");
+		tex += QStringLiteral("\\hline\n");
+		for (intptr_t i = 0; i < tests.term.size(); i++)
+		{
+			QString name = QString::fromUtf8(tests.term[i].data(), (int) tests.term[i].size());
+			name.replace('_', QStringLiteral("\\_"));
+			name.replace('&', QStringLiteral("\\&"));
+			const double df2 = tests.df2[i], p = tests.p_value[i];
+			tex += name + QStringLiteral(" & ") + QString::number(tests.df1[i], 'f', 0);
+			if (!chi)
+				tex += QStringLiteral(" & ") + (std::isnan(df2) ? QStringLiteral("--")
+				                                : std::isinf(df2) ? QStringLiteral("$\\infty$") : QString::number(df2, 'f', 2));
+			tex += QStringLiteral(" & ") + QString::number(chi ? tests.stat[i] * tests.df1[i] : tests.stat[i], 'f', 3);
+			tex += QStringLiteral(" & ") + (std::isnan(p) ? QStringLiteral("--")
+			                                : p < 0.001 ? QStringLiteral("$<$\\,0.001") : QString::number(p, 'f', 4));
+			tex += QStringLiteral(" \\\\\n");
+		}
+		tex += QStringLiteral("\\hline\n");
+		tex += QStringLiteral("\\end{tabular}\n\n");
+	}
 
 	// Random effects table (if any)
 	if (m.has_random_effects())
@@ -9087,6 +9198,10 @@ QString AnalysisView::formatSummary(const stats::Model &m) const
 	if (const String cnote = stats::sum_contrast_note(m); !cnote.empty())
 		text += QString::fromUtf8(cnote.data(), (int) cnote.size()) + QStringLiteral("\n\n");
 
+	// Collinearity and joint tests of the terms, as in the report.
+	const String terms_text = stats::format_summary_terms_text(m);
+	text += QString::fromUtf8(terms_text.data(), (int) terms_text.size());
+
 	// ── Hyperparameter posteriors (Bayesian only) ───────────────────
 
 	if (m.is_bayesian() && !m.hyper_names.empty())
@@ -10500,18 +10615,10 @@ void AnalysisView::onAddToData()
 		return;
 	}
 
-	// Status-bar feedback rather than a modal — the operation is silent by
-	// nature (only a flag flip on the source, not a visible change here). The
-	// source view, if open in another tab, will not refresh until reopened;
-	// that's a known v1 limitation worth surfacing.
-	QString status_msg = tr("Added %n column(s) to %1. Close and reopen the source "
-	                         "to see them.", nullptr, (int)req.columns.size())
-	                      .arg(source_name);
-	if (auto *mw = qobject_cast<QMainWindow*>(window())) {
-		if (auto *bar = mw->statusBar()) {
-			bar->showMessage(status_msg, 6000);
-		}
-	}
+	emit sourceColumnsAdded(m_analysis->source(), (int) req.columns.size());
+	Document::file_modified();
+	refreshColumns();
+	showStatusMessage(tr("Added %n column(s) to %1", nullptr, (int) req.columns.size()).arg(source_name));
 }
 
 void AnalysisView::onModelListContextMenu(const QPoint &pos)

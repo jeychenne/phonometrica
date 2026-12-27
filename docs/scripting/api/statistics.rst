@@ -203,7 +203,7 @@ a message (see :ref:`stat-fit-warnings`).
 
 .. function:: summarize(model)
 
-Displays the summary of a model: its coefficients, its random effects and its goodness of fit (see :ref:`stat-model-summary`).
+Displays the summary of a model: its coefficients, the :ref:`tests of its terms <stat-tests-of-the-terms>`, its random effects and its goodness of fit (see :ref:`stat-model-summary`).
 
 ------------
 

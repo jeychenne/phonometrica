@@ -17,7 +17,7 @@ Its content is divided into tabs, which depend on the type of the file that is d
      - Content
      - Available for
    * - **Selection**
-     - The selected event and its measurements, the current match of a concordance, or the current column of a table
+     - The selected event and its measurements, the current match of a concordance, or the current column of a data table
      - Sounds, annotations, concordances and datasets
    * - **Outline**
      - The functions, the classes and the main variables of a script, and the help of the function at the cursor (see
@@ -34,7 +34,7 @@ A script has the tabs **Outline** and **File** only. In the other views, a tab t
 **File** can be used in an analysis or a note.
 
 The inspector displays the most relevant tab automatically: **File** when you click a file in the file manager, and **Selection** (or
-**Outline**) when you return to an annotation, a sound, a table or a script. You can also choose a tab yourself at any time.
+**Outline**) when you return to an annotation, a sound, a data table or a script. You can also choose a tab yourself at any time.
 
 Selection in a sound or an annotation
 -------------------------------------
@@ -60,8 +60,8 @@ inspection and have the following limitations:
 **Copy values** copies the times and the measurements, which can be pasted into a spreadsheet. To measure many events, use an
 :ref:`acoustic query <acoustic-queries>` instead.
 
-Selection in a table
---------------------
+Selection in a data table
+-------------------------
 
 In a :ref:`concordance <concordance-view>`, the tab first displays the current **match** in its context, with its file, its position and
 its measurements. Use the buttons to play it, to open it in its annotation or to add a bookmark.

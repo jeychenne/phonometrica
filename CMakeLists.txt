@@ -1245,6 +1245,15 @@ if(WITH_APPLICATION)
         set_tests_properties(transform_dialog PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
     endif()
 
+    # The command "Transform..." of the list of variables of an analysis, and the tests of the terms in the text summary
+    # (see tools/test_analysis_transform.cpp).
+    if(WITH_GUI)
+        add_executable(test_analysis_transform tools/test_analysis_transform.cpp)
+        target_link_libraries(test_analysis_transform PRIVATE phon-gui phon-app phon_engine Qt6::Widgets)
+        add_test(NAME analysis_transform COMMAND test_analysis_transform ${CMAKE_CURRENT_SOURCE_DIR}/std ${CMAKE_CURRENT_SOURCE_DIR}/test/data)
+        set_tests_properties(analysis_transform PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 300)
+    endif()
+
     # Research notes in Markdown through the note editor (see tools/test_note_markdown.cpp).
     if(WITH_GUI)
         add_executable(test_note_markdown tools/test_note_markdown.cpp)
