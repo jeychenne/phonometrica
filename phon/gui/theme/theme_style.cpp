@@ -157,6 +157,32 @@ int groupTitleHeight(const QStyleOptionGroupBox *box)
 	return std::max(QFontMetrics(SignalPainter::labelFont()).height(), GROUP_INDICATOR) + 2;
 }
 
+// The stylesheet does not reach a check box drawn by the style, and Fusion's own one is almost invisible in the dark theme:
+// the same colours as QCheckBox::indicator in theme_qss.cpp.
+void drawGroupIndicator(QPainter *painter, const QRect &rect, bool checked, bool enabled)
+{
+	ThemeRole fill = enabled ? ThemeRole::Lane : ThemeRole::Chrome;
+	ThemeRole border = enabled ? ThemeRole::BorderStrong : ThemeRole::Border;
+	if (checked)
+		fill = border = enabled ? ThemeRole::Accent : ThemeRole::Raised2;
+
+	painter->save();
+	painter->setPen(QPen(Theme::color(border), 1));
+	painter->setBrush(Theme::color(fill));
+	painter->drawRoundedRect(QRectF(rect).adjusted(0.5, 0.5, -0.5, -0.5), 3.5, 3.5);
+	if (checked)
+	{
+		// The tick of check-on-accent.svg (theme.cpp), on a grid of 24 units.
+		const qreal unit = (rect.width() - 2) / 24.0;
+		painter->translate(rect.left() + 1, rect.top() + 1);
+		painter->scale(unit, unit);
+		painter->setPen(QPen(Theme::color(enabled ? ThemeRole::OnAccent : ThemeRole::Text3), 3.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+		const QPointF tick[] = {{20, 6}, {9, 17}, {4, 12}};
+		painter->drawPolyline(tick, 3);
+	}
+	painter->restore();
+}
+
 } // namespace
 
 QRect PhonStyle::subControlRect(ComplexControl control, const QStyleOptionComplex *option, SubControl sub,
@@ -254,13 +280,7 @@ void PhonStyle::drawComplexControl(ComplexControl control, const QStyleOptionCom
 	// The check box of a checkable group box, drawn like the other check boxes.
 	if (box->subControls & SC_GroupBoxCheckBox)
 	{
-		QStyleOptionButton check;
-		check.QStyleOption::operator=(*box);
-		check.rect = subControlRect(control, option, SC_GroupBoxCheckBox, widget);
-		check.state = box->state & (State_Enabled | State_On | State_Off | State_NoChange | State_MouseOver | State_Sunken);
-		if (!(check.state & (State_On | State_NoChange)))
-			check.state |= State_Off;
-		proxy()->drawPrimitive(PE_IndicatorCheckBox, &check, painter, widget);
+		drawGroupIndicator(painter, subControlRect(control, option, SC_GroupBoxCheckBox, widget), box->state & State_On, enabled);
 		if ((box->state & State_HasFocus) && (box->state & State_KeyboardFocusChange))
 		{
 			QStyleOptionFocusRect focus;

@@ -66,7 +66,7 @@ dialog in which several operations can be applied at once. If you select several
 settings.
 
 .. screenshot:: process-sound
-   :alt: The dialog, with sections for the channels, the filter, the sample rate, the amplitude and the output file
+   :alt: The dialog, with sections for the channels, the restoration, the filter, the sample rate, the amplitude and the output file
 
    Resampling a sound to 16 kHz.
 

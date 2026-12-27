@@ -322,7 +322,8 @@ QAbstractSpinBox::down-arrow:disabled, QAbstractSpinBox::down-arrow:off {
 QCheckBox, QRadioButton {
 	spacing: 8px;
 }
-QCheckBox::indicator, QGroupBox::indicator, QTreeView::indicator, QListView::indicator, QTableView::indicator {
+/* The check box of a checkable QGroupBox is drawn in theme_style.cpp, with the same colours. */
+QCheckBox::indicator, QTreeView::indicator, QListView::indicator, QTableView::indicator {
 	width: 14px;
 	height: 14px;
 	border: 1px solid ${BorderStrong};
@@ -336,10 +337,10 @@ QRadioButton::indicator {
 	border-radius: 8px;
 	background: ${Lane};
 }
-QCheckBox::indicator:hover, QRadioButton::indicator:hover, QGroupBox::indicator:hover {
+QCheckBox::indicator:hover, QRadioButton::indicator:hover {
 	border-color: ${AccentLine};
 }
-QCheckBox::indicator:checked, QGroupBox::indicator:checked, QTreeView::indicator:checked,
+QCheckBox::indicator:checked, QTreeView::indicator:checked,
 QListView::indicator:checked, QTableView::indicator:checked {
 	background: ${Accent};
 	border-color: ${Accent};
@@ -355,12 +356,12 @@ QRadioButton::indicator:checked {
 	border-color: ${Accent};
 	image: url("${assets}/dot-on-accent.svg");
 }
-QCheckBox::indicator:disabled, QRadioButton::indicator:disabled, QGroupBox::indicator:disabled,
+QCheckBox::indicator:disabled, QRadioButton::indicator:disabled,
 QTreeView::indicator:disabled, QListView::indicator:disabled, QTableView::indicator:disabled {
 	background: ${Chrome};
 	border-color: ${Border};
 }
-QCheckBox::indicator:checked:disabled, QGroupBox::indicator:checked:disabled, QTreeView::indicator:checked:disabled,
+QCheckBox::indicator:checked:disabled, QTreeView::indicator:checked:disabled,
 QListView::indicator:checked:disabled, QTableView::indicator:checked:disabled {
 	background: ${Raised2};
 	border-color: ${Raised2};
