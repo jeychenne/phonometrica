@@ -27,7 +27,7 @@ folder that contains the file and type the following command, replacing the vers
 
 .. code:: bash
 
-    sudo apt install ./phonometrica_1.0.1_amd64.deb
+    sudo apt install ./phonometrica_1.1.0_amd64.deb
 
 On other distributions, Phonometrica must be built from source.
 

@@ -155,7 +155,7 @@ the standard errors are computed with the delta method, and the limits of the in
 
 In a Bayesian model, the mean on the scale of the response is the posterior mean of the probability or count, i.e. the average of
 :math:`g^{-1}(\mathbf{L}\boldsymbol{\beta})` over the posterior distribution, and its SD is that of the same distribution. It differs from
-the inverse link of the mean of :math:`\mathbf{L}\boldsymbol{\beta}`, which was reported in versions 1.0 and 1.0.1: with a log link, it is higher by a
+the inverse link of the mean of :math:`\mathbf{L}\boldsymbol{\beta}`, which was reported in version 1.0.0: with a log link, it is higher by a
 factor of about :math:`\exp(\mathrm{SD}^2/2)`, i.e. 4.6% if the SD is 0.3 on the log scale. ``emmeans`` displays the posterior median by default.
 
 The results may differ from those of ``emmeans`` for the following reasons:

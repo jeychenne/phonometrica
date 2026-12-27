@@ -1,7 +1,7 @@
 Release notes
 -------------
 
-1.0.1 (26/12/2026)
+1.1.0 (28/12/2026)
 ~~~~~~~~~~~~~~~~~~
 
 - **Pitch in semitones.** Pitch can be converted to semitones with a different reference for each group (e.g. women and men), or relative to the median of each speaker. See :ref:`semitones`.
@@ -12,7 +12,7 @@ Release notes
 
 - **Scripting.** In regular expressions, accented letters and IPA symbols are now recognized as letters. ``remove_path()`` no longer deletes a folder that is not empty, unless you ask for it with ``recursive = true``. The conversion from ERB to hertz has been corrected.
 
-- **Statistics.** Several corrections, notably for model comparison, the R² of models with an offset, and AR(1) models with missing values. The AIC and BIC of GAMs now match those of mgcv, and Bayesian means on the response scale are now posterior means.
+- **Statistics.** Several corrections, notably for model comparison, the R² of models with an offset, and AR(1) models with missing values. The AIC and BIC of GAMs now match those of mgcv, and Bayesian means on the response scale are now posterior means. Variance inflation factor (VIF).
 
 - **Manual.** The manual has been revised, with new pictures.
 

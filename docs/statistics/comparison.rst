@@ -30,8 +30,8 @@ counts: in this last case, the report displays the criteria of each model withou
 (see :ref:`re-or-bar`). BIC penalizes complex models more heavily than AIC, which explains why the two criteria sometimes disagree.
 
 The number of parameters of a GAM is its effective degrees of freedom. If the smoothing parameters were estimated by REML or ML, their
-uncertainty is taken into account (Wood, Pya & Säfken, 2016): otherwise, AIC would select the more complex model too often. Versions 1.0
-and 1.0.1 did not include this correction. If a comparison contains a GAM that was saved by one of them, a warning asks you to fit it again.
+uncertainty is taken into account (Wood, Pya & Säfken, 2016): otherwise, AIC would select the more complex model too often. Version 1.0.0
+did not include this correction. If a comparison contains a GAM that was saved by this version, a warning asks you to fit it again.
 
 A model is *preferred* if it has both the lowest AIC and the lowest BIC, and if its AIC is lower than that of the next model
 by at least 2. If the two criteria disagree, the report indicates the model

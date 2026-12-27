@@ -712,7 +712,7 @@ static bool same_ar_series(const Model &a, const Model &b)
 }
 
 // Whether AIC and BIC count the EDF of a GAM without the correction for the uncertainty of its smoothing parameters, as
-// in the analyses saved by versions up to 1.0.1. The EDF of a term whose smoothing parameter is not on a bound is not
+// in the analyses saved by versions up to 1.0.0. The EDF of a term whose smoothing parameter is not on a bound is not
 // a whole number, and its correction is then positive.
 static bool uncorrected_criteria(const Model &m)
 {

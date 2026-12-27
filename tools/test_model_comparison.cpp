@@ -370,7 +370,7 @@ int main(int argc, char **argv)
 		      && std::string(analysis->model(1).estimation_label()).find("smoothing parameters by ML") != std::string::npos,
 		      "an ML fit: fit_method ML and the estimation line");
 		{
-			// A GAM saved by a version up to 1.0.1, whose AIC does not have the correction of the EDF (audit N10a).
+			// A GAM saved by a version up to 1.0.0, whose AIC does not have the correction of the EDF (audit N10a).
 			auto raw = [](const stats::Model &m) {
 				stats::Model old = m;
 				double k = (double) m.nfixed + 1.0;
