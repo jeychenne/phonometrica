@@ -1,24 +1,37 @@
 (function () {
   "use strict";
 
-  // Screenshots of the home page
-  const tabs = Array.from(document.querySelectorAll("[role=tab]"));
+  // Tabs of the home page: the screenshots, and the views linked in the chain
   function show(tab) {
-    tabs.forEach(function (t) {
+    tab.closest("[role=tablist]").querySelectorAll("[role=tab]").forEach(function (t) {
       const selected = t === tab;
       t.setAttribute("aria-selected", String(selected));
       t.tabIndex = selected ? 0 : -1;
       document.getElementById(t.getAttribute("aria-controls")).hidden = !selected;
     });
   }
-  tabs.forEach(function (tab, i) {
-    tab.addEventListener("click", function () { show(tab); });
-    tab.addEventListener("keydown", function (e) {
-      const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
-      if (!step) return;
-      const next = tabs[(i + step + tabs.length) % tabs.length];
-      show(next);
-      next.focus();
+  document.querySelectorAll("[role=tablist]").forEach(function (list) {
+    const tabs = Array.from(list.querySelectorAll("[role=tab]"));
+    tabs.forEach(function (tab, i) {
+      tab.addEventListener("click", function () { show(tab); });
+      tab.addEventListener("keydown", function (e) {
+        const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+        if (!step) return;
+        const next = tabs[(i + step + tabs.length) % tabs.length];
+        show(next);
+        next.focus();
+      });
+    });
+  });
+
+  // Links from one view to another: the circled points and the buttons below the text
+  document.querySelectorAll("[data-show]").forEach(function (button) {
+    button.addEventListener("click", function () {
+      const tab = document.getElementById(button.dataset.show);
+      show(tab);
+      tab.focus({ preventScroll: true });
+      const top = tab.closest("[role=tablist]").getBoundingClientRect().top;
+      if (top < 0) scrollBy(0, top - 16);
     });
   });
 

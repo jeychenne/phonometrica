@@ -8,16 +8,30 @@
   ('main-window', 'Annotation', 'Recording and time-aligned annotation', 'The main window with the project, an annotation, the inspector and the utilities'),
   ('concordance', 'Queries', 'Formants of 9,635 vowels found by a query', 'A concordance of vowels with their context and measurements'),
   ('vowels', 'Plots', 'Vowel space of one speaker', 'A formant chart with the mean and the ellipse of each vowel'),
-  ('analysis', 'Statistics', 'Linear mixed model of vowel height', 'The summary of a linear mixed model'),
+  ('analysis', 'Statistics', 'Mixed model of vowel height in 40 speakers', 'The summary of a linear mixed model'),
   ('scripting', 'Scripting', 'Script with its outline and its variables', 'A script in the editor, with its functions in the outline, their help and the variables of the last run'),
 ] %}
+
+{# The map of the linked views: its nodes are the tabs of the panels below. #}
+{% macro node(name, image, title, detail, selected=false) %}
+<button class="chain-node" role="tab" id="tab-chain-{{ name }}" aria-controls="chain-{{ name }}" aria-selected="{{ 'true' if selected else 'false' }}"{% if not selected %} tabindex="-1"{% endif %}>{{ icon(image) }}<span><strong>{{ title }}</strong><small>{{ detail }}</small></span></button>
+{% endmacro %}
+{% macro link(forward, back) %}
+<div class="chain-link" aria-hidden="true"><span class="forward">{{ forward }}</span><span class="back">{{ back }}</span></div>
+{% endmacro %}
+{% macro panel(name, heading, label, alt, mark=none) %}
+<div class="chain-panel" role="tabpanel" id="chain-{{ name }}" aria-labelledby="tab-chain-{{ name }}"{% if name != 'plot' %} hidden{% endif %}>
+  {{ capture('chain-' ~ name, label, alt, mark=mark) }}
+  <div class="chain-text"><h3>{{ heading }}</h3>{{ caller() }}</div>
+</div>
+{% endmacro %}
 
 {% block main %}
 <section class="hero">
   <div>
     <h1>Corpus-based phonetics and phonology</h1>
     <p class="lead">Phonometrica brings corpus management, annotation, acoustic analysis and statistics together in one
-      application.</p>
+      application, where your data remain linked to the recordings.</p>
     <div class="actions">
       <a class="btn" href="download.html">{{ icon('download') }}Download {{ release.version }}</a>
       <a class="btn secondary" href="docs/index.html">Documentation</a>
@@ -37,6 +51,51 @@
   </div>
 </section>
 <p class="small credit">{{ credit() }}</p>
+
+<section class="section chain" id="linked-views">
+  <div class="section-heading"><h2>From the recording to the model, and back</h2></div>
+  <p class="chain-intro">The results of a query remain linked to the recordings during the whole analysis: you can go from a point in a
+    plot to its row in the concordance, and from this row to the sound. The following example shows the same vowel in each view.</p>
+
+  <div class="chain-map" role="tablist" aria-label="Views of the same vowel">
+    {{ node('annotation', 'annotation', 'Annotation', 'Sound and labels') }}
+    {{ link('Query', 'Open the match') }}
+    {{ node('concordance', 'concordance', 'Concordance', 'Matches and measurements') }}
+    {{ link('Analyze', 'Click a point') }}
+    <div class="chain-group" role="presentation">
+      {{ node('plot', 'vowel-space', 'Plot', 'Exploration', true) }}
+      {{ node('model', 'statistics', 'Model', 'Estimates and diagnostics') }}
+    </div>
+  </div>
+
+  {% call panel('plot', 'An outlier', 'Vowels of one speaker by F1 and F2; one vowel is circled', 'A formant chart in which one vowel lies far below the others',
+                (48.3, 78.98, 'tab-chain-concordance', 'Open the row of this vowel')) %}
+    <p>In this vowel chart, one /ɛ/ has an F1 of 975 Hz, whereas the average of this speaker is close to 415 Hz. Is it a
+      measurement error, a wrong label or an unusual pronunciation?</p>
+    <button class="btn" type="button" data-show="tab-chain-concordance">Click the point</button>
+  {% endcall %}
+  {% call panel('concordance', 'Its row in the data', 'The same vowel, selected among 797 matches', 'A concordance in which the row of the vowel is selected') %}
+    <p>The concordance opens at the row of this vowel, with its context, its position in the recording and its measurements.
+      Press <kbd>Space</kbd> to listen to it.</p>
+    <p>To examine the signal, open the annotation at the same place.</p>
+    <button class="btn" type="button" data-show="tab-chain-annotation">Open the match</button>
+  {% endcall %}
+  {% call panel('annotation', 'Its recording', 'The same vowel in its recording', 'An annotation in which the vowel is selected; its pitch track is empty') %}
+    <p>The vowel follows an aspirated consonant. It has little energy and no pitch could be detected: it is most likely
+      devoiced, and its formants are therefore not reliable.</p>
+    <p>You can now correct the annotation, or remove the match from the concordance, before you update the plot and fit the model.</p>
+    <button class="btn" type="button" data-show="tab-chain-model">Go on to the model</button>
+  {% endcall %}
+  {% call panel('model', 'Its residual', 'Residuals of a mixed model of 49,899 vowels; the same vowel is circled', 'A plot of the residuals of a mixed model, in which the vowel is circled',
+                (40.32, 42.68, 'tab-chain-concordance', 'Open the row of this vowel')) %}
+    <p>If the vowel is kept in the data, it stands out in the diagnostics as well: its F1 is 581 Hz higher than the value predicted by
+      this mixed model, which takes into account the speaker, the word, the preceding consonant and the speech rate.</p>
+    <p>Residual plots have the same links. Click a residual to return to the row, and from there to the sound.</p>
+    <button class="btn" type="button" data-show="tab-chain-concordance">Click the residual</button>
+  {% endcall %}
+  <p class="small chain-more">In the manual: <a href="docs/query.html">Queries</a> · <a href="docs/concordance.html">Concordances</a> ·
+    <a href="docs/statistics/explore.html#from-a-point-to-its-source">From a point to its source</a> · <a href="docs/statistics/diagnostics.html">Diagnostics</a></p>
+</section>
 
 <section class="section">
   <div class="section-heading"><h2>An open platform for annotating and analyzing speech corpora.</h2><a href="features.html">All features</a></div>

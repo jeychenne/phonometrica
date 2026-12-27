@@ -1,0 +1,58 @@
+# =====================================================================
+# demo_rate.phon — the mixed model shown in the manual and on the website
+# =====================================================================
+# Builds a second project from the Seoul Corpus: one recording from each of its 40 speakers (20 women and 20 men), the
+# formants of their vowels with the speech rate and the preceding consonant, and two mixed models of vowel height. Run by
+# website/screenshots/capture.py after demo_project.phon, only for the pictures that need it.
+# =====================================================================
+
+var base = "__BASE__"
+var files = __FILES__
+
+for name in files do
+	phon.project.add_file(base & "/Corpus/" & name & ".flac")
+	phon.project.add_file(base & "/Corpus/" & name & ".TextGrid")
+	var annot = get_annotation(base & "/Corpus/" & name & ".TextGrid")
+	var sex = "female"
+	if slice(name, 4, 4) == "m" then
+		sex = "male"
+	end
+	add_property(annot, "Speaker", slice(name, 1, 3))
+	add_property(annot, "Sex", sex)
+	add_property(annot, "Age", to_int(slice(name, 5, 6)))
+end
+
+phon.project.add_file(base & "/Speech rate.phon")
+var query = Query({
+	"label": "Vowels and speech rate",
+	"measure": "formants",
+	"layer": 1,
+	"op": "matches",
+	"text": '^(aa|ee|ii|oo|uu|vv|xx)$',
+	"include_duration": true,
+	"duration_in_ms": true,
+	"automatic": true,
+	"context": "labels",
+	"script": base & "/Speech rate.phon"
+})
+save(query, base & "/Vowels and speech rate.phon-query")
+
+# The same criteria as in demo_project.phon, and the utterances whose rate is known
+var conc = filter(run(query), "'Duration (ms)' > 50 and F1 > 200 and F1 < 1100 and F2 > 600 and F2 < 2900 and F3 > 1900 and SpeechRate > 0", label = "Vowels of 40 speakers")
+recode(conc, "Target", {"aa": "a", "ee": "ɛ", "ii": "i", "oo": "o", "uu": "u", "vv": "ʌ", "xx": "ɯ"}, "Vowel")
+recode(conc, "Vowel", {"a": "low", "ɛ": "mid", "ʌ": "mid", "i": "high", "ɯ": "high", "u": "high", "o": "high"}, "Height")
+
+# The rate is centered: the other coefficients then describe an average rate.
+var center = round(mean(get_column(conc, "SpeechRate")), 1)
+transform(conc, "x - {center}", "SpeechRate", "Rate")
+save(conc, base & "/Vowels of 40 speakers.phon-conc")
+print("mean rate:", center)
+
+# Two models with the same fixed effects: with and without by-speaker slopes for vowel height
+var fixed = "F1 ~ Vowel * Sex + Vowel * Rate + Place"
+var m1 = fit(fixed & " + (1 + Height | Speaker) + (1 | Word)", conc)
+var m2 = fit(fixed & " + (1 | Speaker) + (1 | Word)", conc)
+create_analysis(conc, [m1, m2], base & "/Vowel height and speech rate.phon-analysis")
+phon.project.save(base & "/Seoul speech rate.phon-project")
+summarize(m1)
+print(joint_tests(m1).tests)

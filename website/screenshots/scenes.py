@@ -30,6 +30,8 @@ def view(file, name, *steps, **options):
 
 
 DURATIONS = 'Seoul durations.phon-project'
+RATE = 'Seoul speech rate.phon-project'     # built by demo_rate.phon: 40 speakers
+HEIGHT = dict(open='Vowel height and speech rate.phon-analysis', project=RATE)
 DETACH = ['wait 1000', 'click Detach', 'wait 1000', 'size 720x460', 'wait 500']   # a plot at a readable size
 
 
@@ -74,17 +76,32 @@ export_figure(a, "{base}/figure_example.png", {
 	"formants": true, "relative_time": true, "width": 16, "height": 12, "dpi": 200})
 """
 
+# The vowels of one speaker, and their formant chart
+ONE_SPEAKER = '''
+phon.project.load("{base}/Seoul vowels.phon-project")
+var conc = get_concordance("{base}/Vowels.phon-conc")
+var long = filter(conc, "Speaker == 's11' and 'Duration (ms)' > 70", label = "Vowels of s11")
+'''
+VOWEL_CHART = '''
+view(plot("F1 ~ F2", long, "formant", group = "Vowel", means = true, ellipses = true, level = 0.68, xlim = [2800, 500], ylim = [1000, 150]))
+'''
+
 SCENES = {
     # Website and manual
     'annotation': dict(VOWEL, size=WEBSITE, inspector='288', steps=['action Utilities', 'wait 2500']),
     'concordance': dict(open='Vowels.phon-conc', size=WEBSITE, inspector='230', steps=['action Utilities', 'wait 1500']),
-    'analysis': dict(open='Vowel height.phon-analysis', size=WEBSITE, steps=['action Utilities', 'action Inspector', 'wait 1500']),
-    'vowels': dict(size=WEBSITE, steps=['action Utilities', 'action Inspector', 'wait 1500'], script='''
-phon.project.load("{base}/Seoul vowels.phon-project")
-var conc = get_concordance("{base}/Vowels.phon-conc")
-var long = filter(conc, "Speaker == 's11' and 'Duration (ms)' > 70", label = "Vowels of s11")
-view(plot("F1 ~ F2", long, "formant", group = "Vowel", means = true, ellipses = true, level = 0.68, xlim = [2800, 500], ylim = [1000, 150]))
-'''),
+    'analysis': dict(HEIGHT, size=WEBSITE, steps=['action Utilities', 'action Inspector', 'wait 1500']),
+    'vowels': dict(size=WEBSITE, steps=['action Utilities', 'action Inspector', 'wait 1500'], script=ONE_SPEAKER + VOWEL_CHART),
+
+    # Home page: the same vowel in each of the linked views. The page circles it in the two plots: if the data or the
+    # size change, correct the position of the circles in website/pages/index.html.
+    'chain-annotation': dict(open='Corpus/s11m25f1.TextGrid', select='0,300.788,300.896', size=WEBSITE, inspector='288',
+                             steps=['action Utilities', 'click Show or hide the project panel', 'wait 2500']),
+    'chain-concordance': dict(size=WEBSITE, inspector='288', script=ONE_SPEAKER + 'view(long)',
+                              steps=['action Utilities', 'click Show or hide the project panel', 'wait 1200', 'scroll QTableView=10000', 'wait 300',
+                                     'select 300.7877', 'wait 800']),
+    'chain-plot': dict(size=WEBSITE, steps=CLOSE_PANELS + ['wait 1500'], script=ONE_SPEAKER + VOWEL_CHART),
+    'chain-model': dict(HEIGHT, size=WEBSITE, steps=CLOSE_PANELS + ['wait 1000', 'tab Diagnostics', 'wait 1500']),
 
     # A script adapted from the PFC plugin (https://github.com/jeychenne/PFC, GPL-3), after a run: public and local symbols
     # in the outline, the help of the function at the caret, the variables below.
@@ -148,14 +165,14 @@ view(get_sound("{base}/Corpus/s11m25f1.flac"), t1 = 73.03, t2 = 74.16)
     'figure-example': dict(script=FIGURE_EXAMPLE, figure='figure_example.png'),
 
     # Statistics
-    'stat-summary': analysis('Vowel height.phon-analysis'),
-    'stat-comparison': analysis('Vowel height.phon-analysis', 'click Compare…', 'wait 2500', 'tab Comparison'),
-    'stat-posthoc': analysis('Vowel height.phon-analysis', 'tab Post-hoc', 'wait 1500'),
+    'stat-summary': analysis(HEIGHT['open'], project=RATE),
+    'stat-comparison': analysis(HEIGHT['open'], 'click Compare…', 'wait 2500', 'tab Comparison', project=RATE),
+    'stat-posthoc': analysis(HEIGHT['open'], 'tab Post-hoc', 'choose Compare=Vowel', 'wait 1500', project=RATE),
     'stat-diagnostics': analysis('Vowel duration.phon-analysis', 'tab Diagnostics', 'choose Plot=Scaled Residuals Q-Q', 'wait 4000', project=DURATIONS),
     'stat-residuals': dict(analysis('Vowel duration.phon-analysis', 'tab Diagnostics', *DETACH, project=DURATIONS), shot='PlotWidget'),
     'stat-residual-acf': dict(analysis('Formant tracks.phon-analysis', 'tab Diagnostics', 'choose Plot=Residual ACF', *DETACH), shot='PlotWidget'),
-    'stat-effects': analysis('Vowel height.phon-analysis', 'tab Effects', 'wait 1500'),
-    'stat-explore': analysis('Vowel height.phon-analysis', 'tab Explore', 'choose Plot=Boxplot', 'choose X=Vowel', 'choose Y=F1', 'wait 1500'),
+    'stat-effects': analysis(HEIGHT['open'], 'tab Effects', 'choose Effect of=Rate', 'choose by=Vowel', 'wait 1500', project=RATE),
+    'stat-explore': analysis(HEIGHT['open'], 'tab Explore', 'choose Plot=Boxplot', 'choose X=Vowel', 'choose Y=F1', 'wait 1500', project=RATE),
     'stat-gam': analysis('Formant tracks.phon-analysis', 'tab Effects', 'choose Effect of=Time', 'wait 1500'),
     'stat-bayesian': analysis('Bayesian.phon-analysis'),
     'stat-ppc': analysis('Bayesian.phon-analysis', 'tab Diagnostics', 'choose Plot=Posterior Predictive Check', 'wait 3000'),

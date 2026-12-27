@@ -201,6 +201,28 @@ is the sound of the annotation, which :func:`get_formants` and :func:`get_pitch`
 column, in the order of the names, and ``null`` leaves a cell empty. Only the last line refers to the results of the search: the script finds them in the
 variable ``concordance``, and :func:`add_columns` calls ``measure`` on each row.
 
+A script can also use the other layers of the annotation. The following one calculates the speech rate of the utterance that contains each vowel, in
+syllables per second. The utterances are in the layer 4, and each vowel or diphthong of the layer 1 counts as one syllable (in this
+corpus, their symbols start with one of the letters *aeiouvxyw*):
+
+.. code:: phon
+
+   local function get_rate(m)
+       var middle = (m.target.start_time + m.target.end_time) / 2
+       var utterance = get_event(m.annotation, 4, get_event_index(m.annotation, 4, middle))
+       var syllables = 0
+       for phoneme in get_events(m.annotation, 1, utterance.start_time, utterance.end_time) do
+           if match(Regex('^[aeiouvxyw]'), phoneme.text) then
+               syllables += 1
+           end
+       end
+       return [syllables / (utterance.end_time - utterance.start_time)]
+   end
+
+   add_columns(concordance, ["Speech rate"], get_rate)
+
+This rate is one of the predictors of the :ref:`mixed model <stat-worked-example-formant-analysis-with-a-mixed-model>` that illustrates the pages on statistics.
+
 In a complex query, the field ``targets`` contains the events of all the constraints, in the order of the constraints. For example, if the first constraint
 describes a word and the second one a vowel of this word, ``m.targets[1]`` is the word and ``m.targets[2]`` the vowel, so that the function can measure both:
 
