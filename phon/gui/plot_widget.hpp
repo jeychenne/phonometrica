@@ -240,6 +240,11 @@ public:
 	                     const QString &x_label, const QString &y_label,
 	                     const QString &title, const QString &caption = QString());
 
+	/// Horizontal dashed lines over a bar chart, at the given values (e.g. the
+	/// limits of the variance inflation factors). The axis always reaches the
+	/// first one. Cleared by the next data.
+	void setBarReferenceLines(std::vector<double> values);
+
 	/// Heatmap of a contingency table for two categorical variables.
 	/// x_labels are the column labels (ordered left-to-right); y_labels are
 	/// the row labels (ordered top-to-bottom). counts[r][c] is the count of
@@ -898,6 +903,7 @@ private:
 	std::vector<std::vector<double>> m_bar_err_lo;
 	std::vector<std::vector<double>> m_bar_err_hi;
 	QString m_bar_caption;
+	std::vector<double> m_bar_reference_lines;
 	BarLayout m_bar_layout = BarLayout::Dodge;
 
 	// Heatmap data (Mode::Heatmap).

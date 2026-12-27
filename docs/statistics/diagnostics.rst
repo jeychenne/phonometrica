@@ -52,6 +52,9 @@ The table below lists the most common patterns, along with their likely cause an
    * - The first bars of **Residual ACF** exceed the dashed lines
      - Correlation between successive measurements in a trajectory
      - Add :ref:`AR(1) residuals <ar1-residuals>`
+   * - A bar of **Collinearity** exceeds 10
+     - Predictors that are strongly correlated
+     - Interpret their separate effects with caution (see :ref:`stat-collinearity`)
 
 The model of vowel duration shown above illustrates the first pattern. If we use the logarithm of the duration instead,
 the points move much closer to the diagonal: the distance *D* reported by the uniformity test drops from 0.208 to 0.065.
@@ -124,6 +127,50 @@ plot then displays the correlation that remains after this correction.
    :alt: Autocorrelation of the residuals of a GAM: above 0.5 at lag 1, then falling to zero by lag 5
 
    A GAM of formant tracks without AR(1) residuals. Neighboring measurements are strongly correlated.
+
+.. _stat-collinearity:
+
+Collinearity
+~~~~~~~~~~~~
+
+Two predictors are *collinear* if they are strongly correlated, for instance the duration of a vowel and the speech rate. In
+such a case, the data contain little information about the effect of each predictor when the other one is held constant, and
+the standard errors of both coefficients increase. The *variance inflation factor* (VIF) measures this increase. A VIF of 1
+means that a term is unrelated to the other terms of the model, and a VIF of 9 that its standard error is three times larger
+(the square root of 9) than if this were the case.
+
+The plot displays one bar for each term, and two dashed lines at 5 and 10. These limits are widely used, but they are only
+conventions. The table below the plot contains the following columns:
+
+- **df** is the number of coefficients of the term. A factor with five levels has a single VIF, which covers its four coefficients
+  (see :ref:`technical-collinearity`).
+- **SE factor** is the square root of the VIF.
+- **As coded** is only displayed if the model contains an interaction (see below).
+- **Main source** is displayed if a VIF is 5 or more. It is the term whose removal would lower this VIF most.
+
+**Interactions.** In a model such as ``F1 ~ Duration * F0``, the VIFs that are calculated from the coefficients are usually very
+high, even if the two predictors are unrelated. This is hardly surprising: the coefficient of *Duration* is its effect when *F0* is
+equal to 0 Hz, which is far from all the observations, and the product of the two predictors is therefore correlated with each of
+them. The same is true, to a lesser extent, of factors with treatment contrasts, whose coefficients describe the
+reference level of the other factor. This inflation depends on the coding of the predictors, and it does not indicate any problem
+with the data. For this reason, Phonometrica calculates the VIFs at the mean of the numeric predictors and on average over the
+levels of the factors, as for the :ref:`tests of the terms <stat-tests-of-the-terms>`. An interaction does not inflate these
+values by itself. The usual values, which most programs report, are given in the column **As coded**. If they are high while the VIFs
+are low, no correction is needed. :ref:`Centering <transform>` the numeric predictors makes the coefficients easier to
+interpret, but it changes neither the predictions nor the test of the interaction.
+
+**Remedies.** A high VIF is not in itself a reason to remove a predictor. The estimates are not biased, and the predictions within
+the range of the data are not affected. If the purpose of the predictor is only to control for a source of variation, its VIF
+can be ignored. If, on the other hand, the effect of each predictor is of interest, collinearity means that the data do not
+allow us to separate them with precision. More data, or a design in which the two predictors vary independently, are the only real
+solution. When two predictors measure the same property, however, it is reasonable to keep only one of them. Finally, a high
+VIF for an interaction can indicate that some combinations of its variables have few observations.
+
+If a VIF is 10 or more, a note is displayed below the table of the fixed effects in the :ref:`summary <stat-model-summary>`
+of the model. In a GAM, only the parametric terms are compared: their overlap with the smooth terms is not measured. In a
+Bayesian model, the VIFs are calculated from the posterior distribution of the coefficients, and informative priors lower
+them. The plot is not available if the model has fewer than two terms, or if it has no intercept (unless a factor takes its
+place). In a script, the values are returned by :func:`vif`.
 
 Plots for Bayesian models
 ~~~~~~~~~~~~~~~~~~~~~~~~~

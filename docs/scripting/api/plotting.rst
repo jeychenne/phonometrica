@@ -199,6 +199,8 @@ Creates a plot of a model. ``data`` must be the data to which the model was fitt
      - The same for the :ref:`scaled residuals <stat-scaled-residuals>`. The options are ``nsim``, ``seed`` and ``random_effects``, as for :func:`dharma`.
    * - ``"acf"``
      - Autocorrelation of the residuals of a GAM
+   * - ``"collinearity"``
+     - :ref:`Variance inflation factors <stat-collinearity>` of the terms
    * - ``"ppc"``
      - Bayesian models: :ref:`posterior predictive check <stat-posterior-predictive-check>`
    * - ``"posterior"``

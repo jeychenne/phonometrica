@@ -31,6 +31,7 @@
 #include <phon/analysis/model.hpp>
 #include <phon/analysis/model_comparison.hpp>
 #include <phon/analysis/emmeans.hpp>
+#include <phon/analysis/collinearity.hpp>
 
 namespace phonometrica {
 
@@ -77,6 +78,9 @@ struct PostHocSpec
 
 std::vector<ReportBlockPtr> buildPostHocReport(const stats::Model &m, const QString &label, const PostHocSpec &spec,
                                                const std::vector<PostHocGroup> &groups);
+
+// The variance inflation factors of the terms of a model and their interpretation, under the plot of the Diagnostics tab.
+std::vector<ReportBlockPtr> buildCollinearityReport(const stats::Model &m, const stats::CollinearityResult &result);
 
 } // namespace phonometrica
 

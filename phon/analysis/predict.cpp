@@ -1841,6 +1841,14 @@ std::vector<std::vector<intptr_t>> DesignLayout::term_variables() const
 }
 
 
+std::vector<std::pair<intptr_t, intptr_t>> DesignLayout::term_columns() const
+{
+	std::vector<std::pair<intptr_t, intptr_t>> out;
+	for (auto &t : m_terms) out.emplace_back(t.col_start, t.ncol);
+	return out;
+}
+
+
 bool DesignLayout::has_contrasts(intptr_t v) const
 {
 	if (m_info[(size_t) v]->numeric) return false;

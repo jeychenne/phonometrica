@@ -54,6 +54,7 @@
 
 #include <phon/analysis/model.hpp>
 #include <phon/analysis/family.hpp>
+#include <phon/utils/matrix.hpp>
 
 namespace phonometrica::stats {
 
@@ -272,6 +273,26 @@ EMMResult emtrends(const Model &model, const String &factor, const String &var,
 //! R's emtrends(model, pairwise ~ factor | by_factor, var = "var").
 ByEMMResult emtrends_by(const Model &model, const String &factor, const String &var, const String &by_factor,
                         const String &adjustment = "holm", double conf_level = 0.95);
+
+
+//! The contrasts of the terms of the parametric part of a model, on which
+//! joint_tests() and collinearity() (collinearity.hpp) rest: for each subset of
+//! the variables of a term (main effects first, then by order of
+//! interaction), an orthonormal basis of the contrasts between its marginal
+//! means, with the other factors averaged over their levels and the other
+//! covariates at their means; a covariate of the term is taken one unit
+//! below and above its mean. They depend neither on the coding of the factors
+//! nor on the origin of the covariates. The subsets that the model does not
+//! contain are left out. In a model that is not hierarchical (y ~ x + x:f), the
+//! contrasts of a variable that has no term of its own can be combinations of
+//! those of the interaction. Throws if a mean was not saved.
+struct TermContrasts
+{
+	String name;                  // "vowel", "vowel:context"...
+	std::vector<intptr_t> vars;   // the variables (DesignLayout::info), in increasing order
+	Eigen::MatrixXd L;            // one row per contrast, one column per coefficient, smooth terms included
+};
+std::vector<TermContrasts> term_contrasts(const Model &model);
 
 
 //! Joint tests of the terms of the fixed part of a frequentist fit: for each

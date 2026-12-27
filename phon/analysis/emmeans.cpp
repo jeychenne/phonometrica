@@ -1086,18 +1086,8 @@ static double combined_df(const std::vector<double> &nu)
 }
 
 
-JointTestsResult joint_tests(const Model &model)
+std::vector<TermContrasts> term_contrasts(const Model &model)
 {
-	if (model.is_bayesian()) {
-		throw error("Joint tests of terms are computed for frequentist fits only. For a Bayesian fit, compare the "
-		            "model with the model that leaves the term out");
-	}
-	if (!model.has_vcov()) {
-		throw error("The model has no variance-covariance matrix (required for joint tests)");
-	}
-	if (!model.has_variable_info()) {
-		throw error("The model has no predictor in its parametric part: there is no term to test");
-	}
 	ReferenceGrid grid(model);
 	grid.require_covariates(-1);
 	auto &layout = grid.layout;
@@ -1124,12 +1114,7 @@ JointTestsResult joint_tests(const Model &model)
 		return (a.size() != b.size()) ? a.size() < b.size() : a < b;
 	});
 
-	Eigen::Map<const ColVector<double>> beta(model.beta.data(), P);
-	Eigen::Map<const Matrix<double>> V_full(model.vcov.data(), model.vcov.nrow(), model.vcov.ncol());
-	auto V = V_full.topLeftCorner(P, P);
-
-	JointTestsResult result;
-	result.chi_square = true;
+	std::vector<TermContrasts> out;
 	std::vector<double> row((size_t) P, 0.0);
 	for (auto &sub : subsets)
 	{
@@ -1233,6 +1218,43 @@ JointTestsResult joint_tests(const Model &model)
 		}
 		if (empty) continue;   // the model does not contain the term
 
+		String name;
+		for (size_t i = 0; i < k; i++)
+		{
+			if (i > 0) name.append(":");
+			name.append(layout.info(sub[i]).name);
+		}
+		out.push_back({ std::move(name), sub, std::move(L) });
+	}
+	return out;
+}
+
+
+JointTestsResult joint_tests(const Model &model)
+{
+	if (model.is_bayesian()) {
+		throw error("Joint tests of terms are computed for frequentist fits only. For a Bayesian fit, compare the "
+		            "model with the model that leaves the term out");
+	}
+	if (!model.has_vcov()) {
+		throw error("The model has no variance-covariance matrix (required for joint tests)");
+	}
+	if (!model.has_variable_info()) {
+		throw error("The model has no predictor in its parametric part: there is no term to test");
+	}
+	const std::vector<TermContrasts> contrasts = term_contrasts(model);
+	const intptr_t P = model.has_smooth_terms() ? model.beta.size() : model.nfixed;
+
+	Eigen::Map<const ColVector<double>> beta(model.beta.data(), P);
+	Eigen::Map<const Matrix<double>> V_full(model.vcov.data(), model.vcov.nrow(), model.vcov.ncol());
+	auto V = V_full.topLeftCorner(P, P);
+
+	JointTestsResult result;
+	result.chi_square = true;
+	for (auto &term : contrasts)
+	{
+		const Eigen::MatrixXd &L = term.L;
+
 		// The independent contrasts: the eigenvectors of L V Lᵀ whose
 		// eigenvalue is not zero (contestMD of lmerTest).
 		Eigen::MatrixXd C = L * V * L.transpose();
@@ -1268,14 +1290,8 @@ JointTestsResult joint_tests(const Model &model)
 		}
 		if (!std::isinf(df2)) result.chi_square = false;
 
-		String name;
-		for (size_t i = 0; i < k; i++)
-		{
-			if (i > 0) name.append(":");
-			name.append(layout.info(sub[i]).name);
-		}
-		result.term.append(name);
-		result.order.append((intptr_t) k);
+		result.term.append(term.name);
+		result.order.append((intptr_t) term.vars.size());
 		result.df1.append(q);
 		result.df2.append(df2);
 		result.stat.append(F);

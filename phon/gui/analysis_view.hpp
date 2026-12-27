@@ -265,6 +265,7 @@ private:
 	void plotResidualACF(const stats::Model &m);  // GAMs: ACF of (normalized) residuals
 	void plotScaledResidualsVsFitted(const stats::Model &m);
 	void plotScaledResidualQQ(const stats::Model &m);
+	void plotCollinearity(const stats::Model &m);
 	void plotPosteriorDensities(const stats::Model &m);
 	void plotPosteriorPredictiveCheck(const stats::Model &m);
 	// The scaled residuals of the current model, computed now if they are not known (Add to data, the Explore tab,
@@ -471,6 +472,7 @@ private:
 
 	// Diagnostics tab
 	QComboBox *m_plot_type_combo = nullptr;
+	ReportView *m_collinearity_report = nullptr;   // under the plot of the variance inflation factors
 	QLabel *m_posterior_predictors_label = nullptr;
 	CheckableComboBox *m_posterior_predictors_combo = nullptr;
 	// Tracks the predictor list (non-intercept coef names) last shown in the

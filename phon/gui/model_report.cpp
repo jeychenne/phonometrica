@@ -758,6 +758,23 @@ std::vector<ReportBlockPtr> buildModelReport(const stats::Model &m, const QStrin
 
 		std::vector<ReportBlockPtr> children;
 		children.push_back(std::move(table));
+		// High variance inflation factors, which an interaction alone does not cause (see collinearity.hpp).
+		if (m.has_vcov() && m.has_variable_info())
+		{
+			try
+			{
+				const auto vif = stats::collinearity(m);
+				QStringList high;
+				for (intptr_t i = 0; i < vif.term.size(); i++)
+					if (vif.vif[i] >= stats::vif_high)
+						high << qs(vif.term[i]).replace(QLatin1Char(':'), QStringLiteral(" × "));
+				if (!high.isEmpty())
+					children.push_back(std::make_unique<BannerBlock>(ReportTone::Neutral, tr("Collinearity"),
+					    tr("High variance inflation factor (10 or more): %1. See the Collinearity plot in the Diagnostics tab.")
+					        .arg(high.join(QStringLiteral(", ")))));
+			}
+			catch (std::exception &) { }   // not defined for this model (a single term, no intercept...)
+		}
 		blocks.push_back(std::make_unique<CardBlock>(tr("Fixed effects"), cap, std::move(children)));
 	}
 
@@ -1869,6 +1886,90 @@ std::vector<ReportBlockPtr> buildPostHocReport(const stats::Model &m, const QStr
 			blocks.push_back(std::make_unique<BannerBlock>(ReportTone::Neutral, tr("Contrasts without a test"), zero_note));
 	}
 
+	return blocks;
+}
+
+
+// ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+//  Collinearity
+// ═════════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+
+std::vector<ReportBlockPtr> buildCollinearityReport(const stats::Model &m, const stats::CollinearityResult &result)
+{
+	using Col = TableBlock::Column;
+	using K = TableBlock::Kind;
+	const Qt::Alignment right = Qt::AlignRight;
+	const bool bayes = m.is_bayesian();
+
+	bool source = false;
+	for (intptr_t i = 0; i < result.source.size(); i++) source = source || !result.source[i].empty();
+
+	std::vector<Col> cols;
+	cols.push_back({tr("Term"), 3.0, K::Text});
+	cols.push_back({QStringLiteral("df"), 0.8, K::Number, right, tr("Number of independent contrasts of the term")});
+	cols.push_back({QStringLiteral("VIF"), 1.2, K::Chip, right,
+	                tr("Variance inflation factor, at the means of the numeric predictors and on average over the levels of the "
+	                   "factors. For a term with several contrasts: GVIF^(1/df).")});
+	cols.push_back({bayes ? tr("SD factor") : tr("SE factor"), 1.2, K::Number, right,
+	                bayes ? tr("Square root of the VIF: how many times larger the posterior standard deviation is than if the term were "
+	                           "unrelated to the others")
+	                      : tr("Square root of the VIF: how many times larger the standard error is than if the term were unrelated "
+	                           "to the others")});
+	if (result.interaction)
+		cols.push_back({tr("As coded"), 1.2, K::Number, right,
+		                tr("VIF of the coefficients as they appear in the table of the fixed effects. In a model with an interaction, it "
+		                   "depends on the coding of the factors and on the origin of the numeric predictors.")});
+	if (source)
+		cols.push_back({tr("Main source"), 2.0, K::Text, Qt::AlignLeft, tr("The term whose removal would lower the VIF most")});
+
+	auto name = [](const String &term) { return qs(term).replace(QLatin1Char(':'), QStringLiteral(" × ")); };
+	auto vif = [](double v) { return std::isnan(v) ? QStringLiteral("–") : num(v, v < 9.995 ? 2 : 1); };
+	std::vector<TableBlock::Row> rows;
+	for (intptr_t i = 0; i < result.term.size(); i++)
+	{
+		const double v = result.vif[i];
+		TableBlock::Row row;
+		TableBlock::Cell term, df, value, factor;
+		term.text = name(result.term[i]);
+		row.push_back(term);
+		df.text = integer((intptr_t) result.df[i]);
+		row.push_back(df);
+		value.text = vif(v);
+		value.tone = v >= stats::vif_moderate ? ReportTone::Warning : ReportTone::Neutral;
+		value.tip = result.df[i] > 1 ? tr("GVIF = %1").arg(QString::number(result.gvif[i], 'g', 6)) : QString::number(v, 'g', 6);
+		row.push_back(value);
+		factor.text = num(result.se_factor[i], 2);
+		row.push_back(factor);
+		if (result.interaction)
+		{
+			TableBlock::Cell coded;
+			coded.text = vif(result.vif_coded[i]);
+			coded.tone = ReportTone::Dim;
+			row.push_back(coded);
+		}
+		if (source)
+		{
+			TableBlock::Cell cell;
+			cell.text = name(result.source[i]);
+			row.push_back(cell);
+		}
+		rows.push_back(std::move(row));
+	}
+
+	QStringList text;
+	for (auto &note : stats::collinearity_notes(m, result, String(" × "))) text << qs(note);
+	const double worst = result.max_vif();
+	const bool high = worst >= stats::vif_moderate;
+	const QString verdict = !high ? text.takeFirst()
+	    : worst >= stats::vif_high ? tr("Some terms have a high VIF (10 or more)") : tr("Some terms have a moderate VIF (between 5 and 10)");
+
+	std::vector<ReportBlockPtr> blocks;
+	std::vector<ReportBlockPtr> children;
+	children.push_back(std::make_unique<TableBlock>(std::move(cols), std::move(rows)));
+	blocks.push_back(std::make_unique<CardBlock>(tr("Variance inflation factors"),
+	                                             tr("5 and 10 are conventional limits, not tests"), std::move(children)));
+	blocks.push_back(std::make_unique<BannerBlock>(high ? ReportTone::Warning : ReportTone::Good, verdict,
+	                                               text.join(QStringLiteral("\n\n"))));
 	return blocks;
 }
 

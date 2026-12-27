@@ -181,6 +181,8 @@ the factor is involved in an interaction. In ``F1 ~ Vowel * Sex``, the coefficie
 It must be noted that the meaning of the coefficients of *Vowel* depends on the coding of the *other* factor. In order to
 interpret all the coefficients as main effects, use sum contrasts for every factor of the interaction. A numeric predictor that
 interacts with a factor should also be centered, since the coefficients of the factor are its effects when this predictor is zero.
+The coding of an interaction also affects the usual variance inflation factors, but not those of Phonometrica
+(see :ref:`stat-collinearity`).
 
 With either coding, the :ref:`tests of the terms <stat-tests-of-the-terms>` in the summary of the model assess each factor
 as a whole, on average over the other factors.

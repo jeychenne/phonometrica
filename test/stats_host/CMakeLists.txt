@@ -32,6 +32,7 @@ add_executable(phon_stats
     ${CMAKE_SOURCE_DIR}/phon/analysis/export_stan.cpp
     ${CMAKE_SOURCE_DIR}/phon/analysis/predict.cpp
     ${CMAKE_SOURCE_DIR}/phon/analysis/emmeans.cpp
+    ${CMAKE_SOURCE_DIR}/phon/analysis/collinearity.cpp
     ${CMAKE_SOURCE_DIR}/phon/analysis/posthoc_text.cpp
     ${CMAKE_SOURCE_DIR}/phon/analysis/scaled_residuals.cpp
     ${CMAKE_SOURCE_DIR}/phon/analysis/posterior_predictive.cpp

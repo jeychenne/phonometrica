@@ -354,6 +354,42 @@ The result is a ``Table`` with the following keys:
 
 The function raises an error for a Bayesian model. The computations are described in :ref:`technical-joint-tests`.
 
+------------
+
+.. function:: vif(model [, options as Table])
+
+Calculates the :ref:`variance inflation factor <stat-collinearity>` of each term of the fixed part of a model, which measures the
+collinearity of the predictors. The only option is ``print`` (``true`` to display the table and its interpretation).
+
+The result is a ``Table`` with the following keys:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 18 82
+
+   * - Key
+     - Content
+   * - ``terms``
+     - ``Dataset`` with one row per term, and the columns ``Term``, ``df``, ``GVIF``, ``VIF``, ``SE factor``, ``VIF as coded`` and
+       ``Source``. ``VIF`` is the generalized VIF raised to the power 1/``df``, and ``SE factor`` its square root. An interaction inflates
+       ``VIF as coded``, but not ``VIF``. ``Source`` is the term that contributes most to a ``VIF`` of 5 or more.
+   * - ``notes``
+     - ``List`` of sentences that interpret the results
+   * - ``warning``
+     - Warning of the model if it affects the standard errors, or an empty text
+
+.. code:: phon
+
+   var m = fit("F1 ~ Vowel * Duration + Rate + (1 | Speaker)", data)
+   var terms = vif(m, print = true)["terms"]
+   for i = 1 to terms.nrow do
+       if get_cell(terms, i, "VIF") >= 10 then
+           print(get_cell(terms, i, "Term"), "overlaps with", get_cell(terms, i, "Source"))
+       end
+   end
+
+The function raises an error if the model has fewer than two terms. The computations are described in :ref:`technical-collinearity`.
+
 
 Prediction
 ----------

@@ -94,6 +94,7 @@ const ModelKind model_kinds[] = {
 	{ "scaled_residuals", ModelPlotSpec::Kind::ScaledResiduals },
 	{ "scaled_qq",        ModelPlotSpec::Kind::ScaledQQ },
 	{ "acf",              ModelPlotSpec::Kind::ACF },
+	{ "collinearity",     ModelPlotSpec::Kind::Collinearity },
 	{ "ppc",              ModelPlotSpec::Kind::PPC },
 	{ "posterior",        ModelPlotSpec::Kind::Posterior },
 };

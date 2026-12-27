@@ -1420,6 +1420,7 @@ void AnalysisView::setupUi()
 	m_plot_type_combo->addItem(tr("Normal Q-Q"));
 	m_plot_type_combo->addItem(tr("Scaled Residuals vs Predicted"));
 	m_plot_type_combo->addItem(tr("Scaled Residuals Q-Q"));
+	m_plot_type_combo->addItem(tr("Collinearity"));
 	// "Posterior Predictive Check" and "Posterior Densities" are appended
 	// dynamically in updateDiagnosticPlot() when a Bayesian model is selected,
 	// so the entries only appear when they can do something useful.
@@ -1532,6 +1533,12 @@ void AnalysisView::setupUi()
 	m_test_results_group->setVisible(false);
 	diag_layout->addWidget(m_test_results_group);
 
+	// Under the plot of the variance inflation factors: their table and interpretation.
+	m_collinearity_report = new ReportView;
+	m_collinearity_report->setObjectName(QStringLiteral("collinearityReport"));
+	m_collinearity_report->setVisible(false);
+	diag_layout->addWidget(m_collinearity_report, 1);
+
 	// Wire the diagnostics DetachablePlot. The plot lives at index 1
 	// of diag_layout (index 0 is diag_top, index 2 is the test-results
 	// group); on reattach we re-insert at that same index.
@@ -1546,7 +1553,7 @@ void AnalysisView::setupUi()
 
 	m_diag_tab = diag_widget;
 	m_right_tabs->addTab(diag_widget, tr("Diagnostics"));
-	m_right_tabs->setTabToolTip(m_right_tabs->count() - 1, tr("Residual plots to check model assumptions"));
+	m_right_tabs->setTabToolTip(m_right_tabs->count() - 1, tr("Residual plots to check model assumptions, and collinearity of the predictors"));
 
 	// ── Effects tab ──────────────────────────────────────────────
 	// A toolbar (display toggles, Save as ▾, Detach), the choices as a strip that reads like a sentence, the plot.
@@ -4778,6 +4785,7 @@ void AnalysisView::updateDiagnosticPlot()
 	{
 		m_plot->clear();
 		clearTestResults();
+		m_collinearity_report->setVisible(false);
 		m_posterior_predictors_label->setVisible(false);
 		m_posterior_predictors_combo->setVisible(false);
 		updateDetachActionsEnabled();
@@ -4853,6 +4861,7 @@ void AnalysisView::updateDiagnosticPlot()
 	// posterior densities a note when they are approximate.
 	if (!is_scaled && !is_ppc)
 		clearTestResults();
+	m_collinearity_report->setVisible(false);
 
 	if (plot_text == tr("Residuals vs Fitted"))
 		plotResidualsVsFitted(m);
@@ -4864,6 +4873,8 @@ void AnalysisView::updateDiagnosticPlot()
 		plotScaledResidualQQ(m);
 	else if (plot_text == tr("Residual ACF"))
 		plotResidualACF(m);
+	else if (plot_text == tr("Collinearity"))
+		plotCollinearity(m);
 	else if (is_ppc)
 		plotPosteriorPredictiveCheck(m);
 	else if (is_post_dens)
@@ -4963,6 +4974,40 @@ void AnalysisView::plotResidualACF(const stats::Model &m)
 	if (acf.series > 1) title += tr(", within %1 series").arg(acf.series);
 	m_plot->setLinePlotData({ stems, upper, lower }, tr("Lag"), tr("ACF"), title);
 	m_plot->clearFixedYTicks();
+}
+
+// The variance inflation factors of the terms (stats::collinearity), one bar per term, with their table under the plot.
+void AnalysisView::plotCollinearity(const stats::Model &m)
+{
+	try
+	{
+		const auto result = stats::collinearity(m);
+		std::vector<QString> labels;
+		std::vector<double> values;
+		m_diag_table.headers << tr("Term") << tr("df") << tr("VIF") << tr("SE factor") << tr("VIF as coded");
+		m_diag_table.key_count = 1;
+		for (intptr_t i = 0; i < result.term.size(); i++)
+		{
+			const QString term = QString::fromUtf8(result.term[i].data(), (int) result.term[i].size());
+			labels.push_back(QString(term).replace(QLatin1Char(':'), QStringLiteral(" × ")));
+			values.push_back(result.vif[i]);
+			auto number = [](double v) { return QString::number(v, 'g', 10); };
+			m_diag_table.rows.push_back({ term, number(result.df[i]), number(result.vif[i]), number(result.se_factor[i]),
+			                              std::isnan(result.vif_coded[i]) ? QString() : number(result.vif_coded[i]) });
+		}
+		m_plot->setBarValueData(std::move(labels), {}, { std::move(values) }, {}, {}, tr("Term"),
+		                        tr("Variance inflation factor (VIF)"), tr("Collinearity"));
+		m_plot->setBarReferenceLines({ stats::vif_moderate, stats::vif_high });
+		m_plot->clearFixedYTicks();
+		m_collinearity_report->setBlocks(buildCollinearityReport(m, result));
+		m_collinearity_report->setVisible(true);
+	}
+	catch (std::exception &e)
+	{
+		m_diag_table = ExploreSummary();
+		m_plot->clear();
+		showDiagnosticNote(QString::fromUtf8(e.what()));
+	}
 }
 
 void AnalysisView::plotQQ(const stats::Model &m)
@@ -6683,6 +6728,7 @@ QString AnalysisView::diagnosticPlotName(ModelPlotSpec::Kind kind) const
 	case ModelPlotSpec::Kind::ScaledResiduals: return tr("Scaled Residuals vs Predicted");
 	case ModelPlotSpec::Kind::ScaledQQ:        return tr("Scaled Residuals Q-Q");
 	case ModelPlotSpec::Kind::ACF:             return tr("Residual ACF");
+	case ModelPlotSpec::Kind::Collinearity:    return tr("Collinearity");
 	case ModelPlotSpec::Kind::PPC:             return tr("Posterior Predictive Check");
 	case ModelPlotSpec::Kind::Posterior:       return tr("Posterior Densities");
 	case ModelPlotSpec::Kind::Effects:         break;
@@ -6720,8 +6766,8 @@ ModelPlotSpec AnalysisView::diagnosticsSpec() const
 	ModelPlotSpec spec;
 	const QString name = m_plot_type_combo->currentText();
 	for (auto kind : { ModelPlotSpec::Kind::Residuals, ModelPlotSpec::Kind::QQ, ModelPlotSpec::Kind::ScaledResiduals,
-	                   ModelPlotSpec::Kind::ScaledQQ, ModelPlotSpec::Kind::ACF, ModelPlotSpec::Kind::PPC,
-	                   ModelPlotSpec::Kind::Posterior })
+	                   ModelPlotSpec::Kind::ScaledQQ, ModelPlotSpec::Kind::ACF, ModelPlotSpec::Kind::Collinearity,
+	                   ModelPlotSpec::Kind::PPC, ModelPlotSpec::Kind::Posterior })
 	{
 		if (diagnosticPlotName(kind) == name) spec.kind = kind;
 	}

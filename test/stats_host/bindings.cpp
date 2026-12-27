@@ -44,6 +44,7 @@
 #include <phon/analysis/model.hpp>
 #include <phon/analysis/predict.hpp>
 #include <phon/analysis/emmeans.hpp>
+#include <phon/analysis/collinearity.hpp>
 #include <phon/analysis/posthoc_text.hpp>
 #include <phon/analysis/mixed_model.hpp>
 #include <phon/analysis/model_comparison.hpp>
@@ -1283,6 +1284,34 @@ void register_emmeans(Runtime &rt)
 	});
 	rt.add_function("joint_tests_text", [](Isolate &iso, const stats::Model &model) -> String {
 		try { return stats::format_joint_tests_text(model, stats::joint_tests(model)); }
+		catch (std::exception &e) { raise_from(iso, e); }
+	});
+
+	// vif(model) -> Dataset: the variance inflation factors of the terms
+	// (stats::collinearity), one row per term: "Term", "df", "GVIF", "VIF",
+	// "SE factor", "VIF as coded" (nan for a term that is not in the formula)
+	// and "Source".
+	// vif_text(model) -> String: the text that the application's vif() prints.
+	rt.add_function("vif", [](Isolate &iso, const stats::Model &model) -> Handle<Dataset> {
+		try
+		{
+			auto r = stats::collinearity(model);
+			auto ds = Handle<Dataset>::make();
+			intptr_t k = r.term.size();
+			ds->set_row_count(k);
+			ds->add_text_column(String("Term"), r.term);
+			ds->add_numeric_column(String("df"), r.df.data(), k);
+			ds->add_numeric_column(String("GVIF"), r.gvif.data(), k);
+			ds->add_numeric_column(String("VIF"), r.vif.data(), k);
+			ds->add_numeric_column(String("SE factor"), r.se_factor.data(), k);
+			ds->add_numeric_column(String("VIF as coded"), r.vif_coded.data(), k);
+			ds->add_text_column(String("Source"), r.source);
+			return ds;
+		}
+		catch (std::exception &e) { raise_from(iso, e); }
+	});
+	rt.add_function("vif_text", [](Isolate &iso, const stats::Model &model) -> String {
+		try { return stats::format_collinearity_text(model, stats::collinearity(model)); }
 		catch (std::exception &e) { raise_from(iso, e); }
 	});
 }

@@ -926,6 +926,14 @@ int main(int argc, char **argv)
 		modelTrip(q, AnalysisView::Page::Diagnostics, "scaled residuals Q-Q");
 		check(g_viewed.summary.rows.size() == 3, "scaled residuals Q-Q: three tests in the summary");
 
+		ModelPlotSpec vif;
+		vif.kind = ModelPlotSpec::Kind::Collinearity;
+		modelTrip(vif, AnalysisView::Page::Diagnostics, "collinearity");
+		check(g_viewed.summary.rows.size() >= 2, "collinearity: one row per term in the summary");
+		check(!view.findChild<QWidget *>(QStringLiteral("collinearityReport"))->isHidden(), "collinearity: the report is shown");
+		view.setModelPlotSpec(0, q);
+		check(view.findChild<QWidget *>(QStringLiteral("collinearityReport"))->isHidden(), "collinearity: the report is hidden with another plot");
+
 		ModelPlotSpec bad;
 		bad.term = "duration";
 		check(!view.setModelPlotSpec(0, bad).isEmpty(), "an unknown predictor is refused");

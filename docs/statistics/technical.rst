@@ -212,6 +212,38 @@ The results may differ from those of R for the following reasons:
 - ``anova()`` and ``car::Anova(type = 3)`` test a factor when the numeric predictors that interact with it are equal to zero, and
   not at their mean. Moreover, ``car::Anova`` only provides such tests if the factors have sum contrasts.
 
+.. _technical-collinearity:
+
+Variance inflation factors
+--------------------------
+
+The :ref:`variance inflation factors <stat-collinearity>` are the generalized factors (GVIF) of Fox & Monette (1992). They are
+calculated from the covariance matrix of the estimates, as in ``vif()`` in the R package ``car``, so that they take into account the
+weights of a generalized linear model and the random effects of a mixed model. They are not calculated from the coefficients,
+however, but from the contrasts :math:`\mathbf{L}` of all the terms, which are those of the :ref:`tests of the terms
+<technical-joint-tests>`. Let :math:`\mathbf{R}` be the correlation matrix that corresponds to
+:math:`\mathbf{L}\,\mathbf{V}\,\mathbf{L}^{\top}`, :math:`\mathbf{R}_{jj}` its block for the term :math:`j`, and
+:math:`\mathbf{R}_{-j}` the block of the other terms. The factor is
+
+.. math::
+
+   \mathrm{GVIF}_j = \frac{\det(\mathbf{R}_{jj}) \det(\mathbf{R}_{-j})}{\det(\mathbf{R})}.
+
+For a term with :math:`q` contrasts, the **VIF** that is displayed is :math:`\mathrm{GVIF}^{1/q}`, which can be compared with the VIF of
+a single coefficient, and the **SE factor** is its square root, :math:`\mathrm{GVIF}^{1/(2q)}`. The GVIF does not depend on the choice
+of the contrasts within a term. As a result, these values depend neither on the coding of the factors nor on the unit
+and the origin of the numeric predictors. They are equal to the values of ``car::vif()`` for the same model fitted with centered
+predictors and sum contrasts. The column **As coded** contains the values of ``car::vif()`` for the model as it was fitted.
+
+The option ``type = "predictor"`` of ``car::vif()`` also addresses the case of interactions, but in a different way: it groups a
+predictor with all the predictors with which it interacts. It is therefore equal to 1 in ``y ~ a * b``, even if *a* and *b* are
+strongly correlated.
+
+If the formula is not hierarchical, the terms that it implies are included when they are independent of the other ones. In
+``y ~ a + a:b``, where *a* and *b* are factors, *b* has a VIF. In ``y ~ x + x:b``, where *x* is numeric, it does not. For linear models,
+the main source of a high VIF is the term without which the GVIF would be lowest. In the other models, it is an
+approximation, since the weights and the variances of the random effects are kept.
+
 .. _technical-predictions:
 
 Predictions

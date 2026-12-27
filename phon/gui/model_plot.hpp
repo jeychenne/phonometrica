@@ -41,6 +41,7 @@ struct ModelPlotSpec
 		ScaledResiduals,    // Scaled Residuals vs Predicted
 		ScaledQQ,           // Scaled Residuals Q-Q
 		ACF,                // Residual ACF (frequentist GAMs)
+		Collinearity,       // Variance inflation factors of the terms
 		PPC,                // Posterior Predictive Check (Bayesian)
 		Posterior           // Posterior Densities (Bayesian)
 	};

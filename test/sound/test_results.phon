@@ -97,6 +97,17 @@ var d2 = dharma(mp, nsim = 200, seed = 7, print = true)
 assert(d2["dispersion_p"] == d["dispersion_p"], "T6: printing does not change the result")
 assert(contains(error_of(function() emmeans(m, "g", adjust = "holm", colour = 1) end), "unknown key"), "T6: unknown option")
 
+# T6b: vif returns the terms, their interpretation and the warning of the model.
+var vd = create_dataset(["y", "x", "z", "g"], [[1.2, 2.9, 3.1, 4.8, 5.1, 6.3, 6.8, 8.4, 9.3, 9.9, 11.2, 12.1], [101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112], [1.1, 1.9, 3.2, 3.8, 5.3, 5.9, 7.1, 8.2, 8.8, 10.1, 11.2, 11.8], ["a", "b", "a", "b", "a", "b", "a", "b", "a", "b", "a", "b"]])
+var v1 = vif(fit("y ~ x * g", vd))
+assert(v1["terms"].nrow == 3 and get_column(v1["terms"], "VIF")[1] < 1.1, "T6b: an interaction does not inflate the VIF")
+assert(get_column(v1["terms"], "VIF as coded")[2] > 100, "T6b: VIF as coded")
+assert(len(v1["notes"]) == 2 and contains(v1["notes"][2], "No correction is needed"), "T6b: notes")
+var v2 = vif(fit("y ~ x + z + g", vd), print = true)
+assert(get_column(v2["terms"], "VIF")[1] > 10 and get_column(v2["terms"], "Source")[1] == "z", "T6b: source of a high VIF")
+assert(contains(error_of(function() vif(fit("y ~ x", vd)) end), "fewer than two terms"), "T6b: a single term")
+assert(contains(error_of(function() vif(fit("y ~ x + z", vd), colour = 1) end), "print"), "T6b: unknown option")
+
 # T7: descriptive statistics and simple tests, against R 4 (t.test, chisq.test with correct = FALSE, cor.test, median,
 # quantile type 7). Missing values (NaN) are left out.
 var xs = @[5.1, 4.9, 6.2, 5.8, 6.0, 5.5, 5.3, 6.4]

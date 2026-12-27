@@ -1195,7 +1195,7 @@ static std::vector<std::pair<const char*, std::vector<const char *>>> function_d
 		"plot(formula as String, data as DataTable, options as Table)\nReturns a plot of the data with options, usually given as named arguments: plot(\"f1 ~ vowel\", ds, group = \"gender\").",
 		"plot(formula as String, data as DataTable, kind as String, options as Table)\nReturns a plot of the data of the given kind, with options: plot(\"F1 ~ F2\", ds, \"formant\", group = \"vowel\", ellipses = true).",
 		"plot(model as Model, data as DataTable)\nReturns the effects plot of a model fitted on `data`.",
-		"plot(model as Model, data as DataTable, kind as String)\nReturns a plot of a model: kind is \"effects\", \"residuals\", \"qq\", \"scaled_residuals\", \"scaled_qq\", \"acf\", \"ppc\" or \"posterior\".",
+		"plot(model as Model, data as DataTable, kind as String)\nReturns a plot of a model: kind is \"effects\", \"residuals\", \"qq\", \"scaled_residuals\", \"scaled_qq\", \"acf\", \"collinearity\", \"ppc\" or \"posterior\".",
 		"plot(model as Model, data as DataTable, options as Table)\nReturns the effects plot of a model, with options: term, by, re_form, levels, intervals, legend, scale.",
 		"plot(model as Model, data as DataTable, kind as String, options as Table)\nReturns a plot of a model of the given kind, with options."
 	}},
@@ -1223,6 +1223,10 @@ static std::vector<std::pair<const char*, std::vector<const char *>>> function_d
 	{ "joint_tests",  {
 		"joint_tests(model as Model)\nReturns a Table with the joint test of each term of the fixed part (\"tests\", a Dataset: Term, df1, df2, F, p) and \"warning\".",
 		"joint_tests(model as Model, options as Table)\nAs above; option \"print\"."
+	}},
+	{ "vif",  {
+		"vif(model as Model)\nReturns a Table with the variance inflation factor of each term of the fixed part (\"terms\", a Dataset: Term, df, GVIF, VIF, SE factor, VIF as coded, Source), \"notes\" and \"warning\".",
+		"vif(model as Model, options as Table)\nAs above; option \"print\"."
 	}},
 	{ "export_r",  {
 		"export_r(model as Model, data as DataTable, folder as String [, options as Table])\nExports a model to R and returns the path of the folder. Options: comparison, reference_levels, analysis.",

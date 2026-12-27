@@ -1,0 +1,266 @@
+# =====================================================================
+# test_vif.phon — variance inflation factors of the terms of a model,
+# vif() (reference_vif.json, from gen_reference_vif.R; data
+# test/data/collinearity.csv).
+#
+#   * "VIF as coded" against vif() of car on the same model.
+#   * "GVIF" against vif() of car on the model fitted with centered
+#     covariates and sum contrasts: linear, binomial, Poisson and mixed
+#     models, with and without interactions.
+#   * The term responsible for a high value, against the linear models
+#     fitted without each of the other terms.
+#   * The values do not depend on the coding of the factors, on their
+#     reference levels, or on the units and the origin of the covariates.
+#   * Models that are not hierarchical, GAMs, Bayesian models, text, errors.
+# =====================================================================
+
+import stat_assert
+
+var REF = load_reference(resolve_sibling("reference_vif.json"))
+var data = load(resolve_data_path("collinearity.csv"))
+var SUM = {"contrasts": "sum"}
+
+# Other reference levels for the factors of a formula.
+function other_levels(formula as String)
+    var levels = {}
+    for pair in [["vowel", "u"], ["context", "labial"], ["sex", "m"]] do
+        if contains(formula, pair[1]) then
+            levels[pair[1]] = pair[2]
+        end
+    end
+    return {"reference_levels": levels}
+end
+
+function check_true(tag as String, ok as Boolean)
+    if ok then
+        record_pass()
+    else
+        record_fail(tag)
+    end
+end
+
+function check_text(tag as String, text as String, wanted as String)
+    check_true(tag & ": '" & text & "' does not contain '" & wanted & "'", contains(text, wanted))
+end
+
+function row_of(v as Object, term as String)
+    var terms = get_column(v, "Term")
+    for k = 1 to len(terms) do
+        if terms[k] == term then
+            return k
+        end
+    end
+    return 0
+end
+
+# A table of car: `column` is "GVIF", or "VIF as coded" (GVIF^(1/df) in both cases).
+function check_car(tag as String, v as Object, r as Object, column as String, rtol as Number)
+    var terms = coerce_to_list(r["term"])
+    check_int(tag & ": number of terms", len(get_column(v, "Term")), len(terms))
+    for k = 1 to len(terms) do
+        var i = row_of(v, terms[k])
+        var t = tag & ", " & terms[k]
+        if i == 0 then
+            record_fail(t & ": no such term")
+        else
+            var df = coerce_to_list(r["df"])[k]
+            var gvif = coerce_to_list(r["gvif"])[k]
+            check_int(t & ": df", get_column(v, "df")[i], df)
+            if column == "GVIF" then
+                check(t & ": GVIF", get_column(v, "GVIF")[i], gvif, rtol, 0.0)
+                check(t & ": VIF", get_column(v, "VIF")[i], gvif ^ (1 / df), rtol, 0.0)
+                check(t & ": SE factor", get_column(v, "SE factor")[i], gvif ^ (1 / (2 * df)), rtol, 0.0)
+            else
+                check(t & ": as coded", get_column(v, "VIF as coded")[i], gvif ^ (1 / df), rtol, 0.0)
+            end
+        end
+    end
+end
+
+# The source of a term. The statistics host returns a column without any text
+# as zeros.
+function source_of(v as Object, k as Number)
+    var s = "{get_column(v, "Source")[k]}"
+    if s == "0" then
+        return ""
+    end
+    return s
+end
+
+function check_same_values(tag as String, a as Object, b as Object, rtol as Number)
+    var terms = get_column(a, "Term")
+    check_int(tag & ": number of terms", len(get_column(b, "Term")), len(terms))
+    for k = 1 to len(terms) do
+        check(tag & ", " & terms[k], get_column(b, "GVIF")[k], get_column(a, "GVIF")[k], rtol, 0.0)
+    end
+end
+
+function check_same(tag as String, a as Object, b as Object, rtol as Number)
+    check_same_values(tag, a, b, rtol)
+    var terms = get_column(a, "Term")
+    for k = 1 to len(terms) do
+        check_true(tag & ", " & terms[k] & ": source", source_of(b, k) == source_of(a, k))
+    end
+end
+
+
+# ── Against car ───────────────────────────────────────────────────────
+start_section("VIF: AGAINST CAR")
+
+var names = ["lm_additive", "lm_unrelated", "lm_related", "lm_factors", "lm_slopes", "lm_three", "binomial", "poisson",
+             "lmer", "lmer_slopes"]
+for name in names do
+    try
+        var r = REF[name]
+        # Fits that iterate stop at slightly different points in R.
+        var rtol = 1e-8
+        if starts_with(name, "lmer") then
+            rtol = 1e-5
+        elsif name == "binomial" or name == "poisson" then
+            rtol = 1e-6
+        end
+        var m = fit(r["formula"], data, r["family"])
+        check(name & " loglik", m.loglik, r["loglik"], 1e-7, 0.0)
+        var v = vif(m)
+        check_car(name, v, r["centered"], "GVIF", rtol)
+        check_car(name, v, r["coded"], "VIF as coded", rtol)
+        check_same(name & ", sum contrasts", v, vif(fit(r["formula"], data, r["family"], SUM)), rtol)
+        check_same(name & ", other reference levels", v, vif(fit(r["formula"], data, r["family"], other_levels(r["formula"]))), rtol)
+        if starts_with(name, "lm_") then
+            var source = coerce_to_list(r["source"])
+            for k = 1 to len(source) do
+                check_true(name & ", source of " & get_column(v, "Term")[k] & ": '" & source_of(v, k) & "'",
+                           source_of(v, k) == source[k])
+            end
+        end
+    catch e
+        record_fail(name & ": " & e.message)
+    end
+end
+
+
+# Another unit and another origin: the same values, unlike those as coded.
+try
+    var d = load(resolve_data_path("collinearity.csv"))
+    add_column(d, get_column(d, "dur") * 0.001 + 7, "dur_units")
+    var a = vif(fit("y ~ vowel * dur + rate", d))
+    var b = vif(fit("y ~ vowel * dur_units + rate", d))
+    check_same_values("units", a, b, 1e-6)
+    check_true("units: values as coded", get_column(b, "VIF as coded")[1] > 100 * get_column(a, "VIF as coded")[1])
+catch e
+    record_fail("units: " & e.message)
+end
+
+
+# ── Other models ──────────────────────────────────────────────────────
+start_section("VIF: OTHER MODELS")
+
+try
+    var r = REF["not_hierarchical"]
+    check_car("not hierarchical", vif(fit(r["formula"], data)), r, "GVIF", 1e-8)
+catch e
+    record_fail("not hierarchical: " & e.message)
+end
+
+# The same cell means as vowel * context: the same terms. vowel is not in
+# the formula and has no value as coded.
+try
+    var a = vif(fit("y ~ vowel * context", data))
+    var b = vif(fit("y ~ context + context:vowel", data))
+    check_int("implied term: number of terms", len(get_column(b, "Term")), 3)
+    for pair in [["vowel", "vowel"], ["context", "context"], ["vowel:context", "context:vowel"]] do
+        check("implied term, " & pair[2], get_column(b, "GVIF")[row_of(b, pair[2])], get_column(a, "GVIF")[row_of(a, pair[1])],
+              1e-8, 0.0)
+    end
+    check_true("implied term: as coded", "{get_column(b, "VIF as coded")[row_of(b, "vowel")]}" == "nan")
+catch e
+    record_fail("implied term: " & e.message)
+end
+
+# Without an intercept, a factor takes its place.
+try
+    var a = vif(fit("y ~ vowel + dur + rate", data))
+    var b = vif(fit("y ~ 0 + vowel + dur + rate", data))
+    check_same("factor in place of the intercept", a, b, 1e-8)
+catch e
+    record_fail("factor in place of the intercept: " & e.message)
+end
+
+try
+    var r = REF["gam"]
+    var m = fit(r["formula"], data)
+    check_car("GAM", vif(m), r, "GVIF", 1e-3)
+    check_text("GAM", vif_text(m), "Only the parametric terms are compared")
+catch e
+    record_fail("GAM: " & e.message)
+end
+
+# A Bayesian model with the default priors, which are weak for these data:
+# close to the frequentist values.
+try
+    var a = vif(fit("y ~ dur * rate + vowel", data))
+    var m = fit("y ~ dur * rate + vowel", data, Prior())
+    var b = vif(m)
+    for k = 1 to len(get_column(a, "Term")) do
+        check("Bayesian, " & get_column(a, "Term")[k], get_column(b, "GVIF")[k], get_column(a, "GVIF")[k], 0.05, 0.0)
+    end
+    check_text("Bayesian", vif_text(m), "posterior standard deviation")
+    check_text("Bayesian", vif_text(m), "Informative priors lower them")
+catch e
+    record_fail("Bayesian: " & e.message)
+end
+
+
+# ── Text ──────────────────────────────────────────────────────────────
+start_section("VIF: TEXT")
+
+# mix depends mostly on dur, then on f0.
+var mixed = load(resolve_data_path("collinearity.csv"))
+add_column(mixed, get_column(mixed, "dur") + get_column(mixed, "f0") * 0.3, "mix")
+
+try
+    var t = vif_text(fit("y ~ dur + vowel", data))
+    check_text("low", t, "No sign of problematic collinearity")
+    check_true("low: no column as coded", not contains(t, "as.coded"))
+
+    t = vif_text(fit("y ~ dur * f0", data))
+    check_text("covariates", t, "No sign of problematic collinearity")
+    check_text("covariates", t, "The VIFs of dur, f0 and dur:f0 are high as coded (up to 76.1)")
+    check_text("covariates", t, "are equal to zero. No correction is needed. Centering the numeric predictors")
+    check_text("covariates", t, "neither the predictions nor the test of the interaction")
+
+    t = vif_text(fit("y ~ vowel * f0 + context * f0", data))
+    check_text("factor and covariate", t, "equal to zero or at their reference level")
+    check_text("factor and covariate", t, "neither the predictions nor the tests of the terms")
+
+    t = vif_text(fit("y ~ dur * rate", data))
+    check_true("related: not low", not contains(t, "No sign"))
+    check_text("related", t, "rate and dur overlap: their standard errors are about 3.3 times larger than if they were unrelated")
+    check_text("related", t, "The VIF of dur:rate is high as coded (8.73)")
+    check_text("related", t, "not in itself a reason to remove a predictor")
+
+    # A term that overlaps with several others: only the main one is named.
+    t = vif_text(fit("y ~ dur + rate + mix", mixed))
+    check_text("one direction", t, "The standard error of mix is about")
+    check_text("one direction", t, "mainly because of dur")
+catch e
+    record_fail("text: " & e.message)
+end
+
+
+# ── Errors ────────────────────────────────────────────────────────────
+start_section("VIF: ERRORS")
+
+function check_error(formula as String, wanted as String)
+    try
+        vif(fit(formula, data))
+        record_fail(formula & ": no error")
+    catch e
+        check_text(formula, e.message, wanted)
+    end
+end
+
+check_error("y ~ dur", "fewer than two terms")
+check_error("y ~ 1", "fewer than two terms")
+check_error("y ~ vowel + s(f0)", "fewer than two terms")
+check_error("y ~ 0 + dur + f0", "without an intercept")

@@ -46,6 +46,7 @@
 #include <phon/analysis/fitting.hpp>
 #include <phon/analysis/export_r.hpp>
 #include <phon/analysis/emmeans.hpp>
+#include <phon/analysis/collinearity.hpp>
 #include <phon/analysis/posthoc_text.hpp>
 #include <phon/analysis/predict.hpp>
 #include <phon/analysis/scaled_residuals.hpp>
@@ -3672,6 +3673,38 @@ void DataTable::initialize(Runtime &rt)
 			print = v.to<bool>();
 		}
 		return guarded(iso, [&] { return joint(model, print); });
+	});
+
+	// vif(model [, options]): the variance inflation factors of the terms of the parametric part (stats::collinearity).
+	// Returns a Table: "terms" (a Dataset, one row per term: Term, df, GVIF, VIF, SE factor, VIF as coded, Source),
+	// "notes" (their interpretation, a List of Strings) and "warning". Option: "print" (false).
+	auto vif = [&rt, key, string_list_of](const Model &model, bool print) -> Table {
+		Table out;
+		out.set(key("warning"), Variant::make(stats::posthoc_fit_warning(model)));
+		auto r = stats::collinearity(model);
+		auto ds = Dataset::create_empty(r.term.size());
+		auto numbers = [&ds](const char *name, const Array<double> &x) {
+			ds->add_numeric_column(String(name), std::vector<double>(x.begin(), x.end()));
+		};
+		ds->add_text_column(String("Term"), std::vector<String>(r.term.begin(), r.term.end()));
+		numbers("df", r.df);
+		numbers("GVIF", r.gvif);
+		numbers("VIF", r.vif);
+		numbers("SE factor", r.se_factor);
+		numbers("VIF as coded", r.vif_coded);
+		ds->add_text_column(String("Source"), std::vector<String>(r.source.begin(), r.source.end()));
+		ds->set_label(String("terms"), false);
+		out.set(key("terms"), Variant::make(ds));
+		out.set(key("notes"), Variant::make(string_list_of(stats::collinearity_notes(model, r))));
+		if (print) rt.printf("%s", stats::format_collinearity_text(model, r).data());
+		return out;
+	};
+	rt.add_function("vif", [vif](Isolate &iso, const Model &model) -> Table {
+		return guarded(iso, [&] { return vif(model, false); });
+	});
+	rt.add_function("vif", [vif, print_option](Isolate &iso, const Model &model, const Table &options) -> Table {
+		const bool print = print_option(iso, options, "vif");
+		return guarded(iso, [&] { return vif(model, print); });
 	});
 
 	// ── DHARMa-style diagnostics ────────────────────────────────

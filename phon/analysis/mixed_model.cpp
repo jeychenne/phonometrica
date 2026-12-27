@@ -2570,6 +2570,19 @@ static constexpr double GAUSS_DENSE_F_SPEEDUP = 5.0;
 // remainder of 11,180 effects); beyond, the optimiser takes finite differences.
 static constexpr double GAUSS_GRADIENT_BYTES = 0.5 * GAUSS_DENSE_REMAINDER_BYTES;
 
+// The sparse LDL' of GaussianSystem. analyzePattern() already sizes the columns
+// of the factor, but matrixL() can only be called after a factorisation (Eigen
+// asserts it): this gives the number of entries below the diagonal of column j
+// from the symbolic analysis alone.
+struct SparseLDLT : Eigen::SimplicialLDLT<Eigen::SparseMatrix<double>, Eigen::Lower>
+{
+	intptr_t column_count(intptr_t j) const
+	{
+		eigen_assert(m_analysisIsOk && "analyzePattern() must be called first");
+		return m_matrix.outerIndexPtr()[j + 1] - m_matrix.outerIndexPtr()[j];
+	}
+};
+
 // In-place lower Cholesky factor of a small SPD block (column-major q × q;
 // the lower part is read and overwritten). False if it is not PD.
 static bool small_cholesky(double *a, intptr_t q)
@@ -2761,7 +2774,7 @@ private:
 	Eigen::SparseMatrix<double> Hs;
 	std::vector<std::vector<intptr_t>> diag_at;   // per group: J_g × q² positions in Hs (−1 above the diagonal)
 	std::vector<std::vector<intptr_t>> cross_at;  // per cross set: the position of every value of B
-	std::unique_ptr<Eigen::SimplicialLDLT<Eigen::SparseMatrix<double>, Eigen::Lower>> sldlt;
+	std::unique_ptr<SparseLDLT> sldlt;
 	Eigen::VectorXd d_isqrt;
 
 	void setup_block();
@@ -2886,12 +2899,12 @@ GaussianSystem::GaussianSystem(const Eigen::Map<Matrix<double>> &Xm_, const Eige
 	{
 		const double bytes = 8.0 * double(JR) * double(JR);
 		setup_sparse();
-		const auto &Lm = sldlt->matrixL().nestedExpression();
 		double sparse_ops = 0.0;
-		bool have_counts = (Lm.outerSize() == J && Lm.outerIndexPtr()[J] > 0);
-		for (intptr_t j = 0; have_counts && j < J; j++)
+		bool have_counts = false;
+		for (intptr_t j = 0; j < J; j++)
 		{
-			const double c = double(Lm.outerIndexPtr()[j + 1] - Lm.outerIndexPtr()[j]);
+			const double c = double(sldlt->column_count(j));
+			have_counts |= (c > 0.0);
 			sparse_ops += c * c;
 		}
 		// The updates by F: per level of g*, rows² × q* (an upper bound when
@@ -3050,7 +3063,7 @@ void GaussianSystem::setup_sparse()
 				for (intptr_t r = 0; r < q2; r++) cross_at[s][k * q1 * q2 + r + c * q2] = at(b2 + r, b1 + c);
 		}
 	}
-	sldlt = std::make_unique<Eigen::SimplicialLDLT<Eigen::SparseMatrix<double>, Eigen::Lower>>();
+	sldlt = std::make_unique<SparseLDLT>();
 	sldlt->analyzePattern(Hs);
 	pos.resize(J);
 	const auto &P = sldlt->permutationP();

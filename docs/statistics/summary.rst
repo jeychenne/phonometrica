@@ -62,6 +62,9 @@ with Satterthwaite's degrees of freedom for the latter, and a Wald :math:`\chi^2
 table, and Bayesian models have no such table: in order to assess a term as a whole, :ref:`compare <stat-model-comparison>` the
 model with a model that does not contain it. In a script, the table is returned by :func:`joint_tests`.
 
+If a term overlaps strongly with other terms, a note below the fixed effects refers to the
+:ref:`collinearity plot <stat-collinearity>` in the **Diagnostics** tab.
+
 **Random effects.** The table contains the standard deviation of each random effect. In a model with random intercepts, it also
 shows how the variation that remains after accounting for the fixed effects is divided between the grouping factors and
 the residual. In a model of F1, for instance, a large share for the speakers means that their vowels are systematically higher

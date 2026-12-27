@@ -325,6 +325,7 @@ void PlotWidget::setGroupedScatterData(std::vector<QString> groups,
 	m_bar_err_lo.clear();
 	m_bar_err_hi.clear();
 	m_bar_caption.clear();
+	m_bar_reference_lines.clear();
 	m_bar_group_labels.clear();
 	m_show_regression = false;
 	m_show_density = false;
@@ -968,6 +969,7 @@ void PlotWidget::setBarChartData(std::vector<QString> labels, std::vector<int> c
 	m_bar_err_lo.clear();
 	m_bar_err_hi.clear();
 	m_bar_caption.clear();
+	m_bar_reference_lines.clear();
 	m_bar_group_labels.clear();
 	m_x_label = x_label;
 	m_y_label = y_label;
@@ -1002,6 +1004,7 @@ void PlotWidget::setBarChartData(std::vector<QString> labels,
 	m_bar_err_lo.clear();
 	m_bar_err_hi.clear();
 	m_bar_caption.clear();
+	m_bar_reference_lines.clear();
 
 	// Build a fallback m_bar_counts (sum across groups) so any code path
 	// that reads from m_bar_counts (e.g. legacy y-range computation when
@@ -1065,6 +1068,13 @@ void PlotWidget::setBarValueData(std::vector<QString> labels,
 	update();
 }
 
+void PlotWidget::setBarReferenceLines(std::vector<double> values)
+{
+	m_bar_reference_lines = std::move(values);
+	m_cache_valid = false;
+	update();
+}
+
 void PlotWidget::setHeatmapData(std::vector<QString> x_labels,
                                  std::vector<QString> y_labels,
                                  std::vector<std::vector<int>> counts,
@@ -1100,6 +1110,7 @@ void PlotWidget::setHeatmapData(std::vector<QString> x_labels,
 	m_bar_err_lo.clear();
 	m_bar_err_hi.clear();
 	m_bar_caption.clear();
+	m_bar_reference_lines.clear();
 	m_bar_group_labels.clear();
 	m_group_data.clear();
 	m_color_labels.clear();
@@ -1145,6 +1156,7 @@ void PlotWidget::setLinePlotData(std::vector<LineCurve> curves,
 	m_bar_err_lo.clear();
 	m_bar_err_hi.clear();
 	m_bar_caption.clear();
+	m_bar_reference_lines.clear();
 	m_bar_group_labels.clear();
 	m_group_data.clear();
 	m_color_labels.clear();
@@ -1181,6 +1193,7 @@ void PlotWidget::setPpcDiscreteData(std::vector<PpcBarPoint> points,
 	m_bar_err_lo.clear();
 	m_bar_err_hi.clear();
 	m_bar_caption.clear();
+	m_bar_reference_lines.clear();
 	m_bar_group_labels.clear();
 	m_group_data.clear();
 	m_color_labels.clear();
@@ -1372,6 +1385,7 @@ void PlotWidget::setEffectsPlotData(std::vector<EffectsCurve> curves,
 	m_bar_err_lo.clear();
 	m_bar_err_hi.clear();
 	m_bar_caption.clear();
+	m_bar_reference_lines.clear();
 	m_bar_group_labels.clear();
 	m_group_data.clear();
 	m_color_labels.clear();
@@ -1463,6 +1477,7 @@ void PlotWidget::setFacetedData(std::vector<FacetCell> cells,
 	m_bar_err_lo.clear();
 	m_bar_err_hi.clear();
 	m_bar_caption.clear();
+	m_bar_reference_lines.clear();
 	m_bar_group_labels.clear();
 	m_group_data.clear();
 	m_color_labels.clear();
@@ -1533,6 +1548,7 @@ void PlotWidget::clear()
 	m_bar_err_lo.clear();
 	m_bar_err_hi.clear();
 	m_bar_caption.clear();
+	m_bar_reference_lines.clear();
 	m_bar_group_labels.clear();
 	m_heatmap_x_labels.clear();
 	m_heatmap_y_labels.clear();
@@ -3444,6 +3460,7 @@ void PlotWidget::renderBarChart(QPainter &p, int left, int top, int pw, int ph)
 	}
 	else
 	{
+		if (!m_bar_reference_lines.empty()) yhi = std::max(yhi, m_bar_reference_lines.front());
 		double span = yhi - ylo;
 		if (span <= 0) span = 1;
 		if (yhi > 0) yhi += span * 0.08;
@@ -3599,6 +3616,13 @@ void PlotWidget::renderBarChart(QPainter &p, int left, int top, int pw, int ph)
 				}
 			}
 		}
+	}
+	// Reference lines, over the bars.
+	for (double v : m_bar_reference_lines)
+	{
+		if (!(v > ylo && v < yhi)) continue;
+		p.setPen(QPen(pal().refline, 1.5, Qt::DashLine));
+		p.drawLine(QPointF(left, dataToY(v)), QPointF(left + pw, dataToY(v)));
 	}
 	// Zero line, when the axis goes below 0.
 	if (ylo < 0)

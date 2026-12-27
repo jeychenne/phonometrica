@@ -1,0 +1,170 @@
+{
+  "lm_additive": {
+    "formula": "y ~ dur + rate + vowel",
+    "family": "gaussian",
+    "loglik": -2004.39970602009,
+    "coded": {
+      "term": ["dur", "rate", "vowel"],
+      "df": [1, 1, 2],
+      "gvif": [11.1469573166395, 11.1848577861106, 1.01193121106042]
+    },
+    "centered": {
+      "term": ["dur", "rate", "vowel"],
+      "df": [1, 1, 2],
+      "gvif": [11.1469573166394, 11.1848577861106, 1.01193121106042]
+    },
+    "source": ["rate", "dur", ""]
+  },
+  "lm_unrelated": {
+    "formula": "y ~ dur * f0",
+    "family": "gaussian",
+    "loglik": -2008.49789879814,
+    "coded": {
+      "term": ["dur", "f0", "dur:f0"],
+      "df": [1, 1, 1],
+      "gvif": [44.1416133419342, 36.1101408293611, 76.0638455912083]
+    },
+    "centered": {
+      "term": ["dur", "f0", "dur:f0"],
+      "df": [1, 1, 1],
+      "gvif": [1.00696886340405, 1.00259706482624, 1.00639297020772]
+    },
+    "source": ["", "", ""]
+  },
+  "lm_related": {
+    "formula": "y ~ dur * rate",
+    "family": "gaussian",
+    "loglik": -2008.79908676971,
+    "coded": {
+      "term": ["dur", "rate", "dur:rate"],
+      "df": [1, 1, 1],
+      "gvif": [56.0482322123396, 31.1390627589763, 8.72934528928208]
+    },
+    "centered": {
+      "term": ["dur", "rate", "dur:rate"],
+      "df": [1, 1, 1],
+      "gvif": [11.1113265581631, 11.1199352852498, 1.02701603816975]
+    },
+    "source": ["rate", "dur", ""]
+  },
+  "lm_factors": {
+    "formula": "y ~ vowel * context",
+    "family": "gaussian",
+    "loglik": -2035.37003294958,
+    "coded": {
+      "term": ["vowel", "context", "vowel:context"],
+      "df": [2, 1, 2],
+      "gvif": [6.25378787878791, 2.01313405797102, 9.38187491867147]
+    },
+    "centered": {
+      "term": ["vowel", "context", "vowel:context"],
+      "df": [2, 1, 2],
+      "gvif": [1.60859422285616, 1.51427665769056, 1.62287335186852]
+    },
+    "source": ["", "", ""]
+  },
+  "lm_slopes": {
+    "formula": "y ~ vowel * dur + rate + context",
+    "family": "gaussian",
+    "loglik": -2003.86034609461,
+    "coded": {
+      "term": ["vowel", "dur", "rate", "context", "vowel:dur"],
+      "df": [2, 1, 1, 1, 2],
+      "gvif": [1377.10130207872, 12.1661646471083, 11.2477062002708, 1.14995595310688, 1382.66562283268]
+    },
+    "centered": {
+      "term": ["vowel", "dur", "rate", "context", "vowel:dur"],
+      "df": [2, 1, 1, 1, 2],
+      "gvif": [1.16822096169755, 11.3579338724961, 11.2477062002708, 1.14995595310688, 1.15088300877449]
+    },
+    "source": ["", "rate", "dur", "", ""]
+  },
+  "lm_three": {
+    "formula": "y ~ vowel * context * f0",
+    "family": "gaussian",
+    "loglik": -2030.81651366183,
+    "coded": {
+      "term": ["vowel", "context", "f0", "vowel:context", "vowel:f0", "context:f0", "vowel:context:f0"],
+      "df": [2, 1, 1, 2, 2, 1, 2],
+      "gvif": [16980.2159826457, 97.4135859655752, 2.91986564574925, 26128.0889165564, 16718.8279723178, 99.291672885219, 25204.9096652439]
+    },
+    "centered": {
+      "term": ["vowel", "context", "f0", "vowel:context", "vowel:f0", "context:f0", "vowel:context:f0"],
+      "df": [2, 1, 1, 2, 2, 1, 2],
+      "gvif": [1.68013680371696, 1.55454422018536, 1.65843709681589, 1.69505100012387, 2.13905088951218, 1.65508269708042, 2.12770872873683]
+    },
+    "source": ["", "", "", "", "", "", ""]
+  },
+  "binomial": {
+    "formula": "z ~ vowel * dur + rate",
+    "family": "binomial",
+    "loglik": -313.226390665368,
+    "coded": {
+      "term": ["vowel", "dur", "rate", "vowel:dur"],
+      "df": [2, 1, 1, 2],
+      "gvif": [1590.37518955803, 11.6735803479705, 10.8082258804143, 1593.05933771945]
+    },
+    "centered": {
+      "term": ["vowel", "dur", "rate", "vowel:dur"],
+      "df": [2, 1, 1, 2],
+      "gvif": [1.01435939123301, 10.9355934500592, 10.8082258804143, 1.16180214996457]
+    }
+  },
+  "poisson": {
+    "formula": "k ~ context * f0 + rate + dur",
+    "family": "poisson",
+    "loglik": -882.765603347202,
+    "coded": {
+      "term": ["context", "f0", "rate", "dur", "context:f0"],
+      "df": [1, 1, 1, 1, 1],
+      "gvif": [50.1981255223819, 1.804418402005, 11.2881710537698, 11.3062172705617, 51.9060577422243]
+    },
+    "centered": {
+      "term": ["context", "f0", "rate", "dur", "context:f0"],
+      "df": [1, 1, 1, 1, 1],
+      "gvif": [1.01458179511154, 1.03049143960702, 11.2881710537698, 11.3062172705616, 1.04221395585311]
+    }
+  },
+  "lmer": {
+    "formula": "y ~ sex * vowel + age + (1 | speaker)",
+    "family": "gaussian",
+    "loglik": -2012.48821764303,
+    "coded": {
+      "term": ["sex", "vowel", "age", "sex:vowel"],
+      "df": [1, 2, 1, 2],
+      "gvif": [11.1846509313862, 3.29368599122477, 10.9603171551666, 3.67453719490876]
+    },
+    "centered": {
+      "term": ["sex", "vowel", "age", "sex:vowel"],
+      "df": [1, 2, 1, 2],
+      "gvif": [11.0299805658979, 1.02451864607557, 10.9603171605758, 1.07478377341001]
+    }
+  },
+  "lmer_slopes": {
+    "formula": "y ~ sex * dur + rate + (1 | speaker)",
+    "family": "gaussian",
+    "loglik": -1994.10965499716,
+    "coded": {
+      "term": ["sex", "dur", "rate", "sex:dur"],
+      "df": [1, 1, 1, 1],
+      "gvif": [10.6307198112818, 11.9127621330716, 11.1934870588372, 11.6717498763454]
+    },
+    "centered": {
+      "term": ["sex", "dur", "rate", "sex:dur"],
+      "df": [1, 1, 1, 1],
+      "gvif": [1.00090998767081, 11.2110489541676, 11.1934870606586, 1.00557824505483]
+    }
+  },
+  "not_hierarchical": {
+    "formula": "y ~ dur + dur:vowel",
+    "term": ["dur", "dur:vowel"],
+    "df": [1, 2],
+    "gvif": [1.01597407151248, 1.01597407151248]
+  },
+  "gam": {
+    "formula": "y ~ vowel * context + s(f0)",
+    "term": ["vowel", "context", "vowel:context"],
+    "df": [2, 1, 2],
+    "gvif": [1.60849686051953, 1.51106872565398, 1.61993571677474]
+  }
+}

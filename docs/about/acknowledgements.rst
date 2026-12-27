@@ -211,6 +211,10 @@ its validation suite. No code of theirs is used, except for the rule of ``compar
      - GPL-2
      - Validated against (Bayesian models); documented default value: the Gamma(2, 0.1) prior on the degrees of
        freedom of the Student *t* (Juárez & Steel 2010)
+   * - `car <https://CRAN.R-project.org/package=car>`_ 3.1-5
+     - John Fox and Sanford Weisberg
+     - GPL-2 or later
+     - Method reimplemented (generalized variance inflation factors; Fox & Monette 1992); validated against
    * - `emmeans <https://CRAN.R-project.org/package=emmeans>`_ 1.10.7 (2.0.1 for the tests of the terms)
      - Russell V. Lenth
      - GPL-2 / GPL-3
@@ -381,6 +385,13 @@ The tests of the terms of a model follow the method of ``joint_tests()`` in emme
 For Gaussian mixed models, the denominator degrees of freedom of a test with several contrasts are adapted from
 ``contestMD`` and ``get_Fstat_ddf`` in lmerTest (the method of Fai & Cornelius, 1996), and validated against lmerTest
 3.2-0; the choice of orthonormal contrasts between the marginal means is Phonometrica's own.
+
+The variance inflation factors are the generalized factors of Fox & Monette (1992), calculated from the covariance of the
+estimates as ``vif()`` in the R package car does, and validated against car 3.1-5. Their calculation on the contrasts between
+marginal means is Phonometrica's own. If you report them, please cite:
+
+- Fox, J. & Monette, G. (1992). Generalized collinearity diagnostics. *Journal of the American Statistical
+  Association*, 87(417), 178–183.
 
 The simulation-based scaled residuals are adapted in part from the R package DHARMa, version 0.4.7, by Florian Hartig,
 with contributions by Lukas Lohse and Melina de Souza Leite (GPL-3 or later): the randomized PIT residual
