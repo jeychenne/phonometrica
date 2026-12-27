@@ -6,13 +6,19 @@ Release notes
 
 - **Pitch in semitones.** Pitch can be converted to semitones with a different reference for each group (e.g. women and men), or relative to the median of each speaker. See :ref:`semitones`.
 
+- **Plugins.** A plugin manager enables, disables, reloads and uninstalls plugins. Plugins can add commands to other menus and to the views. See :ref:`manage-plugins`.
+
+- **Keyboard shortcuts.** The shortcuts of the commands, including those of plugins, can be changed in the preferences. See :ref:`preferences-shortcuts`.
+
+- **Sound processing.** Removal of hum and of the DC offset. See :ref:`remove-hum`.
+
 - **Queries.** The name of a layer must now match entirely: a query on *word* no longer searches the layer *keyword*. All types of queries use the default context set in the preferences.
 
 - **Data tables.** Changes to a cell and columns added by a coding protocol can be undone.
 
 - **Scripting.** In regular expressions, accented letters and IPA symbols are now recognized as letters. ``remove_path()`` no longer deletes a folder that is not empty, unless you ask for it with ``recursive = true``. The conversion from ERB to hertz has been corrected.
 
-- **Statistics.** Several corrections, notably for model comparison, the R² of models with an offset, and AR(1) models with missing values. The AIC and BIC of GAMs now match those of mgcv, and Bayesian means on the response scale are now posterior means. Variance inflation factor (VIF).
+- **Statistics.** Several corrections, notably for model comparison, the R² of models with an offset, and AR(1) models with missing values. The AIC and BIC of GAMs now match those of mgcv, and Bayesian means on the response scale are now posterior means. Variance inflation factor (VIF). Variables can be transformed directly in an analysis. Linear mixed models with several random slopes are fitted much faster. Scaled residuals now take the estimated random effects into account by default.
 
 - **Alignment.** New dictionary for American English adapted from the CMU Pronouncing Dictionary, available as a plugin.
 
