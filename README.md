@@ -1,5 +1,7 @@
 # Phonometrica
 
+![Phonometrica — an amber speech waveform and a blue spectrogram with formant tracks](docs/img/phonometrica-banner.png)
+
 [![Statistics](https://github.com/jeychenne/phonometrica/actions/workflows/stats.yml/badge.svg?branch=main)](https://github.com/jeychenne/phonometrica/actions/workflows/stats.yml)
 [![Scripting engine](https://github.com/jeychenne/phonometrica/actions/workflows/engine.yml/badge.svg?branch=main)](https://github.com/jeychenne/phonometrica/actions/workflows/engine.yml)
 [![Documentation](https://github.com/jeychenne/phonometrica/actions/workflows/docs.yml/badge.svg?branch=main)](https://github.com/jeychenne/phonometrica/actions/workflows/docs.yml)
