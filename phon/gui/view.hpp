@@ -24,6 +24,7 @@
 #define PHONOMETRICA_VIEW_HPP
 
 #include <exception>
+#include <QIcon>
 #include <QWidget>
 #include <phon/string.hpp>
 #include <phon/gui/command.hpp>
@@ -112,6 +113,17 @@ public:
 
 	bool canUndo() const { return m_commands.can_undo(); }
 	bool canRedo() const { return m_commands.can_redo(); }
+
+	// Commands of the view (see CommandRegistry). Adds an entry to one of its toolbars or menus, with the label and the
+	// key of the command. The key works wherever the focus is in the view, whether or not the menu was opened.
+	QAction *addCommand(QWidget *bar, const char *id, const QIcon &icon = {});
+
+	// The same for an action that has its own text or its own place.
+	void bindCommand(QAction *action, const char *id);
+
+	// Makes the key of a command of the window work in this view without any entry, for the commands Find and Replace, whose
+	// entries in the menu Edit only show their keys. The result has no slot yet.
+	QAction *addCommandKey(const char *id);
 
 	// Help anchor for context-sensitive help.
 	// Returns a Sphinx page name relative to the doc root, without extension.

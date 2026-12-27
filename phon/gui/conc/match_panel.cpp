@@ -26,6 +26,7 @@
 #include <QPushButton>
 #include <QTimer>
 #include <QVBoxLayout>
+#include <phon/gui/command_registry.hpp>
 #include <phon/gui/conc/concordance_view.hpp>
 #include <phon/gui/conc/match_panel.hpp>
 #include <phon/gui/unit_header_view.hpp>
@@ -161,7 +162,7 @@ MatchPanel::MatchPanel(QWidget *parent) :
 	m_play = new QPushButton(Theme::icon(QStringLiteral(":/icons/play.svg")), tr("Play"), this);
 	m_play->setToolTip(tr("Play the match (Space)"));
 	m_open = new QPushButton(Theme::icon(QStringLiteral(":/icons/external-link.svg")), tr("Open"), this);
-	m_open->setToolTip(tr("Open the match in its annotation (Ctrl+Return)"));
+	CommandRegistry::setToolTip(m_open, tr("Open the match in its annotation"), "view.run");
 	// Icon only: with the two others, it fits the inspector's usual width.
 	m_bookmark = new QPushButton(Theme::icon(QStringLiteral(":/icons/book-marked.svg")), QString(), this);
 	m_bookmark->setToolTip(tr("Bookmark the match"));

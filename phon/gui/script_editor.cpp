@@ -28,6 +28,7 @@
 #include <QToolTip>
 #include <QHelpEvent>
 #include <QRegularExpression>
+#include <phon/gui/command_registry.hpp>
 #include <phon/gui/completion_popup.hpp>
 #include <phon/gui/help_browser.hpp>
 #include <phon/gui/rename_dialog.hpp>
@@ -561,8 +562,8 @@ QString ScriptEditor::problemsAt(long pos) const
 		QString text = p.text();
 		if (!p.suggestion.isEmpty())
 			text += QLatin1Char('\n') + tr("Did you mean \u201C%1\u201D?").arg(p.suggestion);
-		if (!corrections(p).isEmpty())
-			text += QLatin1Char('\n') + tr("%1 to correct it").arg(QKeySequence(Qt::CTRL | Qt::Key_Period).toString(QKeySequence::NativeText));
+		if (const auto key = CommandRegistry::keyText("script.correct_error"); !key.isEmpty() && !corrections(p).isEmpty())
+			text += QLatin1Char('\n') + tr("%1 to correct it").arg(key);
 		texts << text;
 	}
 	return texts.join(QStringLiteral("\n\n"));
@@ -1374,22 +1375,21 @@ void ScriptEditor::activateErrorChecking(bool value)
 //  Key handling & smart auto-indentation
 // ─────────────────────────────────────────────────
 
+// The key of the manual, or F1 (on macOS, they are different) unless a command has it.
+static bool isManualKey(const QKeyEvent *e)
+{
+	return CommandRegistry::matches(e, "help.documentation")
+	       || (e->key() == Qt::Key_F1 && e->modifiers() == Qt::NoModifier
+	           && !CommandRegistry::pressed(e, CommandRegistry::Scope::Script));
+}
+
 bool ScriptEditor::event(QEvent *e)
 {
-	// QScintilla accepts ShortcutOverride for many key combos, preventing
-	// Qt's shortcut system from dispatching them to MainWindow actions.
-	// We explicitly ignore the combos we handle at application level.
 	if (e->type() == QEvent::ShortcutOverride)
 	{
 		auto *ke = static_cast<QKeyEvent *>(e);
-		if (ke->matches(QKeySequence::Find) ||
-			(ke->modifiers() == Qt::ControlModifier && ke->key() == Qt::Key_H))
-		{
-			e->ignore();
-			return false;
-		}
 		// F1 is the manual at the name at the caret, and Escape closes the list of names.
-		if ((ke->key() == Qt::Key_F1 && ke->modifiers() == Qt::NoModifier)
+		if (isManualKey(ke)
 		    || (ke->key() == Qt::Key_Escape && m_popup && m_popup->isVisible()))
 		{
 			e->accept();
@@ -1574,12 +1574,12 @@ void ScriptEditor::contextMenuEvent(QContextMenuEvent *e)
 		connect(action, &QAction::triggered, this, [this, pos, slot]() { (this->*slot)(pos); });
 		menu->insertAction(anchor, action);
 	};
-	auto *goto_action = new QAction(tr("Go to definition (F12)"), menu);
+	auto *goto_action = new QAction(CommandRegistry::withKey(tr("Go to definition"), "script.go_to_definition"), menu);
 	goto_action->setEnabled(use != nullptr);
 	connect(goto_action, &QAction::triggered, this, [this, pos]() { goToDefinition(pos); });
 	menu->insertAction(anchor, goto_action);
-	add(tr("Find uses (Shift+F12)"), &ScriptEditor::findUses);
-	add(tr("Rename... (F2)"), &ScriptEditor::rename);
+	add(CommandRegistry::withKey(tr("Find uses"), "script.find_uses"), &ScriptEditor::findUses);
+	add(CommandRegistry::withKey(tr("Rename..."), "script.rename"), &ScriptEditor::rename);
 	if (const ClassInit plan = pos >= 0 ? classInit(pos) : ClassInit(); plan.canApply())
 	{
 		auto *action = new QAction(initCommand(plan), menu);
@@ -1589,7 +1589,7 @@ void ScriptEditor::contextMenuEvent(QContextMenuEvent *e)
 
 	const NameHelp help = pos >= 0 ? completer().help(pos) : NameHelp();
 	const QString page = help.isEmpty() ? QString() : help.versions[0].page;
-	auto *manual_action = new QAction(tr("Open manual (F1)"), menu);
+	auto *manual_action = new QAction(CommandRegistry::withKey(tr("Open manual"), "help.documentation"), menu);
 	manual_action->setEnabled(!page.isEmpty());
 	connect(manual_action, &QAction::triggered, this, [this, page]() { HelpBrowser::showPage(page, window()); });
 	menu->insertAction(anchor, manual_action);
@@ -2077,7 +2077,7 @@ void ScriptEditor::keyPressEvent(QKeyEvent *e)
 		e->accept();
 		return;
 	}
-	if (e->key() == Qt::Key_F1 && modifiers == Qt::NoModifier)
+	if (isManualKey(e))
 	{
 		showManual();
 		e->accept();

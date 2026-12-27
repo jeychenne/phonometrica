@@ -34,6 +34,7 @@
 #include <QPointer>
 #include <QEnterEvent>
 #include <QFocusEvent>
+#include <phon/gui/command_registry.hpp>
 #include <phon/gui/start_view.hpp>
 #include <phon/application/settings.hpp>
 #include <phon/engine/core/variant.hpp>
@@ -131,11 +132,6 @@ QVBoxLayout *makeColumn(QBoxLayout *columns, const QString &title, QWidget *pare
 	return layout;
 }
 
-QString shortcutText(const QString &keys)
-{
-	return QKeySequence(keys).toString(QKeySequence::NativeText);
-}
-
 } // namespace
 
 StartView::StartView(QWidget *parent) : QWidget(parent)
@@ -192,28 +188,32 @@ StartView::StartView(QWidget *parent) : QWidget(parent)
 	layout->addLayout(m_columns);
 
 	auto *actions = makeColumn(m_columns, tr("Start"), container);
-	auto addAction = [&](const QString &icon, const QString &name, const QString &detail, const QString &keys,
+	auto addAction = [&](const QString &icon, const QString &name, const QString &detail, const char *command,
 	                     void (StartView::*signal)()) {
-		auto *row = makeRow(icon, name, detail, keys.isEmpty() ? QString() : shortcutText(keys), true, container);
+		auto *row = makeRow(icon, name, detail, command, true, container);
 		connect(row, &QPushButton::clicked, this, signal);
 		actions->addWidget(row);
 	};
 	addAction(QStringLiteral(":/icons/folder-open.svg"), tr("Open project..."),
-	          tr("Continue working on a project"), QStringLiteral("Ctrl+O"), &StartView::openProjectRequested);
+	          tr("Continue working on a project"), "project.open", &StartView::openProjectRequested);
 	addAction(QStringLiteral(":/icons/circle-plus.svg"), tr("Add files..."),
-	          tr("Sounds, annotations, datasets or scripts"), QStringLiteral("Ctrl+Shift+A"), &StartView::addFilesRequested);
+	          tr("Sounds, annotations, datasets or scripts"), "project.add_files", &StartView::addFilesRequested);
 	addAction(QStringLiteral(":/icons/annotation.svg"), tr("New annotation..."),
-	          tr("Annotate a sound of the project"), QString(), &StartView::newAnnotationRequested);
+	          tr("Annotate a sound of the project"), "annotation.new", &StartView::newAnnotationRequested);
 	addAction(QStringLiteral(":/icons/statistics.svg"), tr("Analyze data..."),
-	          tr("Fit statistical models to a dataset"), QString(), &StartView::analyzeDataRequested);
+	          tr("Fit statistical models to a dataset"), "data.analyze", &StartView::analyzeDataRequested);
 	addAction(QStringLiteral(":/icons/circle-help.svg"), tr("Documentation"),
-	          tr("The user manual and the scripting reference"), QString(), &StartView::documentationRequested);
+	          tr("The user manual and the scripting reference"), "help.documentation", &StartView::documentationRequested);
 
 	// ── Tip, just below the Start card and centred on it ───────────
 	// It belongs to the Start column, so that a long list of recent projects doesn't push it down. The column holds the
 	// heading, the card and a stretch: the tip goes before the stretch.
-	auto *tip = new QLabel(tr("Tip: press %1 to find any command or file of the project.").arg(shortcutText(QStringLiteral("Ctrl+K"))),
-	                       container);
+	auto *tip = new QLabel(container);
+	CommandRegistry::followKeys(tip, [tip]() {
+		const auto key = CommandRegistry::keyText("window.command_palette");
+		tip->setText(tr("Tip: press %1 to find any command or file of the project.").arg(key));
+		tip->setVisible(!key.isEmpty());
+	});
 	tip->setWordWrap(true);
 	tip->setAlignment(Qt::AlignHCenter);
 	tip->setContentsMargins(0, 6, 0, 0); // 12 px below the card with the column's spacing
@@ -254,7 +254,7 @@ StartView::StartView(QWidget *parent) : QWidget(parent)
 }
 
 QPushButton *StartView::makeRow(const QString &icon, const QString &title, const QString &detail,
-                                const QString &shortcut, bool tile, QWidget *parent)
+                                const char *command, bool tile, QWidget *parent)
 {
 	auto *row = new RowButton(parent);
 	row->setProperty("startRow", true);
@@ -295,9 +295,13 @@ QPushButton *StartView::makeRow(const QString &icon, const QString &title, const
 	}
 	layout->addLayout(text, 1);
 
-	if (!shortcut.isEmpty())
+	if (command)
 	{
-		auto *keys = new QLabel(shortcut, row);
+		auto *keys = new QLabel(row);
+		CommandRegistry::followKeys(keys, [keys, command]() {
+			keys->setText(CommandRegistry::keyText(command));
+			keys->setVisible(!keys->text().isEmpty());
+		});
 		keys->setFont(SignalPainter::monoFont(11));
 		Theme::setTone(keys, TextTone::Hint);
 		layout->addWidget(keys);
@@ -360,7 +364,7 @@ void StartView::refreshRecentProjects()
 			if (!exists)
 				folder = tr("Not found: %1").arg(folder);
 
-			auto *entry = makeRow(QStringLiteral(":/icons/folder.svg"), name, folder, QString(), false, this);
+			auto *entry = makeRow(QStringLiteral(":/icons/folder.svg"), name, folder, nullptr, false, this);
 			entry->setToolTip(QDir::toNativeSeparators(qpath));
 			if (auto *detail = entry->findChild<QLabel *>(QStringLiteral("startDetail")))
 			{

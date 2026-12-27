@@ -40,6 +40,7 @@ class QToolBar;
 namespace phonometrica {
 
 class DataTable;
+class View;
 struct ColumnOrigin;
 
 // Header data role that gives how a column was computed (a QString such as "log(Duration)", empty if it was not).
@@ -136,7 +137,7 @@ struct FilterActions
 	QAction *clear = nullptr;
 	QAction *subset = nullptr;
 
-	void add(QToolBar *toolbar, QObject *owner, const QString &subset_tooltip);
+	void add(QToolBar *toolbar, View *view, const QString &subset_tooltip);
 	void update(bool has_rules, bool filtered);
 };
 

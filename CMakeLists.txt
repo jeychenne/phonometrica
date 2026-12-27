@@ -1386,7 +1386,8 @@ if(WITH_APPLICATION)
     if(WITH_GUI)
         add_executable(test_command_registry tools/test_command_registry.cpp)
         target_link_libraries(test_command_registry PRIVATE phon-gui phon-app phon_engine Qt6::Widgets)
-        add_test(NAME command_registry COMMAND test_command_registry ${CMAKE_CURRENT_SOURCE_DIR}/std)
+        add_test(NAME command_registry COMMAND test_command_registry ${CMAKE_CURRENT_SOURCE_DIR}/std
+                 ${CMAKE_CURRENT_SOURCE_DIR}/test/data/vowel_f500_1500_2500.wav)
         set_tests_properties(command_registry PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
     endif()
 

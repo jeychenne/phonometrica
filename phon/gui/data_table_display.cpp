@@ -32,7 +32,9 @@
 #include <QToolBar>
 #include <phon/analysis/formula_engine.hpp>
 #include <phon/application/data_table.hpp>
+#include <phon/gui/command_registry.hpp>
 #include <phon/gui/data_table_display.hpp>
+#include <phon/gui/view.hpp>
 #include <phon/gui/font_helpers.hpp>
 #include <phon/gui/theme/signal_painter.hpp>
 #include <phon/gui/theme/theme.hpp>
@@ -215,18 +217,21 @@ QString countText(qint64 n, const QString &one, const QString &many)
 	return QStringLiteral("%1 %2").arg(QLocale().toString(n), n == 1 ? one : many);
 }
 
-void FilterActions::add(QToolBar *toolbar, QObject *owner, const QString &subset_tooltip)
+void FilterActions::add(QToolBar *toolbar, View *view, const QString &subset_tooltip)
 {
-	toggle = new QAction(Theme::icon(QStringLiteral(":/icons/filter.svg")), QObject::tr("Filter"), owner);
+	toggle = new QAction(Theme::icon(QStringLiteral(":/icons/filter.svg")), QObject::tr("Filter"), view);
+	view->bindCommand(toggle, "data_table.filter");
 	toggle->setToolTip(QObject::tr("Show/hide the filter bar"));
 	toggle->setCheckable(true);
 	ToolbarKit::addTextToggle(toolbar, toggle);
 
-	clear = new QAction(Theme::icon(QStringLiteral(":/icons/filter-x.svg")), QObject::tr("Clear"), owner);
+	clear = new QAction(Theme::icon(QStringLiteral(":/icons/filter-x.svg")), QObject::tr("Clear"), view);
+	view->bindCommand(clear, "data_table.clear_filter");
 	clear->setToolTip(QObject::tr("Remove all filter rules"));
 	ToolbarKit::addTextToggle(toolbar, clear);
 
-	subset = new QAction(Theme::icon(QStringLiteral(":/icons/scissors.svg")), QObject::tr("Subset"), owner);
+	subset = new QAction(Theme::icon(QStringLiteral(":/icons/scissors.svg")), QObject::tr("Subset"), view);
+	view->bindCommand(subset, "data_table.subset");
 	subset->setToolTip(subset_tooltip);
 	ToolbarKit::addTextToggle(toolbar, subset);
 

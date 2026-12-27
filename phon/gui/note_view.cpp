@@ -31,6 +31,7 @@
 #include <QMessageBox>
 #include <QRegularExpression>
 #include <QUrl>
+#include <phon/gui/command_registry.hpp>
 #include <phon/gui/file_dialog.hpp>
 #include <QTextList>
 #include <QTextBlock>
@@ -38,7 +39,6 @@
 #include <phon/gui/note_editor.hpp>
 #include <phon/gui/search_bar.hpp>
 #include <phon/gui/help_browser.hpp>
-#include <phon/application/macros.hpp>
 #include <phon/application/project.hpp>
 #include <phon/application/constants.hpp>
 #include <phon/gui/theme/theme.hpp>
@@ -77,19 +77,6 @@ NoteView::NoteView(const Handle<Note> &note, QWidget *parent) :
 	QTimer::singleShot(0, m_editor, [this]() { m_editor->setFocus(); });
 }
 
-// A checkable toolbar action with a shortcut, shown in its tooltip.
-static QAction *addFormatAction(QToolBar *toolbar, const QString &icon, const QString &text, const QKeySequence &keys)
-{
-	auto *action = toolbar->addAction(Theme::icon(icon), text);
-	action->setCheckable(true);
-	if (!keys.isEmpty())
-	{
-		action->setShortcut(keys);
-		action->setToolTip(QStringLiteral("%1 (%2)").arg(text, keys.toString(QKeySequence::NativeText)));
-	}
-	return action;
-}
-
 void NoteView::setupUi()
 {
 	auto *layout = new QVBoxLayout(this);
@@ -102,7 +89,7 @@ void NoteView::setupUi()
 	ToolbarKit::setupViewToolbar(m_toolbar);
 
 	m_save_action = m_toolbar->addAction(Theme::icon(QStringLiteral(":/icons/save.svg")), tr("Save"));
-	m_save_action->setToolTip(tr("Save note (" CTRL_KEY "S)"));
+	CommandRegistry::setToolTip(m_save_action, tr("Save note"), "view.save");
 	m_save_action->setEnabled(false);
 	connect(m_save_action, &QAction::triggered, this, &NoteView::save);
 
@@ -121,39 +108,40 @@ void NoteView::setupUi()
 
 	ToolbarKit::addGap(m_toolbar);
 
+	// A checkable command, whose tooltip shows its key.
+	auto addFormatAction = [this](const char *id, const QString &icon, const QString &tooltip = {}) {
+		auto *action = addCommand(m_toolbar, id, Theme::icon(icon));
+		action->setCheckable(true);
+		CommandRegistry::setToolTip(action, tooltip.isEmpty() ? action->text() : tooltip, id);
+		return action;
+	};
+
 	// Character style.
-	m_bold_action = addFormatAction(m_toolbar, QStringLiteral(":/icons/bold.svg"), tr("Bold"), QKeySequence::Bold);
+	m_bold_action = addFormatAction("note.bold", QStringLiteral(":/icons/bold.svg"));
 	connect(m_bold_action, &QAction::triggered, this, &NoteView::onBold);
-	m_italic_action = addFormatAction(m_toolbar, QStringLiteral(":/icons/italic.svg"), tr("Italic"), QKeySequence::Italic);
+	m_italic_action = addFormatAction("note.italic", QStringLiteral(":/icons/italic.svg"));
 	connect(m_italic_action, &QAction::triggered, this, &NoteView::onItalic);
-	m_strike_action = addFormatAction(m_toolbar, QStringLiteral(":/icons/strikethrough.svg"), tr("Strikethrough"),
-	                                  QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_X));
+	m_strike_action = addFormatAction("note.strikethrough", QStringLiteral(":/icons/strikethrough.svg"));
 	connect(m_strike_action, &QAction::triggered, this, &NoteView::onStrikethrough);
-	m_code_action = addFormatAction(m_toolbar, QStringLiteral(":/icons/code.svg"), tr("Code"),
-	                                QKeySequence(Qt::CTRL | Qt::Key_E));
-	m_code_action->setToolTip(tr("Code: show the text in the code font (%1)")
-	                          .arg(m_code_action->shortcut().toString(QKeySequence::NativeText)));
+	m_code_action = addFormatAction("note.code", QStringLiteral(":/icons/code.svg"),
+	                                tr("Code: show the text in the code font"));
 	connect(m_code_action, &QAction::triggered, this, [this]() { m_editor->toggleCode(); updateFormatActions(); });
 
 	ToolbarKit::addGap(m_toolbar);
 
 	// Lists.
-	m_bullet_action = addFormatAction(m_toolbar, QStringLiteral(":/icons/list.svg"), tr("Bulleted list"),
-	                                  QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_8));
+	m_bullet_action = addFormatAction("note.bulleted_list", QStringLiteral(":/icons/list.svg"));
 	connect(m_bullet_action, &QAction::triggered, this, [this]() {
 		m_editor->toggleList(NoteEditor::ListKind::Bullet);
 		updateFormatActions();
 	});
-	m_numbered_action = addFormatAction(m_toolbar, QStringLiteral(":/icons/list-ordered.svg"), tr("Numbered list"),
-	                                    QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_7));
+	m_numbered_action = addFormatAction("note.numbered_list", QStringLiteral(":/icons/list-ordered.svg"));
 	connect(m_numbered_action, &QAction::triggered, this, [this]() {
 		m_editor->toggleList(NoteEditor::ListKind::Numbered);
 		updateFormatActions();
 	});
-	m_checklist_action = addFormatAction(m_toolbar, QStringLiteral(":/icons/list-checks.svg"), tr("Checklist"),
-	                                     QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_9));
-	m_checklist_action->setToolTip(tr("Checklist: click a box to tick it (%1)")
-	                               .arg(m_checklist_action->shortcut().toString(QKeySequence::NativeText)));
+	m_checklist_action = addFormatAction("note.checklist", QStringLiteral(":/icons/list-checks.svg"),
+	                                     tr("Checklist: click a box to tick it"));
 	connect(m_checklist_action, &QAction::triggered, this, [this]() {
 		m_editor->toggleList(NoteEditor::ListKind::Checklist);
 		updateFormatActions();
@@ -162,14 +150,13 @@ void NoteView::setupUi()
 	ToolbarKit::addGap(m_toolbar);
 
 	// Link and clear formatting.
-	auto *link_action = m_toolbar->addAction(Theme::icon(QStringLiteral(":/icons/link.svg")), tr("Link..."));
+	auto *link_action = addCommand(m_toolbar, "note.link", Theme::icon(QStringLiteral(":/icons/link.svg")));
 	link_action->setToolTip(tr("Add, change or remove a link"));
 	connect(link_action, &QAction::triggered, this, &NoteView::onLink);
 
-	auto *clear_action = m_toolbar->addAction(Theme::icon(QStringLiteral(":/icons/remove-formatting.svg")),
-	                                          tr("Clear formatting"));
-	clear_action->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_Backslash));
-	clear_action->setToolTip(tr("Clear formatting (%1)").arg(clear_action->shortcut().toString(QKeySequence::NativeText)));
+	auto *clear_action = addCommand(m_toolbar, "note.clear_formatting",
+	                                Theme::icon(QStringLiteral(":/icons/remove-formatting.svg")));
+	CommandRegistry::setToolTip(clear_action, clear_action->text(), "note.clear_formatting");
 	connect(clear_action, &QAction::triggered, this, [this]() { m_editor->clearFormatting(); updateFormatActions(); });
 
 	// ── Right: Help ──
@@ -213,6 +200,8 @@ void NoteView::setupUi()
 	connect(m_searchbar, &SearchBar::findRequested, this, &NoteView::onFind);
 	connect(m_searchbar, &SearchBar::replaceRequested, this, &NoteView::onReplace);
 	connect(m_searchbar, &SearchBar::replaceAllRequested, this, &NoteView::onReplaceAll);
+	connect(addCommandKey("edit.find"), &QAction::triggered, this, &NoteView::find);
+	connect(addCommandKey("edit.replace"), &QAction::triggered, this, &NoteView::replace);
 }
 
 // ─────────────────────────────────────────────────

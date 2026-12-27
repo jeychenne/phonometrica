@@ -42,6 +42,7 @@
 #include <QGuiApplication>
 #include <QClipboard>
 #include <phon/application/property.hpp>
+#include <phon/gui/command_registry.hpp>
 #include <phon/gui/file_dialog.hpp>
 #include <phon/gui/main_window.hpp>
 #include <QFileInfo>
@@ -235,18 +236,18 @@ void ConcordanceView::setupUi()
 
 	// -- File operations --
 	auto *save_action = m_toolbar->addAction(Theme::icon(":/icons/save.svg"), tr("Save concordance"));
-	save_action->setToolTip(tr("Save concordance (Ctrl+S)"));
+	CommandRegistry::setToolTip(save_action, tr("Save concordance"), "view.save");
 
-	auto *csv_action = m_toolbar->addAction(Theme::icon(":/icons/file-spreadsheet.svg"), tr("Export to CSV"));
+	auto *csv_action = addCommand(m_toolbar, "data_table.export_csv", Theme::icon(":/icons/file-spreadsheet.svg"));
 	csv_action->setToolTip(tr("Export concordance to CSV..."));
 
 	ToolbarKit::addGap(m_toolbar);
 
 	// -- Playback --
-	// Space is dispatched locally (no MainWindow-level claim on it); Esc and
-	// Ctrl+Return are claimed globally by MainWindow and reach us via escape()
-	// and execute() overrides, so we don't bind them here (would be "ambiguous
-	// shortcut overload"). Tooltips still advertise all three to the user.
+	// Space is dispatched locally (no MainWindow-level claim on it); Esc and the
+	// key of the command view.run are claimed globally by MainWindow and reach us
+	// via escape() and execute() overrides, so we don't bind them here (would be
+	// "ambiguous shortcut overload"). Tooltips still show all three to the user.
 	auto *play_action = m_toolbar->addAction(Theme::icon(":/icons/play-filled.svg", ThemeRole::OnAccent), tr("Play"));
 	if (auto *play_button = qobject_cast<QToolButton *>(m_toolbar->widgetForAction(play_action)))
 	{
@@ -268,40 +269,40 @@ void ConcordanceView::setupUi()
 	auto *match_menu = new QMenu(this);
 	match_menu->setToolTipsVisible(true);
 	auto *view_action = match_menu->addAction(Theme::icon(":/icons/external-link.svg"), tr("Open in annotation"));
-	view_action->setToolTip(tr("Open match in annotation (Ctrl+Return)"));
-	auto *bookmark_action = match_menu->addAction(Theme::icon(":/icons/book-marked.svg"), tr("Bookmark"));
+	CommandRegistry::setToolTip(view_action, tr("Open match in annotation"), "view.run");
+	auto *bookmark_action = addCommand(match_menu, "concordance.bookmark", Theme::icon(":/icons/book-marked.svg"));
 	bookmark_action->setToolTip(tr("Bookmark selected match"));
 	ToolbarKit::addMenuButton(m_toolbar, QStringLiteral(":/icons/file-search-corner.svg"), tr("Match"),
 	                          tr("Open the selected match in its annotation, or bookmark it"), match_menu);
 
-	auto *del_action = edit_menu->addAction(Theme::icon(":/icons/grid-2x2-x.svg"), tr("Delete selected rows"));
+	auto *del_action = addCommand(edit_menu, "data_table.delete_rows", Theme::icon(":/icons/grid-2x2-x.svg"));
 	del_action->setToolTip(tr("Delete selected row(s)"));
 
-	auto *edit_action = edit_menu->addAction(Theme::icon(":/icons/pencil-line.svg"), tr("Edit match text..."));
+	auto *edit_action = addCommand(edit_menu, "concordance.edit_match_text", Theme::icon(":/icons/pencil-line.svg"));
 	edit_action->setToolTip(tr("Edit selected match text (concordance only)"));
 
 	// -- Set operations --
-	auto *union_action = combine_menu->addAction(Theme::icon(":/icons/set-union.svg"), tr("Union..."));
+	auto *union_action = addCommand(combine_menu, "data_table.union", Theme::icon(":/icons/set-union.svg"));
 	union_action->setToolTip(tr("Unite with another concordance (A \u222a B)"));
 
-	auto *intersect_action = combine_menu->addAction(Theme::icon(":/icons/set-intersection.svg"), tr("Intersection..."));
+	auto *intersect_action = addCommand(combine_menu, "data_table.intersection", Theme::icon(":/icons/set-intersection.svg"));
 	intersect_action->setToolTip(tr("Intersect with another concordance (A \u2229 B)"));
 
-	auto *compl_action = combine_menu->addAction(Theme::icon(":/icons/set-complement.svg"), tr("Complement..."));
+	auto *compl_action = addCommand(combine_menu, "data_table.complement", Theme::icon(":/icons/set-complement.svg"));
 	compl_action->setToolTip(tr("Get complement (A \u2216 B)"));
 
 	combine_menu->addSeparator();
-	auto *merge_action = combine_menu->addAction(Theme::icon(":/icons/merge-tables.svg"), tr("Merge columns from a table..."));
+	auto *merge_action = addCommand(combine_menu, "data_table.merge_columns", Theme::icon(":/icons/merge-tables.svg"));
 	merge_action->setToolTip(tr("Horizontal merge: add columns from another table"));
 
 	// -- Import columns from a CSV file: one entry per way of matching the file's lines to the rows --
 	auto *import_menu = new QMenu(this);
 	import_menu->setToolTipsVisible(true);
-	auto *import_id_action = import_menu->addAction(tr("Match by ID..."));
+	auto *import_id_action = addCommand(import_menu, "concordance.import_columns_by_id");
 	import_id_action->setToolTip(tr("Match rows with lines of the file through a column of unique IDs"));
-	auto *import_line_action = import_menu->addAction(tr("Match by line..."));
+	auto *import_line_action = addCommand(import_menu, "concordance.import_columns_by_line");
 	import_line_action->setToolTip(tr("Add the lines of the file to the rows in order (one line per match)"));
-	auto *import_lookup_action = import_menu->addAction(tr("Look up by key..."));
+	auto *import_lookup_action = addCommand(import_menu, "concordance.import_columns_by_key");
 	import_lookup_action->setToolTip(tr("Look up each row's key (e.g. a word) in the file and copy its properties "
 	                                    "(frequency, neighborhood density...)"));
 
@@ -311,7 +312,7 @@ void ConcordanceView::setupUi()
 	combine_menu->addAction(import_action);
 
 	edit_menu->addSeparator();
-	auto *rename_action = edit_menu->addAction(Theme::icon(":/icons/tag.svg"), tr("Rename concordance..."));
+	auto *rename_action = addCommand(edit_menu, "concordance.rename", Theme::icon(":/icons/tag.svg"));
 	rename_action->setToolTip(tr("Rename concordance..."));
 
 	ToolbarKit::addGap(m_toolbar);
@@ -323,20 +324,20 @@ void ConcordanceView::setupUi()
 	m_clear_filter_action = m_filter_actions.clear;
 	m_subset_action = m_filter_actions.subset;
 
-	auto *formula_action = transform_menu->addAction(Theme::icon(":/icons/sigma.svg"), tr("Formula column..."));
+	auto *formula_action = addCommand(transform_menu, "data_table.formula_column", Theme::icon(":/icons/sigma.svg"));
 	formula_action->setToolTip(tr("Compute a column from a formula over one or more numeric columns"));
 
-	auto *metric_action = transform_menu->addAction(Theme::icon(":/icons/sigma.svg"), tr("Metric column..."));
+	auto *metric_action = addCommand(transform_menu, "data_table.metric_column", Theme::icon(":/icons/sigma.svg"));
 	metric_action->setToolTip(tr("Compute a distance metric (z-score, etc.) for outlier detection"));
 
-	auto *norm_action = transform_menu->addAction(Theme::icon(":/icons/vowel-space.svg"), tr("Normalize vowels..."));
+	auto *norm_action = addCommand(transform_menu, "data_table.normalize_vowels", Theme::icon(":/icons/vowel-space.svg"));
 	norm_action->setToolTip(tr("Apply vowel normalization (Lobanov, Nearey, Watt & Fabricius)"));
 
-	auto *semitone_action = transform_menu->addAction(Theme::icon(":/icons/pitch.svg"), tr("Convert to semitones..."));
+	auto *semitone_action = addCommand(transform_menu, "data_table.convert_to_semitones", Theme::icon(":/icons/pitch.svg"));
 	semitone_action->setToolTip(tr("Convert pitch values to semitones, with the same reference for all, one per sex or the median of each speaker"));
 
 	transform_menu->addSeparator();
-	auto *script_action = transform_menu->addAction(Theme::icon(":/icons/file-terminal.svg"), tr("Columns from a script..."));
+	auto *script_action = addCommand(transform_menu, "concordance.columns_from_script", Theme::icon(":/icons/file-terminal.svg"));
 	script_action->setToolTip(tr("Run a script that adds columns with add_columns(): it finds this concordance in the "
 	                             "variable concordance"));
 	connect(script_action, &QAction::triggered, this, [this]() {
@@ -353,12 +354,12 @@ void ConcordanceView::setupUi()
 	// -- Display menu (show/hide column groups) --
 	auto *display_menu = new QMenu(this);
 
-	auto *info_action = display_menu->addAction(tr("Match info"));
+	auto *info_action = addCommand(display_menu, "concordance.show_match_info");
 	info_action->setCheckable(true);
 	info_action->setChecked(m_show_match_info);
 	info_action->setToolTip(tr("Show file, layer, start time, end time"));
 
-	auto *ctx_action = display_menu->addAction(tr("Context"));
+	auto *ctx_action = addCommand(display_menu, "concordance.show_context");
 	ctx_action->setCheckable(true);
 	ctx_action->setChecked(m_show_context && m_conc->has_context());
 	ctx_action->setEnabled(m_conc->has_context());
@@ -369,13 +370,13 @@ void ConcordanceView::setupUi()
 	QAction *time_action = nullptr;
 	if (is_measurement_query)
 	{
-		time_action = display_menu->addAction(tr("Measurement time"));
+		time_action = addCommand(display_menu, "concordance.show_measurement_time");
 		time_action->setCheckable(true);
 		time_action->setChecked(m_conc->has_time());
 		time_action->setToolTip(tr("Show the absolute time (seconds) at which each measurement was taken"));
 	}
 
-	auto *meta_action = display_menu->addAction(tr("Metadata"));
+	auto *meta_action = addCommand(display_menu, "concordance.show_metadata");
 	meta_action->setCheckable(true);
 	meta_action->setChecked(m_show_metadata);
 	meta_action->setToolTip(tr("Show file description and properties"));
@@ -386,7 +387,7 @@ void ConcordanceView::setupUi()
 	if (is_measurement_query)
 	{
 		display_menu->addSeparator();
-		long_action = display_menu->addAction(tr("Long format (one row per time point)"));
+		long_action = addCommand(display_menu, "concordance.long_format");
 		long_action->setCheckable(true);
 		long_action->setChecked(m_conc->layout() == Concordance::Layout::Long);
 		long_action->setEnabled(m_conc->can_toggle_layout());
@@ -409,7 +410,7 @@ void ConcordanceView::setupUi()
 	{
 		bool param_values_shown = m_conc->has_per_match_max_freq()
 		                        || m_conc->has_per_match_pitch_range();
-		m_param_values_action = display_menu->addAction(tr("Parameter override values"));
+		m_param_values_action = addCommand(display_menu, "concordance.show_parameter_values");
 		m_param_values_action->setCheckable(true);
 		m_param_values_action->setChecked(param_values_shown);
 		m_param_values_action->setToolTip(tr(
@@ -421,12 +422,12 @@ void ConcordanceView::setupUi()
 	}
 
 	display_menu->addSeparator();
-	auto *split_action = display_menu->addAction(tr("Open matches in split view"));
+	auto *split_action = addCommand(display_menu, "concordance.open_in_split_view");
 	split_action->setCheckable(true);
 	split_action->setChecked(m_open_in_split);
 	split_action->setToolTip(tr("When checked, open the annotation beside the concordance; otherwise open it in a new tab"));
 
-	auto *highlight_action = display_menu->addAction(tr("Highlight targets"));
+	auto *highlight_action = addCommand(display_menu, "concordance.highlight_targets");
 	highlight_action->setCheckable(true);
 	highlight_action->setChecked(m_conc->highlight_targets());
 	highlight_action->setToolTip(tr("Show target columns in bold red"));
@@ -451,12 +452,12 @@ void ConcordanceView::setupUi()
 		// Native formant scales
 		if (m_conc->nformant() > 0)
 		{
-			m_erb_action = scales_menu->addAction(tr("ERB values"));
+			m_erb_action = addCommand(scales_menu, "concordance.formants_in_erb");
 			m_erb_action->setCheckable(true);
 			m_erb_action->setChecked(m_conc->has_erb());
 			m_erb_action->setToolTip(tr("Show formant values converted to the ERB scale"));
 
-			m_bark_action = scales_menu->addAction(tr("Bark values"));
+			m_bark_action = addCommand(scales_menu, "concordance.formants_in_bark");
 			m_bark_action->setCheckable(true);
 			m_bark_action->setChecked(m_conc->has_bark());
 			m_bark_action->setToolTip(tr("Show formant values converted to the Bark scale"));
@@ -470,12 +471,12 @@ void ConcordanceView::setupUi()
 		{
 			if (m_conc->nformant() > 0) scales_menu->addSeparator();
 
-			m_pitch_st_action = scales_menu->addAction(tr("Semitones"));
+			m_pitch_st_action = addCommand(scales_menu, "concordance.pitch_in_semitones");
 			m_pitch_st_action->setCheckable(true);
 			m_pitch_st_action->setChecked(m_conc->has_semitones());
 			m_pitch_st_action->setToolTip(tr("Show pitch values converted to semitones"));
 
-			m_pitch_erb_action = scales_menu->addAction(tr("ERB rate"));
+			m_pitch_erb_action = addCommand(scales_menu, "concordance.pitch_in_erb");
 			m_pitch_erb_action->setCheckable(true);
 			m_pitch_erb_action->setChecked(m_conc->has_pitch_erb());
 			m_pitch_erb_action->setToolTip(tr("Show pitch values converted to the ERB scale"));
@@ -489,12 +490,12 @@ void ConcordanceView::setupUi()
 		{
 			if (m_conc->nformant() > 0 || m_conc->is_pitch()) scales_menu->addSeparator();
 
-			m_aux_pitch_st_action = scales_menu->addAction(tr("F0 \u2192 Semitones"));
+			m_aux_pitch_st_action = addCommand(scales_menu, "concordance.merged_pitch_in_semitones");
 			m_aux_pitch_st_action->setCheckable(true);
 			m_aux_pitch_st_action->setChecked(m_conc->aux_pitch_semitones());
 			m_aux_pitch_st_action->setToolTip(tr("Show F0 values converted to semitones"));
 
-			m_aux_pitch_erb_action = scales_menu->addAction(tr("F0 \u2192 ERB rate"));
+			m_aux_pitch_erb_action = addCommand(scales_menu, "concordance.merged_pitch_in_erb");
 			m_aux_pitch_erb_action->setCheckable(true);
 			m_aux_pitch_erb_action->setChecked(m_conc->aux_pitch_erb());
 			m_aux_pitch_erb_action->setToolTip(tr("Show F0 values converted to the ERB scale"));
@@ -509,12 +510,12 @@ void ConcordanceView::setupUi()
 			if (m_conc->nformant() > 0 || m_conc->is_pitch() || m_conc->has_aux_pitch())
 				scales_menu->addSeparator();
 
-			m_aux_formant_erb_action = scales_menu->addAction(tr("formants \u2192 ERB"));
+			m_aux_formant_erb_action = addCommand(scales_menu, "concordance.merged_formants_in_erb");
 			m_aux_formant_erb_action->setCheckable(true);
 			m_aux_formant_erb_action->setChecked(m_conc->aux_formant_erb());
 			m_aux_formant_erb_action->setToolTip(tr("Show formant values converted to ERB"));
 
-			m_aux_formant_bark_action = scales_menu->addAction(tr("formants \u2192 Bark"));
+			m_aux_formant_bark_action = addCommand(scales_menu, "concordance.merged_formants_in_bark");
 			m_aux_formant_bark_action->setCheckable(true);
 			m_aux_formant_bark_action->setChecked(m_conc->aux_formant_bark());
 			m_aux_formant_bark_action->setToolTip(tr("Show formant values converted to Bark"));
@@ -533,6 +534,7 @@ void ConcordanceView::setupUi()
 	ToolbarKit::addSpacer(m_toolbar);
 
 	auto *analyze_action = new QAction(tr("Analyze"), this);
+	bindCommand(analyze_action, "data_table.analyze");
 	analyze_action->setToolTip(tr("Open analysis view for this concordance"));
 	ToolbarKit::addPrimary(m_toolbar, analyze_action, QStringLiteral(":/icons/statistics.svg"));
 

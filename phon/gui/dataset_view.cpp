@@ -35,6 +35,7 @@
 #include <QLabel>
 #include <QGuiApplication>
 #include <QClipboard>
+#include <phon/gui/command_registry.hpp>
 #include <phon/gui/file_dialog.hpp>
 #include <QLocale>
 #include <phon/gui/dataset_view.hpp>
@@ -82,9 +83,9 @@ void DatasetView::setupUi()
 	//   under the toolbar)
 	// -- File operations (Save always first) --
 	auto *save_action = m_toolbar->addAction(Theme::icon(":/icons/save.svg"), tr("Save dataset"));
-	save_action->setToolTip(tr("Save dataset (Ctrl+S)"));
+	CommandRegistry::setToolTip(save_action, tr("Save dataset"), "view.save");
 
-	auto *csv_action = m_toolbar->addAction(Theme::icon(":/icons/file-spreadsheet.svg"), tr("Export to CSV"));
+	auto *csv_action = addCommand(m_toolbar, "data_table.export_csv", Theme::icon(":/icons/file-spreadsheet.svg"));
 	csv_action->setToolTip(tr("Export dataset to CSV..."));
 
 	ToolbarKit::addGap(m_toolbar);
@@ -101,9 +102,9 @@ void DatasetView::setupUi()
 	// -- Edit menu --
 	auto *edit_menu = new QMenu(this);
 	edit_menu->setToolTipsVisible(true);
-	auto *del_row_action = edit_menu->addAction(Theme::icon(":/icons/grid-2x2-x.svg"), tr("Delete selected rows"));
+	auto *del_row_action = addCommand(edit_menu, "data_table.delete_rows", Theme::icon(":/icons/grid-2x2-x.svg"));
 	del_row_action->setToolTip(tr("Delete selected row(s)"));
-	auto *del_col_action = edit_menu->addAction(Theme::icon(":/icons/circle-minus.svg"), tr("Delete selected columns"));
+	auto *del_col_action = addCommand(edit_menu, "dataset.delete_columns", Theme::icon(":/icons/circle-minus.svg"));
 	del_col_action->setToolTip(tr("Delete selected column(s)"));
 	ToolbarKit::addMenuButton(m_toolbar, QStringLiteral(":/icons/pencil-line.svg"), tr("Edit"),
 	                          tr("Delete rows or columns"), edit_menu);
@@ -111,14 +112,14 @@ void DatasetView::setupUi()
 	// -- Transform menu --
 	auto *transform_menu = new QMenu(this);
 	transform_menu->setToolTipsVisible(true);
-	auto *formula_action = transform_menu->addAction(Theme::icon(":/icons/sigma.svg"), tr("Formula column..."));
+	auto *formula_action = addCommand(transform_menu, "data_table.formula_column", Theme::icon(":/icons/sigma.svg"));
 	formula_action->setToolTip(tr("Compute a column from a formula over one or more numeric columns"));
-	auto *metric_action = transform_menu->addAction(Theme::icon(":/icons/sigma.svg"), tr("Metric column..."));
+	auto *metric_action = addCommand(transform_menu, "data_table.metric_column", Theme::icon(":/icons/sigma.svg"));
 	metric_action->setToolTip(tr("Compute a distance metric (z-score, etc.) for outlier detection"));
-	auto *norm_action = transform_menu->addAction(Theme::icon(":/icons/vowel-space.svg"), tr("Normalize vowels..."));
+	auto *norm_action = addCommand(transform_menu, "data_table.normalize_vowels", Theme::icon(":/icons/vowel-space.svg"));
 	norm_action->setToolTip(tr("Apply vowel normalization (Lobanov, Nearey, Watt & Fabricius)"));
 
-	auto *semitone_action = transform_menu->addAction(Theme::icon(":/icons/pitch.svg"), tr("Convert to semitones..."));
+	auto *semitone_action = addCommand(transform_menu, "data_table.convert_to_semitones", Theme::icon(":/icons/pitch.svg"));
 	semitone_action->setToolTip(tr("Convert pitch values to semitones, with the same reference for all, one per sex or the median of each speaker"));
 	ToolbarKit::addMenuButton(m_toolbar, QStringLiteral(":/icons/sigma.svg"), tr("Transform"),
 	                          tr("Add computed columns"), transform_menu);
@@ -126,14 +127,14 @@ void DatasetView::setupUi()
 	// -- Combine menu (set operations) --
 	auto *combine_menu = new QMenu(this);
 	combine_menu->setToolTipsVisible(true);
-	auto *union_action = combine_menu->addAction(Theme::icon(":/icons/set-union.svg"), tr("Union..."));
+	auto *union_action = addCommand(combine_menu, "data_table.union", Theme::icon(":/icons/set-union.svg"));
 	union_action->setToolTip(tr("Unite with another dataset (A \u222a B)"));
-	auto *intersect_action = combine_menu->addAction(Theme::icon(":/icons/set-intersection.svg"), tr("Intersection..."));
+	auto *intersect_action = addCommand(combine_menu, "data_table.intersection", Theme::icon(":/icons/set-intersection.svg"));
 	intersect_action->setToolTip(tr("Intersect with another dataset (A \u2229 B)"));
-	auto *compl_action = combine_menu->addAction(Theme::icon(":/icons/set-complement.svg"), tr("Complement..."));
+	auto *compl_action = addCommand(combine_menu, "data_table.complement", Theme::icon(":/icons/set-complement.svg"));
 	compl_action->setToolTip(tr("Get complement (A \u2216 B)"));
 	combine_menu->addSeparator();
-	auto *merge_action = combine_menu->addAction(Theme::icon(":/icons/merge-tables.svg"), tr("Merge columns from a table..."));
+	auto *merge_action = addCommand(combine_menu, "data_table.merge_columns", Theme::icon(":/icons/merge-tables.svg"));
 	merge_action->setToolTip(tr("Horizontal merge: add columns from another table"));
 	ToolbarKit::addMenuButton(m_toolbar, QStringLiteral(":/icons/set-union.svg"), tr("Combine"),
 	                          tr("Combine with another dataset"), combine_menu);
@@ -142,6 +143,7 @@ void DatasetView::setupUi()
 	ToolbarKit::addSpacer(m_toolbar);
 
 	auto *analyze_action = new QAction(tr("Analyze"), this);
+	bindCommand(analyze_action, "data_table.analyze");
 	analyze_action->setToolTip(tr("Open analysis view for this dataset"));
 	ToolbarKit::addPrimary(m_toolbar, analyze_action, QStringLiteral(":/icons/statistics.svg"));
 

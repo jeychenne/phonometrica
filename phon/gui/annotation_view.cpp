@@ -23,6 +23,7 @@
 #include <cmath>
 #include <QMenu>
 #include <QToolButton>
+#include <phon/gui/command_registry.hpp>
 #include <phon/gui/align_dialog.hpp>
 #include <phon/gui/phonetize_dialog.hpp>
 #include <phon/gui/tag_dialog.hpp>
@@ -37,7 +38,6 @@
 #include <QFileInfo>
 #include <phon/gui/file_dialog.hpp>
 #include <QVBoxLayout>
-#include <QShortcut>
 #include <optional>
 #include <phon/gui/annotation_view.hpp>
 #include <phon/gui/signal_figure.hpp>
@@ -211,10 +211,12 @@ void AnnotationView::addEditTools(QToolBar *toolbar)
 	// The anchor modes are kept as checkable actions (the rest of the view and the layers react to them); the
 	// segmented control is their visible face. Select = neither mode.
 	m_add_anchor_action = new QAction(Theme::icon(":/icons/anchor.svg"), tr("Add anchors"), this);
+	bindCommand(m_add_anchor_action, "annotation.add_anchors");
 	m_add_anchor_action->setCheckable(true);
 	connect(m_add_anchor_action, &QAction::toggled, this, &AnnotationView::onToggleAddAnchor);
 
 	m_remove_anchor_action = new QAction(Theme::icon(":/icons/eraser.svg"), tr("Remove anchors"), this);
+	bindCommand(m_remove_anchor_action, "annotation.remove_anchors");
 	m_remove_anchor_action->setCheckable(true);
 	connect(m_remove_anchor_action, &QAction::toggled, this, &AnnotationView::onToggleRemoveAnchor);
 
@@ -241,7 +243,7 @@ void AnnotationView::addEditTools(QToolBar *toolbar)
 	connect(m_remove_anchor_action, &QAction::toggled, this, sync);
 
 	// Anchor sharing toggle (checked = unshared, shown as a broken link).
-	m_link_action = toolbar->addAction(Theme::icon(":/icons/unlink.svg"), tr("Share/unshare anchors"));
+	m_link_action = addCommand(toolbar, "annotation.share_anchors", Theme::icon(":/icons/unlink.svg"));
 	m_link_action->setCheckable(true);
 	m_link_action->setChecked(true);
 	connect(m_link_action, &QAction::toggled, this, &AnnotationView::onToggleAnchorSharing);
@@ -255,7 +257,7 @@ void AnnotationView::addLeadingActions(QToolBar *toolbar)
 	connect(save_action, &QAction::triggered, this, &AnnotationView::onSaveAnnotation);
 	auto *save_menu = new QMenu(this);
 	save_menu->addAction(tr("Save annotation"), this, &AnnotationView::onSaveAnnotation);
-	save_menu->addAction(tr("Save annotation as..."), this, &AnnotationView::onSaveAnnotationAs);
+	connect(addCommand(save_menu, "annotation.save_as"), &QAction::triggered, this, &AnnotationView::onSaveAnnotationAs);
 	save_action->setMenu(save_menu);
 	if (auto *button = qobject_cast<QToolButton *>(toolbar->widgetForAction(save_action)))
 		button->setPopupMode(QToolButton::MenuButtonPopup);
@@ -274,26 +276,30 @@ void AnnotationView::addAnnotationToolbar(QToolBar *toolbar)
 
 	// Layer management menu.
 	auto *layer_menu = new QMenu(this);
-	layer_menu->addAction(tr("Add new layer..."), this, &AnnotationView::onCreateLayer);
-	layer_menu->addAction(tr("Remove selected layer"), this, &AnnotationView::onRemoveLayer);
+	connect(addCommand(layer_menu, "layer.add"), &QAction::triggered, this, &AnnotationView::onCreateLayer);
+	connect(addCommand(layer_menu, "layer.remove"), &QAction::triggered, this, &AnnotationView::onRemoveLayer);
 	layer_menu->addSeparator();
-	layer_menu->addAction(tr("Duplicate selected layer"), this, &AnnotationView::onDuplicateLayer);
-	layer_menu->addAction(tr("Rename selected layer"), this, &AnnotationView::onRenameLayer);
-	layer_menu->addAction(tr("Clear selected layer"), this, &AnnotationView::onClearLayer);
+	connect(addCommand(layer_menu, "layer.duplicate"), &QAction::triggered, this, &AnnotationView::onDuplicateLayer);
+	connect(addCommand(layer_menu, "layer.rename"), &QAction::triggered, this, &AnnotationView::onRenameLayer);
+	connect(addCommand(layer_menu, "layer.clear"), &QAction::triggered, this, &AnnotationView::onClearLayer);
 	layer_menu->addSeparator();
-	layer_menu->addAction(tr("Merge layers..."), this, [this]() { mergeLayersWithPrompt(focusedLayerIndex()); });
-	layer_menu->addAction(tr("Extract layers to a new annotation..."), this, [this]() {
+	connect(addCommand(layer_menu, "layer.merge"), &QAction::triggered, this, [this]() {
+		mergeLayersWithPrompt(focusedLayerIndex());
+	});
+	connect(addCommand(layer_menu, "layer.extract"), &QAction::triggered, this, [this]() {
 		extractLayersWithPrompt(focusedLayerIndex());
 	});
 	layer_menu->addSeparator();
-	layer_menu->addAction(tr("Fill intervals from text..."), this, &AnnotationView::onFillLayer);
+	connect(addCommand(layer_menu, "layer.fill_from_text"), &QAction::triggered, this, &AnnotationView::onFillLayer);
 	// In the order of the workflow: alignment can copy the tags onto the aligned words.
-	layer_menu->addAction(tr("Tag parts of speech..."), this, &AnnotationView::onTagLayer);
-	layer_menu->addAction(tr("Phonetize transcription..."), this, &AnnotationView::onPhonetizeLayer);
-	layer_menu->addAction(tr("Align transcription..."), this, &AnnotationView::onAlignLayer);
+	connect(addCommand(layer_menu, "layer.tag"), &QAction::triggered, this, &AnnotationView::onTagLayer);
+	connect(addCommand(layer_menu, "layer.phonetize"), &QAction::triggered, this, &AnnotationView::onPhonetizeLayer);
+	connect(addCommand(layer_menu, "layer.align"), &QAction::triggered, this, &AnnotationView::onAlignLayer);
 	layer_menu->addSeparator();
-	layer_menu->addAction(tr("Validate labels with a coding protocol..."), this, &AnnotationView::onValidateLayer);
-	layer_menu->addAction(tr("Compare layers..."), this, [this]() { compareLayers(std::max<intptr_t>(0, focusedLayerIndex())); });
+	connect(addCommand(layer_menu, "layer.validate"), &QAction::triggered, this, &AnnotationView::onValidateLayer);
+	connect(addCommand(layer_menu, "layer.compare"), &QAction::triggered, this, [this]() {
+		compareLayers(std::max<intptr_t>(0, focusedLayerIndex()));
+	});
 
 	auto *layer_action = new QAction(Theme::icon(":/icons/layers.svg"), tr("Manage layers"), this);
 	layer_action->setMenu(layer_menu);
@@ -301,14 +307,9 @@ void AnnotationView::addAnnotationToolbar(QToolBar *toolbar)
 	if (auto *lb = qobject_cast<QToolButton *>(toolbar->widgetForAction(layer_action)))
 		lb->setPopupMode(QToolButton::InstantPopup);
 
-	// Bookmark the current event selection. Uses the same icon as the
-	// concordance view bookmark button for consistency. The Ctrl+B shortcut
-	// is scoped to this view (rather than global) so it doesn't fire in
-	// other views; the status tip is shown in the toolbar tooltip.
-	m_bookmark_action = toolbar->addAction(Theme::icon(":/icons/book-marked.svg"), tr("Bookmark"));
-	m_bookmark_action->setToolTip(tr("Bookmark the selected event (Ctrl+B)"));
-	m_bookmark_action->setShortcut(QKeySequence(tr("Ctrl+B")));
-	m_bookmark_action->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+	// Bookmark the current event selection. Uses the same icon as the concordance view bookmark button for consistency.
+	m_bookmark_action = addCommand(toolbar, "annotation.bookmark", Theme::icon(":/icons/book-marked.svg"));
+	CommandRegistry::setToolTip(m_bookmark_action, tr("Bookmark the selected event"), "annotation.bookmark");
 	connect(m_bookmark_action, &QAction::triggered, this, &AnnotationView::onCreateBookmark);
 }
 
@@ -339,21 +340,15 @@ void AnnotationView::addAnnotationLayers(QLayout *layout)
 	connect(m_searchbar, &SearchBar::replaceRequested, this, &AnnotationView::onAnnotReplace);
 	connect(m_searchbar, &SearchBar::replaceAllRequested, this, &AnnotationView::onAnnotReplaceAll);
 
-	// Keyboard shortcuts for find/replace (the main window's action shortcuts
-	// are display-only; each view must provide its own).
-	auto *findShortcut = new QShortcut(QKeySequence::Find, this);
-	findShortcut->setContext(Qt::WidgetWithChildrenShortcut);
-	connect(findShortcut, &QShortcut::activated, this, &AnnotationView::find);
-
-	auto *replaceShortcut = new QShortcut(QKeySequence(tr("Ctrl+H")), this);
-	replaceShortcut->setContext(Qt::WidgetWithChildrenShortcut);
-	connect(replaceShortcut, &QShortcut::activated, this, &AnnotationView::replace);
+	// The entries of the menu Edit only show the keys: each view must provide its own.
+	connect(addCommandKey("edit.find"), &QAction::triggered, this, &AnnotationView::find);
+	connect(addCommandKey("edit.replace"), &QAction::triggered, this, &AnnotationView::replace);
 }
 
 void AnnotationView::addDisplayMenuEntries(QMenu *menu)
 {
 	menu->addSeparator();
-	menu->addAction(tr("Select visible layers..."), this, &AnnotationView::onShowHideLayers);
+	connect(addCommand(menu, "layer.select_visible"), &QAction::triggered, this, &AnnotationView::onShowHideLayers);
 }
 
 void AnnotationView::fillFigureSpec(SignalFigureSpec &spec) const

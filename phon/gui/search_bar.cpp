@@ -26,6 +26,7 @@
 #include <QPushButton>
 #include <QLabel>
 #include <QKeyEvent>
+#include <phon/gui/command_registry.hpp>
 #include <phon/gui/search_bar.hpp>
 #include <phon/regex.hpp>
 #include <phon/gui/theme/theme.hpp>
@@ -83,8 +84,10 @@ void SearchBar::setupUi()
 		layout->addWidget(button);
 		return button;
 	};
-	m_previous_btn = add_button(QStringLiteral(":/icons/arrow-up.svg"), tr("Previous match (Shift+F3)"));
-	m_next_btn = add_button(QStringLiteral(":/icons/arrow-down.svg"), tr("Next match (F3)"));
+	m_previous_btn = add_button(QStringLiteral(":/icons/arrow-up.svg"), tr("Previous match"));
+	CommandRegistry::setToolTip(m_previous_btn, tr("Previous match"), "script.find_previous");
+	m_next_btn = add_button(QStringLiteral(":/icons/arrow-down.svg"), tr("Next match"));
+	CommandRegistry::setToolTip(m_next_btn, tr("Next match"), "script.find_next");
 	connect(m_previous_btn, &QPushButton::clicked, this, &SearchBar::previousRequested);
 	connect(m_next_btn, &QPushButton::clicked, this, &SearchBar::findRequested);
 	m_matches = new QLabel(this);

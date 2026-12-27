@@ -266,7 +266,6 @@ private:
 	QAction *m_hint_action = nullptr;
 	QAction *m_error_action = nullptr;
 	QAction *m_script_hint_action = nullptr;
-	QList<QAction *> m_shortcut_actions; // the actions of the menus that have a shortcut
 
 	QLabel *m_position_label = nullptr;
 	QLabel *m_problem_label = nullptr;

@@ -65,7 +65,7 @@ signals:
 private:
 
 	// A row of the page: an icon, a title with a detail line below it, and an optional shortcut on the right.
-	QPushButton *makeRow(const QString &icon, const QString &title, const QString &detail, const QString &shortcut,
+	QPushButton *makeRow(const QString &icon, const QString &title, const QString &detail, const char *command,
 	                     bool tile, QWidget *parent);
 
 	// Remove a project from the recent list (not from the disk).

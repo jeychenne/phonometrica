@@ -21,6 +21,8 @@
 
 #include <cassert>
 #include <QHash>
+#include <QKeyEvent>
+#include <QWidget>
 #include <phon/gui/command_registry.hpp>
 
 namespace phonometrica {
@@ -35,6 +37,32 @@ QHash<QString, QList<QAction *>> &bound_actions()
 	return actions;
 }
 
+// The keys that differ from the default ones.
+QHash<QString, QKeySequence> &chosen_keys()
+{
+	static QHash<QString, QKeySequence> keys;
+	return keys;
+}
+
+struct ToolTip
+{
+	QString text;
+	const char *id;
+	QString shown;
+};
+
+QHash<QObject *, ToolTip> &tooltips()
+{
+	static QHash<QObject *, ToolTip> tips;
+	return tips;
+}
+
+QHash<QObject *, QList<std::function<void()>>> &followers()
+{
+	static QHash<QObject *, QList<std::function<void()>>> updates;
+	return updates;
+}
+
 } // anonymous namespace
 
 const std::vector<CommandRegistry::Command> &CommandRegistry::commands()
@@ -42,97 +70,272 @@ const std::vector<CommandRegistry::Command> &CommandRegistry::commands()
 	// Built at the first call, once there is an application: the standard keys depend on the platform.
 	static const std::vector<Command> commands = [] {
 		std::vector<Command> list;
-		auto window = [&list](const char *id, const QString &label, const QKeySequence &key = {}) {
-			list.push_back({ QString::fromLatin1(id), label, Scope::Window, key });
+		auto scope = Scope::Window;
+		auto add = [&](const char *id, const QString &label, const QKeySequence &key = {}) {
+			list.push_back({ QString::fromLatin1(id), label, scope, key });
 		};
+
 		// File
-		window("annotation.new", tr("New annotation..."));
-		window("script.new", tr("New script"), QKeySequence::New);
-		window("note.new", tr("New note"));
-		window("project.open", tr("Open project..."), Qt::CTRL | Qt::Key_O);
-		window("project.open_recent", tr("Open most recent project"), Qt::CTRL | Qt::SHIFT | Qt::Key_O);
-		window("project.add_files", tr("Add files to project..."), Qt::CTRL | Qt::SHIFT | Qt::Key_A);
-		window("project.add_folder", tr("Add content of directory to project..."));
-		window("project.save", tr("Save project"), Qt::CTRL | Qt::SHIFT | Qt::Key_S);
-		window("project.save_as", tr("Save project as..."));
-		window("app.preferences", tr("Preferences..."));
-		window("project.locate_missing_files", tr("Locate missing files..."));
-		window("annotation.import_elan", tr("Import ELAN files (.eaf)..."));
-		window("project.import_metadata", tr("Import metadata from CSV file..."));
-		window("annotation.export_text", tr("Export annotation(s) to plain text..."));
-		window("annotation.export_elan", tr("Export annotation to ELAN..."));
-		window("project.export_metadata", tr("Export project metadata to CSV file..."));
-		window("view.close", tr("Close current view"), Qt::CTRL | Qt::Key_W);
-		window("view.close_all", tr("Close all views"), Qt::CTRL | Qt::SHIFT | Qt::Key_W);
-		window("project.close", tr("Close project"));
-		window("app.quit", tr("Quit"), QKeySequence::Quit);
+		add("annotation.new", tr("New annotation..."));
+		add("script.new", tr("New script"), QKeySequence::New);
+		add("note.new", tr("New note"));
+		add("project.open", tr("Open project..."), Qt::CTRL | Qt::Key_O);
+		add("project.open_recent", tr("Open most recent project"), Qt::CTRL | Qt::SHIFT | Qt::Key_O);
+		add("project.add_files", tr("Add files to project..."), Qt::CTRL | Qt::SHIFT | Qt::Key_A);
+		add("project.add_folder", tr("Add content of directory to project..."));
+		add("project.save", tr("Save project"), Qt::CTRL | Qt::SHIFT | Qt::Key_S);
+		add("project.save_as", tr("Save project as..."));
+		add("app.preferences", tr("Preferences..."));
+		add("project.locate_missing_files", tr("Locate missing files..."));
+		add("annotation.import_elan", tr("Import ELAN files (.eaf)..."));
+		add("project.import_metadata", tr("Import metadata from CSV file..."));
+		add("annotation.export_text", tr("Export annotation(s) to plain text..."));
+		add("annotation.export_elan", tr("Export annotation to ELAN..."));
+		add("project.export_metadata", tr("Export project metadata to CSV file..."));
+		add("view.close", tr("Close current view"), Qt::CTRL | Qt::Key_W);
+		add("view.close_all", tr("Close all views"), Qt::CTRL | Qt::SHIFT | Qt::Key_W);
+		add("project.close", tr("Close project"));
+		add("app.quit", tr("Quit"), QKeySequence::Quit);
 
 		// Edit
-		window("edit.undo", tr("Undo"), QKeySequence::Undo);
-		window("edit.redo", tr("Redo"), QKeySequence::Redo);
-		window("edit.find", tr("Find..."), QKeySequence::Find);
-		window("edit.replace", tr("Replace..."), Qt::CTRL | Qt::Key_H);
+		add("edit.undo", tr("Undo"), QKeySequence::Undo);
+		add("edit.redo", tr("Redo"), QKeySequence::Redo);
+		add("edit.find", tr("Find..."), QKeySequence::Find);
+		add("edit.replace", tr("Replace..."), Qt::CTRL | Qt::Key_H);
 
 		// Not in the menus: they act on the current view, as its own buttons do
-		window("view.save", tr("Save current view"), QKeySequence::Save);
-		window("view.run", tr("Run current view"), Qt::CTRL | Qt::Key_Return);
+		add("view.save", tr("Save current view"), QKeySequence::Save);
+		add("view.run", tr("Run current view"), Qt::CTRL | Qt::Key_Return);
 
 		// Speech
-		window("sound.record", tr("Record sound..."));
-		window("sound.resample", tr("Resample..."));
-		window("sound.convert_to_mono", tr("Convert to mono..."));
-		window("sound.remove_dc_offset_and_hum", tr("Remove DC offset and hum..."));
-		window("sound.filter", tr("Filter..."));
-		window("sound.change_amplitude", tr("Change amplitude..."));
-		window("sound.convert_format", tr("Convert format..."));
-		window("sound.anonymize", tr("Anonymize..."));
-		window("speech.find_silences", tr("Find silences..."));
-		window("speech.transcribe", tr("Transcribe audio..."));
-		window("speech.tag", tr("Tag transcriptions..."));
-		window("speech.phonetize", tr("Phonetize transcriptions..."));
-		window("speech.align", tr("Align transcriptions..."));
+		add("sound.record", tr("Record sound..."));
+		add("sound.resample", tr("Resample..."));
+		add("sound.convert_to_mono", tr("Convert to mono..."));
+		add("sound.remove_dc_offset_and_hum", tr("Remove DC offset and hum..."));
+		add("sound.filter", tr("Filter..."));
+		add("sound.change_amplitude", tr("Change amplitude..."));
+		add("sound.convert_format", tr("Convert format..."));
+		add("sound.anonymize", tr("Anonymize..."));
+		add("speech.find_silences", tr("Find silences..."));
+		add("speech.transcribe", tr("Transcribe audio..."));
+		add("speech.tag", tr("Tag transcriptions..."));
+		add("speech.phonetize", tr("Phonetize transcriptions..."));
+		add("speech.align", tr("Align transcriptions..."));
 
 		// Analysis
-		window("query.find_in_annotations", tr("Find in annotations..."), Qt::CTRL | Qt::SHIFT | Qt::Key_F);
-		window("query.measure_formants", tr("Measure formants..."));
-		window("query.measure_pitch", tr("Measure pitch..."));
-		window("query.measure_voice_quality", tr("Measure voice quality..."));
-		window("query.measure_intensity", tr("Measure intensity..."));
-		window("query.measure_spectral_shape", tr("Measure spectral shape..."));
-		window("query.edit_last", tr("Edit last query..."), Qt::CTRL | Qt::Key_L);
-		window("data.analyze", tr("Analyze data..."));
-		window("data.visualize", tr("Visualize data..."));
+		add("query.find_in_annotations", tr("Find in annotations..."), Qt::CTRL | Qt::SHIFT | Qt::Key_F);
+		add("query.measure_formants", tr("Measure formants..."));
+		add("query.measure_pitch", tr("Measure pitch..."));
+		add("query.measure_voice_quality", tr("Measure voice quality..."));
+		add("query.measure_intensity", tr("Measure intensity..."));
+		add("query.measure_spectral_shape", tr("Measure spectral shape..."));
+		add("query.edit_last", tr("Edit last query..."), Qt::CTRL | Qt::Key_L);
+		add("data.analyze", tr("Analyze data..."));
+		add("data.visualize", tr("Visualize data..."));
 
 		// Tools
-		window("script.run_file", tr("Run script..."));
-		window("protocol.build", tr("Build coding protocol..."));
-		window("plugins.manage", tr("Manage plugins..."));
-		window("plugins.install_from_github", tr("Install plugin from GitHub..."));
-		window("plugins.install_from_zip", tr("Install plugin from ZIP..."));
-		window("plugins.check_for_updates", tr("Check for plugin updates"));
-		window("plugins.reload_all", tr("Reload all plugins"));
-		window("plugins.new", tr("New plugin..."));
-		window("plugins.edit_files", tr("Edit plugin files..."));
-		window("plugins.build_zip", tr("Build plugin ZIP..."));
-		window("plugins.guide", tr("Plugin guide"));
+		add("script.run_file", tr("Run script..."));
+		add("protocol.build", tr("Build coding protocol..."));
+		add("plugin_manager.manage", tr("Manage plugins..."));
+		add("plugin_manager.install_from_github", tr("Install plugin from GitHub..."));
+		add("plugin_manager.install_from_zip", tr("Install plugin from ZIP..."));
+		add("plugin_manager.check_for_updates", tr("Check for plugin updates"));
+		add("plugin_manager.reload_all", tr("Reload all plugins"));
+		add("plugin_manager.new", tr("New plugin..."));
+		add("plugin_manager.edit_files", tr("Edit plugin files..."));
+		add("plugin_manager.build_zip", tr("Build plugin ZIP..."));
+		add("plugin_manager.guide", tr("Plugin guide"));
 
 		// Window
-		window("window.command_palette", tr("Command palette..."), Qt::CTRL | Qt::Key_K);
-		window("window.file_manager", tr("File manager"));
-		window("window.utilities", tr("Utilities"));
-		window("window.inspector", tr("Inspector"));
-		window("window.maximize_viewer", tr("Maximize viewer"), Qt::CTRL | Qt::Key_Up);
-		window("window.restore_layout", tr("Restore default layout"), Qt::CTRL | Qt::SHIFT | Qt::Key_Up);
+		add("window.command_palette", tr("Command palette..."), Qt::CTRL | Qt::Key_K);
+		add("window.file_manager", tr("File manager"));
+		add("window.utilities", tr("Utilities"));
+		add("window.inspector", tr("Inspector"));
+		add("window.maximize_viewer", tr("Maximize viewer"), Qt::CTRL | Qt::Key_Up);
+		add("window.restore_layout", tr("Restore default layout"), Qt::CTRL | Qt::SHIFT | Qt::Key_Up);
 
 		// Help
-		window("help.documentation", tr("Documentation"), QKeySequence::HelpContents);
-		window("help.scripting", tr("Scripting"));
-		window("help.website", tr("Go to website"));
-		window("help.acknowledgements", tr("Acknowledgements"));
-		window("help.license", tr("License"));
-		window("help.sound_information", tr("Sound information"));
-		window("app.check_for_updates", tr("Check for Updates..."));
-		window("app.about", tr("About Phonometrica"));
+		add("help.documentation", tr("Documentation"), QKeySequence::HelpContents);
+		add("help.scripting", tr("Scripting"));
+		add("help.website", tr("Go to website"));
+		add("help.acknowledgements", tr("Acknowledgements"));
+		add("help.license", tr("License"));
+		add("help.sound_information", tr("Sound information"));
+		add("app.check_for_updates", tr("Check for Updates..."));
+		add("app.about", tr("About Phonometrica"));
+
+		// Sound and annotation views
+		scope = Scope::Sound;
+		add("sound.play_window", tr("Play current window"));
+		add("sound.play_selection", tr("Play selection"));
+		add("sound.slower", tr("Slower"), Qt::CTRL | Qt::Key_BracketLeft);
+		add("sound.faster", tr("Faster"), Qt::CTRL | Qt::Key_BracketRight);
+		add("sound.move_backward", tr("Shift window backward"));
+		add("sound.move_forward", tr("Shift window forward"));
+		add("sound.zoom_out", tr("Zoom out"));
+		add("sound.zoom_in", tr("Zoom in"));
+		add("sound.zoom_to_selection", tr("Zoom to selection"));
+		add("sound.view_whole_file", tr("View whole file"));
+		add("sound.track_mouse", tr("Track mouse position"));
+		add("sound.show_waveform", tr("Waveform"));
+		add("sound.show_spectrogram", tr("Spectrogram"));
+		add("sound.show_formants", tr("Formants"));
+		add("sound.show_pitch", tr("Pitch"));
+		add("sound.show_intensity", tr("Intensity"));
+		add("sound.show_glottal_pulses", tr("Glottal pulses"));
+		add("sound.local_scaling", tr("Local scaling"));
+		add("sound.global_scaling", tr("Global scaling"));
+		add("sound.fixed_scaling", tr("Fixed (-1..+1)"));
+		add("sound.pitch_in_separate_track", tr("Separate track"));
+		add("sound.pitch_over_spectrogram", tr("Over the spectrogram"));
+		add("sound.average_channels", tr("Average channels"));
+		add("sound.signal_settings", tr("Signal settings..."));
+		add("sound.spectrogram_settings", tr("Spectrogram settings"));
+		add("sound.pitch_settings", tr("Pitch settings"));
+		add("sound.formant_settings", tr("Formant settings"));
+		add("sound.intensity_settings", tr("Intensity settings"));
+		add("sound.view_fft_spectrum", tr("View FFT spectrum"), Qt::Key_F5);
+		add("sound.view_lpc_spectrum", tr("View LPC spectrum"));
+		add("sound.view_fft_and_lpc_spectrum", tr("View FFT && LPC spectrum"), Qt::SHIFT | Qt::Key_F5);
+		add("sound.get_spectral_shape", tr("Get spectral shape"));
+		add("sound.get_spectral_level", tr("Get spectral level..."));
+		add("sound.get_formants", tr("Get formants"), Qt::Key_F6);
+		add("sound.get_mean_formants", tr("Get mean formants"), Qt::SHIFT | Qt::Key_F6);
+		add("sound.get_pitch", tr("Get pitch"), Qt::Key_F7);
+		add("sound.get_mean_pitch", tr("Get mean pitch"), Qt::SHIFT | Qt::Key_F7);
+		add("sound.get_intensity", tr("Get intensity"), Qt::Key_F8);
+		add("sound.get_mean_intensity", tr("Get mean intensity"), Qt::SHIFT | Qt::Key_F8);
+		add("sound.get_h1_h2", tr("Get H1–H2"));
+		add("sound.get_mean_h1_h2", tr("Get mean H1–H2"));
+		add("sound.get_voice_report", tr("Get voice report"), Qt::Key_F9);
+		add("sound.go_to_time", tr("Go to time..."));
+		add("sound.select_window", tr("Select window"));
+		add("sound.move_to_zero_crossing", tr("Move to nearest zero crossing"), Qt::CTRL | Qt::Key_0);
+		add("sound.export_figure", tr("Export figure..."), Qt::CTRL | Qt::SHIFT | Qt::Key_E);
+
+		// Annotation views
+		scope = Scope::Annotation;
+		add("annotation.save_as", tr("Save annotation as..."));
+		add("annotation.add_anchors", tr("Add anchors"));
+		add("annotation.remove_anchors", tr("Remove anchors"));
+		add("annotation.share_anchors", tr("Share/unshare anchors"));
+		add("annotation.bookmark", tr("Bookmark"), Qt::CTRL | Qt::Key_B);
+		add("layer.add", tr("Add new layer..."));
+		add("layer.remove", tr("Remove selected layer"));
+		add("layer.duplicate", tr("Duplicate selected layer"));
+		add("layer.rename", tr("Rename selected layer"));
+		add("layer.clear", tr("Clear selected layer"));
+		add("layer.merge", tr("Merge layers..."));
+		add("layer.extract", tr("Extract layers to a new annotation..."));
+		add("layer.fill_from_text", tr("Fill intervals from text..."));
+		add("layer.tag", tr("Tag parts of speech..."));
+		add("layer.phonetize", tr("Phonetize transcription..."));
+		add("layer.align", tr("Align transcription..."));
+		add("layer.validate", tr("Validate labels with a coding protocol..."));
+		add("layer.compare", tr("Compare layers..."));
+		add("layer.select_visible", tr("Select visible layers..."));
+
+		// Script views
+		scope = Scope::Script;
+		add("script.run_whole", tr("Run whole script"));
+		add("script.run_selection", tr("Run selection"));
+		add("script.run_section", tr("Run section"), Qt::CTRL | Qt::SHIFT | Qt::Key_Return);
+		add("script.run_function", tr("Run function..."), Qt::CTRL | Qt::ALT | Qt::Key_Return);
+		add("script.run_in_console", tr("Run in console"));
+		add("script.debug", tr("Debug script"), Qt::Key_F5);
+		add("script.toggle_breakpoint", tr("Toggle breakpoint"), Qt::Key_F9);
+		add("script.remove_all_breakpoints", tr("Remove all breakpoints"));
+		add("script.pause_on_errors", tr("Pause on errors"));
+		add("script.step_over", tr("Step over"), Qt::Key_F10);
+		add("script.step_into", tr("Step into"), Qt::Key_F11);
+		add("script.step_out", tr("Step out"), Qt::SHIFT | Qt::Key_F11);
+		add("script.indent", tr("Indent"));
+		add("script.unindent", tr("Unindent"));
+		add("script.reindent", tr("Reindent"), Qt::CTRL | Qt::SHIFT | Qt::Key_I);
+		add("script.toggle_comment", tr("Toggle comment"), Qt::CTRL | Qt::Key_Slash);
+		add("script.go_to_definition", tr("Go to definition"), Qt::Key_F12);
+		add("script.go_back", tr("Go back"), Qt::ALT | Qt::Key_Left);
+		add("script.find_uses", tr("Find uses"), Qt::SHIFT | Qt::Key_F12);
+		add("script.rename", tr("Rename..."), Qt::Key_F2);
+		add("script.write_init", tr("Create or complete init"));
+		add("script.find_next", tr("Find next"), Qt::Key_F3);
+		add("script.find_previous", tr("Find previous"), Qt::SHIFT | Qt::Key_F3);
+		add("script.find_in_scripts", tr("Find in scripts..."), Qt::CTRL | Qt::ALT | Qt::Key_F);
+		add("script.next_error", tr("Next error"), Qt::Key_F8);
+		add("script.previous_error", tr("Previous error"), Qt::SHIFT | Qt::Key_F8);
+		add("script.correct_error", tr("Correct error"), Qt::CTRL | Qt::Key_Period);
+		add("script.go_to_line", tr("Go to line..."), Qt::CTRL | Qt::Key_G);
+		add("script.auto_completion", tr("Auto-completion and call tips"));
+		add("script.check_errors", tr("Check for errors as you type"));
+		add("script.show_hints", tr("Show hints"));
+		add("script.fold_block", tr("Fold or unfold block"), Qt::CTRL | Qt::Key_M);
+		add("script.fold_all_functions", tr("Fold all functions"), Qt::CTRL | Qt::SHIFT | Qt::Key_M);
+		add("script.unfold_all", tr("Unfold all"), Qt::CTRL | Qt::SHIFT | Qt::Key_U);
+		add("script.view_bytecode", tr("View bytecode..."));
+
+		// Concordance and dataset views
+		scope = Scope::DataTable;
+		add("data_table.export_csv", tr("Export to CSV"));
+		add("data_table.filter", tr("Filter"));
+		add("data_table.clear_filter", tr("Clear"));
+		add("data_table.subset", tr("Subset"));
+		add("data_table.delete_rows", tr("Delete selected rows"));
+		add("data_table.formula_column", tr("Formula column..."));
+		add("data_table.metric_column", tr("Metric column..."));
+		add("data_table.normalize_vowels", tr("Normalize vowels..."));
+		add("data_table.convert_to_semitones", tr("Convert to semitones..."));
+		add("data_table.union", tr("Union..."));
+		add("data_table.intersection", tr("Intersection..."));
+		add("data_table.complement", tr("Complement..."));
+		add("data_table.merge_columns", tr("Merge columns from a table..."));
+		add("data_table.analyze", tr("Analyze"));
+
+		// Concordance views
+		scope = Scope::Concordance;
+		add("concordance.bookmark", tr("Bookmark"));
+		add("concordance.edit_match_text", tr("Edit match text..."));
+		add("concordance.rename", tr("Rename concordance..."));
+		add("concordance.columns_from_script", tr("Columns from a script..."));
+		add("concordance.import_columns_by_id", tr("Match by ID..."));
+		add("concordance.import_columns_by_line", tr("Match by line..."));
+		add("concordance.import_columns_by_key", tr("Look up by key..."));
+		add("concordance.show_match_info", tr("Match info"));
+		add("concordance.show_context", tr("Context"));
+		add("concordance.show_measurement_time", tr("Measurement time"));
+		add("concordance.show_metadata", tr("Metadata"));
+		add("concordance.long_format", tr("Long format (one row per time point)"));
+		add("concordance.show_parameter_values", tr("Parameter override values"));
+		add("concordance.open_in_split_view", tr("Open matches in split view"));
+		add("concordance.highlight_targets", tr("Highlight targets"));
+		add("concordance.formants_in_erb", tr("ERB values"));
+		add("concordance.formants_in_bark", tr("Bark values"));
+		add("concordance.pitch_in_semitones", tr("Semitones"));
+		add("concordance.pitch_in_erb", tr("ERB rate"));
+		add("concordance.merged_pitch_in_semitones", tr("F0 \u2192 Semitones"));
+		add("concordance.merged_pitch_in_erb", tr("F0 \u2192 ERB rate"));
+		add("concordance.merged_formants_in_erb", tr("formants \u2192 ERB"));
+		add("concordance.merged_formants_in_bark", tr("formants \u2192 Bark"));
+
+		// Dataset views
+		scope = Scope::Dataset;
+		add("dataset.delete_columns", tr("Delete selected columns"));
+
+		// Note views
+		scope = Scope::Note;
+		add("note.bold", tr("Bold"), QKeySequence::Bold);
+		add("note.italic", tr("Italic"), QKeySequence::Italic);
+		add("note.strikethrough", tr("Strikethrough"), Qt::CTRL | Qt::SHIFT | Qt::Key_X);
+		add("note.code", tr("Code"), Qt::CTRL | Qt::Key_E);
+		add("note.bulleted_list", tr("Bulleted list"), Qt::CTRL | Qt::SHIFT | Qt::Key_8);
+		add("note.numbered_list", tr("Numbered list"), Qt::CTRL | Qt::SHIFT | Qt::Key_7);
+		add("note.checklist", tr("Checklist"), Qt::CTRL | Qt::SHIFT | Qt::Key_9);
+		add("note.link", tr("Link..."));
+		add("note.clear_formatting", tr("Clear formatting"), Qt::CTRL | Qt::Key_Backslash);
+
+		// Analysis views
+		scope = Scope::Analysis;
+		add("analysis.export_to_r", tr("Export to R…"));
+		add("analysis.add_to_data", tr("Add to data…"));
 		return list;
 	}();
 	return commands;
@@ -145,6 +348,78 @@ const CommandRegistry::Command *CommandRegistry::find(const QString &id)
 	return nullptr;
 }
 
+bool CommandRegistry::overlap(Scope a, Scope b)
+{
+	auto covers = [](Scope outer, Scope inner) {
+		switch (outer)
+		{
+			case Scope::Window:    return true;
+			case Scope::Sound:     return inner == Scope::Annotation;
+			case Scope::DataTable: return inner == Scope::Concordance || inner == Scope::Dataset;
+			default:               return false;
+		}
+	};
+	return a == b || covers(a, b) || covers(b, a);
+}
+
+QKeySequence CommandRegistry::key(const QString &id)
+{
+	if (auto it = chosen_keys().constFind(id); it != chosen_keys().constEnd())
+		return *it;
+	auto *command = find(id);
+	return command ? command->key : QKeySequence();
+}
+
+void CommandRegistry::setKey(const QString &id, const QKeySequence &key)
+{
+	auto *command = find(id);
+	if (!command || key == CommandRegistry::key(id))
+		return;
+	if (key == command->key)
+		chosen_keys().remove(id);
+	else
+		chosen_keys().insert(id, key);
+
+	for (auto *action : actions(id))
+		action->setShortcut(key);
+	for (auto it = tooltips().begin(); it != tooltips().end(); ++it)
+	{
+		auto text = withKey(it->text, it->id);
+		// Unless it was replaced, by the reason why a command is disabled for example.
+		if (it.key()->property("toolTip").toString() == it->shown)
+			it.key()->setProperty("toolTip", text);
+		it->shown = text;
+	}
+	const auto updates = followers();
+	for (auto &list : updates)
+		for (auto &update : list) update();
+}
+
+static bool is_key(const QKeyEvent *event, const QKeySequence &key)
+{
+	if (key.isEmpty())
+		return false;
+	const auto modifiers = event->modifiers() & ~(Qt::KeypadModifier | Qt::GroupSwitchModifier);
+	const auto code = Qt::Key(event->key());
+	if (key == QKeySequence(QKeyCombination(modifiers, code)))
+		return true;
+	// Digits and signs such as `/` need Shift on some keyboards.
+	const bool sign = code > Qt::Key_Space && code <= Qt::Key_AsciiTilde && !(code >= Qt::Key_A && code <= Qt::Key_Z);
+	return sign && key == QKeySequence(QKeyCombination(modifiers & ~Qt::ShiftModifier, code));
+}
+
+bool CommandRegistry::matches(const QKeyEvent *event, const char *id)
+{
+	return is_key(event, key(QString::fromLatin1(id)));
+}
+
+const CommandRegistry::Command *CommandRegistry::pressed(const QKeyEvent *event, Scope view)
+{
+	for (auto &command : commands())
+		if (overlap(command.scope, view) && is_key(event, key(command.id))) return &command;
+	return nullptr;
+}
+
 void CommandRegistry::bind(QAction *action, const char *id)
 {
 	auto *command = find(QString::fromLatin1(id));
@@ -153,14 +428,14 @@ void CommandRegistry::bind(QAction *action, const char *id)
 		return;
 	assert(CommandRegistry::id(action).isEmpty());
 	action->setProperty(ID_PROPERTY, command->id);
-	action->setShortcut(command->key);
+	action->setShortcut(key(command->id));
 	bound_actions()[command->id].append(action);
 	QObject::connect(action, &QObject::destroyed, [action, id = command->id]() {
 		bound_actions()[id].removeOne(action);
 	});
 }
 
-QAction *CommandRegistry::add(QMenu *menu, const char *id)
+QAction *CommandRegistry::add(QWidget *menu, const char *id)
 {
 	auto *command = find(QString::fromLatin1(id));
 	auto *action = menu->addAction(command ? command->label : QString::fromLatin1(id));
@@ -176,6 +451,35 @@ QString CommandRegistry::id(const QAction *action)
 QList<QAction *> CommandRegistry::actions(const QString &id)
 {
 	return bound_actions().value(id);
+}
+
+QString CommandRegistry::keyText(const char *id)
+{
+	return key(QString::fromLatin1(id)).toString(QKeySequence::NativeText);
+}
+
+QString CommandRegistry::withKey(const QString &text, const char *id)
+{
+	const auto key = keyText(id);
+	return key.isEmpty() ? text : QStringLiteral("%1 (%2)").arg(text, key);
+}
+
+void CommandRegistry::setToolTip(QObject *object, const QString &text, const char *id)
+{
+	assert(find(QString::fromLatin1(id)));
+	const auto shown = withKey(text, id);
+	if (!tooltips().contains(object))
+		QObject::connect(object, &QObject::destroyed, [object]() { tooltips().remove(object); });
+	tooltips().insert(object, { text, id, shown });
+	object->setProperty("toolTip", shown);
+}
+
+void CommandRegistry::followKeys(QObject *context, const std::function<void()> &update)
+{
+	if (!followers().contains(context))
+		QObject::connect(context, &QObject::destroyed, [context]() { followers().remove(context); });
+	followers()[context].append(update);
+	update();
 }
 
 } // namespace phonometrica

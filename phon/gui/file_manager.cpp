@@ -21,6 +21,7 @@
 
 #include <algorithm>
 #include <phon/application/settings.hpp>
+#include <phon/gui/command_registry.hpp>
 #include <phon/gui/file_dialog.hpp>
 #include <QMessageBox>
 #include <QHeaderView>
@@ -499,7 +500,10 @@ void FileManager::setupKeyboardShortcuts()
 	});
 
 	// Ctrl+F — focus the search bar
-	auto *searchShortcut = new QShortcut(QKeySequence::Find, this);
+	auto *searchShortcut = new QShortcut(this);
+	CommandRegistry::followKeys(searchShortcut, [searchShortcut]() {
+		searchShortcut->setKey(CommandRegistry::key(QStringLiteral("edit.find")));
+	});
 	searchShortcut->setContext(Qt::WidgetWithChildrenShortcut);
 	connect(searchShortcut, &QShortcut::activated, [this]() {
 		m_search->setFocus();

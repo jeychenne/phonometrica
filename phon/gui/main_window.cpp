@@ -498,22 +498,22 @@ QMenu *MainWindow::createToolsMenu()
 
 	// Installing and maintaining plugins.
 	auto *plugins = menu->addMenu(tr("Plugins"));
-	CommandRegistry::add(plugins, "plugins.manage", this, &MainWindow::onManagePlugins);
-	CommandRegistry::add(plugins, "plugins.install_from_github", this, [this]() {
+	CommandRegistry::add(plugins, "plugin_manager.manage", this, &MainWindow::onManagePlugins);
+	CommandRegistry::add(plugins, "plugin_manager.install_from_github", this, [this]() {
 		if (m_plugin_updater) m_plugin_updater->installFromGitHub();
 	});
-	CommandRegistry::add(plugins, "plugins.install_from_zip", this, &MainWindow::onInstallPlugin);
-	CommandRegistry::add(plugins, "plugins.check_for_updates", this, [this]() {
+	CommandRegistry::add(plugins, "plugin_manager.install_from_zip", this, &MainWindow::onInstallPlugin);
+	CommandRegistry::add(plugins, "plugin_manager.check_for_updates", this, [this]() {
 		if (m_plugin_updater) m_plugin_updater->checkForUpdates(true);
 	});
-	CommandRegistry::add(plugins, "plugins.reload_all", this, &MainWindow::onReloadPlugins);
+	CommandRegistry::add(plugins, "plugin_manager.reload_all", this, &MainWindow::onReloadPlugins);
 	plugins->addSeparator();
 	// Developing plugins.
-	CommandRegistry::add(plugins, "plugins.new", this, &MainWindow::onNewPlugin);
-	CommandRegistry::add(plugins, "plugins.edit_files", this, &MainWindow::onEditPluginFiles);
-	CommandRegistry::add(plugins, "plugins.build_zip", this, &MainWindow::onBuildPlugin);
+	CommandRegistry::add(plugins, "plugin_manager.new", this, &MainWindow::onNewPlugin);
+	CommandRegistry::add(plugins, "plugin_manager.edit_files", this, &MainWindow::onEditPluginFiles);
+	CommandRegistry::add(plugins, "plugin_manager.build_zip", this, &MainWindow::onBuildPlugin);
 	plugins->addSeparator();
-	CommandRegistry::add(plugins, "plugins.guide", this, [this]() {
+	CommandRegistry::add(plugins, "plugin_manager.guide", this, [this]() {
 		HelpBrowser::showPage(QStringLiteral("scripting/plugins"), this);
 	});
 
@@ -992,8 +992,7 @@ void MainWindow::createPanelToggles()
 		search->setObjectName(QStringLiteral("paletteButton"));
 		search->setFocusPolicy(Qt::NoFocus);
 		search->setCursor(Qt::PointingHandCursor);
-		search->setToolTip(tr("Search commands and files (%1)")
-		                   .arg(QKeySequence(Qt::CTRL | Qt::Key_K).toString(QKeySequence::NativeText)));
+		CommandRegistry::setToolTip(search, tr("Search commands and files"), "window.command_palette");
 		{
 			auto *row = new QHBoxLayout(search);
 			row->setContentsMargins(8, 0, 6, 0);
@@ -1002,7 +1001,11 @@ void MainWindow::createPanelToggles()
 			icon->setPixmap(Theme::icon(QStringLiteral(":/icons/search.svg")).pixmap(QSize(13, 13), devicePixelRatioF()));
 			auto *text = new QLabel(tr("Search commands and files"), search);
 			Theme::setTone(text, TextTone::Hint);
-			auto *key = new QLabel(QKeySequence(Qt::CTRL | Qt::Key_K).toString(QKeySequence::NativeText), search);
+			auto *key = new QLabel(search);
+			CommandRegistry::followKeys(key, [key]() {
+				key->setText(CommandRegistry::keyText("window.command_palette"));
+				key->setVisible(!key->text().isEmpty());
+			});
 			key->setObjectName(QStringLiteral("kbd"));
 			key->setFont(SignalPainter::monoFont(10.5));
 			row->addWidget(icon);

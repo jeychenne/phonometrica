@@ -42,6 +42,7 @@
 #include <QLineEdit>
 #include <QDialogButtonBox>
 #include <QApplication>
+#include <phon/gui/command_registry.hpp>
 #include <phon/gui/sound_view.hpp>
 #include <phon/gui/playback_speed.hpp>
 #include <QActionGroup>
@@ -489,7 +490,7 @@ void SoundView::createToolBar()
 	addLeadingActions(m_toolbar);
 
 	// ── Transport ─────────────────────────────────────
-	m_play_action = m_toolbar->addAction(Theme::icon(PLAY_ICON, ThemeRole::OnAccent), tr("Play current window"));
+	m_play_action = addCommand(m_toolbar, "sound.play_window", Theme::icon(PLAY_ICON, ThemeRole::OnAccent));
 	connect(m_play_action, &QAction::triggered, this, &SoundView::onPlayWindow);
 	m_play_action->setProperty("paletteIcon", QVariant::fromValue(Theme::icon(":/icons/play.svg")));
 	if (auto *play_button = qobject_cast<QToolButton *>(m_toolbar->widgetForAction(m_play_action)))
@@ -500,7 +501,7 @@ void SoundView::createToolBar()
 		play_button->setIconSize(QSize(16, 16));
 	}
 
-	m_play_sel_action = m_toolbar->addAction(Theme::icon(PLAY_SEL_ICON), tr("Play selection"));
+	m_play_sel_action = addCommand(m_toolbar, "sound.play_selection", Theme::icon(PLAY_SEL_ICON));
 	m_play_sel_action->setEnabled(false);
 	connect(m_play_sel_action, &QAction::triggered, this, &SoundView::onPlaySelection);
 
@@ -528,11 +529,12 @@ void SoundView::createToolBar()
 			m_speed_actions << action;
 		}
 		menu->addSeparator();
-		auto *slower = menu->addAction(tr("Slower"));
-		slower->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_BracketLeft));
+		// The speed is that of all the views: the keys work wherever the focus is in the window.
+		auto *slower = addCommand(menu, "sound.slower");
+		slower->setShortcutContext(Qt::WindowShortcut);
 		connect(slower, &QAction::triggered, this, []() { PlaybackSpeed::instance().slower(); });
-		auto *faster = menu->addAction(tr("Faster"));
-		faster->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_BracketRight));
+		auto *faster = addCommand(menu, "sound.faster");
+		faster->setShortcutContext(Qt::WindowShortcut);
 		connect(faster, &QAction::triggered, this, []() { PlaybackSpeed::instance().faster(); });
 
 		m_speed_button = new QToolButton(m_toolbar);
@@ -557,7 +559,7 @@ void SoundView::createToolBar()
 		m_sound_actions << slower << faster;
 
 		connect(&PlaybackSpeed::instance(), &PlaybackSpeed::changed, this, &SoundView::updateSpeedControl);
-		updateSpeedControl();
+		CommandRegistry::followKeys(m_speed_button, [this]() { updateSpeedControl(); });
 	}
 
 	addGap(10);
@@ -568,23 +570,23 @@ void SoundView::createToolBar()
 	addGap(10);
 
 	// ── Navigation and zoom ───────────────────────────
-	auto *back_action = m_toolbar->addAction(Theme::icon(":/icons/arrow-left.svg"), tr("Shift window backward"));
+	auto *back_action = addCommand(m_toolbar, "sound.move_backward", Theme::icon(":/icons/arrow-left.svg"));
 	connect(back_action, &QAction::triggered, this, &SoundView::onMoveBackward);
 
-	auto *fwd_action = m_toolbar->addAction(Theme::icon(":/icons/arrow-right.svg"), tr("Shift window forward"));
+	auto *fwd_action = addCommand(m_toolbar, "sound.move_forward", Theme::icon(":/icons/arrow-right.svg"));
 	connect(fwd_action, &QAction::triggered, this, &SoundView::onMoveForward);
 
-	auto *zoom_out_action = m_toolbar->addAction(Theme::icon(":/icons/zoom-out.svg"), tr("Zoom out"));
+	auto *zoom_out_action = addCommand(m_toolbar, "sound.zoom_out", Theme::icon(":/icons/zoom-out.svg"));
 	connect(zoom_out_action, &QAction::triggered, this, &SoundView::onZoomOut);
 
-	auto *zoom_in_action = m_toolbar->addAction(Theme::icon(":/icons/zoom-in.svg"), tr("Zoom in"));
+	auto *zoom_in_action = addCommand(m_toolbar, "sound.zoom_in", Theme::icon(":/icons/zoom-in.svg"));
 	connect(zoom_in_action, &QAction::triggered, this, &SoundView::onZoomIn);
 
-	m_zoom_sel_action = m_toolbar->addAction(Theme::icon(":/icons/zoom-selection.svg"), tr("Zoom to selection"));
+	m_zoom_sel_action = addCommand(m_toolbar, "sound.zoom_to_selection", Theme::icon(":/icons/zoom-selection.svg"));
 	m_zoom_sel_action->setEnabled(false);
 	connect(m_zoom_sel_action, &QAction::triggered, this, &SoundView::onZoomToSelection);
 
-	auto *view_all_action = m_toolbar->addAction(Theme::icon(":/icons/zoom-all.svg"), tr("View whole file"));
+	auto *view_all_action = addCommand(m_toolbar, "sound.view_whole_file", Theme::icon(":/icons/zoom-all.svg"));
 	connect(view_all_action, &QAction::triggered, this, &SoundView::onViewAll);
 
 	// ── Edit tools (annotation views) ─────────────────
@@ -597,7 +599,7 @@ void SoundView::createToolBar()
 	// ── Mouse tracking: a crosshair under the pointer ─
 	// With the time and, next to the Y axis, the value at the pointer's height. A button rather than a menu entry, so
 	// that it shows whether tracking is on; the choice is remembered (setting "enable_mouse_tracking").
-	m_track_mouse_action = m_toolbar->addAction(Theme::icon(":/icons/crosshair.svg"), tr("Track mouse position"));
+	m_track_mouse_action = addCommand(m_toolbar, "sound.track_mouse", Theme::icon(":/icons/crosshair.svg"));
 	m_track_mouse_action->setToolTip(tr("Track mouse position: show the time and the value under the pointer in "
 	                                    "the plots"));
 	m_track_mouse_action->setCheckable(true);
@@ -612,31 +614,32 @@ void SoundView::createToolBar()
 
 	auto show_wave_label = (!m_sound || m_sound->is_mono()) ? tr("Waveform") : tr("Waveforms");
 	m_show_wave_action = views_menu->addAction(show_wave_label);
+	bindCommand(m_show_wave_action, "sound.show_waveform");
 	m_show_wave_action->setCheckable(true);
 	m_show_wave_action->setChecked(true);
 	connect(m_show_wave_action, &QAction::toggled, this, &SoundView::onToggleWaveform);
 
-	m_show_spectrogram_action = views_menu->addAction(tr("Spectrogram"));
+	m_show_spectrogram_action = addCommand(views_menu, "sound.show_spectrogram");
 	m_show_spectrogram_action->setCheckable(true);
 	m_show_spectrogram_action->setChecked(false);
 	connect(m_show_spectrogram_action, &QAction::toggled, this, &SoundView::onToggleSpectrogram);
 
-	m_show_formants_action = views_menu->addAction(tr("Formants"));
+	m_show_formants_action = addCommand(views_menu, "sound.show_formants");
 	m_show_formants_action->setCheckable(true);
 	m_show_formants_action->setChecked(false);
 	connect(m_show_formants_action, &QAction::toggled, this, &SoundView::onToggleFormants);
 
-	m_show_pitch_action = views_menu->addAction(tr("Pitch"));
+	m_show_pitch_action = addCommand(views_menu, "sound.show_pitch");
 	m_show_pitch_action->setCheckable(true);
 	m_show_pitch_action->setChecked(false);
 	connect(m_show_pitch_action, &QAction::toggled, this, &SoundView::onTogglePitch);
 
-	m_show_intensity_action = views_menu->addAction(tr("Intensity"));
+	m_show_intensity_action = addCommand(views_menu, "sound.show_intensity");
 	m_show_intensity_action->setCheckable(true);
 	m_show_intensity_action->setChecked(false);
 	connect(m_show_intensity_action, &QAction::toggled, this, &SoundView::onToggleIntensity);
 
-	m_show_glottal_pulses_action = views_menu->addAction(tr("Glottal pulses"));
+	m_show_glottal_pulses_action = addCommand(views_menu, "sound.show_glottal_pulses");
 	m_show_glottal_pulses_action->setCheckable(true);
 	m_show_glottal_pulses_action->setChecked(false);
 	connect(m_show_glottal_pulses_action, &QAction::toggled, this, &SoundView::onToggleGlottalPulses);
@@ -648,18 +651,18 @@ void SoundView::createToolBar()
 	auto *scaling_group = new QActionGroup(this);
 	scaling_group->setExclusive(true);
 
-	auto *local_action = scaling_menu->addAction(tr("Local scaling"));
+	auto *local_action = addCommand(scaling_menu, "sound.local_scaling");
 	local_action->setCheckable(true);
 	local_action->setChecked(true);
 	local_action->setData(static_cast<int>(Scaling::Local));
 	scaling_group->addAction(local_action);
 
-	auto *global_action = scaling_menu->addAction(tr("Global scaling"));
+	auto *global_action = addCommand(scaling_menu, "sound.global_scaling");
 	global_action->setCheckable(true);
 	global_action->setData(static_cast<int>(Scaling::Global));
 	scaling_group->addAction(global_action);
 
-	auto *fixed_action = scaling_menu->addAction(tr("Fixed (-1..+1)"));
+	auto *fixed_action = addCommand(scaling_menu, "sound.fixed_scaling");
 	fixed_action->setCheckable(true);
 	fixed_action->setData(static_cast<int>(Scaling::Fixed));
 	scaling_group->addAction(fixed_action);
@@ -672,13 +675,13 @@ void SoundView::createToolBar()
 	auto *pitch_group = new QActionGroup(this);
 	pitch_group->setExclusive(true);
 
-	m_pitch_track_action = pitch_menu->addAction(tr("Separate track"));
+	m_pitch_track_action = addCommand(pitch_menu, "sound.pitch_in_separate_track");
 	m_pitch_track_action->setCheckable(true);
 	m_pitch_track_action->setChecked(true);
 	m_pitch_track_action->setToolTip(tr("Draw the pitch in a track of its own, below the spectrogram"));
 	pitch_group->addAction(m_pitch_track_action);
 
-	m_pitch_overlay_action = pitch_menu->addAction(tr("Over the spectrogram"));
+	m_pitch_overlay_action = addCommand(pitch_menu, "sound.pitch_over_spectrogram");
 	m_pitch_overlay_action->setCheckable(true);
 	m_pitch_overlay_action->setToolTip(tr("Draw the pitch over the spectrogram, on its own scale (in a separate "
 	                                      "track while the spectrogram is hidden)"));
@@ -691,7 +694,7 @@ void SoundView::createToolBar()
 	auto *channel_group = new QActionGroup(this);
 	channel_group->setExclusive(false);
 
-	auto *avg_action = channel_menu->addAction(tr("Average channels"));
+	auto *avg_action = addCommand(channel_menu, "sound.average_channels");
 	avg_action->setCheckable(true);
 	avg_action->setChecked(false);
 	avg_action->setData(0);
@@ -721,23 +724,23 @@ void SoundView::createToolBar()
 
 	// The analysis settings live in the inspector's Signal tab. The menu entry shows it; the palette also finds one
 	// command per section.
-	auto *signal_settings_action = views_menu->addAction(Theme::icon(QStringLiteral(":/icons/sliders-horizontal.svg")),
-	                                                     tr("Signal settings..."));
+	auto *signal_settings_action = addCommand(views_menu, "sound.signal_settings",
+	                                          Theme::icon(QStringLiteral(":/icons/sliders-horizontal.svg")));
 	signal_settings_action->setToolTip(tr("Show the spectrogram, pitch, formant and intensity settings in the inspector"));
 	connect(signal_settings_action, &QAction::triggered, this, [this]() {
 		emit signalSettingsRequested(InspectorPanel::AllSignalSettings);
 	});
 
-	auto addSectionCommand = [this](const QString &text, int section) {
-		auto *action = new QAction(text, this);
+	auto addSectionCommand = [this](const char *id, int section) {
+		auto *action = new QAction(CommandRegistry::find(QString::fromLatin1(id))->label, this);
+		bindCommand(action, id);
 		connect(action, &QAction::triggered, this, [this, section]() { emit signalSettingsRequested(section); });
-		addAction(action);
 		m_sound_actions << action;
 	};
-	addSectionCommand(tr("Spectrogram settings"), InspectorPanel::SpectrogramSection);
-	addSectionCommand(tr("Pitch settings"), InspectorPanel::PitchSection);
-	addSectionCommand(tr("Formant settings"), InspectorPanel::FormantSection);
-	addSectionCommand(tr("Intensity settings"), InspectorPanel::IntensitySection);
+	addSectionCommand("sound.spectrogram_settings", InspectorPanel::SpectrogramSection);
+	addSectionCommand("sound.pitch_settings", InspectorPanel::PitchSection);
+	addSectionCommand("sound.formant_settings", InspectorPanel::FormantSection);
+	addSectionCommand("sound.intensity_settings", InspectorPanel::IntensitySection);
 
 	m_sound_widgets << addMenuButton(QStringLiteral(":/icons/display.svg"), tr("Display"),
 	                                 tr("Choose what to show and how"), views_menu);
@@ -748,53 +751,41 @@ void SoundView::createToolBar()
 	// ── Measure menu: measurements at the cursor or over the selection ──
 	auto *measure_menu = new QMenu(this);
 
-	// Actions with a shortcut are also added to the view so the shortcut works without opening the menu.
-	auto addMeasure = [this, measure_menu](const QString &text, const QKeySequence &shortcut) {
-		auto *action = measure_menu->addAction(text);
-		if (!shortcut.isEmpty())
-		{
-			action->setShortcut(shortcut);
-			action->setShortcutContext(Qt::WidgetWithChildrenShortcut);
-			addAction(action);
-		}
-		return action;
-	};
-
-	connect(addMeasure(tr("View FFT spectrum"), QKeySequence(Qt::Key_F5)), &QAction::triggered, this,
+	connect(addCommand(measure_menu, "sound.view_fft_spectrum"), &QAction::triggered, this,
 		[this]() { onViewSpectralSlice(SpectrumDisplayMode::FFT); });
-	connect(addMeasure(tr("View LPC spectrum"), QKeySequence()), &QAction::triggered, this,
+	connect(addCommand(measure_menu, "sound.view_lpc_spectrum"), &QAction::triggered, this,
 		[this]() { onViewSpectralSlice(SpectrumDisplayMode::LPC); });
-	connect(addMeasure(tr("View FFT && LPC spectrum"), QKeySequence(Qt::SHIFT | Qt::Key_F5)), &QAction::triggered,
+	connect(addCommand(measure_menu, "sound.view_fft_and_lpc_spectrum"), &QAction::triggered,
 		this, [this]() { onViewSpectralSlice(SpectrumDisplayMode::Both); });
-	connect(addMeasure(tr("Get spectral shape"), QKeySequence()), &QAction::triggered, this,
+	connect(addCommand(measure_menu, "sound.get_spectral_shape"), &QAction::triggered, this,
 		[this]() { onViewSpectralMoments(); });
-	connect(addMeasure(tr("Get spectral level..."), QKeySequence()), &QAction::triggered, this,
+	connect(addCommand(measure_menu, "sound.get_spectral_level"), &QAction::triggered, this,
 		&SoundView::onGetSpectralLevel);
 
 	measure_menu->addSeparator();
-	connect(addMeasure(tr("Get formants"), QKeySequence(Qt::Key_F6)), &QAction::triggered,
+	connect(addCommand(measure_menu, "sound.get_formants"), &QAction::triggered,
 		this, &SoundView::onGetFormants);
-	connect(addMeasure(tr("Get mean formants"), QKeySequence(Qt::SHIFT | Qt::Key_F6)), &QAction::triggered,
+	connect(addCommand(measure_menu, "sound.get_mean_formants"), &QAction::triggered,
 		this, &SoundView::onGetMeanFormants);
 
 	measure_menu->addSeparator();
-	connect(addMeasure(tr("Get pitch"), QKeySequence(Qt::Key_F7)), &QAction::triggered,
+	connect(addCommand(measure_menu, "sound.get_pitch"), &QAction::triggered,
 		this, &SoundView::onGetPitch);
-	connect(addMeasure(tr("Get mean pitch"), QKeySequence(Qt::SHIFT | Qt::Key_F7)), &QAction::triggered,
+	connect(addCommand(measure_menu, "sound.get_mean_pitch"), &QAction::triggered,
 		this, &SoundView::onGetMeanPitch);
 
 	measure_menu->addSeparator();
-	connect(addMeasure(tr("Get intensity"), QKeySequence(Qt::Key_F8)), &QAction::triggered,
+	connect(addCommand(measure_menu, "sound.get_intensity"), &QAction::triggered,
 		this, &SoundView::onGetIntensity);
-	connect(addMeasure(tr("Get mean intensity"), QKeySequence(Qt::SHIFT | Qt::Key_F8)), &QAction::triggered,
+	connect(addCommand(measure_menu, "sound.get_mean_intensity"), &QAction::triggered,
 		this, &SoundView::onGetMeanIntensity);
 
 	measure_menu->addSeparator();
-	connect(addMeasure(tr("Get H1–H2"), QKeySequence()), &QAction::triggered,
+	connect(addCommand(measure_menu, "sound.get_h1_h2"), &QAction::triggered,
 		this, &SoundView::onGetH1H2);
-	connect(addMeasure(tr("Get mean H1–H2"), QKeySequence()), &QAction::triggered,
+	connect(addCommand(measure_menu, "sound.get_mean_h1_h2"), &QAction::triggered,
 		this, &SoundView::onGetMeanH1H2);
-	connect(addMeasure(tr("Get voice report"), QKeySequence(Qt::Key_F9)), &QAction::triggered,
+	connect(addCommand(measure_menu, "sound.get_voice_report"), &QAction::triggered,
 		this, &SoundView::onVoiceReport);
 
 	m_sound_widgets << addMenuButton(QStringLiteral(":/icons/ruler.svg"), tr("Measure"),
@@ -807,20 +798,16 @@ void SoundView::createToolBar()
 	// ── More: less frequent commands ──────────────────
 	auto *more_menu = new QMenu(this);
 
-	auto *goto_action = more_menu->addAction(Theme::icon(":/icons/text-cursor.svg"), tr("Go to time..."));
+	auto *goto_action = addCommand(more_menu, "sound.go_to_time", Theme::icon(":/icons/text-cursor.svg"));
 	connect(goto_action, &QAction::triggered, this, &SoundView::onGoToTime);
 
-	auto *sel_window_action = more_menu->addAction(Theme::icon(":/icons/select-window.svg"), tr("Select window"));
+	auto *sel_window_action = addCommand(more_menu, "sound.select_window", Theme::icon(":/icons/select-window.svg"));
 	connect(sel_window_action, &QAction::triggered, this, &SoundView::onSelectWindow);
 
-	m_zero_crossing_action = more_menu->addAction(Theme::icon(":/icons/zero-crossing.svg"),
-		tr("Move to nearest zero crossing"));
-	m_zero_crossing_action->setToolTip(tr("Move the cursor to the nearest zero crossing, or both edges of the "
-	                                      "selection to theirs (Ctrl+0)"));
-	m_zero_crossing_action->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_0));
-	m_zero_crossing_action->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+	m_zero_crossing_action = addCommand(more_menu, "sound.move_to_zero_crossing", Theme::icon(":/icons/zero-crossing.svg"));
+	CommandRegistry::setToolTip(m_zero_crossing_action, tr("Move the cursor to the nearest zero crossing, or both edges of "
+	                            "the selection to theirs"), "sound.move_to_zero_crossing");
 	m_zero_crossing_action->setEnabled(false);
-	addAction(m_zero_crossing_action);
 	connect(m_zero_crossing_action, &QAction::triggered, this, &SoundView::onMoveToZeroCrossing);
 	m_sound_actions << m_zero_crossing_action;
 
@@ -850,12 +837,9 @@ void SoundView::createToolBar()
 	connect(anonymize_action, &QAction::triggered, this, &SoundView::onAnonymize);
 	m_sound_actions << anonymize_action;
 
-	auto *figure_action = more_menu->addAction(Theme::icon(":/icons/image.svg"), tr("Export figure..."));
-	figure_action->setToolTip(tr("Make a publication figure of the signal (and annotation): PDF, SVG, PNG or TIFF "
-	                             "(Ctrl+Shift+E)"));
-	figure_action->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_E));
-	figure_action->setShortcutContext(Qt::WidgetWithChildrenShortcut);
-	addAction(figure_action);
+	auto *figure_action = addCommand(more_menu, "sound.export_figure", Theme::icon(":/icons/image.svg"));
+	CommandRegistry::setToolTip(figure_action, tr("Make a publication figure of the signal (and annotation): PDF, SVG, PNG "
+	                            "or TIFF"), "sound.export_figure");
 	connect(figure_action, &QAction::triggered, this, &SoundView::onExportFigure);
 	m_sound_actions << figure_action;
 
@@ -2887,14 +2871,17 @@ void SoundView::updateSpeedControl()
 		return;
 
 	m_speed_button->setText(PlaybackSpeed::label(speed.value()));
-	m_speed_button->setToolTip(speed.isNormal()
-		? tr("Playback speed: normal (%1 slower, %2 faster)")
-		      .arg(QKeySequence(Qt::CTRL | Qt::Key_BracketLeft).toString(QKeySequence::NativeText),
-		           QKeySequence(Qt::CTRL | Qt::Key_BracketRight).toString(QKeySequence::NativeText))
-		: tr("Playback speed: %1, without changing the pitch (%2 slower, %3 faster)")
-		      .arg(PlaybackSpeed::percent(speed.value()),
-		           QKeySequence(Qt::CTRL | Qt::Key_BracketLeft).toString(QKeySequence::NativeText),
-		           QKeySequence(Qt::CTRL | Qt::Key_BracketRight).toString(QKeySequence::NativeText)));
+	const auto slower = CommandRegistry::keyText("sound.slower"), faster = CommandRegistry::keyText("sound.faster");
+	QStringList keys;
+	if (!slower.isEmpty())
+		keys << tr("%1 slower").arg(slower);
+	if (!faster.isEmpty())
+		keys << tr("%1 faster").arg(faster);
+	auto tooltip = speed.isNormal() ? tr("Playback speed: normal")
+		: tr("Playback speed: %1, without changing the pitch").arg(PlaybackSpeed::percent(speed.value()));
+	if (!keys.isEmpty())
+		tooltip += QStringLiteral(" (%1)").arg(keys.join(QStringLiteral(", ")));
+	m_speed_button->setToolTip(tooltip);
 	// Tinted (QToolButton#speedButton[active="true"]) when playback is not at normal speed.
 	bool active = !speed.isNormal();
 	if (m_speed_button->property("active").toBool() != active)
@@ -2979,12 +2966,12 @@ void SoundView::stopPlayback()
 	else if (m_active_play_action == m_play_action)
 	{
 		m_play_action->setIcon(Theme::icon(PLAY_ICON, ThemeRole::OnAccent));
-		m_play_action->setToolTip(tr("Play current window"));
+		CommandRegistry::setToolTip(m_play_action, tr("Play current window"), "sound.play_window");
 	}
 	else if (m_active_play_action == m_play_sel_action)
 	{
 		m_play_sel_action->setIcon(Theme::icon(PLAY_SEL_ICON));
-		m_play_sel_action->setToolTip(tr("Play selection"));
+		CommandRegistry::setToolTip(m_play_sel_action, tr("Play selection"), "sound.play_selection");
 	}
 
 	m_active_play_action = nullptr;

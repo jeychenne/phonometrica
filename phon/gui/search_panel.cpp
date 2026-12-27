@@ -24,6 +24,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QVBoxLayout>
+#include <phon/gui/command_registry.hpp>
 #include <phon/gui/match_list.hpp>
 #include <phon/gui/search_panel.hpp>
 #include <phon/gui/theme/theme.hpp>
@@ -95,8 +96,9 @@ void SearchPanel::clearResults()
 {
 	showLocations({});
 	m_summary->clear();
-	m_empty->setText(tr("Find a text in the scripts of the project, or in those that are in the same folder or plugin as the current one. "
-	                    "The uses of a name are listed here too (Shift+F12).") + annotation_hint());
+	m_empty->setText(tr("Find a text in the scripts of the project, or in those that are in the same folder or plugin as the current one. ")
+	                 + CommandRegistry::withKey(tr("The uses of a name are listed here too"), "script.find_uses") + QLatin1Char('.')
+	                 + annotation_hint());
 }
 
 void SearchPanel::startSearch(const QString &text)

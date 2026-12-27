@@ -21,6 +21,7 @@
 
 #include <QVBoxLayout>
 #include <QPlainTextEdit>
+#include <phon/gui/command_registry.hpp>
 #include <phon/gui/file_dialog.hpp>
 #include <QMessageBox>
 #include <QDesktopServices>
@@ -29,7 +30,6 @@
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QTime>
-#include <QShortcut>
 #include <QApplication>
 #include <QToolButton>
 #include <QDialog>
@@ -55,7 +55,6 @@
 #include <phon/gui/output_panel.hpp>
 #include <phon/application/settings.hpp>
 #include <phon/application/project.hpp>
-#include <phon/application/macros.hpp>
 #include <phon/engine/vm/interpreter.hpp> // stringify()
 #include <phon/file.hpp>
 #include <phon/utils/file_system.hpp>
@@ -143,7 +142,8 @@ void ScriptView::setupUi()
 	ToolbarKit::setupViewToolbar(m_toolbar);
 
 	m_save_action = m_toolbar->addAction(Theme::icon(":/icons/save.svg"),
-		tr("Save script (" CTRL_KEY "S)"));
+		tr("Save script"));
+	CommandRegistry::setToolTip(m_save_action, m_save_action->text(), "view.save");
 	m_save_action->setEnabled(false);
 	connect(m_save_action, &QAction::triggered, this, [this]() { save(); });
 
@@ -174,43 +174,35 @@ void ScriptView::setupUi()
 
 	ToolbarKit::addGap(m_toolbar);
 
-	// The shortcuts work wherever the focus is in the view (see also eventFilter).
-	auto add_shortcut = [this](QAction *action, const QKeySequence &shortcut) {
-		action->setShortcut(shortcut);
-		action->setShortcutContext(Qt::WidgetWithChildrenShortcut);
-		addAction(action);
-		m_shortcut_actions << action;
-	};
-
 	// -- Run menu, opened by the arrow of the Run button --
-	auto *run_script_action = m_run_menu->addAction(Theme::icon(":/icons/play.svg"), tr("Run whole script"));
+	auto *run_script_action = addCommand(m_run_menu, "script.run_whole", Theme::icon(":/icons/play.svg"));
 	run_script_action->setToolTip(tr("Run the script even if some text is selected. Its variables start afresh."));
 	connect(run_script_action, &QAction::triggered, this, &ScriptView::runScript);
-	auto *run_selection_action = m_run_menu->addAction(tr("Run selection"));
+	auto *run_selection_action = addCommand(m_run_menu, "script.run_selection");
 	run_selection_action->setToolTip(tr("Run the selected text with the variables of the last run"));
 	connect(run_selection_action, &QAction::triggered, this, &ScriptView::runSelection);
-	auto *run_section_action = m_run_menu->addAction(tr("Run section"));
+	auto *run_section_action = addCommand(m_run_menu, "script.run_section");
 	run_section_action->setToolTip(tr("Run the lines between the two comments starting with ## that surround the caret, with the variables of the last run"));
-	add_shortcut(run_section_action, QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Return));
 	connect(run_section_action, &QAction::triggered, this, &ScriptView::runSection);
-	auto *run_function_action = m_run_menu->addAction(tr("Run function..."));
+	auto *run_function_action = addCommand(m_run_menu, "script.run_function");
 	run_function_action->setToolTip(tr("Call the function at the caret and display its result"));
-	add_shortcut(run_function_action, QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_Return));
 	connect(run_function_action, &QAction::triggered, this, &ScriptView::runFunction);
 	m_debug_action = new QAction(Theme::icon(":/icons/bug.svg"), tr("Debug script"), this);
+	bindCommand(m_debug_action, "script.debug");
 	auto *breakpoint_action = new QAction(tr("Toggle breakpoint"), this);
+	bindCommand(breakpoint_action, "script.toggle_breakpoint");
 	auto *remove_breakpoints_action = new QAction(tr("Remove all breakpoints"), this);
+	bindCommand(remove_breakpoints_action, "script.remove_all_breakpoints");
 	auto *pause_errors_action = new QAction(tr("Pause on errors"), this);
+	bindCommand(pause_errors_action, "script.pause_on_errors");
 	m_run_menu->addSeparator();
-	auto *run_console_action = m_run_menu->addAction(Theme::icon(":/icons/square-terminal.svg"), tr("Run in console"));
+	auto *run_console_action = addCommand(m_run_menu, "script.run_in_console", Theme::icon(":/icons/square-terminal.svg"));
 	run_console_action->setToolTip(tr("Run the script or the selection with the variables of the console, where those of the script remain available"));
 	connect(run_console_action, &QAction::triggered, this, &ScriptView::runInConsole);
 	m_run_menu->addSeparator();
 	m_debug_action->setToolTip(tr("Run the script and pause at the breakpoints, or at its first statement if there are none, to follow its execution"));
-	add_shortcut(m_debug_action, QKeySequence(Qt::Key_F5));
 	connect(m_debug_action, &QAction::triggered, this, &ScriptView::continueOrDebug);
 	breakpoint_action->setToolTip(tr("Make the script pause at the line of the caret when it is debugged. You can also click on the left of the line number."));
-	add_shortcut(breakpoint_action, QKeySequence(Qt::Key_F9));
 	connect(breakpoint_action, &QAction::triggered, this, [this]() {
 		int line, index;
 		m_editor->getCursorPosition(&line, &index);
@@ -233,39 +225,34 @@ void ScriptView::setupUi()
 	// -- Edit menu: indentation and comments of the current line or the selected lines --
 	auto *edit_menu = new QMenu(this);
 	edit_menu->setToolTipsVisible(true);
-	auto *indent_action = edit_menu->addAction(Theme::icon(":/icons/arrow-right-to-line.svg"), tr("Indent"));
+	auto *indent_action = addCommand(edit_menu, "script.indent", Theme::icon(":/icons/arrow-right-to-line.svg"));
 	indent_action->setToolTip(tr("Indent the current line or the selected lines"));
 	connect(indent_action, &QAction::triggered, this, &ScriptView::onIndentSelection);
-	auto *unindent_action = edit_menu->addAction(Theme::icon(":/icons/arrow-left-to-line.svg"), tr("Unindent"));
+	auto *unindent_action = addCommand(edit_menu, "script.unindent", Theme::icon(":/icons/arrow-left-to-line.svg"));
 	unindent_action->setToolTip(tr("Unindent the current line or the selected lines"));
 	connect(unindent_action, &QAction::triggered, this, &ScriptView::onUnindentSelection);
-	auto *reindent_action = edit_menu->addAction(tr("Reindent"));
+	auto *reindent_action = addCommand(edit_menu, "script.reindent");
 	reindent_action->setToolTip(tr("Indent the selected lines, or the whole script, according to its blocks"));
-	add_shortcut(reindent_action, QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_I));
 	connect(reindent_action, &QAction::triggered, this, [this]() { m_editor->reindent(); });
 	edit_menu->addSeparator();
-	auto *comment_action = edit_menu->addAction(Theme::icon(":/icons/hash.svg"), tr("Toggle comment"));
+	auto *comment_action = addCommand(edit_menu, "script.toggle_comment", Theme::icon(":/icons/hash.svg"));
 	comment_action->setToolTip(tr("Turn the current line or the selected lines into comments, or back into code"));
-	add_shortcut(comment_action, QKeySequence(Qt::CTRL | Qt::Key_Slash));
 	connect(comment_action, &QAction::triggered, this, [this]() { m_editor->toggleComment(); });
 	edit_menu->addSeparator();
-	auto *definition_action = edit_menu->addAction(tr("Go to definition"));
+	auto *definition_action = addCommand(edit_menu, "script.go_to_definition");
 	definition_action->setToolTip(tr("Show the place where the name at the caret is declared, in this script or another one"));
-	add_shortcut(definition_action, QKeySequence(Qt::Key_F12));
 	connect(definition_action, &QAction::triggered, this, [this]() { m_editor->goToDefinition(m_editor->caret()); });
-	auto *back_action = edit_menu->addAction(tr("Go back"));
+	auto *back_action = addCommand(edit_menu, "script.go_back");
 	back_action->setToolTip(tr("Return to the place where you were before going to a definition or a use"));
-	add_shortcut(back_action, QKeySequence(Qt::ALT | Qt::Key_Left));
 	connect(back_action, &QAction::triggered, this, [this]() { m_editor->goBack(); });
-	auto *uses_action = edit_menu->addAction(tr("Find uses"));
+	auto *uses_action = addCommand(edit_menu, "script.find_uses");
 	uses_action->setToolTip(tr("List the places where the name at the caret is used, in all the scripts of the project or the plugin"));
-	add_shortcut(uses_action, QKeySequence(Qt::SHIFT | Qt::Key_F12));
 	connect(uses_action, &QAction::triggered, this, [this]() { m_editor->findUses(m_editor->caret()); });
-	auto *rename_action = edit_menu->addAction(tr("Rename..."));
+	auto *rename_action = addCommand(edit_menu, "script.rename");
 	rename_action->setToolTip(tr("Change the name at the caret in all the places where it is used"));
-	add_shortcut(rename_action, QKeySequence(Qt::Key_F2));
 	connect(rename_action, &QAction::triggered, this, [this]() { m_editor->rename(m_editor->caret()); });
 	auto *init_action = edit_menu->addAction(ScriptEditor::initCommand({}));
+	bindCommand(init_action, "script.write_init");
 	init_action->setToolTip(tr("Write the method that gives their values to the fields of the class at the caret, or complete it"));
 	connect(init_action, &QAction::triggered, this, [this]() { m_editor->writeInit(m_editor->caret()); });
 	// It stays enabled where there is nothing to do: it then says why.
@@ -273,33 +260,26 @@ void ScriptView::setupUi()
 		init_action->setText(ScriptEditor::initCommand(m_editor->classInit(m_editor->caret())));
 	});
 	edit_menu->addSeparator();
-	auto *find_action = edit_menu->addAction(Theme::icon(":/icons/search.svg"), tr("Find next"));
-	add_shortcut(find_action, QKeySequence(Qt::Key_F3));
+	auto *find_action = addCommand(edit_menu, "script.find_next", Theme::icon(":/icons/search.svg"));
 	connect(find_action, &QAction::triggered, this, [this]() { onFind(true); });
-	auto *find_previous_action = edit_menu->addAction(tr("Find previous"));
-	add_shortcut(find_previous_action, QKeySequence(Qt::SHIFT | Qt::Key_F3));
+	auto *find_previous_action = addCommand(edit_menu, "script.find_previous");
 	connect(find_previous_action, &QAction::triggered, this, [this]() { onFind(false); });
-	auto *find_scripts_action = edit_menu->addAction(tr("Find in scripts..."));
+	auto *find_scripts_action = addCommand(edit_menu, "script.find_in_scripts");
 	find_scripts_action->setToolTip(tr("Find a text in all the scripts of the project or the plugin"));
-	add_shortcut(find_scripts_action, QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_F));
 	connect(find_scripts_action, &QAction::triggered, this, [this]() {
 		const QString text = m_editor->selectedText();
 		emit scriptSearchRequested(text.contains(QLatin1Char('\n')) ? QString() : text);
 	});
 	edit_menu->addSeparator();
-	auto *next_action = edit_menu->addAction(tr("Next error"));
-	add_shortcut(next_action, QKeySequence(Qt::Key_F8));
+	auto *next_action = addCommand(edit_menu, "script.next_error");
 	connect(next_action, &QAction::triggered, this, [this]() { m_editor->goToNextProblem(true); });
-	auto *previous_action = edit_menu->addAction(tr("Previous error"));
-	add_shortcut(previous_action, QKeySequence(Qt::SHIFT | Qt::Key_F8));
+	auto *previous_action = addCommand(edit_menu, "script.previous_error");
 	connect(previous_action, &QAction::triggered, this, [this]() { m_editor->goToNextProblem(false); });
-	auto *correct_action = edit_menu->addAction(tr("Correct error"));
+	auto *correct_action = addCommand(edit_menu, "script.correct_error");
 	correct_action->setToolTip(tr("Apply the correction suggested for the error on the current line"));
-	add_shortcut(correct_action, QKeySequence(Qt::CTRL | Qt::Key_Period));
 	connect(correct_action, &QAction::triggered, this, [this]() { m_editor->correctAtCaret(); });
 	edit_menu->addSeparator();
-	auto *line_action = edit_menu->addAction(tr("Go to line..."));
-	add_shortcut(line_action, QKeySequence(Qt::CTRL | Qt::Key_G));
+	auto *line_action = addCommand(edit_menu, "script.go_to_line");
 	connect(line_action, &QAction::triggered, this, &ScriptView::onGoToLine);
 	ToolbarKit::addMenuButton(m_toolbar, QStringLiteral(":/icons/pencil-line.svg"), tr("Edit"),
 	                          tr("Indent or comment out lines, rename, go to a definition, an error or a line"), edit_menu);
@@ -307,7 +287,7 @@ void ScriptView::setupUi()
 	// -- View menu: help while typing, and the compiled code --
 	auto *view_menu = new QMenu(this);
 	view_menu->setToolTipsVisible(true);
-	m_hint_action = view_menu->addAction(tr("Auto-completion and call tips"));
+	m_hint_action = addCommand(view_menu, "script.auto_completion");
 	m_hint_action->setToolTip(tr("Suggest names as you type, and show the parameters of the function you call"));
 	m_hint_action->setCheckable(true);
 	bool autohints = false;
@@ -315,7 +295,7 @@ void ScriptView::setupUi()
 	m_hint_action->setChecked(autohints);
 	connect(m_hint_action, &QAction::toggled, this, &ScriptView::onToggleHints);
 
-	m_error_action = view_menu->addAction(tr("Check for errors as you type"));
+	m_error_action = addCommand(view_menu, "script.check_errors");
 	m_error_action->setToolTip(tr("Underline the errors of the script, such as an unknown name or a missing parenthesis"));
 	m_error_action->setCheckable(true);
 	bool error_checking = true;
@@ -323,7 +303,7 @@ void ScriptView::setupUi()
 	m_error_action->setChecked(error_checking);
 	connect(m_error_action, &QAction::toggled, this, &ScriptView::onToggleErrorChecking);
 
-	m_script_hint_action = view_menu->addAction(tr("Show hints"));
+	m_script_hint_action = addCommand(view_menu, "script.show_hints");
 	m_script_hint_action->setToolTip(tr("Underline what is probably a mistake, such as a variable that is never used"));
 	m_script_hint_action->setCheckable(true);
 	bool script_hints = true;
@@ -336,20 +316,18 @@ void ScriptView::setupUi()
 	});
 
 	view_menu->addSeparator();
-	auto *fold_action = view_menu->addAction(tr("Fold or unfold block"));
+	auto *fold_action = addCommand(view_menu, "script.fold_block");
 	fold_action->setToolTip(tr("Hide or show the lines of the block that contains the caret"));
-	add_shortcut(fold_action, QKeySequence(Qt::CTRL | Qt::Key_M));
 	connect(fold_action, &QAction::triggered, this, [this]() { m_editor->toggleFoldAtCaret(); });
-	auto *fold_functions_action = view_menu->addAction(Theme::icon(":/icons/chevrons-down-up.svg"), tr("Fold all functions"));
+	auto *fold_functions_action = addCommand(view_menu, "script.fold_all_functions",
+	                                         Theme::icon(":/icons/chevrons-down-up.svg"));
 	fold_functions_action->setToolTip(tr("Hide the lines of all functions and methods"));
-	add_shortcut(fold_functions_action, QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_M));
 	connect(fold_functions_action, &QAction::triggered, this, [this]() { m_editor->foldFunctions(); });
-	auto *unfold_action = view_menu->addAction(Theme::icon(":/icons/chevrons-up-down.svg"), tr("Unfold all"));
-	add_shortcut(unfold_action, QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_U));
+	auto *unfold_action = addCommand(view_menu, "script.unfold_all", Theme::icon(":/icons/chevrons-up-down.svg"));
 	connect(unfold_action, &QAction::triggered, this, [this]() { m_editor->unfoldAll(); });
 
 	view_menu->addSeparator();
-	auto *bytecode_action = view_menu->addAction(Theme::icon(":/icons/binary.svg"), tr("View bytecode..."));
+	auto *bytecode_action = addCommand(view_menu, "script.view_bytecode", Theme::icon(":/icons/binary.svg"));
 	bytecode_action->setToolTip(tr("Show the instructions the script compiles to"));
 	connect(bytecode_action, &QAction::triggered, this, &ScriptView::onViewBytecode);
 	ToolbarKit::addMenuButton(m_toolbar, QStringLiteral(":/icons/display.svg"), tr("View"),
@@ -357,10 +335,9 @@ void ScriptView::setupUi()
 
 	// ── Debugger: shown while a script is debugged ────
 	ToolbarKit::addGap(m_toolbar);
-	auto add_step = [&](const char *icon, const QString &text, const QString &tooltip, ScriptDebugger::Action step, const QKeySequence &shortcut) {
-		auto *action = m_toolbar->addAction(Theme::icon(QString::fromLatin1(icon)), text);
-		action->setToolTip(QStringLiteral("%1 (%2)").arg(tooltip, shortcut.toString(QKeySequence::NativeText)));
-		add_shortcut(action, shortcut);
+	auto add_step = [&](const char *id, const char *icon, const QString &tooltip, ScriptDebugger::Action step) {
+		auto *action = addCommand(m_toolbar, id, Theme::icon(QString::fromLatin1(icon)));
+		CommandRegistry::setToolTip(action, tooltip, id);
 		connect(action, &QAction::triggered, this, [step]() { ScriptDebugger::instance().resume(step); });
 		m_step_actions << action;
 	};
@@ -372,9 +349,12 @@ void ScriptView::setupUi()
 		else
 			debugger.requestPause();
 	});
-	add_step(":/icons/redo-dot.svg", tr("Step over"), tr("Execute this line, and pause at the next one"), ScriptDebugger::Action::StepOver, QKeySequence(Qt::Key_F10));
-	add_step(":/icons/arrow-down-to-dot.svg", tr("Step into"), tr("Pause in the function that this line calls"), ScriptDebugger::Action::StepInto, QKeySequence(Qt::Key_F11));
-	add_step(":/icons/arrow-up-from-dot.svg", tr("Step out"), tr("Finish this function, and pause where it was called"), ScriptDebugger::Action::StepOut, QKeySequence(Qt::SHIFT | Qt::Key_F11));
+	add_step("script.step_over", ":/icons/redo-dot.svg", tr("Execute this line, and pause at the next one"),
+	         ScriptDebugger::Action::StepOver);
+	add_step("script.step_into", ":/icons/arrow-down-to-dot.svg", tr("Pause in the function that this line calls"),
+	         ScriptDebugger::Action::StepInto);
+	add_step("script.step_out", ":/icons/arrow-up-from-dot.svg", tr("Finish this function, and pause where it was called"),
+	         ScriptDebugger::Action::StepOut);
 	// In the script that runs, Run is Stop.
 	m_stop_action = m_toolbar->addAction(Theme::icon(QStringLiteral(":/icons/square.svg")), tr("Stop"));
 	m_stop_action->setToolTip(tr("Stop script (Esc)"));
@@ -453,13 +433,17 @@ void ScriptView::setupUi()
 	m_problem_label = new QLabel(status);
 	m_problem_label->setObjectName(QStringLiteral("scriptProblems"));
 	m_problem_label->setCursor(Qt::PointingHandCursor);
-	m_problem_label->setToolTip(tr("Click to list the errors. F8 goes to the next one."));
 	m_problem_label->installEventFilter(this);
 	Theme::setTone(m_problem_label, TextTone::Error);
 	m_hint_label = new QLabel(status);
 	m_hint_label->setObjectName(QStringLiteral("scriptHints"));
 	m_hint_label->setCursor(Qt::PointingHandCursor);
-	m_hint_label->setToolTip(tr("Click to list the hints. F8 goes to the next one."));
+	CommandRegistry::followKeys(m_hint_label, [this]() {
+		const auto key = CommandRegistry::keyText("script.next_error");
+		const auto next = key.isEmpty() ? QString() : tr(" %1 goes to the next one.").arg(key);
+		m_problem_label->setToolTip(tr("Click to list the errors.") + next);
+		m_hint_label->setToolTip(tr("Click to list the hints.") + next);
+	});
 	m_hint_label->installEventFilter(this);
 	Theme::setTone(m_hint_label, TextTone::Hint);
 	m_run_label = new QLabel(status);
@@ -484,18 +468,11 @@ void ScriptView::setupUi()
 	connect(m_editor, &ScriptEditor::problemsChanged, this, &ScriptView::updateProblemStatus);
 	updateProblemStatus();
 
-	// Intercept keyboard shortcuts before QScintilla swallows them.
+	// Keep the keys of the commands from QScintilla, which would swallow some of them.
 	m_editor->installEventFilter(this);
 
-	// QShortcuts handle Ctrl+F / Ctrl+H when a non-QScintilla child (e.g. the
-	// search bar) has focus.  The event filter above handles the QScintilla case.
-	auto *findShortcut = new QShortcut(QKeySequence::Find, this);
-	findShortcut->setContext(Qt::WidgetWithChildrenShortcut);
-	connect(findShortcut, &QShortcut::activated, this, &ScriptView::find);
-
-	auto *replaceShortcut = new QShortcut(QKeySequence(tr("Ctrl+H")), this);
-	replaceShortcut->setContext(Qt::WidgetWithChildrenShortcut);
-	connect(replaceShortcut, &QShortcut::activated, this, &ScriptView::replace);
+	connect(addCommandKey("edit.find"), &QAction::triggered, this, &ScriptView::find);
+	connect(addCommandKey("edit.replace"), &QAction::triggered, this, &ScriptView::replace);
 
 	// Defer focus: setFocus() during construction is ignored because the widget
 	// is not yet visible. Posting to the next event-loop tick lets Qt process
@@ -807,17 +784,16 @@ private:
 
 	static std::optional<ScriptDebugger::Action> stepOf(const QKeyEvent *event)
 	{
-		const QKeyCombination key = event->keyCombination();
 		const bool on_error = ScriptDebugger::instance().reason() == ScriptDebugger::Reason::Error;
-		if (key == QKeyCombination(Qt::Key_F5))
+		if (CommandRegistry::matches(event, "script.debug"))
 			return ScriptDebugger::Action::Continue;
 		if (on_error)
 			return std::nullopt;
-		if (key == QKeyCombination(Qt::Key_F10))
+		if (CommandRegistry::matches(event, "script.step_over"))
 			return ScriptDebugger::Action::StepOver;
-		if (key == QKeyCombination(Qt::Key_F11))
+		if (CommandRegistry::matches(event, "script.step_into"))
 			return ScriptDebugger::Action::StepInto;
-		if (key == QKeyCombination(Qt::SHIFT, Qt::Key_F11))
+		if (CommandRegistry::matches(event, "script.step_out"))
 			return ScriptDebugger::Action::StepOut;
 		return std::nullopt;
 	}
@@ -1290,7 +1266,10 @@ void ScriptView::updateDebugger()
 	m_stop_action->setVisible(active && !m_running);
 	m_continue_action->setIcon(Theme::icon(paused || !active ? QStringLiteral(":/icons/play.svg") : QStringLiteral(":/icons/pause.svg")));
 	m_continue_action->setText(paused || !active ? tr("Continue") : tr("Pause"));
-	m_continue_action->setToolTip(paused || !active ? tr("Continue to the next breakpoint (F5)") : tr("Pause at the next line"));
+	if (paused || !active)
+		CommandRegistry::setToolTip(m_continue_action, tr("Continue to the next breakpoint"), "script.debug");
+	else
+		m_continue_action->setToolTip(tr("Pause at the next line"));
 	for (auto *action : m_step_actions)
 	{
 		action->setVisible(active);
@@ -1529,7 +1508,7 @@ void ScriptView::setRunning(bool running)
 		m_run_action->setIcon(Theme::icon(QStringLiteral(":/icons/play-filled.svg"), ThemeRole::OnAccent));
 		m_run_action->setText(tr("Run script"));
 		m_run_action->setIconText(tr("Run"));
-		m_run_action->setToolTip(tr("Run script or selection (" CTRL_KEY RETURN_KEY ")"));
+		CommandRegistry::setToolTip(m_run_action, tr("Run script or selection"), "view.run");
 		m_run_action->setProperty("paletteIcon", QVariant::fromValue(Theme::icon(QStringLiteral(":/icons/play.svg"))));
 		if (m_run_button)
 		{
@@ -1678,42 +1657,12 @@ bool ScriptView::eventFilter(QObject *obj, QEvent *event)
 	{
 		if (event->type() == QEvent::ShortcutOverride)
 		{
-			// QScintilla accepts ShortcutOverride for many key combos,
-			// preventing Qt from dispatching them as shortcuts. We claim
-			// Ctrl+F and Ctrl+H here so QScintilla never sees them; they
-			// will arrive as a normal KeyPress which we handle below.
-			auto *ke = static_cast<QKeyEvent *>(event);
-			if (ke->matches(QKeySequence::Find) ||
-				(ke->modifiers() == Qt::ControlModifier && ke->key() == Qt::Key_H))
+			// QScintilla claims many keys, among which some of the commands: refused here, the key goes to the command.
+			// The editor has its own manual, for the name at the caret.
+			auto *command = CommandRegistry::pressed(static_cast<QKeyEvent *>(event), CommandRegistry::Scope::Script);
+			if (command && command->id != QLatin1String("help.documentation"))
 			{
-				event->accept();
-				return true;
-			}
-			// The shortcuts of the menus: refused here, the key goes to the action.
-			QKeySequence pressed(ke->keyCombination());
-			QKeySequence unshifted(QKeyCombination(ke->modifiers() & ~Qt::ShiftModifier, Qt::Key(ke->key())));
-			for (auto *action : m_shortcut_actions)
-			{
-				// `/` and `.` need Shift on some keyboards.
-				const bool shifted = ke->key() == Qt::Key_Slash || ke->key() == Qt::Key_Period;
-				if (action->shortcut() == pressed || (shifted && action->shortcut() == unshifted))
-				{
-					event->ignore();
-					return true;
-				}
-			}
-		}
-		else if (event->type() == QEvent::KeyPress)
-		{
-			auto *ke = static_cast<QKeyEvent *>(event);
-			if (ke->matches(QKeySequence::Find))
-			{
-				find();
-				return true;
-			}
-			if (ke->modifiers() == Qt::ControlModifier && ke->key() == Qt::Key_H)
-			{
-				replace();
+				event->ignore();
 				return true;
 			}
 		}

@@ -38,6 +38,7 @@
 #include <QMainWindow>
 #include <QStatusBar>
 #include <QProgressBar>
+#include <phon/gui/command_registry.hpp>
 #include <phon/gui/file_dialog.hpp>
 #include <QClipboard>
 #include <QApplication>
@@ -446,10 +447,11 @@ void AnalysisView::setupUi()
 	auto *view_toolbar = new QToolBar;
 	ToolbarKit::setupViewToolbar(view_toolbar);
 	auto *save_action = view_toolbar->addAction(Theme::icon(QStringLiteral(":/icons/save.svg")), tr("Save analysis"));
-	save_action->setToolTip(tr("Save analysis (Ctrl+S)"));
+	CommandRegistry::setToolTip(save_action, tr("Save analysis"), "view.save");
 	connect(save_action, &QAction::triggered, this, [this]() { save(); });
 	ToolbarKit::addGap(view_toolbar);
 	m_export_r_action = new QAction(Theme::icon(QStringLiteral(":/icons/external-link.svg")), tr("Export to R…"), this);
+	bindCommand(m_export_r_action, "analysis.export_to_r");
 	m_export_r_action->setEnabled(false);
 	ToolbarKit::addTextToggle(view_toolbar, m_export_r_action);
 	ToolbarKit::addSpacer(view_toolbar);
@@ -459,6 +461,7 @@ void AnalysisView::setupUi()
 	main_layout->addWidget(view_toolbar);
 
 	m_add_to_data_action = new QAction(Theme::icon(QStringLiteral(":/icons/import-columns.svg")), tr("Add to data…"), this);
+	bindCommand(m_add_to_data_action, "analysis.add_to_data");
 	m_add_to_data_action->setToolTip(tr("Append fitted values, residuals, or scaled residuals from the selected model "
 	                                    "as new columns on the source data"));
 	m_add_to_data_action->setEnabled(false);

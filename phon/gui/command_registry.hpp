@@ -23,6 +23,7 @@
 #ifndef PHONOMETRICA_COMMAND_REGISTRY_HPP
 #define PHONOMETRICA_COMMAND_REGISTRY_HPP
 
+#include <functional>
 #include <vector>
 #include <QAction>
 #include <QCoreApplication>
@@ -31,27 +32,38 @@
 #include <QMenu>
 #include <QString>
 
+class QKeyEvent;
+
 namespace phonometrica {
 
 // The registry names the commands, it does not run them: an action keeps its slot, its icon and its enabled state. It is
-// bound to its command when it is created, which gives it the key of the command.
+// bound to its command when it is created, which gives it the key of the command. The entries of the main menus are made
+// with add(), those of a view with View::addCommand().
 //
 // The identifiers are permanent, as the settings of the users refer to them: a command can change its label, its key or
 // its menu, but not its identifier. They read `<subject>.<name>`; those that start with `plugin.` are kept for the
 // commands of plugins.
 //
-// Not commands: the entries that depend on the data (recent projects, templates, coding protocols) and the keys that
-// cannot be changed (Escape...).
+// Not commands: the entries that depend on the data (recent projects, templates, coding protocols, channels...), the
+// context menus, which concern the item under the mouse, and the commands whose key cannot be changed (Space, Escape...).
 class CommandRegistry final
 {
 	Q_DECLARE_TR_FUNCTIONS(CommandRegistry)
 
 public:
 
-	// Where the key of a command works.
+	// Where the key of a command works: anywhere in the main window, or in the views of some type.
 	enum class Scope
 	{
-		Window // anywhere in the main window
+		Window,
+		Sound,       // annotations too
+		Annotation,
+		Script,
+		DataTable,   // concordances and datasets
+		Concordance,
+		Dataset,
+		Note,
+		Analysis
 	};
 
 	struct Command
@@ -68,14 +80,31 @@ public:
 	// Null if there is no such command.
 	static const Command *find(const QString &id);
 
+	// Whether the keys of two commands with these scopes work in the same place, so that they must be different.
+	static bool overlap(Scope a, Scope b);
+
+	// The key of a command, empty if it has none.
+	static QKeySequence key(const QString &id);
+
+	// Changes the key of a command for as long as the application runs: the actions, the tooltips and the labels that show
+	// it follow.
+	static void setKey(const QString &id, const QKeySequence &key);
+
+	// Whether a key press is the key of the command `id`.
+	static bool matches(const QKeyEvent *event, const char *id);
+
+	// The command that a key press runs in a view with this scope: a command of the window or of the view. Null if there
+	// is none.
+	static const Command *pressed(const QKeyEvent *event, Scope view);
+
 	// Binds `action`, which keeps its text, to the command `id`, and gives it its key.
 	static void bind(QAction *action, const char *id);
 
-	// Adds an entry for the command `id` to `menu`, with its label and its key.
-	static QAction *add(QMenu *menu, const char *id);
+	// Adds an entry for the command `id` to a menu or a toolbar, with its label and its key.
+	static QAction *add(QWidget *menu, const char *id);
 
 	template<class Receiver, class Slot>
-	static QAction *add(QMenu *menu, const char *id, Receiver *receiver, Slot slot)
+	static QAction *add(QWidget *menu, const char *id, Receiver *receiver, Slot slot)
 	{
 		auto *action = add(menu, id);
 		QObject::connect(action, &QAction::triggered, receiver, slot);
@@ -87,6 +116,18 @@ public:
 
 	// The actions bound to a command, as long as they exist.
 	static QList<QAction *> actions(const QString &id);
+
+	// `text`, followed by the key of the command in parentheses if it has one.
+	static QString withKey(const QString &text, const char *id);
+
+	// The key of the command, as it is written on this platform.
+	static QString keyText(const char *id);
+
+	// Gives an action or a widget a tooltip that ends with the key of the command, and follows it.
+	static void setToolTip(QObject *object, const QString &text, const char *id);
+
+	// For the other texts that show a key: runs `update` now, and each time a key changes, as long as `context` exists.
+	static void followKeys(QObject *context, const std::function<void()> &update);
 };
 
 } // namespace phonometrica
