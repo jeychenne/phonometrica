@@ -28,12 +28,16 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QKeyEvent>
+#include <QKeySequenceEdit>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMenuBar>
+#include <QPushButton>
 #include <QRegularExpression>
 #include <QShortcut>
 #include <QTemporaryDir>
 #include <QToolBar>
+#include <QTreeWidget>
 #include <phon/runtime.hpp>
 #include <phon/application/project.hpp>
 #include <phon/application/settings.hpp>
@@ -43,6 +47,7 @@
 #include <phon/gui/note_view.hpp>
 #include <phon/gui/plugin_commands.hpp>
 #include <phon/gui/script_view.hpp>
+#include <phon/gui/shortcuts_page.hpp>
 #include <phon/gui/sound_view.hpp>
 #include <phon/gui/theme/theme.hpp>
 #include <phon/utils/file_system.hpp>
@@ -180,7 +185,7 @@ static void check_plugins()
 {
 	using Scope = CommandRegistry::Scope;
 	auto add = [](const char *name, const QKeySequence &key) {
-		return CommandRegistry::addPluginCommand(QStringLiteral("plugin.test.") + QString::fromLatin1(name), QStringLiteral("Test"), key);
+		return CommandRegistry::addPluginCommand(QStringLiteral("plugin.test.") + QString::fromLatin1(name), QStringLiteral("Test"), key, QStringLiteral("Test tools")).reason;
 	};
 	auto key_of = [](const char *name) { return CommandRegistry::key(QStringLiteral("plugin.test.") + QString::fromLatin1(name)); };
 	const QKeySequence free(Qt::CTRL | Qt::SHIFT | Qt::Key_L);
@@ -210,8 +215,14 @@ static void check_plugins()
 	check(action->shortcut() == chosen, QStringLiteral("the user can give another key to a command of a plugin"));
 	CommandRegistry::removePluginCommand(id);
 	delete action;
-	check(!CommandRegistry::find(id) && add("again", free).isEmpty(), QStringLiteral("a command that is removed gives its key back"));
+	check(!CommandRegistry::find(id) && key_of("other") == free, QStringLiteral("a command that is removed gives its key to the next one that asks for it"));
 	check(add("free", free).isEmpty() && key_of("free") == chosen, QStringLiteral("and the choice of the user is remembered"));
+	const auto taken = QKeySequence(Qt::CTRL | Qt::Key_K);
+	CommandRegistry::setKey(id, taken);
+	const auto palette = QStringLiteral("window.command_palette");
+	check(key_of("free") == taken && CommandRegistry::key(palette).isEmpty(), QStringLiteral("the user can give it the key of the application"));
+	CommandRegistry::removePluginCommand(id);
+	check(CommandRegistry::key(palette) == taken, QStringLiteral("which gets it back without the plugin"));
 	CommandRegistry::setKey(id, {});
 	for (auto *command : CommandRegistry::pluginCommands())
 		CommandRegistry::removePluginCommand(QString(command->id));
@@ -223,6 +234,126 @@ static void check_plugins()
 			wrong << command.id + QStringLiteral(" (") + command.key.toString() + QStringLiteral(": ")
 			         + CommandRegistry::keyProblem(command.key, command.scope, command.id) + QLatin1Char(')');
 	check(wrong.isEmpty(), QStringLiteral("the keys of the application follow the same rules %1").arg(wrong.join(QStringLiteral(", "))));
+}
+
+static void check_choices()
+{
+	const auto palette = QStringLiteral("window.command_palette"), zoom = QStringLiteral("sound.zoom_in");
+	const auto formants = QStringLiteral("sound.get_formants"), script = QStringLiteral("script.debug");
+	const QKeySequence key(Qt::CTRL | Qt::Key_K);
+	CommandRegistry::Keys chosen;
+	auto key_of = [&](const QString &id) { return CommandRegistry::resolve(chosen).value(id); };
+
+	CommandRegistry::choose(chosen, zoom, key);
+	check(key_of(zoom) == key && key_of(palette).isEmpty() && chosen.size() == 1, QStringLiteral("a choice comes before a default key"));
+	check(CommandRegistry::key(palette) == key, QStringLiteral("nothing changes until the choices are applied"));
+	CommandRegistry::choose(chosen, palette, key);
+	check(key_of(palette) == key && key_of(zoom).isEmpty(), QStringLiteral("a default key can be taken back"));
+	check(!chosen.contains(palette), QStringLiteral("only the differences are kept"));
+	chosen.clear();
+	CommandRegistry::choose(chosen, zoom, Qt::Key_F9);
+	check(key_of(QStringLiteral("sound.get_voice_report")).isEmpty() && key_of(QStringLiteral("script.toggle_breakpoint")) == QKeySequence(Qt::Key_F9),
+	      QStringLiteral("only the commands of the same place lose it"));
+	CommandRegistry::choose(chosen, palette, Qt::Key_F6);
+	check(key_of(formants).isEmpty(), QStringLiteral("a key of the window is taken from the views"));
+	chosen = { { zoom, key }, { formants, key }, { script, {} } };
+	check(key_of(zoom) == key && key_of(formants).isEmpty() && key_of(script).isEmpty(), QStringLiteral("two choices never give the same key"));
+
+	// In the settings.
+	chosen.clear();
+	CommandRegistry::choose(chosen, zoom, key);
+	CommandRegistry::choose(chosen, script, {});
+	CommandRegistry::setChosenKeys(chosen);
+	Settings::set_value("shortcuts", "plugin.absent.command", "Ctrl+J");
+	CommandRegistry::saveKeys();
+	auto saved = [](const QString &id) { return Settings::get_value("shortcuts", String(id.toUtf8().constData())); };
+	check(saved(zoom).is<String>() && saved(zoom).to<String>() == "Ctrl+K" && saved(script).is<String>() && saved(script).to<String>().empty() && saved(palette).is_null(),
+	      QStringLiteral("the settings have the choices only"));
+	CommandRegistry::setChosenKeys({});
+	check(CommandRegistry::key(palette) == key, QStringLiteral("without choices, the default keys are back"));
+	CommandRegistry::loadKeys();
+	check(CommandRegistry::key(zoom) == key && CommandRegistry::key(script).isEmpty() && CommandRegistry::key(palette).isEmpty(),
+	      QStringLiteral("the choices are read"));
+	CommandRegistry::addPluginCommand(QStringLiteral("plugin.absent.command"), QStringLiteral("Test"), {}, QStringLiteral("Test"));
+	check(CommandRegistry::key(QStringLiteral("plugin.absent.command")) == QKeySequence(Qt::CTRL | Qt::Key_J), QStringLiteral("including those of a plugin that is loaded later"));
+	CommandRegistry::removePluginCommand(QStringLiteral("plugin.absent.command"));
+	Settings::set_value("shortcuts", "sound.zoom_out", "Space");
+	Settings::set_value("shortcuts", "sound.zoom_in", intptr_t(3));
+	CommandRegistry::loadKeys();
+	check(CommandRegistry::key(QStringLiteral("sound.zoom_out")).isEmpty() && CommandRegistry::key(zoom).isEmpty(), QStringLiteral("a value that is not valid is ignored"));
+	for (auto *id : { "sound.zoom_out", "sound.zoom_in", "script.debug", "plugin.absent.command" })
+		Settings::remove_value("shortcuts", id);
+	CommandRegistry::loadKeys();
+
+	std::set<std::pair<int, QString>> titles;
+	bool unique = true;
+	for (auto &command : CommandRegistry::commands())
+	{
+		const bool added = titles.insert({ int(command.scope), command.title() }).second;
+		if (!added) std::printf("same title: %s\n", command.id.toUtf8().constData());
+		unique = unique && added;
+	}
+	check(unique, QStringLiteral("two commands of a view do not have the same title in the list"));
+}
+
+static void check_page()
+{
+	ShortcutsPage page;
+	auto *tree = page.findChild<QTreeWidget *>();
+	auto *edit = page.findChild<QKeySequenceEdit *>();
+	auto *search = page.findChild<QLineEdit *>(QStringLiteral("shortcutSearch"));
+	auto *message = page.findChild<QLabel *>(QStringLiteral("shortcutMessage"));
+	auto button = [&page](const char *text) {
+		for (auto *b : page.findChildren<QPushButton *>())
+			if (b->text() == QString::fromLatin1(text)) return b;
+		return (QPushButton *) nullptr;
+	};
+	auto row = [tree](const char *title) {
+		for (auto *item : tree->findItems(QString::fromLatin1(title), Qt::MatchExactly | Qt::MatchRecursive))
+			if (item->parent()) return item;
+		return (QTreeWidgetItem *) nullptr;
+	};
+	auto press_key = [edit](int key, Qt::KeyboardModifiers modifiers) {
+		QKeyEvent down(QEvent::KeyPress, key, modifiers), up(QEvent::KeyRelease, key, modifiers);
+		QApplication::sendEvent(edit, &down);
+		QApplication::sendEvent(edit, &up);
+	};
+	auto shown = [](const QKeySequence &key) { return key.toString(QKeySequence::NativeText); };
+	const auto palette = QStringLiteral("window.command_palette"), zoom = QStringLiteral("sound.zoom_in");
+	const QKeySequence taken(Qt::CTRL | Qt::Key_K), free(Qt::CTRL | Qt::Key_J);
+
+	int rows = 0;
+	for (int i = 0; i < tree->topLevelItemCount(); i++) rows += tree->topLevelItem(i)->childCount();
+	check(rows == int(CommandRegistry::commands().size()), QStringLiteral("the page has every command"));
+	check(!edit->isEnabled(), QStringLiteral("nothing can be changed without a command"));
+	tree->setCurrentItem(row("Zoom in"));
+	press_key(Qt::Key_J, Qt::ControlModifier);
+	check(row("Zoom in")->text(1) == shown(free) && CommandRegistry::key(zoom).isEmpty(), QStringLiteral("a free key is given in the list"));
+	press_key(Qt::Key_L, Qt::NoModifier);
+	check(row("Zoom in")->text(1) == shown(free) && message->text().contains(QStringLiteral("cannot")) && button("Reassign")->isHidden(), QStringLiteral("a letter is refused"));
+	press_key(Qt::Key_K, Qt::ControlModifier);
+	check(row("Zoom in")->text(1) == shown(free) && message->text().contains(QStringLiteral("Command palette")) && !button("Reassign")->isHidden(),
+	      QStringLiteral("the key of another command needs a confirmation"));
+	button("Reassign")->click();
+	check(row("Zoom in")->text(1) == shown(taken) && row("Command palette...")->text(1).isEmpty() && button("Reassign")->isHidden(), QStringLiteral("which gives it"));
+	search->setText(QStringLiteral("formants"));
+	check(row("Get formants")->isHidden() == false && row("Zoom in")->isHidden() && !tree->currentItem(), QStringLiteral("the search hides the other commands"));
+	search->setText(shown(taken));
+	check(!row("Zoom in")->isHidden() && row("Get formants")->isHidden(), QStringLiteral("and finds a key"));
+	page.apply();
+	check(CommandRegistry::key(zoom) == taken && CommandRegistry::key(palette).isEmpty(), QStringLiteral("the keys change when the page is applied"));
+	search->clear();
+	tree->setCurrentItem(row("Command palette..."));
+	button("Default")->click();
+	check(!button("Reassign")->isHidden(), QStringLiteral("a default key that was given to another command needs a confirmation too"));
+	button("Default shortcuts")->click();
+	check(row("Zoom in")->text(1).isEmpty() && row("Command palette...")->text(1) == shown(taken), QStringLiteral("all the default keys can be given back"));
+	tree->setCurrentItem(row("Command palette..."));
+	button("Remove")->click();
+	check(row("Command palette...")->text(1).isEmpty() && button("Default")->isEnabled(), QStringLiteral("a key can be removed in the list"));
+	page.reset();
+	page.apply();
+	check(CommandRegistry::chosenKeys().isEmpty() && Settings::get_value("shortcuts", "sound.zoom_in").is_null(), QStringLiteral("no choice is left"));
 }
 
 // Every command with this scope has one action in the view, with its key, and its label unless `free_labels` has it.
@@ -390,6 +521,8 @@ int main(int argc, char **argv)
 	check_binding();
 	check_keys();
 	check_plugins();
+	check_choices();
+	check_page();
 	{
 		qputenv("TEST_SOUND", argv[2]);
 		write_plugin();

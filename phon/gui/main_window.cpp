@@ -163,6 +163,7 @@ MainWindow::MainWindow(Runtime &rt, QWidget *parent) :
 	QMainWindow(parent), m_runtime(rt)
 {
 	s_instance = this;
+	CommandRegistry::loadKeys();
 	resize(1200, 800);
 
 	// Make the left and right docks span the full height of the window.
@@ -323,9 +324,11 @@ QMenu *MainWindow::createFileMenu()
 	menu->addSeparator();
 
 	auto *locate_action = CommandRegistry::add(menu, "project.locate_missing_files", this, [this]() { showMissingFiles(); });
+	// Only disabled while the menu is open: a disabled command would ignore the key that a user may give it.
 	connect(menu, &QMenu::aboutToShow, locate_action, [locate_action]() {
 		locate_action->setEnabled(!Project::get()->missing_files().empty());
 	});
+	connect(menu, &QMenu::aboutToHide, locate_action, [locate_action]() { locate_action->setEnabled(true); });
 	menu->addSeparator();
 	auto *import_menu = menu->addMenu(tr("Import"));
 	CommandRegistry::add(import_menu, "annotation.import_elan", this, &MainWindow::onImportElan);
@@ -1739,6 +1742,11 @@ void MainWindow::warnLegacyProject()
 
 void MainWindow::showMissingFiles(MissingFile *selected)
 {
+	if (Project::get()->missing_files().empty())
+	{
+		statusBar()->showMessage(tr("No file is missing"), 3000);
+		return;
+	}
 	MissingFilesDialog dialog(this, selected);
 	dialog.exec();
 	if (dialog.foundCount() > 0)
@@ -6702,10 +6710,10 @@ QMenu *MainWindow::buildPluginMenu(Plugin *plugin)
 		auto command = QString::fromUtf8(command_id.data(), (int) command_id.size());
 		auto key_text = QString::fromUtf8(shortcut.data(), (int) shortcut.size());
 		QKeySequence key(key_text);
-		auto problem = CommandRegistry::addPluginCommand(command, text, key);
+		auto [refused, problem] = CommandRegistry::addPluginCommand(command, text, key, qlabel);
 		if (key.isEmpty() && !key_text.isEmpty())
 			problem = tr("this key does not exist");
-		auto shown_key = key.toString(QKeySequence::NativeText);
+		auto shown_key = refused.toString(QKeySequence::NativeText);
 		if (!problem.isEmpty())
 		{
 			notePluginMessage(tr("Plugin %1: the command \"%2\" cannot have the key %3: %4.")

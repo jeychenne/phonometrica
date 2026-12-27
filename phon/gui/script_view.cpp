@@ -212,12 +212,22 @@ void ScriptView::setupUi()
 	connect(remove_breakpoints_action, &QAction::triggered, this, []() { ScriptDebugger::instance().removeAllBreakpoints(); });
 	pause_errors_action->setToolTip(tr("When the script is debugged, pause at the error that would end it, to see the variables"));
 	pause_errors_action->setCheckable(true);
-	connect(pause_errors_action, &QAction::toggled, this, [](bool checked) { ScriptDebugger::instance().setPauseOnErrors(checked); });
+	// The option is common to all the views: its state is only up to date while the menu is open.
+	connect(pause_errors_action, &QAction::triggered, this, [pause_errors_action]() {
+		auto &debugger = ScriptDebugger::instance();
+		debugger.setPauseOnErrors(!debugger.pauseOnErrors());
+		pause_errors_action->setChecked(debugger.pauseOnErrors());
+	});
 	m_run_menu->addActions({ m_debug_action, breakpoint_action, remove_breakpoints_action, pause_errors_action });
 	connect(m_run_menu, &QMenu::aboutToShow, this, [this, run_selection_action, remove_breakpoints_action, pause_errors_action]() {
 		run_selection_action->setEnabled(m_editor->hasSelectedText());
 		remove_breakpoints_action->setEnabled(ScriptDebugger::instance().hasBreakpoints());
 		pause_errors_action->setChecked(ScriptDebugger::instance().pauseOnErrors());
+	});
+	// A disabled command would ignore its key.
+	connect(m_run_menu, &QMenu::aboutToHide, this, [run_selection_action, remove_breakpoints_action]() {
+		run_selection_action->setEnabled(true);
+		remove_breakpoints_action->setEnabled(true);
 	});
 	ScriptDebugger::allowInput(m_debug_action);
 	ScriptDebugger::allowInput(breakpoint_action);

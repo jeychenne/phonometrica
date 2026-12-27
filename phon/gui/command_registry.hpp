@@ -27,6 +27,7 @@
 #include <vector>
 #include <QAction>
 #include <QCoreApplication>
+#include <QHash>
 #include <QKeySequence>
 #include <QList>
 #include <QMenu>
@@ -72,7 +73,14 @@ public:
 		QString label;
 		Scope scope;
 		QKeySequence key; // by default; may be empty
+		QString group;    // the menu that makes the label clear when the command is shown elsewhere, or the name of the plugin
+
+		// The label, with its menu: "Waveform scaling: Local scaling".
+		QString title() const;
 	};
+
+	// The keys that the user chose, by command. An empty one means that the user removed the default key.
+	using Keys = QHash<QString, QKeySequence>;
 
 	// The commands of the application, in the order of the menus.
 	static const std::vector<Command> &commands();
@@ -80,19 +88,47 @@ public:
 	// The commands of the plugins that are loaded. They work anywhere in the main window.
 	static std::vector<const Command *> pluginCommands();
 
-	// `key` is the key by default: the result says why it is not used, or is empty. A plugin cannot take the key of another
-	// command, and Qt runs neither command when two of them have the same key.
-	static QString addPluginCommand(const QString &id, const QString &label, const QKeySequence &key);
+	// A key that a command of a plugin does not get, and the reason. Both are empty if all is well.
+	struct Refusal
+	{
+		QKeySequence key;
+		QString reason;
+	};
+
+	// `key` is the key by default. A plugin cannot take the key of another command, unless the user chose it.
+	static Refusal addPluginCommand(const QString &id, const QString &label, const QKeySequence &key, const QString &plugin);
 
 	// Its actions are deleted by their owner. A key that the user chose is remembered.
 	static void removePluginCommand(const QString &id);
 
-	// The reason why `key` cannot be the key of the command `id`, which has this scope: another command has it in the same
-	// place, or it is needed to type or to move. Empty if it can.
+	// The reason why no command with this scope can have `key`: it does not exist, or it is needed to type or to move. Empty
+	// if there is none.
+	static QString fixedKeyProblem(const QKeySequence &key, Scope scope);
+
+	// The same, or the command that already has `key` in the same place as the command `id`, which has this scope.
 	static QString keyProblem(const QKeySequence &key, Scope scope, const QString &id);
 
 	// A key that no command can have, and its use (the menus of the menu bar: Alt+F...).
 	static void reserveKey(const QKeySequence &key, const QString &use);
+
+	// The commands other than `id` that have `key` in the same place as a command with this scope, according to `keys`,
+	// which comes from resolve().
+	static QList<const Command *> holders(const QKeySequence &key, Scope scope, const QString &id, const Keys &keys);
+
+	// The key of each command that has one. Two commands never have the same key in the same place, since Qt would then run
+	// neither of them: the choices of the user come first, then the default keys of the application, then those of plugins.
+	static Keys resolve(const Keys &chosen);
+
+	// Adds a choice to `chosen`: the commands that have this key lose it.
+	static void choose(Keys &chosen, const QString &id, const QKeySequence &key);
+
+	// The choices of the user. When they change, the actions, the tooltips and the labels that show a key follow.
+	static const Keys &chosenKeys();
+	static void setChosenKeys(const Keys &chosen);
+
+	// Reads them from the settings, or writes them there. Those of the plugins that are not loaded stay in the settings.
+	static void loadKeys();
+	static void saveKeys();
 
 	// Null if there is no such command.
 	static const Command *find(const QString &id);
@@ -103,8 +139,7 @@ public:
 	// The key of a command, empty if it has none.
 	static QKeySequence key(const QString &id);
 
-	// Changes the key of a command for as long as the application runs: the actions, the tooltips and the labels that show
-	// it follow.
+	// Changes the key of a command for as long as the application runs (see choose() and setChosenKeys()).
 	static void setKey(const QString &id, const QKeySequence &key);
 
 	// Whether a key press is the key of the command `id`.

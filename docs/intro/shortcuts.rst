@@ -3,8 +3,13 @@
 Keyboard shortcuts
 ==================
 
-This page lists the keyboard shortcuts available in Phonometrica. On macOS, replace ``Ctrl`` with
+This page lists the default keyboard shortcuts of Phonometrica. On macOS, replace ``Ctrl`` with
 ``Cmd`` throughout.
+
+Most of them can be changed on the page **Shortcuts** of the preferences, where you can also give a shortcut to the commands that do not
+have one (see :ref:`preferences-shortcuts`). The menus and the tooltips always display the current shortcuts. The keys that are used to type
+or to move, such as ``Space``, ``Escape`` or the arrows, those of the file manager and of the query editors, and the actions of the mouse
+cannot be changed.
 
 
 Global shortcuts
@@ -301,6 +306,6 @@ Note editor
 Plugin shortcuts
 ----------------
 
-Plugins can define their own keyboard shortcuts for their menu actions. These are specified in
-the plugin's ``description.phon`` file (see :ref:`page-plugins`). For example, a plugin action
-might use ``Alt+M`` to run a metadata import script.
+The commands of a plugin can have their own shortcuts, which are specified in its description (see :ref:`plugin-commands`). If one of them
+already belongs to another command, it is not used, and a message is displayed in the tab **Output**. You can give another shortcut to the
+command, or give a shortcut to a command that does not have one, on the page **Shortcuts** of the preferences.

@@ -191,9 +191,9 @@ The key ``when`` contains one or more of the following conditions. If one of the
 
 Phonometrica ignores the places and conditions that it does not know, and displays a message in the tab **Output**. Version 1.0 ignores both keys: the command is then only in the menu ``Tools``, and is always available. If your plugin must also work with this version, its scripts should therefore check these conditions themselves.
 
-The ``shortcut`` of a command is only used if it is free. If it already belongs to a command of Phonometrica, in any view, or to a plugin that was loaded earlier, the command has no shortcut, and a message in the tab **Output** indicates the conflict. The keys that are used to type, to move or to edit text, such as ``Space`` or ``Ctrl+C``, cannot be shortcuts.
+The ``shortcut`` of a command is only used if it is free. If it already belongs to a command of Phonometrica, in any view, or to a plugin that was loaded earlier, the command has no shortcut, and a message in the tab **Output** indicates the conflict. Users can give it another one in the preferences (see :ref:`preferences-shortcuts`), and their choice always comes first. The keys that are used to type, to move or to edit text, such as ``Space`` or ``Ctrl+C``, cannot be shortcuts.
 
-Each command has a permanent identifier, which consists of ``plugin``, the identifier of the plugin and the name of the target without its extension, as in ``plugin.my-corpus-tools.check_label``. If you rename the target, add the key ``id`` to the action with the previous name (``"id": "check_label"``), so that the command remains the same. An ``id`` contains lowercase letters, digits and ``_``, and must be unique in the plugin.
+Each command has a permanent identifier, which consists of ``plugin``, the identifier of the plugin and the name of the target without its extension, as in ``plugin.my-corpus-tools.check_label``. If you rename the target, add the key ``id`` to the action with the previous name (``"id": "check_label"``), so that the command remains the same and users keep the shortcut that they chose. An ``id`` contains lowercase letters, digits and ``_``, and must be unique in the plugin.
 
 Scripts
 ~~~~~~~

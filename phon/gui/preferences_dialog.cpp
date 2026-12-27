@@ -37,6 +37,7 @@
 #include <phon/application/annotation.hpp>
 #include <phon/gui/file_dialog.hpp>
 #include <phon/gui/preferences_dialog.hpp>
+#include <phon/gui/shortcuts_page.hpp>
 #include <phon/gui/theme/theme.hpp>
 #include <phon/gui/font_helpers.hpp>
 #include <phon/application/settings.hpp>
@@ -177,6 +178,8 @@ PreferencesDialog::PreferencesDialog(QWidget *parent) :
 	addPage(QStringLiteral(":/icons/ruler.svg"), tr("Measurement"), createMeasurementPage());
 	addPage(QStringLiteral(":/icons/statistics.svg"), tr("Statistics"), createStatisticsPage());
 	addPage(QStringLiteral(":/icons/display.svg"), tr("Appearance"), createAppearancePage());
+	m_shortcuts = new ShortcutsPage;
+	addPage(QStringLiteral(":/icons/keyboard.svg"), tr("Shortcuts"), m_shortcuts);
 	connect(m_nav, &QListWidget::currentRowChanged, m_pages, &QStackedWidget::setCurrentIndex);
 	m_nav->setCurrentRow(std::clamp(s_last_page, 0, m_pages->count() - 1));
 	connect(this, &QDialog::finished, this, [this]() { s_last_page = m_nav->currentRow(); });
@@ -616,6 +619,8 @@ void PreferencesDialog::accept()
 			   "after a restart."));
 	}
 
+	m_shortcuts->apply();
+
 	Settings::save();
 	QDialog::accept();
 }
@@ -653,6 +658,8 @@ void PreferencesDialog::reset()
 	auto font = defaultCodeFont();
 	m_font_combo->setCurrentFont(font);
 	m_font_size->setValue(qRound(font.pointSizeF()));
+
+	m_shortcuts->reset();
 }
 
 } // namespace phonometrica

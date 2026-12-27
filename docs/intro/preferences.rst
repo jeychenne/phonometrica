@@ -6,8 +6,8 @@ Preferences
 The **Preferences** dialog lets you customize Phonometrica's behavior. To open it, go to
 ``File > Preferences...`` (on Windows and Linux) or ``Phonometrica > Preferences...`` (on macOS).
 
-The options are grouped in four pages, listed on the left of the dialog: General, Measurement, Statistics and
-Appearance. Within a page, related options are grouped in sections. The dialog reopens on the page you last used.
+The options are grouped in five pages, listed on the left of the dialog: General, Measurement, Statistics,
+Appearance and Shortcuts. Within a page, related options are grouped in sections. The dialog reopens on the page you last used.
 Changes are applied when you click **OK**. **Reset to defaults**, at the bottom, sets every option, on all the pages,
 back to its default value (you can still click **Cancel** to keep your settings). For the file in which they are
 stored, see :ref:`settings-folder`.
@@ -133,6 +133,36 @@ Appearance
   in script views opened from then on, and in the console and Output panel after a restart.
 
 
+.. _preferences-shortcuts:
+
+Shortcuts
+---------
+
+This page lists the commands of Phonometrica and of the :ref:`plugins <page-plugins>` that are loaded, with their keyboard shortcuts. The
+commands are grouped by the type of view in which they work: those of the main window work everywhere.
+
+.. screenshot:: shortcuts
+   :alt: The Shortcuts page of the Preferences dialog
+
+To find a command, type part of its name, or a shortcut such as ``Ctrl+K``, in the search field. The name of a plugin displays all its
+commands. The shortcuts that you changed are in bold.
+
+To change the shortcut of a command:
+
+1. Select the command in the list.
+2. Click in the field below the list and press the new key, for example ``Ctrl+J``.
+3. If the key already belongs to another command, a message gives its name. Click **Reassign** to use the key all the same: the other
+   command then has no shortcut.
+4. Click **OK**. The new shortcuts work immediately.
+
+**Remove** leaves the command without a shortcut, and **Default** gives it its original one. **Default shortcuts**, at the top of the page,
+does the same for all the commands.
+
+A command has a single shortcut. Two commands can have the same one if they work in different types of view: ``F5``, for example, displays
+a spectrum in a sound view and starts the debugger in a script. The keys that are used to type, to move or to edit text, such as ``Space``,
+``Escape``, the arrows or ``Ctrl+C``, cannot be shortcuts, nor can those that open the menus, such as ``Alt+F``.
+
+
 .. _settings-folder:
 
 Location of the settings
@@ -154,7 +184,7 @@ address bar of the file explorer; on macOS, use ``Go > Go to Folder...`` in the 
    * - File or folder
      - Content
    * - ``settings.phon``
-     - The preferences, the layout of the main window, the list of recent projects, the parameters of the acoustic analyses and the
+     - The preferences, the shortcuts that you changed, the layout of the main window, the list of recent projects, the parameters of the acoustic analyses and the
        last choices made in the dialogs, such as the model used for transcription
    * - ``pronunciations.dict``
      - The pronunciations that you added for the :ref:`alignment <alignment-unknown-words>`, unless you chose another file

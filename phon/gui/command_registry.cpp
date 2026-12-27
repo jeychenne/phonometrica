@@ -24,6 +24,7 @@
 #include <QHash>
 #include <QKeyEvent>
 #include <QWidget>
+#include <phon/application/settings.hpp>
 #include <phon/gui/command_registry.hpp>
 
 namespace phonometrica {
@@ -38,11 +39,22 @@ QHash<QString, QList<QAction *>> &bound_actions()
 	return actions;
 }
 
-// The keys that differ from the default ones.
-QHash<QString, QKeySequence> &chosen_keys()
+CommandRegistry::Keys &chosen_keys()
 {
-	static QHash<QString, QKeySequence> keys;
+	static CommandRegistry::Keys keys;
 	return keys;
+}
+
+// The result of resolve() for these choices.
+CommandRegistry::Keys &current_keys()
+{
+	static CommandRegistry::Keys keys = CommandRegistry::resolve(chosen_keys());
+	return keys;
+}
+
+String to_string(const QString &s)
+{
+	return String(s.toUtf8().constData());
 }
 
 // Pointers, as find() returns them.
@@ -85,8 +97,9 @@ const std::vector<CommandRegistry::Command> &CommandRegistry::commands()
 	static const std::vector<Command> commands = [] {
 		std::vector<Command> list;
 		auto scope = Scope::Window;
+		QString group;
 		auto add = [&](const char *id, const QString &label, const QKeySequence &key = {}) {
-			list.push_back({ QString::fromLatin1(id), label, scope, key });
+			list.push_back({ QString::fromLatin1(id), label, scope, key, group });
 		};
 
 		// File
@@ -191,17 +204,21 @@ const std::vector<CommandRegistry::Command> &CommandRegistry::commands()
 		add("sound.zoom_to_selection", tr("Zoom to selection"));
 		add("sound.view_whole_file", tr("View whole file"));
 		add("sound.track_mouse", tr("Track mouse position"));
+		group = tr("Display");
 		add("sound.show_waveform", tr("Waveform"));
 		add("sound.show_spectrogram", tr("Spectrogram"));
 		add("sound.show_formants", tr("Formants"));
 		add("sound.show_pitch", tr("Pitch"));
 		add("sound.show_intensity", tr("Intensity"));
 		add("sound.show_glottal_pulses", tr("Glottal pulses"));
+		group = tr("Waveform scaling");
 		add("sound.local_scaling", tr("Local scaling"));
 		add("sound.global_scaling", tr("Global scaling"));
 		add("sound.fixed_scaling", tr("Fixed (-1..+1)"));
+		group = tr("Pitch placement");
 		add("sound.pitch_in_separate_track", tr("Separate track"));
 		add("sound.pitch_over_spectrogram", tr("Over the spectrogram"));
+		group = QString();
 		add("sound.average_channels", tr("Average channels"));
 		add("sound.signal_settings", tr("Signal settings..."));
 		add("sound.spectrogram_settings", tr("Spectrogram settings"));
@@ -291,7 +308,9 @@ const std::vector<CommandRegistry::Command> &CommandRegistry::commands()
 		scope = Scope::DataTable;
 		add("data_table.export_csv", tr("Export to CSV"));
 		add("data_table.filter", tr("Filter"));
+		group = tr("Filter");
 		add("data_table.clear_filter", tr("Clear"));
+		group = QString();
 		add("data_table.subset", tr("Subset"));
 		add("data_table.delete_rows", tr("Delete selected rows"));
 		add("data_table.formula_column", tr("Formula column..."));
@@ -310,9 +329,11 @@ const std::vector<CommandRegistry::Command> &CommandRegistry::commands()
 		add("concordance.edit_match_text", tr("Edit match text..."));
 		add("concordance.rename", tr("Rename concordance..."));
 		add("concordance.columns_from_script", tr("Columns from a script..."));
+		group = tr("Import columns");
 		add("concordance.import_columns_by_id", tr("Match by ID..."));
 		add("concordance.import_columns_by_line", tr("Match by line..."));
 		add("concordance.import_columns_by_key", tr("Look up by key..."));
+		group = tr("Display");
 		add("concordance.show_match_info", tr("Match info"));
 		add("concordance.show_context", tr("Context"));
 		add("concordance.show_measurement_time", tr("Measurement time"));
@@ -321,10 +342,13 @@ const std::vector<CommandRegistry::Command> &CommandRegistry::commands()
 		add("concordance.show_parameter_values", tr("Parameter override values"));
 		add("concordance.open_in_split_view", tr("Open matches in split view"));
 		add("concordance.highlight_targets", tr("Highlight targets"));
+		group = tr("Formants");
 		add("concordance.formants_in_erb", tr("ERB values"));
 		add("concordance.formants_in_bark", tr("Bark values"));
+		group = tr("Pitch");
 		add("concordance.pitch_in_semitones", tr("Semitones"));
 		add("concordance.pitch_in_erb", tr("ERB rate"));
+		group = QString();
 		add("concordance.merged_pitch_in_semitones", tr("F0 \u2192 Semitones"));
 		add("concordance.merged_pitch_in_erb", tr("F0 \u2192 ERB rate"));
 		add("concordance.merged_formants_in_erb", tr("formants \u2192 ERB"));
@@ -350,6 +374,8 @@ const std::vector<CommandRegistry::Command> &CommandRegistry::commands()
 		scope = Scope::Analysis;
 		add("analysis.export_to_r", tr("Export to R…"));
 		add("analysis.add_to_data", tr("Add to data…"));
+		group = tr("Explore");
+		add("analysis.refresh_plot", tr("Refresh"), QKeySequence::Refresh);
 		return list;
 	}();
 	return commands;
@@ -371,19 +397,109 @@ std::vector<const CommandRegistry::Command *> CommandRegistry::pluginCommands()
 	return result;
 }
 
-QString CommandRegistry::addPluginCommand(const QString &id, const QString &label, const QKeySequence &key)
+QString CommandRegistry::Command::title() const
+{
+	auto text = group.isEmpty() || id.startsWith(QStringLiteral("plugin.")) ? label : group + QStringLiteral(": ") + label;
+	return text.replace(QStringLiteral("&&"), QStringLiteral("&"));
+}
+
+// Gives the actions and the texts the keys that result from the choices.
+static void update_keys()
+{
+	const auto keys = CommandRegistry::resolve(chosen_keys());
+	if (keys == current_keys())
+		return;
+	current_keys() = keys;
+	for (auto it = bound_actions().cbegin(); it != bound_actions().cend(); ++it)
+	{
+		const auto key = keys.value(it.key());
+		for (auto *action : it.value())
+			if (action->shortcut() != key) action->setShortcut(key);
+	}
+	for (auto it = tooltips().begin(); it != tooltips().end(); ++it)
+	{
+		auto text = CommandRegistry::withKey(it->text, it->id);
+		// Unless it was replaced, by the reason why a command is disabled for example.
+		if (it.key()->property("toolTip").toString() == it->shown)
+			it.key()->setProperty("toolTip", text);
+		it->shown = text;
+	}
+	const auto updates = followers();
+	for (auto &list : updates)
+		for (auto &update : list) update();
+}
+
+static const char *SHORTCUTS = "shortcuts"; // category of the settings: command -> key, or "" if it was removed
+
+// The choice of the user in the settings, if there is a valid one.
+static void load_key(const CommandRegistry::Command &command)
+{
+	const auto value = Settings::get_value(SHORTCUTS, to_string(command.id));
+	if (!value.is<String>())
+		return;
+	const auto text = value.to<String>();
+	const auto key = QKeySequence::fromString(QString::fromUtf8(text.data(), qsizetype(text.size())), QKeySequence::PortableText);
+	if (text.empty() || CommandRegistry::fixedKeyProblem(key, command.scope).isEmpty())
+		chosen_keys().insert(command.id, key);
+}
+
+void CommandRegistry::loadKeys()
+{
+	chosen_keys().clear();
+	for (auto &command : commands()) load_key(command);
+	for (auto &command : plugin_commands()) load_key(*command);
+	update_keys();
+}
+
+void CommandRegistry::saveKeys()
+{
+	auto save = [](const Command &command) {
+		const auto name = to_string(command.id);
+		if (auto it = chosen_keys().constFind(command.id); it != chosen_keys().constEnd())
+			Settings::set_value(SHORTCUTS, name, to_string(it->toString(QKeySequence::PortableText)));
+		else
+			Settings::remove_value(SHORTCUTS, name);
+	};
+	for (auto &command : commands()) save(command);
+	for (auto &command : plugin_commands()) save(*command);
+	Settings::save();
+}
+
+const CommandRegistry::Keys &CommandRegistry::chosenKeys()
+{
+	return chosen_keys();
+}
+
+void CommandRegistry::setChosenKeys(const Keys &chosen)
+{
+	chosen_keys() = chosen;
+	update_keys();
+}
+
+CommandRegistry::Refusal CommandRegistry::addPluginCommand(const QString &id, const QString &label, const QKeySequence &key,
+                                                           const QString &plugin)
 {
 	assert(id.startsWith(QStringLiteral("plugin.")) && !find(id));
-	const auto problem = key.isEmpty() ? QString() : keyProblem(key, Scope::Window, id);
-	const bool chosen = chosen_keys().contains(id);
-	Command command{ id, label, Scope::Window, problem.isEmpty() ? key : QKeySequence() };
+	const auto fixed = key.isEmpty() ? QString() : fixedKeyProblem(key, Scope::Window);
+	Command command{ id, label, Scope::Window, fixed.isEmpty() ? key : QKeySequence(), plugin };
 	plugin_commands().push_back(std::make_unique<Command>(std::move(command)));
-	return chosen ? QString() : problem;
+	if (!chosen_keys().contains(id))
+		load_key(*plugin_commands().back());
+	update_keys();
+
+	const bool chosen = chosen_keys().contains(id);
+	if (!chosen && !fixed.isEmpty())
+		return { key, fixed };
+	const auto wanted = chosen ? chosen_keys().value(id) : key;
+	if (CommandRegistry::key(id) == wanted)
+		return {};
+	return { wanted, keyProblem(wanted, Scope::Window, id) };
 }
 
 void CommandRegistry::removePluginCommand(const QString &id)
 {
 	std::erase_if(plugin_commands(), [&id](auto &command) { return command->id == id; });
+	update_keys();
 }
 
 void CommandRegistry::reserveKey(const QKeySequence &key, const QString &use)
@@ -392,7 +508,7 @@ void CommandRegistry::reserveKey(const QKeySequence &key, const QString &use)
 		reserved_keys().append({ key, use });
 }
 
-QString CommandRegistry::keyProblem(const QKeySequence &key, Scope scope, const QString &id)
+QString CommandRegistry::fixedKeyProblem(const QKeySequence &key, Scope scope)
 {
 	if (key.isEmpty() || key[0].key() == Qt::Key_unknown)
 		return tr("this key does not exist");
@@ -400,7 +516,8 @@ QString CommandRegistry::keyProblem(const QKeySequence &key, Scope scope, const 
 		return tr("a command has a single key");
 
 	const auto code = key[0].key();
-	const bool plain = !(key[0].keyboardModifiers() & ~(Qt::ShiftModifier | Qt::KeypadModifier));
+	const auto modifiers = key[0].keyboardModifiers();
+	const bool plain = !(modifiers & ~(Qt::ShiftModifier | Qt::KeypadModifier));
 	// Function keys, and the additional keys of some keyboards (Save, Exit...).
 	const bool special = (code >= Qt::Key_F1 && code <= Qt::Key_F35) || (code >= Qt::Key_Back && code < Qt::Key_AltGr)
 		|| code >= Qt::Key_Select;
@@ -415,19 +532,79 @@ QString CommandRegistry::keyProblem(const QKeySequence &key, Scope scope, const 
 		if (QKeySequence::keyBindings(standard).contains(key)) return tr("it is used to edit text");
 	for (auto &[reserved, use] : reserved_keys())
 		if (reserved == key) return tr("it opens the menu \"%1\"").arg(use);
-
-	auto taken = [&](const Command &other) {
-		return other.id != id && overlap(other.scope, scope) && CommandRegistry::key(other.id) == key;
-	};
-	auto text = [](const Command &other) {
-		auto label = QString(other.label).replace(QStringLiteral("&&"), QStringLiteral("&"));
-		return tr("it is the key of the command \"%1\"").arg(label);
-	};
-	for (auto &command : commands())
-		if (taken(command)) return text(command);
-	for (auto &command : plugin_commands())
-		if (taken(*command)) return text(*command);
+	const bool one_modifier = modifiers == Qt::ControlModifier || modifiers == Qt::MetaModifier;
+	if (code == Qt::Key_Space && one_modifier && overlap(scope, Scope::Script))
+		return tr("it displays the suggestions in scripts");
+	// The key of the file manager, which is always there.
+	if (key == QKeySequence(Qt::Key_F2) && scope == Scope::Window)
+		return tr("it renames a file in the file manager");
 	return {};
+}
+
+QString CommandRegistry::keyProblem(const QKeySequence &key, Scope scope, const QString &id)
+{
+	if (auto problem = fixedKeyProblem(key, scope); !problem.isEmpty())
+		return problem;
+	const auto others = holders(key, scope, id, current_keys());
+	return others.isEmpty() ? QString() : tr("it is the key of the command \"%1\"").arg(others.first()->title());
+}
+
+static std::vector<const CommandRegistry::Command *> all_commands()
+{
+	std::vector<const CommandRegistry::Command *> result;
+	for (auto &command : CommandRegistry::commands()) result.push_back(&command);
+	for (auto &command : plugin_commands()) result.push_back(command.get());
+	return result;
+}
+
+QList<const CommandRegistry::Command *> CommandRegistry::holders(const QKeySequence &key, Scope scope, const QString &id,
+                                                                 const Keys &keys)
+{
+	QList<const Command *> result;
+	if (key.isEmpty())
+		return result;
+	for (auto *command : all_commands())
+		if (command->id != id && overlap(command->scope, scope) && keys.value(command->id) == key) result << command;
+	return result;
+}
+
+CommandRegistry::Keys CommandRegistry::resolve(const Keys &chosen)
+{
+	Keys result;
+	QMultiHash<QKeySequence, const Command *> users;
+	auto give = [&](const Command *command, const QKeySequence &key) {
+		if (key.isEmpty())
+			return;
+		for (auto [it, end] = users.equal_range(key); it != end; ++it)
+			if (overlap(it.value()->scope, command->scope)) return;
+		result.insert(command->id, key);
+		users.insert(key, command);
+	};
+	const auto commands = all_commands();
+	for (auto *command : commands)
+		if (auto it = chosen.constFind(command->id); it != chosen.constEnd()) give(command, *it);
+	for (auto *command : commands)
+		if (!chosen.contains(command->id)) give(command, command->key);
+	return result;
+}
+
+void CommandRegistry::choose(Keys &chosen, const QString &id, const QKeySequence &key)
+{
+	auto *command = find(id);
+	if (!command)
+		return;
+	if (!key.isEmpty())
+	{
+		for (auto it = chosen.begin(); it != chosen.end(); ++it)
+		{
+			auto *other = find(it.key());
+			if (other && other != command && *it == key && overlap(other->scope, command->scope)) *it = QKeySequence();
+		}
+	}
+	// Only the differences are kept. The default key is one if another command would have it otherwise.
+	chosen.remove(id);
+	if (resolve(chosen).value(id) != key)
+		chosen.insert(id, key);
 }
 
 bool CommandRegistry::overlap(Scope a, Scope b)
@@ -446,35 +623,14 @@ bool CommandRegistry::overlap(Scope a, Scope b)
 
 QKeySequence CommandRegistry::key(const QString &id)
 {
-	if (auto it = chosen_keys().constFind(id); it != chosen_keys().constEnd())
-		return *it;
-	auto *command = find(id);
-	return command ? command->key : QKeySequence();
+	return current_keys().value(id);
 }
 
 void CommandRegistry::setKey(const QString &id, const QKeySequence &key)
 {
-	auto *command = find(id);
-	if (!command || key == CommandRegistry::key(id))
-		return;
-	if (key == command->key)
-		chosen_keys().remove(id);
-	else
-		chosen_keys().insert(id, key);
-
-	for (auto *action : actions(id))
-		action->setShortcut(key);
-	for (auto it = tooltips().begin(); it != tooltips().end(); ++it)
-	{
-		auto text = withKey(it->text, it->id);
-		// Unless it was replaced, by the reason why a command is disabled for example.
-		if (it.key()->property("toolTip").toString() == it->shown)
-			it.key()->setProperty("toolTip", text);
-		it->shown = text;
-	}
-	const auto updates = followers();
-	for (auto &list : updates)
-		for (auto &update : list) update();
+	auto chosen = chosen_keys();
+	choose(chosen, id, key);
+	setChosenKeys(chosen);
 }
 
 static bool is_key(const QKeyEvent *event, const QKeySequence &key)

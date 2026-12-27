@@ -1758,7 +1758,7 @@ void AnalysisView::setupUi()
 	eda_refresh_action->setToolTip(tr("Re-read the current data from the table "
 	                                    "and redraw the plot. Use this after "
 	                                    "editing values in the source dataset."));
-	eda_refresh_action->setShortcut(QKeySequence::Refresh);
+	CommandRegistry::bind(eda_refresh_action, "analysis.refresh_plot");
 	ToolbarKit::addTextToggle(eda_toolbar, eda_refresh_action);
 	connect(eda_refresh_action, &QAction::triggered, this, &AnalysisView::onRefreshEdaPlot);
 

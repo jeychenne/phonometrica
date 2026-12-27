@@ -34,6 +34,8 @@
 
 namespace phonometrica {
 
+class ShortcutsPage;
+
 class PreferencesDialog : public QDialog
 {
 	Q_OBJECT
@@ -97,6 +99,8 @@ private:
 	void fillAccentCombo(const QString &current);
 	QFontComboBox *m_font_combo = nullptr;
 	QSpinBox *m_font_size = nullptr;
+
+	ShortcutsPage *m_shortcuts = nullptr;
 
 	// Track initial font state to avoid spurious "font changed" messages.
 	QString m_initial_font_name;
