@@ -303,7 +303,7 @@ private slots:
 	// Plugins
 	void onRunScript();
 	void onInstallPlugin();
-	void onUninstallPlugin();
+	void onManagePlugins();
 	void onNewPlugin();
 	void onEditPluginFiles();
 	void onBuildPlugin();
@@ -518,6 +518,12 @@ private:
 	void reportPluginError(const QString &msg);
 	// Tools > Plugins > Reload all plugins.
 	void onReloadPlugins();
+	// Enable or disable the plugin in folder `path`.
+	void setPluginEnabled(const String &path, bool enabled);
+	// Load the plugin in folder `path` again, or for the first time if it had an error.
+	void reloadPlugin(const String &path);
+	// The plugin in folder `path` could not be enabled or loaded from the dialog.
+	void reportUnloadedPlugin(const String &path, const QString &msg);
 	// Uninstall the plugin in folder `path`, loaded or not.
 	void uninstallPlugin(const String &path, const String &id);
 	// Create the installer/updater of the user's plugins (in `user_plugin_dir`).

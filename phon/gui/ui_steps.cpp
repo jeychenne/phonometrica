@@ -246,6 +246,23 @@ bool fillField(QWidget *root, const QString &name, const QString &text)
 	return false;
 }
 
+// As a click on the check box of the item
+bool toggleItem(QWidget *root, const QString &text)
+{
+	for (auto *view : visibleChildren<QAbstractItemView>(root))
+	{
+		auto *model = view->model();
+		if (!model)
+			continue;
+		auto found = model->match(model->index(0, 0), Qt::DisplayRole, text, 1, Qt::MatchExactly | Qt::MatchRecursive);
+		if (found.isEmpty() || !(found.first().flags() & Qt::ItemIsUserCheckable) || !found.first().data(Qt::CheckStateRole).isValid())
+			continue;
+		const bool checked = found.first().data(Qt::CheckStateRole).toInt() == Qt::Checked;
+		return model->setData(found.first(), checked ? Qt::Unchecked : Qt::Checked, Qt::CheckStateRole);
+	}
+	return false;
+}
+
 bool selectItems(QWidget *root, const QStringList &texts)
 {
 	for (auto *view : visibleChildren<QAbstractItemView>(root))
@@ -322,6 +339,8 @@ bool runStep(MainWindow *window, const QString &verb, const QString &argument)
 		return checkItems(root, argument.split(QLatin1Char('|')));
 	if (verb == QLatin1String("type"))
 		return fillField(root, name, value.replace(QLatin1String("\\n"), QLatin1String("\n")));
+	if (verb == QLatin1String("toggle"))
+		return toggleItem(root, argument);
 	if (verb == QLatin1String("select"))
 		return selectItems(root, argument.split(QLatin1Char('|')));
 	if (verb == QLatin1String("size"))

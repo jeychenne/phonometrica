@@ -185,6 +185,11 @@ String PluginInstaller::find_unloaded(const PluginManager &manager, const String
 		if (Plugin::same_id(u.id, id) && is_user_plugin(u.path))
 			return u.path;
 	}
+	for (auto &d : manager.disabled())
+	{
+		if (Plugin::same_id(d.manifest.id, id) && is_user_plugin(d.path))
+			return d.path;
+	}
 	return String();
 }
 

@@ -15,63 +15,93 @@
  *                                                                                                                     *
  * Created: 20/12/2026                                                                                                 *
  *                                                                                                                     *
- * Purpose: the list of the plugins that the user installed, with their version and contents, to uninstall them (Tools *
- * > Plugins > Uninstall plugin).                                                                                      *
+ * Purpose: the installed plugins, which can be enabled, disabled, reloaded or uninstalled.                            *
  *                                                                                                                     *
  **********************************************************************************************************************/
 
-#ifndef PHONOMETRICA_UNINSTALL_PLUGIN_DIALOG_HPP
-#define PHONOMETRICA_UNINSTALL_PLUGIN_DIALOG_HPP
+#ifndef PHONOMETRICA_MANAGE_PLUGINS_DIALOG_HPP
+#define PHONOMETRICA_MANAGE_PLUGINS_DIALOG_HPP
 
 #include <functional>
 #include <vector>
 #include <QDialog>
-#include <phon/string.hpp>
+#include <phon/application/plugin.hpp>
 
 class QLabel;
 class QPushButton;
 class QTreeWidget;
+class QTreeWidgetItem;
 
 namespace phonometrica {
 
-class Plugin;
-
-class UninstallPluginDialog final : public QDialog
+class ManagePluginsDialog final : public QDialog
 {
 	Q_OBJECT
 
 public:
 
-	// An installed plugin. `plugin` is null if it could not be loaded: `problem` is then the error.
-	struct Item
+	enum class Status
 	{
-		Plugin *plugin;
-		String path, id, name, version;
-		String problem;
+		Loaded,
+		Failed,  // enabled, but it could not be loaded: `problem` is the error
+		Disabled
 	};
 
-	// `list` gives the plugins that can be uninstalled, and `uninstall` removes one of them. `source` gives the folder
-	// where the plugin with a given id is developed if it is not the installed one (it is not deleted), otherwise an
-	// empty string.
-	UninstallPluginDialog(std::function<std::vector<Item>()> list, std::function<void(const Item &)> uninstall,
-	                      std::function<QString(const String &)> source, QWidget *parent);
+	struct Item
+	{
+		Status status = Status::Loaded;
+		String path;
+		Plugin::Manifest manifest;  // only the id, the name and the version if it cannot be read
+		qsizetype protocols = 0;    // known if it is loaded
+		String problem;
+		bool ignored = false;       // disabled by a file ignore.txt
+		bool system = false;        // it comes with Phonometrica, and cannot be uninstalled
+	};
+
+	// The commands of the dialog, which lists the plugins again after each of them.
+	struct Commands
+	{
+		std::function<std::vector<Item>()> list;
+
+		std::function<void(const Item &, bool)> set_enabled;
+
+		// Load a plugin again, or for the first time if it had an error.
+		std::function<void(const Item &)> reload;
+
+		std::function<void(const Item &)> uninstall;
+
+		// The folder where the plugin with a given id is developed if it is not the installed one (it is not deleted),
+		// otherwise an empty string.
+		std::function<QString(const String &)> source;
+	};
+
+	ManagePluginsDialog(Commands commands, QWidget *parent);
 
 private:
 
-	void fill();
+	// List the plugins, and select the one in folder `path`, or else the one that is at the same place as the current one.
+	void fill(const String &path = String());
+
 	const Item *current() const;
+	const Item *itemOf(QTreeWidgetItem *row) const;
+
+	// Whether another plugin with the same id is loaded: this one cannot be enabled or disabled separately.
+	bool isDuplicate(const Item &item) const;
+
 	void updateDetails();
+	void onItemChanged(QTreeWidgetItem *row, int column);
+	void reloadCurrent();
 	void uninstallCurrent();
 
-	std::function<std::vector<Item>()> m_list;
-	std::function<void(const Item &)> m_uninstall;
-	std::function<QString(const String &)> m_source;
+	Commands m_commands;
 	std::vector<Item> m_plugins; // in the order of the list
 	QTreeWidget *m_tree;
-	QLabel *m_details;               // description and folder of the selected plugin
-	QPushButton *m_button;
+	QLabel *m_details;           // description, error and folder of the selected plugin
+	QPushButton *m_show;
+	QPushButton *m_reload;
+	QPushButton *m_uninstall;
 };
 
 } // namespace phonometrica
 
-#endif // PHONOMETRICA_UNINSTALL_PLUGIN_DIALOG_HPP
+#endif // PHONOMETRICA_MANAGE_PLUGINS_DIALOG_HPP

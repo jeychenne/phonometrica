@@ -22,8 +22,10 @@
 #include <algorithm>
 #include <filesystem>
 #include <phon/application/plugin_manager.hpp>
+#include <phon/application/settings.hpp>
 #include <phon/error.hpp>
 #include <phon/runtime.hpp>
+#include <phon/table.hpp>
 #include <phon/utils/file_system.hpp>
 #include <phon/utils/print.hpp>
 
@@ -32,6 +34,18 @@ namespace phonometrica {
 namespace {
 
 String script_directory(const String &plugin_path) { return filesystem::join(plugin_path, "Scripts"); }
+
+String ignore_file(const String &plugin_path) { return filesystem::join(plugin_path, "ignore.txt"); }
+
+// The settings about plugin `id`: the updater stores its own there too.
+Table plugin_settings(const String &id)
+{
+	auto v = Settings::get_value("plugins", id.to_lower());
+	return v.is<Table>() ? v.to<Table>() : Table();
+}
+
+Variant disabled_key() { return Variant::make(String("disabled")); }
+
 
 // The engine gives canonical paths.
 std::string canonical_folder(const String &path)
@@ -78,9 +92,59 @@ void PluginManager::add_import_paths(Runtime &rt, const std::vector<String> &dir
 	}
 }
 
-std::vector<PluginManager::Candidate> PluginManager::find_candidates(Runtime &rt, const std::vector<String> &dirs,
-	const std::function<void(const String &, const String &, const String &)> &failed)
+bool PluginManager::is_ignored(const String &path)
 {
+	return filesystem::exists(ignore_file(path));
+}
+
+bool PluginManager::is_disabled(const String &id)
+{
+	try
+	{
+		auto v = plugin_settings(id).get(disabled_key());
+		return v.is<bool>() && v.to<bool>();
+	}
+	catch (std::exception &)
+	{
+		return false; // no settings
+	}
+}
+
+void PluginManager::set_disabled(const String &id, bool value)
+{
+	if (is_disabled(id) == value)
+		return;
+	auto table = plugin_settings(id);
+	if (value)
+		table.set(disabled_key(), Variant::make(true));
+	else
+		table.remove(disabled_key());
+	Settings::set_value("plugins", id.to_lower(), Variant::make(table));
+	// Right away: a plugin may be disabled because it makes the application crash.
+	Settings::save();
+}
+
+std::vector<PluginManager::Candidate> PluginManager::find_candidates(Runtime &rt, const std::vector<String> &dirs,
+	const std::function<void(const String &, const String &, const String &)> &failed, std::vector<Disabled> *disabled)
+{
+	auto add_disabled = [&](const String &path, const String &folder, bool ignored) {
+		if (!disabled)
+			return;
+		Disabled d;
+		d.path = path;
+		d.ignored = ignored;
+		try
+		{
+			d.manifest = Plugin::read_manifest(rt, path);
+		}
+		catch (std::exception &)
+		{
+			d.manifest = Plugin::Manifest();
+			d.manifest.id = d.manifest.name = folder;
+		}
+		disabled->push_back(std::move(d));
+	};
+
 	std::vector<Candidate> candidates;
 
 	// Later directories (the user's) replace earlier ones (the system's) when ids match; within one directory, a duplicate
@@ -100,13 +164,18 @@ std::vector<PluginManager::Candidate> PluginManager::find_candidates(Runtime &rt
 			// Folders starting with a dot are reserved (staging and backup folders of the plugin installer).
 			if (name.starts_with('.') || !filesystem::is_directory(path))
 				continue;
-			if (filesystem::exists(filesystem::join(path, "ignore.txt")))
+			if (is_ignored(path))
+			{
+				add_disabled(path, name, true);
 				continue;
+			}
 
 			String label = name;
+			bool valid = false;
 			try
 			{
 				auto manifest = Plugin::read_manifest(rt, path);
+				valid = true;
 				label = manifest.name;
 				auto it = std::find_if(candidates.begin(), candidates.end(), [&](const Candidate &c) {
 					return Plugin::same_id(c.manifest.id, manifest.id);
@@ -128,10 +197,22 @@ std::vector<PluginManager::Candidate> PluginManager::find_candidates(Runtime &rt
 			}
 			catch (std::exception &e)
 			{
-				if (failed) failed(path, label, String(e.what()));
+				// Without a valid manifest, the plugin is known by the name of its folder.
+				if (!valid && is_disabled(name))
+					add_disabled(path, name, false);
+				else if (failed)
+					failed(path, label, String(e.what()));
 			}
 		}
 	}
+
+	// Only now: a disabled plugin still replaces the one with the same id in an earlier folder, which is disabled with it.
+	std::erase_if(candidates, [&](Candidate &c) {
+		if (!is_disabled(c.manifest.id))
+			return false;
+		if (disabled) disabled->push_back({ c.path, std::move(c.manifest), false });
+		return true;
+	});
 
 	return candidates;
 }
@@ -139,11 +220,12 @@ std::vector<PluginManager::Candidate> PluginManager::find_candidates(Runtime &rt
 void PluginManager::load_all()
 {
 	m_unloaded.clear();
+	m_disabled.clear();
 	auto failed = [this](const String &path, const String &name, const String &msg) {
 		set_unloaded(path, msg);
 		if (m_callbacks.failed) m_callbacks.failed(path, name, msg);
 	};
-	auto candidates = find_candidates(runtime, m_dirs, failed);
+	auto candidates = find_candidates(runtime, m_dirs, failed, &m_disabled);
 
 	// The modules of all the plugins can be imported by the initialize.phon of any of them, whatever their order.
 	for (auto &c : candidates)
@@ -185,6 +267,83 @@ std::vector<PluginManager::Unloaded> PluginManager::unloaded() const
 			result.push_back(u);
 	}
 	return result;
+}
+
+std::vector<PluginManager::Disabled> PluginManager::disabled() const
+{
+	std::vector<Disabled> result;
+	for (auto &d : m_disabled)
+	{
+		if (filesystem::exists(d.path))
+			result.push_back(d);
+	}
+	return result;
+}
+
+void PluginManager::disable(const String &path)
+{
+	Disabled d;
+	d.path = path;
+	d.ignored = false;
+	Plugin *loaded = nullptr;
+	for (auto &plugin : m_plugins)
+	{
+		if (plugin->path() == path) loaded = plugin.get();
+	}
+	if (loaded)
+	{
+		d.manifest = loaded->manifest();
+	}
+	else
+	{
+		auto it = std::find_if(m_unloaded.begin(), m_unloaded.end(), [&](const Unloaded &u) { return u.path == path; });
+		if (it == m_unloaded.end())
+			return;
+		try
+		{
+			d.manifest = Plugin::read_manifest(runtime, path);
+		}
+		catch (std::exception &)
+		{
+			d.manifest = Plugin::Manifest();
+			d.manifest.id = it->id;
+			d.manifest.name = it->name;
+		}
+	}
+
+	set_disabled(d.manifest.id, true);
+	if (loaded)
+		unload(loaded);
+	std::erase_if(m_unloaded, [&](const Unloaded &u) { return u.path == path; });
+	m_disabled.push_back(std::move(d));
+}
+
+Plugin *PluginManager::enable(const String &path)
+{
+	if (is_ignored(path))
+		filesystem::remove(ignore_file(path), false);
+
+	String id;
+	try
+	{
+		id = Plugin::read_manifest(runtime, path).id;
+	}
+	catch (std::exception &)
+	{
+		id = filesystem::base_name(path);
+	}
+	set_disabled(id, false);
+	std::erase_if(m_disabled, [&](const Disabled &d) { return d.path == path; });
+	// The one that this plugin replaces, which was used as long as this folder was ignored.
+	for (auto &plugin : m_plugins)
+	{
+		if (Plugin::same_id(plugin->id(), id))
+		{
+			unload(plugin.get());
+			break;
+		}
+	}
+	return load(path);
 }
 
 void PluginManager::set_unloaded(const String &path, const String &reason)
@@ -256,7 +415,12 @@ Plugin *PluginManager::load(const String &path)
 		if (auto msg = Plugin::check_requirement(manifest); !msg.empty()) {
 			throw error(msg);
 		}
-		return load(path, std::move(manifest));
+		auto *plugin = load(path, std::move(manifest));
+		set_disabled(plugin->id(), false);
+		std::erase_if(m_disabled, [&](const Disabled &d) {
+			return d.path == path || (!d.ignored && Plugin::same_id(d.manifest.id, plugin->id()));
+		});
+		return plugin;
 	}
 	catch (std::exception &e)
 	{

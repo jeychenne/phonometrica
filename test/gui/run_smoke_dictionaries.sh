@@ -107,10 +107,10 @@ exit
 EOT
 cat > "$WORK/steps3.txt" <<EOT
 wait 1500
-action Uninstall plugin...
+action Manage plugins...
 wait 800
 shot dialog=$SHOTS/uninstall.png
-click Uninstall
+click Uninstall...
 wait 800
 shot dialog=$SHOTS/uninstall-confirm.png
 click Uninstall

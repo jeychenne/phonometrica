@@ -42,6 +42,7 @@ class MainWindow;
 //   keys <text>             type in the widget that has the focus: \n is Enter, \t Tab, \e Escape, \d, \u and \r the down,
 //                           up and right arrows, \c Ctrl+Space
 //   check <text>[|<text>]   check these items, and no others, in a list that opens from a combo box
+//   toggle <text>           check or uncheck the item with this text in a list, table or tree
 //   select <text>[|<text>]  select the items with these texts in a list, table or tree; the last one becomes current
 //   size <width>x<height>   resize the dialog, or the window
 //   scroll <name>=<value>   scroll the area with that object name or class name

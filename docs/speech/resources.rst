@@ -63,7 +63,7 @@ Other sources
 Updates and removal
 ~~~~~~~~~~~~~~~~~~~
 
-Dictionaries and tagging models are :ref:`updated and uninstalled <page-plugins>` like the other plugins. The files of the models are in the :ref:`folder Models <alignment-model>`: they remain there when you uninstall a plugin, and you can delete them if you need the space.
+Dictionaries and tagging models are :ref:`updated, disabled and uninstalled <page-plugins>` like the other plugins. The files of the models are in the :ref:`folder Models <alignment-model>`: they remain there when you uninstall a plugin, and you can delete them if you need the space.
 
 Computers without an Internet connection
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

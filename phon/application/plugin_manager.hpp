@@ -75,11 +75,30 @@ public:
 		String reason;  // the error
 	};
 
-	// The plugins in `dirs`, without loading them: folders starting with '.' and folders that hold an ignore.txt file are
-	// skipped, and a plugin replaces the one with the same id in an earlier folder. `failed` (may be null) receives the
-	// plugins whose manifest is invalid, or whose id is already taken in the same folder (see Callbacks::failed).
+	// A plugin that the user disabled. If its manifest cannot be read, it only has an id and a name: those of its folder.
+	struct Disabled
+	{
+		String path;
+		Plugin::Manifest manifest;
+		bool ignored; // by an ignore.txt file in its folder, rather than in the settings
+	};
+
+	// The plugins in `dirs`, without loading them: folders starting with '.' and disabled plugins are skipped, and a
+	// plugin replaces the one with the same id in an earlier folder. `failed` (may be null) receives the plugins whose
+	// manifest is invalid, or whose id is already taken in the same folder (see Callbacks::failed), and `disabled` (may be
+	// null) those that are disabled.
+	//
+	// A plugin is disabled in the settings by its id, whichever folder it comes from, or by a file ignore.txt in its folder,
+	// which only concerns this folder: it does not hide a plugin with the same id in an earlier one.
 	static std::vector<Candidate> find_candidates(Runtime &rt, const std::vector<String> &dirs,
-		const std::function<void(const String &path, const String &name, const String &msg)> &failed);
+		const std::function<void(const String &path, const String &name, const String &msg)> &failed,
+		std::vector<Disabled> *disabled = nullptr);
+
+	// Whether the plugin `id` is disabled in the settings (false if there are no settings, as in some tools).
+	static bool is_disabled(const String &id);
+
+	// Whether the folder of a plugin contains a file ignore.txt.
+	static bool is_ignored(const String &path);
 
 	// Let scripts import the modules in the folder Scripts of the plugins in `dirs`, without loading the plugins (scripts
 	// run from the command line). A loaded plugin does it by itself.
@@ -96,7 +115,7 @@ public:
 
 	const std::vector<String> &directories() const { return m_dirs; }
 
-	// Find and load every plugin. Folders starting with '.' and folders that hold an ignore.txt file are skipped.
+	// Find and load every plugin. Folders starting with '.' and disabled plugins are skipped.
 	// Errors are reported through the callbacks; nothing is thrown.
 	void load_all();
 
@@ -109,12 +128,21 @@ public:
 	// to a plugin folder appears, and a deleted one disappears.
 	void reload_all();
 
-	// Load the plugin in folder `path`. Throws if its manifest is invalid, if it needs a newer Phonometrica, or if a
-	// loaded plugin has the same id.
+	// Load the plugin in folder `path`, which is no longer disabled in the settings if it was. Throws if its manifest is
+	// invalid, if it needs a newer Phonometrica, or if a loaded plugin has the same id.
 	Plugin *load(const String &path);
 
 	// Unload one plugin (see unload_all). `plugin` is invalid afterwards.
 	void unload(Plugin *plugin);
+
+	// Disable the plugin in folder `path`, whether it could be loaded or not: it is unloaded, and it will not be loaded
+	// again, nor its protocols, dictionaries, models and modules used, until it is enabled.
+	void disable(const String &path);
+
+	// Enable the plugin in folder `path` and load it, instead of the plugin with the same id that may be loaded. Its file
+	// ignore.txt is deleted. Throws if this file cannot be deleted (the plugin is then still disabled) or if the plugin
+	// cannot be loaded (it is then enabled, and listed in unloaded()).
+	Plugin *enable(const String &path);
 
 	// A loaded plugin, by id (case-insensitive) or by name; null if none.
 	Plugin *find(const String &name) const;
@@ -125,12 +153,17 @@ public:
 	// others.
 	std::vector<Unloaded> unloaded() const;
 
+	// The disabled plugins whose folder still exists.
+	std::vector<Disabled> disabled() const;
+
 	// Remember that the plugin in folder `path` is not loaded (see unloaded()).
 	void set_unloaded(const String &path, const String &reason);
 
 private:
 
 	Plugin *load(const String &path, Plugin::Manifest manifest);
+
+	static void set_disabled(const String &id, bool value);
 
 	void remove_at(intptr_t index);
 
@@ -177,6 +210,8 @@ private:
 	Array<AutoPlugin> m_plugins;
 
 	std::vector<Unloaded> m_unloaded;
+
+	std::vector<Disabled> m_disabled;
 };
 
 } // namespace phonometrica

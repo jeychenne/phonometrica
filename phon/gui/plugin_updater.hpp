@@ -97,6 +97,9 @@ public:
 
 	const std::vector<Update> &pendingUpdates() const { return m_pending; }
 
+	// Leave out the updates of the plugins that are not loaded any more (disabled or uninstalled since the check).
+	void refreshPending();
+
 	// Forget what is stored about plugin `id` (after it was uninstalled).
 	void forget(const String &id);
 
@@ -135,6 +138,8 @@ private:
 	// Download the archive of `update` and install it, replacing the installed plugin with the same id if there is one.
 	// Returns true on success; errors are reported.
 	bool apply(const Update &update);
+
+	void dropUnloaded();
 
 	// Install the plugin in a staged archive, replacing `existing` (may be null). `source` is the repository address
 	// to remember for updates, if the manifest has none. Returns the loaded plugin, or null (errors are reported).

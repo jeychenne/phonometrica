@@ -14,23 +14,34 @@ Installation
 
    * - Command in ``Tools > Plugins``
      - Use
+   * - **Manage plugins...**
+     - Enables, disables, reloads or uninstalls plugins (see :ref:`manage-plugins`)
    * - **Install plugin from GitHub...**
      - Installs a plugin from the address of its page, such as ``https://github.com/jeychenne/PFC``
    * - **Install plugin from ZIP...**
      - Installs a plugin from a ZIP file
    * - **Check for plugin updates**
      - Searches for new versions of the plugins that were installed from GitHub
-   * - **Uninstall plugin...**
-     - Displays the plugins that you installed, with their version and content. Select one and click **Uninstall**. Its folder is deleted, with all the files that it contains. A plugin that could not be loaded is also listed, with the error.
 
 .. warning::
 
    A plugin can read and modify the files on your computer. Only install plugins from people that you trust.
 
-If a plugin contains errors or requires a more recent version of Phonometrica, it is not loaded. You can uninstall it, or install a new version, which replaces it.
-
 Phonometrica checks once a day whether there are new versions. If this is the case, a button in the status bar displays the changes and lets you install them or ignore them. You can turn off this check in the
 :ref:`preferences <preferences>`.
+
+.. _manage-plugins:
+
+Plugin manager
+~~~~~~~~~~~~~~
+
+``Tools > Plugins > Manage plugins...`` displays the installed plugins, with their version, content and status. Select one to display its description and its folder.
+
+Uncheck a plugin to disable it. Its files are kept, but its commands, protocols, dictionaries, models and modules are no longer available, including in your scripts, and it is not updated. The change takes effect immediately and is remembered until you check the plugin again. Installing the plugin again also enables it.
+
+If a plugin contains errors or requires a more recent version of Phonometrica, it is not loaded, and the reason is displayed below the list. You can disable it, uninstall it, or install a new version, which replaces it. Once the error is corrected, click **Reload**.
+
+**Uninstall...** deletes the folder of the plugin, with all the files that it contains. Plugins that are supplied with Phonometrica can be disabled, but not uninstalled.
 
 Creation of a plugin
 --------------------
@@ -189,10 +200,10 @@ To modify a page of one of your plugins, click on **Edit**. The page is opened i
 Testing
 ~~~~~~~
 
-Modified scripts and modules are used the next time you execute a command. If you modify the description, the protocols or ``initialize.phon``, choose ``Tools > Plugins > Reload all plugins``. If a plugin contains an error, it appears in gray in the menu **Tools**, and
+Modified scripts and modules are used the next time you execute a command. If you modify the description, the protocols or ``initialize.phon``, choose ``Tools > Plugins > Reload all plugins``, or select the plugin in the :ref:`plugin manager <manage-plugins>` and click **Reload**. If a plugin contains an error, it appears in gray in the menu **Tools**, and
 the message is displayed.
 
-To disable a plugin temporarily, create an empty file called ``ignore.txt`` in its folder. If a user plugin has the same identifier as a plugin that is supplied with Phonometrica, it replaces the latter.
+A plugin whose folder contains a file called ``ignore.txt`` is also disabled. This file is deleted if you enable the plugin in the plugin manager. If a user plugin has the same identifier as a plugin that is supplied with Phonometrica, it replaces the latter.
 
 Publication
 -----------

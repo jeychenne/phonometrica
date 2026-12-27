@@ -19,6 +19,7 @@
  *                                                                                                                     *
  ***********************************************************************************************************************/
 
+#include <algorithm>
 #include <filesystem>
 #include <memory>
 #include <QApplication>
@@ -546,7 +547,11 @@ QString PluginUpdater::replacementNote(const String &id) const
 			return QStringLiteral("\n\n") + tr("This replaces the installed version %1 (%2).").arg(qstr(p->version()), qstr(p->path()));
 	}
 	if (auto folder = m_installer.find_unloaded(m_manager, id); !folder.empty())
+	{
+		if (PluginManager::is_disabled(id) || PluginManager::is_ignored(folder))
+			return QStringLiteral("\n\n") + tr("This replaces the plugin in the folder %1, which is disabled, and enables it.").arg(qstr(folder));
 		return QStringLiteral("\n\n") + tr("This replaces the plugin in the folder %1, which is not loaded.").arg(qstr(folder));
+	}
 	return QString();
 }
 
@@ -563,6 +568,8 @@ Plugin *PluginUpdater::installStaged(PluginInstaller::Staged staged, Plugin *exi
 	// A user plugin that is not loaded is replaced in the same way (the loaded one, if any, is then a system plugin).
 	if (replace.empty())
 		replace = m_installer.find_unloaded(m_manager, id);
+	// If the installation fails, a disabled plugin stays so; otherwise, load() enables it.
+	const bool disabled = PluginManager::is_disabled(id) || (!replace.empty() && PluginManager::is_ignored(replace));
 
 	if (existing)
 		m_manager.unload(existing);
@@ -601,7 +608,8 @@ Plugin *PluginUpdater::installStaged(PluginInstaller::Staged staged, Plugin *exi
 		{
 			try
 			{
-				m_manager.load(replace);
+				if (!disabled)
+					m_manager.load(replace);
 				msg += QStringLiteral("\n\n") + tr("The previous version was put back.");
 			}
 			catch (std::exception &e2)
@@ -713,6 +721,7 @@ void PluginUpdater::checkForUpdates(bool interactive)
 
 			m_checking = false;
 			pending->finished = true;
+			dropUnloaded(); // a plugin may have been disabled in the meantime
 			for (auto &e : pending->errors)
 				note(e);
 			if (interactive)
@@ -764,6 +773,22 @@ void PluginUpdater::checkForUpdates(bool interactive)
 		return;
 	}
 	showUpdates();
+}
+
+void PluginUpdater::dropUnloaded()
+{
+	std::erase_if(m_pending, [this](const Update &u) {
+		return std::none_of(m_manager.plugins().begin(), m_manager.plugins().end(), [&](auto &p) { return Plugin::same_id(p->id(), u.id); });
+	});
+}
+
+void PluginUpdater::refreshPending()
+{
+	// During a check, the list is not complete.
+	if (m_checking || m_pending.empty())
+		return;
+	dropUnloaded();
+	emit updatesAvailable((int) m_pending.size());
 }
 
 void PluginUpdater::showUpdates()

@@ -67,7 +67,7 @@ figcaption { display: flex; justify-content: space-between; align-items: center;
 figcaption a { flex: none; }
 
 /* The linked views: a map whose nodes are tabs, and the same vowel in each of them */
-.chain-intro { max-width: 760px; color: var(--phon-text-2); }
+.chain-intro { color: var(--phon-text-2); }
 .chain-map { display: grid; grid-template-columns: 1fr 150px 1fr 150px 2fr; align-items: center; margin: 22px 0 20px; }
 .chain-group { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; padding: 10px; border: 1px dashed var(--shot-edge); border-radius: 8px; }
 .chain-node { display: flex; align-items: center; gap: 12px; min-width: 0; min-height: 78px; padding: 10px 14px; border: 1px solid var(--phon-border); border-radius: 5px; background: var(--phon-soft); color: var(--phon-text); text-align: left; line-height: 1.3; }

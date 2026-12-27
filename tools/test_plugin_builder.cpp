@@ -358,6 +358,86 @@ int main(int, char **argv)
 		check(!missing("pbt_late") && missing("pbt_new") && missing("pbt_disabled"), "the modules without loading the plugins");
 	}
 
+	// ── Disabled plugins ────────────────────────────────────────────────────────────────────────────────────────────
+	{
+		// Plugins of the system and of the user, as in the application.
+		auto sys = root / "disabled/system", user = root / "disabled/user";
+		auto plugin = [&](const fs::path &dir, const std::string &id, const std::string &version) {
+			write(dir / "description.phon", "{ \"id\": \"" + id + "\", \"name\": \"" + id + "\", \"version\": \"" + version + "\" }");
+			write(dir / "initialize.phon", "function pbd_" + id + "()\n\treturn \"" + version + "\"\nend\n");
+			write(dir / ("Scripts/pbd_module_" + id + ".phon"), "const X = 1\n");
+		};
+		plugin(sys / "both", "both", "1");
+		plugin(user / "both", "both", "2");
+		plugin(user / "one", "One", "1");
+		write(user / "broken/description.phon", "{ \"name\": ");
+		auto works = [&](const std::string &name) { return error_of([&] { rt.do_string(String(("pbd_" + name + "()").c_str())); }).empty(); };
+		auto version = [&](const std::string &name) { return str(rt.do_string(String(("pbd_" + name + "()").c_str())).to<String>()); };
+		auto missing = [&](const std::string &name) {
+			return contains(error_of([&] { rt.do_string(String(("import pbd_module_" + name).c_str())); }), "not found");
+		};
+		int failures = 0;
+		PluginManager::Callbacks callbacks;
+		callbacks.failed = [&](const String &, const String &, const String &) { failures++; };
+		std::vector<String> dirs = { S(sys), S(user) };
+		{
+			PluginManager manager(rt, callbacks);
+			manager.set_directories(dirs);
+			manager.load_all();
+			check(manager.plugins().size() == 2 && manager.disabled().empty() && failures == 1, "nothing is disabled at first");
+
+			manager.disable(manager.find("one")->path());
+			check(!manager.find("one") && !works("One") && missing("One"), "a plugin that is disabled is unloaded, with its modules");
+			check(PluginManager::is_disabled("ONE") && manager.disabled().size() == 1 && str(manager.disabled()[0].manifest.version) == "1", "it is listed, and its id has no case");
+			manager.disable(manager.unloaded()[0].path);
+			check(manager.unloaded().empty() && manager.disabled().size() == 2, "a plugin with an error can be disabled");
+			manager.disable(manager.find("both")->path());
+			failures = 0;
+			manager.reload_all();
+			check(manager.plugins().empty() && manager.disabled().size() == 3 && failures == 0, "they are still disabled after a reload, and so is the system plugin with the same id");
+			check(PluginManager::find_candidates(rt, dirs, nullptr).empty(), "their dictionaries and models are not available either");
+
+			manager.enable(S(user / "both"));
+			check(version("both") == "2" && !PluginManager::is_disabled("both") && manager.disabled().size() == 2, "a plugin that is enabled is loaded");
+			check(!error_of([&] { manager.enable(S(user / "broken")); }).empty(), "a plugin with an error is enabled");
+			check(manager.unloaded().size() == 1 && manager.disabled().size() == 1 && !PluginManager::is_disabled("broken"), "and listed with its error");
+			manager.load(S(user / "one"));
+			check(works("One") && !PluginManager::is_disabled("one") && manager.disabled().empty(), "loading a plugin enables it");
+
+			// ignore.txt only concerns its folder.
+			write(user / "both/ignore.txt", "");
+			manager.reload_all();
+			check(version("both") == "1" && manager.disabled().size() == 1 && manager.disabled()[0].ignored, "ignore.txt reveals the system plugin");
+			manager.enable(S(user / "both"));
+			check(version("both") == "2" && !fs::exists(user / "both/ignore.txt") && manager.disabled().empty(), "enabling the plugin deletes the file and replaces the system plugin");
+			manager.disable(S(user / "one"));
+		}
+		PluginManager::add_import_paths(rt, dirs);
+		check(missing("One") && !missing("both"), "scripts that are run without loading the plugins cannot import the modules of a disabled one");
+
+		// The dictionary of a disabled plugin
+		auto p = fs::path(str(Settings::plugin_directory())) / "pbd-dictionary";
+		write(p / "description.phon", R"({ "name": "Lexicon", "dictionaries": [ { "id": "pbd-french", "file": "f.dict", "license": "CC0" } ] })");
+		write(p / "Dictionaries/f.dict", "a a\n");
+		check(contains(str(find_dictionary(rt, "pbd-french")), "f.dict"), "the dictionary of an enabled plugin");
+		{
+			PluginManager manager(rt, {});
+			manager.load(S(p));
+			manager.disable(S(p));
+		}
+		check(contains(error_of([&] { find_dictionary(rt, "pbd-french"); }), "belongs to the plugin \"Lexicon\", which is disabled"), "the message names the disabled plugin");
+
+		// A disabled plugin is replaced by an installation, even in a folder that does not have its name.
+		{
+			PluginManager manager(rt, {});
+			manager.set_directories({ Settings::plugin_directory() });
+			manager.load_all();
+			PluginInstaller installer(rt, Settings::plugin_directory());
+			check(fs::equivalent(str(installer.find_unloaded(manager, "pbd-dictionary")), p), "the installer finds a disabled plugin");
+		}
+		fs::remove_all(p);
+	}
+
 	// ── Two plugins that define the same function ───────────────────────────────────────────────────────────────────
 	{
 		auto dirs = root / "conflicts";

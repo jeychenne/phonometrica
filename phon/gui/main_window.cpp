@@ -87,7 +87,7 @@
 #include <phon/gui/page_view.hpp>
 #include <phon/gui/build_plugin_dialog.hpp>
 #include <phon/gui/new_plugin_dialog.hpp>
-#include <phon/gui/uninstall_plugin_dialog.hpp>
+#include <phon/gui/manage_plugins_dialog.hpp>
 #include <phon/gui/plugin_files_dialog.hpp>
 #include <phon/utils/front_matter.hpp>
 #include <QDir>
@@ -501,11 +501,11 @@ QMenu *MainWindow::createToolsMenu()
 
 	// Installing and maintaining plugins.
 	auto *plugins = menu->addMenu(tr("Plugins"));
+	plugins->addAction(tr("Manage plugins..."), this, &MainWindow::onManagePlugins);
 	plugins->addAction(tr("Install plugin from GitHub..."), this, [this]() {
 		if (m_plugin_updater) m_plugin_updater->installFromGitHub();
 	});
 	plugins->addAction(tr("Install plugin from ZIP..."), this, &MainWindow::onInstallPlugin);
-	plugins->addAction(tr("Uninstall plugin..."), this, &MainWindow::onUninstallPlugin);
 	plugins->addAction(tr("Check for plugin updates"), this, [this]() {
 		if (m_plugin_updater) m_plugin_updater->checkForUpdates(true);
 	});
@@ -6756,33 +6756,111 @@ void MainWindow::createPluginUpdater(const String &user_plugin_dir)
 	});
 }
 
-void MainWindow::onUninstallPlugin()
+void MainWindow::onManagePlugins()
 {
-	// Only the user's plugins can be uninstalled: system plugins come with Phonometrica.
-	auto list = [this]() {
-		std::vector<UninstallPluginDialog::Item> result;
-		if (!m_plugin_manager || !m_plugin_updater)
-			return result;
-		auto &installer = m_plugin_updater->installer();
+	if (!m_plugin_manager || !m_plugin_updater)
+		return;
+	using Dialog = ManagePluginsDialog;
+	Dialog::Commands commands;
+	commands.list = [this]() {
+		std::vector<Dialog::Item> result;
+		auto add = [&](Dialog::Status status, const String &path, Plugin::Manifest manifest) -> Dialog::Item & {
+			Dialog::Item item;
+			item.status = status;
+			item.path = path;
+			item.manifest = std::move(manifest);
+			item.system = !m_plugin_updater->installer().is_user_plugin(path);
+			result.push_back(std::move(item));
+			return result.back();
+		};
 		for (auto &p : plugins())
-		{
-			if (installer.is_user_plugin(p->path()))
-				result.push_back({p.get(), p->path(), p->id(), p->label(), p->version(), String()});
-		}
+			add(Dialog::Status::Loaded, p->path(), p->manifest()).protocols = p->protocols().size();
 		// Plugins that could not be loaded must not be stuck there.
 		for (auto &u : m_plugin_manager->unloaded())
 		{
-			if (installer.is_user_plugin(u.path))
-				result.push_back({nullptr, u.path, u.id, u.name, u.version, u.reason});
+			Plugin::Manifest manifest;
+			try
+			{
+				manifest = Plugin::read_manifest(m_runtime, u.path);
+			}
+			catch (std::exception &)
+			{
+				manifest = Plugin::Manifest();
+				manifest.id = u.id;
+				manifest.name = u.name;
+				manifest.version = u.version;
+			}
+			add(Dialog::Status::Failed, u.path, std::move(manifest)).problem = u.reason;
 		}
+		for (auto &d : m_plugin_manager->disabled())
+			add(Dialog::Status::Disabled, d.path, d.manifest).ignored = d.ignored;
 		return result;
 	};
-	auto source = [this](const String &id) {
+	commands.set_enabled = [this](const Dialog::Item &item, bool enabled) { setPluginEnabled(item.path, enabled); };
+	commands.reload = [this](const Dialog::Item &item) { reloadPlugin(item.path); };
+	commands.uninstall = [this](const Dialog::Item &item) { uninstallPlugin(item.path, item.manifest.id); };
+	commands.source = [this](const String &id) {
 		auto folder = m_plugin_sources ? m_plugin_sources->source_folder(id) : String();
 		return QString::fromUtf8(folder.data(), (int) folder.size());
 	};
-	UninstallPluginDialog dialog(list, [this](const UninstallPluginDialog::Item &item) { uninstallPlugin(item.path, item.id); }, source, this);
+	Dialog dialog(std::move(commands), this);
 	dialog.exec();
+}
+
+void MainWindow::setPluginEnabled(const String &path, bool enabled)
+{
+	try
+	{
+		if (enabled)
+			m_plugin_manager->enable(path);
+		else
+			m_plugin_manager->disable(path);
+	}
+	catch (std::exception &e)
+	{
+		reportUnloadedPlugin(path, QString::fromUtf8(e.what()));
+	}
+	updatePluginNotices();
+	m_plugin_updater->refreshPending();
+}
+
+void MainWindow::reloadPlugin(const String &path)
+{
+	for (auto &p : plugins())
+	{
+		if (p->path() == path)
+		{
+			m_plugin_manager->unload(p.get());
+			break;
+		}
+	}
+	try
+	{
+		m_plugin_manager->load(path);
+	}
+	catch (std::exception &e)
+	{
+		reportUnloadedPlugin(path, QString::fromUtf8(e.what()));
+	}
+	updatePluginNotices();
+}
+
+void MainWindow::reportUnloadedPlugin(const String &path, const QString &msg)
+{
+	if (std::getenv("PHON_GUI_SMOKE"))
+		std::fprintf(stderr, "[plugin error] %s\n", msg.toUtf8().constData());
+	auto unloaded = m_plugin_manager->unloaded();
+	auto it = std::find_if(unloaded.begin(), unloaded.end(), [&](auto &u) { return u.path == path; });
+	if (it == unloaded.end())
+	{
+		// It is still disabled: its file ignore.txt could not be deleted.
+		if (!std::getenv("PHON_GUI_SMOKE"))
+			QMessageBox::warning(this, tr("Manage plugins"), msg);
+		return;
+	}
+	// The dialog displays the error, so that only the entry in the menu is needed.
+	if (std::none_of(m_plugin_notices.begin(), m_plugin_notices.end(), [&](auto &notice) { return notice.first == path; }))
+		addPluginNotice(path, tr("%1 (failed to load)").arg(QString::fromUtf8(it->name.data(), (int) it->name.size())), msg);
 }
 
 void MainWindow::uninstallPlugin(const String &path, const String &id)
@@ -6812,6 +6890,8 @@ void MainWindow::uninstallPlugin(const String &path, const String &id)
 	// Another copy of the plugin, in another folder, may still be in use.
 	if (m_plugin_updater && !std::any_of(plugins().begin(), plugins().end(), [&](auto &p) { return Plugin::same_id(p->id(), id); }))
 		m_plugin_updater->forget(id);
+	if (m_plugin_updater)
+		m_plugin_updater->refreshPending();
 }
 
 void MainWindow::onNewPlugin()

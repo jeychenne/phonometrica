@@ -75,9 +75,9 @@ BASE="http://127.0.0.1:$(cat "$WORK/port")"
 
 cat > "$WORK/steps.txt" <<EOT
 action PlugX (failed to load)
-action Uninstall plugin...
+action Manage plugins...
 shot dialog=$SHOTS/uninstall.png
-click Uninstall
+click Uninstall...
 shot dialog=$SHOTS/confirm.png
 click Uninstall
 shot dialog=$SHOTS/after.png

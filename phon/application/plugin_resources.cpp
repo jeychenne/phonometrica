@@ -35,10 +35,10 @@
 namespace phonometrica {
 
 // Plugins that can be used, in the folders that the main window loads plugins from.
-static std::vector<PluginManager::Candidate> usable_plugins(Runtime &rt)
+static std::vector<PluginManager::Candidate> usable_plugins(Runtime &rt, std::vector<PluginManager::Disabled> *disabled = nullptr)
 {
 	std::vector<String> dirs = { filesystem::join(Settings::resources_directory(), "Plugins"), Settings::plugin_directory() };
-	auto plugins = PluginManager::find_candidates(rt, dirs, nullptr);
+	auto plugins = PluginManager::find_candidates(rt, dirs, nullptr, disabled);
 	std::erase_if(plugins, [](auto &plugin) { return !Plugin::check_requirement(plugin.manifest).empty(); });
 	return plugins;
 }
@@ -86,9 +86,10 @@ bool is_downloaded(const InstalledModel &model)
 }
 
 // The resource with the id `name_or_path`, or null if `name_or_path` is the path of a file. `what` names the kind of
-// resource in messages.
-template<class T>
-static const T *find_resource(const std::vector<T> &resources, const String &name_or_path, const char *what)
+// resource in messages, and `list` is the list of these resources in the description of a plugin.
+template<class T, class R>
+static const T *find_resource(Runtime &rt, const std::vector<T> &resources, std::vector<R> Plugin::Manifest::*list,
+                              const String &name_or_path, const char *what)
 {
 	const T *found = nullptr;
 	for (auto &r : resources)
@@ -104,6 +105,20 @@ static const T *find_resource(const std::vector<T> &resources, const String &nam
 	}
 	if (found || filesystem::is_file(name_or_path))
 		return found;
+
+	std::vector<PluginManager::Disabled> disabled;
+	usable_plugins(rt, &disabled);
+	for (auto &plugin : disabled)
+	{
+		for (auto &r : plugin.manifest.*list)
+		{
+			if (Plugin::same_id(r.id, name_or_path))
+			{
+				throw error("The % \"%\" belongs to the plugin \"%\", which is disabled: enable it in Tools > Plugins > "
+				            "Manage plugins", what, name_or_path, plugin.manifest.name);
+			}
+		}
+	}
 
 	String names;
 	for (auto &r : resources)
@@ -122,7 +137,7 @@ String find_dictionary(Runtime &rt, const String &name_or_path)
 		return name_or_path;
 
 	auto dictionaries = installed_dictionaries(rt);
-	auto *d = find_resource(dictionaries, name_or_path, "dictionary");
+	auto *d = find_resource(rt, dictionaries, &Plugin::Manifest::dictionaries, name_or_path, "dictionary");
 	return d ? d->path : name_or_path;
 }
 
@@ -132,7 +147,7 @@ String find_tagging_model(Runtime &rt, const String &name_or_path)
 		return name_or_path;
 
 	auto models = installed_tagging_models(rt);
-	auto *m = find_resource(models, name_or_path, "tagging model");
+	auto *m = find_resource(rt, models, &Plugin::Manifest::models, name_or_path, "tagging model");
 	if (!m)
 		return name_or_path;
 	if (!is_downloaded(*m))
