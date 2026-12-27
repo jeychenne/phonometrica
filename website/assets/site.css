@@ -69,10 +69,6 @@ body[data-theme="light"] .theme-icon-when-light, body[data-theme="dark"] .theme-
 figcaption { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 9px 14px; border-top: 1px solid var(--phon-border); color: var(--phon-text-2); font-size: 0.88rem; }
 figcaption a { flex: none; }
 
-/* Local processing */
-.local-band { padding: 28px 30px 30px; background: var(--phon-soft); border: 1px solid var(--phon-border); border-radius: 6px; }
-.local-intro { max-width: 860px; margin-bottom: 24px; color: var(--phon-text-2); }
-
 /* The linked views: a map whose nodes are tabs, and the same vowel in each of them */
 .chain-intro { color: var(--phon-text-2); }
 .chain-map { display: grid; grid-template-columns: 1fr 150px 1fr 150px 2fr; align-items: center; margin: 22px 0 20px; }
