@@ -915,6 +915,34 @@ TEST_CASE("unload: a function the folder redefined gets its previous code back")
 	CHECK(rt.do_string("unload_shared(1)").to<String>() == String("console"));
 }
 
+TEST_CASE("redefinition hook: called when a file replaces the function of another file")
+{
+	TempPlugin a("phon_test_redefine_a"), b("phon_test_redefine_b");
+	String first = a.write("initialize.phon", "function redef_same(x as String, n as Integer)\n  return 1\nend\n"
+	                       "function redef_types(x as String)\n  return 1\nend\nlocal function redef_local(x)\n  return 1\nend\n");
+	String second = b.write("initialize.phon", "function redef_same(x as String, n as Integer)\n  return 2\nend\n"
+	                        "function redef_types(x as Integer)\n  return 2\nend\nlocal function redef_local(x)\n  return 2\nend\n"
+	                        "function len(x as String)\n  return 2\nend\n");
+	std::vector<std::string> calls;
+	Runtime rt;
+	rt.set_redefinition_hook([&](const String &function, const std::string &old_file, const std::string &new_file) {
+		calls.push_back(std::string(function.data(), size_t(function.size())));
+		CHECK(old_file.find("phon_test_redefine_a") != std::string::npos);
+		CHECK(new_file.find("phon_test_redefine_b") != std::string::npos);
+	});
+	rt.load_module(first);
+	rt.load_module(first); // its own functions
+	CHECK(calls.empty());
+	rt.load_module(second); // other types, local functions and builtins are not reported
+	REQUIRE(calls.size() == 1);
+	CHECK(calls[0] == "redef_same(String, Integer)");
+	rt.do_string("function redef_same(x as String, n as Integer)\n  return 3\nend"); // the console has no file
+	CHECK(calls.size() == 1);
+	rt.set_redefinition_hook(nullptr);
+	rt.load_module(first);
+	CHECK(calls.size() == 1);
+}
+
 TEST_CASE("unload: a later redefinition from elsewhere is kept")
 {
 	TempPlugin tp("phon_test_unload_keep");

@@ -250,6 +250,12 @@ public:
 	void record_method(GenericFunction *g, SmallVector<Class *, 4> sig, bool is_vararg, Cell *closure,
 	                   void *previous);
 
+	// Called by record_method when a file redefines a function (same name and parameter types) that another file defined
+	// in this isolate. `function` is its name with its types, e.g. "scale(Array, Number)". The hook runs in the middle of
+	// a script: it must not run scripts on this isolate nor throw. A null hook removes it.
+	using RedefinitionHook = std::function<void(const String &function, const std::string &old_file, const std::string &new_file)>;
+	void set_redefinition_hook(RedefinitionHook hook) { m_redefinition_hook = std::move(hook); }
+
 	// Undo every journaled registration: remove the methods (or restore the code they
 	// replaced) and release the closures. Called by the destructor.
 	void retract_journal() noexcept;
@@ -408,6 +414,7 @@ private:
 	UpvalueCell *m_open = nullptr; // head of the open-upvalue list
 	FlatHashMap<uint64_t, int> m_ic_base;
 	Vector<MethodRegistration> m_journal;
+	RedefinitionHook m_redefinition_hook;
 	std::vector<std::pair<Class *, std::string>> m_classes; // user classes and the files that declared them
 	Vector<Cell *> m_kept;    // cells owned for the Isolate's lifetime (accessor closures)
 	Vector<Cell *> m_threads; // spawned thread handles (+1 each); joined at teardown

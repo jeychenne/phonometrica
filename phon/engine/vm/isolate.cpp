@@ -241,6 +241,32 @@ void Isolate::service_threads(bool blocked)
 void Isolate::record_method(GenericFunction *g, SmallVector<Class *, 4> sig, bool is_vararg,
                             Cell *closure, void *previous)
 {
+	if (previous && m_redefinition_hook)
+	{
+		// Only the code of this journal is known to be a closure that is still alive; anything else is a builtin, or belongs
+		// to another isolate.
+		for (intptr_t i = m_journal.size() - 1; i >= 0; --i)
+		{
+			if (m_journal[i].closure != previous)
+				continue;
+			auto *old_proto = reinterpret_cast<ClosureCell *>(previous)->proto;
+			auto *new_proto = closure ? reinterpret_cast<ClosureCell *>(closure)->proto : nullptr;
+			if (old_proto && new_proto && !old_proto->source_path.empty() && !new_proto->source_path.empty() &&
+			    old_proto->source_path != new_proto->source_path)
+			{
+				String function(symbol_name(g->name));
+				function.append("(");
+				for (intptr_t k = 0; k < sig.size(); ++k)
+				{
+					if (k > 0) function.append(", ");
+					function.append(String(sig[k]->name));
+				}
+				function.append(is_vararg ? "...)" : ")");
+				m_redefinition_hook(function, old_proto->source_path, new_proto->source_path);
+			}
+			break;
+		}
+	}
 	m_journal.push_back(MethodRegistration{g, std::move(sig), is_vararg, closure, previous});
 }
 

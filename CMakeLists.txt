@@ -419,13 +419,16 @@ if (APPLE)
             MACOSX_BUNDLE_INFO_PLIST "${CMAKE_SOURCE_DIR}/cmake/Info.plist.in"
             MACOSX_BUNDLE_ICON_FILE "phonometrica.icns"
     )
-    find_program(MACDEPLOYQT_EXECUTABLE macdeployqt
-            HINTS "${Qt6_DIR}/../../../bin"
-            REQUIRED)
-    add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
-            COMMAND ${MACDEPLOYQT_EXECUTABLE}
-            ${CMAKE_BINARY_DIR}/phonometrica.app
-            COMMENT "Deploying Qt frameworks into bundle...")
+    # Without the interface (presets "stats" and "asan"), Qt is not needed and may not be installed.
+    if(WITH_GUI)
+        find_program(MACDEPLOYQT_EXECUTABLE macdeployqt
+                HINTS "${Qt6_DIR}/../../../bin"
+                REQUIRED)
+        add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
+                COMMAND ${MACDEPLOYQT_EXECUTABLE}
+                ${CMAKE_BINARY_DIR}/phonometrica.app
+                COMMENT "Deploying Qt frameworks into bundle...")
+    endif()
 elseif (WIN32)
     add_executable(${PROJECT_NAME} WIN32 phon/phonometrica.cpp ${QRC_SOURCES} packaging/windows/windows.rc)
 else ()

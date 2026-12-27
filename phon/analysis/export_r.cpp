@@ -1510,11 +1510,13 @@ std::string make_model_block(const Export &ex, size_t k, const ExportROptions &o
 		}
 		// The correction of the EDF depends on where gam() stops on the way to an infinite smoothing parameter: by 0.3
 		// parameters for the model of the self-test, whose BIC then differs by 2.3 with the default tolerance.
+		// Not below 1e-8: gam() lowers epsilon to conv.tol / 100, and 1e-11 is under the rounding noise of the penalized
+		// deviance when a smoothing parameter is infinite, so that converged is FALSE on some machines.
 		if (reml && !m.has_ar() && std::any_of(m.smooth_log_lambda.begin(), m.smooth_log_lambda.end(), [](double v) { return v > 8; }))
 		{
 			out += "# A smoothing parameter is infinite in Phonometrica (e.g. a smooth that is a straight\n";
 			out += "# line). With its default tolerance, gam() stops earlier, which changes AIC and BIC.\n";
-			ar_args += ",\n" + std::string(mod.size() + 8, ' ') + "control = gam.control(epsilon = 1e-10, newton = list(conv.tol = 1e-9))";
+			ar_args += ",\n" + std::string(mod.size() + 8, ' ') + "control = gam.control(epsilon = 1e-10, newton = list(conv.tol = 1e-8))";
 		}
 		out += mod + " <- " + (m.has_ar() ? "bam(" : "gam(") + r_formula + ",\n";
 		if (!knots_arg.empty()) ar_args += ",\n" + std::string(mod.size() + 8, ' ') + "knots = list(" + knots_arg + ")";

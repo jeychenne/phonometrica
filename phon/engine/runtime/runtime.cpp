@@ -1827,6 +1827,11 @@ std::optional<int> Runtime::exit_requested() const noexcept
 	return iso.exit_pending ? std::optional<int>(iso.exit_code) : std::nullopt;
 }
 
+void Runtime::set_redefinition_hook(std::function<void(const String &, const std::string &, const std::string &)> hook)
+{
+	m_state->isolate.set_redefinition_hook(std::move(hook));
+}
+
 void Runtime::set_yield_hook(std::function<void()> hook, int interval_ms)
 {
 	m_state->isolate.set_yield_hook(std::move(hook), interval_ms);

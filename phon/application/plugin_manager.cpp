@@ -20,6 +20,7 @@
  ***********************************************************************************************************************/
 
 #include <algorithm>
+#include <filesystem>
 #include <phon/application/plugin_manager.hpp>
 #include <phon/error.hpp>
 #include <phon/runtime.hpp>
@@ -32,16 +33,32 @@ namespace {
 
 String script_directory(const String &plugin_path) { return filesystem::join(plugin_path, "Scripts"); }
 
+// The engine gives canonical paths.
+std::string canonical_folder(const String &path)
+{
+	std::error_code ec;
+	auto folder = std::filesystem::path(std::u8string(reinterpret_cast<const char8_t *>(path.data()), size_t(path.size())));
+	auto canonical = std::filesystem::weakly_canonical(folder, ec);
+	auto text = (ec ? folder : canonical).u8string();
+	std::string result(reinterpret_cast<const char *>(text.data()), text.size());
+	auto separator = char(std::filesystem::path::preferred_separator);
+	if (!result.empty() && result.back() != separator) result.push_back(separator);
+	return result;
+}
+
 } // namespace
 
 PluginManager::PluginManager(Runtime &rt, Callbacks callbacks) :
 	runtime(rt), m_callbacks(std::move(callbacks))
 {
-
+	runtime.set_redefinition_hook([this](const String &function, const std::string &old_file, const std::string &new_file) {
+		on_redefinition(function, old_file, new_file);
+	});
 }
 
 PluginManager::~PluginManager()
 {
+	runtime.set_redefinition_hook(nullptr);
 	// At exit, only finalize.phon matters: the session is going away, so there is nothing to retract.
 	while (!m_plugins.empty())
 	{
@@ -261,13 +278,19 @@ Plugin *PluginManager::load(const String &path, Plugin::Manifest manifest)
 	auto scripts = script_directory(path);
 	runtime.add_import_path(scripts, true);
 
+	const auto folder = canonical_folder(path);
+	m_folders.push_back({ folder, manifest.name });
+	m_loading = true;
 	AutoPlugin plugin;
 	try
 	{
 		plugin = std::make_shared<Plugin>(runtime, path, std::move(manifest));
+		m_loading = false;
 	}
 	catch (...)
 	{
+		m_loading = false;
+		forget_folder(folder);
 		// initialize.phon may have defined functions or connected handlers before it failed: take them back, so that a
 		// plugin that failed to load leaves nothing behind.
 		runtime.remove_import_path(scripts);
@@ -278,6 +301,7 @@ Plugin *PluginManager::load(const String &path, Plugin::Manifest manifest)
 	m_plugins.append(plugin);
 	std::erase_if(m_unloaded, [&](const Unloaded &u) { return u.path == path; });
 	if (m_callbacks.loaded) m_callbacks.loaded(*plugin);
+	report_redefinitions();
 
 	return plugin.get();
 }
@@ -306,6 +330,69 @@ void PluginManager::remove_at(intptr_t index)
 	plugin.reset();
 	runtime.remove_import_path(scripts);
 	forget_code(path);
+	forget_folder(canonical_folder(path));
+}
+
+void PluginManager::on_redefinition(const String &function, const std::string &old_file, const std::string &new_file)
+{
+	auto folder_of = [this](const std::string &file) -> const Folder * {
+		for (auto &f : m_folders)
+			if (file.compare(0, f.path.size(), f.path) == 0) return &f;
+		return nullptr;
+	};
+	auto *before = folder_of(old_file), *after = folder_of(new_file);
+	// A script of the user that redefines a function is not a conflict between plugins.
+	if (!before || !after || before == after)
+		return;
+	// The scripts of the commands define their functions each time they are executed.
+	if (!m_reported.emplace(std::string(function.data(), size_t(function.size())), after->path).second)
+		return;
+	m_redefinitions.push_back({ before->path, after->path, function });
+	if (!m_loading) report_redefinitions();
+}
+
+void PluginManager::report_redefinitions()
+{
+	auto label = [this](const std::string &folder) {
+		for (auto &f : m_folders)
+			if (f.path == folder) return f.label;
+		return String();
+	};
+
+	while (!m_redefinitions.empty())
+	{
+		// All the functions of the first pair of plugins.
+		const auto before = m_redefinitions.front().old_folder, after = m_redefinitions.front().new_folder;
+		std::vector<String> functions;
+		std::erase_if(m_redefinitions, [&](const Redefinition &r) {
+			if (r.old_folder != before || r.new_folder != after) return false;
+			functions.push_back(r.function);
+			return true;
+		});
+
+		constexpr size_t MAX_NAMES = 5;
+		String names;
+		for (size_t i = 0; i < std::min(functions.size(), MAX_NAMES); i++)
+		{
+			if (i > 0) names.append(", ");
+			names.append(functions[i]);
+		}
+		if (functions.size() > MAX_NAMES)
+			names.append(utils::format(" and % more", functions.size() - MAX_NAMES));
+
+		const bool one = functions.size() == 1;
+		auto msg = utils::format("Warning: the plugins \"%\" and \"%\" both define the function% %. Only the version% of "
+		                         "\"%\" can be used.", label(before), label(after), one ? "" : "s", names, one ? "" : "s", label(after));
+		if (m_callbacks.conflict) m_callbacks.conflict(msg);
+	}
+}
+
+void PluginManager::forget_folder(const std::string &path)
+{
+	std::erase_if(m_folders, [&](const Folder &f) { return f.path == path; });
+	std::erase_if(m_redefinitions, [&](const Redefinition &r) { return r.old_folder == path || r.new_folder == path; });
+	// If the plugin is loaded again, it redefines the functions again.
+	std::erase_if(m_reported, [&](const auto &r) { return r.second == path; });
 }
 
 Plugin *PluginManager::find(const String &name) const

@@ -24,6 +24,9 @@
 #define PHONOMETRICA_PLUGIN_MANAGER_HPP
 
 #include <functional>
+#include <set>
+#include <string>
+#include <utility>
 #include <vector>
 #include <phon/application/plugin.hpp>
 
@@ -47,6 +50,11 @@ public:
 		// The plugin in folder `path` could not be loaded: `name` is its name if its manifest could be read, otherwise
 		// its folder's name.
 		std::function<void(const String &path, const String &name, const String &msg)> failed;
+
+		// A plugin replaced public functions of another one (same names and parameter types), which now uses them too:
+		// `msg` names the plugins and the functions. Called once the plugin is loaded, or in the middle of a script if the
+		// functions are defined later (a module imported by a command): it must not run scripts.
+		std::function<void(const String &msg)> conflict;
 	};
 
 	// A plugin found in a plugin folder, whose manifest could be read.
@@ -130,9 +138,39 @@ private:
 	// (Runtime::unload_directory), and the event handlers it connected.
 	void forget_code(const String &dir);
 
+	// A file of the plugin in the canonical folder `new_file` redefines `function`, defined by `old_file`.
+	void on_redefinition(const String &function, const std::string &old_file, const std::string &new_file);
+
+	// Report the redefinitions found so far, in one message for each pair of plugins.
+	void report_redefinitions();
+
+	struct Folder
+	{
+		std::string path; // canonical, with a separator at the end
+		String label;
+	};
+
+	// Forget the folder of a plugin, and the conflicts that involve it.
+	void forget_folder(const std::string &path);
+
+	struct Redefinition
+	{
+		std::string old_folder, new_folder;
+		String function;
+	};
+
 	Runtime &runtime;
 
 	Callbacks m_callbacks;
+
+	// The plugins that are loaded or being loaded.
+	std::vector<Folder> m_folders;
+
+	std::vector<Redefinition> m_redefinitions; // not reported yet
+
+	std::set<std::pair<std::string, std::string>> m_reported; // function and folder of the plugin that redefines it
+
+	bool m_loading = false;
 
 	std::vector<String> m_dirs;
 

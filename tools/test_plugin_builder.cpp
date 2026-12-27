@@ -358,6 +358,71 @@ int main(int, char **argv)
 		check(!missing("pbt_late") && missing("pbt_new") && missing("pbt_disabled"), "the modules without loading the plugins");
 	}
 
+	// ── Two plugins that define the same function ───────────────────────────────────────────────────────────────────
+	{
+		auto dirs = root / "conflicts";
+		auto f = [](const std::string &name, const std::string &value) { return "function " + name + "(x as String)\n\treturn " + value + "\nend\n"; };
+		write(dirs / "a/description.phon", "{ \"name\": \"Alpha\" }");
+		write(dirs / "a/initialize.phon", f("pbc_shared", "1") + f("pbc_alpha", "1") + f("pbc_command", "1") + f("pbc_broken", "1"));
+		write(dirs / "b/description.phon", "{ \"name\": \"Beta\" }");
+		write(dirs / "b/initialize.phon", "import pbc_module\n" + f("pbc_beta", "2") + "local " + f("pbc_alpha", "2"));
+		write(dirs / "b/Scripts/pbc_module.phon", f("pbc_shared", "2"));
+		write(dirs / "b/Scripts/command.phon", f("pbc_command", "2"));
+		write(dirs / "c/description.phon", "{ \"name\": \"Crash\" }");
+		write(dirs / "c/initialize.phon", f("pbc_broken", "3") + "throw Error(\"no\")\n");
+
+		std::vector<std::string> messages;
+		PluginManager::Callbacks callbacks;
+		callbacks.conflict = [&](const String &msg) { messages.push_back(str(msg)); };
+		auto value = [&](const std::string &name) { return rt.do_string(String((name + "(\"\")").c_str())).to<intptr_t>(); };
+		{
+			PluginManager manager(rt, callbacks);
+			manager.set_directories({ S(dirs) });
+			manager.load_all();
+			check(manager.plugins().size() == 2 && messages.size() == 1, "one message for two plugins that define the same function");
+			check(!messages.empty() && messages[0] == "Warning: the plugins \"Alpha\" and \"Beta\" both define the function "
+			      "pbc_shared(String). Only the version of \"Beta\" can be used.", messages.empty() ? "no message" : messages[0]);
+			check(value("pbc_shared") == 2 && value("pbc_alpha") == 1 && value("pbc_broken") == 1, "the message is right; a plugin that fails to load replaces nothing");
+
+			// A command that defines a public function, executed twice.
+			auto *beta = manager.find("Beta");
+			rt.run_file(S(dirs / "b/Scripts/command.phon"), beta->context());
+			rt.run_file(S(dirs / "b/Scripts/command.phon"), beta->context());
+			check(messages.size() == 2 && contains(messages.back(), "pbc_command(String)"), "a command is reported once");
+
+			// A script of the user, outside the plugins.
+			write(root / "mine.phon", f("pbc_alpha", "4"));
+			rt.run_file(S(root / "mine.phon"));
+			check(messages.size() == 2 && value("pbc_alpha") == 4, "a script of the user can redefine a function");
+
+			messages.clear();
+			manager.reload_all();
+			check(messages.size() == 1, "a reload reports the conflict again");
+			messages.clear();
+			manager.unload(manager.find("Alpha"));
+			manager.load(S(dirs / "a"));
+			check(messages.size() == 1 && contains(messages[0], "Only the version of \"Alpha\""), "the last plugin loaded wins");
+
+			std::string many_a, many_b;
+			for (int i = 1; i <= 7; i++)
+			{
+				many_a += f("pbc_many" + std::to_string(i), "1");
+				many_b += f("pbc_many" + std::to_string(i), "2");
+			}
+			write(dirs / "a/initialize.phon", many_a);
+			write(dirs / "b/initialize.phon", many_b);
+			messages.clear();
+			manager.reload_all();
+			check(messages.size() == 1 && contains(messages[0], "functions pbc_many1(String), pbc_many2(String)") &&
+			      contains(messages[0], "pbc_many5(String) and 2 more. Only the versions of"), "several functions in one message: " +
+			      (messages.empty() ? std::string() : messages[0]));
+		}
+		messages.clear();
+		rt.run_file(S(dirs / "a/initialize.phon"));
+		rt.run_file(S(dirs / "b/initialize.phon"));
+		check(messages.empty(), "nothing is reported once the plugins are closed");
+	}
+
 	// ── Models ──────────────────────────────────────────────────────────────────────────────────────────────────────
 	{
 		auto p = root / "models/tagger";

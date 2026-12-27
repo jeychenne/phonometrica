@@ -6508,6 +6508,13 @@ void MainWindow::createPluginManager(std::vector<String> dirs)
 		reportPluginError(qmsg);
 	};
 
+	// Two plugins define the same function: the user cannot do much about it, so a message in the tab Output is enough.
+	callbacks.conflict = [](const String &msg) {
+		if (auto *panel = OutputPanel::instance())
+			panel->appendText(QString::fromUtf8(msg.data(), (int) msg.size()) + QLatin1Char('\n'));
+		std::fprintf(stderr, "[plugin] %s\n", msg.data());
+	};
+
 	m_plugin_manager = std::make_unique<PluginManager>(m_runtime, std::move(callbacks));
 	m_plugin_manager->set_directories(std::move(dirs));
 

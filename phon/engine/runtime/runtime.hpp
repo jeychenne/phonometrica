@@ -225,6 +225,14 @@ public:
 	// load_module are never cached, so a new load_module gets a fresh one.
 	void unload_directory(const String &dir);
 
+	// Call `hook` when a file redefines a public function (same name and parameter types) that another file defined in
+	// this session: the last definition replaces the other one for every script. `function` is the name with the types,
+	// e.g. "scale(Array, Number)"; the paths are canonical. The hook runs in the middle of a script: it must not run
+	// scripts on this session nor throw. Redefinitions of builtins, and those of the console, are not reported. A null
+	// hook removes it.
+	void set_redefinition_hook(std::function<void(const String &function, const std::string &old_file,
+	                                              const std::string &new_file)> hook);
+
 	// Read a file that holds a single literal value (a table, list, string, number,
 	// boolean or null, nested freely), such as a plugin manifest, WITHOUT running
 	// it: the file is parsed and the value is built from the syntax tree. Comments

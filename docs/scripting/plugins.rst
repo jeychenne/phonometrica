@@ -138,7 +138,7 @@ The scripts of a plugin are ordinary scripts, which can use all the functions of
         info("{n} empty labels in the first layer")
     end
 
-Scripts can share functions in a :ref:`module <modules>`, i.e. another file in the folder ``Scripts``. Since public functions are visible in all the plugins, declare them with ``local function`` in the scripts, and add a prefix to the names of those in a module.
+Scripts can share functions in a :ref:`module <modules>`, i.e. another file in the folder ``Scripts``. Since public functions are visible in all the plugins, declare them with ``local function`` in the scripts, and add a prefix to the names of those in a module. If two plugins define a public function with the same name and the same types of parameters, only the version of the last plugin loaded can be used, including by the other plugin. Phonometrica then displays a warning in the tab **Output**, with the names of the plugins and of the function.
 
 The modules of a plugin can also be imported by the scripts of the users and by the other plugins (see :ref:`modules`). Add a prefix to the name of the file as well, such as ``pfc_utils.phon``, so that it does not conflict with a module of another plugin. Importing a file executes it: put the functions that you want to share in a module of their own, separate from the scripts of the commands. If your plugin needs a module of another plugin, mention it in its description, since users must install both.
 
