@@ -4,7 +4,8 @@ Validation
 ==========
 
 The statistical engine of Phonometrica is tested against reference implementations in R. This page presents the programs used for the
-comparisons, their results, and the simulations on which some of the default settings are based.
+comparisons, their results, and the simulations on which some of the default settings are based. For the replication of four published
+studies in phonetics, see :ref:`benchmarks-statistics`.
 
 .. _validation-scope:
 

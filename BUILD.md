@@ -273,7 +273,7 @@ several certificates for signing code, choose one with `-Certificate <thumbprint
 ### Libraries of the macOS and Windows workflows
 
 The versions of Qt, QScintilla, Boost and libsndfile are at the top of the jobs, with the checksums of the last three; on
-macOS, libsndfile and its codecs come from `packaging/macos/build_audio_libs.sh`, and Boost from Homebrew. These libraries
+macOS, libsndfile and its codecs come from `packaging/macos/build_audio_libs.sh`. These libraries
 are kept in the cache of the repository, and installed again when a version changes.
 
 ### Checks of the Debian package

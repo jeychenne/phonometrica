@@ -7,7 +7,7 @@ The **Measure** menu of :ref:`sound <sound-view>` and :ref:`annotation views <so
 selection. The results are displayed in the **Output** tab of the utilities, at the bottom of the window, from which they can be copied.
 
 This page presents these commands, and the way in which each measurement is calculated. To measure many events at once, use an
-:ref:`acoustic query <acoustic-queries>` instead.
+:ref:`acoustic query <acoustic-queries>` instead. For a comparison of the results with those of Praat, see :ref:`benchmarks-acoustics`.
 
 Pitch, formants and intensity
 -----------------------------

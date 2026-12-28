@@ -41,25 +41,23 @@ jobs:
       QT_VERSION: 6.11.3
       QSCINTILLA_VERSION: 2.14.1
       QSCINTILLA_SHA256: 2c805cc7914acb47e923acf176ddb75025cdf025c42e4e954f255ca3e99db7b2
+      BOOST_VERSION: 1.93.0
+      BOOST_SHA256: 1baff5ff15cf3a36b09711761b2487bab4ad8a32b752419e60ea0c99ee04320f
+      CCACHE_VERSION: 4.14.4
+      CCACHE_SHA256: de1429cbcd37d761c5b01153aa99f6f7df7b9a6796d0bd6661bea72782954c72
       # As in windows.yml.
       AQTINSTALL_COMMIT: 4c759852b1108cc801d8e24979136b895b5155d4
       DEPS: /Users/Shared/phon-deps
-      CMAKE_C_COMPILER_LAUNCHER: ccache
-      CMAKE_CXX_COMPILER_LAUNCHER: ccache
+      CMAKE_C_COMPILER_LAUNCHER: /Users/Shared/phon-deps/bin/ccache
+      CMAKE_CXX_COMPILER_LAUNCHER: /Users/Shared/phon-deps/bin/ccache
       CCACHE_DIR: ${{ github.workspace }}/.ccache
       CCACHE_MAXSIZE: 500M
       CCACHE_COMPILERCHECK: content
-      HOMEBREW_NO_AUTO_UPDATE: 1
-      HOMEBREW_NO_INSTALL_CLEANUP: 1
     steps:
       - name: Check out the sources
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      # Boost: headers only. The other libraries of Homebrew need the macOS of the machine, and are not used.
-      - name: Install ccache and Boost
-        run: brew install --quiet ccache boost
 
       - name: Install Sphinx and Furo
         run: |
@@ -71,7 +69,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.DEPS }}
-          key: macos-deps-1-${{ matrix.arch }}-qt${{ env.QT_VERSION }}-qsci${{ env.QSCINTILLA_VERSION }}-${{ hashFiles('packaging/macos/build_audio_libs.sh') }}
+          key: macos-deps-2-${{ matrix.arch }}-qt${{ env.QT_VERSION }}-qsci${{ env.QSCINTILLA_VERSION }}-boost${{ env.BOOST_VERSION }}-ccache${{ env.CCACHE_VERSION }}-${{ hashFiles('packaging/macos/build_audio_libs.sh') }}
 
       - name: Install Qt
         if: steps.deps.outputs.cache-hit != 'true'
@@ -79,6 +77,24 @@ jobs:
           "$RUNNER_TEMP/tools/bin/pip" install --quiet "aqtinstall @ git+https://github.com/miurahr/aqtinstall@$AQTINSTALL_COMMIT"
           "$RUNNER_TEMP/tools/bin/python" -m aqt install-qt mac desktop "$QT_VERSION" clang_64 \
             --archives qtbase qtsvg -m qtimageformats -O "$DEPS/qt"
+
+      # Not from Homebrew, which has no compiled packages for Intel: it would build them from their sources, for hours.
+      # Boost: headers only.
+      - name: Install Boost and ccache
+        if: steps.deps.outputs.cache-hit != 'true'
+        working-directory: ${{ runner.temp }}
+        run: |
+          fetch() {
+            curl --fail --location --silent --show-error --retry 3 -o "$1" "$2"
+            echo "$3  $1" | shasum -a 256 --check
+          }
+          fetch boost.tar.xz "https://github.com/boostorg/boost/releases/download/boost-$BOOST_VERSION/boost-$BOOST_VERSION-b2-nodocs.tar.xz" "$BOOST_SHA256"
+          mkdir -p "$DEPS/boost" "$DEPS/bin"
+          tar -xf boost.tar.xz -C "$DEPS/boost" --strip-components 1 "boost-$BOOST_VERSION/boost"
+          test -f "$DEPS/boost/boost/version.hpp"
+          fetch ccache.tar.gz "https://github.com/ccache/ccache/releases/download/v$CCACHE_VERSION/ccache-$CCACHE_VERSION-darwin.tar.gz" "$CCACHE_SHA256"
+          tar -xf ccache.tar.gz -C "$DEPS/bin" --strip-components 1 "ccache-$CCACHE_VERSION-darwin/ccache"
+          "$DEPS/bin/ccache" --version
 
       # Installed in the folder of Qt, where CMake finds it, as in BUILD.md.
       - name: Build QScintilla
@@ -129,6 +145,7 @@ jobs:
           cmake --version
           c++ --version
           cmake --preset whisper -DPHON_BUILD_TESTS=OFF -DCMAKE_DISABLE_FIND_PACKAGE_PkgConfig=ON \
+            "-DPHON_BOOST_INCLUDE_DIR=$DEPS/boost" \
             "-DCMAKE_PREFIX_PATH=$DEPS/audio;$DEPS/qt/$QT_VERSION/macos" \
             "-DSPHINX_BUILD=$RUNNER_TEMP/tools/bin/sphinx-build" 2>&1 | tee logs/configure.log
 
@@ -137,7 +154,7 @@ jobs:
         id: build
         run: |
           cmake --build build/whisper -j3 2>&1 | tee logs/build.log
-          ccache --show-stats
+          "$CMAKE_CXX_COMPILER_LAUNCHER" --show-stats
 
       - name: Save the compiler cache
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}

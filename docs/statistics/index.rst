@@ -205,8 +205,9 @@ AIC (or LOO-IC for a Bayesian model). Click a card to display the results of the
 Reliability of the results
 --------------------------
 
-The results of Phonometrica are systematically compared with those of R packages (see :ref:`Validation <stat-validation>`).
-Their degree of maturity depends on the type of model:
+The results of Phonometrica are systematically compared with those of R packages: :ref:`Benchmarks <benchmarks-statistics>` summarizes
+the replication of four published studies, and :ref:`Validation <stat-validation>` presents the tests of each type of model. Their degree
+of maturity depends on the type of model:
 
 - **Regression and mixed models** can be reported as they are.
 - **Generalized additive models** are more recent. We recommend that you check them in R before you publish them.

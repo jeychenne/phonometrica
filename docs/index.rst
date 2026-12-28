@@ -19,6 +19,7 @@ It is also installed with the application: open it from the **Help** menu, or wi
 - :doc:`Statistics <statistics/index>` Regression, mixed models and GAMs, with plots and diagnostics.
 - :doc:`Figures <figures>` Publication figures of signals and annotations.
 - :doc:`Scripting <scripting/index>` Automate your work and write plugins.
+- :doc:`Benchmarks <about/benchmarks>` Comparison of the results with Praat and R.
 
 If you have questions or problems, write to julien.eychenne@usherbrooke.ca or open an issue on
 `GitHub <https://github.com/jeychenne/phonometrica/issues>`_. If you use Phonometrica in your work,
@@ -108,6 +109,7 @@ please :ref:`cite it <how-to-cite>`.
    intro/preferences
    intro/shortcuts
    notes
+   about/benchmarks
    about/release-notes
    about/citation
    about/license
