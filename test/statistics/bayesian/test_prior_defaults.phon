@@ -50,6 +50,24 @@ function pd_close(label as String, a as Number, b as Number, rtol as Number)
     end
 end
 
+# |a - b| <= rtol max(|b|, sd): as pd_close, on the scale of the posterior
+# SD when the value is smaller than it. For the lower bound of a standard
+# deviation that the data do not tell apart from zero: relative to the bound
+# itself, a limit is a small fraction of what the other summaries of the same
+# parameter are allowed (see the fit of two slopes in section 1b).
+function pd_close_sd(label as String, a as Number, b as Number, sd as Number, rtol as Number)
+    var diff = abs(a - b)
+    var scale = abs(b)
+    if sd > scale then
+        scale = sd
+    end
+    if diff <= rtol * scale or diff <= 1e-300 then
+        record_pass()
+    else
+        record_fail(label & ": got " & to_string(a) & ", expected " & to_string(b) & " (rtol " & to_string(rtol) & " on a scale of " & to_string(scale) & ", difference " & to_string(diff) & ")")
+    end
+end
+
 function pd_fit(formula as String, family as String, prior as Object)
     if family == "gaussian" then
         return fit(formula, PD_DATA, prior)
@@ -227,7 +245,9 @@ start_section("PRIOR DEFAULTS: RANDOM SLOPES AT THE MEANS OF THE PREDICTORS")
 # x0 is x centred, xc = x - 1970 (mean 2.8, 0.16 SD of x).
 # same_hyper: the hyperparameters that do not depend on the origin (the SDs of
 # the slopes and the residual SD; the SD of the intercept is that at x = 0).
-function pd_random_shift(tag as String, family as String, fa as String, fb as String, slopes as List, same_hyper as List, rtol as Number, hyper_rtol as Number, marg_atol as Number)
+# lower_on_sd: their lower bounds are compared on the scale of the posterior
+# SD where they are smaller than it (pd_close_sd).
+function pd_random_shift(tag as String, family as String, fa as String, fb as String, slopes as List, same_hyper as List, rtol as Number, hyper_rtol as Number, marg_atol as Number, lower_on_sd as Boolean)
     var a = pd_fit(fa, family, Prior())
     var b = pd_fit(fb, family, Prior())
     var ones = []
@@ -239,7 +259,11 @@ function pd_random_shift(tag as String, family as String, fa as String, fb as St
         var nm = b.hyper_names[k]
         pd_close(tag & ", shift: mean of " & nm, b.hyper_posterior_mean[k], a.hyper_posterior_mean[k], hyper_rtol)
         pd_close(tag & ", shift: SD of " & nm, b.hyper_posterior_sd[k], a.hyper_posterior_sd[k], hyper_rtol)
-        pd_close(tag & ", shift: lower bound of " & nm, b.hyper_ci_lower[k], a.hyper_ci_lower[k], hyper_rtol)
+        if lower_on_sd then
+            pd_close_sd(tag & ", shift: lower bound of " & nm, b.hyper_ci_lower[k], a.hyper_ci_lower[k], a.hyper_posterior_sd[k], hyper_rtol)
+        else
+            pd_close(tag & ", shift: lower bound of " & nm, b.hyper_ci_lower[k], a.hyper_ci_lower[k], hyper_rtol)
+        end
         pd_close(tag & ", shift: upper bound of " & nm, b.hyper_ci_upper[k], a.hyper_ci_upper[k], hyper_rtol)
     end
     pd_predict(tag & ", shift", a, b, rtol, 1e-9)
@@ -247,15 +271,36 @@ function pd_random_shift(tag as String, family as String, fa as String, fb as St
 end
 # (1 + x|g): sd(x|g) is hyperparameter 2, sd(residual) 4. Hyperparameters
 # 3.3e-5 with xc and 2.1e-4 (the lower bound) with x, the rest below 1e-6.
-pd_random_shift("(1 + x|g)", "gaussian", "y ~ x0 + (1 + x0|g)", "y ~ xc + (1 + xc|g)", [2], [2, 4], 1e-4, 1e-3, 1e-3)
-pd_random_shift("(1 + x|g), year", "gaussian", "y ~ x0 + (1 + x0|g)", "y ~ x + (1 + x|g)", [2], [2, 4], 1e-4, 2e-3, 1e-3)
+pd_random_shift("(1 + x|g)", "gaussian", "y ~ x0 + (1 + x0|g)", "y ~ xc + (1 + xc|g)", [2], [2, 4], 1e-4, 1e-3, 1e-3, false)
+pd_random_shift("(1 + x|g), year", "gaussian", "y ~ x0 + (1 + x0|g)", "y ~ x + (1 + x|g)", [2], [2, 4], 1e-4, 2e-3, 1e-3, false)
 # Two slopes (q = 3), (x0, zc) against (xc, z), z with mean 0.5 (1.7 SD of z):
-# sd(x|g) 2, sd(z|g) 3, sd(residual) 7. Hyperparameters 6.4e-5.
-pd_random_shift("(1 + x + z|g)", "gaussian", "y ~ x0 + zc + (1 + x0 + zc|g)", "y ~ xc + z + (1 + xc + z|g)", [2, 3], [2, 3, 7], 1e-4, 1e-3, 1e-3)
+# sd(x|g) 2, sd(z|g) 3, sd(residual) 7. Means, SDs and upper bounds: 1.3e-4.
+#
+# The lower bounds of sd(x|g) and sd(z|g) are 0.05 posterior SD from zero.
+# Relative to the bound, the limit of 1e-3 was 5e-5 posterior SD, 20 to 300
+# times less than the limits of the other summaries of this pair (1e-3 to
+# 1.6e-2 SD), and less than two fits keep: they have the same posterior, but
+# not the same sample of it to the last digit (their Hessians at the mode,
+# taken by finite differences, differ by 1e-7, and the points drawn by up to
+# 0.03 of their scale). With the rows of the file in their order the gap was
+# 3.4e-4; in 5 of 11 other orders of the same rows it exceeded the limit (up
+# to 8.8e-3). Since the prior of the covariance is computed from the
+# parameters (2026-12-28), which changes the last digits of the target, it
+# exceeds it in the order of the file too: 2.4e-3, that is 1.2e-4 posterior
+# SD. These lower bounds are therefore compared on the scale of the posterior
+# SD (lower_on_sd), with the same limit of 1e-3: 1.2e-4 and 3.7e-5 measured,
+# and 3.8e-4 at most over 12 orders of the rows, in all of which every
+# summary of the pair is within its limit (in 2 of the 12 with the relative
+# limit). Over 12 other seeds (PHON_HYPER_SEED), the pair is within its limits
+# in 10. In the two others the samples of the two fits differ more, once
+# because the denser sample stops at 17,835 points for one fit and 34,155 for
+# the other: the summaries then differ by up to 0.05 posterior SD, the error
+# that sample is allowed.
+pd_random_shift("(1 + x + z|g)", "gaussian", "y ~ x0 + zc + (1 + x0 + zc|g)", "y ~ xc + z + (1 + xc + z|g)", [2, 3], [2, 3, 7], 1e-4, 1e-3, 1e-3, true)
 # Other families. Binomial: 3.2e-3 (the bounds of sd(x|g)), slope 2.5e-5, log
 # marginal 6.6e-4. Poisson: 1.2e-4.
-pd_random_shift("binomial (1 + x|g), year", "binomial", "v ~ x0 + (1 + x0|g)", "v ~ x + (1 + x|g)", [2], [2], 1e-3, 0.02, 5e-3)
-pd_random_shift("Poisson (1 + x|g), year", "poisson", "cnt ~ x0 + (1 + x0|g)", "cnt ~ x + (1 + x|g)", [2], [2], 1e-3, 2e-3, 1e-3)
+pd_random_shift("binomial (1 + x|g), year", "binomial", "v ~ x0 + (1 + x0|g)", "v ~ x + (1 + x|g)", [2], [2], 1e-3, 0.02, 5e-3, false)
+pd_random_shift("Poisson (1 + x|g), year", "poisson", "cnt ~ x0 + (1 + x0|g)", "cnt ~ x + (1 + x|g)", [2], [2], 1e-3, 2e-3, 1e-3, false)
 
 # With x centred (to the rounding of the data file), T is the identity to
 # rounding: the fit is that of the priors on the raw covariance (set_lkj(p, 1)

@@ -17,9 +17,14 @@
  * Also the prior of the covariance of a random term on the centred covariance T D Tᵀ (fix batch 16b): equal to the  *
  * prior on D when T = I, a change of variables of the centred density when T is far from I, and its mass.          *
  * And the density of the exported Stan program of a term with priors set by the user (export_stan.cpp).              *
+ * The prior of a random term is computed from the engine's parameters (log SDs and stick-breaking coordinates), not   *
+ * from the covariance matrix: checked against values computed with mpmath from the definitions                        *
+ * (gen_prior_density_reference.py), also where the covariance is singular in double precision, and against the form   *
+ * that factorized the covariance (the engine's until 2026-12-28, kept here as a reference away from the boundary).    *
  *                                                                                                                    *
  **********************************************************************************************************************/
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <limits>
@@ -32,6 +37,127 @@ using namespace phonometrica;
 using namespace phonometrica::stats;
 
 static int g_failures = 0;
+
+// The prior of the covariance of a random term from the covariance matrix itself: σ and L_R by a Cholesky
+// factorization of D, the LKJ density on L_R and the Jacobian of the stick-breaking transform (the engine's form until
+// 2026-12-28, without its floors and its fallback for a factorization that fails). It follows the definition term by
+// term and is accurate where D is well conditioned: an independent route to the values of prior.hpp there.
+namespace by_factorization {
+
+void covariance_factors(const Eigen::MatrixXd &D, Eigen::VectorXd &sigma, Eigen::MatrixXd &L_R, bool &ok)
+{
+	const intptr_t q = D.rows();
+	sigma.resize(q);
+	for (intptr_t t = 0; t < q; t++) sigma[t] = std::sqrt(D(t, t));
+	L_R = Eigen::MatrixXd::Identity(q, q);
+	Eigen::LLT<Eigen::MatrixXd> llt(D);
+	ok = llt.info() == Eigen::Success;
+	if (!ok) return;
+	Eigen::MatrixXd L = llt.matrixL();
+	for (intptr_t i = 0; i < q; i++)
+		for (intptr_t j = 0; j <= i; j++) L_R(i, j) = L(i, j) / sigma[i];
+}
+
+// log |∂L_R/∂ω| (stick-breaking, Stan Reference Manual).
+double stick_breaking_log_jacobian(const Eigen::MatrixXd &L_R)
+{
+	double lp = 0.0;
+	const intptr_t q = L_R.rows();
+	for (intptr_t i = 1; i < q; i++)
+	{
+		double sum_sq = 0.0;
+		for (intptr_t j = 0; j < i; j++)
+		{
+			const double v = 1.0 - sum_sq, z = L_R(i, j) / std::sqrt(v);
+			lp += std::log(1.0 - z * z) + 0.5 * std::log(v);
+			sum_sq += L_R(i, j) * L_R(i, j);
+		}
+	}
+	return lp;
+}
+
+// Σ_t [log p_t(σ_t) + log σ_t] + Σ_{i≥1} (q − i − 1 + 2(η − 1)) log L_R[i,i] + log |∂L_R/∂ω|; NaN if D is not positive definite.
+double raw_term_log_prior(const Eigen::MatrixXd &D, const PriorSpec &priors, size_t k0, size_t n_comp)
+{
+	const intptr_t q = D.rows();
+	Eigen::VectorXd sigma;
+	Eigen::MatrixXd L_R;
+	bool ok;
+	covariance_factors(D, sigma, L_R, ok);
+	if (!ok) return std::numeric_limits<double>::quiet_NaN();
+	double lp = 0.0;
+	for (intptr_t t = 0; t < q; t++)
+		lp += priors.variance_prior_at(k0 + (size_t) t, n_comp).log_density(sigma[t]) + std::log(sigma[t]);
+	for (intptr_t i = 1; i < q; i++) lp += (double(q - i - 1) + 2.0 * (priors.lkj_eta - 1.0)) * std::log(L_R(i, i));
+	return lp + stick_breaking_log_jacobian(L_R);
+}
+
+// K(D) = log |∂D/∂θ|, without the constant q log 2.
+double term_param_log_jacobian(const Eigen::MatrixXd &D)
+{
+	const intptr_t q = D.rows();
+	Eigen::VectorXd sigma;
+	Eigen::MatrixXd L_R;
+	bool ok;
+	covariance_factors(D, sigma, L_R, ok);
+	if (!ok) return std::numeric_limits<double>::quiet_NaN();
+	double k = 0.0;
+	for (intptr_t t = 0; t < q; t++) k += double(q + 1) * std::log(sigma[t]);
+	for (intptr_t i = 1; i < q; i++) k += double(q - i - 1) * std::log(L_R(i, i));
+	return k + stick_breaking_log_jacobian(L_R);
+}
+
+// The density on the parameters of D with the priors on D_c = T D Tᵀ: raw(D_c) − K(D_c) + K(D).
+double random_term_log_prior(const Eigen::MatrixXd &D, const PriorSpec &priors, size_t k0, size_t n_comp, const Eigen::MatrixXd &T)
+{
+	const Eigen::MatrixXd Dc = T * D * T.transpose();
+	return raw_term_log_prior(Dc, priors, k0, n_comp) - term_param_log_jacobian(Dc) + term_param_log_jacobian(D);
+}
+
+} // namespace by_factorization
+
+// The points of the reference values (tools/gen_prior_density_reference.py computes the same numbers: every one is a
+// small integer over a power of two, exact in double precision).
+static double prior_ref_tau(intptr_t t, intptr_t q) { return double(((t * 29 + 7 * q) % 32) - 16) / 8.0; }
+static double prior_ref_omega(intptr_t c, intptr_t q, double s) { return s * ((double((c * 37 + 11 * q) % 64) - 31.5) / 16.0); }
+static double prior_ref_T(intptr_t i, intptr_t j, intptr_t q, int m)
+{
+	return j > i ? double(m * (int(((i * 5 + j * 3 + q) % 7)) - 3)) : (i == j ? 1.0 : 0.0);
+}
+
+struct PriorRef
+{
+	enum Kind { RAW, TRANSFORMED, CENTRED_PARAMS, JACOBIAN, AUDIT };
+	Kind kind;
+	int q;
+	double eta, s;
+	int m, prior;
+	double value;
+};
+
+static const PriorRef PRIOR_REFS[] = {
+#include "prior_density_reference.inc"
+};
+
+// The Cholesky factor L = diag(σ) L_R of the covariance that θ gives (as unpack_cholesky in mixed_model.cpp).
+static Eigen::MatrixXd theta_to_L(const Eigen::VectorXd &th, intptr_t q)
+{
+	Eigen::MatrixXd L = Eigen::MatrixXd::Zero(q, q);
+	intptr_t k = q;
+	for (intptr_t i = 0; i < q; i++)
+	{
+		const double sd = std::exp(th[i]);
+		double rem = 1.0;
+		for (intptr_t j = 0; j < i; j++)
+		{
+			const double z = std::tanh(th[k++]), l = z * std::sqrt(std::max(rem, 0.0));
+			L(i, j) = sd * l;
+			rem = std::max(rem - l * l, 0.0);
+		}
+		L(i, i) = sd * std::sqrt(rem);
+	}
+	return L;
+}
 
 static void expect(bool ok, const char *what, double got, double want)
 {
@@ -211,10 +337,9 @@ int main()
 					Eigen::VectorXd th(d);
 					for (intptr_t t = 0; t < q; t++) th[t] = ut(rng);
 					for (intptr_t t = q; t < d; t++) th[t] = uw(rng);
-					const Eigen::MatrixXd D = theta_to_D(th, q);
 					// (a)
-					const double raw = random_term_log_prior(D, r, 0, (size_t) q, nullptr);
-					worst_identity = std::max(worst_identity, std::abs(random_term_log_prior(D, r, 0, (size_t) q, &I) - raw));
+					const double raw = random_term_log_prior(th.data(), q, r, 0, (size_t) q, nullptr);
+					worst_identity = std::max(worst_identity, std::abs(random_term_log_prior(th.data(), q, r, 0, (size_t) q, &I) - raw));
 					// (c)
 					auto theta_c = [&](const Eigen::VectorXd &x) {
 						const Eigen::MatrixXd Dx = theta_to_D(x, q);
@@ -238,9 +363,8 @@ int main()
 					};
 					const double h = 1e-3;
 					const Eigen::MatrixXd J = (4.0 * jacobian(h) - jacobian(2.0 * h)) / 3.0;
-					const Eigen::MatrixXd Dc = T * D * T.transpose();
-					const double want = random_term_log_prior(Dc, r, 0, (size_t) q, nullptr) + std::log(std::abs(J.determinant()));
-					const double got = random_term_log_prior(D, r, 0, (size_t) q, &T);
+					const double want = raw_term_log_prior(theta_c(th).data(), q, r, 0, (size_t) q) + std::log(std::abs(J.determinant()));
+					const double got = random_term_log_prior(th.data(), q, r, 0, (size_t) q, &T);
 					worst_change = std::max(worst_change, std::abs(got - want));
 				}
 			}
@@ -266,7 +390,7 @@ int main()
 				{
 					Eigen::VectorXd th(3);
 					th << t_lo + (i + 0.5) * ht, t_lo + (j + 0.5) * ht, w_lo + (k + 0.5) * hw;
-					sum += std::exp(random_term_log_prior(theta_to_D(th, 2), r, 0, 2, nullptr));
+					sum += std::exp(raw_term_log_prior(th.data(), 2, r, 0, 2));
 				}
 		const double mass = sum * ht * ht * hw, want = (eta == 1.0) ? 2.0 : 4.0 / 3.0;
 		expect(std::abs(mass - want) < 2e-3 * want, "mass of the random-term prior (q = 2)", mass, want);
@@ -303,13 +427,13 @@ int main()
 						Eigen::VectorXd sdc, sd;
 						Eigen::MatrixXd Lc, L;
 						bool ok;
-						covariance_factors(Dc, sdc, Lc, ok);
-						covariance_factors(D, sd, L, ok);
+						by_factorization::covariance_factors(Dc, sdc, Lc, ok);
+						by_factorization::covariance_factors(D, sd, L, ok);
 						double program = (double(q) + 2.0 * (eta - 1.0)) * (sdc.array().log().sum() - sd.array().log().sum());
 						for (intptr_t t = 0; t < q; t++) program += r.variance_prior_at((size_t) t, (size_t) q).log_density(sd[t]);
 						for (intptr_t i = 1; i < q; i++) program += (double(q - i - 1) + 2.0 * (eta - 1.0)) * std::log(Lc(i, i));
-						program += sdc.array().log().sum() + stick_breaking_log_jacobian(Lc);
-						const double diff = program - random_term_log_prior(Dc, r, 0, (size_t) q, &Ti);
+						program += sdc.array().log().sum() + by_factorization::stick_breaking_log_jacobian(Lc);
+						const double diff = program - random_term_log_prior(th.data(), q, r, 0, (size_t) q, &Ti);
 						lo = std::min(lo, diff);
 						hi = std::max(hi, diff);
 					}
@@ -383,7 +507,7 @@ int main()
 						th[q + c] = std::atanh(std::sin(phi));
 						wt *= half_pi * w[(size_t) k] / std::cos(phi);
 					}
-					sum += wt * std::exp(raw_term_log_prior(theta_to_D(th, q), r, 0, (size_t) q) - sd_part);
+					sum += wt * std::exp(raw_term_log_prior(th.data(), q, r, 0, (size_t) q) - sd_part);
 				}
 				const double want = lkj_log_normaliser(q, eta);
 				char what[80];
@@ -391,6 +515,153 @@ int main()
 				expect(std::abs(std::log(sum) - want) < 1e-4, what, std::log(sum), want);
 			}
 		}
+	}
+
+	// The prior from the engine's parameters (2026-12-28; prior.hpp, "The prior of the covariance matrix of one random
+	// term"). The functions used to receive the covariance matrix and to factorize it; where the matrix is close to
+	// singular the factorization lost the density, and where it failed the density of zero correlations was returned
+	// (external audit of 2026-12-28).
+	//
+	// (d) Against the values of gen_prior_density_reference.py, computed from the definitions with mpmath (the factor
+	// L_R from ω, the LKJ density on it and the Jacobian of the transform; for priors stated on D_c = T D Tᵀ, the
+	// Cholesky factorization of D_c): q = 2 to 8, η = 0.5 to 4, the three SD priors, ω up to ±1, ±4, ±12 and ±24 (the
+	// correlation matrix is then singular in double precision: tanh ω = ±1 from |ω| = 19) and ±800 for the priors on D
+	// itself; T with entries up to 3 and up to 150. Relative errors measured: 5e-16 or less in each group (priors on D, K,
+	// priors on D_c, parameters of D_c by QR).
+	{
+		double worst_raw = 0, worst_k = 0, worst_t = 0, worst_t_far = 0, worst_c = 0;
+		for (const PriorRef &c : PRIOR_REFS)
+		{
+			if (c.kind == PriorRef::AUDIT) continue;
+			const intptr_t q = c.q, d = q + q * (q - 1) / 2;
+			Eigen::VectorXd th(d);
+			for (intptr_t t = 0; t < q; t++) th[t] = prior_ref_tau(t, q);
+			for (intptr_t k = 0; k < d - q; k++) th[q + k] = prior_ref_omega(k, q, c.s);
+			PriorSpec r;
+			r.variance_components = VariancePrior{c.prior == 0 ? VariancePriorType::PC : c.prior == 1 ? VariancePriorType::HalfNormal
+			                                                                          : VariancePriorType::HalfCauchy, 1.3, 0.05};
+			r.lkj_eta = c.eta;
+			double got = 0.0;
+			if (c.kind == PriorRef::RAW) got = raw_term_log_prior(th.data(), q, r, 0, (size_t) q);
+			else if (c.kind == PriorRef::JACOBIAN) got = term_param_log_jacobian(th.data(), q);
+			else
+			{
+				Eigen::MatrixXd T(q, q);
+				for (intptr_t i = 0; i < q; i++)
+					for (intptr_t j = 0; j < q; j++) T(i, j) = prior_ref_T(i, j, q, c.m);
+				r.density_of_centred = c.kind == PriorRef::CENTRED_PARAMS;
+				got = random_term_log_prior(th.data(), q, r, 0, (size_t) q, &T);
+			}
+			const double err = std::isfinite(got) ? std::abs(got - c.value) / std::max(1.0, std::abs(c.value))
+			                                      : std::numeric_limits<double>::infinity();
+			double &w = c.kind == PriorRef::RAW ? worst_raw : c.kind == PriorRef::JACOBIAN ? worst_k
+			            : c.kind == PriorRef::CENTRED_PARAMS ? worst_c : (c.m > 1 || c.s > 2.0) ? worst_t_far : worst_t;
+			w = std::max(w, err);
+		}
+		expect(worst_raw < 1e-13, "prior on D against the reference values", worst_raw, 0.0);
+		expect(worst_k < 1e-13, "K against the reference values", worst_k, 0.0);
+		expect(worst_t < 1e-13, "prior on D_c against the reference values", worst_t, 0.0);
+		expect(worst_t_far < 1e-13, "prior on D_c against the reference values, T or omega large", worst_t_far, 0.0);
+		expect(worst_c < 1e-13, "density of the parameters of D_c against the reference values", worst_c, 0.0);
+	}
+
+	// (e) The point of the audit, met by a fit with six correlated effects (log SDs, then ω; η = 1, half-normal priors of
+	// scale 2), its ω multiplied by 0, 0.1, 0.5, 0.75, 0.85, 1 and 1.25. The factorization of the covariance fails from
+	// 0.85 on, and the function returned −12.38 there, the value at 0, for −113.9, −137.5 and −177.9.
+	{
+		const double audit[21] = {
+			-2.5286495441355, -0.4103527228310163, -0.964802996448766, -1.383847469810821, -0.2190600781571165,
+			-1.186144119032863, 0.6350313820055546, 5.453938751061785, -2.067769696649878, 1.467841067809435,
+			0.8960317932225311, 2.042756455797044, 1.004657863382072, -1.848122450202116, -1.967022375806839,
+			3.913329338255877, 0.8429018940071951, 1.717992587117691, 1.564563128693663, 7.12320428543098,
+			12.08085432827223};
+		PriorSpec r;
+		r.variance_components = VariancePrior{VariancePriorType::HalfNormal, 2.0, 0.05};
+		r.lkj_eta = 1.0;
+		double worst = 0.0, at_zero = 0.0, previous = std::numeric_limits<double>::infinity();
+		bool decreasing = true;
+		for (const PriorRef &c : PRIOR_REFS)
+		{
+			if (c.kind != PriorRef::AUDIT) continue;
+			double th[21];
+			for (int k = 0; k < 21; k++) th[k] = k < 6 ? audit[k] : audit[k] * c.s;
+			const double got = raw_term_log_prior(th, 6, r, 0, 6);
+			worst = std::max(worst, std::abs(got - c.value) / std::max(1.0, std::abs(c.value)));
+			if (c.s == 0.0) at_zero = got;
+			decreasing = decreasing && got < previous;
+			previous = got;
+			if (c.s == 1.0) expect(got < at_zero - 125.0, "the audit's point against zero correlations", got, c.value);
+		}
+		expect(worst < 1e-13, "the audit's point against the reference values", worst, 0.0);
+		expect(decreasing, "the audit's point: the density decreases as the correlations grow", decreasing ? 1.0 : 0.0, 1.0);
+	}
+
+	// (f) Against the factorization route (namespace by_factorization above), at random points where the covariance is
+	// well conditioned (log SDs in [−2, 1], ω in [−2, 2]), q = 2 to 6, η = 0.5 to 4, the three SD priors: the prior on D,
+	// K, and the prior on D_c with T up to ±3. The gaps are the errors of the factorization, which grow as the smallest
+	// pivot shrinks: 3e-13 measured for the prior on D and for K, 7e-9 with T.
+	{
+		std::mt19937_64 rng(2812);
+		std::uniform_real_distribution<double> ut(-2.0, 1.0), uw(-2.0, 2.0);
+		double worst_raw = 0, worst_k = 0, worst_t = 0;
+		int type = 0;
+		for (intptr_t q : {2, 3, 4, 5, 6})
+			for (double eta : {0.5, 1.0, 2.0, 4.0})
+				for (int rep = 0; rep < 60; rep++)
+				{
+					const intptr_t d = q + q * (q - 1) / 2;
+					Eigen::VectorXd th(d);
+					for (intptr_t t = 0; t < q; t++) th[t] = ut(rng);
+					for (intptr_t t = q; t < d; t++) th[t] = uw(rng);
+					PriorSpec r;
+					const VariancePriorType types[3] = {VariancePriorType::PC, VariancePriorType::HalfNormal, VariancePriorType::HalfCauchy};
+					r.variance_components = VariancePrior{types[type++ % 3], 1.3, 0.05};
+					r.lkj_eta = eta;
+					const Eigen::MatrixXd L = theta_to_L(th, q), D = L * L.transpose();
+					Eigen::MatrixXd T(q, q);
+					for (intptr_t i = 0; i < q; i++)
+						for (intptr_t j = 0; j < q; j++) T(i, j) = prior_ref_T(i, j, q, 1);
+					auto gap = [](double a, double b) { return std::isfinite(a) && std::isfinite(b) ? std::abs(a - b) / std::max(1.0, std::abs(b))
+					                                                                         : std::numeric_limits<double>::infinity(); };
+					worst_raw = std::max(worst_raw, gap(raw_term_log_prior(th.data(), q, r, 0, (size_t) q), by_factorization::raw_term_log_prior(D, r, 0, (size_t) q)));
+					worst_k = std::max(worst_k, gap(term_param_log_jacobian(th.data(), q), by_factorization::term_param_log_jacobian(D)));
+					worst_t = std::max(worst_t, gap(random_term_log_prior(th.data(), q, r, 0, (size_t) q, &T),
+					                                by_factorization::random_term_log_prior(D, r, 0, (size_t) q, T)));
+				}
+		expect(worst_raw < 1e-10, "prior on D against the factorization route", worst_raw, 0.0);
+		expect(worst_k < 1e-10, "K against the factorization route", worst_k, 0.0);
+		expect(worst_t < 1e-6, "prior on D_c against the factorization route", worst_t, 0.0);
+	}
+
+	// (g) Every finite θ has a finite density, which decreases as the correlation coordinates move away from zero
+	// together, also beyond the point where the covariance is singular in double precision (all ω = w, w = 0 to 1e6;
+	// priors on D, and on D_c with T up to ±3).
+	{
+		bool finite = true, decreasing = true;
+		for (intptr_t q : {2, 4, 6})
+			for (double eta : {0.5, 1.0, 4.0})
+			{
+				const intptr_t d = q + q * (q - 1) / 2;
+				PriorSpec r;
+				r.variance_components = VariancePrior{VariancePriorType::PC, 1.0, 0.05};
+				r.lkj_eta = eta;
+				Eigen::MatrixXd T(q, q);
+				for (intptr_t i = 0; i < q; i++)
+					for (intptr_t j = 0; j < q; j++) T(i, j) = prior_ref_T(i, j, q, 1);
+				double last_raw = std::numeric_limits<double>::infinity();
+				for (double w : {0.0, 1.0, 5.0, 10.0, 15.0, 19.0, 25.0, 40.0, 700.0, 1e6})
+				{
+					Eigen::VectorXd th = Eigen::VectorXd::Zero(d);
+					for (intptr_t t = q; t < d; t++) th[t] = w;
+					const double raw = raw_term_log_prior(th.data(), q, r, 0, (size_t) q);
+					const double centred = random_term_log_prior(th.data(), q, r, 0, (size_t) q, &T);
+					finite = finite && std::isfinite(raw) && std::isfinite(centred);
+					decreasing = decreasing && raw < last_raw;
+					last_raw = raw;
+				}
+			}
+		expect(finite, "finite density for every finite theta", finite ? 1.0 : 0.0, 1.0);
+		expect(decreasing, "density decreasing in the correlation coordinates", decreasing ? 1.0 : 0.0, 1.0);
 	}
 
 	if (g_failures == 0) std::printf("test_prior_density: all tests passed\n");

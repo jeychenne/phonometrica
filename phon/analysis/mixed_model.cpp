@@ -792,11 +792,11 @@ static double penalized_deviance_for_ls(
 
 // Compute the variance-component prior contribution (log-density + Jacobian).
 // Returns a value to be SUBTRACTED from the negative log-posterior.
-// D_cov[g] is the q_g × q_g covariance matrix for group g.
+// theta_chol holds the parameters of the covariance of every group, one
+// after the other: for group g, n_chol_params(q_g) values (τ, ω) (see the
+// header at unpack_cholesky).
 //
-// Under the (τ, ω) parameterization (see header at unpack_cholesky), this
-// function computes the change-of-variables-corrected prior in φ = (τ, ω)
-// coordinates:
+// The prior is a density on these parameters, φ = (τ, ω):
 //
 //   log p(φ)  =  Σ_t log π(σ_t)                     // PC / Student-t / etc.
 //             + Σ_t log σ_t                          // τ → σ Jacobian
@@ -804,25 +804,25 @@ static double penalized_deviance_for_ls(
 //             + Σ_{i,j<i} [log(1−z²_{i,j})
 //                          + (1/2) log(1 − Σ_{k<j} L_R[i,k]²)]   // ω → L_R Jac
 //
-// where σ_t = sqrt(D_tt), L_R = diag(σ)⁻¹ · chol(D), and z_{i,j} are the
-// stickbreaking parameters recoverable from L_R. Since this function only
-// receives D_cov (not theta), we recompute σ and L_R via Cholesky locally;
-// q is small (typically ≤ 4) so the cost is negligible.
+// where z = tanh ω are the stick-breaking coordinates of L_R. The last two
+// lines are −Σ_{i>k} (q − k − 2 + 2η) log cosh ω_ik, and the function is
+// computed in that form, from the parameters themselves
+// (raw_term_log_prior in prior.hpp, with the derivation). It used to
+// receive D and to factorize it again, which gave a wrong density, then the
+// density of zero correlations, for the nearly singular D that the integration
+// over the hyperparameters meets (external audit of 2026-12-28).
 //
-// For q == 1: the L_R / stickbreaking pieces are empty and this collapses
-// to log π(σ_0) + log σ_0 — identical to the previous q=1 form.
-//
-// For q ≥ 2 with η == 1: the LKJ-Cholesky term is zero only at i=0
-// (where L_R[0,0]=1) and at i=q-1 (where the exponent is zero); inner
-// rows (1 ≤ i ≤ q-2) contribute (q-i-1)·log L_R[i,i].
+// For q == 1: the correlation part is empty and this collapses to
+// log π(σ_0) + log σ_0.
 //
 // This is the LKJ density (Lewandowski, Kurowicka & Joe 2009) on the
 // Cholesky factor with the Jacobian of the stick-breaking transform, as the
 // Stan Reference Manual documents them ("Cholesky factors of correlation
 // matrices"); it matches the prior brms/Stan apply when configured with
-// independent SD priors and lkj_corr_cholesky(η). Verified against
-// finite-difference Jacobians for the stickbreaking transform up to q=5.
-static double variance_prior_log_density(const std::vector<Eigen::MatrixXd> &D_cov,
+// independent SD priors and lkj_corr_cholesky(η). Checked against values
+// computed from the definitions with 80 digits or more, up to q = 8
+// (tools/test_prior_density.cpp).
+static double variance_prior_log_density(const double *theta_chol,
                                           const PriorSpec &priors,
                                           const GroupLayout &lay)
 {
@@ -830,21 +830,22 @@ static double variance_prior_log_density(const std::vector<Eigen::MatrixXd> &D_c
 	size_t n_comp = 0, k_comp = 0;   // the variance components, for their priors
 	for (intptr_t g = 0; g < lay.G; g++) n_comp += (size_t) lay.q[g];
 	const bool centring = priors.random_centring.size() == (size_t) lay.G;
+	intptr_t pos = 0;
 	for (intptr_t g = 0; g < lay.G; g++)
 	{
 		const intptr_t qg = lay.q[g];
+		const double *theta_g = theta_chol + pos;
 		// The automatic priors of a term with numeric slopes are on the
 		// covariance of its centred effects (random_term_log_prior, prior.hpp).
-		Eigen::MatrixXd T;
-		const Eigen::MatrixXd *Tp = nullptr;
 		if (centring && priors.random_centring[(size_t) g].size() == (size_t) (qg * qg))
 		{
-			T = Eigen::Map<const Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>>(
+			const Eigen::MatrixXd T = Eigen::Map<const Eigen::Matrix<double, Eigen::Dynamic, Eigen::Dynamic, Eigen::RowMajor>>(
 			        priors.random_centring[(size_t) g].data(), qg, qg);
-			Tp = &T;
+			lp = random_term_log_prior(theta_g, qg, priors, k_comp, n_comp, &T, lp);
 		}
-		lp = random_term_log_prior(D_cov[g], priors, k_comp, n_comp, Tp, lp);
+		else lp = raw_term_log_prior(theta_g, qg, priors, k_comp, n_comp, lp);
 		k_comp += (size_t) qg;
+		pos += n_chol_params(qg);
 	}
 	return lp;
 }
@@ -3832,11 +3833,7 @@ struct GaussianCholObjective
 		// Variance-component and residual priors.
 		if (priors)
 		{
-			std::vector<Eigen::MatrixXd> D_cov(lay.G);
-			for (intptr_t g = 0; g < lay.G; g++)
-				D_cov[g] = L[g] * L[g].transpose();
-
-			nll -= variance_prior_log_density(D_cov, *priors, lay);
+			nll -= variance_prior_log_density(theta.data(), *priors, lay);
 			nll -= residual_prior_log_density(std::sqrt(sigma2), *priors);
 		}
 
@@ -4933,11 +4930,7 @@ struct PirlsObjective
 		// Variance-component priors.
 		if (priors)
 		{
-			std::vector<Eigen::MatrixXd> D_cov(lay.G);
-			for (intptr_t g = 0; g < lay.G; g++)
-				D_cov[g] = D_inv[g].inverse();
-
-			nll -= variance_prior_log_density(D_cov, *priors, lay);
+			nll -= variance_prior_log_density(theta.data(), *priors, lay);
 
 			// Student-t dispersion priors (Site 1 of 3 — see invariant block
 			// at student_nu_prior_log_density). σ uses priors.residual; ν
@@ -5154,11 +5147,7 @@ struct LaplaceJointObjective
 			if (coef_names)
 				nll += fixed_prior_nll(beta, *priors, *coef_names, p);
 
-			std::vector<Eigen::MatrixXd> D_cov(lay.G);
-			for (intptr_t g = 0; g < lay.G; g++)
-				D_cov[g] = D_inv[g].inverse();
-
-			nll -= variance_prior_log_density(D_cov, *priors, lay);
+			nll -= variance_prior_log_density(phi.data() + p, *priors, lay);
 
 			// Student-t dispersion priors (Site 2 of 3 — see invariant
 			// block at student_nu_prior_log_density). Must match what
@@ -8631,10 +8620,7 @@ static GridPointResult eval_pirls_grid_point(
 	double nll = res.laplace_nll;
 	if (priors)
 	{
-		std::vector<Eigen::MatrixXd> D_cov(G);
-		for (intptr_t g = 0; g < G; g++)
-			D_cov[g] = D_inv[g].inverse();
-		nll -= variance_prior_log_density(D_cov, *priors, lay);
+		nll -= variance_prior_log_density(theta.data(), *priors, lay);
 
 		// Student-t dispersion priors (Site 3 of 3 — see invariant block
 		// at student_nu_prior_log_density). Must match Site 1 and Site 2.
@@ -11598,7 +11584,7 @@ static DiagNllBreakdown diag_eval_gaussian_breakdown(
 
 	// ── F: −variance prior log-density (σ_g,t + LKJ) ───────────
 	if (priors)
-		br.F_minus_variance_prior_lp = -variance_prior_log_density(br.D_cov, *priors, lay);
+		br.F_minus_variance_prior_lp = -variance_prior_log_density(theta.data(), *priors, lay);
 
 	// ── G: −residual prior log-density (σ_res) ─────────────────
 	if (priors)
@@ -11754,39 +11740,14 @@ struct CentredCoordinates
 	// row i from column j on, z = L_ij/√t_j and atanh z = asinh(L_ij/√t_{j+1}).
 	static void map_term(const double *from, double *to, const Eigen::MatrixXd &M)
 	{
-		const intptr_t q = M.rows();
-		const Eigen::MatrixXd At = (M * unpack_cholesky(from, q)).transpose();
-		Eigen::MatrixXd L = Eigen::HouseholderQR<Eigen::MatrixXd>(At).matrixQR()
-		                        .triangularView<Eigen::Upper>().toDenseMatrix().transpose();
-		for (intptr_t t = 0; t < q; t++)
-			if (L(t, t) < 0) L.col(t) = -L.col(t);
-		for (intptr_t t = 0; t < q; t++) to[t] = std::log(std::max(L.row(t).head(t + 1).norm(), 1e-300));
-		intptr_t k = q;
-		for (intptr_t i = 1; i < q; i++)
-			for (intptr_t j = 0; j < i; j++)
-				to[k++] = std::asinh(L(i, j) / std::max(L.row(i).segment(j + 1, i - j).norm(), 1e-300));
+		transformed_term_params(M, unpack_cholesky(from, M.rows()), to);   // prior.hpp
 	}
 
 	// K(θ_g) of term_param_log_jacobian (prior.hpp), from the parameters: the
 	// log Jacobian of the covariance, without the constant.
 	static double log_jacobian(const double *theta_g, intptr_t q)
 	{
-		double k = 0.0;
-		for (intptr_t t = 0; t < q; t++) k += double(q + 1) * theta_g[t];
-		intptr_t c = q;
-		for (intptr_t i = 1; i < q; i++)
-		{
-			double half_log_rem = 0.0;   // ½ log of what the columns before j leave of row i
-			for (intptr_t j = 0; j < i; j++)
-			{
-				const double a = std::abs(theta_g[c++]);
-				const double log_cosh = a + std::log1p(std::exp(-2.0 * a)) - std::log(2.0);
-				k += half_log_rem - 2.0 * log_cosh;
-				half_log_rem -= log_cosh;
-			}
-			k += double(q - i - 1) * half_log_rem;   // log L_R(i, i)
-		}
-		return k;
+		return term_param_log_jacobian(theta_g, q);
 	}
 
 	// log |∂θ̃/∂θ|, θ̃ the parameters of D_c and θ those of D (det T = 1).

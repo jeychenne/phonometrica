@@ -24,10 +24,15 @@
 #     intercept per word (7), three and two (9), four effects per speaker
 #     split into uncorrelated terms (6), random intercepts (2), and a
 #     frequentist fit of a term of four.
+#  4. A term of five whose posterior reaches correlations of ±1: the
+#     prior of a covariance close to singular (external audit of
+#     2026-12-28), on a design in which the five effects are
+#     exchangeable.
 #
 # Data: test/data/bayesian_range/range.tsv (gen_data_bayesian_range.R),
-# 600 rows, 20 speakers crossed with 10 words. Gaussian fits, about a
-# second each.
+# 600 rows, 20 speakers crossed with 10 words; symmetric.tsv
+# (gen_data_symmetric_effects.py), 64 rows, for section 4. Gaussian fits,
+# about a second each.
 # =====================================================================
 
 import stat_assert
@@ -106,3 +111,68 @@ for f in none do
 end
 var mf = fit("y ~ x1 + x2 + x3 + (1 + x1 + x2 + x3 | sp)", d)
 br_true("frequentist, one term of four: no warning on the number of parameters", not contains(mf.warning, "variance and correlation parameters"), "warning: '" & mf.warning & "'")
+
+# ── 4. A covariance close to singular ────────────────────────────────
+# symmetric.tsv: 8 speakers with 8 rows each on five orthogonal columns,
+# speaker effects with equal variances and equal correlations (0.9), and
+# priors that treat the five coefficients alike. A permutation of the
+# coefficients leaves the posterior unchanged: the five SDs of the speaker
+# effects have the same posterior, and so have their ten correlations.
+#
+# The posterior of the correlations reaches ±1 here. The prior of the
+# covariance used to be computed from the covariance matrix, which was
+# factorized again: where that failed, a point received the density of zero
+# correlations (125 log units too high at one of them), and a few points
+# held all the weight of the integration. The means of the five SDs then
+# ranged from 0.20 to 0.93 (a ratio of 4.7), those of the correlations from
+# 0.83 to 1.00, and the mean of the residual SD was 1.41. With the prior
+# computed from the parameters (raw_term_log_prior in prior.hpp), the SDs
+# are 0.98 to 1.00, the correlations 0.48 to 0.52 and the residual SD 1.01
+# (Stan, on the exported program: 0.97 to 0.98, 0.50 to 0.51 and 0.99); over
+# 12 other seeds (PHON_HYPER_SEED) the largest ratio of two SDs is 1.04, the
+# largest gap between two correlations 0.054, and the residual SD stays
+# between 0.99 and 1.01. Fifteen parameters are beyond the range in which the
+# results are compared with a sampler (section 1) and the integration is
+# noisier there, hence the limits of 1.15, 0.15 and 0.10: the test is that of
+# the symmetry, not of the accuracy of a model of this size.
+var ds = load(resolve_data_path("bayesian_range/symmetric.tsv"))
+var ps = Prior()
+set_fixed(ps, 0, 3)
+set_fixed(ps, "Intercept", 0, 3)
+set_variance(ps, "half_normal", 2)
+set_residual(ps, "half_normal", 2)
+set_lkj(ps, 1)
+var m4 = fit("y ~ x1 + x2 + x3 + x4 + (1 + x1 + x2 + x3 + x4 | sp)", ds, "gaussian", ps)
+var sd_lo = inf
+var sd_hi = 0.0
+var cor_lo = 1.0
+var cor_hi = -1.0
+var res_sd = nan
+var n_sd = 0
+var n_cor = 0
+for i, name in m4.hyper_names do
+    var v = m4.hyper_posterior_mean[i]
+    if name == "sd(residual)" then
+        res_sd = v
+    elsif starts_with(name, "sd(") then
+        n_sd = n_sd + 1
+        if v < sd_lo then
+            sd_lo = v
+        end
+        if v > sd_hi then
+            sd_hi = v
+        end
+    elsif starts_with(name, "cor(") then
+        n_cor = n_cor + 1
+        if v < cor_lo then
+            cor_lo = v
+        end
+        if v > cor_hi then
+            cor_hi = v
+        end
+    end
+end
+br_true("exchangeable effects: five SDs and ten correlations", n_sd == 5 and n_cor == 10, to_string(n_sd) & " SDs and " & to_string(n_cor) & " correlations")
+br_true("exchangeable effects: the means of the five SDs agree", sd_hi < 1.15 * sd_lo, "they range from " & to_string(sd_lo) & " to " & to_string(sd_hi))
+br_true("exchangeable effects: the means of the ten correlations agree", cor_hi - cor_lo < 0.15, "they range from " & to_string(cor_lo) & " to " & to_string(cor_hi))
+br_true("exchangeable effects: the residual SD", abs(res_sd - 1.0) < 0.1, "its mean is " & to_string(res_sd))

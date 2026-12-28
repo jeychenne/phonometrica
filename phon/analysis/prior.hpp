@@ -709,109 +709,92 @@ inline FixedEffectPrior resolve_fixed_prior(const PriorSpec &priors, const Array
 //
 // The engine works on θ = (τ, ω) for each random term: τ_t = log σ_t and ω
 // the stick-breaking coordinates of the Cholesky factor L_R of the
-// correlation matrix R (unpack_cholesky in mixed_model.cpp), D = diag(σ) R
-// diag(σ). The prior is a density on θ:
+// correlation matrix R (unpack_cholesky in mixed_model.cpp). With z = tanh ω,
+// row by row,
 //
-//   raw_term_log_prior(D) = Σ_t [log p_t(σ_t) + log σ_t]           SD priors, τ → σ
-//                         + Σ_{i≥1} (q − i − 1 + 2(η − 1)) log L_R[i,i]   LKJ on L_R
-//                         + log |∂L_R / ∂ω|                       stick-breaking
+//   L_R[i,j] = z_ij Π_{k<j} √(1 − z_ik²)  (j < i),    L_R[i,i] = Π_{k<i} √(1 − z_ik²),
 //
-// that is log p(σ, R) + log |∂(σ, R)/∂θ|. When the priors are stated on the
-// covariance of the centred effects, D_c = T D Tᵀ with T unit triangular
-// (PriorSpec::random_centring), the density on θ is
+// and D = diag(σ) R diag(σ). The prior is a density on θ:
+//
+//   log p(θ) = Σ_t [log p_t(σ_t) + log σ_t]                         SD priors, τ → σ
+//            + Σ_{i≥1} (q − i − 1 + 2(η − 1)) log L_R[i,i]          LKJ(η) on L_R
+//            + log |∂L_R / ∂ω|                                      stick-breaking
+//
+// that is log p(σ, R) + log |∂(σ, R)/∂θ|: the LKJ density (Lewandowski,
+// Kurowicka & Joe 2009) on the Cholesky factor and the Jacobian of the
+// transform, as the Stan Reference Manual documents them. The last two lines
+// are computed from ω itself. As 1 − z² = 1/cosh² ω,
+//
+//   log L_R[i,i]  = −Σ_{k<i} log cosh ω_ik,
+//   log |∂L_R/∂ω| = Σ_{i>j} [log(1 − z_ij²) + ½ log(1 − Σ_{k<j} L_R[i,k]²)]
+//                 = −Σ_{i>k} (2 + (i − 1 − k)) log cosh ω_ik
+//
+// (∂z/∂ω = 1 − z², and ∂L_R[i,j]/∂z_ij = Π_{k<j} √(1 − z_ik²), a product in
+// which ω_ik appears for each of the i − 1 − k columns j between k and i).
+// The coordinate of column k of a row thus has the coefficient
+// (q − i − 1 + 2(η − 1)) + 2 + (i − 1 − k) = q − k − 2 + 2η, whatever the row:
+//
+//   log p(θ) = Σ_t [log p_t(σ_t) + τ_t] − Σ_{i>k} (q − k − 2 + 2η) log cosh ω_ik
+//
+// (the partial correlation z_ik has the density (1 − z²)^(η − 1 + (q − k − 2)/2)
+// on (−1, 1), the Beta distribution of Lewandowski et al.). This is the same
+// function as the three lines above, to the last term, without a
+// factorization: it is exact to rounding for every finite θ, however close to
+// singular D is.
+//
+// Until 2026-12-28 the functions below received D and recovered σ and L_R
+// from its Cholesky factorization. Forming D and factorizing it again loses
+// the small pivots of a nearly singular matrix (an error of 0.005 where the
+// smallest L_R[i,i]² is 3e-13, and sooner for the non-Gaussian families, whose
+// D was the inverse of a precision matrix), and a factorization that failed
+// returned the density of zero correlations: 125 log units too high at a
+// point met by a fit with six correlated effects, so that a few points of the
+// integration over θ held all its weight (external audit of 2026-12-28; a
+// binomial model with four correlated effects was affected in the same way).
+// Checked in tools/test_prior_density.cpp against values computed from the
+// definitions with 80 digits or more (tools/gen_prior_density_reference.py).
+//
+// When the priors are stated on the covariance of the centred effects,
+// D_c = T D Tᵀ with T unit triangular (PriorSpec::random_centring), the
+// density on θ is
 //
 //   p(θ) = p_c(σ_c, R_c) · |∂(σ_c, R_c)/∂D_c| · |∂D_c/∂D| · |∂D/∂θ|,
 //
-// where |∂D_c/∂D| = |det T|^(q+1) = 1 (D ↦ T D Tᵀ on symmetric matrices).
-// Writing G(D) = log |∂(σ, R)/∂D| and K(D) = log |∂D/∂θ|, the raw function
-// is log p(σ, R) + G(D) + K(D), so
+// where |∂D_c/∂D| = |det T|^(q+1) = 1 (D ↦ T D Tᵀ on symmetric matrices) and
+// |∂D/∂(σ, R)| = 2^q Π σ_t^q (D_tt = σ_t², D_ij = σ_i σ_j R_ij). With
+// K(θ) = log |∂D/∂θ|, the constant q log 2 left out,
 //
-//   log p(θ) = raw_term_log_prior(D_c) − K(D_c) + K(D).
+//   log p(θ) = Σ_t [log p_t(σ_c,t) − q log σ_c,t] + (η − 1) log |R_c| + K(θ),
 //
-// K(D) = log |∂D/∂(σ, R)| + log |∂σ/∂τ| + log |∂R/∂L_R| + log |∂L_R/∂ω|
-//      = q log 2 + (q + 1) Σ_t log σ_t + Σ_{i≥1} (q − i − 1) log L_R[i,i] + log |∂L_R/∂ω|
-// (D_tt = σ_t², D_ij = σ_i σ_j R_ij; |∂R/∂L_R| from the LKJ density on
-// L_R, Stan Reference Manual); the constant q log 2 cancels and is left out.
-// So the existing Jacobians are split as: the stick-breaking term and the
-// (q − i − 1) log L_R[i,i] part of the LKJ exponent are K's, as is
-// Σ log σ_t (τ → σ); K adds q Σ log σ_t (D from σ).
+//   K(θ) = (q + 1) Σ_t τ_t + Σ_{i≥1} (q − i − 1) log L_R[i,i] + log |∂L_R/∂ω|
+//
+// (D from (σ, R), τ → σ, |∂R/∂L_R| from the LKJ density on L_R, and the
+// stick-breaking term). Nothing is factorized here either: σ_c,t is the norm
+// of row t of T L, L = diag(σ) L_R the Cholesky factor of D, and
+// |R_c| = |D_c| / Π σ_c,t², where |D_c| = |D| = Π σ_t² Π L_R[i,i]² comes from θ.
+// In terms of the density with the priors on D itself (raw_term_log_prior),
+// this is raw(θ_c) − K(θ_c) + K(θ), θ_c the parameters of D_c.
 
-// σ and L_R of a covariance matrix; ok is false when D is not positive
-// definite (L_R is then the identity, as in the engine's fallback). The floor
-// on the variances only avoids log(0): D is in the units of the effects, and
-// an SD of 1e-10 is an ordinary value for the slope of a predictor in the
-// hundreds of millions, below which the prior must go on decreasing.
-inline void covariance_factors(const Eigen::MatrixXd &D, Eigen::VectorXd &sigma, Eigen::MatrixXd &L_R, bool &ok)
+// log cosh u, without overflow.
+inline double log_cosh(double u)
 {
-	const intptr_t q = D.rows();
-	sigma.resize(q);
-	for (intptr_t t = 0; t < q; t++) sigma[t] = std::sqrt(std::max(D(t, t), 1e-300));
-	L_R = Eigen::MatrixXd::Identity(q, q);
-	ok = true;
-	if (q < 2) return;
-	Eigen::LLT<Eigen::MatrixXd> llt(D);
-	if (llt.info() != Eigen::Success) { ok = false; return; }
-	Eigen::MatrixXd L = llt.matrixL();
-	for (intptr_t i = 0; i < q; i++)
-		for (intptr_t j = 0; j <= i; j++) L_R(i, j) = L(i, j) / sigma[i];
-}
-
-// log |∂L_R/∂ω| (stick-breaking, Stan Reference Manual).
-inline double stick_breaking_log_jacobian(const Eigen::MatrixXd &L_R)
-{
-	double lp = 0.0;
-	const intptr_t q = L_R.rows();
-	for (intptr_t i = 1; i < q; i++)
-	{
-		double sum_sq = 0.0;
-		for (intptr_t j = 0; j < i; j++)
-		{
-			const double v_j_sq = std::max(1.0 - sum_sq, 1e-20);
-			double z = L_R(i, j) / std::sqrt(v_j_sq);
-			z = std::clamp(z, -1.0 + 1e-12, 1.0 - 1e-12);
-			lp += std::log(1.0 - z * z) + 0.5 * std::log(v_j_sq);
-			sum_sq += L_R(i, j) * L_R(i, j);
-		}
-	}
-	return lp;
+	const double a = std::abs(u);
+	return a + std::log1p(std::exp(-2.0 * a)) - std::log(2.0);
 }
 
 // The prior of the covariance D of one random term with the priors on D
-// itself (components k0 .. k0 + q − 1 of n_comp; see variance_prior_at),
-// added to lp in the order of the terms (the sums of the engine before batch
-// 16b, so that a model whose terms all have T = I gives the same result to
-// the last bit).
-inline double raw_term_log_prior(const Eigen::MatrixXd &D, const PriorSpec &priors, size_t k0, size_t n_comp,
+// itself, on its parameters θ_g = (τ_0 .. τ_{q−1}, then ω by rows, q(q − 1)/2
+// values): components k0 .. k0 + q − 1 of n_comp (see variance_prior_at),
+// added to lp term by term, in the order of the terms.
+inline double raw_term_log_prior(const double *theta_g, intptr_t q, const PriorSpec &priors, size_t k0, size_t n_comp,
                                  double lp = 0.0)
 {
-	const intptr_t q = D.rows();
-	Eigen::VectorXd sigma;
-	Eigen::MatrixXd L_R;
-	bool ok;
-	covariance_factors(D, sigma, L_R, ok);
 	for (intptr_t t = 0; t < q; t++)
-		lp += priors.variance_prior_at(k0 + (size_t) t, n_comp).log_density(sigma[t]) + std::log(sigma[t]);
-	if (q < 2) return lp;
-	// LKJ density on L_R: exponent q − i − 1 + 2(η − 1) (0-indexed; L_R[0,0] = 1).
+		lp += priors.variance_prior_at(k0 + (size_t) t, n_comp).log_density(std::exp(theta_g[t])) + theta_g[t];
+	const double *omega = theta_g + q;
 	for (intptr_t i = 1; i < q; i++)
-	{
-		const double e = double(q - i - 1) + 2.0 * (priors.lkj_eta - 1.0);
-		if (std::abs(e) > 1e-15) lp += e * std::log(std::max(L_R(i, i), 1e-20));
-	}
-	if (!ok) return lp;   // the stick-breaking Jacobian is skipped at the singular boundary
-	// log |∂L_R/∂ω|, summed into lp term by term (see stick_breaking_log_jacobian).
-	for (intptr_t i = 1; i < q; i++)
-	{
-		double sum_sq = 0.0;
-		for (intptr_t j = 0; j < i; j++)
-		{
-			const double v_j_sq = std::max(1.0 - sum_sq, 1e-20);
-			double z = L_R(i, j) / std::sqrt(v_j_sq);
-			z = std::clamp(z, -1.0 + 1e-12, 1.0 - 1e-12);
-			lp += std::log(1.0 - z * z) + 0.5 * std::log(v_j_sq);
-			sum_sq += L_R(i, j) * L_R(i, j);
-		}
-	}
+		for (intptr_t k = 0; k < i; k++)
+			lp -= (double(q - k - 2) + 2.0 * priors.lkj_eta) * log_cosh(*omega++);
 	return lp;
 }
 
@@ -841,31 +824,109 @@ inline double lkj_log_normaliser(intptr_t q, double eta)
 	return c;
 }
 
-// K(D) = log |∂D/∂θ|, without the constant q log 2 (see above).
-inline double term_param_log_jacobian(const Eigen::MatrixXd &D)
+// K(θ_g) = log |∂D/∂θ|, without the constant q log 2 (see above).
+inline double term_param_log_jacobian(const double *theta_g, intptr_t q)
 {
-	const intptr_t q = D.rows();
-	Eigen::VectorXd sigma;
-	Eigen::MatrixXd L_R;
-	bool ok;
-	covariance_factors(D, sigma, L_R, ok);
 	double k = 0.0;
-	for (intptr_t t = 0; t < q; t++) k += double(q + 1) * std::log(sigma[t]);
+	for (intptr_t t = 0; t < q; t++) k += double(q + 1) * theta_g[t];
+	intptr_t c = q;
 	for (intptr_t i = 1; i < q; i++)
-		if (q - i - 1 > 0) k += double(q - i - 1) * std::log(std::max(L_R(i, i), 1e-20));
-	if (ok) k += stick_breaking_log_jacobian(L_R);
+	{
+		double half_log_rem = 0.0;   // ½ log of what the columns before j leave of row i
+		for (intptr_t j = 0; j < i; j++)
+		{
+			const double a = std::abs(theta_g[c++]);
+			const double lc = a + std::log1p(std::exp(-2.0 * a)) - std::log(2.0);
+			k += half_log_rem - 2.0 * lc;
+			half_log_rem -= lc;
+		}
+		k += double(q - i - 1) * half_log_rem;   // log L_R(i, i)
+	}
 	return k;
 }
 
-// The log prior density, on the engine's coordinates θ, of the covariance
-// D of one random term: on D itself, or (T given) on D_c = T D Tᵀ; added to lp.
-inline double random_term_log_prior(const Eigen::MatrixXd &D, const PriorSpec &priors, size_t k0, size_t n_comp,
+// The parameters (q(q + 1)/2 values) of M D Mᵀ, from the Cholesky factor L of
+// D. The factor of M D Mᵀ is taken from a QR decomposition of (M L)ᵀ, without
+// forming that nearly singular matrix, and the ω without the cancellation of
+// 1 − z² for a correlation close to ±1: with t_j the sum of the squares of
+// row i from column j on, z = L_ij/√t_j and atanh z = asinh(L_ij/√t_{j+1}).
+inline void transformed_term_params(const Eigen::MatrixXd &M, const Eigen::MatrixXd &L_D, double *to)
+{
+	const intptr_t q = M.rows();
+	const Eigen::MatrixXd At = (M * L_D).transpose();
+	Eigen::MatrixXd L = Eigen::HouseholderQR<Eigen::MatrixXd>(At).matrixQR()
+	                        .triangularView<Eigen::Upper>().toDenseMatrix().transpose();
+	for (intptr_t t = 0; t < q; t++)
+		if (L(t, t) < 0) L.col(t) = -L.col(t);
+	for (intptr_t t = 0; t < q; t++) to[t] = std::log(std::max(L.row(t).head(t + 1).norm(), 1e-300));
+	intptr_t k = q;
+	for (intptr_t i = 1; i < q; i++)
+		for (intptr_t j = 0; j < i; j++)
+			to[k++] = std::asinh(L(i, j) / std::max(L.row(i).segment(j + 1, i - j).norm(), 1e-300));
+}
+
+// The Cholesky factor L = diag(σ) L_R of D from θ_g, each entry as a product:
+// L_R[i,j] = tanh ω_ij Π_{k<j} sech ω_ik and L_R[i,i] = Π_{k<i} sech ω_ik. This
+// is the matrix of unpack_cholesky (mixed_model.cpp), which carries what is
+// left of the row, 1 − Σ_{k<j} L_R[i,k]², from column to column: once a
+// correlation coordinate exceeds 9 that remainder has few correct digits (it
+// is 0 from 19 on), and the entries that follow it, although below 1e-8 of
+// σ_i, are what an SD of D_c is made of when the other terms of its row of
+// T L cancel. Here every entry is exact to rounding.
+inline Eigen::MatrixXd term_cholesky_factor(const double *theta_g, intptr_t q)
+{
+	Eigen::MatrixXd L = Eigen::MatrixXd::Zero(q, q);
+	intptr_t c = q;
+	for (intptr_t i = 0; i < q; i++)
+	{
+		double rest = std::exp(theta_g[i]);   // σ_i Π_{k<j} sech ω_ik
+		for (intptr_t j = 0; j < i; j++)
+		{
+			const double w = theta_g[c++];
+			L(i, j) = rest * std::tanh(w);
+			rest /= std::cosh(w);
+		}
+		L(i, i) = rest;
+	}
+	return L;
+}
+
+// The log prior density, on the engine's parameters θ_g, of the covariance D
+// of one random term with q effects: with the priors on D itself, or (T
+// given) on D_c = T D Tᵀ; added to lp. The floor on the variances only avoids
+// log(0): D is in the units of the effects, and an SD of 1e-10 is an ordinary
+// value for the slope of a predictor in the hundreds of millions, below which
+// the prior must go on decreasing.
+inline double random_term_log_prior(const double *theta_g, intptr_t q, const PriorSpec &priors, size_t k0, size_t n_comp,
                                     const Eigen::MatrixXd *T, double lp = 0.0)
 {
-	if (!T) return raw_term_log_prior(D, priors, k0, n_comp, lp);
-	const Eigen::MatrixXd Dc = (*T) * D * T->transpose();
-	if (priors.density_of_centred) return lp + raw_term_log_prior(Dc, priors, k0, n_comp);
-	return lp + (raw_term_log_prior(Dc, priors, k0, n_comp) - term_param_log_jacobian(Dc) + term_param_log_jacobian(D));
+	if (!T) return raw_term_log_prior(theta_g, q, priors, k0, n_comp, lp);
+	const Eigen::MatrixXd L = term_cholesky_factor(theta_g, q);
+	if (priors.density_of_centred)
+	{
+		// The density of the parameters of D_c, without the Jacobian of the
+		// change to those of D (the mode search in both sets of coordinates).
+		std::vector<double> centred((size_t) (q + q * (q - 1) / 2));
+		transformed_term_params(*T, L, centred.data());
+		return lp + raw_term_log_prior(centred.data(), q, priors, k0, n_comp);
+	}
+	const Eigen::MatrixXd B = (*T) * L;   // D_c = B Bᵀ
+	double v = term_param_log_jacobian(theta_g, q), sum_log_sd = 0.0;
+	for (intptr_t t = 0; t < q; t++)
+	{
+		const double sd = std::sqrt(std::max(B.row(t).squaredNorm(), 1e-300)), log_sd = std::log(sd);
+		v += priors.variance_prior_at(k0 + (size_t) t, n_comp).log_density(sd) - double(q) * log_sd;
+		sum_log_sd += log_sd;
+	}
+	if (priors.lkj_eta != 1.0)
+	{
+		// log |R_c| = log |D| − 2 Σ log σ_c, with log |D| from θ_g.
+		double log_det = 0.0;
+		for (intptr_t t = 0; t < q; t++) log_det += 2.0 * theta_g[t];
+		for (intptr_t c = q; c < q + q * (q - 1) / 2; c++) log_det -= 2.0 * log_cosh(theta_g[c]);
+		v += (priors.lkj_eta - 1.0) * (log_det - 2.0 * sum_log_sd);
+	}
+	return lp + v;
 }
 
 
