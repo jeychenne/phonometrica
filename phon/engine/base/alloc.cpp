@@ -69,6 +69,12 @@ void *sys_alloc(intptr_t size)
 	return p;
 }
 
+void *sys_try_alloc(intptr_t size) noexcept
+{
+	PHON_ASSERT(size >= 0);
+	return std::malloc(size == 0 ? 1 : static_cast<size_t>(size));
+}
+
 void *sys_realloc(void *ptr, intptr_t size)
 {
 	PHON_ASSERT(size >= 0);

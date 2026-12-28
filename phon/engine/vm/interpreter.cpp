@@ -1200,6 +1200,13 @@ Value run_loop(Isolate &iso)
 		int64_t stop = vstop.is_null() ? (step > 0 ? n : 1) : norm(vstop);
 		return {start, stop, step};
 	};
+	// The stride of the view that a slice with `count` positions gives of an axis with this stride. With two positions or
+	// more, both are inside the buffer, so the product is at most its size. With one or none, the step is never applied,
+	// and it can be any Integer (`a[1:1 step 10000000000]`, taken twice, overflowed the product): the stride of the
+	// axis is kept, which also lets a view of one value be recognized as packed.
+	auto slice_stride = [](intptr_t stride, int64_t step, int64_t count) -> intptr_t {
+		return count > 1 ? static_cast<intptr_t>(stride * step) : stride;
+	};
 	// Invoke `body(pos0)` for each selected 0-based position, bounds-checking each
 	// generated index against [1, n] (an empty range visits nothing).
 	auto for_each_slice_pos = [&](const SliceSpec &s, int64_t n, auto &&body) {
@@ -1258,7 +1265,7 @@ Value run_loop(Isolate &iso)
 				});
 				v.offset += first * arr->stride[k];
 				v.dim[v.rank] = count;
-				v.stride[v.rank] = arr->stride[k] * s.step;
+				v.stride[v.rank] = slice_stride(arr->stride[k], s.step, count);
 				++v.rank;
 			}
 		}
@@ -3305,7 +3312,7 @@ Value run_loop(Isolate &iso)
 				});
 				intptr_t new_off = arr->offset + first * arr->stride[0];
 				intptr_t new_dim = count;
-				intptr_t new_stride = arr->stride[0] * s.step;
+				intptr_t new_stride = slice_stride(arr->stride[0], s.step, count);
 				NumArray view = NumArray::make_view(arr->buf, new_off, 1, &new_dim, &new_stride);
 				reg_copy(base, a, view.to_value());
 			}

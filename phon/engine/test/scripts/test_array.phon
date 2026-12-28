@@ -377,4 +377,35 @@ assert(contains(array_error(function() square[:, 1] += @[1, 2] end), "must have 
 assert(contains(array_error(function() square[1, 1] &= "a" end), "must be numbers"), "compound: a text")
 assert(square == before_errors, "the array is unchanged after an error in a compound assignment")
 
+# --- sizes and strides that do not fit (audit of December 2026, finding 5) ---------------------------------------
+# The number of values, or the size of the buffer, was calculated without a check: the product wrapped, and a wrong size
+# reached the allocator and the code that sets the values to zero.
+assert(array_error(function() zeros(4000000000, 4000000000) end) == "[Value error] an Array cannot have so many values", "zeros: the number of values does not fit")
+assert(array_error(function() zeros(2000000000, 1000000000) end) == "[Value error] an Array cannot have so many values", "zeros: the size of the buffer does not fit")
+assert(array_error(function() ones(4000000000, 4000000000) end) == "[Value error] an Array cannot have so many values", "ones: the number of values does not fit")
+assert(array_error(function() zeros(-1, 5) end) == "[Value error] array size must be non-negative", "zeros: a negative size")
+# An array without values, whatever its other dimension.
+var no_values = zeros(4000000000, 0)
+assert(sum(no_values) == 0 and sum(zeros(0, 4000000000)) == 0, "an empty Array with a very large dimension")
+# The step of a slice with a single position is never applied: it can be any Integer, once or twice.
+var single = @[1]
+var once = single[1:1 step 10000000000]
+var twice = once[1:1 step 10000000000]
+assert(once == @[1] and twice == @[1], "a slice of one value with a very large step, taken twice")
+var triple = @[1, 2, 3]
+assert(triple[2:2 step -10000000000][1:1 step 10000000000] == @[2], "a slice of one value with a very large negative step")
+assert(triple[3:3 step 10000000000][1:1 step -10000000000][-1:1 step -140737488355327] == @[3], "a slice of the last value, three times")
+var wide = @[1, 2, 3; 4, 5, 6]
+assert(wide[2:2 step 10000000000, :][1:1 step 10000000000, :] == @[4, 5, 6; 4, 5, 6][1:1, :], "one row with a very large step, taken twice")
+assert(sum(wide[2:2 step 10000000000, 3:1 step -1]) == 15, "one row with a very large step, reversed columns")
+# A reversed view of several values keeps its direction, also when it is taken twice.
+assert(triple[3:1 step -1] == @[3, 2, 1] and triple[3:1 step -1][3:1 step -1] == triple, "reversed views")
+assert(triple[3:1 step -2] == @[3, 1] and triple[3:1 step -2][2:1 step -1] == @[1, 3], "a reversed view with a step of 2")
+# An empty slice of a view with a very large step.
+assert(len(once[1:0]) == 0 and len(twice[2:1]) == 0, "an empty slice of a view of one value")
+# Writing through such a view.
+var target = @[1, 2, 3]
+target[2:2 step 10000000000] = 9
+assert(target == @[1, 9, 3], "assignment to a slice of one value with a very large step")
+
 print("array tests passed")
