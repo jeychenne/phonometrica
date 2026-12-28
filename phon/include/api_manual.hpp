@@ -815,7 +815,7 @@ static const struct { const char *function, *name, *description; } api_manual_op
 	{ "tag_layer", "pos_layer", "Names of the layers (`\"pos\"`, `\"lemma\"` and `\"morph\"` by default)" },
 	{ "tag_layer", "lemma_layer", "Names of the layers (`\"pos\"`, `\"lemma\"` and `\"morph\"` by default)" },
 	{ "tag_layer", "features_layer", "Names of the layers (`\"pos\"`, `\"lemma\"` and `\"morph\"` by default)" },
-	{ "tag_layer", "model", "Name of an installed model (`\"tagger-french\"`) or path of a file" },
+	{ "tag_layer", "model", "Name of an installed model (`\"tagger-french\"`, `\"tagger-english\"`) or path of a file" },
 	{ "to_csv", "separator", "The option `separator` is the character between the columns (a comma by default), and `units = false` omits the units in the header." },
 	{ "to_csv", "units", "The option `separator` is the character between the columns (a comma by default), and `units = false` omits the units in the header." },
 	{ "to_json", "indent", "The option `indent` is the number of spaces at each level, for a text that is easier to read" },

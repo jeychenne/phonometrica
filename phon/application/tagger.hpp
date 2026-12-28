@@ -70,11 +70,15 @@ public:
 	};
 
 	// How words are split into tokens (all strings in lower case): elided forms split after the apostrophe ("l'"),
-	// enclitics split before the hyphen ("-ce", "-t-il"), and words with a split of their own (word -> tokens).
+	// enclitics split before the hyphen ("-ce", "-t-il"), and words with a split of their own (word -> tokens). With
+	// split_hyphens (English), the other words are split after each hyphen ("twenty-" "five"), except after the
+	// prefixes ("co-") and in words with digits.
 	struct Rules
 	{
 		std::unordered_set<std::string> elisions, enclitics;
 		std::unordered_map<std::string, std::vector<std::string>> exceptions;
+		bool split_hyphens = false;
+		std::unordered_set<std::string> prefixes;
 	};
 
 	// Lemma rules of the forms of the training data, keyed by "<lowercased form>\t<UPOS>": the most frequent first.

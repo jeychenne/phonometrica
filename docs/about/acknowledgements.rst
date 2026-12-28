@@ -276,6 +276,12 @@ people who recorded, transcribed and annotated them.
   :ref:`tag-parts-of-speech`).
 - `GSD <https://universaldependencies.org/treebanks/fr_gsd/>`_, a treebank of written French from Universal
   Dependencies (CC BY-SA 4.0): the lemmas that the tagger gives to words which do not occur in the spoken treebanks.
+- `GUM <https://universaldependencies.org/treebanks/en_gum/>`_, the Georgetown University Multilayer corpus (Zeldes
+  2017): its conversations, vlogs and court hearings are training data of the English part-of-speech tagger, and its
+  test sets, with podcasts, were used to evaluate it. The conversations come from the Santa Barbara Corpus of Spoken
+  American English.
+- The `English Web Treebank <https://universaldependencies.org/treebanks/en_ewt/>`_ (Silveira et al. 2014; CC BY-SA
+  4.0): training data of the English part-of-speech tagger.
 - *Phonologie du français contemporain* (PFC; Durand, Laks & Lyche 2009, `projet-pfc.net
   <https://www.projet-pfc.net>`_): its conversations were used to choose the speaker model and the clustering method
   of speaker separation, and to measure how well it works (see :ref:`transcribe-speakers`), and to measure the effect
@@ -288,14 +294,19 @@ The recordings and annotations in the screenshots of this manual and of the webs
 
 The models that Phonometrica downloads on request were trained by others on their own data: the Whisper models by
 OpenAI, the acoustic model of forced alignment by Meta on Common Voice, the speaker model by the WeSpeaker project on
-VoxCeleb, and CamemBERTv2, on which the tagger is built, by the ALMAnaCH team (Inria) on French text.
+VoxCeleb, CamemBERTv2, on which the French tagger is built, by the ALMAnaCH team (Inria) on French text, and BERT, on
+which the English tagger is built, by Google on English text.
 
 - Durand, J., Laks, B. & Lyche, C. (2009). Le projet PFC : une source de données primaires structurées. In J. Durand,
   B. Laks & C. Lyche (eds), *Phonologie, variation et accents du français*, 19–61. Paris: Hermès.
 - Pitt, M.A., Dilley, L., Johnson, K., Kiesling, S., Raymond, W., Hume, E. & Fosler-Lussier, E. (2007). *Buckeye
   Corpus of Conversational Speech* (2nd release). Columbus, OH: Department of Psychology, Ohio State University.
+- Silveira, N., Dozat, T., de Marneffe, M.-C., Bowman, S., Connor, M., Bauer, J. & Manning, C. D. (2014). A Gold
+  Standard Dependency Corpus for English. *Proceedings of LREC 2014*.
 - Yun, W., Yoon, K., Park, S., Lee, J., Cho, S., Kang, D., Byun, K., Hahn, H. & Kim, J. (2015). The Korean Corpus of
   Spontaneous Speech. *Phonetics and Speech Sciences* 7(2), 103–109.
+- Zeldes, A. (2017). The GUM Corpus: Creating Multilayer Resources in the Classroom. *Language Resources and
+  Evaluation* 51(3), 581–612.
 
 Notes
 -----

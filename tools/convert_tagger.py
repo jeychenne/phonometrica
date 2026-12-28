@@ -47,6 +47,8 @@ step):
     tagger.window_length, tagger.window_stride, tagger.max_subwords
     tagger.tokenizer.elisions (elided forms split after the apostrophe: "l'"), tagger.tokenizer.enclitics (forms
     split before the hyphen: "-ce"), tagger.tokenizer.exceptions ("word<TAB>token token...", lower case)
+    tagger.tokenizer.split_hyphens (1: split the other words after each hyphen, unless they have digits),
+    tagger.tokenizer.prefixes (exceptions to the former: "co-"). Optional, for English
 Tensors: enc.word_emb, enc.pos_emb, enc.type_emb, enc.emb_norm.{weight,bias}, enc.layers.N.{attn.q, attn.k, attn.v,
 attn.o, norm1, ff.in, ff.out, norm2}.{weight,bias}, head.{upos,feats,lemma}.{weight,bias}.
 """
@@ -64,6 +66,14 @@ import numpy as np
 def onig_to_pcre2(pattern):
     """The tokenizer.json patterns use Oniguruma syntax; PCRE2 does not know \\uXXXX."""
     return re.sub(r"\\u([0-9A-Fa-f]{4})", r"\\x{\1}", pattern)
+
+
+# The normaliser and the pre-tokeniser of BERT, as regular expressions. Chinese characters are isolated by the
+# pre-tokeniser rather than surrounded with spaces by the normaliser, which comes to the same.
+BERT_CLEAN = [(r'(?![\t\n\r])\p{C}|\x{FFFD}', ''), (r'\s', ' ')]
+BERT_CHINESE = (r'[\x{4E00}-\x{9FFF}\x{3400}-\x{4DBF}\x{20000}-\x{2A6DF}\x{2A700}-\x{2B73F}\x{2B740}-\x{2B81F}'
+                r'\x{2B920}-\x{2CEAF}\x{F900}-\x{FAFF}\x{2F800}-\x{2FA1F}]')
+BERT_SPLITS = [(r'\s+', 'removed'), (r'[\x21-\x2F\x3A-\x40\x5B-\x60\x7B-\x7E]|\p{P}', 'isolated')]
 
 
 def load_trainer():
@@ -117,7 +127,8 @@ def main():
 
     tj = json.load(open(hf_hub_download(meta['encoder'], 'tokenizer.json'), encoding='utf-8'))
     model = tj['model']
-    if model['type'] != 'WordPiece':
+    # Older files do not name the type; only WordPiece has a limit of characters per word.
+    if model.get('type', 'WordPiece') != 'WordPiece' or 'max_input_chars_per_word' not in model:
         sys.exit('only WordPiece tokenisers are supported')
     vocab = [None] * len(model['vocab'])
     for t, i in model['vocab'].items():
@@ -133,20 +144,38 @@ def main():
         return [node]
 
     norm_patterns, norm_repl = [], []
+    split_patterns, split_behaviors = [], []
     for n in seq(tj['normalizer']):
+        if n['type'] == 'BertNormalizer':
+            if n['lowercase'] or n['strip_accents'] or not n['clean_text']:
+                sys.exit('unsupported normaliser: %s' % json.dumps(n)[:200])
+            for pattern, replacement in BERT_CLEAN:
+                norm_patterns.append(pattern)
+                norm_repl.append(replacement)
+            if n['handle_chinese_chars']:
+                split_patterns.append(BERT_CHINESE)
+                split_behaviors.append('isolated')
+            continue
         if n['type'] != 'Replace' or 'Regex' not in n['pattern']:
             sys.exit('unsupported normaliser: %s' % json.dumps(n)[:200])
         norm_patterns.append(onig_to_pcre2(n['pattern']['Regex']))
         norm_repl.append(n['content'])
-    split_patterns, split_behaviors = [], []
     for p in seq(tj['pre_tokenizer']):
+        if p['type'] == 'BertPreTokenizer':
+            for pattern, behavior in BERT_SPLITS:
+                split_patterns.append(pattern)
+                split_behaviors.append(behavior)
+            continue
         if p['type'] != 'Split' or 'Regex' not in p['pattern'] or p.get('invert') or \
                 p['behavior'] not in ('Isolated', 'Removed'):
             sys.exit('unsupported pre-tokeniser: %s' % json.dumps(p)[:200])
         split_patterns.append(onig_to_pcre2(p['pattern']['Regex']))
         split_behaviors.append(p['behavior'].lower())
     post = tj['post_processor']
-    cls_id, sep_id = int(post['cls'][1]), int(post['sep'][1])
+    if post['type'] == 'TemplateProcessing':
+        cls_id, sep_id = (int(post['special_tokens'][t]['ids'][0]) for t in ('[CLS]', '[SEP]'))
+    else:
+        cls_id, sep_id = int(post['cls'][1]), int(post['sep'][1])
     unk_id = model['vocab'][model['unk_token']]
 
     qtype = args.type
@@ -182,7 +211,8 @@ def main():
     w.add_string('tagger.training_data', meta['training_data'] + (
         '; fallback lexicon of lemmas: %s' % fallback_source if fallback is not None else ''))
     w.add_string('tagger.accuracy', '\n'.join(
-        '%s: UPOS %.2f, features %.2f, lemma %.2f' % (k, v['upos'], v['feats'], v['lemma'])
+        # No features in the data of this set: 0.
+        '%s: UPOS %.2f, %slemma %.2f' % (k, v['upos'], 'features %.2f, ' % v['feats'] if v['feats'] else '', v['lemma'])
         for k, v in sorted(results.items())))
     w.add_array('tagger.upos', meta['upos'])
     w.add_array('tagger.feats', meta['feats'])
@@ -206,6 +236,9 @@ def main():
     w.add_array('tagger.tokenizer.elisions', rules['elisions'])
     w.add_array('tagger.tokenizer.enclitics', rules['enclitics'])
     w.add_array('tagger.tokenizer.exceptions', ['%s\t%s' % (k, ' '.join(v)) for k, v in rules['exceptions'].items()])
+    if rules.get('split_hyphens'):
+        w.add_uint32('tagger.tokenizer.split_hyphens', 1)
+        w.add_array('tagger.tokenizer.prefixes', rules['prefixes'])
 
     n_params = 0
 

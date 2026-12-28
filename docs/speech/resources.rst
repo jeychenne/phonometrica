@@ -143,7 +143,7 @@ The dictionary is displayed in the list the next time you open the window. In a 
 Creation of a tagging model
 ---------------------------
 
-You can train a model on your own annotated data, for example to adapt it to a variety of French or to the conventions of a corpus. This requires Python and some practice of the command line. The scripts are intended for French: another language would require changes to them.
+You can train a model on your own annotated data, for example to adapt it to a variety of French or to the conventions of a corpus. This requires Python and some practice of the command line. The instructions below are for French. The English model was trained with the same scripts and the option ``--language en``, which does not accept other corpora yet; another language would require changes to the scripts.
 
 **1. Prepare the data.** The corpora must be in the `CoNLL-U <https://universaldependencies.org/format.html>`_ format, with the parts of speech, the lemmas and the features of Universal Dependencies. Each corpus is divided into three files, for the training (``train``), the choice of the settings (``dev``) and the final evaluation (``test``). Download the
 treebanks that we used from the website of Universal Dependencies, and organize the folder as follows:

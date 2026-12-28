@@ -20,6 +20,9 @@ and OUTDIR/scores.json (accuracy per split, for tools/convert_tagger.py --result
 these files. Lemmas come from the checkpoint's lexicon (see Lexicon in tools/train_tagger.py); for a checkpoint
 written before the lexicon existed, --lexicon builds it from the splits it was trained on, and --fallback builds the
 fallback lexicon.
+
+For English, the tokens are those of the transcriptions (see tools/train_tagger.py), and the test files that
+tools/train_tagger.py --write-tests makes for French are written to OUTDIR/tests.
 """
 
 import argparse
@@ -80,10 +83,16 @@ def main():
         batch = args.batch
 
     os.makedirs(args.out, exist_ok=True)
-    names, scores = [], {}
+    names, scores, tests = [], {}, {}
     for split in args.splits:
         name = split.replace(':', '_')
-        docs = tt.streams(tt.load_split(os.path.expanduser(args.data), split))
+        if meta['language'] == 'en':
+            sentences = tt.load_english(args.data, split)
+            tt.set_english_tokens(sentences, tt.Rules.from_json(meta['tokenizer_rules']))
+            tests[name] = sentences
+        else:
+            sentences = tt.load_split(os.path.expanduser(args.data), split)
+        docs = tt.streams(sentences)
         logits = {}
         pred = tt.predict(model, subwords, labels, docs, Settings, ids, logits, lexicon, fallback)
         r = tt.score(docs, pred)
@@ -102,6 +111,8 @@ def main():
         f.write('\n'.join(names) + '\n')
     with open(os.path.join(args.out, 'scores.json'), 'w') as f:
         json.dump(scores, f, indent=1)
+    if tests:
+        tt.write_tests(os.path.join(args.out, 'tests'), tokenizer, [s for v in tests.values() for s in v], tests)
 
 
 if __name__ == '__main__':

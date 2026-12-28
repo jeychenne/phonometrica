@@ -599,7 +599,7 @@ The options ``input`` (``"dictionary"`` or ``"espeak"``), ``dictionary``, ``user
    * - ``pos_layer``, ``lemma_layer``, ``features_layer``
      - Names of the layers (``"pos"``, ``"lemma"`` and ``"morph"`` by default)
    * - ``model``
-     - Name of an installed :ref:`model <tagging-models>` (``"tagger-french"``) or path of a file
+     - Name of an installed :ref:`model <tagging-models>` (``"tagger-french"``, ``"tagger-english"``) or path of a file
 
 ------------
 

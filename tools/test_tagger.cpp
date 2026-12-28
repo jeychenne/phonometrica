@@ -117,6 +117,29 @@ int main()
 	// Truncated words are tagged as they come.
 	expect("c'e~", "c' e~");
 
+	// English: hyphenated words are split after the hyphens, except after some prefixes and in words with digits.
+	{
+		Tagger::Rules en;
+		en.split_hyphens = true;
+		en.prefixes = { "co-", "e-" };
+		en.exceptions = { { "t-shirt", { "t-shirt" } } };
+		auto english = [&](const std::string &word, const std::string &tokens) {
+			auto got = joined(Tagger::tokenize(word, en));
+			check(got == tokens, "English: " + word + " -> " + tokens + (got == tokens ? "" : "   (got: " + got + ")"));
+		};
+		english("twenty-five", "twenty- five");
+		english("Mother-in-law", "Mother- in- law");
+		english("Co-worker", "Co-worker");
+		english("co-worker-like", "co-worker- like");
+		english("T-shirt", "T-shirt");
+		english("555-1234", "555-1234");
+		english("th-", "th-");
+		english("-ish", "-ish");
+		english("a--b", "a- -b");
+		english("don't", "don't");
+		english("it's", "it's");
+	}
+
 	// Words come from PronunciationDictionary::words(): punctuation is dropped, the typographic apostrophe becomes
 	// ASCII, and a colon separates words.
 	{

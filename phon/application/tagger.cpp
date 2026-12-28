@@ -102,7 +102,19 @@ void tokenize_into(const std::u32string &word, const Tagger::Rules &rules, std::
 			return;
 		}
 	}
-	out.push_back(encode(word));
+	size_t start = 0;
+	if (rules.split_hyphens && std::none_of(word.begin(), word.end(), [](char32_t c) { return c >= U'0' && c <= U'9'; }))
+	{
+		for (size_t h = 1; h + 1 < n; h++)
+		{
+			if (word[h] == U'-' && word[h - 1] != U'-' && !rules.prefixes.count(encode(lw, start, h + 1)))
+			{
+				out.push_back(encode(word, start, h + 1));
+				start = h + 1;
+			}
+		}
+	}
+	out.push_back(encode(word, start));
 }
 
 size_t argmax(const std::vector<float> &w, const std::vector<float> &b, const float *x, int dim, float *scores)
@@ -334,6 +346,8 @@ void Tagger::prepare(const Options &opts)
 			}
 			rules.exceptions[line.substr(0, tab)] = std::move(parts);
 		}
+		rules.split_hyphens = enc->integer("tagger.tokenizer.split_hyphens", 0) != 0;
+		for (auto &s : enc->strings("tagger.tokenizer.prefixes")) rules.prefixes.insert(s);
 		m_rules = std::move(rules);
 	}
 	catch (std::exception &e)

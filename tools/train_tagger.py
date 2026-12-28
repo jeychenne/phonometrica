@@ -43,6 +43,16 @@ Other French treebanks in the CoNLL-U format can be added with --treebank NAME=P
 PREFIX-ud-train.conllu, PREFIX-ud-dev.conllu and PREFIX-ud-test.conllu (relative to --data), and NAME:train etc. can be
 given to --train and --eval. Files that are not used may be missing.
 
+English (--language en) uses GUM (one name per genre: conv, vlog, court, pod...), CHILDES and EWT, see
+ENGLISH_TREEBANKS. Their spacing conventions differ, so their labels are carried over to the words of the transcription
+as words() splits them: a word that covers several syntactic words joins their labels (it's -> PRON+AUX, don't ->
+AUX+PART, gonna -> VERB+PART), as the contractions of French. A hyphenated word is split after its hyphens (twenty-five
+-> twenty- five) unless it has digits or the treebanks keep it whole (co-star). Labels that a treebank does not have (the
+features of CHILDES) are ignored in training and evaluation. For example:
+
+    python -I tools/train_tagger.py --language en --model google-bert/bert-base-cased --data ~/Data/tagger-spike/ud \\
+        --out runs/en --train conv:train vlog:train court:train --eval conv:dev vlog:dev court:dev --lowercase 0.3
+
 With --rules-only, derives the tokenisation rules, runs the round-trip test in Python and writes the test files,
 without training.
 """
@@ -173,10 +183,12 @@ def normalise_form(form):
 class Rules:
     """Word -> tokens (section 4 of PLAN-pos-tagger.md). Mirrors Tagger::tokenize() in phon/application/tagger.cpp."""
 
-    def __init__(self, elisions, enclitics, exceptions):
+    def __init__(self, elisions, enclitics, exceptions, split_hyphens=False, prefixes=()):
         self.elisions = set(elisions)
         self.enclitics = set(enclitics)
         self.exceptions = dict(exceptions)
+        self.split_hyphens = split_hyphens     # English: split after hyphens, except after these prefixes ("co-")
+        self.prefixes = set(prefixes)
 
     def tokenize(self, word):
         lw = phon_lower(word)
@@ -192,15 +204,26 @@ class Rules:
         for h in range(1, len(word) - 1):
             if word[h] == "-" and lw[h:] in self.enclitics:
                 return self.tokenize(word[:h]) + [word[h:]]
+        if self.split_hyphens and not re.search("[0-9]", word):
+            out, start = [], 0
+            for h in range(1, len(word) - 1):
+                if word[h] == "-" and word[h - 1] != "-" and lw[start:h + 1] not in self.prefixes:
+                    out.append(word[start:h + 1])
+                    start = h + 1
+            return out + [word[start:]]
         return [word]
 
     def to_json(self):
-        return {"elisions": sorted(self.elisions), "enclitics": sorted(self.enclitics),
-                "exceptions": {k: self.exceptions[k] for k in sorted(self.exceptions)}}
+        d = {"elisions": sorted(self.elisions), "enclitics": sorted(self.enclitics),
+             "exceptions": {k: self.exceptions[k] for k in sorted(self.exceptions)}}
+        if self.split_hyphens:
+            d["split_hyphens"], d["prefixes"] = True, sorted(self.prefixes)
+        return d
 
     @staticmethod
     def from_json(d):
-        return Rules(d["elisions"], d["enclitics"], d["exceptions"])
+        return Rules(d["elisions"], d["enclitics"], d["exceptions"], d.get("split_hyphens", False),
+                     d.get("prefixes", ()))
 
 
 # ----------------------------------------------------------------------------------------------------------------------
@@ -248,6 +271,8 @@ class Lexicon:
         """Lexicon of `tokens`; tokens one of whose UPOS (joint labels: any part) is in `excluded_upos` are left out."""
         counts = collections.defaultdict(collections.Counter)
         for t in tokens:
+            if t["lemma"] is None:
+                continue
             if excluded_upos and any(u in excluded_upos for u in t["upos"].split("+")):
                 continue
             counts[(phon_lower(t["form"]), t["upos"])][lemma_rule(t["form"], t["lemma"])] += 1
@@ -421,6 +446,152 @@ def streams(sentences, prefix=""):
     for s in sentences:
         docs.setdefault(prefix + s["doc"], []).extend(s["tokens"])
     return docs
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+# English treebanks
+# ----------------------------------------------------------------------------------------------------------------------
+
+# name: (file prefix, GUM genre or None). The podcasts are under a non-commercial licence: for evaluation only.
+ENGLISH_TREEBANKS = {"conv": ("gum/en_gum", "conversation"), "vlog": ("gum/en_gum", "vlog"),
+                     "court": ("gum/en_gum", "court"), "pod": ("gum/en_gum", "podcast"),
+                     "speech": ("gum/en_gum", "speech"), "interview": ("gum/en_gum", "interview"),
+                     "childes": ("childes/en_childes", None), "ewt": ("ewt/en_ewt", None)}
+NON_COMMERCIAL = {"pod"}
+SPACED_CLITIC = re.compile(r"(?<=\w) (?='(?:s|t|re|ll|ve|m|d)\b)")
+
+
+def load_english(data, spec):
+    """Sentences {doc, sent_id, text, syn}: `syn` lists the surface tokens, punctuation included, as {form, parts}
+    where parts are the syntactic words (several for a multiword token). Sentences of CHILDES without gold annotation
+    are left out, and the others put back in the order of the recordings (the files are shuffled). The features of
+    CHILDES and EWT are left out (None): they follow other conventions than those of GUM."""
+    tb, split = spec.split(":")
+    prefix, genre = ENGLISH_TREEBANKS[tb]
+    out, doc, sent, last = [], "", None, 0
+    with open(os.path.join(os.path.expanduser(data), "%s-ud-%s.conllu" % (prefix, split)), encoding="utf-8") as f:
+        for line in f:
+            line = line.rstrip("\n")
+            if not line:
+                if sent and (genre is None or genre == doc.split("_")[1]) and \
+                        sent["meta"].get("gold_annotation") != "False":
+                    out.append(sent)
+                sent, last = None, 0
+                continue
+            if sent is None:
+                sent = {"meta": {}, "syn": []}
+            if line.startswith("#"):
+                k, sep, v = line[1:].partition("=")
+                if k.strip() == "newdoc id":
+                    doc = v.strip()
+                if sep:
+                    sent["meta"][k.strip()] = v.strip()
+                sent["doc"] = doc
+                continue
+            c = line.split("\t")
+            if "." in c[0]:
+                continue
+            if "-" in c[0]:
+                last = int(c[0].split("-")[1])
+                sent["syn"].append({"form": c[1], "parts": []})
+                continue
+            word = {"upos": c[3], "lemma": c[2], "feats": c[5]}
+            if tb in ("childes", "ewt"):
+                word["feats"] = None  # other conventions than GUM
+            if tb == "ewt" and word["upos"] == "NOUN" and word["lemma"] == "people":
+                word["lemma"] = "person"  # as in GUM
+            if int(c[0]) <= last:
+                sent["syn"][-1]["parts"].append(word)
+            else:
+                sent["syn"].append({"form": c[1], "parts": [word]})
+    for s in out:
+        m = s.pop("meta")
+        s["sent_id"], s["text"] = m.get("sent_id", ""), SPACED_CLITIC.sub("", normalise_form(m["text"]))
+        if tb == "childes":
+            s["doc"], s["order"] = m["corpus_name"] + "_" + m["child_name"], int(m["original_sent_id"])
+    if tb == "childes":
+        out.sort(key=lambda s: (s["doc"], s["order"]))
+    return out
+
+
+def covered(sentence, pieces):
+    """For each piece of the text (words or tokens, in order), the indices of the surface tokens it covers, or None
+    if the text does not spell the tokens."""
+    owner, spelled = [], []
+    for k, t in enumerate(sentence["syn"]):
+        form = normalise_form(t["form"]).replace(" ", "")
+        spelled.append(form)
+        owner += [k] * len(form)
+    spelled = "".join(spelled)
+    if spelled != re.sub(r"\s", "", sentence["text"]):
+        return None
+    out, pos = [], 0
+    for w in pieces:
+        i = spelled.find(w, pos)
+        if i < 0:
+            return None
+        out.append(sorted(set(owner[i:i + len(w)])))
+        pos = i + len(w)
+    return out
+
+
+# First parts of numbers (twenty-five), always split; EWT keeps a few of them whole.
+ENGLISH_TENS = {t + "-" for t in "twenty thirty forty fifty sixty seventy eighty ninety".split()}
+
+
+def derive_english_rules(sentences, log=print):
+    """Hyphenated words are split after the hyphens; prefixes kept whole more often than not and at least twice, and
+    words that the treebanks treat otherwise, are listed."""
+    votes = collections.defaultdict(lambda: [0, 0])      # word -> [whole, split]
+    for s in sentences:
+        ws = words(s["text"])
+        cov = covered(s, ws)
+        for w, c in zip(ws, cov or []):
+            if re.search(r"\w-\w", w) and not re.search("[0-9]", w):
+                votes[phon_lower(w)][len(c) > 1] += 1
+    prefix = collections.defaultdict(lambda: [0, 0])
+    for w, (whole, split) in votes.items():
+        p = w[:w.index("-") + 1]
+        prefix[p][0] += whole
+        prefix[p][1] += split
+    rules = Rules([], [], {}, True, [p for p, (a, b) in prefix.items() if a > b and a >= 2 and p not in ENGLISH_TENS])
+    for w, (whole, split) in sorted(votes.items()):
+        parts = rules.tokenize(w)
+        if whole > split and len(parts) > 1:
+            rules.exceptions[w] = [w]
+        elif split > whole and len(parts) == 1:
+            rules.exceptions[w] = re.findall(r"[^-]+-*", w)
+    log("hyphenated words: %d; prefixes kept whole: %s; %d exceptions" % (
+        len(votes), sorted(rules.prefixes), len(rules.exceptions)))
+    return rules
+
+
+def set_english_tokens(sentences, rules):
+    """Sets the tokens of each sentence: the words of the text, split by the rules, with the labels of the syntactic
+    words they cover. Returns the numbers of sentences skipped, and of tokens that are only a part of a syntactic word
+    (a.m. -> a m), which take its part of speech and features, and their own form as their lemma."""
+    skipped = partial = 0
+    for s in sentences:
+        pieces = [t for w in words(s["text"]) for t in rules.tokenize(w)]
+        cov = covered(s, pieces)
+        s["tokens"] = []
+        if cov is None:
+            skipped += 1
+            continue
+        uses = collections.Counter(k for c in cov for k in c)
+        for piece, c in zip(pieces, cov):
+            parts = [p for k in c for p in s["syn"][k]["parts"] if p["upos"] != "PUNCT"]
+            if not parts:
+                continue
+            join = lambda key: None if any(p[key] is None for p in parts) else "+".join(p[key] for p in parts)
+            tok = {"form": piece, "upos": join("upos"), "lemma": join("lemma"), "feats": join("feats")}
+            if len(c) == 1 and uses[c[0]] > 1:
+                partial += 1
+                tok["lemma"] = piece.rstrip("-")
+            elif tok["lemma"].endswith("-") and len(tok["lemma"]) > 1:      # truncated words: th- -> th
+                tok["lemma"] = tok["lemma"].rstrip("-")
+            s["tokens"].append(tok)
+    return skipped, partial
 
 
 # ----------------------------------------------------------------------------------------------------------------------
@@ -633,7 +804,7 @@ class Labels:
 
     def targets(self, tok):
         return (self.upos_ix.get(tok["upos"], -100), self.feats_ix.get(tok["feats"], -100),
-                self.rule_ix.get(lemma_rule(tok["form"], tok["lemma"]), self.rule_ix[IDENTITY_RULE]))
+                -100 if tok["lemma"] is None else self.rule_ix.get(lemma_rule(tok["form"], tok["lemma"]), self.rule_ix[IDENTITY_RULE]))
 
 
 def build_labels(docs, min_rule):
@@ -641,8 +812,10 @@ def build_labels(docs, min_rule):
     for toks in docs.values():
         for t in toks:
             upos[t["upos"]] += 1
-            feats[t["feats"]] += 1
-            rules[lemma_rule(t["form"], t["lemma"])] += 1
+            if t["feats"] is not None:
+                feats[t["feats"]] += 1
+            if t["lemma"] is not None:
+                rules[lemma_rule(t["form"], t["lemma"])] += 1
     kept = [r for r, n in rules.most_common() if n >= min_rule]
     if IDENTITY_RULE not in kept:
         kept.append(IDENTITY_RULE)
@@ -650,6 +823,8 @@ def build_labels(docs, min_rule):
     # Applying the gold rule to the gold form must give the gold lemma whenever the rule was kept.
     for toks in docs.values():
         for t in toks:
+            if t["lemma"] is None:
+                continue
             r = lemma_rule(t["form"], t["lemma"])
             if r in labels.rule_ix:
                 assert apply_rule(r, t["form"]) == t["lemma"], (t, r)
@@ -699,7 +874,7 @@ def predict(model, subwords, labels, docs, args, ids, logits_out=None, lexicon=N
 
 
 def score(docs, pred):
-    n = upos = feats = lemma = 0
+    n = upos = feats = lemma = n_feats = n_lemma = 0
     syn_n = syn_ok = 0
     confusion = collections.Counter()
     for name, toks in docs.items():
@@ -708,6 +883,8 @@ def score(docs, pred):
             upos += pu == t["upos"]
             feats += pf == t["feats"]
             lemma += pl == t["lemma"]
+            n_feats += t["feats"] is not None
+            n_lemma += t["lemma"] is not None
             if pu != t["upos"]:
                 confusion[(t["upos"], pu)] += 1
             g, p = t["upos"].split("+"), pu.split("+")
@@ -715,7 +892,7 @@ def score(docs, pred):
             if len(g) == len(p):
                 syn_ok += sum(a == b for a, b in zip(g, p))
     pct = lambda x, d: round(100.0 * x / max(1, d), 3)
-    return {"tokens": n, "upos": pct(upos, n), "feats": pct(feats, n), "lemma": pct(lemma, n),
+    return {"tokens": n, "upos": pct(upos, n), "feats": pct(feats, n_feats), "lemma": pct(lemma, n_lemma),
             "upos_syntactic_words": pct(syn_ok, syn_n),
             "upos_confusions": [["%s>%s" % k, v] for k, v in confusion.most_common(15)]}
 
@@ -764,6 +941,7 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--treebank", action="append", default=[], metavar="NAME=PREFIX",
                     help="another treebank: PREFIX-ud-train.conllu, -dev and -test, relative to --data")
+    ap.add_argument("--language", choices=["fr", "en"], default="fr")
     ap.add_argument("--train", nargs="+", default=["rhap:train", "ps:train"])
     ap.add_argument("--eval", nargs="*", default=["rhap:dev", "rhap:test", "ps:dev", "ps:test"])
     ap.add_argument("--model", default="almanach/camembertv2-base")
@@ -782,6 +960,9 @@ def main():
     ap.add_argument("--fallback", nargs="*", default=["gsd:train", "gsd:dev", "gsd:test"],
                     help="splits of the written treebank for the fallback lexicon of lemmas (none: no fallback)")
     ap.add_argument("--fallback-version", default=FALLBACK_VERSION)
+    ap.add_argument("--lowercase", type=float, default=0.0,
+                    help="share of the training windows put in lower case, for transcriptions without capitals")
+    ap.add_argument("--bf16", action="store_true", help="train in bfloat16 (evaluation stays in single precision)")
     ap.add_argument("--rules-only", action="store_true")
     ap.add_argument("--write-tests", action="store_true", help="write the test files to OUT/test")
     ap.add_argument("--limit", type=int, default=0, help="keep only this many training windows (smoke test)")
@@ -798,6 +979,19 @@ def main():
         logf.flush()
 
     log("=== %s %s" % (time.strftime("%Y-%m-%d %H:%M:%S"), " ".join(sys.argv[1:])))
+    english = args.language == "en"
+    if english:
+        if args.treebank or args.write_tests or args.rules_only:
+            raise SystemExit("--treebank, --write-tests and --rules-only are for French")
+        TREEBANKS.clear()
+        TREEBANK_NAMES.clear()
+        for name, (prefix, genre) in ENGLISH_TREEBANKS.items():
+            TREEBANKS[name] = prefix
+            TREEBANK_NAMES[name] = {"gum/en_gum": "UD_English-GUM", "childes/en_childes": "UD_English-CHILDES",
+                                    "ewt/en_ewt": "UD_English-EWT"}[prefix] + (" (%s)" % genre if genre else "")
+        for spec in args.train + args.fallback:
+            if spec.split(":")[0] in NON_COMMERCIAL:
+                raise SystemExit("%s: non-commercial licence, only for --eval" % spec)
     for item in args.treebank:
         name, sep, prefix = item.partition("=")
         if not sep or not re.match(r"^\w+$", name) or name in TREEBANKS or name in FALLBACK_TREEBANKS:
@@ -814,6 +1008,16 @@ def main():
     if missing:
         log("files not found, left out: %s" % ", ".join(missing))
     all_specs = [spec for spec in all_specs if spec not in missing]
+    if english:
+        # Rules from the training and fallback splits only: nothing comes from a set used for evaluation.
+        loaded = {spec: load_english(data, spec) for spec in sorted(set(args.train + args.eval + args.fallback))}
+        rules = derive_english_rules([s for spec in sorted(set(args.train + args.fallback) - set(args.eval))
+                                      for s in loaded[spec]], log)
+        for spec, sents in loaded.items():
+            log("%-15s %6d sentences, %d skipped, %d tokens that are a part of a word" % (
+                (spec, len(sents)) + set_english_tokens(sents, rules)))
+        run(args, data, log, loaded, rules)
+        return
     loaded = {spec: load_split(data, spec) for spec in all_specs}
 
     # Tokenisation rules: from train and dev (never from the test sets); round trip on all six files.
@@ -830,6 +1034,11 @@ def main():
     for spec, sid, got, gold in diffs:
         log("  %s %s: %s" % (spec, sid, show_diff(got, gold)))
 
+    run(args, data, log, loaded, rules, all_specs)
+
+
+def run(args, data, log, loaded, rules, all_specs=()):
+    """Training and evaluation on the splits in `loaded`."""
     from transformers import AutoTokenizer
     tokenizer = AutoTokenizer.from_pretrained(args.model)
     eval_sets = {spec.replace(":", "_"): loaded[spec] for spec in args.eval}
@@ -855,7 +1064,11 @@ def main():
     evals = {name: streams(sents) for name, sents in eval_sets.items()}
     labels, dropped = build_labels(train, args.min_rule)
     lexicon = Lexicon.build(t for toks in train.values() for t in toks)
-    fallback = fallback_lexicon(data, args.fallback) if args.fallback else None
+    if args.language == "en":
+        fallback = Lexicon.build((t for spec in args.fallback for s in loaded[spec] for t in s["tokens"]),
+                                 FALLBACK_EXCLUDED_UPOS) if args.fallback else None
+    else:
+        fallback = fallback_lexicon(data, args.fallback) if args.fallback else None
     n_train = sum(len(t) for t in train.values())
     log("train: %d recordings, %d tokens; %d UPOS labels, %d feature labels, %d lemma rules (%d tokens with a rare "
         "rule mapped to the identity)" % (len(train), n_train, len(labels.upos), len(labels.feats), len(labels.rules),
@@ -905,6 +1118,9 @@ def main():
         running = 0.0
         for s in range(0, len(wins), args.batch):
             chunk = wins[s:s + args.batch]
+            if args.lowercase:
+                chunk = [[dict(t, form=phon_lower(t["form"])) for t in w] if rng.random() < args.lowercase else w
+                         for w in chunk]
             input_ids, mask, first = make_batch(subwords, [[t["form"] for t in w] for w in chunk], *ids,
                                                 args.max_subwords)
             tgt = torch.full((3,) + first.shape, -100, dtype=torch.long)
@@ -912,8 +1128,11 @@ def main():
                 for j, t in enumerate(w):
                     if first[i, j] >= 0:
                         tgt[:, i, j] = torch.tensor(labels.targets(t))
-            outs = model(input_ids, mask, first)
-            loss = sum(ce(o.reshape(-1, o.shape[-1]), tgt[k].reshape(-1)) for k, o in enumerate(outs))
+            with torch.autocast("cpu", dtype=torch.bfloat16, enabled=args.bf16):
+                outs = [o.float() for o in model(input_ids, mask, first)]
+            # A head without any label in the batch (features of CHILDES and EWT) has an undefined mean loss.
+            loss = sum(ce(o.reshape(-1, o.shape[-1]), tgt[k].reshape(-1)) for k, o in enumerate(outs)
+                       if (tgt[k] != -100).any())
             loss.backward()
             nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             opt.step()
@@ -931,22 +1150,38 @@ def main():
             log("epoch %d rhap_dev upos %.3f feats %.3f lemma %.3f" % (epoch + 1, r["upos"], r["feats"], r["lemma"]))
 
     results = {"args": vars(args), "train_seconds": round(time.time() - t0), "train_tokens": n_train}
-    for name, docs in evals.items():
-        r = score(docs, predict(model, subwords, labels, docs, args, ids, lexicon=lexicon, fallback=fallback))
-        results[name] = r
-        log(name, json.dumps(r, ensure_ascii=False))
+    conditions = [("", evals)]
+    if args.language == "en":
+        conditions.append(("_lower", {k: collections.OrderedDict(
+            (d, [dict(t, form=phon_lower(t["form"])) for t in toks]) for d, toks in v.items())
+            for k, v in evals.items()}))
+        os.makedirs(os.path.join(args.out, "predictions"), exist_ok=True)
+    for suffix, sets in conditions:
+        for name, docs in sets.items():
+            pred = predict(model, subwords, labels, docs, args, ids, lexicon=lexicon, fallback=fallback)
+            r = score(docs, pred)
+            results[name + suffix] = r
+            log(name + suffix, json.dumps(r, ensure_ascii=False))
+            if args.language == "en":
+                with open(os.path.join(args.out, "predictions", name + suffix + ".tsv"), "w", encoding="utf-8") as f:
+                    for d, toks in docs.items():
+                        for t, p in zip(toks, pred[d]):
+                            f.write("\t".join([d, t["form"], t["upos"], p[0], t["lemma"] or "", p[2],
+                                               t["feats"] or "", p[1]]) + "\n")
     with open(os.path.join(args.out, "results.json"), "w", encoding="utf-8") as f:
         json.dump(results, f, indent=1, ensure_ascii=False)
 
     meta = {
         "encoder": args.model,
         "encoder_url": "https://huggingface.co/" + args.model,
-        "language": "fr",
+        "language": args.language,
         "training_data": "%s (%s)" % (", ".join(sorted({TREEBANK_NAMES[s.split(':')[0]] + " " + s.split(':')[1]
                                                          for s in args.train})), args.ud_version),
         "upos": labels.upos, "feats": labels.feats, "lemma_rules": labels.rules, "lexicon": lexicon.to_lines(),
         "fallback_lexicon": fallback.to_lines() if fallback else None,
-        "fallback_source": fallback_source(args.fallback, args.fallback_version) if fallback else None,
+        "fallback_source": (
+            "%s (%s), CC BY-SA 4.0" % (" ".join(args.fallback), args.fallback_version) if args.language == "en" else
+            fallback_source(args.fallback, args.fallback_version)) if fallback else None,
         "tokenizer_rules": rules.to_json(),
         "window_length": args.eval_length, "window_stride": args.eval_stride, "max_subwords": args.max_subwords,
         "results": {k: {m: v[m] for m in ("upos", "feats", "lemma")} for k, v in results.items() if k in evals},

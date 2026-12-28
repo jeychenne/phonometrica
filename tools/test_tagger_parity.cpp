@@ -241,7 +241,7 @@ int main(int argc, char **argv)
 	}
 
 	// 4. End to end.
-	for (auto set : { "rhap_dev", "rhap_test", "ps_dev", "ps_test" })
+	for (auto set : { "rhap_dev", "rhap_test", "ps_dev", "ps_test", "conv_test", "vlog_test", "court_test" })
 	{
 		std::ifstream in(testdir / (std::string(set) + ".tsv"));
 		if (!in) continue;

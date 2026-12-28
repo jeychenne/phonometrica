@@ -54,6 +54,8 @@ const std::vector<PublishedPlugin> &published_plugins()
 	static const std::vector<PublishedPlugin> plugins = {
 		{ "French tagger", "https://github.com/jeychenne/french-tagger", {
 			{ "tagger-french", "French (spoken), 225 MB", "CC BY-SA 4.0" } } },
+		{ "English tagger", "https://github.com/jeychenne/english-tagger", {
+			{ "tagger-english", "English (spoken), 220 MB", "CC BY-SA 4.0" } } },
 	};
 	return plugins;
 }

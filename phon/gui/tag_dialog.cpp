@@ -155,7 +155,7 @@ TagDialog::TagDialog(QWidget *parent, Handle<Annotation> annot, intptr_t layer) 
 	out_grid->setColumnStretch(1, 1);
 	auto *out_hint = new QLabel(tr("<small>Parts of speech are those of Universal Dependencies (NOUN, VERB, DET...). "
 	                               "The labels of the parts of a word are joined with <i>+</i>: <i>l'homme</i> is "
-	                               "<i>DET+NOUN</i>, <i>du</i> is <i>ADP+DET</i>.</small>"), this);
+	                               "<i>DET+NOUN</i>, <i>don't</i> is <i>AUX+PART</i>.</small>"), this);
 	out_hint->setWordWrap(true);
 	out_hint->setTextFormat(Qt::RichText);
 	Theme::setTone(out_hint, TextTone::Hint);

@@ -200,7 +200,7 @@ Each command has a permanent identifier, which consists of ``plugin``, the ident
 Commands added by a script
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Some commands cannot be written in the description, because they depend on files or settings that are only known when the plugin is loaded. Since version 1.1, ``initialize.phon`` can add them with the function ``add_command(id, name, action [, options])``. The following plugin, for example, has one command for each word list in its folder ``Resources``:
+Some commands cannot be written in the description, because they depend on files or settings that are only known when the plugin is loaded. ``initialize.phon`` can add them with the function ``add_command(id, name, action [, options])``, which was introduced in version 1.1. The following plugin, for example, has one command for each word list in its folder ``Resources``:
 
 .. code:: phon
 
