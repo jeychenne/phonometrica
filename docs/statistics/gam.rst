@@ -214,16 +214,20 @@ When the formula contains a smooth term, the **AR(1) residuals** section appears
 - **Series column**: the column that identifies each trajectory, such as the number of the token. In a concordance in
   long layout, leave this setting on *(none)*: each match is a series. For any other data table, always choose a column, since all
   the rows form a single series otherwise.
-- **Time column**: the column that determines the order of the rows within each series. It is not needed if the data are
-  already sorted.
+- **Time column**: the column that determines the order of the rows within each series. It is not needed to fit the model if the data
+  are already sorted, but Phonometrica uses it to detect gaps in the series (see below).
 
 If the column instead contains *TRUE* in the first row of each series, as is customary in R, check **Column marks series starts**.
 
 After the fit, display the **Residual ACF** plot again in the **Diagnostics** tab. The correlation at lag 1 should now be close to zero.
 
 AR(1) residuals are only available for frequentist models with a Gaussian family and at least one smooth term. Missing measurements
-within a series are ignored, i.e. the measurements before and after the gap are treated as consecutive. In a script, use the
-options ``rho``, ``series`` and ``time`` of :func:`fit`:
+within a series are ignored, i.e. the measurements before and after the gap are treated as consecutive, as in ``mgcv``. If the gaps are
+long, as is the case when a pitch contour is interrupted by an unvoiced interval, the standard errors and the *p*-values may no longer be
+reliable. When a time column is selected, Phonometrica therefore displays a warning if some series have gaps. It also displays a warning if
+a series contains several rows with the same time, which usually indicates that the series column does not identify each trajectory.
+
+In a script, use the options ``rho``, ``series`` and ``time`` of :func:`fit`:
 
 .. code:: phon
 

@@ -1,0 +1,68 @@
+# =====================================================================
+# test_gam_ar_gaps.phon — AR(1) series whose time column has gaps or
+# repeated values (external audit of 2026-12-28).
+#
+# The AR(1) model of a GAM takes two successive rows of a series as one
+# step apart, whatever their times, as mgcv's bam(rho, AR.start) does: a
+# series with missing measurements is fitted as if the measurements on
+# either side of the gap followed each other. With a long gap the
+# standard errors are wrong (in the audit's simulation, frames 4 to 11 of
+# 16 missing and rho = 0.85, a test at 5 % of a difference between two
+# conditions in the slope of the trajectory rejected a true null hypothesis
+# in 133 of 500 data sets). The fit is unchanged; with a time column, it
+# now warns:
+#
+#  1. No warning for evenly spaced series, whatever the unit of time, nor
+#     for steps that vary by less than half the usual step.
+#  2. Gaps: the number of series concerned and the largest step, in usual
+#     steps of the series (the lower median of its steps); the same fit as
+#     without the time column, which cannot warn.
+#  3. Several rows at the same time in a series: the series column does
+#     not tell the trajectories apart.
+#
+# Data: test/data/gam_ar_gaps/ (gen_data_gam_ar_gaps.py, from the simulated
+# trajectories of test_gam_b15.phon).
+# =====================================================================
+
+import stat_assert
+
+var AG_FULL = load(resolve_data_path("gam_ar_gaps/full.tsv"))
+var AG_GAPS = load(resolve_data_path("gam_ar_gaps/gaps.tsv"))
+var AG_ONE = load(resolve_data_path("gam_ar_gaps/one_gap.tsv"))
+var AG_FORMULA = "f1 ~ cond + s(time)"
+var AG_CONSEQUENCE = " The measurements on either side of a gap are treated as consecutive, and the standard errors and p-values may then be inaccurate."
+
+function ag_warning(label as String, m as Object, expected as String)
+    if m.warning == expected then
+        record_pass()
+    else
+        record_fail(label & ": warning '" & m.warning & "', expected '" & expected & "'")
+    end
+end
+
+start_section("GAM WITH AR(1) RESIDUALS: GAPS AND REPEATED VALUES IN THE TIME COLUMN")
+
+# ── 1. Evenly spaced series ──────────────────────────────────────────
+ag_warning("steps of 1", fit(AG_FORMULA, AG_FULL, "gaussian", {"rho": 0.6, "series": "token", "time": "pt"}), "")
+ag_warning("steps of 1/11", fit(AG_FORMULA, AG_FULL, "gaussian", {"rho": 0.6, "series": "token", "time": "time"}), "")
+ag_warning("steps of 0.85 and 1.1", fit(AG_FORMULA, AG_FULL, "gaussian", {"rho": 0.6, "series": "token", "time": "pt_uneven"}), "")
+
+# ── 2. Gaps ──────────────────────────────────────────────────────────
+var ag_gap = fit(AG_FORMULA, AG_GAPS, "gaussian", {"rho": 0.6, "series": "token", "time": "pt"})
+ag_warning("20 series without their points 5 to 8", ag_gap, "Gaps in 'pt' in 20 of the 40 series (a step of up to 5 times the usual step of the series)." & AG_CONSEQUENCE)
+ag_warning("the same, time between 0 and 1", fit(AG_FORMULA, AG_GAPS, "gaussian", {"rho": 0.6, "series": "token", "time": "time"}), "Gaps in 'time' in 20 of the 40 series (a step of up to 5 times the usual step of the series)." & AG_CONSEQUENCE)
+ag_warning("the same, rho estimated", fit(AG_FORMULA, AG_GAPS, "gaussian", {"rho": "auto", "series": "token", "time": "pt"}), "Gaps in 'pt' in 20 of the 40 series (a step of up to 5 times the usual step of the series)." & AG_CONSEQUENCE)
+ag_warning("one series without one point", fit(AG_FORMULA, AG_ONE, "gaussian", {"rho": 0.6, "series": "token", "time": "pt"}), "Gaps in 'pt' in 1 of the 40 series (a step of up to 2 times the usual step of the series)." & AG_CONSEQUENCE)
+# Without a time column the fit cannot tell, and it is the same fit: the rows
+# of the file are sorted, and a gap changes nothing in the model.
+var ag_blind = fit(AG_FORMULA, AG_GAPS, "gaussian", {"rho": 0.6, "series": "token"})
+ag_warning("gaps without a time column", ag_blind, "")
+check("gaps: the fit with and without the time column, log-likelihood", ag_gap.loglik, ag_blind.loglik, 1e-12, 0.0)
+check("gaps: the fit with and without the time column, s.e. of cond", ag_gap.se[2], ag_blind.se[2], 1e-12, 0.0)
+
+# ── 3. Several rows at the same time ─────────────────────────────────
+# Two tokens per series: each point comes twice, and the positive steps are
+# all equal, so that no gap is reported.
+ag_warning("two trajectories per series", fit(AG_FORMULA, AG_FULL, "gaussian", {"rho": 0.6, "series": "pair", "time": "pt"}), "Several rows with the same value of 'pt' in 20 of the 20 series: check that 'pair' identifies each trajectory.")
+
+end_section()

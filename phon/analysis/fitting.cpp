@@ -2327,6 +2327,24 @@ static Model fit_impl(const DataTable &data, const Formula &formula_in, const St
 	// With a time column, fit the rows sorted by series (in order of first
 	// appearance) and by time within each series. Otherwise data order is
 	// used, as in mgcv, where AR.start refers to the rows as they are.
+	//
+	// The AR(1) model takes two successive rows of a series as one step apart,
+	// whatever their times (as mgcv's bam(rho, AR.start), with which the fit
+	// agrees to six digits on series with gaps). With a time column the series
+	// for which this is wrong can be told, and the fit warns about them
+	// (external audit of 2026-12-28: with frames 4 to 11 of 16 missing in every
+	// series and ρ = 0.85, the correlation across the gap is 0.85⁹ = 0.23, not
+	// 0.85; the standard error of a difference between two conditions in the
+	// slope of the trajectory was 0.31 for a true 0.53, and a test at 5 %
+	// rejected a true null hypothesis in 133 of 500 simulations):
+	//   - a gap: a step of more than AR_GAP_RATIO times the usual step of the
+	//     series, the lower median of its positive steps (so that the limit
+	//     does not depend on the unit of time, nor on the number of points of
+	//     the other series when time is normalised within each series);
+	//   - several rows at the same time, the sign of a series column that
+	//     does not tell the trajectories apart.
+	intptr_t ar_timed_series = 0, ar_gap_series = 0, ar_tied_series = 0;
+	double ar_largest_gap = 0.0;
 	if (ar_time_col >= 0)
 	{
 		std::map<std::string, intptr_t> series_rank;
@@ -2342,6 +2360,32 @@ static Model fit_impl(const DataTable &data, const Formula &formula_in, const St
 			keys[r] = {it->second, t};
 		}
 		std::stable_sort(rows.begin(), rows.end(), [&](intptr_t a, intptr_t b) { return keys[a] < keys[b]; });
+
+		constexpr double AR_GAP_RATIO = 1.5;
+		std::vector<double> steps;
+		auto close_series = [&]() {
+			ar_timed_series++;
+			const bool tied = std::find(steps.begin(), steps.end(), 0.0) != steps.end();
+			if (tied) ar_tied_series++;
+			steps.erase(std::remove(steps.begin(), steps.end(), 0.0), steps.end());
+			if (steps.size() >= 2)
+			{
+				std::sort(steps.begin(), steps.end());
+				const double ratio = steps.back() / steps[(steps.size() - 1) / 2];
+				if (ratio > AR_GAP_RATIO)
+				{
+					ar_gap_series++;
+					ar_largest_gap = std::max(ar_largest_gap, ratio);
+				}
+			}
+			steps.clear();
+		};
+		for (size_t i = 1; i < rows.size(); i++)
+		{
+			if (keys[rows[i]].first != keys[rows[i - 1]].first) close_series();
+			else steps.push_back(keys[rows[i]].second - keys[rows[i - 1]].second);
+		}
+		close_series();
 	}
 
 	// First row of each AR(1) series, as 0-based indices into `rows`. With no
@@ -3372,6 +3416,23 @@ static Model fit_impl(const DataTable &data, const Formula &formula_in, const St
 					                            "values of '%s'): sort the data by series and time, or give a time "
 					                            "column.", ar_first_broken_series.data(), (int) ar_starts.size(),
 					                            (int) ar_series_values, ar->series.data());
+					if (!model.fit_warning.empty()) model.fit_warning.append(String("\n"));
+					model.fit_warning.append(msg);
+				}
+				if (ar_gap_series > 0)
+				{
+					String msg = String::format("Gaps in '%s' in %d of the %d series (a step of up to %.3g times the usual step "
+					                            "of the series). The measurements on either side of a gap are treated as "
+					                            "consecutive, and the standard errors and p-values may then be inaccurate.",
+					                            ar->time.data(), (int) ar_gap_series, (int) ar_timed_series, ar_largest_gap);
+					if (!model.fit_warning.empty()) model.fit_warning.append(String("\n"));
+					model.fit_warning.append(msg);
+				}
+				if (ar_tied_series > 0)
+				{
+					String msg = String::format("Several rows with the same value of '%s' in %d of the %d series: check that "
+					                            "'%s' identifies each trajectory.", ar->time.data(), (int) ar_tied_series,
+					                            (int) ar_timed_series, ar->series.data());
 					if (!model.fit_warning.empty()) model.fit_warning.append(String("\n"));
 					model.fit_warning.append(msg);
 				}
