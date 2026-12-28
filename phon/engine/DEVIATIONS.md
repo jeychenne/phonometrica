@@ -3267,3 +3267,20 @@ The entries below are the decisions that the fixes took. Tests: `test/scripts/te
     function stays more tolerant than the brackets, which refuse a position outside the text: scripts rely on
     `slice(s, i, len(s) + 1)` and the like. Two results change besides the ones above: a first position of 0 or
     before the start no longer adds to the number of characters (`slice("abcd", 0, 2)` was "abc", is "ab").
+12. **`split(text, separator)` works on the text as it is written (findings 13 and 17).** `String::split`, which the
+    application uses, is byte-wise ("old Phonometrica semantics"), and so are `split(text, regex)`, `count`, `replace`
+    and `contains`. The binding for scripts was written apart, with `find` and `mid`, which count characters: `find`
+    gives the position of the character that *contains* the occurrence, and the whole character was then left out.
+    A separator that is a part of a character therefore removed the rest of it: the tilde of a decomposed "ã" split
+    at "a", the letter when the separator was the tilde, and the carriage return of a Windows line end split at "\n"
+    (one character for the Unicode rules). The binding now scans the bytes once, from the end of the last occurrence,
+    and each piece is the exact text between two occurrences, so that `join(split(s, sep), sep)` is `s`. Texts in which
+    the separator is made of whole characters give the same pieces as before. **Visible change:** the lines of a text
+    with Windows line ends, split at "\n", keep their carriage return, as with a Regex and as in the old engine; the
+    loss of the carriage return was an accident of the character positions, and it also changed the text.
+    The other reading of the manual ("a character is a symbol that a reader would count as such") is that a separator
+    only matches whole characters. It was not chosen: it would make `split` differ from every function above, and
+    `split(text, "\n")` would no longer divide a text with Windows line ends at all.
+    The single scan also removes a cost that grew with the square of the number of pieces: each `find` converted a
+    byte offset to a character position from the start of the text (see the performance table of
+    `dev/AUDIT-scripting-engine.md`).

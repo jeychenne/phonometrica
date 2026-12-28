@@ -1,4 +1,5 @@
-# Positions in texts with combining marks and IPA symbols (audit of the scripting engine, December 2026, finding 12). The letters with a diacritic of this file are written as a letter followed by a
+# Positions and separators in texts with combining marks, IPA symbols and line ends (audit of the scripting engine,
+# December 2026, findings 12 and 13). The letters with a diacritic of this file are written as a letter followed by a
 # combining mark, unless the comment says otherwise: do not normalize it.
 
 # --- Finding 12: slice(text, from, to) with positions from the end -----------------------------------------------------
@@ -33,5 +34,43 @@ assert(len(stacked) == 2 and slice(stacked, 1, -2) == "ḛ́" and slice(stacked,
 var decomposed = "été"
 assert(len(decomposed) == 3, "a letter followed by a mark, and a letter with its accent, are one character each")
 assert(slice(decomposed, 1, 1) == "é" and slice(decomposed, 3, 3) == "é" and slice(decomposed, 1, 1) != slice(decomposed, 3, 3), "slice keeps the form in which a character is written")
+
+# --- Finding 13: split(text, separator) keeps everything that is not the separator ------------------------------------
+
+# The separator is looked for as it is written, like the text of count() and replace(), and each piece is the exact
+# text between two occurrences. The whole character that contains an occurrence was left out, with its mark.
+var nasal = "ãb"
+assert(split(nasal, "a") == ["", "̃b"], "the letter of a letter with a mark is a separator, and the mark stays")
+assert(split(nasal, "̃") == ["a", "b"], "a combining mark alone is a separator, and the letter stays")
+assert(join(split(nasal, "a"), "a") == nasal, "the pieces and the separator give the text back")
+assert(split(nasal, "a") == split(nasal, Regex("a")) and split(nasal, "̃") == split(nasal, Regex("̃")), "a text and a Regex split in the same way")
+assert(split("ã̰b", "̃") == ["a", "̰b"], "one of two marks")
+# The line feed of a Windows line end is a part of one character.
+var windows = "a\r\nb\r\n"
+assert(len("\r\n") == 1, "a Windows line end is one character")
+assert(split(windows, "\n") == ["a\r", "b\r", ""], "a line feed is a separator, and the carriage return stays")
+assert(split(windows, "\r\n") == ["a", "b", ""] and split(windows, "\r") == ["a", "\nb", "\n"], "the other parts of a Windows line end")
+# Separators and pieces of several bytes.
+assert(split("pʰa t̪a", " ") == ["pʰa", "t̪a"], "IPA symbols around a space")
+assert(split("aːbːc", "ː") == ["a", "b", "c"], "a separator of two bytes")
+assert(split("é,è,,ê", ",") == ["é", "è", "", "ê"], "letters of two bytes next to the separator")
+assert(split("ɑ̃ː|t̪", "|") == ["ɑ̃ː", "t̪"], "marks before and after the separator")
+var family = "👨‍👩‍👧"
+assert(len(family) == 1 and len(split(family, "‍")) == 3 and join(split(family, "‍"), "‍") == family, "the joiner inside one character")
+# Empty pieces, as before.
+assert(split(" a  b ", " ") == ["", "a", "", "b", ""] and split("a,b,,c", ",") == ["a", "b", "", "c"], "empty pieces are kept")
+assert(split("", ",") == [""] and split(",", ",") == ["", ""] and split("abc", ",") == ["abc"] and split("abc", "") == ["abc"], "texts without a piece or without a separator")
+assert(split("aXXbXXXc", "XX") == ["a", "b", "Xc"] and split("aaa", "aa") == ["", "a"] and split("abab", "abab") == ["", ""], "occurrences do not overlap")
+# The pieces and the separator give the text back, whatever the separator is a part of.
+var texts = ["", "a", "ãb", "ãã", "̃", "a\r\nb\r\n", "x,y,,z", ",,", "ɑ̃ːt̪ʰa", "👨‍👩‍👧", "éé"]
+var separators = ["a", "̃", "\n", "\r", "\r\n", ",", "ɑ", "t", "‍", "e", "́", "ab"]
+for text in texts do
+    for separator in separators do
+        var pieces = split(text, separator)
+        assert(join(pieces, separator) == text, "split and join give the text back")
+        assert(len(pieces) == count(text, separator) + 1, "one piece more than the number of separators")
+        assert(pieces == split(text, Regex(separator)), "the same pieces as with a Regex")
+    end
+end
 
 print("text tests passed")
