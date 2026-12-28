@@ -1460,6 +1460,15 @@ if(WITH_APPLICATION)
         set_tests_properties(protocol_query PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
     endif()
 
+    # "Save as" in the query editors: the original query stays in the project beside the new one (see
+    # tools/test_query_save_as.cpp).
+    if(WITH_GUI)
+        add_executable(test_query_save_as tools/test_query_save_as.cpp)
+        target_link_libraries(test_query_save_as PRIVATE phon-gui phon-app phon_engine Qt6::Widgets)
+        add_test(NAME query_save_as COMMAND test_query_save_as)
+        set_tests_properties(query_save_as PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
+    endif()
+
     # IPA keyboard of the query editors (see tools/test_query_ipa.cpp). Its clicks are sent with Qt's test library.
     if(WITH_GUI)
         find_package(Qt6 QUIET OPTIONAL_COMPONENTS Test)

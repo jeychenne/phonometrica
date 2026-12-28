@@ -1,41 +1,19 @@
-# Apple silicon: scripting engine and statistics, built with Apple's compiler and without Qt, unit tests and script-level
-# tests. The application itself is not built. See "Continuous integration" in BUILD.md.
+# macOS: complete application (speech tools, manual) for Apple silicon and for Intel, checked but not signed; scripting
+# engine and statistics on Apple silicon, unit tests and script-level tests. See "Continuous integration" in BUILD.md.
+#
+# Runs for each release (version tag), as linux.yml and windows.yml, or when it is started by hand. The applications are on
+# the page of the run. They are signed, and put in a disk image, on a Mac: packaging/macos/deploy_mac.sh.
 name: macOS
 
 on:
-  push:
-    branches: [main]
-    paths: &paths
-      - 'phon/*.hpp'
-      - 'phon/analysis/**'
-      - 'phon/engine/**'
-      - 'phon/utils/**'
-      - 'phon/third_party/**'
-      - 'test/engine/**'
-      - 'test/stats_host/**'
-      # The data and the scripts of the ctest cases.
-      - 'test/data/**'
-      - '**/*.phon'
-      # The test programs of this build (EXCLUDE_FROM_ALL targets of the ctest cases).
-      - 'tools/test_version.cpp'
-      - 'tools/test_family_numerics.cpp'
-      - 'tools/test_sampling.cpp'
-      - 'tools/test_prior_density.cpp'
-      - 'tools/test_psis.cpp'
-      - 'tools/test_component_covariances.cpp'
-      - 'cmake/**'
-      - 'CMakeLists.txt'
-      - 'CMakePresets.json'
-      - '.github/workflows/macos.yml'
-      - '.github/scripts/**'
-  pull_request:
-    paths: *paths
   workflow_dispatch:
+  push:
+    tags: ['v*']
 
 permissions:
   contents: read
 
-# A newer push cancels the run in progress on the same branch.
+# A newer run cancels the one in progress on the same branch or tag.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -48,8 +26,185 @@ env:
   LC_ALL: en_US.UTF-8
 
 jobs:
+  application:
+    name: Application (${{ matrix.name }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        # The suffix is that of the disk images (website/release.toml).
+        include:
+          - { name: Apple silicon, runner: macos-26, arch: arm64, suffix: '' }
+          - { name: Intel, runner: macos-26-intel, arch: x86_64, suffix: '-intel' }
+    env:
+      QT_VERSION: 6.11.3
+      QSCINTILLA_VERSION: 2.14.1
+      QSCINTILLA_SHA256: 2c805cc7914acb47e923acf176ddb75025cdf025c42e4e954f255ca3e99db7b2
+      # As in windows.yml.
+      AQTINSTALL_COMMIT: 4c759852b1108cc801d8e24979136b895b5155d4
+      DEPS: /Users/Shared/phon-deps
+      CMAKE_C_COMPILER_LAUNCHER: ccache
+      CMAKE_CXX_COMPILER_LAUNCHER: ccache
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 500M
+      CCACHE_COMPILERCHECK: content
+      HOMEBREW_NO_AUTO_UPDATE: 1
+      HOMEBREW_NO_INSTALL_CLEANUP: 1
+    steps:
+      - name: Check out the sources
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Boost: headers only. The other libraries of Homebrew need the macOS of the machine, and are not used.
+      - name: Install ccache and Boost
+        run: brew install --quiet ccache boost
+
+      - name: Install Sphinx and Furo
+        run: |
+          python3 -m venv "$RUNNER_TEMP/tools"
+          "$RUNNER_TEMP/tools/bin/pip" install --quiet -r docs/requirements.txt
+
+      - name: Restore the libraries
+        id: deps
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.DEPS }}
+          key: macos-deps-1-${{ matrix.arch }}-qt${{ env.QT_VERSION }}-qsci${{ env.QSCINTILLA_VERSION }}-${{ hashFiles('packaging/macos/build_audio_libs.sh') }}
+
+      - name: Install Qt
+        if: steps.deps.outputs.cache-hit != 'true'
+        run: |
+          "$RUNNER_TEMP/tools/bin/pip" install --quiet "aqtinstall @ git+https://github.com/miurahr/aqtinstall@$AQTINSTALL_COMMIT"
+          "$RUNNER_TEMP/tools/bin/python" -m aqt install-qt mac desktop "$QT_VERSION" clang_64 \
+            --archives qtbase qtsvg -m qtimageformats -O "$DEPS/qt"
+
+      # Installed in the folder of Qt, where CMake finds it, as in BUILD.md.
+      - name: Build QScintilla
+        if: steps.deps.outputs.cache-hit != 'true'
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl --fail --location --silent --show-error --retry 3 -o qscintilla.zip \
+            "https://www.riverbankcomputing.com/static/Downloads/QScintilla/$QSCINTILLA_VERSION/QScintilla_src-$QSCINTILLA_VERSION.zip"
+          echo "$QSCINTILLA_SHA256  qscintilla.zip" | shasum -a 256 --check
+          unzip -q qscintilla.zip
+          cd "QScintilla_src-$QSCINTILLA_VERSION/src"
+          "$DEPS/qt/$QT_VERSION/macos/bin/qmake" CONFIG+=release qscintilla.pro
+          sed -i '' 's/-framework AGL//g' Makefile
+          make -j3
+          make install
+
+      # For the oldest supported version of macOS.
+      - name: Build libsndfile and its codecs
+        if: steps.deps.outputs.cache-hit != 'true'
+        run: |
+          status=0
+          packaging/macos/build_audio_libs.sh "$DEPS/audio" || status=$?
+          mkdir -p logs
+          cp -R "$DEPS/audio/logs" logs/audio
+          rm -rf "$DEPS/audio/src" "$DEPS/audio/logs"
+          exit "$status"
+
+      # Saved here, and not at the end of the job, so that a failed build does not lose the libraries.
+      - name: Save the libraries
+        if: steps.deps.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.DEPS }}
+          key: ${{ steps.deps.outputs.cache-primary-key }}
+
+      - name: Restore the compiler cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .ccache
+          key: ccache-macos-26-app-${{ matrix.arch }}-${{ github.sha }}
+          restore-keys: ccache-macos-26-app-${{ matrix.arch }}-
+
+      # Without pkg-config, which would give the name of libsndfile but not its folder.
+      - name: Configure
+        run: |
+          mkdir -p logs
+          uname -m
+          cmake --version
+          c++ --version
+          cmake --preset whisper -DPHON_BUILD_TESTS=OFF -DCMAKE_DISABLE_FIND_PACKAGE_PkgConfig=ON \
+            "-DCMAKE_PREFIX_PATH=$DEPS/audio;$DEPS/qt/$QT_VERSION/macos" \
+            "-DSPHINX_BUILD=$RUNNER_TEMP/tools/bin/sphinx-build" 2>&1 | tee logs/configure.log
+
+      # Three compilers at once: the Apple silicon machine has 3 cores and 7 GB of memory.
+      - name: Build
+        id: build
+        run: |
+          cmake --build build/whisper -j3 2>&1 | tee logs/build.log
+          ccache --show-stats
+
+      - name: Save the compiler cache
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .ccache
+          key: ccache-macos-26-app-${{ matrix.arch }}-${{ github.sha }}
+
+      # The script used for a release, without the signature: libraries, oldest version of macOS, packaging/check_package.phon,
+      # disk image (not kept).
+      - name: Package and check
+        env:
+          SIGN_IDENTITY: none
+          OUTDIR: ${{ github.workspace }}/build/whisper
+        run: |
+          export MACDEPLOYQT="$DEPS/qt/$QT_VERSION/macos/bin/macdeployqt"
+          packaging/macos/deploy_mac.sh 2>&1 | tee logs/package.log
+
+      # macOS has no "timeout" command.
+      - name: Open the main window
+        env:
+          PHON_GUI_SMOKE: 5 # seconds before the application quits
+        run: |
+          perl -e 'alarm 120; exec @ARGV or die "not found"' \
+            build/whisper/package/Phonometrica.app/Contents/MacOS/Phonometrica 2>&1 | tee logs/window.log
+
+      - name: Show the errors on the page of the run
+        if: failure()
+        run: |
+          for step in window package build configure; do
+            [ -f "logs/$step.log" ] || continue
+            .github/scripts/annotate-failures.sh lines "logs/$step.log" \
+              'error:|Undefined symbols|ld: |\*\*\* \[|CMake Error|These libraries|not found|[Aa]ssert|FAILED'
+            break
+          done
+
+      # ditto keeps the permissions and the links of the bundle, which the archives of GitHub lose.
+      - name: Make the archive
+        id: archive
+        run: |
+          app=build/whisper/Phonometrica.app
+          version="$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")"
+          file="Phonometrica-$version${{ matrix.suffix }}-unsigned.zip"
+          ditto -c -k --keepParent "$app" "$file"
+          echo "file=$file" >> "$GITHUB_OUTPUT"
+          echo "- $file: to be signed with packaging/macos/deploy_mac.sh" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the application, to be signed
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ steps.archive.outputs.file }}
+          archive: false
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true
+
+      - name: Keep the logs
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: logs-macos-application-${{ matrix.arch }}
+          path: logs/
+          retention-days: 14
+          overwrite: true
+
   macos:
-    name: Build and tests (Apple silicon)
+    name: Engine and statistics (Apple silicon)
     # An arm64 machine. A fixed version rather than macos-latest, which changes without notice.
     runs-on: macos-26
     timeout-minutes: 60

@@ -37,6 +37,11 @@ ArchitecturesInstallIn64BitMode=x64compatible
 WizardStyle=modern
 SetupIconFile={#SourceRoot}\icons\phonometrica.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
+; build_installer.ps1 -Sign gives the command that signs the installer and the uninstaller.
+#ifdef SignInstaller
+SignTool=phonometrica
+SignedUninstaller=yes
+#endif
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"

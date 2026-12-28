@@ -7,8 +7,13 @@
 #   3. signs the application, and runs it on packaging/check_package.phon;
 #   4. makes and signs the disk image, has it notarized by Apple, and checks the result.
 #
-#   packaging/macos/deploy_mac.sh
-#   packaging/macos/deploy_mac.sh finish
+#   packaging/macos/deploy_mac.sh                     the build of <OUTDIR>
+#   packaging/macos/deploy_mac.sh <application>       the application built by GitHub (.github/workflows/macos.yml)
+#   packaging/macos/deploy_mac.sh finish [<application>]
+#
+# <application> is the file Phonometrica-<version>-unsigned.zip (-intel-unsigned.zip for Intel) of the page of the run, or
+# the Phonometrica.app that it contains, if the browser has unpacked it. OUTDIR is then a new folder next to it, whose
+# name ends in "-signing". An Intel application can be signed on a Mac with an Apple processor.
 #
 # Apple usually answers in a few minutes, but it can take hours. If the script is interrupted while it waits, "finish"
 # does the last steps when Apple has answered, without starting again.
@@ -33,6 +38,13 @@ SIGN_IDENTITY="${SIGN_IDENTITY:-}"
 # Profile saved by `xcrun notarytool store-credentials`. "none" skips the notarization, for tests only: macOS refuses to
 # open the application on the computers of users.
 NOTARY_PROFILE="${NOTARY_PROFILE:-phonometrica}"
+
+# The application given on the command line, if there is one
+GIVEN="$1"
+[[ "$1" == finish ]] && GIVEN="$2"
+GIVEN="${GIVEN%/}"
+[[ -n "$GIVEN" ]] && OUTDIR="${GIVEN:A:r}-signing"
+FINISH="packaging/macos/deploy_mac.sh finish${GIVEN:+ ${(q)GIVEN}}"
 
 set -e
 setopt PIPE_FAIL
@@ -64,13 +76,13 @@ libraries() {
 finish() {
     local dmg="$1" id=$(<"$PACKAGE/notarization-id") result
     echo "Notarization by Apple (submission $id): usually a few minutes, sometimes hours."
-    echo "The script can be interrupted: packaging/macos/deploy_mac.sh finish"
+    echo "The script can be interrupted: $FINISH"
     xcrun notarytool wait "$id" --keychain-profile "$NOTARY_PROFILE" || true
     # The status must be read: notarytool also succeeds when Apple refuses the disk image.
     result=$(xcrun notarytool info "$id" --keychain-profile "$NOTARY_PROFILE" --output-format plist \
         | plutil -extract status raw -)
     if [[ "$result" == "In Progress" ]]; then
-        fail "Apple has not answered yet. Later: packaging/macos/deploy_mac.sh finish"
+        fail "Apple has not answered yet. Later: $FINISH"
     elif [[ "$result" != Accepted ]]; then
         xcrun notarytool log "$id" --keychain-profile "$NOTARY_PROFILE" >&2 || true
         fail "Apple refused the disk image ($result): the reasons are above"
@@ -96,6 +108,19 @@ fi
 
 # ---- Before starting ----
 
+if [[ -n "$GIVEN" ]]; then
+    [[ "$GIVEN" == *.(zip|app) && -e "$GIVEN" ]] || fail "$GIVEN is not an application (.zip or .app), or was not found"
+    mkdir -p "$OUTDIR"
+    rm -rf "$BUILT"
+    if [[ "$GIVEN" == *.zip ]]; then
+        ditto -x -k "$GIVEN" "$OUTDIR"
+    else
+        ditto "$GIVEN" "$BUILT"
+    fi
+    [[ -d "$BUILT" ]] || fail "$GIVEN does not contain Phonometrica.app"
+    # The mark of downloaded files: macOS would refuse to run the application below, before it is notarized.
+    xattr -cr "$BUILT"
+fi
 [[ -d "$BUILT" ]] || fail "$BUILT not found: build Phonometrica first, or set OUTDIR"
 [[ -x "$MACDEPLOYQT" ]] || fail "$MACDEPLOYQT not found: set VERSION"
 
@@ -119,7 +144,8 @@ ditto "$BUILT" "$APP"
 RELEASE=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$APP/Contents/Info.plist")
 # These names are those of website/release.toml.
 DMG="$PACKAGE/Phonometrica-$RELEASE.dmg"
-if [[ "$(lipo -archs "$APP/Contents/MacOS/Phonometrica")" == x86_64 ]]; then
+ARCH=$(lipo -archs "$APP/Contents/MacOS/Phonometrica")
+if [[ "$ARCH" == x86_64 ]]; then
     DMG="$PACKAGE/Phonometrica-$RELEASE-intel.dmg"
 fi
 
@@ -173,7 +199,11 @@ if [[ "$SIGN_IDENTITY" != none ]]; then
 fi
 
 # The packaged application must start, and find its libraries and its data.
-(cd "$SOURCE" && "$APP/Contents/MacOS/Phonometrica" -r packaging/check_package.phon)
+if [[ "$ARCH" == "$(uname -m)" ]]; then
+    (cd "$SOURCE" && "$APP/Contents/MacOS/Phonometrica" -r packaging/check_package.phon)
+else
+    echo "The application ($ARCH) is not run on this computer ($(uname -m)): GitHub ran it before it was signed."
+fi
 
 # ---- 4. Disk image ----
 

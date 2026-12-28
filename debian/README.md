@@ -46,7 +46,9 @@ dpkg-buildpackage -us -uc -b
 dpkg-buildpackage -us -uc -b --no-sign
 ```
 
-`packaging/linux/build_deb.sh` runs option A, from any folder.
+`packaging/linux/build_deb.sh` runs option A, from any folder. The workflow
+`.github/workflows/linux.yml` uses it on GitHub, where each run keeps its
+package (see "Continuous integration" in `BUILD.md`).
 
 These commands produce a `.deb` file one directory up:
 
@@ -67,6 +69,9 @@ dpkg-deb -c ../phonometrica_1.0.0_amd64.deb
 sudo dpkg -i ../phonometrica_1.0.0_amd64.deb
 # If dependencies are missing:
 sudo apt -f install
+
+# Check the installed application: files, script, main window
+for check in files script window; do packaging/linux/check_installed.sh $check; done
 ```
 
 ## What gets installed

@@ -5,7 +5,7 @@ version = "1.1.0"
 date = "December 2026"
 
 # The systems whose installer is not signed: the download page explains what to do at the first launch.
-unsigned = ["windows"]
+unsigned = []
 
 [[files]]
 system = "windows"

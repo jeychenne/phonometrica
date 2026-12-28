@@ -181,7 +181,7 @@ See `phon/engine/README.md` for the engine's own options (`PHON_SANITIZE`,
 
 ## Continuous integration
 
-Four workflows of GitHub Actions (`.github/workflows/`) run on every push to `main` and on every pull request that
+Three workflows of GitHub Actions (`.github/workflows/`) run on every push to `main` and on every pull request that
 touches the files they concern:
 
 - **Scripting engine** (`engine.yml`): build of the engine's programs (`phon_unit_tests`, `phon_repl`, `phon_bench`),
@@ -191,13 +191,21 @@ touches the files they concern:
   stored results of Stan (`test/statistics/export_r/stan_store`), and a model without a valid entry is a failure. The
   timing guards are not run, and neither is Stan: after a change of an exported program or of its data, run
   `test/statistics/export_r/run_export_r.sh --sample --long` locally and commit the new entries.
-- **macOS** (`macos.yml`): build of the `stats` preset with Apple's compiler on an Apple silicon machine, unit tests and
-  script-level tests. The application, its tests and the statistics suites are not included.
 - **Documentation** (`docs.yml`): Sphinx build with warnings as errors, `tools/check_docs.py`, and
   `tools/generate_api_manual.py --check`.
 
-A fifth one, **Windows installer** (`windows.yml`), only runs when it is started by hand or when a version tag is pushed.
-It is described in the next section.
+Three others, one for each system, only run for a release, when a version tag (`v1.0.0`) is pushed, or when they are
+started by hand:
+
+- **Linux** (`linux.yml`): build of the complete application on Ubuntu 26.04 (speech tools included) and all the `ctest`
+  cases except the timing guards; Debian package, installed and run on a second machine that has no development files.
+- **macOS** (`macos.yml`): complete application for Apple silicon and for Intel, checked with
+  `packaging/macos/deploy_mac.sh`, main window included; build of the `stats` preset on Apple silicon, unit tests and
+  script-level tests. The tests of the application and the statistics suites are not included.
+- **Windows installer** (`windows.yml`): complete application, checked and put in an installer. The tests are not
+  included.
+
+The section "Making a release" below gives the steps.
 
 To start one by hand, on any branch, open the Actions tab of the repository, select the workflow and press
 "Run workflow". A newer push cancels the run in progress on the same branch. The page of a run shows the "Results" line
@@ -210,29 +218,70 @@ The files used to make the installers are in `packaging/`:
 | System | Command | Result |
 |---|---|---|
 | Debian, Ubuntu, Mint | `packaging/linux/build_deb.sh`, from any folder (see `debian/README.md`) | `.deb` file next to the source tree |
-| macOS | `packaging/macos/deploy_mac.sh`, from any folder, after setting `VERSION` and `OUTDIR` at its top. It signs the application with the "Developer ID Application" certificate of the computer and `packaging/macos/entitlements.plist` (needed to record sounds), and has the disk image notarized by Apple. The certificate and the notarization profile are installed once (`packaging/NOTES-windows-macos.md`, section 10) | `package/Phonometrica-<version>.dmg` in the build folder |
-| Windows | `packaging/windows/build_installer.ps1`, from a Visual Studio developer prompt (the options are at its top), or the workflow below | `packaging\windows\setup_phonometrica.exe` |
+| macOS | `packaging/macos/deploy_mac.sh`, from any folder, after setting `VERSION` and `OUTDIR` at its top, or with an application built by GitHub (see below). It signs the application with the "Developer ID Application" certificate of the computer and `packaging/macos/entitlements.plist` (needed to record sounds), and has the disk image notarized by Apple. The certificate and the notarization profile are installed once (`packaging/NOTES-windows-macos.md`, section 10) | `package/Phonometrica-<version>.dmg` in the build folder |
+| Windows | `packaging/windows/build_installer.ps1`, from a Visual Studio developer prompt (the options are at its top). It signs the installer with `-Sign` | `packaging\windows\setup_phonometrica.exe` |
 
 `packaging/NOTES-windows-macos.md` lists the points to check on Windows and macOS before a release.
 
-### Windows installer on GitHub
+### Making a release
 
-The workflow `windows.yml` builds the complete application with Visual C++, checks that the packaged application starts
-and finds its data (`packaging/check_package.phon`), and makes the installer. The versions of Qt, QScintilla, Boost and
-libsndfile are at the top of the job, with the checksums of the last three. These libraries are kept in the cache of the
-repository, and installed again when a version changes.
+GitHub builds and checks the packages of the three systems. The applications of macOS and Windows are then signed on your
+own computers: the certificates and their passwords are not stored on GitHub.
 
-- **Trial build:** open the Actions tab, select "Windows installer" and press "Run workflow". The installer is on the page
-  of the run for 14 days, under "Artifacts".
-- **Release:** push a tag with the version number of `CMakeLists.txt`. The installer is added to a draft release, which
-  remains invisible to users until you publish it on GitHub.
+1. Set the version number in `CMakeLists.txt`, `debian/changelog`, `packaging/windows/windows.rc` and
+   `packaging/linux/org.phonometrica.Phonometrica.metainfo.xml`. The workflows stop if they differ.
+2. In the Actions tab, start "Linux", "macOS" and "Windows installer" by hand on `main`, and fix any failure.
+3. Push the tag:
 
-  ```bash
-  git tag v1.0.0
-  git push origin v1.0.0
-  ```
+   ```bash
+   git tag v1.1.0
+   git push origin v1.1.0
+   ```
 
-The installer is not signed.
+   The three workflows run again. "Linux" adds the `.deb` file to a draft release, which remains invisible to users until
+   you publish it on GitHub.
+4. Download the applications from the page of each run, under "Artifacts" (they are kept for 14 days), then sign them as
+   described below. The `setup_phonometrica.exe` on the page of the run is not signed: it is only meant for tests.
+5. Add the two disk images and `setup_phonometrica.exe` to the draft release, then publish it. A published release is
+   never changed by the workflows.
+
+The scripts below must be run from a source tree that is at the commit of the tag.
+
+**macOS.** The certificate and the notarization profile are installed once (`packaging/NOTES-windows-macos.md`,
+section 10), and Qt must be installed, in the version of the workflow. Run the script on each of the two files, also when
+the browser has unpacked them (`Phonometrica.app`):
+
+```bash
+packaging/macos/deploy_mac.sh ~/Downloads/Phonometrica-1.1.0-unsigned.zip
+packaging/macos/deploy_mac.sh ~/Downloads/Phonometrica-1.1.0-intel-unsigned.zip
+```
+
+The disk image is in the folder `package` of a new folder next to the file, whose name ends in `-signing`. Both can be
+made on a Mac with an Apple processor.
+
+**Windows.** Install Inno Setup 6 and the Windows SDK, make the certificate available (with a certificate in the cloud,
+log in to its program), then run the script in PowerShell:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File packaging\windows\build_installer.ps1 -Sign `
+    -Application $HOME\Downloads\phonometrica-windows-unsigned.zip
+```
+
+It signs the application, the libraries that have no signature, the installer and the uninstaller. If the computer has
+several certificates for signing code, choose one with `-Certificate <thumbprint>`.
+
+### Libraries of the macOS and Windows workflows
+
+The versions of Qt, QScintilla, Boost and libsndfile are at the top of the jobs, with the checksums of the last three; on
+macOS, libsndfile and its codecs come from `packaging/macos/build_audio_libs.sh`, and Boost from Homebrew. These libraries
+are kept in the cache of the repository, and installed again when a version changes.
+
+### Checks of the Debian package
+
+The workflow `linux.yml` makes the package with `packaging/linux/build_deb.sh`, checks it with `lintian`, then installs it
+on a clean machine, without the recommended packages, and runs `packaging/linux/check_installed.sh`: files and plugins of
+Qt, `packaging/check_package.phon`, main window without a screen. The package is only added to the draft release if the
+tests of the application have passed.
 
 ## Build options on macOS
 

@@ -1,0 +1,278 @@
+# Ubuntu 26.04: tests of the complete application, and the Debian package, installed and run on a clean machine.
+# See "Continuous integration" in BUILD.md.
+#
+# Runs for each release (version tag), as macos.yml and windows.yml, or when it is started by hand. The package is on the
+# page of the run. A version tag also adds it to a draft release, to which the signed files of macOS and Windows are added
+# by hand.
+name: Linux
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+# A newer run cancels the one in progress on the same branch or tag.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash # with -e and -o pipefail: a failure on the left of "| tee" fails the step
+
+env:
+  LC_ALL: C.UTF-8
+  # No screen on the machines.
+  QT_QPA_PLATFORM: offscreen
+
+jobs:
+  tests:
+    name: Application and tests
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    env:
+      CMAKE_C_COMPILER_LAUNCHER: ccache
+      CMAKE_CXX_COMPILER_LAUNCHER: ccache
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 500M
+      CCACHE_COMPILERCHECK: content
+    steps:
+      - name: Check out the sources
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The libraries are those of debian/control (Build-Depends).
+      - name: Install ccache and the libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ccache
+          sudo apt-get build-dep -y --no-install-recommends ./
+
+      - name: Restore the compiler cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .ccache
+          key: ccache-linux-tests-ubuntu-26.04-${{ github.sha }}
+          restore-keys: ccache-linux-tests-ubuntu-26.04-
+
+      # With the speech tools, but without the manual, which the other job builds.
+      - name: Configure
+        run: |
+          mkdir -p logs
+          cmake --version
+          c++ --version
+          cmake --preset whisper -DPHON_BUILD_DOCS=OFF 2>&1 | tee logs/configure.log
+
+      # The test programs that a plain build leaves out are built by name, as in stats.yml.
+      - name: Build
+        id: build
+        run: |
+          cmake --build build/whisper -j4 2>&1 | tee logs/build.log
+          cmake --build build/whisper -j4 --target test_version phon_unit_tests phon_repl test_family_numerics \
+            test_sampling test_prior_density test_psis test_component_covariances 2>&1 | tee -a logs/build.log
+          ccache --show-stats
+
+      - name: Show the errors of the build on the page of the run
+        if: ${{ failure() && steps.build.outcome == 'failure' }}
+        run: .github/scripts/annotate-failures.sh lines logs/build.log 'error:|undefined reference|\*\*\* \[|Killed'
+
+      # Saved here, and not at the end of the job, so that a failed test does not lose the cache.
+      - name: Save the compiler cache
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .ccache
+          key: ccache-linux-tests-ubuntu-26.04-${{ github.sha }}
+
+      # The two timing guards are left out, as in stats.yml: their limits are not meant for a shared machine. Two tests at
+      # once: several of them use all the cores, and the limits of the others (120 s for the calibration) must hold.
+      - name: Tests
+        run: |
+          status=0
+          ctest --test-dir build/whisper -j2 --output-on-failure --no-tests=error \
+            -E '^stats_(lm|mixed)_timing$' 2>&1 | tee logs/ctest.log || status=$?
+          echo "- ctest: $(grep 'tests passed' logs/ctest.log || echo 'no result')" >> "$GITHUB_STEP_SUMMARY"
+          [ "$status" -eq 0 ] || .github/scripts/annotate-failures.sh ctest logs/ctest.log
+          exit "$status"
+
+      - name: Keep the logs
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: logs-linux-tests
+          path: logs/
+          retention-days: 14
+          overwrite: true
+
+  package:
+    name: Debian package
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    outputs:
+      file: ${{ steps.package.outputs.file }}
+    env:
+      CMAKE_C_COMPILER_LAUNCHER: ccache
+      CMAKE_CXX_COMPILER_LAUNCHER: ccache
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 500M
+      CCACHE_COMPILERCHECK: content
+    steps:
+      - name: Check out the sources
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The version of the package comes from debian/changelog, that of the application from CMakeLists.txt.
+      - name: Check the version numbers
+        run: |
+          number() { sed -nE "s/^set\(PHON_VERSION_$1[[:space:]]+([0-9]+)\).*/\1/p" CMakeLists.txt; }
+          version="$(number MAJOR).$(number MINOR).$(number MICRO)"
+          status=0
+          wrong() { echo "::error title=Wrong version::$1, but CMakeLists.txt has the version $version"; status=1; }
+          package="$(sed -nE '1s/^[^(]*\(([^)]*)\).*/\1/p' debian/changelog)"
+          [ "${package%%-*}" = "$version" ] || wrong "The first entry of debian/changelog is $package"
+          grep -qF "<release version=\"$version\"" packaging/linux/org.phonometrica.Phonometrica.metainfo.xml \
+            || wrong "The metainfo file of packaging/linux has no <release> for this version"
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            wrong "The tag is $GITHUB_REF_NAME"
+          fi
+          exit "$status"
+
+      - name: Install the packaging tools and the libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ccache dpkg-dev fakeroot lintian appstream desktop-file-utils
+          sudo apt-get build-dep -y --no-install-recommends ./
+
+      - name: Restore the compiler cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .ccache
+          key: ccache-linux-package-ubuntu-26.04-${{ github.sha }}
+          restore-keys: ccache-linux-package-ubuntu-26.04-
+
+      # The package is written next to the source tree. Without debug information, which Debian's options ask for and
+      # which is not in the package: with it, mixed_model.cpp alone needs 5.7 GB, and the machine has 16 GB.
+      - name: Build the package
+        id: package
+        env:
+          DEB_BUILD_OPTIONS: parallel=4 noautodbgsym
+          DEB_CFLAGS_APPEND: -g0
+          DEB_CXXFLAGS_APPEND: -g0
+        run: |
+          mkdir -p logs
+          packaging/linux/build_deb.sh 2>&1 | tee logs/package.log
+          ccache --show-stats
+          mv ../phonometrica_*_amd64.deb .
+          file="$(ls phonometrica_*_amd64.deb)"
+          echo "file=$file" >> "$GITHUB_OUTPUT"
+          echo "- $file: $(du -h "$file" | cut -f1), SHA-256 \`$(sha256sum "$file" | cut -d' ' -f1)\`" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Show the errors of the build on the page of the run
+        if: ${{ failure() && steps.package.outcome == 'failure' }}
+        run: |
+          .github/scripts/annotate-failures.sh lines logs/package.log \
+            'error:|undefined reference|\*\*\* \[|Killed|CMake Error|Unmet build dependencies|^dh_.*(missing|error)'
+
+      - name: Save the compiler cache
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .ccache
+          key: ccache-linux-package-ubuntu-26.04-${{ github.sha }}
+
+      # Kept before it is checked, so that a package that fails can be looked at. A single file, not zipped.
+      - name: Keep the package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ steps.package.outputs.file }}
+          archive: false
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true
+
+      - name: Check the package and its desktop files
+        run: |
+          status=0
+          lintian --fail-on error "${{ steps.package.outputs.file }}" 2>&1 | tee logs/lintian.log || status=$?
+          desktop-file-validate packaging/linux/phonometrica.desktop 2>&1 | tee -a logs/lintian.log || status=$?
+          appstreamcli validate --no-net packaging/linux/org.phonometrica.Phonometrica.metainfo.xml 2>&1 \
+            | tee -a logs/lintian.log || status=$?
+          [ "$status" -eq 0 ] || .github/scripts/annotate-failures.sh lines logs/lintian.log '^E: |error'
+          exit "$status"
+
+      - name: Keep the logs
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: logs-linux-package
+          path: logs/
+          retention-days: 14
+          overwrite: true
+
+  # On a machine without the development files, as on the computer of a user: a missing dependency is seen here. The
+  # packages that are only recommended are left out.
+  check:
+    name: Installed package
+    needs: package
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      # For the script and its sound file.
+      - name: Check out the sources
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Fetch the package
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.package.outputs.file }}
+          path: files
+
+      - name: Install it
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends "./files/${{ needs.package.outputs.file }}"
+
+      - name: Files of the application
+        run: packaging/linux/check_installed.sh files
+
+      - name: Script
+        run: packaging/linux/check_installed.sh script
+
+      - name: Main window
+        if: ${{ !cancelled() }}
+        run: packaging/linux/check_installed.sh window
+
+  # The only job that can write to the repository.
+  release:
+    name: Draft release
+    needs: [tests, package, check]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Check out the sources
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Fetch the package
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.package.outputs.file }}
+          path: files
+
+      - name: Add it to the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          FILE: files/${{ needs.package.outputs.file }}
+        run: .github/scripts/add-to-release.sh "$GITHUB_REF_NAME" "$FILE"
