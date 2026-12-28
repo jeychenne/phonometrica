@@ -1553,41 +1553,19 @@ static std::optional<double> try_full_log_det_H(
 		return ld;
 	}
 
-	// General path: assemble full J × J matrix
-	Eigen::MatrixXd H = Eigen::MatrixXd::Zero(J, J);
-	for (intptr_t g = 0; g < lay.G; g++) {
-		intptr_t qg = lay.q[g];
-		for (intptr_t j = 0; j < lay.J[g]; j++) {
-			intptr_t base = lay.offset[g] + j * qg;
-			for (intptr_t t1 = 0; t1 < qg; t1++) {
-				for (intptr_t t2 = 0; t2 < qg; t2++) {
-					H(base + t1, base + t2) = D_inv[g](t1, t2);
-				}
-			}
-		}
-	}
-	for (intptr_t i = 0; i < n; i++) {
-		for (intptr_t g1 = 0; g1 < lay.G; g1++) {
-			intptr_t qg1 = lay.q[g1];
-			intptr_t base1 = lay.offset[g1] + (*lay.group_indices[g1])[i] * qg1;
-			for (intptr_t t1 = 0; t1 < qg1; t1++) {
-				double wz1 = w[i] * lay.Z(g1, i, t1);
-				for (intptr_t g2 = 0; g2 < lay.G; g2++) {
-					intptr_t qg2 = lay.q[g2];
-					intptr_t base2 = lay.offset[g2] + (*lay.group_indices[g2])[i] * qg2;
-					for (intptr_t t2 = 0; t2 < qg2; t2++) {
-						H(base1 + t1, base2 + t2) += wz1 * lay.Z(g2, i, t2);
-					}
-				}
-			}
-		}
-	}
-
-	Eigen::LDLT<Eigen::MatrixXd> ldlt(H);
-	if (ldlt.info() != Eigen::Success) return std::nullopt;
-	Eigen::VectorXd D = ldlt.vectorD();
-	double max_d = D.array().abs().maxCoeff();
-	double tol = 1e-12 * max_d;   // relative: H is in the units of the response for the Student t
+	// Several grouping factors: sparse LDLᵀ, as full_log_det_H and
+	// full_log_det_H_hybrid. Without pivoting, H is positive definite exactly
+	// when every pivot is positive. (H used to be built and factorised here
+	// as a dense J × J matrix, at every evaluation of the objective of a
+	// Student-t model: with 1,500 speakers crossed with 100 words, the fit
+	// took 268 s and 346 MB, against 7 s and 36 MB.)
+	if (J == 0) return 0.0;
+	Eigen::SparseMatrix<double> H = build_full_H_sparse(w, D_inv, lay, n);
+	KeptLdlt &kept = huu_log_det_solver();
+	const std::shared_ptr<KeptLdlt::Solver> kept_ldlt = kept.factorized(H);
+	if (kept_ldlt->info() != Eigen::Success) return std::nullopt;
+	const Eigen::VectorXd D = kept_ldlt->vectorD();
+	const double tol = 1e-12 * D.cwiseAbs().maxCoeff();   // relative: H is in the units of the response for the Student t
 	for (intptr_t k = 0; k < D.size(); k++) {
 		if (!(D[k] > tol) || !std::isfinite(D[k])) return std::nullopt;
 	}
@@ -1619,9 +1597,9 @@ static double full_log_det_H_hybrid(
 	}
 	else
 	{
-		// Crossed factors: sparse LDLᵀ as in full_log_det_H (the dense
-		// J × J path of try_full_log_det_H is O(J³)). Without pivoting,
-		// H is PD exactly when every pivot is positive.
+		// Crossed factors: sparse LDLᵀ as in full_log_det_H, and as
+		// try_full_log_det_H, here with the ticket of the factorisation.
+		// Without pivoting, H is PD exactly when every pivot is positive.
 		Eigen::SparseMatrix<double> H = build_full_H_sparse(w_obs, D_inv, lay, n);
 		KeptLdlt &kept = huu_log_det_solver();
 		const std::shared_ptr<KeptLdlt::Solver> kept_ldlt = kept.factorized(H);
@@ -15929,6 +15907,92 @@ static ModeFit mixed_model_mode(const Array<double> &y, const Array<double> &X,
 			{
 				vcov = lh.llt_S.solve(Eigen::MatrixXd::Identity(p, p));
 				schur_vcov = true;
+			}
+		}
+		// Frequentist fits: the same Schur form, Var(β̂ | θ̂) = S⁻¹ with
+		// S = X'WX − K'M⁻¹K, K = Z'WX and M = Z'WZ + D⁻¹ (one q × q block per
+		// level for one grouping factor, a sparse LDLᵀ for several: see
+		// LatentHessian). It is the top-left block of the inverse of the
+		// Henderson matrix below, which has the size of the random effects:
+		// built, factorised and inverted as a dense matrix, that one took
+		// 245 s and 2.4 GB for 12,000 speakers (a logistic model with a random
+		// intercept, three rows per speaker), growing as the cube and the
+		// square of their number, where the whole fit now takes 5 s and 80 MB.
+		// The two forms agree to rounding (4e-12 of a standard error at most
+		// on the fits of the test suite, 2e-7 on a separated one). The matrix is
+		// positive definite exactly when M and S are; when they are not, the
+		// dense form below is used as before (Student's t: with the expected
+		// information first, as there).
+		else if (!priors && G > 0 && lay.J_total > 0)
+		{
+			const Eigen::MatrixXd no_prior = Eigen::MatrixXd::Zero(p, p);
+			LatentHessian lh;
+			bool ok = beta_schur_log_det(w_se, Xm, D_inv_final, lay, n, p, no_prior, &lh).has_value();
+			if (!ok && student_observed_info)
+			{
+				// The observed information is indefinite: the expected one,
+				// (ν+1) / ((ν+3)σ²) for every observation (see below).
+				const double sig = fam_used.sigma, nu_f = fam_used.nu;
+				const Eigen::VectorXd w_expected = Eigen::VectorXd::Constant(n, (nu_f + 1.0) / ((nu_f + 3.0) * sig * sig));
+				ok = beta_schur_log_det(w_expected, Xm, D_inv_final, lay, n, p, no_prior, &lh).has_value();
+			}
+			if (ok)
+			{
+				vcov = lh.llt_S.solve(Eigen::MatrixXd::Identity(p, p));
+				schur_vcov = true;
+
+				// Beta: φ profiled out (see below for the terms). φ joins the
+				// fixed effects as one more column, with K_βφ and K_φφ in its
+				// row of X'WX and K_uφ as its column of K, and Var(β̂) is the
+				// top-left p × p block of the inverse of the Schur complement
+				// of size p + 1. Kept only if that matrix is positive definite.
+				if (fam_used.name == "beta")
+				{
+					const double phi_b = fam_used.phi;
+					const double tri_phi = boost::math::trigamma(phi_b);
+					const intptr_t J = lay.J_total;
+					Eigen::VectorXd k_beta = Eigen::VectorXd::Zero(p), k_u = Eigen::VectorXd::Zero(J);
+					double K_ff = 0.0;
+					for (intptr_t i = 0; i < n; i++)
+					{
+						const double mi = std::clamp(final_inner.mu[i], 1e-10, 1.0 - 1e-10);
+						const double a = mi * phi_b, b = (1.0 - mi) * phi_b;
+						const double tri_a = boost::math::trigamma(a), tri_b = boost::math::trigamma(b);
+						const double c_i = mi * (1.0 - mi) * phi_b * (mi * tri_a - (1.0 - mi) * tri_b);
+						K_ff += mi * mi * tri_a + (1.0 - mi) * (1.0 - mi) * tri_b - tri_phi;
+						for (intptr_t j = 0; j < p; j++) k_beta[j] += Xm(i, j) * c_i;
+						for (intptr_t g = 0; g < G; g++)
+						{
+							const intptr_t qg = lay.q[g];
+							const intptr_t base = lay.offset[g] + groups[g].indices[i] * qg;
+							for (intptr_t t = 0; t < qg; t++) k_u[base + t] += lay.Z(g, i, t) * c_i;
+						}
+					}
+					// M⁻¹ K_uφ.
+					Eigen::VectorXd Mi_k_u(J);
+					if (G == 1)
+					{
+						const intptr_t q0 = lay.q[0];
+						for (intptr_t j = 0; j < lay.J[0]; j++)
+							Mi_k_u.segment(j * q0, q0) = lh.blocks[(size_t) j].solve(k_u.segment(j * q0, q0));
+					}
+					else Mi_k_u = lh.sparse->solve(k_u);
+					Eigen::MatrixXd S_ext(p + 1, p + 1);
+					S_ext.topLeftCorner(p, p) = lh.llt_S.reconstructedMatrix();
+					S_ext.col(p).head(p) = k_beta - lh.MiK.transpose() * k_u;
+					S_ext.row(p).head(p) = S_ext.col(p).head(p).transpose();
+					S_ext(p, p) = K_ff - k_u.dot(Mi_k_u);
+					Eigen::LDLT<Eigen::MatrixXd> ldlt_ext(S_ext);
+					if (ldlt_ext.info() == Eigen::Success && ldlt_ext.isPositive())
+					{
+						const Eigen::MatrixXd Se_inv = ldlt_ext.solve(Eigen::MatrixXd::Identity(p + 1, p + 1));
+						Eigen::MatrixXd vcov_ext = Se_inv.topLeftCorner(p, p);
+						bool ext_ok = vcov_ext.allFinite();
+						for (intptr_t j = 0; ext_ok && j < p; j++)
+							if (vcov_ext(j, j) <= 0) ext_ok = false;
+						if (ext_ok) vcov = std::move(vcov_ext);
+					}
+				}
 			}
 		}
 		if (!schur_vcov)
