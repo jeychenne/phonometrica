@@ -52,8 +52,21 @@ void register_string_lib()
 	register_function("right", [](const String &s, int64_t n) { return s.right(n); });
 	register_function("char", [](const String &s, int64_t i) { return String(s.at(i)); });
 	register_function("slice", [](const String &s, int64_t from) { return String(s.mid(from)); });
+	// slice(s, from, to): the characters from the position `from` to the position `to`, both included. Each position
+	// counts from the end if it is negative, as in s[from:to]; the part of the range that is outside the text is left
+	// out, and a range that ends before it starts is empty. (The number of characters was calculated before the
+	// positions were resolved, and a negative number of them meant "to the end": slice("abcd", 2, -2) gave "bcd", and
+	// slice("abcd", 3, 1) gave "cd".)
 	register_function("slice", [](const String &s, int64_t from, int64_t to) {
-		return String(s.mid(from, to - from + 1));
+		const intptr_t n = s.length();
+		int64_t first = from_end(from, n), last = from_end(to, n);
+		if (first < 1)
+			first = 1;
+		if (last > n)
+			last = n;
+		if (last < first)
+			return String();
+		return String(s.mid(static_cast<intptr_t>(first), static_cast<intptr_t>(last - first + 1)));
 	});
 
 	// split(s, sep) -> List of the pieces between occurrences of `sep`. A leading,

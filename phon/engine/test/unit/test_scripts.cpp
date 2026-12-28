@@ -34,7 +34,7 @@ const char *SCRIPTS[] = {
     "test_thread_names",
     "test_json",                "test_cow_binding",
     "test_nested_write",        "test_inplace_store",
-    "test_control_flow",        "test_evaluation",
+    "test_control_flow",        "test_evaluation",         "test_text",
 };
 
 std::string read_file(const std::string &path, bool &ok)

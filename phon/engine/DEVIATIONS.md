@@ -3258,3 +3258,12 @@ The entries below are the decisions that the fixes took. Tests: `test/scripts/te
     `nan` and infinite, and the first end was `nan` too (`first + 0 * inf`; only the last one was set). Both ends are now
     stored as they are given. For such a span, the values between them are `std::lerp(first, last, i / (n - 1))`, which
     does not form the difference; every other span is calculated as before, value for value.
+11. **`slice(text, from, to)` resolves its positions first (finding 12).** The binding called `mid(from, to - from + 1)`:
+    the number of characters was calculated from the positions as they were given, and a negative number means "to the
+    end" for `mid`. `slice("abcd", 2, -2)` gave "bcd" instead of "bc", and a range that ends before it starts
+    (`slice("abcd", 3, 1)`) gave the rest of the text. Each position is now counted from the end if it is negative, as
+    in `text[from:to]`, the part of the range that is outside the text is left out, and a range that ends before it
+    starts is empty. For two positions inside the text, in this order, the result is that of the brackets. The
+    function stays more tolerant than the brackets, which refuse a position outside the text: scripts rely on
+    `slice(s, i, len(s) + 1)` and the like. Two results change besides the ones above: a first position of 0 or
+    before the start no longer adds to the number of characters (`slice("abcd", 0, 2)` was "abc", is "ab").
