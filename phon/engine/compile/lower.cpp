@@ -787,6 +787,7 @@ private:
 	void compile_if(IfStatement *s);
 	void compile_while(WhileStatement *s);
 	int declare_condition_local(Declaration *d);
+	void publish_condition_local(Declaration *d, int reg);
 	void compile_repeat(RepeatStatement *s);
 	void compile_for_numeric(ForNumeric *s);
 	void compile_for_each(ForEach *s);
@@ -2132,11 +2133,21 @@ void Lowerer::compile_declaration(Declaration *d)
 	// top level (pass 1); inside a function the name would silently become a local.
 	if (d->modifier == DeclModifier::Global)
 		error(d, "[Compile error] 'global' is only allowed at the top level of a module");
-	int L = declare_local(d->name, d->is_const, d);
+	// The variable exists once its first value is calculated: in `var x = x + 1`, the second `x` is the variable that
+	// the new one hides (a parameter, a variable of an outer block or of the script), or an undeclared name. The name
+	// was declared first, so the value was read from the register of the new variable, which holds whatever was left
+	// there. A function is the exception: its body runs later, and calls the function through the variable.
+	check_not_predefined(d->name, d);
+	const int L = reg_alloc(d);
+	const bool in_scope = d->init && d->init->is<FunctionDefinition>();
+	if (in_scope)
+		push_local({d->name, L, d->is_const, false});
 	if (d->init)
 		expr_to(d->init.get(), L);
 	else
 		emit_ABC(Opcode::LOADNULL, L, 0, 0, ln(d));
+	if (!in_scope)
+		push_local({d->name, L, d->is_const, false});
 	fs->locals.back().start = static_cast<int>(P().code.size()); // until then, the register has an older value
 }
 
@@ -2634,7 +2645,32 @@ void Lowerer::emit_option_prologue(AstList &params)
 		fs->proto.option_names.push_back(param->name);
 		NameRef nr = resolve(param->name); // the option's own register (a Local)
 		intptr_t j = emit_jump(Opcode::JMPSET, nr.index, ln(param));
-		expr_to(param->default_value.get(), nr.index);
+		{
+			// The default value can use the parameters and the options before this one (`hi = lo`), which have their
+			// value by now. This option and the next ones may not have one yet: their register holds the mark of an
+			// option that was not given, which a default such as `x = x` copied into the variable of the script. Their
+			// names are out of scope here, so that `x` is the variable around the function, or an undeclared name.
+			struct Unnamed
+			{
+				Unnamed(Vector<Local> &locals, intptr_t first) : locals(locals), from(first < 0 ? locals.size() : first)
+				{
+					for (intptr_t i = from; i < locals.size(); ++i)
+					{
+						names.push_back(locals[i].name);
+						locals[i].name = NO_SYMBOL;
+					}
+				}
+				~Unnamed()
+				{
+					for (intptr_t i = 0; i < names.size() && from + i < locals.size(); ++i)
+						locals[from + i].name = names[i];
+				}
+				Vector<Local> &locals;
+				intptr_t from;
+				Vector<Symbol> names;
+			} unnamed(fs->locals, find_local(*fs, param->name));
+			expr_to(param->default_value.get(), nr.index);
+		}
 		patch_jump(j);
 		// A typed option is checked like a typed field, whether the caller gave it or the
 		// default supplied it: a value of the declared type (or of a subtype), or null.
@@ -2898,9 +2934,19 @@ void Lowerer::compile_assignment(Assignment *a)
 // an ordinary `var` would take a module slot instead: the name is scoped to the branch
 // it guards and must not outlive it. Emits no code — the caller decides where the
 // initializer runs, which is what lets `while` re-evaluate it every iteration.
+// The name is not declared here: the caller lowers the initializer first, in the scope around the condition, and then
+// calls publish_condition_local. In `if var x = x then`, the second `x` is the outer variable; declared first, the
+// name made the initializer read its own register (what was left there for `if`, the value of the pass before for
+// `while`).
 int Lowerer::declare_condition_local(Declaration *d)
 {
-	return declare_local(d->name, /*is_const*/ false, d);
+	check_not_predefined(d->name, d);
+	return reg_alloc(d);
+}
+
+void Lowerer::publish_condition_local(Declaration *d, int reg)
+{
+	push_local({d->name, reg, /*is_const*/ false, false});
 }
 
 void Lowerer::compile_if(IfStatement *s)
@@ -2921,7 +2967,7 @@ void Lowerer::compile_if(IfStatement *s)
 			enter_block();
 			int L = declare_condition_local(decl);
 			expr_to(decl->init.get(), L);
-			fs->locals.back().start = static_cast<int>(P().code.size());
+			publish_condition_local(decl, L);
 			jf = emit_jump(Opcode::JMPF, L, ln(s));
 			// Deliberately no reg_free_to here: L holds the binding the body reads.
 			// exit_block below reclaims it, after the body has been compiled.
@@ -2967,8 +3013,9 @@ void Lowerer::compile_while(WhileStatement *s)
 	intptr_t exit;
 	if (decl)
 	{
+		// At the head of the loop, so that each pass calculates the value again; the name exists from here on.
 		expr_to(decl->init.get(), cond_reg);
-		fs->locals.back().start = static_cast<int>(P().code.size());
+		publish_condition_local(decl, cond_reg);
 		exit = emit_jump(Opcode::JMPF, cond_reg, ln(s));
 	}
 	else

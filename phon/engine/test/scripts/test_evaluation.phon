@@ -1,4 +1,5 @@
-# Order of evaluation of the operands (audit of the scripting engine, December 2026). Each group failed before its fix: see dev/AUDIT-scripting-engine.md.
+# Order of evaluation of the operands, and scope of the names in the first value of a variable (audit of the scripting
+# engine, December 2026). Each group failed before its fix: see dev/AUDIT-scripting-engine.md.
 
 # --- Finding 9: an operand keeps the value that it had when it was evaluated -----------------------------------------
 
@@ -230,5 +231,99 @@ function logical_default(label)
     return [label, other]
 end
 assert(logical_default(null) == ["none", "none"] and logical_default("a") == ["a", "a"], "the usual default values")
+
+# --- Finding 10 and N01: the first value of a variable does not see the variable -----------------------------------
+
+# The name was declared first, so its first value was read from its own register, which held whatever was left there.
+function condition_shadow(x)
+    if var x = x then
+        return x
+    end
+    return 0
+end
+assert(condition_shadow(7) == 7 and condition_shadow(null) == 0, "if var x = x reads the outer variable")
+
+function condition_chain(x, y)
+    if var x = y then
+        return "first {x}"
+    elsif var y = x then
+        return "second {y}"
+    end
+    return "none"
+end
+assert(condition_chain("a", "b") == "first b" and condition_chain(5, null) == "second 5" and condition_chain(null, null) == "none", "each condition reads the outer variables")
+
+function while_shadow(items)
+    var total = 0
+    var n = 0
+    while var items = (if n < len(items) then items[n + 1] else null end) do
+        total += items
+        n += 1
+    end
+    return total
+end
+assert(while_shadow([1, 2, 3]) == 6, "while var reads the outer variable at each pass")
+
+function block_shadow(x)
+    if true then
+        var x = x + 1
+        return x
+    end
+    return x
+end
+assert(block_shadow(7) == 8, "var x = x + 1 in a block reads the outer variable")
+
+var label = "module"
+function script_shadow()
+    var label = label & "!"
+    return label
+end
+assert(script_shadow() == "module!" and label == "module", "the first value of a local variable reads the variable of the script")
+
+function captured_shadow()
+    var x = 10
+    var f = function()
+        var x = x * 2
+        return x
+    end
+    return [f(), x]
+end
+assert(captured_shadow() == [20, 10], "the first value of a local variable reads the variable of the function around")
+
+function const_shadow(x)
+    if true then
+        const x = x + 1
+        return x
+    end
+    return x
+end
+assert(const_shadow(1) == 2, "the first value of a constant reads the outer variable")
+
+# A function is the exception: its body runs later, and calls the function through its variable.
+function recursive_value()
+    var fact = function(n)
+        if n <= 1 then
+            return 1
+        end
+        return n * fact(n - 1)
+    end
+    var double = x -> if x > 100 then x else double(x * 2) end
+    return [fact(5), double(3)]
+end
+assert(recursive_value() == [120, 192], "a function stored in a variable can call itself")
+
+# --- N04: the default value of an option does not see the option --------------------------------------------------
+
+# `gain = gain` copied the mark of an option that was not given.
+var gain = 5
+function with_default(gain = gain)
+    return gain
+end
+assert(with_default() == 5 and with_default(gain = 3) == 3, "the default value of an option reads the variable of the script")
+
+function earlier_options(low, high = low, width = high - low + 1)
+    return [low, high, width]
+end
+assert(earlier_options(2) == [2, 2, 1] and earlier_options(2, high = 5) == [2, 5, 4] and earlier_options(2, width = 0) == [2, 2, 0], "a default value uses the parameters and the options before it")
 
 print("evaluation tests passed")

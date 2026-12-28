@@ -232,3 +232,26 @@ TEST_CASE("arrays: a size that cannot be allocated is an error of the script")
 	CHECK(run_text(code) == "[Runtime error] not enough memory for an Array of 100000000000000 values");
 #endif
 }
+
+// --- finding 10, N01, N04: a name is not in scope in its own first value --------------------------------------------
+
+TEST_CASE("lowering: the first value of a variable does not see the variable")
+{
+	// The name was declared before its first value was lowered: without an outer variable of this name, the value was
+	// read from the register of the new variable (whatever was left there) instead of being an undeclared name.
+	const char *undeclared = "undeclared name";
+	CHECK(refused("function f()\n\tvar c = c\n\treturn c\nend\n", "undeclared name 'c'"));
+	CHECK(refused("function f()\n\tif var m = m then\n\t\treturn m\n\tend\nend\n", "undeclared name 'm'"));
+	CHECK(refused("function f()\n\twhile var m = m do\n\t\treturn m\n\tend\nend\n", "undeclared name 'm'"));
+	CHECK(refused("function f()\n\tvar g = [function() return 1 end, g]\nend\n", undeclared));
+	CHECK(error_line("function f()\n\tvar a = 1\n\tvar c = c\nend\n") == 3);
+	// A function is in scope in its own body, and a variable of the script in its own first value (it exists from
+	// the start of the script).
+	CHECK(compile_error("function f()\n\tvar g = function(n)\n\t\treturn g(n)\n\tend\nend\n").empty());
+	CHECK(compile_error("var y = y\n").empty());
+	// The default value of an option sees the parameters and the options before it, not the option itself or the next
+	// ones, which may not have a value yet (their register held the mark of an option that was not given).
+	CHECK(compile_error("function f(a, b = a)\n\treturn b\nend\n").empty());
+	CHECK(refused("function f(a = b, b = 2)\n\treturn a\nend\n", "undeclared name 'b'"));
+	CHECK(refused("function f(a = a)\n\treturn a\nend\n", "undeclared name 'a'"));
+}

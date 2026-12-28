@@ -597,9 +597,10 @@ private:
 	{
 		if (auto *d = cond->as<Declaration>())
 		{
+			// The value is calculated in the scope around the condition, then the variable exists (as in the lowering).
+			walk(d->init.get());
 			int n = declare_local(d->name, NameSort::Variable, name_token(d->line, d->column, d->name));
 			m_values[size_t(n)].values.push_back(d->init.get());
-			walk(d->init.get());
 		}
 		else
 			walk(cond);
@@ -906,8 +907,19 @@ private:
 			}
 			else
 			{
+				// As in the lowering: the variable exists once its first value is calculated, so that a use of its name
+				// in this value (`var x = x + 1`, `if var m = next(m) then`) is the variable that it hides. A function is
+				// the exception: its body calls the function through the variable.
+				const bool in_scope = d->init && d->init->is<FunctionDefinition>();
+				if (!in_scope)
+					walk(d->init.get());
 				n = declare_local(d->name, d->is_const ? NameSort::Constant : NameSort::Variable, token);
 				m_out.names[size_t(n)].plain = true;
+				if (d->init)
+					m_values[size_t(n)].values.push_back(d->init.get());
+				if (in_scope)
+					walk(d->init.get());
+				break;
 			}
 			if (d->init)
 				m_values[size_t(n)].values.push_back(d->init.get());

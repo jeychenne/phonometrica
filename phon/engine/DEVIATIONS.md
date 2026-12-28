@@ -3236,3 +3236,20 @@ The entries below are the decisions that the fixes took. Tests: `test/scripts/te
    The same aliasing, the other way round: `x = y and x` stored `y` in the register of `x` before the second operand
    read it, so `x` became `y`. When the register of the result is that of a variable that the second operand may read,
    `compile_logical` builds the result in a register of its own.
+9. **A variable exists once its first value is calculated (finding 10, N01, N04).** The lowering declared the name of a
+   local variable, of a condition variable (`if var`, `while var`) and of an option before it lowered the first value,
+   so a use of the same name in that value was the new variable, read from a register that had not been written: what
+   an earlier statement had left there for `var x = x + 1` and `if var x = x`, the value of the pass before for
+   `while var`, and the mark of an option that was not given for `function f(gain = gain)`, which then reached the
+   script as a value. The first value is now lowered in the scope around the declaration, as the bounds of `for x = 1
+   to x` and the collection of `for x in x` already were, and the name is declared after it: the same name is the
+   variable that the new one hides (a parameter, a variable of an outer block, of the function around or of the
+   script), or an undeclared name. For an option, the names of this option and of the next ones are out of scope in its
+   default value; those of the parameters and of the options before it are not (`high = low`).
+   Two exceptions. A value that is a function is lowered with the name in scope, since its body runs later and calls
+   the function through the variable (`var fact = function(n) ... fact(n - 1) ... end`). A variable of the script
+   exists from the start of the script, so `var y = y` at the top level reads `null`, as before.
+   This is a rule of the language that was not written down: the script editor followed the old order
+   (`name_resolver.cpp`, and the test that expected the inner `x` of `var x = x` to be the new variable), and now
+   follows this one. The other possible rule, in which the name is in scope in its own first value, would make a use of
+   it an error, since it has no value yet; it is left to the author to confirm.
