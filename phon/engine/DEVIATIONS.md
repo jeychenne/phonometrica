@@ -3306,3 +3306,14 @@ The entries below are the decisions that the fixes took. Tests: `test/scripts/te
     200 000 brackets overflowed the stack of the process. Both stop at 1000 levels, with an error.
     Left as they are: a byte order mark at the start of the text is an error (`read_file` removes it), and an object
     with the same name twice keeps the last value.
+14. **The positions of a slice are calculated, not counted (finding 18).** To make a view of an Array, or to check an
+    assignment to a slice, the interpreter went through every selected position only to count them and to find the
+    first one: `a[:]` of an Array of ten million values took 2 ms without copying a value. `slice_range` gives both
+    from the first and the last position: the positions go one way by equal steps, so they are all inside the
+    collection if these two are, and the last one is the first plus as many steps as fit before the stop. The errors
+    are the same: a position outside the collection is refused if it is reached, and a stop that the step passes over is
+    not. Used for the view of an Array (`GETSLICE`, `GETVIEW`), and for the check that comes before the writes of
+    `SETSLICE` and `SETVIEW`; reading a slice of a List or of a text still goes through its items, which it copies.
+    `test_slices.phon` compares the slices of Arrays and Lists, read and written, with the rule written as a loop, for
+    the lengths 0 to 10 and every start, stop and step around them (208 208 cases), and passes on the engine before
+    the change as well.

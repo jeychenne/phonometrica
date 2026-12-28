@@ -1226,6 +1226,24 @@ Value run_loop(Isolate &iso)
 			}
 	};
 
+	// How many positions a slice selects among `n`, and the first of them (0-based; 0 if there is none), without going
+	// through them. The positions go one way, by equal steps: they are all inside [1, n] if the first and the last are,
+	// and the last one is the first plus as many steps as fit before the stop. The stop itself may be outside: it is
+	// only refused if it is reached. Raises the error of for_each_slice_pos in the same cases (checked for the lengths
+	// 0 to 10 and every start, stop and step around them by test_slices.phon).
+	struct SliceRange { int64_t count, first; };
+	auto slice_range = [&](const SliceSpec &s, int64_t n) -> SliceRange {
+		const bool up = s.step > 0;
+		if (up ? s.start > s.stop : s.start < s.stop)
+			return {0, 0}; // the step goes away from the stop: no position, and no error
+		// Starts and stops are Integers moved by at most n, and steps are Integers: no overflow in 64 bits.
+		const int64_t steps = up ? (s.stop - s.start) / s.step : (s.start - s.stop) / -s.step;
+		const int64_t last = s.start + steps * s.step;
+		if (s.start < 1 || s.start > n || last < 1 || last > n)
+			iso.raise(String("[Index error] List slice index out of range"), cur_line());
+		return {steps + 1, s.start - 1};
+	};
+
 	// The part of an Array that several indices select, as the shape of a view of its buffer. Each axis has a 3-register
 	// block in `parts`: a slice (start, stop, step), or an index in the first register if the axis is marked in
 	// `scalar_mask`, in which case it drops from the shape. Used by GETVIEW/SETVIEW.
@@ -1258,14 +1276,10 @@ Value run_loop(Isolate &iso)
 			else
 			{
 				SliceSpec s = slice_spec(parts[0], parts[1], parts[2], arr->dim[k]);
-				int64_t count = 0, first = 0;
-				for_each_slice_pos(s, arr->dim[k], [&](int64_t z) {
-					if (count++ == 0)
-						first = z;
-				});
-				v.offset += first * arr->stride[k];
-				v.dim[v.rank] = count;
-				v.stride[v.rank] = slice_stride(arr->stride[k], s.step, count);
+				const SliceRange r = slice_range(s, arr->dim[k]);
+				v.offset += r.first * arr->stride[k];
+				v.dim[v.rank] = r.count;
+				v.stride[v.rank] = slice_stride(arr->stride[k], s.step, r.count);
 				++v.rank;
 			}
 		}
@@ -1412,8 +1426,7 @@ Value run_loop(Isolate &iso)
 				                 "or slice per dimension, as in m[:, 1]"),
 				          cur_line());
 			SliceSpec s = slice_spec(parts[0], parts[1], parts[2], arr0->dim[0]);
-			int64_t count = 0;
-			for_each_slice_pos(s, arr0->dim[0], [&](int64_t) { ++count; });
+			const int64_t count = slice_range(s, arr0->dim[0]).count;
 			bool rhs_array = is_array(val);
 			const ArrayCell *rc = rhs_array ? reinterpret_cast<const ArrayCell *>(val.as_cell())
 			                                : nullptr;
@@ -1447,9 +1460,8 @@ Value run_loop(Isolate &iso)
 			iso.raise(String("[Type error] value does not support sliced assignment"), cur_line());
 		int64_t n = reinterpret_cast<ListCell *>(obj.as_cell())->size;
 		SliceSpec s = slice_spec(parts[0], parts[1], parts[2], n);
-		// Pass 1: validate every position and count the selected slots.
-		int64_t count = 0;
-		for_each_slice_pos(s, n, [&](int64_t) { ++count; });
+		// Validate the positions and count the selected slots, before anything is written.
+		const int64_t count = slice_range(s, n).count;
 		// The right-hand side is either a same-length List (element-wise replace) or a
 		// scalar broadcast to every selected position (owner decision, DEVIATIONS M6).
 		bool rhs_list = is_list(val);
@@ -3314,15 +3326,10 @@ Value run_loop(Isolate &iso)
 				if (arr->rank != 1)
 					iso.raise(String("[Index error] a single slice requires a 1-D Array"), cur_line());
 				SliceSpec s = slice_spec(base[c], base[c + 1], base[c + 2], arr->dim[0]);
-				int64_t count = 0, first = 0;
-				bool got = false;
-				for_each_slice_pos(s, arr->dim[0], [&](int64_t z) {
-					if (!got) { first = z; got = true; }
-					++count;
-				});
-				intptr_t new_off = arr->offset + first * arr->stride[0];
-				intptr_t new_dim = count;
-				intptr_t new_stride = slice_stride(arr->stride[0], s.step, count);
+				const SliceRange r = slice_range(s, arr->dim[0]);
+				intptr_t new_off = arr->offset + r.first * arr->stride[0];
+				intptr_t new_dim = r.count;
+				intptr_t new_stride = slice_stride(arr->stride[0], s.step, r.count);
 				NumArray view = NumArray::make_view(arr->buf, new_off, 1, &new_dim, &new_stride);
 				reg_copy(base, a, view.to_value());
 			}
