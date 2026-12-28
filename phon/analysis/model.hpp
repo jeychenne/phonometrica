@@ -733,6 +733,24 @@ struct Model
 	// families, whose log-determinant has a single weight form.
 	String laplace_method;
 
+	// The number of nodes of the adaptive Gauss–Hermite quadrature of the
+	// likelihood of a frequentist non-Gaussian mixed model (the "quadrature"
+	// option; LikelihoodQuadrature in mixed_model.cpp), or 0: the Laplace
+	// approximation.
+	intptr_t quadrature = 0;
+	// With quadrature: the log-likelihood reported less the log-likelihood at
+	// the same estimates by a finer rule (101 nodes, or twice the nodes plus
+	// one). The fit warns when it exceeds 0.01 in absolute value. NaN
+	// otherwise, or when the finer rule could not be evaluated.
+	double quadrature_error = std::numeric_limits<double>::quiet_NaN();
+	// With quadrature: the distance from the estimates to those of the finer
+	// rule, in standard errors (the largest change of a parameter, or of a
+	// combination of parameters, in units of its standard error; one step of
+	// Newton's method on the finer rule). The fit warns when it exceeds 0.1.
+	// NaN otherwise, or when the covariance matrix does not come from the
+	// Hessian of the log-likelihood.
+	double quadrature_shift = std::numeric_limits<double>::quiet_NaN();
+
 	// ---- Prior-scale diagnostic (Bayesian only) ----
 	// Set to a human-readable message when the fit appears to have been
 	// distorted by a prior whose scale does not match the response scale.
@@ -1089,6 +1107,7 @@ struct Model
 			return "Frequentist (penalized likelihood, smoothing parameters by UBRE)";
 		}
 		if (method == Method::REML) return "Frequentist (restricted maximum likelihood)";
+		if (quadrature > 1) return "Frequentist (maximum likelihood, adaptive quadrature)";
 		return "Frequentist (maximum likelihood)";
 	}
 

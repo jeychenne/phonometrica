@@ -745,6 +745,7 @@ const char *lrt_status_text(LrtStatus status)
 	case LrtStatus::WorseScore:        return "the larger model has the worse ML score";
 	case LrtStatus::DifferentRho:      return "different AR(1) coefficients";
 	case LrtStatus::DifferentSeries:   return "different AR(1) series";
+	case LrtStatus::DifferentQuadrature: return "different approximations of the likelihood";
 	case LrtStatus::Tested:            break;
 	}
 	return "";
@@ -975,6 +976,16 @@ AnovaResult anova_compare(const std::vector<const Model *> &models,
 
 	// The pairs each message is about.
 	PairList families, family_kinds, offsets, not_nested, maybe_not_nested, same_size, same_model, worse, smooths, two_scales;
+	// Two non-Gaussian mixed models, one fitted with the "quadrature" option and
+	// the other with the Laplace approximation: the two log-likelihoods are
+	// approximations of the same integral with different errors (the Laplace
+	// one is 4.5 too high on the audit's 40 speakers with two binary rows), so
+	// that their difference is not a likelihood ratio.
+	PairList approximations;
+	auto different_approximation = [](const Model &a, const Model &b) {
+		auto mixed = [](const Model &m) { return m.has_random_effects() && !m.is_gaussian() && !m.is_bayesian(); };
+		return mixed(a) && mixed(b) && (a.quadrature > 1) != (b.quadrature > 1);
+	};
 	PairList score_equal_df, score_worse, score_rho, score_series, score_unknown;
 	bool score_tested = false;
 	bool smooths_with_aic = false;   // a pair with smooths whose AIC can be compared
@@ -1131,6 +1142,13 @@ AnovaResult anova_compare(const std::vector<const Model *> &models,
 					offsets.add(la, lb);
 					return LrtStatus::DifferentOffsets;
 				}
+				if (different_approximation(*ma, *mb))
+				{
+					// Nor are their criteria ranked: no verdict in the report.
+					pair.same_scale = false;
+					approximations.add(la, lb);
+					return LrtStatus::DifferentQuadrature;
+				}
 
 				bool exact = false;
 				const bool fixed_ok = fixed_part_nested(oa, ob, fa, fb, exact);
@@ -1197,6 +1215,9 @@ AnovaResult anova_compare(const std::vector<const Model *> &models,
 	                   "their AIC and BIC are not on the same scale. No likelihood ratio test is given, and the criteria "
 	                   "do not compare these models.");
 	warn(offsets, " have different offsets: no likelihood ratio test is given. Compare them with AIC.");
+	warn(approximations, " were fitted with different approximations of the likelihood (quadrature for one, the Laplace "
+	                     "approximation for the other): their log-likelihoods, AIC and BIC are not on the same scale, and no "
+	                     "likelihood ratio test is given. Fit both models with the same number of quadrature nodes.");
 	warn(not_nested, " are not nested (neither contains the other): no likelihood ratio test is given. Compare them with AIC.");
 	warn(same_size, " have the same number of parameters but different terms, so they are not nested: no likelihood ratio "
 	                "test is given. Compare them with AIC.");

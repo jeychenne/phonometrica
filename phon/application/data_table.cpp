@@ -511,6 +511,7 @@ static void print_model_summary(Runtime &rt, const stats::Model &m)
 	}
 	rt.printf("Formula: %s\n", m.formula.data());
 	rt.printf("Estimation: %s\n", m.estimation_label());
+	if (m.quadrature > 1) rt.printf("Quadrature: %ld nodes\n", (long) m.quadrature);
 	rt.printf("Observations: %ld\n", (long)m.nobs);
 	if (m.has_ar())
 		rt.printf("AR(1) residuals: %s\n", m.ar_summary().c_str());
@@ -1371,6 +1372,16 @@ void DataTable::initialize(Runtime &rt)
 				opts.ar.series = tab.get(k).to<String>();
 			else if (key == "time")
 				opts.ar.time = tab.get(k).to<String>();
+			else if (key == "quadrature")
+			{
+				// The likelihood by adaptive Gauss-Hermite quadrature with this
+				// number of nodes (lme4's nAGQ); 1 is the Laplace approximation.
+				Variant v = tab.get(k);
+				double x = v.is_number() ? v.to<double>() : 0;
+				if (x != std::floor(x) || x < 1 || x > 101)
+					iso.raise(String("[Value error] fit() options: \"quadrature\" must be a number of nodes from 1 to 101"), 0);
+				opts.quadrature = (int) x;
+			}
 			else if (key == "reference_levels" && coding)
 			{
 				coding->reference_levels = parse_reference_levels(iso, tab.get(k), "fit() options");
@@ -1398,11 +1409,12 @@ void DataTable::initialize(Runtime &rt)
 			{
 				iso.raise(String::format("[Value error] fit() options: unknown key \"%s\". "
 				                         "Supported keys: \"fit_method\", \"reference_levels\", \"contrasts\", \"rho\", "
-				                         "\"ar_start\", \"series\", \"time\", \"max_iter\", \"prior\".",
+				                         "\"ar_start\", \"series\", \"time\", \"quadrature\", \"max_iter\", \"prior\".",
 				                         key.data()), 0);
 			}
 			if (extra && extra->frequentist_key.empty() &&
-			    (key == "fit_method" || key == "rho" || key == "ar_start" || key == "series" || key == "time"))
+			    (key == "fit_method" || key == "rho" || key == "ar_start" || key == "series" || key == "time"
+			     || (key == "quadrature" && opts.quadrature > 1)))
 				extra->frequentist_key = key;
 		}
 		return opts;
@@ -1779,7 +1791,8 @@ void DataTable::initialize(Runtime &rt)
 			iso.raise(String::format("evaluate(): %s", result.error.data()), 0);
 		}
 		Table out;
-		out.set(key("loglik"),      Variant::make(-result.laplace_nll));
+		// A model fitted by quadrature of the likelihood: the value of its rule.
+		out.set(key("loglik"), Variant::make(std::isfinite(result.quadrature_nll) ? -result.quadrature_nll : -result.laplace_nll));
 		out.set(key("laplace_nll"), Variant::make(result.laplace_nll));
 		out.set(key("cond_nll"),    Variant::make(result.cond_nll));
 		out.set(key("prior_nll"),   Variant::make(result.prior_nll));
@@ -4248,6 +4261,11 @@ void DataTable::initialize(Runtime &rt)
 	// criterion at the optimum (mgcv's gcv.ubre).
 	rt.add_field<Model>("rho", [](const Model &m) { return m.has_ar() ? m.ar.rho : 0.0; });
 	rt.add_field<Model>("ar_series", [](const Model &m) { return intptr_t(m.has_ar() ? m.ar_starts.size() : 0); });
+	// Nodes of the quadrature of the likelihood (the "quadrature" option; 1: the Laplace approximation), and the
+	// log-likelihood less its value by a finer rule at the estimates (nan without quadrature).
+	rt.add_field<Model>("quadrature", [](const Model &m) { return intptr_t(m.quadrature > 1 ? m.quadrature : 1); });
+	rt.add_field<Model>("quadrature_error", [](const Model &m) { return m.quadrature_error; });
+	rt.add_field<Model>("quadrature_shift", [](const Model &m) { return m.quadrature_shift; });
 	rt.add_field<Model>("normalized_residuals", [](const Model &m) {
 		return to_numarray(m.has_ar() ? m.ar_residuals : m.residuals);
 	});

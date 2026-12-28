@@ -97,8 +97,9 @@ The following settings are available above the results:
 - **Outcome**: the type of the response variable (see the table below).
 - **Estimation**: **Frequentist** (the default) or **Bayesian** (see :ref:`Bayesian models <stat-bayesian-models>`).
 - **Fit**: fits the model and adds it to the list of models. You can also press ``Enter`` in the formula field.
-- **Fitting options** (|settings|): the default type of estimation, the maximum number of iterations and the method used to
-  estimate :ref:`mixed models <stat-maximum-likelihood-and-reml>` and :ref:`GAMs <stat-smoothing-parameters>`.
+- **Fitting options** (|settings|): the default type of estimation, the maximum number of iterations, the method used to
+  estimate :ref:`mixed models <stat-maximum-likelihood-and-reml>` and :ref:`GAMs <stat-smoothing-parameters>`, and the number of
+  :ref:`quadrature nodes <adaptive-quadrature>` of a non-Gaussian mixed model.
 
 Two other groups of settings appear below the formula if they apply to the model. Click their title to open them:
 

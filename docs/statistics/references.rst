@@ -39,6 +39,8 @@ References
   2(4), 1360–1383.
 - Gelman, A., Meng, X.-L. & Stern, H. (1996). Posterior predictive assessment of model
   fitness via realized discrepancies. *Statistica Sinica*, 6(4), 733–760.
+- Golub, G.H. & Welsch, J.H. (1969). Calculation of Gauss quadrature rules.
+  *Mathematics of Computation*, 23(106), 221–230.
 - Gómez-Rubio, V. (2020). *Bayesian Inference with INLA*. Chapman & Hall/CRC.
 - Goodrich, B., Gabry, J., Ali, I. & Brilleman, S. (2024). rstanarm: Bayesian applied regression
   modeling via Stan. R package version 2.32.1, https://mc-stan.org/rstanarm/ (vignette *Prior
@@ -69,6 +71,7 @@ References
   on vines and extended onion method. *Journal of Multivariate Analysis*, 100(9), 1989–2001.
 - Liu, D.C. & Nocedal, J. (1989). On the limited memory BFGS method for large scale optimization.
   *Mathematical Programming*, 45, 503–528.
+- Liu, Q. & Pierce, D.A. (1994). A note on Gauss–Hermite quadrature. *Biometrika*, 81(3), 624–629.
 - Loader, C. (2000). Fast and accurate computation of binomial probabilities. Technical report,
   Bell Laboratories.
 - Magnusson, M., Andersen, M.R., Jonasson, J. & Vehtari, A. (2019). Bayesian leave-one-out cross-validation for large
@@ -82,6 +85,8 @@ References
 - Nakagawa, S., Johnson, P.C.D. & Schielzeth, H. (2017). The coefficient of determination R² and
   intra-class correlation coefficient from generalized linear mixed-effects models revisited
   and expanded. *Journal of the Royal Society Interface*, 14(134), 20170213.
+- Pinheiro, J.C. & Bates, D.M. (1995). Approximations to the log-likelihood function in the nonlinear
+  mixed-effects model. *Journal of Computational and Graphical Statistics*, 4(1), 12–35.
 - Reiss, P.T. & Ogden, R.T. (2009). Smoothing parameter selection for a class of semiparametric linear
   models. *Journal of the Royal Statistical Society, Series B*, 71(2), 505–523.
 - Rue, H., Martino, S. & Chopin, N. (2009). Approximate Bayesian inference for latent

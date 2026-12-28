@@ -694,6 +694,23 @@ void AnalysisView::setupUi()
 	// No currentIndexChanged connect: the choice is read directly from
 	// the combo at fit time (see onFit) and is not persisted.
 
+	// ── Quadrature of the likelihood (non-Gaussian mixed models) ────
+	//
+	// The likelihood of a frequentist binomial, Poisson or negative binomial
+	// mixed model by adaptive Gauss–Hermite quadrature with this number of
+	// nodes (the "quadrature" option of fit(), lme4's nAGQ) instead of the
+	// Laplace approximation, which is the rule with one node. For models with
+	// one random term that has a single effect per group: the engine refuses
+	// the others, with the reason. Not persisted, as the method: a refit
+	// reads the number of nodes from the model itself.
+	m_quadrature_spin = new QSpinBox;
+	m_quadrature_spin->setObjectName(QStringLiteral("fitQuadrature"));   // for tools/test_model_comparison.cpp
+	m_quadrature_spin->setRange(1, 101);
+	m_quadrature_spin->setValue(1);
+	m_quadrature_spin->setSpecialValueText(tr("None (Laplace)"));
+	m_quadrature_label = optionLabel(tr("Quadrature nodes"));
+	options_form->addRow(m_quadrature_label, m_quadrature_spin);
+
 	options_action->setDefaultWidget(options_widget);
 	options_menu->addAction(options_action);
 	m_options_button->setMenu(options_menu);
@@ -1009,6 +1026,7 @@ void AnalysisView::setupUi()
 		}
 		updatePriorDefaultsLabel();
 		updateArVisibility();
+		updateQuadratureVisibility();
 	});
 	connect(m_family_combo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) {
 		updatePriorResidualVisibility();
@@ -2739,6 +2757,14 @@ void AnalysisView::onFit()
 			const QString method = m_method_combo->currentData().toString();
 			fit_opts.method = (method == QStringLiteral("REML")) ? stats::Method::REML
 			                  : (method == QStringLiteral("GCV")) ? stats::Method::GCV : stats::Method::ML;
+			opts_ptr = &fit_opts;
+		}
+
+		// Quadrature of the likelihood, when the row applies and has more
+		// than the one node of the Laplace approximation.
+		if (m_quadrature_spin && m_quadrature_spin->isEnabled() && m_quadrature_spin->value() > 1)
+		{
+			fit_opts.quadrature = m_quadrature_spin->value();
 			opts_ptr = &fit_opts;
 		}
 
@@ -7091,6 +7117,8 @@ QString AnalysisView::plotScript(Page page) const
 			else if (m.has_smooth_terms()) { /* REML, the default */ }
 			else if (m.method == stats::Method::REML) fit_args << QStringLiteral("fit_method = \"REML\"");
 			else if (m.is_gaussian() && m.has_random_effects()) fit_args << QStringLiteral("fit_method = \"ML\"");
+			// The likelihood by quadrature.
+			if (m.quadrature > 1) fit_args << QStringLiteral("quadrature = %1").arg(m.quadrature);
 		}
 		fit_args << coding;
 		lines << QStringLiteral("var m = fit(%1)").arg(fit_args.join(QStringLiteral(", ")));
@@ -7271,6 +7299,8 @@ QString AnalysisView::formatLatex(const stats::Model &m) const
 		estimation_text = QString::fromUtf8(m.estimation_label());   // names the smoothing criterion
 	} else if (m.method == stats::Method::REML) {
 		estimation_text = QStringLiteral("Frequentist (restricted maximum likelihood)");
+	} else if (m.quadrature > 1) {
+		estimation_text = QStringLiteral("Frequentist (maximum likelihood, adaptive quadrature with %1 nodes)").arg(m.quadrature);
 	} else {
 		estimation_text = QStringLiteral("Frequentist (maximum likelihood)");
 	}
@@ -9070,6 +9100,7 @@ QString AnalysisView::formatSummary(const stats::Model &m) const
 		text += QStringLiteral("Response: %1 (%2)\n").arg(response, QString::fromUtf8(m.response_unit.unit.data(), (int)m.response_unit.unit.size()));
 	}
 	text += QStringLiteral("Estimation: %1\n").arg(QString::fromUtf8(m.estimation_label()));
+	if (m.quadrature > 1) text += QStringLiteral("Quadrature: %1 nodes\n").arg(m.quadrature);
 	text += QStringLiteral("Observations: %1\n").arg(m.nobs);
 	if (m.has_ar())
 		text += QStringLiteral("AR(1) residuals: %1\n").arg(QString::fromStdString(m.ar_summary()));
@@ -10290,6 +10321,7 @@ void AnalysisView::updatePriorResidualVisibility()
 // where it can't possibly be honoured.
 void AnalysisView::updateMethodVisibility()
 {
+	updateQuadratureVisibility();
 	if (!m_method_combo || !m_method_label) return;
 	static const QRegularExpression smooth_re(QStringLiteral(R"((^|[^A-Za-z0-9_.'])(s|te|ti)\s*\()"));
 	const QString formula = m_formula_edit->text();
@@ -10390,6 +10422,35 @@ void AnalysisView::updateMethodVisibility()
 		// fit will use REML; in fact the engine would coerce to ML.
 		m_method_combo->setCurrentIndex(0);
 	}
+}
+
+// The number of quadrature nodes applies to frequentist binomial, Poisson and
+// negative binomial models with a random term and no smooth (the heuristics
+// of updateMethodVisibility; the engine checks that there is one term with a
+// single effect per group). Elsewhere the row is greyed out and reads
+// "None (Laplace)", and nothing is passed to the engine.
+void AnalysisView::updateQuadratureVisibility()
+{
+	if (!m_quadrature_spin || !m_quadrature_label) return;
+	static const QRegularExpression smooth_re(QStringLiteral(R"((^|[^A-Za-z0-9_.'])(s|te|ti)\s*\()"));
+	const QString formula = m_formula_edit->text();
+	const QString family = m_family_combo->currentData().toString();
+	const bool counts_or_binary = family == QStringLiteral("binomial") || family == QStringLiteral("poisson")
+	                              || family == QStringLiteral("negbin");
+	const bool has_re = formula.contains(QStringLiteral("(")) && formula.contains(QStringLiteral("|"));
+	const bool bayesian = m_estimation_combo->currentData().toString() == QStringLiteral("bayesian");
+	const bool applicable = counts_or_binary && has_re && !bayesian && !smooth_re.match(formula).hasMatch();
+	m_quadrature_spin->setEnabled(applicable);
+	m_quadrature_label->setEnabled(applicable);
+	const QString tip = applicable
+		? tr("Number of nodes of the adaptive Gauss-Hermite quadrature of the likelihood, instead of the Laplace\n"
+		     "approximation (as nAGQ in lme4). For binary responses or counts with few observations per speaker\n"
+		     "and speakers who differ much: 25 nodes or more. A warning is displayed if the nodes are too few.")
+		: tr("Quadrature of the likelihood applies to frequentist binomial, Poisson and negative binomial models\n"
+		     "with one random term that has a single effect per group, such as (1 | speaker).");
+	m_quadrature_spin->setToolTip(tip);
+	m_quadrature_label->setToolTip(tip);
+	if (!applicable) m_quadrature_spin->setValue(1);
 }
 
 // The AR(1) panel applies to frequentist Gaussian GAMs: a formula with an

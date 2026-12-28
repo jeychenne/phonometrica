@@ -12,6 +12,8 @@
  * findings A1-F3, A1-F7, A1-F8): the NB2 log-density for every θ, the Bernoulli log-likelihood and its derivatives   *
  * computed from η, and the closed-form third derivative of the beta log-likelihood. The references are written by    *
  * test/statistics/frequentist/gen_reference_family_numerics.R (Rmpfr, 300 and 400 bits) to test/data/family_numerics. *
+ * Also the Gauss-Hermite rule of the likelihood by quadrature (gauss_hermite_rule in hyper_rule.hpp), against rules  *
+ * with 2 to 203 nodes computed with mpmath (gen_reference_gauss_hermite.py, gauss_hermite.tsv).                        *
  *                                                                                                                    *
  **********************************************************************************************************************/
 
@@ -22,6 +24,7 @@
 #include <string>
 #include <vector>
 #include <phon/analysis/family.hpp>
+#include <phon/analysis/hyper_rule.hpp>
 
 using namespace phonometrica;
 using namespace phonometrica::stats;
@@ -146,6 +149,54 @@ int main(int argc, char **argv)
 			}
 		}
 		std::printf("beta d3: %zu points, max relative error %.3g\n", rows.size(), worst);
+	}
+
+	// ── Gauss–Hermite rules (the "quadrature" option of mixed models) ──
+	// Nodes and log weights of the rules with 2 to 203 nodes against mpmath:
+	// errors of 2e-16 (nodes, relative to max(1, |x|)) and 6e-14 (log weights,
+	// absolute, which is the relative error of a weight) measured. The weights
+	// of the outer nodes are tiny (e^-144 for 203 nodes), and an adaptive rule
+	// gives them the same importance as the others.
+	{
+		auto rows = read_tsv(dir + "/gauss_hermite.tsv");
+		double worst_x = 0, worst_w = 0;
+		size_t at = 0;
+		int rules = 0;
+		while (at < rows.size())
+		{
+			const int m = (int) rows[at][0];
+			std::vector<double> x, lw;
+			gauss_hermite_rule(m, x, lw);
+			bool symmetric = true;
+			for (int k = 0; k < m; k++)
+			{
+				const auto &row = rows[at + (size_t) k];
+				if ((int) row[0] != m)
+				{
+					std::fprintf(stderr, "FAILED: gauss_hermite.tsv: rule of %d nodes is incomplete\n", m);
+					++g_failures;
+					break;
+				}
+				worst_x = std::max(worst_x, std::abs(x[(size_t) k] - row[1]) / std::max(1.0, std::abs(row[1])));
+				worst_w = std::max(worst_w, std::abs(lw[(size_t) k] - row[2]));
+				symmetric = symmetric && x[(size_t) k] == -x[(size_t) (m - 1 - k)] && lw[(size_t) k] == lw[(size_t) (m - 1 - k)];
+			}
+			if (!symmetric)
+			{
+				std::fprintf(stderr, "FAILED: Gauss-Hermite rule of %d nodes is not symmetric\n", m);
+				++g_failures;
+			}
+			at += (size_t) m;
+			rules++;
+		}
+		if (rules != 9 || !(worst_x < 1e-12) || !(worst_w < 1e-11))
+		{
+			std::fprintf(stderr, "FAILED: Gauss-Hermite rules: %d rules, worst node error %.3g, worst log-weight error %.3g\n",
+			             rules, worst_x, worst_w);
+			++g_failures;
+		}
+		else std::printf("Gauss-Hermite rules: %d rules, worst node error %.2g, worst log-weight error %.2g\n", rules, worst_x,
+		                 worst_w);
 	}
 
 	if (g_failures) std::fprintf(stderr, "%d failure(s)\n", g_failures);

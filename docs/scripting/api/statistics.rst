@@ -164,6 +164,7 @@ See :ref:`stat-model-families` for more details on the families.
    var m1 = fit("Realized ~ Position + (1 | Speaker)", data, "binomial")
    var m2 = fit("F1 ~ Vowel + (1 | Speaker)", data, reference_levels = { "Vowel": "i" })
    var m3 = fit("F1 ~ Vowel * Sex", data, contrasts = "sum")
+   var m4 = fit("Realized ~ Position + (1 | Speaker)", data, "binomial", quadrature = 25)
 
 .. list-table:: Options
    :header-rows: 1
@@ -181,6 +182,9 @@ See :ref:`stat-model-families` for more details on the families.
      - ``"REML"`` or ``"ML"``, and ``"GCV"`` for a GAM. Gaussian mixed models and GAMs are fitted by REML by default, and the other models by ML (see :ref:`stat-maximum-likelihood-and-reml` and :ref:`stat-smoothing-parameters`).
    * - ``max_iter``
      - Maximum number of iterations (200 by default)
+   * - ``quadrature``
+     - Number of nodes, from 1 to 101, of the :ref:`adaptive quadrature <adaptive-quadrature>` of the likelihood, for a binomial, Poisson or negative binomial model with one random term that has a single effect per group, such as
+       ``(1 | Speaker)``. The default (1) is the Laplace approximation.
    * - ``prior``
      - Prior of a Bayesian model. It can only be combined with ``reference_levels``, ``contrasts`` and ``max_iter``.
    * - ``rho``
@@ -662,6 +666,11 @@ General information
      - ``"Frequentist"`` or ``"Bayesian"``
    * - ``fit_method``
      - ``"ML"`` or ``"REML"``, and for a GAM also ``"GCV"`` or ``"UBRE"``
+   * - ``quadrature``
+     - Number of nodes of the :ref:`quadrature <adaptive-quadrature>` of the likelihood, or 1 if the model was fitted with the Laplace approximation
+   * - ``quadrature_error``, ``quadrature_shift``
+     - Verification of the quadrature at the estimates, against a rule with 101 nodes: change of the log-likelihood, and expected change of the estimates in units of their standard errors (see :ref:`technical-adaptive-quadrature`). Both are ``nan`` if the
+       model was not fitted by quadrature.
    * - ``converged``
      - ``false`` if the best estimates were not found, in which case the results should not be interpreted
    * - ``well_identified``
@@ -843,7 +852,8 @@ The following functions give access to the internal calculations, in order to ve
 Calculates the log-likelihood of a model for given values of its parameters, or for the estimated values by default. The keys of ``values`` can be ``beta`` (list of coefficients), ``Sigma`` (list of covariance matrices, one per grouping factor), ``sigma``, ``nu``, ``theta_nb``,
 ``phi``, ``u`` (list of random effects) and ``refit_u`` (``true`` to optimize the random effects for the given parameters). For a REML fit, ``beta`` and ``u`` are not accepted.
 
-The main key of the result is ``loglik``. The others are its components: ``laplace_nll``, ``cond_nll``, ``prior_nll``, ``log_det_Huu``, ``const_term``, ``reml_term``, ``u_refit``, ``laplace_method`` and ``u``.
+The main key of the result is ``loglik``. The others are its components: ``laplace_nll``, ``cond_nll``, ``prior_nll``, ``log_det_Huu``, ``const_term``, ``reml_term``, ``u_refit``, ``laplace_method`` and ``u``. For a model fitted by
+:ref:`quadrature <adaptive-quadrature>`, ``loglik`` is computed with the rule of the model, and the other keys describe the Laplace approximation.
 
 .. code:: phon
 

@@ -55,7 +55,8 @@ enum class LrtStatus
 	EqualDf,             // as many degrees of freedom: the lower score is preferred, no test (as itsadug's compareML)
 	WorseScore,          // the larger model has the worse (higher) ML score: the simpler one is preferred, no test
 	DifferentRho,        // AR(1) residuals with different coefficients ρ
-	DifferentSeries      // AR(1) residuals with the same ρ, but other observations follow each other
+	DifferentSeries,     // AR(1) residuals with the same ρ, but other observations follow each other
+	DifferentQuadrature  // two mixed models, the likelihood of one by quadrature and of the other by the Laplace approximation
 };
 
 // A few words for a table or a label, e.g. "not nested"; empty for Tested.

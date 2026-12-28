@@ -23,6 +23,9 @@ Scope of the comparisons
      - ``lm``, ``glm``, ``MASS``, ``lme4``, ``lmerTest``, ``glmmTMB``
      - Many digits for linear and logistic regression; three or four significant digits or more for models that require
        numerical optimization
+   * - Mixed models fitted by :ref:`adaptive quadrature <adaptive-quadrature>`
+     - ``lme4`` (``nAGQ``), direct numerical integration
+     - Four significant digits or more for the same number of nodes
    * - GAMs, all families
      - ``mgcv``
      - Identical to rounding for the same smoothing parameters

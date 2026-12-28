@@ -169,6 +169,13 @@ struct FitOptions
 	// AR(1) residuals, for Gaussian GAMs only (mgcv's bam(rho, AR.start)).
 	ArSpec ar;
 
+	// The likelihood of a frequentist non-Gaussian mixed model by adaptive
+	// Gauss–Hermite quadrature with this number of nodes, instead of the
+	// Laplace approximation (lme4's nAGQ): binomial, Poisson and negative
+	// binomial models with one random term that has a single effect per group.
+	// 0 or 1: the Laplace approximation. Any other model is refused.
+	int quadrature = 0;
+
 	// Reference levels given for this fit alone (the "reference_levels"
 	// option of the scripting fit()): an entry for a variable that is not a
 	// categorical variable of the formula is then an error. When false (the
@@ -199,6 +206,9 @@ struct InitOverrides
 	// Start of the search over the hyperparameters, in the coordinates of the
 	// fit (empty: the usual start).
 	std::vector<double> theta_start;
+
+	// FitOptions::quadrature.
+	int quadrature = 0;
 };
 
 //! Fit a mixed-effects model via Laplace approximation.
@@ -288,6 +298,11 @@ struct EvaluationResult
 	bool ok = false;             // false if model state is incomplete or invalid
 	String error;                // populated when ok = false
 	double laplace_nll = 0;
+	// Models fitted with the "quadrature" option: −log L by the adaptive
+	// Gauss–Hermite rule of the fit (the model's number of nodes), which is
+	// the criterion of these models and their loglik; NaN for the others.
+	// The other fields are the Laplace value and its components.
+	double quadrature_nll = std::numeric_limits<double>::quiet_NaN();
 	double cond_nll = 0;         // -log p(y | β, û)
 	double prior_nll = 0;        // -log p(û | θ)
 	double log_det_Huu = 0;      // ½ log|H_uu|

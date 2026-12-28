@@ -230,6 +230,12 @@ import test_gam_b15
 # audit of 2026-12-28): the warnings, and the fit unchanged.
 import test_gam_ar_gaps
 
+# The likelihood of binomial, Poisson and negative binomial mixed models by
+# adaptive Gauss-Hermite quadrature (the "quadrature" option): against lme4's
+# nAGQ, the rule written again from its definition, and exact maximum
+# likelihood; the check of the rule, the refusals, comparisons.
+import test_quadrature
+
 # Comparison of models (fix batch 22, audit A6-F3, F8, F9, F13): nesting by
 # the design matrices, offsets, families, no likelihood ratio test for GAMs,
 # models fitted to different rows, against lm, glm and lmer.

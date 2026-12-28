@@ -138,7 +138,7 @@ void Analysis::refit(int index, stats::FittingCallback progress, int max_iter)
 		model = stats::fit(*m_source, formula, family, existing.priors,
 		                    m_coding, std::move(progress), max_iter);
 	} else if (existing.method == stats::Method::REML || existing.has_ar() || existing.has_smooth_terms()
-	           || (existing.has_random_effects() && existing.is_gaussian())) {
+	           || (existing.has_random_effects() && existing.is_gaussian()) || existing.quadrature > 1) {
 		// A Gaussian mixed model fitted by ML is refitted by ML: the default
 		// of fit() for these models is REML (audit A3a-F4).
 		// A GAM keeps its smoothing criterion: REML, ML, or GCV/UBRE (also a GAM
@@ -152,6 +152,8 @@ void Analysis::refit(int index, stats::FittingCallback progress, int max_iter)
 			opts.method = existing.smoothing_by_gcv() ? stats::Method::GCV
 			              : (existing.smoothing_by_ml() ? stats::Method::ML : stats::Method::REML);
 		opts.ar = existing.ar;
+		// The likelihood by quadrature: with the same number of nodes.
+		opts.quadrature = (int) existing.quadrature;
 		model = stats::fit(*m_source, formula, family, opts,
 		                    m_coding, std::move(progress), max_iter);
 	} else {
@@ -1127,6 +1129,16 @@ void Analysis::write()
 			add_data_node(mn, "FitMethod", "GCV");
 		else if (m.smoothing_by_ml())
 			add_data_node(mn, "FitMethod", "ML");
+		// The likelihood by quadrature (frequentist non-Gaussian mixed models): the
+		// number of nodes, so that the model is described and refitted as it was
+		// fitted, and the result of the check of the rule. Absent: the Laplace
+		// approximation, as in the files of earlier versions.
+		if (m.quadrature > 1)
+		{
+			add_data_node(mn, "Quadrature", String::convert(intptr_t(m.quadrature)));
+			if (std::isfinite(m.quadrature_error)) add_data_node(mn, "QuadratureError", format_scalar(m.quadrature_error));
+			if (std::isfinite(m.quadrature_shift)) add_data_node(mn, "QuadratureShift", format_scalar(m.quadrature_shift));
+		}
 
 		// AR(1) residuals (Gaussian GAMs): ρ, how it was chosen, the series
 		// specification (for refit and Export to R) and the series starts
@@ -2144,6 +2156,9 @@ void Analysis::load()
 						}
 						m.posterior = std::move(pf);
 					}
+					else if (name == "Quadrature")      m.quadrature = (intptr_t) String(text).to_int();
+					else if (name == "QuadratureError") m.quadrature_error = parse_double_safe(text);
+					else if (name == "QuadratureShift") m.quadrature_shift = parse_double_safe(text);
 					else if (name == "HyperNames")      m.hyper_names = read_string_list(field);
 					else if (name == "HyperPosteriorMean") m.hyper_posterior_mean = parse_doubles(text);
 					else if (name == "HyperPosteriorSd")   m.hyper_posterior_sd = parse_doubles(text);

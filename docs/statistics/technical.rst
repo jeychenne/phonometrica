@@ -51,7 +51,54 @@ information is not positive definite, which may happen in a Student *t* model, t
 The approximation is accurate if there are many observations per group. It is less so for binary responses with few observations per
 speaker and a large variance between speakers. In simulations of a logistic model with a random intercept (standard deviation of
 1.5), this standard deviation was underestimated by about 5.5% with 4 observations per speaker, and by 2.5% with 20. The effect on
-the fixed effects was much smaller (about 1%). ``glmer`` and ``glmmTMB`` have the same property.
+the fixed effects was much smaller (about 1%). ``glmer`` and ``glmmTMB`` have the same property. Adaptive quadrature, which is
+described in the next section, removes this error for models with a single random effect per group.
+
+.. _technical-adaptive-quadrature:
+
+Adaptive Gauss–Hermite quadrature
+---------------------------------
+
+In a model with one random term and a single effect per group, the contribution of group :math:`j` to the likelihood is an
+integral in one dimension,
+
+.. math::
+
+   L_j = \int \exp\{\ell_j(u)\}\, \frac{1}{\sigma\sqrt{2\pi}} \exp\left(-\frac{u^2}{2\sigma^2}\right) du,
+
+where :math:`\ell_j(u)` is the log-likelihood of the observations of the group if its random effect is equal to :math:`u`, and
+:math:`\sigma` is the standard deviation of the random effects. Let :math:`h_j(u) = \ell_j(u) - u^2 / (2\sigma^2)`, let
+:math:`\hat{u}_j` be the value that maximizes this function, and let :math:`s_j = \{-h_j''(\hat{u}_j)\}^{-1/2}`. Adaptive
+Gauss–Hermite quadrature with :math:`m` nodes (Liu & Pierce, 1994; Pinheiro & Bates, 1995) approximates the integral as
+
+.. math::
+
+   L_j \approx \frac{s_j}{\sigma} \sum_{k=1}^{m} w_k \exp\left\{h_j(\hat{u}_j + s_j x_k) + \frac{x_k^2}{2}\right\},
+
+where :math:`x_k` and :math:`w_k` are the nodes and the weights of the Gauss–Hermite rule for the standard normal density. With
+a single node (:math:`x_1 = 0` and :math:`w_1 = 1`), this expression is the Laplace approximation. The nodes are the eigenvalues
+of the Jacobi matrix of the rule (Golub & Welsch, 1969), refined by Newton's method. The weights are computed from the
+recurrence of the orthonormal Hermite polynomials rather than from the eigenvectors of this matrix, since the latter lose their
+relative accuracy for the outer nodes of a large rule, to which the adaptive rule gives as much importance as to the others.
+
+The coefficients and the variance parameters maximize the resulting likelihood jointly. The standard errors are computed from
+its Hessian, and the log-likelihood, the AIC and the BIC are those of the rule. Phonometrica finds the values
+:math:`\hat{u}_j` to rounding error at each evaluation of the likelihood, whereas ``glmer`` uses a looser criterion: the two
+programs agree to five digits or more if the number of nodes is sufficient, and may differ in the fourth digit otherwise. For
+count models, the log-likelihood reported by ``glmer`` with ``nAGQ`` greater than 1 omits the terms that do not depend on the
+parameters, whereas Phonometrica reports the complete log-likelihood. For the negative binomial family, the results were compared
+with maximum likelihood estimates obtained by direct numerical integration.
+
+After the fit, the rule is verified at the estimates against a finer rule, which has 101 nodes (or :math:`2m + 1` if this is
+larger). Two quantities are computed, which are available in scripts as ``model.quadrature_error`` and
+``model.quadrature_shift``. The first one is the change of the log-likelihood. The second one is the expected change of the
+estimates, :math:`\sqrt{g^\top H^{-1} g}`, where :math:`g` is the gradient of the negative log-likelihood of the finer rule at
+the estimates and :math:`H` is the Hessian from which the standard errors are computed. It corresponds to one step of Newton's
+method towards the estimates of the finer rule, and it is the largest change of a parameter, or of a combination of parameters,
+in units of its standard error. A warning is raised if the first quantity exceeds 0.01 or the second one 0.1. Both criteria are
+necessary, since the error of the log-likelihood may be small at the estimates even though its slope displaces them: in a
+test with rare events and 7 nodes, the log-likelihood was accurate to 0.008, yet the standard deviation of the speakers was
+3.54 instead of 3.87.
 
 .. _technical-optimization:
 

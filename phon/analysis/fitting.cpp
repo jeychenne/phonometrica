@@ -3346,6 +3346,12 @@ static Model fit_impl(const DataTable &data, const Formula &formula_in, const St
 	// awareness.
 	bool went_through_mixed_model = false;
 
+	// Quadrature of the likelihood ("quadrature"): the models that never reach
+	// the engine of the mixed models, which makes the other checks
+	// (LikelihoodQuadrature in mixed_model.cpp).
+	if (opts && opts->quadrature > 1 && (formula.has_smooth_terms() || !formula.has_random_effects()))
+		throw error("Quadrature of the likelihood (\"quadrature\") is available for models with one random term that "
+		            "has a single effect per group, such as (1 | Speaker), as in lme4");
 	if (formula.has_smooth_terms() && formula.has_random_effects())
 	{
 		throw error("Models with both smooth terms and (1|group) random effects are not yet supported. "

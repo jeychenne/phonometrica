@@ -36,13 +36,18 @@
 #include <string>
 #include <vector>
 #include <QApplication>
+#include <QComboBox>
 #include <QDir>
 #include <QFile>
+#include <QLineEdit>
 #include <QListWidget>
+#include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QRegularExpression>
+#include <QSpinBox>
 #include <QTemporaryDir>
+#include <QTimer>
 #include <phon/runtime.hpp>
 #include <phon/analysis/model_comparison.hpp>
 #include <phon/application/analysis.hpp>
@@ -433,6 +438,128 @@ int main(int argc, char **argv)
 			try { old->open(); } catch (std::exception &e) { check(false, std::string("reload fails: ") + e.what()); }
 			check(old->model_count() == 4 && old->model(1).smoothing_by_gcv() && old->model(3).smoothing_by_gcv()
 			      && !old->model(0).smoothing_by_gcv(), "a GAM without FitMethod reads as GCV (as before)");
+		}
+	}
+
+	// ── Mixed models fitted by quadrature of the likelihood: comparison, save, reload and refit ─────────────────────
+	{
+		QTemporaryDir tmp;
+		auto binary = open("quadrature/bin_regular.tsv");
+		auto analysis = Handle<Analysis>::make(nullptr, binary);
+		stats::FitOptions nodes;
+		nodes.quadrature = 25;
+		analysis->fit("y ~ 1 + (1 | sp)", "binomial", nullptr, nullptr, 200, nullptr);   // the Laplace approximation
+		analysis->fit("y ~ x + (1 | sp)", "binomial", nullptr, nullptr, 200, &nodes);
+		analysis->fit("y ~ 1 + (1 | sp)", "binomial", nullptr, nullptr, 200, &nodes);
+		const stats::Model &q = analysis->model(1);
+		check(q.quadrature == 25 && analysis->model(0).quadrature == 0 && std::isfinite(q.quadrature_error)
+		      && std::isfinite(q.quadrature_shift) && std::isnan(analysis->model(0).quadrature_error),
+		      "a fit by quadrature: its nodes and the check of the rule");
+		check(std::string(q.estimation_label()) == "Frequentist (maximum likelihood, adaptive quadrature)", "a fit by quadrature: the estimation line");
+		auto text = [](Analysis &an, int i, int j) -> std::string {
+			try { return stats::format_comparison_text(an.model(i), an.model(j)).data(); }
+			catch (std::exception &e) { return std::string("error: ") + e.what(); }
+		};
+		check(text(*analysis, 0, 1).find("different approximations of the likelihood") != std::string::npos
+		      && text(*analysis, 0, 1).find("Chi-sq") == std::string::npos, "the Laplace approximation against quadrature: no test");
+		check(text(*analysis, 2, 1).find("Chi-sq") != std::string::npos
+		      && text(*analysis, 2, 1).find("different approximations") == std::string::npos, "two fits by quadrature: a test");
+		{
+			// Their criteria are not ranked either: the Laplace value of a log-likelihood is not that of the rule.
+			auto mixed = stats::anova_compare({&analysis->model(0), &analysis->model(1)});
+			auto rules = stats::anova_compare({&analysis->model(2), &analysis->model(1)});
+			check(mixed.pairs.size() == 1 && !mixed.pairs[0].same_scale && mixed.pairs[0].status == stats::LrtStatus::DifferentQuadrature,
+			      "the Laplace approximation against quadrature: criteria on different scales");
+			check(rules.pairs.size() == 1 && rules.pairs[0].same_scale && rules.pairs[0].status == stats::LrtStatus::Tested,
+			      "two fits by quadrature: criteria on the same scale");
+		}
+		const QString path = QDir(tmp.path()).filePath(QStringLiteral("quadrature.phon-analysis"));
+		analysis->write_recovery_copy(String(path.toUtf8().constData()));
+		QFile in(path);
+		check(in.open(QIODevice::ReadOnly) && QString::fromUtf8(in.readAll()).contains(QStringLiteral("<Quadrature>25</Quadrature>")),
+		      "the file has the number of nodes");
+		auto reloaded = Handle<Analysis>::make(nullptr, String(path.toUtf8().constData()));
+		try { reloaded->open(); } catch (std::exception &e) { check(false, std::string("reload fails: ") + e.what()); }
+		check(reloaded->model_count() == 3, "the analysis of fits by quadrature is reloaded with its three models");
+		if (reloaded->model_count() == 3)
+		{
+			const stats::Model &r = reloaded->model(1);
+			check(r.quadrature == 25 && reloaded->model(0).quadrature == 0 && r.quadrature_error == q.quadrature_error
+			      && r.quadrature_shift == q.quadrature_shift && r.loglik == q.loglik && same(r.beta, q.beta)
+			      && std::isnan(reloaded->model(0).quadrature_error),
+			      "reloaded: the nodes, the check of the rule, the log-likelihood and the coefficients");
+			check(text(*reloaded, 0, 1) == text(*analysis, 0, 1) && text(*reloaded, 2, 1) == text(*analysis, 2, 1),
+			      "reloaded: the comparisons are those of the models as fitted");
+		}
+		// A refit keeps the number of nodes (the Laplace fit of this model has another log-likelihood).
+		const double loglik = q.loglik, laplace = [&] {
+			auto other = Handle<Analysis>::make(nullptr, binary);
+			other->fit("y ~ x + (1 | sp)", "binomial", nullptr, nullptr, 200, nullptr);
+			return other->model(0).loglik;
+		}();
+		try { analysis->refit(1); } catch (std::exception &e) { check(false, std::string("refit fails: ") + e.what()); }
+		check(analysis->model(1).quadrature == 25 && std::abs(analysis->model(1).loglik - loglik) < 1e-8
+		      && std::abs(laplace - loglik) > 1e-3, "a refit keeps the quadrature and its number of nodes");
+
+		// The row "Quadrature nodes" of the fitting options: enabled for frequentist binomial, Poisson and negative
+		// binomial models with a random term and no smooth; elsewhere greyed out and back to "None (Laplace)".
+		AnalysisView view(analysis);
+		auto *formula = view.findChild<QLineEdit *>(QStringLiteral("fitFormula"));
+		auto *family = view.findChild<QComboBox *>(QStringLiteral("fitFamily"));
+		auto *estimation = view.findChild<QComboBox *>(QStringLiteral("fitEstimation"));
+		auto *spin = view.findChild<QSpinBox *>(QStringLiteral("fitQuadrature"));
+		check(formula && family && estimation && spin, "the view has the row of the quadrature nodes");
+		if (formula && family && estimation && spin)
+		{
+			auto choose = [](QComboBox *box, const char *value) { box->setCurrentIndex(box->findData(QString::fromLatin1(value))); };
+			choose(estimation, "frequentist");
+			choose(family, "binomial");
+			formula->setText(QStringLiteral("y ~ x + (1 | sp)"));
+			check(spin->isEnabled() && spin->minimum() == 1 && spin->maximum() == 101, "binomial mixed model: the row is enabled, 1 to 101 nodes");
+			spin->setValue(25);
+			choose(family, "gaussian");
+			check(!spin->isEnabled() && spin->value() == 1, "Gaussian mixed model: greyed out, back to the Laplace approximation");
+			for (const char *name : {"poisson", "negbin"})
+			{
+				choose(family, name);
+				check(spin->isEnabled(), std::string(name) + " mixed model: the row is enabled");
+			}
+			spin->setValue(25);
+			choose(estimation, "bayesian");
+			check(!spin->isEnabled() && spin->value() == 1, "Bayesian estimation: greyed out");
+			choose(estimation, "frequentist");
+			check(spin->isEnabled(), "frequentist estimation again: enabled");
+			formula->setText(QStringLiteral("y ~ x"));
+			check(!spin->isEnabled(), "no random term: greyed out");
+			formula->setText(QStringLiteral("y ~ s(x) + (1 | sp)"));
+			check(!spin->isEnabled(), "a smooth term: greyed out");
+
+			// The Fit button passes the number of nodes to the fit; back on "None (Laplace)", it passes nothing.
+			auto *fit = view.findChild<QPushButton *>(QStringLiteral("fitButton"));
+			check(fit != nullptr, "the Fit button is found");
+			if (fit)
+			{
+				QTimer watch;   // a message box would wait for an answer: close it, and the checks below fail
+				watch.setInterval(50);
+				QObject::connect(&watch, &QTimer::timeout, [&]() {
+					if (auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget())) box->reject();
+				});
+				watch.start();
+				choose(family, "binomial");
+				formula->setText(QStringLiteral("y ~ x + (1 | sp)"));
+				spin->setValue(25);
+				const int before = analysis->model_count();
+				fit->click();
+				check(analysis->model_count() == before + 1 && analysis->model(before).quadrature == 25
+				      && std::abs(analysis->model(before).loglik - loglik) < 1e-8,
+				      "Fit with 25 nodes: the model is fitted by quadrature");
+				spin->setValue(1);
+				fit->click();
+				check(analysis->model_count() == before + 2 && analysis->model(before + 1).quadrature == 0
+				      && std::abs(analysis->model(before + 1).loglik - laplace) < 1e-8,
+				      "Fit with \"None (Laplace)\": the Laplace approximation");
+				watch.stop();
+			}
 		}
 	}
 

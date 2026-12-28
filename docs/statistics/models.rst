@@ -93,9 +93,10 @@ speakers and a predictor that varies between speakers, a *z* test at the 5% leve
 to 10% of cases, as opposed to about 5% with this method. No such correction exists for the non-Gaussian families, whose
 *p*-values are approximate, and usually too small, if there are few speakers or few observations.
 
-In a non-Gaussian mixed model, the likelihood is approximated with Laplace's method, as in ``glmer`` and ``glmmTMB``. The
-approximation is accurate in most cases. However, if the response is binary and there are few observations per speaker, the
-standard deviation of the random effects is slightly underestimated (see :ref:`laplace-approximation`).
+In a non-Gaussian mixed model, the likelihood is approximated with Laplace's method by default, as in ``glmer`` and
+``glmmTMB``. The approximation is accurate in most cases. However, if the response is binary and there are few observations per
+speaker, the standard deviation of the random effects is underestimated (see :ref:`laplace-approximation`). The likelihood can
+then be computed by :ref:`adaptive quadrature <adaptive-quadrature>` instead.
 
 The computation of the standard errors and of the degrees of freedom is described in :ref:`technical-standard-errors`.
 
@@ -127,6 +128,40 @@ In a script, use the option ``fit_method``:
 
    var m_reml = fit("F1 ~ Sex + (1 | Speaker)", ds)                      # REML, the default
    var m_ml = fit("F1 ~ Sex + (1 | Speaker)", ds, { "fit_method": "ML" })
+
+.. _adaptive-quadrature:
+
+Adaptive quadrature
+-------------------
+
+The Laplace approximation evaluates the contribution of each speaker to the likelihood at a single point, namely the most
+likely value of the random effect of this speaker. *Adaptive Gauss–Hermite quadrature* evaluates it at several points, the
+*nodes*, which are placed around this value. The result becomes exact as the number of nodes increases, and the Laplace
+approximation is the special case of a single node. This method corresponds to the argument ``nAGQ`` of ``glmer``.
+
+Quadrature is available for binomial, Poisson and negative binomial models with one random term that has a single effect per
+group, such as ``(1 | speaker)``. It is mostly useful for binary responses with few observations per speaker. In simulated data
+with 60 speakers and 4 observations per speaker, the standard deviation of the speakers obtained with the Laplace approximation
+was 8% lower on average than the one obtained by quadrature, and the standard error of a predictor that varies between speakers
+was 5% lower. With 20 observations per speaker, both differences were about 1%.
+
+The number of nodes is chosen with **Quadrature nodes** in the **Fitting options** menu (|settings|), or with the option
+``quadrature`` in a script:
+
+.. code:: phon
+
+   var m = fit("Realized ~ Position + (1 | Speaker)", ds, "binomial", { "quadrature": 25 })
+
+In most cases, 25 nodes are sufficient. After the fit, the result is verified against a rule with 101 nodes, and a warning is
+displayed if the number of nodes is too small. This may happen if most speakers give the same response in all their
+observations, in which case 51 nodes or more may be required. The computation time increases with the number of nodes.
+
+It must be noted that the log-likelihood of a model fitted by quadrature is not comparable with that of a model fitted with the
+Laplace approximation, since the two methods do not have the same error. If a :ref:`comparison <stat-model-comparison>` contains
+mixed models of both kinds, it gives neither a likelihood ratio test nor a ranking by AIC or BIC for these models. All the mixed
+models of a comparison should therefore be fitted by quadrature, preferably with the same number of nodes. In addition, a model
+fitted by quadrature cannot be :ref:`exported to R <stat-exporting-an-analysis-to-r>`, since the exported script fits mixed
+models with ``glmmTMB``, which only offers the Laplace approximation.
 
 .. _stat-fit-warnings:
 

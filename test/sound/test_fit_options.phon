@@ -39,6 +39,9 @@ assert(abs(m3.posterior_mean[2] + m1.posterior_mean[2]) < 1e-6, "T2: the contras
 var m4 = fit("y ~ g", ds, "gaussian", max_iter = 50)
 assert(m4.converged, "T3: frequentist fit with max_iter")
 assert(contains(error_of(function() fit("y ~ g", ds, prior = Prior(), fit_method = "ML") end), "does not apply to a Bayesian fit"), "T3: fit_method with a prior")
+assert(contains(error_of(function() fit("y ~ g", ds, prior = Prior(), quadrature = 25) end), "does not apply to a Bayesian fit"), "T3: quadrature with a prior")
+assert(contains(error_of(function() fit("y ~ g", ds, quadrature = 0) end), "number of nodes from 1 to 101"), "T3: quadrature must be a number of nodes")
+assert(contains(error_of(function() fit("y ~ g", ds, quadrature = 25) end), "one random term that has a single effect per group"), "T3: quadrature without a random term")
 assert(contains(error_of(function() fit("y ~ g", ds, max_iter = 0) end), "max_iter"), "T3: max_iter must be positive")
 assert(contains(error_of(function() fit("y ~ g", ds, prior = 3) end), "must be a Prior"), "T3: prior must be a Prior")
 

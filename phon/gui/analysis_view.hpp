@@ -352,6 +352,7 @@ private:
 	void refreshArColumns();         // fill the AR(1) series/time combos with the source columns
 	bool arApplicable() const;       // formula has s(), family Gaussian, frequentist estimation
 	void updateMethodVisibility();   // enable ML/REML row for Gaussian LMMs (formula has (|)) and GAMs (formula has s())
+	void updateQuadratureVisibility();   // enable the quadrature row for frequentist binomial, Poisson and negbin mixed models
 
 	// ── Detachable-plot helper ───────────────────────────────────────
 	//
@@ -427,6 +428,10 @@ private:
 	QComboBox *m_method_combo = nullptr;          // ML / REML (Gaussian LMMs only)
 	int m_method_mode = 0;                        // what the method row applies to: 0 nothing, 1 LMM, 2 GAM
 	QLabel *m_method_label = nullptr;             // its form-row label, hidden when N/A
+	// Nodes of the quadrature of the likelihood (frequentist binomial, Poisson and negative binomial mixed
+	// models); 1: the Laplace approximation.
+	QSpinBox *m_quadrature_spin = nullptr;
+	QLabel *m_quadrature_label = nullptr;
 	// AR(1) residuals panel for Gaussian GAMs (mgcv's bam(rho, AR.start)).
 	QComboBox *m_ar_mode_combo = nullptr;         // none / fixed rho / estimated rho
 	QDoubleSpinBox *m_ar_rho_spin = nullptr;      // rho when fixed

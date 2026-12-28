@@ -5067,6 +5067,12 @@ struct PirlsObjective
 //
 // Outer parameter vector: phi = [β (p), θ_chol (n_chol), log(disp)...]
 
+// The likelihood by adaptive Gauss–Hermite quadrature instead of the Laplace
+// approximation (the "quadrature" option; defined after GroupIntegrator).
+struct LikelihoodQuadrature;
+static double likelihood_quadrature_nll(const LikelihoodQuadrature &quad, const Eigen::VectorXd &phi,
+                                        const Eigen::VectorXd &u_start);
+
 struct LaplaceJointObjective
 {
 	const Family &fam;
@@ -5077,6 +5083,10 @@ struct LaplaceJointObjective
 	const PriorSpec *priors;
 	const Array<String> *coef_names;
 	const Eigen::VectorXd *off_ptr = nullptr;
+	// When set, the value is −log L with the random effects integrated by
+	// quadrature (frequentist fits of the models LikelihoodQuadrature takes).
+	// The Laplace solve still runs: its û starts the search of each mode.
+	const LikelihoodQuadrature *quad = nullptr;
 
 	mutable Eigen::VectorXd last_u;
 	// Evaluations whose Laplace log-determinant used the observed
@@ -5139,6 +5149,11 @@ struct LaplaceJointObjective
 		else
 		{
 			return 1e30;  // reject this step
+		}
+		if (quad)
+		{
+			nll = likelihood_quadrature_nll(*quad, phi, last_u);
+			if (!std::isfinite(nll)) return 1e30;
 		}
 
 		// Prior contributions (β is an explicit outer parameter here).
@@ -9677,21 +9692,35 @@ struct GroupIntegrator
 	// the logs of their weights.
 	struct Rule { intptr_t n_nodes = 1; Eigen::MatrixXd U; std::vector<double> lgw; } rules[2];
 
+	// rule_x, rule_log_w: the nodes and log weights of the rule in one
+	// dimension, for levels of every size (null: those of group_gh_nodes).
+	// log_y_factorial: log y! of every row, when the caller has it (Poisson).
 	GroupIntegrator(const GroupLayout &lay_, const Eigen::Map<ColVector<double>> &ym_, intptr_t n,
-	                const Eigen::VectorXd &theta, const String &family, intptr_t n_chol)
+	                const Eigen::VectorXd &theta, const String &family, intptr_t n_chol,
+	                const std::vector<double> *rule_x = nullptr, const std::vector<double> *rule_log_w = nullptr,
+	                const std::vector<double> *log_y_factorial = nullptr)
 		: lay(lay_), ym(ym_), lik(EtaLoglik::at(family, theta, n_chol))
 	{
 		q = lay.q[0];
 		D_inv = cholesky_to_precision(unpack_cholesky(theta.data(), q));
-		lgy.assign((size_t) n, 0.0);
-		if (family == "poisson")
-			for (intptr_t i = 0; i < n; i++) lgy[(size_t) i] = log_gamma(ym[i] + 1.0);
+		if (log_y_factorial && (intptr_t) log_y_factorial->size() == n) lgy = *log_y_factorial;
+		else
+		{
+			lgy.assign((size_t) n, 0.0);
+			if (family == "poisson")
+				for (intptr_t i = 0; i < n; i++) lgy[(size_t) i] = log_gamma(ym[i] + 1.0);
+		}
 		for (int large = 0; large < 2; large++)
 		{
 			Rule &ru = rules[large];
-			const int m1 = group_gh_nodes(q, large);
 			std::vector<double> gx1, glw1;
-			gauss_hermite_prob(m1, gx1, glw1);
+			if (rule_x && rule_log_w)
+			{
+				gx1 = *rule_x;
+				glw1 = *rule_log_w;
+			}
+			else gauss_hermite_prob(group_gh_nodes(q, large), gx1, glw1);
+			const int m1 = (int) gx1.size();
 			ru.n_nodes = 1;
 			for (intptr_t t = 0; t < q; t++) ru.n_nodes *= m1;
 			ru.U.resize(q, ru.n_nodes);
@@ -9923,6 +9952,127 @@ static bool degree3_rule(intptr_t p, F f)
 			if (!f(z, w)) return false;
 		}
 	return true;
+}
+
+// =====================================================================
+// Adaptive Gauss–Hermite quadrature of the likelihood (frequentist fits)
+// =====================================================================
+//
+// The "quadrature" option of fit() (lme4's nAGQ). The likelihood of a mixed
+// model is the integral of the density of the data given the random effects
+// over their distribution. A frequentist fit of a non-Gaussian model takes
+// the Laplace approximation of it: for each level, the integrand at its mode
+// û times the integral of the normal density with the curvature at û. That
+// is the adaptive Gauss–Hermite rule with one node. With m nodes x_c of
+// weights w_c for the standard normal density, placed at û + s x_c, s the SD
+// of that normal density,
+//
+//   ∫ e^{h(u)} du ≈ √(2π) s Σ_c w_c exp(h(û + s x_c) + x_c²/2),
+//
+// which GroupIntegrator computes (the same rule as in the Bayesian fits).
+// With one grouping factor the levels are independent given β, and
+//
+//   log L(β, θ) = Σ_levels [log ∫ exp h_j(u) du − ½ log|2πD|],
+//   h_j(u) = Σ_{i in level j} ℓ_i(x_i'β + z_i'u) − ½ u'D⁻¹u.
+//
+// The approximation matters for responses that say little about each level
+// and levels that differ much: binary responses with a few rows per speaker,
+// most of whom give the same response in every row. On 40 speakers with two
+// rows each (external audit of 2026-12-28), the Laplace estimates of the
+// coefficient of a group of speakers and of the SD of the speakers are 17.4
+// and 17.2 for 6.53 and 6.95 by integration (and 1.79 and 11.3 for 3.45 and
+// 3.87 on another set, where they imply proportions of 0.22 and 0.27 for
+// observed ones of 0.10 and 0.33).
+//
+// The models: one grouping factor with a single effect per level, as in
+// lme4 (the product rule in several dimensions is not offered), binomial,
+// Poisson and negative binomial responses, without priors. The value replaces
+// the Laplace one in LaplaceJointObjective, so that the estimates, the
+// log-likelihood, the information criteria and the covariance of the
+// estimates (the Hessian of that objective) all come from it. The search
+// starts from the Laplace fit of Phase 1.
+//
+// The number of nodes is the user's. The rule converges slowly, and not
+// monotonically, where it is most needed: on the first set above, lme4 gives
+// 4.44, 7.64 and 6.54 for the coefficient with 7, 25 and 100 nodes. After the
+// fit, the log-likelihood is therefore computed again at the estimates with
+// twice the nodes plus one, and the fit carries a warning when the two differ
+// by more than QUADRATURE_TOLERANCE (see mixed_model_mode).
+struct LikelihoodQuadrature
+{
+	const GroupLayout &lay;
+	const Eigen::Map<Matrix<double>> &Xm;
+	const Eigen::Map<ColVector<double>> &ym;
+	const Eigen::VectorXd *off_ptr;
+	intptr_t n, p, n_chol;
+	const String &family;                         // the caller's: never copied (ObjectiveFork)
+	int nodes = 1;
+	std::vector<double> x, log_w;                 // the rule in one dimension
+	std::vector<std::vector<intptr_t>> members;   // the rows of each level
+	std::vector<double> log_y_factorial;          // log y! of every row (Poisson), else zeros
+
+	LikelihoodQuadrature(const GroupLayout &lay_, const Eigen::Map<Matrix<double>> &Xm_,
+	                     const Eigen::Map<ColVector<double>> &ym_, const Eigen::VectorXd *off, intptr_t n_, intptr_t p_,
+	                     intptr_t n_chol_, const String &family_, int nodes_)
+		: lay(lay_), Xm(Xm_), ym(ym_), off_ptr(off), n(n_), p(p_), n_chol(n_chol_), family(family_)
+	{
+		set_nodes(nodes_);
+		members.resize((size_t) lay.J[0]);
+		const auto &idx = *lay.group_indices[0];
+		for (intptr_t i = 0; i < n; i++) members[(size_t) idx[i]].push_back(i);
+		log_y_factorial.assign((size_t) n, 0.0);
+		if (family == "poisson")
+			for (intptr_t i = 0; i < n; i++) log_y_factorial[(size_t) i] = log_gamma(ym[i] + 1.0);
+	}
+
+	void set_nodes(int m)
+	{
+		nodes = m;
+		gauss_hermite_rule(m, x, log_w);
+	}
+
+	// The models the rule is offered for; otherwise the reason.
+	static String refusal(const GroupLayout &lay, const String &family, bool bayesian)
+	{
+		if (bayesian)
+			return String("Quadrature of the likelihood (\"quadrature\") does not apply to a Bayesian fit, which already "
+			              "integrates the random effects by quadrature in the models concerned");
+		if (!(family == "binomial" || family == "poisson" || family == "negbin"))
+			return String::format("Quadrature of the likelihood (\"quadrature\") is available for the binomial, Poisson and "
+			                      "negative binomial families (got '%s'%s)", family.data(),
+			                      family == "gaussian" ? ": the likelihood of a Gaussian mixed model is exact" : "");
+		if (lay.G != 1 || lay.q[0] != 1)
+			return String("Quadrature of the likelihood (\"quadrature\") is available for models with one random term "
+			              "that has a single effect per group, such as (1 | Speaker), as in lme4");
+		return String();
+	}
+};
+
+// −log L(β, θ) at φ = [β, θ] (NaN if the mode of a level cannot be found).
+// u_start: the conditional modes of a point nearby (those of the Laplace
+// solve), or an empty vector.
+static double likelihood_quadrature_nll(const LikelihoodQuadrature &quad, const Eigen::VectorXd &phi,
+                                        const Eigen::VectorXd &u_start)
+{
+	static const double log_2pi = std::log(2.0 * M_PI);
+	const intptr_t q = quad.lay.q[0], J = quad.lay.J[0];
+	const Eigen::VectorXd theta = phi.tail(phi.size() - quad.p);
+	const GroupIntegrator gi(quad.lay, quad.ym, quad.n, theta, quad.family, quad.n_chol, &quad.x, &quad.log_w,
+	                         &quad.log_y_factorial);
+	Eigen::VectorXd eta0 = quad.Xm * phi.head(quad.p);
+	if (quad.off_ptr) eta0 += *quad.off_ptr;
+	const bool warm = u_start.size() == quad.lay.J_total;
+	Eigen::VectorXd u0 = Eigen::VectorXd::Zero(q);
+	double total = 0.0;
+	for (intptr_t j = 0; j < J; j++)
+	{
+		if (warm) u0 = u_start.segment(quad.lay.offset[0] + j * q, q);
+		const double v = gi.log_integral(quad.members[(size_t) j], -1, eta0, u0, false);
+		if (!std::isfinite(v)) return std::numeric_limits<double>::quiet_NaN();
+		total += v;
+	}
+	total -= double(J) * 0.5 * (double(q) * log_2pi + log_det_D(theta.data(), q));
+	return -total;
 }
 
 // What the group integrals give at one point θ_k of the rule (binomial,
@@ -14594,6 +14744,44 @@ static ModeFit mixed_model_mode(const Array<double> &y, const Array<double> &X,
 	// families); set in the non-Gaussian branch.
 	OuterFrame joint_frame;
 
+	// Quadrature of the likelihood instead of the Laplace approximation
+	// (InitOverrides::quadrature, the "quadrature" option of fit(); see
+	// LikelihoodQuadrature), set in the non-Gaussian branch. After the fit,
+	// the rule is checked at the estimates against a finer one, of
+	// QUADRATURE_CHECK_NODES nodes or twice the nodes plus one if that is more
+	// (a rule of twice the nodes plus one is not enough for a small rule: the
+	// two can be wrong together), in two ways:
+	//
+	//   - quadrature_change (Model::quadrature_error): the reported
+	//     log-likelihood less that of the finer rule;
+	//   - quadrature_shift (Model::quadrature_shift): the distance from the
+	//     estimates to those of the finer rule, in standard errors. With g the
+	//     gradient of the finer rule's −log L at the estimates and H the
+	//     Hessian of the covariance matrix, the estimates of the finer rule
+	//     are H⁻¹g away (one step of Newton's method), and √(gᵀH⁻¹g) is the
+	//     largest change of a parameter, or of any combination of them, in
+	//     units of its standard error.
+	//
+	// The fit warns beyond QUADRATURE_TOLERANCE for the first or
+	// QUADRATURE_SHIFT_TOLERANCE for the second. The first alone does not
+	// bound the second, which follows from the slope of the rule's error and
+	// not from its value: on the audit's set with rare events, the
+	// log-likelihood of 7 nodes is within 0.008 at its estimates, whose SD of
+	// the speakers is 3.54 for 3.87 (0.25 standard error).
+	constexpr double QUADRATURE_TOLERANCE = 0.01;
+	constexpr double QUADRATURE_SHIFT_TOLERANCE = 0.1;
+	constexpr int QUADRATURE_CHECK_NODES = 101;
+	const int quadrature_nodes = init_overrides ? init_overrides->quadrature : 0;
+	if (quadrature_nodes > 1)
+	{
+		const String why = LikelihoodQuadrature::refusal(lay, fam.name, priors != nullptr);
+		if (!why.empty()) throw error("%", why);
+	}
+	std::optional<LikelihoodQuadrature> quadrature, quadrature_finer;
+	int quadrature_check_nodes = 0;
+	double quadrature_change = 0.0;
+	double quadrature_shift = std::numeric_limits<double>::quiet_NaN();
+
 	if (is_gaussian)
 	{
 		intptr_t n_chol = total_chol_params(lay);
@@ -15109,6 +15297,7 @@ static ModeFit mixed_model_mode(const Array<double> &y, const Array<double> &X,
 			apply_response_scale(joint_frame, p, p + n_chol, student_scale);
 		}
 		if (nb_bounded) joint_frame.box.hi[p + n_chol] = LOG_NB_THETA_MAX;
+		if (quadrature_nodes > 1) quadrature.emplace(lay, Xm, ym, off_ptr, n, p, n_chol, fam.name, quadrature_nodes);
 
 		// ── Phase 2: joint (β, θ) optimization ─────────────────
 		// For non-Gaussian, the Laplace log-det depends on β through
@@ -15254,6 +15443,7 @@ static ModeFit mixed_model_mode(const Array<double> &y, const Array<double> &X,
 
 				LaplaceJointObjective joint_obj{fam, Xm, ym, lay, n, p, n_chol, priors, coef_names, off_ptr};
 				joint_obj.last_u = std::move(p1_pirls.u);
+				joint_obj.quad = quadrature ? &*quadrature : nullptr;
 
 				// ── Optimiser coordinates (joint_frame, see OuterFrame) ──
 				// The default FD rule h_j = h_scale × max(|β_j|, 1) is
@@ -15429,6 +15619,22 @@ static ModeFit mixed_model_mode(const Array<double> &y, const Array<double> &X,
 		final_inner.laplace_method = std::move(pirls_final.laplace_method);
 	}
 
+	// Quadrature of the likelihood: the log-likelihood reported is that of the
+	// rule (the objective of Phase 2), and the rule is checked at the estimates
+	// against a finer one (see QUADRATURE_TOLERANCE).
+	if (quadrature && objective_valid(final_inner.laplace_nll))
+	{
+		Eigen::VectorXd phi_hat(p + saved_theta.size());
+		phi_hat.head(p) = beta_hat;
+		phi_hat.tail(saved_theta.size()) = saved_theta;
+		final_inner.laplace_nll = likelihood_quadrature_nll(*quadrature, phi_hat, final_inner.u);
+		final_inner.laplace_method.clear();
+		quadrature_finer.emplace(*quadrature);
+		quadrature_check_nodes = std::max(2 * quadrature->nodes + 1, QUADRATURE_CHECK_NODES);
+		quadrature_finer->set_nodes(quadrature_check_nodes);
+		quadrature_change = final_inner.laplace_nll - likelihood_quadrature_nll(*quadrature_finer, phi_hat, final_inner.u);
+	}
+
 	// ── An end on a point that cannot be evaluated ─────────────────
 	//
 	// The optimisers return the best valid point they evaluated, so this
@@ -15559,6 +15765,7 @@ static ModeFit mixed_model_mode(const Array<double> &y, const Array<double> &X,
 		phi_b.tail(saved_theta.size()) = saved_theta;
 		LaplaceJointObjective chk{fam, Xm, ym, lay, n, p, saved_n_chol, priors, coef_names, off_ptr};
 		chk.last_u = final_inner.u;
+		chk.quad = quadrature ? &*quadrature : nullptr;
 		const double f_b = chk.eval(phi_b);
 		Eigen::VectorXd phi_in = phi_b;
 		phi_in[p + saved_n_chol] = LOG_NB_THETA_MAX - 1e-3;
@@ -16030,6 +16237,7 @@ static ModeFit mixed_model_mode(const Array<double> &y, const Array<double> &X,
 		LaplaceJointObjective joint_obj_vc{fam, Xm, ym, lay, n, p,
 		                                    saved_n_chol, priors, coef_names, off_ptr};
 		joint_obj_vc.last_u = final_inner.u;
+		joint_obj_vc.quad = quadrature ? &*quadrature : nullptr;
 
 		// The Hessian is taken in the optimiser's coordinates (joint_frame:
 		// β through the centred and scaled columns of X, τ shifted, the box
@@ -16115,6 +16323,35 @@ static ModeFit mixed_model_mode(const Array<double> &y, const Array<double> &X,
 		const bool laplace_switched = joint_obj_vc.n_laplace_exact > 0 && joint_obj_vc.n_laplace_fallback > 0;
 		Eigen::LDLT<Eigen::MatrixXd> ldlt_full(H_free);
 		bool joint_ok = false;
+		// Quadrature of the likelihood: the distance to the estimates of the
+		// finer rule (see QUADRATURE_SHIFT_TOLERANCE). Its gradient by central
+		// differences, with steps of 1 % of the conditional standard error of
+		// each coordinate, inside the box.
+		if (quadrature_finer && nf > 0 && H_free.allFinite() && ldlt_full.info() == Eigen::Success && ldlt_full.isPositive())
+		{
+			LaplaceJointObjective fine_obj{fam, Xm, ym, lay, n, p, saved_n_chol, priors, coef_names, off_ptr};
+			fine_obj.last_u = final_inner.u;
+			fine_obj.quad = &*quadrature_finer;
+			FramedObjective<LaplaceJointObjective> framed_fine{fine_obj, joint_frame};
+			HeldObjective held_fine{framed_fine, t_hat, free_idx};
+			Eigen::VectorXd grad(nf);
+			bool grad_ok = true;
+			for (intptr_t a = 0; a < nf && grad_ok; a++)
+			{
+				const double h = 1e-2 / std::sqrt(H_free(a, a));
+				Eigen::VectorXd xp = x_hat, xm = x_hat;
+				xp[a] = std::min(x_hat[a] + h, box_free.hi[a]);
+				xm[a] = std::max(x_hat[a] - h, box_free.lo[a]);
+				const double fp = held_fine.eval(xp), fm = held_fine.eval(xm);
+				grad_ok = xp[a] > xm[a] && objective_valid(fp) && objective_valid(fm);
+				if (grad_ok) grad[a] = (fp - fm) / (xp[a] - xm[a]);
+			}
+			if (grad_ok)
+			{
+				const double d2 = grad.dot(ldlt_full.solve(grad));
+				if (std::isfinite(d2)) quadrature_shift = std::sqrt(std::max(d2, 0.0));
+			}
+		}
 		if (H_free.allFinite() && ldlt_full.info() == Eigen::Success && ldlt_full.isPositive())
 		{
 			Eigen::MatrixXd Hinv_free = ldlt_full.solve(Eigen::MatrixXd::Identity(nf, nf));
@@ -16457,6 +16694,12 @@ static ModeFit mixed_model_mode(const Array<double> &y, const Array<double> &X,
 	model.niter = niter;
 	model.converged = converged;
 	model.optimizer = optimizer_used;
+	model.quadrature = quadrature ? quadrature->nodes : 0;
+	if (quadrature && !invalid_end)
+	{
+		model.quadrature_error = quadrature_change;
+		model.quadrature_shift = quadrature_shift;
+	}
 	model.well_identified = well_identified_flag;
 	model.fit_warning = identifiability_msg;
 	if (gauss_digits_lost) model.well_identified = false;
@@ -16651,6 +16894,26 @@ static ModeFit mixed_model_mode(const Array<double> &y, const Array<double> &X,
 		if (!model.fit_warning.empty()) model.fit_warning.append(String("\n"));
 		model.fit_warning.append(vcov_warning);
 		model.well_identified = false;
+	}
+	// Quadrature of the likelihood: the rule has not converged at the estimates.
+	if (quadrature && !invalid_end
+	    && !(std::abs(quadrature_change) <= QUADRATURE_TOLERANCE && !(quadrature_shift > QUADRATURE_SHIFT_TOLERANCE)))
+	{
+		String msg;
+		if (!std::isfinite(quadrature_change))
+			msg = String::format("The quadrature could not be checked: the log-likelihood cannot be computed at the estimates "
+			                     "with %d nodes instead of %d.", quadrature_check_nodes, quadrature->nodes);
+		else if (std::isfinite(quadrature_shift))
+			msg = String::format("The quadrature has not converged: with %d nodes instead of %d, the log-likelihood at the "
+			                     "estimates changes by %.2g, and the estimates are expected to change by up to %.2g standard "
+			                     "errors. Increase the number of nodes.", quadrature_check_nodes, quadrature->nodes,
+			                     std::abs(quadrature_change), quadrature_shift);
+		else
+			msg = String::format("The quadrature has not converged: with %d nodes instead of %d, the log-likelihood at the "
+			                     "estimates changes by %.2g. The estimates may change with more nodes: increase their number.",
+			                     quadrature_check_nodes, quadrature->nodes, std::abs(quadrature_change));
+		if (!model.fit_warning.empty()) model.fit_warning.append(String("\n"));
+		model.fit_warning.append(msg);
 	}
 
 	// ── Non-convergence ─────────────────────────────────────────────
@@ -17131,10 +17394,19 @@ Model mixed_model_multistart(const Array<double> &y, const Array<double> &X,
 
 	// Fast path: no multi-start. Exact pre-existing behavior.
 	if (n_starts == 1) {
+		if (opts.quadrature > 1)
+		{
+			InitOverrides quad_override;
+			quad_override.quadrature = opts.quadrature;
+			return mixed_model(y, X, groups, fam, progress, priors, coef_names, max_iter, offset, &quad_override,
+			                    opts.method.value_or(Method::ML));
+		}
 		return mixed_model(y, X, groups, fam, progress,
 		                    priors, coef_names, max_iter, offset, nullptr,
 		                    opts.method.value_or(Method::ML));
 	}
+	if (opts.quadrature > 1)
+		throw error("%", LikelihoodQuadrature::refusal(GroupLayout::build(groups), fam.name, priors != nullptr));
 
 	// ── Perturbation table for Student-t ─────────────────────────────
 	// Index 0 is always the unperturbed default (matches single-start
@@ -17750,6 +18022,27 @@ EvaluationResult evaluate_at(const Model &model, const EvaluationOverrides &ov)
 
 	// ── Assemble ─────────────────────────────────────────────────────
 	double laplace_nll = cond_nll + prior_nll + half_log_det_Huu + const_term + reml_term;
+
+	// ── The likelihood by quadrature, for the models fitted with it ──
+	// The rule of the fit at these values of the parameters, centred on the
+	// modes of each level (found again from û).
+	if (model.quadrature > 1 && !model.is_bayesian() && G == 1 && lay.q[0] == 1)
+	{
+		const bool has_theta = (fam.name == "negbin");
+		Eigen::VectorXd phi(p + 1 + (has_theta ? 1 : 0));
+		phi.head(p) = beta;
+		phi[p] = std::log(L_user[0](0, 0));
+		if (has_theta) phi[p + 1] = std::log(fam.theta);
+		const LikelihoodQuadrature quad(lay, Xm, ym, off_ptr, n, p, 1, fam.name, (int) model.quadrature);
+		Eigen::VectorXd u_start(J_total);
+		for (intptr_t i = 0; i < J_total; i++) u_start[i] = u[i];
+		res.quadrature_nll = likelihood_quadrature_nll(quad, phi, u_start);
+		if (!std::isfinite(res.quadrature_nll))
+		{
+			res.error = "the quadrature of the likelihood failed at these values (the mode of a group was not found).";
+			return res;
+		}
+	}
 
 	res.ok           = true;
 	res.reml_term    = reml_term;

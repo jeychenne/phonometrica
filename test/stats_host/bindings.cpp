@@ -222,6 +222,16 @@ stats::FitOptions parse_fit_options(Isolate &iso, const Table &tab,
 			opts.ar.series = tab.get(k).to<String>();
 		else if (key == "time")
 			opts.ar.time = tab.get(k).to<String>();
+		else if (key == "quadrature")
+		{
+			// The likelihood by adaptive Gauss-Hermite quadrature with this
+			// number of nodes (lme4's nAGQ); 1 is the Laplace approximation.
+			Variant v = tab.get(k);
+			double x = v.is_number() ? v.to<double>() : 0;
+			if (x != std::floor(x) || x < 1 || x > 101)
+				iso.raise(String("[Value error] fit() options: \"quadrature\" must be a number of nodes from 1 to 101"), 0);
+			opts.quadrature = (int) x;
+		}
 		else if (key == "reference_levels" && coding)
 		{
 			coding->reference_levels = parse_reference_levels(iso, tab.get(k), "fit() options");
@@ -235,11 +245,14 @@ stats::FitOptions parse_fit_options(Isolate &iso, const Table &tab,
 		{
 			iso.raise(String::format("[Value error] fit() options: unknown key \"%s\". "
 			                         "Supported keys: \"fit_method\", \"reference_levels\", \"contrasts\", \"rho\", "
-			                         "\"ar_start\", \"series\", \"time\", \"prior\".",
+			                         "\"ar_start\", \"series\", \"time\", \"quadrature\", \"prior\".",
 			                         key.data()),
 			          0);
 		}
 	}
+	// As in the application, where every frequentist option is refused with a prior.
+	if (prior && *prior && opts.quadrature > 1)
+		iso.raise(String("[Value error] fit() options: \"quadrature\" does not apply to a Bayesian fit (with \"prior\")"), 0);
 	return opts;
 }
 
@@ -677,6 +690,10 @@ void register_model_fields(Runtime &rt)
 	// criterion at the optimum (mgcv's gcv.ubre).
 	rt.add_field<Model>("rho", [](const Model &m) { return m.has_ar() ? m.ar.rho : 0.0; });
 	rt.add_field<Model>("ar_series", [](const Model &m) { return intptr_t(m.has_ar() ? m.ar_starts.size() : 0); });
+	// Nodes of the quadrature of the likelihood (the "quadrature" option), or 1: the Laplace approximation.
+	rt.add_field<Model>("quadrature", [](const Model &m) { return intptr_t(m.quadrature > 1 ? m.quadrature : 1); });
+	rt.add_field<Model>("quadrature_error", [](const Model &m) { return m.quadrature_error; });
+	rt.add_field<Model>("quadrature_shift", [](const Model &m) { return m.quadrature_shift; });
 	rt.add_field<Model>("normalized_residuals", [](const Model &m) {
 		return to_numarray(m.has_ar() ? m.ar_residuals : m.residuals);
 	});
@@ -1341,7 +1358,8 @@ void register_evaluate(Runtime &rt)
 		}
 		if (!result.ok) iso.raise(String::format("evaluate(): %s", result.error.data()), 0);
 		Table out;
-		out.set(key("loglik"), Variant::make(-result.laplace_nll));
+		// A model fitted by quadrature of the likelihood: the value of its rule.
+		out.set(key("loglik"), Variant::make(std::isfinite(result.quadrature_nll) ? -result.quadrature_nll : -result.laplace_nll));
 		out.set(key("laplace_nll"), Variant::make(result.laplace_nll));
 		out.set(key("cond_nll"), Variant::make(result.cond_nll));
 		out.set(key("prior_nll"), Variant::make(result.prior_nll));

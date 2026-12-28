@@ -146,6 +146,7 @@ QString outcomeText(const stats::Model &m)
 QString estimationText(const stats::Model &m)
 {
 	if (m.is_bayesian()) return tr("Bayesian (approximate)");
+	if (m.quadrature > 1) return tr("maximum likelihood, adaptive quadrature (%1 nodes)").arg(m.quadrature);
 	QString label = QString::fromUtf8(m.estimation_label());
 	const QString prefix = QStringLiteral("Frequentist (");
 	if (label.startsWith(prefix) && label.endsWith(QLatin1Char(')')))

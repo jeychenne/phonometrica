@@ -48,7 +48,8 @@ Supported models
 The script ``fit.R`` requires ``glmmTMB`` 1.1.8 and ``mgcv`` 1.9 or later. If ``lmerTest`` is installed, it is also used for Gaussian
 mixed models, in order to compare the *t* tests.
 
-If some models cannot be exported, the dialog lists them, with the reason.
+If some models cannot be exported, the dialog lists them, with the reason. This is the case of mixed models fitted by
+:ref:`adaptive quadrature <adaptive-quadrature>`, which ``glmmTMB`` does not offer.
 
 .. _stat-reading-the-comparison:
 

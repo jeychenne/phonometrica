@@ -558,6 +558,70 @@ inline double weighted_quantile_error(const std::vector<std::pair<double, double
 	return 0.5 * std::abs(weighted_quantile(sorted, std::min(p + s, 1.0)) - weighted_quantile(sorted, std::max(p - s, 0.0)));
 }
 
+// The Gauss–Hermite rule with m nodes for the standard normal density (the
+// probabilists' rule): nodes x and logs of the weights, ∫ f(x) φ(x) dx ≈
+// Σ_k w_k f(x_k), exact for polynomials of degree 2m − 1. For rules of any
+// size (the "quadrature" option of frequentist mixed models, up to 101 nodes).
+//
+// The nodes are the eigenvalues of the Jacobi matrix (Golub & Welsch 1969),
+// made symmetric and polished by Newton's method on the orthonormal Hermite
+// polynomial p_m (p_0 = 1, p_1 = x, √(j + 1) p_{j+1} = x p_j − √j p_{j−1};
+// p_m′ = √m p_{m−1}). The weights are the Christoffel numbers
+// w_k = 1 / Σ_{j<m} p_j(x_k)², from the same recurrence. Golub and Welsch take
+// them from the first components of the eigenvectors, squared: these lose
+// their relative accuracy as the weights of the outer nodes shrink (with
+// Eigen's solver, an error of 9e-10 for 21 nodes, 1e-5 for 31, 5 % for 41 and
+// orders of magnitude beyond; gauss_hermite_prob in mixed_model.cpp, kept for
+// its rules of 15 nodes or fewer). An adaptive rule multiplies each weight by
+// exp(x_k²/2), so that the outer nodes count as much as the others. Checked
+// against rules with 2 to 203 nodes computed with mpmath (50 digits): nodes
+// within 2e-16, weights within 6e-14 of their value
+// (tools/test_family_numerics.cpp, gen_reference_gauss_hermite.py).
+inline void gauss_hermite_rule(int m, std::vector<double> &x, std::vector<double> &log_w)
+{
+	x.assign((size_t) m, 0.0);
+	log_w.assign((size_t) m, 0.0);
+	if (m < 2) return;   // one node at 0 with weight 1
+	Eigen::MatrixXd J = Eigen::MatrixXd::Zero(m, m);
+	for (int k = 1; k < m; k++) J(k, k - 1) = J(k - 1, k) = std::sqrt((double) k);
+	const Eigen::VectorXd ev = Eigen::SelfAdjointEigenSolver<Eigen::MatrixXd>(J, Eigen::EigenvaluesOnly).eigenvalues();
+	// p_{m−1}(t), p_m(t) and Σ_{j<m} p_j(t)².
+	auto hermite = [m](double t, double &last, double &next, double &sum_sq) {
+		double p0 = 1.0, p1 = t;
+		sum_sq = 1.0;
+		for (int j = 1; j < m; j++)
+		{
+			sum_sq += p1 * p1;
+			const double p2 = (t * p1 - std::sqrt((double) j) * p0) / std::sqrt((double) (j + 1));
+			p0 = p1;
+			p1 = p2;
+		}
+		last = p0;
+		next = p1;
+	};
+	for (int k = 0; k < m; k++)
+	{
+		double t = (2 * k + 1 == m) ? 0.0 : 0.5 * (ev[k] - ev[m - 1 - k]);
+		double last, next, sum_sq;
+		for (int it = 0; it < 3 && t != 0.0; it++)
+		{
+			hermite(t, last, next, sum_sq);
+			const double step = next / (std::sqrt((double) m) * last);
+			if (!std::isfinite(step)) break;
+			t -= step;
+		}
+		hermite(t, last, next, sum_sq);
+		x[(size_t) k] = t;
+		log_w[(size_t) k] = -std::log(sum_sq);
+	}
+	// Symmetric to the last bit: the nodes and weights of the upper half.
+	for (int k = 0; k < m / 2; k++)
+	{
+		x[(size_t) k] = -x[(size_t) (m - 1 - k)];
+		log_w[(size_t) k] = log_w[(size_t) (m - 1 - k)];
+	}
+}
+
 } // namespace phonometrica::stats
 
 #endif // PHONOMETRICA_HYPER_RULE_HPP

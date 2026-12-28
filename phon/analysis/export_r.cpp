@@ -2069,6 +2069,18 @@ String r_export_blocker(const Model &model)
 	if (!model.has_source_rows())
 		return "This model was saved by an older version of Phonometrica that did not record which rows "
 		       "it was fitted on. Refit it to export it to R.";
+	// The likelihood by quadrature (the "quadrature" option): the script refits
+	// mixed models with glmmTMB, which has the Laplace approximation only, and
+	// would report the difference between the two approximations as a
+	// disagreement. lme4's glmer(nAGQ = n) is the same method for binomial and
+	// Poisson responses (its log-likelihood leaves out constants, and
+	// glmer.nb does not estimate theta with nAGQ > 1: on simulated counts,
+	// theta = 0.24 for 1.46 by integration).
+	if (model.quadrature > 1)
+		return String::format("This model was fitted with quadrature of the likelihood (%ld nodes), which the exported script "
+		                      "cannot reproduce: it refits mixed models with glmmTMB, which uses the Laplace approximation. "
+		                      "In R, lme4's glmer(..., nAGQ = %ld) is the same method for binomial and Poisson models.",
+		                      (long) model.quadrature, (long) model.quadrature);
 
 	Formula f;
 	try
