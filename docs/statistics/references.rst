@@ -109,6 +109,8 @@ References
   *Biometrics*, 50(4), 1171–1177.
 - Tierney, L. & Kadane, J.B. (1986). Accurate approximations for posterior moments and
   marginal densities. *Journal of the American Statistical Association*, 81(393), 82–86.
+- van Rij, J., Wieling, M., Baayen, R.H. & van Rijn, H. (2022). itsadug: Interpreting time series and autocorrelated
+  data using GAMMs. R package version 2.4.1. https://CRAN.R-project.org/package=itsadug
 - Veach, E. & Guibas, L.J. (1995). Optimally combining sampling techniques for Monte Carlo rendering.
   In *Proceedings of SIGGRAPH 95* (pp. 419–428). ACM.
 - Vehtari, A., Mononen, T., Tolvanen, V., Sivula, T. & Winther, O. (2016). Bayesian leave-one-out cross-validation

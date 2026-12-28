@@ -22,6 +22,8 @@ Release notes
 
 - **Alignment.** New dictionary for American English adapted from the CMU Pronouncing Dictionary, available as a plugin.
 
+- **Parts of speech.** Transcriptions in English can now be tagged with parts of speech, lemmas and morphological features. The model is available as a plugin. See :ref:`tag-parts-of-speech`.
+
 - **Manual.** The manual has been revised, with new pictures.
 
 1.0.0 (25/12/2026)

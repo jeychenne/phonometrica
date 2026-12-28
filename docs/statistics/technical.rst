@@ -120,7 +120,7 @@ positive definite, the covariance given the variance parameters is used instead 
 errors are then too small.
 
 **Satterthwaite's degrees of freedom** are computed as in ``lmerTest`` (Kuznetsova, Brockhoff & Christensen, 2017), from which
-the code is adapted (see :doc:`../about/acknowledgements`). For a linear function :math:`\mathbf{l}^{\top}\boldsymbol{\beta}` of the
+the code is adapted (see :ref:`Adapted code <adapted-code>`). For a linear function :math:`\mathbf{l}^{\top}\boldsymbol{\beta}` of the
 coefficients (a coefficient, a marginal mean, a contrast or a prediction),
 
 .. math::

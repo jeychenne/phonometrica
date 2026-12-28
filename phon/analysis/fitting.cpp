@@ -21,7 +21,7 @@
  * mgcv, version 1.9-3, by Simon N. Wood; Copyright (C) Simon N. Wood; GNU GPL version 2 or later): by-variables, the  *
  * use of the penalty scaling, random-effect smooths and the labels of the terms; one rule is taken from its source,   *
  * the constancy test of a numeric by-variable (sd > mean · eps · 1000). See the note before fit() and                 *
- * docs/about/acknowledgements.rst. The checks of the response and of the design follow R's conventions (R Core Team): *
+ * docs/about/adapted-code.rst. The checks of the response and of the design follow R's conventions (R Core Team):     *
  * the integer test of R_nonint, the rank rule of lm.fit. Random-effects terms are coded as R's model.matrix codes     *
  * them. The default priors of Bayesian fits (resolve_default_priors) are data-dependent weakly informative priors:    *
  * the rule of Gelman et al. (2008), predictors rescaled and centred, also rstanarm's documented default for a         *
@@ -1480,7 +1480,7 @@ static double profile_ar_rho(const Array<double> &y, const Array<double> &X,
 // ordered factor, which difference smooths reproduce; an uncentred block for a numeric variable, with smoothCon's
 // constancy test, sd > mean·ε·1000, taken from its source), the use of the penalty scaling (scale.penalty),
 // random-effect smooths, and the labels of the terms. Difference smooths and the profile of the AR(1) ρ are
-// Phonometrica's own. See docs/about/acknowledgements.rst.
+// Phonometrica's own. See docs/about/adapted-code.rst.
 
 // ── Difference smooths ───────────────────────────────────────────────
 //

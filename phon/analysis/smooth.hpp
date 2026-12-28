@@ -52,7 +52,7 @@
  * linear extrapolation beyond the outer knots (as mgcv's C routine crspl), the sum-to-zero constraint (smoothCon),    *
  * the uncentred basis of a numeric by-variable (smoothCon), random-effect smooths (smooth.construct.re.smooth.spec)   *
  * and the evaluation at new data (Predict.matrix), which follow mgcv's conventions. Validated against mgcv 1.9-3. See *
- * docs/about/acknowledgements.rst.                                                                                    *
+ * docs/about/adapted-code.rst.                                                                                        *
  *                                                                                                                     *
  * References (in addition to those above):                                                                            *
  *   - Wood, S. N. (2003). Thin plate regression splines. Journal of the Royal Statistical Society, Series B 65(1),    *

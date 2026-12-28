@@ -44,7 +44,7 @@
  * or gam.fit3 was translated), with the earlier derivative-free search as its fallback; psum_chisq evaluates the      *
  * probability of psum.chisq by Imhof's method (Imhof 1961). Results are validated against mgcv 1.9-3. See the         *
  * comments at each routine and                                                                                        *
- * docs/about/acknowledgements.rst.                                                                                    *
+ * docs/about/adapted-code.rst.                                                                                        *
  *                                                                                                                     *
  * lmerTest. Satterthwaite's degrees of freedom of the parametric terms of Gaussian GAMs fitted by REML with a random  *
  * term (gam_satterthwaite_setup) are adapted from the R package lmerTest, version 3.1-3, by Alexandra Kuznetsova, Per *
@@ -1069,7 +1069,7 @@ Model poisson(const Array<double> &y, const Array<double> &X, bool robust, int m
 // from reTest with recov (Wood 2013b): the reTest part translated, recov's linear algebra redone with a Schur
 // complement; smooth_term_tests is adapted from the loop of summary.gam; the AR(1) transform of penalized_lm is
 // adapted from bam.fit. psum_chisq evaluates the same probability as psum.chisq by another method (Imhof). See
-// docs/about/acknowledgements.rst.
+// docs/about/adapted-code.rst.
 
 // Search range for log10(λ), shared by the GAM engines. With penalties
 // scaled as in mgcv (scale.penalty) the optimum grows roughly with n, and

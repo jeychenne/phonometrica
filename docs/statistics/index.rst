@@ -222,6 +222,20 @@ models in R and displays both sets of estimates side by side (see
 with the data and the formula. The same command also exports Bayesian models, which are refitted with Stan (see
 :ref:`stat-verification-with-stan`).
 
+.. _stat-development:
+
+Development of the statistical engine
+-------------------------------------
+
+The estimation of linear, logistic and Poisson models without random effects was originally implemented by the author of
+Phonometrica. The rest of the statistical engine was implemented with the help of Claude Opus 4.6 and later versions (Anthropic),
+Fable 5.2 (Anthropic) and ChatGPT Astra 6.3 (OpenAI), under the author's direction, on the basis of published algorithms, open-source
+libraries and their documentation.
+
+The author reviewed the code and tested it against reference programs (see
+:ref:`Validation <stat-validation>`), and remains solely responsible for any errors. The sources are listed in
+:ref:`Adapted code <adapted-code>`.
+
 
 .. |settings| image:: ../../icons/settings.svg
    :width: 16px

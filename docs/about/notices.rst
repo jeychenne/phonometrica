@@ -3,7 +3,7 @@ License notices
 ================
 
 Some parts of Phonometrica come from projects whose licenses ask that their notice be reproduced with every copy of the
-program, including in binary form. The notices are given here; see :doc:`acknowledgements` for what each part is.
+program, including in binary form. The notices are given here; see :doc:`acknowledgements` and :doc:`adapted-code` for the origin of each part.
 
 CLDR
 ----

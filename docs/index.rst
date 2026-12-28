@@ -111,4 +111,5 @@ please :ref:`cite it <how-to-cite>`.
    about/citation
    about/license
    about/acknowledgements
+   about/adapted-code
    about/notices

@@ -127,7 +127,7 @@ double null_deviance(const Array<double> &y, const Array<double> &offset, const 
 // publications, documentation and source code as the reference (gam, gam.fit3, bam, summary.gam); the test of a
 // spline smooth is translated from mgcv's testStat, and the test of a random-effect smooth, the loop of smooth tests
 // and the AR(1) transform are adapted from its source. See the header of regression.cpp and
-// docs/about/acknowledgements.rst.
+// docs/about/adapted-code.rst.
 
 //! A range of columns belonging to one smooth term in the augmented design matrix,
 //! with the penalties acting on them.
