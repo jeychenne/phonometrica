@@ -16,6 +16,7 @@
 #include <phon/engine/compile/lower.hpp>
 
 #include <phon/engine/compile/diagnostic.hpp>
+#include <phon/engine/core/flat_hash_map.hpp>
 #include <phon/engine/core/flat_hash_set.hpp>
 #include <phon/engine/core/vector.hpp>
 #include <phon/engine/object/generic.hpp>
@@ -138,6 +139,10 @@ struct FuncState
 	Vector<Local> locals;
 	Vector<BlockInfo> blocks;
 	Vector<PendingWb> ref_writebacks; // enclosing by-ref loops, for `return`
+	// Where each constant of the function is in its pool, once the pool is large: see Lowerer::add_constant. It lives as
+	// long as the function is lowered, and the prototype keeps the pool alone.
+	FlatHashMap<uint64_t, int> constant_index;
+	intptr_t constants_indexed = 0; // the first constants of the pool, which are in the index
 	// The variables that are out of scope while a finally block is lowered at an early exit (emit_finally_copy), but
 	// which still live in their registers: `break` and `continue` close those that a function has captured.
 	Vector<const Vector<Local> *> hidden;
@@ -710,11 +715,32 @@ private:
 	}
 
 	// --- constants ---
-	int k_int(int64_t v) { return P().add_constant(Variant(Value::make_int(v))); }
-	int k_double(double v) { return P().add_constant(Variant(Value::make(v))); }
-	int k_symbol(Symbol s) { return P().add_constant(Variant(Value::make_symbol(s))); }
-	int k_string(const String &s) { return P().add_constant(Variant(s.to_value())); }
-	int k_class(Class *c) { return P().add_constant(Variant(class_object(c))); }
+	// The index of a constant in the pool of the function, added at the end of the pool if no constant has the same
+	// bits. Proto::add_constant looks for them in the whole pool, which takes a time that grows with the square of
+	// the number of constants (0.4 s for 60 000 numbers). Beyond a few constants, a table from the bits of each
+	// constant to its first index answers at once. The result is the same: same bits, same index, same order.
+	int add_constant(Variant v)
+	{
+		Proto &p = P();
+		if (p.constants.size() < kIndexedConstants)
+			return p.add_constant(std::move(v)); // most functions: a short pool, which a scan reads faster
+		auto &index = fs->constant_index;
+		for (intptr_t &i = fs->constants_indexed; i < p.constants.size(); ++i)
+			if (index.find(p.constants[i].value().bits()) == index.end()) // the first one keeps the index
+				index.insert(p.constants[i].value().bits(), static_cast<int>(i));
+		const uint64_t bits = v.value().bits();
+		if (auto it = index.find(bits); it != index.end())
+			return it->second;
+		p.constants.push_back(std::move(v));
+		return static_cast<int>(p.constants.size() - 1); // indexed by the next call
+	}
+	static constexpr intptr_t kIndexedConstants = 32;
+
+	int k_int(int64_t v) { return add_constant(Variant(Value::make_int(v))); }
+	int k_double(double v) { return add_constant(Variant(Value::make(v))); }
+	int k_symbol(Symbol s) { return add_constant(Variant(Value::make_symbol(s))); }
+	int k_string(const String &s) { return add_constant(Variant(s.to_value())); }
+	int k_class(Class *c) { return add_constant(Variant(class_object(c))); }
 
 	// --- expression compilation ---
 	void expr_to(Ast *node, int dest);
@@ -1198,7 +1224,7 @@ void Lowerer::expr_to(Ast *node, int dest)
 			// overloads added after the value was taken are still seen.
 			Cell *fc = generic_function_value(v->name);
 			emit_ABx(Opcode::LOADK, dest,
-			         static_cast<uint32_t>(P().add_constant(Variant(Value::make_cell(fc)))),
+			         static_cast<uint32_t>(add_constant(Variant(Value::make_cell(fc)))),
 			         ln(node));
 			break;
 		}
@@ -1210,7 +1236,7 @@ void Lowerer::expr_to(Ast *node, int dest)
 			if (find_constant(v->name, cv))
 			{
 				emit_ABx(Opcode::LOADK, dest,
-				         static_cast<uint32_t>(P().add_constant(Variant(cv))), ln(node));
+				         static_cast<uint32_t>(add_constant(Variant(cv))), ln(node));
 				break;
 			}
 			soft_error(node, "[Name error] undeclared name '" + std::string(symbol_name(v->name)) + "'",

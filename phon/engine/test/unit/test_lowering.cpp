@@ -255,3 +255,39 @@ TEST_CASE("lowering: the first value of a variable does not see the variable")
 	CHECK(refused("function f(a = b, b = 2)\n\treturn a\nend\n", "undeclared name 'b'"));
 	CHECK(refused("function f(a = a)\n\treturn a\nend\n", "undeclared name 'a'"));
 }
+
+// --- finding 21: the pool of constants of a large function ------------------------------------------------------------
+
+TEST_CASE("lowering: a constant that is written again has the index of the first one, in a pool of any size")
+{
+	// Beyond a few constants, the lowerer finds them in a table instead of reading the whole pool: same bits, same index.
+	// 300 assignments of 60 different numbers, then of 60 different texts (a text is a constant of its own each time).
+	std::string numbers = "function f()\n\tvar x = 0\n";
+	for (int i = 0; i < 300; ++i)
+		numbers += "\tx = x + " + std::to_string(i % 60) + ".5\n";
+	numbers += "\treturn x\nend\n";
+	const std::string listing = disassemble_source(String(numbers));
+	CHECK(listing.find("consts=60\n") != std::string::npos);
+	CHECK(listing.find("consts=61") == std::string::npos);
+	CHECK(run_text(numbers + "f()\n") == "9000"); // 5 times the sum of 0.5 to 59.5
+
+	std::string texts = "function g()\n\tvar s = \"\"\n";
+	for (int i = 0; i < 300; ++i)
+		texts += "\ts = \"t" + std::to_string(i % 60) + "\"\n";
+	texts += "\treturn s\nend\n";
+	CHECK(disassemble_source(String(texts)).find("consts=301\n") != std::string::npos);
+
+	// The first and the last use of a constant load the same index, with 100 other constants between them; two numbers
+	// that are equal but not written with the same bits (an Integer and a Float) are two constants.
+	std::string far = "function h()\n\tvar x = 123456.75\n";
+	for (int i = 0; i < 100; ++i)
+		far += "\tx = " + std::to_string(1000 + i) + ".125\n";
+	far += "\tx = 123456.75\n\tx = 70000\n\tx = 70000.0\n\tx = 70000\n\treturn x\nend\n";
+	const std::string far_listing = disassemble_source(String(far));
+	CHECK(far_listing.find("consts=103\n") != std::string::npos); // 123456.75, 100 numbers, 70000 and 70000.0
+	const std::string first = "LOADK      0 0 "; // the first constant of the pool, loaded in the variable
+	const size_t at = far_listing.find(first);
+	CHECK(at != std::string::npos);
+	CHECK(far_listing.find(first, at + 1) != std::string::npos);
+	CHECK(run_text(far + "h()\n") == "70000");
+}

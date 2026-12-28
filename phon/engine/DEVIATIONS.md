@@ -3336,3 +3336,12 @@ The entries below are the decisions that the fixes took. Tests: `test/scripts/te
     of each value, `sum`, `mean`, `min`, `max`, `diff`, `transpose`) and the operators between Arrays use it. A view
     with a step, or reversed, is still gathered. Nothing is written through the result, so the rules of copy on write
     are untouched; `contiguous()` keeps its meaning for the code that reads from `data()` or writes.
+17. **The lowerer finds the constants of a large function in a table (finding 21).** `Proto::add_constant` reads the
+    whole pool to find a constant with the same bits, for each constant: a time that grows with the square of their
+    number (0.41 s to compile a function with 60 000 different numbers, 0.2 s for a script of 20 000 lines that fill a
+    table; a text is never found, since each text is a cell of its own, and costs the same). `Lowerer::add_constant`
+    keeps, for a pool of more than 32 constants, a table from the bits of each constant to its first index
+    (`FuncState::constant_index`), which lives as long as the function is lowered. The pool, its order and the bytecode
+    are the same, constant for constant: the listings of every script of the repository and of three generated ones
+    (60 001 numbers; 40 000 texts and numbers; 6 500 constants with repetitions) are identical with and without the
+    table. The script editor checks a script while it is typed, which is where a large script paid this cost most often.
