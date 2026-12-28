@@ -3284,3 +3284,25 @@ The entries below are the decisions that the fixes took. Tests: `test/scripts/te
     The single scan also removes a cost that grew with the square of the number of pieces: each `find` converted a
     byte offset to a character position from the start of the text (see the performance table of
     `dev/AUDIT-scripting-engine.md`).
+13. **JSON follows RFC 8259 where it did not (findings 14 and 15, N07, N08).**
+    *Numbers written.* A Float was written with 15 significant digits (`String::convert`), which do not always give the
+    same Float back: `1.0000000000000002` became `1`, and the largest Float a number that reads as infinity.
+    `write_float` writes 15 digits when they are enough, so the usual numbers are written as before, and 16 or 17
+    otherwise, with `std::to_chars` and `fast_float`, which do not depend on the locale of the process (as
+    `format_number` does for Praat files). The display of numbers elsewhere is unchanged.
+    *Keys written.* A key that is not a text is written as its text: the keys `1` and `"1"` of a Table gave an object
+    with the name `"1"` twice, of which one value was lost on reading. Two keys with the same name are now an error
+    (`[JSON error] Two keys of a Table have the same name in JSON`); keys that are not texts are still accepted when
+    their names differ.
+    *Numbers read.* The parser took the digits without counting them and left the rest to `strtod`, which reads more
+    than JSON: `01`, `1.` and `-.5` were accepted. It now follows the grammar of section 6 and reports the first
+    character that it does not allow. The conversion uses `std::from_chars` and `fast_float`. A number too large for a
+    Float (`1e400`) was read as infinity, which `to_json` cannot write: it is refused with `Number too large for a
+    Float`, a message of its own. A number too small is 0, and an integer beyond the range of Integer a Float, as before.
+    *Texts read.* A control character inside a string (a tabulation, a line end) was copied; section 7 requires an
+    escape, and the text is now refused at this character. **Visible change:** a file with such strings, which other
+    readers of JSON refuse too, is no longer read.
+    *Depth.* The parser and the writer call themselves for each array or object inside another one, without a limit:
+    200 000 brackets overflowed the stack of the process. Both stop at 1000 levels, with an error.
+    Left as they are: a byte order mark at the start of the text is an error (`read_file` removes it), and an object
+    with the same name twice keeps the last value.
