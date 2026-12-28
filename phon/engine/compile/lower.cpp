@@ -141,6 +141,7 @@ struct FuncState
 	int free_reg = 0;
 	int max_reg = 0;
 	int finally_base = 0; // m_finally_stack size at function entry (return unwinds to here)
+	int loop_base = 0;    // m_loops size at function entry: the loops below it belong to the enclosing functions
 	bool is_module;
 	// Body of a class's `init` or `set_item`: the call's result is always `this` (the
 	// constructor's new instance; the instance `x[i] = v` writes back), so `return`
@@ -1740,6 +1741,7 @@ int Lowerer::compile_function(FunctionDefinition *f, bool dispatched)
 	FuncState *saved = fs;
 	fs = &cfs;
 	cfs.finally_base = static_cast<int>(m_finally_stack.size());
+	cfs.loop_base = static_cast<int>(m_loops.size());
 	cfs.result_type = type_ref(f->return_type.get());
 
 	for (auto &p : f->params)
@@ -1845,7 +1847,9 @@ void Lowerer::lower_statement(Ast *node)
 		break;
 	case NodeKind::LoopControl:
 	{
-		if (m_loops.empty())
+		// A loop of an enclosing function is not a loop of this one: the jump would be patched into the code of the
+		// other function (the parser refuses it too).
+		if (static_cast<int>(m_loops.size()) <= fs->loop_base)
 			error(node, "[Compile error] 'break'/'continue' outside a loop");
 		auto *lc = node->as<LoopControl>();
 		// Run the finally of every `try` between here and the loop before jumping.
@@ -3343,6 +3347,7 @@ int Lowerer::compile_defaults_thunk(ClassDeclaration *cls)
 	FuncState *saved = fs;
 	fs = &cfs;
 	cfs.finally_base = static_cast<int>(m_finally_stack.size());
+	cfs.loop_base = static_cast<int>(m_loops.size());
 
 	declare_local(this_symbol(), true, cls); // reg 0 = this
 
@@ -3483,6 +3488,7 @@ int Lowerer::compile_method(FunctionDefinition *m, bool is_init, ClassDeclaratio
 	FuncState *saved = fs;
 	fs = &cfs;
 	cfs.finally_base = static_cast<int>(m_finally_stack.size());
+	cfs.loop_base = static_cast<int>(m_loops.size());
 	cfs.returns_this = is_init || m->name == intern("set_item");
 	cfs.method_name = m->name;
 	cfs.result_type = method_result(m);
@@ -3536,6 +3542,7 @@ int Lowerer::compile_accessor(FieldDeclaration *fd, bool is_setter)
 	FuncState *saved = fs;
 	fs = &cfs;
 	cfs.finally_base = static_cast<int>(m_finally_stack.size());
+	cfs.loop_base = static_cast<int>(m_loops.size());
 
 	if (!is_setter)
 		cfs.result_type = type_ref(fd->type.get());
@@ -3674,6 +3681,7 @@ void Lowerer::compile_class(ClassDeclaration *c)
 		FuncState *saved = fs;
 		fs = &cfs;
 	cfs.finally_base = static_cast<int>(m_finally_stack.size());
+	cfs.loop_base = static_cast<int>(m_loops.size());
 		declare_local(this_symbol(), true, c);
 		emit_ABC(Opcode::RET, 0, 1, 0, ln(c)); // empty body: defaults ran at construction; return this
 		child->num_regs = cfs.max_reg > 1 ? cfs.max_reg : 1;
@@ -3914,6 +3922,7 @@ void Lowerer::compile_module(Ast *module_ast, CompiledModule &out)
 	FuncState mfs(main, nullptr, true);
 	fs = &mfs;
 	mfs.finally_base = static_cast<int>(m_finally_stack.size());
+	mfs.loop_base = static_cast<int>(m_loops.size());
 
 	// Pass 0: resolve imports first (design §11), so an imported module's public function
 	// names are known generics before any code — including forward references — is lowered.
