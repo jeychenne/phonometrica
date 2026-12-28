@@ -863,6 +863,43 @@ private:
 	// True when evaluating `node` cannot run any code, so nothing can change between
 	// two reads of a container that straddle it.
 	static bool is_inert(Ast *node) noexcept;
+	// Whether evaluating `node` can run code of the script, which may assign a variable of this function: through a
+	// function that has captured it, or through a `ref` parameter that it is given to. Numbers, names, operators and
+	// literals of lists cannot; a call can, and so can everything that may call a method or an accessor (an index, a
+	// field, a text built from values).
+	static bool can_run_code(Ast *node) noexcept;
+	// expr_any(node) for an operand that is used after `later` has been evaluated. A local variable lends its own
+	// register (expr_any), so the instruction would read the value that the variable has *then*: if `later` can run
+	// code, the operand gets a register of its own, and keeps the value it had when it was evaluated. A variable of the
+	// script or a captured one is always read into a register at that point, so `x + change()` gave another result
+	// for a local `x` than for these.
+	// `copied` tells that the register is such a copy, which drop_copy() empties once the instruction has used it: a
+	// register keeps its value until it is reused, and a list with a second owner is copied by its next store.
+	int expr_before(Ast *node, Ast *later, bool &copied)
+	{
+		copied = false;
+		const int before = fs->free_reg;
+		const int r = expr_any(node);
+		if (r >= before || !can_run_code(later))
+			return r; // a register of its own already, or nothing can change the variable
+		const int t = reg_alloc(node);
+		emit_ABC(Opcode::MOVE, t, r, 0, ln(node));
+		copied = true;
+		return t;
+	}
+	void drop_copy(int reg, bool copied, uint32_t line)
+	{
+		if (copied)
+			emit_ABC(Opcode::LOADNULL, reg, 0, 0, line);
+	}
+	// Whether `reg` is the register of a variable that is in scope.
+	bool is_local_register(int reg) const
+	{
+		for (intptr_t i = 0; i < fs->locals.size(); ++i)
+			if (fs->locals[i].reg == reg && fs->locals[i].name != NO_SYMBOL)
+				return true;
+		return false;
+	}
 
 	static Opcode arith_opcode(Lexeme op, bool &swap_operands, bool &is_compare);
 
@@ -1243,12 +1280,14 @@ void Lowerer::expr_to(Ast *node, int dest)
 		if (e->indices.size() == 1 && has_slice)
 		{
 			int save = fs->free_reg;
-			int b = expr_any(e->object.get());
+			bool copied;
+			int b = expr_before(e->object.get(), e->indices[0].get(), copied);
 			int c = reg_alloc(node); // slice base: start, stop, step (3 consecutive regs)
 			reg_alloc(node);
 			reg_alloc(node);
 			emit_slice_parts(e->indices[0]->as<SliceExpression>(), c);
 			emit_ABC(Opcode::GETSLICE, dest, b, c, ln(node));
+			drop_copy(b, copied, ln(node));
 			reg_free_to(save);
 			break;
 		}
@@ -1283,9 +1322,11 @@ void Lowerer::expr_to(Ast *node, int dest)
 			break;
 		}
 		int save = fs->free_reg;
-		int b = expr_any(e->object.get());
+		bool copied;
+		int b = expr_before(e->object.get(), e->indices[0].get(), copied);
 		int c = expr_any(e->indices[0].get());
 		emit_ABC(Opcode::GETINDEX, dest, b, c, ln(node));
+		drop_copy(b, copied, ln(node));
 		reg_free_to(save);
 		break;
 	}
@@ -1444,11 +1485,14 @@ void Lowerer::compile_binary(BinaryExpression *b, int dest)
 	bool swap = false, is_compare = false;
 	Opcode op = arith_opcode(b->op, swap, is_compare);
 	int save = fs->free_reg;
-	int l = expr_any(b->lhs.get());
+	bool copied;
+	const int left = expr_before(b->lhs.get(), b->rhs.get(), copied);
+	int l = left;
 	int r = expr_any(b->rhs.get());
 	if (swap)
 		std::swap(l, r);
 	emit_ABC(op, dest, l, r, ln(b));
+	drop_copy(left, copied, ln(b));
 	reg_free_to(save);
 }
 
@@ -1456,11 +1500,35 @@ void Lowerer::compile_logical(BinaryExpression *b, int dest)
 {
 	// `a and b`: if a is falsy, result is a; else result is b.
 	// `a or b` : if a is truthy, result is a; else result is b.
-	expr_to(b->lhs.get(), dest);
+	// The first operand is stored in the register of the result before the second one is evaluated. If this register
+	// is that of a variable (`x = y and x`), the second operand must not read it by then: it read the first operand
+	// instead of the variable. The result is then built in a register of its own. A literal, or another variable,
+	// cannot read the register, and the usual `x = x or "default"` needs nothing more.
+	Ast *rhs = b->rhs.get();
+	bool apart = false;
+	if (is_local_register(dest))
+	{
+		if (auto *v = rhs->as<Variable>())
+		{
+			NameRef nr = resolve(v->name);
+			apart = nr.kind == NameKind::Local && nr.index == dest;
+		}
+		else
+			apart = !is_inert(rhs);
+	}
+	const int save = fs->free_reg;
+	const int result = apart ? reg_alloc(b) : dest;
+	expr_to(b->lhs.get(), result);
 	Opcode test = (b->op == Lexeme::And) ? Opcode::JMPF : Opcode::JMPT;
-	intptr_t j = emit_jump(test, dest, ln(b));
-	expr_to(b->rhs.get(), dest);
+	intptr_t j = emit_jump(test, result, ln(b));
+	expr_to(rhs, result);
 	patch_jump(j);
+	if (apart)
+	{
+		emit_ABC(Opcode::MOVE, dest, result, 0, ln(b));
+		drop_copy(result, true, ln(b)); // the variable is the only owner of its value again
+		reg_free_to(save);
+	}
 }
 
 void Lowerer::compile_concat_parts(AstList &parts, int dest, uint32_t line)
@@ -2389,6 +2457,80 @@ bool Lowerer::is_inert(Ast *node) noexcept
 	}
 }
 
+bool Lowerer::can_run_code(Ast *node) noexcept
+{
+	if (!node)
+		return false;
+	switch (node->kind)
+	{
+	case NodeKind::NullLiteral:
+	case NodeKind::BoolLiteral:
+	case NodeKind::IntegerLiteral:
+	case NodeKind::FloatLiteral:
+	case NodeKind::StringLiteral:
+	case NodeKind::Variable:
+	case NodeKind::ThisExpression:
+	case NodeKind::FunctionDefinition: // makes a function, does not call it
+		return false;
+	case NodeKind::UnaryExpression:
+		return can_run_code(node->as<UnaryExpression>()->operand.get());
+	case NodeKind::BinaryExpression:
+	{
+		// The operators are those of the engine for numbers, lists and arrays: no method stands behind them.
+		auto *b = node->as<BinaryExpression>();
+		return can_run_code(b->lhs.get()) || can_run_code(b->rhs.get());
+	}
+	case NodeKind::IsExpression:
+		return can_run_code(node->as<IsExpression>()->expr.get());
+	case NodeKind::ConditionalExpression:
+	{
+		auto *c = node->as<ConditionalExpression>();
+		for (auto &e : c->conds)
+			if (can_run_code(e.get()))
+				return true;
+		for (auto &e : c->values)
+			if (can_run_code(e.get()))
+				return true;
+		return can_run_code(c->else_value.get());
+	}
+	case NodeKind::SliceExpression:
+	{
+		auto *sl = node->as<SliceExpression>();
+		return can_run_code(sl->start.get()) || can_run_code(sl->stop.get()) || can_run_code(sl->step.get());
+	}
+	case NodeKind::ListLiteral:
+		for (auto &e : node->as<ListLiteral>()->items)
+			if (can_run_code(e.get()))
+				return true;
+		return false;
+	case NodeKind::SetLiteral:
+		for (auto &e : node->as<SetLiteral>()->items)
+			if (can_run_code(e.get()))
+				return true;
+		return false;
+	case NodeKind::ArrayLiteral:
+		for (auto &e : node->as<ArrayLiteral>()->elems)
+			if (can_run_code(e.get()))
+				return true;
+		return false;
+	case NodeKind::TableLiteral:
+	{
+		auto *t = node->as<TableLiteral>();
+		for (auto &e : t->keys)
+			if (can_run_code(e.get()))
+				return true;
+		for (auto &e : t->values)
+			if (can_run_code(e.get()))
+				return true;
+		return false;
+	}
+	default:
+		// A call, a construction, `cast`, `spawn`; an index or a field (get_item, an accessor); a text built from
+		// values (to_string); a list built from a loop (iterate, next).
+		return true;
+	}
+}
+
 int Lowerer::load_index_object(IndexExpression *ix, WbChain &chain)
 {
 	return load_object_for_write(ix->object.get(), chain);
@@ -2589,8 +2731,17 @@ void Lowerer::compile_assignment(Assignment *a)
 			bool sw = false, cmp = false;
 			Opcode op = arith_opcode(binop, sw, cmp);
 			int save = fs->free_reg;
+			// `x += change()`: the variable is read before its new value is calculated, as in `x = x + change()`.
+			const bool copied = is_local_register(cur) && can_run_code(value);
+			if (copied)
+			{
+				int before = reg_alloc(a);
+				emit_ABC(Opcode::MOVE, before, cur, 0, ln(a));
+				cur = before;
+			}
 			int vr = expr_any(value);
 			emit_ABC(op, dest, cur, vr, ln(a));
+			drop_copy(cur, copied, ln(a));
 			reg_free_to(save);
 		}
 	};

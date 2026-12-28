@@ -3222,3 +3222,17 @@ The entries below are the decisions that the fixes took. Tests: `test/scripts/te
    error] the step of the 'for' loop (S) is too small to change its variable (X)` instead of running without end.
    A bound or a step that is `nan` still gives a loop that does not run, as before: making it an error, like a step
    of zero, is left to the author.
+8. **An operand keeps the value that it had when it was evaluated (finding 9, N05).** `expr_any` lends the register of a
+   local variable to the instruction that uses it, without a copy. The instruction then reads the variable when it
+   runs, after the operands that follow it: in `x + change()`, where `change` assigns `x` (a function that has
+   captured it, or a `ref` parameter), the sum used the new `x` for a local variable and the old one for a variable of
+   the script or a captured one, which are read into a register when they are reached. `expr_before` copies the
+   variable into a register of its own when the operands that follow can run code (`can_run_code`: a call, an index or
+   a field, which may call `get_item` or an accessor, a text built from values; never a number, a name or an operator),
+   and `drop_copy` empties the copy after the instruction, so that a list does not keep a second owner that would make
+   its next store copy it. It is used for the left operand of a binary operator, for the list of `xs[f()]` and
+   `xs[a:f()]`, and for the variable of `x += f()`. The cost is two instructions next to a call; an expression without
+   a call is lowered as before.
+   The same aliasing, the other way round: `x = y and x` stored `y` in the register of `x` before the second operand
+   read it, so `x` became `y`. When the register of the result is that of a variable that the second operand may read,
+   `compile_logical` builds the result in a register of its own.

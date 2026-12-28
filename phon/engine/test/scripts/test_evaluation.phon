@@ -1,0 +1,234 @@
+# Order of evaluation of the operands (audit of the scripting engine, December 2026). Each group failed before its fix: see dev/AUDIT-scripting-engine.md.
+
+# --- Finding 9: an operand keeps the value that it had when it was evaluated -----------------------------------------
+
+# A local variable lent its register to the instruction, which read it after the right operand had run: the result
+# was 11 for a local variable, and 3 for a variable of the script.
+function local_then_call()
+    var x = 1
+    function change()
+        x = 9
+        return 2
+    end
+    return [x + change(), x]
+end
+assert(local_then_call() == [3, 9], "a local variable is read before the call that changes it")
+
+var shared = 1
+function change_shared()
+    shared = 9
+    return 2
+end
+assert(shared + change_shared() == 3 and shared == 9, "a variable of the script is read before the call that changes it")
+
+function captured_then_call()
+    var x = 1
+    var inner = function()
+        var change = function()
+            x = 9
+            return 2
+        end
+        return x + change()
+    end
+    return [inner(), x]
+end
+assert(captured_then_call() == [3, 9], "a captured variable is read before the call that changes it")
+
+function add_hundred(ref v)
+    v = v + 100
+    return 3
+end
+function ref_then_call()
+    var x = 7
+    return [x + add_hundred(x), x]
+end
+assert(ref_then_call() == [10, 107], "a variable is read before the call that changes it by reference")
+
+function through_ref(ref v)
+    return [v + add_hundred(v), v]
+end
+function ref_parameter()
+    var x = 7
+    return through_ref(x)
+end
+assert(ref_parameter() == [10, 107], "a parameter by reference is read before the call that changes it")
+
+# Every operator, against the same calculation with the left value saved first.
+function every_operator()
+    var x = 7
+    var change = function()
+        x = x + 100
+        return 3
+    end
+    var wrong = []
+    var saved = x
+    if x + change() != saved + 3 then
+        append(wrong, "+")
+    end
+    saved = x
+    if x - change() != saved - 3 then
+        append(wrong, "-")
+    end
+    saved = x
+    if x * change() != saved * 3 then
+        append(wrong, "*")
+    end
+    saved = x
+    if x / change() != saved / 3 then
+        append(wrong, "/")
+    end
+    saved = x
+    if x ^ change() != saved ^ 3 then
+        append(wrong, "^")
+    end
+    saved = x
+    if x div change() != saved div 3 then
+        append(wrong, "div")
+    end
+    saved = x
+    if x mod change() != saved mod 3 then
+        append(wrong, "mod")
+    end
+    x = 3
+    if not (x == change()) then
+        append(wrong, "==")
+    end
+    x = 3
+    if x != change() then
+        append(wrong, "!=")
+    end
+    x = 2
+    if not (x < change()) then
+        append(wrong, "<")
+    end
+    x = 3
+    if not (x <= change()) then
+        append(wrong, "<=")
+    end
+    x = 4
+    if not (x > change()) then
+        append(wrong, ">")
+    end
+    x = 3
+    if not (x >= change()) then
+        append(wrong, ">=")
+    end
+    return wrong
+end
+assert(every_operator() == [], "the left operand of every operator is read first")
+
+# The same for a list that is read before its index or its bounds are calculated.
+function list_then_index()
+    var xs = [10, 20, 30]
+    var shrink = function()
+        xs = [99]
+        return 2
+    end
+    return [xs[shrink()], xs]
+end
+assert(list_then_index() == [20, [99]], "a list is read before the index that changes it")
+
+function list_then_bounds()
+    var xs = [10, 20, 30]
+    var shrink = function()
+        xs = [99]
+        return 2
+    end
+    return [xs[1:shrink()], xs]
+end
+assert(list_then_bounds() == [[10, 20], [99]], "a list is read before the bound that changes it")
+
+var script_list = [10, 20, 30]
+function shrink_script_list()
+    script_list = [99]
+    return 2
+end
+assert(script_list[shrink_script_list()] == 20, "a list of the script is read before the index that changes it")
+
+# `x += f()` is `x = x + f()`.
+function compound_local()
+    var x = 1
+    var change = function()
+        x = 50
+        return 2
+    end
+    x += change()
+    var sum = x
+    x = 10
+    x -= change()
+    var difference = x
+    x = 10
+    x *= change()
+    var product = x
+    x = 10
+    x /= change()
+    return [sum, difference, product, x]
+end
+assert(compound_local() == [3, 8, 20, 5], "a compound assignment reads its variable before the new value is calculated")
+
+var script_counter = 1
+function change_script_counter()
+    script_counter = 50
+    return 2
+end
+script_counter += change_script_counter()
+assert(script_counter == 3, "a compound assignment to a variable of the script")
+
+# The arguments of a call and the items of a list are evaluated from left to right, each one when it is reached.
+function left_to_right()
+    var x = 1
+    var change = function()
+        x = 9
+        return 2
+    end
+    var pair = function(a, b)
+        return [a, b]
+    end
+    return [pair(x, change()), [x, change(), x]]
+end
+assert(left_to_right() == [[1, 2], [9, 2, 9]], "arguments and items are evaluated from left to right")
+
+# --- N05: `x = y and x` ----------------------------------------------------------------------------------------------
+
+# The first operand was stored in the variable before the second one read it.
+function logical_self()
+    var x = 5
+    var y = 7
+    x = y and x
+    var a = x
+    var w = 3
+    var z = null
+    w = z or w
+    var k = false
+    k = k or y
+    var d = 1
+    d = d and (d + 1)
+    var e = 4
+    e = (y and e) or 0
+    var f = 6
+    f = if y then (y and f) else 0 end
+    return [a, w, k, d, e, f]
+end
+assert(logical_self() == [5, 3, 7, 2, 4, 6], "the second operand of and/or reads the variable that is assigned")
+
+function logical_closure()
+    var x = 1
+    var read = function()
+        return x
+    end
+    x = 100 and read()
+    var a = x
+    x = null or read()
+    return [a, x]
+end
+assert(logical_closure() == [1, 1], "a function called by the second operand reads the variable as it was")
+
+function logical_default(label)
+    label = label or "none"
+    var other = null
+    other = other or label
+    return [label, other]
+end
+assert(logical_default(null) == ["none", "none"] and logical_default("a") == ["a", "a"], "the usual default values")
+
+print("evaluation tests passed")
