@@ -27,7 +27,9 @@
 #  4. A term of five whose posterior reaches correlations of ±1: the
 #     prior of a covariance close to singular (external audit of
 #     2026-12-28), on a design in which the five effects are
-#     exchangeable.
+#     exchangeable; and the warning on the precision of the intervals of
+#     the hyperparameters, which this fit has and those of sections 1 to 3
+#     have not.
 #
 # Data: test/data/bayesian_range/range.tsv (gen_data_bayesian_range.R),
 # 600 rows, 20 speakers crossed with 10 words; symmetric.tsv
@@ -57,6 +59,10 @@ function br_lines(w as String, what as String)
 end
 
 var MARK = "Results with 10 or more variance and correlation parameters in the random terms have not been compared with a sampler: if a conclusion rests on them, confirm them with one (brms, for instance)."
+# The warning of a fit whose denser sample of the hyperparameters has left the
+# bounds of their intervals with a standard error above 0.2 posterior SD
+# (DENSE_WARN_ERROR in mixed_model.cpp).
+var IMPRECISE = "The bounds of the credible intervals of the hyperparameters are imprecise: their standard error reaches "
 var SPLIT = "Drop the slopes that the design does not call for, or their correlations: effects written in separate terms are uncorrelated, as in "
 
 start_section("BAYESIAN MIXED MODELS: TEN OR MORE VARIANCE AND CORRELATION PARAMETERS (FIX BATCH 30)")
@@ -108,6 +114,12 @@ var none = ["y ~ x1 + x2 + (1 + x1 + x2 | sp)", "y ~ x1 + x2 + (1 + x1 + x2 | sp
 for f in none do
     var m = fit(f, d, Prior())
     br_true(f & ": no warning on the number of parameters", not contains(m.warning, "variance and correlation parameters"), "warning: '" & m.warning & "'")
+    br_true(f & ": no warning on the precision of the intervals", not contains(m.warning, IMPRECISE), "warning: '" & m.warning & "'")
+end
+# Nor do the fits of sections 1 and 2, with 10 to 16 parameters and 20
+# speakers: the standard error of a bound is 0.06 to 0.14 posterior SD there.
+for m in [m1, m1b, m1c, m1d, m2, m2b, m2c] do
+    br_true("ten parameters or more, 20 speakers: no warning on the precision of the intervals", not contains(m.warning, IMPRECISE), "warning: '" & m.warning & "'")
 end
 var mf = fit("y ~ x1 + x2 + x3 + (1 + x1 + x2 + x3 | sp)", d)
 br_true("frequentist, one term of four: no warning on the number of parameters", not contains(mf.warning, "variance and correlation parameters"), "warning: '" & mf.warning & "'")
@@ -176,3 +188,10 @@ br_true("exchangeable effects: five SDs and ten correlations", n_sd == 5 and n_c
 br_true("exchangeable effects: the means of the five SDs agree", sd_hi < 1.15 * sd_lo, "they range from " & to_string(sd_lo) & " to " & to_string(sd_hi))
 br_true("exchangeable effects: the means of the ten correlations agree", cor_hi - cor_lo < 0.15, "they range from " & to_string(cor_lo) & " to " & to_string(cor_hi))
 br_true("exchangeable effects: the residual SD", abs(res_sd - 1.0) < 0.1, "its mean is " & to_string(res_sd))
+# With 15 parameters and 8 speakers, the denser sample ends at its 34,234
+# points with a standard error of 0.47 posterior SD for a bound (effective
+# sample size 802): the fit says so, on one line, beside the warnings on the
+# number of parameters and on the effective sample size of the rule (70 of
+# 1,024).
+br_true("exchangeable effects: the warning on the precision of the intervals", br_lines(m4.warning, IMPRECISE & "0.") == 1, "warning: '" & m4.warning & "'")
+br_true("exchangeable effects: the effective sample size is given", contains(m4.warning, "posterior standard deviations (effective sample size ") and contains(m4.warning, " points)."), "warning: '" & m4.warning & "'")

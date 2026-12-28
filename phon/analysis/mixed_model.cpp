@@ -7712,8 +7712,24 @@ static void finish_hyper_rule(HyperRuleOutput &out, const std::vector<double> &l
 // binomial ones also lose a bias of the rule, which had too few points where
 // the SD of the slope is near 0: its lower bound was 0.034 and 0.060 and is
 // now 0.012 and 0.023, for 0.015 and 0.029 with Stan (30,000 draws).
+//
+// The warning. The sample stops short of DENSE_ERROR when it has used the
+// points it is allowed: a large model, whose evaluations are costly, or a
+// posterior that the kernels follow badly. The fit carries a warning when the
+// error left exceeds DENSE_WARN_ERROR, with the effective sample size
+// (report_hyper_rule): the summaries of the hyperparameters come from this
+// sample, and the effective sample size of the rule, which had the only
+// warning until 2026-12-28, says nothing of it (external audit of 2026-12-28:
+// with six correlated effects and eight speakers, 63 of 1,024 for the rule,
+// 2 of 34,179 for this sample). The limit is set on the fits of the Bayesian
+// suite (99 with such a sample): the error is below 0.10 in 89 of them and
+// reaches 0.15 in the others, large models that take the first batch only
+// and agree with their Stan references. Beyond, it is 0.21 to 0.56 for five
+// and six correlated effects over eight speakers, where the posterior SDs of
+// coefficients that a symmetric design makes equal differ by 1 to 17 %.
 constexpr intptr_t DENSE_MOST = 32;
 constexpr double DENSE_ERROR = 0.05;
+constexpr double DENSE_WARN_ERROR = 0.20;
 constexpr double DENSE_NANOSECONDS = 4e9;
 constexpr int KERNEL_DF = 5;
 constexpr double KERNEL_BANDWIDTH = 1.3;
@@ -12470,9 +12486,11 @@ static bool diag_grid_on()
 // What the integration reports (audit A5b-F6): the number of points and the
 // effective sample size (sampling rule) as fields of the model, and a
 // warning when points near the mode could not be evaluated, when the
-// weights of the sampling rule are dominated by a few points, or when the
-// posterior of the hyperparameters had not fallen off at the edge of the
-// range explored (the posterior may not be integrable).
+// weights of the sampling rule are dominated by a few points, when the denser
+// sample from which the hyperparameters are summarised has left the bounds of
+// their intervals imprecise (DENSE_WARN_ERROR), or when the posterior of the
+// hyperparameters had not fallen off at the edge of the range explored (the
+// posterior may not be integrable).
 static void report_hyper_rule(Model &model, const HyperRuleOutput &rule)
 {
 	model.integration_points = rule.n_points;
@@ -12491,6 +12509,12 @@ static void report_hyper_rule(Model &model, const HyperRuleOutput &rule)
 	{
 		add(String::format("The posterior of the hyperparameters was hard to integrate (effective sample size %.0f of "
 		                   "%ld): credible intervals are less accurate than usual.", rule.ess, (long) rule.n_points));
+	}
+	if (rule.kind == 3 && !rule.dense.empty() && !(rule.dense.error <= DENSE_WARN_ERROR))
+	{
+		add(String::format("The bounds of the credible intervals of the hyperparameters are imprecise: their standard error "
+		                   "reaches %.2f posterior standard deviations (effective sample size %.0f of %ld points).",
+		                   rule.dense.error, rule.dense.ess, (long) rule.dense.w.size()));
 	}
 	if (rule.unsettled)
 	{
