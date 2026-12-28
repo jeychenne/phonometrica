@@ -2990,6 +2990,9 @@ void Lowerer::compile_for_each_ref(ForEach *s)
 	// back after the loop — and before any `return` out of the loop, which would
 	// otherwise drop the mutations on the floor. A collection with nowhere to go back to
 	// (`for ref x in f()`) still iterates, mutating a copy that is discarded.
+	// The loop always works on a copy that only it owns, whatever the collection is read from: an error that
+	// interrupts it leaves the collection as it was (the copy is dropped with the registers of the loop), and the
+	// body reads the collection as it was when the loop started.
 	enter_block();
 	// The iteration protocol reads its state from consecutive registers, so the whole
 	// block is reserved before anything is compiled into it; the collection's own
@@ -3008,20 +3011,19 @@ void Lowerer::compile_for_each_ref(ForEach *s)
 		NameRef nr = resolve(cv->name);
 		if (nr.kind == NameKind::Local && !nr.is_ref)
 		{
-			// The local is *moved* into `base` (and its slot nulled) so a uniquely-owned
-			// list is not cloned. Nobody else can read that register, so the hole is
-			// invisible — which is why only a plain local gets this treatment.
+			// The local keeps its value while the loop runs, as a module or captured variable does: the collection has
+			// two owners, so ITER_INITREF gives the loop a copy of its own, which is put back at the end. The local
+			// was emptied instead, to spare the copy: a read of the collection in the body gave null, and so did
+			// the variable after an error (the handler drops the registers of the loop, and nothing was put back),
+			// although an interrupted loop must leave the collection as it was.
 			emit_ABC(Opcode::MOVE, base, nr.index, 0, ln(s));
-			emit_ABC(Opcode::LOADNULL, nr.index, 0, 0, ln(s)); // source emptied for the loop
 			chain.push_back(WbStep{WbStep::Local, base, nr.index, 0});
 		}
 		else if (nr.kind == NameKind::Local && nr.is_ref)
 		{
 			// A `ref` parameter, or an enclosing by-ref loop's value variable: deref to
 			// `base`, mutate that, and write it back through the reference — the same
-			// shape as an index or field mutation through a ref (§7). The slot is *not*
-			// emptied the way a plain local's is: it aliases storage another frame can
-			// read, which must not see a null while the loop runs.
+			// shape as an index or field mutation through a ref (§7).
 			emit_ABC(Opcode::DEREF, base, nr.index, 0, ln(s));
 			chain.push_back(WbStep{WbStep::Ref, base, nr.index, 0});
 		}
@@ -3058,8 +3060,10 @@ void Lowerer::compile_for_each_ref(ForEach *s)
 	check_not_predefined(s->value, s);
 	push_local({s->value, valreg, false, false, /*is_ref=*/true});
 	if (pair)
+	{
 		check_not_predefined(s->key, s);
 		push_local({s->key, keyreg, false, false});
+	}
 
 	emit_ABC(Opcode::ITER_INITREF, base, 0, 0, ln(s));
 

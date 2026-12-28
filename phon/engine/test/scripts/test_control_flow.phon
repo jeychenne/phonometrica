@@ -530,4 +530,222 @@ function capture_after_break()
 end
 assert(capture_after_break() == [10, 20, 30], "a function created after the break of an earlier line")
 
+
+# --- Finding 2: a loop by reference works on its own copy until it ends ----------------------------------------------
+
+# "If an error interrupts the loop, the list is not modified" (tutorial, "Values and references"). A local list was
+# null after the error, and null in the body of the loop.
+function ref_loop_error()
+    var xs = [1]
+    try
+        for ref x in xs do
+            x = 2
+            throw Error("stop")
+        end
+    catch
+        return xs
+    end
+end
+assert(ref_loop_error() == [1], "an error in a loop by reference leaves a local list as it was")
+
+function ref_loop_error_later()
+    var xs = [1, 2, 3]
+    try
+        for i, ref x in xs do
+            x = x * 10
+            if i == 2 then
+                throw Error("stop")
+            end
+        end
+    catch
+    end
+    return xs
+end
+assert(ref_loop_error_later() == [1, 2, 3], "an error at the second item leaves the first one as it was")
+
+function ref_loop_reads()
+    var xs = [1, 2, 3]
+    var sizes = []
+    for ref x in xs do
+        append(sizes, len(xs))
+        x = x + len(xs)
+    end
+    return [xs, sizes]
+end
+assert(ref_loop_reads() == [[4, 5, 6], [3, 3, 3]], "the body of a loop by reference can read the list")
+
+function ref_loop_closure()
+    var xs = [1, 2]
+    var snapshot = function()
+        return xs
+    end
+    var seen = []
+    for ref x in xs do
+        x = x * 10
+        append(seen, snapshot())
+    end
+    return [seen, snapshot()]
+end
+assert(ref_loop_closure() == [[[1, 2], [1, 2]], [10, 20]], "a function reads the list as it was until the loop ends")
+
+function ref_loop_bad_collection()
+    var xs = 5
+    var message = ""
+    try
+        for ref x in xs do
+            x = 2
+        end
+    catch e
+        message = e.message
+    end
+    return [xs, message]
+end
+assert(ref_loop_bad_collection() == [5, "[Type error] by-reference iteration requires a List or Table"], "a value that the loop refuses is kept")
+
+function ref_table_error()
+    var t = {"a": 1, "b": 2}
+    try
+        for k, ref v in t do
+            v = v * 10
+            throw Error("stop")
+        end
+    catch
+    end
+    return t
+end
+assert(ref_table_error() == {"a": 1, "b": 2}, "an error in a loop by reference leaves a local table as it was")
+
+# The items that were modified are kept after break and return.
+function ref_loop_break()
+    var xs = [1, 2, 3]
+    for ref x in xs do
+        x = x * 10
+        if x == 20 then
+            break
+        end
+    end
+    return xs
+end
+assert(ref_loop_break() == [10, 20, 3], "break keeps the items already modified")
+
+function ref_loop_return()
+    var xs = [1, 2, 3]
+    for ref x in xs do
+        x = x * 10
+        if x == 20 then
+            return xs
+        end
+    end
+    return null
+end
+assert(ref_loop_return() == [10, 20, 3], "return keeps the items already modified, and gives them")
+
+function ref_loop_return_finally()
+    var xs = [1, 2, 3]
+    var copy = null
+    try
+        for ref x in xs do
+            x = x * 10
+            return copy
+        end
+    finally
+        copy = xs
+        append(trail, copy)
+    end
+    return null
+end
+clear(trail)
+assert(ref_loop_return_finally() == null and trail == [[10, 2, 3]], "a finally block sees the items modified before the return")
+
+# The same rule for a collection that is not a local variable: unchanged after an error, changed otherwise.
+var module_list = [1, 2]
+function ref_module_error()
+    try
+        for ref x in module_list do
+            x = 0
+            throw Error("stop")
+        end
+    catch
+    end
+end
+ref_module_error()
+assert(module_list == [1, 2], "an error leaves a list of the script as it was")
+
+function ref_param_error(ref xs)
+    for ref x in xs do
+        x = 0
+        throw Error("stop")
+    end
+end
+function ref_param_caller()
+    var mine = [1, 2]
+    try
+        ref_param_error(mine)
+    catch
+    end
+    return mine
+end
+assert(ref_param_caller() == [1, 2], "an error leaves a list passed by reference as it was")
+
+function ref_upvalue_error()
+    var xs = [1, 2]
+    var run = function()
+        for ref x in xs do
+            x = 0
+            throw Error("stop")
+        end
+    end
+    try
+        run()
+    catch
+    end
+    return xs
+end
+assert(ref_upvalue_error() == [1, 2], "an error leaves a captured list as it was")
+
+function ref_nested_error()
+    var t = {"k": [1, 2]}
+    try
+        for ref x in t["k"] do
+            x = 0
+            throw Error("stop")
+        end
+    catch
+    end
+    return t
+end
+assert(ref_nested_error() == {"k": [1, 2]}, "an error leaves a list inside a table as it was")
+
+function ref_nested_loops(fail)
+    var rows = [[1, 2], [3, 4]]
+    try
+        for ref row in rows do
+            for ref x in row do
+                x = x * 10
+                if fail and x == 30 then
+                    throw Error("stop")
+                end
+            end
+            append(row, 0)
+        end
+    catch
+    end
+    return rows
+end
+assert(ref_nested_loops(false) == [[10, 20, 0], [30, 40, 0]], "nested loops by reference")
+assert(ref_nested_loops(true) == [[1, 2], [3, 4]], "an error in the inner loop leaves every row as it was")
+
+# A copy of the list made before the loop is independent, and a copy made in the body is the list as it was.
+function ref_loop_copies()
+    var xs = [1, 2]
+    var before = xs
+    var during = null
+    for ref x in xs do
+        x = x + 100
+        during = xs
+    end
+    return [xs, before, during]
+end
+assert(ref_loop_copies() == [[101, 102], [1, 2], [1, 2]], "copies made before and during a loop by reference")
+
 print("control flow tests passed")

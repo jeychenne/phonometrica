@@ -3173,3 +3173,17 @@ The entries below are the decisions that the fixes took. Tests: `test/scripts/te
    loop itself (counter, item, `while var`) is below this register and stays shared. A function created later in the
    body cannot have run in the pass that exits, so the captures known when the exit is lowered are the ones that count;
    the variables that are out of scope in a finally block copied at an exit (`FuncState::hidden`) are counted too.
+4. **A loop by reference over a local variable keeps the variable (finding 2).** "First-class references", entry 7,
+   moved a local list into the register of the loop and emptied the local, to spare the copy that a shared list needs.
+   The variable was therefore `null` in the body (`len(xs)` failed), and stayed `null` after an error caught in the
+   same function: the handler drops the registers of the loop, and the write-back never ran, although the manual says
+   that an interrupted loop leaves the list as it was. The same happened when `ITER_INITREF` refused the value. The
+   local now keeps its value, like a module or captured variable, and `ITER_INITREF` gives the loop a copy of its own,
+   put back by `break`, `return` and the normal end, dropped by an error. Cost, measured on 5 loops over 1 000 000
+   integers: 0.50 s -> 0.53 s when each loop has a new list; 0.28 s -> 0.45 s when the same local list is gone through
+   five times, which is the time that a list of the script always took (the emptied local was the only path that kept
+   the boxes of the items from one loop to the next). Moving the local is still possible when nothing can see it (no
+   `try` around the loop in the function, no function that captures it, no use of its name in the body); it was left
+   out because the last two conditions are only known at the end of the function.
+   Not fixed: a `return` whose value raises an error that a `try` *inside* the body catches has already put the list
+   back, so a later error in the same loop keeps the items modified before that `return`.
