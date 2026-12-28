@@ -190,11 +190,12 @@ Value array_arith(Isolate &iso, int line, char op, Value x, Value y)
 			same = ax->dim[k] == ay->dim[k];
 		if (!same)
 			iso.raise(String("[Shape error] Array operands must have the same shape"), line);
-		NumArray cx = NumArray::from_value(x).contiguous();
-		NumArray cy = NumArray::from_value(y).contiguous();
+		// The operands are only read: a packed view is read where it is in its buffer (NumArray::packed).
+		NumArray cx = NumArray::from_value(x).packed();
+		NumArray cy = NumArray::from_value(y).packed();
 		NumArray res = NumArray::make(ax->rank, ax->dim);
 		double *out = res.detach();
-		array_binop(op, out, cx.data(), cy.data(), res.size());
+		array_binop(op, out, cx.values(), cy.values(), res.size());
 		return owned(res);
 	}
 	if (is_array(x))
@@ -203,20 +204,20 @@ Value array_arith(Isolate &iso, int line, char op, Value x, Value y)
 			iso.raise(String("[Type error] an Array combines only with a number or another Array"),
 			          line);
 		auto *ax = reinterpret_cast<const ArrayCell *>(x.as_cell());
-		NumArray cx = NumArray::from_value(x).contiguous();
+		NumArray cx = NumArray::from_value(x).packed();
 		NumArray res = NumArray::make(ax->rank, ax->dim);
 		double *out = res.detach();
-		array_binop_as(op, out, cx.data(), y.to_double(), res.size());
+		array_binop_as(op, out, cx.values(), y.to_double(), res.size());
 		return owned(res);
 	}
 	// y is the NumArray, x a scalar.
 	if (!x.is_number())
 		iso.raise(String("[Type error] an Array combines only with a number or another Array"), line);
 	auto *ay = reinterpret_cast<const ArrayCell *>(y.as_cell());
-	NumArray cy = NumArray::from_value(y).contiguous();
+	NumArray cy = NumArray::from_value(y).packed();
 	NumArray res = NumArray::make(ay->rank, ay->dim);
 	double *out = res.detach();
-	array_binop_sa(op, out, x.to_double(), cy.data(), res.size());
+	array_binop_sa(op, out, x.to_double(), cy.values(), res.size());
 	return owned(res);
 }
 

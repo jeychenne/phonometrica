@@ -3328,3 +3328,11 @@ The entries below are the decisions that the fixes took. Tests: `test/scripts/te
     Noticed while measuring, and not changed: a List that a loop makes of a Set (as it did of a text) is not freed when
     the loop ends, but at the next cycle collection, which starts after a number of candidates, whatever their size;
     looping many times over a large Set therefore holds one List per loop for a while.
+16. **Functions that read an Array read a packed view where it is (finding 20).** `contiguous()` returns the array
+    itself only if it starts at the beginning of its buffer, and gathers the others into a new buffer. A column of a
+    matrix, or a range of an Array with one dimension, has its values one after the other, but not at the beginning:
+    `sqrt(m[:, 2])` copied the column before it read it. `NumArray::packed()` also accepts an array that is packed
+    anywhere in its buffer, to be read at `values()`; the functions of `lib/array.cpp` (`sqrt` and the other functions
+    of each value, `sum`, `mean`, `min`, `max`, `diff`, `transpose`) and the operators between Arrays use it. A view
+    with a step, or reversed, is still gathered. Nothing is written through the result, so the rules of copy on write
+    are untouched; `contiguous()` keeps its meaning for the code that reads from `data()` or writes.

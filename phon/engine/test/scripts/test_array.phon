@@ -408,4 +408,61 @@ var target = @[1, 2, 3]
 target[2:2 step 10000000000] = 9
 assert(target == @[1, 9, 3], "assignment to a slice of one value with a very large step")
 
+# --- functions that read a view of an Array (audit of December 2026, finding 20) ------------------------------------
+# A view whose values follow one another in the middle of a buffer (a column of a matrix, a range of an Array) is read
+# where it is. Each function gives, for the view, the result that it gives for an Array of its own with the same values.
+
+# An Array with the values of `view`, in a buffer of its own.
+function own_copy(view)
+    return Array([x for x in view])
+end
+# Whether two Arrays have the same values, nan and the sign of zero included.
+function same_values(a, b)
+    if len(a) != len(b) then
+        return false
+    end
+    for i = 1 to len(a) do
+        var x = a[i]
+        var y = b[i]
+        if is_nan(x) != is_nan(y) then
+            return false
+        end
+        if not is_nan(x) and (x != y or 1 / x != 1 / y) then
+            return false
+        end
+    end
+    return true
+end
+
+var signal = Array([4.0, -0.0, 9.0, nan, 16.0, 0.0, 2.25, -1.0, 1e-300, 1e300, 25.0, 0.5])
+var table4 = @[1, 5, 9, -13; 2, 6, 10, 14; 3, -7, 11, 15.5; 4, 8, 12, 16]
+var untouched_signal = own_copy(signal)
+var untouched_table = table4 + 0
+var views = [signal[1:12], signal[2:7], signal[5:5], signal[12:12], signal[3:11], signal[1:11 step 2], signal[11:2 step -3], signal[7:7 step -1], table4[:, 1], table4[:, 3], table4[:, 4], table4[2, :], table4[4:1 step -1, 2]]
+for view in views do
+    var copy = own_copy(view)
+    assert(same_values(sqrt(view), sqrt(copy)) and same_values(abs(view), abs(copy)) and same_values(exp(view), exp(copy)), "sqrt, abs and exp of a view")
+    assert(same_values(log(view), log(copy)) and same_values(sin(view), sin(copy)) and same_values(floor(view), floor(copy)), "log, sin and floor of a view")
+    assert(same_values(round(view, 1), round(copy, 1)) and same_values(view + 1, copy + 1) and same_values(2 * view, 2 * copy), "round and operations with a number")
+    assert(same_values(view + view, copy + copy) and same_values(view * copy, copy * view) and same_values(view - copy, copy - view), "operations between a view and an Array")
+    assert(same_values(@[sum(view)], @[sum(copy)]) and same_values(@[mean(view)], @[mean(copy)]), "sum and mean of a view")
+    assert(same_values(@[min(view)], @[min(copy)]) and same_values(@[max(view)], @[max(copy)]), "min and max of a view")
+    if len(view) > 1 then
+        assert(same_values(diff(view), diff(copy)), "diff of a view")
+    end
+end
+# Views that overlap in the same buffer, and views of a matrix that keep two dimensions.
+assert(signal[5:7] + signal[6:8] == @[16.0, 2.25, 1.25] and signal[9:10] * signal[10:9 step -1] == @[1.0, 1.0], "views that overlap")
+assert(sqrt(table4[:, 2:3]) == sqrt(@[5, 9; 6, 10; -7, 11; 8, 12]) == false, "sqrt of a negative value is nan, never equal")
+assert(abs(table4[:, 2:3]) == @[5, 9; 6, 10; 7, 11; 8, 12] and abs(table4[2:3, :]) == @[2, 6, 10, 14; 3, 7, 11, 15.5], "columns and rows of a matrix")
+assert(abs(table4[2:3, 3:4]) == @[10, 14; 11, 15.5] and transpose(table4[:, 3:4]) == @[9, 10, 11, 12; -13, 14, 15.5, 16], "a block of a matrix")
+assert(sum(table4[:, 4]) == 32.5 and mean(table4[:, 1]) == 2.5 and min(table4[:, 3]) == 9 and max(table4[3:4, 2]) == 8, "sums of the columns of a matrix")
+assert(len(sqrt(signal[5:4])) == 0 and sum(signal[5:4]) == 0 and len(signal[5:4] + signal[9:8]) == 0, "a view without values")
+# The Arrays that were read are as they were, and the results do not share their buffer.
+var root = sqrt(table4[:, 1])
+root[1] = 100
+var shifted = signal[2:3] + 0
+shifted[1] = 100
+assert(same_values(signal, untouched_signal) and table4 == untouched_table and table4[1, 1] == 1, "reading a view leaves its Array as it was")
+
 print("array tests passed")

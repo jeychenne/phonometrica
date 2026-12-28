@@ -23,9 +23,10 @@ double round_to(double x, int64_t ndigits); // math.cpp
 
 namespace {
 
-// Contiguous element origin of a view: after contiguous(), elements are flat at
-// data()+offset() over size() entries.
-const double *origin(const NumArray &a) { return a.data() + a.offset(); }
+// The values of an array that is read: after packed(), they are flat at values() over size() entries. The functions
+// below only read their arguments, so a view that is packed in the middle of a buffer (a column of a matrix, a range of
+// a signal) is read where it is, without a copy.
+const double *origin(const NumArray &a) { return a.values(); }
 
 NumArray filled_1d(intptr_t n, double val)
 {
@@ -54,7 +55,7 @@ NumArray filled_2d(intptr_t nrow, intptr_t ncol, double val)
 
 double reduce_sum(const NumArray &a)
 {
-	NumArray c = a.contiguous();
+	NumArray c = a.packed();
 	const double *d = origin(c);
 	intptr_t n = c.size();
 	double s = 0.0;
@@ -114,7 +115,7 @@ NumArray array_from_list(Isolate &iso, const List &items)
 template<typename F>
 NumArray map(const NumArray &a, F f)
 {
-	NumArray src = a.contiguous();
+	NumArray src = a.packed();
 	int rank = src.rank();
 	intptr_t dims[PHON_MAX_RANK];
 	for (int k = 0; k < rank; ++k)
@@ -131,7 +132,7 @@ NumArray map(const NumArray &a, F f)
 // Differences between successive values: the rows of a 2-D array are successive, so each column gives one.
 NumArray differences(Isolate &iso, const NumArray &a)
 {
-	NumArray src = a.contiguous();
+	NumArray src = a.packed();
 	const intptr_t m = src.dim(0);
 	const intptr_t n = src.rank() >= 2 ? src.dim(1) : 1;
 	if (m == 0)
@@ -148,7 +149,7 @@ NumArray differences(Isolate &iso, const NumArray &a)
 // The rows become the columns. A 1-D array, which acts as one column, gives one row.
 NumArray transposed(const NumArray &a)
 {
-	NumArray src = a.contiguous();
+	NumArray src = a.packed();
 	const intptr_t m = src.dim(0);
 	const intptr_t n = src.rank() >= 2 ? src.dim(1) : 1;
 	NumArray out = NumArray::make_2d(n, m);
@@ -231,7 +232,7 @@ void register_array_lib()
 	});
 	// Missing values (NaN) are left out; NaN if every value is missing.
 	register_function("min", [](Isolate &iso, const NumArray &a) {
-		NumArray c = a.contiguous();
+		NumArray c = a.packed();
 		intptr_t n = c.size();
 		if (n == 0)
 			iso.raise(String("[Value error] 'min' of an empty Array"), 0);
@@ -244,7 +245,7 @@ void register_array_lib()
 	});
 	// Missing values (NaN) are left out; NaN if every value is missing.
 	register_function("max", [](Isolate &iso, const NumArray &a) {
-		NumArray c = a.contiguous();
+		NumArray c = a.packed();
 		intptr_t n = c.size();
 		if (n == 0)
 			iso.raise(String("[Value error] 'max' of an empty Array"), 0);

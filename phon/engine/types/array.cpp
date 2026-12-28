@@ -269,6 +269,21 @@ NumArray NumArray::contiguous() const
 	return out;
 }
 
+NumArray NumArray::packed() const
+{
+	// The strides of a packed array are the products of the dimensions before each axis, wherever it starts.
+	const ArrayCell *v = m_impl.get();
+	intptr_t s = 1;
+	for (int k = 0; k < v->rank; ++k)
+	{
+		if (v->stride[k] != s)
+			return contiguous(); // strided or reversed: gathered into a buffer of its own
+		s = next_stride(s, v->dim[k]);
+	}
+	PHON_ASSERT(v->offset >= 0 && v->offset + size() <= v->buf->count);
+	return *this; // shares the buffer (Handle copy retains)
+}
+
 bool NumArray::unique() const noexcept
 {
 	return m_impl.unique() && m_impl->buf->header.is_unique();
