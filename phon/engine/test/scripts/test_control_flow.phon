@@ -301,4 +301,233 @@ function finally_writes()
 end
 clear(seen)
 assert(finally_writes()[1] == 100 and seen[1]() == 1, "a finally block run by a return writes the variable of the function")
+
+# --- Finding 7: break and continue close the variables of the body that a function has captured ---------------------
+
+# The register of the variable was reused while the function still read it.
+function capture_then_break()
+    var saved = null
+    while true do
+        var item = 7
+        saved = function()
+            return item
+        end
+        break
+    end
+    var replacement = 99
+    return saved()
+end
+assert(capture_then_break() == 7, "a variable captured in a loop keeps its value after break")
+
+function capture_then_continue()
+    var getters = []
+    for i = 1 to 3 do
+        var item = i * 10
+        append(getters, function()
+            return item
+        end)
+        continue
+    end
+    return [getters[1](), getters[2](), getters[3]()]
+end
+assert(capture_then_continue() == [10, 20, 30], "each pass has its own variable after continue (for)")
+
+function continue_in_while()
+    var getters = []
+    var i = 0
+    while i < 3 do
+        i += 1
+        var item = i * 10
+        append(getters, function()
+            return item
+        end)
+        continue
+    end
+    return [getters[1](), getters[2](), getters[3]()]
+end
+assert(continue_in_while() == [10, 20, 30], "each pass has its own variable after continue (while)")
+
+function continue_in_repeat()
+    var getters = []
+    var i = 0
+    repeat
+        i += 1
+        var item = i * 10
+        append(getters, function()
+            return item
+        end)
+        if i < 3 then
+            continue
+        end
+    until i >= 3
+    return [getters[1](), getters[2](), getters[3]()]
+end
+assert(continue_in_repeat() == [10, 20, 30], "each pass has its own variable after continue (repeat)")
+
+function continue_in_for_each()
+    var getters = []
+    for i, x in [1, 2, 3] do
+        var item = x * 10 + i
+        append(getters, function()
+            return item
+        end)
+        continue
+    end
+    return [getters[1](), getters[2](), getters[3]()]
+end
+assert(continue_in_for_each() == [11, 22, 33], "each pass has its own variable after continue (for in)")
+
+function continue_in_for_ref()
+    var getters = []
+    var values = [1, 2, 3]
+    for ref x in values do
+        var item = x * 10
+        x = item
+        append(getters, function()
+            return item
+        end)
+        continue
+    end
+    return [getters[1](), getters[2](), getters[3](), values]
+end
+assert(continue_in_for_ref() == [10, 20, 30, [10, 20, 30]], "each pass has its own variable after continue (for ref)")
+
+function continue_in_while_var()
+    var getters = []
+    var queue = [3, 2, 1]
+    while var x = (if is_empty(queue) then null else pop(queue) end) do
+        var item = x * 10
+        append(getters, function()
+            return item
+        end)
+        continue
+    end
+    return [getters[1](), getters[2](), getters[3]()]
+end
+assert(continue_in_while_var() == [10, 20, 30], "each pass has its own variable after continue (while var)")
+
+# The variable of the loop itself is shared by the passes, with or without continue (tutorial, "Functions as values").
+function shared_loop_variable()
+    var getters = []
+    for i = 1 to 3 do
+        append(getters, function()
+            return i
+        end)
+        if i < 3 then
+            continue
+        end
+    end
+    return [getters[1](), getters[2](), getters[3]()]
+end
+assert(shared_loop_variable() == [3, 3, 3], "the functions created in a for loop share its variable")
+
+function shared_item_variable()
+    var getters = []
+    for x in ["a", "b", "c"] do
+        var copy = x
+        append(getters, function()
+            return x & copy
+        end)
+        continue
+    end
+    return [getters[1](), getters[2](), getters[3]()]
+end
+assert(shared_item_variable() == ["ca", "cb", "cc"], "the item of a for loop is shared, a variable of its body is not")
+
+# A function that writes the variable of its pass leaves that of the other passes alone.
+function independent_writes()
+    var setters = []
+    var getters = []
+    for i = 1 to 2 do
+        var item = i
+        append(setters, function(v)
+            item = v
+        end)
+        append(getters, function()
+            return item
+        end)
+        continue
+    end
+    setters[1](100)
+    return [getters[1](), getters[2]()]
+end
+assert(independent_writes() == [100, 2], "a captured variable is written by the functions of its own pass only")
+
+# break from blocks inside the body, through a finally block that still uses the variables.
+function break_from_nested_blocks()
+    var saved = null
+    for i = 1 to 3 do
+        var item = i * 10
+        if i == 2 then
+            var extra = item + 1
+            saved = function()
+                return [item, extra]
+            end
+            try
+                break
+            finally
+                item += 5
+            end
+        end
+    end
+    var a = 1
+    var b = 2
+    var c = 3
+    return saved()
+end
+assert(break_from_nested_blocks() == [25, 21], "break closes the variables of every block that it leaves, after the finally block")
+
+function captured_by_finally()
+    var saved = null
+    while true do
+        var item = 7
+        try
+            break
+        finally
+            saved = function()
+                return item
+            end
+        end
+    end
+    var replacement = 99
+    return saved()
+end
+assert(captured_by_finally() == 7, "a variable captured by the finally block that a break runs is closed")
+
+# A break of a finally block, run by a return in the body: the variable of the body is out of scope, not out of use.
+function hidden_capture()
+    var saved = null
+    while true do
+        try
+            var item = 7
+            saved = function()
+                return item
+            end
+            return -1
+        finally
+            break
+        end
+    end
+    var replacement = 99
+    return saved()
+end
+assert(hidden_capture() == 7, "a break of a finally block closes the captured variables of the try body")
+
+# A function created after the break in the body, in a later pass.
+function capture_after_break()
+    var getters = []
+    for i = 1 to 4 do
+        var item = i * 10
+        if i == 4 then
+            break
+        end
+        append(getters, function()
+            return item
+        end)
+    end
+    var replacement = 99
+    return [getters[1](), getters[2](), getters[3]()]
+end
+assert(capture_after_break() == [10, 20, 30], "a function created after the break of an earlier line")
+
 print("control flow tests passed")

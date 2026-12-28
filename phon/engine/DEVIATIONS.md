@@ -3164,3 +3164,12 @@ The entries below are the decisions that the fixes took. Tests: `test/scripts/te
    after an error: it replaces the exit (or the error) that runs the block, and runs the finally blocks around this
    one, once each. This is the rule of Java, Python and JavaScript. The alternative is to refuse these exits, as C#
    does; it would break scripts in which the form already worked, so it is left to the author.
+3. **`break` and `continue` close the captured variables of the body (finding 7).** The jump skipped the `CLOSE` that
+   ends each block it leaves, so the register of a variable that a function had captured was reused while the function
+   still read it: after `break`, by the next variable declared after the loop; after `continue`, by the same variable of
+   the next pass, which all the functions then shared (M4, entry 10, shares the *counter* of a loop on purpose, not the
+   variables of its body). The exit now emits `CLOSE` from the first register of the body (`LoopCtx::body_reg`) when a
+   variable at or above it is captured, after the finally blocks, which may still use or capture it. The variable of the
+   loop itself (counter, item, `while var`) is below this register and stays shared. A function created later in the
+   body cannot have run in the pass that exits, so the captures known when the exit is lowered are the ones that count;
+   the variables that are out of scope in a finally block copied at an exit (`FuncState::hidden`) are counted too.

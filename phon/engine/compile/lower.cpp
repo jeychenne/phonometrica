@@ -138,6 +138,9 @@ struct FuncState
 	Vector<Local> locals;
 	Vector<BlockInfo> blocks;
 	Vector<PendingWb> ref_writebacks; // enclosing by-ref loops, for `return`
+	// The variables that are out of scope while a finally block is lowered at an early exit (emit_finally_copy), but
+	// which still live in their registers: `break` and `continue` close those that a function has captured.
+	Vector<const Vector<Local> *> hidden;
 	int free_reg = 0;
 	int max_reg = 0;
 	int finally_base = 0; // m_finally_stack size at function entry (return unwinds to here)
@@ -160,6 +163,9 @@ struct LoopCtx
 	Vector<intptr_t> breaks;
 	Vector<intptr_t> continues;
 	int finally_base = 0;
+	// The first register of the body: the variables of the body live from here, above those of the loop itself (its
+	// counter or item, shared by the passes). `break` and `continue` close the captured variables from this register.
+	int body_reg = 0;
 };
 
 // The number of edits (a letter added, removed, replaced, or two neighbours exchanged) that separate two names, without
@@ -386,6 +392,22 @@ private:
 		fs->end_locals(b.locals_count);
 		fs->free_reg = b.free_reg;
 	}
+
+	// Whether a function has captured a variable that lives in register `reg` or above.
+	bool captures_from(int reg) const
+	{
+		for (intptr_t i = 0; i < fs->locals.size(); ++i)
+			if (fs->locals[i].captured && fs->locals[i].reg >= reg)
+				return true;
+		for (intptr_t k = 0; k < fs->hidden.size(); ++k)
+			for (intptr_t i = 0; i < fs->hidden[k]->size(); ++i)
+				if ((*fs->hidden[k])[i].captured && (*fs->hidden[k])[i].reg >= reg)
+					return true;
+		return false;
+	}
+
+	// The body of the innermost loop starts: its variables get the registers from the first free one.
+	void begin_loop_body() { m_loops.back().body_reg = fs->free_reg; }
 
 	// Every write to a name (assignment, compound assignment, `ref` argument) goes
 	// through here: a `const` binding, local, captured or module-level, is never rebound.
@@ -1888,6 +1910,14 @@ void Lowerer::lower_statement(Ast *node)
 		auto *lc = node->as<LoopControl>();
 		// Run the finally of every `try` between here and the loop before jumping.
 		emit_finally_unwind(m_loops.back().finally_base);
+		// The jump skips the CLOSE at the end of the blocks that it leaves. A variable of the body that a function has
+		// captured is closed here, after the finally blocks, which may still use it or capture it: its register would
+		// otherwise be shared with the next variable that takes it (the next pass after `continue`, or the code after
+		// the loop). A function that is created later in the body cannot have run in this pass, so the captures known
+		// at this point are all that count. The variable of the loop itself is below `body_reg` and stays open: the
+		// passes share it.
+		if (captures_from(m_loops.back().body_reg))
+			emit_ABC(Opcode::CLOSE, m_loops.back().body_reg, 0, 0, ln(node));
 		intptr_t j = emit_jump(Opcode::JMP, 0, ln(node));
 		if (lc->kind_tok == Lexeme::Break)
 			m_loops.back().breaks.push_back(j);
@@ -2721,6 +2751,7 @@ void Lowerer::compile_while(WhileStatement *s)
 		exit = emit_jump(Opcode::JMPF, cr, ln(s));
 		reg_free_to(save);
 	}
+	begin_loop_body();
 	compile_stmt(s->body.get());
 	emit_AsBx(Opcode::JMP, 0, static_cast<int>(top - (P().code.size() + 1)), ln(s));
 	patch_jump(exit);
@@ -2741,6 +2772,7 @@ void Lowerer::compile_repeat(RepeatStatement *s)
 	m_loops.emplace_back();
 	m_loops.back().finally_base = static_cast<int>(m_finally_stack.size());
 	intptr_t top = P().code.size();
+	begin_loop_body();
 	compile_stmt(s->body.get());
 	intptr_t cont_target = P().code.size();
 	int save = fs->free_reg;
@@ -2778,6 +2810,7 @@ void Lowerer::compile_for_numeric(ForNumeric *s)
 	m_loops.back().finally_base = static_cast<int>(m_finally_stack.size());
 	intptr_t prep = emit_jump(Opcode::FORPREP, base, ln(s));
 	intptr_t body = P().code.size();
+	begin_loop_body();
 	compile_stmt(s->body.get());
 	intptr_t cont_target = P().code.size();
 	emit_AsBx(Opcode::FORLOOP, base, static_cast<int>(body - (P().code.size() + 1)), ln(s));
@@ -2831,6 +2864,7 @@ void Lowerer::compile_for_each(ForEach *s)
 	intptr_t top = P().code.size();
 	emit_ABC(Opcode::ITER_NEXT, base, done, pair ? 2 : 1, ln(s));
 	intptr_t exit = emit_jump(Opcode::JMPT, done, ln(s)); // exhausted -> leave
+	begin_loop_body();
 	compile_stmt(s->body.get());
 	emit_AsBx(Opcode::JMP, 0, static_cast<int>(top - (P().code.size() + 1)), ln(s));
 	patch_jump(exit);
@@ -3037,6 +3071,7 @@ void Lowerer::compile_for_each_ref(ForEach *s)
 	intptr_t top = P().code.size();
 	emit_ABC(Opcode::ITER_NEXTREF, base, done, pair ? 2 : 1, ln(s));
 	intptr_t exit = emit_jump(Opcode::JMPT, done, ln(s));
+	begin_loop_body();
 	compile_stmt(s->body.get());
 	emit_AsBx(Opcode::JMP, 0, static_cast<int>(top - (P().code.size() + 1)), ln(s));
 	patch_jump(exit);
@@ -3145,6 +3180,12 @@ void Lowerer::emit_finally_copy(intptr_t index)
 	Cut<LoopCtx> loops(m_loops, ctx.loops);
 	Cut<Local> locals(fs->locals, ctx.locals);
 	Cut<PendingWb> writebacks(fs->ref_writebacks, ctx.writebacks);
+	struct Hidden
+	{
+		Hidden(FuncState &f, const Vector<Local> &tail) : f(f) { f.hidden.push_back(&tail); }
+		~Hidden() { f.hidden.pop_back(); }
+		FuncState &f; // not `fs`, which an error may leave on a function nested in the block
+	} hidden(*fs, locals.tail);
 	compile_block(ctx.finally_body->as<StatementList>());
 }
 
