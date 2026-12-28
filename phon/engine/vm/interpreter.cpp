@@ -2184,37 +2184,44 @@ Value run_loop(Isolate &iso)
 
 		case Opcode::FORPREP:
 		{
+			// The first pass. The loop runs if the start is within the limit in the direction of the step: the start is
+			// then the first value of the variable, as it is written, and the body follows. Otherwise the jump leaves the
+			// loop. (The start was stored minus the step, for FORLOOP to add the step back before the first test: in
+			// Floats, `(1.0 - 1e20) + 1e20` is 0, and `(0.1 - 1.0) + 1.0` is not 0.1.)
 			Value start = base[a], limit = base[a + 1], step = base[a + 2];
 			if (!start.is_number() || !limit.is_number() || !step.is_number())
 				iso.raise(String("[Type error] numeric 'for' bounds must be numbers"), cur_line());
-			bool all_int = start.is_int() && limit.is_int() && step.is_int();
-			if (all_int)
+			bool runs;
+			if (start.is_int() && limit.is_int() && step.is_int())
 			{
 				if (step.as_int() == 0)
 					iso.raise(String("[Value error] 'for' step must not be zero"), cur_line());
-				// FORLOOP adds the step before the first iteration. Close to the ends of the
-				// range, the value before `start` is not an Integer: a Float holds it exactly.
-				int64_t before = start.as_int() - step.as_int();
-				reg_move(base, a, Value::is_int_range(before) ? Value::make_int(before)
-				                                              : Value::make(static_cast<double>(before)));
+				runs = step.as_int() > 0 ? start.as_int() <= limit.as_int() : start.as_int() >= limit.as_int();
 			}
 			else
 			{
-				if (step.to_double() == 0.0)
+				const double i = start.to_double(), l = limit.to_double(), s = step.to_double();
+				if (s == 0.0)
 					iso.raise(String("[Value error] 'for' step must not be zero"), cur_line());
-				reg_move(base, a, Value::make(start.to_double() - step.to_double()));
-				reg_move(base, a + 1, Value::make(limit.to_double()));
-				reg_move(base, a + 2, Value::make(step.to_double()));
+				reg_move(base, a, Value::make(i));
+				reg_move(base, a + 1, Value::make(l));
+				reg_move(base, a + 2, Value::make(s));
+				// A bound or a step that is not a number (nan) compares false: the loop does not run.
+				runs = s > 0 ? i <= l : (s < 0 ? i >= l : false);
 			}
-			ip += op_sbx(ins);
+			if (runs)
+				reg_copy(base, a + 3, base[a]); // user-visible loop variable
+			else
+				ip += op_sbx(ins);
 			break;
 		}
 		case Opcode::FORLOOP:
 		{
+			// The next passes: add the step, and go back to the body while the result is within the limit.
 			Value idx = base[a], limit = base[a + 1], step = base[a + 2];
 			bool cont;
 			Value next;
-			if (PHON_LIKELY(idx.is_int() && step.is_int())) // then the limit is one too (FORPREP)
+			if (PHON_LIKELY(idx.is_int())) // then the limit and the step are Integers too (FORPREP)
 			{
 				// A sum of two Integers fits in 64 bits; within the limit, it is an Integer.
 				int64_t ni = idx.as_int() + step.as_int();
@@ -2222,16 +2229,19 @@ Value run_loop(Isolate &iso)
 				if (cont)
 					next = Value::make_int(ni);
 			}
-			else if (step.is_int()) // the first iteration, after FORPREP had to use a Float
-			{
-				next = Value::make_int(static_cast<int64_t>(idx.as_double()) + step.as_int());
-				cont = step.as_int() > 0 ? next.as_int() <= limit.as_int() : next.as_int() >= limit.as_int();
-			}
 			else
 			{
-				double ni = idx.to_double() + step.to_double();
+				const double i = idx.as_double(), l = limit.as_double(), s = step.as_double();
+				const double ni = i + s;
 				next = Value::make(ni);
-				cont = step.to_double() > 0 ? ni <= limit.to_double() : ni >= limit.to_double();
+				// The limit itself was the last value: nothing is left, whatever the step adds to it.
+				cont = i != l && (s > 0 ? ni <= l : ni >= l);
+				// More passes are due, but the step is too small to change the variable (1.0 + 1e-20 is 1.0), or the
+				// variable is infinite: the loop would never end.
+				if (PHON_UNLIKELY(cont && ni == i))
+					iso.raise(String("[Value error] the step of the 'for' loop (") + String::convert(s).view() +
+					              ") is too small to change its variable (" + String::convert(i).view() + ")",
+					          cur_line());
 			}
 			if (cont)
 			{

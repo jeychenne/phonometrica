@@ -57,7 +57,7 @@ using Instruction = uint32_t;
 	_(JMPF)        /* A sBx  : if not truthy(R[A]) ip += sBx                  */ \
 	_(JMPT)        /* A sBx  : if truthy(R[A]) ip += sBx                      */ \
 	_(JMPSET)      /* A sBx  : if R[A] is not the missing sentinel ip += sBx  */ \
-	_(FORPREP)     /* A sBx  : counted-loop setup, jump to FORLOOP           */ \
+	_(FORPREP)     /* A sBx  : counted-loop setup and first test; jump out if it does not run */ \
 	_(FORLOOP)     /* A sBx  : counted-loop step/test, jump back if running  */ \
 	/* iteration protocol (design §12): builtin collections, state at R[A..] */   \
 	_(ITER_INIT)   /* A      : init for-in over R[A]; state in R[A],R[A+1..] */ \

@@ -2890,9 +2890,9 @@ void Lowerer::compile_for_numeric(ForNumeric *s)
 	compile_stmt(s->body.get());
 	intptr_t cont_target = P().code.size();
 	emit_jump_back(Opcode::FORLOOP, base, body, ln(s));
-	// FORPREP jumps forward to the FORLOOP instruction (which tests before the
-	// first iteration), NOT past it.
-	set_jump(prep, cont_target);
+	// FORPREP makes the first test itself, with the start as it is written, and jumps past FORLOOP if the loop does not
+	// run. FORLOOP only adds the step and tests the next values.
+	patch_jump(prep);
 
 	LoopCtx &lc = m_loops.back();
 	for (intptr_t b : lc.breaks)

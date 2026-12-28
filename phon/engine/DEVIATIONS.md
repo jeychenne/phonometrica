@@ -3209,3 +3209,16 @@ The entries below are the decisions that the fixes took. Tests: `test/scripts/te
    (A size that the system grants without having the memory is not detected.) The stride of a slice with at most one
    position keeps that of the axis (`slice_stride`): its step is never applied and can be any Integer, so the product
    of two such steps overflowed. With two positions or more, both are in the buffer and the product cannot overflow.
+7. **`FORPREP` makes the first test of a counted loop (finding 8).** It stored the start minus the step, and `FORLOOP`
+   added the step back before the first test. In Floats the two operations do not cancel: `for i = 1.0 to 1.0 step
+   1e20` gave 0, `for i = 0.1 to 0.1 step 1.0` a value below 0.1, and an infinite step no value at all. `FORPREP` now
+   compares the start with the limit, sets the variable to the start as it is written and falls into the body, or jumps
+   past `FORLOOP`; `FORLOOP` adds the step and tests the next values, as before. In the bytecode, the jump of `FORPREP`
+   therefore goes one instruction further (the one line that changed in `test/golden/disasm/controlflow.dis`). The
+   values after the first are still obtained by adding the step repeatedly: loops whose values were right are unchanged,
+   and so are loops on Integers, whose limits need no Float any more.
+   A Float loop that has reached its limit stops there. If more values are due but adding the step leaves the variable
+   unchanged (`for i = 1.0 to 2.0 step 1e-20`, a step of 1 beyond 2^53, an infinite start), the loop raises `[Value
+   error] the step of the 'for' loop (S) is too small to change its variable (X)` instead of running without end.
+   A bound or a step that is `nan` still gives a loop that does not run, as before: making it an error, like a step
+   of zero, is left to the author.
