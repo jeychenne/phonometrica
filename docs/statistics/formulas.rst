@@ -47,9 +47,10 @@ estimates of such a model should not be interpreted, even if it converged: with 
 binomial model with smooth terms, in particular, can be far from the posterior distribution. Correct the offset and fit the model again.
 
 Functions such as ``log(x)`` are not allowed in a formula. Instead, create a column that contains the transformed
-variable (right-click the variable in the list of columns and choose *Transform...*, see :ref:`Transformations <transform>`) and use this column in the model. The operators ``^``, ``/`` (except in random
-effects) and ``%in%`` are not supported either, nor is the removal of a term with ``-``. In each case, an error message describes
-the problem.
+variable (right-click the variable in the list of columns and choose *Transform...*, see :ref:`Transformations <transform>`) and use this column in the model.
+R users should know that the operators ``^`` and ``%in%`` are not supported, nor is the removal of a term with ``-``
+(except ``- 1``, which removes the intercept). The operator ``/`` is only allowed in the grouping factor of a random
+effect, where it indicates nesting, as in ``(1 | school/class)`` (see below). In all other cases, an error message is displayed.
 
 Smooth terms, such as ``s(x)``, are described in :ref:`stat-generalized-additive-models`.
 

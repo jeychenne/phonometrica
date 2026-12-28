@@ -257,7 +257,12 @@ To be done once on a computer:
 `SIGN_IDENTITY=none` makes a disk image without a signature, and `NOTARY_PROFILE=none` one that is not notarized: for
 tests only, since macOS refuses to open them on the computers of users.
 
-**Windows** installers are not signed yet.
+The script also signs an application built by GitHub, given on its command line (see "Making a release" in `BUILD.md`).
+
+**Signature on Windows.** `build_installer.ps1 -Sign` signs the application, the libraries that have no signature, the
+installer and the uninstaller, with the certificate for signing code of the Windows user, and dates the signatures. Written
+on 28 December 2026 on Linux and never run: check the first installer in its properties (tab "Digital Signatures"), and
+install it on another computer. Windows may still show its warning on the first downloads of a signed installer.
 
 ---
 

@@ -26,6 +26,7 @@
 #include <functional>
 #include <QList>
 #include <phon/application/property.hpp>
+#include <phon/application/conc/query.hpp>
 #include <QString>
 #include <QWidget>
 
@@ -45,7 +46,6 @@ namespace phonometrica {
 
 class ConstraintListWidget;
 class PropertyWidget;
-class Query;
 
 // A titled part of a query editor: a heading in small capitals above a card. Lay out the content on body().
 class QuerySection : public QWidget
@@ -110,6 +110,23 @@ void addIpaKeyboard(QDialog *dialog, QVBoxLayout *layout, ConstraintListWidget *
 
 // Save and Save as on the left, Cancel and Search (the default, primary button) on the right.
 QWidget *makeFooter(QPushButton *&save, QPushButton *&save_as, QPushButton *&cancel, QPushButton *&search);
+
+// "Save as" of the query editors. Asks for a file and writes the query shown in the editor to it; `parse` stores what the
+// editor shows in its query (the one that `set_query` last gave it).
+//
+// A query that already has a file keeps it and stays in the project, without the changes made in the editor: the new file
+// is a second query, added to the same folder, and `set_query` makes it the one being edited. If its name was not changed, the new query is
+// named after its file, since the file manager shows the names of the queries.
+void saveQueryAs(QWidget *parent, QLineEdit *name_edit, const QString &title, Handle<Query> query,
+                 const std::function<void(const Handle<Query> &)> &set_query, const std::function<void()> &parse);
+
+// The same, for an editor whose query is `query`, of any of the query classes.
+template<class T>
+void saveQueryAs(QWidget *parent, QLineEdit *name_edit, const QString &title, Handle<T> &query, const std::function<void()> &parse)
+{
+	saveQueryAs(parent, name_edit, title, handle_cast<Query>(query),
+	            [&query](const Handle<Query> &other) { query = handle_cast<T>(other); }, parse);
+}
 
 // Give the dialog a comfortable size: at least what its columns need (the layout keeps that as the minimum).
 void fitDialog(QDialog *dialog);

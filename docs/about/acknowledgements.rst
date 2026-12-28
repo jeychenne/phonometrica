@@ -242,6 +242,10 @@ The implementation of Phonometrica's scripting engine was partly inspired by Rob
 Most of the statistical engine was implemented with the help of Claude (Anthropic), under the author's
 direction. See :ref:`stat-development` for details.
 
+This documentation was written with the help of Claude (Anthropic) and reviewed by the author, who remains solely
+responsible for any errors. If you find a mistake or an unclear passage, please report it on
+`GitHub <https://github.com/jeychenne/phonometrica/issues>`_.
+
 We are grateful to JetBrains for providing us with a non-commercial license of their
 `C++ editor <https://www.jetbrains.com/clion/>`_.
 

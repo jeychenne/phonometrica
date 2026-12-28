@@ -47,9 +47,11 @@
 #include <phon/application/settings.hpp>
 #include <phon/application/conc/query.hpp>
 #include <phon/application/project.hpp>
+#include <phon/gui/file_dialog.hpp>
 #include <phon/gui/help_browser.hpp>
 #include <phon/gui/ipa_panel.hpp>
 #include <phon/gui/theme/theme.hpp>
+#include <phon/utils/file_system.hpp>
 
 namespace phonometrica {
 
@@ -317,6 +319,84 @@ QWidget *makeFooter(QPushButton *&save, QPushButton *&save_as, QPushButton *&can
 	layout->addWidget(cancel);
 	layout->addWidget(search);
 	return footer;
+}
+
+void saveQueryAs(QWidget *parent, QLineEdit *name_edit, const QString &title, Handle<Query> query,
+                 const std::function<void(const Handle<Query> &)> &set_query, const std::function<void()> &parse)
+{
+	auto to_string = [](const QString &s) { return String(s.toUtf8().constData()); };
+
+	// Suggest the name of the query, or the default name ("Query 3") that parse() uses if there is none.
+	const auto old_name = name_edit->text();
+	auto name = old_name.trimmed();
+	if (name.isEmpty()) name = name_edit->placeholderText();
+
+	auto file = getSaveFileName(parent, title, QObject::tr("Phonometrica query (*.phon-query)"),
+	                            defaultSaveName(to_string(name), QStringLiteral(".phon-query")));
+	if (file.isEmpty()) return;
+
+	auto *project = Project::get();
+	const String path = filesystem::nativize(to_string(file));
+	const bool has_file = query->has_path();
+	const bool same_file = has_file && filesystem::nativize(query->path()) == path;
+
+	// Two documents of the project cannot share a file.
+	if (!same_file && project->files().contains(path))
+	{
+		QMessageBox::warning(parent, title,
+			QObject::tr("\"%1\" is already in the project. Choose another name, so that it is not overwritten.").arg(file));
+		return;
+	}
+
+	// The project's folder that contains the query, if it is in the project.
+	Directory *folder = nullptr;
+	for (auto &q : project->get_queries())
+		if (q.get() == query.get()) folder = q->parent();
+
+	const bool make_copy = has_file && !same_file;
+	auto target = query;
+
+	try
+	{
+		if (make_copy)
+		{
+			target = query->copy();
+			target->set_description(query->description());
+			for (auto &property : query->properties())
+				target->add_property(property);
+			if (to_string(name) == query->label())
+				name_edit->setText(QFileInfo(file).completeBaseName());
+			set_query(target);
+		}
+		parse();
+		if (!same_file) target->set_path(path, true);
+		target->save();
+	}
+	catch (std::exception &e)
+	{
+		if (make_copy)
+		{
+			set_query(query);
+			name_edit->setText(old_name);
+		}
+		else if (!has_file)
+		{
+			query->set_path(String(), false);
+		}
+		QMessageBox::warning(parent, QObject::tr("Save error"), QString::fromUtf8(e.what()));
+		return;
+	}
+
+	// Show the query in the file manager. A query that a script created may be in the project without a file.
+	if (!same_file)
+	{
+		if (make_copy && folder)
+			folder->append(target, true);
+		else if (!folder)
+			project->add_query(target);
+		project->register_file(path, target);
+	}
+	Project::updated();
 }
 
 void fitDialog(QDialog *dialog)

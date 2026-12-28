@@ -167,7 +167,7 @@ Since a relation always applies to the previous row, check the relations after y
 Measurements by a script
 ------------------------
 
-A query measures the events that it finds, but a study often needs other measurements as well: the formants of the vowel that precedes a lateral, the pitch of
+A query measures the events that it finds, but a study often needs other measurements as well: the formants of the vowel that precedes a consonant, the pitch of
 the vowel that follows it, or the time between a burst and the onset of voicing. Rather than running a second query and merging the results, you can attach a
 :doc:`script </scripting/index>` to the query. The script defines a function that receives one match and returns the values to add to its row, and the query
 calls this function on each of its matches after the search.
@@ -208,11 +208,12 @@ corpus, their symbols start with one of the letters *aeiouvxyw*):
 .. code:: phon
 
    local function get_rate(m)
+       var vowels = Regex('^[aeiouvxyw]')
        var middle = (m.target.start_time + m.target.end_time) / 2
        var utterance = get_event(m.annotation, 4, get_event_index(m.annotation, 4, middle))
        var syllables = 0
        for phoneme in get_events(m.annotation, 1, utterance.start_time, utterance.end_time) do
-           if match(Regex('^[aeiouvxyw]'), phoneme.text) then
+           if match(vowels, phoneme.text) then
                syllables += 1
            end
        end
@@ -245,7 +246,9 @@ Saved queries
 -------------
 
 Click **Save** to add the query to the project, in the folder **Queries** of the file manager. Double-click a saved query to open it again, modify it
-or run it on new data. Even if it was not saved, the last query can be opened with ``Analysis > Edit last query...`` (``Ctrl+L``).
+or run it on new data. To keep the original query and save the modified version as a second one, click **Save as...** instead: both queries are then in
+the project. If you did not change the name of the query, the new one is named after its file. Even if it was not saved, the last query can be opened
+with ``Analysis > Edit last query...`` (``Ctrl+L``).
 
 .. seealso::
 

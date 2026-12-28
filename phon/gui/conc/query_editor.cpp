@@ -23,7 +23,6 @@
 #include <QLabel>
 #include <QDialogButtonBox>
 #include <QMessageBox>
-#include <phon/gui/file_dialog.hpp>
 #include <phon/gui/conc/query_progress_dialog.hpp>
 #include <QToolButton>
 #include <phon/gui/conc/query_editor.hpp>
@@ -362,39 +361,7 @@ void QueryEditor::onSave()
 
 void QueryEditor::onSaveAs()
 {
-	// Pre-fill the dialog with the user's query name (or its placeholder,
-	// e.g. "Query 3") — same fallback chain used by parseQuery() to set the
-	// label.  An empty result collapses to "untitled" via defaultSaveName.
-	auto name = m_name_edit->text().trimmed();
-	if (name.isEmpty()) name = m_name_edit->placeholderText();
-	auto suggested = defaultSaveName(String(name.toUtf8().constData()),
-	                                 QStringLiteral(".phon-query"));
-
-	auto path = getSaveFileName(this, tr("Save query..."),
-		tr("Phonometrica query (*.phon-query)"), suggested);
-	if (path.isEmpty()) return;
-
-	bool is_new = m_query->path().empty();
-
-	try
-	{
-		parseQuery();
-		m_query->set_path(String(path.toUtf8().constData()), true);
-		m_query->save();
-	}
-	catch (std::exception &e)
-	{
-		if (is_new)
-			m_query->set_path(String(), false);
-		QMessageBox::warning(this, tr("Save error"), QString::fromUtf8(e.what()));
-		return;
-	}
-
-	// Register the query with the project so it appears in the file manager.
-	if (is_new) {
-		Project::get()->add_query(m_query);
-		Project::updated();
-	}
+	query_kit::saveQueryAs(this, m_name_edit, tr("Save query..."), m_query, [this] { parseQuery(); });
 }
 
 void QueryEditor::loadQuery()

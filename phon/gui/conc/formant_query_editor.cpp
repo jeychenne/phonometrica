@@ -28,7 +28,6 @@
 #include <QTableWidgetItem>
 #include <QHeaderView>
 #include <QSignalBlocker>
-#include <phon/gui/file_dialog.hpp>
 #include <phon/gui/conc/query_progress_dialog.hpp>
 #include <QToolButton>
 #include <phon/gui/conc/formant_query_editor.hpp>
@@ -1308,32 +1307,7 @@ void FormantQueryEditor::onSave()
 
 void FormantQueryEditor::onSaveAs()
 {
-	auto name = m_name_edit->text().trimmed();
-	if (name.isEmpty()) name = m_name_edit->placeholderText();
-	auto suggested = defaultSaveName(String(name.toUtf8().constData()),
-	                                 QStringLiteral(".phon-query"));
-
-	auto path = getSaveFileName(this, tr("Save formant query..."),
-		tr("Phonometrica query (*.phon-query)"), suggested);
-	if (path.isEmpty()) return;
-
-	bool is_new = m_query->path().empty();
-
-	try
-	{
-		parseQuery();
-		m_query->set_path(String(path.toUtf8().constData()), true);
-		m_query->save();
-
-		if (is_new) {
-			Project::get()->add_query(m_query);
-			Project::updated();
-		}
-	}
-	catch (std::exception &e)
-	{
-		QMessageBox::warning(this, tr("Save error"), QString::fromUtf8(e.what()));
-	}
+	query_kit::saveQueryAs(this, m_name_edit, tr("Save formant query..."), m_query, [this] { parseQuery(); });
 }
 
 // ── Load query into the UI (for re-editing) ──────────────────────────────────

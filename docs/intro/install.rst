@@ -9,8 +9,8 @@ Windows
 
 Double-click ``setup_phonometrica.exe`` and follow the instructions. Phonometrica is then available in the Start menu.
 
-Since the installer is not signed, Windows may display a message saying that it protected your PC. In this case, click **More info**,
-then **Run anyway**.
+Windows may display a message saying that it protected your PC, especially shortly after a new version is released. In this case, click
+**More info**, then **Run anyway**.
 
 macOS
 -----
