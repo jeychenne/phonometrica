@@ -233,6 +233,18 @@ assert(contains({inner}, inner) and not is_subset(inner, {inner}), "an item that
 # A list is recognized if it is the same one, not if it has the same content, as with contains().
 var pair = [1, 2]
 assert(len(intersect({pair}, {pair})) == 1 and is_empty(intersect({pair}, {[1, 2]})), "lists in sets")
+# The same holds whatever the addresses of the two lists (a list with the same content was found one time in 128).
+var found_by_content = 0
+for attempt = 1 to 2000 do
+    var other = [1, 2]
+    if contains({pair}, other) or not is_empty(intersect({pair}, {other})) then
+        found_by_content += 1
+    end
+end
+assert(found_by_content == 0, "a list in a set is found by identity, whatever its address")
+var by_list = {}
+by_list[pair] = "pair"
+assert(by_list[pair] == "pair" and not contains(by_list, [1, 2]), "a list as the key of a table")
 
 # --- array: constructors, reductions, elementwise math ----------------------------
 var z = zeros(3)
