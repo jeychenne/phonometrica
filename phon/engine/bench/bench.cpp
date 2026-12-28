@@ -4,7 +4,8 @@
 // Runs each `bench/scripts/<name>.phon` a few times on a fresh Runtime and reports the
 // best (min) and median wall-clock time — the standard microbenchmark set from
 // architecture §14 (call overhead, arithmetic loops, string building, map churn,
-// dispatch, array kernels). A fresh Runtime per run isolates timings from module-state
+// dispatch, array kernels), and the operations that the audit of December 2026 made faster
+// (splitting a text, views of an Array, loops over a text, reading a view, large pools of constants). A fresh Runtime per run isolates timings from module-state
 // carryover; the process-global registry is initialized once (call_once).
 //
 // Usage:
@@ -30,7 +31,18 @@ using namespace phonometrica;
 namespace {
 
 // The suite in a stable order; each name maps to bench/scripts/<name>.phon.
-const char *SUITE[] = {"fib", "loops", "strings", "maps", "dispatch", "arrays"};
+const char *SUITE[] = {"fib", "loops", "strings", "maps", "dispatch", "arrays",
+                       "split", "slices", "text_loop", "views", "constants"};
+
+// "constants" has no file: a script of 20 000 lines that fill a table, with 40 000 constants, of which the compilation is
+// most of the time (finding 21 of the audit of December 2026: each constant was looked for in the whole pool).
+std::string constants_script()
+{
+	std::string code = "var lexicon = {}\n";
+	for (int i = 0; i < 20000; ++i)
+		code += "lexicon[\"word" + std::to_string(i) + "\"] = " + std::to_string(i) + ".5\n";
+	return code + "assert(len(lexicon) == 20000 and lexicon[\"word19999\"] == 19999.5, \"constants\")\n";
+}
 
 std::string read_file(const std::string &path, bool &ok)
 {
@@ -51,11 +63,17 @@ std::string read_file(const std::string &path, bool &ok)
 bool run_one(const std::string &dir, const char *name, int runs)
 {
 	bool ok = false;
-	std::string code = read_file(dir + "/" + name + ".phon", ok);
-	if (!ok)
+	std::string code;
+	if (std::strcmp(name, "constants") == 0)
+		code = constants_script();
+	else
 	{
-		std::fprintf(stderr, "  %-10s  MISSING (%s/%s.phon)\n", name, dir.c_str(), name);
-		return false;
+		code = read_file(dir + "/" + name + ".phon", ok);
+		if (!ok)
+		{
+			std::fprintf(stderr, "  %-10s  MISSING (%s/%s.phon)\n", name, dir.c_str(), name);
+			return false;
+		}
 	}
 
 	std::vector<double> ms;

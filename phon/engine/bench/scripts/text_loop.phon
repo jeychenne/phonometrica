@@ -1,0 +1,23 @@
+# Loops over the characters of a text of 700 000 characters (IPA with combining marks): 3 complete loops, then 200 000
+# loops that stop at the first character. The characters are found one at a time (finding 19 of the audit of December
+# 2026: they were all copied into a list before the first pass).
+var words = []
+for i = 1 to 100000 do
+    append(words, "pʰɑ̃ːt̪a ")
+end
+var text = join(words, "")
+var count = 0
+for r = 1 to 3 do
+    for ch in text do
+        count += 1
+    end
+end
+assert(count == 3 * 700000, "text_loop: number of characters")
+var first = ""
+for r = 1 to 200000 do
+    for position, ch in text do
+        first = ch
+        break
+    end
+end
+assert(first == "p", "text_loop: first character")
