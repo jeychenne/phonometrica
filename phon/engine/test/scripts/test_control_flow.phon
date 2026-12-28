@@ -1,0 +1,304 @@
+# Control flow across try/finally, loops and closures (audit of the scripting engine, December 2026).
+# Each group failed before its fix: see dev/AUDIT-scripting-engine.md.
+
+# --- Findings 1 and 6: the finally block that an early exit runs ----------------------------------------------------
+
+# A `return`, `break` or `continue` of a finally block replaces the exit that runs the block (the lowering of the block
+# asked for the same block again, without end).
+function return_in_both()
+    try
+        return 1
+    finally
+        return 2
+    end
+end
+assert(return_in_both() == 2, "a return of the finally block replaces the return of the body")
+
+function break_in_both()
+    var n = 0
+    while true do
+        n += 1
+        try
+            break
+        finally
+            break
+        end
+    end
+    return n
+end
+assert(break_in_both() == 1, "break in the body and in the finally block")
+
+function continue_then_break()
+    var n = 0
+    for i = 1 to 5 do
+        n += 1
+        try
+            continue
+        finally
+            break
+        end
+    end
+    return n
+end
+assert(continue_then_break() == 1, "a break of the finally block replaces the continue of the body")
+
+function break_then_continue()
+    var n = 0
+    for i = 1 to 3 do
+        try
+            break
+        finally
+            n += 1
+            continue
+        end
+    end
+    return n
+end
+assert(break_then_continue() == 3, "a continue of the finally block replaces the break of the body")
+
+# The finally blocks around the one that exits run once each.
+var trail = []
+function nested_returns()
+    try
+        try
+            return 1
+        finally
+            append(trail, "inner")
+            return 2
+        end
+    finally
+        append(trail, "outer")
+    end
+end
+assert(nested_returns() == 2 and trail == ["inner", "outer"], "the outer finally block runs once after a return of the inner one")
+
+clear(trail)
+function nested_plain()
+    try
+        try
+            return 1
+        finally
+            append(trail, "inner")
+        end
+    finally
+        append(trail, "outer")
+    end
+end
+assert(nested_plain() == 1 and trail == ["inner", "outer"], "a return runs the finally blocks from the inside out, once each")
+
+function swallow()
+    try
+        throw Error("lost")
+    finally
+        return 3
+    end
+end
+assert(swallow() == 3, "a return of the finally block drops the error that runs the block")
+
+function value_first()
+    var x = 1
+    try
+        return x
+    finally
+        x = 2
+    end
+end
+assert(value_first() == 1, "the result of a return is calculated before the finally block")
+
+# The value that a return is about to give survives a finally block that uses registers of its own.
+function busy_finally(a, b)
+    var notes = []
+    try
+        return a * 10 + b
+    finally
+        var parts = [a, b, a + b]
+        append(notes, "{parts[1]}-{parts[2]}-{parts[3]}")
+        append(trail, notes[1])
+    end
+end
+clear(trail)
+assert(busy_finally(4, 2) == 42 and trail == ["4-2-6"], "the result of a return survives the finally block")
+
+# A break of the finally block cancels the return, and the code after the loop runs.
+clear(trail)
+function break_cancels_return()
+    var reached = false
+    try
+        while true do
+            try
+                return 1
+            finally
+                break
+            end
+        end
+        reached = true
+    finally
+        append(trail, "outer")
+    end
+    return reached
+end
+assert(break_cancels_return() == true and trail == ["outer"], "a break of a finally block cancels the return that runs it")
+
+# The loop of a break in a finally block is the loop around the `try`, not a loop that the body started.
+function loop_inside_try()
+    var outer = 0
+    var inner = 0
+    while outer < 3 do
+        outer += 1
+        try
+            while true do
+                inner += 1
+                return -1
+            end
+        finally
+            break
+        end
+    end
+    return [outer, inner]
+end
+assert(loop_inside_try() == [1, 1], "a break of a finally block leaves the loop around the try")
+
+function continue_outer_loop()
+    var passes = 0
+    for i = 1 to 3 do
+        try
+            for j = 1 to 10 do
+                passes += 1
+                return -1
+            end
+        finally
+            continue
+        end
+    end
+    return passes
+end
+assert(continue_outer_loop() == 3, "a continue of a finally block continues the loop around the try")
+
+# An error of a finally block that an early exit runs reaches the handler around it.
+function finally_raises()
+    try
+        try
+            return 1
+        finally
+            throw Error("from finally")
+        end
+    catch e
+        return e.message
+    end
+end
+assert(finally_raises() == "from finally", "an error raised by a finally block during a return is caught outside")
+
+# An exit from a catch clause runs the finally block once.
+function exit_from_catch(mode)
+    var n = 0
+    for i = 1 to 3 do
+        try
+            throw Error("x")
+        catch e
+            if mode == "return" then
+                return "returned {n}"
+            end
+            if mode == "break" then
+                break
+            end
+            if mode == "continue" then
+                continue
+            end
+        finally
+            n += 1
+        end
+    end
+    return n
+end
+assert(exit_from_catch("return") == "returned 0", "return from a catch clause")
+assert(exit_from_catch("break") == 1, "break from a catch clause runs the finally block once")
+assert(exit_from_catch("continue") == 3, "continue from a catch clause runs the finally block at each pass")
+assert(exit_from_catch("none") == 3, "a catch clause that ends runs the finally block")
+
+# The finally block belongs to the scope of the `try`: a variable of the body or of a catch clause does not exist in
+# it, whichever way the block is reached (the copy run by an early exit saw the variable of the body).
+var seen = []
+function shadow_in_body(mode)
+    var label = "outer"
+    for i = 1 to 1 do
+        try
+            var label = "inner"
+            if mode == "return" then
+                return label
+            end
+            if mode == "break" then
+                break
+            end
+            if mode == "continue" then
+                continue
+            end
+            if mode == "throw" then
+                throw Error(label)
+            end
+        catch e
+            label = "handled"
+        finally
+            append(seen, label)
+        end
+    end
+    return label
+end
+assert(shadow_in_body("none") == "outer" and seen == ["outer"], "finally after a body that ends")
+clear(seen)
+assert(shadow_in_body("return") == "inner" and seen == ["outer"], "finally run by a return sees the variable of the function")
+clear(seen)
+assert(shadow_in_body("break") == "outer" and seen == ["outer"], "finally run by a break sees the variable of the function")
+clear(seen)
+assert(shadow_in_body("continue") == "outer" and seen == ["outer"], "finally run by a continue sees the variable of the function")
+clear(seen)
+assert(shadow_in_body("throw") == "handled" and seen == ["handled"], "finally after a catch clause sees the variable of the function")
+
+function shadow_in_catch(mode)
+    var e = "outer"
+    var label = "outer label"
+    for i = 1 to 1 do
+        try
+            throw Error("inner")
+        catch e
+            var label = "catch label"
+            if mode == "return" then
+                return e.message
+            end
+            if mode == "break" then
+                break
+            end
+            if mode == "continue" then
+                continue
+            end
+        finally
+            append(seen, e)
+            append(seen, label)
+        end
+    end
+    return "end"
+end
+for mode in ["none", "return", "break", "continue"] do
+    clear(seen)
+    var result = shadow_in_catch(mode)
+    assert(seen == ["outer", "outer label"], "finally after a catch clause left by {mode} sees the variables of the function")
+    assert(result == (if mode == "return" then "inner" else "end" end), "result of a catch clause left by {mode}")
+end
+
+# The finally block changes the variable of the function, and a function created in it captures that variable.
+function finally_writes()
+    var count = 0
+    var getter = null
+    try
+        var count = 100
+        return [count, getter]
+    finally
+        count += 1
+        getter = function()
+            return count
+        end
+        append(seen, getter)
+    end
+end
+clear(seen)
+assert(finally_writes()[1] == 100 and seen[1]() == 1, "a finally block run by a return writes the variable of the function")
+print("control flow tests passed")

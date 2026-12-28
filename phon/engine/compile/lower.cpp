@@ -779,9 +779,43 @@ private:
 	{
 		Ast *finally_body;
 		bool handler_active;
+		// The scope of the `try` statement, to which its finally block belongs wherever a copy of it is emitted: the
+		// numbers of locals, of loops and of write-backs of by-ref loops when the `try` starts.
+		intptr_t locals = 0;
+		intptr_t loops = 0;
+		intptr_t writebacks = 0;
 	};
 	Vector<FinallyCtx> m_finally_stack;
 	void emit_finally_unwind(int down_to);
+	// The copy of the finally block of m_finally_stack[index] that an early exit runs.
+	void emit_finally_copy(intptr_t index);
+
+	// Takes the items of a stack of the lowerer from `from` out of it, and puts them back at the end of the scope,
+	// whatever happened to the stack meanwhile (an error included).
+	template<class T>
+	struct Cut
+	{
+		Cut(Vector<T> &stack, intptr_t from) : stack(stack), from(from)
+		{
+			for (intptr_t i = from; i < stack.size(); ++i)
+				tail.push_back(std::move(stack[i]));
+			while (stack.size() > from)
+				stack.pop_back();
+		}
+		~Cut()
+		{
+			while (stack.size() > from)
+				stack.pop_back();
+			for (intptr_t i = 0; i < tail.size(); ++i)
+				stack.push_back(std::move(tail[i]));
+		}
+		Cut(const Cut &) = delete;
+		Cut &operator=(const Cut &) = delete;
+
+		Vector<T> &stack;
+		intptr_t from;
+		Vector<T> tail;
+	};
 
 	FuncState *fs = nullptr;
 	Vector<LoopCtx> m_loops;
@@ -3091,8 +3125,27 @@ void Lowerer::emit_finally_unwind(int down_to)
 		if (m_finally_stack[i].handler_active)
 			emit(encode_ABC(Opcode::POPTRY, 0, 0, 0), 0);
 		if (m_finally_stack[i].finally_body)
-			compile_block(m_finally_stack[i].finally_body->as<StatementList>());
+			emit_finally_copy(i);
 	}
+}
+
+void Lowerer::emit_finally_copy(intptr_t index)
+{
+	// The block is written after the `try`, and belongs to the scope of the `try` statement: the copy is lowered in that
+	// scope, not in the scope of the exit that runs it.
+	// - The variables of the body or of a catch clause do not exist in it: a name that one of them hides is that of the
+	//   outer variable, as in the copy that follows the `try` (their registers stay as they are, the block works above).
+	// - Its own `try` and those inside it are behind it. A `return`, `break` or `continue` of the block replaces the
+	//   exit that runs it, and only runs the finally blocks around this one: the same block again would never end.
+	// - The loops that started inside the `try` are not around the block: its `break` leaves the loop around the `try`.
+	// - A by-ref loop that started inside the `try` has been written back by the `return` that leaves it.
+	// The registers in use stay allocated, so that the value a `return` is about to give survives the block.
+	const FinallyCtx ctx = m_finally_stack[index];
+	Cut<FinallyCtx> finallys(m_finally_stack, index);
+	Cut<LoopCtx> loops(m_loops, ctx.loops);
+	Cut<Local> locals(fs->locals, ctx.locals);
+	Cut<PendingWb> writebacks(fs->ref_writebacks, ctx.writebacks);
+	compile_block(ctx.finally_body->as<StatementList>());
 }
 
 void Lowerer::compile_try(TryStatement *s)
@@ -3114,7 +3167,8 @@ void Lowerer::compile_try(TryStatement *s)
 
 	// The handler is active during the body; `return`/`break`/`continue` in the body
 	// run this finally and POPTRY the handler on the way out.
-	m_finally_stack.push_back(FinallyCtx{s->finally_body.get(), true});
+	m_finally_stack.push_back(FinallyCtx{s->finally_body.get(), true, fs->locals.size(), m_loops.size(),
+	                                     fs->ref_writebacks.size()});
 	compile_block(s->body->as<StatementList>());
 
 	emit(encode_ABC(Opcode::POPTRY, 0, 0, 0), ln(s));

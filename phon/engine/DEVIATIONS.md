@@ -3137,3 +3137,30 @@ Tests: `test_embed.cpp`.
    have kept calling functions that were retracted.
 
 Tests: `test_modules.cpp`, `tools/test_plugin_builder.cpp`.
+
+## External audit of the engine (2026-12-28)
+
+Report: `Phonometrica-scripting-engine-audit.md` (21 findings, read from the sources without a build). Each finding was
+checked on a build; the record of the checks, with the cases that reproduce them, is `dev/AUDIT-scripting-engine.md`.
+The entries below are the decisions that the fixes took. Tests: `test/scripts/test_control_flow.phon`,
+`test/unit/test_lowering.cpp`, and the files named in each entry.
+
+1. **A function has its own loops (finding 3).** `break` and `continue` in a function defined inside a loop were
+   accepted: the parser counted the loops of the enclosing function, and the lowering added the jump to the loop of
+   that function, whose patch then rewrote an instruction of the *enclosing* function at the same index. The parser
+   sets its count of loops to zero for the body of a function, a method or an accessor (`parse_function_body`), and
+   `FuncState::loop_base` gives each function a base in `m_loops`, as `finally_base` does for the `try`s.
+2. **A finally block is lowered in the scope of its `try` (findings 1 and 6).** M5 Errors, entry 5, copies the block at
+   each `return`, `break` and `continue` that leaves the `try`. The copy was lowered in the state of the lowerer at
+   the exit, which was wrong in three ways: the variables of the body were visible in it (a name that one of them hides
+   was read from the inner variable, on this path only); the `try` itself was still on the stack, so that an exit
+   written in the block asked for the same copy again, without end (a compile error "too many registers" for `return`,
+   a stack overflow of the compiler for `break`); and a `break` in the block bound to a loop that the body had started.
+   `emit_finally_copy` lowers the copy with the locals, the loops and the write-backs of by-ref loops cut back to
+   those of the `try` (`FinallyCtx::locals`, `loops`, `writebacks`), and with the stack of `try`s cut below this one;
+   `Cut<T>` puts everything back, also after an error. The registers stay allocated, so the value that a `return` has
+   calculated survives the block.
+   **An exit written in a finally block is allowed**, as it already was when the block ran after a body that ended or
+   after an error: it replaces the exit (or the error) that runs the block, and runs the finally blocks around this
+   one, once each. This is the rule of Java, Python and JavaScript. The alternative is to refuse these exits, as C#
+   does; it would break scripts in which the form already worked, so it is left to the author.
