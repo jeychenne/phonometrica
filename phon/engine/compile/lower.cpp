@@ -330,28 +330,96 @@ private:
 	intptr_t emit(Instruction ins, uint32_t line) { return P().emit_ins(ins, line); }
 	static uint32_t ln(Ast *n) { return static_cast<uint32_t>(n ? n->line : 0); }
 
+	// --- limits of the encoding ---
+	// An instruction has 8 bits for a register or a count, 16 for an index or a jump, 24 for an extra operand, and the
+	// encoders keep the low bits of whatever they are given. Every operand that can outgrow its field is checked here,
+	// before it is encoded: a script that is too large for the encoding is refused, at the line of the instruction.
+
+	[[noreturn]] void limit_error(uint32_t line, const std::string &msg)
+	{
+		throw SyntaxError(msg, static_cast<intptr_t>(line), 0, 1, m_env ? m_env->path : std::string());
+	}
+
+	[[noreturn]] void jump_error(uint32_t line)
+	{
+		limit_error(line, "[Compile error] this block is too long: a condition, a loop or a 'try' cannot jump over more than " +
+		                      std::to_string(kMaxSBx) + " instructions (move a part of it into a function)");
+	}
+
 	intptr_t emit_ABC(Opcode op, int a, int b, int c, uint32_t line)
 	{
+		// The allocator keeps the registers below kMaxRegisters, and each count is a number of registers or is checked
+		// where it is made: a value that does not fit is an error of the lowerer, not of the script.
+		// (When a chunk is only checked, the code that follows an error is not usable and may have any operand.)
+		if (PHON_UNLIKELY(((a | b | c) & ~0xFF) != 0) && !m_errors)
+			limit_error(line, std::string("[Internal error] an operand of ") + opcode_name(op) + " does not fit in 8 bits");
 		return emit(encode_ABC(op, a, b, c), line);
 	}
 	intptr_t emit_ABx(Opcode op, int a, uint32_t bx, uint32_t line)
 	{
+		if (PHON_UNLIKELY(bx > kMaxBx))
+		{
+			const std::string limit = std::to_string(kMaxBx + 1);
+			switch (op)
+			{
+			case Opcode::LOADK:
+				limit_error(line, "[Compile error] too many constants (numbers, texts and names) in one function or at the "
+				                  "top level of a script: the limit is " + limit + " (move a part of the code into a function)");
+			case Opcode::GETMODULE:
+			case Opcode::SETMODULE:
+			case Opcode::PROMOTEMODULE:
+				// A chunk that is only checked gets slots that only have to differ from one another, and none (-1)
+				// for a name that is not declared: its code never runs.
+				if (m_errors)
+					break;
+				limit_error(line, "[Compile error] too many variables, functions and classes are defined in this session: "
+				                  "the limit is " + limit);
+			default:
+				limit_error(line, "[Compile error] too many functions or classes are defined in one function or at the top "
+				                  "level of a script: the limit is " + limit);
+			}
+		}
 		return emit(encode_ABx(op, a, bx), line);
 	}
 	intptr_t emit_AsBx(Opcode op, int a, int sbx, uint32_t line)
 	{
+		if (PHON_UNLIKELY(sbx < kMinSBx || sbx > kMaxSBx))
+			jump_error(line);
 		return emit(encode_AsBx(op, a, sbx), line);
+	}
+	// The operand of the instruction before, when it needs more bits.
+	intptr_t emit_extra(uint32_t ax, uint32_t line)
+	{
+		if (PHON_UNLIKELY(ax > kMaxAx))
+			limit_error(line, "[Compile error] too many calls in one function or at the top level of a script: the limit is " +
+			                      std::to_string(kMaxAx + 1));
+		return emit(encode_Ax(Opcode::EXTRA_ARG, ax), line);
 	}
 
 	// Emit a jump with a placeholder offset; returns its ip for later patching.
 	intptr_t emit_jump(Opcode op, int a, uint32_t line) { return emit_AsBx(op, a, 0, line); }
 
-	// Patch a previously emitted jump to target the current end of code.
-	void patch_jump(intptr_t ip)
+	// Make the jump at `ip` go to the instruction at `target` (its opcode and register are kept). The only place where
+	// the distance of a jump that is already emitted is written.
+	void set_jump(intptr_t ip, intptr_t target)
 	{
-		Instruction ins = P().code[ip];
-		int off = static_cast<int>(P().code.size() - (ip + 1));
-		P().code[ip] = encode_AsBx(op_of(ins), op_a(ins), off);
+		const Instruction ins = P().code[ip];
+		const intptr_t off = target - (ip + 1);
+		if (PHON_UNLIKELY(off < kMinSBx || off > kMaxSBx))
+			jump_error(P().line_at(ip));
+		P().code[ip] = encode_AsBx(op_of(ins), op_a(ins), static_cast<int>(off));
+	}
+
+	// Patch a previously emitted jump to target the current end of code.
+	void patch_jump(intptr_t ip) { set_jump(ip, P().code.size()); }
+
+	// A jump back to `target` from the end of the code.
+	intptr_t emit_jump_back(Opcode op, int a, intptr_t target, uint32_t line)
+	{
+		const intptr_t off = target - (P().code.size() + 1);
+		if (PHON_UNLIKELY(off < kMinSBx))
+			jump_error(line);
+		return emit_AsBx(op, a, static_cast<int>(off), line);
 	}
 
 	// --- registers ---
@@ -531,17 +599,22 @@ private:
 		return -1;
 	}
 
-	static int add_upvalue(FuncState &f, bool in_stack, int index, Symbol name)
+	int add_upvalue(FuncState &f, bool in_stack, int index, Symbol name)
 	{
 		for (intptr_t i = 0; i < f.proto.upvals.size(); ++i)
 			if (f.proto.upvals[i].in_stack == in_stack && f.proto.upvals[i].index == index)
 				return static_cast<int>(i);
+		// The index of an upvalue has 8 bits, in UpvalDesc and in GETUPVAL: the 257th one was read as the first. A
+		// function can reach that many through several levels of functions, each with its own registers.
+		if (f.proto.upvals.size() >= kMaxUpvalues)
+			limit_error(m_stmt_line, "[Compile error] a function uses too many variables of the functions around it: the "
+			                         "limit is " + std::to_string(kMaxUpvalues));
 		f.proto.upvals.push_back(UpvalDesc{in_stack, static_cast<uint8_t>(index), name});
 		return static_cast<int>(f.proto.upvals.size() - 1);
 	}
 
 	// `is_const` is set when the captured local was declared `const`.
-	static int resolve_upvalue(FuncState &f, Symbol name, bool &is_const)
+	int resolve_upvalue(FuncState &f, Symbol name, bool &is_const)
 	{
 		if (!f.prev)
 			return -1;
@@ -840,6 +913,7 @@ private:
 	};
 
 	FuncState *fs = nullptr;
+	uint32_t m_stmt_line = 0; // the line of the statement being lowered, for an error that has no node
 	Vector<LoopCtx> m_loops;
 	ModuleNamespace &m_ns; // persistent module namespace (owned by the caller)
 	CompileEnv *m_env;     // import loader + slot allocator (null: imports forbidden)
@@ -1188,7 +1262,7 @@ void Lowerer::expr_to(Ast *node, int dest)
 			int rank = static_cast<int>(e->indices.size());
 			uint32_t scalar_mask = emit_axis_parts(e, node);
 			emit_ABC(Opcode::GETVIEW, dest, objbase, rank, ln(node));
-			emit(encode_Ax(Opcode::EXTRA_ARG, scalar_mask), ln(node));
+			emit_extra(scalar_mask, ln(node));
 			reg_free_to(save);
 			break;
 		}
@@ -1756,7 +1830,7 @@ void Lowerer::compile_call(CallExpression *c, int dest)
 	{
 		emit_ABC(Opcode::CALLG, base, nargs, nnamed, ln(c));
 		int ic = P().num_ic++;
-		emit(encode_Ax(Opcode::EXTRA_ARG, static_cast<uint32_t>(ic)), ln(c));
+		emit_extra(static_cast<uint32_t>(ic), ln(c));
 	}
 	else
 	{
@@ -1851,6 +1925,7 @@ void Lowerer::compile_stmt(Ast *node)
 void Lowerer::lower_stmt(Ast *node)
 {
 	const intptr_t start = P().code.size();
+	m_stmt_line = ln(node);
 	lower_statement(node);
 	switch (node->kind)
 	{
@@ -2082,8 +2157,6 @@ void Lowerer::assign_plain(Ast *target, Ast *value)
 		for (auto &ixx : ix->indices)
 			if (ixx->is<SliceExpression>())
 				has_slice = true;
-		if (has_slice && ix->indices.size() > PHON_MAX_RANK)
-			error(target, "[Index error] an Array cannot have so many dimensions");
 		// Everything the target evaluates comes first, left to right, then the value;
 		// the container itself is read last (see WritePath), so the store lands on
 		// whatever the value's own evaluation left there.
@@ -2100,7 +2173,7 @@ void Lowerer::assign_plain(Ast *target, Ast *value)
 			int o = read_path(path, chain);
 			emit_inplace(chain, ln(target));
 			emit_ABC(Opcode::SETVIEW, o, pbase, val, ln(target));
-			emit(encode_Ax(Opcode::EXTRA_ARG, static_cast<uint32_t>(rank) | (scalar_mask << 8)), ln(target));
+			emit_extra(static_cast<uint32_t>(rank) | (scalar_mask << 8), ln(target));
 			emit_writeback(chain, ln(target));
 			reg_free_to(save);
 			return;
@@ -2133,7 +2206,7 @@ void Lowerer::assign_plain(Ast *target, Ast *value)
 			int o = read_path(path, chain);
 			emit_inplace(chain, ln(target));
 			emit_ABC(Opcode::SETIDXN, o, ibase, val, ln(target));
-			emit(encode_Ax(Opcode::EXTRA_ARG, static_cast<uint32_t>(rank)), ln(target));
+			emit_extra(static_cast<uint32_t>(rank), ln(target));
 			emit_writeback(chain, ln(target));
 			reg_free_to(save);
 			return;
@@ -2456,6 +2529,11 @@ void Lowerer::emit_slice_parts(SliceExpression *sl, int base)
 
 uint32_t Lowerer::emit_axis_parts(IndexExpression *ix, Ast *node)
 {
+	// One bit of the mask per axis, next to the number of axes in the extra operand of SETVIEW. The reads had no limit:
+	// a 33rd index shifted a bit out of the mask (undefined), and the mask of more than 24 axes lost its high bits.
+	static_assert(PHON_MAX_RANK <= 16, "the mask of the axes and their number share the 24 bits of EXTRA_ARG");
+	if (ix->indices.size() > PHON_MAX_RANK)
+		error(node, "[Index error] an Array cannot have so many dimensions");
 	uint32_t scalar_mask = 0;
 	for (size_t k = 0; k < static_cast<size_t>(ix->indices.size()); ++k)
 	{
@@ -2574,8 +2652,6 @@ void Lowerer::compile_assignment(Assignment *a)
 		for (auto &ixx : ix->indices)
 			if (ixx->is<SliceExpression>())
 				has_slice = true;
-		if (has_slice && rank > PHON_MAX_RANK)
-			error(a->target.get(), "[Index error] an Array cannot have so many dimensions");
 		// The element is read before the value is evaluated (left to right), and the
 		// container is read again for the store, so that whatever the value's own
 		// evaluation stored into it is kept (see WritePath). The path is not held in
@@ -2609,7 +2685,7 @@ void Lowerer::compile_assignment(Assignment *a)
 			emit_ABC(Opcode::MOVE, objbase, o, 0, ln(a));
 			emit_ABC(has_slice ? Opcode::GETVIEW : Opcode::GETIDXN, t, objbase, rank, ln(a));
 			if (has_slice)
-				emit(encode_Ax(Opcode::EXTRA_ARG, scalar_mask), ln(a));
+				emit_extra(scalar_mask, ln(a));
 			emit_ABC(Opcode::LOADNULL, objbase, 0, 0, ln(a));
 		}
 		if (is_inert(a->value.get()) || path.levels.empty())
@@ -2628,7 +2704,7 @@ void Lowerer::compile_assignment(Assignment *a)
 		else
 		{
 			emit_ABC(has_slice ? Opcode::SETVIEW : Opcode::SETIDXN, o, i, t, ln(a));
-			emit(encode_Ax(Opcode::EXTRA_ARG, static_cast<uint32_t>(rank) | (scalar_mask << 8)), ln(a));
+			emit_extra(static_cast<uint32_t>(rank) | (scalar_mask << 8), ln(a));
 		}
 		emit_writeback(chain, ln(a));
 		reg_free_to(save);
@@ -2753,14 +2829,14 @@ void Lowerer::compile_while(WhileStatement *s)
 	}
 	begin_loop_body();
 	compile_stmt(s->body.get());
-	emit_AsBx(Opcode::JMP, 0, static_cast<int>(top - (P().code.size() + 1)), ln(s));
+	emit_jump_back(Opcode::JMP, 0, top, ln(s));
 	patch_jump(exit);
 	// break -> here; continue -> loop top.
 	LoopCtx &lc = m_loops.back();
 	for (intptr_t b : lc.breaks)
 		patch_jump(b);
 	for (intptr_t c : lc.continues)
-		P().code[c] = encode_AsBx(Opcode::JMP, 0, static_cast<int>(top - (c + 1)));
+		set_jump(c, top);
 	m_loops.pop_back();
 	// After every jump target, so `break` lands on the CLOSE rather than skipping it.
 	if (decl)
@@ -2779,13 +2855,13 @@ void Lowerer::compile_repeat(RepeatStatement *s)
 	int cr = expr_any(s->cond.get());
 	P().mark_statement(cont_target, ln(s->cond.get()));
 	// repeat … until c: loop back while c is false.
-	emit_AsBx(Opcode::JMPF, cr, static_cast<int>(top - (P().code.size() + 1)), ln(s));
+	emit_jump_back(Opcode::JMPF, cr, top, ln(s));
 	reg_free_to(save);
 	LoopCtx &lc = m_loops.back();
 	for (intptr_t b : lc.breaks)
 		patch_jump(b);
 	for (intptr_t c : lc.continues)
-		P().code[c] = encode_AsBx(Opcode::JMP, 0, static_cast<int>(cont_target - (c + 1)));
+		set_jump(c, cont_target);
 	m_loops.pop_back();
 }
 
@@ -2813,16 +2889,16 @@ void Lowerer::compile_for_numeric(ForNumeric *s)
 	begin_loop_body();
 	compile_stmt(s->body.get());
 	intptr_t cont_target = P().code.size();
-	emit_AsBx(Opcode::FORLOOP, base, static_cast<int>(body - (P().code.size() + 1)), ln(s));
+	emit_jump_back(Opcode::FORLOOP, base, body, ln(s));
 	// FORPREP jumps forward to the FORLOOP instruction (which tests before the
 	// first iteration), NOT past it.
-	P().code[prep] = encode_AsBx(Opcode::FORPREP, base, static_cast<int>(cont_target - (prep + 1)));
+	set_jump(prep, cont_target);
 
 	LoopCtx &lc = m_loops.back();
 	for (intptr_t b : lc.breaks)
 		patch_jump(b);
 	for (intptr_t c : lc.continues)
-		P().code[c] = encode_AsBx(Opcode::JMP, 0, static_cast<int>(cont_target - (c + 1)));
+		set_jump(c, cont_target);
 	m_loops.pop_back();
 	exit_block(static_cast<uint32_t>(s->line));
 }
@@ -2866,7 +2942,7 @@ void Lowerer::compile_for_each(ForEach *s)
 	intptr_t exit = emit_jump(Opcode::JMPT, done, ln(s)); // exhausted -> leave
 	begin_loop_body();
 	compile_stmt(s->body.get());
-	emit_AsBx(Opcode::JMP, 0, static_cast<int>(top - (P().code.size() + 1)), ln(s));
+	emit_jump_back(Opcode::JMP, 0, top, ln(s));
 	patch_jump(exit);
 
 	// break -> here; continue -> the ITER_NEXT at `top`.
@@ -2874,7 +2950,7 @@ void Lowerer::compile_for_each(ForEach *s)
 	for (intptr_t b : lc.breaks)
 		patch_jump(b);
 	for (intptr_t c : lc.continues)
-		P().code[c] = encode_AsBx(Opcode::JMP, 0, static_cast<int>(top - (c + 1)));
+		set_jump(c, top);
 	m_loops.pop_back();
 	exit_block(static_cast<uint32_t>(s->line));
 }
@@ -2964,14 +3040,14 @@ void Lowerer::compile_list_comprehension(ListComprehension *c, int dest)
 		patch_jump(past);
 	}
 
-	emit_AsBx(Opcode::JMP, 0, static_cast<int>(top - (P().code.size() + 1)), ln(c));
+	emit_jump_back(Opcode::JMP, 0, top, ln(c));
 	patch_jump(exit);
 
 	LoopCtx &lc = m_loops.back();
 	for (intptr_t b : lc.breaks)
 		patch_jump(b);
 	for (intptr_t k : lc.continues)
-		P().code[k] = encode_AsBx(Opcode::JMP, 0, static_cast<int>(top - (k + 1)));
+		set_jump(k, top);
 	m_loops.pop_back();
 	exit_block(static_cast<uint32_t>(c->line));
 
@@ -3077,14 +3153,14 @@ void Lowerer::compile_for_each_ref(ForEach *s)
 	intptr_t exit = emit_jump(Opcode::JMPT, done, ln(s));
 	begin_loop_body();
 	compile_stmt(s->body.get());
-	emit_AsBx(Opcode::JMP, 0, static_cast<int>(top - (P().code.size() + 1)), ln(s));
+	emit_jump_back(Opcode::JMP, 0, top, ln(s));
 	patch_jump(exit);
 
 	LoopCtx &lc = m_loops.back();
 	for (intptr_t b : lc.breaks)
 		patch_jump(b);
 	for (intptr_t c : lc.continues)
-		P().code[c] = encode_AsBx(Opcode::JMP, 0, static_cast<int>(top - (c + 1)));
+		set_jump(c, top);
 	m_loops.pop_back();
 	fs->ref_writebacks.pop_back();
 
@@ -3417,7 +3493,7 @@ void Lowerer::compile_cast(CastExpression *c, int dest)
 	int tr = reg_alloc(c);
 	expr_to(c->type.get(), tr); // the class object (Variable naming a class)
 	emit_ABC(Opcode::CALLG, base, 2, 0, ln(c));
-	emit(encode_Ax(Opcode::EXTRA_ARG, static_cast<uint32_t>(P().num_ic++)), ln(c));
+	emit_extra(static_cast<uint32_t>(P().num_ic++), ln(c));
 	reg_free_to(save);
 	if (dest != base)
 		emit_ABC(Opcode::MOVE, dest, base, 0, ln(c));
@@ -4001,7 +4077,7 @@ void Lowerer::construct(int class_slot, Class *builtin, CallExpression *call, in
 	}
 	int nnamed = emit_options(call);
 	emit_ABC(Opcode::CALLG, base, nargs + 1, nnamed, ln(call));
-	emit(encode_Ax(Opcode::EXTRA_ARG, static_cast<uint32_t>(P().num_ic++)), ln(call));
+	emit_extra(static_cast<uint32_t>(P().num_ic++), ln(call));
 	reg_free_to(save);
 	if (dest != base)
 		emit_ABC(Opcode::MOVE, dest, base, 0, ln(call));

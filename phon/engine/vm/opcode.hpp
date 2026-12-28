@@ -140,7 +140,15 @@ const char *opcode_name(Opcode op) noexcept;
 inline constexpr int kMaxRegisters = 256;
 inline constexpr uint32_t kBxBias = 0x8000u; // sBx = Bx - bias; range [-32768, 32767]
 inline constexpr uint32_t kMaxBx = 0xFFFFu;
+inline constexpr int kMinSBx = -static_cast<int>(kBxBias);
+inline constexpr int kMaxSBx = static_cast<int>(kMaxBx - kBxBias);
 inline constexpr uint32_t kMaxAx = 0x00FF'FFFFu;
+// An upvalue is addressed by the 8-bit B operand of GETUPVAL/SETUPVAL, and by UpvalDesc::index.
+inline constexpr int kMaxUpvalues = 256;
+
+// The encoders below keep the low bits of an operand, whatever its value: a larger one would wrap without notice (a
+// jump of +32768 instructions reads as -32768, the constant 65536 as the constant 0). The lowerer checks every wide
+// operand against these limits before it encodes it (emit_ABx, emit_AsBx, set_jump, emit_extra in compile/lower.cpp).
 
 PHON_FORCE_INLINE Instruction encode_ABC(Opcode op, int a, int b, int c) noexcept
 {

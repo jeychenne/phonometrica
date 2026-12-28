@@ -3187,3 +3187,25 @@ The entries below are the decisions that the fixes took. Tests: `test/scripts/te
    out because the last two conditions are only known at the end of the function.
    Not fixed: a `return` whose value raises an error that a `try` *inside* the body catches has already put the list
    back, so a later error in the same loop keeps the items modified before that `return`.
+5. **Operands are checked before they are encoded (findings 4 and 11, N06).** `encode_ABx`, `encode_AsBx` and
+   `encode_Ax` keep the low bits of their operand. A jump over more than 32 767 instructions therefore went the other
+   way (the VM then read outside the code), and the 65 537th constant of a function was read as the first. Every wide
+   operand now goes through one of four places in the lowerer, which refuse a value that does not fit with a compile
+   error at the line of the instruction: `emit_ABx` (index of a constant, a module slot, a prototype, a method or a
+   class: 65 536), `emit_AsBx`/`emit_jump_back` and `set_jump` (jumps, the only place where the distance of an emitted
+   jump is written: -32 768 to 32 767), `emit_extra` (24 bits). `emit_ABC` checks its three 8-bit fields as an internal
+   error. Two fields had no limit at all: the index of an upvalue (8 bits in `UpvalDesc` and `GETUPVAL`; the 257th
+   variable captured through two levels of functions was read as the first, now refused, `kMaxUpvalues`), and the
+   number of axes of a *read* of a part of an Array (the mask of 33 axes shifted a bit out of 32; `emit_axis_parts`
+   now has the limit of 8 axes for reads and writes). A chunk that is only checked (`CompileEnv::errors`) keeps its
+   slot numbers unchecked: they are not real ones. A text is a constant of its own each time it is written, so the
+   limit of 65 536 constants also counts the texts of a large literal table; wide constant indices would lift it.
+6. **Sizes and strides of an Array (finding 5).** `NumArray::make` multiplied the dimensions, and `buffer_alloc` the
+   number of values by 8, without a check: `zeros(4000000000, 4000000000)` reached `memset` with a wrapped size.
+   `checked_count` refuses a negative dimension and a number of values whose buffer has no size (`[Value error] an
+   Array cannot have so many values`), before anything is allocated; an array with an empty dimension is valid whatever
+   the others. The buffer is obtained with `cell_try_alloc`, which returns null instead of ending the process: a size
+   that the system refuses is `[Runtime error] not enough memory for an Array of N values`, which a script can catch.
+   (A size that the system grants without having the memory is not detected.) The stride of a slice with at most one
+   position keeps that of the axis (`slice_stride`): its step is never applied and can be any Integer, so the product
+   of two such steps overflowed. With two positions or more, both are in the buffer and the product cannot overflow.
