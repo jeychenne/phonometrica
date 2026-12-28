@@ -132,6 +132,14 @@ TEST_CASE("name resolver: functions, their options and their calls")
 	CHECK(r.calls[2].splat);
 	CHECK(r.calls[2].value_used);
 	CHECK_EQ(r.names[size_t(r.calls[3].name)].name, "k");
+
+	// An option can have the name of a word of the language, which the scan does not mark as a name: its token is found at
+	// its own place (it was looked up at index -1 of the tokens).
+	const std::string words = "function describe(options as Table)\n\treturn options\nend\n"
+	                          "describe(method = \"a\", to = \"b\")\ndescribe(to = \"c\")\n";
+	CHECK(resolve(words).valid);
+	CHECK_EQ(links(words, "to"), "a a");
+	CHECK_EQ(links(words, "method"), "a");
 }
 
 TEST_CASE("name resolver: fields of classes")
