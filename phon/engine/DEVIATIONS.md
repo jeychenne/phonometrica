@@ -3253,3 +3253,8 @@ The entries below are the decisions that the fixes took. Tests: `test/scripts/te
    (`name_resolver.cpp`, and the test that expected the inner `x` of `var x = x` to be the new variable), and now
    follows this one. The other possible rule, in which the name is in scope in its own first value, would make a use of
    it an error, since it has no value yet; it is left to the author to confirm.
+10. **`linspace` over a span that overflows (finding 16).** The step was `(last - first) / (n - 1)`: for two finite ends
+    whose difference is not finite (`linspace(-1e308, 1e308, 3)`), it was infinite, the values between the ends were
+    `nan` and infinite, and the first end was `nan` too (`first + 0 * inf`; only the last one was set). Both ends are now
+    stored as they are given. For such a span, the values between them are `std::lerp(first, last, i / (n - 1))`, which
+    does not form the difference; every other span is calculated as before, value for value.

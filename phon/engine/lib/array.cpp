@@ -194,9 +194,22 @@ void register_array_lib()
 			iso.raise(String("[Value error] linspace: the number of values must be at least 2"), 0);
 		NumArray a = NumArray::make_1d(n);
 		double *d = a.detach();
-		const double step = (last - first) / static_cast<double>(n - 1);
-		for (int64_t i = 0; i < n; ++i)
-			d[i] = first + static_cast<double>(i) * step;
+		const double span = last - first;
+		if (std::isfinite(span) || !std::isfinite(first) || !std::isfinite(last))
+		{
+			const double step = span / static_cast<double>(n - 1);
+			for (int64_t i = 0; i < n; ++i)
+				d[i] = first + static_cast<double>(i) * step;
+		}
+		else
+		{
+			// Two finite ends whose difference is not (-1e308 and 1e308): the step would be infinite, and the values
+			// between the ends infinite or nan. Each value is taken between the ends without their difference.
+			for (int64_t i = 1; i < n - 1; ++i)
+				d[i] = std::lerp(first, last, static_cast<double>(i) / static_cast<double>(n - 1));
+		}
+		// Both ends are exact, whatever the step (the first one was first + 0 * step, which is nan for an infinite step).
+		d[0] = first;
 		d[n - 1] = last;
 		return a;
 	});
