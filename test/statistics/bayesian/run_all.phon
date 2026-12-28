@@ -123,6 +123,11 @@ import test_few_levels
 
 import test_bayesian_range
 
+# Binomial and Poisson models with a random intercept and few rows per
+# speaker, against their exact posterior (external audit of 2026-12-28): the
+# rule over the effect of a speaker.
+import test_sparse_groups
+
 # Comparison of Bayesian models (fix batch 22, audit A6-F1, F2, F8, F10,
 # F11, F12): the order of the models in the differences and the Bayes
 # factor, pairs without a Bayes factor, different rows, Pareto k and the

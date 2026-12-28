@@ -1,0 +1,82 @@
+{
+  "prior": {
+    "intercept_sd": 1.5,
+    "slope_sd": 3.0,
+    "speaker_sd_scale": 2.0
+  },
+  "formula": "y ~ x + (1 | sp)",
+  "models": {
+    "bin_40x2": {
+      "family": "binomial",
+      "speakers": 40,
+      "rows_per_speaker": 2,
+      "slope_mean": 3.111470342320451,
+      "slope_sd": 1.4781929968677727,
+      "slope_lower": 0.33833722949741796,
+      "slope_upper": 6.177331054005315,
+      "speaker_sd_mean": 4.031469828953424,
+      "speaker_sd_sd": 1.0479239863073067,
+      "refinement": 0.00033375351306869083
+    },
+    "bin_160x2": {
+      "family": "binomial",
+      "speakers": 160,
+      "rows_per_speaker": 2,
+      "slope_mean": 4.451868313551218,
+      "slope_sd": 1.0883373194837347,
+      "slope_lower": 2.475003773802744,
+      "slope_upper": 6.744898404411291,
+      "speaker_sd_mean": 5.107944494746797,
+      "speaker_sd_sd": 0.8529578304555734,
+      "refinement": 0.0009797113599265828
+    },
+    "bin_160x4": {
+      "family": "binomial",
+      "speakers": 160,
+      "rows_per_speaker": 4,
+      "slope_mean": 3.225716920929987,
+      "slope_sd": 0.894921502828124,
+      "slope_lower": 1.5425227253460725,
+      "slope_upper": 5.063271432483131,
+      "speaker_sd_mean": 4.768635746742517,
+      "speaker_sd_sd": 0.6243362265433969,
+      "refinement": 0.0009659566591064817
+    },
+    "bin_320x12": {
+      "family": "binomial",
+      "speakers": 320,
+      "rows_per_speaker": 12,
+      "slope_mean": 2.686177315364358,
+      "slope_sd": 0.6035250369537921,
+      "slope_lower": 1.5238226663368715,
+      "slope_upper": 3.8946645955547226,
+      "speaker_sd_mean": 4.851153251874804,
+      "speaker_sd_sd": 0.3569493322649919,
+      "refinement": 0.001265248207404035
+    },
+    "bin_40x4_regular": {
+      "family": "binomial",
+      "speakers": 40,
+      "rows_per_speaker": 4,
+      "slope_mean": 0.9712637339065419,
+      "slope_sd": 0.6334657365761052,
+      "slope_lower": -0.23972150342026147,
+      "slope_upper": 2.2714204890024035,
+      "speaker_sd_mean": 1.5424449280412362,
+      "speaker_sd_sd": 0.4106579714648667,
+      "refinement": 0.001269507249580748
+    },
+    "pois_320x2": {
+      "family": "poisson",
+      "speakers": 320,
+      "rows_per_speaker": 2,
+      "slope_mean": 1.091314011337203,
+      "slope_sd": 0.2011644512891475,
+      "slope_lower": 0.6980254813966341,
+      "slope_upper": 1.4905870401026737,
+      "speaker_sd_mean": 1.4890861491430536,
+      "speaker_sd_sd": 0.09350603967285163,
+      "refinement": 0.0041360038982094505
+    }
+  }
+}

@@ -46,33 +46,24 @@ We measured about 350,000 vowels in Phonometrica and in Praat, with the same set
 Buckeye Corpus of American English and the Seoul Corpus of Korean, with 40 speakers each. Formants were measured at the midpoint of the
 vowel, pitch near its beginning, and intensity over the whole vowel.
 
-Two correct analyses of the same vowel are never perfectly identical, because the result depends on the exact position of the analysis windows. In order to
-estimate the size of this effect, we also compared Praat with itself, after removing the first 5 ms of each recording. The
-speech is the same, but the windows are placed differently. The last column of the following tables shows the result.
-
 .. list-table::
    :header-rows: 1
-   :widths: 19 27 27 27
+   :widths: 30 35 35
 
    * - Measurement
      - Typical difference with Praat
      - Vowels within 5% of Praat
-     - Praat and itself, within 5%
    * - F1
      - 1.1–1.4 Hz
      - 94.5–97.7%
-     - 96.5–98.8%
    * - F2
      - 2.6–4.0 Hz
      - 94.5–97.7%
-     - 96.4–98.7%
    * - F3
      - 4.2–6.8 Hz
      - 94.5–97.3%
-     - 97.3–98.9%
    * - Pitch
      - 0.11–0.13 Hz
-     - 99.1–99.3%
      - 99.1–99.3%
 
 Each cell gives the values of the two corpora. For pitch, the table only includes the vowels that both programs consider voiced.
@@ -80,10 +71,9 @@ Each cell gives the values of the two corpora. For pitch, the table only include
 The remaining differences in formants are mostly due to the reading of the values: Phonometrica analyzes a window centered on the point that you
 measure, whereas Praat interpolates between the two nearest windows. If both programs analyze the same windows, the typical difference is
 less than 1 Hz, and about 99% of the values are within 5%. Formant *bandwidths* are more sensitive to this effect: only 57 to
-74% of them are within 5% of Praat's, against 82 to 92% for Praat and itself.
+74% of them are within 5% of Praat's.
 
-The two programs disagree on whether the vowel is voiced at the point of measurement in 3 to 4% of cases, which is slightly less than between Praat
-and itself (4 to 5%).
+The two programs disagree on whether the vowel is voiced at the point of measurement in 3 to 4% of cases.
 
 Voice quality
 ~~~~~~~~~~~~~
@@ -92,23 +82,18 @@ The :ref:`voice report <voice-report>` was calculated for the 250,000 vowels tha
 
 .. list-table::
    :header-rows: 1
-   :widths: 30 35 35
+   :widths: 45 55
 
    * - Measure
      - Vowels within 1% of Praat
-     - Praat and itself, within 1%
    * - Jitter (local)
      - 98.5–98.8%
-     - 69–74%
    * - Shimmer (local)
      - 98.4–98.6%
-     - 62–63%
    * - HNR
      - 99.0%
-     - 38–42%
 
-Phonometrica places its windows as Praat does in this case, which explains why the agreement is so high. The last column calls for some
-caution, whichever program you use: in short vowels, a shift of a few milliseconds is enough to change these measures.
+Phonometrica places its windows as Praat does in this case, which explains why the agreement is so high.
 
 Fast Track
 ~~~~~~~~~~

@@ -9613,13 +9613,47 @@ struct EtaLoglik
 // at θ_k; nothing else changes. Checked against quadrature over (β, u, θ):
 // errors of −0.03 to −0.52 become ±0.006 (audit A6, B25 hand-over).
 
-// Nodes per dimension of the rule over a group's random effects: fewer for
-// levels of more than GROUP_LARGE rows, whose posterior is closer to normal.
+// Nodes per dimension of the rule over the random effects of a level of a
+// term among several (TermPass).
+static int term_gh_nodes(intptr_t q)
+{
+	return q <= 2 ? 7 : q == 3 ? 5 : 3;
+}
+
+// Nodes per dimension of the rule over a group's random effects, for a model
+// with one grouping factor (GroupIntegrator): 15 for a single effect.
+//
+// With one effect there were 7 until 2026-12-28. For binary responses whose
+// speakers differ much, the integrand is far from the normal density that
+// the rule is centred and scaled on: a speaker with the same response in
+// every row leaves it flat on one side of the mode and cut on the other. On
+// 160 speakers with 2 rows each and a posterior mean of 5 for their SD on the
+// logit scale (external audit of 2026-12-28), the posterior mean of the
+// coefficient of a group of speakers was 0.53 posterior SD too low and its
+// SD 17 % too small against quadrature over (β, u, θ), which Stan confirms.
+// On that model and six others with 2 to 4 rows per speaker, the errors are
+// at most 0.04 SD and 1.4 % with 15 nodes (0.04 and 0.9 % with 21; 0.04 and
+// 2.3 % with 31 and 41, the value that the other steps leave). Nor do more
+// rows help when the speakers differ that much: with an SD of 5 and 160
+// speakers per group, 7 nodes are 0.37 SD and 13 % off with 2 rows per
+// speaker, 0.27 and 9 % with 6, 0.12 and 5 % with 16, and 15 nodes at most
+// 0.04 and 3 % from 2 to 16 rows, so that the levels of every size have the
+// same rule (the rule for levels of more than GROUP_LARGE rows is kept apart
+// in the code, with the same nodes). Counts are not concerned: five Poisson
+// models with 2 to 10 rows per speaker are within 0.01 SD and 1 % with 7
+// nodes as with 15. A fit takes 1.25 to 1.33 times as long with 2 to 8 rows
+// per speaker (2,000 speakers with 3 rows: 0.9 s to 1.1 s), 1.07 to 1.09
+// times with 20 to 200. The weights of gauss_hermite_prob lose their last
+// digits as the rule grows, the smallest ones first (relative errors of 4e-12
+// with 15 nodes, 9e-10 with 21, 1e-5 with 31, 5 % with 41; beyond, the
+// smallest weights are wrong by orders of magnitude and so are the results):
+// a rule of more than about 30 nodes needs another way to compute them.
+// With two effects or more the rule is as before: not measured.
 static constexpr intptr_t GROUP_LARGE = 10;
 static int group_gh_nodes(intptr_t q, bool large)
 {
 	(void) large;
-	return q <= 2 ? 7 : q == 3 ? 5 : 3;
+	return q == 1 ? 15 : q == 2 ? 7 : q == 3 ? 5 : 3;
 }
 
 // The integral over the random effects u of one level of a single grouping
@@ -10555,7 +10589,7 @@ struct TermPass
 			for (intptr_t g = 0; g < tp.lay.G; g++)
 				D_inv[(size_t) g] = cholesky_to_precision(unpack_cholesky(theta.data() + tp.chol0[(size_t) g], tp.lay.q[g]));
 			const intptr_t q = tp.lay.q[tp.a];
-			const int m1 = group_gh_nodes(q, false);
+			const int m1 = term_gh_nodes(q);
 			std::vector<double> gx1, glw1;
 			gauss_hermite_prob(m1, gx1, glw1);
 			for (intptr_t t = 0; t < q; t++) n_nodes *= m1;

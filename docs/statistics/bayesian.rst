@@ -160,7 +160,9 @@ model. The following table indicates the types of models that can be reported as
 For the models in the first group, the estimates were compared with exact results or with Stan: the posterior means differ by a small
 fraction of a posterior standard deviation, and the standard deviations by a few percent at most (see :ref:`stat-validation`).
 One exception should be noted: if the response is binary and there are only two or three observations per speaker, the intervals of the
-coefficients are slightly too narrow. Writing the random intercept as ``s(Speaker, bs=re)`` reduces this problem.
+coefficients are slightly too narrow. Writing the random intercept as ``s(Speaker, bs=re)`` reduces this problem, provided that the speakers
+do not differ too much from each other. If most speakers give the same response in all their observations, keep ``(1 | Speaker)``: the
+intervals of the GAM are then the less accurate ones.
 
 If an important conclusion depends on a model of the second group, confirm it with Stan: Phonometrica can export the model along with a
 script that refits it and compares the two results (see :ref:`stat-verification-with-stan`). If you prefer to fit a model with smooth
