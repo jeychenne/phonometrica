@@ -15,8 +15,9 @@ From top to bottom, the view contains a toolbar, an overview of the whole file a
 By default, the first 10 seconds of the recording are displayed.
 
 A sound is loaded into memory as a whole when it is opened. One hour of a mono recording sampled at 44.1 kHz takes about 0.6 GB,
-and twice as much in stereo. If a recording is too long for the memory of your computer, reduce its sampling rate or divide it
-into several files (see :ref:`sound-file-operations`): a rate of 16 or 22.05 kHz is sufficient for most analyses of speech.
+and twice as much in stereo. If a recording is too long for the memory of your computer, reduce its sample rate (see
+:ref:`process-sound`) or divide it into several files (see :ref:`sound-file-operations`). A rate of 16 or 22.05 kHz is sufficient for most
+analyses of speech.
 
 Playback
 --------
@@ -234,6 +235,8 @@ Glottal pulses
 **Display > Glottal pulses** draws a short vertical line at each glottal pulse of the voiced parts of the waveform. These are the pulses
 used in the :ref:`voice report <voice-report>`, so that you can check them before you interpret jitter and shimmer.
 
+.. _sound-recording:
+
 Recording
 ---------
 
@@ -249,7 +252,8 @@ silent, and the window indicates that there is no signal. To change your answer,
 
    - :ref:`acoustic-measurements` in a view, and :ref:`acoustic-queries` to measure a whole corpus
    - :ref:`figure-export` to make a figure of the signal
-   - :ref:`sound-file-operations`, such as extraction, resampling or filtering
+   - :ref:`process-sound`, such as resampling, filtering or the removal of hum
+   - :ref:`sound-file-operations`, such as extraction and concatenation
 
 .. |play| image:: ../icons/play.svg
     :height: 16px

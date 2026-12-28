@@ -51,6 +51,7 @@ please :ref:`cite it <how-to-cite>`.
    :hidden:
 
    speech/index
+   speech/processing
    speech/pauses
    speech/transcription
    speech/phonetization

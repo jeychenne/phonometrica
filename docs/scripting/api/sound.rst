@@ -501,13 +501,13 @@ The option ``transition`` is the width of the transition between the two zones, 
 
 .. function:: remove_dc_offset(sound as Sound, path as String)
 
-Centers the signal on zero, by subtracting from each channel its mean over the whole sound.
+Centers the signal on zero, by subtracting from each channel its mean over the whole sound (see :ref:`remove-dc-offset`).
 
 ------------
 
 .. function:: remove_hum(sound as Sound, frequency as Number, path as String [, options as Table])
 
-Removes the hum of the electric network and its harmonics (see :ref:`process-sound`). The value of ``frequency`` is 50 or 60 Hz, depending on the country. For example, ``remove_hum(sound, 60, path, max_frequency = 2000)`` removes 60 Hz and its multiples up to 2000 Hz.
+Removes the hum of the electric network and its harmonics (see :ref:`remove-hum`). The value of ``frequency`` is 50 or 60 Hz, depending on the country. For example, ``remove_hum(sound, 60, path, max_frequency = 2000)`` removes 60 Hz and its multiples up to 2000 Hz.
 
 The option ``max_frequency`` is the frequency above which the harmonics are no longer removed, in Hertz (1000 by default).
 

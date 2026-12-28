@@ -3,8 +3,7 @@
 Overview of the speech tools
 ============================
 
-The speech tools automate the longest steps in the preparation of a corpus: segmentation, transcription, alignment and tagging. They are in the menu **Speech**, which also contains the commands to record and
-process sounds.
+The speech tools automate the longest steps in the preparation of a corpus: segmentation, transcription, alignment and tagging. They can also improve a recording or convert it. They are in the menu **Speech**, which also contains the command to :ref:`record a sound <sound-recording>`.
 
 .. list-table::
    :header-rows: 1
@@ -13,6 +12,9 @@ process sounds.
    * - Tool
      - Source
      - Result
+   * - :ref:`Process sound <process-sound>`
+     - One or several sounds
+     - A copy that is resampled, converted to mono or to another format, filtered, without DC offset or hum, louder or softer
    * - :ref:`Find silences <find-silences>`
      - A sound
      - An annotation in which speech and pauses are separated
@@ -20,7 +22,7 @@ process sounds.
      - A sound
      - An annotation that contains the words, with one layer per speaker
    * - :ref:`Tag transcriptions <tag-parts-of-speech>`
-     - A transcription in French
+     - A transcription in French or English
      - The part of speech and the lemma of each word
    * - :ref:`Phonetize transcriptions <phonetize-transcription>`
      - An orthographic transcription
@@ -39,7 +41,7 @@ The tools can be combined. To obtain the vowels of an interview, for example:
 
 1. **Transcribe** the recording with the option **Detect pauses**, and the number of speakers.
 2. **Correct** the transcription. The quality of the following steps depends on it.
-3. If the interview is in French, **tag** the transcription.
+3. If the interview is in French or English, **tag** the transcription.
 4. **Phonetize** it, and correct the pronunciations if necessary.
 5. **Align** the phonemic layer, with the orthographic layer as **Word labels**.
 6. Check the alignment, then measure the vowels with an :ref:`acoustic query <acoustic-queries>`.
@@ -51,7 +53,7 @@ Access to the tools
 
 The menu **Speech** applies to the whole project: choose the sound or the annotations in the window that opens. You can also start from a file:
 
-- in the file manager, right-click a sound, or one or several annotations, and open the submenu **Speech**. The command **Anonymize...** is in the context menu itself, and only for annotations;
+- in the file manager, right-click a sound, or one or several annotations, and open the submenu **Speech**. The commands **Process sound**, only for sounds, and **Anonymize...**, only for annotations, are in the context menu itself;
 - in a sound or annotation view, use the menu **…** of the toolbar for the commands that apply to a sound;
 - in an annotation view, use **Manage layers** for the commands that apply to a layer.
 

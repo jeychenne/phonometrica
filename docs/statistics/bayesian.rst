@@ -145,7 +145,7 @@ model. The following table indicates the types of models that can be reported as
 
    * - Recommendation
      - Models
-   * - **Report as they are**
+   * - **Can be reported as they are**
      - Models without random effects; models with one random term and up to three correlated effects, or with crossed terms up to
        ``(1 + x | Speaker) + (1 | Word)``; GAMs with random intercepts. In the negative binomial, beta and Student *t* families,
        up to two correlated effects per term
