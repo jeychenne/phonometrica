@@ -3317,3 +3317,14 @@ The entries below are the decisions that the fixes took. Tests: `test/scripts/te
     `test_slices.phon` compares the slices of Arrays and Lists, read and written, with the rule written as a loop, for
     the lengths 0 to 10 and every start, stop and step around them (208 208 cases), and passes on the engine before
     the change as well.
+15. **A loop over a text finds its characters one at a time (finding 19).** "M5 Iteration" left the texts for later, and
+    `ITER_INIT` made a List of one-character texts of the whole text before the first pass: a loop that stops at its
+    first character took a time, and a memory, proportional to the length of the text. The loop now keeps the text in
+    `R[A]` and the place of the next character among its bytes in `R[A+2]`, and `ITER_NEXT` finds one character per
+    pass, from its own start, as `String::at` does. The text in `R[A]` is the snapshot: replacing or modifying the
+    variable during the loop gives the variable a copy, and the loop goes on with the text it started with, as before.
+    Same characters, positions and results as before (`test_text.phon`, whose loops also pass on the engine before
+    the change).
+    Noticed while measuring, and not changed: a List that a loop makes of a Set (as it did of a text) is not freed when
+    the loop ends, but at the next cycle collection, which starts after a number of candidates, whatever their size;
+    looping many times over a large Set therefore holds one List per loop for a while.

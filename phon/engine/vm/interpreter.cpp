@@ -1,6 +1,7 @@
 // Phonometrica engine — the bytecode interpreter implementation.
 // Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
 
+#include <phon/engine/base/unicode.hpp>
 #include <phon/engine/vm/interpreter.hpp>
 
 #include <phon/engine/base/bits.hpp>
@@ -2326,19 +2327,12 @@ Value run_loop(Isolate &iso)
 				reg_copy(base, a + 2, Table::from_value(coll).keys().to_value());
 			else if (is_string(coll))
 			{
-				// A String iterates its graphemes (design §12): materialized to a List
-				// of one-grapheme Strings at loop entry, like a Set. The 1-based loop
-				// keys are grapheme positions.
-				String s = String::from_value(coll);
-				List gs;
-				intptr_t n = s.length();
-				for (intptr_t i = 1; i <= n; ++i)
-				{
-					String g(s.at(i));
-					gs.append(Variant(g.to_value()));
-				}
-				reg_copy(base, a, gs.to_value());
-				reg_move(base, a + 2, Value::make_null());
+				// A String iterates its graphemes (design §12), one at each pass: R[A] keeps the text as it is when
+				// the loop starts (a later change to the variable makes a copy for the variable, not for the loop),
+				// and R[A+2] the place of the next character among its bytes. The 1-based loop keys are grapheme
+				// positions. (The characters were all made into a List of one-character texts before the first pass,
+				// whether the loop went through them or not.)
+				reg_move(base, a + 2, Value::make_int(0));
 			}
 			else if (is_array(coll))
 			{
@@ -2394,6 +2388,28 @@ Value run_loop(Isolate &iso)
 					reg_copy(base, ib + 3, vv.value());
 					if (arity == 2)
 						reg_copy(base, ib + 4, kv.value());
+				}
+			}
+			else if (is_string(src))
+			{
+				// The next character starts where the last one ended. A character is found from its own start, as
+				// String::at() finds it: the rules that group code points do not look before the start of a group.
+				auto *text = reinterpret_cast<StringCell *>(src.as_cell());
+				const intptr_t at = static_cast<intptr_t>(base[ib + 2].as_int());
+				if (at >= text->byte_size)
+					exhausted = true;
+				else
+				{
+					unicode::GraphemeIter it;
+					unicode::grapheme_init(it, text->data + at, static_cast<size_t>(text->byte_size - at));
+					size_t n = unicode::grapheme_next(it);
+					if (n == 0) // cannot happen before the end; never stay in place
+						n = static_cast<size_t>(text->byte_size - at);
+					String g(Substring(text->data + at, n));
+					reg_copy(base, ib + 3, g.to_value());
+					if (arity == 2)
+						reg_move(base, ib + 4, Value::make_int(cursor + 1));
+					base[ib + 2] = Value::make_int(at + static_cast<intptr_t>(n));
 				}
 			}
 			else if (is_array(src))

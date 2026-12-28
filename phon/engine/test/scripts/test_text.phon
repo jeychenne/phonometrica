@@ -73,4 +73,102 @@ for text in texts do
     end
 end
 
+# --- Finding 19: a loop goes through the characters of a text one at a time ----------------------------------------------
+
+# The characters were all copied into a list before the first pass. They are now found one after the other, from the
+# text as it is when the loop starts.
+function characters(text)
+    var out = []
+    for ch in text do
+        append(out, ch)
+    end
+    return out
+end
+assert(characters("abc") == ["a", "b", "c"] and characters("") == [] and characters("a") == ["a"], "the characters of short texts")
+assert(characters(ipa) == ["ɑ̃", "ː", "t̪", "ʰ", "a"], "a letter and its marks are one character of the loop")
+assert(characters("ḛ́xé") == ["ḛ́", "x", "é"], "several marks, and the two ways of writing an accent")
+assert(characters("a\r\nb") == ["a", "\r\n", "b"], "a Windows line end is one character of the loop")
+assert(characters("👨‍👩‍👧!") == ["👨‍👩‍👧", "!"] and characters("🇫🇷🇨🇦") == ["🇫🇷", "🇨🇦"] and characters("👋🏽👋🏽") == ["👋🏽", "👋🏽"], "emoji made of several code points")
+var iterated = ["", "a", "abc", ipa, stacked, decomposed, windows, family, "🇫🇷🇨🇦👋🏽 ɑ̃ːt̪ʰa", "̃a", "\n\r\n\r"]
+for text in iterated do
+    var parts = characters(text)
+    assert(len(parts) == len(text) and join(parts, "") == text, "as many characters as len(), which give the text back")
+    var count = 0
+    for position, ch in text do
+        count += 1
+        assert(position == count and ch == char(text, position) and ch == text[position], "the character and its position, as char() and the brackets give them")
+    end
+    assert(count == len(text), "a loop with a position goes through every character")
+    assert([ch for ch in text] == parts and [position for position, ch in text] == [i for i, part in parts], "a list built from a loop over a text")
+end
+assert([ch for ch in "a b  c" if ch != " "] == ["a", "b", "c"] and [to_upper(ch) for ch in "abc"] == ["A", "B", "C"], "a list built from the characters of a text")
+
+# The loop keeps the text as it is when it starts, whatever happens to the variable.
+function replace_during_loop()
+    var text = "abc"
+    var seen = []
+    for ch in text do
+        append(seen, ch)
+        text = "xyz" & ch
+    end
+    return [seen, text]
+end
+assert(replace_during_loop() == [["a", "b", "c"], "xyzc"], "a text that is replaced during the loop")
+function modify_during_loop()
+    var text = "abc"
+    var seen = []
+    for position, ch in text do
+        append(seen, ch)
+        append(text, to_upper(ch))
+        replace(text, "b", "-")
+    end
+    return [seen, text]
+end
+assert(modify_during_loop() == [["a", "b", "c"], "a-cABC"], "a text that is modified during the loop")
+var script_text = "ab"
+var script_seen = []
+for ch in script_text do
+    append(script_seen, ch)
+    script_text = ""
+end
+assert(script_seen == ["a", "b"] and script_text == "", "a text of the script that is emptied during the loop")
+
+# Leaving the loop early, loops inside one another, and a text that only the loop holds.
+function first_vowel(text)
+    for position, ch in text do
+        if contains("aeiou", ch) then
+            return [position, ch]
+        end
+    end
+    return null
+end
+assert(first_vowel("strɑ̃ing") == [5, "i"] and first_vowel("xyz") == null and first_vowel("") == null, "return from a loop over a text")
+function pairs(text)
+    var out = []
+    for a in text do
+        for b in text do
+            if b == a then
+                break
+            end
+            append(out, b & a)
+        end
+        if a == "c" then
+            continue
+        end
+    end
+    return out
+end
+assert(pairs("abc") == ["ab", "ac", "bc"], "loops over the same text inside one another")
+function made_text(n)
+    return "x" & n & "y"
+end
+assert([ch for ch in made_text(12)] == ["x", "1", "2", "y"] and characters(to_upper("ab") & "c") == ["A", "B", "c"], "a loop over a text that no variable holds")
+class Word
+    field text = ""
+    method iterate()
+        return this.text
+    end
+end
+assert([ch for ch in Word(text = "t̪a")] == ["t̪", "a"], "a loop over an object whose iterate() gives a text")
+
 print("text tests passed")
