@@ -738,16 +738,23 @@ struct Model
 	// option; LikelihoodQuadrature in mixed_model.cpp), or 0: the Laplace
 	// approximation.
 	intptr_t quadrature = 0;
-	// With quadrature: the log-likelihood reported less the log-likelihood at
-	// the same estimates by a finer rule (101 nodes, or twice the nodes plus
-	// one). The fit warns when it exceeds 0.01 in absolute value. NaN
-	// otherwise, or when the finer rule could not be evaluated.
+	// The check of the likelihood against a finer rule, for the models the
+	// quadrature is offered for, fitted with it or with the Laplace
+	// approximation (the rule with one node); NaN for the other models. See
+	// QUADRATURE_TOLERANCE in mixed_model_mode.
+	//
+	// quadrature_error: the log-likelihood reported less the log-likelihood at
+	// the same estimates by the finer rule (101 nodes, or twice the nodes plus
+	// one; 25 nodes for a Laplace fit whose quadrature_shift is below 0.25).
+	// A fit by quadrature warns when it exceeds 0.01 in absolute value. NaN
+	// when the finer rule could not be evaluated.
 	double quadrature_error = std::numeric_limits<double>::quiet_NaN();
-	// With quadrature: the distance from the estimates to those of the finer
-	// rule, in standard errors (the largest change of a parameter, or of a
-	// combination of parameters, in units of its standard error; one step of
-	// Newton's method on the finer rule). The fit warns when it exceeds 0.1.
-	// NaN otherwise, or when the covariance matrix does not come from the
+	// quadrature_shift: the distance from the estimates to those of the finer
+	// rule, in standard errors: the estimates are that far, in the sense of a
+	// likelihood ratio, from a point where the finer rule's likelihood is
+	// higher (found along a step of Newton's method). A fit by quadrature
+	// warns when it exceeds 0.1, a fit by the Laplace approximation when it
+	// exceeds 0.5. NaN when the covariance matrix does not come from the
 	// Hessian of the log-likelihood.
 	double quadrature_shift = std::numeric_limits<double>::quiet_NaN();
 

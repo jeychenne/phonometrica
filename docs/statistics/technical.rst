@@ -91,14 +91,27 @@ with maximum likelihood estimates obtained by direct numerical integration.
 
 After the fit, the rule is verified at the estimates against a finer rule, which has 101 nodes (or :math:`2m + 1` if this is
 larger). Two quantities are computed, which are available in scripts as ``model.quadrature_error`` and
-``model.quadrature_shift``. The first one is the change of the log-likelihood. The second one is the expected change of the
-estimates, :math:`\sqrt{g^\top H^{-1} g}`, where :math:`g` is the gradient of the negative log-likelihood of the finer rule at
-the estimates and :math:`H` is the Hessian from which the standard errors are computed. It corresponds to one step of Newton's
-method towards the estimates of the finer rule, and it is the largest change of a parameter, or of a combination of parameters,
-in units of its standard error. A warning is raised if the first quantity exceeds 0.01 or the second one 0.1. Both criteria are
-necessary, since the error of the log-likelihood may be small at the estimates even though its slope displaces them: in a
-test with rare events and 7 nodes, the log-likelihood was accurate to 0.008, yet the standard deviation of the speakers was
-3.54 instead of 3.87.
+``model.quadrature_shift``. The first one is the change of the log-likelihood. The second one is the distance between the
+estimates and those of the finer rule, in standard errors. Let :math:`g` be the gradient of the negative log-likelihood of the
+finer rule at the estimates and :math:`H` the Hessian from which the standard errors are computed. A step of Newton's method,
+:math:`H^{-1} g`, leads towards the estimates of the finer rule; the negative log-likelihood of the finer rule is evaluated
+along this step, and if :math:`\Delta` is its largest decrease, the distance is :math:`\sqrt{2\Delta}`. If the log-likelihood
+is quadratic, this quantity is equal to :math:`\sqrt{g^\top H^{-1} g}`, which is the largest change of a parameter, or of a
+combination of parameters, in units of its standard error. Otherwise, it is a lower bound of the distance to the maximum of
+the finer rule in the sense of a likelihood ratio. A warning is raised if the first quantity exceeds 0.01 or the second one 0.1.
+Both criteria are necessary, since the error of the log-likelihood may be small at the estimates even though its slope
+displaces them: in a test with rare events and 7 nodes, the log-likelihood was accurate to 0.008, yet the standard deviation of
+the speakers was 3.54 instead of 3.87.
+
+The Laplace approximation is the rule with a single node, and a model fitted with it is verified in the same way if quadrature
+is available for this model. Since its log-likelihood always differs from the integral, only the second quantity is used: a
+warning is raised if the distance exceeds 0.5. In order to limit the cost of this verification in large data sets, it is first
+carried out with 25 nodes, and repeated with 101 nodes if the distance exceeds 0.25. The two rules give the same distance to
+three digits unless the speakers differ considerably from each other. In the examples that we examined, the distance was 0.3
+for 40 speakers with four binary observations each (the standard deviation of the speakers was 8% too low), and 3.2 for 3,000
+speakers with three observations each (12% too low). For 40 speakers with two observations each, it was between 0.5 and 2.2:
+the standard deviation was 22% too low in one data set, and two and a half to three times too large in two others, in which
+most speakers gave the same response in both observations.
 
 .. _technical-optimization:
 

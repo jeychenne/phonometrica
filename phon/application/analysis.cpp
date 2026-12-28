@@ -1131,14 +1131,12 @@ void Analysis::write()
 			add_data_node(mn, "FitMethod", "ML");
 		// The likelihood by quadrature (frequentist non-Gaussian mixed models): the
 		// number of nodes, so that the model is described and refitted as it was
-		// fitted, and the result of the check of the rule. Absent: the Laplace
-		// approximation, as in the files of earlier versions.
-		if (m.quadrature > 1)
-		{
-			add_data_node(mn, "Quadrature", String::convert(intptr_t(m.quadrature)));
-			if (std::isfinite(m.quadrature_error)) add_data_node(mn, "QuadratureError", format_scalar(m.quadrature_error));
-			if (std::isfinite(m.quadrature_shift)) add_data_node(mn, "QuadratureShift", format_scalar(m.quadrature_shift));
-		}
+		// fitted. Absent: the Laplace approximation, as in the files of earlier
+		// versions. The result of the check against a finer rule, which a fit by
+		// the Laplace approximation has as well.
+		if (m.quadrature > 1) add_data_node(mn, "Quadrature", String::convert(intptr_t(m.quadrature)));
+		if (std::isfinite(m.quadrature_error)) add_data_node(mn, "QuadratureError", format_scalar(m.quadrature_error));
+		if (std::isfinite(m.quadrature_shift)) add_data_node(mn, "QuadratureShift", format_scalar(m.quadrature_shift));
 
 		// AR(1) residuals (Gaussian GAMs): ρ, how it was chosen, the series
 		// specification (for refit and Export to R) and the series starts

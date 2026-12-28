@@ -56,6 +56,8 @@ BINOMIAL = {
     "bin_four": [[10, 2, 2, 1, 5], [5, 1, 2, 2, 10]],
     # Speakers who differ little: the Laplace approximation is close.
     "bin_regular": [[5, 5, 4, 4, 2], [2, 4, 4, 5, 5]],
+    # Two rows per speaker, moderate clustering (the audit's set).
+    "bin_moderate": [[11, 6, 3], [6, 6, 8]],
 }
 # The adaptive rule with few nodes, where it has not converged.
 ADAPTIVE = [("bin_clustered", 15), ("bin_four", 7), ("bin_rare", 7)]

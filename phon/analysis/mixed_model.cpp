@@ -14758,18 +14758,51 @@ static ModeFit mixed_model_mode(const Array<double> &y, const Array<double> &X,
 	//     estimates to those of the finer rule, in standard errors. With g the
 	//     gradient of the finer rule's −log L at the estimates and H the
 	//     Hessian of the covariance matrix, the estimates of the finer rule
-	//     are H⁻¹g away (one step of Newton's method), and √(gᵀH⁻¹g) is the
+	//     are about H⁻¹g away (one step of Newton's method). The finer −log L
+	//     is computed at 1/8 to 4 times that step, and with Δ its largest
+	//     decrease the distance is √(2Δ): the estimates are that far, in the
+	//     sense of a likelihood ratio, from a point where the finer rule's
+	//     likelihood is higher, and so at least that far from its maximum.
+	//     Where −log L is quadratic with Hessian H this is √(gᵀH⁻¹g), the
 	//     largest change of a parameter, or of any combination of them, in
-	//     units of its standard error.
+	//     units of its standard error. The search matters far from the
+	//     maximum, where the step is a poor guide: for the Laplace fit of the
+	//     audit's clustered set (17.4 for 6.5) the step alone gives 0.38, and
+	//     the likelihood ratio between the two points is 1.7.
 	//
-	// The fit warns beyond QUADRATURE_TOLERANCE for the first or
+	// A fit by quadrature warns beyond QUADRATURE_TOLERANCE for the first or
 	// QUADRATURE_SHIFT_TOLERANCE for the second. The first alone does not
 	// bound the second, which follows from the slope of the rule's error and
 	// not from its value: on the audit's set with rare events, the
 	// log-likelihood of 7 nodes is within 0.008 at its estimates, whose SD of
 	// the speakers is 3.54 for 3.87 (0.25 standard error).
+	//
+	// A fit by the Laplace approximation (laplace_check below) warns beyond
+	// LAPLACE_SHIFT_TOLERANCE for the second: its log-likelihood always
+	// differs from the integral, which matters when the estimates move. Half
+	// a standard error: the audit's sets with two binary rows per speaker
+	// are beyond it (0.53 to 2.2; the SD of the speakers is 22 % too low on
+	// the least of them), its set with four rows per speaker and 40 speakers
+	// who differ little is not (0.30; SD 8 % too low), nor are 60 simulated
+	// speakers with four rows each (0.36), nor counts (0.15 and 0.22). The
+	// distance grows as the square root of the number of speakers: the same
+	// bias weighs more as the standard errors shrink (3.2 for 3,000 speakers
+	// with three rows each, SD 12 % too low).
+	//
+	// The check of a Laplace fit costs evaluations of the finer rule on every
+	// row, and it is first made with LAPLACE_SCREEN_NODES nodes: where the
+	// Laplace approximation is close these give the same distance as
+	// QUADRATURE_CHECK_NODES to three digits (0.295, 0.535, 0.125, 0.145,
+	// 0.225, 3.231 on six of the sets above), and they differ on the sets with
+	// extreme clustering (2.5 for 0.83, 1.8 for 2.2). Beyond
+	// LAPLACE_SCREEN_SHIFT the check is made again with
+	// QUADRATURE_CHECK_NODES, whose result is the one kept. On 100,000 rows of
+	// 2,000 speakers the fit then takes 5 % longer instead of 13 %.
 	constexpr double QUADRATURE_TOLERANCE = 0.01;
 	constexpr double QUADRATURE_SHIFT_TOLERANCE = 0.1;
+	constexpr double LAPLACE_SHIFT_TOLERANCE = 0.5;
+	constexpr double LAPLACE_SCREEN_SHIFT = 0.25;
+	constexpr int LAPLACE_SCREEN_NODES = 25;
 	constexpr int QUADRATURE_CHECK_NODES = 101;
 	const int quadrature_nodes = init_overrides ? init_overrides->quadrature : 0;
 	if (quadrature_nodes > 1)
@@ -14777,6 +14810,12 @@ static ModeFit mixed_model_mode(const Array<double> &y, const Array<double> &X,
 		const String why = LikelihoodQuadrature::refusal(lay, fam.name, priors != nullptr);
 		if (!why.empty()) throw error("%", why);
 	}
+	// A fit by the Laplace approximation, which is the rule with one node, of a
+	// model the quadrature is offered for: the same check against the finer
+	// rule (quadrature_finer alone is set).
+	const bool laplace_check = !priors && quadrature_nodes <= 1 && !is_gaussian
+	                           && (!init_overrides || init_overrides->quadrature_check)
+	                           && LikelihoodQuadrature::refusal(lay, fam.name, false).empty();
 	std::optional<LikelihoodQuadrature> quadrature, quadrature_finer;
 	int quadrature_check_nodes = 0;
 	double quadrature_change = 0.0;
@@ -15031,7 +15070,11 @@ static ModeFit mixed_model_mode(const Array<double> &y, const Array<double> &X,
 		const bool given_start = init_overrides && (intptr_t) init_overrides->theta_start.size() == outer_dim_pirls;
 		if (is_nb && G > 0 && !given_start)
 		{
-			auto pois_model = mixed_model(y, X, groups, Family::poisson());
+			// A starting point: no check of its Laplace approximation.
+			InitOverrides start_only;
+			start_only.quadrature_check = false;
+			auto pois_model = mixed_model(y, X, groups, Family::poisson(), nullptr, nullptr, nullptr, 200, Array<double>(),
+			                              &start_only);
 
 			// Use Poisson β as starting fixed effects
 			for (intptr_t i = 0; i < p; i++) {
@@ -15632,6 +15675,16 @@ static ModeFit mixed_model_mode(const Array<double> &y, const Array<double> &X,
 		quadrature_finer.emplace(*quadrature);
 		quadrature_check_nodes = std::max(2 * quadrature->nodes + 1, QUADRATURE_CHECK_NODES);
 		quadrature_finer->set_nodes(quadrature_check_nodes);
+		quadrature_change = final_inner.laplace_nll - likelihood_quadrature_nll(*quadrature_finer, phi_hat, final_inner.u);
+	}
+	else if (laplace_check && objective_valid(final_inner.laplace_nll))
+	{
+		Eigen::VectorXd phi_hat(p + saved_theta.size());
+		phi_hat.head(p) = beta_hat;
+		phi_hat.tail(saved_theta.size()) = saved_theta;
+		// First against LAPLACE_SCREEN_NODES nodes (see LAPLACE_SCREEN_SHIFT).
+		quadrature_check_nodes = LAPLACE_SCREEN_NODES;
+		quadrature_finer.emplace(lay, Xm, ym, off_ptr, n, p, saved_n_chol, fam.name, quadrature_check_nodes);
 		quadrature_change = final_inner.laplace_nll - likelihood_quadrature_nll(*quadrature_finer, phi_hat, final_inner.u);
 	}
 
@@ -16324,32 +16377,63 @@ static ModeFit mixed_model_mode(const Array<double> &y, const Array<double> &X,
 		Eigen::LDLT<Eigen::MatrixXd> ldlt_full(H_free);
 		bool joint_ok = false;
 		// Quadrature of the likelihood: the distance to the estimates of the
-		// finer rule (see QUADRATURE_SHIFT_TOLERANCE). Its gradient by central
-		// differences, with steps of 1 % of the conditional standard error of
-		// each coordinate, inside the box.
-		if (quadrature_finer && nf > 0 && H_free.allFinite() && ldlt_full.info() == Eigen::Success && ldlt_full.isPositive())
-		{
+		// finer rule (see QUADRATURE_SHIFT_TOLERANCE), in as few evaluations of
+		// that rule as it takes (each costs its number of nodes times the rows).
+		auto distance_to_finer = [&]() -> double {
 			LaplaceJointObjective fine_obj{fam, Xm, ym, lay, n, p, saved_n_chol, priors, coef_names, off_ptr};
 			fine_obj.last_u = final_inner.u;
 			fine_obj.quad = &*quadrature_finer;
 			FramedObjective<LaplaceJointObjective> framed_fine{fine_obj, joint_frame};
 			HeldObjective held_fine{framed_fine, t_hat, free_idx};
+			// The gradient of the finer −log L, by one step per coordinate of
+			// 1 % of its conditional standard error (backwards against the
+			// box), less the second-order term of that step, taken from H: the
+			// two rules have nearly the same curvature, and what is left of the
+			// error is 0.005 standard error times their relative difference.
+			const double f0 = held_fine.eval(x_hat);
 			Eigen::VectorXd grad(nf);
-			bool grad_ok = true;
+			bool grad_ok = objective_valid(f0);
 			for (intptr_t a = 0; a < nf && grad_ok; a++)
 			{
 				const double h = 1e-2 / std::sqrt(H_free(a, a));
-				Eigen::VectorXd xp = x_hat, xm = x_hat;
-				xp[a] = std::min(x_hat[a] + h, box_free.hi[a]);
-				xm[a] = std::max(x_hat[a] - h, box_free.lo[a]);
-				const double fp = held_fine.eval(xp), fm = held_fine.eval(xm);
-				grad_ok = xp[a] > xm[a] && objective_valid(fp) && objective_valid(fm);
-				if (grad_ok) grad[a] = (fp - fm) / (xp[a] - xm[a]);
+				const double side = (x_hat[a] + h <= box_free.hi[a]) ? 1.0 : -1.0;
+				Eigen::VectorXd x = x_hat;
+				x[a] += side * h;
+				const double f = (x[a] >= box_free.lo[a]) ? held_fine.eval(x) : std::numeric_limits<double>::quiet_NaN();
+				grad_ok = objective_valid(f);
+				if (grad_ok) grad[a] = side * ((f - f0) / h - 0.5 * h * H_free(a, a));
 			}
-			if (grad_ok)
+			if (!grad_ok) return std::numeric_limits<double>::quiet_NaN();
+			// The step of Newton's method towards the estimates of the finer
+			// rule, and the decrease of its −log L there. Where it is the
+			// decrease of a quadratic function with Hessian H (within 10 %),
+			// that is the largest one along the step; otherwise the step is a
+			// poor guide, and 1/8 to 4 times the step are tried as well.
+			const Eigen::VectorXd step = ldlt_full.solve(grad);
+			const double predicted = 0.5 * grad.dot(step);
+			if (!step.allFinite() || !std::isfinite(predicted)) return std::numeric_limits<double>::quiet_NaN();
+			auto decrease_at = [&](double t) {
+				Eigen::VectorXd x = x_hat - t * step;
+				for (intptr_t a = 0; a < nf; a++) x[a] = std::clamp(x[a], box_free.lo[a], box_free.hi[a]);
+				const double f = held_fine.eval(x);
+				return objective_valid(f) ? f0 - f : 0.0;
+			};
+			double decrease = std::max(0.0, decrease_at(1.0));
+			if (predicted > 1e-6 && std::abs(decrease - predicted) > 0.1 * predicted)
+				for (const double t : {0.125, 0.25, 0.5, 2.0, 4.0}) decrease = std::max(decrease, decrease_at(t));
+			return std::sqrt(2.0 * decrease);
+		};
+		if (quadrature_finer && nf > 0 && H_free.allFinite() && ldlt_full.info() == Eigen::Success && ldlt_full.isPositive())
+		{
+			quadrature_shift = distance_to_finer();
+			// A Laplace fit that the first rule puts beyond LAPLACE_SCREEN_SHIFT:
+			// the check again, with QUADRATURE_CHECK_NODES.
+			if (!quadrature && quadrature_shift > LAPLACE_SCREEN_SHIFT)
 			{
-				const double d2 = grad.dot(ldlt_full.solve(grad));
-				if (std::isfinite(d2)) quadrature_shift = std::sqrt(std::max(d2, 0.0));
+				quadrature_check_nodes = QUADRATURE_CHECK_NODES;
+				quadrature_finer->set_nodes(quadrature_check_nodes);
+				quadrature_change = final_inner.laplace_nll - likelihood_quadrature_nll(*quadrature_finer, phi_hat, final_inner.u);
+				quadrature_shift = distance_to_finer();
 			}
 		}
 		if (H_free.allFinite() && ldlt_full.info() == Eigen::Success && ldlt_full.isPositive())
@@ -16695,7 +16779,7 @@ static ModeFit mixed_model_mode(const Array<double> &y, const Array<double> &X,
 	model.converged = converged;
 	model.optimizer = optimizer_used;
 	model.quadrature = quadrature ? quadrature->nodes : 0;
-	if (quadrature && !invalid_end)
+	if (quadrature_finer && !invalid_end)
 	{
 		model.quadrature_error = quadrature_change;
 		model.quadrature_shift = quadrature_shift;
@@ -16905,13 +16989,25 @@ static ModeFit mixed_model_mode(const Array<double> &y, const Array<double> &X,
 			                     "with %d nodes instead of %d.", quadrature_check_nodes, quadrature->nodes);
 		else if (std::isfinite(quadrature_shift))
 			msg = String::format("The quadrature has not converged: with %d nodes instead of %d, the log-likelihood at the "
-			                     "estimates changes by %.2g, and the estimates are expected to change by up to %.2g standard "
+			                     "estimates changes by %.2g, and the estimates are expected to change by about %.2g standard "
 			                     "errors. Increase the number of nodes.", quadrature_check_nodes, quadrature->nodes,
 			                     std::abs(quadrature_change), quadrature_shift);
 		else
 			msg = String::format("The quadrature has not converged: with %d nodes instead of %d, the log-likelihood at the "
 			                     "estimates changes by %.2g. The estimates may change with more nodes: increase their number.",
 			                     quadrature_check_nodes, quadrature->nodes, std::abs(quadrature_change));
+		if (!model.fit_warning.empty()) model.fit_warning.append(String("\n"));
+		model.fit_warning.append(msg);
+	}
+	// The Laplace approximation of a model the quadrature is offered for: the
+	// estimates would move with the integral computed by quadrature.
+	if (!quadrature && quadrature_finer && !invalid_end && quadrature_shift > LAPLACE_SHIFT_TOLERANCE)
+	{
+		String msg = String::format(
+			"The Laplace approximation of the likelihood is not accurate enough for these data: with adaptive quadrature "
+			"(%d nodes), the estimates are expected to change by about %.2g standard errors. Fit the model by quadrature, "
+			"with 25 nodes or more (option \"quadrature\", or \"Quadrature nodes\" in the fitting options).",
+			quadrature_check_nodes, quadrature_shift);
 		if (!model.fit_warning.empty()) model.fit_warning.append(String("\n"));
 		model.fit_warning.append(msg);
 	}

@@ -209,6 +209,11 @@ struct InitOverrides
 
 	// FitOptions::quadrature.
 	int quadrature = 0;
+
+	// The check of a fit by the Laplace approximation against quadrature (see
+	// QUADRATURE_TOLERANCE in mixed_model_mode); false for a fit whose result
+	// is only a starting point.
+	bool quadrature_check = true;
 };
 
 //! Fit a mixed-effects model via Laplace approximation.

@@ -453,8 +453,11 @@ int main(int argc, char **argv)
 		analysis->fit("y ~ 1 + (1 | sp)", "binomial", nullptr, nullptr, 200, &nodes);
 		const stats::Model &q = analysis->model(1);
 		check(q.quadrature == 25 && analysis->model(0).quadrature == 0 && std::isfinite(q.quadrature_error)
-		      && std::isfinite(q.quadrature_shift) && std::isnan(analysis->model(0).quadrature_error),
-		      "a fit by quadrature: its nodes and the check of the rule");
+		      && std::isfinite(q.quadrature_shift), "a fit by quadrature: its nodes and the check of the rule");
+		// A fit by the Laplace approximation is checked against quadrature too (here 0.3 standard error: no warning).
+		check(std::isfinite(analysis->model(0).quadrature_error) && analysis->model(0).quadrature_shift > 0.05
+		      && analysis->model(0).quadrature_shift < 0.5 && analysis->model(0).fit_warning.empty(),
+		      "a fit by the Laplace approximation: the check against quadrature");
 		check(std::string(q.estimation_label()) == "Frequentist (maximum likelihood, adaptive quadrature)", "a fit by quadrature: the estimation line");
 		auto text = [](Analysis &an, int i, int j) -> std::string {
 			try { return stats::format_comparison_text(an.model(i), an.model(j)).data(); }
@@ -486,7 +489,8 @@ int main(int argc, char **argv)
 			const stats::Model &r = reloaded->model(1);
 			check(r.quadrature == 25 && reloaded->model(0).quadrature == 0 && r.quadrature_error == q.quadrature_error
 			      && r.quadrature_shift == q.quadrature_shift && r.loglik == q.loglik && same(r.beta, q.beta)
-			      && std::isnan(reloaded->model(0).quadrature_error),
+			      && reloaded->model(0).quadrature_error == analysis->model(0).quadrature_error
+			      && reloaded->model(0).quadrature_shift == analysis->model(0).quadrature_shift,
 			      "reloaded: the nodes, the check of the rule, the log-likelihood and the coefficients");
 			check(text(*reloaded, 0, 1) == text(*analysis, 0, 1) && text(*reloaded, 2, 1) == text(*analysis, 2, 1),
 			      "reloaded: the comparisons are those of the models as fitted");

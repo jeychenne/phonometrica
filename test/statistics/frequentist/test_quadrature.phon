@@ -29,6 +29,11 @@
 #     (Model.quadrature_error) or when the estimates are expected to change
 #     by more than 0.1 standard error (Model.quadrature_shift); the fields;
 #     one node is the Laplace approximation; evaluate().
+#  4b. The same check of a fit by the Laplace approximation (the default):
+#     a warning when the estimates are expected to change by more than 0.5
+#     standard error with the integral computed by quadrature. The distance
+#     reported is compared with the one between the Laplace estimates and
+#     the maximum of the likelihood, which it never exceeds.
 #  5. The models refused, the values refused, and no likelihood ratio test
 #     between a fit by quadrature and a fit by the Laplace approximation.
 #
@@ -56,6 +61,7 @@ var Q_REF = load_reference(resolve_sibling("reference_quadrature.json"))
 var Q_LME4 = load_reference(resolve_sibling("reference_quadrature_lme4.json"))
 var Q_BIN = "y ~ x + (1 | sp)"
 var Q_UNCONVERGED = "The quadrature has not converged: with 101 nodes instead of "
+var Q_LAPLACE = "The Laplace approximation of the likelihood is not accurate enough for these data: with adaptive quadrature (101 nodes), the estimates are expected to change by about "
 
 function q_data(name as String)
     return load(resolve_data_path("quadrature/" & name & ".tsv"))
@@ -129,7 +135,7 @@ function q_exact(name as String, formula as String, data as Object, family as St
     q_true(name & ", exact: no warning with 101 nodes", m.warning == "", "warning '" & m.warning & "'")
     return m
 end
-for name in ["bin_regular", "bin_rare", "bin_four"] do
+for name in ["bin_regular", "bin_rare", "bin_four", "bin_moderate"] do
     q_exact(name, Q_BIN, q_data(name), "binomial", ["intercept", "x"], 2e-5, 2e-4, 2e-5)
 end
 q_exact("counts_poisson", "cnt ~ x + w + offset(log_exposure) + (1 | sp)", q_counts, "poisson", ["intercept", "x", "w"], 2e-5, 2e-4, 2e-5)
@@ -151,23 +157,23 @@ q_true("bin_clustered: no warning with 101 nodes", q_cl.warning == "", "warning 
 # ── 4. The check of the rule, the fields, one node ───────────────────
 # 15 nodes on bin_clustered: the log-likelihood is 0.047 lower with 101
 # nodes at the estimates (5.92 and 6.21 for 6.53 and 6.95), which are
-# expected to change by up to 0.15 standard error.
+# expected to change by about 0.22 standard error.
 var q_15 = fit(Q_BIN, q_data("bin_clustered"), "binomial", {"quadrature": 15})
-q_true("15 nodes on bin_clustered: the warning", contains(q_15.warning, Q_UNCONVERGED & "15, the log-likelihood at the estimates changes by 0.047, and the estimates are expected to change by up to 0.15 standard errors. Increase the number of nodes."), "warning '" & q_15.warning & "'")
+q_true("15 nodes on bin_clustered: the warning", contains(q_15.warning, Q_UNCONVERGED & "15, the log-likelihood at the estimates changes by 0.047, and the estimates are expected to change by about 0.22 standard errors. Increase the number of nodes."), "warning '" & q_15.warning & "'")
 q_true("15 nodes on bin_clustered: quadrature_error", abs(q_15.quadrature_error) > 0.04 and abs(q_15.quadrature_error) < 0.06, to_string(q_15.quadrature_error))
-q_true("15 nodes on bin_clustered: quadrature_shift", q_15.quadrature_shift > 0.12 and q_15.quadrature_shift < 0.18, to_string(q_15.quadrature_shift))
+q_true("15 nodes on bin_clustered: quadrature_shift", q_15.quadrature_shift > 0.19 and q_15.quadrature_shift < 0.25, to_string(q_15.quadrature_shift))
 check_int("15 nodes: the field quadrature", q_15.quadrature, 15)
 q_true("101 nodes on bin_clustered: quadrature_error below 0.01", abs(q_cl.quadrature_error) < 0.01, to_string(q_cl.quadrature_error))
 q_true("101 nodes on bin_clustered: quadrature_shift below 0.01", q_cl.quadrature_shift < 0.01, to_string(q_cl.quadrature_shift))
 # 7 nodes on bin_rare: the log-likelihood is within 0.008 at the estimates,
 # which is below its limit, but the SD of the speakers is 3.54 for 3.87: the
-# warning comes from the expected change of the estimates (0.19 standard
+# warning comes from the expected change of the estimates (0.24 standard
 # error; the exact log-likelihood is 0.030 lower at these estimates than at
 # its maximum, which is 0.25 standard error).
 var q_r7 = fit(Q_BIN, q_data("bin_rare"), "binomial", {"quadrature": 7})
 q_true("7 nodes on bin_rare: quadrature_error below its limit", abs(q_r7.quadrature_error) < 0.01, to_string(q_r7.quadrature_error))
-q_true("7 nodes on bin_rare: quadrature_shift", q_r7.quadrature_shift > 0.15 and q_r7.quadrature_shift < 0.25, to_string(q_r7.quadrature_shift))
-q_true("7 nodes on bin_rare: the warning", contains(q_r7.warning, Q_UNCONVERGED & "7, the log-likelihood at the estimates changes by 0.0079, and the estimates are expected to change by up to 0.19 standard errors."), "warning '" & q_r7.warning & "'")
+q_true("7 nodes on bin_rare: quadrature_shift", q_r7.quadrature_shift > 0.21 and q_r7.quadrature_shift < 0.26, to_string(q_r7.quadrature_shift))
+q_true("7 nodes on bin_rare: the warning", contains(q_r7.warning, Q_UNCONVERGED & "7, the log-likelihood at the estimates changes by 0.0079, and the estimates are expected to change by about 0.24 standard errors."), "warning '" & q_r7.warning & "'")
 # 25 nodes on bin_regular: converged (the error is 1e-9).
 var q_reg = fit(Q_BIN, q_data("bin_regular"), "binomial", {"quadrature": 25})
 q_true("25 nodes on bin_regular: no warning", q_reg.warning == "", "warning '" & q_reg.warning & "'")
@@ -180,7 +186,12 @@ check("one node: the coefficient of the Laplace fit", get_coef(q_one)[2], get_co
 check("one node: the log-likelihood of the Laplace fit", q_one.loglik, q_lap.loglik, 0.0, 0.0)
 check_int("one node: the field quadrature", q_one.quadrature, 1)
 check_int("no option: the field quadrature", q_lap.quadrature, 1)
-q_true("no option: quadrature_error and quadrature_shift are not numbers", is_nan(q_lap.quadrature_error) and is_nan(q_lap.quadrature_shift), to_string(q_lap.quadrature_error))
+# Its check against 101 nodes: the Laplace value of the log-likelihood is 0.68
+# above the integral, and the estimates 0.3 standard error away: no warning.
+q_true("no option: quadrature_error is the gap of the Laplace value", abs(q_lap.quadrature_error - 0.676) < 0.01, to_string(q_lap.quadrature_error))
+q_true("no option: quadrature_shift", q_lap.quadrature_shift > 0.27 and q_lap.quadrature_shift < 0.32, to_string(q_lap.quadrature_shift))
+q_true("no option, bin_regular: no warning", q_lap.warning == "", "warning '" & q_lap.warning & "'")
+check("one node: the same check", q_one.quadrature_shift, q_lap.quadrature_shift, 0.0, 0.0)
 # evaluate(): the log-likelihood of a model fitted by quadrature is the value
 # of its rule; "laplace_nll" remains the Laplace value.
 check("evaluate(): the log-likelihood of the fit, 15 nodes", evaluate(q_15)["loglik"], q_15.loglik, 1e-10, 0.0)
@@ -191,9 +202,63 @@ check("evaluate(): the Laplace fit", evaluate(q_lap)["loglik"], q_lap.loglik, 1e
 # log-likelihood is -37.870585; the rule of 101 nodes gives it to 2e-4.
 var q_at = evaluate(q_cl, {"beta": [q_cl_ref["intercept"], q_cl_ref["x"]], "Sigma": [Array([[q_cl_ref["sd"] ^ 2]])], "refit_u": true})
 check("evaluate(): 101 nodes at the exact estimates of bin_clustered", q_at["loglik"], q_cl_ref["loglik"], 0.0, 5e-4)
-# The Laplace fit of bin_clustered, for the record: far from 6.53 and 6.95.
-var q_cl_lap = fit(Q_BIN, q_data("bin_clustered"), "binomial")
+
+# ── 4b. The check of a fit by the Laplace approximation ──────────────
+# The distance, in the sense of a likelihood ratio, between the estimates of
+# a Laplace fit and the maximum of the likelihood: with the log-likelihood of
+# the 101-node fit at its maximum and at the Laplace estimates,
+# sqrt(2 (l_max - l_laplace)), in standard errors.
+function q_distance(laplace as Object, full as Object)
+    var b = get_coef(laplace)
+    var beta = [b[1], b[2]]
+    var at = evaluate(full, {"beta": beta, "Sigma": [Array([[laplace.ranef_sd[1] ^ 2]])], "refit_u": true})["loglik"]
+    return sqrt(max(0, 2 * (full.loglik - at)))
+end
+
+# name, whether the fit warns, and how close quadrature_shift is to the
+# distance: it is found on one line through the estimates, so it never
+# exceeds the distance, and equals it where the log-likelihood is quadratic.
+#   bin_regular   0.295 for 0.295    bin_moderate  0.535 for 0.537
+#   bin_four      0.61 for 0.67      bin_rare      2.2 for 2.5
+#   bin_clustered 0.83 for 1.71 (Laplace estimates 17.4 and 17.2 for 6.5 and 6.9)
+function q_laplace_check(name as String, warns as Boolean, least as Number)
+    var d = q_data(name)
+    var lap = fit(Q_BIN, d, "binomial")
+    var full = fit(Q_BIN, d, "binomial", {"quadrature": 101})
+    var dist = q_distance(lap, full)
+    var shift = lap.quadrature_shift
+    q_true(name & ", Laplace: quadrature_shift does not exceed the distance to the maximum", shift <= dist * 1.001 + 1e-6, to_string(shift) & " for " & to_string(dist))
+    q_true(name & ", Laplace: quadrature_shift is at least " & to_string(least) & " of the distance", shift >= least * dist, to_string(shift) & " for " & to_string(dist))
+    q_true(name & ", Laplace: the warning", contains(lap.warning, Q_LAPLACE) == warns, "warning '" & lap.warning & "', shift " & to_string(shift))
+    q_true(name & ", Laplace: converged, the log-likelihood is the Laplace value", lap.converged and abs(evaluate(lap)["laplace_nll"] + lap.loglik) < 1e-8, to_string(lap.loglik))
+    return lap
+end
+q_laplace_check("bin_regular", false, 0.98)
+var q_mod_lap = q_laplace_check("bin_moderate", true, 0.98)
+var q_four_lap = q_laplace_check("bin_four", true, 0.85)
+q_laplace_check("bin_rare", true, 0.85)
+var q_cl_lap = q_laplace_check("bin_clustered", true, 0.45)
+# The Laplace fit of bin_clustered: far from 6.53 and 6.95, and its warning.
 q_true("bin_clustered, Laplace approximation: 17.4 and 17.2", abs(get_coef(q_cl_lap)[2] - 17.43) < 0.05 and abs(q_cl_lap.ranef_sd[1] - 17.24) < 0.05, to_string(get_coef(q_cl_lap)[2]) & ", " & to_string(q_cl_lap.ranef_sd[1]))
+q_true("bin_clustered, Laplace approximation: quadrature_shift", q_cl_lap.quadrature_shift > 0.7 and q_cl_lap.quadrature_shift < 1.0, to_string(q_cl_lap.quadrature_shift))
+# The whole message, on bin_four (0.61 standard error).
+q_true("bin_four, Laplace approximation: the message", q_four_lap.warning == Q_LAPLACE & "0.61 standard errors. Fit the model by quadrature, with 25 nodes or more (option \"quadrature\", or \"Quadrature nodes\" in the fitting options).", "warning '" & q_four_lap.warning & "'")
+q_true("bin_moderate, Laplace approximation: 1.49 and 1.40 for 1.60 and 1.78", abs(get_coef(q_mod_lap)[2] - 1.486) < 0.005 and abs(q_mod_lap.ranef_sd[1] - 1.400) < 0.005, to_string(get_coef(q_mod_lap)[2]) & ", " & to_string(q_mod_lap.ranef_sd[1]))
+# One node stated: the same fit and the same warning.
+q_true("bin_clustered, one node stated: the same warning", fit(Q_BIN, q_data("bin_clustered"), "binomial", {"quadrature": 1}).warning == q_cl_lap.warning, "another warning")
+# With the nodes the message asks for, no warning about the Laplace approximation.
+var q_mod25 = fit(Q_BIN, q_data("bin_moderate"), "binomial", {"quadrature": 25})
+q_true("bin_moderate, 25 nodes: no warning", q_mod25.warning == "", "warning '" & q_mod25.warning & "'")
+# Counts: the Laplace approximation is close (0.14 and 0.22 standard error).
+var q_pois_lap = fit("cnt ~ x + w + offset(log_exposure) + (1 | sp)", q_counts, "poisson")
+var q_nb_lap = fit("nb ~ x + w + (1 | sp)", q_counts, "negbin")
+q_true("Poisson, Laplace: checked, no warning", q_pois_lap.quadrature_shift > 0.10 and q_pois_lap.quadrature_shift < 0.20 and q_pois_lap.warning == "", to_string(q_pois_lap.quadrature_shift) & " '" & q_pois_lap.warning & "'")
+q_true("negative binomial, Laplace: checked, no warning", q_nb_lap.quadrature_shift > 0.17 and q_nb_lap.quadrature_shift < 0.28 and q_nb_lap.warning == "", to_string(q_nb_lap.quadrature_shift) & " '" & q_nb_lap.warning & "'")
+# The models the quadrature is not offered for are not checked.
+q_true("Gaussian mixed model: no check", is_nan(fit("w ~ x + (1 | sp)", q_counts, "gaussian").quadrature_shift), "a number")
+q_true("two random terms: no check", is_nan(fit("cnt ~ x + (1 | sp) + (0 + w | sp)", q_counts, "poisson").quadrature_shift), "a number")
+q_true("no random term: no check", is_nan(fit("cnt ~ x + w", q_counts, "poisson").quadrature_shift), "a number")
+q_true("Bayesian fit: no check", is_nan(fit(Q_BIN, q_data("bin_regular"), "binomial", {"prior": Prior()}).quadrature_shift), "a number")
 
 # ── 5. Refusals and comparisons ──────────────────────────────────────
 var q_d = q_data("bin_regular")

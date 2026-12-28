@@ -96,7 +96,8 @@ to 10% of cases, as opposed to about 5% with this method. No such correction exi
 In a non-Gaussian mixed model, the likelihood is approximated with Laplace's method by default, as in ``glmer`` and
 ``glmmTMB``. The approximation is accurate in most cases. However, if the response is binary and there are few observations per
 speaker, the standard deviation of the random effects is underestimated (see :ref:`laplace-approximation`). The likelihood can
-then be computed by :ref:`adaptive quadrature <adaptive-quadrature>` instead.
+then be computed by :ref:`adaptive quadrature <adaptive-quadrature>` instead, and a warning indicates the models for which this
+is advisable.
 
 The computation of the standard errors and of the degrees of freedom is described in :ref:`technical-standard-errors`.
 
@@ -156,6 +157,15 @@ In most cases, 25 nodes are sufficient. After the fit, the result is verified ag
 displayed if the number of nodes is too small. This may happen if most speakers give the same response in all their
 observations, in which case 51 nodes or more may be required. The computation time increases with the number of nodes.
 
+A model fitted with the Laplace approximation is verified in the same way, provided that quadrature is available for it. If the
+estimates are expected to change by more than half a standard error with quadrature, a warning recommends fitting the model
+again with 25 nodes or more. Since standard errors decrease as the number of speakers increases, a given error of the
+approximation matters more in a large sample. In simulated binary data with two observations per speaker, the warning was
+displayed for a few data sets with 30 speakers and for nearly all of them with 120 speakers. With four observations per
+speaker, it was never displayed with 30 speakers, and in most cases with 120. With eight, it was never displayed, even with 240
+speakers. The warning concerns the estimates as a whole. In most cases, the standard deviation of the random effect is the
+estimate that changes the most, followed by the standard errors of the coefficients.
+
 It must be noted that the log-likelihood of a model fitted by quadrature is not comparable with that of a model fitted with the
 Laplace approximation, since the two methods do not have the same error. If a :ref:`comparison <stat-model-comparison>` contains
 mixed models of both kinds, it gives neither a likelihood ratio test nor a ranking by AIC or BIC for these models. All the mixed
@@ -206,6 +216,13 @@ lists the coefficients that cannot be estimated; the other coefficients remain v
 It should be pointed out that a speaker whose responses are all identical does not cause separation, since speakers are a
 random effect. If all the speakers of a *group* give the same response, on the other hand, the effect of the group cannot be
 estimated.
+
+Inaccurate Laplace approximation
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+In a binomial, Poisson or negative binomial model with a single random effect per group, this warning indicates that the
+estimates would change by more than half a standard error if the likelihood were computed more accurately. Fit the model again
+by :ref:`adaptive quadrature <adaptive-quadrature>`, with 25 nodes or more.
 
 Lack of convergence
 ~~~~~~~~~~~~~~~~~~~

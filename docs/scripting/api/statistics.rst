@@ -669,8 +669,8 @@ General information
    * - ``quadrature``
      - Number of nodes of the :ref:`quadrature <adaptive-quadrature>` of the likelihood, or 1 if the model was fitted with the Laplace approximation
    * - ``quadrature_error``, ``quadrature_shift``
-     - Verification of the quadrature at the estimates, against a rule with 101 nodes: change of the log-likelihood, and expected change of the estimates in units of their standard errors (see :ref:`technical-adaptive-quadrature`). Both are ``nan`` if the
-       model was not fitted by quadrature.
+     - Verification of the likelihood at the estimates against a finer quadrature rule, for a model fitted by quadrature or with the Laplace approximation: change of the log-likelihood, and expected change of the estimates in units of their standard
+       errors (see :ref:`technical-adaptive-quadrature`). Both are ``nan`` if quadrature is not available for the model.
    * - ``converged``
      - ``false`` if the best estimates were not found, in which case the results should not be interpreted
    * - ``well_identified``
