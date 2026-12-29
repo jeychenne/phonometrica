@@ -16,9 +16,11 @@
 //
 // Colors live in the Cell header (core/cell.hpp). GREEN cells (acyclic classes)
 // are never buffered. The candidate set is a plain Vector<Cell*> (the header has no
-// room for the intrusive list Phonometrica used), so the memory of a candidate whose
-// refcount reaches zero is not freed synchronously: the cell is finalized, then parked
-// (`cc_collect_deferred`) and freed at the next MarkRoots.
+// room for the intrusive list Phonometrica used), so a candidate whose refcount reaches
+// zero has to leave the buffer before its memory is freed: its slot is looked for from
+// the end of the buffer (`cc_collect_deferred`), and the cell then ends like any other.
+// When the slot is not found within the limit of the search, or during a collection, the
+// cell is finalized, then parked, and its memory is freed at the next MarkRoots.
 
 #ifndef PHON_MEMORY_CYCLE_COLLECTOR_HPP
 #define PHON_MEMORY_CYCLE_COLLECTOR_HPP
@@ -41,8 +43,9 @@ public:
 	// it PURPLE). Idempotent — an already-purple/buffered cell is ignored.
 	void possible_root(Cell *c) noexcept;
 
-	// A buffered candidate's refcount reached zero: finalize it and park it (BLACK, rc 0)
-	// for the next MarkRoots to free, instead of freeing it under the live candidate buffer.
+	// A buffered candidate's refcount reached zero: take it out of the buffer and end it
+	// (finalizer and memory), or, if its slot is not found, finalize it and park it (BLACK,
+	// rc 0) for the next MarkRoots to free, instead of freeing it under the live buffer.
 	void collect_deferred(Cell *c) noexcept;
 
 	// A buffered candidate was reallocated (CoW growth moves a FOREIGN cell): repoint
@@ -70,8 +73,13 @@ public:
 	bool paused = false;
 	intptr_t threshold = 1024;
 
+	// The slots that collect_deferred looks at, from the end of the buffer: the size that
+	// the buffer has when a collection starts, with the default threshold.
+	static constexpr intptr_t SEARCH_LIMIT = 1024;
+
 private:
 	Vector<Cell *> m_candidates;
+	bool m_collecting = false;
 };
 
 // The collector serving allocations on this thread. `release` reaches it through

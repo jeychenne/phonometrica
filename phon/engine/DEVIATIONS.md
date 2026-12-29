@@ -3414,3 +3414,23 @@ The entries below are the decisions that the fixes took. Tests: `test/scripts/te
     and a parked chain of 300 000 nodes; finalizers beyond the limit). Not changed: the conversion of such a value to a
     text still calls itself once per level (`print` of the list above overflows the stack), and `==` compares by
     identity beyond 1000 levels, as it did; `to_json` refuses beyond 1000 levels.
+20. **A dead candidate leaves the buffer of the collector (N13).** A cell that was shared for a moment is a candidate
+    of the cycle collector, with a slot in its buffer. When its last reference went away, it was finalized and parked,
+    and its memory waited for the next collection, which starts after 1024 candidates, whatever their size ("Cycle
+    collector", the candidate set is a plain vector). The List that a loop makes of a Set is such a cell, and the items
+    of a List are in the cell: 160 loops over a Set of 200 000 texts held 271 MB, 640 loops 1 GB.
+
+    `CycleCollector::collect_deferred` now looks for the slot from the end of the buffer, gives it up
+    (`erase_unordered`) and lets the cell end like any other one, memory included. A candidate that dies is most often
+    a recent one (the list of a loop, an argument, a result), so the search is short; it stops after `SEARCH_LIMIT`
+    slots (1024, the size of the buffer when a collection starts), for a buffer that grew while the collector was
+    paused. The cell is parked as before when the slot is not found, when no collector is current on the thread (host
+    code that drops a reference outside of a run), and during a collection, since the pass under way keeps cells on
+    lists of its own (`roots`, `kept`) that a cell buffered again may still be on.
+
+    Effect: the 640 loops peak at 28 MB instead of 1 028 MB, for the same number of instructions (+0.01 %). The buffer
+    no longer fills with dead cells, so collections are rarer: a script that makes and drops 400 000 small lists of
+    lists and tables runs 8 % fewer instructions than before the two changes (entry 19 alone: +0.6 %); the other
+    benchmarks do not change. Tests in `test/unit/test_cycle_collector.cpp`: a buffered node released to zero is freed
+    and leaves the buffer; the two cases in which it is still parked (beyond the reach of the search, outside of any
+    run); 200 loops over a Set leave no candidate behind (one per loop before).

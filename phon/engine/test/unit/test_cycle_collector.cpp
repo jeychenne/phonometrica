@@ -13,7 +13,9 @@
 #include <phon/engine/core/value.hpp>
 #include <phon/engine/core/cycle_collector.hpp>
 #include <phon/engine/object/class.hpp>
+#include <phon/engine/core/vector.hpp>
 #include <phon/engine/runtime/bootstrap.hpp>
+#include <phon/engine/runtime/runtime.hpp>
 
 using namespace phonometrica;
 
@@ -317,7 +319,7 @@ TEST_CASE("gc: a garbage candidate reachable from an earlier candidate is freed 
 	CHECK(g_live == 0);
 }
 
-TEST_CASE("gc: releasing a buffered node to zero defers its free to the collector")
+TEST_CASE("gc: a buffered node released to zero leaves the buffer and is freed")
 {
 	CollectorScope scope;
 	Cell *a = make_node();
@@ -325,36 +327,90 @@ TEST_CASE("gc: releasing a buffered node to zero defers its free to the collecto
 	set_child(a, b); // a->b, b.rc == 2 (a's edge + our ref)
 
 	// Decrement `b` once so it becomes a buffered (purple) candidate, then drop the
-	// last reference. Because it is buffered, release parks it for the collector.
+	// last reference: the collector gives up its slot, and `b` ends like any other cell.
 	release(b);      // b.rc 2->1, buffered as purple candidate
 	CHECK(scope.cc.candidate_count() == 1);
-	set_child(a, nullptr); // a drops its edge: b.rc 1->0 while buffered -> deferred
+	set_child(a, nullptr); // a drops its edge: b.rc 1->0 while buffered
 	CHECK(g_live == 1);    // b is finalized at once...
-	CHECK(scope.cc.candidate_count() == 1); // ...but its memory stays, under the candidate buffer
+	CHECK(scope.cc.candidate_count() == 0); // ...and its memory freed (ASan checks that it is, once)
 
-	scope.cc.collect();    // MarkRoots frees the parked, black, rc-0 candidate
-	CHECK(g_live == 1);    // without finalizing it again; a still live (our ref)
+	scope.cc.collect();
+	CHECK(g_live == 1);    // a still live (our ref)
 	release(a);
 	CHECK(g_live == 0);
 }
 
-TEST_CASE("gc: a buffered node released to zero gives up its children at once")
+TEST_CASE("gc: a dead candidate beyond the reach of the search is parked")
 {
-	// The refcount of a child says whether it is shared (copy on write, references), so a dead parent
-	// must not keep it until the next collection.
+	// The slot of a candidate is looked for among the last SEARCH_LIMIT ones. Further back, the cell is finalized at
+	// once and its memory is left to the next collection, as every dead candidate was before (audit of the engine, N13).
 	CollectorScope scope;
-	Cell *parent = make_node();
-	Cell *child = make_node();
-	set_child(parent, child);
-	retain(parent);
-	release(parent); // buffered candidate
-	CHECK(child->refcount() == 2);
-	release(parent); // last reference: parked
-	CHECK(child->refcount() == 1);
-	scope.cc.collect();
-	CHECK(child->refcount() == 1);
-	release(child);
+	const intptr_t limit = CycleCollector::SEARCH_LIMIT;
+	Cell *owner = make_node();
+	Cell *old = make_node();
+	set_child(owner, old);
+	release(old); // the first candidate; `owner` holds the last reference
+
+	Vector<Cell *> later;
+	for (intptr_t i = 0; i < limit; ++i)
+	{
+		Cell *n = make_node();
+		retain(n);
+		release(n); // a live candidate, after `old` in the buffer
+		later.push_back(n);
+	}
+	CHECK(scope.cc.candidate_count() == limit + 1);
+	CHECK(g_live == limit + 2);
+
+	set_child(owner, nullptr); // `old` dies, out of reach: parked
+	CHECK(g_live == limit + 1);
+	CHECK(scope.cc.candidate_count() == limit + 1);
+
+	scope.cc.collect(); // frees `old`, keeps the others alive
+	CHECK(scope.cc.candidate_count() == 0);
+	CHECK(g_live == limit + 1);
+	for (intptr_t i = 0; i < later.size(); ++i)
+		release(later[i]);
+	release(owner);
 	CHECK(g_live == 0);
+}
+
+TEST_CASE("gc: a candidate that dies outside of any run is parked")
+{
+	// Host code can drop the last reference while no collector is current (see cc_collect_deferred): the slot stays,
+	// and so does the memory, until the collector that owns the slot runs.
+	CollectorScope scope;
+	Cell *n = make_node();
+	retain(n);
+	release(n); // buffered
+	set_current_collector(nullptr);
+	release(n); // dead, and no collector to give the slot up
+	set_current_collector(&scope.cc);
+	CHECK(g_live == 0);
+	CHECK(scope.cc.candidate_count() == 1);
+	scope.cc.collect();
+	CHECK(scope.cc.candidate_count() == 0);
+}
+
+TEST_CASE("gc: the list that a loop makes of a Set is freed when the loop ends")
+{
+	// The loop shares the list for a moment, which makes it a candidate; it was then parked when the loop ended, and
+	// its memory waited for the next collection, which the number of candidates starts, whatever their size: 640 loops
+	// over a Set of 200 000 texts held 1 GB (audit of the engine, N13).
+	Runtime rt;
+	rt.do_string("var words = Set()\n"
+	             "for i = 1 to 50 do\n"
+	             "    insert(words, \"w\" & i)\n"
+	             "end\n"
+	             "var seen = 0\n");
+	const intptr_t before = rt.gc_candidate_count();
+	rt.do_string("for k = 1 to 200 do\n"
+	             "    for w in words do\n"
+	             "        seen += 1\n"
+	             "    end\n"
+	             "end\n");
+	CHECK(rt.do_string("seen").value().as_int() == 200 * 50);
+	CHECK(rt.gc_candidate_count() <= before + 8); // not one per loop
 }
 
 TEST_CASE("gc: collect_if_needed respects the threshold")
@@ -443,9 +499,9 @@ TEST_CASE("gc: a parked chain of any length is released")
 	Cell *first = make_chain(); // every node is a candidate
 	retain(first);
 	release(first);
-	release(first); // last reference of a candidate, DEEP times: finalized now, the memory left to the collector
-	CHECK(g_live == 0);
-	CHECK(scope.cc.candidate_count() == DEEP);
+	release(first); // last reference of a candidate, DEEP times: finalized now, and the memory left to the collector
+	CHECK(g_live == 0); // for all but the first node and the last ones, whose slots are within reach of the search
+	CHECK(scope.cc.candidate_count() == DEEP - 1 - CycleCollector::SEARCH_LIMIT);
 	scope.cc.collect();
 	CHECK(scope.cc.candidate_count() == 0);
 }

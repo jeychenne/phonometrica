@@ -205,13 +205,44 @@ void CycleCollector::possible_root(Cell *c) noexcept
 
 void CycleCollector::collect_deferred(Cell *c) noexcept
 {
-	cell_dispose(c); // finalized and parked: the next MarkRoots sees a black, rc-0 candidate and frees it
+	// The candidate is dead: nothing but its slot in the buffer names it. If the slot is found, it is given up, and the
+	// cell ends like any other one, memory included. A candidate is most often a value that was shared for a moment
+	// and dies soon after (the list that a loop makes of a Set, an argument, a result), so its slot is near the end of
+	// the buffer, and the search is short; it stops after SEARCH_LIMIT slots, for a buffer that grew while the
+	// collector was paused. Otherwise the cell is parked as before: finalized now, its memory freed by the next
+	// MarkRoots (see cell_dispose).
+	//
+	// Not during a collection: the pass under way holds cells in lists of its own (`roots`, `kept`), which a cell
+	// buffered again since the pass started may still be on.
+	if (!m_collecting)
+	{
+		const intptr_t n = m_candidates.size();
+		const intptr_t stop = n > SEARCH_LIMIT ? n - SEARCH_LIMIT : 0;
+		for (intptr_t i = n - 1; i >= stop; --i)
+			if (m_candidates[i] == c)
+			{
+				m_candidates.erase_unordered(i);
+				c->set_buffered(false);
+				break;
+			}
+	}
+	cell_dispose(c);
 }
 
 void CycleCollector::collect()
 {
 	if (paused)
 		return;
+
+	// No candidate leaves the buffer on its own while the pass runs (see collect_deferred). A collection can start
+	// inside another one, hence the saved value.
+	struct Collecting
+	{
+		bool &flag;
+		bool saved;
+		explicit Collecting(bool &f) : flag(f), saved(f) { flag = true; }
+		~Collecting() { flag = saved; }
+	} collecting(m_collecting);
 
 	// Snapshot the current roots. New candidates buffered during this collection
 	// (e.g. a finalizer releasing a shared cell) accumulate in a fresh buffer and
