@@ -192,7 +192,10 @@ Cell *cell_realloc(Cell *cell, intptr_t new_total_size);
 void cell_free(Cell *cell) noexcept;
 
 // Run the finalizer for cell's class (if any) and free it. Called by release()
-// when the refcount reaches zero.
+// when the refcount reaches zero. The memory of a BUFFERED cell (a candidate of the
+// cycle collector) is not freed: the cell is parked for the collector. Finalizers that
+// nest beyond a fixed depth are run one after the other, before this function returns
+// to the caller of the first one (see core/cell_memory.cpp).
 void cell_dispose(Cell *cell) noexcept;
 
 // --- cycle-collector seams (defined in memory/cycle_collector.cpp) ---

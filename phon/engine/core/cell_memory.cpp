@@ -10,6 +10,7 @@
 #include <phon/engine/core/cell.hpp>
 
 #include <phon/engine/base/alloc.hpp>
+#include <phon/engine/core/vector.hpp>
 #include <phon/engine/object/class.hpp>
 
 #ifdef PHON_CELL_THREAD_GUARD
@@ -142,12 +143,106 @@ void cell_free(Cell *cell) noexcept
 	}
 }
 
-void cell_dispose(Cell *cell) noexcept
+// --- the end of a cell ---
+//
+// A finalizer releases the cells that its cell owns, and their finalizers run inside it: the finalizer of a List
+// inside that of the List that holds it, and so on. The depth of these calls is the depth of the value, which the
+// script sets (a list nested 200 000 deep, a chain of instances as long), and a call per level overflowed the stack of
+// the thread when the value was released. Beyond FINALIZER_DEPTH levels, a cell is therefore listed instead, and the
+// call that started the chain ends the listed cells one after the other, each with the same allowance. All of them are
+// ended before that first call returns, so the caller of release() sees no difference; within the limit, the order is
+// the one that it always was.
+//
+// A listed cell keeps the header that it had when its last reference went away (a count of 1, which nothing will
+// decrement again), and `finish` reads the BUFFERED bit when its turn comes: a collection that ran in between (started
+// by a finalizer) has seen a candidate with a reference, kept it, and taken it out of the buffer.
+
+namespace {
+
+constexpr int FINALIZER_DEPTH = 64;
+
+thread_local int t_finalizer_depth = 0;
+// The cells listed by the chain under way, or null: the list is only made when a chain reaches the limit, and the
+// first call of the chain frees it.
+thread_local Vector<Cell *> *t_dying = nullptr;
+
+PHON_FORCE_INLINE void finish(Cell *cell, Class *k) noexcept
 {
-	Class *k = get_class(cell->class_id());
+	if (PHON_UNLIKELY(cell->is_buffered()))
+	{
+		// A candidate of the cycle collector. Its memory cannot be freed (it still sits in the candidate vector), so
+		// it is parked: refcount 0, color BLACK, freed by the next MarkRoots. Its finalizer runs now, as for any other
+		// cell: a dead container must not go on owning its elements, whose refcounts say whether they are shared
+		// (copy on write, is_spent_reference).
+		cell->set_refcount(0);
+		cell->set_gc_color(Cell::COLOR_BLACK);
+		if (k->finalize)
+			k->finalize(cell);
+		return;
+	}
 	if (k->finalize)
 		k->finalize(cell);
 	cell_free(cell);
+}
+
+PHON_NOINLINE void list_dying(Cell *cell) noexcept
+{
+	if (!t_dying)
+		t_dying = new Vector<Cell *>();
+	t_dying->push_back(cell);
+}
+
+PHON_NOINLINE void finish_dying() noexcept
+{
+	// The finalizers that run here can list more cells, on the same list.
+	Vector<Cell *> *dying = t_dying;
+	while (!dying->empty())
+	{
+		Cell *c = dying->back();
+		dying->pop_back();
+		finish(c, get_class(c->class_id()));
+	}
+	t_dying = nullptr;
+	delete dying;
+}
+
+} // namespace
+
+void cell_dispose(Cell *cell) noexcept
+{
+	Class *k = get_class(cell->class_id());
+	// A cell of an acyclic class (a text, a file, an Array) holds no value that can hold it in turn: its finalizer
+	// goes as deep as the classes go, not as the data, and it is never a candidate of the collector. It ends as it
+	// always did.
+	if (k->is_acyclic())
+	{
+		if (k->finalize)
+			k->finalize(cell);
+		cell_free(cell);
+		return;
+	}
+	if (!k->finalize)
+	{
+		finish(cell, k); // nothing runs inside
+		return;
+	}
+	if (t_finalizer_depth == 0)
+	{
+		t_finalizer_depth = 1;
+		finish(cell, k);
+		if (PHON_UNLIKELY(t_dying != nullptr))
+			finish_dying();
+		t_finalizer_depth = 0;
+		return;
+	}
+	if (PHON_UNLIKELY(t_finalizer_depth >= FINALIZER_DEPTH))
+	{
+		list_dying(cell);
+		return;
+	}
+	++t_finalizer_depth;
+	finish(cell, k);
+	--t_finalizer_depth;
 }
 
 } // namespace phonometrica

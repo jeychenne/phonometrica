@@ -123,4 +123,70 @@ end
 assert(mutual() == 9, "mutually recursive closures sharing a table")
 collect_garbage()
 
+# --- values nested very deep --------------------------------------------------------
+# The depth of a value is set by the script, and neither a collection nor the release of
+# the value may take a call per level: 200 000 levels overflowed the stack of the thread
+# (audit of the engine, N09).
+
+# A list inside a list. Each level is a candidate while the list is built, so collections
+# go through it; the last statement ends 200 000 lists at once.
+function nest(depth as Integer)
+    var inner = []
+    for i = 1 to depth do
+        inner = [inner]
+    end
+    return inner
+end
+var deep = nest(200000)
+collect_garbage()
+assert(len(deep) == 1, "a list nested 200 000 deep survives a collection")
+assert(len(deep[1]) == 1, "and can be read")
+deep = null
+collect_garbage()
+
+# A chain of instances, reached from its first link only: live, then released.
+function chain(length as Integer)
+    var first = Node("first")
+    var last = first
+    for i = 2 to length do
+        var link = Node("link")
+        last.next = link
+        last = link
+    end
+    return first
+end
+var links = chain(200000)
+collect_garbage()
+assert(links.next.next.tag == "link", "a chain of 200 000 instances survives a collection")
+links = null
+collect_garbage()
+
+# The same chain closed on itself: garbage that only the collector can reclaim.
+function ring(length as Integer)
+    var first = Node("first")
+    var last = first
+    for i = 2 to length do
+        var link = Node("link")
+        last.next = link
+        last = link
+    end
+    last.next = first
+end
+ring(200000)
+collect_garbage()
+
+# Tables inside tables, kept and released.
+function nest_tables(depth as Integer)
+    var inner = {"leaf": true}
+    for i = 1 to depth do
+        inner = {"inner": inner}
+    end
+    return inner
+end
+var boxes = nest_tables(100000)
+collect_garbage()
+assert(len(boxes) == 1, "tables nested 100 000 deep survive a collection")
+boxes = null
+collect_garbage()
+
 print("gc tests passed")

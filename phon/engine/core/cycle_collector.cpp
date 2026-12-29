@@ -32,86 +32,128 @@ PHON_FORCE_INLINE void cc_dec(Cell *c) noexcept { c->set_refcount(c->refcount() 
 
 PHON_FORCE_INLINE void cc_inc(Cell *c) noexcept { c->set_refcount(c->refcount() + 1); }
 
-// --- the four Bacon–Rajan phases (recursive over the object graph) -----------------
-
+// --- the four Bacon–Rajan phases -----------------------------------------------------
+//
+// The phases go through the object graph with a list of the cells still to visit, not by calling themselves: the depth
+// of a value is set by the script (a list nested 200 000 deep, a chain of instances as long), and a call per level
+// overflowed the stack of the thread, in a collection that the script did not ask for. Tracing takes a plain function
+// pointer, so the list cannot travel as an argument: `t_work` names the list of the collection under way, which
+// CycleCollector::collect owns. A collection can start inside another one (a finalizer run by CollectWhite), so the
+// pointer is saved and restored there, like `t_condemned` below.
+//
+// A phase leaves the list as it found it: it visits the cells that it pushed, down to the size at its start. ScanBlack
+// runs in the middle of Scan, on the same list, above the cells that Scan still has to visit.
+//
+// The order of the visits is not that of the recursive form (the children of a cell are visited after the cell, last
+// first), and the result does not depend on it: MarkGray subtracts one reference per edge of the gray subgraph, each
+// cell is traced once per phase, and a cell ends black if and only if a cell with an external reference reaches it.
+//
 // GREEN (acyclic) children stay out of the cycle machinery entirely: their
 // refcounts are never trial-adjusted and their color is never disturbed. They are
 // ordinary reference-counted objects that a garbage cycle merely points at, so
 // CollectWhite releases them the normal way (running their finalizers). Everything
 // below therefore guards on GREEN before touching a child.
 
-void mark_gray(Cell *s)
+thread_local Vector<Cell *> *t_work = nullptr;
+
+PHON_FORCE_INLINE void trace_children(Cell *s, void (*visit)(Cell *))
 {
-	if (s->gc_color() == Cell::COLOR_GRAY)
-		return;
-	s->set_gc_color(Cell::COLOR_GRAY);
 	Class *k = get_class(s->class_id());
 	if (k->trace)
-		k->trace(s, [](Cell *child) {
+		k->trace(s, visit);
+}
+
+PHON_FORCE_INLINE Cell *take_work()
+{
+	Cell *s = t_work->back();
+	t_work->pop_back();
+	return s;
+}
+
+void mark_gray(Cell *root)
+{
+	if (root->gc_color() == Cell::COLOR_GRAY)
+		return;
+	const intptr_t base = t_work->size();
+	root->set_gc_color(Cell::COLOR_GRAY);
+	t_work->push_back(root);
+	while (t_work->size() > base)
+		trace_children(take_work(), [](Cell *child) {
 			if (child->gc_color() == Cell::COLOR_GREEN)
 				return;
 			cc_dec(child); // subtract the internal (parent→child) reference
-			mark_gray(child);
+			if (child->gc_color() != Cell::COLOR_GRAY)
+			{
+				// Gray from now on, so that another parent does not list it again; traced when its turn comes.
+				child->set_gc_color(Cell::COLOR_GRAY);
+				t_work->push_back(child);
+			}
 		});
 }
 
-void scan_black(Cell *s)
+void scan_black(Cell *root)
 {
 	// A live object was reached: repair the refcounts trial deletion subtracted.
-	s->set_gc_color(Cell::COLOR_BLACK);
-	Class *k = get_class(s->class_id());
-	if (k->trace)
-		k->trace(s, [](Cell *child) {
+	const intptr_t base = t_work->size();
+	root->set_gc_color(Cell::COLOR_BLACK);
+	t_work->push_back(root);
+	while (t_work->size() > base)
+		trace_children(take_work(), [](Cell *child) {
 			if (child->gc_color() == Cell::COLOR_GREEN)
 				return;
 			cc_inc(child);
 			if (child->gc_color() != Cell::COLOR_BLACK)
-				scan_black(child);
+			{
+				child->set_gc_color(Cell::COLOR_BLACK);
+				t_work->push_back(child);
+			}
 		});
 }
 
-void scan(Cell *s)
+void scan(Cell *root)
 {
-	if (s->gc_color() != Cell::COLOR_GRAY)
-		return;
-	if (cc_rc(s) > 0)
+	const intptr_t base = t_work->size();
+	t_work->push_back(root);
+	while (t_work->size() > base)
 	{
-		// An external reference survived: this object and all it reaches are live.
-		scan_black(s);
-	}
-	else
-	{
-		// No external reference: provisionally garbage.
-		s->set_gc_color(Cell::COLOR_WHITE);
-		Class *k = get_class(s->class_id());
-		if (k->trace)
-			k->trace(s, [](Cell *child) { scan(child); });
+		Cell *s = take_work();
+		// Not gray any more: ScanBlack reached it from a live cell, or another parent listed it first.
+		if (s->gc_color() != Cell::COLOR_GRAY)
+			continue;
+		if (cc_rc(s) > 0)
+		{
+			// An external reference survived: this object and all it reaches are live.
+			scan_black(s);
+		}
+		else
+		{
+			// No external reference: provisionally garbage.
+			s->set_gc_color(Cell::COLOR_WHITE);
+			trace_children(s, [](Cell *child) {
+				if (child->gc_color() == Cell::COLOR_GRAY)
+					t_work->push_back(child);
+			});
+		}
 	}
 }
 
-// The last reference to a buffered candidate is gone. Its memory cannot be freed (it still
-// sits in the candidate vector), so it is parked: refcount 0, color BLACK, freed by the
-// next MarkRoots. Its finalizer runs now, as for any other cell: a dead container must not
-// go on owning its elements, whose refcounts say whether they are shared (copy on write,
-// is_spent_reference).
-void park(Cell *c) noexcept
-{
-	c->set_refcount(0);
-	c->set_gc_color(Cell::COLOR_BLACK);
-	Class *k = get_class(c->class_id());
-	if (k->finalize)
-		k->finalize(c);
-}
-
-// The cells CollectWhite has condemned in the pass under way, in the order they are to
-// be freed (children before the cell that reaches them). Tracing takes a plain function
+// The cells CollectWhite has condemned in the pass under way. Tracing takes a plain function
 // pointer, so the list cannot travel as an argument.
 thread_local Vector<Cell *> *t_condemned = nullptr;
 
-void collect_white(Cell *s)
+// A white cell that is not a fresh candidate is garbage: BLACK from now on, so that no other visit takes it again.
+PHON_FORCE_INLINE bool condemn(Cell *s)
+{
+	if (s->gc_color() != Cell::COLOR_WHITE || s->is_buffered())
+		return false;
+	s->set_gc_color(Cell::COLOR_BLACK);
+	return true;
+}
+
+void collect_white(Cell *root)
 {
 	// Condemn a confirmed-garbage cell. A cell still in the candidate buffer is a fresh
-	// root added mid-collection — leave it. CollectWhite recurses into the cyclic
+	// root added mid-collection — leave it. CollectWhite goes on into the cyclic
 	// (non-green) white children and releases green children the ordinary way (their
 	// edges were never trial-deleted).
 	//
@@ -121,19 +163,28 @@ void collect_white(Cell *s)
 	// which requires its header to be readable still. Freeing on the first visit made
 	// the second one read freed memory (and, once the allocator had reused the header
 	// for its own bookkeeping, act on whatever color that happened to spell). So the
-	// cell is only recorded, and CycleCollector::collect frees the whole pass at the end.
-	if (s->gc_color() != Cell::COLOR_WHITE || s->is_buffered())
+	// cell is only recorded, and CycleCollector::collect frees the whole pass at the end,
+	// in any order: nothing is read through a condemned cell once it is recorded (gc_free
+	// frees the buffer of the cell itself, and no finalizer runs).
+	if (!condemn(root))
 		return;
-	s->set_gc_color(Cell::COLOR_BLACK);
-	Class *k = get_class(s->class_id());
-	if (k->trace)
-		k->trace(s, [](Cell *child) {
+	// The release of a green child can run a finalizer, and a finalizer can start a collection, which has a list of
+	// its own (see CycleCollector::collect): this pass keeps its list in hand.
+	Vector<Cell *> *work = t_work;
+	const intptr_t base = work->size();
+	work->push_back(root);
+	while (work->size() > base)
+	{
+		Cell *s = work->back();
+		work->pop_back();
+		trace_children(s, [](Cell *child) {
 			if (child->gc_color() == Cell::COLOR_GREEN)
 				release(child); // acyclic child: drop the dying cell's reference normally
-			else
-				collect_white(child); // black (live, or already condemned) children are skipped inside
+			else if (condemn(child)) // black (live, or already condemned) children are skipped
+				t_work->push_back(child);
 		});
-	t_condemned->push_back(s);
+		t_condemned->push_back(s);
+	}
 }
 
 } // namespace
@@ -154,7 +205,7 @@ void CycleCollector::possible_root(Cell *c) noexcept
 
 void CycleCollector::collect_deferred(Cell *c) noexcept
 {
-	park(c); // the next MarkRoots sees a black, rc-0 candidate and frees it
+	cell_dispose(c); // finalized and parked: the next MarkRoots sees a black, rc-0 candidate and frees it
 }
 
 void CycleCollector::collect()
@@ -167,6 +218,15 @@ void CycleCollector::collect()
 	// are handled next time — keeping this pass's working set stable.
 	Vector<Cell *> roots = std::move(m_candidates);
 	m_candidates.clear();
+
+	// The cells that the phases still have to visit (see t_work). Empty between two phases and between two roots.
+	Vector<Cell *> work;
+	struct WorkList
+	{
+		Vector<Cell *> *outer;
+		explicit WorkList(Vector<Cell *> *list) : outer(t_work) { t_work = list; }
+		~WorkList() { t_work = outer; }
+	} work_list(&work);
 
 	// MarkRoots: keep the live purple roots (painting their subgraphs gray via trial
 	// deletion); drop the rest, freeing any parked (black, rc-0) candidate.
@@ -210,7 +270,7 @@ void CycleCollector::collect()
 		cell_free(c);
 	}
 
-	// Finally free the parked cells, whose finalizers have run already (see park).
+	// Finally free the parked cells, whose finalizers have run already (see cell_dispose).
 	for (intptr_t i = 0; i < deferred.size(); ++i)
 		cell_free(deferred[i]);
 }
@@ -265,12 +325,12 @@ void cc_cell_moved(Cell *old_ptr, Cell *new_ptr) noexcept
 
 void cc_collect_deferred(Cell *c) noexcept
 {
-	// Park the cell (rc 0, BLACK) whether or not a collector is current on this
-	// thread. The BUFFERED flag proves an owning collector still exists and holds
-	// a candidate slot pointing at this cell — ~CycleCollector clears the flag on
-	// any leftovers, so "buffered but the collector is gone" cannot occur — and
-	// parking needs no collector context. The owning collector's next pass (at the
-	// latest its Isolate's final collect_until_stable) frees the parked cell.
+	// Finalize and park the cell (rc 0, BLACK; see cell_dispose) whether or not a
+	// collector is current on this thread. The BUFFERED flag proves an owning collector
+	// still exists and holds a candidate slot pointing at this cell — ~CycleCollector
+	// clears the flag on any leftovers, so "buffered but the collector is gone" cannot
+	// occur — and parking needs no collector context. The owning collector's next pass (at
+	// the latest its Isolate's final collect_until_stable) frees the parked cell.
 	//
 	// The no-collector case is real, not theoretical: host code can drop the last
 	// reference outside any run — e.g. Runtime::add_global overwriting a global
@@ -282,7 +342,7 @@ void cc_collect_deferred(Cell *c) noexcept
 		g_collector->collect_deferred(c);
 		return;
 	}
-	park(c);
+	cell_dispose(c);
 }
 
 } // namespace phonometrica

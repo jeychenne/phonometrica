@@ -3383,3 +3383,34 @@ The entries below are the decisions that the fixes took. Tests: `test/scripts/te
     section of `test/scripts/test_spawn.phon`, which stopped on the assertion in 5 runs of 5 without the change, and two
     cases of `test/unit/test_concurrency.cpp` (the count of the shared closure does not change while a thread runs the
     function; the cell of a built-in function is in the atomic regime).
+19. **The depth of a value is not a limit of the collector nor of its release (N09).** The four phases of the cycle
+    collector (`mark_gray`, `scan`, `scan_black`, `collect_white`) called themselves through `Class::trace`, once per
+    level of the value, and so did the finalizers: the finalizer of a List releases its items, whose finalizers run
+    inside it. The depth is set by the script. A list nested 200 000 deep (`x = [x]` in a loop), or a chain of instances
+    as long, overflowed the 8 MB stack of the thread: in a collection while the list was built, which the script did not
+    ask for (about 131 000 levels), or when the value was released, at the latest at the end of the script (about
+    131 000 levels of three calls).
+
+    The phases now keep the cells still to visit on a list (`t_work`, owned by `CycleCollector::collect`; tracing takes
+    a plain function pointer, so the list is reached through a thread-local pointer, saved and restored because a
+    collection can start inside another one). The order of the visits differs from the recursive form, and the result
+    does not depend on it: MarkGray subtracts one reference per edge, each cell is traced once per phase, and a cell
+    ends black if and only if a cell with an external reference reaches it. The cells that CollectWhite condemns are
+    freed in the order in which they are met, no longer children first: nothing is read through a condemned cell
+    (`gc_free` frees the buffer of the cell itself, and no finalizer runs).
+
+    For the release, `cell_dispose` counts the finalizers under way on the thread. Beyond 64 levels a cell is listed
+    instead, and the call that started the chain ends the listed cells one after the other before it returns, so the
+    caller of `release` sees no difference, and the order is the same as before for every value that is not nested
+    that deep. The parking of a dead candidate (the body of the former `park`) moved into `cell_dispose`, which reads
+    the BUFFERED bit when the turn of the cell comes. A cell of an acyclic class (a text, a file, an Array) ends as it
+    always did: its finalizer goes as deep as the classes go, not as the data.
+
+    Cost, in instructions counted on the benchmarks of `bench/scripts`: none on `fib`, `loops`, `dispatch` and `arrays`
+    (about 1 000 more, at startup); +0.18 % on `strings` and +0.15 % on `maps` (the test of the class, once per cell
+    that ends); +0.6 % on a script that makes and drops 400 000 small lists of lists and tables. Tests: the last section
+    of `test/scripts/test_gc.phon` (lists and tables nested, a chain and a ring of 200 000 instances), which ended with
+    a segmentation fault before, and four cases of `test/unit/test_cycle_collector.cpp` (a garbage ring, a live chain
+    and a parked chain of 300 000 nodes; finalizers beyond the limit). Not changed: the conversion of such a value to a
+    text still calls itself once per level (`print` of the list above overflows the stack), and `==` compares by
+    identity beyond 1000 levels, as it did; `to_json` refuses beyond 1000 levels.

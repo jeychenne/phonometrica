@@ -379,3 +379,97 @@ TEST_CASE("gc: collect_if_needed respects the threshold")
 	scope.cc.collect_if_needed();
 	CHECK(g_live == 0);
 }
+
+// The depth of a value is not a limit (audit of the engine, N09): the phases of the collector and the finalizers
+// took a call per level, and a chain of this length overflowed the stack of the thread.
+namespace {
+
+constexpr int DEEP = 300000;
+
+// first -> ... -> last, DEEP nodes, with one reference on `first` held by the caller.
+Cell *make_chain(Cell **last_out = nullptr)
+{
+	Cell *first = make_node();
+	Cell *last = first;
+	for (int i = 1; i < DEEP; ++i)
+	{
+		Cell *n = make_node();
+		set_child(last, n);
+		release(n); // owned by its parent only
+		last = n;
+	}
+	if (last_out)
+		*last_out = last;
+	return first;
+}
+
+} // namespace
+
+TEST_CASE("gc: a garbage ring of any length is reclaimed")
+{
+	CollectorScope scope;
+	Cell *last = nullptr;
+	Cell *first = make_chain(&last);
+	set_child(last, first); // close the ring
+	CHECK(g_live == DEEP);
+	release(first); // garbage, and a candidate: MarkGray, Scan and CollectWhite go round the ring
+	CHECK(g_live == DEEP);
+	scope.cc.collect();
+	CHECK(g_live == 0);
+	CHECK(scope.cc.candidate_count() == 0);
+}
+
+TEST_CASE("gc: a live chain of any length is scanned, then released")
+{
+	CollectorScope scope;
+	Cell *first = make_chain(); // every node is a candidate with a reference left (release in make_chain)
+	retain(first);
+	release(first); // the first one too: MarkGray, then ScanBlack over the whole chain
+	CHECK(scope.cc.candidate_count() == DEEP);
+	scope.cc.collect();
+	CHECK(scope.cc.candidate_count() == 0);
+	CHECK(g_live == DEEP);
+	CHECK(first->refcount() == 1);
+	auto *n = reinterpret_cast<NodeCell *>(first);
+	CHECK(n->child[0].as_cell()->refcount() == 1); // the counts that trial deletion took are back
+
+	release(first); // DEEP finalizers, each started by the one before; no candidate is left, so all are freed
+	CHECK(g_live == 0);
+}
+
+TEST_CASE("gc: a parked chain of any length is released")
+{
+	CollectorScope scope;
+	Cell *first = make_chain(); // every node is a candidate
+	retain(first);
+	release(first);
+	release(first); // last reference of a candidate, DEEP times: finalized now, the memory left to the collector
+	CHECK(g_live == 0);
+	CHECK(scope.cc.candidate_count() == DEEP);
+	scope.cc.collect();
+	CHECK(scope.cc.candidate_count() == 0);
+}
+
+TEST_CASE("gc: finalizers beyond the depth limit all run before release returns")
+{
+	// Two children per node, to a depth beyond the limit on the left, and leaves along the way: every node and
+	// every leaf is ended by the one release.
+	CollectorScope scope;
+	Cell *root = make_node();
+	Cell *cur = root;
+	for (int i = 0; i < 1000; ++i)
+	{
+		Cell *left = make_node();
+		Cell *leaf = make_leaf();
+		set_child(cur, left, 0);
+		set_child(cur, leaf, 1);
+		release(left);
+		release(leaf);
+		cur = left;
+	}
+	CHECK(g_live == 1001);
+	CHECK(g_leaf_live == 1000);
+	release(root);
+	CHECK(g_live == 0);
+	CHECK(g_leaf_live == 0);
+}
