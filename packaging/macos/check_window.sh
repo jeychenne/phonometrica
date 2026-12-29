@@ -3,50 +3,72 @@
 #
 #     check_window.sh <application> <folder of the logs>
 #
-# If it has not quit after 5 minutes, it is stopped and the check fails. The folder then contains the functions where it
-# was waiting (window-stack-<seconds>.txt, window-stack.log for the last ones) and a picture of the screen
-# (window-screen.png), which shows a question asked by macOS, for example.
+# If it has not quit after 2 minutes, it is stopped and the check fails. The folder then contains the functions where it
+# was waiting (window-stack-<attempt>.txt, window-stack.log for the main thread) and a picture of the screen
+# (window-screen-<attempt>.png), which shows a question asked by macOS, for example.
+#
+# One case is not a failure of the application. When its first window opens, Qt asks macOS for the icon of the application
+# (QCocoaIntegration::focusWindowChanged), and on the Intel machines of GitHub the service that draws the icons may never
+# answer. The service is then started again, for a second attempt. If it still does not answer, the check ends with a
+# warning: the window was not checked, and must be on a real Mac.
 set -u
 
 app="${1:?application}"
 logs="${2:?folder of the logs}"
-limit="${PHON_WINDOW_LIMIT:-300}"
+limit="${PHON_WINDOW_LIMIT:-120}"
 mkdir -p "$logs"
 
 # Seconds before the application quits
 export PHON_GUI_SMOKE=5
-"$app/Contents/MacOS/Phonometrica" > "$logs/window.log" 2>&1 &
-pid=$!
 
-stack() {
-    sudo -n sample "$pid" 2 -file "$logs/window-stack-$1.txt" > /dev/null 2>&1 || true
-}
+# Returns 0 if the application has quit normally, 2 if it was waiting for the icon service, 1 otherwise.
+attempt() {
+    local number="$1" pid status
+    local stack="$logs/window-stack-$number.txt"
+    rm -f "$logs/window-stack.log"
+    "$app/Contents/MacOS/Phonometrica" > "$logs/window.log" 2>&1 &
+    pid=$!
+    SECONDS=0
+    while kill -0 "$pid" 2> /dev/null && [ "$SECONDS" -lt "$limit" ]; do sleep 1; done
 
-# Two looks at the application: a slow start moves between them, a deadlock does not.
-SECONDS=0
-early=$((limit / 5)) late=$((limit - 10)) looks=0
-while kill -0 "$pid" 2> /dev/null && [ "$SECONDS" -lt "$limit" ]; do
-    if [ "$looks" -eq 0 ] && [ "$SECONDS" -ge "$early" ]; then looks=1; stack "$early"; fi
-    if [ "$looks" -eq 1 ] && [ "$SECONDS" -ge "$late" ]; then looks=2; stack "$late"; fi
-    sleep 1
-done
+    if ! kill -0 "$pid" 2> /dev/null; then
+        wait "$pid"
+        status=$?
+        cat "$logs/window.log"
+        echo "Main window: exit status $status after $SECONDS seconds" | tee -a "$logs/window.log"
+        [ "$status" -eq 0 ]
+        return
+    fi
 
-if kill -0 "$pid" 2> /dev/null; then
-    screencapture -x "$logs/window-screen.png" 2> /dev/null || true
+    sudo -n sample "$pid" 2 -file "$stack" > /dev/null 2>&1 || true
+    screencapture -x "$logs/window-screen-$number.png" 2> /dev/null || true
     kill -9 "$pid"
     wait "$pid" 2> /dev/null
     cat "$logs/window.log"
     echo "error: the application did not quit after $limit seconds" | tee -a "$logs/window.log"
-    # The main thread comes first. The marks that draw the tree are left out.
-    if [ -f "$logs/window-stack-$late.txt" ]; then
-        sed -n '/^Call graph:/,/^Total number/p' "$logs/window-stack-$late.txt" | sed -E 's/^[ +!:|]+//' | head -n 150 \
-            > "$logs/window-stack.log"
+    [ -f "$stack" ] || return 1
+    # The main thread, which comes first. The marks that draw the tree are left out.
+    awk '/^Call graph:/ { on = 1; next } /^Total number/ { exit } on && / Thread_/ && ++threads > 1 { exit } on' "$stack" \
+        | sed -E 's/^[ +!:|]+//' > "$logs/window-stack.log"
+    if grep -q 'QWidget::setVisible' "$logs/window-stack.log" && grep -q '(in IconServices)' "$logs/window-stack.log"; then
+        return 2
     fi
-    exit 1
-fi
+    return 1
+}
 
-wait "$pid"
-status=$?
-cat "$logs/window.log"
-echo "Main window: exit status $status after $SECONDS seconds" | tee -a "$logs/window.log"
-exit "$status"
+attempt 1
+result=$?
+if [ "$result" -eq 2 ]; then
+    echo "The icon service of macOS does not answer: it is started again, for a second attempt"
+    sudo -n killall iconservicesagent iconservicesd 2> /dev/null || true
+    sleep 5
+    attempt 2
+    result=$?
+fi
+if [ "$result" -eq 2 ]; then
+    message="The icon service of this machine does not answer: open the application on a real Mac before the release"
+    echo "::warning title=Main window not checked::$message"
+    [ -z "${GITHUB_STEP_SUMMARY:-}" ] || echo "- **Main window not checked.** $message" >> "$GITHUB_STEP_SUMMARY"
+    exit 0
+fi
+exit "$result"

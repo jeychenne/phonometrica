@@ -204,6 +204,8 @@ started by hand:
 - **macOS** (`macos.yml`): complete application for Apple silicon and for Intel, checked with
   `packaging/macos/deploy_mac.sh`, main window included; build of the `stats` preset on Apple silicon, unit tests and
   script-level tests. The tests of the application and the statistics suites are not included.
+  On the Intel machine, the icon service of macOS may never answer, which blocks the first window: the run then passes
+  with the warning "Main window not checked", and the application must be opened on a real Mac.
 - **Windows installer** (`windows.yml`): complete application, checked and put in an installer. The tests are not
   included.
 
