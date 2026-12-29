@@ -84,8 +84,8 @@ same conditions for comparison.
 The six benchmarks execute as many instructions as before, or a little fewer (callgrind on reduced sizes: between -0.9 % and
 0.0 %): the differences above are noise, to which `maps` and `dispatch` are the most sensitive.
 
-Five benchmarks were added for the operations that the audit made faster (`audit-ledger-engine.md`, at the root of the repository,
-has the timings before and after for several sizes). The engine before the audit does not finish `split`, `slices` and `text_loop`
+Five benchmarks were added for the operations that the audit made faster (`dev/audit-ledger-engine.md`, a working file kept outside the
+repository, has the timings before and after for several sizes). The engine before the audit does not finish `split`, `slices` and `text_loop`
 in a reasonable time: one split of 20 000 fields took about 2 s, one view of a million values 2 ms, and one loop left at the first
 character of 700 000 the time of a complete loop.
 

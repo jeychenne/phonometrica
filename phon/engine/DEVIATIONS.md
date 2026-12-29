@@ -3141,7 +3141,7 @@ Tests: `test_modules.cpp`, `tools/test_plugin_builder.cpp`.
 ## External audit of the engine (2026-12-28)
 
 Report: `Phonometrica-scripting-engine-audit.md` (21 findings, read from the sources without a build). Each finding was
-checked on a build; the record of the checks, with the cases that reproduce them, is `audit-ledger-engine.md` (at the root of the repository).
+checked on a build; the record of the checks, with the cases that reproduce them, is `dev/audit-ledger-engine.md` (a working file, kept outside the repository).
 The entries below are the decisions that the fixes took. Tests: `test/scripts/test_control_flow.phon`,
 `test/unit/test_lowering.cpp`, and the files named in each entry.
 
@@ -3283,7 +3283,7 @@ The entries below are the decisions that the fixes took. Tests: `test/scripts/te
     `split(text, "\n")` would no longer divide a text with Windows line ends at all.
     The single scan also removes a cost that grew with the square of the number of pieces: each `find` converted a
     byte offset to a character position from the start of the text (see the performance table of
-    `audit-ledger-engine.md`).
+    `dev/audit-ledger-engine.md`).
 13. **JSON follows RFC 8259 where it did not (findings 14 and 15, N07, N08).**
     *Numbers written.* A Float was written with 15 significant digits (`String::convert`), which do not always give the
     same Float back: `1.0000000000000002` became `1`, and the largest Float a number that reads as infinity.

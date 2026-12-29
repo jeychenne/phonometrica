@@ -1,9 +1,9 @@
 // Phonometrica engine — tests of the lowering: scopes and jumps of the control flow, limits of the encoding.
 // Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
 //
-// The cases come from the audit of the scripting engine of December 2026 (audit-ledger-engine.md, at the root of the
-// repository): each one failed before its fix. Those that concern the bytecode only compile the script, or read its listing: a wrong jump
-// must not be executed.
+// The cases come from the audit of the scripting engine of December 2026 (dev/audit-ledger-engine.md, a working file
+// kept outside the repository): each one failed before its fix. Those that concern the bytecode only compile the
+// script, or read its listing: a wrong jump must not be executed.
 
 #include "test_framework.hpp"
 
