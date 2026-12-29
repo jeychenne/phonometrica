@@ -199,6 +199,8 @@ started by hand:
 
 - **Linux** (`linux.yml`): build of the complete application on Ubuntu 26.04 (speech tools included) and all the `ctest`
   cases except the timing guards; Debian package, installed and run on a second machine that has no development files.
+  The package is built in the `ubuntu:26.04` container, because GitHub's own Ubuntu 26.04 machines compile for processors
+  with AVX2 (x86-64-v3); `packaging/linux/check_baseline.sh` checks that it runs on every x86-64 processor.
 - **macOS** (`macos.yml`): complete application for Apple silicon and for Intel, checked with
   `packaging/macos/deploy_mac.sh`, main window included; build of the `stats` preset on Apple silicon, unit tests and
   script-level tests. The tests of the application and the statistics suites are not included.

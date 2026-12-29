@@ -108,18 +108,22 @@ jobs:
           retention-days: 14
           overwrite: true
 
+  # In the container of Ubuntu, and not on the machine itself: the machines of GitHub have the "amd64v3" packages of Ubuntu
+  # 26.04, whose compiler and libraries need a processor with AVX2 (x86-64-v3). A package built with them would not start
+  # on the older computers that Ubuntu supports. See https://github.com/actions/runner-images/issues/15409.
   package:
     name: Debian package
     runs-on: ubuntu-26.04
+    container: ubuntu:26.04
     timeout-minutes: 90
     outputs:
       file: ${{ steps.package.outputs.file }}
     env:
       CMAKE_C_COMPILER_LAUNCHER: ccache
       CMAKE_CXX_COMPILER_LAUNCHER: ccache
-      CCACHE_DIR: ${{ github.workspace }}/.ccache
       CCACHE_MAXSIZE: 500M
       CCACHE_COMPILERCHECK: content
+      DEBIAN_FRONTEND: noninteractive
     steps:
       - name: Check out the sources
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -142,11 +146,18 @@ jobs:
           fi
           exit "$status"
 
+      # The container runs as root and has no sudo. The folder of the compiler cache is set here because
+      # github.workspace is the path on the machine, not in the container.
       - name: Install the packaging tools and the libraries
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ccache dpkg-dev fakeroot lintian appstream desktop-file-utils
-          sudo apt-get build-dep -y --no-install-recommends ./
+          echo "CCACHE_DIR=$GITHUB_WORKSPACE/.ccache" >> "$GITHUB_ENV"
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates zstd binutils \
+            ccache dpkg-dev fakeroot lintian appstream desktop-file-utils
+          apt-get build-dep -y --no-install-recommends ./
+
+      - name: Check that the compiler targets every x86-64 processor
+        run: packaging/linux/check_baseline.sh compiler
 
       - name: Restore the compiler cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -198,6 +209,7 @@ jobs:
       - name: Check the package and its desktop files
         run: |
           status=0
+          packaging/linux/check_baseline.sh package "${{ steps.package.outputs.file }}" || status=$?
           lintian --fail-on error "${{ steps.package.outputs.file }}" 2>&1 | tee logs/lintian.log || status=$?
           desktop-file-validate packaging/linux/phonometrica.desktop 2>&1 | tee -a logs/lintian.log || status=$?
           appstreamcli validate --no-net packaging/linux/org.phonometrica.Phonometrica.metainfo.xml 2>&1 \
