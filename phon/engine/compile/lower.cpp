@@ -1533,7 +1533,14 @@ void Lowerer::compile_logical(BinaryExpression *b, int dest)
 	// cannot read the register, and the usual `x = x or "default"` needs nothing more.
 	Ast *rhs = b->rhs.get();
 	bool apart = false;
-	if (is_local_register(dest))
+	// (If the first operand is the variable itself, as in `x = x or f()`, storing it changes nothing.)
+	bool same_variable = false;
+	if (auto *v = b->lhs->as<Variable>())
+	{
+		NameRef nr = resolve(v->name);
+		same_variable = nr.kind == NameKind::Local && !nr.is_ref && nr.index == dest;
+	}
+	if (is_local_register(dest) && !same_variable)
 	{
 		if (auto *v = rhs->as<Variable>())
 		{
