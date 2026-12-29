@@ -188,10 +188,14 @@ LoessCurve loess(const std::vector<double> &x, const std::vector<double> &y, con
 	trll *= scale_up;
 	curve.trace_hat = tr;
 	curve.one_delta = double(n) - 2 * tr + trll;
+	// With few points, the curve goes through all of them: the difference is then zero up to its rounding, on either side.
+	if (curve.one_delta <= 1e-8 * double(n)) curve.one_delta = 0;
 	curve.residual_scale = (curve.one_delta > 0) ? std::sqrt(rss / curve.one_delta) : 0.0;
 
+	// No band without residual degrees of freedom. With a small fraction of one, the quantile is astronomically large, then
+	// not representable (Boost throws an exception).
 	double tq = 0;
-	if (curve.one_delta > 0)
+	if (curve.one_delta >= 0.1)
 	{
 		boost::math::students_t dist(curve.one_delta);
 		tq = boost::math::quantile(dist, 0.5 + std::clamp(options.level, 0.0, 0.9999) / 2.0);

@@ -173,13 +173,9 @@ jobs:
           export MACDEPLOYQT="$DEPS/qt/$QT_VERSION/macos/bin/macdeployqt"
           packaging/macos/deploy_mac.sh 2>&1 | tee logs/package.log
 
-      # macOS has no "timeout" command.
       - name: Open the main window
-        env:
-          PHON_GUI_SMOKE: 5 # seconds before the application quits
-        run: |
-          perl -e 'alarm 120; exec @ARGV or die "not found"' \
-            build/whisper/package/Phonometrica.app/Contents/MacOS/Phonometrica 2>&1 | tee logs/window.log
+        id: window
+        run: packaging/macos/check_window.sh build/whisper/package/Phonometrica.app logs
 
       - name: Show the errors on the page of the run
         if: failure()
@@ -190,6 +186,10 @@ jobs:
               'error:|Undefined symbols|ld: |\*\*\* \[|CMake Error|These libraries|not found|[Aa]ssert|FAILED'
             break
           done
+          # The functions where the application was waiting when it did not quit.
+          if [ -f logs/window-stack.log ]; then
+            .github/scripts/annotate-failures.sh lines logs/window-stack.log '.'
+          fi
 
       # ditto keeps the permissions and the links of the bundle, which the archives of GitHub lose.
       - name: Make the archive
@@ -209,6 +209,20 @@ jobs:
           archive: false
           if-no-files-found: error
           retention-days: 14
+          overwrite: true
+
+      # To run it on another Mac. An archive for the same reason as above.
+      - name: Make the archive of an application that does not work
+        if: failure() && steps.window.outcome == 'failure'
+        run: ditto -c -k --keepParent build/whisper/Phonometrica.app application-not-working.zip
+
+      - name: Keep the application if its window failed
+        if: failure() && steps.window.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: application-not-working-${{ matrix.arch }}
+          path: application-not-working.zip
+          retention-days: 3
           overwrite: true
 
       - name: Keep the logs

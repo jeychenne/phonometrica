@@ -25,6 +25,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <exception>
 #include <limits>
 #include <string>
 #include <vector>
@@ -123,6 +124,36 @@ int main()
 		const double nan = std::numeric_limits<double>::quiet_NaN();
 		auto c = loess({ 0, 1, 2, 3, nan, 4, 5 }, { 0, 1, 2, 3, 100, 4, 5 });
 		check(c.valid && close(c.fit.back(), 5, 1e-9), "missing values left out");
+	}
+
+	// Few points: the curve goes through all of them, or nearly, and the residual degrees of freedom are zero up to their
+	// rounding, or a small fraction of one. The quantile of the band was then an exception.
+	{
+		unsigned state = 1;
+		auto draw = [&state]() { state = state * 1103515245u + 12345u; return double((state >> 8) & 0xffff) / 65536; };
+		int failures = 0;
+		for (int n = 4; n <= 12; n++)
+			for (int rep = 0; rep < 500; rep++)
+				for (double span : { 0.2, 0.4, 0.5, 0.75 })
+				{
+					std::vector<double> sx, sy;
+					for (int i = 0; i < n; i++) { sx.push_back(100 + 50 * draw()); sy.push_back(500 + 300 * draw()); }
+					LoessOptions opt;
+					opt.span = span;
+					try
+					{
+						auto c = loess(sx, sy, opt);
+						bool ok = c.valid;
+						for (size_t i = 0; ok && i < c.x.size(); i++)
+							ok = std::isfinite(c.fit[i]) && std::isfinite(c.lower[i]) && std::isfinite(c.upper[i]);
+						if (!ok) failures++;
+					}
+					catch (std::exception &)
+					{
+						failures++;
+					}
+				}
+		check(failures == 0, "few points: a curve and finite bounds, without an exception");
 	}
 
 	if (g_failures)
