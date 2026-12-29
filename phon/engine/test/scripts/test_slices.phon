@@ -82,4 +82,135 @@ catch e as Error
 end
 assert(readonly, "string slice assignment is read-only")
 
+# --- every start, stop and step around short Arrays and Lists (audit of December 2026, finding 18) --------------------
+# The positions of a slice are calculated from its first and last positions, without going through them. This checks
+# them against the rule itself, written as a loop: for the lengths 0 to 10, the starts and stops -12 to 13 and the
+# steps -14 to 14, the slice has the same items as the loop, or both refuse a position outside the collection.
+
+# The positions that the slice [first:last step by] selects among `n` items, or null if one of them is outside.
+function slice_positions(n, first, last, by)
+    var i = if first < 0 then n + first + 1 else first end
+    var stop = if last < 0 then n + last + 1 else last end
+    var positions = []
+    while (by > 0 and i <= stop) or (by < 0 and i >= stop) do
+        if i < 1 or i > n then
+            return null
+        end
+        append(positions, i)
+        i += by
+    end
+    return positions
+end
+
+function check_slices()
+    var checked = 0
+    var refused = 0
+    var selected = 0
+    for n = 0 to 10 do
+        var items = [i for i in slice_positions(n, 1, n, 1)]
+        var numbers = Array(items)
+        for first = -12 to 13 do
+            for last = -12 to 13 do
+                for by = -14 to 14 do
+                    if by == 0 then
+                        continue
+                    end
+                    var expected = slice_positions(n, first, last, by)
+                    # Reading an Array (a view) and a List (a copy).
+                    var from_array = null
+                    var from_list = null
+                    try
+                        from_array = [x for x in numbers[first:last step by]]
+                    catch
+                    end
+                    try
+                        from_list = items[first:last step by]
+                    catch
+                    end
+                    assert(from_array == expected, "a slice of an Array: [{first}:{last} step {by}] of {n} items")
+                    assert(from_list == expected, "a slice of a List: [{first}:{last} step {by}] of {n} items")
+                    # Writing: the selected items become 0, or nothing changes.
+                    var written_array = numbers
+                    var written_list = items
+                    var array_refused = false
+                    var list_refused = false
+                    try
+                        written_array[first:last step by] = 0
+                    catch
+                        array_refused = true
+                    end
+                    try
+                        written_list[first:last step by] = 0
+                    catch
+                        list_refused = true
+                    end
+                    var after = items
+                    if expected != null then
+                        for position in expected do
+                            after[position] = 0
+                        end
+                    end
+                    assert(array_refused == (expected == null) and list_refused == (expected == null), "an assignment to [{first}:{last} step {by}] of {n} items is refused or not")
+                    assert([x for x in written_array] == after and written_list == after, "an assignment to [{first}:{last} step {by}] of {n} items")
+                    checked += 1
+                    if expected == null then
+                        refused += 1
+                    else
+                        selected += len(expected)
+                    end
+                end
+            end
+        end
+    end
+    return [checked, refused, selected]
+end
+var slice_counts = check_slices()
+assert(slice_counts[1] == 208208, "208208 slices are checked")
+
+# A view of a view, in both directions, and the starts and stops that are left out.
+var decade = Array([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
+assert(decade[:] == decade and decade[: step -1][: step -1] == decade and len(decade[11:]) == 0 and len(decade[:0]) == 0, "slices without start or stop")
+assert(decade[2:9 step 3] == @[2, 5, 8] and decade[2:9 step 3][3:1 step -1] == @[8, 5, 2] and decade[9:2 step -3][2:3] == @[6, 3], "a view of a view")
+assert(decade[2:10 step 3][2:3][2:2] == @[8] and decade[-1:1 step -4] == @[10, 6, 2] and decade[-1:1 step -4][-1:1 step -1] == @[2, 6, 10], "views with negative positions")
+# The stop is not a position of the slice when the step passes over it.
+assert(decade[1:13 step 9] == @[1, 10] and decade[10:-12 step -9] == @[10, 1], "a stop outside the Array that is never reached")
+var reached = false
+try
+    var beyond = decade[1:13 step 6]
+catch
+    reached = true
+end
+assert(reached, "a position outside the Array that is reached is refused")
+# The largest Integers as start, stop and step.
+var ten = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+assert(decade[1:140737488355327 step 140737488355327] == @[1] and ten[1:140737488355327 step 140737488355327] == [1], "the largest step")
+assert(decade[10:-140737488355328 step -140737488355328] == @[10] and ten[10:-140737488355328 step -140737488355328] == [10], "the smallest step")
+assert(len(decade[140737488355327:1]) == 0 and ten[140737488355327:1] == [] and len(decade[1:-140737488355328]) == 0 and ten[-140737488355328:-140737488355327 step -1] == [], "the largest positions, in a slice without items")
+var largest_refused = 0
+try
+    var none = decade[1:140737488355327]
+catch
+    largest_refused += 1
+end
+try
+    var none = ten[-140737488355328:1]
+catch
+    largest_refused += 1
+end
+try
+    ten[140737488355327:1 step -140737488355327] = 0
+catch
+    largest_refused += 1
+end
+assert(largest_refused == 3 and ten[10] == 10, "the largest positions, when they are reached")
+var grid = @[1, 2, 3, 4; 5, 6, 7, 8; 9, 10, 11, 12]
+assert(grid[1:3 step 2, 4:1 step -3] == @[4, 1; 12, 9] and grid[3:1 step -1, :][1, :] == @[9, 10, 11, 12] and grid[:, 2:8 step 7][:, 1] == @[2, 6, 10], "views of a matrix")
+var view_error = false
+try
+    var outside = grid[1:5, :]
+catch
+    view_error = true
+end
+assert(view_error, "a slice of a matrix beyond its rows is refused")
+
 print("slice tests passed")

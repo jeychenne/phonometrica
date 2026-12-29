@@ -88,12 +88,13 @@ Return the first or the last ``n`` characters.
 
 .. function:: slice(string as String, from as Integer [, to as Integer])
 
-Returns the characters between two positions, both of which are included. Without ``to``, the result extends to the end.
+Returns the characters between two positions, both of which are included. Without ``to``, the result extends to the end. A negative position counts from the end, as everywhere else. The result is empty if ``to`` comes before ``from``, and a position beyond one end of the text stands for this end.
 
 .. code:: phon
 
     print(slice("s03m15m1", 1, 3))    # s03
     print(slice("s03m15m1", 4))       # m15m1
+    print(slice("s03m15m1", 4, -3))   # m15
 
 ------------
 
@@ -106,7 +107,9 @@ Divides a text into a ``List``. The separator is a ``String`` or a ``Regex``. If
     print(split("a,b,c", ","))                      # [a, b, c]
     print(split("le  petit chat", Regex('\s+')))    # [le, petit, chat]
 
-The opposite operation is :func:`join`.
+The opposite operation is :func:`join`: joining the pieces with the same separator always gives the original text back.
+
+The separator is searched for as it is written, like the text of :func:`count` and :func:`replace`, and it may be a part of a character. If a letter is followed by a combining diacritic, for instance, the letter alone is found, and the diacritic stays at the beginning of the next piece. Similarly, a file created on Windows ends its lines with a carriage return and a line feed, which count as one character: ``split(text, "\n")`` leaves the carriage return at the end of each line. Use ``"\r\n"`` as the separator for such a text, or remove the carriage returns with :func:`trim`.
 
 
 Modification

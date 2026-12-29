@@ -32,6 +32,9 @@ inline constexpr intptr_t PHON_CACHELINE = 64;
 // malloc-backed; aborts through out_of_memory on failure. Alignment is
 // alignof(max_align_t) (16 on LP64), enough for Value, Handle, Cell.
 void *sys_alloc(intptr_t size);
+// The same, but returns null instead of ending the process when the memory cannot be obtained: for a size that a script
+// chooses (an Array), which can be refused with an error.
+void *sys_try_alloc(intptr_t size) noexcept;
 void *sys_realloc(void *ptr, intptr_t size);
 void sys_free(void *ptr);
 

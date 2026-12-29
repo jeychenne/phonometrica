@@ -284,6 +284,8 @@ Conditions can contain the following operators:
 
 Only ``false`` and ``null`` are false. Contrary to other languages, ``0``, an empty text and an empty list are true: write ``if not is_empty(label) then``, for example.
 
+The operands of an operator, the arguments of a function and the items of a list are evaluated from left to right, and each of them keeps the value that it had at that point: in ``x + f()``, the sum uses the value of ``x`` before the call, even if ``f`` modifies this variable.
+
 ``and`` and ``or`` only evaluate their second operand if necessary: in ``x > 0 and f(x)``, ``f`` is not called if ``x`` is not positive. Their result is one of their operands, and not necessarily a Boolean: ``a or b`` gives ``a`` if it is true, and ``b`` otherwise. This provides a default value for a result that may be ``null``, as in ``var sex = get_property(annot, "Sex") or "unknown"``. In a table, on the other hand, reading a missing key is an error: use ``get(speaker, "sex", "unknown")`` instead.
 
 If a function returns ``null`` when it finds nothing, you can create the variable in the condition itself. It is available in this branch only, and not in the following ones, but an ``elsif`` can create its own variable:
@@ -297,7 +299,7 @@ If a function returns ``null`` when it finds nothing, you can create the variabl
         print("number: {get_group(n, 0)}")
     end
 
-Only ``var`` can be used in a condition: ``const``, ``local`` and ``global`` are refused.
+Only ``var`` can be used in a condition: ``const``, ``local`` and ``global`` are refused. The variable exists once its value is calculated: in ``if var label = clean(label) then``, the argument of ``clean`` is the variable ``label`` that already exists, and the new one hides it in the branch.
 
 Finally, a condition can also provide a value:
 
@@ -334,6 +336,8 @@ The loop variable is created by the loop, without ``var``, and only exists insid
     end
 
 The bounds are calculated once, before the first iteration, and the step can be a float (``step 0.25``). If the step goes in the wrong direction, as in ``for i = 1 to 10 step -1``, the loop is not executed at all.
+
+With floats, the first value is the start itself, and each of the following ones is obtained by adding the step to the previous one. Since most decimal fractions are not represented exactly, the last value may be slightly off, or missing: ``for x = 0 to 0.3 step 0.1`` gives 0, 0.1 and 0.2 only, because the next value is 0.30000000000000004, which is beyond the end. To obtain a given number of values, it is safer to count with integers and to calculate each value, as in ``for i = 0 to 3 do`` followed by ``var x = i / 10``. A step that is too small to change the variable, as in ``for x = 1.0 to 2.0 step 1e-20``, is an error, since the loop would never end. If a bound or the step is ``nan``, the loop is not executed.
 
 A ``while`` loop continues as long as a condition is true. It can create a variable too, for example to read a file until the last line:
 
@@ -391,6 +395,8 @@ The rules depend on the place where a variable is created.
     end
 
 It follows that a variable created in the block of a ``repeat`` loop cannot be used in the condition that comes after ``until``: create it before the loop.
+
+A variable exists once its first value is calculated. In ``var label = label & "!"``, written in an inner block or in a function, the second ``label`` therefore refers to the variable that the new one is about to hide, whether it belongs to an outer block, to the function or to the script; if there is none, the name is unknown and the script is not executed. The only exception is a function stored in a variable, which can call itself by this name, as in ``var fact = function(n) ... fact(n - 1) ... end``.
 
 **Outside any function**, ``var`` and ``const`` create a variable of the script, which exists until the end of the script, even if it is created inside a loop or a condition. A second ``var`` with the same name designates the same variable, and does not hide it:
 

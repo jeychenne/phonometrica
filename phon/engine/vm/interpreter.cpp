@@ -1,6 +1,7 @@
 // Phonometrica engine — the bytecode interpreter implementation.
 // Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
 
+#include <phon/engine/base/unicode.hpp>
 #include <phon/engine/vm/interpreter.hpp>
 
 #include <phon/engine/base/bits.hpp>
@@ -189,11 +190,12 @@ Value array_arith(Isolate &iso, int line, char op, Value x, Value y)
 			same = ax->dim[k] == ay->dim[k];
 		if (!same)
 			iso.raise(String("[Shape error] Array operands must have the same shape"), line);
-		NumArray cx = NumArray::from_value(x).contiguous();
-		NumArray cy = NumArray::from_value(y).contiguous();
+		// The operands are only read: a packed view is read where it is in its buffer (NumArray::packed).
+		NumArray cx = NumArray::from_value(x).packed();
+		NumArray cy = NumArray::from_value(y).packed();
 		NumArray res = NumArray::make(ax->rank, ax->dim);
 		double *out = res.detach();
-		array_binop(op, out, cx.data(), cy.data(), res.size());
+		array_binop(op, out, cx.values(), cy.values(), res.size());
 		return owned(res);
 	}
 	if (is_array(x))
@@ -202,20 +204,20 @@ Value array_arith(Isolate &iso, int line, char op, Value x, Value y)
 			iso.raise(String("[Type error] an Array combines only with a number or another Array"),
 			          line);
 		auto *ax = reinterpret_cast<const ArrayCell *>(x.as_cell());
-		NumArray cx = NumArray::from_value(x).contiguous();
+		NumArray cx = NumArray::from_value(x).packed();
 		NumArray res = NumArray::make(ax->rank, ax->dim);
 		double *out = res.detach();
-		array_binop_as(op, out, cx.data(), y.to_double(), res.size());
+		array_binop_as(op, out, cx.values(), y.to_double(), res.size());
 		return owned(res);
 	}
 	// y is the NumArray, x a scalar.
 	if (!x.is_number())
 		iso.raise(String("[Type error] an Array combines only with a number or another Array"), line);
 	auto *ay = reinterpret_cast<const ArrayCell *>(y.as_cell());
-	NumArray cy = NumArray::from_value(y).contiguous();
+	NumArray cy = NumArray::from_value(y).packed();
 	NumArray res = NumArray::make(ay->rank, ay->dim);
 	double *out = res.detach();
-	array_binop_sa(op, out, x.to_double(), cy.data(), res.size());
+	array_binop_sa(op, out, x.to_double(), cy.values(), res.size());
 	return owned(res);
 }
 
@@ -1200,6 +1202,13 @@ Value run_loop(Isolate &iso)
 		int64_t stop = vstop.is_null() ? (step > 0 ? n : 1) : norm(vstop);
 		return {start, stop, step};
 	};
+	// The stride of the view that a slice with `count` positions gives of an axis with this stride. With two positions or
+	// more, both are inside the buffer, so the product is at most its size. With one or none, the step is never applied,
+	// and it can be any Integer (`a[1:1 step 10000000000]`, taken twice, overflowed the product): the stride of the
+	// axis is kept, which also lets a view of one value be recognized as packed.
+	auto slice_stride = [](intptr_t stride, int64_t step, int64_t count) -> intptr_t {
+		return count > 1 ? static_cast<intptr_t>(stride * step) : stride;
+	};
 	// Invoke `body(pos0)` for each selected 0-based position, bounds-checking each
 	// generated index against [1, n] (an empty range visits nothing).
 	auto for_each_slice_pos = [&](const SliceSpec &s, int64_t n, auto &&body) {
@@ -1217,6 +1226,24 @@ Value run_loop(Isolate &iso)
 					iso.raise(String("[Index error] List slice index out of range"), cur_line());
 				body(i - 1);
 			}
+	};
+
+	// How many positions a slice selects among `n`, and the first of them (0-based; 0 if there is none), without going
+	// through them. The positions go one way, by equal steps: they are all inside [1, n] if the first and the last are,
+	// and the last one is the first plus as many steps as fit before the stop. The stop itself may be outside: it is
+	// only refused if it is reached. Raises the error of for_each_slice_pos in the same cases (checked for the lengths
+	// 0 to 10 and every start, stop and step around them by test_slices.phon).
+	struct SliceRange { int64_t count, first; };
+	auto slice_range = [&](const SliceSpec &s, int64_t n) -> SliceRange {
+		const bool up = s.step > 0;
+		if (up ? s.start > s.stop : s.start < s.stop)
+			return {0, 0}; // the step goes away from the stop: no position, and no error
+		// Starts and stops are Integers moved by at most n, and steps are Integers: no overflow in 64 bits.
+		const int64_t steps = up ? (s.stop - s.start) / s.step : (s.start - s.stop) / -s.step;
+		const int64_t last = s.start + steps * s.step;
+		if (s.start < 1 || s.start > n || last < 1 || last > n)
+			iso.raise(String("[Index error] List slice index out of range"), cur_line());
+		return {steps + 1, s.start - 1};
 	};
 
 	// The part of an Array that several indices select, as the shape of a view of its buffer. Each axis has a 3-register
@@ -1251,14 +1278,10 @@ Value run_loop(Isolate &iso)
 			else
 			{
 				SliceSpec s = slice_spec(parts[0], parts[1], parts[2], arr->dim[k]);
-				int64_t count = 0, first = 0;
-				for_each_slice_pos(s, arr->dim[k], [&](int64_t z) {
-					if (count++ == 0)
-						first = z;
-				});
-				v.offset += first * arr->stride[k];
-				v.dim[v.rank] = count;
-				v.stride[v.rank] = arr->stride[k] * s.step;
+				const SliceRange r = slice_range(s, arr->dim[k]);
+				v.offset += r.first * arr->stride[k];
+				v.dim[v.rank] = r.count;
+				v.stride[v.rank] = slice_stride(arr->stride[k], s.step, r.count);
 				++v.rank;
 			}
 		}
@@ -1405,8 +1428,7 @@ Value run_loop(Isolate &iso)
 				                 "or slice per dimension, as in m[:, 1]"),
 				          cur_line());
 			SliceSpec s = slice_spec(parts[0], parts[1], parts[2], arr0->dim[0]);
-			int64_t count = 0;
-			for_each_slice_pos(s, arr0->dim[0], [&](int64_t) { ++count; });
+			const int64_t count = slice_range(s, arr0->dim[0]).count;
 			bool rhs_array = is_array(val);
 			const ArrayCell *rc = rhs_array ? reinterpret_cast<const ArrayCell *>(val.as_cell())
 			                                : nullptr;
@@ -1440,9 +1462,8 @@ Value run_loop(Isolate &iso)
 			iso.raise(String("[Type error] value does not support sliced assignment"), cur_line());
 		int64_t n = reinterpret_cast<ListCell *>(obj.as_cell())->size;
 		SliceSpec s = slice_spec(parts[0], parts[1], parts[2], n);
-		// Pass 1: validate every position and count the selected slots.
-		int64_t count = 0;
-		for_each_slice_pos(s, n, [&](int64_t) { ++count; });
+		// Validate the positions and count the selected slots, before anything is written.
+		const int64_t count = slice_range(s, n).count;
 		// The right-hand side is either a same-length List (element-wise replace) or a
 		// scalar broadcast to every selected position (owner decision, DEVIATIONS M6).
 		bool rhs_list = is_list(val);
@@ -2177,37 +2198,44 @@ Value run_loop(Isolate &iso)
 
 		case Opcode::FORPREP:
 		{
+			// The first pass. The loop runs if the start is within the limit in the direction of the step: the start is
+			// then the first value of the variable, as it is written, and the body follows. Otherwise the jump leaves the
+			// loop. (The start was stored minus the step, for FORLOOP to add the step back before the first test: in
+			// Floats, `(1.0 - 1e20) + 1e20` is 0, and `(0.1 - 1.0) + 1.0` is not 0.1.)
 			Value start = base[a], limit = base[a + 1], step = base[a + 2];
 			if (!start.is_number() || !limit.is_number() || !step.is_number())
 				iso.raise(String("[Type error] numeric 'for' bounds must be numbers"), cur_line());
-			bool all_int = start.is_int() && limit.is_int() && step.is_int();
-			if (all_int)
+			bool runs;
+			if (start.is_int() && limit.is_int() && step.is_int())
 			{
 				if (step.as_int() == 0)
 					iso.raise(String("[Value error] 'for' step must not be zero"), cur_line());
-				// FORLOOP adds the step before the first iteration. Close to the ends of the
-				// range, the value before `start` is not an Integer: a Float holds it exactly.
-				int64_t before = start.as_int() - step.as_int();
-				reg_move(base, a, Value::is_int_range(before) ? Value::make_int(before)
-				                                              : Value::make(static_cast<double>(before)));
+				runs = step.as_int() > 0 ? start.as_int() <= limit.as_int() : start.as_int() >= limit.as_int();
 			}
 			else
 			{
-				if (step.to_double() == 0.0)
+				const double i = start.to_double(), l = limit.to_double(), s = step.to_double();
+				if (s == 0.0)
 					iso.raise(String("[Value error] 'for' step must not be zero"), cur_line());
-				reg_move(base, a, Value::make(start.to_double() - step.to_double()));
-				reg_move(base, a + 1, Value::make(limit.to_double()));
-				reg_move(base, a + 2, Value::make(step.to_double()));
+				reg_move(base, a, Value::make(i));
+				reg_move(base, a + 1, Value::make(l));
+				reg_move(base, a + 2, Value::make(s));
+				// A bound or a step that is not a number (nan) compares false: the loop does not run.
+				runs = s > 0 ? i <= l : (s < 0 ? i >= l : false);
 			}
-			ip += op_sbx(ins);
+			if (runs)
+				reg_copy(base, a + 3, base[a]); // user-visible loop variable
+			else
+				ip += op_sbx(ins);
 			break;
 		}
 		case Opcode::FORLOOP:
 		{
+			// The next passes: add the step, and go back to the body while the result is within the limit.
 			Value idx = base[a], limit = base[a + 1], step = base[a + 2];
 			bool cont;
 			Value next;
-			if (PHON_LIKELY(idx.is_int() && step.is_int())) // then the limit is one too (FORPREP)
+			if (PHON_LIKELY(idx.is_int())) // then the limit and the step are Integers too (FORPREP)
 			{
 				// A sum of two Integers fits in 64 bits; within the limit, it is an Integer.
 				int64_t ni = idx.as_int() + step.as_int();
@@ -2215,16 +2243,19 @@ Value run_loop(Isolate &iso)
 				if (cont)
 					next = Value::make_int(ni);
 			}
-			else if (step.is_int()) // the first iteration, after FORPREP had to use a Float
-			{
-				next = Value::make_int(static_cast<int64_t>(idx.as_double()) + step.as_int());
-				cont = step.as_int() > 0 ? next.as_int() <= limit.as_int() : next.as_int() >= limit.as_int();
-			}
 			else
 			{
-				double ni = idx.to_double() + step.to_double();
+				const double i = idx.as_double(), l = limit.as_double(), s = step.as_double();
+				const double ni = i + s;
 				next = Value::make(ni);
-				cont = step.to_double() > 0 ? ni <= limit.to_double() : ni >= limit.to_double();
+				// The limit itself was the last value: nothing is left, whatever the step adds to it.
+				cont = i != l && (s > 0 ? ni <= l : ni >= l);
+				// More passes are due, but the step is too small to change the variable (1.0 + 1e-20 is 1.0), or the
+				// variable is infinite: the loop would never end.
+				if (PHON_UNLIKELY(cont && ni == i))
+					iso.raise(String("[Value error] the step of the 'for' loop (") + String::convert(s).view() +
+					              ") is too small to change its variable (" + String::convert(i).view() + ")",
+					          cur_line());
 			}
 			if (cont)
 			{
@@ -2297,19 +2328,12 @@ Value run_loop(Isolate &iso)
 				reg_copy(base, a + 2, Table::from_value(coll).keys().to_value());
 			else if (is_string(coll))
 			{
-				// A String iterates its graphemes (design §12): materialized to a List
-				// of one-grapheme Strings at loop entry, like a Set. The 1-based loop
-				// keys are grapheme positions.
-				String s = String::from_value(coll);
-				List gs;
-				intptr_t n = s.length();
-				for (intptr_t i = 1; i <= n; ++i)
-				{
-					String g(s.at(i));
-					gs.append(Variant(g.to_value()));
-				}
-				reg_copy(base, a, gs.to_value());
-				reg_move(base, a + 2, Value::make_null());
+				// A String iterates its graphemes (design §12), one at each pass: R[A] keeps the text as it is when
+				// the loop starts (a later change to the variable makes a copy for the variable, not for the loop),
+				// and R[A+2] the place of the next character among its bytes. The 1-based loop keys are grapheme
+				// positions. (The characters were all made into a List of one-character texts before the first pass,
+				// whether the loop went through them or not.)
+				reg_move(base, a + 2, Value::make_int(0));
 			}
 			else if (is_array(coll))
 			{
@@ -2365,6 +2389,28 @@ Value run_loop(Isolate &iso)
 					reg_copy(base, ib + 3, vv.value());
 					if (arity == 2)
 						reg_copy(base, ib + 4, kv.value());
+				}
+			}
+			else if (is_string(src))
+			{
+				// The next character starts where the last one ended. A character is found from its own start, as
+				// String::at() finds it: the rules that group code points do not look before the start of a group.
+				auto *text = reinterpret_cast<StringCell *>(src.as_cell());
+				const intptr_t at = static_cast<intptr_t>(base[ib + 2].as_int());
+				if (at >= text->byte_size)
+					exhausted = true;
+				else
+				{
+					unicode::GraphemeIter it;
+					unicode::grapheme_init(it, text->data + at, static_cast<size_t>(text->byte_size - at));
+					size_t n = unicode::grapheme_next(it);
+					if (n == 0) // cannot happen before the end; never stay in place
+						n = static_cast<size_t>(text->byte_size - at);
+					String g(Substring(text->data + at, n));
+					reg_copy(base, ib + 3, g.to_value());
+					if (arity == 2)
+						reg_move(base, ib + 4, Value::make_int(cursor + 1));
+					base[ib + 2] = Value::make_int(at + static_cast<intptr_t>(n));
 				}
 			}
 			else if (is_array(src))
@@ -3297,15 +3343,10 @@ Value run_loop(Isolate &iso)
 				if (arr->rank != 1)
 					iso.raise(String("[Index error] a single slice requires a 1-D Array"), cur_line());
 				SliceSpec s = slice_spec(base[c], base[c + 1], base[c + 2], arr->dim[0]);
-				int64_t count = 0, first = 0;
-				bool got = false;
-				for_each_slice_pos(s, arr->dim[0], [&](int64_t z) {
-					if (!got) { first = z; got = true; }
-					++count;
-				});
-				intptr_t new_off = arr->offset + first * arr->stride[0];
-				intptr_t new_dim = count;
-				intptr_t new_stride = arr->stride[0] * s.step;
+				const SliceRange r = slice_range(s, arr->dim[0]);
+				intptr_t new_off = arr->offset + r.first * arr->stride[0];
+				intptr_t new_dim = r.count;
+				intptr_t new_stride = slice_stride(arr->stride[0], s.step, r.count);
 				NumArray view = NumArray::make_view(arr->buf, new_off, 1, &new_dim, &new_stride);
 				reg_copy(base, a, view.to_value());
 			}

@@ -98,6 +98,15 @@ public:
 	// flat spans (its data() + offset()==0 is the element origin).
 	NumArray contiguous() const;
 
+	// For reading only: an array whose values follow one another in its buffer, in column-major order, from values().
+	// This array itself if its values already do, at any place of the buffer (a whole array, a range of an array with
+	// one dimension, a column or a range of columns of a matrix), else a packed copy, as contiguous() makes. The result
+	// may share its buffer with other arrays: do not write through it. contiguous() only accepts an array that starts
+	// at the beginning of its buffer, and copied the others: a column of a matrix, to read it once.
+	NumArray packed() const;
+	// The first value of the array in its buffer. The values follow it one after the other if the array is packed.
+	const double *values() const noexcept { return m_impl->buf->data + m_impl->offset; }
+
 	// Ensure this view uniquely owns a contiguous buffer (CoW): if the view or its
 	// buffer is shared, or the view is non-contiguous, build a fresh contiguous buffer
 	// (copying the spanned elements) and repoint. Returns the writable element base

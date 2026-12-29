@@ -178,6 +178,10 @@ T *box_value(Cell *c) noexcept
 // cell has refcount 1 and its header set to (class_id, SC_FOREIGN).
 Cell *cell_alloc(uint32_t class_id, intptr_t total_size);
 
+// The same, but returns null if the memory cannot be obtained, instead of ending the process: for a cell whose size is
+// chosen by a script (the buffer of an Array).
+Cell *cell_try_alloc(uint32_t class_id, intptr_t total_size) noexcept;
+
 // Grow/shrink a *uniquely-owned* FOREIGN cell in place (single-allocation policy,
 // §5.0). Returns the possibly-moved cell; callers must write it back to the
 // owning slot. Preserves the header and refcount.

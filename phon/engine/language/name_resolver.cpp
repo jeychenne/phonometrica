@@ -84,6 +84,16 @@ private:
 		return -1;
 	}
 
+	// The token of the name of an option given in a call, or -1. The name may be a word of the language (`to = "b"`), which
+	// the scan does not mark as a name: it is found at its own place.
+	int option_token(NamedArgument *n) const
+	{
+		const int at = token_from(n->line, n->column);
+		if (at < int(m_scan.tokens.size()) && text_of(at) == symbol_name(n->name))
+			return at;
+		return name_token(at, n->name);
+	}
+
 	// The last token before the end of a node.
 	int last_token(const Ast *node) const { return token_from(node->end_line, node->end_column) - 1; }
 
@@ -452,6 +462,8 @@ private:
 		std::map<std::pair<int, std::string>, int> external;
 		for (auto &o : m_options)
 		{
+			if (o.token < 0)
+				continue; // the name was not found among the tokens
 			auto &call = m_out.calls[o.call];
 			const std::string name(text_of(o.token));
 			int target = -1;
@@ -585,9 +597,10 @@ private:
 	{
 		if (auto *d = cond->as<Declaration>())
 		{
+			// The value is calculated in the scope around the condition, then the variable exists (as in the lowering).
+			walk(d->init.get());
 			int n = declare_local(d->name, NameSort::Variable, name_token(d->line, d->column, d->name));
 			m_values[size_t(n)].values.push_back(d->init.get());
-			walk(d->init.get());
 		}
 		else
 			walk(cond);
@@ -759,7 +772,7 @@ private:
 		for (auto &o : c->options)
 		{
 			auto *n = o->as<NamedArgument>();
-			m_options.push_back({index, name_token(n->line, n->column, n->name)});
+			m_options.push_back({index, option_token(n)});
 			walk(n->value.get());
 		}
 	}
@@ -894,8 +907,19 @@ private:
 			}
 			else
 			{
+				// As in the lowering: the variable exists once its first value is calculated, so that a use of its name
+				// in this value (`var x = x + 1`, `if var m = next(m) then`) is the variable that it hides. A function is
+				// the exception: its body calls the function through the variable.
+				const bool in_scope = d->init && d->init->is<FunctionDefinition>();
+				if (!in_scope)
+					walk(d->init.get());
 				n = declare_local(d->name, d->is_const ? NameSort::Constant : NameSort::Variable, token);
 				m_out.names[size_t(n)].plain = true;
+				if (d->init)
+					m_values[size_t(n)].values.push_back(d->init.get());
+				if (in_scope)
+					walk(d->init.get());
+				break;
 			}
 			if (d->init)
 				m_values[size_t(n)].values.push_back(d->init.get());

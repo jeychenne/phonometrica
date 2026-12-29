@@ -602,6 +602,20 @@ AutoAst Parser::parse_statement()
 	}
 }
 
+AutoAst Parser::parse_function_body()
+{
+	// A function inside a loop is not part of the loop: `break` and `continue` in its body need a loop of its own. The
+	// count comes back on every exit, an error included.
+	struct Restore
+	{
+		int &depth;
+		int saved;
+		~Restore() { depth = saved; }
+	} restore{m_loop_depth, m_loop_depth};
+	m_loop_depth = 0;
+	return parse_block(/*scope*/ true);
+}
+
 AutoAst Parser::parse_block(bool scope)
 {
 	int line = m_tok.line, col = m_tok.column;
@@ -706,7 +720,7 @@ AutoAst Parser::parse_function(DeclModifier modifier)
 			return_type = parse_type();
 	});
 
-	AutoAst body = parse_block(/*scope*/ true);
+	AutoAst body = parse_function_body();
 	close_block(Lexeme::End, "'end' to close the function", line);
 
 	auto node = make<FunctionDefinition>(line, col, name, std::move(params), std::move(return_type),
@@ -819,7 +833,7 @@ AutoAst Parser::parse_field()
 			{
 				if (fd->getter)
 					soft_error_at(aline, acol, 3, "duplicate 'get' accessor");
-				fd->getter = parse_block(/*scope*/ true);
+				fd->getter = parse_function_body();
 			}
 			else
 			{
@@ -832,7 +846,7 @@ AutoAst Parser::parse_field()
 						fd->setter_param_type = parse_type();
 					expect(Lexeme::RParen, "')' to close the setter parameter");
 				});
-				fd->setter = parse_block(/*scope*/ true);
+				fd->setter = parse_function_body();
 			}
 			--m_method_depth;
 			close_block(Lexeme::End, "'end' to close the accessor", aline);
@@ -858,7 +872,7 @@ AutoAst Parser::parse_method()
 	});
 
 	++m_method_depth;
-	AutoAst body = parse_block(/*scope*/ true);
+	AutoAst body = parse_function_body();
 	--m_method_depth;
 	close_block(Lexeme::End, "'end' to close the method", line);
 
@@ -1788,7 +1802,7 @@ AutoAst Parser::parse_anonymous_function()
 		if (accept(Lexeme::As))
 			return_type = parse_type();
 	}, &outer);
-	AutoAst body = parse_block(/*scope*/ true);
+	AutoAst body = parse_function_body();
 	PHON_ASSERT(!m_has_peek);
 	m_scanner.leave_block(outer); // before the token that follows 'end' is read
 	close_block(Lexeme::End, "'end' to close the function", line);

@@ -65,3 +65,34 @@ Filling a container one element at a time, wall-clock for the whole script (befo
 | `List`, module binding              |            545 ms |             4 ms |             33 ms |
 | `NumArray`, module binding          |           1135 ms |             4 ms |             30 ms |
 | `Table`, plain local (control)      |              8 ms |             7 ms |            138 ms |
+
+## Audit of December 2026 (2026-12-28)
+
+Same machine, GCC 15.2, `-O3 -DNDEBUG`, 9 runs. The machine was in use by another program during these runs (about 2 of its 16
+threads): the times are 15 to 20 % above those of a quiet machine, and the engine before the audit (`b86e476f`) was measured in the
+same conditions for comparison.
+
+| benchmark | before, median (ms) | after, median (ms) |
+|-----------|--------------------:|-------------------:|
+| fib       |     372             |     370            |
+| loops     |     354             |     346            |
+| strings   |     228             |     235            |
+| maps      |     286             |     328            |
+| dispatch  |     788             |     834            |
+| arrays    |     519             |     533            |
+
+The six benchmarks execute as many instructions as before, or a little fewer (callgrind on reduced sizes: between -0.9 % and
+0.0 %): the differences above are noise, to which `maps` and `dispatch` are the most sensitive.
+
+Five benchmarks were added for the operations that the audit made faster (`audit-ledger-engine.md`, at the root of the repository,
+has the timings before and after for several sizes). The engine before the audit does not finish `split`, `slices` and `text_loop`
+in a reasonable time: one split of 20 000 fields took about 2 s, one view of a million values 2 ms, and one loop left at the first
+character of 700 000 the time of a complete loop.
+
+| benchmark | work                                                                 | best (ms) | median (ms) |
+|-----------|----------------------------------------------------------------------|----------:|------------:|
+| split     | 20× split of 20 000 ASCII fields and of 20 000 IPA words             |      39   |      41     |
+| slices    | 400 000 views of an Array of 1e6 and of a matrix; 60 slice assignments |    67   |      69     |
+| text_loop | 3 loops over 700 000 characters; 200 000 loops left at once          |     116   |     119     |
+| views     | sqrt, sum and sum of two columns of 1e6 rows, 10×; 50 000 window means |   129   |     138     |
+| constants | compiling and running a script of 20 000 lines that fill a table     |      20   |      22     |

@@ -103,6 +103,8 @@ private:
 	// --- statements ---
 	AutoAst parse_statement();
 	AutoAst parse_block(bool scope);
+	// The body of a function, a method or an accessor: the loops around it are not those of `break` and `continue` in it.
+	AutoAst parse_function_body();
 	AutoAst parse_modified_declaration();
 	AutoAst parse_declaration(DeclModifier modifier);
 	AutoAst parse_function(DeclModifier modifier);

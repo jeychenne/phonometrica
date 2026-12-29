@@ -81,10 +81,9 @@ static inline void guest_owns(const Cell *) noexcept {}
 static inline void guest_forgets(const Cell *) noexcept {}
 #endif
 
-Cell *cell_alloc(uint32_t class_id, intptr_t total_size)
+static Cell *cell_init(void *memory, uint32_t class_id)
 {
-	PHON_ASSERT(total_size >= static_cast<intptr_t>(sizeof(Cell)));
-	Cell *c = static_cast<Cell *>(sys_alloc(total_size));
+	Cell *c = static_cast<Cell *>(memory);
 	c->set_header(class_id, Cell::SC_FOREIGN);
 	// Refcount 1, no flags. The persistent GC color is fixed at birth from the
 	// class: acyclic classes are GREEN forever (so `release` never buffers them as
@@ -93,6 +92,19 @@ Cell *cell_alloc(uint32_t class_id, intptr_t total_size)
 	c->rc_bits = 1u | (color << Cell::COLOR_SHIFT);
 	guest_owns(c);
 	return c;
+}
+
+Cell *cell_alloc(uint32_t class_id, intptr_t total_size)
+{
+	PHON_ASSERT(total_size >= static_cast<intptr_t>(sizeof(Cell)));
+	return cell_init(sys_alloc(total_size), class_id);
+}
+
+Cell *cell_try_alloc(uint32_t class_id, intptr_t total_size) noexcept
+{
+	PHON_ASSERT(total_size >= static_cast<intptr_t>(sizeof(Cell)));
+	void *memory = sys_try_alloc(total_size);
+	return memory ? cell_init(memory, class_id) : nullptr;
 }
 
 Cell *cell_realloc(Cell *cell, intptr_t new_total_size)

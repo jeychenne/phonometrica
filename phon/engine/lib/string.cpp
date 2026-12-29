@@ -52,12 +52,32 @@ void register_string_lib()
 	register_function("right", [](const String &s, int64_t n) { return s.right(n); });
 	register_function("char", [](const String &s, int64_t i) { return String(s.at(i)); });
 	register_function("slice", [](const String &s, int64_t from) { return String(s.mid(from)); });
+	// slice(s, from, to): the characters from the position `from` to the position `to`, both included. Each position
+	// counts from the end if it is negative, as in s[from:to]; the part of the range that is outside the text is left
+	// out, and a range that ends before it starts is empty. (The number of characters was calculated before the
+	// positions were resolved, and a negative number of them meant "to the end": slice("abcd", 2, -2) gave "bcd", and
+	// slice("abcd", 3, 1) gave "cd".)
 	register_function("slice", [](const String &s, int64_t from, int64_t to) {
-		return String(s.mid(from, to - from + 1));
+		const intptr_t n = s.length();
+		int64_t first = from_end(from, n), last = from_end(to, n);
+		if (first < 1)
+			first = 1;
+		if (last > n)
+			last = n;
+		if (last < first)
+			return String();
+		return String(s.mid(static_cast<intptr_t>(first), static_cast<intptr_t>(last - first + 1)));
 	});
 
 	// split(s, sep) -> List of the pieces between occurrences of `sep`. A leading,
 	// trailing, or doubled separator yields an empty field, so split/join round-trip.
+	// The separator is looked for in the bytes of the text, from the end of the last occurrence, and each piece is the
+	// exact text between two occurrences: as String::split does for the application, as split(s, regex) does, and as
+	// count() and replace() find their text. A separator can therefore be a part of a character (the letter of a
+	// letter with a combining mark, the line feed of "\r\n"); the rest of the character stays in the pieces. The
+	// occurrences were looked for with find(), which gives the position of the *character*, and the whole character
+	// was then left out: split("ãb", "a") lost the tilde, and split("a\r\nb", "\n") the carriage return. Each
+	// find() also counted the characters from the start of the text.
 	register_function("split", [](const String &s, const String &sep) {
 		List out;
 		if (sep.empty())
@@ -65,23 +85,20 @@ void register_string_lib()
 			out.append(Variant::make(s));
 			return out;
 		}
-		intptr_t n = s.length();
-		intptr_t sep_len = sep.length();
-		intptr_t start = 1; // 1-based grapheme cursor
-		while (start <= n)
+		const Substring text = s.view(), needle = sep.view();
+		size_t start = 0;
+		for (;;)
 		{
-			intptr_t pos = s.find(sep, start);
-			if (pos == 0)
+			const size_t hit = text.find(needle, start);
+			if (hit == Substring::npos)
 			{
-				out.append(Variant::make(String(s.mid(start))));
+				// The rest of the text: empty if the text is empty or ends with the separator.
+				out.append(Variant::make(String(text.substr(start))));
 				return out;
 			}
-			out.append(Variant::make(String(s.mid(start, pos - start))));
-			start = pos + sep_len;
+			out.append(Variant::make(String(text.substr(start, hit - start))));
+			start = hit + needle.size();
 		}
-		// The string is empty or ends with the separator: one final empty field.
-		out.append(Variant::make(String()));
-		return out;
 	});
 
 	// --- conversions ---

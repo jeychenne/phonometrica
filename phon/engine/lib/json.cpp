@@ -20,13 +20,22 @@
 #include <phon/engine/vm/interpreter.hpp>
 #include <phon/engine/vm/isolate.hpp>
 
+#include <phon/third_party/fast_float/fast_float.h>
+
+#include <charconv>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <string>
+#include <unordered_set>
 
 namespace phonometrica {
 
 namespace {
+
+// Arrays and objects inside one another, beyond which a text is refused and a value is not written: the parser and the
+// writer call themselves once per level, and a text of 200 000 brackets overflowed the stack of the process.
+constexpr int MAX_DEPTH = 1000;
 
 bool is_string_v(Value v) { return v.is_cell() && class_of(v) == CID_STRING; }
 bool is_list_v(Value v) { return v.is_cell() && class_of(v) == CID_LIST; }
@@ -72,6 +81,26 @@ void write_quoted(String &out, const String &str)
 	out.append('"');
 }
 
+// Append a finite Float so that reading the text gives the same Float back: with 15 significant digits if they are
+// enough, as String::convert() writes it (and as to_json always wrote it), else with 16 or 17. Fifteen digits are not
+// always enough: 1.0000000000000002 was written "1", and the largest Float as a number that reads back as infinity.
+// to_chars and fast_float do not depend on the locale of the process, so the decimal separator is always a dot.
+void write_float(String &out, double d)
+{
+	char buf[40];
+	for (int precision = 15; precision <= 17; ++precision)
+	{
+		auto res = std::to_chars(buf, buf + sizeof buf, d, std::chars_format::general, precision);
+		double back = 0;
+		auto read = fast_float::from_chars(buf, res.ptr, back);
+		if ((read.ec == std::errc() && back == d) || precision == 17)
+		{
+			out.append(Substring(buf, static_cast<size_t>(res.ptr - buf)));
+			return;
+		}
+	}
+}
+
 void write_indent(String &out, int indent, int depth)
 {
 	out.append('\n');
@@ -110,6 +139,14 @@ void serialize_table(Isolate &iso, String &out, const Table &t, int indent, int 
 		out.append(Substring("{}"));
 		return;
 	}
+	// JSON keys are always strings; a non-string key is emitted by its text form. Two keys of the table can then have
+	// the same name (1 and "1", true and "true"): the object would have this name twice, and reading it back would
+	// keep one of the two values, whichever comes last. This is refused. Texts are different keys of the table by
+	// themselves, so the names are only compared if a key is not a text.
+	bool only_texts = true;
+	for (intptr_t i = 1; i <= keys.size(); ++i)
+		only_texts = only_texts && is_string_v(keys.get(i).value());
+	std::unordered_set<std::string> names;
 	out.append('{');
 	for (intptr_t i = 1; i <= keys.size(); ++i)
 	{
@@ -118,11 +155,10 @@ void serialize_table(Isolate &iso, String &out, const Table &t, int indent, int 
 		if (indent > 0)
 			write_indent(out, indent, depth + 1);
 		Variant key = keys.get(i);
-		// JSON keys are always strings; a non-string key is emitted by its text form.
-		if (is_string_v(key.value()))
-			write_quoted(out, String::from_value(key.value()));
-		else
-			write_quoted(out, stringify(key.value()));
+		const String name = is_string_v(key.value()) ? String::from_value(key.value()) : stringify(key.value());
+		if (!only_texts && !names.insert(std::string(name.data(), static_cast<size_t>(name.size()))).second)
+			iso.raise(String("[JSON error] Two keys of a Table have the same name in JSON: \"") + name.view() + "\"", 0);
+		write_quoted(out, name);
 		out.append(indent > 0 ? Substring(": ") : Substring(":"));
 		serialize(iso, out, t.get(key).value(), indent, depth + 1);
 	}
@@ -133,6 +169,11 @@ void serialize_table(Isolate &iso, String &out, const Table &t, int indent, int 
 
 void serialize(Isolate &iso, String &out, Value v, int indent, int depth)
 {
+	// The same limit as the parser: a value that is written can be read back.
+	if (depth >= MAX_DEPTH && (is_list_v(v) || is_table_v(v)))
+		iso.raise(String("[JSON error] Cannot serialize values that are nested more than ") + String::convert(intptr_t(MAX_DEPTH)).view() +
+		              " levels deep",
+		          0);
 	if (v.is_null())
 	{
 		out.append(Substring("null"));
@@ -150,7 +191,7 @@ void serialize(Isolate &iso, String &out, Value v, int indent, int depth)
 		double d = v.as_double();
 		if (!std::isfinite(d))
 			iso.raise(String("[JSON error] Cannot serialize a non-finite number to JSON"), 0);
-		out.append(String::convert(d).view());
+		write_float(out, d);
 	}
 	else if (is_string_v(v))
 	{
@@ -185,8 +226,21 @@ struct Parser
 	const String &src;
 	const char *p;
 	const char *end;
+	int depth = 0; // arrays and objects that are open
 
 	Parser(Isolate &i, const String &s) : iso(i), src(s), p(s.data()), end(s.data() + s.size()) {}
+
+	// One more array or object is open, until the end of the scope.
+	struct Level
+	{
+		explicit Level(Parser &parser) : parser(parser)
+		{
+			if (++parser.depth > MAX_DEPTH)
+				parser.fail("Too many arrays and objects inside one another");
+		}
+		~Level() { --parser.depth; }
+		Parser &parser;
+	};
 
 	[[noreturn]] void fail(const char *what)
 	{
@@ -249,20 +303,36 @@ struct Parser
 		return value;
 	}
 
+	// number = [ "-" ] int [ "." 1*digit ] [ ("e" / "E") [ "+" / "-" ] 1*digit ], where int is "0" or a digit from 1 to 9
+	// followed by digits (RFC 8259, section 6). The digits were taken without counting them and the rest was left to
+	// strtod, which accepts more than JSON does: "01", "1." and "-.5" were read as numbers. An error is reported at the
+	// first character that the grammar does not allow.
 	Variant parse_number()
 	{
 		const char *start = p;
 		bool is_float = false;
+		auto digit = [&] { return p != end && *p >= '0' && *p <= '9'; };
+		auto digits = [&] {
+			if (!digit())
+				fail("Invalid number");
+			while (digit())
+				++p;
+		};
 		if (peek() == '-')
 			++p;
-		while (p != end && *p >= '0' && *p <= '9')
+		if (peek() == '0')
+		{
 			++p;
+			if (digit())
+				fail("Invalid number"); // a number does not start with a zero, unless it is 0 or 0.5
+		}
+		else
+			digits();
 		if (peek() == '.')
 		{
 			is_float = true;
 			++p;
-			while (p != end && *p >= '0' && *p <= '9')
-				++p;
+			digits();
 		}
 		if (peek() == 'e' || peek() == 'E')
 		{
@@ -270,24 +340,31 @@ struct Parser
 			++p;
 			if (peek() == '+' || peek() == '-')
 				++p;
-			while (p != end && *p >= '0' && *p <= '9')
-				++p;
+			digits();
 		}
-		std::string text(start, p);
 		if (!is_float)
 		{
-			errno = 0;
-			char *tail = nullptr;
-			long long n = std::strtoll(text.c_str(), &tail, 10);
-			// The engine's Integer is a signed 48-bit NaN-boxed payload; anything wider
-			// (or a strtoll overflow) falls through to a Float below.
-			if (errno == 0 && tail == text.c_str() + text.size() && Value::is_int_range(n))
+			// The engine's Integer is a signed 48-bit NaN-boxed payload; anything wider falls through to a Float below.
+			long long n = 0;
+			auto res = std::from_chars(start, p, n);
+			if (res.ec == std::errc() && res.ptr == p && Value::is_int_range(n))
 				return Variant::from_int(static_cast<int64_t>(n));
 		}
-		char *tail = nullptr;
-		double d = std::strtod(text.c_str(), &tail);
-		if (tail != text.c_str() + text.size())
+		// The text is a number of JSON, which fast_float reads whatever the locale of the process. A number too small
+		// for a Float is 0, as for any number that a Float cannot hold exactly. One too large would be infinite, which
+		// to_json() cannot write back: it is refused, as a value out of range and not as an error of syntax.
+		double d = 0;
+		auto res = fast_float::from_chars(start, p, d);
+		if (res.ec == std::errc::result_out_of_range && std::isinf(d))
+		{
+			p = start;
+			fail("Number too large for a Float");
+		}
+		if (res.ptr != p || (res.ec != std::errc() && res.ec != std::errc::result_out_of_range))
+		{
+			p = start;
 			fail("Invalid number");
+		}
 		return Variant::from_double(d);
 	}
 
@@ -364,6 +441,13 @@ struct Parser
 						fail("Invalid escape sequence");
 				}
 			}
+			else if (static_cast<unsigned char>(c) < 0x20)
+			{
+				// A line end, a tabulation or another control character must be written with an escape (RFC 8259,
+				// section 7). They were copied: a string that is not closed at the end of its line ran on.
+				--p;
+				fail("Control character in a string (write it as \\n, \\t or \\u00XX)");
+			}
 			else
 			{
 				// Copy the byte through verbatim (multi-byte UTF-8 passes unchanged).
@@ -375,6 +459,7 @@ struct Parser
 
 	Variant parse_array()
 	{
+		Level level(*this);
 		++p; // '['
 		List list;
 		skip_ws();
@@ -405,6 +490,7 @@ struct Parser
 
 	Variant parse_object()
 	{
+		Level level(*this);
 		++p; // '{'
 		Table table;
 		skip_ws();

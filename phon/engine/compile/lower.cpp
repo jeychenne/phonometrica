@@ -16,6 +16,7 @@
 #include <phon/engine/compile/lower.hpp>
 
 #include <phon/engine/compile/diagnostic.hpp>
+#include <phon/engine/core/flat_hash_map.hpp>
 #include <phon/engine/core/flat_hash_set.hpp>
 #include <phon/engine/core/vector.hpp>
 #include <phon/engine/object/generic.hpp>
@@ -138,9 +139,17 @@ struct FuncState
 	Vector<Local> locals;
 	Vector<BlockInfo> blocks;
 	Vector<PendingWb> ref_writebacks; // enclosing by-ref loops, for `return`
+	// Where each constant of the function is in its pool, once the pool is large: see Lowerer::add_constant. It lives as
+	// long as the function is lowered, and the prototype keeps the pool alone.
+	FlatHashMap<uint64_t, int> constant_index;
+	intptr_t constants_indexed = 0; // the first constants of the pool, which are in the index
+	// The variables that are out of scope while a finally block is lowered at an early exit (emit_finally_copy), but
+	// which still live in their registers: `break` and `continue` close those that a function has captured.
+	Vector<const Vector<Local> *> hidden;
 	int free_reg = 0;
 	int max_reg = 0;
 	int finally_base = 0; // m_finally_stack size at function entry (return unwinds to here)
+	int loop_base = 0;    // m_loops size at function entry: the loops below it belong to the enclosing functions
 	bool is_module;
 	// Body of a class's `init` or `set_item`: the call's result is always `this` (the
 	// constructor's new instance; the instance `x[i] = v` writes back), so `return`
@@ -159,6 +168,9 @@ struct LoopCtx
 	Vector<intptr_t> breaks;
 	Vector<intptr_t> continues;
 	int finally_base = 0;
+	// The first register of the body: the variables of the body live from here, above those of the loop itself (its
+	// counter or item, shared by the passes). `break` and `continue` close the captured variables from this register.
+	int body_reg = 0;
 };
 
 // The number of edits (a letter added, removed, replaced, or two neighbours exchanged) that separate two names, without
@@ -323,28 +335,96 @@ private:
 	intptr_t emit(Instruction ins, uint32_t line) { return P().emit_ins(ins, line); }
 	static uint32_t ln(Ast *n) { return static_cast<uint32_t>(n ? n->line : 0); }
 
+	// --- limits of the encoding ---
+	// An instruction has 8 bits for a register or a count, 16 for an index or a jump, 24 for an extra operand, and the
+	// encoders keep the low bits of whatever they are given. Every operand that can outgrow its field is checked here,
+	// before it is encoded: a script that is too large for the encoding is refused, at the line of the instruction.
+
+	[[noreturn]] void limit_error(uint32_t line, const std::string &msg)
+	{
+		throw SyntaxError(msg, static_cast<intptr_t>(line), 0, 1, m_env ? m_env->path : std::string());
+	}
+
+	[[noreturn]] void jump_error(uint32_t line)
+	{
+		limit_error(line, "[Compile error] this block is too long: a condition, a loop or a 'try' cannot jump over more than " +
+		                      std::to_string(kMaxSBx) + " instructions (move a part of it into a function)");
+	}
+
 	intptr_t emit_ABC(Opcode op, int a, int b, int c, uint32_t line)
 	{
+		// The allocator keeps the registers below kMaxRegisters, and each count is a number of registers or is checked
+		// where it is made: a value that does not fit is an error of the lowerer, not of the script.
+		// (When a chunk is only checked, the code that follows an error is not usable and may have any operand.)
+		if (PHON_UNLIKELY(((a | b | c) & ~0xFF) != 0) && !m_errors)
+			limit_error(line, std::string("[Internal error] an operand of ") + opcode_name(op) + " does not fit in 8 bits");
 		return emit(encode_ABC(op, a, b, c), line);
 	}
 	intptr_t emit_ABx(Opcode op, int a, uint32_t bx, uint32_t line)
 	{
+		if (PHON_UNLIKELY(bx > kMaxBx))
+		{
+			const std::string limit = std::to_string(kMaxBx + 1);
+			switch (op)
+			{
+			case Opcode::LOADK:
+				limit_error(line, "[Compile error] too many constants (numbers, texts and names) in one function or at the "
+				                  "top level of a script: the limit is " + limit + " (move a part of the code into a function)");
+			case Opcode::GETMODULE:
+			case Opcode::SETMODULE:
+			case Opcode::PROMOTEMODULE:
+				// A chunk that is only checked gets slots that only have to differ from one another, and none (-1)
+				// for a name that is not declared: its code never runs.
+				if (m_errors)
+					break;
+				limit_error(line, "[Compile error] too many variables, functions and classes are defined in this session: "
+				                  "the limit is " + limit);
+			default:
+				limit_error(line, "[Compile error] too many functions or classes are defined in one function or at the top "
+				                  "level of a script: the limit is " + limit);
+			}
+		}
 		return emit(encode_ABx(op, a, bx), line);
 	}
 	intptr_t emit_AsBx(Opcode op, int a, int sbx, uint32_t line)
 	{
+		if (PHON_UNLIKELY(sbx < kMinSBx || sbx > kMaxSBx))
+			jump_error(line);
 		return emit(encode_AsBx(op, a, sbx), line);
+	}
+	// The operand of the instruction before, when it needs more bits.
+	intptr_t emit_extra(uint32_t ax, uint32_t line)
+	{
+		if (PHON_UNLIKELY(ax > kMaxAx))
+			limit_error(line, "[Compile error] too many calls in one function or at the top level of a script: the limit is " +
+			                      std::to_string(kMaxAx + 1));
+		return emit(encode_Ax(Opcode::EXTRA_ARG, ax), line);
 	}
 
 	// Emit a jump with a placeholder offset; returns its ip for later patching.
 	intptr_t emit_jump(Opcode op, int a, uint32_t line) { return emit_AsBx(op, a, 0, line); }
 
-	// Patch a previously emitted jump to target the current end of code.
-	void patch_jump(intptr_t ip)
+	// Make the jump at `ip` go to the instruction at `target` (its opcode and register are kept). The only place where
+	// the distance of a jump that is already emitted is written.
+	void set_jump(intptr_t ip, intptr_t target)
 	{
-		Instruction ins = P().code[ip];
-		int off = static_cast<int>(P().code.size() - (ip + 1));
-		P().code[ip] = encode_AsBx(op_of(ins), op_a(ins), off);
+		const Instruction ins = P().code[ip];
+		const intptr_t off = target - (ip + 1);
+		if (PHON_UNLIKELY(off < kMinSBx || off > kMaxSBx))
+			jump_error(P().line_at(ip));
+		P().code[ip] = encode_AsBx(op_of(ins), op_a(ins), static_cast<int>(off));
+	}
+
+	// Patch a previously emitted jump to target the current end of code.
+	void patch_jump(intptr_t ip) { set_jump(ip, P().code.size()); }
+
+	// A jump back to `target` from the end of the code.
+	intptr_t emit_jump_back(Opcode op, int a, intptr_t target, uint32_t line)
+	{
+		const intptr_t off = target - (P().code.size() + 1);
+		if (PHON_UNLIKELY(off < kMinSBx))
+			jump_error(line);
+		return emit_AsBx(op, a, static_cast<int>(off), line);
 	}
 
 	// --- registers ---
@@ -385,6 +465,22 @@ private:
 		fs->end_locals(b.locals_count);
 		fs->free_reg = b.free_reg;
 	}
+
+	// Whether a function has captured a variable that lives in register `reg` or above.
+	bool captures_from(int reg) const
+	{
+		for (intptr_t i = 0; i < fs->locals.size(); ++i)
+			if (fs->locals[i].captured && fs->locals[i].reg >= reg)
+				return true;
+		for (intptr_t k = 0; k < fs->hidden.size(); ++k)
+			for (intptr_t i = 0; i < fs->hidden[k]->size(); ++i)
+				if ((*fs->hidden[k])[i].captured && (*fs->hidden[k])[i].reg >= reg)
+					return true;
+		return false;
+	}
+
+	// The body of the innermost loop starts: its variables get the registers from the first free one.
+	void begin_loop_body() { m_loops.back().body_reg = fs->free_reg; }
 
 	// Every write to a name (assignment, compound assignment, `ref` argument) goes
 	// through here: a `const` binding, local, captured or module-level, is never rebound.
@@ -508,17 +604,22 @@ private:
 		return -1;
 	}
 
-	static int add_upvalue(FuncState &f, bool in_stack, int index, Symbol name)
+	int add_upvalue(FuncState &f, bool in_stack, int index, Symbol name)
 	{
 		for (intptr_t i = 0; i < f.proto.upvals.size(); ++i)
 			if (f.proto.upvals[i].in_stack == in_stack && f.proto.upvals[i].index == index)
 				return static_cast<int>(i);
+		// The index of an upvalue has 8 bits, in UpvalDesc and in GETUPVAL: the 257th one was read as the first. A
+		// function can reach that many through several levels of functions, each with its own registers.
+		if (f.proto.upvals.size() >= kMaxUpvalues)
+			limit_error(m_stmt_line, "[Compile error] a function uses too many variables of the functions around it: the "
+			                         "limit is " + std::to_string(kMaxUpvalues));
 		f.proto.upvals.push_back(UpvalDesc{in_stack, static_cast<uint8_t>(index), name});
 		return static_cast<int>(f.proto.upvals.size() - 1);
 	}
 
 	// `is_const` is set when the captured local was declared `const`.
-	static int resolve_upvalue(FuncState &f, Symbol name, bool &is_const)
+	int resolve_upvalue(FuncState &f, Symbol name, bool &is_const)
 	{
 		if (!f.prev)
 			return -1;
@@ -614,11 +715,32 @@ private:
 	}
 
 	// --- constants ---
-	int k_int(int64_t v) { return P().add_constant(Variant(Value::make_int(v))); }
-	int k_double(double v) { return P().add_constant(Variant(Value::make(v))); }
-	int k_symbol(Symbol s) { return P().add_constant(Variant(Value::make_symbol(s))); }
-	int k_string(const String &s) { return P().add_constant(Variant(s.to_value())); }
-	int k_class(Class *c) { return P().add_constant(Variant(class_object(c))); }
+	// The index of a constant in the pool of the function, added at the end of the pool if no constant has the same
+	// bits. Proto::add_constant looks for them in the whole pool, which takes a time that grows with the square of
+	// the number of constants (0.4 s for 60 000 numbers). Beyond a few constants, a table from the bits of each
+	// constant to its first index answers at once. The result is the same: same bits, same index, same order.
+	int add_constant(Variant v)
+	{
+		Proto &p = P();
+		if (p.constants.size() < kIndexedConstants)
+			return p.add_constant(std::move(v)); // most functions: a short pool, which a scan reads faster
+		auto &index = fs->constant_index;
+		for (intptr_t &i = fs->constants_indexed; i < p.constants.size(); ++i)
+			if (index.find(p.constants[i].value().bits()) == index.end()) // the first one keeps the index
+				index.insert(p.constants[i].value().bits(), static_cast<int>(i));
+		const uint64_t bits = v.value().bits();
+		if (auto it = index.find(bits); it != index.end())
+			return it->second;
+		p.constants.push_back(std::move(v));
+		return static_cast<int>(p.constants.size() - 1); // indexed by the next call
+	}
+	static constexpr intptr_t kIndexedConstants = 32;
+
+	int k_int(int64_t v) { return add_constant(Variant(Value::make_int(v))); }
+	int k_double(double v) { return add_constant(Variant(Value::make(v))); }
+	int k_symbol(Symbol s) { return add_constant(Variant(Value::make_symbol(s))); }
+	int k_string(const String &s) { return add_constant(Variant(s.to_value())); }
+	int k_class(Class *c) { return add_constant(Variant(class_object(c))); }
 
 	// --- expression compilation ---
 	void expr_to(Ast *node, int dest);
@@ -691,6 +813,7 @@ private:
 	void compile_if(IfStatement *s);
 	void compile_while(WhileStatement *s);
 	int declare_condition_local(Declaration *d);
+	void publish_condition_local(Declaration *d, int reg);
 	void compile_repeat(RepeatStatement *s);
 	void compile_for_numeric(ForNumeric *s);
 	void compile_for_each(ForEach *s);
@@ -767,6 +890,43 @@ private:
 	// True when evaluating `node` cannot run any code, so nothing can change between
 	// two reads of a container that straddle it.
 	static bool is_inert(Ast *node) noexcept;
+	// Whether evaluating `node` can run code of the script, which may assign a variable of this function: through a
+	// function that has captured it, or through a `ref` parameter that it is given to. Numbers, names, operators and
+	// literals of lists cannot; a call can, and so can everything that may call a method or an accessor (an index, a
+	// field, a text built from values).
+	static bool can_run_code(Ast *node) noexcept;
+	// expr_any(node) for an operand that is used after `later` has been evaluated. A local variable lends its own
+	// register (expr_any), so the instruction would read the value that the variable has *then*: if `later` can run
+	// code, the operand gets a register of its own, and keeps the value it had when it was evaluated. A variable of the
+	// script or a captured one is always read into a register at that point, so `x + change()` gave another result
+	// for a local `x` than for these.
+	// `copied` tells that the register is such a copy, which drop_copy() empties once the instruction has used it: a
+	// register keeps its value until it is reused, and a list with a second owner is copied by its next store.
+	int expr_before(Ast *node, Ast *later, bool &copied)
+	{
+		copied = false;
+		const int before = fs->free_reg;
+		const int r = expr_any(node);
+		if (r >= before || !can_run_code(later))
+			return r; // a register of its own already, or nothing can change the variable
+		const int t = reg_alloc(node);
+		emit_ABC(Opcode::MOVE, t, r, 0, ln(node));
+		copied = true;
+		return t;
+	}
+	void drop_copy(int reg, bool copied, uint32_t line)
+	{
+		if (copied)
+			emit_ABC(Opcode::LOADNULL, reg, 0, 0, line);
+	}
+	// Whether `reg` is the register of a variable that is in scope.
+	bool is_local_register(int reg) const
+	{
+		for (intptr_t i = 0; i < fs->locals.size(); ++i)
+			if (fs->locals[i].reg == reg && fs->locals[i].name != NO_SYMBOL)
+				return true;
+		return false;
+	}
 
 	static Opcode arith_opcode(Lexeme op, bool &swap_operands, bool &is_compare);
 
@@ -778,11 +938,46 @@ private:
 	{
 		Ast *finally_body;
 		bool handler_active;
+		// The scope of the `try` statement, to which its finally block belongs wherever a copy of it is emitted: the
+		// numbers of locals, of loops and of write-backs of by-ref loops when the `try` starts.
+		intptr_t locals = 0;
+		intptr_t loops = 0;
+		intptr_t writebacks = 0;
 	};
 	Vector<FinallyCtx> m_finally_stack;
 	void emit_finally_unwind(int down_to);
+	// The copy of the finally block of m_finally_stack[index] that an early exit runs.
+	void emit_finally_copy(intptr_t index);
+
+	// Takes the items of a stack of the lowerer from `from` out of it, and puts them back at the end of the scope,
+	// whatever happened to the stack meanwhile (an error included).
+	template<class T>
+	struct Cut
+	{
+		Cut(Vector<T> &stack, intptr_t from) : stack(stack), from(from)
+		{
+			for (intptr_t i = from; i < stack.size(); ++i)
+				tail.push_back(std::move(stack[i]));
+			while (stack.size() > from)
+				stack.pop_back();
+		}
+		~Cut()
+		{
+			while (stack.size() > from)
+				stack.pop_back();
+			for (intptr_t i = 0; i < tail.size(); ++i)
+				stack.push_back(std::move(tail[i]));
+		}
+		Cut(const Cut &) = delete;
+		Cut &operator=(const Cut &) = delete;
+
+		Vector<T> &stack;
+		intptr_t from;
+		Vector<T> tail;
+	};
 
 	FuncState *fs = nullptr;
+	uint32_t m_stmt_line = 0; // the line of the statement being lowered, for an error that has no node
 	Vector<LoopCtx> m_loops;
 	ModuleNamespace &m_ns; // persistent module namespace (owned by the caller)
 	CompileEnv *m_env;     // import loader + slot allocator (null: imports forbidden)
@@ -1029,7 +1224,7 @@ void Lowerer::expr_to(Ast *node, int dest)
 			// overloads added after the value was taken are still seen.
 			Cell *fc = generic_function_value(v->name);
 			emit_ABx(Opcode::LOADK, dest,
-			         static_cast<uint32_t>(P().add_constant(Variant(Value::make_cell(fc)))),
+			         static_cast<uint32_t>(add_constant(Variant(Value::make_cell(fc)))),
 			         ln(node));
 			break;
 		}
@@ -1041,7 +1236,7 @@ void Lowerer::expr_to(Ast *node, int dest)
 			if (find_constant(v->name, cv))
 			{
 				emit_ABx(Opcode::LOADK, dest,
-				         static_cast<uint32_t>(P().add_constant(Variant(cv))), ln(node));
+				         static_cast<uint32_t>(add_constant(Variant(cv))), ln(node));
 				break;
 			}
 			soft_error(node, "[Name error] undeclared name '" + std::string(symbol_name(v->name)) + "'",
@@ -1112,12 +1307,14 @@ void Lowerer::expr_to(Ast *node, int dest)
 		if (e->indices.size() == 1 && has_slice)
 		{
 			int save = fs->free_reg;
-			int b = expr_any(e->object.get());
+			bool copied;
+			int b = expr_before(e->object.get(), e->indices[0].get(), copied);
 			int c = reg_alloc(node); // slice base: start, stop, step (3 consecutive regs)
 			reg_alloc(node);
 			reg_alloc(node);
 			emit_slice_parts(e->indices[0]->as<SliceExpression>(), c);
 			emit_ABC(Opcode::GETSLICE, dest, b, c, ln(node));
+			drop_copy(b, copied, ln(node));
 			reg_free_to(save);
 			break;
 		}
@@ -1131,7 +1328,7 @@ void Lowerer::expr_to(Ast *node, int dest)
 			int rank = static_cast<int>(e->indices.size());
 			uint32_t scalar_mask = emit_axis_parts(e, node);
 			emit_ABC(Opcode::GETVIEW, dest, objbase, rank, ln(node));
-			emit(encode_Ax(Opcode::EXTRA_ARG, scalar_mask), ln(node));
+			emit_extra(scalar_mask, ln(node));
 			reg_free_to(save);
 			break;
 		}
@@ -1152,9 +1349,11 @@ void Lowerer::expr_to(Ast *node, int dest)
 			break;
 		}
 		int save = fs->free_reg;
-		int b = expr_any(e->object.get());
+		bool copied;
+		int b = expr_before(e->object.get(), e->indices[0].get(), copied);
 		int c = expr_any(e->indices[0].get());
 		emit_ABC(Opcode::GETINDEX, dest, b, c, ln(node));
+		drop_copy(b, copied, ln(node));
 		reg_free_to(save);
 		break;
 	}
@@ -1313,11 +1512,14 @@ void Lowerer::compile_binary(BinaryExpression *b, int dest)
 	bool swap = false, is_compare = false;
 	Opcode op = arith_opcode(b->op, swap, is_compare);
 	int save = fs->free_reg;
-	int l = expr_any(b->lhs.get());
+	bool copied;
+	const int left = expr_before(b->lhs.get(), b->rhs.get(), copied);
+	int l = left;
 	int r = expr_any(b->rhs.get());
 	if (swap)
 		std::swap(l, r);
 	emit_ABC(op, dest, l, r, ln(b));
+	drop_copy(left, copied, ln(b));
 	reg_free_to(save);
 }
 
@@ -1325,11 +1527,42 @@ void Lowerer::compile_logical(BinaryExpression *b, int dest)
 {
 	// `a and b`: if a is falsy, result is a; else result is b.
 	// `a or b` : if a is truthy, result is a; else result is b.
-	expr_to(b->lhs.get(), dest);
+	// The first operand is stored in the register of the result before the second one is evaluated. If this register
+	// is that of a variable (`x = y and x`), the second operand must not read it by then: it read the first operand
+	// instead of the variable. The result is then built in a register of its own. A literal, or another variable,
+	// cannot read the register, and the usual `x = x or "default"` needs nothing more.
+	Ast *rhs = b->rhs.get();
+	bool apart = false;
+	// (If the first operand is the variable itself, as in `x = x or f()`, storing it changes nothing.)
+	bool same_variable = false;
+	if (auto *v = b->lhs->as<Variable>())
+	{
+		NameRef nr = resolve(v->name);
+		same_variable = nr.kind == NameKind::Local && !nr.is_ref && nr.index == dest;
+	}
+	if (is_local_register(dest) && !same_variable)
+	{
+		if (auto *v = rhs->as<Variable>())
+		{
+			NameRef nr = resolve(v->name);
+			apart = nr.kind == NameKind::Local && nr.index == dest;
+		}
+		else
+			apart = !is_inert(rhs);
+	}
+	const int save = fs->free_reg;
+	const int result = apart ? reg_alloc(b) : dest;
+	expr_to(b->lhs.get(), result);
 	Opcode test = (b->op == Lexeme::And) ? Opcode::JMPF : Opcode::JMPT;
-	intptr_t j = emit_jump(test, dest, ln(b));
-	expr_to(b->rhs.get(), dest);
+	intptr_t j = emit_jump(test, result, ln(b));
+	expr_to(rhs, result);
 	patch_jump(j);
+	if (apart)
+	{
+		emit_ABC(Opcode::MOVE, dest, result, 0, ln(b));
+		drop_copy(result, true, ln(b)); // the variable is the only owner of its value again
+		reg_free_to(save);
+	}
 }
 
 void Lowerer::compile_concat_parts(AstList &parts, int dest, uint32_t line)
@@ -1699,7 +1932,7 @@ void Lowerer::compile_call(CallExpression *c, int dest)
 	{
 		emit_ABC(Opcode::CALLG, base, nargs, nnamed, ln(c));
 		int ic = P().num_ic++;
-		emit(encode_Ax(Opcode::EXTRA_ARG, static_cast<uint32_t>(ic)), ln(c));
+		emit_extra(static_cast<uint32_t>(ic), ln(c));
 	}
 	else
 	{
@@ -1740,6 +1973,7 @@ int Lowerer::compile_function(FunctionDefinition *f, bool dispatched)
 	FuncState *saved = fs;
 	fs = &cfs;
 	cfs.finally_base = static_cast<int>(m_finally_stack.size());
+	cfs.loop_base = static_cast<int>(m_loops.size());
 	cfs.result_type = type_ref(f->return_type.get());
 
 	for (auto &p : f->params)
@@ -1793,6 +2027,7 @@ void Lowerer::compile_stmt(Ast *node)
 void Lowerer::lower_stmt(Ast *node)
 {
 	const intptr_t start = P().code.size();
+	m_stmt_line = ln(node);
 	lower_statement(node);
 	switch (node->kind)
 	{
@@ -1845,11 +2080,21 @@ void Lowerer::lower_statement(Ast *node)
 		break;
 	case NodeKind::LoopControl:
 	{
-		if (m_loops.empty())
+		// A loop of an enclosing function is not a loop of this one: the jump would be patched into the code of the
+		// other function (the parser refuses it too).
+		if (static_cast<int>(m_loops.size()) <= fs->loop_base)
 			error(node, "[Compile error] 'break'/'continue' outside a loop");
 		auto *lc = node->as<LoopControl>();
 		// Run the finally of every `try` between here and the loop before jumping.
 		emit_finally_unwind(m_loops.back().finally_base);
+		// The jump skips the CLOSE at the end of the blocks that it leaves. A variable of the body that a function has
+		// captured is closed here, after the finally blocks, which may still use it or capture it: its register would
+		// otherwise be shared with the next variable that takes it (the next pass after `continue`, or the code after
+		// the loop). A function that is created later in the body cannot have run in this pass, so the captures known
+		// at this point are all that count. The variable of the loop itself is below `body_reg` and stays open: the
+		// passes share it.
+		if (captures_from(m_loops.back().body_reg))
+			emit_ABC(Opcode::CLOSE, m_loops.back().body_reg, 0, 0, ln(node));
 		intptr_t j = emit_jump(Opcode::JMP, 0, ln(node));
 		if (lc->kind_tok == Lexeme::Break)
 			m_loops.back().breaks.push_back(j);
@@ -1921,11 +2166,21 @@ void Lowerer::compile_declaration(Declaration *d)
 	// top level (pass 1); inside a function the name would silently become a local.
 	if (d->modifier == DeclModifier::Global)
 		error(d, "[Compile error] 'global' is only allowed at the top level of a module");
-	int L = declare_local(d->name, d->is_const, d);
+	// The variable exists once its first value is calculated: in `var x = x + 1`, the second `x` is the variable that
+	// the new one hides (a parameter, a variable of an outer block or of the script), or an undeclared name. The name
+	// was declared first, so the value was read from the register of the new variable, which holds whatever was left
+	// there. A function is the exception: its body runs later, and calls the function through the variable.
+	check_not_predefined(d->name, d);
+	const int L = reg_alloc(d);
+	const bool in_scope = d->init && d->init->is<FunctionDefinition>();
+	if (in_scope)
+		push_local({d->name, L, d->is_const, false});
 	if (d->init)
 		expr_to(d->init.get(), L);
 	else
 		emit_ABC(Opcode::LOADNULL, L, 0, 0, ln(d));
+	if (!in_scope)
+		push_local({d->name, L, d->is_const, false});
 	fs->locals.back().start = static_cast<int>(P().code.size()); // until then, the register has an older value
 }
 
@@ -2014,8 +2269,6 @@ void Lowerer::assign_plain(Ast *target, Ast *value)
 		for (auto &ixx : ix->indices)
 			if (ixx->is<SliceExpression>())
 				has_slice = true;
-		if (has_slice && ix->indices.size() > PHON_MAX_RANK)
-			error(target, "[Index error] an Array cannot have so many dimensions");
 		// Everything the target evaluates comes first, left to right, then the value;
 		// the container itself is read last (see WritePath), so the store lands on
 		// whatever the value's own evaluation left there.
@@ -2032,7 +2285,7 @@ void Lowerer::assign_plain(Ast *target, Ast *value)
 			int o = read_path(path, chain);
 			emit_inplace(chain, ln(target));
 			emit_ABC(Opcode::SETVIEW, o, pbase, val, ln(target));
-			emit(encode_Ax(Opcode::EXTRA_ARG, static_cast<uint32_t>(rank) | (scalar_mask << 8)), ln(target));
+			emit_extra(static_cast<uint32_t>(rank) | (scalar_mask << 8), ln(target));
 			emit_writeback(chain, ln(target));
 			reg_free_to(save);
 			return;
@@ -2065,7 +2318,7 @@ void Lowerer::assign_plain(Ast *target, Ast *value)
 			int o = read_path(path, chain);
 			emit_inplace(chain, ln(target));
 			emit_ABC(Opcode::SETIDXN, o, ibase, val, ln(target));
-			emit(encode_Ax(Opcode::EXTRA_ARG, static_cast<uint32_t>(rank)), ln(target));
+			emit_extra(static_cast<uint32_t>(rank), ln(target));
 			emit_writeback(chain, ln(target));
 			reg_free_to(save);
 			return;
@@ -2248,6 +2501,80 @@ bool Lowerer::is_inert(Ast *node) noexcept
 	}
 }
 
+bool Lowerer::can_run_code(Ast *node) noexcept
+{
+	if (!node)
+		return false;
+	switch (node->kind)
+	{
+	case NodeKind::NullLiteral:
+	case NodeKind::BoolLiteral:
+	case NodeKind::IntegerLiteral:
+	case NodeKind::FloatLiteral:
+	case NodeKind::StringLiteral:
+	case NodeKind::Variable:
+	case NodeKind::ThisExpression:
+	case NodeKind::FunctionDefinition: // makes a function, does not call it
+		return false;
+	case NodeKind::UnaryExpression:
+		return can_run_code(node->as<UnaryExpression>()->operand.get());
+	case NodeKind::BinaryExpression:
+	{
+		// The operators are those of the engine for numbers, lists and arrays: no method stands behind them.
+		auto *b = node->as<BinaryExpression>();
+		return can_run_code(b->lhs.get()) || can_run_code(b->rhs.get());
+	}
+	case NodeKind::IsExpression:
+		return can_run_code(node->as<IsExpression>()->expr.get());
+	case NodeKind::ConditionalExpression:
+	{
+		auto *c = node->as<ConditionalExpression>();
+		for (auto &e : c->conds)
+			if (can_run_code(e.get()))
+				return true;
+		for (auto &e : c->values)
+			if (can_run_code(e.get()))
+				return true;
+		return can_run_code(c->else_value.get());
+	}
+	case NodeKind::SliceExpression:
+	{
+		auto *sl = node->as<SliceExpression>();
+		return can_run_code(sl->start.get()) || can_run_code(sl->stop.get()) || can_run_code(sl->step.get());
+	}
+	case NodeKind::ListLiteral:
+		for (auto &e : node->as<ListLiteral>()->items)
+			if (can_run_code(e.get()))
+				return true;
+		return false;
+	case NodeKind::SetLiteral:
+		for (auto &e : node->as<SetLiteral>()->items)
+			if (can_run_code(e.get()))
+				return true;
+		return false;
+	case NodeKind::ArrayLiteral:
+		for (auto &e : node->as<ArrayLiteral>()->elems)
+			if (can_run_code(e.get()))
+				return true;
+		return false;
+	case NodeKind::TableLiteral:
+	{
+		auto *t = node->as<TableLiteral>();
+		for (auto &e : t->keys)
+			if (can_run_code(e.get()))
+				return true;
+		for (auto &e : t->values)
+			if (can_run_code(e.get()))
+				return true;
+		return false;
+	}
+	default:
+		// A call, a construction, `cast`, `spawn`; an index or a field (get_item, an accessor); a text built from
+		// values (to_string); a list built from a loop (iterate, next).
+		return true;
+	}
+}
+
 int Lowerer::load_index_object(IndexExpression *ix, WbChain &chain)
 {
 	return load_object_for_write(ix->object.get(), chain);
@@ -2351,7 +2678,32 @@ void Lowerer::emit_option_prologue(AstList &params)
 		fs->proto.option_names.push_back(param->name);
 		NameRef nr = resolve(param->name); // the option's own register (a Local)
 		intptr_t j = emit_jump(Opcode::JMPSET, nr.index, ln(param));
-		expr_to(param->default_value.get(), nr.index);
+		{
+			// The default value can use the parameters and the options before this one (`hi = lo`), which have their
+			// value by now. This option and the next ones may not have one yet: their register holds the mark of an
+			// option that was not given, which a default such as `x = x` copied into the variable of the script. Their
+			// names are out of scope here, so that `x` is the variable around the function, or an undeclared name.
+			struct Unnamed
+			{
+				Unnamed(Vector<Local> &locals, intptr_t first) : locals(locals), from(first < 0 ? locals.size() : first)
+				{
+					for (intptr_t i = from; i < locals.size(); ++i)
+					{
+						names.push_back(locals[i].name);
+						locals[i].name = NO_SYMBOL;
+					}
+				}
+				~Unnamed()
+				{
+					for (intptr_t i = 0; i < names.size() && from + i < locals.size(); ++i)
+						locals[from + i].name = names[i];
+				}
+				Vector<Local> &locals;
+				intptr_t from;
+				Vector<Symbol> names;
+			} unnamed(fs->locals, find_local(*fs, param->name));
+			expr_to(param->default_value.get(), nr.index);
+		}
 		patch_jump(j);
 		// A typed option is checked like a typed field, whether the caller gave it or the
 		// default supplied it: a value of the declared type (or of a subtype), or null.
@@ -2388,6 +2740,11 @@ void Lowerer::emit_slice_parts(SliceExpression *sl, int base)
 
 uint32_t Lowerer::emit_axis_parts(IndexExpression *ix, Ast *node)
 {
+	// One bit of the mask per axis, next to the number of axes in the extra operand of SETVIEW. The reads had no limit:
+	// a 33rd index shifted a bit out of the mask (undefined), and the mask of more than 24 axes lost its high bits.
+	static_assert(PHON_MAX_RANK <= 16, "the mask of the axes and their number share the 24 bits of EXTRA_ARG");
+	if (ix->indices.size() > PHON_MAX_RANK)
+		error(node, "[Index error] an Array cannot have so many dimensions");
 	uint32_t scalar_mask = 0;
 	for (size_t k = 0; k < static_cast<size_t>(ix->indices.size()); ++k)
 	{
@@ -2443,8 +2800,17 @@ void Lowerer::compile_assignment(Assignment *a)
 			bool sw = false, cmp = false;
 			Opcode op = arith_opcode(binop, sw, cmp);
 			int save = fs->free_reg;
+			// `x += change()`: the variable is read before its new value is calculated, as in `x = x + change()`.
+			const bool copied = is_local_register(cur) && can_run_code(value);
+			if (copied)
+			{
+				int before = reg_alloc(a);
+				emit_ABC(Opcode::MOVE, before, cur, 0, ln(a));
+				cur = before;
+			}
 			int vr = expr_any(value);
 			emit_ABC(op, dest, cur, vr, ln(a));
+			drop_copy(cur, copied, ln(a));
 			reg_free_to(save);
 		}
 	};
@@ -2506,8 +2872,6 @@ void Lowerer::compile_assignment(Assignment *a)
 		for (auto &ixx : ix->indices)
 			if (ixx->is<SliceExpression>())
 				has_slice = true;
-		if (has_slice && rank > PHON_MAX_RANK)
-			error(a->target.get(), "[Index error] an Array cannot have so many dimensions");
 		// The element is read before the value is evaluated (left to right), and the
 		// container is read again for the store, so that whatever the value's own
 		// evaluation stored into it is kept (see WritePath). The path is not held in
@@ -2541,7 +2905,7 @@ void Lowerer::compile_assignment(Assignment *a)
 			emit_ABC(Opcode::MOVE, objbase, o, 0, ln(a));
 			emit_ABC(has_slice ? Opcode::GETVIEW : Opcode::GETIDXN, t, objbase, rank, ln(a));
 			if (has_slice)
-				emit(encode_Ax(Opcode::EXTRA_ARG, scalar_mask), ln(a));
+				emit_extra(scalar_mask, ln(a));
 			emit_ABC(Opcode::LOADNULL, objbase, 0, 0, ln(a));
 		}
 		if (is_inert(a->value.get()) || path.levels.empty())
@@ -2560,7 +2924,7 @@ void Lowerer::compile_assignment(Assignment *a)
 		else
 		{
 			emit_ABC(has_slice ? Opcode::SETVIEW : Opcode::SETIDXN, o, i, t, ln(a));
-			emit(encode_Ax(Opcode::EXTRA_ARG, static_cast<uint32_t>(rank) | (scalar_mask << 8)), ln(a));
+			emit_extra(static_cast<uint32_t>(rank) | (scalar_mask << 8), ln(a));
 		}
 		emit_writeback(chain, ln(a));
 		reg_free_to(save);
@@ -2603,9 +2967,19 @@ void Lowerer::compile_assignment(Assignment *a)
 // an ordinary `var` would take a module slot instead: the name is scoped to the branch
 // it guards and must not outlive it. Emits no code — the caller decides where the
 // initializer runs, which is what lets `while` re-evaluate it every iteration.
+// The name is not declared here: the caller lowers the initializer first, in the scope around the condition, and then
+// calls publish_condition_local. In `if var x = x then`, the second `x` is the outer variable; declared first, the
+// name made the initializer read its own register (what was left there for `if`, the value of the pass before for
+// `while`).
 int Lowerer::declare_condition_local(Declaration *d)
 {
-	return declare_local(d->name, /*is_const*/ false, d);
+	check_not_predefined(d->name, d);
+	return reg_alloc(d);
+}
+
+void Lowerer::publish_condition_local(Declaration *d, int reg)
+{
+	push_local({d->name, reg, /*is_const*/ false, false});
 }
 
 void Lowerer::compile_if(IfStatement *s)
@@ -2626,7 +3000,7 @@ void Lowerer::compile_if(IfStatement *s)
 			enter_block();
 			int L = declare_condition_local(decl);
 			expr_to(decl->init.get(), L);
-			fs->locals.back().start = static_cast<int>(P().code.size());
+			publish_condition_local(decl, L);
 			jf = emit_jump(Opcode::JMPF, L, ln(s));
 			// Deliberately no reg_free_to here: L holds the binding the body reads.
 			// exit_block below reclaims it, after the body has been compiled.
@@ -2672,8 +3046,9 @@ void Lowerer::compile_while(WhileStatement *s)
 	intptr_t exit;
 	if (decl)
 	{
+		// At the head of the loop, so that each pass calculates the value again; the name exists from here on.
 		expr_to(decl->init.get(), cond_reg);
-		fs->locals.back().start = static_cast<int>(P().code.size());
+		publish_condition_local(decl, cond_reg);
 		exit = emit_jump(Opcode::JMPF, cond_reg, ln(s));
 	}
 	else
@@ -2683,15 +3058,16 @@ void Lowerer::compile_while(WhileStatement *s)
 		exit = emit_jump(Opcode::JMPF, cr, ln(s));
 		reg_free_to(save);
 	}
+	begin_loop_body();
 	compile_stmt(s->body.get());
-	emit_AsBx(Opcode::JMP, 0, static_cast<int>(top - (P().code.size() + 1)), ln(s));
+	emit_jump_back(Opcode::JMP, 0, top, ln(s));
 	patch_jump(exit);
 	// break -> here; continue -> loop top.
 	LoopCtx &lc = m_loops.back();
 	for (intptr_t b : lc.breaks)
 		patch_jump(b);
 	for (intptr_t c : lc.continues)
-		P().code[c] = encode_AsBx(Opcode::JMP, 0, static_cast<int>(top - (c + 1)));
+		set_jump(c, top);
 	m_loops.pop_back();
 	// After every jump target, so `break` lands on the CLOSE rather than skipping it.
 	if (decl)
@@ -2703,19 +3079,20 @@ void Lowerer::compile_repeat(RepeatStatement *s)
 	m_loops.emplace_back();
 	m_loops.back().finally_base = static_cast<int>(m_finally_stack.size());
 	intptr_t top = P().code.size();
+	begin_loop_body();
 	compile_stmt(s->body.get());
 	intptr_t cont_target = P().code.size();
 	int save = fs->free_reg;
 	int cr = expr_any(s->cond.get());
 	P().mark_statement(cont_target, ln(s->cond.get()));
 	// repeat … until c: loop back while c is false.
-	emit_AsBx(Opcode::JMPF, cr, static_cast<int>(top - (P().code.size() + 1)), ln(s));
+	emit_jump_back(Opcode::JMPF, cr, top, ln(s));
 	reg_free_to(save);
 	LoopCtx &lc = m_loops.back();
 	for (intptr_t b : lc.breaks)
 		patch_jump(b);
 	for (intptr_t c : lc.continues)
-		P().code[c] = encode_AsBx(Opcode::JMP, 0, static_cast<int>(cont_target - (c + 1)));
+		set_jump(c, cont_target);
 	m_loops.pop_back();
 }
 
@@ -2740,18 +3117,19 @@ void Lowerer::compile_for_numeric(ForNumeric *s)
 	m_loops.back().finally_base = static_cast<int>(m_finally_stack.size());
 	intptr_t prep = emit_jump(Opcode::FORPREP, base, ln(s));
 	intptr_t body = P().code.size();
+	begin_loop_body();
 	compile_stmt(s->body.get());
 	intptr_t cont_target = P().code.size();
-	emit_AsBx(Opcode::FORLOOP, base, static_cast<int>(body - (P().code.size() + 1)), ln(s));
-	// FORPREP jumps forward to the FORLOOP instruction (which tests before the
-	// first iteration), NOT past it.
-	P().code[prep] = encode_AsBx(Opcode::FORPREP, base, static_cast<int>(cont_target - (prep + 1)));
+	emit_jump_back(Opcode::FORLOOP, base, body, ln(s));
+	// FORPREP makes the first test itself, with the start as it is written, and jumps past FORLOOP if the loop does not
+	// run. FORLOOP only adds the step and tests the next values.
+	patch_jump(prep);
 
 	LoopCtx &lc = m_loops.back();
 	for (intptr_t b : lc.breaks)
 		patch_jump(b);
 	for (intptr_t c : lc.continues)
-		P().code[c] = encode_AsBx(Opcode::JMP, 0, static_cast<int>(cont_target - (c + 1)));
+		set_jump(c, cont_target);
 	m_loops.pop_back();
 	exit_block(static_cast<uint32_t>(s->line));
 }
@@ -2793,8 +3171,9 @@ void Lowerer::compile_for_each(ForEach *s)
 	intptr_t top = P().code.size();
 	emit_ABC(Opcode::ITER_NEXT, base, done, pair ? 2 : 1, ln(s));
 	intptr_t exit = emit_jump(Opcode::JMPT, done, ln(s)); // exhausted -> leave
+	begin_loop_body();
 	compile_stmt(s->body.get());
-	emit_AsBx(Opcode::JMP, 0, static_cast<int>(top - (P().code.size() + 1)), ln(s));
+	emit_jump_back(Opcode::JMP, 0, top, ln(s));
 	patch_jump(exit);
 
 	// break -> here; continue -> the ITER_NEXT at `top`.
@@ -2802,7 +3181,7 @@ void Lowerer::compile_for_each(ForEach *s)
 	for (intptr_t b : lc.breaks)
 		patch_jump(b);
 	for (intptr_t c : lc.continues)
-		P().code[c] = encode_AsBx(Opcode::JMP, 0, static_cast<int>(top - (c + 1)));
+		set_jump(c, top);
 	m_loops.pop_back();
 	exit_block(static_cast<uint32_t>(s->line));
 }
@@ -2892,14 +3271,14 @@ void Lowerer::compile_list_comprehension(ListComprehension *c, int dest)
 		patch_jump(past);
 	}
 
-	emit_AsBx(Opcode::JMP, 0, static_cast<int>(top - (P().code.size() + 1)), ln(c));
+	emit_jump_back(Opcode::JMP, 0, top, ln(c));
 	patch_jump(exit);
 
 	LoopCtx &lc = m_loops.back();
 	for (intptr_t b : lc.breaks)
 		patch_jump(b);
 	for (intptr_t k : lc.continues)
-		P().code[k] = encode_AsBx(Opcode::JMP, 0, static_cast<int>(top - (k + 1)));
+		set_jump(k, top);
 	m_loops.pop_back();
 	exit_block(static_cast<uint32_t>(c->line));
 
@@ -2918,6 +3297,9 @@ void Lowerer::compile_for_each_ref(ForEach *s)
 	// back after the loop — and before any `return` out of the loop, which would
 	// otherwise drop the mutations on the floor. A collection with nowhere to go back to
 	// (`for ref x in f()`) still iterates, mutating a copy that is discarded.
+	// The loop always works on a copy that only it owns, whatever the collection is read from: an error that
+	// interrupts it leaves the collection as it was (the copy is dropped with the registers of the loop), and the
+	// body reads the collection as it was when the loop started.
 	enter_block();
 	// The iteration protocol reads its state from consecutive registers, so the whole
 	// block is reserved before anything is compiled into it; the collection's own
@@ -2936,20 +3318,19 @@ void Lowerer::compile_for_each_ref(ForEach *s)
 		NameRef nr = resolve(cv->name);
 		if (nr.kind == NameKind::Local && !nr.is_ref)
 		{
-			// The local is *moved* into `base` (and its slot nulled) so a uniquely-owned
-			// list is not cloned. Nobody else can read that register, so the hole is
-			// invisible — which is why only a plain local gets this treatment.
+			// The local keeps its value while the loop runs, as a module or captured variable does: the collection has
+			// two owners, so ITER_INITREF gives the loop a copy of its own, which is put back at the end. The local
+			// was emptied instead, to spare the copy: a read of the collection in the body gave null, and so did
+			// the variable after an error (the handler drops the registers of the loop, and nothing was put back),
+			// although an interrupted loop must leave the collection as it was.
 			emit_ABC(Opcode::MOVE, base, nr.index, 0, ln(s));
-			emit_ABC(Opcode::LOADNULL, nr.index, 0, 0, ln(s)); // source emptied for the loop
 			chain.push_back(WbStep{WbStep::Local, base, nr.index, 0});
 		}
 		else if (nr.kind == NameKind::Local && nr.is_ref)
 		{
 			// A `ref` parameter, or an enclosing by-ref loop's value variable: deref to
 			// `base`, mutate that, and write it back through the reference — the same
-			// shape as an index or field mutation through a ref (§7). The slot is *not*
-			// emptied the way a plain local's is: it aliases storage another frame can
-			// read, which must not see a null while the loop runs.
+			// shape as an index or field mutation through a ref (§7).
 			emit_ABC(Opcode::DEREF, base, nr.index, 0, ln(s));
 			chain.push_back(WbStep{WbStep::Ref, base, nr.index, 0});
 		}
@@ -2986,8 +3367,10 @@ void Lowerer::compile_for_each_ref(ForEach *s)
 	check_not_predefined(s->value, s);
 	push_local({s->value, valreg, false, false, /*is_ref=*/true});
 	if (pair)
+	{
 		check_not_predefined(s->key, s);
 		push_local({s->key, keyreg, false, false});
+	}
 
 	emit_ABC(Opcode::ITER_INITREF, base, 0, 0, ln(s));
 
@@ -2999,15 +3382,16 @@ void Lowerer::compile_for_each_ref(ForEach *s)
 	intptr_t top = P().code.size();
 	emit_ABC(Opcode::ITER_NEXTREF, base, done, pair ? 2 : 1, ln(s));
 	intptr_t exit = emit_jump(Opcode::JMPT, done, ln(s));
+	begin_loop_body();
 	compile_stmt(s->body.get());
-	emit_AsBx(Opcode::JMP, 0, static_cast<int>(top - (P().code.size() + 1)), ln(s));
+	emit_jump_back(Opcode::JMP, 0, top, ln(s));
 	patch_jump(exit);
 
 	LoopCtx &lc = m_loops.back();
 	for (intptr_t b : lc.breaks)
 		patch_jump(b);
 	for (intptr_t c : lc.continues)
-		P().code[c] = encode_AsBx(Opcode::JMP, 0, static_cast<int>(top - (c + 1)));
+		set_jump(c, top);
 	m_loops.pop_back();
 	fs->ref_writebacks.pop_back();
 
@@ -3087,8 +3471,33 @@ void Lowerer::emit_finally_unwind(int down_to)
 		if (m_finally_stack[i].handler_active)
 			emit(encode_ABC(Opcode::POPTRY, 0, 0, 0), 0);
 		if (m_finally_stack[i].finally_body)
-			compile_block(m_finally_stack[i].finally_body->as<StatementList>());
+			emit_finally_copy(i);
 	}
+}
+
+void Lowerer::emit_finally_copy(intptr_t index)
+{
+	// The block is written after the `try`, and belongs to the scope of the `try` statement: the copy is lowered in that
+	// scope, not in the scope of the exit that runs it.
+	// - The variables of the body or of a catch clause do not exist in it: a name that one of them hides is that of the
+	//   outer variable, as in the copy that follows the `try` (their registers stay as they are, the block works above).
+	// - Its own `try` and those inside it are behind it. A `return`, `break` or `continue` of the block replaces the
+	//   exit that runs it, and only runs the finally blocks around this one: the same block again would never end.
+	// - The loops that started inside the `try` are not around the block: its `break` leaves the loop around the `try`.
+	// - A by-ref loop that started inside the `try` has been written back by the `return` that leaves it.
+	// The registers in use stay allocated, so that the value a `return` is about to give survives the block.
+	const FinallyCtx ctx = m_finally_stack[index];
+	Cut<FinallyCtx> finallys(m_finally_stack, index);
+	Cut<LoopCtx> loops(m_loops, ctx.loops);
+	Cut<Local> locals(fs->locals, ctx.locals);
+	Cut<PendingWb> writebacks(fs->ref_writebacks, ctx.writebacks);
+	struct Hidden
+	{
+		Hidden(FuncState &f, const Vector<Local> &tail) : f(f) { f.hidden.push_back(&tail); }
+		~Hidden() { f.hidden.pop_back(); }
+		FuncState &f; // not `fs`, which an error may leave on a function nested in the block
+	} hidden(*fs, locals.tail);
+	compile_block(ctx.finally_body->as<StatementList>());
 }
 
 void Lowerer::compile_try(TryStatement *s)
@@ -3110,7 +3519,8 @@ void Lowerer::compile_try(TryStatement *s)
 
 	// The handler is active during the body; `return`/`break`/`continue` in the body
 	// run this finally and POPTRY the handler on the way out.
-	m_finally_stack.push_back(FinallyCtx{s->finally_body.get(), true});
+	m_finally_stack.push_back(FinallyCtx{s->finally_body.get(), true, fs->locals.size(), m_loops.size(),
+	                                     fs->ref_writebacks.size()});
 	compile_block(s->body->as<StatementList>());
 
 	emit(encode_ABC(Opcode::POPTRY, 0, 0, 0), ln(s));
@@ -3314,7 +3724,7 @@ void Lowerer::compile_cast(CastExpression *c, int dest)
 	int tr = reg_alloc(c);
 	expr_to(c->type.get(), tr); // the class object (Variable naming a class)
 	emit_ABC(Opcode::CALLG, base, 2, 0, ln(c));
-	emit(encode_Ax(Opcode::EXTRA_ARG, static_cast<uint32_t>(P().num_ic++)), ln(c));
+	emit_extra(static_cast<uint32_t>(P().num_ic++), ln(c));
 	reg_free_to(save);
 	if (dest != base)
 		emit_ABC(Opcode::MOVE, dest, base, 0, ln(c));
@@ -3343,6 +3753,7 @@ int Lowerer::compile_defaults_thunk(ClassDeclaration *cls)
 	FuncState *saved = fs;
 	fs = &cfs;
 	cfs.finally_base = static_cast<int>(m_finally_stack.size());
+	cfs.loop_base = static_cast<int>(m_loops.size());
 
 	declare_local(this_symbol(), true, cls); // reg 0 = this
 
@@ -3483,6 +3894,7 @@ int Lowerer::compile_method(FunctionDefinition *m, bool is_init, ClassDeclaratio
 	FuncState *saved = fs;
 	fs = &cfs;
 	cfs.finally_base = static_cast<int>(m_finally_stack.size());
+	cfs.loop_base = static_cast<int>(m_loops.size());
 	cfs.returns_this = is_init || m->name == intern("set_item");
 	cfs.method_name = m->name;
 	cfs.result_type = method_result(m);
@@ -3536,6 +3948,7 @@ int Lowerer::compile_accessor(FieldDeclaration *fd, bool is_setter)
 	FuncState *saved = fs;
 	fs = &cfs;
 	cfs.finally_base = static_cast<int>(m_finally_stack.size());
+	cfs.loop_base = static_cast<int>(m_loops.size());
 
 	if (!is_setter)
 		cfs.result_type = type_ref(fd->type.get());
@@ -3674,6 +4087,7 @@ void Lowerer::compile_class(ClassDeclaration *c)
 		FuncState *saved = fs;
 		fs = &cfs;
 	cfs.finally_base = static_cast<int>(m_finally_stack.size());
+	cfs.loop_base = static_cast<int>(m_loops.size());
 		declare_local(this_symbol(), true, c);
 		emit_ABC(Opcode::RET, 0, 1, 0, ln(c)); // empty body: defaults ran at construction; return this
 		child->num_regs = cfs.max_reg > 1 ? cfs.max_reg : 1;
@@ -3894,7 +4308,7 @@ void Lowerer::construct(int class_slot, Class *builtin, CallExpression *call, in
 	}
 	int nnamed = emit_options(call);
 	emit_ABC(Opcode::CALLG, base, nargs + 1, nnamed, ln(call));
-	emit(encode_Ax(Opcode::EXTRA_ARG, static_cast<uint32_t>(P().num_ic++)), ln(call));
+	emit_extra(static_cast<uint32_t>(P().num_ic++), ln(call));
 	reg_free_to(save);
 	if (dest != base)
 		emit_ABC(Opcode::MOVE, dest, base, 0, ln(call));
@@ -3914,6 +4328,7 @@ void Lowerer::compile_module(Ast *module_ast, CompiledModule &out)
 	FuncState mfs(main, nullptr, true);
 	fs = &mfs;
 	mfs.finally_base = static_cast<int>(m_finally_stack.size());
+	mfs.loop_base = static_cast<int>(m_loops.size());
 
 	// Pass 0: resolve imports first (design §11), so an imported module's public function
 	// names are known generics before any code — including forward references — is lowered.

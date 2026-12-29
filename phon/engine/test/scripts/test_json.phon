@@ -99,4 +99,98 @@ catch e
 end
 assert(caught, "from_json raises on unterminated array")
 
+# --- RFC 8259 (audit of the scripting engine, December 2026, findings 14 and 15) -----------------------------------
+
+# The error that from_json raises for a text, or "" if it is read.
+function json_error(text)
+    try
+        from_json(text)
+    catch e
+        return e.message
+    end
+    return ""
+end
+function json_write_error(value)
+    try
+        to_json(value)
+    catch e
+        return e.message
+    end
+    return ""
+end
+
+# Finding 15: the grammar of numbers. The digits were left to the C library, which reads more than JSON allows; the
+# position is that of the first character that is not allowed.
+assert(json_error("01") == "[JSON error] Invalid number at position 2", "a number does not start with a zero")
+assert(json_error("-01") == "[JSON error] Invalid number at position 3" and json_error("00") == "[JSON error] Invalid number at position 2", "leading zeros")
+assert(json_error("1.") == "[JSON error] Invalid number at position 3", "a digit must follow the decimal point")
+assert(json_error("-.5") == "[JSON error] Invalid number at position 2" and json_error("-") == "[JSON error] Invalid number at position 2", "a digit must follow the minus sign")
+assert(json_error("1e") == "[JSON error] Invalid number at position 3" and json_error("1e+") == "[JSON error] Invalid number at position 4" and json_error("1.5e-x") == "[JSON error] Invalid number at position 6", "a digit must follow the exponent")
+assert(json_error("[1, 02]") == "[JSON error] Invalid number at position 6" and json_error('{"a": 1.}') == "[JSON error] Invalid number at position 9", "a wrong number inside a value")
+assert(json_error("+1") != "" and json_error(".5") != "" and json_error("0x10") != "" and json_error("1 2") != "" and json_error("NaN") != "" and json_error("-Infinity") != "", "numbers that are not those of JSON")
+assert(from_json("0") == 0 and from_json("-0") == 0 and from_json("0.5") == 0.5 and from_json("-0.5e1") == -5 and from_json("10") == 10 and from_json("1E+2") == 100 and from_json("1e-2") == 0.01, "numbers of JSON")
+assert(from_json("0") is Integer and from_json("120") is Integer and from_json("1.0") is Float and from_json("1e2") is Float, "a number without fraction or exponent is an Integer")
+assert(from_json("140737488355327") is Integer and from_json("140737488355328") is Float and from_json("-140737488355328") is Integer and from_json("12345678901234567890") == 12345678901234567890.0, "an integer beyond the range of Integer is a Float")
+# A number that a Float cannot hold: infinite if it is too large, which to_json could not write back.
+assert(json_error("1e400") == "[JSON error] Number too large for a Float at position 1" and json_error("[-1e400]") == "[JSON error] Number too large for a Float at position 2", "a number too large is refused, not read as infinity")
+assert(from_json("1e-400") == 0 and from_json("1.7976931348623157e308") == 1.7976931348623157e308 and from_json("5e-324") > 0, "the smallest and largest numbers")
+
+# Finding 14: a Float is written so that it is read back as the same Float, with 15 digits when they are enough.
+var close_floats = [1.0000000000000002, 0.1, 0.30000000000000004, 1e-7, 123456789012345680.0, 5e-324, 1.7976931348623157e308, 2.2250738585072014e-308, -1.5, 1e21, 100000.0, 3.141592653589793, 0.1 + 0.2, 1 / 3]
+for x in close_floats do
+    assert(from_json(to_json(x)) == x, "a Float is read back as it was written: {x}")
+    assert(from_json(to_json([x, -x]))[2] == -x, "a negative Float in a list is read back as it was written")
+end
+assert(to_json(1.0000000000000002) == "1.0000000000000002" and to_json(1.7976931348623157e308) == "1.7976931348623157e+308", "17 digits when they are needed")
+assert(to_json(0.1) == "0.1" and to_json(1.5) == "1.5" and to_json(100000.0) == "100000" and to_json(1e-7) == "1e-07" and to_json(2.0) == "2" and to_json(-0.0) == "-0", "15 digits when they are enough, as before")
+assert(to_json(42) == "42" and to_json(-140737488355328) == "-140737488355328", "Integers")
+assert(json_write_error(nan) != "" and json_write_error(inf) != "" and json_write_error([1, -inf]) != "", "nan and infinite values are not written")
+
+# Two keys of a Table with the same name in JSON: one of the two values was lost when the text was read back.
+var mixed = {}
+mixed[1] = "number"
+mixed["1"] = "text"
+assert(json_write_error(mixed) == "[JSON error] Two keys of a Table have the same name in JSON: \"1\"", "the keys 1 and \"1\" have the same name")
+var truth = {}
+truth[true] = 1
+truth["true"] = 2
+assert(json_write_error(truth) == "[JSON error] Two keys of a Table have the same name in JSON: \"true\"", "the keys true and \"true\" have the same name")
+assert(json_write_error([{"a": mixed}]) != "", "a collision inside another value")
+var numbered = {}
+numbered[1] = "a"
+numbered[2] = "b"
+numbered["three"] = "c"
+assert(from_json(to_json(numbered)) == {"1": "a", "2": "b", "three": "c"}, "keys that are not texts are written as texts when their names differ")
+
+# Texts: what must be written with an escape, and what need not be.
+assert(to_json("a\tb\n\"c\"\\") == '"a\tb\n\"c\"\\"', "the escapes of a text")
+assert(from_json('"\u00e9\u0041\ud83d\ude00"') == "éA😀" and from_json('"a\/b"') == "a/b", "\\u escapes, pairs of surrogates and the escaped slash")
+assert(json_error('"\ud83d"') != "" and json_error('"\ude00"') != "" and json_error('"\ud83dx"') != "" and json_error('"\x41"') != "", "escapes that are not valid")
+assert(json_error("\"a\tb\"") == "[JSON error] Control character in a string (write it as \\n, \\t or \\u00XX) at position 3", "a tabulation in a string must be written \\t")
+assert(json_error("[\"a\nb\"]") == "[JSON error] Control character in a string (write it as \\n, \\t or \\u00XX) at position 4", "a line end in a string must be written \\n")
+assert(from_json(to_json("ɑ̃ː\t€ 😀")) == "ɑ̃ː\t€ 😀", "a text with marks, symbols and a tabulation is read back as it was written")
+
+# Arrays and objects inside one another: 1000 levels are read and written, more are refused (200 000 overflowed the stack).
+function brackets(n)
+    var opening = []
+    var closing = []
+    for i = 1 to n do
+        append(opening, "[")
+        append(closing, "]")
+    end
+    return join(opening, "") & join(closing, "")
+end
+assert(json_error(brackets(1000)) == "" and to_json(from_json(brackets(1000))) == brackets(1000), "1000 arrays inside one another")
+assert(json_error(brackets(1001)) == "[JSON error] Too many arrays and objects inside one another at position 1001", "1001 arrays inside one another")
+assert(json_error(brackets(50000)) == "[JSON error] Too many arrays and objects inside one another at position 1001", "50000 arrays inside one another")
+function nested_list(n)
+    var x = []
+    for i = 2 to n do
+        x = [x]
+    end
+    return x
+end
+assert(json_write_error(nested_list(1000)) == "" and from_json(to_json(nested_list(1000))) == nested_list(1000), "1000 lists inside one another are written, and read back")
+assert(json_write_error(nested_list(1001)) == "[JSON error] Cannot serialize values that are nested more than 1000 levels deep", "1001 lists inside one another are not written")
+
 print("test_json: all assertions passed")

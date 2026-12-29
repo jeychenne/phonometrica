@@ -5,8 +5,13 @@
 
 #include <phon/engine/object/class.hpp>
 
+#include <phon/engine/base/bits.hpp>
+
 #include <cstddef>
 #include <cstring>
+#include <limits>
+#include <stdexcept>
+#include <string>
 
 namespace phonometrica {
 
@@ -14,14 +19,48 @@ namespace {
 
 constexpr intptr_t BUFFER_HEADER = offsetof(ArrayBuffer, data);
 
+// The largest number of values whose buffer has a size in bytes, header included, that fits intptr_t.
+constexpr intptr_t MAX_COUNT = (std::numeric_limits<intptr_t>::max() - BUFFER_HEADER) / static_cast<intptr_t>(sizeof(double));
+
+// The number of values of an array with these dimensions. A script chooses them (zeros(n, m)): a negative dimension,
+// or a number of values whose buffer cannot be described, is an error of the script, raised before anything is
+// allocated (the product overflowed, and a negative or wrapped size reached the allocator and memset).
+intptr_t checked_count(const intptr_t *dims, int rank)
+{
+	bool empty = false;
+	for (int k = 0; k < rank; ++k)
+	{
+		if (dims[k] < 0)
+			throw std::runtime_error("[Value error] array size must be non-negative");
+		empty = empty || dims[k] == 0;
+	}
+	if (empty)
+		return 0; // whatever the other dimensions are
+	int64_t n = 1;
+	for (int k = 0; k < rank; ++k)
+		if (mul_overflow(n, static_cast<int64_t>(dims[k]), &n) || n > MAX_COUNT)
+			throw std::runtime_error("[Value error] an Array cannot have so many values");
+	return static_cast<intptr_t>(n);
+}
+
+// `count` comes from checked_count(), or from an existing array.
 ArrayBuffer *buffer_alloc(intptr_t count)
 {
-	if (count < 0)
-		count = 0;
-	Cell *c = cell_alloc(CID_ARRAYBUFFER, BUFFER_HEADER + count * static_cast<intptr_t>(sizeof(double)));
+	PHON_ASSERT(count >= 0 && count <= MAX_COUNT);
+	Cell *c = cell_try_alloc(CID_ARRAYBUFFER, BUFFER_HEADER + count * static_cast<intptr_t>(sizeof(double)));
+	if (!c)
+		throw std::runtime_error("[Runtime error] not enough memory for an Array of " + std::to_string(count) + " values");
 	auto *b = reinterpret_cast<ArrayBuffer *>(c);
 	b->count = count;
 	return b;
+}
+
+// The stride of the next axis of a packed array: the product of the dimensions so far. It can only overflow in an
+// array without values (one of the later dimensions is 0), whose strides are never used.
+intptr_t next_stride(intptr_t stride, intptr_t dim)
+{
+	int64_t s;
+	return mul_overflow(static_cast<int64_t>(stride), static_cast<int64_t>(dim), &s) ? 0 : static_cast<intptr_t>(s);
 }
 
 ArrayCell *view_alloc()
@@ -30,9 +69,14 @@ ArrayCell *view_alloc()
 	return reinterpret_cast<ArrayCell *>(c);
 }
 
+// The number of values of an existing array, whose dimensions were checked when it was made (checked_count). An array
+// without values may have other dimensions whose product does not fit: they are not multiplied.
 intptr_t product(const intptr_t *dims, int rank)
 {
 	intptr_t n = 1;
+	for (int k = 0; k < rank; ++k)
+		if (dims[k] == 0)
+			return 0;
 	for (int k = 0; k < rank; ++k)
 		n *= dims[k];
 	return n;
@@ -66,7 +110,7 @@ void set_contiguous_strides(ArrayCell *v)
 	for (int k = 0; k < v->rank; ++k)
 	{
 		v->stride[k] = s;
-		s *= v->dim[k];
+		s = next_stride(s, v->dim[k]);
 	}
 	v->offset = 0;
 	v->flags |= ARRAY_CONTIGUOUS;
@@ -82,7 +126,7 @@ void mark_contiguous_if_canonical(ArrayCell *v)
 	{
 		if (v->stride[k] != s)
 			canon = false;
-		s *= v->dim[k];
+		s = next_stride(s, v->dim[k]);
 	}
 	if (canon)
 		v->flags |= ARRAY_CONTIGUOUS;
@@ -164,7 +208,7 @@ void register_array_class()
 NumArray NumArray::make(int rank, const intptr_t *dims)
 {
 	PHON_ASSERT(rank >= 1 && rank <= PHON_MAX_RANK);
-	intptr_t n = product(dims, rank);
+	intptr_t n = checked_count(dims, rank);
 	ArrayBuffer *buf = buffer_alloc(n);
 	std::memset(buf->data, 0, static_cast<size_t>(n) * sizeof(double));
 	ArrayCell *v = view_alloc();
@@ -223,6 +267,21 @@ NumArray NumArray::contiguous() const
 	NumArray out = make(m_impl->rank, m_impl->dim);
 	gather_column_major(out.m_impl->buf->data, m_impl.get());
 	return out;
+}
+
+NumArray NumArray::packed() const
+{
+	// The strides of a packed array are the products of the dimensions before each axis, wherever it starts.
+	const ArrayCell *v = m_impl.get();
+	intptr_t s = 1;
+	for (int k = 0; k < v->rank; ++k)
+	{
+		if (v->stride[k] != s)
+			return contiguous(); // strided or reversed: gathered into a buffer of its own
+		s = next_stride(s, v->dim[k]);
+	}
+	PHON_ASSERT(v->offset >= 0 && v->offset + size() <= v->buf->count);
+	return *this; // shares the buffer (Handle copy retains)
 }
 
 bool NumArray::unique() const noexcept

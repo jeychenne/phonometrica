@@ -190,6 +190,7 @@ add_executable(phon_unit_tests
     test/unit/test_parser.cpp
     test/unit/test_golden_ast.cpp
     test/unit/test_vm.cpp
+    test/unit/test_lowering.cpp
     test/unit/test_golden_disasm.cpp
     test/unit/test_scripts.cpp
     test/unit/test_concurrency.cpp

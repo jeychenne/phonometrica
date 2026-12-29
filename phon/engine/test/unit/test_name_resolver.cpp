@@ -84,9 +84,11 @@ TEST_CASE("name resolver: scopes of the variables")
 	CHECK_EQ(links("var x = 3\nfor x = 1 to x do\n\tprint(x)\nend\nprint(x)\n", "x"), "a* b* a b a");
 	CHECK_EQ(links("for x in x do\n\tprint(x)\nend\n", "x"), "a* b a");
 	CHECK_EQ(links("for x, y in x do\n\tprint(x)\nend\n", "x"), "a* b a");
-	// In a function, a block limits a name.
+	// In a function, a block limits a name. The first value of the inner variable is the outer one: the variable exists
+	// once this value is calculated (until the audit of December 2026, the name was declared first, and the value was
+	// read from the register of the new variable, which this line expected as "a* a b* b b a").
 	CHECK_EQ(links("function f()\n\tvar x = 1\n\tif x then\n\t\tvar x = x\n\t\tprint(x)\n\tend\n\tprint(x)\nend\n", "x"),
-	         "a* a b* b b a");
+	         "a* a b* a b a");
 	CHECK_EQ(links("function f()\n\tdo_it(x)\n\tvar x = 1\n\treturn x\nend\n", "x"), "a b* b");
 	CHECK_EQ(links("function f()\n\trepeat\n\t\tvar x = 1\n\tuntil x\nend\n", "x"), "a* b");
 	// A function sees the variables of the one that contains it.
@@ -99,6 +101,16 @@ TEST_CASE("name resolver: scopes of the variables")
 	CHECK_EQ(links("var x = 1\nvar x = 2\n", "x"), "a* a*");
 	CHECK_EQ(links("var x = 1\nx += 1\nx[1] = 2\n", "x"), "a* a a");
 	CHECK_EQ(links("y = 1\nprint(y)\n", "y"), "a= a");
+}
+
+TEST_CASE("name resolver: the first value of a variable does not see the variable")
+{
+	// `var x = x + 1` reads the variable that the new one hides, as the lowering does.
+	CHECK_EQ(links("function f(x)\n\tif true then\n\t\tvar x = x + 1\n\t\treturn x\n\tend\n\treturn x\nend\n", "x"), "a* b* a b a");
+	CHECK_EQ(links("function f(m)\n\tif var m = m then\n\t\treturn m\n\tend\n\twhile var m = m do\n\t\treturn m\n\tend\nend\n", "m"),
+	         "a* b* a b c* a c");
+	// A function calls itself through its variable.
+	CHECK_EQ(links("function f()\n\tvar g = function(n)\n\t\treturn g(n - 1)\n\tend\n\treturn g(3)\nend\n", "g"), "a* a a");
 }
 
 TEST_CASE("name resolver: functions, their options and their calls")
@@ -132,6 +144,14 @@ TEST_CASE("name resolver: functions, their options and their calls")
 	CHECK(r.calls[2].splat);
 	CHECK(r.calls[2].value_used);
 	CHECK_EQ(r.names[size_t(r.calls[3].name)].name, "k");
+
+	// An option can have the name of a word of the language, which the scan does not mark as a name: its token is found at
+	// its own place (it was looked up at index -1 of the tokens).
+	const std::string words = "function describe(options as Table)\n\treturn options\nend\n"
+	                          "describe(method = \"a\", to = \"b\")\ndescribe(to = \"c\")\n";
+	CHECK(resolve(words).valid);
+	CHECK_EQ(links(words, "to"), "a a");
+	CHECK_EQ(links(words, "method"), "a");
 }
 
 TEST_CASE("name resolver: fields of classes")

@@ -1,0 +1,19 @@
+# Splitting a text and joining it back: 20 000 fields of ASCII letters at commas, then 20 000 words of an IPA
+# transcription with combining marks at spaces, 20 times each. One scan of the text per split: before the audit of
+# December 2026 (finding 17), each field counted the characters from the start of the text, and one split of these
+# texts took seconds.
+var parts = []
+var words = []
+for i = 1 to 20000 do
+    append(parts, "word" & i)
+    append(words, "pʰɑ̃ːt̪a")
+end
+var text = join(parts, ",")
+var transcription = join(words, " ")
+var total = 0
+for r = 1 to 20 do
+    total += len(split(text, ","))
+    total += len(split(transcription, " "))
+end
+assert(total == 800000, "split: number of fields")
+assert(join(split(text, ","), ",") == text and join(split(transcription, " "), " ") == transcription, "split and join")

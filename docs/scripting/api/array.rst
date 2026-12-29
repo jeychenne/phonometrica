@@ -77,7 +77,7 @@ Create an array with ``m`` values, or with ``m`` rows and ``n`` columns, that co
 
 .. function:: linspace(first as Number, last as Number, n as Integer)
 
-Creates an array of ``n`` equally spaced values from ``first`` to ``last``, which are both included. For example, ``linspace(0, 1, 5)`` is ``@[0, 0.25, 0.5, 0.75, 1]``.
+Creates an array of ``n`` equally spaced values from ``first`` to ``last``, which are both included and exact. For example, ``linspace(0, 1, 5)`` is ``@[0, 0.25, 0.5, 0.75, 1]``.
 
 
 Dimensions

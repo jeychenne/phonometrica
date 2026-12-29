@@ -60,6 +60,28 @@ bool value_equals(Value a, Value b) noexcept
 	return false;
 }
 
+bool value_key_equals(Value a, Value b) noexcept
+{
+	a = deref(a);
+	b = deref(b);
+	if (a.bits() == b.bits())
+		return true;
+	if (a.is_cell() && b.is_cell())
+	{
+		Cell *ca = a.as_cell();
+		Cell *cb = b.as_cell();
+		if (ca->class_id() != cb->class_id())
+			return false;
+		// The hash decides which keys are compared at all: a class without a hash hook is hashed by the address of the
+		// cell, so two of its cells are the same key only if they are the same cell.
+		Class *k = get_class(ca->class_id());
+		return k->hash && k->equals ? k->equals(ca, cb) : false;
+	}
+	if (a.is_number() && b.is_number())
+		return a.to_double() == b.to_double();
+	return false;
+}
+
 bool value_equivalent(Value a, Value b) noexcept
 {
 	a = deref(a);

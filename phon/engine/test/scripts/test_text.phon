@@ -1,0 +1,174 @@
+# Positions and separators in texts with combining marks, IPA symbols and line ends (audit of the scripting engine,
+# December 2026, findings 12 and 13). The letters with a diacritic of this file are written as a letter followed by a
+# combining mark, unless the comment says otherwise: do not normalize it.
+
+# --- Finding 12: slice(text, from, to) with positions from the end -----------------------------------------------------
+
+# The number of characters was calculated before the positions were resolved: a negative number meant "to the end".
+assert(slice("abcd", 2, -2) == "bc" and "abcd"[2:-2] == "bc", "slice to a position from the end")
+assert(slice("abcd", -3, -2) == "bc" and slice("abcd", -1, -1) == "d" and slice("abcd", 1, -1) == "abcd", "slice with two positions from the end")
+assert(slice("abcd", 3, 1) == "" and slice("abcd", 2, 0) == "" and slice("abcd", -1, 1) == "" and slice("abcd", 4, -2) == "", "a range that ends before it starts is empty")
+assert(slice("abcd", 2, 4) == "bcd" and slice("abcd", 2, 2) == "b" and slice("abcd", 1, 4) == "abcd", "slice between two positions")
+# The part of the range that is outside the text is left out.
+assert(slice("abcd", 2, 10) == "bcd" and slice("abcd", 0, 2) == "ab" and slice("abcd", -10, 2) == "ab" and slice("abcd", 5, 6) == "", "slice beyond the ends")
+assert(slice("abcd", 2) == "bcd" and slice("abcd", 5) == "" and slice("abcd", -2) == "cd" and slice("", 1, 3) == "", "slice to the end")
+# The same range as the brackets, for every pair of positions inside the text.
+var letters = "abcde"
+for first = -5 to 5 do
+    for last = -5 to 5 do
+        if first != 0 and last != 0 then
+            assert(slice(letters, first, last) == letters[first:last], "slice({first}, {last}) is [{first}:{last}]")
+        end
+    end
+end
+
+# A character is a letter with its marks: 5 characters here, of 1 to 3 code points.
+var ipa = "ɑ̃ːt̪ʰa"
+assert(len(ipa) == 5, "an IPA transcription with combining marks has 5 characters")
+assert(slice(ipa, 1, 1) == "ɑ̃" and slice(ipa, 3, 3) == "t̪" and slice(ipa, -1, -1) == "a", "slice gives whole characters")
+assert(slice(ipa, 3, -2) == "t̪ʰ" and slice(ipa, 3, -2) == ipa[3:-2], "slice to a position from the end, with combining marks")
+assert(slice(ipa, -4, -4) == "ː" and slice(ipa, 2, -4) == "ː" and slice(ipa, 3, -4) == "", "positions from the end count characters")
+# Several marks on one letter, and the two ways of writing a letter with an accent.
+var stacked = "ḛ́x"
+assert(len(stacked) == 2 and slice(stacked, 1, -2) == "ḛ́" and slice(stacked, -1, -1) == "x", "a letter with two marks is one character")
+var decomposed = "été"
+assert(len(decomposed) == 3, "a letter followed by a mark, and a letter with its accent, are one character each")
+assert(slice(decomposed, 1, 1) == "é" and slice(decomposed, 3, 3) == "é" and slice(decomposed, 1, 1) != slice(decomposed, 3, 3), "slice keeps the form in which a character is written")
+
+# --- Finding 13: split(text, separator) keeps everything that is not the separator ------------------------------------
+
+# The separator is looked for as it is written, like the text of count() and replace(), and each piece is the exact
+# text between two occurrences. The whole character that contains an occurrence was left out, with its mark.
+var nasal = "ãb"
+assert(split(nasal, "a") == ["", "̃b"], "the letter of a letter with a mark is a separator, and the mark stays")
+assert(split(nasal, "̃") == ["a", "b"], "a combining mark alone is a separator, and the letter stays")
+assert(join(split(nasal, "a"), "a") == nasal, "the pieces and the separator give the text back")
+assert(split(nasal, "a") == split(nasal, Regex("a")) and split(nasal, "̃") == split(nasal, Regex("̃")), "a text and a Regex split in the same way")
+assert(split("ã̰b", "̃") == ["a", "̰b"], "one of two marks")
+# The line feed of a Windows line end is a part of one character.
+var windows = "a\r\nb\r\n"
+assert(len("\r\n") == 1, "a Windows line end is one character")
+assert(split(windows, "\n") == ["a\r", "b\r", ""], "a line feed is a separator, and the carriage return stays")
+assert(split(windows, "\r\n") == ["a", "b", ""] and split(windows, "\r") == ["a", "\nb", "\n"], "the other parts of a Windows line end")
+# Separators and pieces of several bytes.
+assert(split("pʰa t̪a", " ") == ["pʰa", "t̪a"], "IPA symbols around a space")
+assert(split("aːbːc", "ː") == ["a", "b", "c"], "a separator of two bytes")
+assert(split("é,è,,ê", ",") == ["é", "è", "", "ê"], "letters of two bytes next to the separator")
+assert(split("ɑ̃ː|t̪", "|") == ["ɑ̃ː", "t̪"], "marks before and after the separator")
+var family = "👨‍👩‍👧"
+assert(len(family) == 1 and len(split(family, "‍")) == 3 and join(split(family, "‍"), "‍") == family, "the joiner inside one character")
+# Empty pieces, as before.
+assert(split(" a  b ", " ") == ["", "a", "", "b", ""] and split("a,b,,c", ",") == ["a", "b", "", "c"], "empty pieces are kept")
+assert(split("", ",") == [""] and split(",", ",") == ["", ""] and split("abc", ",") == ["abc"] and split("abc", "") == ["abc"], "texts without a piece or without a separator")
+assert(split("aXXbXXXc", "XX") == ["a", "b", "Xc"] and split("aaa", "aa") == ["", "a"] and split("abab", "abab") == ["", ""], "occurrences do not overlap")
+# The pieces and the separator give the text back, whatever the separator is a part of.
+var texts = ["", "a", "ãb", "ãã", "̃", "a\r\nb\r\n", "x,y,,z", ",,", "ɑ̃ːt̪ʰa", "👨‍👩‍👧", "éé"]
+var separators = ["a", "̃", "\n", "\r", "\r\n", ",", "ɑ", "t", "‍", "e", "́", "ab"]
+for text in texts do
+    for separator in separators do
+        var pieces = split(text, separator)
+        assert(join(pieces, separator) == text, "split and join give the text back")
+        assert(len(pieces) == count(text, separator) + 1, "one piece more than the number of separators")
+        assert(pieces == split(text, Regex(separator)), "the same pieces as with a Regex")
+    end
+end
+
+# --- Finding 19: a loop goes through the characters of a text one at a time ----------------------------------------------
+
+# The characters were all copied into a list before the first pass. They are now found one after the other, from the
+# text as it is when the loop starts.
+function characters(text)
+    var out = []
+    for ch in text do
+        append(out, ch)
+    end
+    return out
+end
+assert(characters("abc") == ["a", "b", "c"] and characters("") == [] and characters("a") == ["a"], "the characters of short texts")
+assert(characters(ipa) == ["ɑ̃", "ː", "t̪", "ʰ", "a"], "a letter and its marks are one character of the loop")
+assert(characters("ḛ́xé") == ["ḛ́", "x", "é"], "several marks, and the two ways of writing an accent")
+assert(characters("a\r\nb") == ["a", "\r\n", "b"], "a Windows line end is one character of the loop")
+assert(characters("👨‍👩‍👧!") == ["👨‍👩‍👧", "!"] and characters("🇫🇷🇨🇦") == ["🇫🇷", "🇨🇦"] and characters("👋🏽👋🏽") == ["👋🏽", "👋🏽"], "emoji made of several code points")
+var iterated = ["", "a", "abc", ipa, stacked, decomposed, windows, family, "🇫🇷🇨🇦👋🏽 ɑ̃ːt̪ʰa", "̃a", "\n\r\n\r"]
+for text in iterated do
+    var parts = characters(text)
+    assert(len(parts) == len(text) and join(parts, "") == text, "as many characters as len(), which give the text back")
+    var count = 0
+    for position, ch in text do
+        count += 1
+        assert(position == count and ch == char(text, position) and ch == text[position], "the character and its position, as char() and the brackets give them")
+    end
+    assert(count == len(text), "a loop with a position goes through every character")
+    assert([ch for ch in text] == parts and [position for position, ch in text] == [i for i, part in parts], "a list built from a loop over a text")
+end
+assert([ch for ch in "a b  c" if ch != " "] == ["a", "b", "c"] and [to_upper(ch) for ch in "abc"] == ["A", "B", "C"], "a list built from the characters of a text")
+
+# The loop keeps the text as it is when it starts, whatever happens to the variable.
+function replace_during_loop()
+    var text = "abc"
+    var seen = []
+    for ch in text do
+        append(seen, ch)
+        text = "xyz" & ch
+    end
+    return [seen, text]
+end
+assert(replace_during_loop() == [["a", "b", "c"], "xyzc"], "a text that is replaced during the loop")
+function modify_during_loop()
+    var text = "abc"
+    var seen = []
+    for position, ch in text do
+        append(seen, ch)
+        append(text, to_upper(ch))
+        replace(text, "b", "-")
+    end
+    return [seen, text]
+end
+assert(modify_during_loop() == [["a", "b", "c"], "a-cABC"], "a text that is modified during the loop")
+var script_text = "ab"
+var script_seen = []
+for ch in script_text do
+    append(script_seen, ch)
+    script_text = ""
+end
+assert(script_seen == ["a", "b"] and script_text == "", "a text of the script that is emptied during the loop")
+
+# Leaving the loop early, loops inside one another, and a text that only the loop holds.
+function first_vowel(text)
+    for position, ch in text do
+        if contains("aeiou", ch) then
+            return [position, ch]
+        end
+    end
+    return null
+end
+assert(first_vowel("strɑ̃ing") == [5, "i"] and first_vowel("xyz") == null and first_vowel("") == null, "return from a loop over a text")
+function pairs(text)
+    var out = []
+    for a in text do
+        for b in text do
+            if b == a then
+                break
+            end
+            append(out, b & a)
+        end
+        if a == "c" then
+            continue
+        end
+    end
+    return out
+end
+assert(pairs("abc") == ["ab", "ac", "bc"], "loops over the same text inside one another")
+function made_text(n)
+    return "x" & n & "y"
+end
+assert([ch for ch in made_text(12)] == ["x", "1", "2", "y"] and characters(to_upper("ab") & "c") == ["A", "B", "c"], "a loop over a text that no variable holds")
+class Word
+    field text = ""
+    method iterate()
+        return this.text
+    end
+end
+assert([ch for ch in Word(text = "t̪a")] == ["t̪", "a"], "a loop over an object whose iterate() gives a text")
+
+print("text tests passed")

@@ -1,0 +1,20 @@
+# Views of an Array of a million values and of a matrix, and assignments to a slice. A view is made in constant time
+# (finding 18 of the audit of December 2026: the positions were counted one by one), so the 400 000 views cost as much
+# as 400 000 small objects; the 40 assignments write a million values each.
+var a = zeros(1000000)
+var m = zeros(250000, 4)
+var checksum = 0
+for r = 1 to 100000 do
+    var whole = a[:]
+    var odd = a[1:1000000 step 2]
+    var reversed = a[1000000:1 step -1]
+    var column = m[:, 3]
+    checksum += len(whole) + len(odd) + len(reversed) + len(column)
+end
+assert(checksum == 100000 * 2750000, "slices: sizes of the views")
+for r = 1 to 20 do
+    a[:] = r
+    m[:, 2] = r
+    a[1:1000000 step 2] = -r
+end
+assert(sum(a) == 0 and sum(m) == 250000 * 20, "slices: assignments")

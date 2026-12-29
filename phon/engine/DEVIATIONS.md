@@ -3137,3 +3137,211 @@ Tests: `test_embed.cpp`.
    have kept calling functions that were retracted.
 
 Tests: `test_modules.cpp`, `tools/test_plugin_builder.cpp`.
+
+## External audit of the engine (2026-12-28)
+
+Report: `Phonometrica-scripting-engine-audit.md` (21 findings, read from the sources without a build). Each finding was
+checked on a build; the record of the checks, with the cases that reproduce them, is `audit-ledger-engine.md` (at the root of the repository).
+The entries below are the decisions that the fixes took. Tests: `test/scripts/test_control_flow.phon`,
+`test/unit/test_lowering.cpp`, and the files named in each entry.
+
+1. **A function has its own loops (finding 3).** `break` and `continue` in a function defined inside a loop were
+   accepted: the parser counted the loops of the enclosing function, and the lowering added the jump to the loop of
+   that function, whose patch then rewrote an instruction of the *enclosing* function at the same index. The parser
+   sets its count of loops to zero for the body of a function, a method or an accessor (`parse_function_body`), and
+   `FuncState::loop_base` gives each function a base in `m_loops`, as `finally_base` does for the `try`s.
+2. **A finally block is lowered in the scope of its `try` (findings 1 and 6).** M5 Errors, entry 5, copies the block at
+   each `return`, `break` and `continue` that leaves the `try`. The copy was lowered in the state of the lowerer at
+   the exit, which was wrong in three ways: the variables of the body were visible in it (a name that one of them hides
+   was read from the inner variable, on this path only); the `try` itself was still on the stack, so that an exit
+   written in the block asked for the same copy again, without end (a compile error "too many registers" for `return`,
+   a stack overflow of the compiler for `break`); and a `break` in the block bound to a loop that the body had started.
+   `emit_finally_copy` lowers the copy with the locals, the loops and the write-backs of by-ref loops cut back to
+   those of the `try` (`FinallyCtx::locals`, `loops`, `writebacks`), and with the stack of `try`s cut below this one;
+   `Cut<T>` puts everything back, also after an error. The registers stay allocated, so the value that a `return` has
+   calculated survives the block.
+   **An exit written in a finally block is allowed**, as it already was when the block ran after a body that ended or
+   after an error: it replaces the exit (or the error) that runs the block, and runs the finally blocks around this
+   one, once each. This is the rule of Java, Python and JavaScript. The alternative is to refuse these exits, as C#
+   does; it would break scripts in which the form already worked, so it is left to the author.
+3. **`break` and `continue` close the captured variables of the body (finding 7).** The jump skipped the `CLOSE` that
+   ends each block it leaves, so the register of a variable that a function had captured was reused while the function
+   still read it: after `break`, by the next variable declared after the loop; after `continue`, by the same variable of
+   the next pass, which all the functions then shared (M4, entry 10, shares the *counter* of a loop on purpose, not the
+   variables of its body). The exit now emits `CLOSE` from the first register of the body (`LoopCtx::body_reg`) when a
+   variable at or above it is captured, after the finally blocks, which may still use or capture it. The variable of the
+   loop itself (counter, item, `while var`) is below this register and stays shared. A function created later in the
+   body cannot have run in the pass that exits, so the captures known when the exit is lowered are the ones that count;
+   the variables that are out of scope in a finally block copied at an exit (`FuncState::hidden`) are counted too.
+4. **A loop by reference over a local variable keeps the variable (finding 2).** "First-class references", entry 7,
+   moved a local list into the register of the loop and emptied the local, to spare the copy that a shared list needs.
+   The variable was therefore `null` in the body (`len(xs)` failed), and stayed `null` after an error caught in the
+   same function: the handler drops the registers of the loop, and the write-back never ran, although the manual says
+   that an interrupted loop leaves the list as it was. The same happened when `ITER_INITREF` refused the value. The
+   local now keeps its value, like a module or captured variable, and `ITER_INITREF` gives the loop a copy of its own,
+   put back by `break`, `return` and the normal end, dropped by an error. Cost, measured on 5 loops over 1 000 000
+   integers: 0.50 s -> 0.53 s when each loop has a new list; 0.28 s -> 0.45 s when the same local list is gone through
+   five times, which is the time that a list of the script always took (the emptied local was the only path that kept
+   the boxes of the items from one loop to the next). Moving the local is still possible when nothing can see it (no
+   `try` around the loop in the function, no function that captures it, no use of its name in the body); it was left
+   out because the last two conditions are only known at the end of the function.
+   Not fixed: a `return` whose value raises an error that a `try` *inside* the body catches has already put the list
+   back, so a later error in the same loop keeps the items modified before that `return`.
+5. **Operands are checked before they are encoded (findings 4 and 11, N06).** `encode_ABx`, `encode_AsBx` and
+   `encode_Ax` keep the low bits of their operand. A jump over more than 32 767 instructions therefore went the other
+   way (the VM then read outside the code), and the 65 537th constant of a function was read as the first. Every wide
+   operand now goes through one of four places in the lowerer, which refuse a value that does not fit with a compile
+   error at the line of the instruction: `emit_ABx` (index of a constant, a module slot, a prototype, a method or a
+   class: 65 536), `emit_AsBx`/`emit_jump_back` and `set_jump` (jumps, the only place where the distance of an emitted
+   jump is written: -32 768 to 32 767), `emit_extra` (24 bits). `emit_ABC` checks its three 8-bit fields as an internal
+   error. Two fields had no limit at all: the index of an upvalue (8 bits in `UpvalDesc` and `GETUPVAL`; the 257th
+   variable captured through two levels of functions was read as the first, now refused, `kMaxUpvalues`), and the
+   number of axes of a *read* of a part of an Array (the mask of 33 axes shifted a bit out of 32; `emit_axis_parts`
+   now has the limit of 8 axes for reads and writes). A chunk that is only checked (`CompileEnv::errors`) keeps its
+   slot numbers unchecked: they are not real ones. A text is a constant of its own each time it is written, so the
+   limit of 65 536 constants also counts the texts of a large literal table; wide constant indices would lift it.
+6. **Sizes and strides of an Array (finding 5).** `NumArray::make` multiplied the dimensions, and `buffer_alloc` the
+   number of values by 8, without a check: `zeros(4000000000, 4000000000)` reached `memset` with a wrapped size.
+   `checked_count` refuses a negative dimension and a number of values whose buffer has no size (`[Value error] an
+   Array cannot have so many values`), before anything is allocated; an array with an empty dimension is valid whatever
+   the others. The buffer is obtained with `cell_try_alloc`, which returns null instead of ending the process: a size
+   that the system refuses is `[Runtime error] not enough memory for an Array of N values`, which a script can catch.
+   (A size that the system grants without having the memory is not detected.) The stride of a slice with at most one
+   position keeps that of the axis (`slice_stride`): its step is never applied and can be any Integer, so the product
+   of two such steps overflowed. With two positions or more, both are in the buffer and the product cannot overflow.
+7. **`FORPREP` makes the first test of a counted loop (finding 8).** It stored the start minus the step, and `FORLOOP`
+   added the step back before the first test. In Floats the two operations do not cancel: `for i = 1.0 to 1.0 step
+   1e20` gave 0, `for i = 0.1 to 0.1 step 1.0` a value below 0.1, and an infinite step no value at all. `FORPREP` now
+   compares the start with the limit, sets the variable to the start as it is written and falls into the body, or jumps
+   past `FORLOOP`; `FORLOOP` adds the step and tests the next values, as before. In the bytecode, the jump of `FORPREP`
+   therefore goes one instruction further (the one line that changed in `test/golden/disasm/controlflow.dis`). The
+   values after the first are still obtained by adding the step repeatedly: loops whose values were right are unchanged,
+   and so are loops on Integers, whose limits need no Float any more.
+   A Float loop that has reached its limit stops there. If more values are due but adding the step leaves the variable
+   unchanged (`for i = 1.0 to 2.0 step 1e-20`, a step of 1 beyond 2^53, an infinite start), the loop raises `[Value
+   error] the step of the 'for' loop (S) is too small to change its variable (X)` instead of running without end.
+   A bound or a step that is `nan` still gives a loop that does not run, as before: making it an error, like a step
+   of zero, is left to the author.
+8. **An operand keeps the value that it had when it was evaluated (finding 9, N05).** `expr_any` lends the register of a
+   local variable to the instruction that uses it, without a copy. The instruction then reads the variable when it
+   runs, after the operands that follow it: in `x + change()`, where `change` assigns `x` (a function that has
+   captured it, or a `ref` parameter), the sum used the new `x` for a local variable and the old one for a variable of
+   the script or a captured one, which are read into a register when they are reached. `expr_before` copies the
+   variable into a register of its own when the operands that follow can run code (`can_run_code`: a call, an index or
+   a field, which may call `get_item` or an accessor, a text built from values; never a number, a name or an operator),
+   and `drop_copy` empties the copy after the instruction, so that a list does not keep a second owner that would make
+   its next store copy it. It is used for the left operand of a binary operator, for the list of `xs[f()]` and
+   `xs[a:f()]`, and for the variable of `x += f()`. The cost is two instructions next to a call; an expression without
+   a call is lowered as before.
+   The same aliasing, the other way round: `x = y and x` stored `y` in the register of `x` before the second operand
+   read it, so `x` became `y`. When the register of the result is that of a variable that the second operand may read,
+   `compile_logical` builds the result in a register of its own.
+9. **A variable exists once its first value is calculated (finding 10, N01, N04).** The lowering declared the name of a
+   local variable, of a condition variable (`if var`, `while var`) and of an option before it lowered the first value,
+   so a use of the same name in that value was the new variable, read from a register that had not been written: the
+   value that an earlier statement had left there for `var x = x + 1` and `if var x = x`, the value of the pass before for
+   `while var`, and the mark of an option that was not given for `function f(gain = gain)`, which then reached the
+   script as a value. The first value is now lowered in the scope around the declaration, as the bounds of `for x = 1
+   to x` and the collection of `for x in x` already were, and the name is declared after it: the same name is the
+   variable that the new one hides (a parameter, a variable of an outer block, of the function around or of the
+   script), or an undeclared name. For an option, the names of this option and of the next ones are out of scope in its
+   default value; those of the parameters and of the options before it are not (`high = low`).
+   Two exceptions. A value that is a function is lowered with the name in scope, since its body runs later and calls
+   the function through the variable (`var fact = function(n) ... fact(n - 1) ... end`). A variable of the script
+   exists from the start of the script, so `var y = y` at the top level reads `null`, as before.
+   This is a rule of the language that was not written down: the script editor followed the old order
+   (`name_resolver.cpp`, and the test that expected the inner `x` of `var x = x` to be the new variable), and now
+   follows this one. The other possible rule, in which the name is in scope in its own first value, would make a use of
+   it an error, since it has no value yet; it is left to the author to confirm.
+10. **`linspace` over a span that overflows (finding 16).** The step was `(last - first) / (n - 1)`: for two finite ends
+    whose difference is not finite (`linspace(-1e308, 1e308, 3)`), it was infinite, the values between the ends were
+    `nan` and infinite, and the first end was `nan` too (`first + 0 * inf`; only the last one was set). Both ends are now
+    stored as they are given. For such a span, the values between them are `std::lerp(first, last, i / (n - 1))`, which
+    does not form the difference; every other span is calculated as before, value for value.
+11. **`slice(text, from, to)` resolves its positions first (finding 12).** The binding called `mid(from, to - from + 1)`:
+    the number of characters was calculated from the positions as they were given, and a negative number means "to the
+    end" for `mid`. `slice("abcd", 2, -2)` gave "bcd" instead of "bc", and a range that ends before it starts
+    (`slice("abcd", 3, 1)`) gave the rest of the text. Each position is now counted from the end if it is negative, as
+    in `text[from:to]`, the part of the range that is outside the text is left out, and a range that ends before it
+    starts is empty. For two positions inside the text, in this order, the result is that of the brackets. The
+    function stays more tolerant than the brackets, which refuse a position outside the text: scripts rely on
+    `slice(s, i, len(s) + 1)` and the like. Two results change besides the ones above: a first position of 0 or
+    before the start no longer adds to the number of characters (`slice("abcd", 0, 2)` was "abc", is "ab").
+12. **`split(text, separator)` works on the text as it is written (findings 13 and 17).** `String::split`, which the
+    application uses, is byte-wise ("old Phonometrica semantics"), and so are `split(text, regex)`, `count`, `replace`
+    and `contains`. The binding for scripts was written apart, with `find` and `mid`, which count characters: `find`
+    gives the position of the character that *contains* the occurrence, and the whole character was then left out.
+    A separator that is a part of a character therefore removed the rest of it: the tilde of a decomposed "ã" split
+    at "a", the letter when the separator was the tilde, and the carriage return of a Windows line end split at "\n"
+    (one character for the Unicode rules). The binding now scans the bytes once, from the end of the last occurrence,
+    and each piece is the exact text between two occurrences, so that `join(split(s, sep), sep)` is `s`. Texts in which
+    the separator is made of whole characters give the same pieces as before. **Visible change:** the lines of a text
+    with Windows line ends, split at "\n", keep their carriage return, as with a Regex and as in the old engine; the
+    loss of the carriage return was an accident of the character positions, and it also changed the text.
+    The other reading of the manual ("a character is a symbol that a reader would count as such") is that a separator
+    only matches whole characters. It was not chosen: it would make `split` differ from every function above, and
+    `split(text, "\n")` would no longer divide a text with Windows line ends at all.
+    The single scan also removes a cost that grew with the square of the number of pieces: each `find` converted a
+    byte offset to a character position from the start of the text (see the performance table of
+    `audit-ledger-engine.md`).
+13. **JSON follows RFC 8259 where it did not (findings 14 and 15, N07, N08).**
+    *Numbers written.* A Float was written with 15 significant digits (`String::convert`), which do not always give the
+    same Float back: `1.0000000000000002` became `1`, and the largest Float a number that reads as infinity.
+    `write_float` writes 15 digits when they are enough, so the usual numbers are written as before, and 16 or 17
+    otherwise, with `std::to_chars` and `fast_float`, which do not depend on the locale of the process (as
+    `format_number` does for Praat files). The display of numbers elsewhere is unchanged.
+    *Keys written.* A key that is not a text is written as its text: the keys `1` and `"1"` of a Table gave an object
+    with the name `"1"` twice, of which one value was lost on reading. Two keys with the same name are now an error
+    (`[JSON error] Two keys of a Table have the same name in JSON`); keys that are not texts are still accepted when
+    their names differ.
+    *Numbers read.* The parser took the digits without counting them and left the rest to `strtod`, which reads more
+    than JSON: `01`, `1.` and `-.5` were accepted. It now follows the grammar of section 6 and reports the first
+    character that it does not allow. The conversion uses `std::from_chars` and `fast_float`. A number too large for a
+    Float (`1e400`) was read as infinity, which `to_json` cannot write: it is refused with `Number too large for a
+    Float`, a message of its own. A number too small is 0, and an integer beyond the range of Integer a Float, as before.
+    *Texts read.* A control character inside a string (a tabulation, a line end) was copied; section 7 requires an
+    escape, and the text is now refused at this character. **Visible change:** a file with such strings, which other
+    readers of JSON refuse too, is no longer read.
+    *Depth.* The parser and the writer call themselves for each array or object inside another one, without a limit:
+    200 000 brackets overflowed the stack of the process. Both stop at 1000 levels, with an error.
+    Left as they are: a byte order mark at the start of the text is an error (`read_file` removes it), and an object
+    with the same name twice keeps the last value.
+14. **The positions of a slice are calculated, not counted (finding 18).** To make a view of an Array, or to check an
+    assignment to a slice, the interpreter went through every selected position only to count them and to find the
+    first one: `a[:]` of an Array of ten million values took 2 ms without copying a value. `slice_range` gives both
+    from the first and the last position: the positions go one way by equal steps, so they are all inside the
+    collection if these two are, and the last one is the first plus as many steps as fit before the stop. The errors
+    are the same: a position outside the collection is refused if it is reached, and a stop that the step passes over is
+    not. Used for the view of an Array (`GETSLICE`, `GETVIEW`), and for the check that comes before the writes of
+    `SETSLICE` and `SETVIEW`; reading a slice of a List or of a text still goes through its items, which it copies.
+    `test_slices.phon` compares the slices of Arrays and Lists, read and written, with the rule written as a loop, for
+    the lengths 0 to 10 and every start, stop and step around them (208 208 cases), and passes on the engine before
+    the change as well.
+15. **A loop over a text finds its characters one at a time (finding 19).** "M5 Iteration" left the texts for later, and
+    `ITER_INIT` made a List of one-character texts of the whole text before the first pass: a loop that stops at its
+    first character took a time, and a memory, proportional to the length of the text. The loop now keeps the text in
+    `R[A]` and the place of the next character among its bytes in `R[A+2]`, and `ITER_NEXT` finds one character per
+    pass, from its own start, as `String::at` does. The text in `R[A]` is the snapshot: replacing or modifying the
+    variable during the loop gives the variable a copy, and the loop goes on with the text it started with, as before.
+    Same characters, positions and results as before (`test_text.phon`, whose loops also pass on the engine before
+    the change).
+    Noticed while measuring, and not changed: a List that a loop makes of a Set (as it did of a text) is not freed when
+    the loop ends, but at the next cycle collection, which starts after a number of candidates, whatever their size;
+    looping many times over a large Set therefore holds one List per loop for a while.
+16. **Functions that read an Array read a packed view where it is (finding 20).** `contiguous()` returns the array
+    itself only if it starts at the beginning of its buffer, and gathers the others into a new buffer. A column of a
+    matrix, or a range of an Array with one dimension, has its values one after the other, but not at the beginning:
+    `sqrt(m[:, 2])` copied the column before it read it. `NumArray::packed()` also accepts an array that is packed
+    anywhere in its buffer, to be read at `values()`; the functions of `lib/array.cpp` (`sqrt` and the other functions
+    of each value, `sum`, `mean`, `min`, `max`, `diff`, `transpose`) and the operators between Arrays use it. A view
+    with a step, or reversed, is still gathered. Nothing is written through the result, so the rules of copy on write
+    are untouched; `contiguous()` keeps its meaning for the code that reads from `data()` or writes.
+17. **The lowerer finds the constants of a large function in a table (finding 21).** `Proto::add_constant` reads the
+    whole pool to find a constant with the same bits, for each constant: a time that grows with the square of their
+    number (0.41 s to compile a function with 60 000 different numbers, 0.2 s for a script of 20 000 lines that fill a
+    table; a text is never found, since each text is a cell of its own, and costs the same). `Lowerer::add_constant`
+    keeps, for a pool of more than 32 constants, a table from the bits of each constant to its first index
+    (`FuncState::constant_index`), which lives as long as the function is lowered. The pool, its order and the bytecode
+    are the same, constant for constant: the listings of every script of the repository and of three generated ones
+    (60 001 numbers; 40 000 texts and numbers; 6 500 constants with repetitions) are identical with and without the
+    table. The script editor checks a script while it is typed, which is where a large script paid this cost most often.
