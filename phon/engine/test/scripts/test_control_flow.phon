@@ -1,5 +1,5 @@
 # Control flow across try/finally, loops and closures (audit of the scripting engine, December 2026).
-# Each group failed before its fix: see dev/AUDIT-scripting-engine.md.
+# Each group failed before its fix: see audit-ledger-engine.md.
 
 # --- Findings 1 and 6: the finally block that an early exit runs ----------------------------------------------------
 

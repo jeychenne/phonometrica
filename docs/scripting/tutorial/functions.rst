@@ -264,7 +264,7 @@ Each call of ``make_counter`` creates a new variable ``n``, so that two counters
     end
     print(functions[1]())              # 3, not 1
 
-To give each function its own value, create it in a separate function that receives this value as a parameter:
+This only applies to the variable of the loop. A variable created with ``var`` in the body of the loop is a new one at each pass, so that copying the value first (``var value = i``) is enough for each function to keep its own. Another solution is to create the function in a separate function that receives the value as a parameter:
 
 .. code:: phon
 

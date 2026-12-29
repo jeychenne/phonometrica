@@ -1,8 +1,8 @@
 // Phonometrica engine — tests of the lowering: scopes and jumps of the control flow, limits of the encoding.
 // Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
 //
-// The cases come from the audit of the scripting engine of December 2026 (dev/AUDIT-scripting-engine.md): each one
-// failed before its fix. Those that concern the bytecode only compile the script, or read its listing: a wrong jump
+// The cases come from the audit of the scripting engine of December 2026 (audit-ledger-engine.md, at the root of the
+// repository): each one failed before its fix. Those that concern the bytecode only compile the script, or read its listing: a wrong jump
 // must not be executed.
 
 #include "test_framework.hpp"
@@ -15,6 +15,18 @@
 #include <string>
 
 using namespace phonometrica;
+
+// Whether the tests are built with AddressSanitizer or ThreadSanitizer (GCC and MSVC define a macro, Clang has a feature).
+#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
+#define PHON_TEST_WITH_SANITIZER 1
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer)
+#define PHON_TEST_WITH_SANITIZER 1
+#endif
+#endif
+#ifndef PHON_TEST_WITH_SANITIZER
+#define PHON_TEST_WITH_SANITIZER 0
+#endif
 
 namespace {
 
@@ -226,7 +238,7 @@ TEST_CASE("arrays: a size that cannot be allocated is an error of the script")
 	// The number of values is checked before the buffer is made (test_array.phon has the sizes that do not fit). A
 	// size that fits but that the system refuses ended the process: it is an error that the script can catch.
 	const char *code = "var message = \"\"\ntry\n\tvar a = zeros(100000000000000)\ncatch e\n\tmessage = e.message\nend\nmessage\n";
-#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
+#if PHON_TEST_WITH_SANITIZER
 	(void) code; // the allocator of a sanitizer stops the process instead of returning null
 #else
 	CHECK(run_text(code) == "[Runtime error] not enough memory for an Array of 100000000000000 values");

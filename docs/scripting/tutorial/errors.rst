@@ -64,6 +64,8 @@ The optional keyword ``finally`` introduces instructions that are always execute
         close(file)
     end
 
+The instructions after ``finally`` belong to the block that contains the ``try``: a variable created between ``try`` and ``finally`` does not exist there. Avoid leaving them with ``return``, ``break`` or ``continue``: such an instruction replaces the one that was leaving the ``try`` block, and if an error was on its way, the error is lost.
+
 Blocks can be nested. An error that occurs between ``catch`` and ``end`` is handled by the enclosing ``try``, if there is one. In particular, ``throw e`` passes the error on, after doing something with it; the error keeps its original ``trace``.
 
 Signaling errors
