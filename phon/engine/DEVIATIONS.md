@@ -3238,8 +3238,8 @@ The entries below are the decisions that the fixes took. Tests: `test/scripts/te
    `compile_logical` builds the result in a register of its own.
 9. **A variable exists once its first value is calculated (finding 10, N01, N04).** The lowering declared the name of a
    local variable, of a condition variable (`if var`, `while var`) and of an option before it lowered the first value,
-   so a use of the same name in that value was the new variable, read from a register that had not been written: what
-   an earlier statement had left there for `var x = x + 1` and `if var x = x`, the value of the pass before for
+   so a use of the same name in that value was the new variable, read from a register that had not been written: the
+   value that an earlier statement had left there for `var x = x + 1` and `if var x = x`, the value of the pass before for
    `while var`, and the mark of an option that was not given for `function f(gain = gain)`, which then reached the
    script as a value. The first value is now lowered in the scope around the declaration, as the bounds of `for x = 1
    to x` and the collection of `for x in x` already were, and the name is declared after it: the same name is the
@@ -3283,7 +3283,7 @@ The entries below are the decisions that the fixes took. Tests: `test/scripts/te
     `split(text, "\n")` would no longer divide a text with Windows line ends at all.
     The single scan also removes a cost that grew with the square of the number of pieces: each `find` converted a
     byte offset to a character position from the start of the text (see the performance table of
-    `audit-ledger-engine.md` (at the root of the repository)).
+    `audit-ledger-engine.md`).
 13. **JSON follows RFC 8259 where it did not (findings 14 and 15, N07, N08).**
     *Numbers written.* A Float was written with 15 significant digits (`String::convert`), which do not always give the
     same Float back: `1.0000000000000002` became `1`, and the largest Float a number that reads as infinity.
