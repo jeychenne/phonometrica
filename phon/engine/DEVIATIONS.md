@@ -653,6 +653,8 @@ architecture §10.5).
    `RET`/`JMP`. `return` unwinds to the function's try-depth; `break`/`continue` to the
    enclosing loop's. A `return` value is evaluated before the `finally`s run (Java
    order). `RET` also defensively discards any handlers left by the returning frame.
+   Written in a `finally` block, they cannot leave it (2026-12-29): see "External audit of
+   the engine", entry 2.
 
 6. **Errors carry a backtrace, captured once at first raise** (`Error` gains a
    `trace` field at slot 1). `iso.raise` and the `THROW` opcode call
@@ -3160,10 +3162,17 @@ The entries below are the decisions that the fixes took. Tests: `test/scripts/te
    those of the `try` (`FinallyCtx::locals`, `loops`, `writebacks`), and with the stack of `try`s cut below this one;
    `Cut<T>` puts everything back, also after an error. The registers stay allocated, so the value that a `return` has
    calculated survives the block.
-   **An exit written in a finally block is allowed**, as it already was when the block ran after a body that ended or
-   after an error: it replaces the exit (or the error) that runs the block, and runs the finally blocks around this
-   one, once each. This is the rule of Java, Python and JavaScript. The alternative is to refuse these exits, as C#
-   does; it would break scripts in which the form already worked, so it is left to the author.
+   **An exit cannot leave a finally block** (decision of the author, 2026-12-29). The fix first allowed it, with the
+   rule of Java, Python and JavaScript: the exit replaced the one that ran the block, and an error on its way was lost
+   without notice. `return`, `break` and `continue` that would leave the block are now a compile error, as in C#
+   (`'return' cannot leave a 'finally' block`, at the keyword). A `break` or `continue` whose loop starts in the block,
+   the `return` of a function defined in it and `throw` are allowed, and so are the exits of the body and of the catch
+   clauses, which run the block. The check is in the parser, which every script goes through and which already refuses
+   a `break` without a loop: `Parser::m_finally_loops` is the number of loops around the innermost finally block of the
+   function (-1 if there is none), so that `break` and `continue` need a deeper loop, and `return` is refused as soon as
+   there is a block. The editor gets the error from the same parser, and the name resolver has nothing to add.
+   `emit_finally_copy` still cuts the stacks: a script that is only checked is lowered after the error, and the exit
+   would ask for the same copy again.
 3. **`break` and `continue` close the captured variables of the body (finding 7).** The jump skipped the `CLOSE` that
    ends each block it leaves, so the register of a variable that a function had captured was reused while the function
    still read it: after `break`, by the next variable declared after the loop; after `continue`, by the same variable of
@@ -3171,8 +3180,9 @@ The entries below are the decisions that the fixes took. Tests: `test/scripts/te
    variables of its body). The exit now emits `CLOSE` from the first register of the body (`LoopCtx::body_reg`) when a
    variable at or above it is captured, after the finally blocks, which may still use or capture it. The variable of the
    loop itself (counter, item, `while var`) is below this register and stays shared. A function created later in the
-   body cannot have run in the pass that exits, so the captures known when the exit is lowered are the ones that count;
-   the variables that are out of scope in a finally block copied at an exit (`FuncState::hidden`) are counted too.
+   body cannot have run in the pass that exits, so the captures known when the exit is lowered are the ones that count.
+   (The variables that are out of scope in a finally block copied at an exit were counted too, for an exit written in
+   this block; such an exit is now refused, see entry 2, and `FuncState::hidden` is gone.)
 4. **A loop by reference over a local variable keeps the variable (finding 2).** "First-class references", entry 7,
    moved a local list into the register of the loop and emptied the local, to spare the copy that a shared list needs.
    The variable was therefore `null` in the body (`len(xs)` failed), and stayed `null` after an error caught in the

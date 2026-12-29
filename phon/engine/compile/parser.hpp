@@ -46,7 +46,7 @@ private:
 	struct Mark
 	{
 		Scanner::BlockContext context;
-		int method_depth, loop_depth, conditionals;
+		int method_depth, loop_depth, finally_loops, conditionals;
 		intptr_t line, column;
 	};
 	// Thrown when nothing sensible can follow (the end of a block is missing): ends parse().
@@ -105,6 +105,7 @@ private:
 	AutoAst parse_block(bool scope);
 	// The body of a function, a method or an accessor: the loops around it are not those of `break` and `continue` in it.
 	AutoAst parse_function_body();
+	AutoAst parse_finally_body();
 	AutoAst parse_modified_declaration();
 	AutoAst parse_declaration(DeclModifier modifier);
 	AutoAst parse_function(DeclModifier modifier);
@@ -175,6 +176,9 @@ private:
 	int m_method_depth = 0;
 	// Nesting depth of enclosing loops, so break/continue outside a loop errors.
 	int m_loop_depth = 0;
+	// The loops around the innermost enclosing `finally` block of the function (their nesting depth), which `break` and
+	// `continue` cannot reach from the block, or -1 outside of such a block. `return` always leaves the block.
+	int m_finally_loops = -1;
 	// Nesting depth of enclosing `if` expressions.
 	int m_conditionals = 0;
 

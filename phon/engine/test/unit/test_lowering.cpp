@@ -49,6 +49,20 @@ bool refused(const std::string &code, const char *needle)
 	return compile_error(code).find(needle) != std::string::npos;
 }
 
+// The line of the error that compiling `code` raises, or 0.
+intptr_t error_line(const std::string &code)
+{
+	try
+	{
+		(void) disassemble_source(String(code));
+	}
+	catch (const SyntaxError &e)
+	{
+		return e.line;
+	}
+	return 0;
+}
+
 std::string run_text(const std::string &code)
 {
 	Variant v = do_string(String(code));
@@ -92,6 +106,61 @@ TEST_CASE("lowering: break and continue do not reach a loop of the enclosing fun
 	                  "\t\ttotal += f(i)\n\tend\n\treturn total\nend\nouter()\n") == "4");
 }
 
+// --- finding 1: `return`, `break` and `continue` cannot leave a finally block --------------------------------------
+
+TEST_CASE("lowering: an exit cannot leave a finally block")
+{
+	const char *RETURN = "'return' cannot leave a 'finally' block";
+	const char *BREAK = "'break' cannot leave a 'finally' block";
+	const char *CONTINUE = "'continue' cannot leave a 'finally' block";
+
+	// The case of the audit: the block asked for a copy of itself, until the function had no register left.
+	CHECK(refused("function f()\n\ttry\n\t\treturn 1\n\tfinally\n\t\treturn 2\n\tend\nend\n", RETURN));
+	CHECK(refused("while true do\n\ttry\n\t\tbreak\n\tfinally\n\t\tbreak\n\tend\nend\n", BREAK));
+	CHECK(refused("for i = 1 to 3 do\n\ttry\n\t\tcontinue\n\tfinally\n\t\tcontinue\n\tend\nend\n", CONTINUE));
+
+	// Whatever the body does, with a catch clause or not, with a value or not, in a function or not.
+	CHECK(refused("function f()\n\ttry\n\t\tthrow Error(\"a\")\n\tfinally\n\t\treturn 2\n\tend\nend\n", RETURN));
+	CHECK(refused("function f()\n\ttry\n\t\tprint(1)\n\tcatch e\n\t\tprint(2)\n\tfinally\n\t\treturn\n\tend\nend\n", RETURN));
+	CHECK(refused("try\n\tprint(1)\nfinally\n\treturn\nend\n", RETURN));
+	CHECK(refused("for x in [1, 2] do\n\ttry\n\t\tprint(x)\n\tfinally\n\t\tbreak\n\tend\nend\n", BREAK));
+	CHECK(refused("repeat\n\ttry\n\t\tprint(1)\n\tfinally\n\t\tcontinue\n\tend\nuntil true\n", CONTINUE));
+	CHECK(refused("class ExitP\n\tmethod to_string()\n\t\ttry\n\t\t\tprint(1)\n\t\tfinally\n\t\t\treturn \"a\"\n\t\tend\n\tend\nend\n", RETURN));
+
+	// In the blocks inside the finally block: a condition, a loop (which a `return` leaves), each part of a `try`.
+	CHECK(refused("while true do\n\ttry\n\t\tprint(1)\n\tfinally\n\t\tif 1 < 2 then\n\t\t\tbreak\n\t\tend\n\tend\nend\n", BREAK));
+	CHECK(refused("function f()\n\ttry\n\t\tprint(1)\n\tfinally\n\t\twhile true do\n\t\t\treturn 1\n\t\tend\n\tend\nend\n", RETURN));
+	for (const char *part : {"\t\t\treturn 1\n\t\tcatch e\n\t\t\tprint(2)\n\t\tfinally\n\t\t\tprint(3)\n",
+	                         "\t\t\tprint(1)\n\t\tcatch e\n\t\t\treturn 2\n\t\tfinally\n\t\t\tprint(3)\n",
+	                         "\t\t\tprint(1)\n\t\tcatch e\n\t\t\tprint(2)\n\t\tfinally\n\t\t\treturn 3\n"})
+		CHECK(refused(std::string("function f()\n\ttry\n\t\tprint(0)\n\tfinally\n\t\ttry\n") + part + "\t\tend\n\tend\nend\n", RETURN));
+	// A loop of the outer block is around the `try` of the inner one, whose own block cannot leave it.
+	CHECK(refused("try\n\tprint(1)\nfinally\n\twhile true do\n\t\ttry\n\t\t\tprint(2)\n\t\tfinally\n\t\t\tbreak\n\t\tend\n\tend\nend\n", BREAK));
+	// The rule is back after an inner block, a loop and a function.
+	CHECK(refused("while true do\n\ttry\n\t\tprint(1)\n\tfinally\n\t\ttry\n\t\t\tprint(2)\n\t\tfinally\n\t\t\tprint(3)\n\t\tend\n"
+	              "\t\tbreak\n\tend\nend\n", BREAK));
+	CHECK(refused("while true do\n\ttry\n\t\tprint(1)\n\tfinally\n\t\tfor i = 1 to 2 do\n\t\t\tbreak\n\t\tend\n\t\tcontinue\n\tend\nend\n", CONTINUE));
+	CHECK(refused("function f()\n\ttry\n\t\tprint(1)\n\tfinally\n\t\tvar g = function()\n\t\t\treturn 1\n\t\tend\n\t\treturn g()\n\tend\nend\n", RETURN));
+	// A function defined in the block has a rule of its own.
+	CHECK(refused("try\n\tprint(1)\nfinally\n\tvar g = function()\n\t\ttry\n\t\t\tprint(2)\n\t\tfinally\n\t\t\treturn 1\n\t\tend\n\tend\nend\n", RETURN));
+
+	// The error is that of the line of the keyword.
+	CHECK(error_line("function f()\n\ttry\n\t\treturn 1\n\tfinally\n\t\tprint(1)\n\t\treturn 2\n\tend\nend\n") == 6);
+	CHECK(error_line("while true do\n\ttry\n\t\tbreak\n\tfinally\n\t\tbreak\n\tend\nend\n") == 5);
+
+	// Without a loop, there is nothing to leave.
+	CHECK(refused("try\n\tprint(1)\nfinally\n\tbreak\nend\n", "'break' outside of a loop"));
+	CHECK(refused("while true do\n\ttry\n\t\tprint(1)\n\tfinally\n\t\tvar g = function()\n\t\t\tcontinue\n\t\tend\n\tend\nend\n",
+	              "'continue' outside of a loop"));
+
+	// The exits of the body, of a catch clause and of the code after the `try` are allowed, in a function defined in the
+	// block as well. (Those of the loops and the functions inside the block are in scripts/test_control_flow.phon.)
+	CHECK(compile_error("function f()\n\twhile true do\n\t\ttry\n\t\t\tif 1 < 2 then\n\t\t\t\tbreak\n\t\t\tend\n\t\t\tcontinue\n\t\tcatch e\n"
+	                       "\t\t\treturn 1\n\t\tfinally\n\t\t\tprint(1)\n\t\tend\n\t\tif 1 < 2 then\n\t\t\tcontinue\n\t\tend\n\t\tbreak\n\tend\n\treturn 2\nend\n") == "");
+	CHECK(compile_error("try\n\tprint(1)\nfinally\n\tvar g = function()\n\t\twhile true do\n\t\t\ttry\n\t\t\t\tbreak\n\t\t\tcatch e\n\t\t\t\treturn 1\n"
+	                       "\t\t\tfinally\n\t\t\t\tprint(2)\n\t\t\tend\n\t\tend\n\t\treturn 2\n\tend\nend\n") == "");
+}
+
 // --- finding 4: operands that do not fit their field ----------------------------------------------------------------
 
 namespace {
@@ -125,20 +194,6 @@ std::string constants(int n)
 	for (int i = 1; i < n; ++i)
 		s += "\tx = " + std::to_string(i) + ".5\n";
 	return s + "\treturn x\nend\n";
-}
-
-// The line of the error that compiling `code` raises, or 0.
-intptr_t error_line(const std::string &code)
-{
-	try
-	{
-		(void) disassemble_source(String(code));
-	}
-	catch (const SyntaxError &e)
-	{
-		return e.line;
-	}
-	return 0;
 }
 
 } // namespace

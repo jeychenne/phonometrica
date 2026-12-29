@@ -3,76 +3,9 @@
 
 # --- Findings 1 and 6: the finally block that an early exit runs ----------------------------------------------------
 
-# A `return`, `break` or `continue` of a finally block replaces the exit that runs the block (the lowering of the block
-# asked for the same block again, without end).
-function return_in_both()
-    try
-        return 1
-    finally
-        return 2
-    end
-end
-assert(return_in_both() == 2, "a return of the finally block replaces the return of the body")
-
-function break_in_both()
-    var n = 0
-    while true do
-        n += 1
-        try
-            break
-        finally
-            break
-        end
-    end
-    return n
-end
-assert(break_in_both() == 1, "break in the body and in the finally block")
-
-function continue_then_break()
-    var n = 0
-    for i = 1 to 5 do
-        n += 1
-        try
-            continue
-        finally
-            break
-        end
-    end
-    return n
-end
-assert(continue_then_break() == 1, "a break of the finally block replaces the continue of the body")
-
-function break_then_continue()
-    var n = 0
-    for i = 1 to 3 do
-        try
-            break
-        finally
-            n += 1
-            continue
-        end
-    end
-    return n
-end
-assert(break_then_continue() == 3, "a continue of the finally block replaces the break of the body")
-
-# The finally blocks around the one that exits run once each.
+# An exit that would leave a finally block is a compile error: see "an exit cannot leave a finally block" in
+# unit/test_lowering.cpp. The exits of the body and of the catch clauses run the block on their way out, once.
 var trail = []
-function nested_returns()
-    try
-        try
-            return 1
-        finally
-            append(trail, "inner")
-            return 2
-        end
-    finally
-        append(trail, "outer")
-    end
-end
-assert(nested_returns() == 2 and trail == ["inner", "outer"], "the outer finally block runs once after a return of the inner one")
-
-clear(trail)
 function nested_plain()
     try
         try
@@ -85,15 +18,6 @@ function nested_plain()
     end
 end
 assert(nested_plain() == 1 and trail == ["inner", "outer"], "a return runs the finally blocks from the inside out, once each")
-
-function swallow()
-    try
-        throw Error("lost")
-    finally
-        return 3
-    end
-end
-assert(swallow() == 3, "a return of the finally block drops the error that runs the block")
 
 function value_first()
     var x = 1
@@ -119,60 +43,108 @@ end
 clear(trail)
 assert(busy_finally(4, 2) == 42 and trail == ["4-2-6"], "the result of a return survives the finally block")
 
-# A break of the finally block cancels the return, and the code after the loop runs.
-clear(trail)
-function break_cancels_return()
-    var reached = false
-    try
-        while true do
-            try
-                return 1
-            finally
-                break
-            end
-        end
-        reached = true
-    finally
-        append(trail, "outer")
-    end
-    return reached
-end
-assert(break_cancels_return() == true and trail == ["outer"], "a break of a finally block cancels the return that runs it")
-
-# The loop of a break in a finally block is the loop around the `try`, not a loop that the body started.
-function loop_inside_try()
-    var outer = 0
-    var inner = 0
-    while outer < 3 do
-        outer += 1
-        try
-            while true do
-                inner += 1
-                return -1
-            end
-        finally
-            break
-        end
-    end
-    return [outer, inner]
-end
-assert(loop_inside_try() == [1, 1], "a break of a finally block leaves the loop around the try")
-
-function continue_outer_loop()
-    var passes = 0
-    for i = 1 to 3 do
+# A loop inside the finally block has its own `break` and `continue`, whichever way the block is reached. They end there:
+# the exit or the error that runs the block goes on, and so does the loop around the `try`.
+function loop_in_finally(mode)
+    clear(trail)
+    for i = 1 to 2 do
         try
             for j = 1 to 10 do
-                passes += 1
-                return -1
+                if mode == "return" then
+                    return "returned"
+                end
+                if mode == "throw" then
+                    throw Error("thrown")
+                end
+            end
+            if mode == "break" then
+                break
+            end
+            if mode == "continue" then
+                continue
             end
         finally
-            continue
+            for k = 1 to 10 do
+                if k == 2 then
+                    continue
+                end
+                if k == 4 then
+                    break
+                end
+                append(trail, k)
+            end
+            append(trail, "end")
         end
+        append(trail, "after")
     end
-    return passes
+    return "done"
 end
-assert(continue_outer_loop() == 3, "a continue of a finally block continues the loop around the try")
+assert(loop_in_finally("none") == "done" and trail == [1, 3, "end", "after", 1, 3, "end", "after"], "a loop in the finally block after a body that ends")
+assert(loop_in_finally("return") == "returned" and trail == [1, 3, "end"], "a loop in the finally block run by a return")
+assert(loop_in_finally("break") == "done" and trail == [1, 3, "end"], "a loop in the finally block run by a break")
+assert(loop_in_finally("continue") == "done" and trail == [1, 3, "end", 1, 3, "end"], "a loop in the finally block run by a continue")
+function loop_after_error()
+    try
+        return loop_in_finally("throw")
+    catch e
+        return e.message
+    end
+end
+assert(loop_after_error() == "thrown" and trail == [1, 3, "end"], "a loop in the finally block run by an error, which goes on")
+
+# So do a `while` and a `repeat` loop, and a loop that leaves a `try` inside the finally block.
+function other_loops_in_finally()
+    clear(trail)
+    try
+        return "returned"
+    finally
+        while true do
+            append(trail, "while")
+            break
+        end
+        repeat
+            try
+                append(trail, "repeat")
+                break
+            finally
+                append(trail, "inner")
+            end
+        until false
+    end
+end
+assert(other_loops_in_finally() == "returned" and trail == ["while", "repeat", "inner"], "a break of a while and of a repeat loop in the finally block")
+
+# A function defined in the finally block has its own `return`.
+function function_in_finally(mode)
+    clear(trail)
+    try
+        if mode == "return" then
+            return "returned"
+        end
+        if mode == "throw" then
+            throw Error("thrown")
+        end
+    catch e
+        return e.message
+    finally
+        function twice(x)
+            return 2 * x
+        end
+        var add = function(x)
+            for i = 1 to 3 do
+                if i == 2 then
+                    return x + i
+                end
+            end
+        end
+        append(trail, twice(4))
+        append(trail, add(1))
+    end
+    return "done"
+end
+assert(function_in_finally("none") == "done" and trail == [8, 3], "functions of the finally block after a body that ends")
+assert(function_in_finally("return") == "returned" and trail == [8, 3], "functions of the finally block run by a return")
+assert(function_in_finally("throw") == "thrown" and trail == [8, 3], "functions of the finally block run by a return of a catch clause")
 
 # An error of a finally block that an early exit runs reaches the handler around it.
 function finally_raises()
@@ -187,6 +159,20 @@ function finally_raises()
     end
 end
 assert(finally_raises() == "from finally", "an error raised by a finally block during a return is caught outside")
+
+# An error raised in the finally block replaces the one that runs the block.
+function finally_replaces_error()
+    try
+        try
+            throw Error("from the body")
+        finally
+            throw Error("from finally")
+        end
+    catch e
+        return e.message
+    end
+end
+assert(finally_replaces_error() == "from finally", "a throw in the finally block replaces the error of the body")
 
 # An exit from a catch clause runs the finally block once.
 function exit_from_catch(mode)
@@ -493,25 +479,6 @@ function captured_by_finally()
     return saved()
 end
 assert(captured_by_finally() == 7, "a variable captured by the finally block that a break runs is closed")
-
-# A break of a finally block, run by a return in the body: the variable of the body is out of scope, not out of use.
-function hidden_capture()
-    var saved = null
-    while true do
-        try
-            var item = 7
-            saved = function()
-                return item
-            end
-            return -1
-        finally
-            break
-        end
-    end
-    var replacement = 99
-    return saved()
-end
-assert(hidden_capture() == 7, "a break of a finally block closes the captured variables of the try body")
 
 # A function created after the break in the body, in a later pass.
 function capture_after_break()

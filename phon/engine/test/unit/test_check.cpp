@@ -159,6 +159,13 @@ TEST_CASE("check: several errors of syntax")
 	CHECK_EQ(lines(rt, "class\n\tmethod init()\n\tend\nend\nprint(1, 2 3)\n"), "1 5");
 	// `break` outside of a loop, `this` outside of a method: nothing else is wrong.
 	CHECK_EQ(lines(rt, "break\nprint(this)\nvar c as Integer = 3\nprint(c)\nconst d\nprint(d)\n"), "1 2 3 5");
+	// An exit that leaves a `finally` block: the same, once for each exit, whatever runs the block.
+	CHECK_EQ(errors(rt, "while true do\n\ttry\n\t\tbreak\n\tfinally\n\t\tbreak\n\t\tprint(zz)\n\tend\nend\n"),
+	         "5:2+5 'break' cannot leave a 'finally' block; 6:8+2 undeclared name 'zz'");
+	CHECK_EQ(lines(rt, "function f()\n\ttry\n\t\treturn 1\n\tfinally\n\t\treturn 2\n\tend\nend\ntry\n\tprint(1)\nfinally\n\treturn\nend\nprint(zz)\n"),
+	         "5 11 13");
+	// The rule ends with the block, also when the block has an error.
+	CHECK_EQ(lines(rt, "function f()\n\ttry\n\t\tprint(1)\n\tfinally\n\t\tprint(1 2)\n\tend\n\treturn 1\nend\nprint(f())\n"), "5");
 	CHECK_EQ(lines(rt, "var x = if 1 > 2 thn 3 else 4 end\nprint(x)\nvar y = if 1 > 2 then 3 end\nprint(y)\n"), "1 3");
 }
 

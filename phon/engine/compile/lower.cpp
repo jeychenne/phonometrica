@@ -143,9 +143,6 @@ struct FuncState
 	// long as the function is lowered, and the prototype keeps the pool alone.
 	FlatHashMap<uint64_t, int> constant_index;
 	intptr_t constants_indexed = 0; // the first constants of the pool, which are in the index
-	// The variables that are out of scope while a finally block is lowered at an early exit (emit_finally_copy), but
-	// which still live in their registers: `break` and `continue` close those that a function has captured.
-	Vector<const Vector<Local> *> hidden;
 	int free_reg = 0;
 	int max_reg = 0;
 	int finally_base = 0; // m_finally_stack size at function entry (return unwinds to here)
@@ -472,10 +469,6 @@ private:
 		for (intptr_t i = 0; i < fs->locals.size(); ++i)
 			if (fs->locals[i].captured && fs->locals[i].reg >= reg)
 				return true;
-		for (intptr_t k = 0; k < fs->hidden.size(); ++k)
-			for (intptr_t i = 0; i < fs->hidden[k]->size(); ++i)
-				if ((*fs->hidden[k])[i].captured && (*fs->hidden[k])[i].reg >= reg)
-					return true;
 		return false;
 	}
 
@@ -3481,22 +3474,16 @@ void Lowerer::emit_finally_copy(intptr_t index)
 	// scope, not in the scope of the exit that runs it.
 	// - The variables of the body or of a catch clause do not exist in it: a name that one of them hides is that of the
 	//   outer variable, as in the copy that follows the `try` (their registers stay as they are, the block works above).
-	// - Its own `try` and those inside it are behind it. A `return`, `break` or `continue` of the block replaces the
-	//   exit that runs it, and only runs the finally blocks around this one: the same block again would never end.
-	// - The loops that started inside the `try` are not around the block: its `break` leaves the loop around the `try`.
-	// - A by-ref loop that started inside the `try` has been written back by the `return` that leaves it.
+	// - Its own `try` and those inside it are behind it, the loops and the by-ref loops that started inside the `try` are
+	//   not around it. The parser refuses an exit that would leave the block, but when the script is only checked
+	//   (m_errors), it reports the error and keeps the statement: such a `return` or `break` must not ask for the copy
+	//   of the same block again, without end.
 	// The registers in use stay allocated, so that the value a `return` is about to give survives the block.
 	const FinallyCtx ctx = m_finally_stack[index];
 	Cut<FinallyCtx> finallys(m_finally_stack, index);
 	Cut<LoopCtx> loops(m_loops, ctx.loops);
 	Cut<Local> locals(fs->locals, ctx.locals);
 	Cut<PendingWb> writebacks(fs->ref_writebacks, ctx.writebacks);
-	struct Hidden
-	{
-		Hidden(FuncState &f, const Vector<Local> &tail) : f(f) { f.hidden.push_back(&tail); }
-		~Hidden() { f.hidden.pop_back(); }
-		FuncState &f; // not `fs`, which an error may leave on a function nested in the block
-	} hidden(*fs, locals.tail);
 	compile_block(ctx.finally_body->as<StatementList>());
 }
 

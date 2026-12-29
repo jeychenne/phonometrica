@@ -197,13 +197,14 @@ void Parser::error_at(intptr_t line, intptr_t col, intptr_t len, const std::stri
 
 Parser::Mark Parser::mark() const
 {
-	return { m_scanner.block_context(), m_method_depth, m_loop_depth, m_conditionals, m_tok.line, m_tok.column };
+	return { m_scanner.block_context(), m_method_depth, m_loop_depth, m_finally_loops, m_conditionals, m_tok.line, m_tok.column };
 }
 
 void Parser::restore(const Mark &m)
 {
 	m_method_depth = m.method_depth;
 	m_loop_depth = m.loop_depth;
+	m_finally_loops = m.finally_loops;
 	m_conditionals = m.conditionals;
 	m_scanner.leave_block(m.context);
 }
@@ -585,6 +586,9 @@ AutoAst Parser::parse_statement()
 		if (m_loop_depth == 0)
 			soft_error(m_tok.is(Lexeme::Break) ? "'break' outside of a loop"
 			                                   : "'continue' outside of a loop");
+		else if (m_loop_depth <= m_finally_loops)
+			soft_error(m_tok.is(Lexeme::Break) ? "'break' cannot leave a 'finally' block"
+			                                   : "'continue' cannot leave a 'finally' block");
 		Token t = m_tok;
 		advance();
 		return make<LoopControl>(t.line, t.column, t.id);
@@ -604,16 +608,31 @@ AutoAst Parser::parse_statement()
 
 AutoAst Parser::parse_function_body()
 {
-	// A function inside a loop is not part of the loop: `break` and `continue` in its body need a loop of its own. The
-	// count comes back on every exit, an error included.
+	// A function inside a loop is not part of the loop: `break` and `continue` in its body need a loop of its own. Nor
+	// is it part of a `finally` block: its `return` does not leave the block. Both come back on every exit, an error
+	// included.
 	struct Restore
 	{
-		int &depth;
+		int &value;
 		int saved;
-		~Restore() { depth = saved; }
-	} restore{m_loop_depth, m_loop_depth};
+		~Restore() { value = saved; }
+	} loops{m_loop_depth, m_loop_depth}, finally_loops{m_finally_loops, m_finally_loops};
 	m_loop_depth = 0;
+	m_finally_loops = -1;
 	return parse_block(/*scope*/ true);
+}
+
+AutoAst Parser::parse_finally_body()
+{
+	// The block runs because something else ends or leaves the `try`: an exit, an error, or the end of the body. An exit
+	// that left the block would replace it, and an error would be lost, so `return`, `break` and `continue` are refused,
+	// unless they stay in the block (`break` and `continue` of a loop that starts in it, `return` of a function that is
+	// defined in it). `throw` is allowed.
+	const int saved = m_finally_loops;
+	m_finally_loops = m_loop_depth;
+	AutoAst body = parse_block(/*scope*/ true);
+	m_finally_loops = saved;
+	return body;
 }
 
 AutoAst Parser::parse_block(bool scope)
@@ -1057,6 +1076,8 @@ AutoAst Parser::parse_for_statement()
 AutoAst Parser::parse_return_statement()
 {
 	int line = m_tok.line, col = m_tok.column;
+	if (m_finally_loops >= 0)
+		soft_error("'return' cannot leave a 'finally' block");
 	advance(); // 'return'
 	AutoAst expr;
 	if (!m_tok.is(Lexeme::Newline) && !m_tok.is(Lexeme::Semicolon) && !is_block_terminator(m_tok.id))
@@ -1093,7 +1114,7 @@ AutoAst Parser::parse_try_statement()
 
 	AutoAst finally_body;
 	if (accept(Lexeme::Finally))
-		finally_body = parse_block(/*scope*/ true);
+		finally_body = parse_finally_body();
 
 	if (catches.empty() && !finally_body && m_tok.is(Lexeme::End))
 		soft_error("a 'try' needs at least one 'catch' or a 'finally'");
