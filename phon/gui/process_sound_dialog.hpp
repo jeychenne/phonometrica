@@ -168,8 +168,8 @@ void fillProcessMenu(QMenu *menu, QWidget *parent, std::function<std::vector<Han
                      const QString &mono_reason = QString(), bool main_menu = false);
 
 // Show the Process sound dialog for `sounds` (or for a sound chosen in the dialog if empty), process them in the
-// background with a progress dialog, and add the new files to the project, in the folder of their source. Reports
-// errors and clipping. Returns the number of sounds processed.
+// background with a progress dialog, and add the new files to the project (see Project::add_derived_file). If there
+// is only one, it is opened in a new view. Reports errors and clipping. Returns the number of sounds processed.
 int processSounds(QWidget *parent, std::vector<Handle<Sound>> sounds, ProcessSoundDialog::Operation op);
 
 // Run `work(i, progress)` for i = 0 … count-1 on a thread of its own, while this thread shows a progress dialog

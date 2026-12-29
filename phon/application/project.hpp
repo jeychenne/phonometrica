@@ -223,6 +223,12 @@ public:
 
 	bool add_file(String path, const Handle<Directory> &parent, FileType type, bool importing);
 
+	// Import a corpus file made from `source`. If both are in the same folder on disk, it is listed right after `source`.
+	// Otherwise, it is at the end of the folder of the project that matches its folder on disk, or of the corpus if there
+	// is none. Returns the new document, or null if nothing was added: the path is already in the project, or the file is
+	// not a corpus file.
+	Handle<Document> add_derived_file(const String &path, const Document &source);
+
 	void clear_import_flag() { m_import_flag = false; }
 
 	bool import_flag() const { return m_import_flag; }
@@ -289,6 +295,10 @@ private:
 	void write_notes(xml_node root);
 
 	void add_folder(String path, const Handle<Directory> &parent, bool importing);
+
+	// The folder of the corpus that matches the disk folder of `path`, a file made from `source` (see add_derived_file),
+	// or null if there is none.
+	Directory *find_matching_folder(const String &path, const Document &source) const;
 
 	void bind_annotations();
 

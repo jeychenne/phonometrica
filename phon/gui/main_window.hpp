@@ -133,6 +133,9 @@ public:
 	// annotation, a 0-based layer and a time span select and show that part of it.
 	void openDocument(const QString &path, intptr_t layer = -1, double from = 0, double to = 0);
 
+	// Open the view of a document of the project, or show it if it is already open.
+	void openDocument(Document *doc) { onDocumentRequested(doc); }
+
 	// A coding protocol the user can search with: one of the project (`protocol` is null until it is read from
 	// `path`) or of a loaded plugin (`plugin` is the plugin's label).
 	struct ProtocolEntry

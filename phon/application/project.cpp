@@ -1304,6 +1304,119 @@ bool Project::add_file(String path, const Handle<Directory> &parent, FileType ty
 	return true;
 }
 
+// The folders that lead to a file, from the root of the disk, without the separators and the references to "." and "..".
+static std::vector<std::string> disk_folders(const String &path)
+{
+	const auto generic = filesystem::genericize(filesystem::directory_name(path));
+	std::vector<std::string> result;
+	std::string_view rest(generic.data(), size_t(generic.size()));
+	while (!rest.empty())
+	{
+		auto end = rest.find('/');
+		auto name = rest.substr(0, end);
+		if (name == "..") {
+			if (!result.empty()) result.pop_back();
+		}
+		else if (!name.empty() && name != ".") {
+			result.emplace_back(name);
+		}
+		rest = (end == std::string_view::npos) ? std::string_view() : rest.substr(end + 1);
+	}
+	return result;
+}
+
+static bool is_named(const Directory &folder, const std::string &name)
+{
+	auto label = folder.label();
+	return std::string_view(label.data(), size_t(label.size())) == name;
+}
+
+// Among the subfolders of `parent`, at any depth, the one that lists the most files of the disk folder `location`.
+static void find_folder_of(const Directory &parent, const std::vector<std::string> &location, Directory *&best, int &best_count)
+{
+	for (auto &elem : parent)
+	{
+		auto *folder = dynamic_cast<Directory *>(elem.get());
+		if (!folder)
+			continue;
+		int count = 0;
+		for (auto &child : *folder)
+		{
+			auto *doc = dynamic_cast<Document *>(child.get());
+			if (doc && doc->has_path() && disk_folders(doc->path()) == location) count++;
+		}
+		if (count > best_count)
+		{
+			best = folder;
+			best_count = count;
+		}
+		find_folder_of(*folder, location, best, best_count);
+	}
+}
+
+Directory *Project::find_matching_folder(const String &path, const Document &source) const
+{
+	const auto target = disk_folders(path);
+
+	// A folder of the project that already lists files of the same disk folder.
+	Directory *folder = nullptr;
+	int count = 0;
+	find_folder_of(*m_corpus, target, folder, count);
+	if (folder)
+		return folder;
+
+	// Otherwise, a folder with the same name and the same position relative to the source, even if it is empty: go up
+	// from the folder of the source as long as the project has the same structure as the disk, then down.
+	auto current = disk_folders(source.path());
+	folder = source.parent();
+	auto is_ancestor = [&] {
+		return current.size() <= target.size() && std::equal(current.begin(), current.end(), target.begin());
+	};
+	while (folder && !is_ancestor())
+	{
+		if (folder == m_corpus.get() || !is_named(*folder, current.back()))
+			return nullptr;
+		current.pop_back();
+		folder = folder->parent();
+	}
+	for (size_t i = current.size(); folder && i < target.size(); i++)
+	{
+		Directory *next = nullptr;
+		for (auto &elem : *folder)
+		{
+			auto *child = dynamic_cast<Directory *>(elem.get());
+			if (child && is_named(*child, target[i]))
+			{
+				next = child;
+				break;
+			}
+		}
+		folder = next;
+	}
+	return folder;
+}
+
+Handle<Document> Project::add_derived_file(const String &path, const Document &source)
+{
+	const bool same_location = disk_folders(path) == disk_folders(source.path());
+	Directory *folder = same_location ? source.parent() : find_matching_folder(path, source);
+	Handle<Directory> dir(folder ? folder : m_corpus.get());
+	if (!add_file(path, dir, FileType::CorpusFile, true))
+		return {};
+
+	auto doc = m_files.find(path)->second;
+	for (intptr_t i = 0; same_location && i < dir->size(); i++)
+	{
+		if (dir->get(i).get() == &source)
+		{
+			// The new file is at the end of the folder: taking it out does not move the source.
+			dir->insert(i + 1, handle_cast<Element>(doc));
+			break;
+		}
+	}
+	return doc;
+}
+
 bool Project::has_uuid() const
 {
 	return !m_uuid.empty();

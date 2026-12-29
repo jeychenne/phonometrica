@@ -3,8 +3,10 @@
 Sound processing
 ================
 
-The commands of the submenu **Process sound** create a modified copy of a sound, for example at another sample rate or without the hum of the electric network. The original file is not modified, and the new sound is added to the
-project.
+The commands of the submenu **Process sound** create a modified copy of a sound, for example at another sample rate or without the hum of the electric network. The original file is not modified. The new sound is added to the
+project, just after the original one, and opened in a new view. If you process several sounds at once, the new sounds are not opened.
+
+If you save the new sound in another folder of your disk, it is added to the corresponding folder of the project, or at the end of the corpus if there is none.
 
 .. list-table::
    :header-rows: 1

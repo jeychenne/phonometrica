@@ -67,7 +67,7 @@ The replacement is ``xxx`` by default. If you choose the second option, remember
 Output
 ------
 
-The copies are in the same folder as the original files, and are added to the project. The suffix ``_anon`` is added to their names, for example ``interview_anon.wav`` and ``interview_anon.TextGrid``. You can change it in the field **Add to the names**. The **sound format** is that of the source by default.
+The copies are in the same folder as the original files, and are added to the project just after them. If you process only one file, the copy is opened in a new view. The suffix ``_anon`` is added to their names, for example ``interview_anon.wav`` and ``interview_anon.TextGrid``. You can change it in the field **Add to the names**. The **sound format** is that of the source by default.
 
 .. warning::
 

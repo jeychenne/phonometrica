@@ -17,9 +17,9 @@
  *                                                                                                                     *
  * Purpose: the Process sound dialog: each command opens it with its own section ticked, mono sounds cannot be mixed   *
  * to mono, the settings become a SoundProcessing, impossible filters are refused with a message, the output names     *
- * describe the processing; the amplitude section. The Anonymize dialog: the selection or labelled intervals, the     *
- * method, the names of the copies, and the whole command, whose copies are added to the project and bound. With       *
- * PHON_SCREENSHOT_DIR set, saves pictures of the dialogs there.                                                       *
+ * describe the processing; the amplitude section; the new sound is listed after its source. The Anonymize dialog: the *
+ * selection or labelled intervals, the method, the names of the copies, and the whole command, whose copies are added *
+ * to the project and bound. With PHON_SCREENSHOT_DIR set, saves pictures of the dialogs there.                        *
  *                                                                                                                     *
  * Usage: QT_QPA_PLATFORM=offscreen test_process_sound_dialog                                                          *
  *                                                                                                                     *
@@ -277,6 +277,93 @@ int main(int argc, char **argv)
 			check(to_mono->toolTip().contains(QStringLiteral("already mono")), "and its tooltip says why");
 	}
 
+	// The new file is listed right after its source, not at the end of the folder.
+	{
+		auto *project = Project::get();
+		auto str = [](const fs::path &p) { return String(p.string().c_str()); };
+		make_sound(dir / "a.wav", 2, 44100);
+		make_sound(dir / "b.wav", 2, 44100);
+		project->import_file(str(dir / "a.wav"));
+		project->import_file(str(dir / "b.wav"));
+		auto names = [&](const Directory &folder) {
+			std::string text;
+			for (auto &elem : folder)
+			{
+				auto label = elem->label();
+				text += (text.empty() ? "" : " ") + std::string(label.data(), size_t(label.size()));
+			}
+			return text;
+		};
+		auto run = [&](const char *source) {
+			QTimer::singleShot(200, [&]() {
+				if (auto *dlg = qobject_cast<ProcessSoundDialog *>(QApplication::activeModalWidget()))
+					for (auto *b : dlg->findChildren<QPushButton *>())
+						if (b->text() == QStringLiteral("Process")) b->click();
+			});
+			return processSounds(nullptr, { handle_cast<Sound>(project->get(str(dir / source))) }, Op::Mono);
+		};
+		check(run("a.wav") == 1 && names(*project->corpus()) == "a a_mono b", "the new sound follows its source (" +
+		      names(*project->corpus()) + ")");
+		check(run("b.wav") == 1 && names(*project->corpus()) == "a a_mono b b_mono", "also when the source is the last file (" +
+		      names(*project->corpus()) + ")");
+
+		// In a subfolder.
+		auto folder = Handle<Directory>::make(project->corpus().get(), String("sub"));
+		project->corpus()->append(folder);
+		make_sound(dir / "c.wav", 2, 44100);
+		make_sound(dir / "d.wav", 2, 44100);
+		project->add_file(str(dir / "c.wav"), folder, FileType::CorpusFile, true);
+		project->add_file(str(dir / "d.wav"), folder, FileType::CorpusFile, true);
+		auto copy = [&] {
+			run("c.wav");
+			return project->get(str(dir / "c_mono.wav"));
+		}();
+		check(names(*folder) == "c c_mono d" && copy && copy->parent() == folder.get(),
+		      "and in the folder of its source (" + names(*folder) + ")");
+		check(!project->add_derived_file(str(dir / "c_mono.wav"), *project->get(str(dir / "d.wav"))) &&
+		      names(*folder) == "c c_mono d", "a file that is already in the project stays where it is");
+
+		// A copy in another folder of the disk.
+		auto &corpus = project->corpus();
+		auto subfolder = [](const Handle<Directory> &parent, const char *name) {
+			auto result = Handle<Directory>::make(parent.get(), String(name));
+			parent->append(result);
+			return result;
+		};
+		auto place = [&](const fs::path &path, const char *source) {
+			fs::create_directories(path.parent_path());
+			make_sound(path, 1, 16000);
+			auto doc = project->add_derived_file(str(path), *project->get(str(dir / source)));
+			return doc ? doc->parent() : nullptr;
+		};
+		auto is_last = [](const Directory *folder, const char *label) {
+			return folder && (*(folder->end() - 1))->label() == String(label);
+		};
+		auto speakers = subfolder(corpus, "speakers"), s1 = subfolder(speakers, "s1"), clean = subfolder(speakers, "clean"),
+		     clean_s1 = subfolder(clean, "s1"), renamed = subfolder(corpus, "My recordings");
+		fs::create_directories(dir / "speakers/s1");
+		fs::create_directories(dir / "extra");
+		for (auto name : { "speakers/s1/e.wav", "speakers/s1/f.wav" })
+		{
+			make_sound(dir / name, 2, 44100);
+			project->add_file(str(dir / name), s1, FileType::CorpusFile, true);
+		}
+		make_sound(dir / "extra/g.wav", 2, 44100);
+		project->add_file(str(dir / "extra/g.wav"), renamed, FileType::CorpusFile, true);
+
+		check(place(dir / "speakers/clean/s1/e1.wav", "speakers/s1/e.wav") == clean_s1.get(),
+		      "another folder: the folder with the same name and position, even empty");
+		check(place(dir / "speakers/e2.wav", "speakers/s1/e.wav") == speakers.get(), "another folder: the parent folder");
+		auto *place3 = place(dir / "extra/e3.wav", "speakers/s1/e.wav");
+		check(place3 == renamed.get() && names(*renamed) == "g e3", "another folder: the one that lists its files, whatever its name");
+		auto *place4 = place(dir / "elsewhere/e4.wav", "speakers/s1/e.wav");
+		check(place4 == corpus.get() && is_last(place4, "e4"), "another folder that is not in the project: the end of the corpus");
+		auto *place5 = place(dir / "speakers/s1/new/e5.wav", "speakers/s1/e.wav");
+		check(place5 == corpus.get() && is_last(place5, "e5"), "also for a new subfolder of the folder of the source");
+		check(place(dir / "speakers/s1/../s1/e6.wav", "speakers/s1/e.wav") == s1.get() && names(*s1) == "e e6 f",
+		      "the same folder written in another way: after the source");
+	}
+
 	// The whole command: the dialog is accepted as it opens, the sound is processed on a thread of its own and the new
 	// file is added to the project.
 	{
@@ -433,6 +520,8 @@ int main(int argc, char **argv)
 		auto it = files.find(String(annot_path.string().c_str()));
 		auto *copy = (it != files.end()) ? dynamic_cast<Annotation *>(it->second.get()) : nullptr;
 		check(copy && files.find(String(sound_path.string().c_str())) != files.end(), "and adds them to the project");
+		auto &corpus = Project::get()->corpus();
+		check(corpus->size() >= 2 && copy && copy->parent() == corpus.get(), "a copy whose source is in no folder is in the corpus");
 		check(copy && copy->has_sound() && copy->sound()->path() == String(sound_path.string().c_str()),
 		      "the copy of the annotation is bound to the copy of the sound");
 		if (copy)

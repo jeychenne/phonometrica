@@ -51,6 +51,7 @@
 #include <phon/gui/command_registry.hpp>
 #include <phon/gui/dialog_scroll.hpp>
 #include <phon/gui/file_dialog.hpp>
+#include <phon/gui/main_window.hpp>
 #include <phon/gui/theme/theme.hpp>
 #include <phon/application/project.hpp>
 #include <phon/utils/file_system.hpp>
@@ -1232,8 +1233,9 @@ int processSounds(QWidget *parent, std::vector<Handle<Sound>> sounds, ProcessSou
 			}
 		});
 
-	// Add the new files to the project, next to their source.
+	// Add the new files to the project, each after its source or in the folder that matches its own.
 	int count = 0;
+	Handle<Document> added;
 	QStringList errors, clipped;
 	for (auto &job : jobs)
 	{
@@ -1245,8 +1247,8 @@ int processSounds(QWidget *parent, std::vector<Handle<Sound>> sounds, ProcessSou
 		if (!job.result)
 			continue;
 
-		Handle<Directory> dir(job.source->parent() ? job.source->parent() : project->corpus().get());
-		project->add_file(job.out_path, dir, FileType::CorpusFile, true);
+		if (auto doc = project->add_derived_file(job.out_path, *job.source))
+			added = std::move(doc);
 		count++;
 
 		if (job.report.clipped_samples > 0)
@@ -1278,6 +1280,13 @@ int processSounds(QWidget *parent, std::vector<Handle<Sound>> sounds, ProcessSou
 	{
 		QMessageBox::information(parent, QObject::tr("Process sound"),
 			QObject::tr("Canceled: %1 of %2 sounds were processed and added to the project.").arg(count).arg(jobs.size()));
+	}
+
+	// A single sound is opened; a batch would open one tab per file. A file that was already in the project is left alone.
+	if (jobs.size() == 1 && added)
+	{
+		if (auto *window = MainWindow::instance())
+			window->openDocument(added.get());
 	}
 
 	return count;

@@ -40,6 +40,7 @@
 #include <QTimer>
 #include <QVBoxLayout>
 #include <phon/gui/anonymize_dialog.hpp>
+#include <phon/gui/main_window.hpp>
 #include <phon/gui/process_sound_dialog.hpp>
 #include <phon/gui/theme/theme.hpp>
 #include <phon/application/project.hpp>
@@ -901,6 +902,7 @@ int runAnonymization(QWidget *parent, AnonymizeDialog &dlg)
 
 	// Add the copies to the project, next to their sources, and bind the annotations to the new sounds.
 	int count = 0;
+	Handle<Document> added;   // the copy of the annotation, if there is one
 	intptr_t parts = 0, labels = 0;
 	QStringList errors, clipped, written;
 	for (auto &job : jobs)
@@ -913,8 +915,8 @@ int runAnonymization(QWidget *parent, AnonymizeDialog &dlg)
 		if (!job.result)
 			continue;
 
-		Handle<Directory> sound_dir(job.item.sound->parent() ? job.item.sound->parent() : project->corpus().get());
-		project->add_file(job.sound_path, sound_dir, FileType::CorpusFile, true);
+		if (auto doc = project->add_derived_file(job.sound_path, *job.item.sound))
+			added = std::move(doc);
 		auto *new_sound = dynamic_cast<Sound *>(projectDocument(project, job.sound_path));
 		written << qstr(filesystem::base_name(job.sound_path));
 		count++;
@@ -938,8 +940,8 @@ int runAnonymization(QWidget *parent, AnonymizeDialog &dlg)
 			                                   Annotation::Type::Undefined, &masked);
 			labels += masked;
 
-			Handle<Directory> annot_dir(annot->parent() ? annot->parent() : project->corpus().get());
-			project->add_file(annot_path, annot_dir, FileType::CorpusFile, true);
+			if (auto doc = project->add_derived_file(annot_path, *annot))
+				added = std::move(doc);
 			if (auto *new_annot = dynamic_cast<Annotation *>(projectDocument(project, annot_path)))
 			{
 				// TextGrids have no room for properties: copy them over (native annotations already have them).
@@ -992,6 +994,13 @@ int runAnonymization(QWidget *parent, AnonymizeDialog &dlg)
 			text += QStringLiteral("\n\n") + QObject::tr("Skipped:\n%1").arg(skipped.join(QStringLiteral("\n")));
 		text += QStringLiteral("\n\n") + QObject::tr("Listen to the result before you share it.");
 		QMessageBox::information(parent, QObject::tr("Anonymize"), text);
+	}
+
+	// As for processed sounds, a single copy is opened, but not a batch.
+	if (jobs.size() == 1 && added)
+	{
+		if (auto *window = MainWindow::instance())
+			window->openDocument(added.get());
 	}
 
 	return count;
