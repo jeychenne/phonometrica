@@ -1,30 +1,32 @@
 Release notes
 -------------
 
-1.1.0 (28/12/2026)
+1.1.0 (29/12/2026)
 ~~~~~~~~~~~~~~~~~~
+
+- **Speech tools for English.** Transcriptions in English can now be tagged with parts of speech, lemmas and morphological features. A pronunciation dictionary for American English, adapted from the CMU Pronouncing Dictionary, is available for forced alignment. Both are installed as plugins. See :ref:`tag-parts-of-speech` and :ref:`pronunciation-dictionaries`.
 
 - **Pitch in semitones.** Pitch can be converted to semitones with a different reference for each group (e.g. women and men), or relative to the median of each speaker. See :ref:`semitones`.
 
-- **Plugins.** A plugin manager enables, disables, reloads and uninstalls plugins. Plugins can add commands to other menus and to the views, and create commands when they are loaded with ``add_command()``. See :ref:`manage-plugins` and :ref:`plugin-add-command`.
+- **Sound processing.** Removal of hum and of the DC offset, in one or several files. See :ref:`remove-hum`.
+
+- **Mixed models.** Linear models with several random slopes, and models with thousands of speakers, are fitted much faster. Logistic and count models with few observations per speaker can be fitted more accurately with adaptive quadrature. See :ref:`adaptive-quadrature`.
+
+- **Analyses.** Variance inflation factors show whether predictors are too strongly correlated (see :ref:`stat-collinearity`). Variables can be transformed directly from the list of variables. New warnings indicate results that may be imprecise.
+
+- **Changes in statistical results.** Some results differ from those of version 1.0.0. The AIC and BIC of GAMs now match those of mgcv. In Bayesian models, means on the response scale are now posterior means, and some mixed models are more accurate, especially with few observations per speaker. Scaled residuals take the estimated random effects into account by default. Models that should not be compared are no longer tested against each other. The R² of models with an offset and AR(1) models with missing values have been corrected.
+
+- **Plugins.** A plugin manager enables, disables, reloads and uninstalls plugins. Plugins can add commands to other menus and to the views, and create commands when they are loaded. See :ref:`manage-plugins` and :ref:`plugin-commands`.
 
 - **Keyboard shortcuts.** The shortcuts of the commands, including those of plugins, can be changed in the preferences. See :ref:`preferences-shortcuts`.
 
-- **Sound processing.** Removal of hum and of the DC offset. See :ref:`remove-hum`.
-
-- **Queries.** The name of a layer must now match entirely: a query on *word* no longer searches the layer *keyword*. All types of queries use the default context set in the preferences.
+- **Queries.** The name of a layer must now match entirely: a query on *word* no longer searches the layer *keyword*. All types of queries use the default context set in the preferences. **Save as...** keeps the original query in the project.
 
 - **Data tables.** Changes to a cell and columns added by a coding protocol can be undone.
 
-- **Scripting.** In regular expressions, accented letters and IPA symbols are now recognized as letters. ``remove_path()`` no longer deletes a folder that is not empty, unless you ask for it with ``recursive = true``. The conversion from ERB to hertz has been corrected.
+- **Scripting.** The scripting engine is more reliable, and faster with large arrays and long texts. In regular expressions, accented letters and IPA symbols are now recognized as letters. The conversion from ERB to hertz has been corrected. ``remove_path()`` now only deletes a folder that is not empty with the option ``recursive = true``, the comparisons ``<=`` and ``>=`` are now false if one of the values is ``nan``, and ``return``, ``break`` and ``continue`` cannot leave a ``finally`` block.
 
-- **Statistics.** Several corrections, notably for model comparison, the R² of models with an offset, and AR(1) models with missing values. The AIC and BIC of GAMs now match those of mgcv, and Bayesian means on the response scale are now posterior means. Variance inflation factor (VIF). Variables can be transformed directly in an analysis. Linear mixed models with several random slopes are fitted much faster. Scaled residuals now take the estimated random effects into account by default.
-
-- **Alignment.** New dictionary for American English adapted from the CMU Pronouncing Dictionary, available as a plugin.
-
-- **Parts of speech.** Transcriptions in English can now be tagged with parts of speech, lemmas and morphological features. The model is available as a plugin. See :ref:`tag-parts-of-speech`.
-
-- **Manual.** The manual has been revised, with new pictures.
+- **Manual.** The manual has been revised, with new pictures. It now explains how Bayesian models are estimated (see :ref:`bayesian-mcmc-and-inla`), and compares the results of Phonometrica with those of Praat and R (see :ref:`benchmarks`).
 
 1.0.0 (25/12/2026)
 ~~~~~~~~~~~~~~~~~~

@@ -74,7 +74,7 @@ The following script modifies the label of the first match in the annotation its
 
 .. code:: phon
 
-   var concordance = run(Query({ "layer": "phoneme", "op": "equals", "text": "aa" }))
+   var concordance = run(Query(layer = "phoneme", op = "equals", text = "aa"))
    var m = get_match(concordance, 1)
    set_event_text(m.annotation, m.target.layer, m.target.index, "a")
 
@@ -89,7 +89,7 @@ This function makes it possible to measure other events than the target in a sin
 
 .. code:: phon
 
-   var concordance = run(Query({ "measure": "formants", "layer": "phoneme", "op": "equals", "text": "l" }))
+   var concordance = run(Query(measure = "formants", layer = "phoneme", op = "equals", text = "l"))
 
    local function midpoint(event)
        return (event.start_time + event.end_time) / 2
@@ -173,7 +173,7 @@ Adds columns from a text file. The keys of the result are ``matched``, ``unmatch
 
 .. code:: phon
 
-   var concordance = run(Query({ "layer": 1, "op": "matches", "text": ".+" }))
+   var concordance = run(Query(layer = 1, op = "matches", text = ".+"))
    var report = import_columns(concordance, "/home/ana/lexicon.csv", mode = "lookup", key = "Target", file_key = "Word")
    print("{report["unmatched"]} words are not in the lexicon")
 

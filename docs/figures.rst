@@ -111,5 +111,5 @@ every annotation in the project:
 
     for a in get_annotations() do
         var name = strip_extension(get_base_name(a.path))
-        export_figure(a, "/home/me/figures/" & name & ".pdf", { "panels": ["waveform", "spectrogram"], "formants": true })
+        export_figure(a, "/home/me/figures/" & name & ".pdf", panels = ["waveform", "spectrogram"], formants = true)
     end

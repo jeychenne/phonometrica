@@ -144,7 +144,7 @@ view(get_sound("{base}/Corpus/s11m25f1.flac"), t1 = 73.03, t2 = 74.16)
     'query-complex': dialog('Find in annotations...', 'click Add constraint at the end', 'click Add constraint at the end', 'wait 300',
                             'type Query name=서울', 'type #4=5', 'type #5=서울', 'type #6=phoneme', 'type #7=s0', 'type #8=phoneme', 'type #9=vv',
                             'choose Temporal relation between constraint #2 and this one=precedes', 'size 1000x640'),
-    'query-formants': dialog('Measure formants...', *SEARCH, 'click Semi-parametric (automatic)', 'size 1000x810'),
+    'query-formants': dialog('Measure formants...', *SEARCH, 'click Semi-automatic (Fast Track)', 'size 1000x810'),
     'query-pitch': dialog('Measure pitch...', *SEARCH),
     'query-voice': dialog('Measure voice quality...', *SEARCH, 'size 1000x790'),
     'query-shape': dialog('Measure spectral shape...', *SEARCH),

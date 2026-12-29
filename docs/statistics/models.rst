@@ -128,7 +128,7 @@ In a script, use the option ``fit_method``:
 .. code:: phon
 
    var m_reml = fit("F1 ~ Sex + (1 | Speaker)", ds)                      # REML, the default
-   var m_ml = fit("F1 ~ Sex + (1 | Speaker)", ds, { "fit_method": "ML" })
+   var m_ml = fit("F1 ~ Sex + (1 | Speaker)", ds, fit_method = "ML")
 
 .. _adaptive-quadrature:
 
@@ -151,7 +151,7 @@ The number of nodes is chosen with **Quadrature nodes** in the **Fitting options
 
 .. code:: phon
 
-   var m = fit("Realized ~ Position + (1 | Speaker)", ds, "binomial", { "quadrature": 25 })
+   var m = fit("Realized ~ Position + (1 | Speaker)", ds, "binomial", quadrature = 25)
 
 In most cases, 25 nodes are sufficient. After the fit, the result is verified against a rule with 101 nodes, and a warning is
 displayed if the number of nodes is too small. This may happen if most speakers give the same response in all their

@@ -8,7 +8,7 @@ phonometrica (1.1.0) unstable; urgency=medium
   * fixes in regular expressions, ERB conversions and script functions
   * revised manual
 
- -- Julien Eychenne <julien.eychenne@usherbrooke.ca>  Mon, 28 Dec 2026 12:00:00 +0000
+ -- Julien Eychenne <julien.eychenne@usherbrooke.ca>  Tue, 29 Dec 2026 12:00:00 +0000
 
 phonometrica (1.0.0) unstable; urgency=medium
 

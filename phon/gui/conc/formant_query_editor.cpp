@@ -146,10 +146,10 @@ QWidget *FormantQueryEditor::createFormantSettingsPanel()
 	shared_row->addStretch();
 	outer->addLayout(shared_row);
 
-	// ── Row 2: manual / automatic radio buttons ──────────────────────────
+	// ── Row 2: manual / semi-automatic radio buttons ──────────────────────────
 	auto *method_row = new QHBoxLayout;
-	m_manual_radio = new QRadioButton(tr("Parametric"));
-	m_auto_radio = new QRadioButton(tr("Semi-parametric (automatic)"));
+	m_manual_radio = new QRadioButton(tr("Manual"));
+	m_auto_radio = new QRadioButton; // its text, set below, names the method
 	m_manual_radio->setChecked(true);
 	method_row->addWidget(new QLabel(tr("Parameter selection:")));
 	method_row->addWidget(m_manual_radio);
@@ -339,6 +339,7 @@ QWidget *FormantQueryEditor::createFormantSettingsPanel()
 	auto sync_consensus = [this] {
 		auto method = FormantQuery::AutoMethod(m_auto_method_combo->currentData().toInt());
 		bool fast_track = (method == FormantQuery::AutoMethod::FastTrack);
+		m_auto_radio->setText(fast_track ? tr("Semi-automatic (Fast Track)") : tr("Semi-automatic"));
 		m_ft_row->setVisible(fast_track);
 		m_auto_lpc_row->setVisible(!fast_track);
 		m_auto_freq_step_label->setVisible(!fast_track);
@@ -359,7 +360,7 @@ QWidget *FormantQueryEditor::createFormantSettingsPanel()
 
 	m_method_stack->addWidget(auto_page);
 	outer->addWidget(m_method_stack);
-	// The stack takes the height of its current page only, not that of the taller semi-parametric page.
+	// The stack takes the height of its current page only, not that of the taller semi-automatic page.
 	auto fitStack = [this](int current) {
 		for (int i = 0; i < m_method_stack->count(); i++)
 			m_method_stack->widget(i)->setSizePolicy(QSizePolicy::Preferred,

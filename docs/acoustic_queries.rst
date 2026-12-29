@@ -80,7 +80,7 @@ used. The setting of each match can be displayed in the concordance. The same se
 Formants
 --------
 
-In the mode **Parametric**, all the events are analyzed with the same settings:
+In the mode **Manual**, all the events are analyzed with the same settings, which you choose yourself:
 
 - **Number of formants**: the number of formants that you want to measure, usually 3 or 4.
 - **Max frequency**: the upper limit of the analysis, for example 5000 Hz for a male voice and 5500 Hz for a female voice.
@@ -91,11 +91,11 @@ You can add the bandwidths of the formants, and their values in ERB or in Bark.
 
 .. _automatic-formants:
 
-Automatic settings
-~~~~~~~~~~~~~~~~~~
+Semi-automatic settings
+~~~~~~~~~~~~~~~~~~~~~~~
 
 No single maximum frequency is suitable for all speakers and all vowels: if it is wrong, the analysis tends to produce tracking errors, such as merging two formants or missing one. In the mode
-**Semi-parametric (automatic)**, Phonometrica analyzes each event with several maximum frequencies and selects the one that yields the smoothest formant tracks. This is
+**Semi-automatic (Fast Track)**, you choose a range of maximum frequencies. Phonometrica then analyzes each event with several frequencies of this range and selects the one that yields the smoothest formant tracks. This is
 the method of Fast Track [BAR2021]_. The maximum frequency that was selected is added to the concordance.
 
 - **Range** determines the range of maximum frequencies according to the size of the speaker.

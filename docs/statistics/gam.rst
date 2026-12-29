@@ -231,7 +231,7 @@ In a script, use the options ``rho``, ``series`` and ``time`` of :func:`fit`:
 
 .. code:: phon
 
-   var m = fit("F1 ~ Vowel + s(Time, by=Vowel)", data, "gaussian", { "rho": "auto", "series": "Token", "time": "Time" })
+   var m = fit("F1 ~ Vowel + s(Time, by=Vowel)", data, "gaussian", rho = "auto", series = "Token", time = "Time")
    print(m.rho)
 
 .. _stat-smoothing-parameters:

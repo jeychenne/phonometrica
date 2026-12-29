@@ -108,6 +108,8 @@ Conversely, three dots after a list in a call give its items as separate argumen
     var measurements = [280, 310, 295]
     show_values("F1", measurements...)     # F1: 3 values, [280, 310, 295]
 
+.. _options-in-a-table:
+
 Options in a table
 ------------------
 

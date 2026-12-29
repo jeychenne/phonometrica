@@ -8,13 +8,13 @@ A ``Query`` searches the annotations of the project and, in the case of an acous
 .. code:: phon
 
    # Formants of three vowels
-   var query = Query({
-       "measure": "formants",
-       "layer": "phoneme",
-       "op": "matches",
-       "text": '^(aa|ii|uu)$',
-       "max_frequency": 5500
-   })
+   var query = Query(
+       measure = "formants",
+       layer = "phoneme",
+       op = "matches",
+       text = '^(aa|ii|uu)$',
+       max_frequency = 5500
+   )
 
    var concordance = run(query)
    print("{concordance.nrow} vowels")
@@ -26,7 +26,7 @@ Functions
 
 .. function:: Query(specification as Table)
 
-Creates a query from a table, whose keys are described in :ref:`query-spec`. An error indicates the keys that do not exist or do not apply to this type of query.
+Creates a query from its specification, whose keys are described in :ref:`query-spec`. The keys can be given by name, as in the example above, or gathered in a table, which is convenient if you want to reuse the same specification (see :ref:`options-in-a-table`). An error indicates the keys that do not exist or do not apply to this type of query.
 
 ------------
 
@@ -97,13 +97,13 @@ The key ``reference`` is the number of the constraint whose matches are listed i
 
 .. code:: phon
 
-   var query = Query({
-       "constraints": [
+   var query = Query(
+       constraints = [
            { "layer": "word", "op": "matches", "text": ".+" },
            { "layer": "phoneme", "op": "equals", "text": "aa", "relation": "left_aligned" }
        ],
-       "reference": 2
-   })
+       reference = 2
+   )
 
 Files and properties
 ~~~~~~~~~~~~~~~~~~~~
@@ -283,19 +283,19 @@ the property or one of the values.
 
 .. code:: phon
 
-   var query = Query({
-       "measure": "pitch",
-       "layer": "phoneme",
-       "op": "equals",
-       "text": "aa",
-       "overrides": {
+   var query = Query(
+       measure = "pitch",
+       layer = "phoneme",
+       op = "equals",
+       text = "aa",
+       overrides = {
            "property": "Speaker",
            "values": {
                "s01": { "min_pitch": 100, "max_pitch": 500 },
                "s02": { "max_pitch": 300 }
            }
        }
-   })
+   )
 
 
 Examples
@@ -305,33 +305,33 @@ Formants of the vowels at three points, with a different maximum frequency for w
 
 .. code:: phon
 
-   var query = Query({
-       "measure": "formants",
-       "layer": "phoneme",
-       "op": "matches",
-       "text": '^(aa|ii|uu)$',
-       "overrides": {
+   var query = Query(
+       measure = "formants",
+       layer = "phoneme",
+       op = "matches",
+       text = '^(aa|ii|uu)$',
+       overrides = {
            "property": "Sex",
            "values": { "female": { "max_frequency": 5500 }, "male": { "max_frequency": 5000 } }
        },
-       "measurement_points": [25, 50, 75],
-       "include_duration": true
-   })
+       measurement_points = [25, 50, 75],
+       include_duration = true
+   )
    to_csv(run(query), "/home/ana/vowels.csv")
 
 Pitch contours of the words of one speaker, with one measurement every 10% of the duration:
 
 .. code:: phon
 
-   var query = Query({
-       "measure": "pitch",
-       "layer": "word",
-       "op": "matches",
-       "text": ".+",
-       "measurement_points": [10, 20, 30, 40, 50, 60, 70, 80, 90],
-       "layout": "long",
-       "properties": { "Speaker": "s03" }
-   })
+   var query = Query(
+       measure = "pitch",
+       layer = "word",
+       op = "matches",
+       text = ".+",
+       measurement_points = [10, 20, 30, 40, 50, 60, 70, 80, 90],
+       layout = "long",
+       properties = { "Speaker": "s03" }
+   )
    to_csv(run(query), "/home/ana/contours.csv")
 
 

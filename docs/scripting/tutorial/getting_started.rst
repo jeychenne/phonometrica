@@ -117,12 +117,12 @@ Many tasks do not require going through all the events. A script can also run a 
 
 .. code:: phon
 
-    var query = Query({
-        "layer": "phoneme",
-        "op": "matches",
-        "text": '^(aa|ii|uu)$',
-        "measure": "formants"
-    })
+    var query = Query(
+        layer = "phoneme",
+        op = "matches",
+        text = '^(aa|ii|uu)$',
+        measure = "formants"
+    )
 
     var vowels = run(query)
     print("Mean F1: {round(mean(get_column(vowels, "F1")))} Hz")
