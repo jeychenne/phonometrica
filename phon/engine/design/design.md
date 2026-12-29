@@ -412,7 +412,8 @@ end
 
 Two `for` forms, distinguished by the token after the loop variable (Lua-style):
 the counted form `for i = a to b [step s]` (inclusive bounds; `step` may be
-negative; a loop whose direction contradicts its step runs zero times) compiles
+negative; a loop whose direction contradicts its step runs zero times; a step of
+zero and a bound or step that is `nan` are errors) compiles
 to counted-loop opcodes with no object and no protocol; the iteration form
 `for x in expr` drives the iteration protocol. `for k, v in table` binds pairs.
 There is no first-class Range value; evenly spaced vectors come from library

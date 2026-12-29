@@ -768,7 +768,47 @@ assert(counted(1.0, 2.0, inf) == [1.0] and counted(2.0, 1.0, -inf) == [2.0], "an
 assert(counted(1.0, inf, inf) == [1.0, inf], "an infinite step up to an infinite limit")
 assert(contains(counted_error(-inf, 0.0, 1.0), "too small to change its variable"), "an infinite start cannot advance")
 assert(len(counted(1.0, inf, 1.0)) == 51, "an infinite limit")
-assert(counted(nan, 2.0, 1.0) == [] and counted(1.0, nan, 1.0) == [] and counted(1.0, 2.0, nan) == [], "a bound or a step that is nan gives no value")
+assert(counted(1.0, -inf, 1.0) == [] and counted(1.0, inf, -1.0) == [] and counted(1.0, 2.0, -inf) == [], "an infinite limit or step in the wrong direction")
+assert(counted(1.0, -inf, -inf) == [1.0, -inf], "an infinite step down to an infinite limit")
+
+# A bound or a step that is not a number is an error that names it, upwards and downwards, with Floats and Integers.
+for by in [1.0, -1.0, 1, -1, 0.5, inf, -inf] do
+    assert(counted_error(nan, 2.0, by) == "[Value error] 'for' start must not be nan", "a start that is nan, with a step of {by}")
+    assert(counted_error(nan, 2, by) == "[Value error] 'for' start must not be nan", "a start that is nan, up to an Integer, with a step of {by}")
+    assert(counted_error(1.0, nan, by) == "[Value error] 'for' end must not be nan", "an end that is nan, with a step of {by}")
+    assert(counted_error(1, nan, by) == "[Value error] 'for' end must not be nan", "an end that is nan, from an Integer, with a step of {by}")
+end
+for last in [2.0, 0.0, 2, 0, 1, inf, -inf] do
+    assert(counted_error(1.0, last, nan) == "[Value error] 'for' step must not be nan", "a step that is nan, from 1.0 to {last}")
+    assert(counted_error(1, last, nan) == "[Value error] 'for' step must not be nan", "a step that is nan, from 1 to {last}")
+end
+assert(counted_error(nan, nan, nan) == "[Value error] 'for' start must not be nan", "the first value at fault is named")
+
+# The same loops with constants, and without a step.
+function constant_nan(which)
+    var passes = 0
+    try
+        if which == "start" then
+            for i = nan to 3 do
+                passes += 1
+            end
+        elsif which == "end" then
+            for i = 1 to nan do
+                passes += 1
+            end
+        else
+            for i = 3 to 1 step nan do
+                passes += 1
+            end
+        end
+    catch e
+        return "{e.message}, {passes}"
+    end
+    return "no error"
+end
+assert(constant_nan("start") == "[Value error] 'for' start must not be nan, 0", "a constant start that is nan")
+assert(constant_nan("end") == "[Value error] 'for' end must not be nan, 0", "a constant end that is nan")
+assert(constant_nan("step") == "[Value error] 'for' step must not be nan, 0", "a constant step that is nan")
 assert(counted_error(1, 3, 0) == "[Value error] 'for' step must not be zero" and counted_error(1.0, 3.0, 0.0) == "[Value error] 'for' step must not be zero", "a step of zero")
 assert(counted_error(1, "a", 1) == "[Type error] numeric 'for' bounds must be numbers", "a bound that is not a number")
 

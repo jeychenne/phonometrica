@@ -3230,8 +3230,11 @@ The entries below are the decisions that the fixes took. Tests: `test/scripts/te
    A Float loop that has reached its limit stops there. If more values are due but adding the step leaves the variable
    unchanged (`for i = 1.0 to 2.0 step 1e-20`, a step of 1 beyond 2^53, an infinite start), the loop raises `[Value
    error] the step of the 'for' loop (S) is too small to change its variable (X)` instead of running without end.
-   A bound or a step that is `nan` still gives a loop that does not run, as before: making it an error, like a step
-   of zero, is left to the author.
+   **A bound or a step that is `nan` is an error** (decision of the author, 2026-12-29), like a step of zero: `[Value
+   error] 'for' start must not be nan`, `'for' end ...` or `'for' step ...`, for the first of them in this order. No
+   comparison with `nan` is true, so the loop did not run, and a missing value went unnoticed. The test is in the Float
+   branch of `FORPREP`, the only place where a counted loop starts (constant bounds are not checked at compile time);
+   loops on Integers do not pay for it. Infinite bounds and steps are unchanged.
 8. **An operand keeps the value that it had when it was evaluated (finding 9, N05).** `expr_any` lends the register of a
    local variable to the instruction that uses it, without a copy. The instruction then reads the variable when it
    runs, after the operands that follow it: in `x + change()`, where `change` assigns `x` (a function that has

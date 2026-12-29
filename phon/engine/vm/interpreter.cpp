@@ -2215,13 +2215,18 @@ Value run_loop(Isolate &iso)
 			else
 			{
 				const double i = start.to_double(), l = limit.to_double(), s = step.to_double();
+				// No comparison with nan is true: the loop would not run, without a word about the missing value.
+				if (PHON_UNLIKELY(std::isnan(i) || std::isnan(l) || std::isnan(s)))
+					iso.raise(String(std::isnan(i)   ? "[Value error] 'for' start must not be nan"
+					                 : std::isnan(l) ? "[Value error] 'for' end must not be nan"
+					                                 : "[Value error] 'for' step must not be nan"),
+					          cur_line());
 				if (s == 0.0)
 					iso.raise(String("[Value error] 'for' step must not be zero"), cur_line());
 				reg_move(base, a, Value::make(i));
 				reg_move(base, a + 1, Value::make(l));
 				reg_move(base, a + 2, Value::make(s));
-				// A bound or a step that is not a number (nan) compares false: the loop does not run.
-				runs = s > 0 ? i <= l : (s < 0 ? i >= l : false);
+				runs = s > 0 ? i <= l : i >= l;
 			}
 			if (runs)
 				reg_copy(base, a + 3, base[a]); // user-visible loop variable
