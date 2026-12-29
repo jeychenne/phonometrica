@@ -244,6 +244,14 @@ Class *resolve_type_ref(const TypeRef &t, Isolate &iso, uint32_t line)
 
 // --- stringification (the to_string generic; user overloads arrive in M5) ------
 
+// The conversion calls itself once per level of nesting: a list nested 200 000 deep overflowed the stack (audit of the
+// engine, N17). Beyond MAX_TEXT_DEPTH levels, the value is written as "..." and the fact is recorded: the conversions
+// that a script asks for (print, to_string, `&`, join...) turn it into an error (text_or_raise), and those of the host
+// (the console, the inspector of variables), which do not expect an error, show the text as it is.
+constexpr int MAX_TEXT_DEPTH = 1000;
+thread_local int t_text_depth = 0;
+thread_local bool t_text_too_deep = false;
+
 String to_string_value(Value v)
 {
 	if (v.is_null())
@@ -262,6 +270,16 @@ String to_string_value(Value v)
 		return String::from_value(v);
 	if (is_array(v))
 		return array_to_string(reinterpret_cast<ArrayCell *>(v.as_cell()));
+	if (t_text_depth >= MAX_TEXT_DEPTH)
+	{
+		t_text_too_deep = true;
+		return String("...");
+	}
+	struct Level
+	{
+		Level() { ++t_text_depth; }
+		~Level() { --t_text_depth; }
+	} level;
 	if (is_list(v))
 	{
 		List l = List::from_value(v);
@@ -330,7 +348,12 @@ String to_string_value(Value v)
 } // namespace
 
 // Exposed for the print/string library (lib/) without pulling in the whole VM.
-String stringify(Value v) { return to_string_value(v); }
+String stringify(Value v)
+{
+	String text = to_string_value(v);
+	t_text_too_deep = false; // the host shows the text with its "..."
+	return text;
+}
 
 namespace {
 
@@ -339,6 +362,16 @@ namespace {
 bool values_equal(Value a, Value b)
 {
 	return value_equivalent(a, b);
+}
+
+// A comparison went beyond MAX_COMPARISON_DEPTH levels (see Isolate::comparison_too_deep): beyond that depth it is made
+// by identity, so two values with the same content were found different. An error says so, instead of a wrong result.
+[[noreturn]] PHON_NOINLINE void raise_comparison_too_deep(Isolate &iso, int line)
+{
+	iso.comparison_too_deep = false;
+	iso.raise(String("[Value error] Cannot compare values that are nested more than ") +
+	              String::convert(intptr_t(MAX_COMPARISON_DEPTH)).view() + " levels deep",
+	          line);
 }
 
 // -1 / 0 / 1, or 2 if a number is NaN, so that `<` and `<=` are both false, as in IEEE 754;
@@ -374,7 +407,7 @@ Value list_concat(Value a, Value b)
 Value run(Isolate &iso);
 Value vm_call(Isolate &iso, Value callee, Value *args, int argc);
 Value generic_value_trampoline(Isolate &iso, NativeCell *self, Value *args, int argc);
-String stringify_dispatch(Isolate &iso, Value v);
+String stringify_dispatch(Isolate &iso, Value v, int line = 0);
 
 // Reading a key that is not in a Table, with t[key] or t.key.
 [[noreturn]] void raise_missing_key(Isolate &iso, Value key, int line)
@@ -1096,6 +1129,12 @@ Value run_loop(Isolate &iso)
 			// line 0) reports this call site instead of "line 0".
 			iso.native_call_line = cur_line();
 			Value result = nf->fn(iso, nf, &base[a + 1], nargs);
+			if (PHON_UNLIKELY(iso.comparison_too_deep))
+			{
+				// The function compared values nested too deep (find, contains, remove...): its result is not to be used.
+				release_value(result);
+				raise_comparison_too_deep(iso, cur_line());
+			}
 			for (int i = 0; i <= nargs; ++i)
 			{
 				release_value(base[a + i]);
@@ -2136,11 +2175,21 @@ Value run_loop(Isolate &iso)
 			break;
 		}
 		case Opcode::EQ:
-			reg_move(base, a, Value::make_bool(values_equal(base[op_b(ins)], base[op_c(ins)])));
-			break;
 		case Opcode::NE:
-			reg_move(base, a, Value::make_bool(!values_equal(base[op_b(ins)], base[op_c(ins)])));
+		{
+			const Value x = base[op_b(ins)], y = base[op_c(ins)];
+			bool equal;
+			if (x.is_number() && y.is_number())
+				equal = x.to_double() == y.to_double(); // as value_equivalent, without the call
+			else
+			{
+				equal = values_equal(x, y);
+				if (PHON_UNLIKELY(iso.comparison_too_deep))
+					raise_comparison_too_deep(iso, cur_line());
+			}
+			reg_move(base, a, Value::make_bool(equal == (op == Opcode::EQ)));
 			break;
+		}
 		case Opcode::LT:
 			reg_move(base, a,
 			         Value::make_bool(compare_ordered(iso, cur_line(), base[op_b(ins)],
@@ -2158,7 +2207,7 @@ Value run_loop(Isolate &iso)
 		{
 			String out;
 			for (int r = op_b(ins); r <= op_c(ins); ++r)
-				out.append(stringify_dispatch(iso, base[r]));
+				out.append(stringify_dispatch(iso, base[r], cur_line()));
 			reg_copy(base, a, out.to_value());
 			break;
 		}
@@ -3680,7 +3729,29 @@ Value generic_value_trampoline(Isolate &iso, NativeCell *self, Value *args, int 
 	return vm_call(iso, Value::make_cell(reinterpret_cast<Cell *>(m->code)), args, argc);
 }
 
-String stringify_dispatch(Isolate &iso, Value v)
+// A conversion that a script asked for met a value nested too deep to be written whole (see MAX_TEXT_DEPTH): an error,
+// instead of a text with "...". `line` is 0 for a built-in function, which reports the line of its call.
+[[noreturn]] PHON_NOINLINE void raise_text_too_deep(Isolate &iso, int line)
+{
+	t_text_too_deep = false;
+	iso.raise(String("[Value error] Cannot convert to text a value that is nested more than ") +
+	              String::convert(intptr_t(MAX_TEXT_DEPTH)).view() + " levels deep",
+	          line);
+}
+
+// The builtin representation, for a script.
+PHON_FORCE_INLINE String text_for_script(Isolate &iso, Value v, int line)
+{
+	// A text is its own representation, and the most frequent operand of `&`.
+	if (is_string(v))
+		return String::from_value(v);
+	String text = to_string_value(v);
+	if (PHON_UNLIKELY(t_text_too_deep))
+		raise_text_too_deep(iso, line);
+	return text;
+}
+
+String stringify_dispatch(Isolate &iso, Value v, int line)
 {
 	// A user class with a `to_string` method stringifies through it (design §12);
 	// everything else uses the builtin representation. Only a *script* (closure)
@@ -3699,12 +3770,14 @@ String stringify_dispatch(Isolate &iso, Value v)
 					Value r = vm_call(iso, code, &v, 1);
 					String s = is_string(r) ? String::from_value(r) : to_string_value(r);
 					release_value(r);
+					if (PHON_UNLIKELY(t_text_too_deep))
+						raise_text_too_deep(iso, line);
 					return s;
 				}
 			}
 		}
 	}
-	return to_string_value(v);
+	return text_for_script(iso, v, line);
 }
 
 } // namespace
@@ -3809,6 +3882,8 @@ Value call_from_host(Isolate &iso, Value callee, Value *args, int argc)
 
 // Stringify dispatching a user to_string (for print and the string library).
 String stringify(Isolate &iso, Value v) { return stringify_dispatch(iso, v); }
+
+String stringify_builtin(Isolate &iso, Value v) { return text_for_script(iso, v, 0); }
 
 // Declared in runtime/native_traits.hpp, for the thunks of the native functions.
 namespace detail {

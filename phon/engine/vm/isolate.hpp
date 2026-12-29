@@ -204,6 +204,12 @@ public:
 	// script call site rather than "line 0".
 	int native_call_line = 0;
 
+	// A comparison (`==`, `!=`, or a function that looks for a value, such as find) went beyond
+	// MAX_COMPARISON_DEPTH levels of nesting (object/value_ops.hpp): its result is not that of a
+	// comparison of the contents. The interpreter raises an error where it sees the mark: after
+	// the comparison, or after the built-in function that made it.
+	bool comparison_too_deep = false;
+
 	// --- output redirection (embedding, roadmap E3) ------------------------------
 	//
 	// Redirectable sinks for script/host output, mirroring the old Runtime's print /

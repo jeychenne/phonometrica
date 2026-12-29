@@ -64,8 +64,13 @@ bool vm_thread_error(Cell *handle, bool take, std::string &text);
 // Stringify a value the way `&`, print, and interpolation do. The Isolate overload
 // dispatches a user-class `to_string` method (design §12); the plain overload is the
 // builtin representation only (no script dispatch), for contexts without an Isolate.
+//
+// A value nested more than 1000 levels deep is not written whole: the plain overload, which the host uses to show a
+// value, writes "..." in place of the deeper levels; the Isolate overload and stringify_builtin raise an error of the
+// script. stringify_builtin is the builtin representation for a function of the library (join, write_lines).
 String stringify(Value v);
 String stringify(Isolate &iso, Value v);
+String stringify_builtin(Isolate &iso, Value v);
 
 // Before a worker thread starts: resolve the classes that type the parameters of `p`, since the worker has no access to
 // the module variables that hold them. Only what the slots of `iso` can tell is updated.

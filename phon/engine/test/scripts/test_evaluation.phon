@@ -326,4 +326,67 @@ function earlier_options(low, high = low, width = high - low + 1)
 end
 assert(earlier_options(2) == [2, 2, 1] and earlier_options(2, high = 5) == [2, 5, 4] and earlier_options(2, width = 0) == [2, 2, 0], "a default value uses the parameters and the options before it")
 
+# --- comparison of values nested very deep ------------------------------------------
+# `==` goes 1000 levels deep. Beyond that it compared by identity, so two values with the
+# same content were found different, without notice: it is now an error (audit of the
+# engine, N16).
+function levels(depth as Integer)
+    var inner = []
+    for i = 2 to depth do
+        inner = [inner]
+    end
+    return inner
+end
+function comparison_error(a, b)
+    try
+        var same = a == b
+        return ""
+    catch e
+        return e.message
+    end
+end
+function difference_error(a, b)
+    try
+        var different = a != b
+        return ""
+    catch e
+        return e.message
+    end
+end
+function find_error(items, item)
+    try
+        var position = find(items, item)
+        return ""
+    catch e
+        return e.message
+    end
+end
+function contains_error(items, item)
+    try
+        var found = contains(items, item)
+        return ""
+    catch e
+        return e.message
+    end
+end
+var too_deep = "[Value error] Cannot compare values that are nested more than 1000 levels deep"
+assert(levels(1000) == levels(1000), "lists nested 1000 levels deep are compared")
+assert(not (levels(1000) != levels(1000)), "and are not different")
+assert(comparison_error(levels(1001), levels(1001)) == too_deep, "== beyond 1000 levels is an error")
+assert(difference_error(levels(1001), levels(1001)) == too_deep, "!= beyond 1000 levels is an error")
+assert(comparison_error(levels(200000), levels(200000)) == too_deep, "at any depth")
+var deep = levels(1500)
+var other = levels(1500)
+assert(deep == deep, "a value nested very deep is equal to itself")
+assert(not (deep == 3) and deep != "text", "and different from a value of another type")
+assert(not (deep == []), "and from a list that differs before the limit")
+assert(find_error([1, deep], other) == too_deep, "find() compares too")
+assert(contains_error([1, deep], other) == too_deep, "and contains()")
+assert(find([1, deep], 1) == 1, "a value found before the deep one needs no deep comparison")
+var boxes = {"inner": deep}
+var same_boxes = {"inner": other}
+assert(comparison_error(boxes, same_boxes) == too_deep, "through a table as well")
+assert([1, [2, {"a": [3]}]] == [1, [2, {"a": [3]}]], "a comparison after the error is not affected")
+assert(find([[1], [2]], [2]) == 2, "nor a search")
+
 print("evaluation tests passed")

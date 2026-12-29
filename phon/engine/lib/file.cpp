@@ -141,7 +141,7 @@ void register_file_lib()
 	register_function("write_lines", [](Isolate &iso, Handle<File> f, List lines) {
 		File *file = checked(iso, f);
 		for (intptr_t i = 1; i <= lines.size(); ++i)
-			file->write_line(stringify(lines.get(i).value()));
+			file->write_line(stringify_builtin(iso, lines.get(i).value()));
 	});
 
 	// --- positioning / lifetime ---

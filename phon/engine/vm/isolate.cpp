@@ -5,6 +5,7 @@
 
 #include <phon/engine/object/generic.hpp>
 #include <phon/engine/object/instance.hpp>
+#include <phon/engine/object/value_ops.hpp>
 #include <phon/engine/types/atom.hpp>
 #include <phon/engine/types/list.hpp>
 #include <phon/engine/types/table.hpp>
@@ -77,6 +78,17 @@ PHON_FORCE_INLINE void retain_value(Value v) noexcept
 
 Isolate *current_isolate() noexcept { return g_current; }
 void set_current_isolate(Isolate *iso) noexcept { g_current = iso; }
+
+// value_equivalent() gave up beyond its depth bound: mark the isolate that runs on this thread, if any (a comparison
+// made by the host outside of a run stays a comparison by identity, as it was).
+namespace {
+void note_comparison_too_deep() noexcept
+{
+	if (g_current)
+		g_current->comparison_too_deep = true;
+}
+const bool g_comparison_hook_installed = (comparison_too_deep_hook = &note_comparison_too_deep, true);
+} // namespace
 
 Isolate::Isolate()
 {

@@ -276,7 +276,7 @@ Conditions can contain the following operators:
    * - Operator
      - Meaning
    * - ``==``, ``!=``
-     - Equal, different. Numbers are compared by value (``2 == 2.0``), lists, tables, sets and arrays by their elements (``[2.0] == [2]``), and instances by their fields (see :ref:`reference-classes`). Values of different types are simply different: ``"2" == 2`` is false
+     - Equal, different. Numbers are compared by value (``2 == 2.0``), lists, tables, sets and arrays by their elements (``[2.0] == [2]``), and instances by their fields (see :ref:`reference-classes`). Values of different types are simply different: ``"2" == 2`` is false. Nested values are compared down to 1000 levels; a comparison that would go deeper is an error
    * - ``<``, ``<=``, ``>``, ``>=``
      - Comparison of two numbers or of two texts. Texts are compared character by character according to their Unicode code, and not in alphabetical order: uppercase letters come before lowercase letters, and accented letters after all of them (``"B" < "a"`` and ``"f" < "é"`` are true). Comparing values of different types, such as a number and a text, or ``null``, is an error
    * - ``and``, ``or``, ``not``

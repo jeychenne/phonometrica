@@ -17,7 +17,9 @@
 #include <phon/engine/core/handle.hpp>
 #include <phon/engine/core/handle_cast.hpp>
 #include <phon/engine/core/variant.hpp>
+#include <phon/engine/object/value_ops.hpp>
 #include <phon/engine/types/atom.hpp> // intern (foreign-field duplicate guard)
+#include <phon/engine/vm/interpreter.hpp> // stringify
 
 #include "test_framework.hpp"
 
@@ -1052,4 +1054,67 @@ TEST_CASE("embed: Runtime::from_json parses data without running it as a script"
 		}
 		CHECK(caught);
 	}
+}
+
+// Values nested more than 1000 levels deep (audit of the engine, N16 and N17). A script gets an error; the host, which
+// shows values and compares them outside of a run, gets neither an error nor an overflow of the stack.
+TEST_CASE("embed: the host shows a value nested very deep with an ellipsis")
+{
+	Runtime rt;
+	rt.do_string("function levels(depth)\n"
+	             "    var inner = []\n"
+	             "    for i = 2 to depth do\n"
+	             "        inner = [inner]\n"
+	             "    end\n"
+	             "    return inner\n"
+	             "end\n"
+	             "var deep = levels(200000)\n"
+	             "var shallow = levels(1000)\n");
+	Variant deep = rt.do_string("deep");
+	String text = stringify(deep.value()); // no error, and no call per level beyond the limit
+	CHECK(text.size() == 2 * 1000 + 3);
+	CHECK(text.find("[...]") > 0);
+	CHECK(stringify(rt.do_string("shallow").value()).size() == 2000);
+
+	// The mark of the host's conversion does not turn the next conversion of a script into an error.
+	CHECK(stringify(rt.do_string("to_string([1, [2]])").value()) == String("[1, [2]]"));
+	bool caught = false;
+	try
+	{
+		rt.do_string("to_string(deep)");
+	}
+	catch (std::exception &e)
+	{
+		caught = String(e.what()).find("nested more than 1000 levels deep") > 0;
+	}
+	CHECK(caught);
+}
+
+TEST_CASE("embed: a comparison made by the host beyond the depth limit is made by identity")
+{
+	Runtime rt;
+	rt.do_string("function levels(depth)\n"
+	             "    var inner = []\n"
+	             "    for i = 2 to depth do\n"
+	             "        inner = [inner]\n"
+	             "    end\n"
+	             "    return inner\n"
+	             "end\n"
+	             "var a = levels(5000)\n"
+	             "var b = levels(5000)\n");
+	Variant a = rt.do_string("a");
+	Variant b = rt.do_string("b");
+	CHECK(value_equivalent(a.value(), a.value()));
+	CHECK(!value_equivalent(a.value(), b.value())); // outside of a run: no isolate to mark, no error
+	CHECK(rt.do_string("[1, [2]] == [1, [2]]").value().is_true()); // and the next run is not affected
+	bool caught = false;
+	try
+	{
+		rt.do_string("a == b");
+	}
+	catch (std::exception &e)
+	{
+		caught = String(e.what()).find("Cannot compare values") > 0;
+	}
+	CHECK(caught);
 }

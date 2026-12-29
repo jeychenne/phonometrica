@@ -82,6 +82,8 @@ bool value_key_equals(Value a, Value b) noexcept
 	return false;
 }
 
+void (*comparison_too_deep_hook)() noexcept = nullptr;
+
 bool value_equivalent(Value a, Value b) noexcept
 {
 	a = deref(a);
@@ -90,10 +92,15 @@ bool value_equivalent(Value a, Value b) noexcept
 		return a.to_double() == b.to_double();
 
 	// The hooks of List and Table call back into this function for their elements: bound the recursion so that a
-	// collection that contains itself does not overflow the stack (beyond the bound, only identity counts).
+	// value nested very deep does not overflow the stack. Beyond the bound, only identity counts, and the VM is told,
+	// since two values with the same content are then found different (audit of the engine, N16).
 	static thread_local int depth = 0;
-	if (depth > 1000)
+	if (depth >= MAX_COMPARISON_DEPTH)
+	{
+		if (a.bits() != b.bits() && comparison_too_deep_hook)
+			comparison_too_deep_hook();
 		return a.bits() == b.bits();
+	}
 	++depth;
 	bool result = value_equals(a, b);
 	--depth;

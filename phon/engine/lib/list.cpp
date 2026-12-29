@@ -102,13 +102,13 @@ void register_list_lib()
 			out.append(xs.get(i));
 		return out;
 	});
-	register_function("join", [](const List &xs, const String &sep) {
+	register_function("join", [](Isolate &iso, const List &xs, const String &sep) {
 		String out;
 		for (intptr_t i = 1; i <= xs.size(); ++i)
 		{
 			if (i > 1)
 				out.append(sep);
-			out.append(stringify(xs.get(i).value()));
+			out.append(stringify_builtin(iso, xs.get(i).value()));
 		}
 		return out;
 	});

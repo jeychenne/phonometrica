@@ -29,9 +29,16 @@ bool value_key_equals(Value a, Value b) noexcept;
 
 // Equality of the script operator `==`: numbers compare by value (2 == 2.0), and the elements of a List, the values
 // of a Table and the members of a Set are compared in the same way, so that [2.0] == [2] and {2.0} == {2}. It differs
-// from value_equals() only for NaN, which is not equal to itself. Collections that contain themselves are compared to
-// a bounded depth.
+// from value_equals() only for NaN, which is not equal to itself. The comparison goes MAX_COMPARISON_DEPTH levels deep
+// (the hooks of List, Table and Set call back into this function, once per level of nesting). Beyond that, two values
+// are equal only if they are the same one, and `comparison_too_deep_hook` is called, for the interpreter to turn the
+// comparison into an error of the script: the result is then not that of a comparison of the contents.
 bool value_equivalent(Value a, Value b) noexcept;
+
+constexpr int MAX_COMPARISON_DEPTH = 1000;
+
+// Set by the VM (vm/isolate.cpp); null in a program that has none. This layer cannot raise an error of the script.
+extern void (*comparison_too_deep_hook)() noexcept;
 
 // Three-way order over two values (references are dereferenced first). Numbers compare
 // numerically (cross-type Integer/Float by value); Strings lexicographically. On an

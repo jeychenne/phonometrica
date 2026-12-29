@@ -3434,3 +3434,33 @@ The entries below are the decisions that the fixes took. Tests: `test/scripts/te
     benchmarks do not change. Tests in `test/unit/test_cycle_collector.cpp`: a buffered node released to zero is freed
     and leaves the buffer; the two cases in which it is still parked (beyond the reach of the search, outside of any
     run); 200 loops over a Set leave no candidate behind (one per loop before).
+21. **Values nested more than 1000 levels deep: an error for `==` and for the conversion to a text (N16, N17).** Both
+    operations call themselves once per level. `value_equivalent` bounded its depth and compared by identity beyond
+    it, so two lists with the same content, nested 5000 deep, were different without notice; `to_string_value` had no
+    bound, and `print` of a list nested 200 000 deep overflowed the stack. Such values are not expected in a script;
+    the author asked for an error instead of a wrong result or the end of the process (`to_json` already refuses them).
+
+    Comparison. Beyond `MAX_COMPARISON_DEPTH` (1000 levels), `value_equivalent` still answers by identity, and calls
+    `comparison_too_deep_hook` when the two values are not the same one. The layer of the objects cannot raise an error
+    of the script, and its functions are `noexcept`: the hook, set by `vm/isolate.cpp`, marks the isolate that runs on
+    the thread (`Isolate::comparison_too_deep`). The interpreter raises `[Value error] Cannot compare values that are
+    nested more than 1000 levels deep` where it reads the mark: after `==` and `!=`, and after a built-in function,
+    for those that compare (`find`, `contains`, `remove`...). A comparison made by the host outside of a run marks
+    nothing and stays a comparison by identity. The bound moved by one level (1000 lists inside one another are
+    compared, not 1001), to say the same as the message.
+
+    Text. `to_string_value` counts its levels; beyond `MAX_TEXT_DEPTH` (1000) it writes `...` in place of the value
+    and records the fact. The conversions that a script asks for (`print`, `to_string`, `&`, a value in braces, `join`,
+    `write_lines`) then raise `[Value error] Cannot convert to text a value that is nested more than 1000 levels deep`,
+    with the line of the operator or of the call (`stringify(Isolate &, Value)`, the new `stringify_builtin`). The
+    plain `stringify(Value)`, with which the host shows a value (the console, the inspector of variables, a data
+    table), returns the text with its `...`: these callers do not expect an error, and they no longer overflow the
+    stack either.
+
+    Cost, in instructions counted on the benchmarks of `bench/scripts`: none on `loops`, `dispatch` and `arrays`,
+    +0.07 % on `fib`; `strings` runs 1.6 % fewer instructions and `maps` 0.2 % fewer, because `&` now takes a text
+    operand as it is and `==` compares two numbers without a call. A first version read the two marks after every
+    conversion and went through a function for each operand of `&`: +2.8 % on `strings`. Tests: the last sections of
+    `test/scripts/test_evaluation.phon` and `test/scripts/test_text.phon`, which fail without the change, and two cases
+    of `test/unit/test_embed.cpp` for the host (a text with `...`, a comparison by identity, and a following run that
+    is not affected).

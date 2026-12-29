@@ -178,6 +178,8 @@ Conversion
 .. function:: to_string(x [, ndigits as Integer])
 
 Converts a value into text. For a number, ``ndigits`` is the number of decimals: ``to_string(3.14159, 2)`` is *3.14*.
+A value that is nested more than 1000 levels deep (a list in a list, and so on) cannot be converted: the conversion is an error,
+as it is with ``print``, ``&`` and ``join``.
 
 ------------
 

@@ -171,4 +171,58 @@ class Word
 end
 assert([ch for ch in Word(text = "t̪a")] == ["t̪", "a"], "a loop over an object whose iterate() gives a text")
 
+# --- text of a value nested very deep -----------------------------------------------
+# The conversion to a text goes 1000 levels deep; beyond that it is an error. It called
+# itself without a limit, and a list nested 200 000 deep overflowed the stack (audit of
+# the engine, N17).
+function levels(depth as Integer)
+    var inner = []
+    for i = 2 to depth do
+        inner = [inner]
+    end
+    return inner
+end
+function text_error(value)
+    try
+        var text = to_string(value)
+        return ""
+    catch e
+        return e.message
+    end
+end
+function concat_error(value)
+    try
+        var text = "x" & value
+        return ""
+    catch e
+        return e.message
+    end
+end
+function interpolation_error(value)
+    try
+        var text = "x{value}"
+        return ""
+    catch e
+        return e.message
+    end
+end
+function join_error(value)
+    try
+        var text = join([1, value], ", ")
+        return ""
+    catch e
+        return e.message
+    end
+end
+var too_deep = "[Value error] Cannot convert to text a value that is nested more than 1000 levels deep"
+assert(len(to_string(levels(1000))) == 2000, "a list nested 1000 levels deep is written whole")
+assert(text_error(levels(1001)) == too_deep, "to_string beyond 1000 levels is an error")
+assert(text_error(levels(200000)) == too_deep, "at any depth")
+assert(text_error({"inner": levels(1000)}) == too_deep, "through a table as well")
+assert(concat_error(levels(1001)) == too_deep, "& converts too")
+assert(interpolation_error(levels(1001)) == too_deep, "and a text with a value in braces")
+assert(join_error(levels(1001)) == too_deep, "and join()")
+assert(to_string([1, [2, [3]]]) == "[1, [2, [3]]]", "a conversion after the error is not affected")
+assert("x" & [1, [2]] == "x[1, [2]]", "nor a concatenation")
+
 print("text tests passed")
