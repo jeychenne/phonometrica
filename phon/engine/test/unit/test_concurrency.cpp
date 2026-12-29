@@ -14,7 +14,9 @@
 #include <phon/engine/core/variant.hpp>
 #include <phon/engine/core/cycle_collector.hpp>
 #include <phon/engine/object/class.hpp>
+#include <phon/engine/object/generic.hpp>
 #include <phon/engine/runtime/runtime.hpp>
+#include <phon/engine/types/atom.hpp>
 #include <phon/engine/types/array.hpp>
 #include <phon/engine/types/list.hpp>
 #include <phon/engine/types/set.hpp>
@@ -685,6 +687,61 @@ TEST_CASE("concurrency: spawn freezes shared constants (relaxed-refcount UAF gua
 	    "total\n";
 	Variant r = rt.do_string(src);
 	CHECK(r.as_int() == 16 * 50000); // every worker's 50000-iteration count, aggregated
+}
+
+// Regression (N10 of dev/audit-ledger-engine.md): the function that `spawn` starts is the
+// cell that the table of functions shares between all the threads. vm_spawn used to add a
+// reference to it and the end of the thread to remove it, without atomic operations, so
+// two threads that started the same function at the same time lost references: the count
+// reached zero while the table still named the function. A thread now runs a closure of
+// its own, so the count of the shared one does not change while the thread lives.
+TEST_CASE("concurrency: spawn does not count the shared closure of a script function")
+{
+	Runtime rt;
+	rt.do_string("function job(x)\n    return x * 2\nend");
+	GenericFunction *g = find_generic(intern("job"));
+	CHECK(g != nullptr);
+	if (!g || g->methods.size() != 1)
+		return;
+	Cell *shared = static_cast<Cell *>(g->methods[0].code);
+	uint32_t before = shared->refcount();
+	rt.do_string("var task = spawn job(21)");
+	CHECK(shared->refcount() == before); // the handle is alive: its closure is another cell
+	CHECK(rt.do_string("wait(task)").as_int() == 42);
+	CHECK(shared->refcount() == before);
+}
+
+// A built-in function has no closure to copy: all the threads use the same cell, as a
+// function to start or as a value, so its count is atomic from the start.
+TEST_CASE("concurrency: the count of a built-in function is atomic")
+{
+	Runtime rt;
+	GenericFunction *g = find_generic(intern("abs"));
+	CHECK(g != nullptr);
+	if (!g || g->methods.size() == 0)
+		return;
+	for (intptr_t i = 0; i < g->methods.size(); ++i)
+		CHECK(static_cast<Cell *>(g->methods[i].code)->is_shared_buffer());
+	Variant value = rt.do_string("abs"); // the value of the function, as `var f = abs`
+	CHECK(value.value().is_cell() && value.value().as_cell()->is_shared_buffer());
+	const char *src =
+	    "function burst(n)\n"
+	    "    var total = 0\n"
+	    "    for i = 1 to n do\n"
+	    "        total += wait(spawn abs(-1))\n"
+	    "    end\n"
+	    "    return total\n"
+	    "end\n"
+	    "var tasks = []\n"
+	    "for i = 1 to 8 do\n"
+	    "    append(tasks, spawn burst(300))\n"
+	    "end\n"
+	    "var total = 0\n"
+	    "for t in tasks do\n"
+	    "    total += wait(t)\n"
+	    "end\n"
+	    "total\n";
+	CHECK(rt.do_string(src).as_int() == 8 * 300);
 }
 
 // --- Stage 6: pooled elementwise kernels ---------------------------------------

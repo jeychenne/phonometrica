@@ -27,9 +27,9 @@ namespace {
 
 // The worker thread and its result. `result`, `errored` and the texts are written by the
 // worker before it sets `done`, and read by the spawner once it has seen `done` or joined,
-// which provides the happens-before edge. `callee` carries a +1 taken on the spawner and
-// released here at finalize (also on the spawner), so the closure is never refcounted
-// across threads; the worker only *reads* it.
+// which provides the happens-before edge. `callee` is the function that the worker runs,
+// with a reference that is released at finalize: a closure of its own for a script function,
+// the cell of a built-in one, whose count is atomic (see vm_spawn).
 struct ThreadState
 {
 	std::thread thr;
@@ -76,9 +76,8 @@ void thread_finalize(Cell *c)
 		st->thr.join();
 	if (st->result.is_cell())
 		release(st->result.as_cell());
-	// Release the +1 on the callee (taken on the spawner in vm_spawn); this runs on the
-	// spawner too — the handle is confined to it — so the closure's refcount stays
-	// single-threaded.
+	// The reference on the callee (vm_spawn). The thread has been joined, and no other thread
+	// knows the closure of a script function, so this is its last reference.
 	if (st->callee.is_cell())
 		release(st->callee.as_cell());
 	delete st;
@@ -259,9 +258,18 @@ Cell *vm_spawn(Isolate &iso, Value callee, Value *args, int nargs, int line)
 		throw;
 	}
 
-	// Keep the callee alive for the worker without cross-thread refcounting: a +1 taken
-	// here (spawner) and released at finalize (spawner); the worker only reads it.
-	if (callee.is_cell())
+	// Keep the callee alive for the worker. The function values of the table of functions are
+	// shared by all the threads, and any of them may start the same function at the same time,
+	// so the worker cannot hold a reference to the closure of a script function: its count is
+	// not atomic, and two threads that change it together lose a reference (the closure is
+	// then freed while the table still names it). The worker gets a closure of its own instead,
+	// as it does for the local functions of the module (ModuleSnapshot::copy): without captured
+	// variables, a closure is its prototype alone. The count of a built-in function is atomic
+	// (make_native).
+	if (is_closure(callee))
+		callee = Value::make_cell(
+		    reinterpret_cast<Cell *>(make_closure(reinterpret_cast<ClosureCell *>(callee.as_cell())->proto)));
+	else
 		retain(callee.as_cell());
 
 	auto *st = new ThreadState();

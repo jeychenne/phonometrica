@@ -137,6 +137,13 @@ ClosureCell *make_closure(Proto *proto)
 NativeCell *make_native(NativeFn fn, Symbol name, int min_arity, int max_arity, Cell *env)
 {
 	Cell *c = cell_alloc(g_native->id, static_cast<intptr_t>(sizeof(NativeCell)));
+	// A built-in function is shared by all the threads: the table of functions hands the same
+	// cell to each of them, as a function to call, to start in a thread (vm_spawn) or to keep
+	// in a variable. Its count is therefore atomic from the start, as that of a Channel. Only
+	// the SHARED_BUFFER bit: nothing in the cell changes after this function, and FROZEN
+	// governs copy-on-write, which does not apply to it. The class is acyclic, as the atomic
+	// path requires.
+	std::atomic_ref<uint32_t>(c->rc_bits).fetch_or(Cell::FLAG_SHARED_BUFFER, std::memory_order_relaxed);
 	auto *nf = reinterpret_cast<NativeCell *>(c);
 	nf->fn = fn;
 	nf->name = name;

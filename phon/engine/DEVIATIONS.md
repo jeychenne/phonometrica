@@ -3345,3 +3345,28 @@ The entries below are the decisions that the fixes took. Tests: `test/scripts/te
     are the same, constant for constant: the listings of every script of the repository and of three generated ones
     (60 001 numbers; 40 000 texts and numbers; 6 500 constants with repetitions) are identical with and without the
     table. The script editor checks a script while it is typed, which is where a large script paid this cost most often.
+18. **A thread runs a function value of its own (N10).** The function that `spawn` starts is the cell that the table of
+    functions shares between all the threads: the closure of a script function, or the cell of a built-in one.
+    `vm_spawn` added a reference to it and `thread_finalize` removed it with the operations of a cell that belongs to
+    one thread, on the assumption that the thread that starts a function is always the same ("M7 Concurrency", entry
+    14). The assumption fails when a thread starts a thread: two threads that start the same function change the same
+    word together (the count, the flags and the color of the cycle collector), references are lost, and the count
+    reaches zero while the table still names the function. With assertions the process stops on `release on a cell with
+    refcount 0`, or the script on `[Type error] spawn target is not callable` when the function was freed first; without
+    them, the unit suite with the tests below ends with a segmentation fault. A function that starts itself in two
+    threads, five levels deep, 60 times, failed in 10 runs of 10; so did 8 threads that each start `abs` 600 times.
+
+    For a script function, `vm_spawn` now gives the thread a closure of its own (`make_closure` on the prototype), as
+    `ModuleSnapshot::copy` does for the local functions of the module: a function that can be started captures nothing,
+    so its closure is its prototype alone, and the shared closure is no longer touched. The handle releases this closure
+    once the thread is joined. A built-in function has no closure to copy, and its cell is also the value of the
+    function (`var f = abs`), which `freeze_constant` and the module snapshot already moved to the atomic count when a
+    thread could reach it: `make_native` now sets `FLAG_SHARED_BUFFER` on every such cell from the start, as
+    `builtin_channel` does for a Channel (the class is acyclic, as the atomic path requires).
+
+    Cost: a call does not count the function, so the instruction counts of the six benchmarks of `bench/` are the same
+    (about 1 500 instructions more, at startup). A built-in function used as a value pays the atomic count where it did
+    not before a thread was started: 172 to 180 ms for two million passes of `abs` to a script function. Tests: the last
+    section of `test/scripts/test_spawn.phon`, which stopped on the assertion in 5 runs of 5 without the change, and two
+    cases of `test/unit/test_concurrency.cpp` (the count of the shared closure does not change while a thread runs the
+    function; the cell of a built-in function is in the atomic regime).
