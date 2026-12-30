@@ -33,8 +33,12 @@
 #include <QAction>
 #include <QApplication>
 #include <QHeaderView>
+#include <QCheckBox>
+#include <QComboBox>
 #include <QInputDialog>
 #include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
 #include <QMenu>
 #include <QTableView>
 #include <QTimer>
@@ -46,6 +50,7 @@
 #include <phon/application/script_events.hpp>
 #include <phon/application/settings.hpp>
 #include <phon/gui/conc/concordance_view.hpp>
+#include <phon/gui/conc/import_columns_dialog.hpp>
 #include <phon/gui/conc/query_editor_kit.hpp>
 #include <phon/gui/semitone_dialog.hpp>
 #include <phon/utils/file_system.hpp>
@@ -398,6 +403,52 @@ int main(int argc, char **argv)
 		section.load(*Handle<Query>::make(nullptr, String()));
 		section.store(*target);
 		check(target->script_path().empty(), "an empty field removes the script");
+	}
+
+	{
+		// Import of columns from a workbook with several sheets, then from a text file.
+		Constraint whole = c;
+		whole.target = "^w.*";
+		auto word_query = Handle<Query>::make(nullptr, String());
+		word_query->add_constraint(whole, false);
+		word_query->set_selection(annotations);
+		auto words = word_query->execute();
+		ImportColumnsDialog dialog(words, ColumnImportMode::Lookup);
+		dialog.show();
+		auto *path_edit = dialog.findChild<QLineEdit *>("path");
+		auto *sheets = dialog.findChild<QComboBox *>("sheet");
+		auto *columns = dialog.findChild<QListWidget *>("columns");
+		auto *status = dialog.findChild<QLabel *>("status");
+		check(path_edit && sheets && columns && status && !sheets->isVisible(), "import columns: no sheet for a text file");
+		auto open_file = [&](const QString &file) {
+			path_edit->setText(file);
+			emit path_edit->editingFinished();
+		};
+		open_file(QStringLiteral(TEST_DATA_DIR) + "/xlsx/sheets.xlsx");
+		check(sheets->isVisible() && sheets->count() == 3 && sheets->currentText() == "Speakers" && sheets->itemText(2) == "Old (hidden)",
+		      "import columns: the sheets of the workbook");
+		sheets->setCurrentIndex(1);
+		check(columns->count() == 3 && columns->item(1)->text() == "Freq" && status->text().contains("4 of 4 rows") &&
+		      status->text().contains("B5"), "import columns: another sheet is read, with its notes");
+		app.processEvents();
+		if (qEnvironmentVariableIsSet("PHON_TEST_IMAGES")) dialog.grab().save(qEnvironmentVariable("PHON_TEST_IMAGES") + "/import.png");
+		dialog.accept();
+		check(dialog.importedColumnCount() == 2 && words->get_cell(1, words->find_column("Freq")) == "2.25" &&
+		      words->get_unit(words->find_column("Freq")) == "log" && words->get_cell(0, words->find_column("Code")) == "01",
+		      "import columns: values, unit, and codes that are texts");
+
+		ImportColumnsDialog other(words, ColumnImportMode::Lookup);
+		other.show();
+		auto *other_path = other.findChild<QLineEdit *>("path");
+		String csv = filesystem::join(dir, "freq.csv");
+		std::ofstream(csv.data()) << "Word;Freq\nw1;7\n";
+		other_path->setText(QStringLiteral(TEST_DATA_DIR) + "/xlsx/sheets.xlsx");
+		emit other_path->editingFinished();
+		other_path->setText(QString::fromUtf8(csv.data()));
+		emit other_path->editingFinished();
+		auto *list = other.findChild<QListWidget *>("columns");
+		check(!other.findChild<QComboBox *>("sheet")->isVisible() && list->count() == 2 && list->item(1)->text() == "Freq (CSV)",
+		      "import columns: a text file after a workbook");
 	}
 
 	if (argc > 1)

@@ -178,7 +178,7 @@ The table below the plot contains descriptive statistics for the variables that 
 mean, the standard deviation and the quartiles for a histogram or a boxplot, for example, and proportions with their intervals for a **Proportion** plot. If there are groups or panels, the statistics are given separately for each of them. In some types of plots, a
 **Missing** column indicates the number of rows that were left out because a value is missing.
 
-Use **Copy** to paste the table into a spreadsheet, or **Save as CSV…** to save it. The
+Use **Copy** to paste the table into a spreadsheet, or **Save as…** to save it as an Excel workbook or as a CSV file. The
 file can then be added to the :ref:`project <saved-files>`.
 
 .. _stat-customize-dialog:
@@ -220,6 +220,6 @@ and in an effects plot. They are kept until the analysis is closed, but they are
    In the dark theme, colors that would be difficult to see are displayed in a lighter shade. Exported figures have a white
    background and use the exact colors that you chose.
 
-**Save as** exports the plot as a PDF, SVG, PNG or TIFF file (see :ref:`figure-formats`). **Copy as script**, in the
+**Save as** exports the plot as a PDF, SVG, PNG or TIFF file (see :ref:`figure-formats`), or the summary table. **Copy as script**, in the
 same menu, copies a script that draws the same plot, which you can adapt, for example to create one figure per speaker (see
 :ref:`plotting`). **Detach** displays the plot in a separate window.

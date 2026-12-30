@@ -150,7 +150,7 @@ Displays the measurement points of each match in separate columns (``"wide"``) o
 
 .. function:: import_columns(concordance as Concordance, path as String [, options as Table])
 
-Adds columns from a text file. The keys of the result are ``matched``, ``unmatched``, ``missing_cells`` and ``unused_rows``.
+Adds columns from a text file or from an XLSX file. The keys of the result are ``matched``, ``unmatched``, ``missing_cells`` and ``unused_rows``.
 
 .. list-table::
    :header-rows: 1
@@ -169,7 +169,9 @@ Adds columns from a text file. The keys of the result are ``matched``, ``unmatch
    * - ``missing``
      - Value if the key is not in the file: ``"empty"`` (the default), ``"nan"``, another text, or ``"error"`` to cancel the import
    * - ``separator``, ``header``
-     - Separator of the file, which is detected by default, and ``false`` if there is no header
+     - Separator of a text file, which is detected by default, and ``false`` if there is no header
+   * - ``sheet``
+     - Name of the sheet of an XLSX file (by default, the first one that is not hidden)
 
 .. code:: phon
 

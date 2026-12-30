@@ -28,6 +28,7 @@
 #include <tuple>
 #include <QFileInfo>
 #include <QScopeGuard>
+#include <QSet>
 #include <boost/math/distributions/chi_squared.hpp>
 #include <boost/math/distributions/normal.hpp>
 #include <boost/math/distributions/students_t.hpp>
@@ -194,6 +195,51 @@ intptr_t ExplorePlotter::drawnRowCount() const
 		if (ok) count++;
 	}
 	return count;
+}
+
+Handle<Dataset> summaryDataset(const ExploreSummary &table)
+{
+	const intptr_t nrow = (intptr_t) table.rows.size();
+	auto ds = Dataset::create_empty(nrow);
+	QSet<QString> used;
+	for (int j = 0; j < table.headers.size(); j++)
+	{
+		// Column names must be unique.
+		QString name = table.headers[j].isEmpty() ? QStringLiteral("V%1").arg(j + 1) : table.headers[j];
+		for (int n = 2; used.contains(name); n++)
+			name = QStringLiteral("%1 (%2)").arg(table.headers[j]).arg(n);
+		used.insert(name);
+
+		auto cell = [&](intptr_t i) -> QString {
+			const auto &row = table.rows[size_t(i)];
+			return (j < row.size()) ? row[j] : QString();
+		};
+		// Statistics are numbers; "—" (not computable) is a missing value. Key columns, and columns with text, are text.
+		bool numeric = j >= table.key_count;
+		std::vector<double> numbers((size_t) nrow, std::nan(""));
+		for (intptr_t i = 0; numeric && i < nrow; i++)
+		{
+			QString s = cell(i).trimmed();
+			if (s.isEmpty() || s == QStringLiteral("—")) continue;
+			if (s.endsWith(QLatin1Char('%'))) s.chop(1);
+			bool ok = false;
+			double d = s.toDouble(&ok);
+			if (ok) numbers[size_t(i)] = d;
+			else numeric = false;
+		}
+		if (numeric)
+		{
+			ds->add_numeric_column(String(name.toUtf8().constData()), numbers);
+		}
+		else
+		{
+			std::vector<String> texts;
+			for (intptr_t i = 0; i < nrow; i++) texts.push_back(String(cell(i).toUtf8().constData()));
+			ds->add_text_column(String(name.toUtf8().constData()), texts);
+		}
+	}
+	ds->set_label(String("plot summary"), false);
+	return ds;
 }
 
 ExploreSummary ExplorePlotter::summary() const

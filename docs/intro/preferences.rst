@@ -39,6 +39,15 @@ General
   Independently of this option, unsaved changes are kept in case Phonometrica does not close properly (see
   :ref:`crash-recovery`).
 
+.. _preferences-table-format:
+
+**Data tables**
+
+- **Default format**: the format that is proposed first for new :ref:`datasets <dataset-view>` and for exports (datasets,
+  concordances, summaries of plots and metadata): **Excel workbook (XLSX)**, the default, or **CSV**. You can still choose the
+  other format in the dialog. Existing files keep their format, and concordances that you save rather than export remain in the
+  format of Phonometrica (``.phon-conc``).
+
 **Scripts**
 
 - **Activate syntax hints in script views by default**: when checked, the script editor and the console

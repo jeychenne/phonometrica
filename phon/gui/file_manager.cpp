@@ -1398,7 +1398,7 @@ void FileManager::buildDocumentContextMenu(QMenu &menu, const QModelIndex &sourc
 		});
 	}
 
-	// CSV separator picker — only for Dataset backed by a .csv file.
+	// CSV separator picker, or sheet of an XLSX file — only for a Dataset that has a file.
 	if (auto *ds = dynamic_cast<Dataset *>(doc))
 	{
 		if (ds->has_path())
@@ -1434,6 +1434,10 @@ void FileManager::buildDocumentContextMenu(QMenu &menu, const QModelIndex &sourc
 					act->setCheckable(true);
 					act->setChecked(ds->separator() == opt.sep);
 				}
+			}
+			else if (ext == ".xlsx")
+			{
+				addSheetMenu(menu, ds);
 			}
 		}
 	}
@@ -1717,6 +1721,71 @@ void FileManager::buildBookmarkContextMenu(QMenu &menu, const QModelIndex &sourc
 //  Actions
 // ---------------------------------------------------------
 
+// An XLSX file that was just added and has several sheets: ask which one the dataset represents. Without an answer, the first one
+// is read, as the view then says. A file that cannot be read is reported when the dataset is opened.
+void FileManager::chooseSheet(QWidget *parent, const String &path)
+{
+	if (!DataTable::is_xlsx_file(path)) return;
+	auto ds = handle_cast<Dataset>(Project::get()->get(path));
+	if (!ds || ds->loaded() || !ds->sheet().empty()) return;
+
+	QStringList names;
+	try
+	{
+		utils::XlsxReader reader(path);
+		for (auto &sheet : reader.sheets())
+			if (!sheet.hidden) names << QString::fromUtf8(sheet.name.data(), (int) sheet.name.size());
+	}
+	catch (std::exception &)
+	{
+		return;
+	}
+	if (names.size() < 2) return;
+
+	bool ok = false;
+	auto name = QInputDialog::getItem(parent, tr("Choose a sheet"),
+		tr("\"%1\" has several sheets. Which one should be read?")
+			.arg(QFileInfo(QString::fromUtf8(path.data(), (int) path.size())).fileName()), names, 0, false, &ok);
+	if (ok) ds->set_sheet(String(name.toUtf8().constData()));
+}
+
+void FileManager::addSheetMenu(QMenu &menu, Dataset *ds)
+{
+	try
+	{
+		utils::XlsxReader reader(ds->path());
+		if (reader.sheets().size() < 2) return;
+		String current = ds->loaded() ? ds->loaded_sheet() : ds->sheet();
+		if (current.empty()) current = reader.sheets()[size_t(reader.default_sheet())].name;
+
+		auto *sheet_menu = menu.addMenu(tr("Sheet"));
+		for (auto &sheet : reader.sheets())
+		{
+			auto label = QString::fromUtf8(sheet.name.data(), (int) sheet.name.size());
+			label.replace(QLatin1Char('&'), QLatin1String("&&"));
+			auto *act = sheet_menu->addAction(sheet.hidden ? tr("%1 (hidden)").arg(label) : label, [this, ds, name = sheet.name, current]() {
+				if (name == current)
+					return;
+				if (ds->data_modified() &&
+				    QMessageBox::question(this, tr("Sheet"),
+				        tr("This dataset has unsaved changes, which will be lost when the other sheet is read. "
+				           "Change the sheet?")) != QMessageBox::Yes)
+					return;
+				ds->set_sheet(name);
+				m_project->modify();
+				// Open views read the other sheet.
+				emit documentReloadRequested(ds);
+			});
+			act->setCheckable(true);
+			act->setChecked(sheet.name == current);
+		}
+	}
+	catch (std::exception &)
+	{
+		// The file is missing or damaged: this is reported when the dataset is opened.
+	}
+}
+
 void FileManager::addFilesToDirectory(const QModelIndex &sourceParent)
 {
 	auto *dir = dynamic_cast<Directory *>(m_model->elementFromIndex(sourceParent));
@@ -1780,7 +1849,8 @@ void FileManager::addFilesToDirectory(const QModelIndex &sourceParent)
 			type = FileType::Note;
 
 		auto handle = Handle<Directory>(dir);
-		m_project->add_file(std::move(path), handle, type, true);
+		const bool added = m_project->add_file(path, handle, type, true);
+		if (added && files.size() == 1) chooseSheet(this, filesystem::nativize(path));
 	}
 
 	m_project->modify();

@@ -157,6 +157,10 @@ public:
 
     void register_file(const String &path, Handle<Document> file);
 
+	// A document of the project was saved to another file, which it now represents: it is found by its new path, and the
+	// files that refer to the old one (analyses) find it too.
+	void document_moved(const String &old_path, const Handle<Document> &file);
+
 	// Access the file registry (for looking up files by path during loading).
 	const Dictionary<Handle<Document>> &files() const { return m_files; }
 
@@ -187,8 +191,12 @@ public:
 
     bool is_root(const Directory *folder) const;
 
-    void import_metadata(const String &path, const String &separator);
+    // Set the properties, sounds and descriptions of the files from a text file or an XLSX file, according to the extension.
+    // `separator` only applies to a text file, and `sheet` to an XLSX file (by default, the first sheet that is not hidden).
+    // Returns what the user must know about the file that was read (see Dataset::reading_notes()).
+    String import_metadata(const String &path, const String &separator, const String &sheet = String());
 
+    // The reverse. `separator` only applies to a text file.
     void export_metadata(const String &path, const String &separator);
 
     bool empty() const;
@@ -327,7 +335,8 @@ private:
     void emit_loaded(const Handle<Document> &file);
     void emit_imported(const Handle<Document> &file);
 
-    void tag_file(Handle<Document> &file, const String &category, const String &value);
+    // The type of the property is guessed from the value, unless `is_text` is true or the category already has a type.
+    void tag_file(Handle<Document> &file, const String &category, const String &value, bool is_text);
 
     void set_default_bindings();
 

@@ -120,14 +120,16 @@ ImportColumnsDialog::ImportColumnsDialog(Handle<Concordance> conc, ColumnImportM
 
 	auto *path_row = new QHBoxLayout;
 	m_path_edit = new QLineEdit;
-	m_path_edit->setPlaceholderText(tr("CSV file path..."));
+	m_path_edit->setObjectName(QStringLiteral("path"));
+	m_path_edit->setPlaceholderText(tr("XLSX or CSV file path..."));
 	auto *browse_btn = new QPushButton(tr("Browse..."));
 	path_row->addWidget(m_path_edit, 1);
 	path_row->addWidget(browse_btn);
 	file_layout->addLayout(path_row);
 
 	auto *sep_row = new QHBoxLayout;
-	sep_row->addWidget(new QLabel(tr("Separator:")));
+	m_sep_label = new QLabel(tr("Separator:"));
+	sep_row->addWidget(m_sep_label);
 	m_sep_combo = new QComboBox;
 	m_sep_combo->addItem(tr("Tab"), QStringLiteral("\t"));
 	m_sep_combo->addItem(tr("Comma"), QStringLiteral(","));
@@ -140,6 +142,11 @@ ImportColumnsDialog::ImportColumnsDialog(Handle<Concordance> conc, ColumnImportM
 	m_sep_edit->setEnabled(false);
 	m_sep_edit->setToolTip(tr("Type the separator (\\t stands for a tab)"));
 	sep_row->addWidget(m_sep_edit);
+	m_sheet_label = new QLabel(tr("Sheet:"));
+	sep_row->addWidget(m_sheet_label);
+	m_sheet_combo = new QComboBox;
+	m_sheet_combo->setObjectName(QStringLiteral("sheet"));
+	sep_row->addWidget(m_sheet_combo);
 	sep_row->addStretch(1);
 	m_header_check = new QCheckBox(tr("First line contains column names"));
 	m_header_check->setChecked(true);
@@ -157,6 +164,7 @@ ImportColumnsDialog::ImportColumnsDialog(Handle<Concordance> conc, ColumnImportM
 	file_layout->addWidget(m_preview);
 
 	layout->addWidget(file_box);
+	showFormat();
 
 	// ── Matching (ID and lookup) ───────────────────────
 	if (mode != ColumnImportMode::ByLine)
@@ -193,6 +201,7 @@ ImportColumnsDialog::ImportColumnsDialog(Handle<Concordance> conc, ColumnImportM
 	auto *col_box = new QGroupBox(tr("Columns to import"));
 	auto *col_layout = new QVBoxLayout(col_box);
 	m_column_list = new QListWidget;
+	m_column_list->setObjectName(QStringLiteral("columns"));
 	m_column_list->setEditTriggers(QAbstractItemView::DoubleClicked | QAbstractItemView::EditKeyPressed);
 	m_column_list->setItemDelegate(new ColumnUnitDelegate(m_column_list));
 	m_column_list->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -245,6 +254,8 @@ ImportColumnsDialog::ImportColumnsDialog(Handle<Concordance> conc, ColumnImportM
 
 	// ── Status and buttons ─────────────────────────────
 	m_status_label = new QLabel;
+	m_status_label->setObjectName(QStringLiteral("status"));
+	m_status_label->setTextFormat(Qt::PlainText);
 	m_status_label->setWordWrap(true);
 	m_status_label->setTextInteractionFlags(Qt::TextSelectableByMouse);
 	layout->addWidget(m_status_label);
@@ -269,6 +280,7 @@ ImportColumnsDialog::ImportColumnsDialog(Handle<Concordance> conc, ColumnImportM
 		reparse();
 	});
 	connect(m_sep_edit, &QLineEdit::textChanged, this, &ImportColumnsDialog::reparse);
+	connect(m_sheet_combo, &QComboBox::currentIndexChanged, this, &ImportColumnsDialog::reparse);
 	connect(m_header_check, &QCheckBox::toggled, this, &ImportColumnsDialog::reparse);
 
 	if (m_csv_key_combo)
@@ -298,7 +310,7 @@ ImportColumnsDialog::ImportColumnsDialog(Handle<Concordance> conc, ColumnImportM
 
 void ImportColumnsDialog::browse()
 {
-	auto path = getOpenFileName(this, tr("Select CSV file"), tr("CSV files (*.csv *.tsv *.txt);;All files (*)"));
+	auto path = getOpenFileName(this, tr("Select file"), tableFileFilter());
 	if (path.isEmpty()) return;
 	m_path_edit->setText(path);
 	loadFile(path);
@@ -307,20 +319,30 @@ void ImportColumnsDialog::browse()
 void ImportColumnsDialog::loadFile(const QString &path)
 {
 	m_loaded_path = path;
+	m_xlsx = isXlsxPath(path);
+	m_text = String();
+	m_notes.clear();
+	showFormat();
 
 	try
 	{
-		m_text = File::read_all(String(path));
+		if (m_xlsx) fillSheetList(m_sheet_combo, path);
+		else m_text = File::read_all(String(path));
 		m_read_error.clear();
 	}
 	catch (std::exception &e)
 	{
-		m_text = String();
 		m_read_error = QString::fromUtf8(e.what());
 		m_csv_valid = false;
 		populateFromCsv();
 		updatePreview();
 		updateStatus();
+		return;
+	}
+
+	if (m_xlsx)
+	{
+		reparse();
 		return;
 	}
 
@@ -337,9 +359,36 @@ void ImportColumnsDialog::loadFile(const QString &path)
 	reparse();
 }
 
+void ImportColumnsDialog::showFormat()
+{
+	for (QWidget *w : std::initializer_list<QWidget *>{ m_sep_label, m_sep_combo, m_sep_edit }) w->setVisible(!m_xlsx);
+	for (QWidget *w : std::initializer_list<QWidget *>{ m_sheet_label, m_sheet_combo }) w->setVisible(m_xlsx);
+}
+
 void ImportColumnsDialog::reparse()
 {
-	if (m_text.empty())
+	if (m_xlsx)
+	{
+		// A large sheet takes a few seconds.
+		QApplication::setOverrideCursor(Qt::WaitCursor);
+		m_notes.clear();
+		try
+		{
+			String notes;
+			m_csv = read_xlsx_table(String(m_loaded_path), String(m_sheet_combo->currentData().toString()),
+			                        m_header_check->isChecked(), &notes);
+			m_notes = toQString(notes);
+			m_csv_valid = true;
+			m_read_error.clear();
+		}
+		catch (std::exception &e)
+		{
+			m_csv_valid = false;
+			m_read_error = QString::fromUtf8(e.what());
+		}
+		QApplication::restoreOverrideCursor();
+	}
+	else if (m_text.empty())
 	{
 		// Nothing loaded yet, or the file could not be read (m_read_error says why).
 		m_csv_valid = false;
@@ -372,9 +421,10 @@ QString ImportColumnsDialog::uniqueColumnName(const QString &name, const QString
 	};
 	if (is_free(name)) return name;
 
-	auto candidate = tr("%1 (CSV)").arg(name);
+	const QString format = m_xlsx ? QStringLiteral("XLSX") : QStringLiteral("CSV");
+	auto candidate = QStringLiteral("%1 (%2)").arg(name, format);
 	for (int k = 2; !is_free(candidate); k++) {
-		candidate = tr("%1 (CSV %2)").arg(name).arg(k);
+		candidate = QStringLiteral("%1 (%2 %3)").arg(name, format).arg(k);
 	}
 	return candidate;
 }
@@ -533,7 +583,7 @@ void ImportColumnsDialog::updateStatus()
 	bool can_import = false;
 	QString msg;
 
-	if (m_text.empty() && m_read_error.isEmpty())
+	if (!m_xlsx && m_text.empty() && m_read_error.isEmpty())
 	{
 		msg = tr("Choose a file to import.");
 	}
@@ -611,6 +661,7 @@ void ImportColumnsDialog::updateStatus()
 		}
 	}
 
+	if (m_csv_valid && !m_notes.isEmpty()) msg += QLatin1String("\n\n") + m_notes;
 	m_status_label->setText(msg);
 	m_buttons->button(QDialogButtonBox::Ok)->setEnabled(can_import);
 }

@@ -121,6 +121,7 @@ public:
 	/// Numbers are written in full, like a dataset's ("%.15g", integers without decimals), not rounded to the
 	/// display precision.
 	String csv_cell(intptr_t i, intptr_t j) const override;
+	void write_xlsx_cell(intptr_t i, intptr_t j, utils::XlsxRowWriter &row) const override;
 
 	void set_cell(intptr_t i, intptr_t j, const String &value) override;
 

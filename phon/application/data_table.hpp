@@ -67,6 +67,8 @@ void write_origin_inputs(xml_node node, const ColumnOrigin &origin);
 void read_origin_inputs(xml_node node, ColumnOrigin &origin);
 
 
+namespace utils { class XlsxRowWriter; }
+
 class DataTable : public Document
 {
 public:
@@ -121,9 +123,23 @@ public:
 	/// Write the table as CSV. With `units`, headers carry their units ("F1 [Hz]").
 	virtual void to_csv(const String &path, const String &sep, bool units = true);
 
+	/// Write the table to an XLSX file with one sheet, named `sheet` or, if it is empty, after the table (see
+	/// default_sheet_name()). A file with this name is replaced.
+	void to_xlsx(const String &path, const String &sheet = String(), bool units = true) const;
+
+	/// Name of the sheet for this table in an XLSX file: its label without the extension of a data file, modified if Excel
+	/// does not accept it.
+	String default_sheet_name() const;
+
+	/// True if `path` has the extension of an XLSX file.
+	static bool is_xlsx_file(const String &path);
+
 	/// Cell (i, j) as written by to_csv(). The default is get_cell(); numbers are written
 	/// in full rather than rounded to the display precision.
 	virtual String csv_cell(intptr_t i, intptr_t j) const { return get_cell(i, j); }
+
+	/// Write cell (i, j) in an XLSX file, with its type. The default writes csv_cell() as text.
+	virtual void write_xlsx_cell(intptr_t i, intptr_t j, utils::XlsxRowWriter &row) const;
 
 	/// A finite number as written to a file: the shortest of 15, 16 or 17 significant digits that reads back as the
 	/// same number, and no exponent for an integer.

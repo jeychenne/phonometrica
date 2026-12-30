@@ -87,10 +87,10 @@ Two other options determine whether the annotation opens beside the concordance 
 
 .. _import-columns:
 
-Columns from a CSV file
------------------------
+Columns from a file
+-------------------
 
-The menu ``Combine > Import columns`` adds the columns of a CSV file to the concordance, for example the frequency of each word according to a lexicon. There are three ways of
+The menu ``Combine > Import columns`` adds the columns of an Excel workbook or of a CSV file to the concordance, for example the frequency of each word according to a lexicon. There are three ways of
 associating the lines of the file with the rows:
 
 .. list-table::
@@ -107,12 +107,14 @@ associating the lines of the file with the rows:
      - The first line is associated with the first row, the second line with the second row, and so on. The file must have as many lines as there are rows. Example: data
        that you exported and processed in another program.
 
-1. Choose the file. The separator is detected automatically, but you can change it.
+1. Choose the file, then the sheet if it is a workbook. For a CSV file, the separator is detected automatically, but you can change it.
 2. Choose the column that contains the key, both in the concordance and in the file. **Ignore case** disregards the difference between uppercase and lowercase letters.
 3. Tick the columns that you want to import. Double-click a name to change it.
 4. Choose the content of the cells for which there is no value: an empty cell, ``nan`` or a text of your choice. You can also cancel the import if a value is missing.
 
 The dialog indicates how many rows have a line in the file. If the number is lower than you expect, check the key columns, and in particular the case and the spelling of the words.
+
+The cells of a workbook are read as in a :ref:`dataset <xlsx-files>`. In particular, codes such as ``007`` remain texts if they are stored as texts in the file.
 
 .. _concordance-script:
 
@@ -126,8 +128,8 @@ and no column is added.
 Export
 ------
 
-**Export to CSV** saves the concordance as a text file, which can be opened in a spreadsheet or in R. It can also be added to the :ref:`project <saved-files>`. You can choose the separator and include the
-:ref:`units <units>` in the headers. All the columns are exported, including those that you hid in the menu **Display**, and all the rows, even if a filter hides some of them: to export the visible rows only, create a
+**Export data table**, in the toolbar, saves the concordance as an Excel workbook (``.xlsx``) or as a CSV file, according to the format that you select in the dialog. Both can be opened in a spreadsheet program or in R, and added to the
+:ref:`project <saved-files>`. You can include the :ref:`units <units>` in the headers, and choose the separator of a CSV file. All the columns are exported, including those that you hid in the menu **Display**, and all the rows, even if a filter hides some of them: to export the visible rows only, create a
 :ref:`subset <table-filter>` first.
 
 .. seealso::

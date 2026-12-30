@@ -266,10 +266,10 @@ The functions of ``phon.project`` modify the current project, like the commands 
      - Moves a file to a folder of the project
    * - ``remove(document)``, ``remove(folder)``
      - Removes a file or a folder from the project, without deleting it from the disk
-   * - ``import_metadata(path [, separator])``
-     - :ref:`Imports the properties <import-metadata>` from a text file
+   * - ``import_metadata(path [, separator, sheet])``
+     - :ref:`Imports the properties <import-metadata>` from a text file or from an XLSX file, for instance ``import_metadata(path, sheet = "Speakers")`` (by default, the separator is detected, and the sheet is the first one that is not hidden)
    * - ``export_metadata(path [, separator])``
-     - Exports the properties to a text file (separated by tabs by default)
+     - Exports the properties to an XLSX file, if the path ends with ``.xlsx``, or to a text file (separated by tabs by default)
    * - ``relink(old_folder, new_folder)``, ``relink(folder)``
      - Finds :ref:`missing files <missing-files>` after the corpus was moved, and returns their number
    * - ``has_path()``, ``is_empty()``

@@ -1800,12 +1800,12 @@ void AnalysisView::setupUi()
 	auto *eda_save_menu = new QMenu(this);
 	m_eda_detach.add_save_actions(eda_save_menu);
 	eda_save_menu->addSeparator();
-	eda_save_menu->addAction(Theme::icon(QStringLiteral(":/icons/sheet.svg")), tr("Summary as CSV…"), this, &AnalysisView::onSaveEdaSummary);
+	eda_save_menu->addAction(Theme::icon(QStringLiteral(":/icons/sheet.svg")), tr("Summary…"), this, &AnalysisView::onSaveEdaSummary);
 	eda_save_menu->addSeparator();
 	eda_save_menu->addAction(Theme::icon(QStringLiteral(":/icons/code.svg")), tr("Copy as script"), this,
 	                         [this]() { copyPlotScript(Page::Exploration); });
 	ToolbarKit::addMenuButton(eda_toolbar, QStringLiteral(":/icons/save.svg"), tr("Save as"),
-	                          tr("Save the plot as PDF, SVG, PNG or TIFF, or the summary as CSV, or copy the script that "
+	                          tr("Save the plot as PDF, SVG, PNG or TIFF, or the summary as XLSX or CSV, or copy the script that "
 	                             "draws the plot"), eda_save_menu);
 
 	auto *eda_detach_action = new QAction(Theme::icon(":/icons/maximize.svg"), tr("Detach"), this);
@@ -2192,8 +2192,8 @@ void AnalysisView::setupUi()
 	auto *eda_summary_copy_button = makeSummaryButton(QStringLiteral(":/icons/clipboard-copy.svg"), tr("Copy"),
 	                                                   tr("Copy the summary table to the clipboard as tab-separated values"));
 	eda_summary_top->addWidget(eda_summary_copy_button);
-	auto *eda_summary_save_button = makeSummaryButton(QStringLiteral(":/icons/save.svg"), tr("Save as CSV…"),
-	                                                   tr("Save the summary table to a CSV file"));
+	auto *eda_summary_save_button = makeSummaryButton(QStringLiteral(":/icons/save.svg"), tr("Save as…"),
+	                                                   tr("Save the summary table to an Excel workbook or a CSV file"));
 	eda_summary_top->addWidget(eda_summary_save_button);
 	eda_summary_layout->addLayout(eda_summary_top);
 
@@ -2203,7 +2203,7 @@ void AnalysisView::setupUi()
 	m_eda_summary->setAlternatingRowColors(true);
 	m_eda_summary->verticalHeader()->setVisible(false);
 	m_eda_summary->horizontalHeader()->setStretchLastSection(false);
-	// Right-click anywhere in the table for Copy / Save-as-CSV. The summary
+	// Right-click anywhere in the table for Copy / Save as. The summary
 	// is computed work the user wants to get out of the tab; without this
 	// the only way to capture the numbers was to retype them.
 	m_eda_summary->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -6349,13 +6349,27 @@ void AnalysisView::onSaveEdaSummary()
 		                          tr("The summary table is empty."));
 		return;
 	}
-	QString path = getSaveFileName(this,
-		tr("Save summary as CSV"), tr("CSV file (*.csv)"));
+	QString path = getSaveTableName(this, tr("Save summary"), QStringLiteral("summary"), true);
 	if (path.isEmpty()) return;
-	if (!path.endsWith(QStringLiteral(".csv"), Qt::CaseInsensitive))
-		path += QStringLiteral(".csv");
 
-	QString text = edaSummaryToText(QLatin1Char(','), /*csv_quote=*/true);
+	if (isXlsxPath(path))
+	{
+		String file(path.toUtf8().constData());
+		try
+		{
+			summaryDataset(m_eda_summary_data)->to_xlsx(file, String("Summary"));
+		}
+		catch (std::exception &e)
+		{
+			QMessageBox::critical(this, tr("Save summary"), QString::fromUtf8(e.what()));
+			return;
+		}
+		MainWindow::addExportedFile(this, QString(), file);
+		return;
+	}
+
+	const bool tabs = path.endsWith(QLatin1String(".tsv"), Qt::CaseInsensitive);
+	QString text = edaSummaryToText(tabs ? QLatin1Char('\t') : QLatin1Char(','), /*csv_quote=*/true);
 	saveTextFile(this, tr("Save summary"), path, text.toUtf8());
 }
 
@@ -6366,7 +6380,7 @@ void AnalysisView::onEdaSummaryContextMenu(const QPoint &pos)
 
 	QMenu menu(m_eda_summary);
 	auto *copy_action = menu.addAction(tr("Copy"));
-	auto *save_action = menu.addAction(tr("Save as CSV..."));
+	auto *save_action = menu.addAction(tr("Save as..."));
 
 	QAction *chosen = menu.exec(m_eda_summary->viewport()->mapToGlobal(pos));
 	if (chosen == copy_action) onCopyEdaSummary();
@@ -7216,7 +7230,8 @@ void AnalysisView::updateEdaSummary()
 	m_eda_summary->setRowCount(0);
 	m_eda_summary->setColumnCount(0);
 
-	auto table = edaPlotter().summary();
+	m_eda_summary_data = edaPlotter().summary();
+	const auto &table = m_eda_summary_data;
 	if (table.isEmpty()) return;
 	m_eda_summary->setColumnCount(table.headers.size());
 	m_eda_summary->setHorizontalHeaderLabels(table.headers);

@@ -4,9 +4,15 @@ Release notes
 1.2.0 (03/01/2027)
 ~~~~~~~~~~~~~~~~~~
 
+- **Excel files.** Datasets, imported columns and metadata can be read from Excel workbooks (``.xlsx``), and data tables can be exported to them. Excel is now the default format for new datasets and exports; CSV can be chosen instead in the preferences. See :ref:`xlsx-files`.
+
 - **Regular expressions.** Some matches were missed in queries, coding protocols and scripts: with alternatives, as in ``ʃ\w{2}s|d``, and with ``\w+`` or ``\w*`` followed by a diacritic, such as the tilde of a nasal vowel. Queries that use such expressions should be run again.
 
 - **Unicode 18.0.** Texts follow the latest version of the Unicode standard, with new phonetic letters and diacritics. Regular expressions follow version 17.0.
+
+- **Metadata.** Codes such as ``007`` are no longer rejected when they are imported from a CSV file into a category that contains texts. Exporting metadata no longer replaces an existing file without asking.
+
+- **Scripting.** Values changed with ``set_cell()`` are now saved with the project.
 
 1.1.0 (29/12/2026)
 ~~~~~~~~~~~~~~~~~~

@@ -74,6 +74,7 @@ private:
 
 
 class Annotation;
+class Dataset;
 class Sound;
 class Directory;
 class MissingFile;
@@ -116,6 +117,9 @@ public:
 
 	// Export an annotation to an ELAN file, asking where to save it (with the sound it is bound to as media).
 	static void exportToElan(QWidget *parent, Annotation *annot);
+
+	// If a file that was just added to the project is an XLSX file with several sheets, ask which one the dataset represents.
+	static void chooseSheet(QWidget *parent, const String &path);
 
 	// Write some layers of an annotation to a new annotation file, chosen in a dialog, and add it to the project next
 	// to the annotation. `preselect` gives the 0-based layers ticked in the dialog (all of them if it is empty).
@@ -195,6 +199,9 @@ private:
 	void buildDirectoryContextMenu(QMenu &menu, const QModelIndex &sourceIndex);
 	void buildDocumentContextMenu(QMenu &menu, const QModelIndex &sourceIndex);
 	void buildBookmarkContextMenu(QMenu &menu, const QModelIndex &sourceIndex);
+
+	// The menu to choose the sheet of an XLSX file, if there are several.
+	void addSheetMenu(QMenu &menu, Dataset *ds);
 
 	// --- Actions ---
 

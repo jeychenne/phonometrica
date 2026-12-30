@@ -25,10 +25,12 @@
 #include <QDialog>
 #include <QLineEdit>
 #include <QComboBox>
+#include <QFormLayout>
 #include <phon/string.hpp>
 
 namespace phonometrica {
 
+// Asks for a text file or an XLSX file, then for the separator of the former or the sheet of the latter.
 class CsvDialog : public QDialog
 {
 	Q_OBJECT
@@ -37,16 +39,32 @@ public:
 
 	// If read is true, the dialog asks for an existing file to open.
 	// If read is false, the dialog asks for a file path to save to.
-	CsvDialog(const QString &title, bool read, QWidget *parent = nullptr);
+	// `base` is the name suggested for a new file, without extension.
+	CsvDialog(const QString &title, bool read, QWidget *parent = nullptr, const QString &base = QString());
 
 	String filePath() const;
 	String separator() const;
 
+	// Sheet to read, or an empty string for a text file.
+	String sheet() const;
+
+	void accept() override;
+
 private:
 
+	// Show the choice that applies to the file.
+	void updateFormat();
+
+	// Read the list of the sheets if the file has changed. Returns false, after a message, if it cannot be read.
+	bool readSheets();
+
 	QLineEdit *m_path_edit;
+	QFormLayout *m_form;
 	QComboBox *m_sep_combo;
+	QComboBox *m_sheet_combo;
 	bool m_read;
+	QString m_sheet_path;      // the file whose sheets are listed
+	QString m_confirmed_path;  // chosen in the file dialog, which asks before replacing a file
 };
 
 } // namespace phonometrica

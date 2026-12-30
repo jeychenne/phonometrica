@@ -34,8 +34,8 @@ file from the project does not delete it.
 .. _saved-files:
 
 The new files that you save, such as scripts, notes, queries, coding protocols, concordances, datasets and analyses, are added to the project automatically.
-If you *export* a data table to a CSV file or an annotation to another format, or save an annotation under another name, Phonometrica asks whether you want to add the
-new file to the project, since it may be intended for another program. If you export a data table to a CSV file that is already in the project, the dataset is
+If you *export* a data table to an Excel workbook or a CSV file or an annotation to another format, or save an annotation under another name, Phonometrica asks whether you want to add the
+new file to the project, since it may be intended for another program. If you export a data table to a file that is already in the project, the dataset is
 updated, unless it has unsaved changes. Text (``.txt``) and LaTeX (``.tex``) summaries and images are only written to your disk.
 
 Association of sounds and annotations
@@ -74,21 +74,46 @@ A file can also have a **description**, which is a free text. Descriptions can b
 Import of metadata
 ------------------
 
-If you already have a table that describes your files, you do not need to enter the properties by hand. Save the table as a CSV file,
-then choose ``File > Import > Import metadata from CSV file...``, select the file and its separator (tab, comma or semicolon). Note that
-Excel uses a semicolon in many languages.
+If you already have a table that describes your files, you do not need to enter the properties by hand. Choose
+``File > Import > Import metadata from file...`` and select an Excel workbook (``.xlsx``) or a CSV file. For a workbook, indicate the sheet that contains
+the table; for a CSV file, indicate the separator (tab, comma or semicolon). Note that Excel uses a semicolon in many languages.
 
-The first line contains the names of the categories, and the first column the names of the files, without their folder:
+The first row contains the names of the categories, and the first column the names of the files, without their folder:
+
+.. list-table::
+   :header-rows: 1
+
+   * - File
+     - Speaker
+     - Sex
+     - Age
+   * - s01.TextGrid
+     - s01
+     - female
+     - 25
+   * - s02.TextGrid
+     - s02
+     - male
+     - 31
+   * - s03.TextGrid
+     - s03
+     - female
+     -
+
+In a CSV file, the first two lines of this table are:
 
 .. code:: text
 
    File;Speaker;Sex;Age
    s01.TextGrid;s01;female;25
-   s02.TextGrid;s02;male;31
-   s03.TextGrid;s03;female;
 
-An empty value, like the age of the last speaker, is ignored. However, all the lines must have the same number of columns. The type of
-each property is determined by its values. Uppercase and lowercase letters are distinguished in the names of the files.
+An empty value, like the age of the last speaker, is ignored. In a CSV file, all the lines must nevertheless have the same number of columns.
+
+The type of each property is determined by its values. A code that consists of digits, such as ``007``, is a number in a CSV file and loses its
+zeros, unless the category already contains texts. In a workbook, it remains a text if the cell contains a text. We therefore recommend a workbook for
+such codes.
+
+Uppercase and lowercase letters are distinguished in the names of the files.
 
 Two columns have a special meaning: ``%DESCRIPTION%`` contains the description of the file, and ``%SOUND%`` the full path of the sound that
 is associated with an annotation.
@@ -100,15 +125,23 @@ If the names of the files already contain the information, as in ``s01_reading.T
 sufficient. Use a regular expression that starts with ``^`` and ends with ``$`` instead of the name of the file. In the other columns,
 ``$1``, ``$2``, etc. represent the parts of the name that match the expressions in parentheses, and ``$0`` the whole name:
 
-.. code:: text
+.. list-table::
+   :header-rows: 1
 
-   File;Speaker;Task
-   ^(s\d+)_(\w+)\.TextGrid$;$1;$2
+   * - File
+     - Speaker
+     - Task
+   * - ``^(s\d+)_(\w+)\.TextGrid$``
+     - ``$1``
+     - ``$2``
 
 With this table, the first file has the properties *Speaker* = *s01* and *Task* = *reading*.
 
-Conversely, ``File > Export > Export project metadata to CSV file...`` writes the properties of all the files to a table, with the
-separator that you choose. This table can be edited in a spreadsheet, then imported again.
+Export of metadata
+~~~~~~~~~~~~~~~~~~
+
+Conversely, ``File > Export > Export project metadata to file...`` writes the properties of all the files to a table, as an Excel workbook or as a CSV
+file. This table can be edited in a spreadsheet program, then imported again.
 
 .. _missing-files:
 

@@ -453,16 +453,16 @@ QWidget *InfoPanel::createFilePage()
 	auto *meta = new QVBoxLayout;
 	meta->setSpacing(5);
 	meta->addLayout(makeSectionRow(tr("Project metadata"), page));
-	auto *meta_hint = new QLabel(tr("Read or write the properties of all the files from a CSV file."), page);
+	auto *meta_hint = new QLabel(tr("Read or write the properties of all the files in an Excel workbook or a CSV file."), page);
 	meta_hint->setWordWrap(true);
 	Theme::setTone(meta_hint, TextTone::Hint);
 	meta->addWidget(meta_hint);
 	auto *meta_row = new QHBoxLayout;
 	meta_row->setSpacing(6);
 	auto *import_btn = new QPushButton(tr("Import..."), page);
-	import_btn->setToolTip(tr("Import metadata from a CSV file"));
+	import_btn->setToolTip(tr("Import metadata from an Excel workbook or a CSV file"));
 	auto *export_btn = new QPushButton(tr("Export..."), page);
-	export_btn->setToolTip(tr("Export the metadata of all the files to a CSV file"));
+	export_btn->setToolTip(tr("Export the metadata of all the files to an Excel workbook or a CSV file"));
 	meta_row->addWidget(import_btn);
 	meta_row->addWidget(export_btn);
 	meta_row->addStretch();
@@ -1097,10 +1097,13 @@ void InfoPanel::onImportMetadata()
 
 		try
 		{
-			m_project->import_metadata(path, sep);
+			auto notes = m_project->import_metadata(path, sep, dlg.sheet());
 			if (!m_selected_docs.isEmpty())
 				refresh();
 			emit propertiesChanged();
+			if (!notes.empty())
+				QMessageBox::information(this, tr("Import metadata"), tr("The metadata were imported.\n\n%1")
+					.arg(QString::fromUtf8(notes.data(), (int) notes.size())));
 		}
 		catch (std::exception &e)
 		{
@@ -1112,7 +1115,7 @@ void InfoPanel::onImportMetadata()
 void InfoPanel::onExportMetadata()
 {
 	commitDescription();
-	CsvDialog dlg(tr("Export metadata..."), false, this);
+	CsvDialog dlg(tr("Export metadata..."), false, this, QStringLiteral("metadata"));
 
 	if (dlg.exec() == QDialog::Accepted)
 	{

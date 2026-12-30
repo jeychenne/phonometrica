@@ -80,7 +80,8 @@ private slots:
 
 	void onDeleteRows();
 	void onDeleteColumns();
-	void onExportCsv();
+	void onExport();
+	void updateNotes();
 
 	void onUnion();
 	void onIntersection();
@@ -131,6 +132,7 @@ private:
 	QTableView *m_table = nullptr;
 	QToolBar *m_toolbar = nullptr;
 	QLabel *m_count_label = nullptr;
+	QLabel *m_notes_label = nullptr;  // see Dataset::reading_notes()
 	QAction *m_filter_action = nullptr;
 	QAction *m_clear_filter_action = nullptr;
 	QAction *m_subset_action = nullptr;

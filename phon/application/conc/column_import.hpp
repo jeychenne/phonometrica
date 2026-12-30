@@ -24,16 +24,19 @@
 #define PHONOMETRICA_COLUMN_IMPORT_HPP
 
 #include <string_view>
+#include <vector>
 #include <phon/application/conc/concordance.hpp>
 
 namespace phonometrica {
 
-/// A delimited text file held in memory: column names and data rows, all of the same width.
+/// A delimited text file or a sheet of an XLSX file held in memory: column names and data rows, all of the same width.
 struct CsvTable
 {
 	Array<String> headers;
 	Array<Array<String>> rows;
 	Array<intptr_t> line_numbers;  // 1-based line of the file on which each data row starts (for messages)
+	std::vector<bool> text_columns; // XLSX only: true if a column has a text, even "007". It is then never numeric.
+	std::vector<bool> named_columns; // XLSX only: false if a column has a value but no name in the file
 
 	intptr_t row_count() const { return rows.size(); }
 	intptr_t column_count() const { return headers.size(); }
@@ -47,6 +50,12 @@ CsvTable parse_csv_table(std::string_view text, std::string_view separator, bool
 
 /// Read and parse a delimited text file (see parse_csv_table()).
 CsvTable read_csv_table(const String &path, std::string_view separator, bool has_header);
+
+/// Read a sheet of an XLSX file (the first one that is not hidden, if `sheet` is empty). Numbers have all their digits,
+/// Booleans are "true" or "false", and errors are missing values. Contrary to a text file, a row that is empty in the middle
+/// of the table is kept, as in a dataset; empty columns are left out. `notes` receives the sentences for the user (see
+/// utils::describe_xlsx_notes()).
+CsvTable read_xlsx_table(const String &path, const String &sheet, bool has_header, String *notes = nullptr);
 
 /// Guess the separator of delimited text: whichever of tab, semicolon and comma occurs most often (outside quotes) in
 /// the first non-blank line. Ties and lines with none of them yield a tab.

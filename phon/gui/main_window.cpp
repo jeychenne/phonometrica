@@ -1366,7 +1366,8 @@ void MainWindow::onAddFiles()
 
 		try
 		{
-			project->import_file(String(f.toUtf8().constData()));
+			auto path = project->import_file(String(f.toUtf8().constData()));
+			if (files.size() == 1) FileManager::chooseSheet(this, path);
 			added++;
 		}
 		catch (std::exception &e)
@@ -2309,7 +2310,10 @@ void MainWindow::openPaths(const QStringList &paths)
 			if (filesystem::is_directory(native))
 				importDirectory(QFileInfo(p).absoluteFilePath());
 			else
-				project->import_file(native);
+			{
+				auto path = project->import_file(native);
+				if (other_paths.size() == 1) FileManager::chooseSheet(this, path);
+			}
 
 			added++;
 		}
@@ -4398,7 +4402,7 @@ void MainWindow::openProtocolBuilder(const String &path)
 static bool canJoinProject(const String &path)
 {
 	auto ext = filesystem::ext(path, true);
-	if (ext != ".csv" && ext != ".tsv" && ext != PHON_EXT_PROTOCOL)
+	if (ext != ".csv" && ext != ".tsv" && ext != ".xlsx" && ext != PHON_EXT_PROTOCOL)
 		return false;
 
 	// A file written into a plugin is the plugin's.
@@ -4653,7 +4657,7 @@ Handle<DataTable> MainWindow::selectDataTable()
 	if (concordances.empty() && datasets.empty())
 	{
 		QMessageBox::warning(this, tr("No data"),
-			tr("There are no data tables in the project. You must first create a concordance or import a CSV dataset."));
+			tr("There are no data tables in the project. You must first create a concordance or import a dataset (XLSX or CSV)."));
 		return {};
 	}
 
@@ -4714,16 +4718,16 @@ void MainWindow::onQuickAnalyzeData()
 		return;
 	}
 
-	// No data tables: offer to open a CSV/TSV file directly.
+	// No data tables: offer to open an XLSX, CSV or TSV file directly.
 	auto path = getOpenFileName(this, tr("Open a data file to analyze"),
-		tr("Data files (*.csv *.tsv);;All files (*)"));
+		tr("Data files (*.xlsx *.csv *.tsv);;All files (*)"));
 	if (path.isEmpty())
 		return;
 
 	try
 	{
 		auto phon_path = String(path.toUtf8().constData());
-		project->import_file(phon_path);
+		FileManager::chooseSheet(this, project->import_file(phon_path));
 		m_file_manager->refresh();
 
 		// Retrieve the freshly imported dataset and open it for analysis.

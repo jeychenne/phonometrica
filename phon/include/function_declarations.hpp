@@ -628,7 +628,7 @@ static std::vector<std::pair<const char*, std::vector<const char *>>> function_d
 		"set_layout(conc as Concordance, layout as String)\nShows several measurement points in the \"wide\" or the \"long\" layout."
 	}},
 	{ "import_columns",  {
-		"import_columns(conc as Concordance, path as String [, options as Table])\nAdds columns of a delimited file. Options: mode (line, id, lookup), key, file_key, columns, ignore_case, missing, separator, header."
+		"import_columns(conc as Concordance, path as String [, options as Table])\nAdds columns of a delimited file or of an XLSX file. Options: mode (line, id, lookup), key, file_key, columns, ignore_case, missing, separator, header, sheet."
 	}},
 	{ "add_metric_column",  {
 		"add_metric_column(table as DataTable, columns as Object, metric as String, name as String)\nAdds a metric column: zscore, modified_zscore, abs_zscore, abs_modified_zscore, percentile (one column), euclidean, mahalanobis (several).",
@@ -863,13 +863,17 @@ static std::vector<std::pair<const char*, std::vector<const char *>>> function_d
 		"remove_event(annot as Annotation, layer, event as Integer)\nRemoves one event, given by its number."
 	}},
 	{ "load",  {
-		"load(path as String)\nOpens a file, adds it to the project if necessary, and returns it."
+		"load(path as String)\nOpens a file, adds it to the project if necessary, and returns it.",
+		"load(path as String, options as Table)\nThe same. Option: \"sheet\", the name of the sheet of an XLSX file."
+	}},
+	{ "sheet_names",  {
+		"sheet_names(path as String)\nReturns the names of the sheets of an XLSX file."
 	}},
 	{ "save",  {
 		"save(annot as Annotation)\nSaves the annotation to disk in its current format.",
 		"save(query as Query)\nWrites the query to its file.",
 		"save(query as Query, path as String)\nWrites the query to `path` (.phon-query) and adds it to the project if it is not there yet.",
-		"save(table as DataTable)\nWrites a dataset (CSV) or a concordance (.phon-conc) to its file.",
+		"save(table as DataTable)\nWrites a dataset (CSV or XLSX) or a concordance (.phon-conc) to its file.",
 		"save(table as DataTable, path as String)\nWrites the data table to `path`; a data table without a file is added to the project's data."
 	}},
 	{ "write_as_native",  {
@@ -1172,6 +1176,10 @@ static std::vector<std::pair<const char*, std::vector<const char *>>> function_d
 	{ "to_csv",  {
 		"to_csv(table as DataTable, path as String)\nExports the data table to a CSV file at `path`.",
 		"to_csv(table as DataTable, path as String, options as Table)\nThe same. Options: \"separator\" (\",\"), \"units\" (true)."
+	}},
+	{ "to_xlsx",  {
+		"to_xlsx(table as DataTable, path as String)\nExports the data table to an XLSX file at `path`.",
+		"to_xlsx(table as DataTable, path as String, options as Table)\nThe same. Options: \"sheet\" (its name), \"units\" (true)."
 	}},
 	{ "filter",  {
 		"filter(table as DataTable, expression as String)\nReturns a new data table with the rows that match: ==, !=, <, <=, >, >=, contains, matches, in [..], not in [..], is missing, is not missing; and, or.",

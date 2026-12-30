@@ -970,6 +970,8 @@ void Analysis::write()
 
 	// Source reference
 	{
+		// The data table may have been saved to another file since the analysis was made.
+		if (m_source && m_source->has_path()) m_source_path = m_source->path();
 		String rel_path = m_source_path;
 		Project::compress(rel_path, Project::get()->directory());
 		add_data_node(root, "Source", rel_path);

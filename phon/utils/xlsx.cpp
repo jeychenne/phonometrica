@@ -954,6 +954,55 @@ intptr_t XlsxReader::find_sheet(const String &name) const
 	return -1;
 }
 
+intptr_t XlsxReader::sheet_index(const String &name) const
+{
+	if (name.empty()) return default_sheet();
+	auto index = find_sheet(name);
+	if (index < 0)
+	{
+		String names;
+		for (auto &sheet : sheets())
+		{
+			if (!names.empty()) names.append(", ");
+			names.append(sheet.name);
+		}
+		throw error("the file has no sheet named \"%\". Its sheets are: %", name, names);
+	}
+	return index;
+}
+
+String describe_xlsx_notes(const XlsxReader &reader, intptr_t sheet, bool chosen, const XlsxNotes &notes)
+{
+	String text;
+	auto note = [&text](const String &sentence) {
+		if (!text.empty()) text.append("\n");
+		text.append(sentence);
+	};
+	auto &sheets = reader.sheets();
+	auto visible = std::count_if(sheets.begin(), sheets.end(), [](const XlsxSheet &s) { return !s.hidden; });
+	if (!chosen && visible > 1)
+		note(format("The file has % sheets: only \"%\" was read.", intptr_t(visible), sheets[size_t(sheet)].name));
+	if (notes.uncalculated == 1)
+		note(format("The formula in % has no value and is read as a missing value. Open and save the file in a spreadsheet "
+		                   "program to calculate it.", notes.first_uncalculated));
+	else if (notes.uncalculated > 1)
+		note(format("% formulas have no value and are read as missing values (the first one is in %). Open and save the file "
+		                   "in a spreadsheet program to calculate them.", notes.uncalculated, notes.first_uncalculated));
+	if (notes.errors == 1)
+		note(format("The cell % contains an error and is read as a missing value.", notes.first_error));
+	else if (notes.errors > 1)
+		note(format("% cells contain an error and are read as missing values (the first one is %).", notes.errors, notes.first_error));
+	if (notes.merged == 1)
+		note(format("The cells % are merged: only the first one has a value.", notes.first_merged));
+	else if (notes.merged > 1)
+		note(format("% groups of cells are merged: only the first cell of each group has a value (the first group is %).", notes.merged, notes.first_merged));
+	if (notes.hidden_rows == 1)
+		note("One row is hidden in the file. It is read like the others.");
+	else if (notes.hidden_rows > 1)
+		note(format("% rows are hidden in the file. They are read like the others.", notes.hidden_rows));
+	return text;
+}
+
 const String &XlsxReader::application() const
 {
 	return m_impl->application;

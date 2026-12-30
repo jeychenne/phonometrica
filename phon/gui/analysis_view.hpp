@@ -268,7 +268,7 @@ private:
 
 	// Serialize the current EDA summary table (whatever its state) to a
 	// single string with `sep` between fields and "\n" between rows. Used
-	// by onCopyEdaSummary (sep="\t") and onSaveEdaSummary (sep=","). CSV
+	// by onCopyEdaSummary (sep="\t") and onSaveEdaSummary (text files). CSV
 	// mode also quotes fields containing the separator, double-quotes, or
 	// newlines per RFC 4180. Returns an empty string if the table is empty.
 	QString edaSummaryToText(QChar sep, bool csv_quote) const;
@@ -650,6 +650,7 @@ private:
 	PlotWidget *m_eda_plot = nullptr;
 	QLabel *m_eda_hint_label = nullptr;   // empty-state hint shown under the plot
 	QTableWidget *m_eda_summary = nullptr;
+	ExploreSummary m_eda_summary_data;  // the contents of the table
 
 	// Detach state for each plot panel. The DetachablePlot struct
 	// captures the home-layout / floating-window / placeholder / save-

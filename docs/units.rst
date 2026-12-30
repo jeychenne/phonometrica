@@ -18,10 +18,10 @@ the original one. For the other columns, the command is called **Remove unit**.
 
 If the name of a column already ends with its unit, for example *Duration (ms)*, the unit is not repeated in the header.
 
-CSV files
----------
+Units in files
+--------------
 
-In a CSV file, the unit is written after the name of the column, in square brackets and after a space:
+In an Excel workbook or a CSV file, the unit is written after the name of the column, in square brackets and after a space:
 
 .. code-block:: text
 

@@ -149,7 +149,7 @@ private slots:
 
 private:
 
-	void onExportCsv();
+	void onExport();
 	void onRename();
 
 	void onUnion();

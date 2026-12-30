@@ -28,6 +28,7 @@
 #include <cmath>
 #include <cstdio>
 #include <fstream>
+#include <functional>
 #include <string>
 
 #include <QAction>
@@ -37,6 +38,7 @@
 #include <QHeaderView>
 #include <QInputDialog>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMenu>
 #include <QFileDialog>
 #include <QMessageBox>
@@ -44,16 +46,22 @@
 #include <QTableView>
 #include <QTemporaryDir>
 #include <QTimer>
+#include <QTreeView>
 
 #include <phon/runtime.hpp>
 #include <phon/application/dataset.hpp>
 #include <phon/application/project.hpp>
 #include <phon/application/settings.hpp>
+#include <phon/gui/analysis_view.hpp>
+#include <phon/gui/csv_dialog.hpp>
 #include <phon/gui/dataset_view.hpp>
+#include <phon/gui/file_manager.hpp>
+#include <phon/gui/file_dialog.hpp>
 #include <phon/gui/main_window.hpp>
 #include <phon/gui/outlier_dialog.hpp>
 #include <phon/gui/semitone_dialog.hpp>
 #include <phon/gui/vowel_normalization_dialog.hpp>
+#include <phon/utils/xlsx.hpp>
 
 using namespace phonometrica;
 
@@ -421,7 +429,7 @@ int main(int argc, char **argv)
 				dlg->selectFile(file);
 				static_cast<QDialog *>(dlg)->accept();
 			});
-			trigger(view, "Export to CSV");
+			trigger(view, "Export data table");
 		};
 		const QString refused = dir.filePath("refused.csv");
 		export_to(refused, QMessageBox::No);
@@ -447,6 +455,202 @@ int main(int argc, char **argv)
 		write(text, "text\n");
 		saved(text);
 		check(!project->get(String(text.toUtf8().constData())), "a file that the project cannot list is left out");
+	}
+
+	// ── XLSX files: default format, file made by another program ───────────────────────
+
+	{
+		// Answer the file dialog with `file`, after checking the format it proposes first.
+		auto choose = [](const QString &file, const QString &filter, const QString &extension) {
+			whenOpen<QFileDialog>([=](QFileDialog *dlg) {
+				check(dlg->nameFilters().value(0).contains(filter) && dlg->nameFilters().size() == 2, "the dialog proposes " + filter.toStdString() + " first, and another format");
+				check(dlg->selectedFiles().value(0).endsWith(extension), "... with a name in " + extension.toStdString());
+				dlg->selectFile(file);
+				static_cast<QDialog *>(dlg)->accept();
+			});
+		};
+		auto text = [](const QString &file) { return String(file.toUtf8().constData()); };
+		auto make = [] {
+			auto ds = Dataset::create_empty(2);
+			ds->add_numeric_column("x", { 1, 0.5 });
+			ds->mark_loaded();
+			return ds;
+		};
+
+		auto first = make();
+		DatasetView view(first);
+		choose(dir.filePath("first"), "*.xlsx", ".xlsx");
+		check(view.save() && first->path() == text(dir.filePath("first.xlsx")) && utils::XlsxReader(first->path()).sheets()[0].name == "first",
+		      "XLSX is the default format, and the extension is added");
+		check(Project::get()->get(first->path()).get() == first.get(), "the dataset is in the project");
+
+		Settings::set_value(TABLE_FORMAT_SETTING[0], TABLE_FORMAT_SETTING[1], String("csv"));
+		auto second = make();
+		DatasetView view2(second);
+		choose(dir.filePath("second"), "*.csv", ".csv");
+		check(view2.save() && second->path() == text(dir.filePath("second.csv")), "CSV if it is chosen in the preferences");
+		auto third = make();
+		DatasetView view3(third);
+		choose(dir.filePath("third.xlsx"), "*.csv", ".csv");
+		check(view3.save() && third->path() == text(dir.filePath("third.xlsx")), "an extension that is typed has priority");
+		Settings::set_value(TABLE_FORMAT_SETTING[0], TABLE_FORMAT_SETTING[1], String("xlsx"));
+
+		// The file of another program.
+		const QString foreign = dir.filePath("foreign.xlsx");
+		QFile::copy(QStringLiteral(TEST_DATA_DIR) + "/xlsx/openpyxl.xlsx", foreign);
+		auto content = [&] { QFile f(foreign); (void) f.open(QIODevice::ReadOnly); return f.readAll(); };
+		const QByteArray before = content();
+		Project::get()->import_file(text(foreign));
+		auto ds = handle_cast<Dataset>(Project::get()->get(text(foreign)));
+		DatasetView view4(ds);
+		view4.resize(1000, 500);
+		view4.show();
+		auto *notes = view4.findChild<QLabel *>("reading_notes");
+		check(notes && notes->isVisible() && notes->text().contains("G2"), "the view tells about the formulas without a value");
+		check(view4.save() && ds->path() == text(foreign), "no modification: nothing to save, no question");
+		app.processEvents();
+		if (qEnvironmentVariableIsSet("PHON_TEST_IMAGES")) view4.grab().save(qEnvironmentVariable("PHON_TEST_IMAGES") + "/foreign.png");
+
+		ds->set_cell(0, 1, "1");
+		ds->set_content_modified(true);
+		auto answer = [](bool accept, std::function<void()> next = {}) {
+			whenOpen<QMessageBox>([=](QMessageBox *box) {
+				check(box->text().contains("made by another program"), "the user is told that the file cannot be replaced");
+				if (next) next();
+				for (auto *button : box->buttons())
+					if ((box->buttonRole(button) == QMessageBox::AcceptRole) == accept) { button->click(); return; }
+			});
+		};
+		answer(false);
+		check(!view4.save() && ds->path() == text(foreign) && ds->data_modified(), "Cancel: the dataset is still modified");
+		answer(true, [&] { choose(dir.filePath("foreign_copy.xlsx"), "*.xlsx", "foreign_copy.xlsx"); });
+		check(view4.save() && ds->path() == text(dir.filePath("foreign_copy.xlsx")) && !ds->data_modified(), "Save as: the dataset has a new file");
+		check(content() == before, "the original is intact");
+		check(notes->isHidden() && Project::get()->get(ds->path()).get() == ds.get(), "the notes disappear, and the project has the new path");
+	}
+
+	// ── Sheets, metadata and summary of a plot ─────────────────────────────────────────
+
+	{
+		auto text = [](const QString &file) { return String(file.toUtf8().constData()); };
+		auto *project = Project::get();
+		const QString file = dir.filePath("sheets.xlsx");
+		QFile::copy(QStringLiteral(TEST_DATA_DIR) + "/xlsx/sheets.xlsx", file);
+		auto path = project->import_file(text(file));
+		auto ds = handle_cast<Dataset>(project->get(path));
+
+		bool asked = false;
+		whenOpen<QInputDialog>([&](QInputDialog *dlg) {
+			asked = dlg->comboBoxItems() == QStringList{ "Speakers", "Words & codes" };
+			dlg->setTextValue("Words & codes");
+			dlg->accept();
+		});
+		FileManager::chooseSheet(nullptr, path);
+		ds->open();
+		check(asked && ds->loaded_sheet() == "Words & codes" && ds->row_count() == 4 && !ds->default_sheet_read(),
+		      "a workbook with several sheets: the user chooses, hidden sheets are left out");
+
+		FileManager manager(project);
+		manager.resize(400, 600);
+		manager.show();
+		manager.refresh();
+		manager.expandAll();
+		auto *tree = manager.findChild<QTreeView *>();
+		Document *reloaded = nullptr;
+		QObject::connect(&manager, &FileManager::documentReloadRequested, [&](Document *doc) { reloaded = doc; });
+		auto found = tree->model()->match(tree->model()->index(0, 0), Qt::DisplayRole, QString("sheets"), 1, Qt::MatchStartsWith | Qt::MatchRecursive);
+		QStringList items;
+		// Choose a sheet in the menu, after an answer to the question if the dataset is modified.
+		auto choose = [&](const QString &name) {
+			items.clear();
+			whenOpen<QMenu>([&](QMenu *menu) {
+				for (auto *action : menu->actions())
+				{
+					if (!action->menu() || action->text() != "Sheet") continue;
+					QAction *chosen = nullptr;
+					for (auto *item : action->menu()->actions())
+					{
+						items << (item->isChecked() ? "*" : "") + item->text();
+						if (item->text() == name) chosen = item;
+					}
+					if (chosen) chosen->trigger();
+				}
+				menu->close();
+			});
+			tree->selectionModel()->select(found.first(), QItemSelectionModel::ClearAndSelect | QItemSelectionModel::Rows);
+			tree->scrollTo(found.first());
+			emit tree->customContextMenuRequested(tree->visualRect(found.first()).center());
+		};
+		check(!found.isEmpty(), "the workbook is in the file manager");
+		choose("Speakers");
+		check(items == QStringList{ "Speakers", "*Words && codes", "Old (hidden)" }, "the menu Sheet shows the current sheet");
+		ds->open();
+		check(reloaded == ds.get() && ds->loaded_sheet() == "Speakers" && ds->get_header(1) == "Age", "another sheet is read");
+
+		// Metadata: the dialog, then the round trip.
+		ds->add_property(Property("Style", std::any(String("007"))), true);
+		{
+			CsvDialog save(QStringLiteral("Export"), false, nullptr, "metadata");
+			save.show();
+			auto *edit = save.findChild<QLineEdit *>("path");
+			check(save.findChild<QComboBox *>("separator")->isVisible() && !save.findChild<QComboBox *>("sheet")->isVisible(), "metadata: a separator");
+			edit->setText(dir.filePath("meta"));
+			save.accept();
+			check(save.result() == QDialog::Accepted && save.filePath() == text(dir.filePath("meta.xlsx")), "metadata: XLSX by default");
+			project->export_metadata(save.filePath(), save.separator());
+
+			bool question = false;
+			whenOpen<QMessageBox>([&](QMessageBox *box) { question = true; box->button(QMessageBox::No)->click(); });
+			CsvDialog again(QStringLiteral("Export"), false);
+			again.findChild<QLineEdit *>("path")->setText(dir.filePath("meta"));
+			again.accept();
+			check(question && again.result() != QDialog::Accepted, "metadata: a file is not replaced without a question");
+		}
+		ds->remove_property("Style");
+		{
+			CsvDialog read(QStringLiteral("Import"), true);
+			read.show();
+			auto *edit = read.findChild<QLineEdit *>("path");
+			edit->setText(file);
+			emit edit->editingFinished();
+			auto *sheets = read.findChild<QComboBox *>("sheet");
+			check(sheets->isVisible() && sheets->count() == 3 && !read.findChild<QComboBox *>("separator")->isVisible(), "metadata: the sheets of the workbook");
+			if (qEnvironmentVariableIsSet("PHON_TEST_IMAGES")) read.grab().save(qEnvironmentVariable("PHON_TEST_IMAGES") + "/metadata.png");
+			edit->setText(dir.filePath("meta.xlsx"));
+			check(sheets->count() == 0, "metadata: the sheets of the previous file are forgotten");
+			read.accept();
+			check(read.sheet() == "Metadata", "metadata: the sheet is known without leaving the field");
+			auto notes = project->import_metadata(read.filePath(), read.separator(), read.sheet());
+			check(notes.empty() && ds->get_property("Style").value() == "007", "metadata: read back from the workbook");
+		}
+
+		// The summary of a plot.
+		auto data = Dataset::create_empty(4);
+		data->add_text_column("Group", { "a", "a", "b", "b" });
+		data->add_numeric_column("F1", { 1, 2, 3, 5 });
+		data->mark_loaded();
+		AnalysisView view(Handle<Analysis>::make(nullptr, handle_cast<DataTable>(data)));
+		view.resize(1200, 800);
+		ExploreSpec spec;
+		spec.type = ExplorePlotType::BoxPlot;
+		spec.x = "Group";
+		spec.y = "F1";
+		view.setExploreSpec(spec);
+		const QString summary = dir.filePath("summary");
+		whenOpen<QFileDialog>([&](QFileDialog *dlg) {
+			check(dlg->nameFilters().value(0).contains("*.xlsx"), "summary: XLSX is proposed first");
+			dlg->selectFile(summary);
+			whenOpen<QMessageBox>([](QMessageBox *box) {
+				check(box->text().contains("add \"summary.xlsx\" to the project"), "summary: the file can join the project");
+				box->button(QMessageBox::No)->click();
+			});
+			static_cast<QDialog *>(dlg)->accept();
+		});
+		trigger(view, "Summary");
+		auto table = Handle<Dataset>::make(nullptr, text(summary + ".xlsx"));
+		table->open();
+		auto mean = table->find_column("Mean");
+		check(table->row_count() == 2 && table->get_cell(1, 0) == "b" && mean >= 0 && table->get_number(1, mean) == 4, "summary: the statistics are numbers");
 	}
 
 	// ── Metric column dialog ─────────────────────────────────────────────────────────

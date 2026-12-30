@@ -169,6 +169,14 @@ void Project::save(String path)
 
 void Project::save()
 {
+	// A dataset that cannot be saved in its file (see Dataset::can_save_in_place()) stops here, before anything is written:
+	// writing the project would discard its modifications.
+	for (auto &ds : get_datasets())
+	{
+		if (ds->has_path() && ds->data_modified() && !ds->can_save_in_place())
+			throw ds->save_in_place_error();
+	}
+
 	start_activity();
 	m_saving = true;
 	m_metadata_failures.clear();
@@ -452,6 +460,19 @@ void Project::register_file(const String &path, Handle<Document> file)
 	{
 		m_files.emplace(path, std::move(file));
 	}
+}
+
+void Project::document_moved(const String &old_path, const Handle<Document> &file)
+{
+	auto it = m_files.find(old_path);
+	if (it != m_files.end() && it->second.get() == file.get())
+	{
+		m_files.erase(old_path);
+		m_relinked[old_path] = file->path();
+	}
+	m_relinked.erase(file->path());
+	register_file(file->path(), file);
+	m_modified = true;
 }
 
 void Project::parse_metadata(xml_node root)
@@ -1228,7 +1249,7 @@ bool Project::add_file(String path, const Handle<Directory> &parent, FileType ty
 		vfile = handle_cast<Document>(conc);
 		p->append(vfile);
 	}
-	else if (ext == ".csv" || ext == ".tsv")
+	else if (ext == ".csv" || ext == ".tsv" || ext == ".xlsx")
 	{
 		Directory *p = m_data.get();
 
@@ -1486,6 +1507,10 @@ void Project::add_folder(String path, const Handle<Directory> &parent, bool impo
 	{
 		auto &name = content[counter];
 		auto file = filesystem::join(path, name);
+
+		// The hidden file that Excel creates next to a workbook while it is open.
+		if (name.starts_with("~$"))
+			continue;
 
 		if (filesystem::is_directory(file))
 		{
@@ -2384,21 +2409,38 @@ void Project::initialize(Runtime &rt)
 			return 0;
 		});
 	});
-	auto import_metadata = [changed](const String &path, String separator) {
-		if (separator.empty())
-		{
-			if (!filesystem::exists(path)) throw error("import_metadata: cannot read \"%\"", path);
-			separator = guess_csv_file_separator(path);
-		}
-		Project::get()->import_metadata(path, separator);
+	auto import_metadata = [changed](Isolate &iso, const String &path, String separator, const String &sheet) {
+		if (!filesystem::exists(path)) throw error("import_metadata: cannot read \"%\"", path);
+		const bool xlsx = DataTable::is_xlsx_file(path);
+		if (!xlsx && !sheet.empty()) throw error("import_metadata: only an XLSX file has sheets");
+		if (!xlsx && separator.empty()) separator = guess_csv_file_separator(path);
+		auto notes = Project::get()->import_metadata(path, separator, sheet);
+		if (!notes.empty()) iso.write_error_output(utils::format("Warning: import_metadata:\n%\n", notes));
 		changed();
 		return 0;
 	};
 	rt.add_function("__project_import_metadata", [import_metadata](Isolate &iso, const String &path) {
-		guarded(iso, [&] { return import_metadata(path, String()); });
+		guarded(iso, [&] { return import_metadata(iso, path, String(), String()); });
 	});
 	rt.add_function("__project_import_metadata", [import_metadata](Isolate &iso, const String &path, const String &separator) {
-		guarded(iso, [&] { return import_metadata(path, separator); });
+		guarded(iso, [&] { return import_metadata(iso, path, separator, String()); });
+	});
+	rt.add_function("__project_import_metadata", [import_metadata](Isolate &iso, const String &path, const Table &options) {
+		guarded(iso, [&] {
+			String separator, sheet;
+			List keys = options.keys();
+			for (intptr_t n = 1; n <= keys.size(); n++)
+			{
+				auto k = keys.get(n);
+				auto v = options.get(k);
+				String name = k.is<String>() ? k.to<String>() : String("?");
+				if (name != "separator" && name != "sheet")
+					throw error("import_metadata options: unknown key \"%\". Supported keys: \"separator\", \"sheet\".", name);
+				if (!v.is<String>() || v.to<String>().empty()) throw error("import_metadata: \"%\" must be a string that is not empty", name);
+				(name == "sheet" ? sheet : separator) = v.to<String>();
+			}
+			return import_metadata(iso, path, separator, sheet);
+		});
 	});
 	rt.add_function("__project_export_metadata", [](Isolate &iso, const String &path) {
 		guarded(iso, [&] { Project::get()->export_metadata(path, "\t"); return 0; });
@@ -2615,10 +2657,27 @@ void Project::emit_signal(const String &signal)
 	rt.call(fn, &arg, 1);
 }
 
-void Project::import_metadata(const String &path, const String &separator)
+String Project::import_metadata(const String &path, const String &separator, const String &sheet)
 {
-	auto csv = utils::parse_csv(path, separator);
-	auto header = csv.take_first();
+	Array<Array<String>> csv;
+	String notes;
+	Array<String> header;
+	std::vector<bool> text_columns; // of an XLSX file: "007" is a text there, whereas a text file does not tell it from 7
+	if (DataTable::is_xlsx_file(path))
+	{
+		auto table = read_xlsx_table(path, sheet, true, &notes);
+		header = std::move(table.headers);
+		for (intptr_t j = 0; j < header.size(); j++)
+			if (!table.named_columns[size_t(j)]) header[j] = String(); // ignored below
+		csv = std::move(table.rows);
+		text_columns = std::move(table.text_columns);
+	}
+	else
+	{
+		csv = utils::parse_csv(path, separator);
+		if (!csv.empty()) header = csv.take_first();
+	}
+	if (header.empty()) throw error("The metadata file \"%\" is empty", path);
 	// Versions before 1.0 exported the type of a property with its name ("Age.num"): the values are enough to know it.
 	for (auto &category : header)
 	{
@@ -2672,7 +2731,9 @@ void Project::import_metadata(const String &path, const String &separator)
 					}
 
 					if (!category.empty() && !value.empty()) {
-						tag_file(item.second, category, value);
+						// The groups of a pattern are pieces of the name of the file, which have no type.
+						const bool is_text = !re && size_t(j) < text_columns.size() && text_columns[size_t(j)];
+						tag_file(item.second, category, value, is_text);
 					}
 				}
 			}
@@ -2681,6 +2742,7 @@ void Project::import_metadata(const String &path, const String &separator)
 
 	bind_annotations();
 	metadata_updated();
+	return notes;
 }
 
 void Project::export_metadata(const String &path, const String &separator)
@@ -2733,10 +2795,41 @@ void Project::export_metadata(const String &path, const String &separator)
 		csv.append(std::move(row));
 	}
 
+	if (DataTable::is_xlsx_file(path))
+	{
+		// A column of numbers or of Booleans is written as such if no value is altered: "007" and "1.50" remain texts, and a
+		// column that contains one of them is written as text.
+		auto is_number = [](const String &value) {
+			bool ok = false;
+			double x = String::to_float(value.view(), &ok);
+			return ok && std::isfinite(x) && DataTable::exact_number(x) == value;
+		};
+		auto is_boolean = [](const String &value) { return value == "true" || value == "false"; };
+		auto header = csv.take_first();
+		std::vector<bool> numeric, boolean;
+		for (intptr_t j = 0; j < header.size(); j++)
+		{
+			bool property = j > 2; // after the file, the sound and the description
+			numeric.push_back(property && std::all_of(csv.begin(), csv.end(), [&](auto &row) { return row[j].empty() || is_number(row[j]); }));
+			boolean.push_back(property && std::all_of(csv.begin(), csv.end(), [&](auto &row) { return row[j].empty() || is_boolean(row[j]); }));
+		}
+		utils::write_xlsx(path, "Metadata", std::vector<String>(header.begin(), header.end()), csv.size(), [&](intptr_t i, utils::XlsxRowWriter &row) {
+			for (intptr_t j = 0; j < header.size(); j++)
+			{
+				auto &value = csv[i][j];
+				if (value.empty()) row.skip();
+				else if (numeric[size_t(j)]) row.number(String::to_float(value.view()));
+				else if (boolean[size_t(j)]) row.boolean(value == "true");
+				else row.text(value.view());
+			}
+		});
+		return;
+	}
+
 	utils::write_csv(path, csv, separator);
 }
 
-void Project::tag_file(Handle<Document> &file, const String &category, const String &value)
+void Project::tag_file(Handle<Document> &file, const String &category, const String &value, bool is_text)
 {
 
 	if (category == "%SOUND%")
@@ -2754,7 +2847,9 @@ void Project::tag_file(Handle<Document> &file, const String &category, const Str
 	}
 	else
 	{
-		file->add_property(Property::from_string(category, value));
+		// All the values of a category have the same type: a number or a Boolean in a category of texts is a text.
+		if (Property::has_category(category)) is_text = Property::is_text(category);
+		file->add_property(is_text ? Property(category, value) : Property::from_string(category, value));
 	}
 }
 

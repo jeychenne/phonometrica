@@ -4,7 +4,7 @@ Files of the project
 ``Document`` is the type of all the files that a project can contain: annotations, sounds, datasets, concordances, queries, scripts, etc. The functions on this page apply to all of them. The functions that modify the project itself, for example to add a folder, are described in
 :ref:`script-project`.
 
-.. function:: load(path as String)
+.. function:: load(path as String [, options as Table])
 
 Opens a file, adds it to the project if necessary, and returns it. The type of the result depends on the file: an ``Annotation``, a ``Sound``, a ``Dataset``, etc. A relative path starts from the folder of the project, or from the current folder (see :func:`get_current_directory`) if the project has never been saved. The project stores the corresponding absolute path. An error occurs if the file does not exist.
 
@@ -14,6 +14,27 @@ Opens a file, adds it to the project if necessary, and returns it. The type of t
    print(data.nrow)
 
 The separator of a CSV file is detected automatically.
+
+For an XLSX file, the option ``sheet`` is the name of the sheet to read. By default, it is the first sheet that is not hidden. If some cells cannot be read as expected, such as formulas without a value, a warning is displayed in the console. See :ref:`xlsx-files` for the reading rules.
+
+.. code:: phon
+
+   var speakers = load("/home/ana/vowels.xlsx", sheet = "Speakers")
+
+A file corresponds to a single dataset in a project. If it is loaded again with another sheet, the dataset contains the latter instead. An error occurs in this case if the dataset has unsaved changes.
+
+------------
+
+.. function:: sheet_names(path as String)
+
+Returns the list of the names of the sheets of an XLSX file, in the order of the tabs, including hidden sheets.
+
+.. code:: phon
+
+   var path = "/home/ana/vowels.xlsx"
+   for name in sheet_names(path) do
+       print("{name}: {load(path, sheet = name).nrow} rows")
+   end
 
 
 Properties

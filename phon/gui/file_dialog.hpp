@@ -26,10 +26,14 @@
 
 #include <QComboBox>
 #include <QFileDialog>
+#include <QFileInfo>
 #include <QLineEdit>
+#include <QMessageBox>
+#include <QSignalBlocker>
 #include <QStringList>
 #include <QWidget>
 #include <phon/application/annotation.hpp>
+#include <phon/utils/xlsx.hpp>
 #include <phon/application/constants.hpp>
 #include <phon/application/settings.hpp>
 #include <phon/string.hpp>
@@ -173,6 +177,81 @@ inline QString getSaveFileName(QWidget *parent,
     auto path = QFileDialog::getSaveFileName(parent, caption, startPath, filter, selectedFilter);
     setLastDirectory(path);
     return path;
+}
+
+// ── Data tables ───────────────────────────────────────────────────────────────
+
+// The setting for the format of the data tables that are not in a native format (Preferences > General): "xlsx" or "csv".
+// The value is absent until the user changes it, so that the users of the versions before 1.2 also have XLSX.
+constexpr const char *TABLE_FORMAT_SETTING[2] = { "data_table", "default_format" };
+
+inline bool prefersCsvTables()
+{
+    return Settings::value_or(String(TABLE_FORMAT_SETTING[0]), String(TABLE_FORMAT_SETTING[1]), String("xlsx")) == "csv";
+}
+
+// Ask for the file of a data table to save or export: XLSX and CSV are offered, starting with the format chosen in the
+// preferences. The path returned always has an extension that tells the format, or is empty if the user cancelled. An
+// extension that was typed has priority over the selected filter.
+//
+// base        – suggested name, without extension
+// exporting   – the file is not opened as a dataset afterwards: a .txt file is accepted
+inline QString getSaveTableName(QWidget *parent, const QString &caption, const QString &base, bool exporting,
+                                const QString &directory = QString())
+{
+    const bool csv = prefersCsvTables();
+    const QString xlsx_filter = QObject::tr("Excel workbook (*.xlsx)");
+    const QString csv_filter = exporting ? QObject::tr("CSV file (*.csv *.tsv *.txt)") : QObject::tr("CSV file (*.csv *.tsv)");
+    const QString extension = csv ? QStringLiteral(".csv") : QStringLiteral(".xlsx");
+    const QString other = csv ? QStringLiteral(".xlsx") : QStringLiteral(".csv");
+    const QString other_filter = csv ? xlsx_filter : csv_filter;
+
+    QString selected;
+    auto path = getSaveFileName(parent, caption, csv ? csv_filter + QStringLiteral(";;") + xlsx_filter
+                                                     : xlsx_filter + QStringLiteral(";;") + csv_filter,
+                                base + extension, directory, &selected);
+    if (path.isEmpty()) return path;
+
+    // The dialog does not always change the extension with the filter, or add it.
+    const QString chosen = path;
+    auto has = [&](const char *ext) { return path.endsWith(QLatin1String(ext), Qt::CaseInsensitive); };
+    if (selected == other_filter && path.endsWith(extension, Qt::CaseInsensitive))
+        path = path.left(path.size() - extension.size()) + other;
+    else if (!has(".xlsx") && !has(".csv") && !has(".tsv") && !(exporting && has(".txt")))
+        path += (selected == other_filter) ? other : extension;
+
+    // The dialog asked about the name that was typed, not about this one.
+    if (path != chosen && QFileInfo::exists(path) &&
+        QMessageBox::question(parent, caption, QObject::tr("\"%1\" already exists. Do you want to replace it?")
+                              .arg(QFileInfo(path).fileName())) != QMessageBox::Yes)
+        return QString();
+    return path;
+}
+
+// Files that contain a data table, for the filter of a dialog that opens one.
+inline QString tableFileFilter()
+{
+    return QObject::tr("Data files (*.xlsx *.csv *.tsv *.txt);;All files (*)");
+}
+
+inline bool isXlsxPath(const QString &path)
+{
+    return path.endsWith(QLatin1String(".xlsx"), Qt::CaseInsensitive);
+}
+
+// Fill a list with the sheets of an XLSX file and select the one that is read by default. The data of an item is the name of the
+// sheet. Throws if the file cannot be read.
+inline void fillSheetList(QComboBox *list, const QString &path)
+{
+    QSignalBlocker blocker(list);
+    list->clear();
+    utils::XlsxReader reader(String(path.toUtf8().constData()));
+    for (auto &sheet : reader.sheets())
+    {
+        auto name = QString::fromUtf8(sheet.name.data(), (int) sheet.name.size());
+        list->addItem(sheet.hidden ? QObject::tr("%1 (hidden)").arg(name) : name, name);
+    }
+    list->setCurrentIndex((int) reader.default_sheet());
 }
 
 inline QString getExistingDirectory(QWidget *parent, const QString &caption)

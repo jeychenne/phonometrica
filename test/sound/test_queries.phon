@@ -229,6 +229,16 @@ var cpath = join_path(dir, "vowels")
 save(two, cpath)
 assert(exists(cpath & ".phon-conc"), "T14: concordance written with its extension")
 assert(get_concordance(cpath & ".phon-conc") != null, "T14: get_concordance finds the saved concordance")
+var xlsx_path = join_path(dir, "vowels.xlsx")
+to_xlsx(two, xlsx_path)
+to_csv(two, join_path(dir, "vowels.csv"))
+var from_xlsx = load(xlsx_path)
+var from_csv = load(join_path(dir, "vowels.csv"))
+assert(from_xlsx.nrow == two.nrow and from_xlsx.headers == from_csv.headers, "T14: concordance in an XLSX file")
+assert(get_column_type(from_xlsx, "Layer") == "numeric" and get_column(from_xlsx, "Start time") == get_column(from_csv, "Start time"), "T14: its numbers are numbers")
+for j = 1 to from_csv.ncol do
+	assert(get_column_type(from_xlsx, j) == get_column_type(from_csv, j), "T14: same type as in a CSV file: " & get_header(from_csv, j))
+end
 
 # T15: concordance cells have the type of their column.
 assert(get_column_type(vowels, "Start time") == "numeric" and get_column_type(vowels, "Target") == "text", "T15: concordance column types")
@@ -282,6 +292,15 @@ for i = 1 to vowels.nrow do
 end
 assert(rep2["matched"] == 4 and ok_ipa, "T19: lookup by target, the separator guessed")
 assert(contains(table_error(function() import_columns(vowels, csv2, mode = "id") end), "needs a \"key\""), "T19: id mode needs a key")
+
+# The same lexicon in an XLSX file, and digits that are a text.
+var ipa_xlsx = join_path(dir, "ipa.xlsx")
+to_xlsx(create_dataset(["Target", "Symbol", "Code"], [["a", "ə"], ["a", "@"], ["01", "02"]]), ipa_xlsx, sheet = "Vowels")
+var rep3 = import_columns(vowels, ipa_xlsx, mode = "lookup", key = "Target", sheet = "vowels")
+assert(rep3["matched"] == 4 and get_column(vowels, "Symbol") == get_column(vowels, "IPA"), "T19: lookup in an XLSX file")
+assert(get_column_type(vowels, "Code") == "text", "T19: 01 remains a text")
+assert(contains(table_error(function() import_columns(vowels, ipa_xlsx, sheet = "x") end), "Its sheets are: Vowels"), "T19: an unknown sheet")
+assert(contains(table_error(function() import_columns(vowels, csv2, sheet = "x") end), "only an XLSX file"), "T19: a CSV file has no sheets")
 
 # T23: reset_unit gives a measurement column its unit from the query again.
 var cu = run(Query({"measure": "formants", "layer": "phones", "op": "equals", "text": "a"}))
@@ -369,6 +388,18 @@ assert(get_property(a1, "Region") == "north", "T20: import_metadata, the separat
 var out_meta = join_path(dir, "out.csv")
 phon.project.export_metadata(out_meta)
 assert(contains(read_file(out_meta), "north"), "T20: export_metadata")
+
+var meta_xlsx = join_path(dir, "meta.xlsx")
+add_property(a1, "Code", "x1")
+phon.project.export_metadata(meta_xlsx)
+var meta_table = load(meta_xlsx)
+assert(contains(get_column(meta_table, "Region"), "north") and contains(get_column(meta_table, "Code"), "x1"), "T20: metadata in an XLSX file")
+phon.project.remove(meta_table)
+add_property(a1, "Region", "south")
+phon.project.import_metadata(meta_xlsx, sheet = "Metadata")
+assert(get_property(a1, "Region") == "north", "T20: metadata read from an XLSX file")
+assert(contains(table_error(function() phon.project.import_metadata(meta_xlsx, sheet = "x") end), "Its sheets are: Metadata"), "T20: an unknown sheet")
+remove_property(a1, "Code")
 
 # T24: exported files keep their columns when a label or a description holds the separator, a quote or a line break.
 var p3 = join_path(dir, "commas.phon-annot")
@@ -491,6 +522,15 @@ assert(contains(header28, ";Age") and contains(header28, ";Native") and not cont
 add_property(f28, "Age", 7)
 phon.project.import_metadata(meta28, ";")
 assert(get_property(f28, "Age") == 42 and get_property(f28, "Native") == true, "T28: values restored")
+# Codes made of digits: in a text file, the category tells that they are texts, and in an XLSX file, the cells.
+add_property(f28, "Code28", "007")
+phon.project.export_metadata(meta28, ";")
+add_property(f28, "Code28", "x")
+phon.project.import_metadata(meta28, ";")
+assert(get_property(f28, "Code28") == "007", "T28: digits in a category of texts, got " & get_property(f28, "Code28"))
+to_xlsx(create_dataset(["File", "Digits28", "Number28"], [["f.phon-annot"], ["007"], [1.5]]), join_path(dir, "codes.xlsx"))
+phon.project.import_metadata(join_path(dir, "codes.xlsx"))
+assert(get_property(f28, "Digits28") == "007" and get_property(f28, "Number28") == 1.5, "T28: types of an XLSX file")
 var fm28 = File(meta28, "w")
 write(fm28, "File;Age.num\nf.phon-annot;43\n")
 close(fm28)

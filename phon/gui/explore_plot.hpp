@@ -33,6 +33,7 @@
 #include <QStringList>
 #include <phon/array.hpp>
 #include <phon/string.hpp>
+#include <phon/application/dataset.hpp>
 #include <phon/gui/eda_bars.hpp>
 #include <phon/gui/eda_trajectory.hpp>
 #include <phon/gui/plot_widget.hpp>
@@ -188,6 +189,9 @@ struct ExploreSummary
 
 	bool isEmpty() const { return rows.empty(); }
 };
+
+// The summary table as a dataset: the statistics are numbers, as displayed.
+Handle<Dataset> summaryDataset(const ExploreSummary &table);
 
 class ExplorePlotter final
 {

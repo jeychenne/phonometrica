@@ -116,7 +116,7 @@ SCENES = {
     'inspector-selection': dict(VOWEL, steps=['wait 1500', 'click Selection', 'wait 500'], shot='InfoDock', size='1180x600'),
     'inspector-file': dict(WORD, steps=['wait 1500', 'click File', 'wait 500'], shot='InfoDock', size='1180x620'),
     'inspector-signal': dict(WORD, steps=['wait 1500', 'click Signal', 'wait 500'], shot='InfoDock'),
-    'preferences': dialog('Preferences...'),
+    'preferences': dialog('Preferences...', 'size 780x860'),
     'shortcuts': dialog('Preferences...', 'select Shortcuts', 'wait 300', 'select Get formants', 'wait 300'),
 
     # Sound and annotation

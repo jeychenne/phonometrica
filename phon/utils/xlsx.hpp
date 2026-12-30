@@ -111,6 +111,9 @@ public:
 	/// Index of the sheet with this name (case is ignored, as in Excel), or -1.
 	intptr_t find_sheet(const String &name) const;
 
+	/// Same as find_sheet(), but an empty name is the default sheet, and an unknown one throws an error that lists the sheets.
+	intptr_t sheet_index(const String &name) const;
+
 	/// Name of the program that saved the file, or an empty string if it is not known.
 	const String &application() const;
 
@@ -123,6 +126,11 @@ private:
 	struct Impl;
 	std::unique_ptr<Impl> m_impl;
 };
+
+
+/// The notes on a sheet that was read, for the user: one sentence per line, or an empty string. `chosen` is false if the sheet
+/// is the default one, in which case the first sentence says that the others were not read.
+String describe_xlsx_notes(const XlsxReader &reader, intptr_t sheet, bool chosen, const XlsxNotes &notes);
 
 
 /// Name of the program in the files written by Phonometrica (see XlsxReader::application()). Other programs replace it when

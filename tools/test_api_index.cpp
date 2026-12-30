@@ -29,6 +29,7 @@
 #include <QDir>
 #include <QFile>
 #include <QCheckBox>
+#include <QComboBox>
 #include <QTemporaryDir>
 #include <phon/runtime.hpp>
 #include <phon/application/annotation.hpp>
@@ -36,6 +37,7 @@
 #include <phon/application/project.hpp>
 #include <phon/application/settings.hpp>
 #include <phon/definitions.hpp>
+#include <phon/gui/file_dialog.hpp>
 #include <phon/gui/main_window.hpp>
 #include <phon/gui/preferences_dialog.hpp>
 #include <phon/gui/theme/theme.hpp>
@@ -109,6 +111,24 @@ int main(int argc, char **argv)
 				static_cast<QDialog &>(dialog).accept();
 				check(stored() == value, "and the new one");
 			}
+		}
+
+		// The default format of data tables: XLSX until the user chooses CSV.
+		for (bool csv : { true, false })
+		{
+			PreferencesDialog dialog(&window);
+			auto *box = dialog.findChild<QComboBox *>(QStringLiteral("table_format"));
+			check(box && box->currentIndex() == (csv ? 0 : 1) && prefersCsvTables() == !csv, "preferences: the current format of data tables");
+			if (csv && qEnvironmentVariableIsSet("PHON_TEST_IMAGES"))
+			{
+				dialog.show();
+				app.processEvents();
+				dialog.grab().save(qEnvironmentVariable("PHON_TEST_IMAGES") + "/preferences.png");
+				dialog.hide();
+			}
+			box->setCurrentIndex(csv ? 1 : 0);
+			static_cast<QDialog &>(dialog).accept();
+			check(prefersCsvTables() == csv, "and the new one");
 		}
 
 		const ApiIndex &index = ApiIndex::instance();

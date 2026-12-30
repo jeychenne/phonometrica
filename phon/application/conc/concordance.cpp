@@ -30,6 +30,7 @@
 #include <phon/application/settings.hpp>
 #include <phon/application/protocol_apply.hpp>
 #include <phon/analysis/speech_utils.hpp>
+#include <phon/utils/xlsx.hpp>
 #include <phon/utils/xml.hpp>
 
 namespace phonometrica {
@@ -1391,6 +1392,41 @@ String Concordance::csv_cell(intptr_t i, intptr_t j) const
 	double val = num.value;
 	if (std::isnan(val)) return get_cell(i, j);   // "nan", or empty where the display leaves the cell blank
 	return std::isfinite(val) ? exact_number(val) : String::convert(val);
+}
+
+void Concordance::write_xlsx_cell(intptr_t i, intptr_t j, utils::XlsxRowWriter &row) const
+{
+	NumericCell num;
+	String text = cell_value(i, j, &num);
+	if (num.numeric)
+	{
+		row.number(num.value);
+		return;
+	}
+	if (j == 1) // the number of the layer
+	{
+		row.number(parse_numeric_cell(text.view()));
+		return;
+	}
+	// The properties, before the description, have a type.
+	auto &props = property_columns();
+	intptr_t k = j - (column_count() - 1 - props.size());
+	if (k >= 0 && k < props.size() && !text.empty())
+	{
+		intptr_t mi = (m_layout == Layout::Long && has_measurement_data()) ? match_for_row(i) : i;
+		auto property = m_matches[mi]->annotation()->get_property(props[k]);
+		if (property.type() == typeid(double))
+		{
+			row.number(property.numeric_value());
+			return;
+		}
+		if (property.type() == typeid(bool))
+		{
+			row.boolean(property.boolean_value());
+			return;
+		}
+	}
+	row.text(text.view());
 }
 
 String Concordance::cell_value(intptr_t i, intptr_t j, NumericCell *num) const

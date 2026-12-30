@@ -238,8 +238,8 @@ void ConcordanceView::setupUi()
 	auto *save_action = m_toolbar->addAction(Theme::icon(":/icons/save.svg"), tr("Save concordance"));
 	CommandRegistry::setToolTip(save_action, tr("Save concordance"), "view.save");
 
-	auto *csv_action = addCommand(m_toolbar, "data_table.export_csv", Theme::icon(":/icons/file-spreadsheet.svg"));
-	csv_action->setToolTip(tr("Export concordance to CSV..."));
+	auto *export_action = addCommand(m_toolbar, "data_table.export_csv", Theme::icon(":/icons/file-spreadsheet.svg"));
+	export_action->setToolTip(tr("Export concordance to an Excel workbook or a CSV file..."));
 
 	ToolbarKit::addGap(m_toolbar);
 
@@ -295,7 +295,7 @@ void ConcordanceView::setupUi()
 	auto *merge_action = addCommand(combine_menu, "data_table.merge_columns", Theme::icon(":/icons/merge-tables.svg"));
 	merge_action->setToolTip(tr("Horizontal merge: add columns from another table"));
 
-	// -- Import columns from a CSV file: one entry per way of matching the file's lines to the rows --
+	// -- Import columns from an XLSX or CSV file: one entry per way of matching the file's lines to the rows --
 	auto *import_menu = new QMenu(this);
 	import_menu->setToolTipsVisible(true);
 	auto *import_id_action = addCommand(import_menu, "concordance.import_columns_by_id");
@@ -307,7 +307,7 @@ void ConcordanceView::setupUi()
 	                                    "(frequency, neighborhood density...)"));
 
 	auto *import_action = new QAction(Theme::icon(":/icons/import-columns.svg"), tr("Import columns"), this);
-	import_action->setToolTip(tr("Add columns from a CSV file"));
+	import_action->setToolTip(tr("Add columns from an Excel workbook or a CSV file"));
 	import_action->setMenu(import_menu);
 	combine_menu->addAction(import_action);
 
@@ -693,7 +693,7 @@ void ConcordanceView::setupUi()
 
 	// ── Connections ────────────────────────────────────
 	connect(save_action, &QAction::triggered, this, &ConcordanceView::save);
-	connect(csv_action, &QAction::triggered, this, &ConcordanceView::onExportCsv);
+	connect(export_action, &QAction::triggered, this, &ConcordanceView::onExport);
 	connect(play_action, &QAction::triggered, this, &ConcordanceView::onPlay);
 	connect(stop_action, &QAction::triggered, this, &ConcordanceView::onStop);
 	connect(view_action, &QAction::triggered, this, &ConcordanceView::onViewMatch);
@@ -1400,14 +1400,13 @@ void ConcordanceView::onEditMatchText()
 
 
 
-void ConcordanceView::onExportCsv()
+void ConcordanceView::onExport()
 {
-	auto path = getSaveFileName(this, tr("Export to CSV..."),
-		tr("CSV files (*.csv *.txt)"),
-		defaultSaveName(m_conc->label(), QStringLiteral(".csv")));
+	auto path = getSaveTableName(this, tr("Export concordance..."), normalizedSaveLabel(m_conc->label()), true);
 	if (path.isEmpty()) return;
+	const bool xlsx = path.endsWith(QLatin1String(".xlsx"), Qt::CaseInsensitive);
 
-	// Let the user pick the field separator. Annotation text may contain a
+	// For a CSV file, let the user pick the field separator. Annotation text may contain a
 	// comma used as punctuation, which would otherwise leak from the match
 	// into the neighbouring context column of a comma-separated file. The
 	// last choice is remembered.
@@ -1426,12 +1425,13 @@ void ConcordanceView::onExportCsv()
 	try { units = Settings::get_boolean("concordance", "csv_units"); } catch (...) { }
 
 	QDialog dialog(this);
-	dialog.setWindowTitle(tr("Export to CSV"));
+	dialog.setWindowTitle(tr("Export concordance"));
 	auto *form = new QFormLayout(&dialog);
-	auto *sep_combo = new QComboBox;
+	auto *sep_combo = new QComboBox(&dialog);
 	sep_combo->addItems(labels);
 	sep_combo->setCurrentIndex(current);
-	form->addRow(tr("Field separator:"), sep_combo);
+	if (xlsx) sep_combo->hide();
+	else form->addRow(tr("Field separator:"), sep_combo);
 	auto *units_check = new QCheckBox(tr("Include units in column headers, e.g. \"F1 [Hz]\""));
 	units_check->setChecked(units);
 	form->addRow(units_check);
@@ -1439,25 +1439,29 @@ void ConcordanceView::onExportCsv()
 	connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
 	connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
 	form->addRow(buttons);
-	if (dialog.exec() != QDialog::Accepted) return;
+	// In an XLSX file, the units are the only choice, and there may be none.
+	bool has_units = false;
+	for (intptr_t j = 0; j < m_conc->column_count() && !has_units; j++) has_units = !m_conc->get_unit(j).empty();
+	if ((!xlsx || has_units) && dialog.exec() != QDialog::Accepted) return;
 
 	int index = sep_combo->currentIndex();
 	if (index < 0) index = 0;
-	Settings::set_value("concordance", "csv_separator", (int64_t) index);
+	if (!xlsx) Settings::set_value("concordance", "csv_separator", (int64_t) index);
 	units = units_check->isChecked();
 	Settings::set_value("concordance", "csv_units", units);
 
-	String csv_path(path.toUtf8().constData());
+	String table_path(path.toUtf8().constData());
 	try
 	{
-		m_conc->to_csv(csv_path, separators[index], units);
+		if (xlsx) m_conc->to_xlsx(table_path, String(), units);
+		else m_conc->to_csv(table_path, separators[index], units);
 	}
 	catch (std::exception &e)
 	{
 		QMessageBox::critical(this, tr("Export error"), QString::fromUtf8(e.what()));
 		return;
 	}
-	MainWindow::addExportedFile(this, tr("Concordance exported successfully."), csv_path); // last: this view may be replaced
+	MainWindow::addExportedFile(this, tr("Concordance exported successfully."), table_path); // last: this view may be replaced
 }
 
 void ConcordanceView::onRename()

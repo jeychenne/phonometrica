@@ -17,6 +17,10 @@ local function make()
 	return create_dataset(["F1", "F2", "speaker"], [[300, 500, 700, 400], [2200, 1500, 1100, 1900], ["a", "b", "c", "d"]])
 end
 
+local function bpath_csv()
+	return "test/data/collinearity.csv"
+end
+
 local function error_of(f)
 	var msg = ""
 	try
@@ -331,5 +335,57 @@ assert(contains(error_of(function() hertz_to_semitones(tone, "Sex", suffix = "a"
 assert(contains(error_of(function() hertz_to_semitones(tone, "F0") end), "F0_st"), "T14: name already used")
 assert(contains(error_of(function() hertz_to_semitones(tone, "F0", ref = 50) end), "unknown key"), "T14: unknown option")
 assert(tone.ncol == width, "T14: nothing is added by a call that fails")
+
+# T15: XLSX files: export, loading, sheets, and a file made by another program (see also tools/test_dataset_files.cpp).
+var xdir = join_path(get_temp_directory(), "phon_test_xlsx")
+if exists(xdir) then
+	remove_directory(xdir, recursive = true)
+end
+create_directory(xdir)
+var xds = create_dataset(["word", "F1", "code"], [["ɛ̃fɑ̃", "=1+1", ""], [512.25, null, 0.1], ["007", "1", "NA"]], label = "Vowels: A/B")
+set_unit(xds, "F1", "Hz")
+var xpath = join_path(xdir, "out.xlsx")
+to_xlsx(xds, xpath)
+assert(sheet_names(xpath) == ["Vowels_ A_B"], "T15: the sheet is named after the dataset, got " & sheet_names(xpath))
+var xl = load(xpath)
+assert(xl.nrow == 3 and xl.headers == ["word", "F1", "code"] and get_unit(xl, "F1") == "Hz", "T15: header and units")
+assert(get_column_type(xl, "F1") == "numeric" and get_cell(xl, 3, "F1") == 0.1 and is_nan(get_column(xl, "F1")[2]), "T15: numbers")
+assert(get_column_type(xl, "code") == "text" and get_cell(xl, 1, "code") == "007" and get_cell(xl, 3, "code") == "NA", "T15: digits stored as text remain text")
+assert(get_cell(xl, 1, "word") == "ɛ̃fɑ̃" and get_cell(xl, 2, "word") == "=1+1", "T15: text")
+# A file written by Phonometrica is saved in place, with the same sheet.
+set_cell(xl, 1, "F1", 600)
+save(xl)
+assert(sheet_names(xpath) == ["Vowels_ A_B"] and xl.path == xpath, "T15: saved in place")
+var plain = join_path(xdir, "plain.xlsx")
+to_xlsx(xds, plain, sheet = "Données", units = false)
+assert(sheet_names(plain) == ["Données"] and get_unit(load(plain), "F1") == "", "T15: name of the sheet, no units")
+assert(contains(error_of(function() to_xlsx(xds, plain, sheet = "a/b") end), "Invalid name"), "T15: name that Excel refuses")
+assert(contains(error_of(function() to_xlsx(xds, plain, sep = ",") end), "unknown key"), "T15: unknown option")
+
+# The first sheet of this file is hidden.
+const FOREIGN = "test/data/xlsx/libreoffice.xlsx"
+assert(sheet_names(FOREIGN) == ["Notes", "Données é & <1>"], "T15: all the sheets")
+var fx = load(FOREIGN)
+var original = fx.path
+assert(fx.nrow == 6 and get_cell(fx, 1, "date") == "2026-12-30" and get_cell(fx, 1, "locuteur") == "007", "T15: file of another program")
+assert(contains(error_of(function() load(FOREIGN, sheet = "x") end), "Its sheets are: Notes, "), "T15: unknown sheet")
+assert(contains(error_of(function() load(bpath_csv(), sheet = "x") end), "only an XLSX file has sheets"), "T15: a CSV file has no sheets")
+save(fx)
+assert(fx.path == original, "T15: nothing to save")
+set_cell(fx, 1, "locuteur", "008")
+assert(contains(error_of(function() save(fx) end), "made by another program"), "T15: a file of another program is not replaced")
+assert(contains(error_of(function() to_xlsx(fx, original) end), "made by another program"), "T15: nor by an export to the same file")
+assert(contains(error_of(function() load(FOREIGN, sheet = "Notes") end), "modifications"), "T15: modifications are not lost")
+var moved = join_path(xdir, "copy.xlsx")
+save(fx, moved)
+assert(fx.path == moved and get_dataset(moved) == fx, "T15: the dataset corresponds to the new file")
+var again = load(FOREIGN)
+assert(again.path == original and get_cell(again, 1, "locuteur") == "007", "T15: the original is not modified")
+var notes = load(FOREIGN, sheet = "notes")
+assert(notes.headers == ["hidden sheet"] and notes.nrow == 0 and notes == again, "T15: the dataset now represents the other sheet")
+# From XLSX to CSV and back.
+save(fx, join_path(xdir, "copy.csv"))
+assert(starts_with(read_file(join_path(xdir, "copy.csv")), "mot\t"), "T15: the extension gives the format")
+remove_directory(xdir, recursive = true)
 
 print("tables: all tests passed")

@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <thread>
 #include <algorithm>
+#include <QScreen>
 #include <QScrollArea>
 #include <QListWidget>
 #include <QStackedWidget>
@@ -208,8 +209,8 @@ PreferencesDialog::PreferencesDialog(QWidget *parent) :
 	connect(cancel_btn, &QPushButton::clicked, this, &QDialog::reject);
 	connect(reset_btn, &QPushButton::clicked, this, &PreferencesDialog::reset);
 
-	// Tall enough for the longest page (General) without scrolling.
-	resize(780, 710);
+	// Tall enough for the longest page (General) without scrolling, if the screen allows it.
+	resize(780, std::min(830, screen()->availableSize().height() - 60));
 }
 
 QWidget *PreferencesDialog::createGeneralPage()
@@ -243,6 +244,16 @@ QWidget *PreferencesDialog::createGeneralPage()
 	m_autosave = new QCheckBox(tr("Automatically save project on exit"));
 	m_autosave->setChecked(Settings::get_boolean("autosave"));
 	addCheck(card, m_autosave, tr("Saves the project and the modified files without asking when you quit."));
+
+	// ── Data tables ───────────────────────────────────────────────────────
+	card = addSection(page, tr("Data tables"));
+	m_table_format = new QComboBox;
+	m_table_format->setObjectName(QStringLiteral("table_format"));
+	m_table_format->addItem(tr("Excel workbook (XLSX)"), QStringLiteral("xlsx"));
+	m_table_format->addItem(tr("CSV"), QStringLiteral("csv"));
+	m_table_format->setCurrentIndex(prefersCsvTables() ? 1 : 0);
+	addField(card, tr("Default format"), m_table_format,
+	         tr("Proposed first for new datasets and for exports. Existing files keep their format."));
 
 	// ── Scripts ───────────────────────────────────────────────────────────
 	card = addSection(page, tr("Scripts"));
@@ -544,6 +555,7 @@ void PreferencesDialog::accept()
 	Settings::set_value("autoload", m_autoload->isChecked());
 	Settings::set_value("autosave", m_autosave->isChecked());
 	Settings::set_value(Annotation::METADATA_SETTING[0], Annotation::METADATA_SETTING[1], m_textgrid_metadata->isChecked());
+	Settings::set_value(TABLE_FORMAT_SETTING[0], TABLE_FORMAT_SETTING[1], String(m_table_format->currentData().toString().toUtf8().constData()));
 	Settings::set_value("autohints", m_autohints->isChecked());
 	Settings::set_value("restore_views", m_restore_views->isChecked());
 	Settings::set_value("concordance", "discard_empty", m_discard_empty->isChecked());
@@ -632,6 +644,7 @@ void PreferencesDialog::reset()
 	m_restore_views->setChecked(false);
 	m_autosave->setChecked(false);
 	m_textgrid_metadata->setChecked(false);
+	m_table_format->setCurrentIndex(0);
 	m_autohints->setChecked(true);
 	m_discard_empty->setChecked(true);
 	m_check_for_updates->setChecked(true);

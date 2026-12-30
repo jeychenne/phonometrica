@@ -20,12 +20,16 @@
  ***********************************************************************************************************************/
 
 #include <cmath>
+#include <cstring>
 #include <phon/file.hpp>
 #include <phon/utils/atomic_file.hpp>
 #include <phon/utils/text.hpp>
+#include <phon/utils/file_system.hpp>
+#include <phon/utils/xlsx.hpp>
 #include <phon/runtime.hpp>
 #include <phon/regex.hpp>
 #include <phon/application/bindings.hpp>
+#include <phon/application/constants.hpp>
 #include <phon/engine/vm/interpreter.hpp> // stringify()
 #include <phon/index_conversion.hpp>
 #include <phon/application/project.hpp>
@@ -350,6 +354,65 @@ void DataTable::to_csv(const String &path, const String &sep, bool units)
 	}
 
 	atomic.commit();
+}
+
+bool DataTable::is_xlsx_file(const String &path)
+{
+	return filesystem::ext(path, true) == ".xlsx";
+}
+
+void DataTable::write_xlsx_cell(intptr_t i, intptr_t j, utils::XlsxRowWriter &row) const
+{
+	row.text(csv_cell(i, j).view());
+}
+
+String DataTable::default_sheet_name() const
+{
+	std::string text;
+	{
+		String name = label();
+		for (const char *extension : { ".csv", ".tsv", ".txt", ".xlsx", PHON_EXT_CONCORDANCE })
+			if (name.ends_with(extension)) { name.remove_last(extension); break; }
+		text.assign(name.data(), size_t(name.size()));
+	}
+
+	// The characters that Excel refuses are replaced, and the name is cut at a whole character.
+	std::string name;
+	intptr_t length = 0;
+	for (size_t i = 0; i < text.size(); )
+	{
+		auto c = static_cast<unsigned char>(text[i]);
+		size_t size = c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4;
+		length += size == 4 ? 2 : 1;
+		if (length > utils::XLSX_MAX_SHEET_NAME) break;
+		if (c < 0x20 || c == 0x7F || std::strchr("[]:*?/\\", c)) name += '_';
+		else name.append(text, i, size);
+		i += size;
+	}
+	auto first = name.find_first_not_of(" '");
+	if (first == std::string::npos) return String("Data");
+	name = name.substr(first, name.find_last_not_of(" '") - first + 1);
+
+	String result(name.data(), intptr_t(name.size()));
+	try {
+		utils::check_xlsx_sheet_name(result);
+	}
+	catch (std::exception &) {
+		return String("Data");
+	}
+	return result;
+}
+
+void DataTable::to_xlsx(const String &path, const String &sheet, bool units) const
+{
+	const auto ncol = column_count();
+	std::vector<String> header;
+	for (intptr_t j = 0; j < ncol; j++)
+		header.push_back(units ? header_with_unit(j) : get_header(j));
+
+	utils::write_xlsx(path, sheet.empty() ? default_sheet_name() : sheet, header, row_count(), [&](intptr_t i, utils::XlsxRowWriter &row) {
+		for (intptr_t j = 0; j < ncol; j++) write_xlsx_cell(i, j, row);
+	});
 }
 
 
@@ -2327,6 +2390,7 @@ void DataTable::initialize(Runtime &rt)
 			else if (value.is<String>()) text = value.to<String>();
 			else throw error("set_cell: the value must be a string, a number, a boolean or null");
 			table.set_cell(i, j, text);
+			table.set_content_modified(true); // saved with the project, as after the other functions
 			return 0;
 		});
 	});
@@ -2899,12 +2963,13 @@ void DataTable::initialize(Runtime &rt)
 		});
 	}
 
-	// Save a dataset (CSV) or a concordance (.phon-conc) to its file, or to a new path: a table that has no file
-	// yet (made by a script or a query) then joins the project's data, as with the view's Save as.
+	// Save a dataset (CSV or XLSX, according to the extension) or a concordance (.phon-conc) to its file, or to a new path: a
+	// table that has no file yet (made by a script or a query) then joins the project's data, as with the view's Save as.
 	auto save_table = [](DataTable &table, const String *path_arg) {
 		table.open();
 		auto *project = Project::get();
 		bool is_new = !table.has_path();
+		const String old_path = table.path();
 		if (path_arg)
 		{
 			String path = *path_arg;
@@ -2920,16 +2985,26 @@ void DataTable::initialize(Runtime &rt)
 		else if (is_new)
 		{
 			throw error("save: the table has no file yet: give a path, e.g. save(table, \"%\")",
-			            table.is<Concordance>() ? "results.phon-conc" : "results.csv");
+			            table.is<Concordance>() ? "results.phon-conc" : "results.xlsx");
 		}
-		table.set_content_modified(true);
+		// An XLSX file made by another program is never replaced: without a modification, there is nothing to save.
+		auto *dataset = table.is<Dataset>() ? static_cast<Dataset *>(&table) : nullptr;
+		if (dataset && !dataset->can_save_in_place())
+		{
+			if (dataset->data_modified())
+				throw error("save: %, e.g. save(table, \"results.xlsx\")", dataset->save_in_place_error().what());
+		}
+		else
+		{
+			table.set_content_modified(true);
+		}
 		try
 		{
 			table.save();
 		}
 		catch (...)
 		{
-			if (is_new) table.set_path(String(), false);
+			table.set_path(old_path, false);
 			throw;
 		}
 
@@ -2943,6 +3018,10 @@ void DataTable::initialize(Runtime &rt)
 			if (table.is<Concordance>()) project->remove_temp_concordance(handle_cast<Concordance>(handle));
 			if (!listed) project->data()->append(handle, true);
 			project->register_file(table.path(), handle);
+		}
+		else if (table.path() != old_path)
+		{
+			project->document_moved(old_path, handle_cast<Document>(Handle<DataTable>(&table)));
 		}
 		Project::updated();
 	};
@@ -3348,9 +3427,9 @@ void DataTable::initialize(Runtime &rt)
 	// file's columns to import, by name; all but the key by default), "ignore_case", "missing" ("empty", "nan", "error",
 	// or another string to write), "separator" (guessed by default), "header" (true). Returns a Table: matched,
 	// unmatched, missing_cells, unused_rows.
-	auto import_columns = [key, column_arg](Concordance &conc, const String &path, const Table *options) -> Table {
+	auto import_columns = [key, column_arg](Isolate &iso, Concordance &conc, const String &path, const Table *options) -> Table {
 		conc.open();
-		String mode_name, key_name, file_key, missing("empty"), separator;
+		String mode_name, key_name, file_key, missing("empty"), separator, sheet;
 		Variant conc_key;
 		bool has_header = true, ignore_case = false, has_key = false;
 		std::vector<String> wanted;
@@ -3371,6 +3450,7 @@ void DataTable::initialize(Runtime &rt)
 				else if (name == "file_key") file_key = text();
 				else if (name == "missing") missing = text();
 				else if (name == "separator") separator = text();
+				else if (name == "sheet") sheet = text();
 				else if (name == "header" || name == "ignore_case")
 				{
 					if (!v.is_bool()) throw error("import_columns: \"%\" must be true or false", name);
@@ -3387,15 +3467,23 @@ void DataTable::initialize(Runtime &rt)
 					}
 				}
 				else throw error("import_columns options: unknown key \"%\". Supported keys: \"mode\", \"key\", \"file_key\", "
-				                 "\"columns\", \"ignore_case\", \"missing\", \"separator\", \"header\".", name);
+				                 "\"columns\", \"ignore_case\", \"missing\", \"separator\", \"header\", \"sheet\".", name);
 			}
 		}
-		if (separator.empty())
+		if (!filesystem::exists(path)) throw error("import_columns: cannot read \"%\"", path);
+		CsvTable csv;
+		if (is_xlsx_file(path))
 		{
-			if (!filesystem::exists(path)) throw error("import_columns: cannot read \"%\"", path);
-			separator = guess_csv_file_separator(path);
+			String notes;
+			csv = read_xlsx_table(path, sheet, has_header, &notes);
+			if (!notes.empty()) iso.write_error_output(utils::format("Warning: import_columns:\n%\n", notes));
 		}
-		auto csv = read_csv_table(path, std::string_view(separator.data(), size_t(separator.size())), has_header);
+		else
+		{
+			if (!sheet.empty()) throw error("import_columns: only an XLSX file has sheets");
+			if (separator.empty()) separator = guess_csv_file_separator(path);
+			csv = read_csv_table(path, std::string_view(separator.data(), size_t(separator.size())), has_header);
+		}
 
 		ColumnImportOptions opts;
 		if (mode_name.empty()) mode_name = has_key ? String("id") : String("line");
@@ -3443,11 +3531,11 @@ void DataTable::initialize(Runtime &rt)
 		return out;
 	};
 	rt.add_function("import_columns", [import_columns](Isolate &iso, Concordance &conc, const String &path) -> Table {
-		return guarded(iso, [&] { return import_columns(conc, path, nullptr); });
+		return guarded(iso, [&] { return import_columns(iso, conc, path, nullptr); });
 	});
 	rt.add_function("import_columns", [import_columns](Isolate &iso, Concordance &conc, const String &path,
 	                                                   const Table &options) -> Table {
-		return guarded(iso, [&] { return import_columns(conc, path, &options); });
+		return guarded(iso, [&] { return import_columns(iso, conc, path, &options); });
 	});
 	// ── CSV export ──────────────────────────────────────────────
 
@@ -3484,6 +3572,44 @@ void DataTable::initialize(Runtime &rt)
 			table.to_csv(path, sep, units);
 			return 0;
 		});
+	});
+
+	// ── XLSX export ─────────────────────────────────────────────
+
+	// Options: "sheet" (the name of the sheet, by default the label of the table) and "units", as for to_csv().
+	auto export_xlsx = [](Isolate &iso, DataTable &table, const String &path, const String &sheet, bool units) {
+		guarded(iso, [&] {
+			table.open();
+			if (table.is<Dataset>() && path == table.path() && !static_cast<Dataset &>(table).can_save_in_place())
+				throw error("to_xlsx: %", static_cast<Dataset &>(table).save_in_place_error().what());
+			table.to_xlsx(path, sheet, units);
+			return 0;
+		});
+	};
+	rt.add_function("to_xlsx", [export_xlsx](Isolate &iso, DataTable &table, const String &path) {
+		export_xlsx(iso, table, path, String(), true);
+	});
+	rt.add_function("to_xlsx", [export_xlsx](Isolate &iso, DataTable &table, const String &path, const Table &options) {
+		String sheet;
+		bool units = true;
+		List keys = options.keys();
+		for (intptr_t n = 1; n <= keys.size(); n++)
+		{
+			auto k = keys.get(n);
+			String key = k.is<String>() ? k.to<String>() : String("?");
+			auto v = options.get(k);
+			if (key == "sheet") {
+				if (!v.is<String>() || v.to<String>().empty()) iso.raise(String("[Type error] to_xlsx: \"sheet\" must be a non-empty string"), 0);
+				sheet = v.to<String>();
+			}
+			else if (key == "units") {
+				if (!v.is_bool()) iso.raise(String("[Type error] to_xlsx: \"units\" must be true or false"), 0);
+				units = v.to<bool>();
+			}
+			else iso.raise(String::format("[Value error] to_xlsx options: unknown key \"%s\". Supported keys: "
+			                              "\"sheet\", \"units\".", key.data()), 0);
+		}
+		export_xlsx(iso, table, path, sheet, units);
 	});
 
 	// ── Estimated marginal means ────────────────────────────────

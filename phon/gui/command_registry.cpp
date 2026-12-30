@@ -115,10 +115,10 @@ const std::vector<CommandRegistry::Command> &CommandRegistry::commands()
 		add("app.preferences", tr("Preferences..."));
 		add("project.locate_missing_files", tr("Locate missing files..."));
 		add("annotation.import_elan", tr("Import ELAN files (.eaf)..."));
-		add("project.import_metadata", tr("Import metadata from CSV file..."));
+		add("project.import_metadata", tr("Import metadata from file..."));
 		add("annotation.export_text", tr("Export annotation(s) to plain text..."));
 		add("annotation.export_elan", tr("Export annotation to ELAN..."));
-		add("project.export_metadata", tr("Export project metadata to CSV file..."));
+		add("project.export_metadata", tr("Export project metadata to file..."));
 		add("view.close", tr("Close current view"), Qt::CTRL | Qt::Key_W);
 		add("view.close_all", tr("Close all views"), Qt::CTRL | Qt::SHIFT | Qt::Key_W);
 		add("project.close", tr("Close project"));
@@ -306,7 +306,7 @@ const std::vector<CommandRegistry::Command> &CommandRegistry::commands()
 
 		// Concordance and dataset views
 		scope = Scope::DataTable;
-		add("data_table.export_csv", tr("Export to CSV"));
+		add("data_table.export_csv", tr("Export data table"));  // XLSX or CSV: the identifier is that of the versions before 1.2
 		add("data_table.filter", tr("Filter"));
 		group = tr("Filter");
 		add("data_table.clear_filter", tr("Clear"));

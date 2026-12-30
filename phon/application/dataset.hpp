@@ -55,6 +55,7 @@ public:
 
 	String get_cell(intptr_t i, intptr_t j) const override;
 	String csv_cell(intptr_t i, intptr_t j) const override;
+	void write_xlsx_cell(intptr_t i, intptr_t j, utils::XlsxRowWriter &row) const override;
 
 	double get_number(intptr_t i, intptr_t j) const override;
 
@@ -244,6 +245,28 @@ public:
 	String separator() const { return m_separator; }
 	void set_separator(String sep);
 
+	// Sheet of an XLSX file that the dataset represents, stored in the project. It is empty if the file has a single sheet,
+	// or before the file is read: the first sheet that is not hidden is then used.
+	const String &sheet() const { return m_sheet; }
+	void set_sheet(String name);
+
+	// Name of the sheet that was read or written last, or an empty string.
+	const String &loaded_sheet() const { return m_sheet_title; }
+
+	// What the user must know about the XLSX file that was read (formulas without a value, hidden rows...), one sentence per
+	// line, or an empty string.
+	const String &reading_notes() const { return m_reading_notes; }
+
+	// True if the file has several sheets and none was chosen: the default one was read.
+	bool default_sheet_read() const { return m_default_sheet; }
+
+	// False if saving the dataset in its file would destroy something: an XLSX file made by another program may have other
+	// sheets, formulas and formatting, which are not read. The dataset must then be saved to a new file.
+	bool can_save_in_place() const;
+
+	// The error that explains it.
+	std::runtime_error save_in_place_error() const;
+
 	// The file was overwritten by another table: read it again, and guess its separator again. Changes not saved yet are
 	// lost.
 	void file_replaced();
@@ -258,6 +281,11 @@ public:
 private:
 
 	void read_from_csv(std::string_view sep = "\t");
+
+	void read_from_xlsx();
+
+	// Create the columns, empty, from the headers of a file: names, units ("F1 [Hz]") and types ("F1.num").
+	void create_columns(const Array<String> &headers);
 
 	void load() override;
 
@@ -296,6 +324,16 @@ private:
 	// Whether the separator was chosen (in the project file or with set_separator()). If not, load() guesses it from
 	// the first line of a .csv file: the project file only records separators other than a tab.
 	bool m_separator_known = false;
+
+	// See sheet(). `m_sheet_title` is the name of the sheet that was read, kept when the dataset is saved in the same file.
+	String m_sheet;
+	String m_sheet_title;
+
+	String m_reading_notes;
+	bool m_default_sheet = false;
+
+	// The XLSX file that was read, as opposed to a new file chosen to save the dataset.
+	String m_xlsx_source;
 
 	intptr_t nrow = 0;
 

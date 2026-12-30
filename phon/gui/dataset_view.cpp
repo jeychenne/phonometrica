@@ -49,6 +49,7 @@
 #include <phon/gui/main_window.hpp>
 #include <phon/application/project.hpp>
 #include <phon/analysis/column_metrics.hpp>
+#include <phon/utils/file_system.hpp>
 #include <phon/application/column_formula.hpp>
 #include <phon/gui/vowel_normalization_dialog.hpp>
 #include <phon/gui/semitone_dialog.hpp>
@@ -85,8 +86,8 @@ void DatasetView::setupUi()
 	auto *save_action = m_toolbar->addAction(Theme::icon(":/icons/save.svg"), tr("Save dataset"));
 	CommandRegistry::setToolTip(save_action, tr("Save dataset"), "view.save");
 
-	auto *csv_action = addCommand(m_toolbar, "data_table.export_csv", Theme::icon(":/icons/file-spreadsheet.svg"));
-	csv_action->setToolTip(tr("Export dataset to CSV..."));
+	auto *export_action = addCommand(m_toolbar, "data_table.export_csv", Theme::icon(":/icons/file-spreadsheet.svg"));
+	export_action->setToolTip(tr("Export dataset to an Excel workbook or a CSV file..."));
 
 	ToolbarKit::addGap(m_toolbar);
 
@@ -190,6 +191,16 @@ void DatasetView::setupUi()
 	// ── Strip under the toolbar (and the filter bar): the row count, as in the concordance view ──
 	layout->addLayout(makeCountStrip(m_count_label));
 
+	// What the user must know about the XLSX file that was read, such as formulas without a value.
+	m_notes_label = new QLabel;
+	m_notes_label->setObjectName(QStringLiteral("reading_notes"));
+	m_notes_label->setWordWrap(true);
+	m_notes_label->setTextFormat(Qt::PlainText);
+	m_notes_label->setTextInteractionFlags(Qt::TextSelectableByMouse);
+	m_notes_label->setContentsMargins(4, 0, 4, 8);
+	layout->addWidget(m_notes_label);
+	updateNotes();
+
 	// ── Table ──────────────────────────────────────────
 	m_table = new QTableView;
 	m_table->setHorizontalHeader(new UnitHeaderView(m_table));  // names with their units
@@ -218,7 +229,7 @@ void DatasetView::setupUi()
 
 	// ── Connections ────────────────────────────────────
 	connect(save_action, &QAction::triggered, this, &DatasetView::save);
-	connect(csv_action, &QAction::triggered, this, &DatasetView::onExportCsv);
+	connect(export_action, &QAction::triggered, this, &DatasetView::onExport);
 	connect(del_row_action, &QAction::triggered, this, &DatasetView::onDeleteRows);
 	connect(del_col_action, &QAction::triggered, this, &DatasetView::onDeleteColumns);
 	connect(m_filter_action, &QAction::toggled, this, &DatasetView::onToggleFilter);
@@ -379,42 +390,99 @@ bool DatasetView::isModified() const
 
 bool DatasetView::save()
 {
-	bool is_new = m_ds->path().empty();
+	const String old_path = m_ds->path();
+	const bool is_new = old_path.empty();
+	bool new_file = is_new;
 
-	if (is_new)
+	if (!m_ds->can_save_in_place())
 	{
-		auto current_label = normalizedSaveLabel(m_ds->label());
-		auto suggested = current_label + QStringLiteral(".csv");
-
-		auto path = getSaveFileName(this, tr("Save dataset..."),
-			tr("CSV files (*.csv)"), suggested);
-		if (path.isEmpty()) return false;
-
-		m_ds->set_path(String(path.toUtf8().constData()), true);
+		// Without a modification of the table, only the information stored in the project (properties, filter) is saved.
+		if (m_ds->data_modified())
+		{
+			auto name = QFileInfo(QString::fromUtf8(old_path.data(), (int) old_path.size())).fileName();
+			QMessageBox box(QMessageBox::Information, tr("Save dataset"),
+				tr("\"%1\" was made by another program. Saving the dataset in this file would remove its other sheets, its "
+				   "formulas and its formatting.\n\nSave the dataset to a new file? \"%1\" will not be modified.").arg(name),
+				QMessageBox::NoButton, this);
+			auto *accept = box.addButton(tr("Save as..."), QMessageBox::AcceptRole);
+			box.addButton(QMessageBox::Cancel);
+			box.setDefaultButton(accept);
+			box.exec();
+			if (box.clickedButton() != accept) return false;
+			new_file = true;
+		}
+	}
+	else
+	{
+		m_ds->set_content_modified(true);
 	}
 
-	m_ds->set_content_modified(true);
+	if (new_file)
+	{
+		QString suggested, directory;
+		if (is_new)
+		{
+			suggested = normalizedSaveLabel(m_ds->label());
+		}
+		else
+		{
+			QFileInfo info(QString::fromUtf8(old_path.data(), (int) old_path.size()));
+			suggested = info.completeBaseName() + QStringLiteral("_copy");
+			directory = info.absolutePath();
+		}
+		auto path = getSaveTableName(this, tr("Save dataset..."), suggested, false, directory);
+		if (path.isEmpty()) return false;
+
+		auto new_path = filesystem::nativize(String(path.toUtf8().constData()));
+		auto existing = Project::get()->get(new_path);
+		if (existing && existing.get() != m_ds.get())
+		{
+			QMessageBox::warning(this, tr("Save dataset"),
+				tr("\"%1\" is already a file of the project. Choose another name.").arg(QFileInfo(path).fileName()));
+			return false;
+		}
+		m_ds->set_path(new_path, true);
+	}
+
 	try
 	{
 		m_ds->save();
 	}
 	catch (std::exception &e)
 	{
-		if (is_new)
-			m_ds->set_path(String(), false);
+		if (new_file)
+			m_ds->set_path(old_path, false);
 		return reportSaveError(e);
 	}
 
-	if (is_new)
+	if (new_file)
 	{
 		auto *project = Project::get();
-		project->data()->append(m_ds, true);
-		project->register_file(m_ds->path(), m_ds);
+		if (is_new)
+		{
+			project->data()->append(m_ds, true);
+			project->register_file(m_ds->path(), m_ds);
+		}
+		else
+		{
+			project->document_moved(old_path, handle_cast<Document>(m_ds));
+		}
 		Project::updated();
 	}
 
+	updateNotes();
 	emit titleChanged(label());
 	return true;
+}
+
+void DatasetView::updateNotes()
+{
+	auto &notes = m_ds->reading_notes();
+	auto text = QString::fromUtf8(notes.data(), (int) notes.size());
+	if (m_ds->default_sheet_read())
+		text += QLatin1Char('\n') + tr("To read another sheet, right-click the dataset in the file manager and choose Sheet.");
+	m_notes_label->setText(text);
+	m_notes_label->setVisible(!notes.empty());
 }
 
 void DatasetView::discardChanges()
@@ -511,24 +579,34 @@ void DatasetView::deleteColumns(const QList<int> &cols)
 	record(std::move(cmd));
 }
 
-void DatasetView::onExportCsv()
+void DatasetView::onExport()
 {
-	auto path = getSaveFileName(this, tr("Export to CSV..."),
-		tr("CSV files (*.csv *.txt)"),
-		defaultSaveName(m_ds->label(), QStringLiteral(".csv")));
+	auto base = normalizedSaveLabel(m_ds->label());
+	if (m_ds->has_path())
+	{
+		// Another name than that of the file, which may be a workbook with several sheets.
+		base = QFileInfo(QString::fromUtf8(m_ds->path().data(), (int) m_ds->path().size())).completeBaseName();
+		if (DataTable::is_xlsx_file(m_ds->path())) base += QStringLiteral("_copy");
+	}
+	auto path = getSaveTableName(this, tr("Export dataset..."), base, true);
 	if (path.isEmpty()) return;
 
-	String csv_path(path.toUtf8().constData());
+	String table_path(path.toUtf8().constData());
 	try
 	{
-		m_ds->to_csv(csv_path, ",");
+		if (table_path == m_ds->path() && !m_ds->can_save_in_place())
+			throw m_ds->save_in_place_error();
+		if (DataTable::is_xlsx_file(table_path))
+			m_ds->to_xlsx(table_path);
+		else
+			m_ds->to_csv(table_path, path.endsWith(QLatin1String(".tsv"), Qt::CaseInsensitive) ? "\t" : ",");
 	}
 	catch (std::exception &e)
 	{
 		QMessageBox::critical(this, tr("Export error"), QString::fromUtf8(e.what()));
 		return;
 	}
-	MainWindow::addExportedFile(this, tr("Dataset exported successfully."), csv_path); // last: this view may be replaced
+	MainWindow::addExportedFile(this, tr("Dataset exported successfully."), table_path); // last: this view may be replaced
 }
 
 // ── Set operations ─────────────────────────────────────────

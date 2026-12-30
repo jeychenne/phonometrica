@@ -3,7 +3,7 @@
 Datasets and concordances
 =========================
 
-A ``Dataset`` is a data table, for example from a CSV file, and a ``Concordance`` is the result of a :doc:`query <query>`. They have most of their functions in common: on this page, ``DataTable`` represents both types. A data table must not be confused with a :doc:`Table <table>`, which associates keys with values and contains, for instance, the options of a function. The functions that apply only to concordances are described in :ref:`scripting-concordance`.
+A ``Dataset`` is a data table, for example from an Excel workbook or a CSV file, and a ``Concordance`` is the result of a :doc:`query <query>`. They have most of their functions in common: on this page, ``DataTable`` represents both types. A data table must not be confused with a :doc:`Table <table>`, which associates keys with values and contains, for instance, the options of a function. The functions that apply only to concordances are described in :ref:`scripting-concordance`.
 
 A column is designated by its number or by its name, and a row by its number. They are numbered from 1, and negative numbers count from the end.
 
@@ -53,7 +53,9 @@ Creates a dataset from the names of its columns and from their content. Each col
 
 .. function:: save(table as DataTable [, path as String])
 
-Saves a dataset in the CSV format, or a concordance in the format of Phonometrica (``.phon-conc``). A data table that has no file yet requires a ``path``.
+Saves a dataset, or a concordance in the format of Phonometrica (``.phon-conc``). A dataset is saved in the XLSX format if the extension of the file is ``.xlsx``, and in the CSV format otherwise. A data table that has no file yet requires a ``path``.
+
+An XLSX file made by another program is never replaced, because its other sheets, its formulas and its formatting would be lost. If the dataset was modified, a ``path`` is required, and the dataset then corresponds to the new file.
 
 ------------
 
@@ -65,6 +67,16 @@ Cells that contain the separator, a double quote or a line break are written in 
 .. code:: phon
 
    to_csv(data, "/home/ana/vowels.tsv", separator = "\t", units = false)
+
+------------
+
+.. function:: to_xlsx(table as DataTable, path as String [, options as Table])
+
+Exports a data table to an Excel workbook (``.xlsx``), which other spreadsheet programs can also open. Numbers and Booleans are written as such, with all the decimals. The option ``sheet`` is the name of the sheet (by default, the name of the data table), and ``units = false`` omits the units in the header. Missing values are empty cells.
+
+.. code:: phon
+
+   to_xlsx(data, "/home/ana/vowels.xlsx", sheet = "Vowels")
 
 Fields
 ~~~~~~

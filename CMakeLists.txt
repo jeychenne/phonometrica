@@ -1011,6 +1011,12 @@ if(WITH_APPLICATION)
     target_link_libraries(test_xlsx PRIVATE phon-app phon_engine)
     add_test(NAME xlsx COMMAND test_xlsx ${CMAKE_CURRENT_SOURCE_DIR}/test/data)
 
+    # Test of the XLSX and CSV files of datasets, alone and in a project (see tools/test_dataset_files.cpp).
+    add_executable(test_dataset_files tools/test_dataset_files.cpp)
+    target_link_libraries(test_dataset_files PRIVATE phon-app phon_engine)
+    add_test(NAME dataset_files COMMAND test_dataset_files ${CMAKE_CURRENT_SOURCE_DIR}/test/data)
+    set_tests_properties(dataset_files PROPERTIES ENVIRONMENT "HOME=${CMAKE_BINARY_DIR}/script_mode_home;XDG_CONFIG_HOME=${CMAKE_BINARY_DIR}/script_mode_home/.config")
+
     # Headless test of Praat TextGrid reading (long and short text formats, encodings, errors) and writing (exact
     # round trip of times, Praat's long format), with files saved by Praat in test/data/textgrid
     # (see tools/test_textgrid.cpp).
@@ -1491,6 +1497,7 @@ if(WITH_APPLICATION)
     if(WITH_GUI)
         add_executable(test_concordance_view tools/test_concordance_view.cpp)
         target_link_libraries(test_concordance_view PRIVATE phon-gui phon-app phon_engine Qt6::Widgets)
+        target_compile_definitions(test_concordance_view PRIVATE TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/test/data")
         add_test(NAME concordance_view COMMAND test_concordance_view)
         set_tests_properties(concordance_view PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
     endif()
@@ -1499,6 +1506,7 @@ if(WITH_APPLICATION)
     if(WITH_GUI)
         add_executable(test_dataset_view tools/test_dataset_view.cpp)
         target_link_libraries(test_dataset_view PRIVATE phon-gui phon-app phon_engine Qt6::Widgets)
+        target_compile_definitions(test_dataset_view PRIVATE TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/test/data")
         add_test(NAME dataset_view COMMAND test_dataset_view)
         set_tests_properties(dataset_view PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
     endif()

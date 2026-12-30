@@ -19,6 +19,7 @@
  *                                                                                                                     *
  ***********************************************************************************************************************/
 
+#include <algorithm>
 #include <cmath>
 #include <set>
 #include <phon/application/dataset.hpp>
@@ -26,6 +27,7 @@
 #include <phon/application/project.hpp>
 #include <phon/utils/file_system.hpp>
 #include <phon/utils/text.hpp>
+#include <phon/utils/xlsx.hpp>
 
 namespace phonometrica {
 
@@ -76,6 +78,8 @@ void Dataset::load()
 	m_columns.clear();
 	m_labels.clear();
 	m_units.clear();
+	m_reading_notes = String();
+	m_default_sheet = false;
 	nrow = 0;
 	ncol = 0;
 
@@ -91,6 +95,10 @@ void Dataset::load()
 		}
 		read_from_csv(m_separator.view());
 	}
+	else if (ext == ".xlsx")
+	{
+		read_from_xlsx();
+	}
 	else
 	{
 		throw error("Cannot load spreadsheet with '%' extension", ext);
@@ -99,7 +107,53 @@ void Dataset::load()
 
 void Dataset::write()
 {
-	to_csv(m_path, m_separator);
+	if (is_xlsx_file(m_path))
+	{
+		// Checked again here, whatever the caller: the file may have been modified in another program since it was read.
+		if (!can_save_in_place()) throw save_in_place_error();
+		String title = m_sheet_title.empty() ? default_sheet_name() : m_sheet_title;
+		to_xlsx(m_path, title);
+		m_sheet_title = title;
+		m_xlsx_source = m_path;
+	}
+	else
+	{
+		to_csv(m_path, m_separator);
+		m_sheet_title = String();
+	}
+	// The file now contains this table alone.
+	m_sheet = String();
+	m_reading_notes = String();
+	m_default_sheet = false;
+}
+
+bool Dataset::can_save_in_place() const
+{
+	if (!is_xlsx_file(m_path) || m_path != m_xlsx_source || !filesystem::exists(m_path)) return true;
+	try
+	{
+		utils::XlsxReader reader(m_path);
+		return reader.application() == utils::XLSX_APPLICATION && reader.sheets().size() == 1;
+	}
+	catch (std::exception &)
+	{
+		return false;
+	}
+}
+
+std::runtime_error Dataset::save_in_place_error() const
+{
+	return error("the file \"%\" was made by another program, and saving the dataset would remove its other sheets, its "
+	             "formulas and its formatting. Save the dataset to a new file", m_path);
+}
+
+void Dataset::set_sheet(String name)
+{
+	// The origins are those of the columns of the other sheet.
+	if (name != m_sheet) m_origins.clear();
+	m_sheet = std::move(name);
+	// Force a reload the next time the dataset is accessed.
+	m_loaded = false;
 }
 
 void Dataset::set_separator(String sep)
@@ -114,6 +168,7 @@ void Dataset::file_replaced()
 {
 	m_separator = "\t";
 	m_separator_known = false;
+	m_sheet = String();
 	m_origins.clear();
 	if (m_loaded)
 		reload();
@@ -121,7 +176,7 @@ void Dataset::file_replaced()
 
 bool Dataset::needs_metadata_node() const
 {
-	return m_separator != "\t" || !m_origins.empty() || DataTable::needs_metadata_node();
+	return m_separator != "\t" || !m_sheet.empty() || !m_origins.empty() || DataTable::needs_metadata_node();
 }
 
 void Dataset::metadata_to_xml(xml_node meta_node)
@@ -136,6 +191,9 @@ void Dataset::metadata_to_xml(xml_node meta_node)
 		                   (m_separator == ";")  ? "semicolon" : "tab";
 		sep_node.text().set(name);
 	}
+
+	if (!m_sheet.empty())
+		add_data_node(meta_node, "Sheet", m_sheet);
 
 	// Origins of transformed columns (the units themselves are in the CSV header).
 	if (!m_origins.empty())
@@ -175,6 +233,10 @@ void Dataset::metadata_from_xml(xml_node meta_node)
 				if (!column.empty() && !origin.empty()) m_origins[column] = origin;
 			}
 		}
+		else if (node.name() == std::string_view("Sheet"))
+		{
+			m_sheet = String(node.text().get());
+		}
 		else if (node.name() == sep_tag)
 		{
 			std::string_view val = node.text().get();
@@ -192,73 +254,14 @@ void Dataset::read_from_csv(std::string_view sep)
     auto raw_data = utils::parse_csv(m_path, sep);
     if (raw_data.empty()) return;
 
-    // Parse header.
-    Array<String> headers = raw_data.take_first();
-    std::vector<String> units;
-    for (auto &header : headers)
-    {
-        // A unit may follow the name ("F1 [Hz]", "F1::Hz"), before or after a type suffix ("F1 [Hz].num").
-        auto [label, unit] = split_unit(header);
-        if (label.ends_with(".num"))
-        {
-            label.remove_last(".num");
-            m_columns.append(std::make_unique<TColumn<double>>());
-        }
-        else if (label.ends_with(".bool"))
-        {
-            label.remove_last(".bool");
-            m_columns.append(std::make_unique<TColumn<bool>>());
-        }
-        else
-        {
-            if (label.ends_with(".text")) label.remove_last(".text");
-            m_columns.append(std::make_unique<TColumn<String>>());
-        }
-        if (unit.empty())
-            std::tie(label, unit) = split_unit(label);
-        m_labels.append(std::move(label));
-        units.push_back(std::move(unit));
-    }
-
-    // A unit that makes a name clash with an earlier column's is part of the name: in an exported concordance,
-    // "F1 [Hz]" is F1 in Hz and a later "F1 [ERB]" is the column of that name.
-    for (intptr_t j = 0; j < m_labels.size(); j++)
-    {
-        if (units[j].empty()) continue;
-        for (intptr_t k = 0; k < j; k++)
-        {
-            if (m_labels[k] == m_labels[j])
-            {
-                String name = headers[j];
-                for (const char *suffix : {".num", ".bool", ".text"})
-                    if (name.ends_with(suffix)) { name.remove_last(suffix); break; }
-                m_labels[j] = name;
-                units[j] = String();
-                break;
-            }
-        }
-    }
-    for (intptr_t j = 0; j < m_labels.size(); j++)
-        if (!units[j].empty()) m_units[m_labels[j]] = units[j];
-
-    // Two columns with the same name would be ambiguous (in scripts, filters, merges and models). Note that "x.num"
-    // and "x.text" both name a column "x".
-    for (intptr_t j = 0; j < m_labels.size(); j++)
-    {
-        for (intptr_t k = 0; k < j; k++)
-        {
-            if (m_labels[k] == m_labels[j]) {
-                // The caller (Document::open) already names the file.
-                throw error("there is more than one column named \"%\"", m_labels[j]);
-            }
-        }
-    }
+    create_columns(raw_data.take_first());
 
     // Parse data. A file that only has a header is a table with columns and no rows.
     ncol = m_labels.size();
     nrow = raw_data.size();
     if (raw_data.empty()) return;
     for (auto &col : m_columns) col->resize(nrow);
+
 
     for (intptr_t i = 0; i < nrow; i++)
     {
@@ -344,6 +347,255 @@ void Dataset::read_from_csv(std::string_view sep)
     }
 }
 
+void Dataset::create_columns(const Array<String> &headers)
+{
+    std::vector<String> units;
+    for (auto &header : headers)
+    {
+        // A unit may follow the name ("F1 [Hz]", "F1::Hz"), before or after a type suffix ("F1 [Hz].num").
+        auto [label, unit] = split_unit(header);
+        if (label.ends_with(".num"))
+        {
+            label.remove_last(".num");
+            m_columns.append(std::make_unique<TColumn<double>>());
+        }
+        else if (label.ends_with(".bool"))
+        {
+            label.remove_last(".bool");
+            m_columns.append(std::make_unique<TColumn<bool>>());
+        }
+        else
+        {
+            if (label.ends_with(".text")) label.remove_last(".text");
+            m_columns.append(std::make_unique<TColumn<String>>());
+        }
+        if (unit.empty())
+            std::tie(label, unit) = split_unit(label);
+        m_labels.append(std::move(label));
+        units.push_back(std::move(unit));
+    }
+
+    // A unit that makes a name clash with an earlier column's is part of the name: in an exported concordance,
+    // "F1 [Hz]" is F1 in Hz and a later "F1 [ERB]" is the column of that name.
+    for (intptr_t j = 0; j < m_labels.size(); j++)
+    {
+        if (units[j].empty()) continue;
+        for (intptr_t k = 0; k < j; k++)
+        {
+            if (m_labels[k] == m_labels[j])
+            {
+                String name = headers[j];
+                for (const char *suffix : {".num", ".bool", ".text"})
+                    if (name.ends_with(suffix)) { name.remove_last(suffix); break; }
+                m_labels[j] = name;
+                units[j] = String();
+                break;
+            }
+        }
+    }
+    for (intptr_t j = 0; j < m_labels.size(); j++)
+        if (!units[j].empty()) m_units[m_labels[j]] = units[j];
+
+    // Two columns with the same name would be ambiguous (in scripts, filters, merges and models). Note that "x.num"
+    // and "x.text" both name a column "x".
+    for (intptr_t j = 0; j < m_labels.size(); j++)
+    {
+        for (intptr_t k = 0; k < j; k++)
+        {
+            if (m_labels[k] == m_labels[j]) {
+                // The caller (Document::open) already names the file.
+                throw error("there is more than one column named \"%\"", m_labels[j]);
+            }
+        }
+    }
+}
+
+namespace {
+
+// The cells of a column of a sheet, kept with their types until the type of the whole column is known.
+struct SheetColumn
+{
+	enum Kind : unsigned char { Missing, Number, Boolean, Text };
+
+	std::vector<unsigned char> kinds;
+	std::vector<double> values;    // the number, or the index of the text
+	std::vector<String> texts;
+	String header;
+	bool used = false;             // the column has a header or a value
+
+	void set(intptr_t row, Kind kind, double value)
+	{
+		// The rows without a cell in this column are missing values.
+		kinds.resize(size_t(row) + 1, Missing);
+		values.resize(size_t(row) + 1, 0);
+		kinds.back() = kind;
+		values.back() = value;
+	}
+
+	Kind kind(intptr_t row) const { return size_t(row) < kinds.size() ? Kind(kinds[size_t(row)]) : Missing; }
+
+	const String &text(intptr_t row) const { return texts[size_t(values[size_t(row)])]; }
+};
+
+} // namespace
+
+// "inf" and "-inf": the format of XLSX files has no infinite numbers, and write_xlsx() writes them as text.
+static bool is_infinite_text(const String &text)
+{
+	return text == "inf" || text == "-inf";
+}
+
+void Dataset::read_from_xlsx()
+{
+	assert(!m_path.empty());
+	utils::XlsxReader reader(m_path);
+	const auto &sheets = reader.sheets();
+	const bool chosen = !m_sheet.empty();
+	const intptr_t index = reader.sheet_index(m_sheet);
+
+	std::vector<SheetColumn> columns;
+	intptr_t header_row = 0, last_row = 0;
+	auto notes = reader.read(index, [&](utils::XlsxRow &row)
+	{
+		if (row.cells.empty()) return;
+		const auto width = size_t(row.cells.back().column) + 1;
+		if (columns.size() < width) columns.resize(width);
+		const bool header = (header_row == 0);
+		if (header) header_row = row.number;
+		last_row = row.number;
+
+		for (auto &cell : row.cells)
+		{
+			using Type = utils::XlsxCell::Type;
+			auto &col = columns[size_t(cell.column)];
+			col.used = true;
+			if (header)
+			{
+				if (cell.type == Type::Number) col.header = exact_number(cell.number);
+				else if (cell.type == Type::Boolean) col.header = cell.number != 0 ? "true" : "false";
+				else if (cell.type == Type::Text || cell.type == Type::Date) col.header = std::move(cell.text);
+				continue;
+			}
+			// A row that is empty in the middle of the table has missing values, so that no row is lost silently.
+			const intptr_t i = row.number - header_row - 1;
+			switch (cell.type)
+			{
+			case Type::Number:
+				col.set(i, SheetColumn::Number, cell.number);
+				break;
+			case Type::Boolean:
+				col.set(i, SheetColumn::Boolean, cell.number);
+				break;
+			case Type::Text:
+			case Type::Date:
+				col.set(i, SheetColumn::Text, double(col.texts.size()));
+				col.texts.push_back(std::move(cell.text));
+				break;
+			case Type::Error:
+			case Type::Missing:
+				break;
+			}
+		}
+	});
+
+	m_xlsx_source = m_path;
+	m_sheet_title = sheets[size_t(index)].name;
+	// Recorded in the project if the file has several sheets, so that the dataset remains the same if they are reordered.
+	if (sheets.size() > 1) m_sheet = m_sheet_title;
+	else m_sheet = String();
+
+	// The empty columns at the edges of the sheet are not part of the table.
+	auto is_used = [](const SheetColumn &col) { return col.used; };
+	columns.erase(std::find_if(columns.rbegin(), columns.rend(), is_used).base(), columns.end());
+	columns.erase(columns.begin(), std::find_if(columns.begin(), columns.end(), is_used));
+
+	Array<String> headers;
+	for (size_t j = 0; j < columns.size(); j++)
+		headers.append(columns[j].header.empty() ? String(utils::format("Column %", intptr_t(j) + 1)) : columns[j].header);
+	create_columns(headers);
+	ncol = m_labels.size();
+	nrow = last_row - header_row;
+
+	for (intptr_t j = 0; j < ncol; j++)
+	{
+		auto &col = columns[size_t(j)];
+		auto type = m_columns[j]->type();
+
+		if (type == ColumnType::Text)
+		{
+			// No type in the header. Contrary to a CSV file, a text is known to be one: "007" is not the number 7. Only the
+			// texts that represent a missing or an infinite value are compatible with a numeric column.
+			intptr_t numbers = 0, booleans = 0, infinite = 0, texts = 0;
+			for (intptr_t i = 0; i < nrow; i++)
+			{
+				auto kind = col.kind(i);
+				if (kind == SheetColumn::Number) numbers++;
+				else if (kind == SheetColumn::Boolean) booleans++;
+				else if (kind == SheetColumn::Text)
+				{
+					if (is_infinite_text(col.text(i))) infinite++;
+					else if (!is_missing_value_token(col.text(i).view())) texts++;
+				}
+			}
+			if (nrow > 0 && booleans == nrow) type = ColumnType::Boolean;
+			else if (texts == 0 && booleans == 0 && (infinite == 0 || numbers > 0)) type = ColumnType::Numeric;
+		}
+
+		switch (type)
+		{
+		case ColumnType::Numeric:
+		{
+			auto result = std::make_unique<TColumn<double>>(nrow);
+			for (intptr_t i = 0; i < nrow; i++)
+			{
+				double value = std::nan("");
+				auto kind = col.kind(i);
+				if (kind == SheetColumn::Number || kind == SheetColumn::Boolean) value = col.values[size_t(i)];
+				else if (kind == SheetColumn::Text)
+				{
+					auto &text = col.text(i);
+					if (is_infinite_text(text)) value = text == "inf" ? INFINITY : -INFINITY;
+					else value = parse_numeric_cell(text.view());
+				}
+				result->set(i, value);
+			}
+			m_columns[j] = std::move(result);
+			break;
+		}
+		case ColumnType::Boolean:
+		{
+			auto result = std::make_unique<TColumn<bool>>(nrow);
+			for (intptr_t i = 0; i < nrow; i++)
+			{
+				auto kind = col.kind(i);
+				bool value = false;
+				if (kind == SheetColumn::Number || kind == SheetColumn::Boolean) value = col.values[size_t(i)] != 0;
+				else if (kind == SheetColumn::Text) value = col.text(i).to_bool();
+				result->set(i, value);
+			}
+			m_columns[j] = std::move(result);
+			break;
+		}
+		default:
+		{
+			auto result = std::make_unique<TColumn<String>>(nrow);
+			for (intptr_t i = 0; i < nrow; i++)
+			{
+				auto kind = col.kind(i);
+				if (kind == SheetColumn::Text) result->set(i, col.text(i));
+				else if (kind == SheetColumn::Number) result->set(i, exact_number(col.values[size_t(i)]));
+				else if (kind == SheetColumn::Boolean) result->set(i, String(col.values[size_t(i)] != 0 ? "true" : "false"));
+			}
+			m_columns[j] = std::move(result);
+		}
+		}
+		col = SheetColumn(); // free the memory column by column
+	}
+
+	m_default_sheet = !chosen && !m_sheet.empty();
+	m_reading_notes = utils::describe_xlsx_notes(reader, index, chosen, notes);
+}
+
 String Dataset::get_unit(intptr_t j) const
 {
 	if (j < 0 || j >= m_labels.size()) return String();
@@ -414,6 +666,14 @@ String Dataset::csv_cell(intptr_t i, intptr_t j) const
 		if (std::isfinite(val)) return exact_number(val);
 	}
 	return get_cell(i, j);
+}
+
+void Dataset::write_xlsx_cell(intptr_t i, intptr_t j, utils::XlsxRowWriter &row) const
+{
+	auto col = m_columns[j].get();
+	if (col->type() == ColumnType::Numeric) row.number(cast_num(col)->get(i));
+	else if (col->type() == ColumnType::Boolean) row.boolean(cast_bool(col)->get(i));
+	else row.text(cast_string(col)->get(i).view());
 }
 
 double Dataset::get_number(intptr_t i, intptr_t j) const

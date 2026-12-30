@@ -82,7 +82,7 @@ few sounds and their Praat TextGrids.
 6. **Analyze the data.** Click **Analyze** in the toolbar of the concordance. Plot the variables in the **Explore** tab, then type a
    formula and click **Fit** to fit a model (see :ref:`analysis-view`).
 
-7. **Save the results.** Plots can be saved as images, and tables as CSV or LaTeX files. Save the project again to find everything in
+7. **Save the results.** Plots can be saved as images, and tables as Excel, CSV or LaTeX files. Save the project again to find everything in
    the same place the next time.
 
 .. seealso::

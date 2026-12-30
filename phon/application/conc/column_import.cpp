@@ -27,6 +27,7 @@
 #include <phon/file.hpp>
 #include <phon/application/conc/column_import.hpp>
 #include <phon/utils/text.hpp>
+#include <phon/utils/xlsx.hpp>
 
 namespace phonometrica {
 
@@ -123,6 +124,82 @@ CsvTable read_csv_table(const String &path, std::string_view separator, bool has
 {
 	String text = File::read_all(path);
 	return parse_csv_table(text.view(), separator, has_header);
+}
+
+CsvTable read_xlsx_table(const String &path, const String &sheet, bool has_header, String *notes)
+{
+	utils::XlsxReader reader(path);
+	intptr_t index = 0;
+	try { index = reader.sheet_index(sheet); }
+	catch (std::exception &e) { throw error("\"%\": %", path, e.what()); }
+
+	std::vector<std::vector<String>> rows;
+	std::vector<bool> used, texts;
+	intptr_t first_row = 0;
+
+	auto xlsx_notes = reader.read(index, [&](utils::XlsxRow &row)
+	{
+		using Type = utils::XlsxCell::Type;
+		if (row.cells.empty()) return;
+		if (first_row == 0) first_row = row.number;
+		rows.resize(size_t(row.number - first_row) + 1);
+		auto &fields = rows.back();
+		fields.resize(size_t(row.cells.back().column) + 1);
+		if (used.size() < fields.size())
+		{
+			used.resize(fields.size(), false);
+			texts.resize(fields.size(), false);
+		}
+		const bool header = has_header && rows.size() == 1;
+
+		for (auto &cell : row.cells)
+		{
+			const auto j = size_t(cell.column);
+			used[j] = true;
+			switch (cell.type)
+			{
+			case Type::Number:
+				fields[j] = DataTable::exact_number(cell.number);
+				break;
+			case Type::Boolean:
+				fields[j] = cell.number != 0 ? "true" : "false";
+				break;
+			case Type::Text:
+			case Type::Date:
+				if (!header && !is_missing_cell(trimmed(cell.text)) && cell.text != "inf" && cell.text != "-inf") texts[j] = true;
+				fields[j] = std::move(cell.text);
+				break;
+			case Type::Error:
+			case Type::Missing:
+				break;
+			}
+		}
+	});
+	if (notes) *notes = utils::describe_xlsx_notes(reader, index, !sheet.empty(), xlsx_notes);
+
+	CsvTable table;
+	const auto first_column = size_t(std::find(used.begin(), used.end(), true) - used.begin());
+	for (size_t j = first_column; j < used.size(); j++)
+	{
+		if (!used[j]) continue;
+		String name;
+		if (has_header && j < rows[0].size()) name = trimmed(rows[0][j]);
+		table.headers.append(name.empty() ? default_column_name(intptr_t(j - first_column)) : name);
+		table.text_columns.push_back(texts[j]);
+		table.named_columns.push_back(!name.empty());
+	}
+	for (size_t i = has_header ? 1 : 0; i < rows.size(); i++)
+	{
+		Array<String> record;
+		for (size_t j = first_column; j < used.size(); j++)
+		{
+			if (used[j]) record.append(j < rows[i].size() ? std::move(rows[i][j]) : String());
+		}
+		rows[i] = std::vector<String>(); // free the memory row by row
+		table.rows.append(std::move(record));
+		table.line_numbers.append(first_row + intptr_t(i));
+	}
+	return table;
 }
 
 String guess_csv_separator(std::string_view text)
@@ -402,7 +479,8 @@ ColumnImportPlan import_columns(Concordance &conc, const CsvTable &csv, const Co
 		}
 
 		// The column is numeric if every non-missing value is a number.
-		bool any_value = false, numeric = true;
+		const bool is_text = size_t(col.second) < csv.text_columns.size() && csv.text_columns[size_t(col.second)];
+		bool any_value = false, numeric = !is_text;
 		for (auto &v : cells)
 		{
 			if (DataTable::is_missing_value_token(v.view())) continue;

@@ -39,6 +39,20 @@ ws.row_dimensions[7].hidden = True
 ws["B4"].number_format = "0.00"
 wb.save(os.path.join(here, "openpyxl.xlsx"))
 
+# Several sheets, one of which is hidden, for the choice of the sheet.
+wb = openpyxl.Workbook()
+speakers = wb.active
+speakers.title = "Speakers"
+for row in [["Speaker", "Age"], ["ana", 31], ["bo", 42]]:
+    speakers.append(row)
+words = wb.create_sheet("Words & codes")
+for row in [["Word", "Freq [log]", "Code"], ["w1", 1.5, "01"], ["w2", 2.25, "02"], ["w3", 3, "03"], ["w4", "=1+1", "04"]]:
+    words.append(row)
+old = wb.create_sheet("Old")
+old.append(["x"])
+old.sheet_state = "hidden"
+wb.save(os.path.join(here, "sheets.xlsx"))
+
 # LibreOffice calculates the formulas.
 subprocess.run(["soffice", "-env:UserInstallation=file://" + tmp + "/profile", "--headless", "--convert-to", "xlsx",
                 "--outdir", tmp, os.path.join(here, "openpyxl.xlsx")], check=True, stdout=subprocess.DEVNULL, timeout=100)

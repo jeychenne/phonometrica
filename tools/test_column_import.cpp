@@ -35,6 +35,7 @@
 #include <phon/application/project.hpp>
 #include <phon/application/settings.hpp>
 #include <phon/utils/file_system.hpp>
+#include <phon/utils/xlsx.hpp>
 
 using namespace phonometrica;
 
@@ -361,6 +362,45 @@ int main(int argc, char **argv)
 		auto e = error_of([&] { import_columns(*conc, csv("a,b\n1,1\n2,2\n3,3\n4,4\n5,5\n"), opts); });
 		check(contains(e, "used more than once") && conc->column_count() == before,
 		      "names: duplicate new names are refused, nothing added");
+	}
+
+	// ── XLSX files ───────────────────────────────────────────────────────────────────
+
+	{
+		using utils::XlsxRowWriter;
+		String path = filesystem::join(filesystem::temp_directory(), "phon_test_column_import.xlsx");
+		// Column B is empty, as well as the third row; the code of the second row is a number, the others are texts.
+		utils::write_xlsx(path, "Lexicon", { "Word ", "", "", "Freq [log]", "Code", "Known" }, 5, [](intptr_t i, XlsxRowWriter &row) {
+			const char *words[] = { "cat", "dog", "", "bird", "007" };
+			if (i == 2) return;
+			row.text(words[i]);
+			row.skip();
+			if (i == 1) row.text("x"); else row.skip();
+			if (i == 3) row.text("NA"); else row.number(0.1 + double(i));
+			if (i == 1) row.number(12); else row.text("007");
+			row.boolean(i == 0);
+		});
+		String notes("x");
+		auto table = read_xlsx_table(path, String(), true, &notes);
+		check(notes.empty(), "xlsx: nothing to report");
+		check(table.column_count() == 5 && table.row_count() == 5, "xlsx: the empty column is left out, the empty row is kept");
+		check(table.headers[0] == "Word" && table.headers[1] == "Column 3" && table.headers[2] == "Freq [log]", "xlsx: names of the columns");
+		check(table.rows[1][2] == "1.1" && table.rows[1][3] == "12" && table.rows[0][3] == "007" && table.rows[0][4] == "true" &&
+		      table.rows[2][0].empty(), "xlsx: values");
+		check(table.line_numbers[0] == 2 && table.line_numbers[4] == 6, "xlsx: numbers of the rows, as in a spreadsheet program");
+		check(!table.text_columns[2] && table.text_columns[3], "xlsx: digits stored as text are text");
+		auto raw = read_xlsx_table(path, "LEXICON", false);
+		check(raw.row_count() == 6 && raw.headers[0] == "Column 1" && raw.rows[0][0] == "Word ", "xlsx: without a header");
+		check(contains(error_of([&] { read_xlsx_table(path, "None", true); }), "has no sheet named \"None\". Its sheets are: Lexicon"),
+		      "xlsx: an unknown sheet");
+
+		ColumnImportOptions opts;
+		opts.mode = ColumnImportMode::ByLine;
+		opts.columns = { {String("XFreq"), 2}, {String("XCode"), 3} };
+		import_columns(*conc, table, opts);
+		check(column(*conc, "XFreq") == std::vector<std::string>({"0.1", "1.1", "nan", "nan", "4.1"}), "xlsx: a numeric column");
+		check(column(*conc, "XCode") == std::vector<std::string>({"007", "12", "", "007", "007"}), "xlsx: a column of codes");
+		filesystem::remove_file(path);
 	}
 
 	if (g_failures > 0) {

@@ -54,6 +54,7 @@ private:
 
 	void browse();
 	void loadFile(const QString &path);
+	void showFormat();
 	void reparse();
 	void populateFromCsv();
 	void updatePreview();
@@ -68,17 +69,22 @@ private:
 	Handle<Concordance> m_conc;
 	ColumnImportMode m_mode;
 
-	String m_text;           // raw contents of the file
+	bool m_xlsx = false;     // the file is an XLSX file: m_text is not used
+	String m_text;           // raw contents of a text file
 	CsvTable m_csv;
 	bool m_csv_valid = false;
 	QString m_read_error;    // why the file could not be read or parsed
+	QString m_notes;         // about an XLSX file: formulas without a value, hidden rows...
 	QString m_loaded_path;   // path of the file last loaded (or attempted)
 	int m_previous_csv_key = -1;
 	int m_imported_count = 0;
 
 	QLineEdit *m_path_edit = nullptr;
+	QLabel *m_sep_label = nullptr;
 	QComboBox *m_sep_combo = nullptr;
 	QLineEdit *m_sep_edit = nullptr;
+	QLabel *m_sheet_label = nullptr;
+	QComboBox *m_sheet_combo = nullptr;
 	QCheckBox *m_header_check = nullptr;
 	QTableWidget *m_preview = nullptr;
 
