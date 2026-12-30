@@ -307,6 +307,10 @@ const std::vector<CommandRegistry::Command> &CommandRegistry::commands()
 		// Concordance and dataset views
 		scope = Scope::DataTable;
 		add("data_table.export_csv", tr("Export data table"));  // XLSX or CSV: the identifier is that of the versions before 1.2
+		group = tr("Export data table");
+		add("data_table.export_as_xlsx", tr("Excel workbook (XLSX)..."));
+		add("data_table.export_as_csv", tr("CSV file..."));
+		group = QString();
 		add("data_table.filter", tr("Filter"));
 		group = tr("Filter");
 		add("data_table.clear_filter", tr("Clear"));

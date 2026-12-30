@@ -74,7 +74,7 @@ A dataset that has no file yet, for example a :ref:`subset <table-filter>`, is s
 Export
 ------
 
-**Export data table**, in the toolbar, saves a copy of the dataset as an Excel workbook or as a CSV file. The new file can be added to the :ref:`project <saved-files>`. In a workbook, numbers are written with all their
+**Export data table**, in the toolbar, saves a copy of the dataset. A click proposes the :ref:`default format <preferences-table-format>`; to choose between an Excel workbook and a CSV file, click the arrow next to the icon. The new file can be added to the :ref:`project <saved-files>`. In a workbook, numbers are written with all their
 decimals, and missing values are empty cells.
 
 .. seealso::

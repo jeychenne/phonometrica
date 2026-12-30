@@ -80,7 +80,7 @@ private slots:
 
 	void onDeleteRows();
 	void onDeleteColumns();
-	void onExport();
+	void onExport(TableFormat format);
 	void updateNotes();
 
 	void onUnion();

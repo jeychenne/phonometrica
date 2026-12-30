@@ -45,8 +45,9 @@ General
 
 - **Default format**: the format that is proposed first for new :ref:`datasets <dataset-view>` and for exports (datasets,
   concordances, summaries of plots and metadata): **Excel workbook (XLSX)**, the default, or **CSV**. You can still choose the
-  other format in the dialog. Existing files keep their format, and concordances that you save rather than export remain in the
-  format of Phonometrica (``.phon-conc``).
+  other format in the dialog, or with the arrow next to the export button of datasets and concordances and next to the
+  **Save as…** button of summaries. Existing files keep their format, and concordances that you save rather than export remain
+  in the format of Phonometrica (``.phon-conc``).
 
 **Scripts**
 

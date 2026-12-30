@@ -27,13 +27,16 @@
 #include <QHeaderView>
 #include <QLabel>
 #include <QLocale>
+#include <QMenu>
 #include <QPainter>
 #include <QTableView>
 #include <QToolBar>
+#include <QToolButton>
 #include <phon/analysis/formula_engine.hpp>
 #include <phon/application/data_table.hpp>
 #include <phon/gui/command_registry.hpp>
 #include <phon/gui/data_table_display.hpp>
+#include <phon/gui/file_dialog.hpp>
 #include <phon/gui/view.hpp>
 #include <phon/gui/font_helpers.hpp>
 #include <phon/gui/theme/signal_painter.hpp>
@@ -245,6 +248,36 @@ void FilterActions::update(bool has_rules, bool filtered)
 	clear->setEnabled(has_rules);
 	subset->setVisible(has_rules);
 	subset->setEnabled(filtered);
+}
+
+void showDefaultFormatFirst(QMenu *menu, QAction *xlsx, QAction *csv)
+{
+	QObject::connect(menu, &QMenu::aboutToShow, menu, [menu, xlsx, csv]() {
+		auto *first = prefersCsvTables() ? csv : xlsx;
+		if (menu->actions().value(0) != first)
+			menu->insertAction(menu->actions().value(0), first);
+	});
+}
+
+void addExportButton(QToolBar *toolbar, View *view, const QString &tooltip, std::function<void(TableFormat)> export_table)
+{
+	auto *action = view->addCommand(toolbar, "data_table.export_csv", Theme::icon(QStringLiteral(":/icons/file-spreadsheet.svg")));
+	action->setToolTip(tooltip);
+	QObject::connect(action, &QAction::triggered, view, [export_table]() { export_table(TableFormat::Default); });
+
+	auto *menu = new QMenu(view);
+	auto *xlsx = view->addCommand(menu, "data_table.export_as_xlsx");
+	QObject::connect(xlsx, &QAction::triggered, view, [export_table]() { export_table(TableFormat::Xlsx); });
+	auto *csv = view->addCommand(menu, "data_table.export_as_csv");
+	QObject::connect(csv, &QAction::triggered, view, [export_table]() { export_table(TableFormat::Csv); });
+
+	showDefaultFormatFirst(menu, xlsx, csv);
+
+	if (auto *button = qobject_cast<QToolButton *>(toolbar->widgetForAction(action)))
+	{
+		button->setMenu(menu);
+		button->setPopupMode(QToolButton::MenuButtonPopup);
+	}
 }
 
 } // namespace phonometrica

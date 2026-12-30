@@ -35,13 +35,17 @@
 #include <QHeaderView>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QFileDialog>
+#include <QFileInfo>
 #include <QInputDialog>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMenu>
+#include <QMessageBox>
 #include <QTableView>
 #include <QTimer>
+#include <QToolButton>
 
 #include <phon/runtime.hpp>
 #include <phon/application/annotation.hpp>
@@ -52,6 +56,7 @@
 #include <phon/gui/conc/concordance_view.hpp>
 #include <phon/gui/conc/import_columns_dialog.hpp>
 #include <phon/gui/conc/query_editor_kit.hpp>
+#include <phon/gui/file_dialog.hpp>
 #include <phon/gui/semitone_dialog.hpp>
 #include <phon/utils/file_system.hpp>
 
@@ -449,6 +454,59 @@ int main(int argc, char **argv)
 		auto *list = other.findChild<QListWidget *>("columns");
 		check(!other.findChild<QComboBox *>("sheet")->isVisible() && list->count() == 2 && list->item(1)->text() == "Freq (CSV)",
 		      "import columns: a text file after a workbook");
+	}
+
+	// The export button: a click uses the default format, and the menu of its arrow has both, starting with the default one.
+	{
+		ConcordanceView part(created);
+		part.resize(1200, 300);
+		part.show();
+		QToolButton *button = nullptr;
+		for (auto *b : part.findChildren<QToolButton *>())
+			if (b->text() == "Export data table") button = b;
+		check(button && button->menu() && button->popupMode() == QToolButton::MenuButtonPopup, "the export button has an arrow");
+		auto first_format = [&] {
+			emit button->menu()->aboutToShow();
+			check(button->menu()->actions().size() == 2, "the menu has two formats");
+			return button->menu()->actions()[0]->text();
+		};
+		// Answer the dialogs of the export: file, options (separator and units), then the question about the project.
+		auto front = [](auto next) { QTimer::singleShot(0, [next]() { next(QApplication::activeModalWidget()); }); };
+		auto answer = [&](const QString &file, const QString &filter) {
+			front([=](QWidget *w) {
+				auto *files = qobject_cast<QFileDialog *>(w);
+				check(files && files->nameFilters().value(0).contains(filter), "export: the dialog starts with " + filter.toStdString());
+				if (!files) std::exit(1);
+				front([=](QWidget *w) {
+					auto question = [](QWidget *w) {
+						auto *box = qobject_cast<QMessageBox *>(w);
+						check(box, "the user is asked whether to add the file");
+						if (!box) std::exit(1);
+						box->button(QMessageBox::No)->click();
+					};
+					// There may be no options for a workbook.
+					if (qobject_cast<QMessageBox *>(w)) return question(w);
+					front(question);
+					qobject_cast<QDialog *>(w)->accept();
+				});
+				files->selectFile(file);
+				static_cast<QDialog *>(files)->accept();
+			});
+		};
+		const QString base = QString::fromUtf8(dir.data());
+		check(first_format().startsWith("Excel"), "XLSX comes first by default");
+		answer(base + "/click", "*.xlsx");
+		button->click();
+		check(QFileInfo::exists(base + "/click.xlsx"), "a click exports in XLSX");
+		answer(base + "/menu", "*.csv");
+		button->menu()->actions()[1]->trigger();
+		check(QFileInfo::exists(base + "/menu.csv"), "the menu exports in CSV");
+		Settings::set_value(TABLE_FORMAT_SETTING[0], TABLE_FORMAT_SETTING[1], String("csv"));
+		check(first_format().startsWith("CSV"), "CSV comes first if it is the default format");
+		answer(base + "/click2", "*.csv");
+		button->click();
+		check(QFileInfo::exists(base + "/click2.csv"), "a click exports in CSV");
+		Settings::set_value(TABLE_FORMAT_SETTING[0], TABLE_FORMAT_SETTING[1], String("xlsx"));
 	}
 
 	if (argc > 1)

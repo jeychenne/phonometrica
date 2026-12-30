@@ -33,6 +33,7 @@
 class QAction;
 class QHBoxLayout;
 class QLabel;
+class QMenu;
 class QPainter;
 class QTableView;
 class QToolBar;
@@ -42,6 +43,7 @@ namespace phonometrica {
 class DataTable;
 class View;
 struct ColumnOrigin;
+enum class TableFormat;
 
 // Header data role that gives how a column was computed (a QString such as "log(Duration)", empty if it was not).
 constexpr int ColumnOriginRole = Qt::UserRole + 42;
@@ -140,6 +142,14 @@ struct FilterActions
 	void add(QToolBar *toolbar, View *view, const QString &subset_tooltip);
 	void update(bool has_rules, bool filtered);
 };
+
+// Keep the entry of the default format (Preferences > General) first in a menu that starts with the two formats. The
+// preference may change while the view is open.
+void showDefaultFormatFirst(QMenu *menu, QAction *xlsx, QAction *csv);
+
+// The export button of a data table's toolbar: a click exports in the default format, and its arrow opens a menu with the
+// formats, starting with the default one.
+void addExportButton(QToolBar *toolbar, View *view, const QString &tooltip, std::function<void(TableFormat)> export_table);
 
 } // namespace phonometrica
 

@@ -67,6 +67,7 @@ namespace phonometrica {
 
 class ReportView;
 class SegmentedControl;
+enum class TableFormat;
 struct ModelCardInfo;
 
 class AnalysisView final : public View
@@ -179,7 +180,7 @@ private slots:
 	void onEffectsFocalChanged();
 	void onEffectsRandomChanged();
 	void onCopyEdaSummary();
-	void onSaveEdaSummary();
+	void onSaveEdaSummary(TableFormat format);
 	void onEdaSummaryContextMenu(const QPoint &pos);
 
 private:

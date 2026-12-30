@@ -1800,7 +1800,7 @@ void AnalysisView::setupUi()
 	auto *eda_save_menu = new QMenu(this);
 	m_eda_detach.add_save_actions(eda_save_menu);
 	eda_save_menu->addSeparator();
-	eda_save_menu->addAction(Theme::icon(QStringLiteral(":/icons/sheet.svg")), tr("Summary…"), this, &AnalysisView::onSaveEdaSummary);
+	eda_save_menu->addAction(Theme::icon(QStringLiteral(":/icons/sheet.svg")), tr("Summary…"), this, [this]() { onSaveEdaSummary(TableFormat::Default); });
 	eda_save_menu->addSeparator();
 	eda_save_menu->addAction(Theme::icon(QStringLiteral(":/icons/code.svg")), tr("Copy as script"), this,
 	                         [this]() { copyPlotScript(Page::Exploration); });
@@ -2193,7 +2193,14 @@ void AnalysisView::setupUi()
 	                                                   tr("Copy the summary table to the clipboard as tab-separated values"));
 	eda_summary_top->addWidget(eda_summary_copy_button);
 	auto *eda_summary_save_button = makeSummaryButton(QStringLiteral(":/icons/save.svg"), tr("Save as…"),
-	                                                   tr("Save the summary table to an Excel workbook or a CSV file"));
+	                                                   tr("Save the summary table (click the arrow to choose the format)"));
+	eda_summary_save_button->setObjectName(QStringLiteral("save_eda_summary"));
+	auto *eda_summary_save_menu = new QMenu(this);
+	auto *summary_xlsx = eda_summary_save_menu->addAction(tr("Excel workbook (XLSX)..."), this, [this]() { onSaveEdaSummary(TableFormat::Xlsx); });
+	auto *summary_csv = eda_summary_save_menu->addAction(tr("CSV file..."), this, [this]() { onSaveEdaSummary(TableFormat::Csv); });
+	showDefaultFormatFirst(eda_summary_save_menu, summary_xlsx, summary_csv);
+	eda_summary_save_button->setMenu(eda_summary_save_menu);
+	eda_summary_save_button->setPopupMode(QToolButton::MenuButtonPopup);
 	eda_summary_top->addWidget(eda_summary_save_button);
 	eda_summary_layout->addLayout(eda_summary_top);
 
@@ -2212,7 +2219,7 @@ void AnalysisView::setupUi()
 	connect(eda_summary_copy_button, &QToolButton::clicked,
 	        this, &AnalysisView::onCopyEdaSummary);
 	connect(eda_summary_save_button, &QToolButton::clicked,
-	        this, &AnalysisView::onSaveEdaSummary);
+	        this, [this]() { onSaveEdaSummary(TableFormat::Default); });
 	eda_summary_layout->addWidget(m_eda_summary, 1);
 
 	// ── Assemble: splitter between (plot + controls) and stats ──
@@ -6342,14 +6349,14 @@ void AnalysisView::onCopyEdaSummary()
 	}
 }
 
-void AnalysisView::onSaveEdaSummary()
+void AnalysisView::onSaveEdaSummary(TableFormat format)
 {
 	if (m_eda_summary->rowCount() == 0 || m_eda_summary->columnCount() == 0) {
 		QMessageBox::information(this, tr("Save summary"),
 		                          tr("The summary table is empty."));
 		return;
 	}
-	QString path = getSaveTableName(this, tr("Save summary"), QStringLiteral("summary"), true);
+	QString path = getSaveTableName(this, tr("Save summary"), QStringLiteral("summary"), true, QString(), format);
 	if (path.isEmpty()) return;
 
 	if (isXlsxPath(path))
@@ -6384,7 +6391,7 @@ void AnalysisView::onEdaSummaryContextMenu(const QPoint &pos)
 
 	QAction *chosen = menu.exec(m_eda_summary->viewport()->mapToGlobal(pos));
 	if (chosen == copy_action) onCopyEdaSummary();
-	else if (chosen == save_action) onSaveEdaSummary();
+	else if (chosen == save_action) onSaveEdaSummary(TableFormat::Default);
 }
 
 // ── Detach / reattach implementation ─────────────────────────────────

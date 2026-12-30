@@ -128,7 +128,7 @@ and no column is added.
 Export
 ------
 
-**Export data table**, in the toolbar, saves the concordance as an Excel workbook (``.xlsx``) or as a CSV file, according to the format that you select in the dialog. Both can be opened in a spreadsheet program or in R, and added to the
+**Export data table**, in the toolbar, saves the concordance as an Excel workbook (``.xlsx``) or as a CSV file. A click proposes the :ref:`default format <preferences-table-format>`; to choose the format, click the arrow next to the icon. Both can be opened in a spreadsheet program or in R, and added to the
 :ref:`project <saved-files>`. You can include the :ref:`units <units>` in the headers, and choose the separator of a CSV file. All the columns are exported, including those that you hid in the menu **Display**, and all the rows, even if a filter hides some of them: to export the visible rows only, create a
 :ref:`subset <table-filter>` first.
 

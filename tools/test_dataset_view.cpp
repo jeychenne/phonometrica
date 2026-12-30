@@ -46,6 +46,7 @@
 #include <QTableView>
 #include <QTemporaryDir>
 #include <QTimer>
+#include <QToolButton>
 #include <QTreeView>
 
 #include <phon/runtime.hpp>
@@ -494,6 +495,59 @@ int main(int argc, char **argv)
 		choose(dir.filePath("third.xlsx"), "*.csv", ".csv");
 		check(view3.save() && third->path() == text(dir.filePath("third.xlsx")), "an extension that is typed has priority");
 		Settings::set_value(TABLE_FORMAT_SETTING[0], TABLE_FORMAT_SETTING[1], String("xlsx"));
+
+		// The export button: a click uses the default format, and the menu of its arrow has both, starting with the default one.
+		{
+			DatasetView view5(third);
+			view5.resize(1000, 500);
+			view5.show();
+			QToolButton *button = nullptr;
+			for (auto *b : view5.findChildren<QToolButton *>())
+				if (b->text() == "Export data table") button = b;
+			check(button && button->menu() && button->popupMode() == QToolButton::MenuButtonPopup, "the export button has an arrow");
+			auto formats = [&] {
+				emit button->menu()->aboutToShow();
+				QStringList list;
+				for (auto *a : button->menu()->actions()) list << a->text();
+				return list;
+			};
+			const QStringList xlsx_first = { "Excel workbook (XLSX)...", "CSV file..." }, csv_first = { "CSV file...", "Excel workbook (XLSX)..." };
+			auto exported = [&](const char *name) { return QFileInfo::exists(dir.filePath(name)); };
+			// The question about the project comes after the file dialog.
+			auto choose_and_refuse = [&](const char *name, const QString &filter, const QString &extension) {
+				whenOpen<QFileDialog>([=, &dir](QFileDialog *dlg) {
+					check(dlg->nameFilters().value(0).contains(filter) && dlg->selectedFiles().value(0).endsWith(extension),
+					      "export: the dialog starts with " + filter.toStdString());
+					whenOpen<QMessageBox>([](QMessageBox *box) { box->button(QMessageBox::No)->click(); });
+					dlg->selectFile(dir.filePath(name));
+					static_cast<QDialog *>(dlg)->accept();
+				});
+			};
+			check(formats() == xlsx_first, "XLSX comes first by default");
+			choose_and_refuse("click1", "*.xlsx", ".xlsx");
+			button->click();
+			check(exported("click1.xlsx"), "a click exports in XLSX");
+			choose_and_refuse("menu1", "*.csv", ".csv");
+			button->menu()->actions()[1]->trigger();
+			check(exported("menu1.csv"), "the menu exports in CSV");
+			if (qEnvironmentVariableIsSet("PHON_TEST_IMAGES"))
+			{
+				view5.grab(QRect(0, 0, 500, 60)).save(qEnvironmentVariable("PHON_TEST_IMAGES") + "/export_button.png");
+				button->menu()->grab().save(qEnvironmentVariable("PHON_TEST_IMAGES") + "/export_menu.png");
+			}
+
+			// The preference changes while the view is open.
+			Settings::set_value(TABLE_FORMAT_SETTING[0], TABLE_FORMAT_SETTING[1], String("csv"));
+			check(formats() == csv_first, "CSV comes first if it is the default format");
+			choose_and_refuse("click2", "*.csv", ".csv");
+			button->click();
+			check(exported("click2.csv"), "a click exports in CSV");
+			choose_and_refuse("menu2", "*.xlsx", ".xlsx");
+			button->menu()->actions()[1]->trigger();
+			check(exported("menu2.xlsx"), "the menu exports in XLSX");
+			Settings::set_value(TABLE_FORMAT_SETTING[0], TABLE_FORMAT_SETTING[1], String("xlsx"));
+			check(formats() == xlsx_first, "... and XLSX is first again");
+		}
 
 		// The file of another program.
 		const QString foreign = dir.filePath("foreign.xlsx");

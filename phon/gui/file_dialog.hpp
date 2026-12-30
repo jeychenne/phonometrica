@@ -190,16 +190,23 @@ inline bool prefersCsvTables()
     return Settings::value_or(String(TABLE_FORMAT_SETTING[0]), String(TABLE_FORMAT_SETTING[1]), String("xlsx")) == "csv";
 }
 
-// Ask for the file of a data table to save or export: XLSX and CSV are offered, starting with the format chosen in the
-// preferences. The path returned always has an extension that tells the format, or is empty if the user cancelled. An
+// The format in which a data table is saved or exported: that of the preferences, or one that the user chose in a menu.
+enum class TableFormat
+{
+    Default,
+    Xlsx,
+    Csv
+};
+
+// Ask for the file of a data table to save or export: XLSX and CSV are offered, starting with `format`. The path returned always has an extension that tells the format, or is empty if the user cancelled. An
 // extension that was typed has priority over the selected filter.
 //
 // base        – suggested name, without extension
 // exporting   – the file is not opened as a dataset afterwards: a .txt file is accepted
 inline QString getSaveTableName(QWidget *parent, const QString &caption, const QString &base, bool exporting,
-                                const QString &directory = QString())
+                                const QString &directory = QString(), TableFormat format = TableFormat::Default)
 {
-    const bool csv = prefersCsvTables();
+    const bool csv = format == TableFormat::Csv || (format == TableFormat::Default && prefersCsvTables());
     const QString xlsx_filter = QObject::tr("Excel workbook (*.xlsx)");
     const QString csv_filter = exporting ? QObject::tr("CSV file (*.csv *.tsv *.txt)") : QObject::tr("CSV file (*.csv *.tsv)");
     const QString extension = csv ? QStringLiteral(".csv") : QStringLiteral(".xlsx");

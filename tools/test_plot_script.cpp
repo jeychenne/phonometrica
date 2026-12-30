@@ -38,8 +38,14 @@
 #include <QApplication>
 #include <QDir>
 #include <QFile>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QMenu>
+#include <QMessageBox>
 #include <QMouseEvent>
 #include <QTemporaryDir>
+#include <QTimer>
+#include <QToolButton>
 #include <QTransform>
 #include <QXmlStreamReader>
 #include <phon/runtime.hpp>
@@ -47,8 +53,10 @@
 #include <phon/application/project.hpp>
 #include <phon/application/settings.hpp>
 #include <phon/gui/analysis_view.hpp>
+#include <phon/gui/file_dialog.hpp>
 #include <phon/gui/plot_script.hpp>
 #include <phon/utils/file_system.hpp>
+#include <phon/utils/xlsx.hpp>
 
 using namespace phonometrica;
 
@@ -518,6 +526,48 @@ int main(int argc, char **argv)
 		m.custom.y_min = 100;
 		m.custom.y_max = 600;
 		roundTrip(rt, view, m, "means plot with title and Y range");
+
+		// The button that saves the summary: a click uses the default format, and the menu of its arrow has both, starting
+		// with the default one.
+		{
+			view.setExploreSpec(m);
+			auto *button = view.findChild<QToolButton *>("save_eda_summary");
+			check(button && button->menu() && button->popupMode() == QToolButton::MenuButtonPopup, "summary: the button has an arrow");
+			if (!button || !button->menu()) return 1;
+			auto first_format = [&] {
+				emit button->menu()->aboutToShow();
+				check(button->menu()->actions().size() == 2, "summary: the menu has two formats");
+				return button->menu()->actions()[0]->text();
+			};
+			QTemporaryDir dir;
+			// Answer the file dialog, then the question about the project.
+			auto answer = [&dir](const char *name, const char *filter) {
+				const QString file = dir.filePath(name);
+				QTimer::singleShot(0, [file, filter]() {
+					auto *files = qobject_cast<QFileDialog *>(QApplication::activeModalWidget());
+					check(files && files->nameFilters().value(0).contains(filter), std::string("summary: the dialog starts with ") + filter);
+					if (!files) std::exit(1);
+					QTimer::singleShot(0, []() {
+						if (auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget())) box->button(QMessageBox::No)->click();
+					});
+					files->selectFile(file);
+					static_cast<QDialog *>(files)->accept();
+				});
+			};
+			check(first_format().startsWith("Excel"), "summary: XLSX comes first by default");
+			answer("click", "*.xlsx");
+			button->click();
+			check(utils::XlsxReader(String(dir.filePath("click.xlsx").toUtf8().constData())).sheets()[0].name == "Summary", "summary: a click saves in XLSX");
+			answer("menu", "*.csv");
+			button->menu()->actions()[1]->trigger();
+			check(QFileInfo(dir.filePath("menu.csv")).size() > 0, "summary: the menu saves in CSV");
+			Settings::set_value(TABLE_FORMAT_SETTING[0], TABLE_FORMAT_SETTING[1], String("csv"));
+			check(first_format().startsWith("CSV"), "summary: CSV comes first if it is the default format");
+			answer("click2", "*.csv");
+			button->click();
+			check(QFileInfo(dir.filePath("click2.csv")).size() > 0, "summary: a click saves in CSV");
+			Settings::set_value(TABLE_FORMAT_SETTING[0], TABLE_FORMAT_SETTING[1], String("xlsx"));
+		}
 
 		ExploreSpec b;
 		b.type = ExplorePlotType::BarChart;

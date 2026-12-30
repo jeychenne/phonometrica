@@ -226,7 +226,7 @@ void ConcordanceView::setupUi()
 	ToolbarKit::setupViewToolbar(m_toolbar);
 
 	// Layout (like the sound and annotation views; see phon/gui/theme/README.md, section 7):
-	//   Save Export | Play Stop Open Bookmark | Filter Clear Subset | Edit▾ Transform▾ Combine▾ Display▾ ··· count Analyze ?
+	//   Save Export▾ | Play Stop Open Bookmark | Filter Clear Subset | Edit▾ Transform▾ Combine▾ Display▾ ··· count Analyze ?
 	auto *edit_menu = new QMenu(this);
 	edit_menu->setToolTipsVisible(true);
 	auto *transform_menu = new QMenu(this);
@@ -238,8 +238,8 @@ void ConcordanceView::setupUi()
 	auto *save_action = m_toolbar->addAction(Theme::icon(":/icons/save.svg"), tr("Save concordance"));
 	CommandRegistry::setToolTip(save_action, tr("Save concordance"), "view.save");
 
-	auto *export_action = addCommand(m_toolbar, "data_table.export_csv", Theme::icon(":/icons/file-spreadsheet.svg"));
-	export_action->setToolTip(tr("Export concordance to an Excel workbook or a CSV file..."));
+	addExportButton(m_toolbar, this, tr("Export concordance... (click the arrow to choose the format)"),
+	                [this](TableFormat format) { onExport(format); });
 
 	ToolbarKit::addGap(m_toolbar);
 
@@ -693,7 +693,6 @@ void ConcordanceView::setupUi()
 
 	// ── Connections ────────────────────────────────────
 	connect(save_action, &QAction::triggered, this, &ConcordanceView::save);
-	connect(export_action, &QAction::triggered, this, &ConcordanceView::onExport);
 	connect(play_action, &QAction::triggered, this, &ConcordanceView::onPlay);
 	connect(stop_action, &QAction::triggered, this, &ConcordanceView::onStop);
 	connect(view_action, &QAction::triggered, this, &ConcordanceView::onViewMatch);
@@ -1400,9 +1399,9 @@ void ConcordanceView::onEditMatchText()
 
 
 
-void ConcordanceView::onExport()
+void ConcordanceView::onExport(TableFormat format)
 {
-	auto path = getSaveTableName(this, tr("Export concordance..."), normalizedSaveLabel(m_conc->label()), true);
+	auto path = getSaveTableName(this, tr("Export concordance..."), normalizedSaveLabel(m_conc->label()), true, QString(), format);
 	if (path.isEmpty()) return;
 	const bool xlsx = path.endsWith(QLatin1String(".xlsx"), Qt::CaseInsensitive);
 

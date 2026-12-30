@@ -80,14 +80,14 @@ void DatasetView::setupUi()
 	ToolbarKit::setupViewToolbar(m_toolbar);
 
 	// Layout (like the sound and annotation views; see phon/gui/theme/README.md, section 7):
-	//   Save Export | Filter Clear Subset | Edit▾ Transform▾ Combine▾ ··· Analyze  ?   (the row count is in the strip
+	//   Save Export▾ | Filter Clear Subset | Edit▾ Transform▾ Combine▾ ··· Analyze  ?   (the row count is in the strip
 	//   under the toolbar)
 	// -- File operations (Save always first) --
 	auto *save_action = m_toolbar->addAction(Theme::icon(":/icons/save.svg"), tr("Save dataset"));
 	CommandRegistry::setToolTip(save_action, tr("Save dataset"), "view.save");
 
-	auto *export_action = addCommand(m_toolbar, "data_table.export_csv", Theme::icon(":/icons/file-spreadsheet.svg"));
-	export_action->setToolTip(tr("Export dataset to an Excel workbook or a CSV file..."));
+	addExportButton(m_toolbar, this, tr("Export dataset... (click the arrow to choose the format)"),
+	                [this](TableFormat format) { onExport(format); });
 
 	ToolbarKit::addGap(m_toolbar);
 
@@ -229,7 +229,6 @@ void DatasetView::setupUi()
 
 	// ── Connections ────────────────────────────────────
 	connect(save_action, &QAction::triggered, this, &DatasetView::save);
-	connect(export_action, &QAction::triggered, this, &DatasetView::onExport);
 	connect(del_row_action, &QAction::triggered, this, &DatasetView::onDeleteRows);
 	connect(del_col_action, &QAction::triggered, this, &DatasetView::onDeleteColumns);
 	connect(m_filter_action, &QAction::toggled, this, &DatasetView::onToggleFilter);
@@ -579,7 +578,7 @@ void DatasetView::deleteColumns(const QList<int> &cols)
 	record(std::move(cmd));
 }
 
-void DatasetView::onExport()
+void DatasetView::onExport(TableFormat format)
 {
 	auto base = normalizedSaveLabel(m_ds->label());
 	if (m_ds->has_path())
@@ -588,7 +587,7 @@ void DatasetView::onExport()
 		base = QFileInfo(QString::fromUtf8(m_ds->path().data(), (int) m_ds->path().size())).completeBaseName();
 		if (DataTable::is_xlsx_file(m_ds->path())) base += QStringLiteral("_copy");
 	}
-	auto path = getSaveTableName(this, tr("Export dataset..."), base, true);
+	auto path = getSaveTableName(this, tr("Export dataset..."), base, true, QString(), format);
 	if (path.isEmpty()) return;
 
 	String table_path(path.toUtf8().constData());

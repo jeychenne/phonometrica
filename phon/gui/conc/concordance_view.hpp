@@ -149,7 +149,7 @@ private slots:
 
 private:
 
-	void onExport();
+	void onExport(TableFormat format);
 	void onRename();
 
 	void onUnion();
