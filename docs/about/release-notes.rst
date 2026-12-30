@@ -6,6 +6,8 @@ Release notes
 
 - **Regular expressions.** Some matches were missed in queries, coding protocols and scripts: with alternatives, as in ``ʃ\w{2}s|d``, and with ``\w+`` or ``\w*`` followed by a diacritic, such as the tilde of a nasal vowel. Queries that use such expressions should be run again.
 
+- **Unicode 18.0.** Texts follow the latest version of the Unicode standard, with new phonetic letters and diacritics. Regular expressions follow version 17.0.
+
 1.1.0 (29/12/2026)
 ~~~~~~~~~~~~~~~~~~
 

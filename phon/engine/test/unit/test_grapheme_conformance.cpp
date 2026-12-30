@@ -1,7 +1,7 @@
 // Phonometrica engine — UAX #29 grapheme segmentation conformance test.
 // Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
 //
-// Runs the engine's grapheme iterator against the official Unicode 16.0
+// Runs the engine's grapheme iterator against the official
 // GraphemeBreakTest.txt (vendored under tools/unicode/data/auxiliary/). Each line
 // encodes a codepoint sequence with break (÷) / no-break (×) markers between
 // codepoints; we verify our cluster boundaries match exactly.
@@ -58,7 +58,7 @@ bool parse_line(const std::string &line, std::vector<char32_t> &cps, std::vector
 
 } // namespace
 
-TEST_CASE("UAX #29 grapheme break conformance (Unicode 16.0)")
+TEST_CASE("UAX #29 grapheme break conformance")
 {
 #ifndef PHON_UNICODE_DATA_DIR
 	std::fprintf(stderr, "  (skipped: PHON_UNICODE_DATA_DIR not defined)\n");
@@ -122,8 +122,8 @@ TEST_CASE("UAX #29 grapheme break conformance (Unicode 16.0)")
 		}
 		++cases_run;
 	}
-	// The Unicode 16.0 suite has well over a thousand cases.
-	CHECK(cases_run > 1000);
+	// The suite of Unicode 18.0 has 853 cases.
+	CHECK(cases_run > 800);
 	std::fprintf(stderr, "  UAX #29 conformance: %d test sequences passed\n", cases_run);
 #endif
 }

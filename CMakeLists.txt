@@ -191,6 +191,7 @@ set(UTILS_SOURCES
         phon/utils/os.cpp
         phon/utils/print.cpp
         phon/utils/text.cpp
+        phon/utils/xlsx.cpp
         phon/utils/zip.cpp
         phon/third_party/zip/zip.cpp
 )
@@ -1003,6 +1004,12 @@ if(WITH_APPLICATION)
     add_executable(test_atomic_save tools/test_atomic_save.cpp)
     target_link_libraries(test_atomic_save PRIVATE phon-app phon_engine)
     add_test(NAME atomic_save COMMAND test_atomic_save)
+
+    # Test of the reader and writer of XLSX files, with files saved by several programs in test/data/xlsx (see
+    # tools/test_xlsx.cpp).
+    add_executable(test_xlsx tools/test_xlsx.cpp)
+    target_link_libraries(test_xlsx PRIVATE phon-app phon_engine)
+    add_test(NAME xlsx COMMAND test_xlsx ${CMAKE_CURRENT_SOURCE_DIR}/test/data)
 
     # Headless test of Praat TextGrid reading (long and short text formats, encodings, errors) and writing (exact
     # round trip of times, Praat's long format), with files saved by Praat in test/data/textgrid

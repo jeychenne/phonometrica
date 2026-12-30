@@ -4,6 +4,7 @@ phonometrica (1.2.0) unstable; urgency=medium
     when \w+ or \w* is followed by a diacritic; queries that use such
     expressions should be run again
   * PCRE2 updated to version 10.50
+  * Unicode tables and text segmentation updated to version 18.0
 
  -- Julien Eychenne <julien.eychenne@usherbrooke.ca>  Sun, 03 Jan 2027 12:00:00 +0000
 

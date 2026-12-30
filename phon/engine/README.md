@@ -44,7 +44,7 @@ API. They describe real components but are **not** a current status report.
   finalizer dispatch. `Variant` is the public RAII wrapper.
 - **`base/unicode`** — self-contained UTF-8 codec, UAX #29 grapheme segmentation,
   case mapping, White_Space, and UAX #31 identifier classification over prefetched
-  Unicode 16.0 tables (adapted from calao; no third-party dependency).
+  Unicode 18.0 tables (adapted from calao; no third-party dependency).
 - **`String`** — single-allocation inline UTF-8, copy-on-write, **grapheme-indexed**
   (see `DEVIATIONS.md`) with lazily built grapheme breadcrumbs for O(1)-amortized
   random access; API-compatible-in-spirit with Phonometrica's `String`. Plus the

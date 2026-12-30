@@ -1,4 +1,4 @@
-// Phonometrica engine — UTF-8 / Unicode 16.0 tests.
+// Phonometrica engine — UTF-8 / Unicode tests.
 // Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
 //
 // This file is UTF-8 encoded; narrow string literals below carry UTF-8 bytes.
@@ -8,6 +8,7 @@
 
 #include <cstdint>
 #include <cstring>
+#include <initializer_list>
 #include <string>
 
 using namespace phonometrica;
@@ -151,6 +152,51 @@ TEST_CASE("grapheme segmentation: emoji ZWJ and flags")
 	// Three RIs = flag + lone RI = 2 graphemes.
 	std::string three = flag + cp_to_utf8(0x1F1E9);
 	CHECK(unicode::grapheme_count(three.data(), three.size()) == 2);
+
+	// GB11 needs the joiner right before the second pictograph and right after the
+	// first one and its marks. The official test file covers neither exception.
+	auto clusters = [](std::initializer_list<char32_t> cps) {
+		std::string s;
+		for (char32_t cp : cps)
+			s += cp_to_utf8(cp);
+		return unicode::grapheme_count(s.data(), s.size());
+	};
+	CHECK(clusters({0x1F468, 0x1F3FB, 0x200D, 0x1F469}) == 1);
+	CHECK(clusters({0x1F468, 0x200D, 0x200D, 0x1F469}) == 2);
+	CHECK(clusters({0x1F468, 0x200D, 0x0308, 0x1F469}) == 2);
+}
+
+TEST_CASE("grapheme segmentation: conjuncts of Indic scripts")
+{
+	auto clusters = [](std::initializer_list<char32_t> cps) {
+		std::string s;
+		for (char32_t cp : cps)
+			s += cp_to_utf8(cp);
+		return unicode::grapheme_count(s.data(), s.size());
+	};
+	// Devanagari ka + virama + ssa: a conjunct.
+	CHECK(clusters({0x0915, 0x094D, 0x0937}) == 1);
+	CHECK(clusters({0x0915, 0x0937}) == 2);
+	// The zero width joiner keeps the conjunct, the non-joiner prevents it.
+	CHECK(clusters({0x0915, 0x094D, 0x200D, 0x0937}) == 1);
+	CHECK(clusters({0x0915, 0x094D, 0x200C, 0x0937}) == 2);
+	// Since Unicode 18.0, no consonant is needed before the linker.
+	CHECK(clusters({0x094D, 0x0937}) == 1);
+	// Balinese ka + vowel sign u + adeg adeg + ka: conjuncts in more scripts than
+	// in Unicode 16.0.
+	CHECK(clusters({0x1B13, 0x1B38, 0x1B44, 0x1B13}) == 1);
+}
+
+TEST_CASE("characters added in Unicode 17.0 and 18.0")
+{
+	// Combining square above joins its base.
+	std::string s = "a" + cp_to_utf8(0x1AE4);
+	CHECK(unicode::grapheme_count(s.data(), s.size()) == 1);
+	// t-theta digraph is a letter.
+	CHECK(unicode::is_id_start(0x1DF24));
+	// Capital of the r with long leg.
+	CHECK(unicode::to_upper_simple(0x027C) == 0xA7E2);
+	CHECK(unicode::to_lower_simple(0xA7E2) == 0x027C);
 }
 
 TEST_CASE("grapheme byte offsets and inverse")

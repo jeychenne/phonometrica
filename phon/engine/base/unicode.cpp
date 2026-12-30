@@ -1,8 +1,8 @@
 // Phonometrica engine — UTF-8 codec and UAX #29 segmentation implementation.
 // Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
 //
-// Adapted from calao's src/runtime/utf8.c (Unicode 16.0). The property tables
-// are in base/unicode_tables.cpp.
+// Adapted from calao's src/runtime/utf8.c. The property tables are in
+// base/unicode_tables.cpp; the rules follow UAX #29 as of Unicode 18.0.
 
 #include <phon/engine/base/unicode.hpp>
 
@@ -280,7 +280,7 @@ size_t codepoint_count(const char *bytes, size_t len)
 }
 
 // ---------------------------------------------------------------------------
-// UAX #29 grapheme cluster segmentation (Unicode 16.0)
+// UAX #29 grapheme cluster segmentation (rules of Unicode 18.0)
 // ---------------------------------------------------------------------------
 
 void grapheme_init(GraphemeIter &it, const char *bytes, size_t len)
@@ -288,38 +288,13 @@ void grapheme_init(GraphemeIter &it, const char *bytes, size_t len)
 	it.cur = bytes;
 	it.end = bytes + len;
 	it.prev_props = 0;
-	it.ri_count = 0;
-	it.gb11_armed = false;
-	it.incb_state = 0;
+	it.odd_ri = false;
+	it.after_linker = false;
+	it.after_pict = false;
+	it.after_zwj = false;
 }
 
 namespace {
-
-// gb11 prefix lives in the high bit of incb_state to keep state compact.
-inline uint8_t it_incb(const GraphemeIter &it) { return it.incb_state & 0x03u; }
-inline void it_incb_set(GraphemeIter &it, uint8_t v)
-{
-	it.incb_state = static_cast<uint8_t>((it.incb_state & 0x80u) | (v & 0x03u));
-}
-inline bool it_prefix(const GraphemeIter &it) { return (it.incb_state & 0x80u) != 0; }
-inline void it_prefix_set(GraphemeIter &it, bool b)
-{
-	it.incb_state = static_cast<uint8_t>((it.incb_state & 0x7Fu) | (b ? 0x80u : 0u));
-}
-
-void init_cluster_state(GraphemeIter &it, uint8_t props)
-{
-	uint8_t gcb = props & GCB_MASK;
-	uint8_t incb = (props >> INCB_SHIFT) & INCB_MASK;
-	bool ext = (props & EXTPICT_MASK) != 0;
-
-	it.prev_props = props;
-	it.ri_count = (gcb == GCB_Regional_Indicator) ? 1u : 0u;
-	it.gb11_armed = false;
-	it.incb_state = 0;
-	it_incb_set(it, (incb == InCB_Consonant) ? 1u : 0u);
-	it_prefix_set(it, ext);
-}
 
 bool should_break(const GraphemeIter &it, uint8_t rhs_props)
 {
@@ -354,74 +329,36 @@ bool should_break(const GraphemeIter &it, uint8_t rhs_props)
 	// GB9b: Prepend x
 	if (lhs_gcb == GCB_Prepend)
 		return false;
-	// GB9c: InCB chain closing on a Consonant
-	if (it_incb(it) == 2u && rhs_incb == InCB_Consonant)
+	// GB9c: Linker Extend* x Consonant (InCB). Since Unicode 18.0, no consonant is
+	// needed before the linker.
+	if (it.after_linker && rhs_incb == InCB_Consonant)
 		return false;
 	// GB11: ExtPict Extend* ZWJ x ExtPict
-	if (it.gb11_armed && rhs_ext)
+	if (it.after_zwj && rhs_ext)
 		return false;
 	// GB12/GB13: RI x RI with odd running RI count
-	if (lhs_gcb == GCB_Regional_Indicator && rhs_gcb == GCB_Regional_Indicator &&
-	    (it.ri_count & 1u) == 1u)
+	if (it.odd_ri && rhs_gcb == GCB_Regional_Indicator)
 		return false;
 	// GB999
 	return true;
 }
 
+// Update the state with a code point that belongs to the current cluster. For the
+// first code point of a cluster, the state must have been reset.
 void join_state(GraphemeIter &it, uint8_t props)
 {
 	uint8_t gcb = props & GCB_MASK;
 	uint8_t incb = (props >> INCB_SHIFT) & INCB_MASK;
 	bool ext = (props & EXTPICT_MASK) != 0;
 
-	if (gcb == GCB_Regional_Indicator)
-		it.ri_count = static_cast<uint8_t>(it.ri_count + 1u);
-	else
-		it.ri_count = 0;
+	it.odd_ri = (gcb == GCB_Regional_Indicator) && !it.odd_ri;
 
-	bool prefix = it_prefix(it);
-	if (gcb == GCB_ZWJ)
-	{
-		if (prefix)
-			it.gb11_armed = true;
-		prefix = false;
-	}
-	else if (ext)
-	{
-		it.gb11_armed = false;
-		prefix = true;
-	}
-	else if (gcb == GCB_Extend)
-	{
-		// prefix sticks
-	}
-	else
-	{
-		prefix = false;
-		it.gb11_armed = false;
-	}
-	it_prefix_set(it, prefix);
+	// A code point without InCB breaks the chain, even if it extends the cluster
+	// (e.g. the zero width non-joiner, whose purpose is to prevent a conjunct).
+	it.after_linker = (incb == InCB_Linker) || (incb == InCB_Extend && it.after_linker);
 
-	uint8_t st = it_incb(it);
-	if (incb == InCB_Linker)
-	{
-		if (st == 1u || st == 2u)
-			st = 2u;
-	}
-	else if (incb == InCB_Extend)
-	{
-		// no change
-	}
-	else if (incb == InCB_Consonant)
-	{
-		st = 1u;
-	}
-	else
-	{
-		if (gcb != GCB_Extend && gcb != GCB_ZWJ)
-			st = 0u;
-	}
-	it_incb_set(it, st);
+	it.after_zwj = (gcb == GCB_ZWJ) && it.after_pict;
+	it.after_pict = ext || (gcb == GCB_Extend && it.after_pict);
 
 	it.prev_props = props;
 }
@@ -438,7 +375,8 @@ size_t grapheme_next(GraphemeIter &it)
 	char32_t cp;
 	bool valid;
 	size_t n = decode(it.cur, it.end, &cp, &valid);
-	init_cluster_state(it, grapheme_props(cp));
+	grapheme_init(it, it.cur, static_cast<size_t>(it.end - it.cur)); // reset the state
+	join_state(it, grapheme_props(cp));
 	it.cur += n;
 
 	while (it.cur < it.end)
