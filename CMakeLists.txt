@@ -1378,6 +1378,15 @@ if(WITH_APPLICATION)
         set_tests_properties(long_fit_notice PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 300)
     endif()
 
+    # "Remove from formula" on the response of a model, and the commands of the list of columns of an analysis on a formula
+    # without a response (see tools/test_formula_menu.cpp).
+    if(WITH_GUI)
+        add_executable(test_formula_menu tools/test_formula_menu.cpp)
+        target_link_libraries(test_formula_menu PRIVATE phon-gui phon-app phon_engine Qt6::Widgets)
+        add_test(NAME formula_menu COMMAND test_formula_menu)
+        set_tests_properties(formula_menu PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 300)
+    endif()
+
     # Sound views: the pitch is drawn in its own track or over the spectrogram, never both (see
     # tools/test_sound_view.cpp).
     if(WITH_GUI)

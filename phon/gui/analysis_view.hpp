@@ -518,13 +518,13 @@ private:
 	void showDiagnosticNote(const QString &text, bool warning = false);
 
 	// Effects tab — model-implied effect of a focal predictor with CI ribbon
-	// (numeric focal) or points + error bars (categorical focal). Phase 2
-	// MVP: single focal, others held fixed at reference level / mean.
-	// Optional By-factor combo (Phase 2.5) shows one curve per level of a
-	// second categorical predictor, revealing how the focal effect differs
-	// across by-levels. Refuses cleanly for by-factor smooths and re-smooths.
-	// Conditional-prediction controls (Phase B) let the user pick a random-
-	// effects group to condition on, with a checkable list of levels.
+	// (numeric focal) or points + error bars (categorical focal); the other
+	// predictors are held fixed at their reference level / mean.
+	// The optional By-factor combo shows one curve per level of a second,
+	// categorical predictor, revealing how the focal effect differs across
+	// by-levels (selected automatically for a by-factor smooth).
+	// Conditional-prediction controls let the user pick a random-effects
+	// group to condition on, with a checkable list of levels.
 	QComboBox *m_effects_focal_combo = nullptr;
 	QComboBox *m_effects_by_combo = nullptr;
 	QComboBox *m_effects_y_combo = nullptr;   // second numeric predictor: surface plot
@@ -652,7 +652,6 @@ private:
 	// Boxplot: every value as a jittered point, and a violin behind each box.
 	QCheckBox *m_eda_points_check = nullptr;
 	QCheckBox *m_eda_violin_check = nullptr;
-	// Scatter: a LOESS smoother per group, and its span.
 	// Formant chart: the pair of formants (or the three, in 3D), the third variable of the 3D chart, and the scale
 	// of the frequencies (Hz, Bark, ERB).
 	QLabel *m_eda_formant_pair_label = nullptr;
@@ -664,6 +663,7 @@ private:
 	// Rename the X/Y/Z slots after the formants of the chosen pair, and pick the columns F1, F2, F3 if they exist.
 	void applyFormantPair(bool select_columns);
 	FormantPair edaFormantPair() const;
+	// Scatter: a LOESS smoother per group, and its span.
 	QCheckBox *m_eda_loess_check = nullptr;
 	QLabel *m_eda_span_label = nullptr;
 	QDoubleSpinBox *m_eda_span_spin = nullptr;

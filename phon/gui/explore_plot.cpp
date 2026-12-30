@@ -38,8 +38,7 @@
 
 namespace phonometrica {
 
-// "Name (unit)", or the name alone when there is no unit.
-static QString withUnit(const QString &name, const QString &unit)
+QString withUnit(const QString &name, const QString &unit)
 {
 	return unit.isEmpty() ? name : QStringLiteral("%1 (%2)").arg(name, unit);
 }

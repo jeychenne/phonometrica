@@ -178,7 +178,6 @@ void AnalysisView::onFit()
 
 		stats::FitNoticeScope notice(long_fit_question(this, status));
 		int index = m_analysis->fit(formula, family, cb, priors_ptr, max_iter, opts_ptr);
-		auto &m = m_analysis->model(index);
 
 		QApplication::restoreOverrideCursor();
 		if (progress) progress->setVisible(false);
@@ -651,6 +650,13 @@ void AnalysisView::updatePriorResidualVisibility()
 		w->setVisible(is_gaussian);
 }
 
+// Whether the text of a formula, complete or not, seems to have an s(), te() or ti() term.
+static bool has_smooth_term(const QString &formula)
+{
+	static const QRegularExpression smooth_re(QStringLiteral(R"((^|[^A-Za-z0-9_.'])(s|te|ti)\s*\()"));
+	return smooth_re.match(formula).hasMatch();
+}
+
 // Enable the ML/REML row where the choice means something:
 //   - Gaussian linear mixed models (family == "gaussian" and a random-effects
 //     term): ML vs REML for the variance components;
@@ -673,12 +679,11 @@ void AnalysisView::updateMethodVisibility()
 {
 	updateQuadratureVisibility();
 	if (!m_method_combo || !m_method_label) return;
-	static const QRegularExpression smooth_re(QStringLiteral(R"((^|[^A-Za-z0-9_.'])(s|te|ti)\s*\()"));
 	const QString formula = m_formula_edit->text();
 	QString family_data = m_family_combo->currentData().toString();
 	bool is_gaussian = (family_data == QStringLiteral("gaussian"));
 	bool has_re = formula.contains(QStringLiteral("(")) && formula.contains(QStringLiteral("|"));
-	bool has_smooth = smooth_re.match(formula).hasMatch();
+	bool has_smooth = has_smooth_term(formula);
 	bool no_gcv = has_smooth && (family_data == QStringLiteral("negbin")
 	                             || family_data == QStringLiteral("beta")
 	                             || family_data == QStringLiteral("student"));
@@ -782,14 +787,13 @@ void AnalysisView::updateMethodVisibility()
 void AnalysisView::updateQuadratureVisibility()
 {
 	if (!m_quadrature_spin || !m_quadrature_label) return;
-	static const QRegularExpression smooth_re(QStringLiteral(R"((^|[^A-Za-z0-9_.'])(s|te|ti)\s*\()"));
 	const QString formula = m_formula_edit->text();
 	const QString family = m_family_combo->currentData().toString();
 	const bool counts_or_binary = family == QStringLiteral("binomial") || family == QStringLiteral("poisson")
 	                              || family == QStringLiteral("negbin");
 	const bool has_re = formula.contains(QStringLiteral("(")) && formula.contains(QStringLiteral("|"));
 	const bool bayesian = m_estimation_combo->currentData().toString() == QStringLiteral("bayesian");
-	const bool applicable = counts_or_binary && has_re && !bayesian && !smooth_re.match(formula).hasMatch();
+	const bool applicable = counts_or_binary && has_re && !bayesian && !has_smooth_term(formula);
 	m_quadrature_spin->setEnabled(applicable);
 	m_quadrature_label->setEnabled(applicable);
 	const QString tip = applicable
@@ -810,8 +814,7 @@ void AnalysisView::updateQuadratureVisibility()
 bool AnalysisView::arApplicable() const
 {
 	if (!m_ar_mode_combo) return false;
-	static const QRegularExpression smooth_re(QStringLiteral(R"((^|[^A-Za-z0-9_.'])(s|te|ti)\s*\()"));
-	return smooth_re.match(m_formula_edit->text()).hasMatch()
+	return has_smooth_term(m_formula_edit->text())
 	    && m_family_combo->currentData().toString() == QStringLiteral("gaussian")
 	    && m_estimation_combo->currentData().toString() != QStringLiteral("bayesian");
 }

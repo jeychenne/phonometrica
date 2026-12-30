@@ -1016,8 +1016,14 @@ std::optional<stats::Formula> AnalysisView::tryParseFormula()
 {
 	auto bytes = m_formula_edit->text().trimmed().toUtf8();
 	if (bytes.isEmpty()) return std::nullopt;
+	// "~ a + b", without a response (see applyFormula), is not a model but can still be edited from the list of columns.
+	// The parser requires a response: read the formula with a name that is not a column, and remove it.
+	const bool no_response = bytes.startsWith('~');
+	if (no_response) bytes.prepend("' ' ");
 	try {
-		return stats::Formula::parse(String(bytes.constData(), bytes.size()));
+		auto formula = stats::Formula::parse(String(bytes.constData(), bytes.size()));
+		if (no_response) formula.response = String();
+		return formula;
 	}
 	catch (...) {
 		return std::nullopt;
@@ -1027,7 +1033,16 @@ std::optional<stats::Formula> AnalysisView::tryParseFormula()
 void AnalysisView::applyFormula(const stats::Formula &formula)
 {
 	auto s = formula.to_string();
-	m_formula_edit->setText(QString::fromUtf8(s.data(), (int)s.size()));
+	auto text = QString::fromUtf8(s.data(), (int)s.size());
+	if (formula.response.empty())
+	{
+		// The response was removed: "~ a + b" instead of "'' ~ a + b". If there are no terms either, nothing is left
+		// of the formula, and the next column that is double-clicked is the response, as in a new analysis.
+		const bool no_terms = formula.intercept && formula.fixed.empty() && formula.smooth.empty() &&
+		                      formula.random.empty() && formula.offset.empty();
+		text = no_terms ? QString() : text.mid(text.indexOf('~'));
+	}
+	m_formula_edit->setText(text);
 	m_formula_edit->setFocus();
 	m_formula_edit->setCursorPosition(m_formula_edit->text().length());
 }

@@ -43,6 +43,9 @@ namespace phonometrica {
 
 class DataTable;
 
+// "Name (unit)", or the name alone when there is no unit: the title of an axis.
+QString withUnit(const QString &name, const QString &unit);
+
 // The entries of the Plot menu of the Explore tab, in the order of the menu's item data.
 enum class ExplorePlotType
 {

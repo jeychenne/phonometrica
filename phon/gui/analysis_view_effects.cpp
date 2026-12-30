@@ -33,22 +33,20 @@
 
 namespace phonometrica {
 
-// "Name (unit)", or the name alone when there is no unit.
-static QString withUnit(const QString &name, const QString &unit)
-{
-	return unit.isEmpty() ? name : QStringLiteral("%1 (%2)").arg(name, unit);
-}
-
 // =====================================================================
 // Effects tab
 // =====================================================================
 //
-// Phase 2 MVP: numeric focal → line + CI ribbon (100-point grid across
-// the observed range); categorical focal → markers + error bars (one
-// per level). All other categorical predictors held at their reference
-// level (vi.levels[0]); other numerics held at their observed mean.
-// Mixed-effects, Bayesian, by-factor smooths, and re-smooths are
-// refused with a message in the plot area.
+// Numeric focal → line + CI ribbon (100-point grid across the observed
+// range); categorical focal → markers + error bars (one per level); two
+// numeric predictors → surface with contour lines. All other categorical
+// predictors held at their reference level (vi.levels[0]); other numerics
+// held at their observed mean. The By-factor draws one curve (or surface)
+// per level of a categorical predictor, and is selected automatically for
+// a by-factor smooth. Mixed models and random smooths, frequentist or
+// Bayesian, are drawn at the population level, or for the levels of a
+// grouping factor chosen in Random. A plot that cannot be drawn is replaced
+// by a message in the plot area.
 
 namespace {
 

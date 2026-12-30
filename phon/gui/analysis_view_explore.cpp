@@ -270,7 +270,7 @@ void AnalysisView::onCustomizeEda()
 	// while they're still typing (Intermediate is treated as acceptable).
 	auto make_range_field = [](const std::optional<double> &v) {
 		auto *e = new QLineEdit;
-		e->setPlaceholderText(QObject::tr("required"));
+		e->setPlaceholderText(tr("required"));
 		auto *val = new QDoubleValidator(e);
 		val->setNotation(QDoubleValidator::StandardNotation);
 		e->setValidator(val);
@@ -348,9 +348,10 @@ void AnalysisView::onCustomizeEda()
 	// warn and keep the dialog open so the user can fix the field. We
 	// route accepted -> our lambda (instead of QDialog::accept directly)
 	// so we control the gate.
-	auto parse_check = [](QLineEdit *e) -> std::optional<double> {
+	auto parse_range_field = [](QLineEdit *e) -> std::optional<double> {
 		QString s = e->text().trimmed();
 		if (s.isEmpty()) return std::nullopt;
+		// Tolerate comma decimals from FR locales.
 		s.replace(',', '.');
 		bool ok = false;
 		double d = s.toDouble(&ok);
@@ -359,8 +360,8 @@ void AnalysisView::onCustomizeEda()
 	};
 	auto try_accept = [&]() {
 		if (xrange_check->isChecked()) {
-			auto lo = parse_check(xmin_edit);
-			auto hi = parse_check(xmax_edit);
+			auto lo = parse_range_field(xmin_edit);
+			auto hi = parse_range_field(xmax_edit);
 			if (!lo.has_value() || !hi.has_value()) {
 				QMessageBox::warning(&dlg, tr("Custom X range"),
 				    tr("Custom X range needs both min and max set to "
@@ -370,8 +371,8 @@ void AnalysisView::onCustomizeEda()
 			}
 		}
 		if (yrange_check->isChecked()) {
-			auto lo = parse_check(ymin_edit);
-			auto hi = parse_check(ymax_edit);
+			auto lo = parse_range_field(ymin_edit);
+			auto hi = parse_range_field(ymax_edit);
 			if (!lo.has_value() || !hi.has_value()) {
 				QMessageBox::warning(&dlg, tr("Custom Y range"),
 				    tr("Custom Y range needs both min and max set to "
@@ -412,30 +413,19 @@ void AnalysisView::onCustomizeEda()
 	// than producing a user-hostile error. Range fields are only consulted
 	// when the matching checkbox is on — try_accept already verified both
 	// fields parse when the checkbox is on, so the parses here can't fail.
-	auto parse_opt = [](QLineEdit *e) -> std::optional<double> {
-		QString s = e->text().trimmed();
-		if (s.isEmpty()) return std::nullopt;
-		// Tolerate comma decimals from FR locales.
-		s.replace(',', '.');
-		bool ok = false;
-		double d = s.toDouble(&ok);
-		if (!ok || !std::isfinite(d)) return std::nullopt;
-		return d;
-	};
-
 	m_eda_customization.title    = title_edit->text().trimmed();
 	m_eda_customization.x_label  = xlabel_edit->text().trimmed();
 	m_eda_customization.y_label  = ylabel_edit->text().trimmed();
 	if (xrange_check->isChecked()) {
-		m_eda_customization.x_min = parse_opt(xmin_edit);
-		m_eda_customization.x_max = parse_opt(xmax_edit);
+		m_eda_customization.x_min = parse_range_field(xmin_edit);
+		m_eda_customization.x_max = parse_range_field(xmax_edit);
 	} else {
 		m_eda_customization.x_min.reset();
 		m_eda_customization.x_max.reset();
 	}
 	if (yrange_check->isChecked()) {
-		m_eda_customization.y_min = parse_opt(ymin_edit);
-		m_eda_customization.y_max = parse_opt(ymax_edit);
+		m_eda_customization.y_min = parse_range_field(ymin_edit);
+		m_eda_customization.y_max = parse_range_field(ymax_edit);
 	} else {
 		m_eda_customization.y_min.reset();
 		m_eda_customization.y_max.reset();
