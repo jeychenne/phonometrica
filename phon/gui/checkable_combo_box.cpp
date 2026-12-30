@@ -69,6 +69,13 @@ void CheckableComboBox::setItems(const QStringList &items)
 	updateDisplayText();
 }
 
+QStringList CheckableComboBox::allItems() const
+{
+	QStringList result;
+	for (int i = ACTION_ROWS; i < m_model->rowCount(); i++) result << m_model->item(i)->text();
+	return result;
+}
+
 QStringList CheckableComboBox::checkedItems() const
 {
 	QStringList result;

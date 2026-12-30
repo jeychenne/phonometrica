@@ -1300,6 +1300,14 @@ if(WITH_APPLICATION)
         set_tests_properties(plot_colors PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 300)
     endif()
 
+    # The order of the levels of categorical variables in plots (see tools/test_level_order.cpp).
+    if(WITH_GUI)
+        add_executable(test_level_order tools/test_level_order.cpp)
+        target_link_libraries(test_level_order PRIVATE phon-gui phon-app phon_engine Qt6::Widgets)
+        add_test(NAME level_order COMMAND test_level_order)
+        set_tests_properties(level_order PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 300)
+    endif()
+
     # Every figure of the interface can be saved as PDF, SVG, PNG and TIFF (see tools/test_figure_export.cpp).
     if(WITH_GUI)
         add_executable(test_figure_export tools/test_figure_export.cpp)

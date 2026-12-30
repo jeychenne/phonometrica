@@ -298,6 +298,33 @@ void ExplorePlotter::edaNumericTypes(ExplorePlotType ptype, const String &x_name
 	if (y_numeric && y_cat_slot && isColumnBinary(y_name)) y_numeric = false;
 }
 
+std::vector<QString> ExplorePlotter::chosenOrder(const QString &variable, const std::vector<QString> &values) const
+{
+	if (!m_spec.order.contains(variable)) return {};
+	std::vector<QString> levels;
+	QSet<QString> seen;
+	for (auto &value : values)
+	{
+		if (seen.contains(value)) continue;
+		seen.insert(value);
+		levels.push_back(value);
+	}
+	return arrange(variable, levels);
+}
+
+// Number the levels again after `labels`, their labels, were arranged in another order.
+static void arrangeIndexed(const LevelOrders &orders, const QString &variable, std::vector<int> &index, std::vector<QString> &labels)
+{
+	auto it = orders.find(variable);
+	if (it == orders.end()) return;
+	const auto positions = levelPositions(*it, labels);
+	std::vector<int> rank(labels.size());
+	for (size_t i = 0; i < positions.size(); i++) rank[positions[i]] = int(i);
+	for (int &i : index)
+		if (i >= 0) i = rank[size_t(i)];
+	labels = permuted(labels, positions);
+}
+
 ExplorePlotter::EdaTrajectoryData ExplorePlotter::computeEdaTrajectories(const std::function<double(intptr_t)> &xn,
                                                                      const std::function<double(intptr_t)> &yn,
                                                                      intptr_t g_col, intptr_t f_col) const
@@ -335,10 +362,12 @@ ExplorePlotter::EdaTrajectoryData ExplorePlotter::computeEdaTrajectories(const s
 	};
 	if (g_col >= 0) {
 		levels(g_col, in.group, out.group_levels);
+		arrangeIndexed(m_spec.order, m_spec.group, in.group, out.group_levels);
 		in.group_count = (int) out.group_levels.size();
 	}
 	if (f_col >= 0) {
 		levels(f_col, in.facet, out.facet_levels);
+		arrangeIndexed(m_spec.order, m_spec.facet, in.facet, out.facet_levels);
 		in.facet_count = (int) out.facet_levels.size();
 	}
 
@@ -422,13 +451,16 @@ ExplorePlotter::EdaBarData ExplorePlotter::computeEdaBars(const std::function<St
 		}
 	};
 	levels(xc, in.category, out.categories);
+	arrangeIndexed(m_spec.order, m_x, in.category, out.categories);
 	in.category_count = (int) out.categories.size();
 	if (g_col >= 0) {
 		levels([&](intptr_t r) { return dt->get_cell(r, g_col); }, in.group, out.group_levels);
+		arrangeIndexed(m_spec.order, m_spec.group, in.group, out.group_levels);
 		in.group_count = (int) out.group_levels.size();
 	}
 	if (f_col >= 0) {
 		levels([&](intptr_t r) { return dt->get_cell(r, f_col); }, in.facet, out.facet_levels);
+		arrangeIndexed(m_spec.order, m_spec.facet, in.facet, out.facet_levels);
 		in.facet_count = (int) out.facet_levels.size();
 	}
 	out.result = eda::compute_bars(in);
@@ -477,6 +509,7 @@ void ExplorePlotter::render(PlotWidget *plot)
 	m_plot = plot;
 	m_plot->setColors(m_spec.custom.colors);
 	m_hint.clear();
+	m_level_variables.clear();
 	m_ctl = ExploreControls();
 	m_drawn_type = ExplorePlotType::Auto;
 
@@ -854,6 +887,16 @@ void ExplorePlotter::render(PlotWidget *plot)
 	m_ctl.z_slot_label = (chart3d);
 	m_ctl.z_combo = (chart3d);
 
+	// The variables whose levels the plot shows (not the virtual columns, which are numeric).
+	{
+		auto add = [this](const QString &name) { if (!name.isEmpty() && !m_level_variables.contains(name)) m_level_variables << name; };
+		if (is_heatmap || is_proportion || kind == KBarChart || kind == KMeans || (kind == KBoxPlot && !box_single)) add(x_name_q);
+		if (is_heatmap) add(y_name_q);
+		if (show_group) add(group_name_q);
+		if (kind == KScatter && g_col >= 0 && resolveCombo(m_spec.style) >= 0) add(m_spec.style);
+		if (show_facet) add(facet_name_q);
+	}
+
 	// Effective formant flag: implicit for FormantChart, explicit for Scatter.
 	bool formant = is_formant_chart
 		|| (kind == KScatter && m_spec.formant);
@@ -980,7 +1023,9 @@ void ExplorePlotter::render(PlotWidget *plot)
 			}
 			facets[idx[qf]].second.push_back(r);
 		}
-		return facets;
+		std::vector<QString> levels;
+		for (auto &facet : facets) levels.push_back(facet.first);
+		return permuted(facets, levelPositions(m_spec.order.value(facet_name_q), levels));
 	};
 
 	// ── Helper: the levels of a variable over the panels of a faceted plot ──
@@ -1158,6 +1203,13 @@ void ExplorePlotter::render(PlotWidget *plot)
 					if (l_col >= 0) groups[gi].symbols.push_back(mostFrequentLabel(cell.label_freq));
 				}
 			}
+		}
+		if (g_col >= 0)
+		{
+			std::vector<QString> levels;
+			for (auto &g : groups) levels.push_back(g.label);
+			groups = permuted(groups, levelPositions(m_spec.order.value(group_name_q), levels));
+			for (size_t gi = 0; gi < groups.size(); gi++) groups[gi].color_index = (int) gi;
 		}
 		size_t npoints = 0;
 		for (auto &g : groups) npoints += g.x.size();
@@ -1620,17 +1672,19 @@ void ExplorePlotter::render(PlotWidget *plot)
 			};
 
 			// First pass: discover the union of X and Y levels across all
-			// facet partitions, in source-row order. This guarantees a
-			// stable, intuitive ordering and that every cell can address
-			// the same row / column index space.
-			for (auto &fp : facets) {
-				for (intptr_t r : fp.second) {
-					auto vx = xc(r); auto vy = yc(r);
-					if (vx.empty() || vy.empty()) continue;
-					ensure_x(QString::fromUtf8(vx.data(), (int)vx.size()));
-					ensure_y(QString::fromUtf8(vy.data(), (int)vy.size()));
-				}
+			// facet partitions, in source-row order (or in the order chosen
+			// for the variable), as without Facet, so that every cell can
+			// address the same row / column index space.
+			for (intptr_t r : panel_rows) {
+				auto vx = xc(r); auto vy = yc(r);
+				if (vx.empty() || vy.empty()) continue;
+				ensure_x(QString::fromUtf8(vx.data(), (int)vx.size()));
+				ensure_y(QString::fromUtf8(vy.data(), (int)vy.size()));
 			}
+			x_levels = arrange(x_name_q, x_levels);
+			y_levels = arrange(y_name_q, y_levels);
+			for (size_t i = 0; i < x_levels.size(); i++) x_idx[x_levels[i]] = (int) i;
+			for (size_t i = 0; i < y_levels.size(); i++) y_idx[y_levels[i]] = (int) i;
 			if (x_levels.empty() || y_levels.empty()) {
 				m_plot->clear(); return;
 			}
@@ -1741,6 +1795,10 @@ void ExplorePlotter::render(PlotWidget *plot)
 				}
 			}
 			if (x_levels.empty()) { m_plot->clear(); return; }
+			x_levels = arrange(x_name_q, x_levels);
+			for (size_t i = 0; i < x_levels.size(); i++) x_idx[x_levels[i]] = (int) i;
+			if (g_col >= 0) g_levels = arrange(group_name_q, g_levels);
+			for (size_t i = 0; i < g_levels.size(); i++) g_idx[g_levels[i]] = (int) i;
 			int nx = (int)x_levels.size();
 			int ng = (int)g_levels.size();
 
@@ -1887,8 +1945,8 @@ void ExplorePlotter::render(PlotWidget *plot)
 
 			std::vector<PlotWidget::HistBin> ref_bins;
 			if (g_col >= 0) {
-				ref_bins = PlotWidget::computeGroupedBins(all_vals, all_groups,
-				                                          hist_group_labels, nbins);
+				ref_bins = PlotWidget::computeGroupedBins(all_vals, all_groups, hist_group_labels, nbins,
+				                                          chosenOrder(group_name_q, all_groups));
 			} else {
 				ref_bins = PlotWidget::computeBins(all_vals, nbins);
 			}
@@ -2024,8 +2082,8 @@ void ExplorePlotter::render(PlotWidget *plot)
 				group_order.add(style_groups, rows);
 				category_order.add(groups, rows);
 			}
-			box_secondary_labels = group_order.levels();
-			m_plot->setFacetBoxCategories(category_order.levels());
+			box_secondary_labels = arrange(group_name_q, group_order.levels());
+			m_plot->setFacetBoxCategories(arrange(x_name_q, category_order.levels()));
 			for (size_t f = 0; f < facets.size(); f++) {
 				PlotWidget::FacetCell cell;
 				cell.label = facets[f].first;
@@ -2058,8 +2116,8 @@ void ExplorePlotter::render(PlotWidget *plot)
 				group_order.add(panels.back().groups, panels.back().first_rows);
 				style_order.add(panels.back().styles, panels.back().first_rows);
 			}
-			color_labels = group_order.levels();
-			style_labels = style_order.levels();
+			color_labels = arrange(group_name_q, group_order.levels());
+			style_labels = arrange(m_spec.style, style_order.levels());
 
 			// Shared ranges: those of the points as drawn (the means, with Pool by), and of their ellipses.
 			double xlo = std::numeric_limits<double>::infinity(), xhi = -xlo;
@@ -2212,6 +2270,7 @@ void ExplorePlotter::render(PlotWidget *plot)
 			// Build per-group density curves before moving vals/groups
 			// into the plot — each curve uses its group's count for
 			// scaling so the curve heights match the (overlaid) bars.
+			const auto group_levels = chosenOrder(group_name_q, groups);
 			std::vector<PlotWidget::DensityCurve> curves;
 			if (want_density) {
 				// Discover groups in first-seen order, matching how
@@ -2224,6 +2283,7 @@ void ExplorePlotter::render(PlotWidget *plot)
 						g_order.push_back(groups[i]);
 					}
 				}
+				g_order = arrange(group_name_q, g_order);
 				// Pool the X support so every group's curve spans the
 				// same range — keeps visual comparison meaningful.
 				double pool_lo = *std::min_element(vals.begin(), vals.end());
@@ -2240,7 +2300,7 @@ void ExplorePlotter::render(PlotWidget *plot)
 				}
 			}
 			m_plot->setHistogramData(std::move(vals), std::move(groups),
-			                              x_name_q, density_only ? tr("Density") : tr("Count"), title, nbins);
+			                              x_name_q, density_only ? tr("Density") : tr("Count"), title, nbins, group_levels);
 			if (!curves.empty()) m_plot->setDensityCurves(std::move(curves));
 			else m_plot->clearDensityCurve();
 		} else {
@@ -2282,11 +2342,13 @@ void ExplorePlotter::render(PlotWidget *plot)
 		if (vals.empty()) { m_plot->clear(); return; }
 		QString title = box_single ? x_name_q : y_name_q + QStringLiteral(" ~ ") + x_name_q;
 		if (g_col >= 0) title += QStringLiteral(" | ") + group_name_q;
+		const auto group_levels = box_single ? std::vector<QString>() : chosenOrder(x_name_q, groups);
+		const auto style_levels = chosenOrder(group_name_q, style_groups);
 		m_plot->setBoxPlotData(std::move(groups), std::move(vals),
 		                            box_single ? QString() : x_name_q,
 		                            box_single ? x_name_q : y_name_q, title,
 		                            std::move(rows), std::move(style_groups),
-		                            m_spec.means);
+		                            m_spec.means, group_levels, style_levels);
 	}
 	else if (kind == KHeatmap)
 	{
@@ -2333,6 +2395,12 @@ void ExplorePlotter::render(PlotWidget *plot)
 			m_plot->clear();
 			return;
 		}
+		const auto columns = levelPositions(m_spec.order.value(x_name_q), x_levels);
+		const auto lines = levelPositions(m_spec.order.value(y_name_q), y_levels);
+		x_levels = permuted(x_levels, columns);
+		y_levels = permuted(y_levels, lines);
+		counts = permuted(counts, lines);
+		for (auto &line : counts) line = permuted(line, columns);
 
 		QString title = y_name_q + QStringLiteral(" ~ ") + x_name_q;
 		m_plot->setHeatmapData(std::move(x_levels), std::move(y_levels),
@@ -2427,6 +2495,17 @@ void ExplorePlotter::render(PlotWidget *plot)
 			m_plot->clear();
 			return;
 		}
+		const auto x_order = levelPositions(m_spec.order.value(x_name_q), x_levels);
+		x_levels = permuted(x_levels, x_order);
+		if (g_col >= 0)
+		{
+			const auto g_order = levelPositions(m_spec.order.value(group_name_q), g_levels);
+			g_levels = permuted(g_levels, g_order);
+			n_cell = permuted(n_cell, g_order);
+			k_cell = permuted(k_cell, g_order);
+		}
+		for (auto &cells : n_cell) cells = permuted(cells, x_order);
+		for (auto &cells : k_cell) cells = permuted(cells, x_order);
 
 		// Wilson 95% interval (z = 1.96). Single-CI level is plenty for v1
 		// — a future enhancement can reuse m_eda_ellipse_spin as a generic
@@ -2513,13 +2592,15 @@ void ExplorePlotter::render(PlotWidget *plot)
 			if (p_col >= 0)
 				title += pooled_suffix;
 
+			const auto group_levels = chosenOrder(group_name_q, pts.groups);
+			const auto style_levels = chosenOrder(m_spec.style, pts.styles);
 			m_plot->setGroupedScatterData(
 				std::move(pts.groups), std::move(pts.x), std::move(pts.y),
 				x_name_q, y_name_q, title,
 				show_means_local, show_ellipses_local, chi2_scale_local,
 				formant, formant,
 				std::move(pts.labels), std::move(pts.styles), std::move(pts.rows),
-				show_regression_lines);
+				show_regression_lines, group_levels, style_levels);
 		}
 		else
 		{
@@ -2791,6 +2872,13 @@ void ExplorePlotter::computeSummary(ExploreSummary &result) const
 		}
 		panels[pi].rows.push_back(r);
 	}
+	if (f_col >= 0)
+	{
+		std::vector<QString> levels;
+		for (auto &p : panels) levels.push_back(p.label);
+		panels = permuted(panels, levelPositions(m_spec.order.value(facet_name_q), levels));
+	}
+	if (g_col >= 0) group_levels = arrange(group_name_q, group_levels);
 	auto group_of = [&](intptr_t r) -> QString { return (g_col >= 0) ? qstr(dt->get_cell(r, g_col)) : QString(); };
 
 	// ── Table assembly ──
@@ -2843,7 +2931,7 @@ void ExplorePlotter::computeSummary(ExploreSummary &result) const
 		std::sort(order.begin(), order.end());
 		std::vector<QString> levels;
 		for (auto &item : order) levels.push_back(item.second);
-		return levels;
+		return arrange(x_name_q, levels);
 	};
 
 	switch (mode)
@@ -3002,6 +3090,7 @@ void ExplorePlotter::computeSummary(ExploreSummary &result) const
 			auto &cell = pooled[key];
 			by_group[key.first].push_back({ cell.first[0] / cell.second, cell.first[1] / cell.second, cell.first[2] / cell.second });
 		}
+		if (g_col >= 0) order = arrange(group_name_q, order);
 		for (auto &g : order)
 		{
 			auto &pts = by_group[g];
@@ -3218,6 +3307,28 @@ void ExplorePlotter::computeSummary(ExploreSummary &result) const
 		struct Block { std::vector<QString> y_levels; std::map<std::pair<QString, QString>, int> counts; };
 		std::vector<Block> blocks(panels.size());
 		intptr_t included = 0;
+		// The levels in the order of the plot, the same in every panel.
+		{
+			std::vector<intptr_t> rows;
+			for (auto &p : panels) rows.insert(rows.end(), p.rows.begin(), p.rows.end());
+			std::sort(rows.begin(), rows.end());
+			std::vector<QString> y_levels;
+			QSet<QString> x_seen, y_seen;
+			auto add = [](QSet<QString> &seen, std::vector<QString> &levels, const QString &level) {
+				if (seen.contains(level)) return;
+				seen.insert(level);
+				levels.push_back(level);
+			};
+			for (intptr_t r : rows)
+			{
+				auto vx = xc(r), vy = yc(r);
+				if (vx.empty() || vy.empty()) continue;
+				add(x_seen, x_levels, qstr(vx));
+				add(y_seen, y_levels, qstr(vy));
+			}
+			x_levels = arrange(x_name_q, x_levels);
+			for (auto &b : blocks) b.y_levels = arrange(y_name_q, y_levels);
+		}
 		for (size_t pi = 0; pi < panels.size(); pi++)
 		{
 			for (intptr_t r : panels[pi].rows)
@@ -3225,12 +3336,14 @@ void ExplorePlotter::computeSummary(ExploreSummary &result) const
 				auto vx = xc(r), vy = yc(r);
 				if (vx.empty() || vy.empty()) continue;
 				auto qx = qstr(vx), qy = qstr(vy);
-				if (std::find(x_levels.begin(), x_levels.end(), qx) == x_levels.end()) x_levels.push_back(qx);
-				auto &b = blocks[pi];
-				if (std::find(b.y_levels.begin(), b.y_levels.end(), qy) == b.y_levels.end()) b.y_levels.push_back(qy);
-				b.counts[{ qy, qx }]++;
+				blocks[pi].counts[{ qy, qx }]++;
 				included++;
 			}
+			// Without the levels of Y that the panel does not have.
+			auto &b = blocks[pi];
+			QSet<QString> present;
+			for (auto &cell : b.counts) present.insert(cell.first.first);
+			std::erase_if(b.y_levels, [&](const QString &level) { return !present.contains(level); });
 		}
 		if (x_levels.empty()) return;
 

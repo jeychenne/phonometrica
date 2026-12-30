@@ -220,6 +220,37 @@ and in an effects plot. They are kept until the analysis is closed, but they are
    In the dark theme, colors that would be difficult to see are displayed in a lighter shade. Exported figures have a white
    background and use the exact colors that you chose.
 
+.. _stat-level-order:
+
+**Order…** opens a dialog in which you can choose the order of the levels of the categorical variables of the plot, for example
+*i e a o u* instead of the order in which the vowels appear in the data. Choose a variable, and then drag its levels or use the
+buttons **Up** and **Down**. The plot is updated immediately. The **Sort** menu arranges all the levels at once, and you can
+then adjust the result:
+
+.. list-table:: Sort menu
+   :header-rows: 1
+   :widths: 30 70
+
+   * - Command
+     - Order
+   * - Default order
+     - Order of the data in the **Explore** tab; reference level, then alphabetical order in the **Effects** tab
+   * - Alphabetical
+     - Alphabetical order, in which numbers are sorted by value (*s2* precedes *s10*)
+   * - Number of observations
+     - From the most frequent level to the least frequent one
+   * - Median of *Y*
+     - From the lowest median of the variable on the Y axis to the highest one, if this variable is numeric
+   * - Reverse
+     - Opposite of the current order
+
+The order applies to the axes, the groups, the panels, the legend and the summary table. It belongs to the variable: it is kept
+when you choose another type of plot, it is shared by the **Explore** and **Effects** tabs, and it is saved with the analysis.
+It does not modify the models, whose reference level is chosen separately. Since the colors of a palette are assigned in the order
+of the groups, they may change with this order, unlike the colors that you chose for a group. If new levels appear in the data,
+they are displayed after the others. The command *Order of the levels in plots...* of the list of variables (right-click a column)
+opens the same dialog.
+
 **Save as** exports the plot as a PDF, SVG, PNG or TIFF file (see :ref:`figure-formats`), or the summary table. **Copy as script**, in the
 same menu, copies a script that draws the same plot, which you can adapt, for example to create one figure per speaker (see
 :ref:`plotting`). **Detach** displays the plot in a separate window.

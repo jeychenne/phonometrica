@@ -306,6 +306,7 @@ AnalysisView::AnalysisView(Handle<Analysis> analysis, QWidget *parent) :
 	m_analysis(std::move(analysis))
 {
 	m_analysis->open();
+	m_level_orders = fromAnalysis(m_analysis->level_orders());
 	m_check_icon = Theme::icon(QStringLiteral(":/icons/check.svg"), ThemeRole::AccentInk);
 	m_residuals_task = new BackgroundTask(this);
 	setupUi();
@@ -1300,6 +1301,15 @@ void AnalysisView::setupUi()
 		ToolbarKit::addTextToggle(bar, action);
 		connect(action, &QAction::triggered, this, [this, plot]() { onChooseColors(*plot); });
 	};
+	// Order…, in the toolbar of the tabs whose plots show levels of categorical variables.
+	auto add_order_action = [this](QToolBar *bar, Page page) {
+		auto *action = new QAction(Theme::icon(QStringLiteral(":/icons/list-ordered.svg")), tr("Order…"), this);
+		action->setToolTip(tr("Choose the order of the levels of categorical variables. The Explore and Effects tabs share it."));
+		action->setEnabled(false);
+		ToolbarKit::addTextToggle(bar, action);
+		connect(action, &QAction::triggered, this, [this, page]() { onOrderLevels(page); });
+		return action;
+	};
 
 	// Post-hoc tab: Copy ▾ and Save as ▾, the choices as a strip under them, and the results as a report.
 	auto *posthoc_widget = new QWidget;
@@ -1618,6 +1628,7 @@ void AnalysisView::setupUi()
 		addSaveFigureActions(menu, this, tr("Save plot"), QStringLiteral("effects"), [this]() { return m_effects_plot->figure(); });
 	};
 	add_colors_action(effects_toolbar, &m_effects_plot);
+	m_effects_order_action = add_order_action(effects_toolbar, Page::Effects);
 	auto *effects_save_menu = new QMenu(this);
 	m_effects_detach.add_save_actions(effects_save_menu);
 	effects_save_menu->addSeparator();
@@ -1790,6 +1801,7 @@ void AnalysisView::setupUi()
 	ToolbarKit::addTextToggle(eda_toolbar, eda_customize_action);
 	connect(eda_customize_action, &QAction::triggered, this, &AnalysisView::onCustomizeEda);
 	add_colors_action(eda_toolbar, &m_eda_plot);
+	m_eda_order_action = add_order_action(eda_toolbar, Page::Exploration);
 
 	ToolbarKit::addSpacer(eda_toolbar);
 
@@ -4240,6 +4252,10 @@ void AnalysisView::onColumnContextMenu(const QPoint &pos)
 		}
 	}
 
+	// ── Order of the levels in plots ─────────────────────────────────
+
+	QAction *order_action = ref_menu ? menu.addAction(tr("Order of the levels in plots…")) : nullptr;
+
 	// ── Contrasts ────────────────────────────────────────────────────
 
 	QAction *treatment_action = nullptr, *sum_action = nullptr;
@@ -4364,6 +4380,9 @@ void AnalysisView::onColumnContextMenu(const QPoint &pos)
 			m_analysis->clear_reference_level(name_s);
 		else
 			m_analysis->set_reference_level(name_s, String(chosen->data().toString().toUtf8().constData()));
+	}
+	else if (order_action && chosen == order_action) {
+		orderLevels({ { name, LevelOrderDialog::levelsOf(*m_analysis->data(), name) } }, QString());
 	}
 	else if (chosen == treatment_action || chosen == sum_action) {
 		m_analysis->set_sum_contrasts(String(name.toUtf8().constData()), chosen == sum_action);
@@ -6291,6 +6310,63 @@ void AnalysisView::setPlotColors(const PlotColors &colors)
 	for (auto *plot : { m_eda_plot, m_effects_plot, m_plot }) plot->setColors(colors);
 }
 
+void AnalysisView::onOrderLevels(Page page)
+{
+	if (!m_analysis->has_source()) return;
+	if (page == Page::Effects)
+	{
+		orderLevels(m_effects_level_variables, QString());
+		return;
+	}
+	std::vector<LevelOrderDialog::Variable> variables;
+	for (auto &name : m_eda_level_variables)
+		variables.push_back({ name, LevelOrderDialog::levelsOf(*m_analysis->data(), name) });
+	const auto spec = exploreSpec();
+	// A variable whose levels are shown is not the one that they are compared on.
+	const bool numeric = !m_eda_level_variables.contains(spec.y) && ExplorePlotter::columnIsNumeric(m_analysis->data(), spec.y);
+	orderLevels(std::move(variables), numeric ? spec.y : QString());
+}
+
+void AnalysisView::orderLevels(std::vector<LevelOrderDialog::Variable> variables, const QString &y)
+{
+	if (variables.empty()) return;
+	LevelOrderDialog dialog(std::move(variables), m_level_orders, m_analysis->data(), y, this);
+	connect(&dialog, &LevelOrderDialog::ordersChanged, this, &AnalysisView::setLevelOrders);
+	if (dialog.exec() == QDialog::Accepted)
+	{
+		setLevelOrders(dialog.orders());
+		saveLevelOrders();
+	}
+}
+
+void AnalysisView::setLevelOrders(const LevelOrders &orders)
+{
+	const auto previous = m_level_orders;
+	m_level_orders = orders;
+	auto changed = [&](const QString &name) { return previous.value(name) != orders.value(name); };
+	if (std::any_of(m_eda_level_variables.begin(), m_eda_level_variables.end(), changed))
+	{
+		updateEdaPlot();
+		updateEdaSummary();
+	}
+	if (std::any_of(m_effects_level_variables.begin(), m_effects_level_variables.end(),
+	                [&](const LevelOrderDialog::Variable &v) { return changed(v.name); }))
+		updateEffectsPlot();
+}
+
+void AnalysisView::saveLevelOrders()
+{
+	m_analysis->set_level_orders(toAnalysis(m_level_orders));
+}
+
+void AnalysisView::replaceLevelOrders(const LevelOrders &orders)
+{
+	const bool modified = m_analysis->modified();
+	m_level_orders = orders;
+	saveLevelOrders();
+	if (!modified) m_analysis->set_unmodified();
+}
+
 void AnalysisView::onRefreshEdaPlot()
 {
 	// updateEdaPlot() reads cells fresh from m_analysis->data()->get_cell()
@@ -6770,6 +6846,7 @@ ExploreSpec AnalysisView::exploreSpec() const
 	spec.error_bar = static_cast<eda::ErrorBar>(m_eda_errbar_combo->currentData().toInt());
 	spec.points = m_eda_points_check->isChecked();
 	spec.violins = m_eda_violin_check->isChecked();
+	spec.order = m_level_orders;
 	spec.custom = m_eda_customization;
 	spec.custom.colors = m_plot_colors;
 	if (spec.type == EdaPlotType::FormantChart && spec.formant_pair == FormantPair::F1F2F3)
@@ -6840,6 +6917,7 @@ void AnalysisView::setExploreSpec(const ExploreSpec &spec)
 	set_check(m_eda_points_check, spec.points);
 	set_check(m_eda_violin_check, spec.violins);
 	m_eda_customization = spec.custom;
+	replaceLevelOrders(spec.order);
 	setPlotColors(spec.custom.colors);
 	if (std::isfinite(spec.yaw) && std::isfinite(spec.pitch))
 		m_eda_plot->setView3D(spec.yaw, spec.pitch);
@@ -6888,6 +6966,9 @@ ModelPlotSpec AnalysisView::effectsSpec() const
 	spec.intervals = m_effects_show_ci_check->isChecked();
 	spec.legend = m_effects_show_legend_check->isChecked();
 	spec.original_scale = !m_effects_scale_box->isHidden() && m_effects_scale->currentIndex() == 1;
+	QStringList variables;
+	for (auto &v : m_effects_level_variables) variables << v.name;
+	spec.order = restrictedTo(m_level_orders, variables);
 	spec.custom.colors = m_plot_colors;
 	return spec;
 }
@@ -6912,6 +6993,7 @@ QString AnalysisView::setModelPlotSpec(int index, const ModelPlotSpec &spec)
 {
 	if (index < 0 || index >= m_analysis->model_count())
 		return tr("There is no model %1 in this analysis.").arg(index + 1);
+	replaceLevelOrders(spec.order);
 	setPlotColors(spec.custom.colors);
 	if (m_current_model != index)
 		m_model_list->setCurrentRow(index);   // displays the model, drawing its plots with the tabs' defaults
@@ -7086,6 +7168,7 @@ QString AnalysisView::plotScript(Page page) const
 	if (page == Page::Exploration)
 	{
 		auto spec = exploreSpec();
+		spec.order = restrictedTo(m_level_orders, m_eda_level_variables);
 		spec.custom.colors = m_plot_colors.restrictedTo(m_eda_plot->colorNames());
 		lines << QStringLiteral("var p = ") + exploreSpecToScript(spec, QStringLiteral("data"));
 	}
@@ -7228,6 +7311,8 @@ void AnalysisView::updateEdaPlot()
 	plotter.render(m_eda_plot);
 	applyEdaControls(plotter.controls());
 	setEdaHint(plotter.hint());
+	m_eda_level_variables = plotter.levelVariables();
+	m_eda_order_action->setEnabled(!m_eda_level_variables.isEmpty());
 }
 
 
@@ -8159,6 +8244,20 @@ void AnalysisView::onEffectsFocalChanged()
 void AnalysisView::updateEffectsPlot()
 {
 	m_effects_table = ExploreSummary();
+	m_effects_level_variables.clear();
+	auto order_guard = qScopeGuard([this]() { m_effects_order_action->setEnabled(!m_effects_level_variables.empty()); });
+	// Arrange the levels of a variable in the order chosen by the user. The reference level, at which the variables
+	// that are not in the plot are held, does not depend on it.
+	auto arrange = [this](const String &name, Array<String> &levels, const QStringList &all = {}) {
+		const QString variable = QString::fromUtf8(name.data(), (int) name.size());
+		if (m_analysis->data()->find_column(name) < 0) return;   // a nested group
+		std::vector<QString> labels;
+		for (auto &level : std::as_const(levels)) labels.push_back(QString::fromUtf8(level.data(), (int) level.size()));
+		m_effects_level_variables.push_back({ variable, all.isEmpty() ? QStringList(labels.begin(), labels.end()) : all });
+		Array<String> arranged;
+		for (size_t i : levelPositions(m_level_orders.value(variable), labels)) arranged.append(levels[(intptr_t) i]);
+		levels = std::move(arranged);
+	};
 	auto show_message = [this](const QString &msg) {
 		// If the plot is currently detached, reattach it before
 		// showing the message — otherwise the user sees an empty
@@ -8223,6 +8322,8 @@ void AnalysisView::updateEffectsPlot()
 		// Smooth covariate — numeric by construction.
 		focal_is_numeric = true;
 	}
+
+	if (!focal_is_numeric) arrange(focal_name, focal_levels);
 
 	auto *src = m_analysis->data();
 
@@ -8305,6 +8406,7 @@ void AnalysisView::updateEffectsPlot()
 				if (!by_levels.empty()) by_name = candidate;
 			}
 			if (by_levels.empty()) has_by = false;
+			else arrange(by_name, by_levels);
 		}
 	}
 
@@ -8338,6 +8440,7 @@ void AnalysisView::updateEffectsPlot()
 		for (auto &q : sel) {
 			re_selected_levels.append(String(q.toUtf8().constData()));
 		}
+		arrange(re_group_name, re_selected_levels, m_effects_re_levels->allItems());
 	}
 
 	// ── Surface: a second numeric predictor on the y axis ───────────

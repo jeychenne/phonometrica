@@ -191,6 +191,8 @@ as a predictor (or as the response, if the formula is empty), or right-click it 
    * - *Set contrasts...*
      - Comparison of the levels of a factor with the reference level (treatment contrasts, the default) or with the mean of the levels
        (sum contrasts; see :ref:`stat-coding-of-factors`). The variables with sum contrasts are marked *sum* in the list
+   * - *Order of the levels in plots...*
+     - Order of the levels in the **Explore** and **Effects** tabs (see :ref:`Order <stat-level-order>`). The models are not modified
 
 .. _stat-models-panel:
 

@@ -41,6 +41,9 @@ public:
 	// Set the list of items (replaces all existing items).
 	void setItems(const QStringList &items);
 
+	// All the items, checked or not. The rows of the model also contain "Select all" and "Clear selection".
+	QStringList allItems() const;
+
 	// Get/set checked items.
 	QStringList checkedItems() const;
 	void setCheckedItems(const QStringList &items);

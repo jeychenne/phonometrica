@@ -53,6 +53,7 @@
 #include <phon/gui/eda_bars.hpp>
 #include <phon/gui/eda_trajectory.hpp>
 #include <phon/gui/explore_plot.hpp>
+#include <phon/gui/level_order_dialog.hpp>
 #include <phon/gui/model_plot.hpp>
 #include <phon/application/analysis.hpp>
 #include <phon/analysis/formula.hpp>
@@ -167,6 +168,7 @@ private slots:
 	void onEdaPlotTypeChanged();
 	void onCustomizeEda();
 	void onChooseColors(PlotWidget *plot);
+	void onOrderLevels(Page page);
 	void onRefreshEdaPlot();
 	void onDetachEdaPlot();
 	void onReattachEdaPlot();
@@ -574,6 +576,23 @@ private:
 	// looks the same in all of them.
 	PlotColors m_plot_colors;
 	void setPlotColors(const PlotColors &colors);
+
+	// The order of the levels of categorical variables, shared by the plots of the Explore and Effects tabs. The
+	// analysis saves it.
+	LevelOrders m_level_orders;
+	// Redraw the plots with these orders. They are saved with the analysis by saveLevelOrders().
+	void setLevelOrders(const LevelOrders &orders);
+	void saveLevelOrders();
+	// Show the dialog in which the user orders these variables. `y` is the numeric variable whose median can be used.
+	void orderLevels(std::vector<LevelOrderDialog::Variable> variables, const QString &y);
+	// The orders of the plot in view() and plot() in scripts: they replace those of the analysis, which has nothing to
+	// save if it had nothing to save before.
+	void replaceLevelOrders(const LevelOrders &orders);
+	// The variables whose levels the plots show (Effects: with their levels in the default order).
+	QStringList m_eda_level_variables;
+	std::vector<LevelOrderDialog::Variable> m_effects_level_variables;
+	QAction *m_eda_order_action = nullptr;
+	QAction *m_effects_order_action = nullptr;
 
 	QComboBox *m_eda_y_combo = nullptr;
 	QComboBox *m_eda_x_combo = nullptr;

@@ -118,6 +118,8 @@ Export
 ------
 
 **Colors…** allows you to choose a palette or the color of each group (see :ref:`Colors <stat-plot-colors>`).
+**Order…** allows you to choose the order of the levels of the categorical variables, which is the same as in the **Explore** tab (see
+:ref:`Order <stat-level-order>`). By default, the reference level comes first, followed by the other levels in alphabetical order.
 
 **Save as** exports the plot as a PDF, SVG, PNG or TIFF file (see :ref:`figure-formats`), and **Copy as script** copies a script that fits the model and draws the
 same plot (see :ref:`plotting`). **Detach** displays the plot in a separate window.

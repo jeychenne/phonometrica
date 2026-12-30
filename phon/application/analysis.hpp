@@ -121,6 +121,17 @@ public:
 	// Whether a variable is coded by sum contrasts in the models fitted from now on.
 	bool sum_contrasts(const String &variable) const { return m_coding.sum_coded(variable); }
 
+	// ── Order of the levels in plots ────────────────────────────────
+
+	// The order in which the plots show the levels of categorical variables, by variable. It has no effect on the
+	// models. Levels that are not in the list come after it, in the default order of the plot.
+	using LevelOrders = std::map<String, Array<String>>;
+
+	const LevelOrders &level_orders() const { return m_level_orders; }
+
+	// Replace the orders of all the variables. A variable without levels has the default order.
+	void set_level_orders(LevelOrders orders);
+
 	// ── Append model values to the source DataTable ─────────────────
 
 	// Request for append_columns_to_source(). Each column has a final header
@@ -165,6 +176,9 @@ private:
 	String m_file_version;
 	std::vector<stats::Model> m_models;
 	stats::FactorCoding m_coding; // reference levels and contrasts, shared by the models fitted in this analysis
+
+	// The order of the levels in plots.
+	LevelOrders m_level_orders;
 	bool m_modified = false;
 };
 

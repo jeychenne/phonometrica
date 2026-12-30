@@ -86,6 +86,16 @@ The plots are described in :ref:`stat-exploratory-plots`. The values of the opti
      - Scatter plots and formant charts: column for which the points are averaged, for example the speaker
    * - ``series``
      - Trajectories: column that identifies each trajectory. It is not necessary for a concordance in long layout.
+   * - ``order``
+     - Order of the levels of categorical variables: a table that associates columns with the list of their levels. By default,
+       the levels are in the order of the data.
+
+The option ``order`` applies to the axes, the groups, the panels and the summary. The levels that are left out come last, and those
+that the data do not contain are ignored:
+
+.. code:: phon
+
+   var p = plot("F1 ~ Vowel", data, "boxplot", group = "Sex", order = {"Vowel": ["i", "e", "a", "o", "u"], "Sex": ["F", "M"]})
 
 .. list-table:: Content
    :header-rows: 1
@@ -231,6 +241,9 @@ Creates a plot of a model. ``data`` must be the data to which the model was fitt
      - ``true`` or ``false`` to display or hide the intervals or the legend
    * - ``scale``
      - ``"model"`` (the default), or ``"original"`` to display transformed variables in their original unit
+   * - ``order``
+     - Order of the levels of categorical variables, as for the plots of data. By default, the reference level comes first,
+       followed by the other levels in alphabetical order.
 
 The options ``title``, ``xlab``, ``ylab``, ``xlim``, ``ylim``, ``palette`` and ``colors`` are available for all the types.
 

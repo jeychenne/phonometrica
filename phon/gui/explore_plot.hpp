@@ -36,6 +36,7 @@
 #include <phon/application/dataset.hpp>
 #include <phon/gui/eda_bars.hpp>
 #include <phon/gui/eda_trajectory.hpp>
+#include <phon/gui/level_order.hpp>
 #include <phon/gui/plot_widget.hpp>
 
 namespace phonometrica {
@@ -140,6 +141,9 @@ struct ExploreSpec
 	bool points = false;
 	bool violins = false;
 
+	// The order of the levels of the categorical variables, whatever their slot (default: the order of the data).
+	LevelOrders order;
+
 	ExploreCustomization custom;
 };
 
@@ -227,6 +231,9 @@ public:
 	// those it reads as numbers). After render(); 0 if nothing was drawn.
 	intptr_t drawnRowCount() const;
 
+	// The columns whose levels the plot shows (on an axis, in the legend or as panels). After render().
+	const QStringList &levelVariables() const { return m_level_variables; }
+
 	// Whether a column of the data holds numbers (its first non-empty values parse as numbers).
 	static bool columnIsNumeric(const DataTable *data, const String &name);
 
@@ -268,6 +275,11 @@ private:
 	bool hasSeries() const;
 	Array<String> buildVirtualEdaCells(const QString &name) const;
 	void setHint(const QString &msg) { m_hint = msg; }
+	// The levels of a variable, given in the order of the data, in the order in which they are shown.
+	std::vector<QString> arrange(const QString &variable, const std::vector<QString> &levels) const
+	{ return arrangeLevels(m_spec.order, variable, levels); }
+	// The levels found in `values` in the order chosen for the variable, or nothing if it has the default order.
+	std::vector<QString> chosenOrder(const QString &variable, const std::vector<QString> &values) const;
 	void computeSummary(ExploreSummary &result) const;
 
 	ExploreSpec m_spec;
@@ -280,6 +292,7 @@ private:
 
 	PlotWidget *m_plot = nullptr;
 	QString m_hint;
+	QStringList m_level_variables;
 	ExploreControls m_ctl;
 	ExplorePlotType m_drawn_type = ExplorePlotType::Auto;
 };

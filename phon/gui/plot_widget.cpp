@@ -24,6 +24,7 @@
 #include <algorithm>
 #include <functional>
 #include <map>
+#include <tuple>
 #include <QMouseEvent>
 #include <QToolTip>
 #include <QPainter>
@@ -295,11 +296,18 @@ void PlotWidget::setGroupedScatterData(std::vector<QString> groups,
                                         std::vector<QString> point_labels,
                                         std::vector<QString> style_groups,
                                         std::vector<intptr_t> source_rows,
-                                        bool show_regression_lines)
+                                        bool show_regression_lines,
+                                        const std::vector<QString> &group_levels,
+                                        const std::vector<QString> &style_levels)
 {
 	m_mode = Mode::GroupedScatter;
 	m_group_data = buildGroups(groups, x, y, chi2_scale, point_labels,
-	                           style_groups, source_rows);
+	                           style_groups, source_rows, group_levels, style_levels);
+	// The legend lists the groups in the order of m_group_data.
+	if (!group_levels.empty() || !style_levels.empty())
+		std::stable_sort(m_group_data.begin(), m_group_data.end(), [](const GroupData &a, const GroupData &b) {
+			return std::tie(a.color_index, a.style_index) < std::tie(b.color_index, b.style_index);
+		});
 	m_show_means = show_means;
 	m_show_ellipses = show_ellipses;
 	m_show_group_regression = show_regression_lines;
@@ -365,11 +373,21 @@ void PlotWidget::setBoxPlotData(std::vector<QString> groups, std::vector<double>
                                  const QString &title,
                                  std::vector<intptr_t> source_rows,
                                  std::vector<QString> style_groups,
-                                 bool show_mean)
+                                 bool show_mean,
+                                 const std::vector<QString> &group_levels,
+                                 const std::vector<QString> &style_levels)
 {
 	m_mode = Mode::BoxPlot;
-	m_boxes = computeBoxStats(groups, values, source_rows, style_groups);
+	m_boxes = computeBoxStats(groups, values, source_rows, style_groups, style_levels);
 	m_show_means = show_mean;
+	// The clusters of boxes are drawn in the order of m_boxes.
+	if (!group_levels.empty())
+	{
+		auto rank = [&](const BoxStats &box) {
+			return std::find(group_levels.begin(), group_levels.end(), box.primary_label) - group_levels.begin();
+		};
+		std::stable_sort(m_boxes.begin(), m_boxes.end(), [&](const BoxStats &a, const BoxStats &b) { return rank(a) < rank(b); });
+	}
 
 	// Discover unique secondary levels in first-seen order — this drives the
 	// legend and the color palette indices. Empty when no style_groups were
@@ -378,6 +396,8 @@ void PlotWidget::setBoxPlotData(std::vector<QString> groups, std::vector<double>
 	if (!style_groups.empty())
 	{
 		std::map<QString, int> idx;
+		for (auto &level : style_levels) idx.emplace(level, (int)idx.size());
+		m_box_secondary_labels = style_levels;
 		size_t n = std::min(groups.size(), std::min(values.size(), style_groups.size()));
 		for (size_t i = 0; i < n; i++) {
 			if (idx.find(style_groups[i]) == idx.end()) {
@@ -892,7 +912,8 @@ void PlotWidget::setHistogramData(std::vector<double> values,
 
 void PlotWidget::setHistogramData(std::vector<double> values, std::vector<QString> groups,
                                    const QString &x_label, const QString &y_label,
-                                   const QString &title, int nbins)
+                                   const QString &title, int nbins,
+                                   const std::vector<QString> &group_levels)
 {
 	m_mode = Mode::Histogram;
 
@@ -901,9 +922,10 @@ void PlotWidget::setHistogramData(std::vector<double> values, std::vector<QStrin
 	// comparable across groups.
 	m_bins = computeBins(values, nbins);
 
-	// Discover unique groups in first-seen order.
-	m_hist_group_labels.clear();
+	// Discover unique groups: those of group_levels, then first-seen order.
+	m_hist_group_labels = group_levels;
 	std::map<QString, int> idx;
+	for (auto &level : group_levels) idx.emplace(level, (int)idx.size());
 	size_t n = std::min(values.size(), groups.size());
 	for (size_t i = 0; i < n; i++) {
 		if (idx.find(groups[i]) == idx.end()) {
@@ -1786,7 +1808,8 @@ std::vector<PlotWidget::HistBin> PlotWidget::computeGroupedBins(
 	const std::vector<double> &values,
 	const std::vector<QString> &groups,
 	std::vector<QString> &group_labels_out,
-	int nbins)
+	int nbins,
+	const std::vector<QString> &group_levels)
 {
 	// Same bin edges as the ungrouped case: based on the pooled value range.
 	// This is what makes the overlay panels directly comparable.
@@ -1799,8 +1822,9 @@ std::vector<PlotWidget::HistBin> PlotWidget::computeGroupedBins(
 	// Discover unique groups in first-seen order, and assign each value its
 	// group index. We DO NOT zero `count`: callers may consume either the
 	// total or the per-group breakdown.
-	group_labels_out.clear();
+	group_labels_out = group_levels;
 	std::map<QString, int> idx_map;
+	for (auto &level : group_levels) idx_map.emplace(level, (int)idx_map.size());
 	size_t n = std::min(values.size(), groups.size());
 
 	for (size_t i = 0; i < n; i++) {

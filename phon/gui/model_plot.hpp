@@ -72,6 +72,9 @@ struct ModelPlotSpec
 	std::optional<unsigned int> seed;
 	bool redraw_random_effects = false;
 
+	// Effects: the order of the levels of the categorical variables (default: the reference level, then alphabetical).
+	LevelOrders order;
+
 	// Title, axis labels and axis ranges, applied over the tab's.
 	ExploreCustomization custom;
 

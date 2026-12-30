@@ -110,7 +110,13 @@ public:
 	                           std::vector<QString> point_labels = {},
 	                           std::vector<QString> style_groups = {},
 	                           std::vector<intptr_t> source_rows = {},
-	                           bool show_regression_lines = false);
+	                           bool show_regression_lines = false,
+	                           const std::vector<QString> &group_levels = {},
+	                           const std::vector<QString> &style_levels = {});
+
+	/// In scatter plots, box plots and histograms with groups, group_levels and style_levels, when given, are
+	/// the levels of groups and style_groups in the order in which they are shown; otherwise, they are shown in
+	/// the order in which they are first seen.
 
 	/// Box plot: groups[i] is the group label for values[i].
 	/// source_rows, when non-empty, aligns 1:1 with values; only outliers
@@ -128,7 +134,9 @@ public:
 	                    const QString &title,
 	                    std::vector<intptr_t> source_rows = {},
 	                    std::vector<QString> style_groups = {},
-	                    bool show_mean = false);
+	                    bool show_mean = false,
+	                    const std::vector<QString> &group_levels = {},
+	                    const std::vector<QString> &style_levels = {});
 
 	/// 3D scatter plot, e.g. an F1 × F2 × F3 formant chart: X across, Y up,
 	/// Z in depth, in an orthographic projection that the user rotates by
@@ -199,7 +207,8 @@ public:
 	/// with a distinct outline color.
 	void setHistogramData(std::vector<double> values, std::vector<QString> groups,
 	                      const QString &x_label, const QString &y_label,
-	                      const QString &title, int nbins = 0);
+	                      const QString &title, int nbins = 0,
+	                      const std::vector<QString> &group_levels = {});
 
 	/// Bar chart: category labels and their counts.
 	void setBarChartData(std::vector<QString> labels, std::vector<int> counts,
@@ -777,12 +786,14 @@ public:
 	/// Compute shared bin edges from pooled values then partition by group,
 	/// returning bins whose HistBin::group_counts is populated for the grouped
 	/// overlay path. group_labels_out is filled with the unique group labels
-	/// in first-seen order — pass it to FacetCell::bins users via the
+	/// in first-seen order (after group_levels, when given, which must all be
+	/// levels of groups) — pass it to FacetCell::bins users via the
 	/// hist_group_labels argument of setFacetedData.
 	static std::vector<HistBin> computeGroupedBins(const std::vector<double> &values,
 	                                                const std::vector<QString> &groups,
 	                                                std::vector<QString> &group_labels_out,
-	                                                int nbins = 0);
+	                                                int nbins = 0,
+	                                                const std::vector<QString> &group_levels = {});
 	static double quantile_sorted(const std::vector<double> &sorted, double p);
 	/// color_levels and style_levels, when given, fix the color_index of these labels and the style_index of these
 	/// levels of style_groups; otherwise, and for other levels, they are numbered in first-seen order.

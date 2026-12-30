@@ -241,6 +241,23 @@ void Analysis::set_sum_contrasts(const String &variable, bool sum)
 
 
 // =====================================================================
+// Order of the levels in plots
+// =====================================================================
+
+void Analysis::set_level_orders(LevelOrders orders)
+{
+	std::erase_if(orders, [](const auto &item) { return item.second.empty(); });
+	auto same = [](const auto &a, const auto &b) {
+		return a.first == b.first && std::equal(a.second.begin(), a.second.end(), b.second.begin(), b.second.end());
+	};
+	if (std::equal(orders.begin(), orders.end(), m_level_orders.begin(), m_level_orders.end(), same)) return;
+	m_level_orders = std::move(orders);
+	m_modified = true;
+	m_content_modified = true;
+}
+
+
+// =====================================================================
 // Append model values to source
 // =====================================================================
 
@@ -1002,6 +1019,19 @@ void Analysis::write()
 		}
 	}
 
+	// Order of the levels in plots
+	if (!m_level_orders.empty())
+	{
+		auto orders_node = root.append_child("LevelOrders");
+		for (auto &[variable, levels] : m_level_orders)
+		{
+			auto entry = orders_node.append_child("Variable");
+			entry.append_attribute("name").set_value(variable.data());
+			for (auto &level : levels)
+				entry.append_child("Level").append_attribute("value").set_value(level.data());
+		}
+	}
+
 	// Models
 	auto models_node = root.append_child("Models");
 
@@ -1560,6 +1590,7 @@ void Analysis::load()
 
 	m_models.clear();
 	m_coding = {};
+	m_level_orders.clear();
 	m_file_version = String(root.attribute("version").as_string(""));
 
 	for (auto node = root.first_child(); node; node = node.next_sibling())
@@ -1588,6 +1619,17 @@ void Analysis::load()
 				if (entry.name() != str("Factor")) continue;
 				if (str(entry.attribute("coding").as_string()) == str("sum"))
 					m_coding.sum_contrasts[String(entry.attribute("variable").as_string())] = true;
+			}
+		}
+		else if (node.name() == str("LevelOrders"))
+		{
+			for (auto entry : node.children("Variable"))
+			{
+				Array<String> levels;
+				for (auto level : entry.children("Level"))
+					levels.append(String(level.attribute("value").as_string()));
+				if (!levels.empty())
+					m_level_orders[String(entry.attribute("name").as_string())] = std::move(levels);
 			}
 		}
 		else if (node.name() == str("Models"))

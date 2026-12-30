@@ -158,6 +158,7 @@ const std::vector<DataOption> &dataOptions()
 		{ "tracks",     { T::Trajectory } },
 		{ "smooth",     { T::Trajectory } },
 		{ "line",       { T::Trajectory } },
+		{ "order",      {} },
 		{ "title",      {} },
 		{ "xlab",       {} },
 		{ "ylab",       {} },
@@ -244,6 +245,40 @@ struct OptionReader
 			catch (std::exception &) { bad(QStringLiteral("a List of strings")); }
 		}
 		return out;
+	}
+
+	// The order of the levels of variables: a Table of Lists of strings, by column of the data.
+	LevelOrders levelOrders(const Variant &v, const DataTable &data) const
+	{
+		const QString expected = QStringLiteral("a Table with a List of levels for each variable, e.g. {\"Vowel\": [\"i\", \"a\", \"u\"]}");
+		if (!v.is<Table>()) bad(expected);
+		LevelOrders orders;
+		Table table = v.to<Table>();
+		List names = table.keys();
+		for (intptr_t i = 1; i <= names.size(); i++)
+		{
+			const Variant name = names.get(i);
+			if (!name.is<String>()) bad(expected);
+			const QString variable = qstr(name.to<String>());
+			const intptr_t col = data.find_column(name.to<String>());
+			if (col < 0)
+				fail(iso, QStringLiteral("option \"%1\": no column \"%2\" in the data").arg(qstr(key), variable));
+			const QStringList levels = strings(table.get(name));
+			if (levels.isEmpty()) bad(expected);
+			// Levels that the data does not have are ignored, since a script may draw a part of the data at a time, unless
+			// it has none of them.
+			bool found = false;
+			for (intptr_t r = 0; r < data.row_count() && !found; r++)
+				found = levels.contains(qstr(data.get_cell(r, col)));
+			if (!found && data.row_count() > 0)
+				fail(iso, QStringLiteral("option \"%1\": the data has none of the levels given for \"%2\"").arg(qstr(key), variable));
+			for (auto &level : levels)
+				if (levels.count(level) > 1)
+					fail(iso, QStringLiteral("option \"%1\": the level \"%2\" of \"%3\" is given several times")
+					              .arg(qstr(key), level, variable));
+			orders[variable] = levels;
+		}
+		return orders;
 	}
 
 	QColor color(const Variant &v) const
@@ -495,6 +530,7 @@ ExploreSpec buildDataSpec(Isolate &iso, const PlotFormula &formula, const DataTa
 		else if (key == "style") column(spec.style);
 		else if (key == "label") column(spec.label);
 		else if (key == "series") column(spec.series);
+		else if (key == "order") spec.order = r.levelOrders(v, data);
 		else if (key == "bins")
 		{
 			double b = r.number(v);
@@ -602,7 +638,7 @@ ExploreSpec buildDataSpec(Isolate &iso, const PlotFormula &formula, const DataTa
 
 // ── Building a model plot ────────────────────────────────────────────
 
-ModelPlotSpec buildModelSpec(Isolate &iso, ModelPlotSpec::Kind kind, const Table *options)
+ModelPlotSpec buildModelSpec(Isolate &iso, ModelPlotSpec::Kind kind, const DataTable &data, const Table *options)
 {
 	ModelPlotSpec spec;
 	spec.kind = kind;
@@ -613,7 +649,7 @@ ModelPlotSpec buildModelSpec(Isolate &iso, ModelPlotSpec::Kind kind, const Table
 	QStringList supported = { "\"title\"", "\"xlab\"", "\"ylab\"", "\"xlim\"", "\"ylim\"", "\"palette\"", "\"colors\"" };
 	if (effects)
 		supported = QStringList{ "\"term\"", "\"by\"", "\"re_form\"", "\"levels\"", "\"intervals\"", "\"legend\"",
-		                         "\"scale\"" } + supported;
+		                         "\"scale\"", "\"order\"" } + supported;
 	if (posterior) supported.prepend(QStringLiteral("\"coefficients\""));
 	const bool scaled = (kind == ModelPlotSpec::Kind::ScaledResiduals || kind == ModelPlotSpec::Kind::ScaledQQ);
 	if (scaled) supported = QStringList{ "\"nsim\"", "\"seed\"", "\"random_effects\"" } + supported;
@@ -642,6 +678,7 @@ ModelPlotSpec buildModelSpec(Isolate &iso, ModelPlotSpec::Kind kind, const Table
 		else if (effects && key == "by") spec.by = r.string(v);
 		else if (effects && key == "re_form") spec.re_form = r.string(v);
 		else if (effects && key == "levels") spec.levels = r.strings(v);
+		else if (effects && key == "order") spec.order = r.levelOrders(v, data);
 		else if (effects && key == "intervals") spec.intervals = r.boolean(v);
 		else if (effects && key == "legend") spec.legend = r.boolean(v);
 		else if (effects && key == "scale") spec.original_scale = (r.choice(v, { "model", "original" }) == "original");
@@ -833,7 +870,7 @@ Handle<ScriptPlot> modelPlot(Isolate &iso, const stats::Model &model, DataTable 
 	plot.is_model_plot = true;
 	plot.data = Handle<DataTable>(&data);
 	plot.model = Handle<stats::Model>::make(model);
-	plot.model_spec = buildModelSpec(iso, k, options);
+	plot.model_spec = buildModelSpec(iso, k, data, options);
 	return finish(iso, std::move(plot), {});
 }
 
@@ -952,6 +989,18 @@ QString formulaName(const QString &name)
 	return qstr(stats::quote_name(pstr(name)));
 }
 
+void appendOrder(QStringList &args, const LevelOrders &orders)
+{
+	QStringList variables;
+	for (auto it = orders.begin(); it != orders.end(); ++it)
+	{
+		QStringList levels;
+		for (auto &level : it.value()) levels << literal(level);
+		variables << QStringLiteral("%1: [%2]").arg(literal(it.key()), levels.join(QStringLiteral(", ")));
+	}
+	if (!variables.isEmpty()) args << QStringLiteral("order = {%1}").arg(variables.join(QStringLiteral(", ")));
+}
+
 void appendCustomization(QStringList &args, const ExploreCustomization &c)
 {
 	if (!c.title.isEmpty()) args << QStringLiteral("title = ") + literal(c.title);
@@ -1016,6 +1065,7 @@ QString exploreSpecToScript(const ExploreSpec &spec, const QString &data)
 	if (!spec.group.isEmpty()) column("style", spec.style);
 	column("label", spec.label);
 	column("series", spec.series);
+	appendOrder(args, spec.order);
 
 	switch (type)
 	{
@@ -1106,6 +1156,7 @@ QString modelPlotSpecToScript(const ModelPlotSpec &spec, const QString &model, c
 		if (spec.legend.has_value() && !*spec.legend && !per_group)
 			args << QStringLiteral("legend = false");
 		if (spec.original_scale) args << QStringLiteral("scale = \"original\"");
+		appendOrder(args, spec.order);
 	}
 	if (spec.kind == ModelPlotSpec::Kind::Posterior && !spec.coefficients.isEmpty())
 	{

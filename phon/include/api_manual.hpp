@@ -763,6 +763,7 @@ static const struct { const char *function, *name, *description; } api_manual_op
 	{ "plot", "label", "Scatter plots and formant charts: column whose values are written next to the points" },
 	{ "plot", "pool", "Scatter plots and formant charts: column for which the points are averaged, for example the speaker" },
 	{ "plot", "series", "Trajectories: column that identifies each trajectory. It is not necessary for a concordance in long layout." },
+	{ "plot", "order", "Order of the levels of categorical variables: a table that associates columns with the list of their levels. By default, the levels are in the order of the data." },
 	{ "plot", "bins", "Number of intervals, or 0 to choose it automatically (the default)" },
 	{ "plot", "show", "`\"bars\"` (the default), `\"density\"` or `\"bars+density\"`" },
 	{ "plot", "smoothing", "Smoothing of the density curve, between 0.1 and 5 (1 by default)" },
