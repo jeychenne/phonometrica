@@ -226,6 +226,17 @@ void check_saved_tagging_model(Runtime &rt, const String &path)
 	check_not_disabled(installed_tagging_models(rt), disabled_tagging_models(rt), path, "tagging model", "model");
 }
 
+void forget_tagging_models(const std::vector<Plugin::Model> &models)
+{
+	// Saved by TaggingModelField (phon/gui/tagging_model_field.cpp).
+	const String category("tag");
+	const auto id = Settings::value_or(category, String("model_id"), String());
+	if (id.empty() || std::none_of(models.begin(), models.end(), [&](auto &m) { return Plugin::same_id(m.id, id); }))
+		return;
+	Settings::remove_value(category, "model_id");
+	Settings::remove_value(category, "model_path");
+}
+
 static void set(Table &table, const char *key, const String &value)
 {
 	table.set(Variant::make(String(key)), Variant::make(value));

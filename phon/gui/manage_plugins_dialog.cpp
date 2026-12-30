@@ -218,7 +218,7 @@ void ManagePluginsDialog::uninstallCurrent()
 	auto info = tr("Its folder and all the files that it contains will be deleted:\n%1").arg(QDir::toNativeSeparators(qstr(plugin.path)));
 	if (auto source = m_commands.source(plugin.manifest.id); !source.isEmpty())
 	{
-		info += QStringLiteral("\n\n") + tr("The folder in which you develop this plugin is kept, and you can still edit its files:\n%1")
+		info += QStringLiteral("\n\n") + tr("The folder in which you develop this plugin is kept, but it is removed from the list of the plugins that you can edit:\n%1")
 			.arg(QDir::toNativeSeparators(source));
 	}
 	box.setInformativeText(info);

@@ -65,6 +65,7 @@
 #include <phon/gui/script_templates.hpp>
 #include <phon/gui/variables_panel.hpp>
 #include <phon/application/script_events.hpp>
+#include <phon/application/plugin_resources.hpp>
 #include <phon/application/bindings.hpp>
 #include <QCoreApplication>
 #include <phon/application/audio_player.hpp>
@@ -6405,6 +6406,7 @@ void MainWindow::postInitialize()
 	m_plugin_manager->load_all();
 	statusBar()->showMessage(tr("Ready"), 2000);
 	createPluginUpdater(filesystem::join(user_dir, "Plugins"));
+	forgetUninstalledPlugins();
 	runStartupScripts(resources_dir);
 	runStartupScripts(user_dir);
 	m_variables_panel->ignoreConsoleVariables();
@@ -6902,7 +6904,7 @@ void MainWindow::onManagePlugins()
 	};
 	commands.set_enabled = [this](const Dialog::Item &item, bool enabled) { setPluginEnabled(item.path, enabled); };
 	commands.reload = [this](const Dialog::Item &item) { reloadPlugin(item.path); };
-	commands.uninstall = [this](const Dialog::Item &item) { uninstallPlugin(item.path, item.manifest.id); };
+	commands.uninstall = [this](const Dialog::Item &item) { uninstallPlugin(item.path, item.manifest); };
 	commands.source = [this](const String &id) {
 		auto folder = m_plugin_sources ? m_plugin_sources->source_folder(id) : String();
 		return QString::fromUtf8(folder.data(), (int) folder.size());
@@ -6967,7 +6969,7 @@ void MainWindow::reportUnloadedPlugin(const String &path, const QString &msg)
 		addPluginNotice(path, tr("%1 (failed to load)").arg(QString::fromUtf8(it->name.data(), (int) it->name.size())), msg);
 }
 
-void MainWindow::uninstallPlugin(const String &path, const String &id)
+void MainWindow::uninstallPlugin(const String &path, const Plugin::Manifest &manifest)
 {
 	// Unloading runs finalize.phon, so the plugin's files must still be there: remove them afterwards.
 	for (auto &p : plugins())
@@ -6991,11 +6993,51 @@ void MainWindow::uninstallPlugin(const String &path, const String &id)
 		return;
 	}
 	updatePluginNotices();
-	// Another copy of the plugin, in another folder, may still be in use.
-	if (m_plugin_updater && !std::any_of(plugins().begin(), plugins().end(), [&](auto &p) { return Plugin::same_id(p->id(), id); }))
-		m_plugin_updater->forget(id);
+	// The dictionary, the protocol, etc. that were selected last.
+	Settings::forget_folder(path);
+	// There may be another copy of the plugin, in another folder.
+	if (!isPluginInstalled(manifest.id))
+	{
+		forget_tagging_models(manifest.models);
+		forgetPlugin(manifest.id);
+	}
+	Settings::save();
 	if (m_plugin_updater)
 		m_plugin_updater->refreshPending();
+}
+
+bool MainWindow::isPluginInstalled(const String &id) const
+{
+	auto is_same = [&id](const String &other) { return Plugin::same_id(other, id); };
+	auto &loaded = m_plugin_manager->plugins();
+	auto unloaded = m_plugin_manager->unloaded();
+	auto disabled = m_plugin_manager->disabled();
+	return std::any_of(loaded.begin(), loaded.end(), [&](auto &p) { return is_same(p->id()); })
+		|| std::any_of(unloaded.begin(), unloaded.end(), [&](auto &u) { return is_same(u.id); })
+		|| std::any_of(disabled.begin(), disabled.end(), [&](auto &d) { return is_same(d.manifest.id); });
+}
+
+void MainWindow::forgetPlugin(const String &id)
+{
+	if (m_plugin_updater)
+		m_plugin_updater->forget(id);
+	if (m_plugin_sources)
+		m_plugin_sources->forget_plugin(id);
+	CommandRegistry::forgetPluginKeys(QString::fromUtf8(id.data(), (int) id.size()));
+}
+
+void MainWindow::forgetUninstalledPlugins()
+{
+	// These versions replaced what they stored about the plugin by null.
+	for (auto &id : Settings::names("plugins"))
+	{
+		if (!Settings::get_value("plugins", id).is_null())
+			continue;
+		if (isPluginInstalled(id))
+			Settings::remove_value("plugins", id);
+		else
+			forgetPlugin(id);
+	}
 }
 
 void MainWindow::onNewPlugin()

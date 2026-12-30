@@ -57,6 +57,9 @@ public:
 	// Remove a source from the list. Its files are left alone.
 	void forget(const String &folder);
 
+	// The same, for all the sources of the plugin `id` (after it was uninstalled).
+	void forget_plugin(const String &id);
+
 	// The source of the plugin `id` if it is remembered and is not the installed copy, otherwise an empty string.
 	String source_folder(const String &id) const;
 

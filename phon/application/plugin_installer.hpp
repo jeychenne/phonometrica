@@ -66,6 +66,9 @@ public:
 	// `original`. Returns false if there is no backup.
 	bool restore_backup(const String &id, const String &failed, const String &original) const;
 
+	// Delete the backup of plugin `id`, if there is one (after it was uninstalled).
+	void remove_backup(const String &id) const;
+
 	String target_path(const String &id) const;
 
 	String backup_path(const String &id) const;

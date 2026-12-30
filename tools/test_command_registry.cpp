@@ -277,6 +277,12 @@ static void check_choices()
 	CommandRegistry::addPluginCommand(QStringLiteral("plugin.absent.command"), QStringLiteral("Test"), {}, QStringLiteral("Test"));
 	check(CommandRegistry::key(QStringLiteral("plugin.absent.command")) == QKeySequence(Qt::CTRL | Qt::Key_J), QStringLiteral("including those of a plugin that is loaded later"));
 	CommandRegistry::removePluginCommand(QStringLiteral("plugin.absent.command"));
+	Settings::set_value("shortcuts", "plugin.absent-too.command", "Ctrl+J");
+	CommandRegistry::forgetPluginKeys(QStringLiteral("Absent"));
+	check(saved(QStringLiteral("plugin.absent.command")).is_null() && !CommandRegistry::chosenKeys().contains(QStringLiteral("plugin.absent.command")),
+	      QStringLiteral("the keys of a plugin that is uninstalled are forgotten"));
+	check(saved(QStringLiteral("plugin.absent-too.command")).is<String>() && CommandRegistry::key(zoom) == key, QStringLiteral("not those of the others"));
+	Settings::remove_value("shortcuts", "plugin.absent-too.command");
 	Settings::set_value("shortcuts", "sound.zoom_out", "Space");
 	Settings::set_value("shortcuts", "sound.zoom_in", intptr_t(3));
 	CommandRegistry::loadKeys();

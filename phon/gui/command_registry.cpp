@@ -506,6 +506,18 @@ void CommandRegistry::removePluginCommand(const QString &id)
 	update_keys();
 }
 
+void CommandRegistry::forgetPluginKeys(const QString &plugin)
+{
+	const auto prefix = QStringLiteral("plugin.%1.").arg(plugin.toLower());
+	chosen_keys().removeIf([&prefix](auto it) { return it.key().startsWith(prefix); });
+	for (auto &name : Settings::names(SHORTCUTS))
+	{
+		if (QString::fromUtf8(name.data(), qsizetype(name.size())).startsWith(prefix))
+			Settings::remove_value(SHORTCUTS, name);
+	}
+	update_keys();
+}
+
 void CommandRegistry::reserveKey(const QKeySequence &key, const QString &use)
 {
 	if (!key.isEmpty())

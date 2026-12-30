@@ -534,7 +534,13 @@ private:
 	// The plugin in folder `path` could not be enabled or loaded from the dialog.
 	void reportUnloadedPlugin(const String &path, const QString &msg);
 	// Uninstall the plugin in folder `path`, loaded or not.
-	void uninstallPlugin(const String &path, const String &id);
+	void uninstallPlugin(const String &path, const Plugin::Manifest &manifest);
+	// Whether there is a plugin `id`, loaded or not.
+	bool isPluginInstalled(const String &id) const;
+	// Forget all that is remembered about a plugin that is not installed any more.
+	void forgetPlugin(const String &id);
+	// The same, for the plugins that versions before 1.2 did not forget completely when they were uninstalled.
+	void forgetUninstalledPlugins();
 	// Create the installer/updater of the user's plugins (in `user_plugin_dir`).
 	void createPluginUpdater(const String &user_plugin_dir);
 	// The button Edit of a page: edit its source (see PluginSources) in the notes editor or, if this editor cannot keep the

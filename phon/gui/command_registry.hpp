@@ -101,6 +101,9 @@ public:
 	// Its actions are deleted by their owner. A key that the user chose is remembered.
 	static void removePluginCommand(const QString &id);
 
+	// Forgets the keys that the user chose for the commands of `plugin`, given by its id (after it was uninstalled).
+	static void forgetPluginKeys(const QString &plugin);
+
 	// The reason why no command with this scope can have `key`: it does not exist, or it is needed to type or to move. Empty
 	// if there is none.
 	static QString fixedKeyProblem(const QKeySequence &key, Scope scope);

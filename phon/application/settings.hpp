@@ -23,6 +23,7 @@
 #define PHONOMETRICA_SETTINGS_HPP
 
 #include <type_traits>
+#include <vector>
 #include <phon/runtime.hpp>
 #include <phon/hashmap.hpp>
 #include <phon/list.hpp>
@@ -98,6 +99,13 @@ public:
 	static bool contains(const String &category, const String &name);
 
 	static void remove_value(const String &category, const String &name);
+
+	// The names in a category; empty if it does not exist.
+	static std::vector<String> names(const String &category);
+
+	// Forget the files and folders that are in `folder`, which was deleted, or `folder` itself: such a path becomes an empty
+	// text, or leaves the list that it is in.
+	static void forget_folder(const String &folder);
 
 	static void set_value(const String &key, Variant value);
 

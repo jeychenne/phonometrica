@@ -22,6 +22,7 @@
  *                                                                                                                     *
  ***********************************************************************************************************************/
 
+#include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstring>
@@ -440,6 +441,82 @@ void Settings::remove_value(const String &category, const String &name)
 	if (!table.remove(str_key(name))) return;
 	settings.set(str_key(category), Variant::make(table));
 	store_settings(runtime, settings);
+}
+
+std::vector<String> Settings::names(const String &category)
+{
+	std::vector<String> result;
+	auto cat = fetch_settings(runtime).get(str_key(category));
+	if (!cat.is<Table>()) return result;
+	auto keys = cat.to<Table>().keys();
+	for (intptr_t i = 1; i <= keys.size(); i++)
+	{
+		auto key = keys.get(i);
+		if (key.is<String>()) result.push_back(key.to<String>());
+	}
+	return result;
+}
+
+// Absolute, without symbolic links; empty if `s` is not an absolute path.
+static std::filesystem::path absolute_path(const String &s)
+{
+	std::filesystem::path p(std::u8string(reinterpret_cast<const char8_t *>(s.data()), size_t(s.size())));
+	if (!p.is_absolute()) return {};
+	std::error_code ec;
+	auto result = std::filesystem::weakly_canonical(p, ec);
+	if (ec) result = p.lexically_normal();
+	// "folder/" and "folder" are the same folder.
+	return result.has_filename() ? result : result.parent_path();
+}
+
+void Settings::forget_folder(const String &folder)
+{
+	const auto root = absolute_path(folder);
+	if (root.empty()) return;
+
+	auto is_inside = [&root](const Variant &v) {
+		if (!v.is<String>()) return false;
+		auto path = absolute_path(v.to<String>());
+		return !path.empty() && std::mismatch(path.begin(), path.end(), root.begin(), root.end()).second == root.end();
+	};
+	// Returns whether `value` was modified.
+	auto clean = [&](Variant &value) {
+		if (is_inside(value))
+		{
+			value = Variant::make(String());
+			return true;
+		}
+		if (!value.is<List>()) return false;
+		auto list = value.to<List>();
+		List kept;
+		for (intptr_t i = 1; i <= list.size(); i++)
+			if (!is_inside(list.get(i))) kept.append(list.get(i));
+		if (kept.size() == list.size()) return false;
+		value = Variant::make(kept);
+		return true;
+	};
+	auto clean_table = [](Table &table, auto &&clean_value) {
+		bool modified = false;
+		auto keys = table.keys();
+		for (intptr_t i = 1; i <= keys.size(); i++)
+		{
+			auto value = table.get(keys.get(i));
+			if (!clean_value(value)) continue;
+			table.set(keys.get(i), std::move(value));
+			modified = true;
+		}
+		return modified;
+	};
+
+	auto settings = fetch_settings(runtime);
+	const bool modified = clean_table(settings, [&](Variant &value) {
+		if (!value.is<Table>()) return clean(value);
+		auto category = value.to<Table>();
+		if (!clean_table(category, clean)) return false;
+		value = Variant::make(category);
+		return true;
+	});
+	if (modified) store_settings(runtime, settings);
 }
 
 void Settings::set_value(const String &category, const String &key, Variant value)

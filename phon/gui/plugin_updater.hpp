@@ -100,7 +100,7 @@ public:
 	// Leave out the updates of the plugins that are not loaded any more (disabled or uninstalled since the check).
 	void refreshPending();
 
-	// Forget what is stored about plugin `id` (after it was uninstalled).
+	// Forget what is stored about plugin `id`, and delete the backup of its previous version (after it was uninstalled).
 	void forget(const String &id);
 
 	PluginInstaller &installer() { return m_installer; }

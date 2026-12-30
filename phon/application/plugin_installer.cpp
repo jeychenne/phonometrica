@@ -216,4 +216,20 @@ bool PluginInstaller::restore_backup(const String &id, const String &failed, con
 	return true;
 }
 
+void PluginInstaller::remove_backup(const String &id) const
+{
+	std::error_code ec;
+	auto dir = to_path(m_plugin_dir) / ".backup";
+	std::vector<fs::path> backups;
+	for (auto &entry : fs::directory_iterator(dir, ec))
+	{
+		if (Plugin::same_id(to_string(entry.path().filename()), id))
+			backups.push_back(entry.path());
+	}
+	for (auto &backup : backups)
+		fs::remove_all(backup, ec);
+	// Remove .backup itself once it is empty.
+	fs::remove(dir, ec);
+}
+
 } // namespace phonometrica

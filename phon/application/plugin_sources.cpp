@@ -176,6 +176,19 @@ void PluginSources::forget(const String &folder)
 	Settings::set_value(SETTING, std::move(paths));
 }
 
+void PluginSources::forget_plugin(const String &id)
+{
+	auto all = remembered();
+	Array<Variant> paths;
+	for (auto &path : all)
+	{
+		if (!Plugin::same_id(describe(path, false).id, id))
+			paths.append(Variant::make(path));
+	}
+	if (size_t(paths.size()) != all.size())
+		Settings::set_value(SETTING, std::move(paths));
+}
+
 String PluginSources::source_folder(const String &id) const
 {
 	for (auto &folder : folders())

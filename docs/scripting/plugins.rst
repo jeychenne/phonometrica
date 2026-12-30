@@ -45,7 +45,7 @@ Uncheck a plugin to disable it. Its files are kept, but its commands, protocols,
 
 If a plugin contains errors or requires a more recent version of Phonometrica, it is not loaded, and the reason is displayed below the list. You can disable it, uninstall it, or install a new version, which replaces it. Once the error is corrected, click **Reload**.
 
-**Uninstall...** deletes the folder of the plugin, with all the files that it contains. Plugins that are supplied with Phonometrica can be disabled, but not uninstalled.
+**Uninstall...** deletes the folder of the plugin, with all the files that it contains. Everything that Phonometrica remembers about it is forgotten, such as the shortcuts that you chose for its commands, and the backup of its previous version is deleted. Plugins that are supplied with Phonometrica can be disabled, but not uninstalled.
 
 Creation of a plugin
 --------------------
@@ -85,7 +85,7 @@ its commands.
 Modification of the files
 ~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The command ``Tools > Plugins > Edit plugin files...`` displays the files of a plugin. Double-click a file to open it, or click on **New script...** to add a script. If the plugin is in another location, such as a clone of its GitHub repository, choose it once with **Other folder...**: it will then remain in the list, even if the plugin is not installed or if you uninstall it. To remove it from the list, click on **Remove from list**; its files are not deleted.
+The command ``Tools > Plugins > Edit plugin files...`` displays the files of a plugin. Double-click a file to open it, or click on **New script...** to add a script. If the plugin is in another location, such as a clone of its GitHub repository, choose it once with **Other folder...**: it will then remain in the list, even if the plugin is not installed. It is removed from the list if you uninstall the plugin or click on **Remove from list**; its files are not deleted.
 
 The files are opened in a tab, but they are not added to your project. The button **Run** executes a script in the same way as the command of the plugin, with the variables of ``initialize.phon``.
 

@@ -10,7 +10,9 @@
 #      Delta's command appears;
 #   2. after a restart, this is still the case; Alpha is enabled again, Beta is reloaded after its files were modified,
 #      and Gamma, which is enabled too, still has its error;
-#   3. after another restart, Alpha's command works, and Beta is uninstalled.
+#   3. after another restart, Alpha's command works, and Beta is uninstalled: nothing that was stored about it is left,
+#      nor about Old, which was uninstalled with a previous version, while Alpha, Delta (disabled) and New, which was never
+#      installed, are still remembered.
 
 set -eu
 
@@ -77,6 +79,8 @@ action Delta run
 action Manage plugins...
 select Omega
 shot dialog=$SHOTS/manager-invalid.png
+select Delta
+toggle Delta
 select Beta
 click Uninstall...
 shot dialog=$SHOTS/manager-uninstall.png
@@ -124,10 +128,46 @@ same "2: a plugin that was reloaded works" "Beta " "$(ran)"
 # A plugin whose description cannot be read is listed too, under the name of its folder.
 mkdir "$P/Omega"
 echo '{ "name": ' > "$P/Omega/description.phon"
+# What is remembered about the plugins.
+for name in Alpha Beta Delta Old New; do
+    mkdir -p "$WORK/src/$name"
+    echo "{ \"name\": \"$name\" }" > "$WORK/src/$name/description.phon"
+    mkdir -p "$P/.backup/$name"
+done
+cat > "$WORK/remember.py" <<'EOT'
+import json, sys
+path, work, plugins = sys.argv[1:]
+lines = open(path).read().split("\n")
+start = next(i for i, l in enumerate(lines) if l.startswith("{"))
+s = json.loads("\n".join(lines[start:]))
+names = ["Alpha", "Beta", "Delta", "Old", "New"]
+s["plugin_sources"] = [work + "/src/" + n for n in names]
+s["shortcuts"] = { "plugin.%s.run" % n.lower(): "Ctrl+Alt+Shift+F%d" % (i + 1) for i, n in enumerate(names) }
+s.setdefault("plugins", {}).update({ "alpha": { "last_check": 1 }, "beta": { "last_check": 1 }, "old": None })
+s["align"] = { "dictionary": plugins + "/Beta/Dictionaries/b.dict", "model_path": "/models/m.gguf" }
+open(path, "w").write("\n".join(lines[:start]) + "\n" + json.dumps(s))
+EOT
+python3 -I "$WORK/remember.py" "$CONF/settings.phon" "$WORK" "$P"
 run_app 3
 same "3: Alpha is enabled after a restart" "Alpha Delta " "$(ran)"
 same "3: the command of the uninstalled plugin leaves the menu" "[steps] not done: action Beta again;" "$(undone 3)"
 r=0; [ ! -e "$P/Beta" ] || r=1; report $r "3: its folder is deleted"
+
+cat > "$WORK/remembered.py" <<'EOT'
+import json, os, sys
+text = open(sys.argv[1]).read()
+s = json.loads(text[text.index("\n{") + 1:])
+print("sources:", *sorted(os.path.basename(p) for p in s["plugin_sources"]), end="; ")
+print("keys:", *sorted(k.split(".")[1] for k in s["shortcuts"]), end="; ")
+print("settings:", *sorted(s["plugins"]), end="; ")
+print("dictionary:", s["align"]["dictionary"], end="; ")
+print("model:", s["align"]["model_path"])
+EOT
+same "3: what is remembered about uninstalled plugins is forgotten, unlike the rest" \
+    "sources: Alpha Delta New; keys: alpha delta new; settings: alpha delta gamma; dictionary: ; model: /models/m.gguf" \
+    "$(python3 -I "$WORK/remembered.py" "$CONF/settings.phon")"
+same "3: the backups too" "Alpha Delta New " "$(ls "$P/.backup" | tr '\n' ' ')"
+r=0; [ -e "$WORK/src/Beta/description.phon" ] || r=1; report $r "3: the folder in which it is developed is kept"
 
 for i in 1 2 3; do
     r=0; ! grep -q "^exit status" "$WORK/out$i.txt" || r=1; report $r "$i: the application ends normally"

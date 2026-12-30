@@ -70,6 +70,9 @@ String find_tagging_model(Runtime &rt, const String &name_or_path);
 void check_saved_dictionary(Runtime &rt, const String &path);
 void check_saved_tagging_model(Runtime &rt, const String &path);
 
+// Forget the tagging model selected last if it is one of `models`, those of a plugin that was uninstalled. Its file is kept.
+void forget_tagging_models(const std::vector<Plugin::Model> &models);
+
 // Scripts: get_dictionaries(), get_tagging_models().
 void initialize_plugin_resource_natives(Runtime &rt);
 

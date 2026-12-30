@@ -699,6 +699,50 @@ int main(int, char **argv)
 		check(manager.unloaded().size() == 4 && !find("good").path.empty(), "reloading makes the list anew");
 	}
 
+	// ── Uninstalled plugins ─────────────────────────────────────────────────────────────────────────────────────────
+	{
+		auto dir = root / "uninstall";
+		write(dir / ".backup/Gone/description.phon", "{}");
+		write(dir / ".backup/other/description.phon", "{}");
+		PluginInstaller installer(rt, S(dir));
+		installer.remove_backup("gone");
+		check(!fs::exists(dir / ".backup/Gone") && fs::exists(dir / ".backup/other"), "the backup of a plugin is deleted, not the others");
+		installer.remove_backup("other");
+		installer.remove_backup("other");
+		check(!fs::exists(dir / ".backup") && fs::exists(dir), "no empty folder is left");
+
+		auto gone = dir / "gone", near = dir / "gone-too";
+		Settings::set_value("pbu", "inside", S(gone / "Dictionaries/a.dict"));
+		Settings::set_value("pbu", "near", S(near / "a.dict"));
+		Settings::set_value("pbu", "text", "gone");
+		Settings::set_value("pbu", "number", intptr_t(3));
+		List files;
+		files.append(Variant::make(S(gone / "x.dict")));
+		files.append(Variant::make(S(near / "x.dict")));
+		Settings::set_value("pbu", "files", files);
+		Settings::set_value("pbu_folder", S(gone));
+		Settings::forget_folder(S(gone));
+		auto value = [](const char *name) { return Settings::get_value("pbu", name); };
+		check(value("inside").to<String>().empty() && Settings::get_string("pbu_folder").empty(), "the files of a deleted folder are forgotten");
+		check(value("files").to<List>().size() == 1 && str(value("files").to<List>().get(1).to<String>()) == str(S(near / "x.dict")), "in lists too");
+		check(str(value("near").to<String>()) == str(S(near / "a.dict")) && str(value("text").to<String>()) == "gone" && value("number").to<intptr_t>() == 3,
+		      "other settings are not modified");
+		check(Settings::names("pbu").size() == 5 && Settings::names("pbu_absent").empty(), "the names in a category");
+
+		auto old_id = Settings::get_value("tag", "model_id"), old_path = Settings::get_value("tag", "model_path");
+		Settings::set_value("tag", "model_id", "pbu-model");
+		Settings::set_value("tag", "model_path", "/models/m.gguf");
+		Plugin::Model model;
+		model.id = "pbu-other";
+		forget_tagging_models({ model });
+		check(Settings::contains("tag", "model_path"), "the model of another plugin is still selected");
+		model.id = "PBU-model";
+		forget_tagging_models({ model });
+		check(!Settings::contains("tag", "model_id") && !Settings::contains("tag", "model_path"), "the model of an uninstalled plugin is not");
+		Settings::set_value("tag", "model_id", old_id);
+		Settings::set_value("tag", "model_path", old_path);
+	}
+
 	// ── Sources ─────────────────────────────────────────────────────────────────────────────────────────────────────
 	{
 		Settings::set_value("plugin_sources", Array<Variant>());
@@ -735,11 +779,17 @@ int main(int, char **argv)
 		check(sources.source_folder("runner").empty(), "a plugin that is edited in place has no other source");
 		auto aside = root / "my-tools-aside";
 		fs::rename(plugin_dir / "my-tools", aside);
-		check(sources.folders().size() == 3 && !clone().installed, "the source stays in the list when the plugin is uninstalled, marked as such");
+		check(sources.folders().size() == 3 && !clone().installed, "a source whose plugin is not installed is in the list, marked as such");
 		sources.forget(S(clones / "my-tools/"));
 		check(sources.folders().size() == 2 && fs::exists(clones / "my-tools/description.phon"), "a source can be removed from the list, its files are kept");
 		fs::rename(aside, plugin_dir / "my-tools");
 		check(sources.folders().size() == 3 && clone().path.empty(), "the installed copy is edited again");
+		sources.remember(S(clones / "my-tools"));
+		sources.forget_plugin("runner");
+		check(!clone().path.empty(), "a plugin that is uninstalled takes no other source with it");
+		sources.forget_plugin("My-Tools");
+		check(clone().path.empty() && Settings::get_list("plugin_sources").empty() && fs::exists(clones / "my-tools/description.phon"),
+		      "the source of a plugin that is uninstalled is forgotten, its files are kept");
 		sources.remember(S(clones / "my-tools"));
 		fs::remove_all(clones);
 		check(sources.folders().size() == 3 && str(sources.source_of(S(file))) == file.string(), "a source that was deleted is ignored");

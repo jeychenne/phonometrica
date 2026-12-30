@@ -884,7 +884,8 @@ void PluginUpdater::showUpdates()
 
 void PluginUpdater::forget(const String &id)
 {
-	Settings::set_value("plugins", id.to_lower(), Variant());
+	Settings::remove_value("plugins", id.to_lower());
+	m_installer.remove_backup(id);
 }
 
 Variant PluginUpdater::state(const String &id, const char *key) const
