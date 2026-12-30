@@ -1,3 +1,7 @@
+.. title:: Pause detection and word lists
+.. meta::
+   :description: Find the silences of a recording automatically, create an annotation of the speech intervals, and label them from a word list.
+
 .. _pauses:
 
 Pauses and word lists

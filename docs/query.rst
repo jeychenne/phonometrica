@@ -1,3 +1,7 @@
+.. title:: Search in annotated speech corpora
+.. meta::
+   :description: Search the annotations of a speech corpus for a text or a regular expression, and list all the matches with their context in a concordance.
+
 .. _queries:
 
 Queries

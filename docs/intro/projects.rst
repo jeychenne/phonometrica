@@ -1,3 +1,7 @@
+.. title:: Speech corpus projects and metadata
+.. meta::
+   :description: Organize recordings, annotations, queries and analyses in a project, and describe files and speakers with metadata that can be used in queries and models.
+
 .. _projects:
 
 Projects and metadata

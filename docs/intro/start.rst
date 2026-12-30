@@ -1,3 +1,6 @@
+.. meta::
+   :description: First steps with Phonometrica: the main window, then a complete analysis, from the creation of a project to the first statistical model.
+
 Getting started
 ===============
 

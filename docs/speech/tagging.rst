@@ -1,3 +1,7 @@
+.. title:: Part-of-speech tagging of spoken French and English
+.. meta::
+   :description: Add the part of speech, the lemma and the morphological features of each word to transcriptions of spoken French and English.
+
 .. _tag-parts-of-speech:
 
 Parts of speech

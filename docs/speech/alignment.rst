@@ -1,3 +1,7 @@
+.. title:: Forced alignment of words and phonemes
+.. meta::
+   :description: Align a transcription with the recording and obtain a layer of words and a layer of phonemes, in many languages, with a single acoustic model.
+
 .. _align-transcription:
 
 Alignment

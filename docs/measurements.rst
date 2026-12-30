@@ -1,3 +1,7 @@
+.. title:: Acoustic measurements: formants, pitch, intensity
+.. meta::
+   :description: Measure formants, pitch, intensity, spectral shape and voice quality in Phonometrica, with a description of the method used for each measurement.
+
 .. _acoustic-measurements:
 
 Acoustic measurements

@@ -1,3 +1,7 @@
+.. title:: Exploratory plots and vowel charts
+.. meta::
+   :description: Draw vowel charts, boxplots, histograms, scatter plots and trajectories from phonetic data, before you fit a statistical model.
+
 .. _stat-exploratory-plots:
 
 Exploratory plots

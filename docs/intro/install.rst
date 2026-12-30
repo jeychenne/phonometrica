@@ -1,3 +1,7 @@
+.. title:: Installation on Windows, macOS and Linux
+.. meta::
+   :description: Installation of Phonometrica, a free program for phonetics and speech corpora, on Windows, macOS and Linux.
+
 Installation
 ============
 

@@ -10,6 +10,7 @@ of website/pages; the manual comes from docs/. Needs the packages of docs/requir
 """
 
 import argparse
+import datetime
 import html.parser
 import pathlib
 import re
@@ -39,10 +40,11 @@ GITHUB = 'https://github.com/jeychenne/phonometrica'
 
 # Page: (entry of the menu, description for search engines)
 PAGES = {
-    'index.html': ('home', 'Phonometrica is a free application for Windows, macOS and Linux to manage, annotate, query and '
-                           'analyze speech corpora.'),
-    'features.html': ('features', 'Corpus management, annotation, speech tools, acoustic queries, statistics and scripting in Phonometrica.'),
-    'download.html': ('download', 'Download Phonometrica for Windows, macOS and Linux.'),
+    'index.html': ('home', 'Phonometrica is free phonetics software for Windows, macOS and Linux: annotate speech corpora, '
+                           'open Praat TextGrids, measure formants and pitch, and fit mixed models.'),
+    'features.html': ('features', 'Features of Phonometrica: corpus management, annotation, transcription, forced alignment, acoustic '
+                                 'queries, mixed models, GAMs and scripting.'),
+    'download.html': ('download', 'Download Phonometrica, free and open-source software for phonetics and speech corpora, for Windows, macOS and Linux.'),
     'cite.html': ('cite', 'How to cite Phonometrica in your publications.'),
     '404.html': ('', 'Page not found.'),
 }
@@ -66,13 +68,28 @@ def icon(name):
     return Markup(svg.replace('<svg', '<svg aria-hidden="true"', 1))
 
 
+def structured_data(release):
+    """The description of the website and of the application for search engines (https://schema.org), on the home page."""
+    authors = [{'@type': 'Person', 'name': name} for name in ('Julien Eychenne', 'Léa Courdès-Murphy')]
+    return {'@context': 'https://schema.org', '@graph': [
+        {'@type': 'WebSite', 'name': 'Phonometrica', 'url': URL},
+        {'@type': 'SoftwareApplication', 'name': 'Phonometrica', 'url': URL, 'description': PAGES['index.html'][1],
+         'applicationCategory': 'EducationalApplication', 'operatingSystem': 'Windows, macOS, Linux',
+         'softwareVersion': release['version'], 'downloadUrl': f'{URL}download.html',
+         'screenshot': f'{URL}assets/img/main-window-light.webp', 'license': 'https://www.gnu.org/licenses/gpl-3.0.html',
+         'isAccessibleForFree': True, 'offers': {'@type': 'Offer', 'price': 0, 'priceCurrency': 'USD'},
+         'author': authors, 'sameAs': [GITHUB]},
+    ]}
+
+
 def build_pages(release):
     loader = jinja2.FileSystemLoader([HERE / 'pages', DOCS / '_templates'])
     env = jinja2.Environment(loader=loader, autoescape=True, undefined=jinja2.StrictUndefined, trim_blocks=True, lstrip_blocks=True)
     # The sun and moon of the theme button, which the manual takes from Furo.
     icons = (pathlib.Path(furo.__file__).parent / 'theme' / 'furo' / 'partials' / 'icons.html').read_text(encoding='utf-8')
     icons = re.sub(r'\{#.*?#\}', '', icons, flags=re.S)
-    env.globals.update(icon=icon, release=release, github=GITHUB, url=URL, furo_icons=Markup(icons))
+    env.globals.update(icon=icon, release=release, github=GITHUB, url=URL, furo_icons=Markup(icons),
+                       structured_data=structured_data(release))
     for page, (section, description) in PAGES.items():
         # The server shows 404.html at the address that was asked for, which can be in any folder.
         root = '/' if page == '404.html' else ''
@@ -97,10 +114,35 @@ def build_manual():
         (SITE / 'docs' / name).unlink(missing_ok=True)
 
 
+def source_dates():
+    """The date of the last change of each source of the pages: today for a change that is not committed yet."""
+    def git(*args):
+        return subprocess.run(['git', *args], cwd=HERE.parent, check=True, capture_output=True, text=True).stdout.splitlines()
+
+    sources = ['--', 'docs', 'website/pages', 'website/release.toml']
+    dates, date = {}, ''
+    for line in git('-c', 'core.quotePath=false', 'log', '--format=date %cs', '--name-only', *sources):
+        if line.startswith('date '):
+            date = line[5:]
+        elif line:
+            dates.setdefault(line, date)
+    changed = git('-c', 'core.quotePath=false', 'ls-files', '--modified', '--others', '--exclude-standard', *sources)
+    return dates | dict.fromkeys(changed, datetime.date.today().isoformat())
+
+
+def page_date(page, dates):
+    """The date of a page of the website, from its source."""
+    if page.startswith('docs/'):
+        return dates[page.removesuffix('.html') + '.rst']
+    sources = [f'website/pages/{page}'] + ['website/release.toml'] * (page in ('index.html', 'download.html'))
+    return max(dates[s] for s in sources)
+
+
 def write_sitemap():
+    dates = source_dates()
     pages = [p.relative_to(SITE).as_posix() for p in sorted(SITE.rglob('*.html'))]
     pages = [p for p in pages if p not in ('404.html', 'docs/search.html', 'docs/genindex.html')]
-    urls = ''.join(f'<url><loc>{URL}{re.sub("^index.html$", "", p)}</loc></url>\n' for p in pages)
+    urls = ''.join(f'<url><loc>{URL}{re.sub("^index.html$", "", p)}</loc><lastmod>{page_date(p, dates)}</lastmod></url>\n' for p in pages)
     (SITE / 'sitemap.xml').write_text('<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
                                       f'{urls}</urlset>\n', encoding='utf-8')
     (SITE / 'robots.txt').write_text(f'User-agent: *\nAllow: /\nSitemap: {URL}sitemap.xml\n', encoding='utf-8')

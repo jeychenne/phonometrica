@@ -1,3 +1,7 @@
+.. title:: Spectrogram, pitch and formant display
+.. meta::
+   :description: Display the waveform, spectrogram, pitch, formants and intensity of a recording in Phonometrica, listen to it and measure it.
+
 .. _sound-view:
 
 Sound views

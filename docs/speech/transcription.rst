@@ -1,3 +1,7 @@
+.. title:: Automatic transcription with Whisper
+.. meta::
+   :description: Transcribe recordings with Whisper on your own computer, with one layer per speaker, and obtain a time-aligned annotation that you can correct.
+
 .. _transcribe-audio:
 
 Transcription

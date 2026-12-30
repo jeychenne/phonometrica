@@ -1,3 +1,7 @@
+.. title:: Anonymization of speech recordings
+.. meta::
+   :description: Hide names, places and other personal information in recordings and in their annotations before you share a corpus.
+
 .. _anonymize:
 
 Anonymization

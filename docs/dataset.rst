@@ -1,3 +1,7 @@
+.. title:: Datasets in CSV files
+.. meta::
+   :description: Open CSV and TSV files in Phonometrica, then filter, transform and analyze the results of an experiment or measurements made with another program.
+
 .. _dataset-view:
 
 Datasets

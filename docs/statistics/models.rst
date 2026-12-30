@@ -1,3 +1,7 @@
+.. title:: Mixed-effects models and regression
+.. meta::
+   :description: Linear, robust, logistic, count and beta regression in Phonometrica, with or without random effects, with an R-style formula.
+
 .. _stat-models:
 
 Regression and mixed models

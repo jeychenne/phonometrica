@@ -1,3 +1,7 @@
+.. title:: Bayesian mixed models
+.. meta::
+   :description: Fit Bayesian regression models, mixed models and GAMs in Phonometrica, with the same formulas as frequentist models, and check them with Stan.
+
 .. _stat-bayesian-models:
 
 Bayesian models

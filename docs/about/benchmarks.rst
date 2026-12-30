@@ -1,3 +1,7 @@
+.. title:: Benchmarks: comparison with Praat and R
+.. meta::
+   :description: Comparison of the acoustic measurements of Phonometrica with Praat, and of its mixed models and GAMs with lme4, mgcv and brms.
+
 .. _benchmarks:
 
 Benchmarks

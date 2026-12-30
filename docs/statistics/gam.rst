@@ -1,3 +1,7 @@
+.. title:: GAMs for formant tracks and pitch contours
+.. meta::
+   :description: Model formant tracks and pitch contours with generalized additive models (GAMs), random smooths and difference smooths, without writing R code.
+
 .. _stat-generalized-additive-models:
 
 Generalized additive models

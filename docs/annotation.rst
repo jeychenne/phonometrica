@@ -1,3 +1,7 @@
+.. title:: Annotation of speech recordings
+.. meta::
+   :description: Create and edit time-aligned annotations of speech recordings: layers, intervals, instants and labels for words, phones or prosodic events.
+
 .. _sound_annot:
 
 Annotation

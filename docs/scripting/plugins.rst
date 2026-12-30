@@ -1,3 +1,7 @@
+.. title:: Plugins: installation and creation
+.. meta::
+   :description: Install plugins that add commands, coding protocols and dictionaries to Phonometrica, or create your own with scripts.
+
 .. _page-plugins:
 
 Plugins

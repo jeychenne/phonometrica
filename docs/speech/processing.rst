@@ -1,3 +1,7 @@
+.. title:: Sound processing: resampling, filters, hum removal
+.. meta::
+   :description: Resample, filter and convert recordings, convert them to mono, change their amplitude, and remove hum and DC offset, for one or several files.
+
 .. _process-sound:
 
 Sound processing

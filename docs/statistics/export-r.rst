@@ -1,3 +1,7 @@
+.. title:: Export of statistical models to R
+.. meta::
+   :description: Export the models of an analysis to a commented R script with its data, to verify the results or to continue the work in R.
+
 .. _stat-exporting-an-analysis-to-r:
 
 Export to R

@@ -1,3 +1,7 @@
+.. title:: Automatic measurement of formants, pitch and voice quality
+.. meta::
+   :description: Measure the formants, pitch, intensity, spectral shape or voice quality of all the vowels or words of a corpus with a single query.
+
 .. _acoustic-queries:
 
 Acoustic queries

@@ -1,3 +1,7 @@
+.. title:: Vowel normalization: Lobanov, Nearey, Watt & Fabricius
+.. meta::
+   :description: Normalize the formants of vowels across speakers with the methods of Lobanov, Nearey, and Watt and Fabricius, directly in a table of measurements.
+
 .. _vowel-normalization:
 
 Vowel normalization

@@ -7,7 +7,7 @@
 # was waiting (window-stack-<attempt>.txt, window-stack.log for the main thread) and a picture of the screen
 # (window-screen-<attempt>.png), which shows a question asked by macOS, for example.
 #
-# One case is not a failure of the application. When its first window opens, Qt asks macOS for the icon of the application
+# One case is not a failure of the application. When its first window gets the focus, Qt asks macOS for the icon of the application
 # (QCocoaIntegration::focusWindowChanged), and on the Intel machines of GitHub the service that draws the icons may never
 # answer. The service is then started again, for a second attempt. If it still does not answer, the check ends with a
 # warning: the window was not checked, and must be on a real Mac.
@@ -50,7 +50,7 @@ attempt() {
     # The main thread, which comes first. The marks that draw the tree are left out.
     awk '/^Call graph:/ { on = 1; next } /^Total number/ { exit } on && / Thread_/ && ++threads > 1 { exit } on' "$stack" \
         | sed -E 's/^[ +!:|]+//' > "$logs/window-stack.log"
-    if grep -q 'QWidget::setVisible' "$logs/window-stack.log" && grep -q '(in IconServices)' "$logs/window-stack.log"; then
+    if grep -q 'processFocusWindowEvent' "$logs/window-stack.log" && grep -q '(in IconServices)' "$logs/window-stack.log"; then
         return 2
     fi
     return 1

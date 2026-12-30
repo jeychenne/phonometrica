@@ -646,7 +646,7 @@ void MainWindow::onCheckForUpdates()
 void MainWindow::checkForUpdates(bool silent)
 {
 	static const QString releases_url = QStringLiteral("https://api.github.com/repos/jeychenne/phonometrica/releases/latest");
-	static const QString download_url = QStringLiteral("https://github.com/jeychenne/phonometrica/releases");
+	static const QString download_url = QStringLiteral("https://www.phonometrica-ling.org/download.html");
 
 	auto *manager = new QNetworkAccessManager(this);
 	QNetworkRequest request{QUrl(releases_url)};

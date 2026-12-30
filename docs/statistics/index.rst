@@ -1,3 +1,7 @@
+.. title:: Statistical analysis for phonetics
+.. meta::
+   :description: Fit, compare and interpret regression models, mixed models and GAMs in Phonometrica, directly from the measurements of a speech corpus.
+
 .. _analysis-view:
 
 Statistical analysis

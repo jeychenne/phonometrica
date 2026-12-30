@@ -1,3 +1,6 @@
+.. meta::
+   :description: Manual of Phonometrica, a free application to annotate speech corpora, search them, take acoustic measurements and fit statistical models.
+
 Phonometrica documentation
 ==========================
 

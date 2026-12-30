@@ -1,3 +1,7 @@
+.. title:: Figures of spectrograms and annotations
+.. meta::
+   :description: Export waveforms, spectrograms, pitch and annotations as figures for articles, presentations and theses, at the size that you choose.
+
 .. _figure-export:
 
 Figures

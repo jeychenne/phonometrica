@@ -1,3 +1,7 @@
+.. title:: Model diagnostics and residual plots
+.. meta::
+   :description: Check a regression model, a mixed model or a GAM with scaled residuals, plots and tests before you interpret its estimates.
+
 .. _stat-diagnostics:
 
 Diagnostics

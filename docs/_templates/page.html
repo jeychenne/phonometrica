@@ -1,5 +1,15 @@
 {% extends "!page.html" %}
 
+{#- On the website, the titles of the pages have no version number, as search engines display them. They come from the
+    directive title at the top of the sources, or else from the title of the page. -#}
+{% block htmltitle %}
+{%- if website %}
+<title>{{ 'Phonometrica documentation' if pagename == root_doc else (title|striptags|e) ~ ' | Phonometrica' }}</title>
+{%- else %}
+{{ super() }}
+{%- endif %}
+{% endblock %}
+
 {#- The header of the website. In the installed help, it only links to the website. -#}
 {% block announcement %}
 {%- set manual_root = content_root -%}

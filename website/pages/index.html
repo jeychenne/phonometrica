@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% set title = "Phonometrica" %}
-{% block title %}Phonometrica | An open platform for the analysis of speech corpora{% endblock %}
+{% block title %}Phonometrica | Free software for phonetics and speech corpora{% endblock %}
 
 {% from "capture.html" import capture, credit %}
 
@@ -29,9 +29,9 @@
 {% block main %}
 <section class="hero">
   <div>
-    <h1>Corpus-based phonetics and phonology</h1>
+    <h1>Software for <span class="nowrap">corpus-based</span> phonetics and phonology</h1>
     <p class="lead">Phonometrica brings corpus management, annotation, acoustic analysis and statistics together in one
-      application, where your data and analyses remain linked to the recordings.</p>
+      application, where your data and analyses remain linked to the recordings. It opens and saves Praat TextGrids directly.</p>
     <p class="local-note">{{ icon('laptop') }}<span><strong>Everything runs on your computer.</strong> Your recordings are never uploaded.</span></p>
     <div class="actions">
       <a class="btn" href="download.html">{{ icon('download') }}Download {{ release.version }}</a>

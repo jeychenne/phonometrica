@@ -8,12 +8,17 @@
 <meta name="description" content="{{ description }}">
 <link rel="canonical" href="{{ url }}{{ '' if page == 'index.html' else page }}">
 <meta property="og:type" content="website">
+<meta property="og:site_name" content="Phonometrica">
+<meta property="og:url" content="{{ url }}{{ '' if page == 'index.html' else page }}">
 <meta property="og:title" content="{{ title if page != 'index.html' else 'Phonometrica' }}">
 <meta property="og:description" content="{{ description }}">
 <meta property="og:image" content="{{ url }}assets/img/annotation-light.webp">
 <link rel="icon" href="{{ manual_root }}_static/phonometrica.svg" type="image/svg+xml">
 <link rel="stylesheet" href="{{ manual_root }}_static/brand.css">
 <link rel="stylesheet" href="{{ site_root }}assets/site.css">
+{% if page == 'index.html' %}
+<script type="application/ld+json">{{ structured_data | tojson }}</script>
+{% endif %}
 </head>
 <body>
 <script>

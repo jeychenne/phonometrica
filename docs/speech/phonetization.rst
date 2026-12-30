@@ -1,3 +1,7 @@
+.. title:: Phonetization: text to IPA
+.. meta::
+   :description: Convert orthographic transcriptions to IPA with pronunciation dictionaries or espeak-ng, and prepare them for forced alignment.
+
 .. _phonetize-transcription:
 
 Phonetization

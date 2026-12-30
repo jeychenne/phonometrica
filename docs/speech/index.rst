@@ -1,3 +1,7 @@
+.. title:: Speech tools: transcription, alignment, tagging
+.. meta::
+   :description: Transcribe, phonetize, align, tag and anonymize speech recordings with automatic tools that run on your own computer.
+
 .. _speech-menu:
 
 Overview of the speech tools

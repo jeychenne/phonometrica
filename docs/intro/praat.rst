@@ -1,3 +1,7 @@
+.. title:: Praat TextGrid and ELAN files
+.. meta::
+   :description: Open and save Praat TextGrids directly in Phonometrica, convert them to annotations, and import or export the labels and times of ELAN files.
+
 .. _praat-integration:
 
 Praat and ELAN

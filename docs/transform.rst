@@ -1,3 +1,7 @@
+.. title:: Transformations: log, Bark, semitones
+.. meta::
+   :description: Calculate new columns with a formula: logarithm of a duration, formants in Bark, pitch in semitones, or the difference between F2 and F1.
+
 .. _transform:
 
 Transformations

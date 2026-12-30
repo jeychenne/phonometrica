@@ -1,3 +1,7 @@
+.. title:: Scripting language for phonetics
+.. meta::
+   :description: Automate repetitive tasks, process many files at once and add commands to Phonometrica with a simple scripting language.
+
 .. _page-scripting:
 
 Scripting

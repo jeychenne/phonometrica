@@ -49,7 +49,7 @@ body[data-theme="light"] .theme-icon-when-light, body[data-theme="dark"] .theme-
 /* Home */
 .hero { display: grid; grid-template-columns: 0.86fr 1.14fr; gap: 40px; align-items: center; margin: 30px 0 0; padding: 42px 42px 30px; background: var(--phon-soft); border: 1px solid var(--phon-border); border-radius: 6px; }
 .hero > div { min-width: 0; }
-.hero h1 { text-wrap: balance; }
+.hero h1 { font-size: clamp(1.35rem, 2.5vw, 1.9rem); text-wrap: balance; } /* on two lines beside the screenshot */
 .hero .lead { color: var(--phon-text-2); font-size: 1.12rem; }
 .hero .small { margin: 0 0 4px; }
 .local-note { display: flex; align-items: center; gap: 12px; margin: 20px 0 0; padding: 11px 14px; border-left: 3px solid var(--phon-accent); background: var(--phon-surface); line-height: 1.45; }
@@ -139,6 +139,7 @@ kbd { padding: 1px 6px; border: 1px solid var(--phon-border); border-bottom-widt
 @media (max-width: 900px) {
   .feature-grid { grid-template-columns: 1fr 1fr; }
   .hero { grid-template-columns: 1fr; padding: 28px 26px; gap: 26px; }
+  .hero h1 { font-size: 1.9rem; }
   .with-capture { grid-template-columns: 1fr; gap: 12px; }
   .chain-panel { grid-template-columns: 1fr; gap: 18px; }
   .chain-map { grid-template-columns: 1fr; gap: 8px; }
@@ -157,3 +158,5 @@ kbd { padding: 1px 6px; border: 1px solid var(--phon-border); border-bottom-widt
   .download { flex-wrap: wrap; }
   .section-heading { align-items: start; }
 }
+
+.nowrap { white-space: nowrap; }

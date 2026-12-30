@@ -1,3 +1,7 @@
+.. title:: Coding protocols for linguistic variables
+.. meta::
+   :description: Describe the coding scheme of a linguistic variable, search the coded data, validate the labels and measure the agreement between two coders.
+
 .. _applying-coding-protocols:
 
 Coding protocols

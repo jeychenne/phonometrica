@@ -1,3 +1,7 @@
+.. title:: Post-hoc tests and marginal means
+.. meta::
+   :description: Compare the levels of a factor with estimated marginal means, pairwise contrasts and comparisons of slopes, as in the R package emmeans.
+
 .. _stat-post-hoc-tests:
 
 Post-hoc tests

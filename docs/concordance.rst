@@ -1,3 +1,7 @@
+.. title:: Concordances of speech corpora
+.. meta::
+   :description: Browse the matches of a query with their context and measurements, listen to them, correct their annotation and prepare the data for analysis.
+
 .. _concordance-view:
 
 Concordances
