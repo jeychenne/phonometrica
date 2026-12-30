@@ -182,6 +182,7 @@ intptr_t ExplorePlotter::drawnRowCount() const
 	if (m_ctl.pool_combo) use(m_spec.pool, false);
 	if (m_ctl.style_combo) use(m_spec.style, false);
 	if (m_ctl.label_combo) use(m_spec.label, false);
+	if (m_ctl.path_combo) use(m_spec.path, isColumnNumeric(String(m_spec.path.toUtf8().constData())));
 
 	intptr_t count = 0;
 	for (intptr_t r = 0; r < dt->row_count(); r++)
@@ -387,7 +388,7 @@ ExplorePlotter::EdaColumns ExplorePlotter::edaColumns(ExplorePlotType type) cons
 	cols.group = find(m_spec.group);
 	cols.facet = find(m_spec.facet);
 	const bool lines = type == ExplorePlotType::Means || type == ExplorePlotType::Proportion
-	                || type == ExplorePlotType::Trajectory;
+	                || type == ExplorePlotType::Trajectory || type == ExplorePlotType::FormantChart;   // its paths
 	if (lines && cols.group >= 0) cols.style = find(m_spec.style);
 	// There is nothing to average in bars of counts.
 	if (lines || type == ExplorePlotType::BoxPlot || (type == ExplorePlotType::BarChart && !m_y.isEmpty()))
@@ -413,6 +414,32 @@ QString ExplorePlotter::edaUnitLabel(const EdaLevels &levels, int unit, const Ed
 	return parts.join(QStringLiteral("\n"));
 }
 
+QString ExplorePlotter::edaTrackLabel(const EdaLevels &levels, intptr_t row, const EdaCurve &curve) const
+{
+	const DataTable *dt = m_data;
+	auto text = [](const String &v) { return QString::fromUtf8(v.data(), (int) v.size()); };
+	const intptr_t s_col = m_spec.series.isEmpty() ? -1 : dt->find_column(String(m_spec.series.toUtf8().constData()));
+	const intptr_t file_col = dt->find_column(String("File"));
+	const intptr_t start_col = dt->find_column(String("Start time"));
+	QStringList parts;
+	if (s_col >= 0)
+		parts << QStringLiteral("%1: %2").arg(m_spec.series, text(dt->get_cell(row, s_col)));
+	else if (file_col >= 0)
+	{
+		QString where = QFileInfo(text(dt->get_cell(row, file_col))).fileName();
+		if (start_col >= 0)
+		{
+			String unit = dt->get_unit(start_col);
+			where += QStringLiteral(" @ ") + text(dt->get_cell(row, start_col));
+			if (!unit.empty()) where += QStringLiteral(" ") + text(unit);
+		}
+		parts << where;
+	}
+	const QString group = edaUnitLabel(levels, -1, curve);
+	if (!group.isEmpty()) parts << group;
+	return parts.join(QStringLiteral("\n"));
+}
+
 void ExplorePlotter::checkStyleCount(const EdaLevels &levels)
 {
 	const int n = (int) levels.style_levels.size();
@@ -428,7 +455,6 @@ ExplorePlotter::EdaTrajectoryData ExplorePlotter::computeEdaTrajectories(const s
 	EdaTrajectoryData out;
 	const DataTable *dt = m_data;
 	const intptr_t nr = dt->row_count();
-	auto qstr = [](const String &s) { return QString::fromUtf8(s.data(), (int) s.size()); };
 
 	eda::TrajectoryInput in;
 	in.x.resize(size_t(nr));
@@ -452,28 +478,7 @@ ExplorePlotter::EdaTrajectoryData ExplorePlotter::computeEdaTrajectories(const s
 	if (cols.pool >= 0)
 		indexLevels(m_spec.pool, [&](intptr_t r) { return dt->get_cell(r, cols.pool); }, used, in.unit, out.pool_levels);
 
-	// Series: a column chosen by the user (each distinct value is a track), or else the matches of a concordance
-	// in long layout. Without either, there are no tracks.
-	intptr_t s_col = -1;
-	if (!m_spec.series.isEmpty())
-		s_col = dt->find_column(String(m_spec.series.toUtf8().constData()));
-	if (s_col >= 0)
-	{
-		std::map<QString, intptr_t> ids;
-		in.series.resize(size_t(nr));
-		for (intptr_t r = 0; r < nr; r++)
-		{
-			// Rows without a series value share one id, as a track of their own.
-			auto q = qstr(dt->get_cell(r, s_col));
-			in.series[size_t(r)] = ids.emplace(q, (intptr_t) ids.size()).first->second;
-		}
-	}
-	else if (nr > 0 && dt->row_series(0) >= 0)
-	{
-		in.series.resize(size_t(nr));
-		for (intptr_t r = 0; r < nr; r++)
-			in.series[size_t(r)] = dt->row_series(r);
-	}
+	in.series = seriesIds(true);
 
 	eda::TrajectoryOptions opt;
 	opt.alignment = m_spec.align;
@@ -481,6 +486,139 @@ ExplorePlotter::EdaTrajectoryData ExplorePlotter::computeEdaTrajectories(const s
 	if (m_spec.centre == QLatin1String("median"))
 		opt.statistic = eda::TrajectoryStatistic::Median;
 	out.result = eda::compute_trajectories(in, opt);
+	return out;
+}
+
+std::vector<intptr_t> ExplorePlotter::seriesIds(bool use_column) const
+{
+	// Series: a column chosen by the user (each distinct value is a track), or else the matches of a concordance
+	// in long layout. Without either, there are no tracks.
+	const DataTable *dt = m_data;
+	const intptr_t nr = dt->row_count();
+	std::vector<intptr_t> series;
+	const intptr_t s_col = (use_column && !m_spec.series.isEmpty())
+	                       ? dt->find_column(String(m_spec.series.toUtf8().constData())) : -1;
+	if (s_col >= 0)
+	{
+		std::map<QString, intptr_t> ids;
+		series.resize(size_t(nr));
+		for (intptr_t r = 0; r < nr; r++)
+		{
+			// Rows without a series value share one id, as a track of their own.
+			const String v = dt->get_cell(r, s_col);
+			series[size_t(r)] = ids.emplace(QString::fromUtf8(v.data(), (int) v.size()), (intptr_t) ids.size()).first->second;
+		}
+	}
+	else if (nr > 0 && dt->row_series(0) >= 0)
+	{
+		series.resize(size_t(nr));
+		for (intptr_t r = 0; r < nr; r++) series[size_t(r)] = dt->row_series(r);
+	}
+	return series;
+}
+
+intptr_t ExplorePlotter::pathColumn() const
+{
+	if (!m_data || m_spec.type != ExplorePlotType::FormantChart || m_spec.formant_pair == FormantPair::F1F2F3
+	    || m_spec.path.isEmpty())
+		return -1;
+	return m_data->find_column(String(m_spec.path.toUtf8().constData()));
+}
+
+void ExplorePlotter::cleanPathOptions(ExploreSpec &spec, const DataTable *data)
+{
+	if (spec.type != ExplorePlotType::FormantChart) return;
+	const ExploreSpec defaults;
+	if (spec.formant_pair == FormantPair::F1F2F3) spec.path.clear();
+	const bool categorical = !spec.path.isEmpty() && !columnIsNumeric(data, String(spec.path.toUtf8().constData()));
+	if (spec.path.isEmpty() || categorical)
+	{
+		spec.series.clear();
+		spec.bins = defaults.bins;
+		spec.align = eda::TimeAlignment::Normalized;
+	}
+	if (spec.path.isEmpty()) spec.centre = defaults.centre;
+	const bool series = !spec.series.isEmpty() || (data && data->row_count() > 0 && data->row_series(0) >= 0);
+	if (!series) spec.align = eda::TimeAlignment::Normalized;
+	if (spec.path.isEmpty() || (spec.pool.isEmpty() && (categorical || !series))) spec.tracks = false;
+	if (!spec.path.isEmpty())
+	{
+		spec.label.clear();
+		spec.means = false;
+	}
+}
+
+ExplorePlotter::EdaPathData ExplorePlotter::computeEdaPaths(const std::function<double(intptr_t)> &xn,
+                                                           const std::function<double(intptr_t)> &yn,
+                                                           const EdaColumns &cols) const
+{
+	EdaPathData out;
+	const DataTable *dt = m_data;
+	const intptr_t nr = dt->row_count();
+	const intptr_t p_col = pathColumn();
+	out.categorical = !columnIsNumeric(dt, String(m_spec.path.toUtf8().constData()));
+
+	eda::PathInput in;
+	in.categorical = out.categorical;
+	in.time.assign(size_t(nr), std::nan(""));
+	in.x.resize(size_t(nr));
+	in.y.resize(size_t(nr));
+	auto combination = [&](intptr_t r) {
+		std::vector<std::string> key;
+		for (intptr_t c : { cols.group, cols.facet, cols.style, cols.pool })
+		{
+			const String v = (c >= 0) ? dt->get_cell(r, c) : String();
+			key.emplace_back(v.data(), (size_t) v.size());
+		}
+		return key;
+	};
+	std::set<std::vector<std::string>> combinations;   // those that have at least one value
+	std::vector<bool> candidate(size_t(nr), true);
+	for (intptr_t r = 0; r < nr; r++)
+	{
+		const size_t i = size_t(r);
+		in.x[i] = xn(r);
+		in.y[i] = yn(r);
+		if (!out.categorical) in.time[i] = dt->get_number(r, p_col);
+		if (out.categorical ? dt->get_cell(r, p_col).empty() : !std::isfinite(in.time[i])) candidate[i] = false;
+		for (intptr_t c : { cols.group, cols.facet, cols.style, cols.pool })
+			if (c >= 0 && dt->get_cell(r, c).empty()) candidate[i] = false;
+		if (candidate[i] && std::isfinite(in.x[i]) && std::isfinite(in.y[i]))
+		{
+			out.rows.push_back(r);
+			combinations.insert(combination(r));
+		}
+	}
+	// The measurements without both formants are kept if their group is drawn: they have a time, which counts in the
+	// alignment of the tracks.
+	std::vector<bool> used = candidate;
+	for (intptr_t r = 0; r < nr; r++)
+		if (used[size_t(r)] && (!std::isfinite(in.x[size_t(r)]) || !std::isfinite(in.y[size_t(r)])))
+			used[size_t(r)] = !out.categorical && combinations.count(combination(r)) > 0;
+
+	if (out.categorical)
+	{
+		std::vector<int> level;
+		indexLevels(m_spec.path, [&](intptr_t r) { return dt->get_cell(r, p_col); }, used, level, out.path_levels);
+		for (size_t i = 0; i < level.size(); i++)
+			if (level[i] >= 0) in.time[i] = level[i];
+	}
+	indexCurves(cols, used, in.group, out);
+	in.group_count = (int) out.curves.size();
+	if (cols.facet >= 0) {
+		indexLevels(m_spec.facet, [&](intptr_t r) { return dt->get_cell(r, cols.facet); }, used, in.facet, out.facet_levels);
+		in.facet_count = (int) out.facet_levels.size();
+	}
+	if (cols.pool >= 0)
+		indexLevels(m_spec.pool, [&](intptr_t r) { return dt->get_cell(r, cols.pool); }, used, in.unit, out.pool_levels);
+	in.series = seriesIds(!out.categorical);
+
+	eda::TrajectoryOptions opt;
+	opt.alignment = m_spec.align;
+	opt.bins = m_spec.bins;
+	if (m_spec.centre == QLatin1String("median"))
+		opt.statistic = eda::TrajectoryStatistic::Median;
+	out.result = eda::compute_paths(in, opt);
 	return out;
 }
 
@@ -903,7 +1041,9 @@ void ExplorePlotter::render(PlotWidget *plot)
 	// The 3D chart is a single panel.
 	bool show_facet = (kind != KScatter3D);
 	// The type of plot, and the columns of the grouping variables if it summarizes the observations.
-	const auto summary_type = is_proportion ? ExplorePlotType::Proportion : (kind == KMeans) ? ExplorePlotType::Means
+	const bool paths = (kind == KScatter && pathColumn() >= 0);
+	const bool numeric_path = paths && isColumnNumeric(String(m_spec.path.toUtf8().constData()));
+	const auto summary_type = paths ? ExplorePlotType::FormantChart : is_proportion ? ExplorePlotType::Proportion : (kind == KMeans) ? ExplorePlotType::Means
 	                        : (kind == KBoxPlot) ? ExplorePlotType::BoxPlot : (kind == KBarChart) ? ExplorePlotType::BarChart
 	                        : (kind == KTrajectory) ? ExplorePlotType::Trajectory : ExplorePlotType::Auto;
 	const EdaColumns cols = edaColumns(summary_type);
@@ -913,32 +1053,39 @@ void ExplorePlotter::render(PlotWidget *plot)
 	m_ctl.facet_combo = (show_facet);
 	bool is_trajectory = (kind == KTrajectory);
 	// Bins: of the histogram (not drawn with density curves only), or of the time of trajectories.
-	bool bins_used = (kind == KHistogram && !edaDensityOnly()) || is_trajectory;
+	bool bins_used = (kind == KHistogram && !edaDensityOnly()) || is_trajectory || numeric_path;
 	m_ctl.bins_label = (bins_used);
 	m_ctl.bins_spin = (bins_used);
-	m_ctl.bins_spin_tooltip = (is_trajectory
+	m_ctl.bins_spin_tooltip = (is_trajectory || numeric_path
 		? tr("Number of time bins over which the mean is computed (Auto: each distinct time value if there are "
 		     "at most 50 of them, as with measurements at fixed percentages of the duration, and 20 bins otherwise)")
 		: tr("Number of histogram bins (0 = automatic)"));
-	m_ctl.series_label = (is_trajectory);
-	m_ctl.series_combo = (is_trajectory);
+	m_ctl.series_label = (is_trajectory || numeric_path);
+	m_ctl.series_combo = (is_trajectory || numeric_path);
+	m_ctl.path_label = (is_formant_chart && kind == KScatter);
+	m_ctl.path_combo = (is_formant_chart && kind == KScatter);
 	{
 		// Tracks and alignment need series: a Series column, or the matches of a concordance in long layout.
 		bool has_series = !m_spec.series.isEmpty()
 		                  || ((m_data != nullptr) && nr > 0 && dt->row_series(0) >= 0);
-		m_ctl.align_label = (is_trajectory);
-		m_ctl.align_combo = (is_trajectory);
+		m_ctl.align_label = (is_trajectory || numeric_path);
+		m_ctl.align_combo = (is_trajectory || numeric_path);
 		m_ctl.align_combo_enabled = (has_series);
 		// With Pool by, the tracks are the lines of its levels, in means and proportions too.
-		const bool pool_tracks = cols.pool >= 0 && (is_trajectory || is_proportion || kind == KMeans);
-		m_ctl.tracks_check = (is_trajectory || pool_tracks);
+		const bool pool_tracks = cols.pool >= 0 && (is_trajectory || is_proportion || kind == KMeans || paths);
+		m_ctl.tracks_check = (is_trajectory || numeric_path || pool_tracks);
 		m_ctl.tracks_check_enabled = (has_series || pool_tracks);
 		m_ctl.tracks_check_tooltip = (pool_tracks
 			? tr("Draw a thin line for each level of the Pool by variable, for example each speaker")
 			: tr("Draw each track as a thin line. Click a track to open its source."));
 		m_ctl.smooth_check = (is_trajectory);
-		m_ctl.centre_label = (is_trajectory);
-		m_ctl.centre_combo = (is_trajectory);
+		m_ctl.centre_label = (is_trajectory || paths);
+		m_ctl.centre_combo = (is_trajectory || paths);
+		m_ctl.centre_combo_tooltip = paths
+			? tr("The path of each group: its mean or its median position at each point. The median is robust to "
+			     "tracking errors.")
+			: tr("The central track of each group, with its 95% confidence interval. The median "
+			     "is robust to tracking errors, such as pitch halving or doubling.");
 	}
 	m_plot->setSmoothCurves(is_trajectory && m_spec.smooth);
 	{
@@ -988,13 +1135,14 @@ void ExplorePlotter::render(PlotWidget *plot)
 	const bool style_ok = g_col >= 0 && (kind == KScatter || kind == KMeans || is_proportion || is_trajectory);
 	m_ctl.style_label = (style_ok);
 	m_ctl.style_combo = (style_ok);
-	m_ctl.label_label = (kind == KScatter || kind == KScatter3D);
-	m_ctl.label_combo = (kind == KScatter || kind == KScatter3D);
+	// Paths take the place of the points, and hence of their labels and means.
+	m_ctl.label_label = ((kind == KScatter && !paths) || kind == KScatter3D);
+	m_ctl.label_combo = ((kind == KScatter && !paths) || kind == KScatter3D);
 	// For FormantChart we want Mean and Ellipse exposed even with no Group
 	// — a global formant centroid + CI is meaningful, and applyEdaPlotType
 	// Defaults turned them on so the user must be able to see/toggle them.
 	m_ctl.mean_check = (kind == KBoxPlot || kind == KScatter3D
-	                             || (kind == KScatter && (g_col >= 0 || is_formant_chart)));
+	                             || (kind == KScatter && !paths && (g_col >= 0 || is_formant_chart)));
 	m_ctl.mean_check_tooltip = (kind == KBoxPlot ? tr("Mark the mean of each box with a red diamond")
 		: tr("Show the mean of each group"));
 	m_ctl.ellipse_check = (kind == KScatter3D || (kind == KScatter && (g_col >= 0 || is_formant_chart)));
@@ -1022,6 +1170,7 @@ void ExplorePlotter::render(PlotWidget *plot)
 		if (is_heatmap) add(y_name_q);
 		if (show_group) add(group_name_q);
 		if (style_ok && resolveCombo(m_spec.style) >= 0) add(m_spec.style);
+		if (paths && !numeric_path) add(m_spec.path);
 		if (show_facet) add(facet_name_q);
 	}
 
@@ -1752,36 +1901,6 @@ void ExplorePlotter::render(PlotWidget *plot)
 
 		checkStyleCount(traj);
 
-		// Tooltip of a track: its series (the Series value, or the file and start time of the match), then its group.
-		intptr_t s_col = (!m_spec.series.isEmpty())
-		                 ? dt->find_column(String(m_spec.series.toUtf8().constData())) : -1;
-		intptr_t file_col = dt->find_column(String("File"));
-		intptr_t start_col = dt->find_column(String("Start time"));
-		auto cell_text = [&](intptr_t r, intptr_t j) {
-			String v = dt->get_cell(r, j);
-			return QString::fromUtf8(v.data(), (int) v.size());
-		};
-		auto track_label = [&](intptr_t r, size_t g) {
-			QStringList parts;
-			if (s_col >= 0)
-				parts << QStringLiteral("%1: %2").arg(m_spec.series, cell_text(r, s_col));
-			else if (file_col >= 0)
-			{
-				QString where = QFileInfo(cell_text(r, file_col)).fileName();
-				if (start_col >= 0)
-				{
-					String unit = dt->get_unit(start_col);
-					where += QStringLiteral(" @ ") + cell_text(r, start_col);
-					if (!unit.empty()) where += QStringLiteral(" ") + QString::fromUtf8(unit.data(), (int) unit.size());
-				}
-				parts << where;
-			}
-			const EdaCurve &curve = traj.curves[g];
-			if (g_col >= 0) parts << QStringLiteral("%1: %2").arg(group_name_q, traj.group_levels[size_t(curve.group)]);
-			if (curve.style >= 0) parts << QStringLiteral("%1: %2").arg(m_spec.style, traj.style_levels[size_t(curve.style)]);
-			return parts.join(QStringLiteral("\n"));
-		};
-
 		auto make_curves = [&](const std::vector<eda::TrajectoryCell> &groups) {
 			std::vector<PlotWidget::EffectsCurve> curves;
 			curves.reserve(groups.size());
@@ -1806,7 +1925,7 @@ void ExplorePlotter::render(PlotWidget *plot)
 					for (auto &t : groups[g].traces)
 					{
 						QString label = pooled ? edaUnitLabel(traj, t.unit, traj.curves[g])
-						              : t.rows.empty() ? QString() : track_label(t.rows[0], g);
+						              : t.rows.empty() ? QString() : edaTrackLabel(traj, t.rows[0], traj.curves[g]);
 						curve.traces.push_back({ t.x, t.y, t.rows, label });
 					}
 				}
@@ -1889,6 +2008,159 @@ void ExplorePlotter::render(PlotWidget *plot)
 		m_plot->setEffectsPlotData(make_curves(res.cells[0]), x_label, y_name_q, title, caption, {},
 		                                /*show_ci=*/show_mean, /*show_legend=*/g_col >= 0);
 		m_plot->setEffectsStyles(traj.group_levels, traj.style_levels);
+	}
+
+	// ====================================================================
+	// Paths of a formant chart — the mean position of each group at each
+	// time point (or level of a variable) in order, with an arrow, in place
+	// of the points.
+	// ====================================================================
+	if (paths)
+	{
+		auto data = computeEdaPaths(xn, yn, cols);
+		const auto &res = data.result;
+		if (res.point_count == 0) {
+			setHint(numeric_path ? tr("No row has a numeric value for %1, %2 and %3.").arg(x_name_q, y_name_q, m_spec.path)
+			                     : tr("No row has a numeric value for both %1 and %2, and a value for %3.")
+			                       .arg(x_name_q, y_name_q, m_spec.path));
+			m_plot->clear();
+			return;
+		}
+		const bool pooled = cols.pool >= 0;
+		const bool has_tracks = res.moving || pooled;
+		const bool show_tracks = has_tracks && m_spec.tracks;
+		const bool show_line = !m_spec.centre.isEmpty();
+		if (!show_tracks && !show_line) {
+			setHint(has_tracks ? tr("Check Tracks or choose a Line to draw the paths.") : tr("Choose a Line to draw the paths."));
+			m_plot->clear();
+			return;
+		}
+		checkStyleCount(data);
+
+		// The ellipses are those of the formant chart without paths: of all the points of a group, or of the means of the
+		// units.
+		const bool show_ellipses = m_spec.ellipses;
+		const double chi2_scale = -2.0 * std::log(1.0 - m_spec.ellipse_level / 100.0);
+		std::vector<std::vector<PlotWidget::GroupData>> ellipses;
+		if (show_ellipses)
+		{
+			std::map<QString, std::vector<intptr_t>> panels;
+			auto facet_of = [&](intptr_t r) {
+				if (f_col < 0) return QString();
+				const String v = dt->get_cell(r, f_col);
+				return QString::fromUtf8(v.data(), (int) v.size());
+			};
+			for (intptr_t r : data.rows) panels[facet_of(r)].push_back(r);
+			for (size_t f = 0; f < res.cells.size(); f++)
+			{
+				auto pts = collectScatterPoints(panels[f_col < 0 ? QString() : data.facet_levels[f]], -1, cols.pool, cols.style);
+				if (g_col < 0) pts.groups.assign(pts.x.size(), QString());
+				ellipses.push_back(PlotWidget::buildGroups(pts.groups, pts.x, pts.y, chi2_scale, {}, pts.styles, {},
+				                                           data.group_levels, data.style_levels));
+			}
+		}
+
+		bool moves = false;
+		auto make_groups = [&](size_t f) {
+			std::vector<PlotWidget::GroupData> groups;
+			for (size_t g = 0; g < res.cells[f].size(); g++)
+			{
+				const auto &cell = res.cells[f][g];
+				const auto &curve = data.curves[g];
+				PlotWidget::GroupData gd;
+				if (g_col >= 0) gd.path_name = data.group_levels[size_t(curve.group)];
+				gd.label = gd.path_name;
+				if (curve.style >= 0) gd.label += QChar(0x1F) + data.style_levels[size_t(curve.style)];
+				if (show_ellipses)
+					for (auto &e : ellipses[f])
+						if (e.label == gd.label)
+						{
+							const QString name = gd.path_name;
+							gd = e;
+							gd.path_name = name;
+							gd.x.clear();
+							gd.y.clear();
+						}
+				gd.color_index = curve.group;
+				gd.style_index = std::max(curve.style, 0);
+				if (show_line)
+					for (auto &pt : cell.points)
+					{
+						gd.path_x.push_back(pt.x);
+						gd.path_y.push_back(pt.y);
+					}
+				if (cell.points.size() > 1) moves = true;
+				if (show_tracks)
+					for (auto &t : cell.tracks)
+						gd.path_tracks.push_back({ t.x, t.y, t.rows, pooled ? edaUnitLabel(data, t.unit, curve)
+						                                           : t.rows.empty() ? QString() : edaTrackLabel(data, t.rows[0], curve) });
+				groups.push_back(std::move(gd));
+			}
+			return groups;
+		};
+
+		QString title = y_name_q + QStringLiteral(" ~ ") + x_name_q;
+		if (g_col >= 0) title += QStringLiteral(" | ") + group_name_q;
+		if (cols.style >= 0) title += QStringLiteral(" \u00D7 ") + m_spec.style;
+		title += QStringLiteral(" | ") + tr("path: %1").arg(m_spec.path);
+		QString caption;
+		if (show_line)
+		{
+			const bool median = m_spec.centre == QLatin1String("median");
+			if (pooled) caption = (median ? tr("Median path over %1") : tr("Mean path over %1")).arg(edaPoolText(data));
+			else if (res.moving) caption = median ? tr("Median path over tracks") : tr("Mean path over tracks");
+			else caption = median ? tr("Median path") : tr("Mean path");
+		}
+		else if (pooled)
+			caption = tr("Mean paths of %1").arg(edaPoolText(data));
+		if (!caption.isEmpty() && res.binned)
+			caption += (res.moving ? tr(", over %1 time bins") : tr(", over %1 bins")).arg(res.grid_size);
+		if (!caption.isEmpty() && data.path_levels.size() > 1)
+			caption += tr(", from %1 to %2").arg(data.path_levels.front(), data.path_levels.back());
+
+		if (f_col >= 0)
+		{
+			std::vector<PlotWidget::FacetCell> cells;
+			double xlo = std::numeric_limits<double>::infinity(), xhi = -xlo;
+			double ylo = xlo, yhi = -xlo;
+			for (size_t f = 0; f < res.cells.size(); f++)
+			{
+				PlotWidget::FacetCell cell;
+				cell.label = data.facet_levels[f];
+				cell.group_data = make_groups(f);
+				for (auto &gd : cell.group_data) gd.extendRange(show_ellipses, xlo, xhi, ylo, yhi);
+				cells.push_back(std::move(cell));
+			}
+			auto range = [](double lo, double hi, const std::optional<double> &min, const std::optional<double> &max) {
+				if (min && max) return std::make_pair(*min, *max);
+				const double pad = (hi > lo) ? (hi - lo) * 0.1 : 0.5;   // with room for the names of the groups
+				return std::make_pair(lo - pad, hi + pad);
+			};
+			title += QStringLiteral(" | facet: ") + facet_name_q;
+			if (pooled) title += pooled_suffix;
+			m_plot->setFacetedData(std::move(cells), PlotWidget::FacetInnerMode::GroupedScatter,
+			                       x_name_q, y_name_q, title, facet_name_q,
+			                       range(xlo, xhi, m_spec.custom.x_min, m_spec.custom.x_max),
+			                       range(ylo, yhi, m_spec.custom.y_min, m_spec.custom.y_max), true,
+			                       {}, {}, {}, data.group_levels, data.style_levels, true, true, false, show_ellipses);
+			if (!m_spec.custom.title.isEmpty())
+				m_plot->setTitle(m_spec.custom.title);
+			if (!m_spec.custom.x_label.isEmpty())
+				m_plot->setXLabel(m_spec.custom.x_label);
+			if (!m_spec.custom.y_label.isEmpty())
+				m_plot->setYLabel(m_spec.custom.y_label);
+			m_plot->setFacetNColsOverride(m_spec.custom.facet_ncols);
+		}
+		else
+		{
+			// Single panel: the user's customization is applied at the end of this function, as for the other plots.
+			m_plot->setPathData(make_groups(0), data.group_levels, data.style_levels, x_name_q, y_name_q, title, caption,
+			                    show_ellipses, true, true);
+		}
+		if (!moves && m_note.isEmpty())
+			m_note = (g_col >= 0) ? tr("%1 has a single value in each group: there is no movement to show.").arg(m_spec.path)
+			                      : tr("%1 has a single value: there is no movement to show.").arg(m_spec.path);
+		if (f_col >= 0) return;
 	}
 
 	// ====================================================================
@@ -2464,7 +2736,7 @@ void ExplorePlotter::render(PlotWidget *plot)
 		                            std::move(counts),
 		                            x_name_q, y_name_q, title);
 	}
-	else if (kind == KScatter)
+	else if (kind == KScatter && !paths)
 	{
 		bool has_label = (!m_spec.label.isEmpty());
 		intptr_t l_col = resolveCombo(m_spec.label);
@@ -2691,7 +2963,8 @@ void ExplorePlotter::computeSummary(ExploreSummary &result) const
 	};
 
 	// ── Which summary, matching the plot ──
-	enum class Mode { Histogram, BarChart, MeanBars, Scatter, Scatter3D, Proportion, BoxPlot, Contingency, Trajectory };
+	enum class Mode { Histogram, BarChart, MeanBars, Scatter, Scatter3D, Proportion, BoxPlot, Contingency, Trajectory,
+	                  Paths };
 	Mode mode;
 	if (chart3d) {
 		if (!has_y || !x_numeric || !y_numeric || z_col < 0) return;
@@ -2705,7 +2978,7 @@ void ExplorePlotter::computeSummary(ExploreSummary &result) const
 		mode = x_numeric ? Mode::Histogram : Mode::BarChart;
 	}
 	else if (x_numeric && y_numeric) {
-		mode = Mode::Scatter;
+		mode = (pathColumn() >= 0) ? Mode::Paths : Mode::Scatter;
 	}
 	else if (!x_numeric && y_numeric) {
 		mode = (ptype == ExplorePlotType::Proportion) ? Mode::Proportion
@@ -2727,6 +3000,7 @@ void ExplorePlotter::computeSummary(ExploreSummary &result) const
 	intptr_t f_col = combo_col(m_spec.facet);
 	intptr_t g_col = (mode == Mode::Contingency) ? -1 : combo_col(m_spec.group);
 	const EdaColumns cols = edaColumns(mode == Mode::Trajectory ? ExplorePlotType::Trajectory
+	                                 : mode == Mode::Paths ? ExplorePlotType::FormantChart
 	                                 : mode == Mode::Proportion ? ExplorePlotType::Proportion
 	                                 : mode == Mode::BoxPlot ? ExplorePlotType::BoxPlot
 	                                 : (mode == Mode::BarChart || mode == Mode::MeanBars) ? ptype : ExplorePlotType::Auto);
@@ -2876,6 +3150,44 @@ void ExplorePlotter::computeSummary(ExploreSummary &result) const
 					if (median) row << num(m.q1) << num(m.q3);
 					else row << num(m.sd);
 					row << num(m.lower) << num(m.upper);
+					out.push_back(row);
+				}
+			}
+		}
+		break;
+	}
+	case Mode::Paths:
+	{
+		// ── The points of the paths of the plot: per panel, group and time point (or level), the number of tracks with a
+		// value there, the mean or median of the two formants, and the length of the path up to this point ──
+		auto data = computeEdaPaths(xn, yn, cols);
+		const auto &res = data.result;
+		const bool median = m_spec.centre == QLatin1String("median");
+		if (g_col >= 0) { headers << group_name_q; n_keys++; }
+		if (cols.style >= 0) { headers << m_spec.style; n_keys++; }
+		QString point = res.moving ? edaTrajectoryTimeLabel(m_spec.path) : m_spec.path;
+		if (res.binned) point = tr("%1 (bin center)").arg(point);
+		headers << point;
+		if (data.categorical) n_keys++;
+		headers << (res.has_series ? tr("Tracks") : tr("N"));
+		if (cols.pool >= 0) headers << units_header;
+		for (const QString &name : { x_name_q, y_name_q })
+			headers << (median ? QStringLiteral("Median(%1)") : QStringLiteral("Mean(%1)")).arg(name);
+		headers << tr("Path length");
+		for (size_t f = 0; f < res.cells.size(); f++)
+		{
+			for (size_t g = 0; g < res.cells[f].size(); g++)
+			{
+				for (auto &pt : res.cells[f][g].points)
+				{
+					QStringList row;
+					if (f_col >= 0) row << data.facet_levels[f];
+					if (g_col >= 0) row << data.group_levels[size_t(data.curves[g].group)];
+					if (cols.style >= 0) row << data.style_levels[size_t(data.curves[g].style)];
+					row << (data.categorical ? data.path_levels[size_t(std::lround(pt.time))] : num(pt.time));
+					row << QString::number(pt.n);
+					if (cols.pool >= 0) row << QString::number(pt.units);
+					row << num(pt.x) << num(pt.y) << num(pt.length);
 					out.push_back(row);
 				}
 			}

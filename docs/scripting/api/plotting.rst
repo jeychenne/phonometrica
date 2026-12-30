@@ -86,8 +86,12 @@ The plots are described in :ref:`stat-exploratory-plots`. The values of the opti
    * - ``pool``
      - Column for which the observations are averaged first, for example the speaker. It is not available for histograms,
        heatmaps and bars of counts.
+   * - ``path``
+     - Formant charts in two dimensions: column that the :ref:`path <stat-formant-paths>` of each group follows, instead of the
+       points. It is a time, or a categorical variable such as the age group.
    * - ``series``
-     - Trajectories: column that identifies each trajectory. It is not necessary for a concordance in long layout.
+     - Trajectories, and formant charts with a ``path`` over time: column that identifies each trajectory. It is not necessary for a
+       concordance in long layout.
    * - ``order``
      - Order of the levels of categorical variables: a table that associates columns with the list of their levels. By default,
        the levels are in the order of the data.
@@ -107,7 +111,7 @@ that the data do not contain are ignored:
      - Type of plot
      - Value
    * - ``bins``
-     - ``histogram``, ``trajectory``
+     - ``histogram``, ``trajectory``, ``formant`` with ``path``
      - Number of intervals, or 0 to choose it automatically (the default)
    * - ``show``
      - ``histogram``
@@ -143,14 +147,15 @@ that the data do not contain are ignored:
      - ``formant``
      - Orientation of a chart in three dimensions: ``[azimuth, elevation]``, in degrees
    * - ``align``
-     - ``trajectory``
-     - Alignment of the trajectories: ``"none"`` (the default), ``"onset"`` or ``"normalized"``
+     - ``trajectory``, ``formant`` with ``path``
+     - Alignment of the trajectories: ``"none"`` (the default for trajectories), ``"onset"`` or ``"normalized"`` (the default for paths)
    * - ``line``
-     - ``trajectory``
+     - ``trajectory``, ``formant`` with ``path``
      - Central curve: ``"mean"`` (the default), ``"median"`` or ``"none"``
    * - ``tracks``
-     - ``trajectory``, ``means``, ``proportion``
-     - ``false`` to hide the individual trajectories, or the lines of the levels of ``pool``
+     - ``trajectory``, ``means``, ``proportion``, ``formant`` with ``path``
+     - ``false`` to hide the individual trajectories, or the lines of the levels of ``pool``. They are hidden by default in a
+       formant chart: use ``true`` to display them.
    * - ``smooth``
      - ``trajectory``
      - ``false`` to avoid smoothing the curve
@@ -161,6 +166,16 @@ has the same weight:
 .. code:: phon
 
    var p = plot("Duration ~ Stress", data, "means", group = "Sex", pool = "Speaker")
+
+With ``path``, a formant chart displays the movement of each group, with an arrow at the end. The following plots show the movement of
+diphthongs over time, and the change of vowels from one generation to the next:
+
+.. code:: phon
+
+   var p = plot("F1 ~ F2", data, "formant", group = "Vowel", path = "Time", series = "Token")
+   var q = plot("F1 ~ F2", data, "formant", group = "Vowel", path = "Generation", pool = "Speaker", order = {"Generation": ["old", "young"]})
+
+The options ``series``, ``bins`` and ``align`` require a numeric ``path``, and ``label`` and ``means`` are not available with it.
 
 .. list-table:: Appearance
    :header-rows: 1

@@ -79,10 +79,11 @@ certain types of plots.
   the panels, and the categories of the X axis are in the same order. A category that has no data in a panel leaves an empty space
   there.
 - **Style** represents the levels of a second categorical variable with different markers (scatter plots and formant charts) or
-  different types of lines (means, proportions and trajectories). It is only available if you have chosen a **Group**: you can
+  different types of lines (means, proportions, trajectories and paths). It is only available if you have chosen a **Group**: you can
   thus display vowels in different colors, and stressed and unstressed syllables with solid and dashed lines. Since there are only
   four markers and types of lines, use **Facet** instead if the variable has more levels.
 - **Label** displays the value of a variable next to each point (scatter plots and formant charts).
+- **Path by** displays the :ref:`movement <stat-formant-paths>` of each group in a formant chart instead of its points.
 - **Pool by** replaces the observations with their mean for each level of a variable, usually the speaker. If you group a formant
   chart by vowel and pool it by speaker, for instance, each point represents the mean of a speaker for a vowel. This variable is
   also available for :ref:`means, proportions <stat-pooled-means>`, boxplots and trajectories.
@@ -161,6 +162,31 @@ perception of vowels than hertz.
 of this vowel (95% by default), provided that they are normally distributed. The proportion of the observed tokens that lie inside
 the ellipse may therefore be slightly different.
 
+.. _stat-formant-paths:
+
+Movement in the vowel space
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Diphthongs and sound changes are movements rather than positions. In order to display them in a formant chart (*F1 × F2* or *F2 × F3*),
+choose a variable in **Path by**. The points are then replaced with one path per group, which connects the successive mean positions
+of the group and ends with an arrow. There are two kinds of paths:
+
+- If the variable is *numeric*, typically the time of the measurements, the path goes from the onset to the offset of the vowel. There
+  must be one row per time point, as in the *long format* of a concordance with several :ref:`measurement points <measurement-points>`.
+- If the variable is *categorical*, such as the age group or the decade of birth, the path goes through its levels. Use **Order…** to
+  put them in the right order; the first and the last levels are indicated at the top of the plot.
+
+The options of trajectories are also available for paths. In a dataset, choose the column that identifies each token in **Series**, so
+that every token has the same weight. By default, **Align** is set to *Normalized*, which means that tokens of different durations are
+compared at the same proportions of their duration. **Tracks** displays the path of each token, or of each speaker if you use
+**Pool by**. If you set **Bins** to 2, each path is a simple arrow, from the mean of the first half of the vowel to that of the second
+half. **Ellipses** represent the dispersion of all the measurements of a group, whatever their position on the path.
+
+The summary table contains the mean formants at each point and the length of the path up to this point, in the unit of the chart. The
+length of the whole path is a measure of the amount of movement, but it must be interpreted with caution: it is that of the mean
+path, not the mean length of the paths of the tokens, and it increases with the number of points, since measurement error makes the
+path less regular.
+
 Trajectories
 ~~~~~~~~~~~~
 
@@ -189,7 +215,7 @@ From a point to its source
 
 Click a point to open the corresponding row in the concordance or dataset. This is the most efficient way to examine an outlier:
 from the row, you can listen to the token and correct its annotation or exclude it. In a trajectory plot, click anywhere on
-a track; in a boxplot, click an outlier or check **Points** to access all the observations.
+a track, and likewise in a formant chart with **Path by** and **Tracks**; in a boxplot, click an outlier or check **Points** to access all the observations.
 
 Points that represent several observations cannot be clicked, as is the case for histograms, bar charts and pooled data. If the row is
 hidden by a filter, a message asks you to clear the filter first.

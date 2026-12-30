@@ -137,8 +137,9 @@ const std::vector<DataOption> &dataOptions()
 		{ "pool",       { T::BarChart, T::Means, T::Proportion, T::BoxPlot, T::Scatter, T::FormantChart, T::Trajectory } },
 		{ "style",      { T::Means, T::Proportion, T::Scatter, T::FormantChart, T::Trajectory } },
 		{ "label",      { T::Scatter, T::FormantChart } },
-		{ "series",     { T::Trajectory } },
-		{ "bins",       { T::Histogram, T::Trajectory } },
+		{ "path",       { T::FormantChart } },
+		{ "series",     { T::Trajectory, T::FormantChart } },
+		{ "bins",       { T::Histogram, T::Trajectory, T::FormantChart } },
 		{ "show",       { T::Histogram } },
 		{ "smoothing",  { T::Histogram } },
 		{ "bars",       { T::BarChart } },
@@ -154,10 +155,10 @@ const std::vector<DataOption> &dataOptions()
 		{ "reverse",    { T::Scatter } },
 		{ "scale",      { T::FormantChart } },
 		{ "rotation",   { T::FormantChart } },
-		{ "align",      { T::Trajectory } },
-		{ "tracks",     { T::Trajectory, T::Means, T::Proportion } },
+		{ "align",      { T::Trajectory, T::FormantChart } },
+		{ "tracks",     { T::Trajectory, T::Means, T::Proportion, T::FormantChart } },
 		{ "smooth",     { T::Trajectory } },
-		{ "line",       { T::Trajectory } },
+		{ "line",       { T::Trajectory, T::FormantChart } },
 		{ "order",      {} },
 		{ "title",      {} },
 		{ "xlab",       {} },
@@ -495,7 +496,12 @@ ExploreSpec buildDataSpec(Isolate &iso, const PlotFormula &formula, const DataTa
 		if (!name->isEmpty()) checkColumn(iso, data, *name, "formula");
 
 	// Defaults of the kind, as the Explore tab sets them when the plot type is chosen.
-	if (type == T::FormantChart) spec.ellipse_level = 95;
+	if (type == T::FormantChart)
+	{
+		spec.ellipse_level = 95;
+		spec.align = eda::TimeAlignment::Normalized;
+		spec.tracks = false;
+	}
 
 	if (!options) return spec;
 
@@ -530,6 +536,7 @@ ExploreSpec buildDataSpec(Isolate &iso, const PlotFormula &formula, const DataTa
 		else if (key == "style") column(spec.style);
 		else if (key == "label") column(spec.label);
 		else if (key == "series") column(spec.series);
+		else if (key == "path") column(spec.path);
 		else if (key == "order") spec.order = r.levelOrders(v, data);
 		else if (key == "bins")
 		{
@@ -620,6 +627,34 @@ ExploreSpec buildDataSpec(Isolate &iso, const PlotFormula &formula, const DataTa
 	if (has("style") && spec.group.isEmpty())
 		fail(iso, QStringLiteral("option \"style\" needs \"group\": it varies the marker shape or the line type within "
 		                         "each group"));
+	if (type == T::FormantChart)
+	{
+		// The options of the paths, and those of the points, which the paths replace.
+		if (has("path") && spec.formant_pair == FormantPair::F1F2F3)
+			fail(iso, QStringLiteral("option \"path\" does not apply to the 3D formant chart"));
+		for (auto *name : { "series", "bins", "align", "tracks", "line" })
+			if (has(name) && !has("path"))
+				fail(iso, QStringLiteral("option \"%1\" needs \"path\" in a formant chart: it applies to the paths of the "
+				                         "groups, for example over time").arg(QLatin1String(name)));
+		for (auto *name : { "label", "means" })
+			if (has(name) && has("path"))
+				fail(iso, QStringLiteral("option \"%1\" does not apply to a formant chart with \"path\", in which the paths "
+				                         "replace the points").arg(QLatin1String(name)));
+		const bool categorical = has("path") && !ExplorePlotter::columnIsNumeric(&data, pstr(spec.path));
+		for (auto *name : { "series", "bins", "align" })
+			if (has(name) && categorical)
+				fail(iso, QStringLiteral("option \"%1\" applies to a path over time: \"%2\" is not numeric")
+				              .arg(QLatin1String(name), spec.path));
+		const bool has_series = has("series") || (data.row_count() > 0 && data.row_series(0) >= 0);
+		if (has("tracks") && spec.tracks && spec.pool.isEmpty() && (categorical || !has_series))
+			fail(iso, categorical ? QStringLiteral("option \"tracks\" needs \"pool\" if the path is not numeric: the lines are "
+			                                       "those of the levels of this variable, for example the speakers")
+			                      : QStringLiteral("option \"tracks\" needs \"series\", the column that identifies the tokens, "
+			                                       "or \"pool\""));
+		if (has("align") && !has_series)
+			fail(iso, QStringLiteral("option \"align\" needs \"series\", the column that identifies the tokens"));
+		ExplorePlotter::cleanPathOptions(spec, &data);
+	}
 	if (has("tracks") && (type == T::Means || type == T::Proportion) && spec.pool.isEmpty())
 		fail(iso, QStringLiteral("option \"tracks\" needs \"pool\" in %1: the lines are those of the levels of this "
 		                         "variable, for example the speakers").arg(kind_article));
@@ -1041,6 +1076,7 @@ QString exploreSpecToScript(const ExploreSpec &spec, const QString &data)
 {
 	const ExplorePlotType type = spec.type;
 	const bool chart3d = (type == T::FormantChart && spec.formant_pair == FormantPair::F1F2F3);
+	const bool paths = (type == T::FormantChart && !chart3d && !spec.path.isEmpty());
 
 	// Formula. A boxplot of a single variable may be set through Y alone.
 	QString x = spec.x, y = spec.y;
@@ -1069,8 +1105,9 @@ QString exploreSpecToScript(const ExploreSpec &spec, const QString &data)
 	if (!chart3d) column("facet", spec.facet);
 	if (type != T::BarChart || !y.isEmpty()) column("pool", spec.pool);
 	if (!spec.group.isEmpty()) column("style", spec.style);
-	column("label", spec.label);
-	column("series", spec.series);
+	if (!paths) column("label", spec.label);
+	if (paths) column("path", spec.path);
+	if (paths || type != T::FormantChart) column("series", spec.series);
 	appendOrder(args, spec.order);
 
 	switch (type)
@@ -1110,7 +1147,16 @@ QString exploreSpecToScript(const ExploreSpec &spec, const QString &data)
 			if (spec.loess && spec.span != defaults.span) args << QStringLiteral("span = %1").arg(number(spec.span));
 			flag("reverse", spec.formant, false);
 		}
-		flag("means", spec.means, false);
+		if (paths)
+		{
+			if (spec.bins != 0) args << QStringLiteral("bins = %1").arg(spec.bins);
+			if (spec.align != eda::TimeAlignment::Normalized)
+				args << QStringLiteral("align = \"%1\"").arg(spec.align == eda::TimeAlignment::FromOnset ? "onset" : "none");
+			flag("tracks", spec.tracks, false);
+			if (spec.centre != defaults.centre)
+				args << QStringLiteral("line = \"%1\"").arg(spec.centre.isEmpty() ? QStringLiteral("none") : spec.centre);
+		}
+		else flag("means", spec.means, false);
 		flag("ellipses", spec.ellipses, false);
 		if (spec.ellipses && spec.ellipse_level != (type == T::FormantChart ? 95 : 68))
 			args << QStringLiteral("level = %1").arg(number(spec.ellipse_level / 100.0));

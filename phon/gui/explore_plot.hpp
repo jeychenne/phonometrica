@@ -36,6 +36,7 @@
 #include <phon/application/dataset.hpp>
 #include <phon/gui/eda_bars.hpp>
 #include <phon/gui/eda_proportion.hpp>
+#include <phon/gui/eda_path.hpp>
 #include <phon/gui/eda_trajectory.hpp>
 #include <phon/gui/level_order.hpp>
 #include <phon/gui/plot_widget.hpp>
@@ -105,9 +106,10 @@ struct ExploreSpec
 
 	// Variable slots. z is the third formant of the 3D formant chart. pool is the unit (e.g. the speaker) over which the
 	// observations are averaged first, so that the plot shows the units and their statistics; style, with group, is a
-	// second grouping variable (shape of the points, type of the lines).
+	// second grouping variable (shape of the points, type of the lines). path (formant chart) is the time, or a variable
+	// such as the decade, along which the mean position of each group is followed.
 	QString x, y, z;
-	QString group, facet, pool, style, label, series;
+	QString group, facet, pool, style, label, series, path;
 
 	// Histogram: bins (0 = automatic; also the time bins of a trajectory), "bars", "both" (bars and density curves)
 	// or "density", and the bandwidth factor of the density curves.
@@ -133,7 +135,8 @@ struct ExploreSpec
 	double pitch = std::nan("");
 
 	// Trajectory: alignment of the tracks, whether they are drawn and smoothed, and the central line: "mean",
-	// "median" or "" (none). With pool, the tracks are those of its levels, in means and proportions too.
+	// "median" or "" (none). With pool, the tracks are those of its levels, in means and proportions too. The paths of a
+	// formant chart have the same options, but they are not smoothed.
 	eda::TimeAlignment align = eda::TimeAlignment::AsIs;
 	bool tracks = true;
 	bool smooth = true;
@@ -165,6 +168,7 @@ struct ExploreControls
 	bool pool_label = false, pool_combo = false;
 	bool style_label = false, style_combo = false;
 	bool label_label = false, label_combo = false;
+	bool path_label = false, path_combo = false;
 	bool facet_label = false, facet_combo = false;
 	bool mean_check = false;
 	bool ellipse_check = false, ellipse_spin = false;
@@ -188,6 +192,7 @@ struct ExploreControls
 	QString ellipse_check_text;
 	QString ellipse_check_tooltip;
 	QString tracks_check_tooltip;
+	QString centre_combo_tooltip;
 };
 
 // The summary table under the plot: its column headers, its rows (as displayed), and the number of leading key
@@ -247,6 +252,10 @@ public:
 	// Whether a column of the data holds numbers (its first non-empty values parse as numbers).
 	static bool columnIsNumeric(const DataTable *data, const String &name);
 
+	// Remove from a formant chart the options of its paths that do not apply to them: all of them without a path; those of
+	// the time if the path follows the levels of a categorical variable; the tracks if there is nothing to draw them from.
+	static void cleanPathOptions(ExploreSpec &spec, const DataTable *data);
+
 	// Whether a name is that of a virtual column of the tab.
 	static bool isVirtualColumn(const QString &name);
 
@@ -270,6 +279,14 @@ private:
 	struct EdaTrajectoryData : EdaLevels
 	{
 		eda::TrajectoryResult result;
+	};
+
+	struct EdaPathData : EdaLevels
+	{
+		eda::PathResult result;
+		std::vector<intptr_t> rows;         // the rows used
+		std::vector<QString> path_levels;   // if the variable of the path is categorical
+		bool categorical = false;
 	};
 
 	struct EdaBarData : EdaLevels
@@ -300,6 +317,13 @@ private:
 	void indexCurves(const EdaColumns &cols, const std::vector<bool> &used, std::vector<int> &index, EdaLevels &out) const;
 	EdaTrajectoryData computeEdaTrajectories(const std::function<double(intptr_t)> &xn,
 	                                         const std::function<double(intptr_t)> &yn, const EdaColumns &cols) const;
+	// The paths of a formant chart (pathColumn() >= 0).
+	EdaPathData computeEdaPaths(const std::function<double(intptr_t)> &xn, const std::function<double(intptr_t)> &yn,
+	                            const EdaColumns &cols) const;
+	// The number of each row's series (see hasSeries()), or nothing. The Series column is optional.
+	std::vector<intptr_t> seriesIds(bool use_column) const;
+	// The column of Path by, or -1 if the plot has no paths.
+	intptr_t pathColumn() const;
 	EdaBarData computeEdaBars(const std::function<String(intptr_t)> &xc, const std::function<double(intptr_t)> *yn,
 	                          const EdaColumns &cols) const;
 	EdaProportionData computeEdaProportions(const std::function<String(intptr_t)> &xc,
@@ -310,6 +334,8 @@ private:
 	QString edaPoolText(const EdaLevels &levels) const;
 	// The label of the line of a unit: its name, and those of its group and style.
 	QString edaUnitLabel(const EdaLevels &levels, int unit, const EdaCurve &curve) const;
+	// The label of the track of a series: its Series value, or the file and start time of its match, then its group and style.
+	QString edaTrackLabel(const EdaLevels &levels, intptr_t row, const EdaCurve &curve) const;
 	// A remark if there are more styles than types of lines.
 	void checkStyleCount(const EdaLevels &levels);
 	bool edaDensityWanted() const;

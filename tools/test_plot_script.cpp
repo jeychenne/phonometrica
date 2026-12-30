@@ -51,6 +51,7 @@
 #include <QTransform>
 #include <QXmlStreamReader>
 #include <phon/runtime.hpp>
+#include <phon/analysis/speech_utils.hpp>
 #include <phon/application/analysis.hpp>
 #include <phon/application/project.hpp>
 #include <phon/application/settings.hpp>
@@ -970,13 +971,21 @@ int main(int argc, char **argv)
 		tracks_spec.y = "y";
 		tracks_spec.series = "track";
 		tracks_spec.group = "vowel";
+		ExploreSpec path_spec = f;
+		path_spec.means = path_spec.ellipses = false;
+		path_spec.label.clear();
+		path_spec.group = "vowel";
+		path_spec.path = "time";
+		path_spec.series = "track";
+		path_spec.tracks = false;
+		path_spec.align = eda::TimeAlignment::Normalized;
 		ExploreSpec violins = box;
 		violins.points = false;
 		violins.violins = true;
 		const std::vector<std::pair<ExploreSpec, const char *>> kinds = {
 			{ s, "scatter" }, { f, "formant" }, { box, "boxplot" }, { violins, "violins" }, { h, "histogram" }, { d, "density" },
 			{ bars, "bars" }, { stacked, "stacked_bars" }, { mean_bars, "mean_bars" }, { means, "means" },
-			{ prop, "proportion" }, { tracks_spec, "trajectory" } };
+			{ prop, "proportion" }, { tracks_spec, "trajectory" }, { path_spec, "paths" } };
 		for (auto [spec, what] : kinds)
 		{
 			spec.facet = "panel";
@@ -1071,7 +1080,8 @@ int main(int argc, char **argv)
 		auto swapped = table("swapped.csv", same_rows);
 
 		for (auto [spec, what] : { std::make_pair(s, "scatter"), std::make_pair(f, "formant"), std::make_pair(means, "means"),
-		                           std::make_pair(prop, "proportion"), std::make_pair(tracks_spec, "trajectory") })
+		                           std::make_pair(prop, "proportion"), std::make_pair(tracks_spec, "trajectory"),
+		                           std::make_pair(path_spec, "paths") })
 		{
 			spec.facet = "panel";
 			const std::string name = std::string("faceted ") + what;
@@ -1106,6 +1116,198 @@ int main(int argc, char **argv)
 		f.facet = "panel";
 		f.style = "gender";
 		roundTrip(rt, view, f, "faceted formant chart with Style");
+	}
+
+	// ── Paths of a formant chart ─────────────────────────────────────────────────────────────────────────────────────
+
+	{
+		// Three tokens of a diphthong by two speakers, at the onset, the midpoint and the offset; the third one lasts longer,
+		// and its onset has no F1. Two tokens of another vowel, one in each decade.
+		QTemporaryDir dir;
+		QFile file(dir.filePath("paths.tsv"));
+		bool written = file.open(QIODevice::WriteOnly);
+		file.write("token\tspeaker\tgender\tvowel\tdecade\tyear\tTime\tF1\tF2\tF3\n"
+		           "1\ts1\tf\tai\tthen\t1950\t10\t800\t1400\t2500\n1\ts1\tf\tai\tthen\t1950\t10.1\t600\t1800\t2500\n1\ts1\tf\tai\tthen\t1950\t10.2\t400\t2200\t2500\n"
+		           "2\ts1\tf\tai\tthen\t1950\t20\t840\t1500\t2500\n2\ts1\tf\tai\tthen\t1950\t20.1\t640\t1900\t2500\n2\ts1\tf\tai\tthen\t1950\t20.2\t440\t2300\t2500\n"
+		           "3\ts2\tf\tai\tnow\t2010\t30\t\t1300\t2500\n3\ts2\tf\tai\tnow\t2010\t30.3\t560\t1700\t2500\n3\ts2\tf\tai\tnow\t2010\t30.6\t360\t2100\t2500\n"
+		           "4\ts1\tm\tu\tthen\t1950\t40\t300\t800\t2500\n4\ts1\tm\tu\tthen\t1950\t40.2\t310\t820\t2500\n"
+		           "5\ts2\tm\tu\tnow\t2010\t50\t320\t1100\t2500\n5\ts2\tm\tu\tnow\t2010\t50.1\t330\t1120\t2500\n");
+		file.close();
+		auto data = open_path(String(file.fileName().toUtf8().constData()));
+		check(written, "paths: table written");
+		auto lines = [](const ExploreSummary &summary) {
+			QStringList text{ summary.headers.join(QLatin1Char(' ')) };
+			for (auto &row : summary.rows) text << row.join(QLatin1Char(' '));
+			return str(text.join(QLatin1Char('\n')));
+		};
+		auto expect = [&](const ExploreSpec &spec, const std::string &expected, const std::string &what) {
+			const std::string got = lines(draw(spec, data.get()).summary);
+			check(got == expected, what);
+			if (got != expected) std::printf("expected:\n%s\ngot:\n%s\n", expected.c_str(), got.c_str());
+		};
+
+		ExploreSpec p;
+		p.type = ExplorePlotType::FormantChart;
+		p.x = "F2";
+		p.y = "F1";
+		p.group = "vowel";
+		p.path = "Time";
+		p.series = "token";
+		p.align = eda::TimeAlignment::Normalized;
+		p.tracks = false;
+		p.ellipse_level = 95;
+		const std::string ai = "ai 0.0000 2 1450.0000 820.0000 0.0000\nai 0.5000 3 1800.0000 600.0000 413.4005\n"
+		                       "ai 1.0000 3 2200.0000 400.0000 860.6141\n";
+		const std::string u = "u 0.0000 2 950.0000 310.0000 0.0000\nu 1.0000 2 970.0000 320.0000 22.3607";
+		expect(p, "vowel Normalized time Tracks Mean(F2) Mean(F1) Path length\n" + ai + u, "paths: mean position at each time point");
+
+		// The onset without F1 counts in the alignment, with the other grouping variables too.
+		ExploreSpec styled = p;
+		styled.style = "gender";
+		auto styled_summary = draw(styled, data.get()).summary;
+		check(styled_summary.rows.size() == 5 && styled_summary.rows[0][1] == "f" && styled_summary.rows[0][3] == "2"
+		      && styled_summary.rows[1][3] == "3" && styled_summary.rows[1][4] == "1800.0000", "paths with Style: same positions");
+
+		ExploreSpec pooled = p;
+		pooled.pool = "speaker";
+		expect(pooled, "vowel Normalized time Tracks N(speaker) Mean(F2) Mean(F1) Path length\n"
+		               "ai 0.0000 2 1 1450.0000 820.0000 0.0000\nai 0.5000 3 2 1775.0000 590.0000 398.1520\n"
+		               "ai 1.0000 3 2 2175.0000 390.0000 845.3656\n"
+		               "u 0.0000 2 2 950.0000 310.0000 0.0000\nu 1.0000 2 2 970.0000 320.0000 22.3607", "paths pooled by speaker");
+
+		// Levels of a categorical variable, in the order of the data, then in another one.
+		ExploreSpec levels = p;
+		levels.path = "decade";
+		levels.series.clear();
+		levels.group.clear();
+		levels.facet = "vowel";
+		const std::string header = "vowel decade N Mean(F2) Mean(F1) Path length\n";
+		expect(levels, header + "ai then 6 1850.0000 620.0000 0.0000\nai now 2 1900.0000 460.0000 167.6305\n"
+		                        "u then 2 810.0000 305.0000 0.0000\nu now 2 1110.0000 325.0000 300.6659", "paths over the levels of a variable");
+		levels.order = { { "decade", { "now", "then" } } };
+		expect(levels, header + "ai now 2 1900.0000 460.0000 0.0000\nai then 6 1850.0000 620.0000 167.6305\n"
+		                        "u now 2 1110.0000 325.0000 0.0000\nu then 2 810.0000 305.0000 300.6659", "paths over levels in a chosen order");
+		{
+			PlotWidget plot;
+			ExplorePlotter plotter(levels, data.get());
+			plotter.render(&plot);
+			check(plotter.levelVariables() == QStringList({ "decade", "vowel" }), "paths: the order of the levels can be chosen");
+			check(plotter.controls().path_combo && plotter.controls().centre_combo && !plotter.controls().series_combo
+			      && !plotter.controls().bins_spin && !plotter.controls().tracks_check && !plotter.controls().label_combo,
+			      "paths over levels: the choices about time are hidden");
+			ExplorePlotter over_time(p, data.get());
+			over_time.render(&plot);
+			check(over_time.controls().series_combo && over_time.controls().bins_spin && over_time.controls().align_combo
+			      && over_time.controls().tracks_check && !over_time.controls().mean_check && over_time.drawnRowCount() == 12,
+			      "paths over time: their choices are shown");
+			ExploreSpec still = p;
+			still.path = "decade";
+			still.group = "token";
+			ExplorePlotter single(still, data.get());
+			single.render(&plot);
+			check(plot.hasData() && !single.note().isEmpty(), "paths: a remark if nothing moves");
+			ExploreSpec none = p;
+			none.centre.clear();
+			ExplorePlotter empty(none, data.get());
+			empty.render(&plot);
+			check(!plot.hasData() && !empty.hint().isEmpty(), "paths: a hint if neither the path nor the tracks are drawn");
+			ExploreSpec three = p;
+			three.formant_pair = FormantPair::F1F2F3;
+			three.z = "F3";
+			ExplorePlotter chart3d(three, data.get());
+			chart3d.render(&plot);
+			check(plot.hasData() && !chart3d.controls().path_combo, "paths: not in the 3D chart");
+		}
+		// A number that is constant within the tokens is not a time to align.
+		ExploreSpec years = levels;
+		years.order.clear();
+		years.path = "year";
+		years.series = "token";
+		expect(years, "vowel year Tracks Mean(F2) Mean(F1) Path length\nai 1950.0000 2 1850.0000 620.0000 0.0000\n"
+		              "ai 2010.0000 1 1900.0000 460.0000 167.6305\nu 1950.0000 1 810.0000 305.0000 0.0000\n"
+		              "u 2010.0000 1 1110.0000 325.0000 300.6659", "paths over the years of birth");
+
+		// The formants are converted before they are averaged.
+		ExploreSpec bark = levels;
+		bark.order.clear();
+		bark.formant_scale = FormantScale::Bark;
+		auto bark_summary = draw(bark, data.get()).summary;
+		const double b = (speech::hertz_to_bark(800) + speech::hertz_to_bark(820)) / 2;
+		check(bark_summary.rows.size() == 4 && bark_summary.rows[2][3] == QString::number(b, 'f', 4), "paths in Bark: mean of the values in Bark");
+
+		// Tracks: one line per token, which opens it, or per speaker.
+		bool clickable = false;
+		auto texts = hoverTexts(p, data.get(), clickable);
+		check(texts.empty() && !clickable, "paths: nothing to click without tracks");
+		ExploreSpec with_tracks = p;
+		with_tracks.tracks = true;
+		texts = hoverTexts(with_tracks, data.get(), clickable);
+		check(texts.size() == 5 && clickable && texts.count("token: 3\nvowel: ai\nClick to open in the data"), "paths: a link to each token");
+		check(draw(with_tracks, data.get()).image != draw(p, data.get()).image, "paths: the tracks are drawn");
+		with_tracks.pool = "speaker";
+		texts = hoverTexts(with_tracks, data.get(), clickable);
+		check(texts.size() == 4 && !clickable && texts.count("speaker: s2\nvowel: ai"), "paths: a line for each speaker");
+		ExploreSpec ellipses = pooled;
+		ellipses.pool.clear();
+		ellipses.ellipses = true;
+		check(draw(ellipses, data.get()).image != draw(p, data.get()).image, "paths: with ellipses");
+
+		// The names of the groups are apart, inside the plot and next to their path.
+		for (auto size : { QSize(454, 340), QSize(227, 170), QSize(900, 500) })
+		{
+			const std::string name = "paths, " + std::to_string(size.width()) + " pixels";
+			auto drawn = plotTexts(styled, data.get(), size);
+			check(textsApart(drawn, size, name), name + ": no label touches another one");
+		}
+
+		AnalysisView view(Handle<Analysis>::make(nullptr, data));
+		roundTrip(rt, view, p, "paths over time");
+		check(!view.plotScript(AnalysisView::Page::Exploration).contains("align"), "paths over time: the defaults are left out");
+		ExploreSpec all = with_tracks;
+		all.bins = 2;
+		all.align = eda::TimeAlignment::FromOnset;
+		all.centre = "median";
+		all.style = "gender";
+		all.facet = "decade";
+		all.ellipses = true;
+		roundTrip(rt, view, all, "paths with every option");
+		check(g_viewed.spec.bins == 2 && g_viewed.spec.tracks && g_viewed.spec.align == eda::TimeAlignment::FromOnset
+		      && g_viewed.spec.series == "token", "paths with every option: the script has them");
+		roundTrip(rt, view, levels, "paths over levels");
+		// Choices left from another path do not go into the script, in which they would be errors.
+		ExploreSpec left = levels;
+		left.series = "token";
+		left.bins = 4;
+		left.tracks = true;
+		view.setExploreSpec(left);
+		check(run(rt, view.plotScript(AnalysisView::Page::Exploration)) && g_viewed.spec.series.isEmpty() && g_viewed.spec.bins == 0,
+		      "paths over levels: the copied script has no option about time");
+		ExploreSpec points = left;
+		points.path.clear();
+		view.setExploreSpec(points);
+		check(run(rt, view.plotScript(AnalysisView::Page::Exploration)) && g_viewed.spec.series.isEmpty(),
+		      "formant chart without paths: the copied script has none of their options");
+
+		// Defaults of the tab: the tracks of a formant chart are off and aligned, those of a trajectory on and as they are.
+		QComboBox *types = nullptr;
+		for (auto *combo : view.findChildren<QComboBox *>())
+			if (combo->findText("Formant chart") >= 0) types = combo;
+		check(types != nullptr, "paths: the list of the plot types");
+		if (types)
+		{
+			auto choose = [&](const char *type) { types->setCurrentIndex(types->findText(type)); };
+			choose("Trajectory");
+			auto spec = view.exploreSpec();
+			check(spec.tracks && spec.align == eda::TimeAlignment::AsIs, "trajectory: tracks as they are by default");
+			choose("Formant chart");
+			spec = view.exploreSpec();
+			check(spec.path.isEmpty() && spec.x == "F2" && spec.y == "F1", "formant chart: no path by default");
+			spec.path = "Time";
+			spec.series = "token";
+			view.setExploreSpec(spec);
+			spec = view.exploreSpec();
+			check(!spec.tracks && spec.align == eda::TimeAlignment::Normalized, "paths: aligned, without tracks by default");
+		}
 	}
 
 	// ── Effects and Diagnostics ──────────────────────────────────────────────────────────────────────────────────────

@@ -113,6 +113,22 @@ try
     failures = failures + check(f, get_header(ls.summary, 3) == "y_bin", "means with Style (got {get_header(ls.summary, 3)})")
     failures = failures + check(f, find(plot_error("f1 ~ vowel", vowels, "means", { "tracks": true }), "pool") > 0, "tracks needs pool in a plot of means")
 
+    # Paths of a formant chart, over time and over the levels of a variable.
+    var pd = create_dataset(["F1", "F2", "vowel", "token", "time", "period"], [[800, 600, 400, 820, 620, 420, 300, 310, 320], [1400, 1800, 2200, 1500, 1900, 2300, 800, 820, 840], ["ai", "ai", "ai", "ai", "ai", "ai", "u", "u", "u"], ["a", "a", "a", "b", "b", "b", "c", "c", "c"], [1, 1.1, 1.2, 5, 5.2, 5.4, 9, 9.1, 9.2], ["old", "old", "old", "new", "new", "new", "old", "old", "new"]])
+    var pa = plot("F1 ~ F2", pd, "formant", group = "vowel", path = "time", series = "token")
+    failures = failures + check(f, pa.kind == "formant" and pa.summary.nrow == 6, "paths: one row per vowel and time point (got {pa.summary.nrow})")
+    var lengths = get_column(pa.summary, "Path length")
+    failures = failures + check(f, lengths[1] == 0 and abs(lengths[3] - 894.4272) < 0.001, "paths: their length (got {lengths[3]})")
+    var pl = plot("F1 ~ F2", pd, "formant", group = "vowel", path = "period", order = { "period": ["old", "new"] })
+    failures = failures + check(f, get_column(pl.summary, "period")[1] == "old" and pl.summary.nrow == 4, "paths over the levels of a variable")
+    export_figure(pa, base & "/pa.pdf", width = 8, height = 6)
+    failures = failures + check(f, exists(base & "/pa.pdf"), "paths: PDF written")
+    failures = failures + check(f, find(plot_error("F1 ~ F2", pd, "formant", { "series": "token" }), "path") > 0, "series needs path in a formant chart")
+    failures = failures + check(f, find(plot_error("F1 ~ F2", pd, "formant", { "path": "period", "bins": 2 }), "not numeric") > 0, "bins need a numeric path")
+    failures = failures + check(f, find(plot_error("F1 ~ F2", pd, "formant", { "path": "time", "tracks": true }), "series") > 0, "tracks need series or pool")
+    failures = failures + check(f, find(plot_error("F1 ~ F2", pd, "formant", { "path": "time", "means": true }), "replace") > 0, "no means with paths")
+    failures = failures + check(f, find(plot_error("F1 ~ F2", pd, "scatter", { "path": "time" }), "does not apply") > 0, "path is for formant charts")
+
     # ── Files ──
     export_figure(fc, base & "/fc.pdf")
     var pdf = File(base & "/fc.pdf", "r")

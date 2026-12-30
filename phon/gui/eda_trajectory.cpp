@@ -168,7 +168,7 @@ TrajectoryResult compute_trajectories(const TrajectoryInput &input, const Trajec
 	// rounding in the alignment does not split a time point in two.
 	std::sort(all_x.begin(), all_x.end());
 	const double range = result.x_max - result.x_min;
-	const double tol = 1e-9 * std::max(1.0, std::abs(range));
+	const double tol = std::max(1e-9 * std::max(1.0, std::abs(range)), options.tolerance * range);
 	std::vector<double> distinct;
 	for (double v : all_x)
 	{
@@ -204,6 +204,20 @@ TrajectoryResult compute_trajectories(const TrajectoryInput &input, const Trajec
 	};
 
 	// ── Central value and interval, per cell ─────────────────────────────────────────────────────────────────────────
+	// The time shown for each point of the grid.
+	std::vector<double> grid_time = grid;
+	if (!result.binned && options.tolerance > 0)
+	{
+		std::vector<std::pair<double, int>> sums(grid.size());
+		for (double v : all_x)
+		{
+			auto &sum = sums[grid_index(v)];
+			sum.first += v;
+			sum.second++;
+		}
+		for (size_t k = 0; k < grid.size(); k++) grid_time[k] = sums[k].first / sums[k].second;
+	}
+
 	const double p = 0.5 + std::clamp(options.level, 0.0, 0.9999) / 2.0;
 	const size_t ng = grid.size();
 	for (size_t f = 0; f < size_t(nfacet); f++)
@@ -275,7 +289,7 @@ TrajectoryResult compute_trajectories(const TrajectoryInput &input, const Trajec
 				{
 					if (sums[k].second == 0) continue;
 					double y = sums[k].first / sums[k].second;
-					trace.x.push_back(grid[k]);
+					trace.x.push_back(grid_time[k]);
 					trace.y.push_back(y);
 					values[k].push_back(y);
 					extend(y, result.trace_y_min, result.trace_y_max);
@@ -288,7 +302,7 @@ TrajectoryResult compute_trajectories(const TrajectoryInput &input, const Trajec
 			{
 				auto &m = cell.mean[k];
 				auto &v = values[k];
-				m.x = grid[k];
+				m.x = grid_time[k];
 				m.n = n_values[k];
 				m.units = pooled ? int(v.size()) : 0;
 				m.centre = m.sd = m.q1 = m.q3 = m.lower = m.upper = NaN;

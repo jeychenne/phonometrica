@@ -96,7 +96,6 @@ static QPen style_pen(const QColor &color, double width, int style_index)
 	return pen;
 }
 
-// Fill alpha values per style index (decreasing so overlapping ellipses remain readable).
 // Draw a caption at the top of a plot, centered. If it is wider than the plot, it is written in smaller letters, and cut
 // if these are still too large.
 static void draw_caption(QPainter &p, const QString &caption, int left, int top, int width)
@@ -118,6 +117,7 @@ static void draw_caption(QPainter &p, const QString &caption, int left, int top,
 	}
 }
 
+// Fill alpha values per style index (decreasing so overlapping ellipses remain readable).
 static const int FILL_ALPHAS[] = { 30, 18, 12, 8 };
 
 static constexpr int MARGIN_LEFT   = 65;
@@ -339,6 +339,8 @@ void PlotWidget::setGroupedScatterData(std::vector<QString> groups,
                                         const std::vector<QString> &style_levels)
 {
 	m_mode = Mode::GroupedScatter;
+	m_paths = false;
+	m_path_caption.clear();
 	m_group_data = buildGroups(groups, x, y, chi2_scale, point_labels,
 	                           style_groups, source_rows, group_levels, style_levels);
 	// The legend lists the groups in the order of m_group_data.
@@ -404,6 +406,35 @@ void PlotWidget::setGroupedScatterData(std::vector<QString> groups,
 
 	m_cache_valid = false;
 	update();
+}
+
+void PlotWidget::setPathData(std::vector<GroupData> groups, std::vector<QString> color_labels,
+                             std::vector<QString> style_labels, const QString &x_label, const QString &y_label,
+                             const QString &title, const QString &caption, bool show_ellipses,
+                             bool reverse_x, bool reverse_y)
+{
+	setGroupedScatterData({}, {}, {}, x_label, y_label, title, /*show_means=*/false, show_ellipses, 1.0, reverse_x, reverse_y);
+	m_group_data = std::move(groups);
+	m_color_labels = std::move(color_labels);
+	m_style_labels = std::move(style_labels);
+	m_path_caption = caption;
+	m_paths = true;
+}
+
+void PlotWidget::GroupData::extendRange(bool with_ellipse, double &xlo, double &xhi, double &ylo, double &yhi) const
+{
+	auto extend = [&](double cx, double cy, double dx, double dy) {
+		xlo = std::min(xlo, cx - dx); xhi = std::max(xhi, cx + dx);
+		ylo = std::min(ylo, cy - dy); yhi = std::max(yhi, cy + dy);
+	};
+	for (size_t i = 0; i < path_x.size(); i++) extend(path_x[i], path_y[i], 0, 0);
+	for (auto &track : path_tracks)
+		for (size_t i = 0; i < track.x.size(); i++) extend(track.x[i], track.y[i], 0, 0);
+	if (with_ellipse && ellipse_valid)
+	{
+		const double c = std::cos(ellipse_angle), s = std::sin(ellipse_angle);
+		extend(mean_x, mean_y, std::hypot(ellipse_a * c, ellipse_b * s), std::hypot(ellipse_a * s, ellipse_b * c));
+	}
 }
 
 void PlotWidget::setBoxPlotData(std::vector<QString> groups, std::vector<double> values,
@@ -1510,6 +1541,11 @@ void PlotWidget::setFacetedData(std::vector<FacetCell> cells,
 {
 	m_mode = Mode::Facet;
 	m_facet_cells = std::move(cells);
+	m_path_caption.clear();
+	m_paths = false;
+	for (auto &cell : m_facet_cells)
+		for (auto &gd : cell.group_data)
+			if (gd.hasPath()) m_paths = true;
 	m_facet_inner_mode = inner_mode;
 	m_facet_var_name = facet_var_name;
 	m_facet_x_range = x_range;
@@ -1600,6 +1636,8 @@ void PlotWidget::clear()
 {
 	m_mode = Mode::Empty;
 	m_message.clear();
+	m_paths = false;
+	m_path_caption.clear();
 	m_guide_lines.clear();
 	m_s3_groups.clear();
 	m_x.clear();
@@ -2345,9 +2383,10 @@ void PlotWidget::renderGroupedScatter(QPainter &p, int left, int top, int pw, in
 	for (auto &gd : m_group_data) {
 		for (double v : gd.x) { xlo = std::min(xlo, v); xhi = std::max(xhi, v); }
 		for (double v : gd.y) { ylo = std::min(ylo, v); yhi = std::max(yhi, v); }
+		if (m_paths) gd.extendRange(m_show_ellipses, xlo, xhi, ylo, yhi);
 	}
 	// Pad the ellipses into the axis range if they would extend beyond data bounds.
-	if (m_show_ellipses)
+	if (m_show_ellipses && !m_paths)
 	{
 		for (auto &gd : m_group_data) {
 			if (!gd.ellipse_valid) continue;
@@ -2366,6 +2405,12 @@ void PlotWidget::renderGroupedScatter(QPainter &p, int left, int top, int pw, in
 	if (yrange < 1e-10) yrange = 1.0;
 	double xpad = xrange * 0.06;
 	double ypad = yrange * 0.06;
+	if (m_paths)
+	{
+		// Room for the names around the arrows, whatever the size of the figure, and for the caption.
+		xpad = xrange * std::clamp(26.0 / std::max(pw - 52, 1), 0.06, 0.25);
+		ypad = yrange * std::clamp(26.0 / std::max(ph - 52, 1), 0.06, 0.25);
+	}
 	xlo -= xpad; xhi += xpad;
 	ylo -= ypad; yhi += ypad;
 	if (m_forced_xrange.has_value()) {
@@ -2674,11 +2719,214 @@ void PlotWidget::renderGroupedScatter(QPainter &p, int left, int top, int pw, in
 		}
 	}
 
+	if (m_paths)
+		renderPaths(p, QRectF(left, top, pw, ph), [&](double x, double y) { return QPointF(dataToX(x), dataToY(y)); });
+
 	p.setClipping(false);
+
+	if (m_paths && !m_path_caption.isEmpty() && !m_facet_render_active)
+		draw_caption(p, m_path_caption, left, top, pw);
 
 	// Legend
 	if (!m_facet_render_active)
 		renderLegend(p, left, top, pw, ph);
+}
+
+
+// ── Paths ───────────────────────────────────────────────────────────
+
+static double distance(const QPointF &a, const QPointF &b)
+{
+	return std::hypot(a.x() - b.x(), a.y() - b.y());
+}
+
+void PlotWidget::renderPaths(QPainter &p, const QRectF &frame, const std::function<QPointF(double, double)> &position)
+{
+	m_path_marks.clear();
+
+	// Tracks first, fainter when there are many of them, and recorded for hovering and clicking (see TrackHit).
+	size_t ntracks = 0;
+	bool has_path = false;
+	for (auto &gd : m_group_data)
+	{
+		ntracks += gd.path_tracks.size();
+		if (!gd.path_x.empty()) has_path = true;
+	}
+	int alpha = ntracks <= 20 ? 140 : ntracks <= 100 ? 90 : ntracks <= 500 ? 55 : 35;
+	if (has_path) alpha = alpha * 2 / 3;
+	for (auto &gd : m_group_data)
+	{
+		const QColor full = group_color(gd.color_index);
+		QColor color = full;
+		color.setAlpha(alpha);
+		for (auto &track : gd.path_tracks)
+		{
+			QPolygonF line;
+			for (size_t i = 0; i < std::min(track.x.size(), track.y.size()); i++) line << position(track.x[i], track.y[i]);
+			if (line.isEmpty()) continue;
+			p.setPen(QPen(color, 1.0));
+			p.setBrush(Qt::NoBrush);
+			if (line.size() > 1) p.drawPolyline(line);
+			else
+			{
+				p.setPen(Qt::NoPen);
+				p.setBrush(color);
+				p.drawEllipse(line.front(), 1.8, 1.8);
+			}
+			if (!m_collect_hits) continue;
+			TrackHit hit;
+			hit.bounds = line.boundingRect().adjusted(-0.5, -0.5, 0.5, 0.5);
+			hit.points.assign(line.begin(), line.end());
+			hit.lines.push_back(std::move(line));
+			hit.rows = track.source_rows;
+			hit.color = full;
+			hit.label = track.label;
+			m_track_hits.push_back(std::move(hit));
+		}
+	}
+
+	// The paths: a line with a halo, a dot at each point, and an arrow at the last one.
+	QColor halo = pal().background;
+	halo.setAlpha(220);
+	const bool styled = !m_style_labels.empty();
+	struct Tip { QPointF pos, direction; QString name; QColor color; };
+	std::vector<Tip> tips;
+	auto mark = [&](const QPointF &a, const QPointF &b) {
+		const int steps = std::max(1, int(distance(a, b) / 6));
+		for (int k = 0; k <= steps; k++) m_path_marks.push_back(a + (b - a) * (double(k) / steps));
+	};
+	for (auto &gd : m_group_data)
+	{
+		const size_t n = std::min(gd.path_x.size(), gd.path_y.size());
+		if (n == 0) continue;
+		const QColor color = group_color(gd.color_index);
+		QPolygonF points;
+		for (size_t i = 0; i < n; i++) points << position(gd.path_x[i], gd.path_y[i]);
+		const QPointF tip = points.back();
+		double extent = 0, length = 0;
+		for (int i = 0; i < points.size(); i++)
+		{
+			extent = std::max(extent, distance(points[i], tip));
+			if (i > 0) length += distance(points[i - 1], points[i]);
+			mark(points[std::max(i - 1, 0)], points[i]);
+		}
+
+		// The arrow head points in the direction of the last stretch of the path that is as long as the head, rather than
+		// that of the last two points, which may be very close to each other. The line stops at the base of the head.
+		// A path that is too short for an arrow is a dot.
+		const double head = (extent >= 5.0) ? std::min(11.0, extent) : 0;
+		QPolygonF line;
+		QPointF direction(0, 0);
+		if (head > 0)
+		{
+			int i = int(points.size()) - 2;
+			while (distance(points[i], tip) < head) i--;
+			// The point of the segment at the distance of the head: inside for i + 1, outside for i.
+			double inside = 1, outside = 0;
+			const QPointF segment = points[i + 1] - points[i];
+			for (int k = 0; k < 30; k++)
+			{
+				const double middle = (inside + outside) / 2;
+				(distance(points[i] + segment * middle, tip) < head ? inside : outside) = middle;
+			}
+			const QPointF base = points[i] + segment * outside;
+			direction = (tip - base) / distance(tip, base);
+			line = points.mid(0, i + 1);
+			line << tip - direction * (head * 0.8);
+		}
+
+		p.setBrush(Qt::NoBrush);
+		p.setPen(QPen(halo, 4.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+		if (line.size() > 1) p.drawPolyline(line);
+		p.setPen(style_pen(color, 2.2, styled ? gd.style_index : -1));
+		if (line.size() > 1) p.drawPolyline(line);
+
+		// Dots that would touch each other are left out, but for the first one, where the path starts.
+		const bool dots = n < 3 || length / double(n - 1) >= 8.0;
+		p.setPen(QPen(halo, 0.8));
+		p.setBrush(color);
+		for (int i = 0; i < points.size(); i++)
+		{
+			const bool last = (i == points.size() - 1);
+			if (last ? head == 0 : head > 0 && (i == 0 || (dots && distance(points[i], tip) > head)))
+				p.drawEllipse(points[i], 3.0, 3.0);
+		}
+		if (head > 0)
+		{
+			const QPointF side(-direction.y() * head * 0.45, direction.x() * head * 0.45);
+			const QPointF base = tip - direction * head;
+			p.setPen(QPen(halo, 0.8));
+			p.setBrush(color);
+			p.drawPolygon(QPolygonF({ tip, base + side, tip - direction * (head * 0.75), base - side }));
+		}
+		if (!gd.path_name.isEmpty()) tips.push_back({ tip, direction, gd.path_name, color });
+	}
+
+	// The names, near the arrows: beyond the head if possible, otherwise around it, where they hide the least.
+	QFont font;
+	font.setPixelSize(12);
+	font.setBold(true);
+	QFontMetrics fm(font);
+	// Inside the frame, and below the caption.
+	const QRectF room = frame.adjusted(2, m_path_caption.isEmpty() ? 2 : 16, -2, -2);
+	std::vector<QRectF> placed;
+	auto gap = [](const QRectF &box, const QPointF &pt) {
+		return std::hypot(std::max({ box.left() - pt.x(), pt.x() - box.right(), 0.0 }),
+		                  std::max({ box.top() - pt.y(), pt.y() - box.bottom(), 0.0 }));
+	};
+	const size_t npaths = m_path_marks.size();
+	for (auto &tip : tips)
+	{
+		const double w = fm.horizontalAdvance(tip.name), h = fm.ascent();
+		const double start = std::hypot(tip.direction.x(), tip.direction.y()) > 0
+		                     ? std::atan2(tip.direction.y(), tip.direction.x()) : -M_PI / 2;
+		QRectF best;
+		double best_cost = 1e300;
+		for (int ring = 0; ring < 2; ring++)
+		{
+			for (int k = 0; k < 12; k++)
+			{
+				// 0, +30, -30, +60, -60... degrees from the direction of the arrow.
+				const double angle = start + ((k % 2) ? 1 : -1) * ((k + 1) / 2) * M_PI / 6;
+				const QPointF u(std::cos(angle), std::sin(angle));
+				// The rectangle touches a circle around the tip.
+				const double reach = std::min(std::abs(u.x()) > 1e-6 ? w / 2 / std::abs(u.x()) : 1e9,
+				                              std::abs(u.y()) > 1e-6 ? h / 2 / std::abs(u.y()) : 1e9);
+				const QPointF centre = tip.pos + u * (6 + 14 * ring + reach);
+				const QRectF box(centre.x() - w / 2, centre.y() - h / 2, w, h);
+				double cost = k + 8 * ring;
+				if (!room.contains(box)) cost += 200;
+				for (auto &other : placed)
+				{
+					const QRectF common = box.adjusted(-2, -1, 2, 1).intersected(other);
+					if (!common.isEmpty()) cost += 60 + common.width() * common.height();
+				}
+				for (auto &other : tips)
+				{
+					if (&other == &tip) continue;
+					if (box.adjusted(-4, -4, 4, 4).contains(other.pos)) cost += 40;
+					// Closer to the arrow of another group, the name would be taken for that of this group.
+					if (other.name != tip.name && gap(box, other.pos) < gap(box, tip.pos)) cost += 40;
+				}
+				const QRectF around = box.adjusted(-1, -1, 1, 1);
+				for (size_t i = 0; i < npaths; i++)
+					if (around.contains(m_path_marks[i])) cost += 6;
+				if (cost < best_cost) { best_cost = cost; best = box; }
+			}
+		}
+		placed.push_back(best);
+		for (double x : { 0.0, 0.25, 0.5, 0.75, 1.0 })
+			m_path_marks.push_back(QPointF(best.left() + x * best.width(), best.center().y()));
+
+		QPainterPath text;
+		text.addText(best.left(), best.bottom(), font, tip.name);
+		p.setPen(QPen(pal().background, 3.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+		p.setBrush(Qt::NoBrush);
+		p.drawPath(text);
+		p.setPen(Qt::NoPen);
+		p.setBrush(tip.color);
+		p.drawPath(text);
+	}
 }
 
 
@@ -2700,9 +2948,35 @@ static void drawStyleSample(QPainter &p, int x, int cy, int width, int style_ind
 	PlotWidget::drawMarker(p, x + width / 2.0, cy, 3.0, style_index);
 }
 
+bool PlotWidget::namedPaths() const
+{
+	return m_mode == Mode::GroupedScatter && m_paths
+	    && std::any_of(m_group_data.begin(), m_group_data.end(), [](const GroupData &gd) { return !gd.path_x.empty(); });
+}
+
+QPoint PlotWidget::legendCorner(int left, int top, int pw, int ph, int width, int height) const
+{
+	const int right = left + pw - width - 8;
+	if (m_mode != Mode::GroupedScatter || !m_paths) return QPoint(right, top + 8);
+	const int upper = top + (m_path_caption.isEmpty() ? 8 : 22), lower = top + ph - height - 8;
+	QPoint best;
+	int best_count = std::numeric_limits<int>::max();
+	for (QPoint corner : { QPoint(right, upper), QPoint(left + 8, upper), QPoint(right, lower), QPoint(left + 8, lower) })
+	{
+		const QRectF box(corner.x() - 4, corner.y() - 4, width + 8, height + 8);
+		const int count = int(std::count_if(m_path_marks.begin(), m_path_marks.end(),
+		                                    [&](const QPointF &mark) { return box.contains(mark); }));
+		if (count < best_count) { best_count = count; best = corner; }
+	}
+	return best;
+}
+
 void PlotWidget::renderLegend(QPainter &p, int left, int top, int pw, int ph)
 {
 	if (m_group_data.empty()) return;
+	// The names of the groups are written along their paths: the legend only has the styles, if any.
+	if (namedPaths() && m_style_labels.empty()) return;
+	if (m_group_data.size() == 1 && m_group_data[0].label.isEmpty()) return;   // tracks without groups
 
 	QFont font;
 	font.setPixelSize(10);
@@ -2716,7 +2990,7 @@ void PlotWidget::renderLegend(QPainter &p, int left, int top, int pw, int ph)
 
 	if (!m_style_labels.empty())
 	{
-		renderStyledLegend(p, left, top, pw, /*markers=*/true);
+		renderStyledLegend(p, left, top, pw, ph, /*markers=*/!m_paths);
 		return;
 	}
 
@@ -2730,8 +3004,8 @@ void PlotWidget::renderLegend(QPainter &p, int left, int top, int pw, int ph)
 	int legend_w = padding + swatch + spacing + max_label_w + padding;
 	int legend_h = padding + ngroups * line_h + padding;
 
-	int lx = left + pw - legend_w - 8;
-	int ly = top + 8;
+	const QPoint corner = legendCorner(left, top, pw, ph, legend_w, legend_h);
+	const int lx = corner.x(), ly = corner.y();
 
 	QColor bg = pal().background;
 	bg.setAlpha(210);
@@ -2757,7 +3031,7 @@ void PlotWidget::renderLegend(QPainter &p, int left, int top, int pw, int ph)
 }
 
 // Legend in two sections: the colours (m_color_labels), then the line types and markers (m_style_labels).
-void PlotWidget::renderStyledLegend(QPainter &p, int left, int top, int pw, bool markers)
+void PlotWidget::renderStyledLegend(QPainter &p, int left, int top, int pw, int ph, bool markers)
 {
 	QFont font;
 	font.setPixelSize(10);
@@ -2769,13 +3043,13 @@ void PlotWidget::renderStyledLegend(QPainter &p, int left, int top, int pw, bool
 	int line_h = std::max(fm.height(), swatch) + 2;
 	int padding = 6;
 
-	int ncolors = (int)m_color_labels.size();
+	int ncolors = namedPaths() ? 0 : (int)m_color_labels.size();
 	int nstyles = (int)m_style_labels.size();
 
 	// Measure widths.
 	int max_color_w = 0;
-	for (auto &lbl : m_color_labels)
-		max_color_w = std::max(max_color_w, fm.horizontalAdvance(lbl));
+	for (int i = 0; i < ncolors; i++)
+		max_color_w = std::max(max_color_w, fm.horizontalAdvance(m_color_labels[i]));
 	int max_style_w = 0;
 	for (auto &lbl : m_style_labels)
 		max_style_w = std::max(max_style_w, fm.horizontalAdvance(lbl));
@@ -2786,11 +3060,11 @@ void PlotWidget::renderStyledLegend(QPainter &p, int left, int top, int pw, bool
 	int legend_w = padding + content_w + padding;
 
 	// Height: color entries + separator + style entries.
-	int sep_h = 6;
+	int sep_h = (ncolors > 0) ? 6 : 0;
 	int legend_h = padding + ncolors * line_h + sep_h + nstyles * line_h + padding;
 
-	int lx = left + pw - legend_w - 8;
-	int ly = top + 8;
+	const QPoint corner = legendCorner(left, top, pw, ph, legend_w, legend_h);
+	const int lx = corner.x(), ly = corner.y();
 
 	QColor bg = pal().background;
 	bg.setAlpha(210);
@@ -2818,7 +3092,7 @@ void PlotWidget::renderStyledLegend(QPainter &p, int left, int top, int pw, bool
 	// Separator line.
 	int sep_y = ly + padding + ncolors * line_h + sep_h / 2;
 	p.setPen(QPen(pal().grid, 1));
-	p.drawLine(lx + padding, sep_y, lx + legend_w - padding, sep_y);
+	if (sep_h > 0) p.drawLine(lx + padding, sep_y, lx + legend_w - padding, sep_y);
 
 	// Style entries (line-style sample + marker + label).
 	for (int i = 0; i < nstyles; i++)
@@ -4991,7 +5265,7 @@ void PlotWidget::renderEffectsPlot(QPainter &p, int left, int top, int pw, int p
 		// if any, so that the two do not collide.
 		std::swap(m_color_labels, m_eff_color_labels);
 		std::swap(m_style_labels, m_eff_style_labels);
-		renderStyledLegend(p, left, m_eff_caption.isEmpty() ? top : top + 14, pw, /*markers=*/categorical);
+		renderStyledLegend(p, left, m_eff_caption.isEmpty() ? top : top + 14, pw, ph, /*markers=*/categorical);
 		std::swap(m_style_labels, m_eff_style_labels);
 		std::swap(m_color_labels, m_eff_color_labels);
 		p.setFont(font);
@@ -5482,7 +5756,8 @@ void PlotWidget::renderFacetGrid(QPainter &p, int left, int top, int pw, int ph)
 		{
 			int ey = sy + sep_h + i * line_h;
 			drawStyleSample(p, lx + padding, ey + line_h / 2, STYLE_SAMPLE_WIDTH, i,
-			                m_facet_inner_mode != FacetInnerMode::EffectsPlot || !m_facet_eff_level_labels.empty());
+			                m_facet_inner_mode == FacetInnerMode::GroupedScatter ? !m_paths
+			                : m_facet_inner_mode != FacetInnerMode::EffectsPlot || !m_facet_eff_level_labels.empty());
 			p.setPen(pal().axis);
 			p.drawText(lx + padding + STYLE_SAMPLE_WIDTH + spacing,
 			           ey + (line_h + fm.ascent() - fm.descent()) / 2,
@@ -5882,8 +6157,12 @@ void PlotWidget::renderTitle(QPainter &p, int left, int pw, int top)
 	p.setPen(QPen(pal().axis, 1));
 	QFontMetrics tfm(titleFont);
 	if (m_facet_render_active) title = tfm.elidedText(title, Qt::ElideRight, pw);
+	// Centred over the frame, but always within the plot, as the title of a faceted plot.
+	const int x_min = m_facet_render_active ? left : left - MARGIN_LEFT + 4;
+	const int x_max = m_facet_render_active ? left + pw : left + pw + MARGIN_RIGHT - 4;
+	title = tfm.elidedText(title, Qt::ElideRight, x_max - x_min);
 	int tw = tfm.horizontalAdvance(title);
-	p.drawText(left + (pw - tw) / 2, top - 4, title);
+	p.drawText(std::max(x_min, std::min(left + (pw - tw) / 2, x_max - tw)), top - 4, title);
 
 	// Restore base font
 	QFont font;

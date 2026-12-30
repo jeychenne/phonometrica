@@ -84,6 +84,7 @@ void AnalysisView::onEdaPlotTypeChanged()
 		reset(m_eda_pool_combo);
 		reset(m_eda_style_combo);
 		reset(m_eda_label_combo);
+		reset(m_eda_path_combo);
 		reset(m_eda_facet_combo);
 		reset(m_eda_series_combo);
 		reset(m_eda_z_combo);
@@ -109,6 +110,11 @@ void AnalysisView::applyEdaPlotTypeDefaults(EdaPlotType type)
 		c->blockSignals(true);
 		c->setChecked(checked);
 		c->blockSignals(false);
+	};
+
+	auto set_align = [this](eda::TimeAlignment alignment) {
+		QSignalBlocker blocker(m_eda_align_combo);
+		m_eda_align_combo->setCurrentIndex(m_eda_align_combo->findData((int) alignment));
 	};
 
 	// Slot labels reflect the chart's variable conventions. Formant chart
@@ -137,6 +143,10 @@ void AnalysisView::applyEdaPlotTypeDefaults(EdaPlotType type)
 		guard(m_eda_formant_check, false);
 		guard(m_eda_regline_check, false);
 		if (m_eda_ellipse_spin) m_eda_ellipse_spin->setValue(95);
+		// Paths (Path by): tokens of different durations are compared at the same proportions of their duration, and
+		// their tracks are not drawn.
+		guard(m_eda_tracks_check, false);
+		set_align(eda::TimeAlignment::Normalized);
 		break;
 	case EdaPlotType::Scatter:
 		// Fresh scatter: all overlays off so the user opts in.
@@ -202,6 +212,7 @@ void AnalysisView::applyEdaPlotTypeDefaults(EdaPlotType type)
 		guard(m_eda_ellipse_check, false);
 		guard(m_eda_formant_check, false);
 		guard(m_eda_tracks_check, true);
+		set_align(eda::TimeAlignment::AsIs);
 		if (m_eda_x_combo && m_eda_x_combo->currentIndex() <= 0)
 		{
 			int i = m_eda_x_combo->findText(QStringLiteral("Time (normalized)"));
@@ -749,6 +760,7 @@ ExploreSpec AnalysisView::exploreSpec() const
 	spec.pool = slot(m_eda_pool_combo);
 	spec.style = slot(m_eda_style_combo);
 	spec.label = slot(m_eda_label_combo);
+	spec.path = slot(m_eda_path_combo);
 	spec.series = slot(m_eda_series_combo);
 	spec.bins = m_bins_spin->value();
 	spec.hist_show = m_eda_hist_show_combo->currentData().toString();
@@ -778,6 +790,7 @@ ExploreSpec AnalysisView::exploreSpec() const
 		spec.yaw = m_eda_plot->yaw3D();
 		spec.pitch = m_eda_plot->pitch3D();
 	}
+	ExplorePlotter::cleanPathOptions(spec, m_analysis->has_source() ? m_analysis->data() : nullptr);
 	return spec;
 }
 
@@ -820,6 +833,7 @@ void AnalysisView::setExploreSpec(const ExploreSpec &spec)
 	set_slot(m_eda_pool_combo, spec.pool);
 	set_slot(m_eda_style_combo, spec.style);
 	set_slot(m_eda_label_combo, spec.label);
+	set_slot(m_eda_path_combo, spec.path);
 	set_slot(m_eda_series_combo, spec.series);
 	set_value(m_bins_spin, spec.bins);
 	set_data(m_eda_hist_show_combo, spec.hist_show);
@@ -872,6 +886,8 @@ void AnalysisView::applyEdaControls(const ExploreControls &ctl)
 	m_eda_style_combo->setVisible(ctl.style_combo);
 	m_eda_label_label->setVisible(ctl.label_label);
 	m_eda_label_combo->setVisible(ctl.label_combo);
+	m_eda_path_label->setVisible(ctl.path_label);
+	m_eda_path_combo->setVisible(ctl.path_combo);
 	m_eda_facet_label->setVisible(ctl.facet_label);
 	m_eda_facet_combo->setVisible(ctl.facet_combo);
 	m_eda_mean_check->setVisible(ctl.mean_check);
@@ -906,6 +922,7 @@ void AnalysisView::applyEdaControls(const ExploreControls &ctl)
 	// Texts that depend on the plot; left as they are when the plot does not set them.
 	if (!ctl.bins_spin_tooltip.isEmpty()) m_bins_spin->setToolTip(ctl.bins_spin_tooltip);
 	if (!ctl.tracks_check_tooltip.isEmpty()) m_eda_tracks_check->setToolTip(ctl.tracks_check_tooltip);
+	if (!ctl.centre_combo_tooltip.isEmpty()) m_eda_centre_combo->setToolTip(ctl.centre_combo_tooltip);
 	if (!ctl.mean_check_tooltip.isEmpty()) m_eda_mean_check->setToolTip(ctl.mean_check_tooltip);
 	if (!ctl.ellipse_check_text.isEmpty()) m_eda_ellipse_check->setText(ctl.ellipse_check_text);
 	if (!ctl.ellipse_check_tooltip.isEmpty()) m_eda_ellipse_check->setToolTip(ctl.ellipse_check_tooltip);

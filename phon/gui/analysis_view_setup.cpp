@@ -1715,6 +1715,16 @@ void AnalysisView::setupUi()
 	m_eda_label_combo->setToolTip(tr("Render the value of a variable as text at each data point"));
 	m_eda_label_combo->setVisible(false);
 	eda_vars->addWidget(m_eda_label_combo);
+	m_eda_path_label = new QLabel(tr("Path by"));
+	m_eda_path_label->setVisible(false);
+	eda_vars->addWidget(m_eda_path_label);
+	m_eda_path_combo = new QComboBox;
+	m_eda_path_combo->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+	m_eda_path_combo->setToolTip(tr("Show the movement of each group in the vowel space instead of its points: its mean "
+	                                "position at each time point, or at each level of a variable such as the decade or "
+	                                "the age group, joined by a line that ends with an arrow"));
+	m_eda_path_combo->setVisible(false);
+	eda_vars->addWidget(m_eda_path_combo);
 	m_eda_facet_label = new QLabel(tr("Facet"));
 	m_eda_facet_label->setVisible(false);
 	eda_vars->addWidget(m_eda_facet_label);
@@ -1737,7 +1747,7 @@ void AnalysisView::setupUi()
 	// the QScrollArea below absorbs any overflow at narrow widths.
 	for (QComboBox *c : {m_eda_plot_type_combo, m_eda_x_combo, m_eda_y_combo, m_eda_z_combo, m_eda_series_combo,
 	                     m_eda_group_combo, m_eda_pool_combo, m_eda_style_combo,
-	                     m_eda_label_combo, m_eda_facet_combo})
+	                     m_eda_label_combo, m_eda_path_combo, m_eda_facet_combo})
 	{
 		c->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
 		c->setMinimumContentsLength(14);
@@ -1747,7 +1757,8 @@ void AnalysisView::setupUi()
 	for (QLabel *label : {m_eda_plot_type_label, m_eda_x_slot_label, m_eda_y_slot_label, m_eda_z_slot_label,
 	                      m_eda_series_label,
 	                      m_eda_group_label,
-	                      m_eda_pool_label, m_eda_style_label, m_eda_label_label, m_eda_facet_label})
+	                      m_eda_pool_label, m_eda_style_label, m_eda_label_label, m_eda_path_label,
+	                      m_eda_facet_label})
 		Theme::setTone(label, TextTone::Hint);
 
 	// Row 2: secondary options (bins, checkboxes, smoothing)
@@ -1790,8 +1801,6 @@ void AnalysisView::setupUi()
 	m_eda_centre_combo->addItem(tr("Mean"), QStringLiteral("mean"));
 	m_eda_centre_combo->addItem(tr("Median"), QStringLiteral("median"));
 	m_eda_centre_combo->addItem(tr("None"), QString());
-	m_eda_centre_combo->setToolTip(tr("The central track of each group, with its 95% confidence interval. The median "
-	                                  "is robust to tracking errors, such as pitch halving or doubling."));
 	m_eda_centre_combo->setVisible(false);
 	eda_options->addWidget(m_eda_centre_combo);
 	m_eda_bar_layout_label = new QLabel(tr("Bars"));
@@ -2137,6 +2146,7 @@ void AnalysisView::setupUi()
 	connect(m_eda_pool_combo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &AnalysisView::onEdaChanged);
 	connect(m_eda_style_combo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &AnalysisView::onEdaChanged);
 	connect(m_eda_label_combo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &AnalysisView::onEdaChanged);
+	connect(m_eda_path_combo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &AnalysisView::onEdaChanged);
 	connect(m_eda_facet_combo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &AnalysisView::onEdaChanged);
 	connect(m_eda_series_combo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &AnalysisView::onEdaChanged);
 	connect(m_eda_align_combo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &AnalysisView::onEdaChanged);

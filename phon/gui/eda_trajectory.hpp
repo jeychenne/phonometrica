@@ -82,6 +82,10 @@ struct TrajectoryOptions
 	double level = 0.95;         // confidence level of the interval of the mean or median
 	int max_exact_points = 50;   // automatic: exact time points if there are at most this many distinct values...
 	int default_bins = 20;       // ... and this many equal-width bins otherwise
+
+	// Exact time points: values closer than this fraction of the range of the time are the same time point, whose time is
+	// their mean. By default, only values that are equal but for the rounding of the alignment are merged.
+	double tolerance = 0;
 };
 
 struct TrajectoryTrace

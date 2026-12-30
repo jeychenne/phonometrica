@@ -114,6 +114,15 @@ public:
 	                           const std::vector<QString> &group_levels = {},
 	                           const std::vector<QString> &style_levels = {});
 
+	struct GroupData;
+
+	/// Paths of a formant chart: a grouped scatter plot whose groups have a path (and tracks, see GroupData) instead of
+	/// points. The groups are numbered by color_labels and style_labels, which are those of the legend; without groups,
+	/// there is a single one without a label. Only the ellipses of the groups are drawn, if show_ellipses is set.
+	void setPathData(std::vector<GroupData> groups, std::vector<QString> color_labels, std::vector<QString> style_labels,
+	                 const QString &x_label, const QString &y_label, const QString &title, const QString &caption,
+	                 bool show_ellipses, bool reverse_x, bool reverse_y);
+
 	/// In scatter plots, box plots and histograms with groups, group_levels and style_levels, when given, are
 	/// the levels of groups and style_groups in the order in which they are shown; otherwise, they are shown in
 	/// the order in which they are first seen.
@@ -542,6 +551,14 @@ public:
 		std::vector<int> group_counts;
 	};
 
+	/// A thin line of a path plot, e.g. the formants of one token over time. The rows, if any, are a link to the data.
+	struct PathTrace
+	{
+		std::vector<double> x, y;
+		std::vector<intptr_t> source_rows;
+		QString label;
+	};
+
 	/// Per-group data for grouped scatter plot. Populated by buildGroups.
 	struct GroupData
 	{
@@ -584,6 +601,16 @@ public:
 		// LOESS fit of y on x (see setLoess), computed when first drawn.
 		eda::LoessCurve loess;
 		bool loess_done = false;
+
+		// Path of the group (see setPathData): its points in order, with an arrow at the last one, the name written near
+		// the arrow, and the thin lines behind it.
+		std::vector<double> path_x, path_y;
+		QString path_name;
+		std::vector<PathTrace> path_tracks;
+
+		bool hasPath() const { return !path_x.empty() || !path_tracks.empty(); }
+		// Extend a range so that it covers the path, the tracks and, if asked, the ellipse of the group.
+		void extendRange(bool with_ellipse, double &xlo, double &xhi, double &ylo, double &yhi) const;
 	};
 
 	/// Inner plot type within a faceted grid. One of these is set by the
@@ -775,6 +802,10 @@ private:
 	void renderScatter(QPainter &p, int left, int top, int pw, int ph,
 	                    double xlo, double xhi, double ylo, double yhi);
 	void renderGroupedScatter(QPainter &p, int left, int top, int pw, int ph);
+	void renderPaths(QPainter &p, const QRectF &frame, const std::function<QPointF(double, double)> &position);
+	bool namedPaths() const;   // a single panel whose groups have their name at the end of their path
+	// The top left corner of a legend: at the top right of the plot, or for paths, in the corner that hides the least.
+	QPoint legendCorner(int left, int top, int pw, int ph, int width, int height) const;
 	void renderBoxPlot(QPainter &p, int left, int top, int pw, int ph);
 	void renderHistogram(QPainter &p, int left, int top, int pw, int ph);
 	void renderBarChart(QPainter &p, int left, int top, int pw, int ph);
@@ -786,7 +817,7 @@ private:
 	void renderFacetGrid(QPainter &p, int left, int top, int pw, int ph);
 	void renderTitle(QPainter &p, int left, int pw, int top);
 	void renderLegend(QPainter &p, int left, int top, int pw, int ph);
-	void renderStyledLegend(QPainter &p, int left, int top, int pw, bool markers);
+	void renderStyledLegend(QPainter &p, int left, int top, int pw, int ph, bool markers);
 	void rebuildCache();
 
 public:
@@ -886,6 +917,9 @@ private:
 	bool m_show_ellipses = false;
 	bool m_show_group_regression = false; // per-group OLS lines
 	bool m_use_labels = false; // true when per-point text labels are active
+	bool m_paths = false;      // the groups have paths (setPathData, or the panels of a faceted plot)
+	QString m_path_caption;
+	std::vector<QPointF> m_path_marks;   // positions covered by the paths and their names, which the legend avoids
 
 	// Two-factor legend labels.
 	// When m_style_labels is non-empty, the legend shows two sections:
