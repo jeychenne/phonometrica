@@ -108,10 +108,13 @@ void Regex::compile()
 	// it matches are usually converted to a number.
 	auto *context = pcre2_compile_context_create(nullptr);
 	pcre2_set_compile_extra_options(context, PCRE2_EXTRA_ASCII_BSD);
+	// PCRE2_NO_AUTO_POSSESS: this optimization does not know that \w includes the combining marks (e.g. the tilde of
+	// "ɔ̃") and the connectors such as "‿". It makes the repeat of "\w+̃" possessive, so that nothing is ever found.
+	// Still the case in PCRE2 10.50 (check_char_prop, case PT_WORD, in pcre2_auto_possess.c).
 	m_code = pcre2_compile(reinterpret_cast<PCRE2_SPTR>(m_pattern.data()),
 	                       static_cast<PCRE2_SIZE>(m_pattern.size()),
-	                       static_cast<uint32_t>(m_flags) | PCRE2_UTF | PCRE2_UCP, &error_code, &error_offset,
-	                       context);
+	                       static_cast<uint32_t>(m_flags) | PCRE2_UTF | PCRE2_UCP | PCRE2_NO_AUTO_POSSESS,
+	                       &error_code, &error_offset, context);
 	pcre2_compile_context_free(context);
 	if (!m_code)
 	{

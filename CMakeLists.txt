@@ -119,7 +119,7 @@ endif()
 ###########################
 
 set(PHON_VERSION_MAJOR 1)
-set(PHON_VERSION_MINOR 1)
+set(PHON_VERSION_MINOR 2)
 set(PHON_VERSION_MICRO 0)
 set(PHON_VERSION_DEVEL 0)
 

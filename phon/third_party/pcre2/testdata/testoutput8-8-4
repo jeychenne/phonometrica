@@ -811,29 +811,27 @@ Memory allocation - code size : 14
 
 /(?1)()((((((\1++))\x85)+)|))/
 ------------------------------------------------------------------
-  0 115 Bra
+  0 105 Bra
   5  10 Recurse
  10   7 CBra 1
  17   7 Ket
- 22  88 CBra 2
- 29  71 CBra 3
- 36  59 CBra 4
- 43  47 CBra 5
- 50  33 CBra 6
- 57  21 CBra 7
- 64   9 Once
- 69     \g{1}+
- 73   9 Ket
- 78  21 Ket
- 83  33 Ket
- 88     \x{85}
- 90  47 KetRmax
- 95  59 Ket
-100   5 Alt
-105  76 Ket
-110  88 Ket
-115 115 Ket
-120     End
+ 22  78 CBra 2
+ 29  61 CBra 3
+ 36  49 CBra 4
+ 43  37 CBra 5
+ 50  23 CBra 6
+ 57  11 CBra 7
+ 64     \g{1}++
+ 68  11 Ket
+ 73  23 Ket
+ 78     \x{85}
+ 80  37 KetRmax
+ 85  49 Ket
+ 90   5 Alt
+ 95  66 Ket
+100  78 Ket
+105 105 Ket
+110     End
 ------------------------------------------------------------------
 
 # Check the absolute limit on nesting (?| etc. This varies with code unit
@@ -1020,5 +1018,215 @@ Failed: error 114 at offset 509: missing closing parenthesis
 #pattern -fullbincode
 
 /\[()]{65535}/expand
+
+# An assertion quantified {65535,} must remain an assertion. This fits only when
+# a compiled pattern may exceed 65535 code units.
+
+/(x)(*scs:(1)|){65535,}/
+    x\=no_jit
+ 0: x
+ 1: x
+
+/(?=(x)){65535,}x/
+    x
+ 0: x
+ 1: x
+\= Expect no match
+    y
+No match
+
+/(?!(y)){65535,}./
+    x
+ 0: x
+\= Expect no match
+    y
+No match
+
+/.(?<=(x)){65535,}/
+    x
+ 0: x
+ 1: x
+\= Expect no match
+    y
+No match
+
+/.(?<!(y)){65535,}/
+    x
+ 0: x
+\= Expect no match
+    y
+No match
+
+/(*napla:(x)){65535,}x/
+    x
+ 0: x
+ 1: x
+\= Expect no match
+    y
+No match
+
+/.(*naplb:(x)){65535,}/
+    x
+ 0: x
+ 1: x
+\= Expect no match
+    y
+No match
+
+# Assertions whose contents can match an empty string
+
+/^(?=(a?)){65535,}a\1b/
+    aab
+ 0: aab
+ 1: a
+\= Expect no match
+    ab
+No match
+
+/^(?!x?$){65535,}./
+    ab
+ 0: a
+\= Expect no match
+    x
+No match
+
+/a(?<=x?){65535,}b/
+    ab
+ 0: ab
+\= Expect no match
+    ac
+No match
+
+/(?<!\b){65535,}b/
+    ab
+ 0: b
+\= Expect no match
+    b
+No match
+
+/(*napla:x?){65535,}y/
+    xy\=match_limit=1000000,heap_limit=20000
+ 0: y
+\= Expect no match
+    x\=match_limit=1000000,heap_limit=20000
+No match
+
+/a(*naplb:x?){65535,}ab/
+    aab
+ 0: aab
+\= Expect no match
+    ab
+No match
+
+# Possessive repeats
+
+/(?=(x)){65535,}+x/
+    x
+ 0: x
+ 1: x
+\= Expect no match
+    y
+No match
+
+/(?!y){65535,}+./
+    x
+ 0: x
+\= Expect no match
+    y
+No match
+
+/.(?<=(x)){65535,}+/
+    x
+ 0: x
+ 1: x
+\= Expect no match
+    y
+No match
+
+/.(?<!y){65535,}+/
+    x
+ 0: x
+\= Expect no match
+    y
+No match
+
+/(*napla:(x)){65535,}+x/
+    x
+ 0: x
+ 1: x
+\= Expect no match
+    y
+No match
+
+/.(*naplb:(x)){65535,}+/
+    x
+ 0: x
+ 1: x
+\= Expect no match
+    y
+No match
+
+/(x)(*scs:(1)x){65535,}+/
+    x\=no_jit
+ 0: x
+ 1: x
+\= Expect no match
+    y\=no_jit
+No match
+
+# Possessive repeats of assertions whose contents can match an empty string
+
+/^(?=(a?)){65535,}+a\1b/
+    aab
+ 0: aab
+ 1: a
+\= Expect no match
+    ab
+No match
+
+/^(?!x?$){65535,}+./
+    ab
+ 0: a
+\= Expect no match
+    x
+No match
+
+/a(?<=x?){65535,}+b/
+    ab
+ 0: ab
+\= Expect no match
+    ac
+No match
+
+/(?<!\b){65535,}+b/
+    ab
+ 0: b
+\= Expect no match
+    b
+No match
+
+/(*napla:x?){65535,}+y/
+    xy
+ 0: y
+\= Expect no match
+    x
+No match
+
+/a(*naplb:x?){65535,}+b/
+    ab
+ 0: ab
+\= Expect no match
+    ac
+No match
+
+/(x)(*scs:(1)|){65535,}+/
+    x\=no_jit
+ 0: x
+ 1: x
+
+# This expansion fills pbuffer8 to exactly its default size, checking that the
+# growth loop leaves room for the terminating zero written after it.
+
+/\[a]{50000}/expand
 
 # End of testinput8

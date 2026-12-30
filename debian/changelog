@@ -1,3 +1,12 @@
+phonometrica (1.2.0) unstable; urgency=medium
+
+  * regular expressions no longer miss matches with some alternatives, or
+    when \w+ or \w* is followed by a diacritic; queries that use such
+    expressions should be run again
+  * PCRE2 updated to version 10.50
+
+ -- Julien Eychenne <julien.eychenne@usherbrooke.ca>  Sun, 03 Jan 2027 12:00:00 +0000
+
 phonometrica (1.1.0) unstable; urgency=medium
 
   * pitch can be converted to semitones with a reference per group or per

@@ -1,6 +1,11 @@
 Release notes
 -------------
 
+1.2.0 (03/01/2027)
+~~~~~~~~~~~~~~~~~~
+
+- **Regular expressions.** Some matches were missed in queries, coding protocols and scripts: with alternatives, as in ``ʃ\w{2}s|d``, and with ``\w+`` or ``\w*`` followed by a diacritic, such as the tilde of a nasal vowel. Queries that use such expressions should be run again.
+
 1.1.0 (29/12/2026)
 ~~~~~~~~~~~~~~~~~~
 

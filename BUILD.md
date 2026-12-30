@@ -238,8 +238,8 @@ own computers: the certificates and their passwords are not stored on GitHub.
 3. Push the tag:
 
    ```bash
-   git tag v1.1.0
-   git push origin v1.1.0
+   git tag v1.2.0
+   git push origin v1.2.0
    ```
 
    The three workflows run again. "Linux" adds the `.deb` file to a draft release, which remains invisible to users until
@@ -256,8 +256,8 @@ section 10), and Qt must be installed, in the version of the workflow. Run the s
 the browser has unpacked them (`Phonometrica.app`):
 
 ```bash
-packaging/macos/deploy_mac.sh ~/Downloads/Phonometrica-1.1.0-unsigned.zip
-packaging/macos/deploy_mac.sh ~/Downloads/Phonometrica-1.1.0-intel-unsigned.zip
+packaging/macos/deploy_mac.sh ~/Downloads/Phonometrica-1.2.0-unsigned.zip
+packaging/macos/deploy_mac.sh ~/Downloads/Phonometrica-1.2.0-intel-unsigned.zip
 ```
 
 The disk image is in the folder `package` of a new folder next to the file, whose name ends in `-signing`. Both can be

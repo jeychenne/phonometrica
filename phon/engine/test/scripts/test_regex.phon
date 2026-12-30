@@ -161,4 +161,24 @@ catch e
 end
 assert(contains(flag_error, "unknown flag \"i\"") and contains(flag_error, "caseless"), "an unknown flag is an error")
 
+# Combining marks and connectors are word characters too: a repeat of \w gives them back if the rest of the pattern
+# needs them. The vowels are followed by a separate tilde (U+0303).
+function found(pattern, text)
+    var m = match(Regex(pattern), text)
+    if m == null then
+        return ""
+    end
+    return get_group(m, 0)
+end
+assert(found('\w+̃', "bɔ̃") == "bɔ̃", "a repeat of \\w before a tilde")
+assert(found('\w*̃$', "mɛzɔ̃") == "mɛzɔ̃", "a repeat of \\w before a tilde, at the end")
+assert(found('\w+\p{Mn}', "bɔ̃") == "bɔ̃", "a repeat of \\w before any diacritic")
+assert(found('\w+‿', "lez‿ami") == "lez‿", "a repeat of \\w before a liaison mark")
+
+# The first alternative contains a repeat, and the second one is shorter (missed by the JIT of PCRE2 10.47).
+assert(found('ʃ\w{2}s|d', "ab d") == "d", "alternatives: repeat of \\w")
+assert(found('ɛː\s{2}|s', "xxs") == "s", "alternatives: repeat of \\s")
+assert(found('əɑ[tnie]{0,2}|i', "sːnei") == "i", "alternatives: repeat of a class")
+assert(found('(i)[d]\s{2}|e', "s nəe") == "e", "alternatives: repeat after a group")
+
 print("regex tests passed")
