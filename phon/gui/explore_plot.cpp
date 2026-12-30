@@ -324,9 +324,106 @@ static void arrangeIndexed(const LevelOrders &orders, const QString &variable, s
 	labels = permuted(labels, positions);
 }
 
+void ExplorePlotter::indexLevels(const QString &variable, const std::function<String(intptr_t)> &cell,
+                                 const std::vector<bool> &used, std::vector<int> &index, std::vector<QString> &labels) const
+{
+	const intptr_t nr = m_data->row_count();
+	std::map<QString, int> seen;
+	index.assign(size_t(nr), -1);
+	for (intptr_t r = 0; r < nr; r++)
+	{
+		if (!used.empty() && !used[size_t(r)]) continue;
+		String value = cell(r);
+		if (value.empty()) continue;
+		auto q = QString::fromUtf8(value.data(), (int) value.size());
+		auto it = seen.find(q);
+		if (it == seen.end()) {
+			it = seen.emplace(q, (int) labels.size()).first;
+			labels.push_back(q);
+		}
+		index[size_t(r)] = it->second;
+	}
+	arrangeIndexed(m_spec.order, variable, index, labels);
+}
+
+void ExplorePlotter::indexCurves(const EdaColumns &cols, const std::vector<bool> &used, std::vector<int> &index,
+                                 EdaLevels &out) const
+{
+	index.clear();
+	out.curves.clear();
+	if (cols.group < 0)
+	{
+		out.curves.push_back({});
+		return;
+	}
+	indexLevels(m_spec.group, [&](intptr_t r) { return m_data->get_cell(r, cols.group); }, used, index, out.group_levels);
+	if (cols.style < 0)
+	{
+		for (size_t g = 0; g < out.group_levels.size(); g++) out.curves.push_back({ int(g), -1 });
+		return;
+	}
+
+	// One curve per combination of a group and a style that exists in the data: groups first, then styles.
+	std::vector<int> style;
+	indexLevels(m_spec.style, [&](intptr_t r) { return m_data->get_cell(r, cols.style); }, used, style, out.style_levels);
+	std::map<std::pair<int, int>, int> combinations;
+	for (size_t r = 0; r < index.size(); r++)
+		if (index[r] >= 0 && style[r] >= 0) combinations[{ index[r], style[r] }] = 0;
+	for (auto &[key, position] : combinations)
+	{
+		position = int(out.curves.size());
+		out.curves.push_back({ key.first, key.second });
+	}
+	for (size_t r = 0; r < index.size(); r++)
+		index[r] = (index[r] >= 0 && style[r] >= 0) ? combinations[{ index[r], style[r] }] : -1;
+}
+
+ExplorePlotter::EdaColumns ExplorePlotter::edaColumns(ExplorePlotType type) const
+{
+	auto find = [this](const QString &name) -> intptr_t {
+		return name.isEmpty() ? -1 : m_data->find_column(String(name.toUtf8().constData()));
+	};
+	EdaColumns cols;
+	cols.group = find(m_spec.group);
+	cols.facet = find(m_spec.facet);
+	const bool lines = type == ExplorePlotType::Means || type == ExplorePlotType::Proportion
+	                || type == ExplorePlotType::Trajectory;
+	if (lines && cols.group >= 0) cols.style = find(m_spec.style);
+	// There is nothing to average in bars of counts.
+	if (lines || type == ExplorePlotType::BoxPlot || (type == ExplorePlotType::BarChart && !m_y.isEmpty()))
+		cols.pool = find(m_spec.pool);
+	return cols;
+}
+
+QString ExplorePlotter::edaPoolText(const EdaLevels &levels) const
+{
+	const size_t n = levels.pool_levels.size();
+	return (n == 1) ? tr("1 level of %1").arg(m_spec.pool) : tr("%1 levels of %2").arg(n).arg(m_spec.pool);
+}
+
+QString ExplorePlotter::edaUnitLabel(const EdaLevels &levels, int unit, const EdaCurve &curve) const
+{
+	QStringList parts;
+	auto add = [&](const QString &variable, const std::vector<QString> &names, int i) {
+		if (i >= 0 && i < (int) names.size()) parts << QStringLiteral("%1: %2").arg(variable, names[size_t(i)]);
+	};
+	add(m_spec.pool, levels.pool_levels, unit);
+	add(m_spec.group, levels.group_levels, curve.group);
+	add(m_spec.style, levels.style_levels, curve.style);
+	return parts.join(QStringLiteral("\n"));
+}
+
+void ExplorePlotter::checkStyleCount(const EdaLevels &levels)
+{
+	const int n = (int) levels.style_levels.size();
+	if (n > PlotWidget::styleCount())
+		m_note = tr("%1 has %2 levels, but only %3 types of lines are available: some of them are used twice. Consider "
+		            "using Facet for this variable instead of Style.").arg(m_spec.style).arg(n).arg(PlotWidget::styleCount());
+}
+
 ExplorePlotter::EdaTrajectoryData ExplorePlotter::computeEdaTrajectories(const std::function<double(intptr_t)> &xn,
                                                                      const std::function<double(intptr_t)> &yn,
-                                                                     intptr_t g_col, intptr_t f_col) const
+                                                                     const EdaColumns &cols) const
 {
 	EdaTrajectoryData out;
 	const DataTable *dt = m_data;
@@ -336,39 +433,24 @@ ExplorePlotter::EdaTrajectoryData ExplorePlotter::computeEdaTrajectories(const s
 	eda::TrajectoryInput in;
 	in.x.resize(size_t(nr));
 	in.y.resize(size_t(nr));
+	std::vector<bool> used(size_t(nr), true);
 	for (intptr_t r = 0; r < nr; r++)
 	{
 		in.x[size_t(r)] = xn(r);
 		in.y[size_t(r)] = yn(r);
+		if (!std::isfinite(in.x[size_t(r)]) || !std::isfinite(in.y[size_t(r)])) used[size_t(r)] = false;
+		for (intptr_t c : { cols.group, cols.facet, cols.style, cols.pool })
+			if (c >= 0 && dt->get_cell(r, c).empty()) used[size_t(r)] = false;
 	}
 
-	// Levels of a categorical column in first-seen order; rows without a value get -1 and are left out.
-	auto levels = [&](intptr_t col, std::vector<int> &index, std::vector<QString> &labels) {
-		std::map<QString, int> seen;
-		index.assign(size_t(nr), -1);
-		for (intptr_t r = 0; r < nr; r++)
-		{
-			String cell = dt->get_cell(r, col);
-			if (cell.empty()) continue;
-			auto q = qstr(cell);
-			auto it = seen.find(q);
-			if (it == seen.end()) {
-				it = seen.emplace(q, (int) labels.size()).first;
-				labels.push_back(q);
-			}
-			index[size_t(r)] = it->second;
-		}
-	};
-	if (g_col >= 0) {
-		levels(g_col, in.group, out.group_levels);
-		arrangeIndexed(m_spec.order, m_spec.group, in.group, out.group_levels);
-		in.group_count = (int) out.group_levels.size();
-	}
-	if (f_col >= 0) {
-		levels(f_col, in.facet, out.facet_levels);
-		arrangeIndexed(m_spec.order, m_spec.facet, in.facet, out.facet_levels);
+	indexCurves(cols, (cols.style >= 0) ? used : std::vector<bool>(), in.group, out);
+	in.group_count = (int) out.curves.size();
+	if (cols.facet >= 0) {
+		indexLevels(m_spec.facet, [&](intptr_t r) { return dt->get_cell(r, cols.facet); }, {}, in.facet, out.facet_levels);
 		in.facet_count = (int) out.facet_levels.size();
 	}
+	if (cols.pool >= 0)
+		indexLevels(m_spec.pool, [&](intptr_t r) { return dt->get_cell(r, cols.pool); }, used, in.unit, out.pool_levels);
 
 	// Series: a column chosen by the user (each distinct value is a track), or else the matches of a concordance
 	// in long layout. Without either, there are no tracks.
@@ -404,12 +486,11 @@ ExplorePlotter::EdaTrajectoryData ExplorePlotter::computeEdaTrajectories(const s
 
 ExplorePlotter::EdaBarData ExplorePlotter::computeEdaBars(const std::function<String(intptr_t)> &xc,
                                                      const std::function<double(intptr_t)> *yn,
-                                                     intptr_t g_col, intptr_t f_col) const
+                                                     const EdaColumns &cols) const
 {
 	EdaBarData out;
 	const DataTable *dt = m_data;
 	const intptr_t nr = dt->row_count();
-	auto qstr = [](const String &s) { return QString::fromUtf8(s.data(), (int) s.size()); };
 
 	eda::BarInput in;
 	if (yn)
@@ -422,47 +503,66 @@ ExplorePlotter::EdaBarData ExplorePlotter::computeEdaBars(const std::function<St
 		}
 	}
 
-	// Rows that are drawn: a value for X, and for Group, Facet and Y when they are used.
+	// Rows that are drawn: a value for X, and for the grouping variables and Y when they are used.
 	std::vector<bool> used(size_t(nr), true);
 	for (intptr_t r = 0; r < nr; r++)
 	{
-		if (xc(r).empty()
-		    || (g_col >= 0 && dt->get_cell(r, g_col).empty())
-		    || (f_col >= 0 && dt->get_cell(r, f_col).empty())
-		    || (yn && std::isnan(in.y[size_t(r)])))
-			used[size_t(r)] = false;
+		if (xc(r).empty() || (yn && std::isnan(in.y[size_t(r)]))) used[size_t(r)] = false;
+		for (intptr_t c : { cols.group, cols.facet, cols.style, cols.pool })
+			if (c >= 0 && dt->get_cell(r, c).empty()) used[size_t(r)] = false;
 	}
 
 	// Levels in first-seen order, among the rows that are drawn.
-	auto levels = [&](const std::function<String(intptr_t)> &cell, std::vector<int> &index, std::vector<QString> &labels) {
-		std::map<QString, int> seen;
-		index.assign(size_t(nr), -1);
-		for (intptr_t r = 0; r < nr; r++)
-		{
-			if (!used[size_t(r)]) continue;
-			auto q = qstr(cell(r));
-			auto it = seen.find(q);
-			if (it == seen.end()) {
-				it = seen.emplace(q, (int) labels.size()).first;
-				labels.push_back(q);
-			}
-			index[size_t(r)] = it->second;
-		}
-	};
-	levels(xc, in.category, out.categories);
-	arrangeIndexed(m_spec.order, m_x, in.category, out.categories);
+	indexLevels(m_x, xc, used, in.category, out.categories);
 	in.category_count = (int) out.categories.size();
-	if (g_col >= 0) {
-		levels([&](intptr_t r) { return dt->get_cell(r, g_col); }, in.group, out.group_levels);
-		arrangeIndexed(m_spec.order, m_spec.group, in.group, out.group_levels);
-		in.group_count = (int) out.group_levels.size();
-	}
-	if (f_col >= 0) {
-		levels([&](intptr_t r) { return dt->get_cell(r, f_col); }, in.facet, out.facet_levels);
-		arrangeIndexed(m_spec.order, m_spec.facet, in.facet, out.facet_levels);
+	indexCurves(cols, used, in.group, out);
+	in.group_count = (int) out.curves.size();
+	if (cols.facet >= 0) {
+		indexLevels(m_spec.facet, [&](intptr_t r) { return dt->get_cell(r, cols.facet); }, used, in.facet, out.facet_levels);
 		in.facet_count = (int) out.facet_levels.size();
 	}
+	if (cols.pool >= 0)
+		indexLevels(m_spec.pool, [&](intptr_t r) { return dt->get_cell(r, cols.pool); }, used, in.unit, out.pool_levels);
 	out.result = eda::compute_bars(in);
+	return out;
+}
+
+ExplorePlotter::EdaProportionData ExplorePlotter::computeEdaProportions(const std::function<String(intptr_t)> &xc,
+                                                                   const std::function<double(intptr_t)> &yn,
+                                                                   const EdaColumns &cols) const
+{
+	EdaProportionData out;
+	const DataTable *dt = m_data;
+	const intptr_t nr = dt->row_count();
+
+	// The success is the larger of the two values of Y, over all the rows: 1 for a variable coded 0/1.
+	eda::ProportionInput in;
+	in.y.resize(size_t(nr));
+	for (intptr_t r = 0; r < nr; r++) in.y[size_t(r)] = yn(r);
+	out.binary = eda::binary_values(in.y);
+	if (!out.binary.valid()) return out;
+	in.success = out.binary.success;
+
+	std::vector<bool> used(size_t(nr), true);
+	for (intptr_t r = 0; r < nr; r++)
+	{
+		if (xc(r).empty() || !std::isfinite(in.y[size_t(r)])) used[size_t(r)] = false;
+		for (intptr_t c : { cols.group, cols.facet, cols.style, cols.pool })
+			if (c >= 0 && dt->get_cell(r, c).empty()) used[size_t(r)] = false;
+	}
+
+	indexLevels(m_x, xc, used, in.category, out.categories);
+	in.category_count = (int) out.categories.size();
+	indexCurves(cols, used, in.group, out);
+	in.group_count = (int) out.curves.size();
+	if (cols.facet >= 0) {
+		// Every level has a panel, even if no row can be drawn in it.
+		indexLevels(m_spec.facet, [&](intptr_t r) { return dt->get_cell(r, cols.facet); }, {}, in.facet, out.facet_levels);
+		in.facet_count = (int) out.facet_levels.size();
+	}
+	if (cols.pool >= 0)
+		indexLevels(m_spec.pool, [&](intptr_t r) { return dt->get_cell(r, cols.pool); }, used, in.unit, out.pool_levels);
+	out.result = eda::compute_proportions(in);
 	return out;
 }
 
@@ -476,16 +576,30 @@ bool ExplorePlotter::edaDensityOnly() const
 	return m_spec.hist_show == QLatin1String("density");
 }
 
-QString ExplorePlotter::edaErrorBarCaption() const
+QString ExplorePlotter::edaErrorBarCaption(bool pooled, const EdaLevels &levels) const
 {
-	switch (edaErrorBar())
+	const auto kind = edaErrorBar();
+	if (!pooled)
 	{
-	case eda::ErrorBar::CI: return tr("Error bars: 95% confidence intervals of the means");
-	case eda::ErrorBar::SE: return tr("Error bars: ± 1 standard error");
-	case eda::ErrorBar::SD: return tr("Error bars: ± 1 standard deviation");
+		switch (kind)
+		{
+		case eda::ErrorBar::CI: return tr("Error bars: 95% confidence intervals of the means");
+		case eda::ErrorBar::SE: return tr("Error bars: ± 1 standard error");
+		case eda::ErrorBar::SD: return tr("Error bars: ± 1 standard deviation");
+		case eda::ErrorBar::None: break;
+		}
+		return QString();
+	}
+	// Means of the units.
+	const QString means = tr("Means of %1").arg(edaPoolText(levels));
+	switch (kind)
+	{
+	case eda::ErrorBar::CI: return means + tr("; error bars: 95% confidence intervals");
+	case eda::ErrorBar::SE: return means + tr("; error bars: ± 1 standard error");
+	case eda::ErrorBar::SD: return means + tr("; error bars: ± 1 standard deviation");
 	case eda::ErrorBar::None: break;
 	}
-	return QString();
+	return means;
 }
 
 QString ExplorePlotter::edaTrajectoryTimeLabel(const QString &x_name) const
@@ -508,6 +622,7 @@ void ExplorePlotter::render(PlotWidget *plot)
 	m_plot = plot;
 	m_plot->setColors(m_spec.custom.colors);
 	m_hint.clear();
+	m_note.clear();
 	m_level_variables.clear();
 	m_ctl = ExploreControls();
 	m_drawn_type = ExplorePlotType::Auto;
@@ -787,6 +902,11 @@ void ExplorePlotter::render(PlotWidget *plot)
 	bool show_group = !is_heatmap;
 	// The 3D chart is a single panel.
 	bool show_facet = (kind != KScatter3D);
+	// The type of plot, and the columns of the grouping variables if it summarizes the observations.
+	const auto summary_type = is_proportion ? ExplorePlotType::Proportion : (kind == KMeans) ? ExplorePlotType::Means
+	                        : (kind == KBoxPlot) ? ExplorePlotType::BoxPlot : (kind == KBarChart) ? ExplorePlotType::BarChart
+	                        : (kind == KTrajectory) ? ExplorePlotType::Trajectory : ExplorePlotType::Auto;
+	const EdaColumns cols = edaColumns(summary_type);
 	m_ctl.group_label = (show_group);
 	m_ctl.group_combo = (show_group);
 	m_ctl.facet_label = (show_facet);
@@ -809,8 +929,13 @@ void ExplorePlotter::render(PlotWidget *plot)
 		m_ctl.align_label = (is_trajectory);
 		m_ctl.align_combo = (is_trajectory);
 		m_ctl.align_combo_enabled = (has_series);
-		m_ctl.tracks_check = (is_trajectory);
-		m_ctl.tracks_check_enabled = (has_series);
+		// With Pool by, the tracks are the lines of its levels, in means and proportions too.
+		const bool pool_tracks = cols.pool >= 0 && (is_trajectory || is_proportion || kind == KMeans);
+		m_ctl.tracks_check = (is_trajectory || pool_tracks);
+		m_ctl.tracks_check_enabled = (has_series || pool_tracks);
+		m_ctl.tracks_check_tooltip = (pool_tracks
+			? tr("Draw a thin line for each level of the Pool by variable, for example each speaker")
+			: tr("Draw each track as a thin line. Click a track to open its source."));
 		m_ctl.smooth_check = (is_trajectory);
 		m_ctl.centre_label = (is_trajectory);
 		m_ctl.centre_combo = (is_trajectory);
@@ -855,10 +980,14 @@ void ExplorePlotter::render(PlotWidget *plot)
 		m_ctl.bw_spin = (density_on);
 	}
 	m_ctl.regline_check = (kind == KScatter && !is_formant_chart);
-	m_ctl.pool_label = (kind == KScatter || kind == KScatter3D);
-	m_ctl.pool_combo = (kind == KScatter || kind == KScatter3D);
-	m_ctl.style_label = (kind == KScatter && g_col >= 0);
-	m_ctl.style_combo = (kind == KScatter && g_col >= 0);
+	// Pool by applies to the plots that average observations: not to counts.
+	const bool pool_ok = kind == KScatter || kind == KScatter3D || kind == KBoxPlot || kind == KMeans || is_proportion
+	                  || is_trajectory || (kind == KBarChart && has_y);
+	m_ctl.pool_label = (pool_ok);
+	m_ctl.pool_combo = (pool_ok);
+	const bool style_ok = g_col >= 0 && (kind == KScatter || kind == KMeans || is_proportion || is_trajectory);
+	m_ctl.style_label = (style_ok);
+	m_ctl.style_combo = (style_ok);
 	m_ctl.label_label = (kind == KScatter || kind == KScatter3D);
 	m_ctl.label_combo = (kind == KScatter || kind == KScatter3D);
 	// For FormantChart we want Mean and Ellipse exposed even with no Group
@@ -892,7 +1021,7 @@ void ExplorePlotter::render(PlotWidget *plot)
 		if (is_heatmap || is_proportion || kind == KBarChart || kind == KMeans || (kind == KBoxPlot && !box_single)) add(x_name_q);
 		if (is_heatmap) add(y_name_q);
 		if (show_group) add(group_name_q);
-		if (kind == KScatter && g_col >= 0 && resolveCombo(m_spec.style) >= 0) add(m_spec.style);
+		if (style_ok && resolveCombo(m_spec.style) >= 0) add(m_spec.style);
 		if (show_facet) add(facet_name_q);
 	}
 
@@ -1118,6 +1247,53 @@ void ExplorePlotter::render(PlotWidget *plot)
 		}
 		return pts;
 	};
+
+	// ── Helper: the values of a boxplot ────────────────────────────
+	// Of one panel or of the whole plot: their box (level of X, and of Group), and the row of each. The boxplot of a
+	// single variable has one box, with the values of X, labelled with its name. With Pool by, there is one value per
+	// level of that variable in each box, the mean of its rows, which is not a click target (`rows` is empty).
+	struct BoxValues
+	{
+		std::vector<QString> groups, style_groups;
+		std::vector<double> vals;
+		std::vector<intptr_t> rows;
+		std::vector<intptr_t> first_rows;   // the row of each value, or the first of those it stands for
+	};
+	auto collectBoxValues = [&](const std::vector<intptr_t> &from) -> BoxValues {
+		auto text = [&](const String &v) { return QString::fromUtf8(v.data(), (int) v.size()); };
+		BoxValues box;
+		std::map<std::tuple<QString, QString, QString>, std::pair<size_t, int>> units;   // position and number of rows
+		for (intptr_t r : from)
+		{
+			auto vx = box_single ? String() : xc(r);
+			auto vy = box_single ? xc(r) : yc(r);
+			if ((!box_single && vx.empty()) || vy.empty()) continue;
+			if (g_col >= 0 && dt->get_cell(r, g_col).empty()) continue;
+			if (cols.pool >= 0 && dt->get_cell(r, cols.pool).empty()) continue;
+			double value = box_single ? xn(r) : yn(r);
+			if (!std::isfinite(value)) continue;
+			const QString category = box_single ? x_name_q : text(vx);
+			const QString group = (g_col >= 0) ? text(dt->get_cell(r, g_col)) : QString();
+			if (cols.pool >= 0)
+			{
+				auto [it, added] = units.emplace(std::make_tuple(category, group, text(dt->get_cell(r, cols.pool))),
+				                                 std::make_pair(box.vals.size(), 0));
+				it->second.second++;
+				if (!added)
+				{
+					box.vals[it->second.first] += value;   // the sum for now
+					continue;
+				}
+			}
+			box.groups.push_back(category);
+			if (g_col >= 0) box.style_groups.push_back(group);
+			box.vals.push_back(value);
+			if (cols.pool < 0) box.rows.push_back(r);
+			box.first_rows.push_back(r);
+		}
+		for (auto &[key, unit] : units) box.vals[unit.first] /= unit.second;
+		return box;
+	};
 	const QString pooled_suffix = QStringLiteral(" [pooled by ") + m_spec.pool + QStringLiteral("]");
 
 	// ====================================================================
@@ -1249,33 +1425,56 @@ void ExplorePlotter::render(PlotWidget *plot)
 	}
 
 	// ====================================================================
-	// Means — the mean of Y for each level of X with error bars, one line
-	// per Group level (interaction plot), drawn as an effects plot with a
-	// categorical focal, like Proportion. Faceted: one panel per facet
-	// level, with the same levels, groups and Y axis in every panel.
+	// Means and Proportion — the mean of Y, or the proportion of the larger
+	// of its two values, for each level of X with error bars: one line per
+	// Group level (and Style level), drawn as an effects plot with a
+	// categorical focal. With Pool by, they are means over its levels, whose
+	// own values are drawn as thin lines. Faceted: one panel per facet level,
+	// with the same levels, groups and Y axis in every panel.
 	// ====================================================================
-	if (kind == KMeans)
+	if (kind == KMeans || kind == KProportion)
 	{
 		std::function<double(intptr_t)> y_fn = yn;
-		auto bars = computeEdaBars(xc, &y_fn, g_col, f_col);
-		const auto &res = bars.result;
-		if (bars.categories.empty()) {
-			setHint(tr("No row has both a value for %1 and a numeric value for %2.").arg(x_name_q, y_name_q));
-			m_plot->clear();
-			return;
+		EdaBarData bars;
+		EdaProportionData props;
+		if (is_proportion)
+		{
+			props = computeEdaProportions(xc, y_fn, cols);
+			if (!props.binary.valid()) {
+				setHint(tr("Proportion needs a binary Y (exactly two unique numeric values; "
+				           "found %1).").arg(props.binary.count));
+				m_plot->clear();
+				return;
+			}
+			if (props.categories.empty()) { m_plot->clear(); return; }
 		}
+		else
+		{
+			bars = computeEdaBars(xc, &y_fn, cols);
+			if (bars.categories.empty()) {
+				setHint(tr("No row has both a value for %1 and a numeric value for %2.").arg(x_name_q, y_name_q));
+				m_plot->clear();
+				return;
+			}
+		}
+		const EdaLevels &levels = is_proportion ? static_cast<const EdaLevels&>(props)
+		                                        : static_cast<const EdaLevels&>(bars);
+		const auto &categories = is_proportion ? props.categories : bars.categories;
+		const auto &tracks = is_proportion ? props.result.tracks : bars.result.tracks;
 		const auto err_kind = edaErrorBar();
-		const bool show_err = err_kind != eda::ErrorBar::None;
-		const size_t ng = res.cells.empty() ? 0 : res.cells[0].size();
-		const size_t ncat = bars.categories.size();
+		const bool show_err = is_proportion || err_kind != eda::ErrorBar::None;
+		const bool pooled = cols.pool >= 0;
+		const size_t ncurve = levels.curves.size();
+		const size_t ncat = categories.size();
+		checkStyleCount(levels);
 
-		// Groups are offset sideways so that their error bars do not overlap, as in the Proportion plot, by a total
-		// of 0.15 per gap between groups (at most 0.6 of a level's width), so that a few groups stay close to their
-		// level's tick.
-		const double span = std::min(0.60, 0.15 * double(ng > 0 ? ng - 1 : 0));
-		auto dodge = [&](size_t g) -> double {
-			if (ng <= 1) return 0.0;
-			return -span / 2 + span * double(g) / double(ng - 1);
+		// Groups are offset sideways so that their error bars do not overlap: by at most 0.6 of a level's width in
+		// total. In a plot of means, 0.15 per gap between groups is enough, so that a few groups stay close to their
+		// level's tick. So is it in a pooled plot, where the lines of the units would be hard to follow otherwise.
+		const double span = (is_proportion && !pooled) ? 0.60 : std::min(0.60, 0.15 * double(ncurve > 0 ? ncurve - 1 : 0));
+		auto dodge = [&](size_t c) -> double {
+			if (ncurve <= 1) return 0.0;
+			return -span / 2 + span * double(c) / double(ncurve - 1);
 		};
 		double ylo = std::nan(""), yhi = std::nan("");
 		auto extend = [&](double v) {
@@ -1283,63 +1482,102 @@ void ExplorePlotter::render(PlotWidget *plot)
 			ylo = std::isnan(ylo) ? v : std::min(ylo, v);
 			yhi = std::isnan(yhi) ? v : std::max(yhi, v);
 		};
-		auto make_curves = [&](const std::vector<std::vector<eda::BarCell>> &groups) {
+		// The value of a cell and the bounds of its error bar.
+		auto statistics = [&](size_t f, size_t c, size_t k) -> std::tuple<double, double, double> {
+			if (is_proportion) {
+				const auto &cell = props.result.cells[f][c][k];
+				return { cell.p, cell.lower, cell.upper };
+			}
+			const auto &cell = bars.result.cells[f][c][k];
+			auto [lo, hi] = eda::error_bounds(cell, err_kind);
+			return { cell.mean, lo, hi };
+		};
+		auto make_curves = [&](size_t f) {
 			std::vector<PlotWidget::EffectsCurve> curves;
-			for (size_t g = 0; g < ng; g++)
+			for (size_t c = 0; c < ncurve; c++)
 			{
 				PlotWidget::EffectsCurve curve;
-				if (g_col >= 0) curve.label = bars.group_levels[g];
-				for (size_t c = 0; c < ncat; c++)
+				curve.color_index = levels.curves[c].group;
+				curve.style_index = levels.curves[c].style;
+				if (g_col >= 0) curve.label = levels.group_levels[size_t(levels.curves[c].group)];
+				for (size_t k = 0; k < ncat; k++)
 				{
-					const auto &cell = groups[g][c];
-					auto [lo, hi] = eda::error_bounds(cell, err_kind);
-					curve.x.push_back(double(c) + dodge(g));
-					curve.fit.push_back(cell.mean);
+					auto [value, lo, hi] = statistics(f, c, k);
+					curve.x.push_back(double(k) + dodge(c));
+					curve.fit.push_back(value);
 					curve.ci_lower.push_back(lo);
 					curve.ci_upper.push_back(hi);
-					extend(cell.mean);
+					extend(value);
 					extend(lo);
 					extend(hi);
+				}
+				if (pooled && m_spec.tracks)
+				{
+					for (auto &unit : tracks[f][c])
+					{
+						for (double v : unit.y) extend(v);
+						curve.traces.push_back({ curve.x, unit.y, {}, edaUnitLabel(levels, unit.unit, levels.curves[c]) });
+					}
 				}
 				curves.push_back(std::move(curve));
 			}
 			return curves;
 		};
 
-		QString y_label = tr("Mean of %1").arg(y_name_q);
-		if (y_col >= 0) {
-			String unit = dt->get_unit(y_col);
-			if (!unit.empty()) y_label = withUnit(y_label, QString::fromUtf8(unit.data(), (int) unit.size()));
+		QString y_label, title, caption;
+		if (is_proportion)
+		{
+			y_label = tr("Proportion (%1 = %2)").arg(y_name_q).arg(props.binary.success);
+			title = y_label + QStringLiteral(" by ") + x_name_q;
+			caption = pooled ? tr("Mean proportions of %1; error bars: 95% confidence intervals").arg(edaPoolText(levels))
+			                 : tr("Error bars: 95% Wilson intervals of the proportions");
 		}
-		QString title = tr("Mean of %1 by %2").arg(y_name_q, x_name_q);
+		else
+		{
+			y_label = tr("Mean of %1").arg(y_name_q);
+			if (y_col >= 0) {
+				String unit = dt->get_unit(y_col);
+				if (!unit.empty()) y_label = withUnit(y_label, QString::fromUtf8(unit.data(), (int) unit.size()));
+			}
+			title = tr("Mean of %1 by %2").arg(y_name_q, x_name_q);
+			caption = edaErrorBarCaption(pooled && f_col < 0, levels);
+		}
 		if (g_col >= 0) title += QStringLiteral(" | ") + group_name_q;
-		QString caption = show_err ? edaErrorBarCaption() : QString();
-		std::vector<QString> group_labels = (g_col >= 0) ? bars.group_levels : std::vector<QString>{};
+		if (cols.style >= 0) title += QStringLiteral(" \u00D7 ") + m_spec.style;
 
 		if (f_col >= 0)
 		{
 			std::vector<PlotWidget::FacetCell> cells;
-			cells.reserve(res.cells.size());
-			for (size_t f = 0; f < res.cells.size(); f++)
+			cells.reserve(levels.facet_levels.size());
+			for (size_t f = 0; f < levels.facet_levels.size(); f++)
 			{
 				PlotWidget::FacetCell cell;
-				cell.label = bars.facet_levels[f];
-				cell.eff_curves = make_curves(res.cells[f]);
+				cell.label = levels.facet_levels[f];
+				cell.eff_curves = make_curves(f);
 				cells.push_back(std::move(cell));
 			}
 			if (std::isnan(ylo)) { m_plot->clear(); return; }
-			double pad = std::max(yhi - ylo, 1e-9) * 0.08;
-			std::pair<double, double> y_range{ ylo - pad, yhi + pad };
+			std::pair<double, double> y_range;
+			if (is_proportion) {
+				// All the possible values, with a small margin.
+				y_range = { std::min(0.0, ylo) - 0.04, std::max(1.0, yhi) + 0.04 };
+			} else {
+				double pad = std::max(yhi - ylo, 1e-9) * 0.08;
+				y_range = { ylo - pad, yhi + pad };
+			}
 			if (m_spec.custom.y_min && m_spec.custom.y_max)
 				y_range = { *m_spec.custom.y_min, *m_spec.custom.y_max };
 			std::pair<double, double> x_range{ -0.5, double(ncat) - 0.5 };
 
-			// The panels of a faceted plot have no caption: what the error bars show goes into the title.
+			// The panels of a faceted plot have no caption: the kind of error bars goes into the title (it is always the same
+			// in a plot of proportions).
 			title += QStringLiteral(" | facet: ") + facet_name_q;
-			if (!caption.isEmpty()) title += QStringLiteral(" — ") + caption;
-			m_plot->setFacetEffectsShared(bars.categories, group_labels, caption);
+			if (pooled) title += pooled_suffix;
+			if (!caption.isEmpty() && !is_proportion) title += QStringLiteral(" — ") + caption;
+			m_plot->setFacetEffectsShared(categories, levels.group_levels, caption);
 			m_plot->setFacetedData(std::move(cells), PlotWidget::FacetInnerMode::EffectsPlot,
-			                            x_name_q, y_label, title, facet_name_q, x_range, y_range, true);
+			                            x_name_q, y_label, title, facet_name_q, x_range, y_range, true,
+			                            {}, {}, {}, {}, levels.style_levels);
 			if (!m_spec.custom.title.isEmpty())
 				m_plot->setTitle(m_spec.custom.title);
 			if (!m_spec.custom.x_label.isEmpty())
@@ -1351,9 +1589,9 @@ void ExplorePlotter::render(PlotWidget *plot)
 		}
 
 		// Single panel: the user's customization is applied at the end of this function, as for the other plots.
-		auto curves = make_curves(res.cells[0]);
-		m_plot->setEffectsPlotData(std::move(curves), x_name_q, y_label, title, caption, bars.categories,
+		m_plot->setEffectsPlotData(make_curves(0), x_name_q, y_label, title, caption, categories,
 		                                /*show_ci=*/show_err, /*show_legend=*/g_col >= 0);
+		m_plot->setEffectsStyles(levels.group_levels, levels.style_levels);
 	}
 
 	// ====================================================================
@@ -1365,7 +1603,7 @@ void ExplorePlotter::render(PlotWidget *plot)
 	if (kind == KBarChart)
 	{
 		std::function<double(intptr_t)> y_fn = yn;
-		auto bars = computeEdaBars(xc, has_y ? &y_fn : nullptr, g_col, f_col);
+		auto bars = computeEdaBars(xc, has_y ? &y_fn : nullptr, cols);
 		const auto &res = bars.result;
 		if (bars.categories.empty()) {
 			if (has_y) setHint(tr("No row has both a value for %1 and a numeric value for %2.").arg(x_name_q, y_name_q));
@@ -1415,7 +1653,7 @@ void ExplorePlotter::render(PlotWidget *plot)
 		QString title = means ? tr("Mean of %1 by %2").arg(y_name_q, x_name_q) : x_name_q;
 		if (g_col >= 0) title += (means ? QStringLiteral(" | ") : QStringLiteral(" by ")) + group_name_q;
 		if (fill) title = tr("Share of %1 within each %2").arg(group_name_q, x_name_q);
-		QString caption = (means && err_kind != eda::ErrorBar::None) ? edaErrorBarCaption() : QString();
+		QString caption = means ? edaErrorBarCaption(cols.pool >= 0 && f_col < 0, bars) : QString();
 		std::vector<QString> group_labels = (g_col >= 0) ? bars.group_levels : std::vector<QString>{};
 
 		if (f_col >= 0)
@@ -1462,6 +1700,7 @@ void ExplorePlotter::render(PlotWidget *plot)
 				y_range = { *m_spec.custom.y_min, *m_spec.custom.y_max };
 
 			title += QStringLiteral(" | facet: ") + facet_name_q;
+			if (cols.pool >= 0) title += pooled_suffix;
 			if (!caption.isEmpty()) title += QStringLiteral(" — ") + caption;
 			m_plot->setFacetedData(std::move(cells), PlotWidget::FacetInnerMode::BarChart,
 			                            x_name_q, y_label, title, facet_name_q,
@@ -1491,22 +1730,27 @@ void ExplorePlotter::render(PlotWidget *plot)
 	// ====================================================================
 	if (kind == KTrajectory)
 	{
-		auto traj = computeEdaTrajectories(xn, yn, g_col, f_col);
+		auto traj = computeEdaTrajectories(xn, yn, cols);
 		const auto &res = traj.result;
 		if (res.point_count == 0) {
 			setHint(tr("No row has a numeric value for both %1 and %2.").arg(x_name_q, y_name_q));
 			m_plot->clear();
 			return;
 		}
-		bool show_tracks = res.has_series && m_spec.tracks;
+		// With Pool by, the tracks are the mean tracks of its levels.
+		const bool pooled = cols.pool >= 0;
+		const bool has_tracks = res.has_series || pooled;
+		bool show_tracks = has_tracks && m_spec.tracks;
 		bool show_mean = !m_spec.centre.isEmpty();
 		bool median = m_spec.centre == QLatin1String("median");
 		if (!show_tracks && !show_mean) {
-			setHint(res.has_series ? tr("Check Tracks or choose a Line to draw the trajectories.")
-			                          : tr("Choose a Line to draw the trajectories, or a Series to draw tracks."));
+			setHint(has_tracks ? tr("Check Tracks or choose a Line to draw the trajectories.")
+			                   : tr("Choose a Line to draw the trajectories, or a Series to draw tracks."));
 			m_plot->clear();
 			return;
 		}
+
+		checkStyleCount(traj);
 
 		// Tooltip of a track: its series (the Series value, or the file and start time of the match), then its group.
 		intptr_t s_col = (!m_spec.series.isEmpty())
@@ -1532,7 +1776,9 @@ void ExplorePlotter::render(PlotWidget *plot)
 				}
 				parts << where;
 			}
-			if (g_col >= 0) parts << QStringLiteral("%1: %2").arg(group_name_q, traj.group_levels[g]);
+			const EdaCurve &curve = traj.curves[g];
+			if (g_col >= 0) parts << QStringLiteral("%1: %2").arg(group_name_q, traj.group_levels[size_t(curve.group)]);
+			if (curve.style >= 0) parts << QStringLiteral("%1: %2").arg(m_spec.style, traj.style_levels[size_t(curve.style)]);
 			return parts.join(QStringLiteral("\n"));
 		};
 
@@ -1542,7 +1788,9 @@ void ExplorePlotter::render(PlotWidget *plot)
 			for (size_t g = 0; g < groups.size(); g++)
 			{
 				PlotWidget::EffectsCurve curve;
-				if (g_col >= 0) curve.label = traj.group_levels[g];
+				curve.color_index = traj.curves[g].group;
+				curve.style_index = traj.curves[g].style;
+				if (g_col >= 0) curve.label = traj.group_levels[size_t(curve.color_index)];
 				if (show_mean)
 				{
 					for (auto &m : groups[g].mean)
@@ -1556,7 +1804,11 @@ void ExplorePlotter::render(PlotWidget *plot)
 				if (show_tracks)
 				{
 					for (auto &t : groups[g].traces)
-						curve.traces.push_back({ t.x, t.y, t.rows, t.rows.empty() ? QString() : track_label(t.rows[0], g) });
+					{
+						QString label = pooled ? edaUnitLabel(traj, t.unit, traj.curves[g])
+						              : t.rows.empty() ? QString() : track_label(t.rows[0], g);
+						curve.traces.push_back({ t.x, t.y, t.rows, label });
+					}
 				}
 				curves.push_back(std::move(curve));
 			}
@@ -1566,10 +1818,19 @@ void ExplorePlotter::render(PlotWidget *plot)
 		QString x_label = edaTrajectoryTimeLabel(x_name_q);
 		QString title = y_name_q + QStringLiteral(" ~ ") + x_label;
 		if (g_col >= 0) title += QStringLiteral(" | ") + group_name_q;
+		if (cols.style >= 0) title += QStringLiteral(" \u00D7 ") + m_spec.style;
 		QString caption;
+		if (!show_mean && pooled)
+		{
+			caption = tr("Mean tracks of %1").arg(edaPoolText(traj));
+			if (res.binned) caption += tr(", over %1 time bins").arg(res.grid_size);
+		}
 		if (show_mean)
 		{
-			if (median)
+			if (pooled)
+				caption = (median ? tr("Median over %1 with 95% confidence interval")
+				                  : tr("Mean over %1 with 95% confidence interval")).arg(edaPoolText(traj));
+			else if (median)
 				caption = res.has_series ? tr("Median over tracks with 95% confidence interval")
 				                         : tr("Median with 95% confidence interval");
 			else
@@ -1609,9 +1870,11 @@ void ExplorePlotter::render(PlotWidget *plot)
 				y_range = { *m_spec.custom.y_min, *m_spec.custom.y_max };
 
 			title += QStringLiteral(" | facet: ") + facet_name_q;
-			m_plot->setFacetEffectsShared({}, g_col >= 0 ? traj.group_levels : std::vector<QString>{}, caption);
+			if (pooled) title += pooled_suffix;
+			m_plot->setFacetEffectsShared({}, traj.group_levels, caption);
 			m_plot->setFacetedData(std::move(cells), PlotWidget::FacetInnerMode::EffectsPlot,
-			                            x_label, y_name_q, title, facet_name_q, x_range, y_range, true);
+			                            x_label, y_name_q, title, facet_name_q, x_range, y_range, true,
+			                            {}, {}, {}, {}, traj.style_levels);
 			if (!m_spec.custom.title.isEmpty())
 				m_plot->setTitle(m_spec.custom.title);
 			if (!m_spec.custom.x_label.isEmpty())
@@ -1625,6 +1888,7 @@ void ExplorePlotter::render(PlotWidget *plot)
 		// Single panel: the user's customization is applied at the end of this function, as for the other plots.
 		m_plot->setEffectsPlotData(make_curves(res.cells[0]), x_label, y_name_q, title, caption, {},
 		                                /*show_ci=*/show_mean, /*show_legend=*/g_col >= 0);
+		m_plot->setEffectsStyles(traj.group_levels, traj.style_levels);
 	}
 
 	// ====================================================================
@@ -1632,8 +1896,7 @@ void ExplorePlotter::render(PlotWidget *plot)
 	// level, build a per-cell data structure, then ship the whole thing
 	// to PlotWidget::setFacetedData() which lays them out as small
 	// multiples with shared axes. Group remains live inside each panel
-	// (overlaid histograms / dodged bars / dodged boxes / grouped scatter
-	// / dodged proportion curves).
+	// (overlaid histograms / dodged boxes / grouped scatter).
 	// ====================================================================
 	if (f_col >= 0) {
 		auto facets = partitionByFacet();
@@ -1722,176 +1985,6 @@ void ExplorePlotter::render(PlotWidget *plot)
 			                            {std::nan(""), std::nan("")},
 			                            {std::nan(""), std::nan("")},
 			                            /*shared_y_count=*/true);
-
-			if (!m_spec.custom.title.isEmpty())
-				m_plot->setTitle(m_spec.custom.title);
-			if (!m_spec.custom.x_label.isEmpty())
-				m_plot->setXLabel(m_spec.custom.x_label);
-			if (!m_spec.custom.y_label.isEmpty())
-				m_plot->setYLabel(m_spec.custom.y_label);
-			m_plot->setFacetNColsOverride(m_spec.custom.facet_ncols);
-			return;
-		}
-
-		// ── Faceted Proportion ──────────────────────────────────────
-		// Categorical X levels and (optional) Group levels are pooled
-		// across panels so panels share their x-axis ticks and per-Group
-		// curve identity. Wilson 95% intervals computed per (facet, X,
-		// Group) cell. Y range fixed to [0, 1] for comparability.
-		if (kind == KProportion)
-		{
-			// Validate binary Y once, on the pooled data — same logic as
-			// the non-faceted path.
-			double v0 = std::nan(""), v1 = std::nan("");
-			int n_unique = 0;
-			for (intptr_t r = 0; r < nr; r++)
-			{
-				auto vy = yc(r);
-				if (vy.empty()) continue;
-				double d = yn(r); bool ok = !std::isnan(d);
-				if (!ok || !std::isfinite(d)) continue;
-				if (n_unique == 0) { v0 = d; n_unique = 1; }
-				else if (n_unique == 1 && d != v0) { v1 = d; n_unique = 2; }
-				else if (n_unique == 2 && d != v0 && d != v1) { n_unique = 3; break; }
-			}
-			if (n_unique != 2) {
-				setHint(tr("Proportion needs a binary Y (exactly two unique numeric values; "
-				              "found %1).").arg(n_unique));
-				m_plot->clear();
-				return;
-			}
-			double success = std::max(v0, v1);
-
-			std::vector<QString> x_levels, g_levels;
-			std::map<QString, int> x_idx, g_idx;
-			auto ensure_x = [&](const QString &lvl) -> int {
-				auto it = x_idx.find(lvl);
-				if (it != x_idx.end()) return it->second;
-				int i = (int)x_levels.size();
-				x_idx[lvl] = i; x_levels.push_back(lvl);
-				return i;
-			};
-			auto ensure_g = [&](const QString &lvl) -> int {
-				auto it = g_idx.find(lvl);
-				if (it != g_idx.end()) return it->second;
-				int i = (int)g_levels.size();
-				g_idx[lvl] = i; g_levels.push_back(lvl);
-				return i;
-			};
-			if (g_col < 0) ensure_g(QString());
-
-			// First pass: discover all X / Group levels for shared axes.
-			for (intptr_t r : panel_rows) {
-				auto vx = xc(r); auto vy = yc(r);
-				if (vx.empty() || vy.empty()) continue;
-				double d = yn(r); bool ok = !std::isnan(d);
-				if (!ok || !std::isfinite(d)) continue;
-				if (g_col >= 0 && dt->get_cell(r, g_col).empty()) continue;
-				ensure_x(QString::fromUtf8(vx.data(), (int)vx.size()));
-				if (g_col >= 0) {
-					auto vg = dt->get_cell(r, g_col);
-					ensure_g(QString::fromUtf8(vg.data(), (int)vg.size()));
-				}
-			}
-			if (x_levels.empty()) { m_plot->clear(); return; }
-			x_levels = arrange(x_name_q, x_levels);
-			for (size_t i = 0; i < x_levels.size(); i++) x_idx[x_levels[i]] = (int) i;
-			if (g_col >= 0) g_levels = arrange(group_name_q, g_levels);
-			for (size_t i = 0; i < g_levels.size(); i++) g_idx[g_levels[i]] = (int) i;
-			int nx = (int)x_levels.size();
-			int ng = (int)g_levels.size();
-
-			constexpr double z = 1.95996398454005423;
-			auto wilson = [&](int k, int n) -> std::tuple<double, double, double> {
-				if (n <= 0) return {std::nan(""), std::nan(""), std::nan("")};
-				double phat  = (double)k / (double)n;
-				double denom = 1.0 + z*z / n;
-				double center = (phat + z*z / (2.0*n)) / denom;
-				double half   = z * std::sqrt(phat*(1-phat)/n + z*z/(4.0*(double)n*n)) / denom;
-				return {phat, center - half, center + half};
-			};
-
-			auto dodge = [&](int gi) -> double {
-				if (ng <= 1) return 0.0;
-				double span = 0.60;
-				return -span / 2.0 + span * (double)gi / (double)(ng - 1);
-			};
-
-			// Second pass: build per-cell curves, tracking the global y
-			// range so we can pass tight comparable bounds.
-			std::vector<PlotWidget::FacetCell> cells;
-			cells.reserve(facets.size());
-			double y_lo = 0.0, y_hi = 1.0;
-			bool any_data = false;
-			for (auto &fp : facets) {
-				PlotWidget::FacetCell cell;
-				cell.label = fp.first;
-				std::vector<std::vector<int>> n_cell(ng, std::vector<int>(nx, 0));
-				std::vector<std::vector<int>> k_cell(ng, std::vector<int>(nx, 0));
-				for (intptr_t r : fp.second) {
-					auto vx = xc(r); auto vy = yc(r);
-					if (vx.empty() || vy.empty()) continue;
-					double d = yn(r); bool ok = !std::isnan(d);
-					if (!ok || !std::isfinite(d)) continue;
-					if (g_col >= 0 && dt->get_cell(r, g_col).empty()) continue;
-					auto qx = QString::fromUtf8(vx.data(), (int)vx.size());
-					int ci = x_idx[qx];
-					int gi = 0;
-					if (g_col >= 0) {
-						auto vg = dt->get_cell(r, g_col);
-						auto qg = QString::fromUtf8(vg.data(), (int)vg.size());
-						gi = g_idx[qg];
-					}
-					n_cell[gi][ci]++;
-					if (d == success) k_cell[gi][ci]++;
-				}
-				cell.eff_curves.reserve(ng);
-				for (int gi = 0; gi < ng; gi++) {
-					PlotWidget::EffectsCurve curve;
-					curve.label = (g_col >= 0) ? g_levels[gi] : QString();
-					for (int ci = 0; ci < nx; ci++) {
-						auto [p, lo, hi] = wilson(k_cell[gi][ci], n_cell[gi][ci]);
-						curve.x.push_back((double)ci + dodge(gi));
-						curve.fit.push_back(p);
-						curve.ci_lower.push_back(lo);
-						curve.ci_upper.push_back(hi);
-						if (!std::isnan(p)) {
-							any_data = true;
-							if (!std::isnan(lo)) y_lo = std::min(y_lo, lo);
-							if (!std::isnan(hi)) y_hi = std::max(y_hi, hi);
-						}
-					}
-					cell.eff_curves.push_back(std::move(curve));
-				}
-				cells.push_back(std::move(cell));
-			}
-			if (!any_data) { m_plot->clear(); return; }
-
-			// Clamp y to a slightly padded [0, 1] envelope unless the
-			// data CIs push outside it (which can happen at small n).
-			double y_pad = 0.04;
-			std::pair<double, double> y_range{
-				std::min(0.0, y_lo) - y_pad,
-				std::max(1.0, y_hi) + y_pad};
-			// X range covers all levels with a small margin so dodged
-			// curves don't get clipped at the edges.
-			std::pair<double, double> x_range{
-				-0.5, (double)nx - 0.5};
-
-			QString ylab = tr("Proportion (%1 = %2)").arg(y_name_q).arg(success);
-			QString title = ylab + QStringLiteral(" by ") + x_name_q;
-			if (g_col >= 0) title += QStringLiteral(" | ") + group_name_q;
-			title += QStringLiteral(" | facet: ") + facet_name_q;
-
-			QString caption = tr("Error bars: 95% Wilson intervals of the proportions");
-			m_plot->setFacetEffectsShared(x_levels,
-			                                   /*curve_labels=*/(g_col >= 0 ? g_levels
-			                                                                : std::vector<QString>{}),
-			                                   caption);
-			m_plot->setFacetedData(std::move(cells),
-			                            PlotWidget::FacetInnerMode::EffectsPlot,
-			                            x_name_q, ylab, title, facet_name_q,
-			                            x_range, y_range, true);
 
 			if (!m_spec.custom.title.isEmpty())
 				m_plot->setTitle(m_spec.custom.title);
@@ -2054,33 +2147,18 @@ void ExplorePlotter::render(PlotWidget *plot)
 
 			double ylo_pool = std::numeric_limits<double>::infinity();
 			double yhi_pool = -std::numeric_limits<double>::infinity();
-			struct PanelValues { std::vector<QString> groups, style_groups; std::vector<double> vals; std::vector<intptr_t> rows; };
-			std::vector<PanelValues> panels(facets.size());
+			std::vector<BoxValues> panels(facets.size());
 			LevelOrder group_order, category_order;
 			for (size_t f = 0; f < facets.size(); f++) {
-				auto &[groups, style_groups, vals, rows] = panels[f];
-				for (intptr_t r : facets[f].second) {
-					// Single-variable boxplot: X holds the values and every
-					// row falls in one box labelled with X's name.
-					auto vx = box_single ? String() : xc(r);
-					auto vy = box_single ? xc(r) : yc(r);
-					if ((!box_single && vx.empty()) || vy.empty()) continue;
-					if (g_col >= 0 && dt->get_cell(r, g_col).empty()) continue;
-					double dy = box_single ? xn(r) : yn(r); bool ok = !std::isnan(dy);
-					if (!ok || !std::isfinite(dy)) continue;
-					groups.push_back(box_single ? x_name_q : QString::fromUtf8(vx.data(), (int)vx.size()));
-					vals.push_back(dy);
-					rows.push_back(r);
-					if (g_col >= 0) {
-						auto vg = dt->get_cell(r, g_col);
-						style_groups.push_back(QString::fromUtf8(vg.data(), (int)vg.size()));
-					}
-					ylo_pool = std::min(ylo_pool, dy);
-					yhi_pool = std::max(yhi_pool, dy);
+				panels[f] = collectBoxValues(facets[f].second);
+				for (double v : panels[f].vals) {
+					ylo_pool = std::min(ylo_pool, v);
+					yhi_pool = std::max(yhi_pool, v);
 				}
-				group_order.add(style_groups, rows);
-				category_order.add(groups, rows);
+				group_order.add(panels[f].style_groups, panels[f].first_rows);
+				category_order.add(panels[f].groups, panels[f].first_rows);
 			}
+			pooled = cols.pool >= 0;
 			box_secondary_labels = arrange(group_name_q, group_order.levels());
 			m_plot->setFacetBoxCategories(arrange(x_name_q, category_order.levels()));
 			for (size_t f = 0; f < facets.size(); f++) {
@@ -2314,33 +2392,13 @@ void ExplorePlotter::render(PlotWidget *plot)
 	}
 	else if (kind == KBoxPlot)
 	{
-		std::vector<QString> groups, style_groups;
-		std::vector<double> vals;
-		std::vector<intptr_t> rows;
-		groups.reserve(nr);
-		vals.reserve(nr);
-		rows.reserve(nr);
-		if (g_col >= 0) style_groups.reserve(nr);
-		for (intptr_t r = 0; r < nr; r++) {
-			// Single-variable boxplot: X holds the values and every row
-			// falls in one box labelled with X's name.
-			auto vx = box_single ? String() : xc(r);
-			auto vy = box_single ? xc(r) : yc(r);
-			if ((!box_single && vx.empty()) || vy.empty()) continue;
-			if (g_col >= 0 && dt->get_cell(r, g_col).empty()) continue;
-			double dy = box_single ? xn(r) : yn(r); bool ok = !std::isnan(dy);
-			if (!ok || !std::isfinite(dy)) continue;
-			groups.push_back(box_single ? x_name_q : QString::fromUtf8(vx.data(), (int)vx.size()));
-			vals.push_back(dy);
-			rows.push_back(r);
-			if (g_col >= 0) {
-				auto vg = dt->get_cell(r, g_col);
-				style_groups.push_back(QString::fromUtf8(vg.data(), (int)vg.size()));
-			}
-		}
+		std::vector<intptr_t> all_rows(nr);
+		std::iota(all_rows.begin(), all_rows.end(), intptr_t(0));
+		auto [groups, style_groups, vals, rows, first_rows] = collectBoxValues(all_rows);
 		if (vals.empty()) { m_plot->clear(); return; }
 		QString title = box_single ? x_name_q : y_name_q + QStringLiteral(" ~ ") + x_name_q;
 		if (g_col >= 0) title += QStringLiteral(" | ") + group_name_q;
+		if (cols.pool >= 0) title += pooled_suffix;
 		const auto group_levels = box_single ? std::vector<QString>() : chosenOrder(x_name_q, groups);
 		const auto style_levels = chosenOrder(group_name_q, style_groups);
 		m_plot->setBoxPlotData(std::move(groups), std::move(vals),
@@ -2405,162 +2463,6 @@ void ExplorePlotter::render(PlotWidget *plot)
 		m_plot->setHeatmapData(std::move(x_levels), std::move(y_levels),
 		                            std::move(counts),
 		                            x_name_q, y_name_q, title);
-	}
-	else if (kind == KProportion)
-	{
-		// Proportion of Y=success per X level, optionally split by Group.
-		// "Success" is the larger of the two unique numeric Y values (if
-		// the column has exactly two unique non-missing values). For Y that
-		// is already 0/1 this is just "% of 1s"; for arbitrary binary 2-
-		// level numeric coding (e.g. 1/2) the larger level is the success.
-		// Non-binary Y triggers the validation hint earlier — by the time
-		// we get here Y is guaranteed numeric, so we just gate on the
-		// two-unique-values check and surface a runtime hint if not.
-
-		// First pass: discover the two unique Y values across the whole
-		// column, ignoring missing and non-finite. If we find more than
-		// two, abort with a hint (the column isn't binary).
-		double v0 = std::nan(""), v1 = std::nan("");
-		int n_unique = 0;
-		for (intptr_t r = 0; r < nr; r++)
-		{
-			auto vy = yc(r);
-			if (vy.empty()) continue;
-			double d = yn(r); bool ok = !std::isnan(d);
-			if (!ok || !std::isfinite(d)) continue;
-			if (n_unique == 0) { v0 = d; n_unique = 1; }
-			else if (n_unique == 1 && d != v0) { v1 = d; n_unique = 2; }
-			else if (n_unique == 2 && d != v0 && d != v1) { n_unique = 3; break; }
-		}
-		if (n_unique != 2) {
-			setHint(tr("Proportion needs a binary Y (exactly two unique numeric values; "
-			              "found %1).").arg(n_unique));
-			m_plot->clear();
-			return;
-		}
-		double success = std::max(v0, v1);
-
-		// Discover X levels and (optional) Group levels in first-seen order
-		// so the on-screen ordering matches every other plot of the same
-		// columns. counts[g][x] = total n; succ[g][x] = successes.
-		std::vector<QString> x_levels, g_levels;
-		std::map<QString, int> x_idx, g_idx;
-		std::vector<std::vector<int>> n_cell, k_cell;
-
-		auto ensure_x = [&](const QString &lvl) -> int {
-			auto it = x_idx.find(lvl);
-			if (it != x_idx.end()) return it->second;
-			int i = (int)x_levels.size();
-			x_idx[lvl] = i;
-			x_levels.push_back(lvl);
-			for (auto &row : n_cell) row.push_back(0);
-			for (auto &row : k_cell) row.push_back(0);
-			return i;
-		};
-		auto ensure_g = [&](const QString &lvl) -> int {
-			auto it = g_idx.find(lvl);
-			if (it != g_idx.end()) return it->second;
-			int i = (int)g_levels.size();
-			g_idx[lvl] = i;
-			g_levels.push_back(lvl);
-			n_cell.emplace_back((int)x_levels.size(), 0);
-			k_cell.emplace_back((int)x_levels.size(), 0);
-			return i;
-		};
-		// Always have at least one group row, even when ungrouped.
-		if (g_col < 0) ensure_g(QString());
-
-		for (intptr_t r = 0; r < nr; r++)
-		{
-			auto vx = xc(r);
-			auto vy = yc(r);
-			if (vx.empty() || vy.empty()) continue;
-			double d = yn(r); bool ok = !std::isnan(d);
-			if (!ok || !std::isfinite(d)) continue;
-			if (g_col >= 0 && dt->get_cell(r, g_col).empty()) continue;
-			auto qx = QString::fromUtf8(vx.data(), (int)vx.size());
-			int ci = ensure_x(qx);
-			int gi = 0;
-			if (g_col >= 0) {
-				auto vg = dt->get_cell(r, g_col);
-				auto qg = QString::fromUtf8(vg.data(), (int)vg.size());
-				gi = ensure_g(qg);
-			}
-			n_cell[gi][ci]++;
-			if (d == success) k_cell[gi][ci]++;
-		}
-
-		if (x_levels.empty()) {
-			m_plot->clear();
-			return;
-		}
-		const auto x_order = levelPositions(m_spec.order.value(x_name_q), x_levels);
-		x_levels = permuted(x_levels, x_order);
-		if (g_col >= 0)
-		{
-			const auto g_order = levelPositions(m_spec.order.value(group_name_q), g_levels);
-			g_levels = permuted(g_levels, g_order);
-			n_cell = permuted(n_cell, g_order);
-			k_cell = permuted(k_cell, g_order);
-		}
-		for (auto &cells : n_cell) cells = permuted(cells, x_order);
-		for (auto &cells : k_cell) cells = permuted(cells, x_order);
-
-		// Wilson 95% interval (z = 1.96). Single-CI level is plenty for v1
-		// — a future enhancement can reuse m_eda_ellipse_spin as a generic
-		// confidence-level control across plot types.
-		constexpr double z = 1.95996398454005423;
-		auto wilson = [&](int k, int n) -> std::tuple<double, double, double> {
-			if (n <= 0) return {std::nan(""), std::nan(""), std::nan("")};
-			double phat  = (double)k / (double)n;
-			double denom = 1.0 + z*z / n;
-			double center = (phat + z*z / (2.0*n)) / denom;
-			double half   = z * std::sqrt(phat*(1-phat)/n + z*z/(4.0*(double)n*n)) / denom;
-			return {phat, center - half, center + half};
-		};
-
-		std::vector<PlotWidget::EffectsCurve> curves;
-		curves.reserve(g_levels.size());
-		// Per-curve x dodge so error bars don't overlap when Group is used.
-		// Spread over ±0.30 of a categorical-x unit, mirroring how the
-		// Effects tab dodges its by-curves.
-		int ng = (int)g_levels.size();
-		auto dodge = [&](int gi) -> double {
-			if (ng <= 1) return 0.0;
-			double span = 0.60;
-			return -span / 2.0 + span * (double)gi / (double)(ng - 1);
-		};
-
-		for (int gi = 0; gi < ng; gi++)
-		{
-			PlotWidget::EffectsCurve curve;
-			curve.label = (g_col >= 0) ? g_levels[gi] : QString();
-			for (int ci = 0; ci < (int)x_levels.size(); ci++) {
-				auto [p, lo, hi] = wilson(k_cell[gi][ci], n_cell[gi][ci]);
-				curve.x.push_back((double)ci + dodge(gi));
-				curve.fit.push_back(p);
-				curve.ci_lower.push_back(lo);
-				curve.ci_upper.push_back(hi);
-			}
-			curves.push_back(std::move(curve));
-		}
-
-		// Reasonable axis title for "what's being proportioned".
-		// Show as e.g. "% schwa = 1" when success is a numeric literal.
-		QString ylab = tr("Proportion (%1 = %2)")
-		    .arg(y_name_q)
-		    .arg(success);
-		QString title = ylab + QStringLiteral(" by ") + x_name_q;
-		if (g_col >= 0) title += QStringLiteral(" | ") + group_name_q;
-
-		std::vector<QString> level_labels = x_levels;
-		QString caption = tr("Error bars: 95% Wilson intervals of the proportions");
-		m_plot->setEffectsPlotData(std::move(curves),
-		                                x_name_q, ylab, title,
-		                                caption,
-		                                std::move(level_labels),
-		                                /*show_ci=*/true,
-		                                /*show_legend=*/g_col >= 0);
 	}
 	else if (kind == KScatter)
 	{
@@ -2824,7 +2726,11 @@ void ExplorePlotter::computeSummary(ExploreSummary &result) const
 	// without a Style (grouped scatter).
 	intptr_t f_col = combo_col(m_spec.facet);
 	intptr_t g_col = (mode == Mode::Contingency) ? -1 : combo_col(m_spec.group);
-	intptr_t l_col = -1, s_col = -1, p_col = -1;
+	const EdaColumns cols = edaColumns(mode == Mode::Trajectory ? ExplorePlotType::Trajectory
+	                                 : mode == Mode::Proportion ? ExplorePlotType::Proportion
+	                                 : mode == Mode::BoxPlot ? ExplorePlotType::BoxPlot
+	                                 : (mode == Mode::BarChart || mode == Mode::MeanBars) ? ptype : ExplorePlotType::Auto);
+	intptr_t l_col = -1, s_col = cols.style, p_col = cols.pool;
 	if (mode == Mode::Scatter)
 	{
 		l_col = combo_col(m_spec.label);
@@ -2898,6 +2804,8 @@ void ExplorePlotter::computeSummary(ExploreSummary &result) const
 		return row;
 	};
 	if (f_col >= 0) { headers << facet_name_q; n_keys++; }
+	// With Pool by, the number of its levels whose values are summarized, next to the number of rows: "N(Speaker)".
+	const QString units_header = QStringLiteral("N(%1)").arg(m_spec.pool);
 
 	struct Moments { size_t n = 0; double mean = std::nan(""), sd = std::nan(""); };
 	auto moments = [](const std::vector<double> &v) {
@@ -2940,12 +2848,14 @@ void ExplorePlotter::computeSummary(ExploreSummary &result) const
 		// ── The central track drawn in the plot: per panel, group and time point (or bin), the number of tracks
 		// with a value there, then their mean, SD and 95% confidence interval, or their median, quartiles and 95%
 		// confidence interval of the median ──
-		auto traj = computeEdaTrajectories(xn, yn, g_col, f_col);
+		auto traj = computeEdaTrajectories(xn, yn, cols);
 		const auto &res = traj.result;
 		bool median = m_spec.centre == QLatin1String("median");
 		if (g_col >= 0) { headers << group_name_q; n_keys++; }
+		if (cols.style >= 0) { headers << m_spec.style; n_keys++; }
 		headers << (res.binned ? tr("%1 (bin center)") : QStringLiteral("%1")).arg(edaTrajectoryTimeLabel(x_name_q))
 		        << (res.has_series ? tr("Tracks") : tr("N"));
+		if (cols.pool >= 0) headers << units_header;
 		if (median) headers << tr("Median") << tr("Q1") << tr("Q3");
 		else headers << tr("Mean") << tr("SD");
 		headers << tr("95% CI lower") << tr("95% CI upper");
@@ -2958,8 +2868,11 @@ void ExplorePlotter::computeSummary(ExploreSummary &result) const
 					if (m.n == 0) continue;
 					QStringList row;
 					if (f_col >= 0) row << traj.facet_levels[f];
-					if (g_col >= 0) row << traj.group_levels[g];
-					row << num(m.x) << QString::number(m.n) << num(m.centre);
+					if (g_col >= 0) row << traj.group_levels[size_t(traj.curves[g].group)];
+					if (cols.style >= 0) row << traj.style_levels[size_t(traj.curves[g].style)];
+					row << num(m.x) << QString::number(m.n);
+					if (cols.pool >= 0) row << QString::number(m.units);
+					row << num(m.centre);
 					if (median) row << num(m.q1) << num(m.q3);
 					else row << num(m.sd);
 					row << num(m.lower) << num(m.upper);
@@ -3013,11 +2926,13 @@ void ExplorePlotter::computeSummary(ExploreSummary &result) const
 		// without Group; of the level of X with Group, as in 100 % bars), or for bars of means the count, mean,
 		// SD, standard error and 95% confidence interval of the mean ──
 		std::function<double(intptr_t)> y_fn = yn;
-		auto bars = computeEdaBars(xc, mode == Mode::MeanBars ? &y_fn : nullptr, g_col, f_col);
+		auto bars = computeEdaBars(xc, mode == Mode::MeanBars ? &y_fn : nullptr, cols);
 		const auto &res = bars.result;
 		headers << x_name_q; n_keys++;
 		if (g_col >= 0) { headers << group_name_q; n_keys++; }
+		if (cols.style >= 0) { headers << m_spec.style; n_keys++; }
 		headers << tr("N");
+		if (cols.pool >= 0) headers << units_header;
 		if (res.means)
 			headers << tr("Mean") << tr("SD") << tr("SE") << tr("95% CI lower") << tr("95% CI upper");
 		else
@@ -3036,8 +2951,10 @@ void ExplorePlotter::computeSummary(ExploreSummary &result) const
 					QStringList row;
 					if (f_col >= 0) row << bars.facet_levels[f];
 					row << bars.categories[c];
-					if (g_col >= 0) row << bars.group_levels[g];
+					if (g_col >= 0) row << bars.group_levels[size_t(bars.curves[g].group)];
+					if (cols.style >= 0) row << bars.style_levels[size_t(bars.curves[g].style)];
 					row << QString::number(cell.n);
+					if (cols.pool >= 0) row << QString::number(cell.units);
 					if (res.means)
 						row << num(cell.mean) << num(cell.sd) << num(cell.se) << num(cell.lower) << num(cell.upper);
 					else
@@ -3186,65 +3103,37 @@ void ExplorePlotter::computeSummary(ExploreSummary &result) const
 	}
 	case Mode::Proportion:
 	{
-		// ── Proportion of the larger of the two Y values per X level, group and panel, with Wilson 95% CI ──
-		// The "success" value is determined over all rows, as in the plot.
-		double v0 = std::nan(""), v1 = std::nan("");
-		int n_unique = 0;
-		for (intptr_t r = 0; r < nr; r++)
-		{
-			double d;
-			if (!to_num(yn(r), d)) continue;
-			if (n_unique == 0) { v0 = d; n_unique = 1; }
-			else if (n_unique == 1 && d != v0) { v1 = d; n_unique = 2; }
-			else if (n_unique == 2 && d != v0 && d != v1) { n_unique = 3; break; }
-		}
-		if (n_unique != 2) return; // the plot already shows the hint
-		double success = std::max(v0, v1);
-
-		constexpr double z = 1.95996398454005423;
-		auto wilson = [&](int k, int n) -> std::tuple<double, double, double> {
-			if (n <= 0) return { std::nan(""), std::nan(""), std::nan("") };
-			double phat = (double) k / n;
-			double denom = 1.0 + z * z / n;
-			double center = (phat + z * z / (2.0 * n)) / denom;
-			double half = z * std::sqrt(phat * (1 - phat) / n + z * z / (4.0 * (double) n * n)) / denom;
-			return { phat, center - half, center + half };
-		};
+		// ── Proportion of the larger of the two Y values per X level, group and panel: the number of rows (n) and of
+		// successes (k), the proportion and its Wilson 95% CI, or with Pool by, the mean of the proportions of its
+		// levels and its 95% CI ──
+		const auto props = computeEdaProportions(xc, yn, cols);
+		if (!props.binary.valid()) return; // the plot already shows the hint
 
 		if (g_col >= 0) { headers << group_name_q; n_keys++; }
+		if (cols.style >= 0) { headers << m_spec.style; n_keys++; }
 		headers << x_name_q; n_keys++;
-		headers << tr("n") << tr("k")
-		        << QStringLiteral("p̂")                       // p-hat
+		headers << tr("n") << tr("k");
+		if (cols.pool >= 0) headers << units_header;
+		headers << QStringLiteral("p̂")                       // p-hat
 		        << QStringLiteral("CI₂․₅")          // CI 2.5%
 		        << QStringLiteral("CI₉₇․₅");   // CI 97.5%
-		const auto x_levels = all_x_levels();
-		for (auto &p : panels)
+		for (size_t f = 0; f < props.result.cells.size(); f++)
 		{
-			std::set<QString> present;   // levels of X in this panel
-			std::map<std::pair<QString, QString>, std::pair<int, int>> nk; // (group, x) -> (n, k)
-			for (intptr_t r : p.rows)
+			const auto &curves = props.result.cells[f];
+			for (size_t c = 0; c < curves.size(); c++)
 			{
-				auto vx = xc(r);
-				double d;
-				if (vx.empty() || !to_num(yn(r), d)) continue;
-				auto qx = qstr(vx);
-				present.insert(qx);
-				auto &cell = nk[{ group_of(r), qx }];
-				cell.first++;
-				if (d == success) cell.second++;
-			}
-			for (auto &g : group_levels)
-			{
-				for (auto &lvl : x_levels)
+				for (size_t k = 0; k < props.categories.size(); k++)
 				{
-					if (!present.count(lvl)) continue;
-					auto it = nk.find({ g, lvl });
-					int n = (it != nk.end()) ? it->second.first : 0;
-					int k = (it != nk.end()) ? it->second.second : 0;
-					auto [ph, lo, hi] = wilson(k, n);
-					auto row = start_row(p);
-					if (g_col >= 0) row << g;
-					row << lvl << QString::number(n) << QString::number(k) << num(ph) << num(lo) << num(hi);
+					// A level of X that this panel does not have.
+					if (std::none_of(curves.begin(), curves.end(), [k](auto &cells) { return cells[k].n > 0; })) continue;
+					const auto &cell = curves[c][k];
+					QStringList row;
+					if (f_col >= 0) row << props.facet_levels[f];
+					if (g_col >= 0) row << props.group_levels[size_t(props.curves[c].group)];
+					if (cols.style >= 0) row << props.style_levels[size_t(props.curves[c].style)];
+					row << props.categories[k] << QString::number(cell.n) << QString::number(cell.k);
+					if (cols.pool >= 0) row << QString::number(cell.units);
+					row << num(cell.p) << num(cell.lower) << num(cell.upper);
 					out.push_back(row);
 				}
 			}
@@ -3256,12 +3145,16 @@ void ExplorePlotter::computeSummary(ExploreSummary &result) const
 		// ── Box plot: one row per box (X level, then Group level) in each panel ──
 		headers << x_name_q; n_keys++;
 		if (g_col >= 0) { headers << group_name_q; n_keys++; }
-		headers << tr("N") << tr("Mean") << tr("SD") << tr("Min") << tr("Q1") << tr("Median") << tr("Q3") << tr("Max");
+		// With Pool by, the statistics are those of the means of its levels, like the boxes.
+		headers << tr("N");
+		if (cols.pool >= 0) headers << units_header;
+		headers << tr("Mean") << tr("SD") << tr("Min") << tr("Q1") << tr("Median") << tr("Q3") << tr("Max");
 		intptr_t plotted = 0;
 		const auto x_levels = all_x_levels();
 		for (auto &p : panels)
 		{
 			std::map<std::pair<QString, QString>, std::vector<double>> boxes;
+			std::map<std::pair<QString, QString>, std::map<QString, std::pair<double, int>>> units;
 			for (intptr_t r : p.rows)
 			{
 				auto vx = xc(r);
@@ -3269,6 +3162,12 @@ void ExplorePlotter::computeSummary(ExploreSummary &result) const
 				if (vx.empty() || !to_num(yn(r), d)) continue;
 				plotted++;
 				boxes[{ qstr(vx), group_of(r) }].push_back(d);
+				if (cols.pool >= 0)
+				{
+					auto &unit = units[{ qstr(vx), group_of(r) }][qstr(dt->get_cell(r, cols.pool))];
+					unit.first += d;
+					unit.second++;
+				}
 			}
 			for (auto &lvl : x_levels)
 			{
@@ -3277,12 +3176,20 @@ void ExplorePlotter::computeSummary(ExploreSummary &result) const
 					auto it = boxes.find({ lvl, g });
 					if (it == boxes.end()) continue;
 					auto &vals = it->second;
+					const size_t n = vals.size();
+					if (cols.pool >= 0)
+					{
+						vals.clear();
+						for (auto &[name, unit] : units[{ lvl, g }]) vals.push_back(unit.first / unit.second);
+					}
 					std::sort(vals.begin(), vals.end());
 					auto m = moments(vals);
 					auto row = start_row(p);
 					row << lvl;
 					if (g_col >= 0) row << g;
-					row << QString::number(m.n) << num(m.mean) << num(m.sd)
+					row << QString::number(n);
+					if (cols.pool >= 0) row << QString::number(m.n);
+					row << num(m.mean) << num(m.sd)
 					    << num(vals.front()) << num(sorted_q1(vals)) << num(sorted_median(vals))
 					    << num(sorted_q3(vals)) << num(vals.back());
 					out.push_back(row);

@@ -21,7 +21,8 @@
  * A plot set in the Explore, Effects or Diagnostics tab is copied as a script (Copy as script), and the script is     *
  * run: the plot it draws must be the tab's, i.e. have the same summary table, and copy as the same script. Each       *
  * plot is also set in a tab from a spec (what view() does in scripts), and read back from the tab unchanged.          *
- * The charts pooled with Pool by, in one panel or faceted, are compared with those of a table of the means.           *
+ * The charts pooled with Pool by, in one panel or faceted, are compared with those of a table of the means, and so    *
+ * are the boxplots, means and trajectories.                                                                           *
  * In a faceted plot, a group has the colour of the legend, and a style its shape, in every panel.                     *
  *                                                                                                                     *
  ***********************************************************************************************************************/
@@ -46,6 +47,7 @@
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QToolButton>
+#include <QToolTip>
 #include <QTransform>
 #include <QXmlStreamReader>
 #include <phon/runtime.hpp>
@@ -248,6 +250,44 @@ static void checkPooled(ExploreSpec spec, const DataTable *tokens, const DataTab
 	check(same(summary, expected.summary) && !summary.isEmpty(), what + ": the summary of the means");
 }
 
+// The summary of a plot pooled by speaker without its number of tokens: the number of speakers takes its place, as in
+// the summary of a table of the speakers' means. Without the rows left out either.
+static ExploreSummary unitSummary(ExploreSummary summary)
+{
+	const auto units = summary.headers.indexOf("N(speaker)");
+	if (units < 1) return {};
+	summary.headers.removeAt(units);
+	for (auto &row : summary.rows) row.removeAt(units - 1);
+	if (summary.headers.last() == "Missing")
+	{
+		summary.headers.removeLast();
+		if (!summary.rows.empty()) summary.rows[0].removeLast();
+	}
+	return summary;
+}
+
+// The text shown when the mouse is over a plot, at each position of a grid.
+static std::set<std::string> hoverTexts(const ExploreSpec &spec, const DataTable *data, bool &clickable)
+{
+	PlotWidget plot;
+	plot.resize(900, 500);
+	ExplorePlotter(spec, data).render(&plot);
+	plot.show();
+	plot.grab();
+	std::set<std::string> texts;
+	clickable = false;
+	for (int x = 0; x < plot.width(); x += 5)
+		for (int y = 0; y < plot.height(); y += 5)
+		{
+			QMouseEvent e(QEvent::MouseMove, QPointF(x, y), plot.mapToGlobal(QPointF(x, y)), Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+			QApplication::sendEvent(&plot, &e);
+			if (plot.cursor().shape() == Qt::PointingHandCursor) clickable = true;
+			if (QToolTip::isVisible()) texts.insert(str(QToolTip::text()));
+		}
+	QToolTip::hideText();
+	return texts;
+}
+
 // ── Facets ───────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 struct Row { std::string panel, vowel, gender, word; double x = 0, y = 0; int binary = 0, time = 0; };
@@ -282,7 +322,7 @@ static std::vector<Row> panelRows(const std::string &panel, const std::vector<st
 				r.word = k % 2 ? "w2" : "w1";
 				r.x = centre.at(v).first + 90 * std::cos(k * M_PI / 3);
 				r.y = centre.at(v).second + (g == "m" ? 150 : 0) + 35 * std::sin(k * M_PI / 3 + 0.3);
-				r.binary = k < 3;
+				r.binary = k < (g == "m" ? 4 : 3);
 				r.time = k;
 				rows.push_back(r);
 			}
@@ -710,6 +750,37 @@ int main(int argc, char **argv)
 				f.label = "word";
 				checkPooled(f, tokens.get(), by_vowel.get(), "3D formant chart with labels that vary");
 			}
+
+			// The boxes, means and mean bars of the speakers' means.
+			ExploreSpec box;
+			box.type = ExplorePlotType::BoxPlot;
+			box.x = "vowel";
+			box.y = "F1";
+			box.points = true;
+			if (faceted) box.facet = "task";
+			ExploreSpec m = box;
+			m.type = ExplorePlotType::Means;
+			ExploreSpec bars = box;
+			bars.type = ExplorePlotType::BarChart;
+			for (auto [spec, what] : { std::make_pair(box, "boxplot"), std::make_pair(m, "means"), std::make_pair(bars, "bars of means") })
+			{
+				const std::string name = panels + what;
+				spec.custom.title = "Means";
+				auto expected = draw(spec, by_vowel.get());
+				auto raw = draw(spec, tokens.get());
+				spec.pool = "speaker";
+				auto pooled = draw(spec, tokens.get());
+				check(same(unitSummary(pooled.summary), expected.summary) && !expected.summary.isEmpty(), name + ": the summary of the means");
+				check(pooled.image != raw.image, name + ": not the plot of the tokens");
+				check(pooled.clicks == 0, name + ": the means are not clickable");
+				if (spec.type == ExplorePlotType::BoxPlot) check(pooled.image == expected.image, name + ": the plot of the means");
+			}
+			box.x.clear();   // a single variable
+			box.custom.title = "Means";
+			auto expected = draw(box, by_speaker.get());
+			box.pool = "speaker";
+			auto pooled = draw(box, tokens.get());
+			check(pooled.image == expected.image, panels + "boxplot of a single variable: the plot of the means");
 		}
 
 		AnalysisView view(Handle<Analysis>::make(nullptr, tokens));
@@ -721,6 +792,98 @@ int main(int argc, char **argv)
 		f.facet = "task";
 		f.pool = "speaker";
 		roundTrip(rt, view, f, "faceted formant chart pooled by speaker");
+
+		// The lines of the speakers: hovering one shows its name, which is not a link to the data.
+		ExploreSpec m;
+		m.type = ExplorePlotType::Means;
+		m.x = "vowel";
+		m.y = "F1";
+		m.group = "task";
+		m.pool = "speaker";
+		bool clickable = false;
+		auto texts = hoverTexts(m, tokens.get(), clickable);
+		check(texts.count("speaker: s1\ntask: read") && texts.count("speaker: s9\ntask: talk"), "means: the names of the speakers");
+		check(!clickable, "means: the lines of the speakers are not links");
+		auto with_lines = draw(m, tokens.get());
+		m.tracks = false;
+		check(with_lines.image != draw(m, tokens.get()).image && hoverTexts(m, tokens.get(), clickable).empty(), "means: Tracks hides the lines");
+		m.tracks = true;
+		roundTrip(rt, view, m, "means pooled by speaker");
+		m.tracks = false;
+		roundTrip(rt, view, m, "means pooled by speaker, without lines");
+		ExploreSpec b = m;
+		b.type = ExplorePlotType::BoxPlot;
+		roundTrip(rt, view, b, "boxplot pooled by speaker");
+		b.type = ExplorePlotType::BarChart;
+		roundTrip(rt, view, b, "bars of means pooled by speaker");
+		b.y.clear();   // counts: Pool by, hidden, does not apply
+		view.setExploreSpec(b);
+		check(!view.plotScript(AnalysisView::Page::Exploration).contains("pool"), "bars of counts: no pool in the script");
+	}
+	{
+		auto schwa = open("binomial_schwa.csv");
+		AnalysisView view(Handle<Analysis>::make(nullptr, schwa));
+		ExploreSpec p;
+		p.type = ExplorePlotType::Proportion;
+		p.x = "position";
+		p.y = "realized";
+		p.group = "style";
+		p.pool = "speaker";
+		roundTrip(rt, view, p, "proportions pooled by speaker");
+		auto headers = draw(p, schwa.get()).summary.headers;
+		check(headers.contains("n") && headers.contains("N(speaker)"), "proportions pooled by speaker: tokens and speakers in the summary");
+		p.pool.clear();
+		p.group = "position";
+		p.style = "style";
+		roundTrip(rt, view, p, "proportions with Style");
+
+		// More styles than line types: the plot is drawn, with a remark.
+		p.style = "word";
+		PlotWidget plot;
+		ExplorePlotter plotter(p, schwa.get());
+		plotter.render(&plot);
+		check(plot.hasData() && plotter.hint().isEmpty() && plotter.note().contains("Facet"), "more styles than line types: a remark");
+	}
+	{
+		// Trajectories: 95 % intervals over the speakers' mean tracks.
+		AnalysisView view(Handle<Analysis>::make(nullptr, tracks));
+		ExploreSpec t;
+		t.type = ExplorePlotType::Trajectory;
+		t.x = "time";
+		t.y = "y";
+		t.series = "series";
+		t.group = "vowel";
+		t.pool = "speaker";
+		roundTrip(rt, view, t, "trajectories pooled by speaker");
+		std::set<QString> speakers;
+		for (intptr_t r = 0; r < tracks->row_count(); r++)
+			speakers.insert(QString::fromUtf8(tracks->get_cell(r, tracks->find_column("speaker")).data()));
+		auto summary = draw(t, tracks.get()).summary;
+		const auto units = summary.headers.indexOf("N(speaker)");
+		check(units > 0 && summary.rows[0][units].toInt() == int(speakers.size()) && summary.rows[0][units - 1].toInt() > int(speakers.size()),
+		      "trajectories pooled by speaker: tracks and speakers in the summary");
+		bool clickable = false;
+		auto texts = hoverTexts(t, tracks.get(), clickable);
+		check(!texts.empty() && !clickable && texts.begin()->starts_with("speaker: "), "trajectories pooled by speaker: a line per speaker");
+		t.pool.clear();
+		hoverTexts(t, tracks.get(), clickable);
+		check(clickable, "trajectories: the tracks are links to the data");
+		t.style = "start";
+		roundTrip(rt, view, t, "trajectories with Style");
+	}
+	{
+		// Options that need another one.
+		auto error = [&](const char *script) {
+			try { rt.do_string(String((std::string("var data = create_dataset([\"y\", \"x\", \"s\"], [[1, 2, 3, 4], [\"a\", \"b\", \"a\", \"b\"], "
+			                           "[\"k\", \"k\", \"l\", \"l\"]])\n") + script).c_str())); }
+			catch (std::exception &e) { return std::string(e.what()); }
+			return std::string();
+		};
+		check(error("plot(\"y ~ x\", data, \"means\", tracks = true)").find("needs \"pool\"") != std::string::npos, "tracks needs pool in a plot of means");
+		check(error("plot(\"~ x\", data, \"bar\", pool = \"s\")").find("bars of means") != std::string::npos, "no pool in bars of counts");
+		check(error("plot(\"~ y\", data, \"histogram\", pool = \"s\")").find("does not apply") != std::string::npos, "no pool in a histogram");
+		check(error("plot(\"y ~ x\", data, \"means\", style = \"s\")").find("needs \"group\"") != std::string::npos, "style needs group");
+		check(error("plot(\"y ~ x\", data, \"means\", pool = \"s\", tracks = false)").empty(), "means pooled in a script");
 	}
 
 	// ── Colours and shapes of the groups in the panels of a faceted plot ─────────────────────────────────────────────
@@ -835,6 +998,10 @@ int main(int argc, char **argv)
 		heat.y = "vowel";
 		auto with_labels = kinds;
 		with_labels.push_back({ heat, "heatmap" });
+		ExploreSpec pooled_means = means;
+		pooled_means.style = "gender";
+		pooled_means.pool = "time";
+		with_labels.push_back({ pooled_means, "pooled_means" });
 		std::vector<Row> many_rows;
 		for (auto panel : { "p1", "p2", "p3", "p4", "a panel with a very long name indeed", "p6" })
 			for (auto r : panelRows(panel, { "i", "a", "u" }, { "f", "m" }))
@@ -903,7 +1070,8 @@ int main(int argc, char **argv)
 			if (r.panel == "p2") r.gender = (r.gender == "f") ? "m" : "f";
 		auto swapped = table("swapped.csv", same_rows);
 
-		for (auto [spec, what] : { std::make_pair(s, "scatter"), std::make_pair(f, "formant") })
+		for (auto [spec, what] : { std::make_pair(s, "scatter"), std::make_pair(f, "formant"), std::make_pair(means, "means"),
+		                           std::make_pair(prop, "proportion"), std::make_pair(tracks_spec, "trajectory") })
 		{
 			spec.facet = "panel";
 			const std::string name = std::string("faceted ") + what;

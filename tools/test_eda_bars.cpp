@@ -109,6 +109,64 @@ int main()
 		check(close(res.cells[0][0][0].mean, -2), "negative mean");
 	}
 
+	// Units: the means of the units' means.
+	// (R: aggregate(y ~ unit + category + group, d, mean), then t.test() on the values of each cell.) Six units with 2 to
+	// 14 rows; unit 1 has no row in category 2, where group 1 has a single unit.
+	{
+		BarInput in;
+		in.unit = {2, 4, 0, 3, 5, 3, 2, 2, 2, 0, 0, 1, 4, 2, 5, 0, 3, 2, 4, 1, 2, 4, 0, 1, 2, 2, 2, 3, 2, 4, 4, 4, 4, 2, 2,
+		        2, 4, 0, 3, 4, 0};
+		in.category = {0, 1, 1, 1, 0, 2, 2, 1, 1, 1, 2, 1, 0, 0, 1, 2, 2, 0, 1, 0, 1, 1, 0, 0, 2, 1, 2, 0, 2, 0, 0, 0, 2, 0, 0,
+		        1, 1, 1, 1, 0, 1};
+		in.group = {1, 1, 1, 0, 0, 0, 1, 1, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1, 0, 0, 0, 0, 1,
+		        0, 1, 1, 1, 1, 0};
+		in.y = {110.2, 129.6, 80.7, 109, 97.9, 109.5, 127, 114.9, 111.1, 87.6, 96, 116.1, 127.6, 90.1, 112.3, 110.5,
+		        121.3, 79.9, 133.8, 97.3, 108.2, 142.9, 85.7, 118.2, 128.7, 110.6, 119.5, 71.7, 120.6, 117.2, 140.8,
+		        126.7, 150, 112.8, 90.5, 126.9, 135.8, 88, 98.5, 112.9, 89.3};
+		in.category_count = 3;
+		in.group_count = 2;
+		struct Expected { int g, c, n, units; double mean, sd, lower, upper; };
+		const Expected expected[] = {
+			{ 0, 0, 5, 3, 114.133333333333, 16.9394017997488, 72.0535265080859, 156.213140158581 },
+			{ 0, 1, 9, 6, 113.541666666667, 15.7409788979805, 97.0225224042753, 130.060810929058 },
+			{ 0, 2, 7, 4, 123.325, 19.8252574594464, 91.7785913234433, 154.871408676557 },
+			{ 1, 0, 10, 5, 94.575, 17.3093002458216, 73.0826650506637, 116.067334949336 },
+			{ 1, 1, 8, 4, 107.045833333333, 20.1540335775359, 74.9762684856369, 139.11539818103 },
+			{ 1, 2, 2, 1, 123.25, NaN, NaN, NaN },
+		};
+		auto same = [](double a, double b) { return (std::isnan(a) && std::isnan(b)) || close(a, b, 1e-12); };
+		auto res = compute_bars(in);
+		bool counts = true, values = true;
+		for (auto &e : expected)
+		{
+			auto &cell = res.cells[0][size_t(e.g)][size_t(e.c)];
+			counts = counts && cell.n == e.n && cell.units == e.units;
+			values = values && same(cell.mean, e.mean) && same(cell.sd, e.sd) && same(cell.lower, e.lower) && same(cell.upper, e.upper);
+			values = values && same(cell.se, e.sd / std::sqrt(double(e.units)));
+		}
+		check(counts, "units: number of rows and of units per cell");
+		check(values, "units: mean, SD, SE and interval, as in R");
+		bool gap = false;
+		for (auto &track : res.tracks[0][0])
+			if (track.unit == 1) gap = std::isnan(track.y[2]) && !std::isnan(track.y[1]);
+		check(gap && res.tracks[0][0].size() == 6, "units: a line per unit, with a gap for a missing category");
+
+		// One row per unit and cell: the same as without units.
+		BarInput one;
+		one.category = {0, 0, 0};
+		one.category_count = 1;
+		one.y = {1, 2, 4};
+		auto plain = compute_bars(one).cells[0][0][0];
+		one.unit = {2, 0, 1};
+		auto units = compute_bars(one).cells[0][0][0];
+		check(close(plain.mean, units.mean, 1e-15) && close(plain.lower, units.lower, 1e-14) && plain.units == 0 && units.units == 3,
+		      "units: with a row each, the statistics of the rows");
+
+		one.unit = {0, 0, -1};
+		auto left_out = compute_bars(one).cells[0][0][0];
+		check(left_out.n == 2 && left_out.units == 1 && close(left_out.mean, 1.5), "units: a row without a unit is left out");
+	}
+
 	if (g_failures)
 		std::printf("\n%d check(s) FAILED\n", g_failures);
 	else

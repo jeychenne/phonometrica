@@ -60,6 +60,11 @@ struct TrajectoryInput
 	std::vector<int> facet;
 	int group_count = 1;
 	int facet_count = 1;
+
+	// Unit of each row (e.g. the speaker). At each time point, the values of the series of a unit are averaged, then
+	// the central value is taken over the units, so that every unit has the same weight; the traces are the mean tracks
+	// of the units. Empty: no units. A negative index leaves the row out.
+	std::vector<int> unit;
 };
 
 // The central value drawn at each time point.
@@ -81,22 +86,24 @@ struct TrajectoryOptions
 
 struct TrajectoryTrace
 {
-	// Points sorted by time, with the source row of each.
+	// Points sorted by time, with the source row of each. The mean track of a unit has no source rows.
 	std::vector<double> x;
 	std::vector<double> y;
 	std::vector<intptr_t> rows;
+	int unit = -1;
 };
 
 struct TrajectoryMeanPoint
 {
 	double x = 0;       // time point, or centre of the time bin
 	int n = 0;          // number of series (or rows, without series) with a value here
+	int units = 0;      // number of units with a value here (0 without units); the statistics are those of the units
 	double centre = 0;  // mean or median (see TrajectoryOptions::statistic); NaN when n == 0
-	double sd = 0;      // standard deviation, NaN when n < 2
+	double sd = 0;      // standard deviation, NaN with fewer than 2 values
 	double q1 = 0;      // quartiles (as R's quantile type 7), NaN when n == 0
 	double q3 = 0;
-	// Interval of the centre, NaN when it cannot be computed: n < 2 for the mean, too few values for an interval
-	// at the requested level for the median (6 for 95%).
+	// Interval of the centre, NaN when it cannot be computed: fewer than 2 values for the mean, too few for an
+	// interval at the requested level for the median (6 for 95%).
 	double lower = 0;
 	double upper = 0;
 };

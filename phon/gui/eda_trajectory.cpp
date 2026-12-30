@@ -24,6 +24,7 @@
 #include <limits>
 #include <map>
 #include <tuple>
+#include <utility>
 
 #include <boost/math/distributions/binomial.hpp>
 #include <boost/math/distributions/students_t.hpp>
@@ -98,7 +99,11 @@ TrajectoryResult compute_trajectories(const TrajectoryInput &input, const Trajec
 	// points[f][g] holds one vector per series (a single one without series).
 	std::vector<std::vector<std::vector<std::vector<Point>>>> points(
 	    static_cast<size_t>(nfacet), std::vector<std::vector<std::vector<Point>>>(static_cast<size_t>(ngroup)));
-	std::map<std::tuple<int, int, intptr_t>, size_t> series_index;
+	std::map<std::tuple<int, int, int, intptr_t>, size_t> series_index;
+	// The unit of each vector of points[f][g]. Without series, the loose points of each unit are in a vector of their own.
+	const bool pooled = !input.unit.empty();
+	std::vector<std::vector<std::vector<int>>> units(
+	    static_cast<size_t>(nfacet), std::vector<std::vector<int>>(static_cast<size_t>(ngroup)));
 
 	for (size_t r = 0; r < nrow; r++)
 	{
@@ -106,30 +111,19 @@ TrajectoryResult compute_trajectories(const TrajectoryInput &input, const Trajec
 		if (!std::isfinite(x) || !std::isfinite(y)) continue;
 		int f = input.facet.empty() ? 0 : (r < input.facet.size() ? input.facet[r] : -1);
 		int g = input.group.empty() ? 0 : (r < input.group.size() ? input.group[r] : -1);
-		if (f < 0 || f >= nfacet || g < 0 || g >= ngroup) continue;
+		int u = !pooled ? 0 : (r < input.unit.size() ? input.unit[r] : -1);
+		if (f < 0 || f >= nfacet || g < 0 || g >= ngroup || u < 0) continue;
 
 		auto &cell_points = points[size_t(f)][size_t(g)];
-		size_t k = 0;
-		if (result.has_series)
-		{
-			intptr_t s = (r < input.series.size()) ? input.series[r] : -1;
-			auto key = std::make_tuple(f, g, s);
-			auto it = series_index.find(key);
-			if (it == series_index.end())
-			{
-				k = cell_points.size();
-				series_index.emplace(key, k);
-				cell_points.emplace_back();
-			}
-			else
-			{
-				k = it->second;
-			}
-		}
-		else if (cell_points.empty())
+		intptr_t id = 0;
+		if (result.has_series) id = (r < input.series.size()) ? input.series[r] : -1;
+		auto [it, added] = series_index.emplace(std::make_tuple(f, g, u, id), cell_points.size());
+		if (added)
 		{
 			cell_points.emplace_back();
+			units[size_t(f)][size_t(g)].push_back(u);
 		}
+		const size_t k = it->second;
 		cell_points[k].push_back({x, y, intptr_t(r)});
 		result.point_count++;
 	}
@@ -160,7 +154,8 @@ TrajectoryResult compute_trajectories(const TrajectoryInput &input, const Trajec
 				{
 					all_x.push_back(pt.x);
 					extend(pt.x, result.x_min, result.x_max);
-					extend(pt.y, result.trace_y_min, result.trace_y_max);
+					// With units, the traces are their mean tracks, computed below.
+					if (!pooled) extend(pt.y, result.trace_y_min, result.trace_y_max);
 				}
 			}
 		}
@@ -218,9 +213,25 @@ TrajectoryResult compute_trajectories(const TrajectoryInput &input, const Trajec
 			auto &cell = result.cells[f][g];
 			// The values at each grid point: one per series (its average there), or one per row without series.
 			std::vector<std::vector<double>> values(ng);
+			// With units, the sum and the number of those values, for each unit at each grid point.
+			std::map<int, std::vector<std::pair<double, int>>> unit_sums;
+			std::vector<int> n_values(ng, 0);
 
-			for (auto &pts : points[f][g])
+			for (size_t i = 0; i < points[f][g].size(); i++)
 			{
+				auto &pts = points[f][g][i];
+				std::vector<std::pair<double, int>> *sums = nullptr;
+				if (pooled)
+				{
+					sums = &unit_sums[units[f][g][i]];
+					sums->resize(ng);
+				}
+				auto add_value = [&](size_t k, double y) {
+					n_values[k]++;
+					if (!sums) { values[k].push_back(y); return; }
+					(*sums)[k].first += y;
+					(*sums)[k].second++;
+				};
 				if (result.has_series)
 				{
 					// Average the series within each grid point first: one value per series and time point.
@@ -233,7 +244,8 @@ TrajectoryResult compute_trajectories(const TrajectoryInput &input, const Trajec
 						s_n[k]++;
 					}
 					for (size_t k = 0; k < ng; k++)
-						if (s_n[k] > 0) values[k].push_back(s_sum[k] / s_n[k]);
+						if (s_n[k] > 0) add_value(k, s_sum[k] / s_n[k]);
+					if (pooled) continue;
 
 					TrajectoryTrace trace;
 					trace.x.reserve(pts.size());
@@ -250,8 +262,25 @@ TrajectoryResult compute_trajectories(const TrajectoryInput &input, const Trajec
 				else
 				{
 					for (auto &pt : pts)
-						values[grid_index(pt.x)].push_back(pt.y);
+						add_value(grid_index(pt.x), pt.y);
 				}
+			}
+
+			// The mean track of each unit, at the time points where it has a value.
+			for (auto &[unit, sums] : unit_sums)
+			{
+				TrajectoryTrace trace;
+				trace.unit = unit;
+				for (size_t k = 0; k < ng; k++)
+				{
+					if (sums[k].second == 0) continue;
+					double y = sums[k].first / sums[k].second;
+					trace.x.push_back(grid[k]);
+					trace.y.push_back(y);
+					values[k].push_back(y);
+					extend(y, result.trace_y_min, result.trace_y_max);
+				}
+				cell.traces.push_back(std::move(trace));
 			}
 
 			cell.mean.resize(ng);
@@ -260,7 +289,8 @@ TrajectoryResult compute_trajectories(const TrajectoryInput &input, const Trajec
 				auto &m = cell.mean[k];
 				auto &v = values[k];
 				m.x = grid[k];
-				m.n = int(v.size());
+				m.n = n_values[k];
+				m.units = pooled ? int(v.size()) : 0;
 				m.centre = m.sd = m.q1 = m.q3 = m.lower = m.upper = NaN;
 				if (v.empty()) continue;
 

@@ -78,11 +78,14 @@ certain types of plots.
 - **Facet** draws a separate panel for each level of a variable (e.g. one panel per speaker). A group has the same color in all
   the panels, and the categories of the X axis are in the same order. A category that has no data in a panel leaves an empty space
   there.
-- **Style** assigns a different marker to each level of a second categorical variable (scatter plots and formant charts). It is only
-  available if you have chosen a **Group**.
+- **Style** represents the levels of a second categorical variable with different markers (scatter plots and formant charts) or
+  different types of lines (means, proportions and trajectories). It is only available if you have chosen a **Group**: you can
+  thus display vowels in different colors, and stressed and unstressed syllables with solid and dashed lines. Since there are only
+  four markers and types of lines, use **Facet** instead if the variable has more levels.
 - **Label** displays the value of a variable next to each point (scatter plots and formant charts).
-- **Pool by** replaces the observations with their mean for each level of a variable (scatter plots and formant charts). If you
-  group a formant chart by vowel and pool it by speaker, for instance, each point represents the mean of a speaker for a vowel.
+- **Pool by** replaces the observations with their mean for each level of a variable, usually the speaker. If you group a formant
+  chart by vowel and pool it by speaker, for instance, each point represents the mean of a speaker for a vowel. This variable is
+  also available for :ref:`means, proportions <stat-pooled-means>`, boxplots and trajectories.
 
 .. _stat-overlay-options:
 
@@ -98,7 +101,8 @@ very different sizes, since each curve has an area of 1. If they are drawn
 on top of the bars, however, they are scaled to the counts.
 
 In a **boxplot**, **Means** adds the mean of each box, **Points** displays the individual observations, and **Violins** represents
-the shape of each distribution. The latter is useful to detect distributions with two peaks, which a box cannot show.
+the shape of each distribution. The latter is useful to detect distributions with two peaks, which a box cannot show. With **Pool
+by**, the boxes, the points and the violins represent the means of the speakers instead of the observations.
 
 Counts, means and proportions
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -110,9 +114,27 @@ If the plot displays means, **Error bars** offers a choice between the 95% confi
 and the standard deviation (SD), or *None*. The first two represent the uncertainty of the mean, whereas the third represents the
 variation between observations. In a **proportion** plot, the error bars are 95% confidence intervals.
 
-Recall that these intervals treat all the observations as independent. If there are several observations per speaker, they are
-usually too narrow, since the observations of a speaker tend to resemble each other, and a :ref:`mixed model <stat-random-effects>`
-should be used to draw conclusions.
+.. _stat-pooled-means:
+
+Means and proportions by speaker
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+By default, the intervals treat all the observations as independent. If there are several observations per speaker, they are
+usually too narrow, since the observations of a speaker tend to resemble each other. In addition, the speakers who produced more
+tokens have more weight in the means.
+
+To avoid both problems, choose the speaker in **Pool by**. The mean (or the proportion) of each speaker is calculated first, for each
+combination of category, group and panel. The plot then displays the mean of these values, in which every speaker has the same
+weight, and the error bars are based on the number of speakers rather than on the number of tokens. A mean that is based on a
+single speaker has no error bar.
+
+In **means** and **proportion** plots, **Tracks** draws a thin line for each speaker behind the means. The line is interrupted if the
+speaker has no data for a category. Hover the mouse over a line to display the name of the speaker.
+
+It must be noted that each interval describes one mean, and not the difference between two means. If the same speakers produced both
+categories, the intervals may overlap even though the difference is consistent. The lines of the speakers are more informative in
+this case: if most of them go in the same direction, the difference does not depend on a few speakers. In order to test it, use a
+:ref:`mixed model <stat-random-effects>`.
 
 Scatter plots
 ~~~~~~~~~~~~~
@@ -154,6 +176,9 @@ column that identifies each token in **Series**.
 - **Tracks** displays the individual tokens, and **Smooth** draws curves instead of straight segments between the measured
   points.
 
+If you choose the speaker in **Pool by**, the thin lines represent the mean track of each speaker, and the central line and its
+band are calculated from these tracks, so that every speaker has the same weight.
+
 Since the axes include all the values, a few tracking errors may compress the rest of the plot. In this case, set the range of the
 Y axis in the **Customize…** dialog, or uncheck **Tracks**.
 
@@ -175,7 +200,8 @@ Summary table
 -------------
 
 The table below the plot contains descriptive statistics for the variables that are displayed. They depend on the type of plot: the count, the
-mean, the standard deviation and the quartiles for a histogram or a boxplot, for example, and proportions with their intervals for a **Proportion** plot. If there are groups or panels, the statistics are given separately for each of them. In some types of plots, a
+mean, the standard deviation and the quartiles for a histogram or a boxplot, for example, and proportions with their intervals for a **Proportion** plot. With **Pool by**, a column such as *N(Speaker)* indicates the number of
+speakers next to the number of observations, and the other statistics are those of the speakers' means. If there are groups or panels, the statistics are given separately for each of them. In some types of plots, a
 **Missing** column indicates the number of rows that were left out because a value is missing.
 
 Use **Copy** to paste the table into a spreadsheet, or **Save as…** to save it as an Excel workbook or as a CSV file. A click

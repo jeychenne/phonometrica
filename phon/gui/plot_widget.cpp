@@ -79,7 +79,45 @@ static const Qt::PenStyle STYLE_PENS[] = {
 };
 static constexpr int NUM_STYLE_PENS = 4;
 
+int PlotWidget::styleCount()
+{
+	return NUM_STYLE_PENS;
+}
+
+// The pen of a curve with a style (-1: none, a solid line). The dashes have flat ends, or they would run into each other.
+static QPen style_pen(const QColor &color, double width, int style_index)
+{
+	QPen pen(color, width, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+	if (style_index > 0 && style_index % NUM_STYLE_PENS != 0)
+	{
+		pen.setStyle(STYLE_PENS[style_index % NUM_STYLE_PENS]);
+		pen.setCapStyle(Qt::FlatCap);
+	}
+	return pen;
+}
+
 // Fill alpha values per style index (decreasing so overlapping ellipses remain readable).
+// Draw a caption at the top of a plot, centered. If it is wider than the plot, it is written in smaller letters, and cut
+// if these are still too large.
+static void draw_caption(QPainter &p, const QString &caption, int left, int top, int width)
+{
+	QFont font;
+	font.setItalic(true);
+	const int room = width - 8;
+	QString text = caption;
+	for (int size = 10; ; size--)
+	{
+		font.setPixelSize(size);
+		QFontMetrics fm(font);
+		if (size == 8) text = fm.elidedText(caption, Qt::ElideRight, room);
+		if (size > 8 && fm.horizontalAdvance(text) > room) continue;
+		p.setFont(font);
+		p.setPen(pal().muted);
+		p.drawText(left + (width - fm.horizontalAdvance(text)) / 2, top + fm.ascent() + 2, text);
+		return;
+	}
+}
+
 static const int FILL_ALPHAS[] = { 30, 18, 12, 8 };
 
 static constexpr int MARGIN_LEFT   = 65;
@@ -1384,6 +1422,8 @@ void PlotWidget::setEffectsPlotData(std::vector<EffectsCurve> curves,
 	m_eff_caption = caption;
 	m_eff_show_ci = show_ci;
 	m_eff_show_legend = show_legend;
+	m_eff_color_labels.clear();
+	m_eff_style_labels.clear();
 	m_x_label = x_label;
 	m_y_label = y_label;
 	m_title = title;
@@ -1416,6 +1456,14 @@ void PlotWidget::setEffectsPlotData(std::vector<EffectsCurve> curves,
 	m_ppc_points.clear();
 	m_show_regression = false;
 	m_show_density = false;
+	m_cache_valid = false;
+	update();
+}
+
+void PlotWidget::setEffectsStyles(std::vector<QString> color_labels, std::vector<QString> style_labels)
+{
+	m_eff_color_labels = std::move(color_labels);
+	m_eff_style_labels = std::move(style_labels);
 	m_cache_valid = false;
 	update();
 }
@@ -2639,12 +2687,14 @@ void PlotWidget::renderGroupedScatter(QPainter &p, int left, int top, int pw, in
 // Width of the sample of a style in a legend.
 static constexpr int STYLE_SAMPLE_WIDTH = 24;
 
-// Sample of a style level in a legend: a line in the pen of its ellipses with its marker in the middle.
-static void drawStyleSample(QPainter &p, int x, int cy, int width, int style_index)
+// Sample of a style level in a legend: a line in its pen (that of its ellipses or curves), with its marker in the
+// middle if the plot has markers.
+static void drawStyleSample(QPainter &p, int x, int cy, int width, int style_index, bool marker = true)
 {
 	p.setPen(QPen(pal().axis, 1.5, STYLE_PENS[style_index % NUM_STYLE_PENS]));
 	p.setBrush(Qt::NoBrush);
 	p.drawLine(x, cy, x + width, cy);
+	if (!marker) return;
 	p.setPen(Qt::NoPen);
 	p.setBrush(pal().axis);
 	PlotWidget::drawMarker(p, x + width / 2.0, cy, 3.0, style_index);
@@ -2664,113 +2714,125 @@ void PlotWidget::renderLegend(QPainter &p, int left, int top, int pw, int ph)
 	int line_h = std::max(fm.height(), swatch) + 2;
 	int padding = 6;
 
-	bool styled = !m_style_labels.empty();
-
-	if (!styled)
+	if (!m_style_labels.empty())
 	{
-		// ── Single-factor legend (original behavior) ──
-		int ngroups = (int)m_group_data.size();
-
-		int max_label_w = 0;
-		for (auto &gd : m_group_data)
-			max_label_w = std::max(max_label_w, fm.horizontalAdvance(gd.label));
-
-		int legend_w = padding + swatch + spacing + max_label_w + padding;
-		int legend_h = padding + ngroups * line_h + padding;
-
-		int lx = left + pw - legend_w - 8;
-		int ly = top + 8;
-
-		QColor bg = pal().background;
-		bg.setAlpha(210);
-		p.setPen(QPen(pal().grid, 1));
-		p.setBrush(bg);
-		p.drawRoundedRect(lx, ly, legend_w, legend_h, 3, 3);
-
-		for (int g = 0; g < ngroups; g++)
-		{
-			QColor c = group_color(g);
-			int ey = ly + padding + g * line_h;
-
-			p.setPen(Qt::NoPen);
-			p.setBrush(c);
-			p.drawEllipse(QPointF(lx + padding + swatch / 2.0, ey + line_h / 2.0),
-			              swatch / 2.0, swatch / 2.0);
-
-			p.setPen(pal().axis);
-			p.drawText(lx + padding + swatch + spacing,
-			           ey + (line_h + fm.ascent() - fm.descent()) / 2,
-			           m_group_data[g].label);
-		}
+		renderStyledLegend(p, left, top, pw, /*markers=*/true);
+		return;
 	}
-	else
+
+	// ── Single-factor legend ──
+	int ngroups = (int)m_group_data.size();
+
+	int max_label_w = 0;
+	for (auto &gd : m_group_data)
+		max_label_w = std::max(max_label_w, fm.horizontalAdvance(gd.label));
+
+	int legend_w = padding + swatch + spacing + max_label_w + padding;
+	int legend_h = padding + ngroups * line_h + padding;
+
+	int lx = left + pw - legend_w - 8;
+	int ly = top + 8;
+
+	QColor bg = pal().background;
+	bg.setAlpha(210);
+	p.setPen(QPen(pal().grid, 1));
+	p.setBrush(bg);
+	p.drawRoundedRect(lx, ly, legend_w, legend_h, 3, 3);
+
+	for (int g = 0; g < ngroups; g++)
 	{
-		// ── Two-factor legend: color section + style section ──
-		int ncolors = (int)m_color_labels.size();
-		int nstyles = (int)m_style_labels.size();
+		QColor c = group_color(g);
+		int ey = ly + padding + g * line_h;
 
-		// Measure widths.
-		int max_color_w = 0;
-		for (auto &lbl : m_color_labels)
-			max_color_w = std::max(max_color_w, fm.horizontalAdvance(lbl));
-		int max_style_w = 0;
-		for (auto &lbl : m_style_labels)
-			max_style_w = std::max(max_style_w, fm.horizontalAdvance(lbl));
+		p.setPen(Qt::NoPen);
+		p.setBrush(c);
+		p.drawEllipse(QPointF(lx + padding + swatch / 2.0, ey + line_h / 2.0),
+		              swatch / 2.0, swatch / 2.0);
 
-		int line_sample_w = STYLE_SAMPLE_WIDTH;
-		int content_w = std::max(swatch + spacing + max_color_w,
-		                         line_sample_w + spacing + max_style_w);
-		int legend_w = padding + content_w + padding;
+		p.setPen(pal().axis);
+		p.drawText(lx + padding + swatch + spacing,
+		           ey + (line_h + fm.ascent() - fm.descent()) / 2,
+		           m_group_data[g].label);
+	}
+}
 
-		// Height: color entries + separator + style entries.
-		int sep_h = 6;
-		int legend_h = padding + ncolors * line_h + sep_h + nstyles * line_h + padding;
+// Legend in two sections: the colours (m_color_labels), then the line types and markers (m_style_labels).
+void PlotWidget::renderStyledLegend(QPainter &p, int left, int top, int pw, bool markers)
+{
+	QFont font;
+	font.setPixelSize(10);
+	p.setFont(font);
+	QFontMetrics fm(font);
 
-		int lx = left + pw - legend_w - 8;
-		int ly = top + 8;
+	int swatch = 10;
+	int spacing = 4;
+	int line_h = std::max(fm.height(), swatch) + 2;
+	int padding = 6;
 
-		QColor bg = pal().background;
-		bg.setAlpha(210);
-		p.setPen(QPen(pal().grid, 1));
-		p.setBrush(bg);
-		p.drawRoundedRect(lx, ly, legend_w, legend_h, 3, 3);
+	int ncolors = (int)m_color_labels.size();
+	int nstyles = (int)m_style_labels.size();
 
-		// Color entries.
-		for (int i = 0; i < ncolors; i++)
-		{
-			QColor c = group_color(i);
-			int ey = ly + padding + i * line_h;
+	// Measure widths.
+	int max_color_w = 0;
+	for (auto &lbl : m_color_labels)
+		max_color_w = std::max(max_color_w, fm.horizontalAdvance(lbl));
+	int max_style_w = 0;
+	for (auto &lbl : m_style_labels)
+		max_style_w = std::max(max_style_w, fm.horizontalAdvance(lbl));
 
-			p.setPen(Qt::NoPen);
-			p.setBrush(c);
-			p.drawEllipse(QPointF(lx + padding + swatch / 2.0, ey + line_h / 2.0),
-			              swatch / 2.0, swatch / 2.0);
+	int line_sample_w = STYLE_SAMPLE_WIDTH;
+	int content_w = std::max(swatch + spacing + max_color_w,
+	                         line_sample_w + spacing + max_style_w);
+	int legend_w = padding + content_w + padding;
 
-			p.setPen(pal().axis);
-			p.drawText(lx + padding + swatch + spacing,
-			           ey + (line_h + fm.ascent() - fm.descent()) / 2,
-			           m_color_labels[i]);
-		}
+	// Height: color entries + separator + style entries.
+	int sep_h = 6;
+	int legend_h = padding + ncolors * line_h + sep_h + nstyles * line_h + padding;
 
-		// Separator line.
-		int sep_y = ly + padding + ncolors * line_h + sep_h / 2;
-		p.setPen(QPen(pal().grid, 1));
-		p.drawLine(lx + padding, sep_y, lx + legend_w - padding, sep_y);
+	int lx = left + pw - legend_w - 8;
+	int ly = top + 8;
 
-		// Style entries (line-style sample + marker + label).
-		for (int i = 0; i < nstyles; i++)
-		{
-			int ey = ly + padding + ncolors * line_h + sep_h + i * line_h;
-			int cy = ey + line_h / 2;
+	QColor bg = pal().background;
+	bg.setAlpha(210);
+	p.setPen(QPen(pal().grid, 1));
+	p.setBrush(bg);
+	p.drawRoundedRect(lx, ly, legend_w, legend_h, 3, 3);
 
-			drawStyleSample(p, lx + padding, cy, line_sample_w, i);
+	// Color entries.
+	for (int i = 0; i < ncolors; i++)
+	{
+		QColor c = group_color(i);
+		int ey = ly + padding + i * line_h;
 
-			// Label
-			p.setPen(pal().axis);
-			p.drawText(lx + padding + line_sample_w + spacing,
-			           ey + (line_h + fm.ascent() - fm.descent()) / 2,
-			           m_style_labels[i]);
-		}
+		p.setPen(Qt::NoPen);
+		p.setBrush(c);
+		p.drawEllipse(QPointF(lx + padding + swatch / 2.0, ey + line_h / 2.0),
+		              swatch / 2.0, swatch / 2.0);
+
+		p.setPen(pal().axis);
+		p.drawText(lx + padding + swatch + spacing,
+		           ey + (line_h + fm.ascent() - fm.descent()) / 2,
+		           m_color_labels[i]);
+	}
+
+	// Separator line.
+	int sep_y = ly + padding + ncolors * line_h + sep_h / 2;
+	p.setPen(QPen(pal().grid, 1));
+	p.drawLine(lx + padding, sep_y, lx + legend_w - padding, sep_y);
+
+	// Style entries (line-style sample + marker + label).
+	for (int i = 0; i < nstyles; i++)
+	{
+		int ey = ly + padding + ncolors * line_h + sep_h + i * line_h;
+		int cy = ey + line_h / 2;
+
+		drawStyleSample(p, lx + padding, cy, line_sample_w, i, markers);
+
+		// Label
+		p.setPen(pal().axis);
+		p.drawText(lx + padding + line_sample_w + spacing,
+		           ey + (line_h + fm.ascent() - fm.descent()) / 2,
+		           m_style_labels[i]);
 	}
 }
 
@@ -3547,14 +3609,7 @@ void PlotWidget::renderBarChart(QPainter &p, int left, int top, int pw, int ph)
 	renderTitle(p, left, pw, top);
 	if (!m_bar_caption.isEmpty() && !m_facet_render_active)
 	{
-		QFont cap_font;
-		cap_font.setPixelSize(10);
-		cap_font.setItalic(true);
-		p.setFont(cap_font);
-		p.setPen(pal().muted);
-		QFontMetrics cfm(cap_font);
-		int cw = cfm.horizontalAdvance(m_bar_caption);
-		p.drawText(left + (pw - cw) / 2, top + cfm.ascent() + 2, m_bar_caption);
+		draw_caption(p, m_bar_caption, left, top, pw);
 		p.setFont(font);
 	}
 
@@ -4526,24 +4581,24 @@ void PlotWidget::renderEffectsPlot(QPainter &p, int left, int top, int pw, int p
 			yhi = std::max(yhi, std::max(hi, c.fit[i]));
 		}
 	}
-	// Individual tracks (numeric focal only) count towards the range too.
+	// Individual tracks count towards the range too.
 	size_t ntraces = 0;
-	if (!categorical)
+	for (auto &c : m_eff_curves)
 	{
-		for (auto &c : m_eff_curves)
+		for (auto &t : c.traces)
 		{
-			for (auto &t : c.traces)
+			ntraces++;
+			size_t n = std::min(t.x.size(), t.y.size());
+			for (size_t i = 0; i < n; i++)
 			{
-				ntraces++;
-				size_t n = std::min(t.x.size(), t.y.size());
-				for (size_t i = 0; i < n; i++)
+				if (!std::isfinite(t.x[i]) || !std::isfinite(t.y[i])) continue;
+				if (!categorical)   // the positions of the levels are those of the curve
 				{
-					if (!std::isfinite(t.x[i]) || !std::isfinite(t.y[i])) continue;
 					xlo = std::min(xlo, t.x[i]);
 					xhi = std::max(xhi, t.x[i]);
-					ylo = std::min(ylo, t.y[i]);
-					yhi = std::max(yhi, t.y[i]);
 				}
+				ylo = std::min(ylo, t.y[i]);
+				yhi = std::max(yhi, t.y[i]);
 			}
 		}
 	}
@@ -4660,14 +4715,7 @@ void PlotWidget::renderEffectsPlot(QPainter &p, int left, int top, int pw, int p
 
 	if (!m_eff_caption.isEmpty())
 	{
-		QFont capFont;
-		capFont.setPixelSize(10);
-		capFont.setItalic(true);
-		p.setFont(capFont);
-		p.setPen(pal().muted);
-		QFontMetrics cfm(capFont);
-		int cw = cfm.horizontalAdvance(m_eff_caption);
-		p.drawText(left + (pw - cw) / 2, top + cfm.ascent() + 2, m_eff_caption);
+		draw_caption(p, m_eff_caption, left, top, pw);
 		p.setFont(font);
 	}
 
@@ -4677,6 +4725,90 @@ void PlotWidget::renderEffectsPlot(QPainter &p, int left, int top, int pw, int p
 	// With overlapping ribbons we lower the alpha so multiple translucent
 	// fills don't stack into opacity. Single-curve uses the original alpha.
 	int ribbon_alpha = (ncurves > 1) ? 35 : 50;
+	auto curve_color = [&](int c) {
+		const int index = m_eff_curves[(size_t) c].color_index;
+		return group_color(index >= 0 ? index : c);
+	};
+	// Lines through (x, y) data points, in pixels: straight segments, or with a
+	// numeric focal, a smooth shape-preserving curve (see setSmoothCurves). The
+	// density of the smooth curve depends only on x, so curves sharing their x
+	// values (a mean and the bounds of its ribbon) are sampled at the same x.
+	auto draw_line = [&](const std::vector<double> &xs, const std::vector<double> &ys, size_t s, size_t e) {
+		QPolygonF pts;
+		for (size_t k = s; k < e; k++)
+			pts << QPointF(dataToX(xs[k]), dataToY(ys[k]));
+		return (m_eff_smooth && !categorical) ? smooth_polyline(pts) : pts;
+	};
+
+	// Individual tracks first, behind everything else: thin solid lines in the
+	// curve's colour, fainter when there are many of them so that the overall
+	// shape stays readable. Each track with source rows or a label is recorded
+	// for hovering and clicking (see TrackHit).
+	bool has_fit = false;
+	for (auto &cv : m_eff_curves)
+		for (double v : cv.fit)
+			if (!std::isnan(v)) { has_fit = true; break; }
+	if (ntraces > 0)
+	{
+		int alpha = ntraces <= 20 ? 140 : ntraces <= 100 ? 90 : ntraces <= 500 ? 55 : 35;
+		// Behind a mean curve, the tracks recede further.
+		if (has_fit) alpha = alpha * 2 / 3;
+		for (int c = 0; c < ncurves; c++)
+		{
+			auto &cv = m_eff_curves[(size_t) c];
+			QColor full = curve_color(c);
+			QColor color = full;
+			color.setAlpha(alpha);
+			p.setPen(QPen(color, 1.0));
+			p.setBrush(Qt::NoBrush);
+			for (auto &t : cv.traces)
+			{
+				size_t n = std::min(t.x.size(), t.y.size());
+				const bool linked = t.source_rows.size() == n;
+				bool track_hits = m_collect_hits && (linked || (t.source_rows.empty() && !t.label.isEmpty()));
+				TrackHit hit;
+				size_t i = 0;
+				while (i < n)
+				{
+					while (i < n && (!std::isfinite(t.x[i]) || !std::isfinite(t.y[i]))) i++;
+					size_t s = i;
+					while (i < n && std::isfinite(t.x[i]) && std::isfinite(t.y[i])) i++;
+					if (i == s) continue;
+					QPolygonF line = draw_line(t.x, t.y, s, i);
+					if (line.size() >= 2) p.drawPolyline(line);
+					else if (!categorical) p.drawPoint(line.front());
+					if (categorical)
+					{
+						// The value at each level: a line may have a single one.
+						p.setPen(Qt::NoPen);
+						p.setBrush(color);
+						for (auto &pt : line) p.drawEllipse(pt, 1.8, 1.8);
+						p.setPen(QPen(color, 1.0));
+						p.setBrush(Qt::NoBrush);
+					}
+					if (track_hits)
+					{
+						hit.lines.push_back(line);
+						hit.bounds = hit.bounds.united(line.boundingRect().adjusted(-0.5, -0.5, 0.5, 0.5));
+						for (size_t k = s; k < i; k++)
+						{
+							hit.points.emplace_back(dataToX(t.x[k]), dataToY(t.y[k]));
+							if (linked) hit.rows.push_back(t.source_rows[k]);
+						}
+					}
+				}
+				if (track_hits && !hit.points.empty())
+				{
+					hit.color = full;
+					hit.label = t.label;
+					m_track_hits.push_back(std::move(hit));
+				}
+			}
+		}
+	}
+
+	QColor halo = pal().background;
+	halo.setAlpha(220);
 
 	if (categorical)
 	{
@@ -4692,7 +4824,7 @@ void PlotWidget::renderEffectsPlot(QPainter &p, int left, int top, int pw, int p
 		for (int c = 0; c < ncurves; c++)
 		{
 			auto &cv = m_eff_curves[(size_t) c];
-			QColor color = group_color(c);
+			QColor color = curve_color(c);
 
 			// Connector line: through (x, fit), skipping NaN entries.
 			if (draw_connectors)
@@ -4703,8 +4835,15 @@ void PlotWidget::renderEffectsPlot(QPainter &p, int left, int top, int pw, int p
 					line << QPointF(dataToX(cv.x[i]), dataToY(cv.fit[i]));
 				}
 				if (line.size() >= 2) {
-					p.setPen(QPen(color, 1.5));
 					p.setBrush(Qt::NoBrush);
+					// Over tracks, the line is thicker, on a halo.
+					if (ntraces > 0) {
+						p.setPen(QPen(halo, 5.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+						p.drawPolyline(line);
+					}
+					QPen pen(color, 1.5);
+					if (ntraces > 0 || cv.style_index >= 0) pen = style_pen(color, ntraces > 0 ? 2.5 : 1.5, cv.style_index);
+					p.setPen(pen);
 					p.drawPolyline(line);
 				}
 			}
@@ -4720,88 +4859,32 @@ void PlotWidget::renderEffectsPlot(QPainter &p, int left, int top, int pw, int p
 				if (m_eff_show_ci && have_lo && have_hi) {
 					double ylo_px = dataToY(cv.ci_lower[i]);
 					double yhi_px = dataToY(cv.ci_upper[i]);
-					p.setPen(QPen(color, 1.5));
-					p.drawLine(QPointF(x, ylo_px), QPointF(x, yhi_px));
-					p.drawLine(QPointF(x - cap_half, ylo_px), QPointF(x + cap_half, ylo_px));
-					p.drawLine(QPointF(x - cap_half, yhi_px), QPointF(x + cap_half, yhi_px));
+					auto draw_bar = [&]() {
+						p.drawLine(QPointF(x, ylo_px), QPointF(x, yhi_px));
+						p.drawLine(QPointF(x - cap_half, ylo_px), QPointF(x + cap_half, ylo_px));
+						p.drawLine(QPointF(x - cap_half, yhi_px), QPointF(x + cap_half, yhi_px));
+					};
+					if (ntraces > 0) {
+						p.setPen(QPen(halo, 4.5));
+						draw_bar();
+					}
+					p.setPen(QPen(color, ntraces > 0 ? 2.0 : 1.5));
+					draw_bar();
 				}
 				p.setPen(QPen(color, 1.0));
 				p.setBrush(color);
-				p.drawEllipse(QPointF(x, yf), r, r);
+				if (ntraces > 0) {
+					p.setPen(QPen(halo, 1.5));
+					drawMarker(p, x, yf, r + 1.0, std::max(cv.style_index, 0));
+				}
+				else if (cv.style_index >= 0) drawMarker(p, x, yf, r, cv.style_index);
+				else p.drawEllipse(QPointF(x, yf), r, r);
 				p.setBrush(Qt::NoBrush);
 			}
 		}
 	}
 	else
 	{
-		// Lines through (x, y) data points, in pixels: straight segments, or a
-		// smooth shape-preserving curve (see setSmoothCurves). The density of
-		// the smooth curve depends only on x, so curves sharing their x values
-		// (a mean and the bounds of its ribbon) are sampled at the same x.
-		auto draw_line = [&](const std::vector<double> &xs, const std::vector<double> &ys, size_t s, size_t e) {
-			QPolygonF pts;
-			for (size_t k = s; k < e; k++)
-				pts << QPointF(dataToX(xs[k]), dataToY(ys[k]));
-			return m_eff_smooth ? smooth_polyline(pts) : pts;
-		};
-
-		// Individual tracks first, behind everything else: thin lines in the
-		// curve's colour, fainter when there are many of them so that the
-		// overall shape stays readable. Each track with source rows is
-		// recorded for hovering and clicking (see TrackHit).
-		bool has_fit = false;
-		for (auto &cv : m_eff_curves)
-			for (double v : cv.fit)
-				if (!std::isnan(v)) { has_fit = true; break; }
-		if (ntraces > 0)
-		{
-			int alpha = ntraces <= 20 ? 140 : ntraces <= 100 ? 90 : ntraces <= 500 ? 55 : 35;
-			// Behind a mean curve, the tracks recede further.
-			if (has_fit) alpha = alpha * 2 / 3;
-			for (int c = 0; c < ncurves; c++)
-			{
-				auto &cv = m_eff_curves[(size_t) c];
-				QColor full = group_color(c);
-				QColor color = full;
-				color.setAlpha(alpha);
-				p.setPen(QPen(color, 1.0));
-				p.setBrush(Qt::NoBrush);
-				for (auto &t : cv.traces)
-				{
-					size_t n = std::min(t.x.size(), t.y.size());
-					bool track_hits = m_collect_hits && t.source_rows.size() == n;
-					TrackHit hit;
-					size_t i = 0;
-					while (i < n)
-					{
-						while (i < n && (!std::isfinite(t.x[i]) || !std::isfinite(t.y[i]))) i++;
-						size_t s = i;
-						while (i < n && std::isfinite(t.x[i]) && std::isfinite(t.y[i])) i++;
-						if (i == s) continue;
-						QPolygonF line = draw_line(t.x, t.y, s, i);
-						if (line.size() >= 2) p.drawPolyline(line);
-						else p.drawPoint(line.front());
-						if (track_hits)
-						{
-							hit.line << line;
-							for (size_t k = s; k < i; k++)
-							{
-								hit.points.emplace_back(dataToX(t.x[k]), dataToY(t.y[k]));
-								hit.rows.push_back(t.source_rows[k]);
-							}
-						}
-					}
-					if (track_hits && !hit.points.empty())
-					{
-						hit.bounds = hit.line.boundingRect();
-						hit.color = full;
-						hit.label = t.label;
-						m_track_hits.push_back(std::move(hit));
-					}
-				}
-			}
-		}
-
 		// Numeric focal: ribbons first (back-to-front in palette order),
 		// then lines on top so curve colours stay distinguishable even where
 		// ribbons overlap. With m_eff_show_ci == false (e.g. busy conditional
@@ -4813,7 +4896,7 @@ void PlotWidget::renderEffectsPlot(QPainter &p, int left, int top, int pw, int p
 			for (int c = 0; c < ncurves; c++)
 			{
 				auto &cv = m_eff_curves[(size_t) c];
-				QColor color = group_color(c);
+				QColor color = curve_color(c);
 				QColor ribbon_color = color;
 				ribbon_color.setAlpha(ntraces > 0 ? 2 * ribbon_alpha : ribbon_alpha);
 				QColor edge_color = color;
@@ -4859,12 +4942,10 @@ void PlotWidget::renderEffectsPlot(QPainter &p, int left, int top, int pw, int p
 		// an interval is missing (e.g. a mean over a single token in the
 		// Trajectory plot), the ribbon has a gap but the line goes on. Over
 		// tracks, a halo in the background colour sets the line apart.
-		QColor halo = pal().background;
-		halo.setAlpha(220);
 		for (int c = 0; c < ncurves; c++)
 		{
 			auto &cv = m_eff_curves[(size_t) c];
-			QColor color = group_color(c);
+			QColor color = curve_color(c);
 
 			std::vector<bool> ok(cv.x.size());
 			for (size_t i = 0; i < cv.x.size(); i++)
@@ -4885,11 +4966,11 @@ void PlotWidget::renderEffectsPlot(QPainter &p, int left, int top, int pw, int p
 				{
 					p.setPen(QPen(halo, 6.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
 					p.drawPolyline(line);
-					p.setPen(QPen(color, 3.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+					p.setPen(style_pen(color, 3.0, cv.style_index));
 				}
 				else
 				{
-					p.setPen(QPen(color, 2.0));
+					p.setPen(cv.style_index >= 0 ? style_pen(color, 2.0, cv.style_index) : QPen(color, 2.0));
 				}
 				p.drawPolyline(line);
 			}
@@ -4904,7 +4985,18 @@ void PlotWidget::renderEffectsPlot(QPainter &p, int left, int top, int pw, int p
 	// Suppressed when too many curves to display readably (set by
 	// setEffectsPlotData based on curve count). Color-cycling still
 	// distinguishes the lines.
-	if (any_label && m_eff_show_legend)
+	if (any_label && m_eff_show_legend && !m_eff_style_labels.empty())
+	{
+		// Two sections, as in grouped scatter plots. Pushed down by the caption,
+		// if any, so that the two do not collide.
+		std::swap(m_color_labels, m_eff_color_labels);
+		std::swap(m_style_labels, m_eff_style_labels);
+		renderStyledLegend(p, left, m_eff_caption.isEmpty() ? top : top + 14, pw, /*markers=*/categorical);
+		std::swap(m_style_labels, m_eff_style_labels);
+		std::swap(m_color_labels, m_eff_color_labels);
+		p.setFont(font);
+	}
+	else if (any_label && m_eff_show_legend)
 	{
 		QFont lfont;
 		lfont.setPixelSize(10);
@@ -4939,7 +5031,7 @@ void PlotWidget::renderEffectsPlot(QPainter &p, int left, int top, int pw, int p
 
 		for (int c = 0; c < ncurves; c++)
 		{
-			QColor color = group_color(c);
+			QColor color = curve_color(c);
 			int ey = ly + padding + c * line_h;
 			// Short coloured line as the swatch (matches "line + ribbon"
 			// rendering for numeric, "connected markers" for categorical).
@@ -5026,7 +5118,7 @@ void PlotWidget::renderFacetGrid(QPainter &p, int left, int top, int pw, int ph)
 			max_lbl = std::max(max_lbl, fm.horizontalAdvance(lbl));
 		int content_w = legend_swatch + legend_spacing + max_lbl;
 		// The levels of Style, in a second section under the groups.
-		if (m_facet_inner_mode == FacetInnerMode::GroupedScatter)
+		if (m_facet_inner_mode == FacetInnerMode::GroupedScatter || m_facet_inner_mode == FacetInnerMode::EffectsPlot)
 			for (auto &lbl : m_facet_style_labels)
 				content_w = std::max(content_w, STYLE_SAMPLE_WIDTH + legend_spacing + fm.horizontalAdvance(lbl));
 		LEGEND_STRIP_W = legend_outer_margin + legend_padding + content_w + legend_padding;
@@ -5389,7 +5481,8 @@ void PlotWidget::renderFacetGrid(QPainter &p, int left, int top, int pw, int ph)
 		for (int i = 0; i < (int)styles.size(); i++)
 		{
 			int ey = sy + sep_h + i * line_h;
-			drawStyleSample(p, lx + padding, ey + line_h / 2, STYLE_SAMPLE_WIDTH, i);
+			drawStyleSample(p, lx + padding, ey + line_h / 2, STYLE_SAMPLE_WIDTH, i,
+			                m_facet_inner_mode != FacetInnerMode::EffectsPlot || !m_facet_eff_level_labels.empty());
 			p.setPen(pal().axis);
 			p.drawText(lx + padding + STYLE_SAMPLE_WIDTH + spacing,
 			           ey + (line_h + fm.ascent() - fm.descent()) / 2,
@@ -5412,7 +5505,7 @@ void PlotWidget::renderFacetGrid(QPainter &p, int left, int top, int pw, int ph)
 		draw_legend(m_facet_color_labels, false, m_facet_style_labels);
 		break;
 	case FacetInnerMode::EffectsPlot:
-		draw_legend(m_facet_eff_curve_labels, false);
+		draw_legend(m_facet_eff_curve_labels, false, m_facet_style_labels);
 		break;
 	case FacetInnerMode::Scatter:
 		break;  // no legend for ungrouped scatter
@@ -5855,9 +5948,9 @@ void PlotWidget::paintEvent(QPaintEvent *)
 		halo.setAlpha(230);
 		p.setBrush(Qt::NoBrush);
 		p.setPen(QPen(halo, 5.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-		p.drawPolyline(t.line);
+		for (auto &line : t.lines) p.drawPolyline(line);
 		p.setPen(QPen(t.color, 2.2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-		p.drawPolyline(t.line);
+		for (auto &line : t.lines) p.drawPolyline(line);
 		p.setPen(QPen(halo, 1.0));
 		p.setBrush(t.color);
 		for (auto &pt : t.points)
@@ -5916,17 +6009,14 @@ int PlotWidget::findTrack(const QPointF &pos) const
 	{
 		const TrackHit &t = m_track_hits[(size_t) i];
 		if (!t.bounds.adjusted(-best_d, -best_d, best_d, best_d).contains(pos)) continue;
-		if (t.line.size() == 1)
+		for (auto &line : t.lines)
 		{
-			QPointF q = t.line.front() - pos;
-			double d = std::sqrt(q.x() * q.x() + q.y() * q.y());
-			if (d <= best_d) { best_d = d; best = i; }
-			continue;
-		}
-		for (int k = 0; k + 1 < t.line.size(); k++)
-		{
-			double d = segment_distance(pos, t.line[k], t.line[k + 1]);
-			if (d <= best_d) { best_d = d; best = i; }
+			// A single point is a segment of length 0.
+			for (int k = 0; k < std::max(1, int(line.size()) - 1); k++)
+			{
+				double d = segment_distance(pos, line[k], line[std::min(k + 1, int(line.size()) - 1)]);
+				if (d <= best_d) { best_d = d; best = i; }
+			}
 		}
 	}
 	return best;
@@ -5942,6 +6032,10 @@ void PlotWidget::setHoverTrack(int index, const QPoint &global_pos)
 		return;
 	}
 	const QString &label = m_track_hits[(size_t) index].label;
+	if (m_track_hits[(size_t) index].rows.empty()) {
+		QToolTip::showText(global_pos, label, this);
+		return;
+	}
 	QString hint = tr("Click to open in the data");
 	QToolTip::showText(global_pos, label.isEmpty() ? hint : label + QStringLiteral("\n") + hint, this);
 }
@@ -5979,7 +6073,7 @@ void PlotWidget::mousePressEvent(QMouseEvent *event)
 		{
 			QPointF q = t.points[k] - event->position();
 			double d2 = q.x() * q.x() + q.y() * q.y();
-			if (d2 < best && t.rows[k] != INVALID_ROW) { best = d2; row = t.rows[k]; }
+			if (k < t.rows.size() && d2 < best && t.rows[k] != INVALID_ROW) { best = d2; row = t.rows[k]; }
 		}
 		if (row != INVALID_ROW) {
 			event->accept();
@@ -6016,7 +6110,7 @@ void PlotWidget::mouseMoveEvent(QMouseEvent *event)
 	{
 		int track = over ? -1 : findTrack(event->position());
 		setHoverTrack(track, event->globalPosition().toPoint());
-		over = over || track >= 0;
+		over = over || (track >= 0 && !m_track_hits[(size_t) track].rows.empty());
 	}
 	if (over != m_hover_on_target) {
 		m_hover_on_target = over;
@@ -6126,7 +6220,9 @@ std::vector<QString> PlotWidget::colorNames() const
 		}
 		break;
 	case Mode::EffectsPlot:
-		for (auto &curve : m_eff_curves) names.push_back(curve.label);
+		// The curves of the styles of a group share its colour.
+		if (!m_eff_style_labels.empty()) names = m_eff_color_labels;
+		else for (auto &curve : m_eff_curves) names.push_back(curve.label);
 		break;
 	case Mode::Scatter3D:
 		for (auto &group : m_s3_groups)

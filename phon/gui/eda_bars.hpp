@@ -18,7 +18,8 @@
  * Purpose: data behind the bar charts of the Explore tab: the number of rows in each cell (facet × group × category), *
  * or, with a numeric variable, its mean in each cell with the standard deviation, the standard error and a Student t *
  * confidence interval. Shares (for 100 % bars) are the count of a cell over the count of its category in its facet.  *
- * The computation has no GUI dependency, so that it can be tested on its own.                                         *
+ * With units (e.g. speakers), the means are those of the units' own means. The computation has no GUI dependency, so  *
+ * that it can be tested on its own.                                                                                   *
  *                                                                                                                     *
  ***********************************************************************************************************************/
 
@@ -27,6 +28,8 @@
 
 #include <utility>
 #include <vector>
+
+#include <phon/gui/eda_stats.hpp>
 
 namespace phonometrica::eda {
 
@@ -54,13 +57,19 @@ struct BarInput
 
 	// The numeric variable whose mean is taken, one value per row (NaN: the row is left out). Empty: bars of counts.
 	std::vector<double> y;
+
+	// The unit of each row (e.g. the speaker), for bars of means: the rows of each unit are averaged first, and the
+	// statistics are those of the units' means, so that every unit has the same weight. Empty: the rows are the
+	// observations. A negative index leaves the row out.
+	std::vector<int> unit;
 };
 
 struct BarCell
 {
 	int n = 0;            // number of rows (with a value, for means)
+	int units = 0;        // number of units (0 without units)
 	double share = 0;     // n over the total of the category in the facet, in [0, 1]; NaN if that total is 0
-	double mean = 0;      // the statistics of y (NaN when they cannot be computed: n == 0, or n < 2 for the others)
+	double mean = 0;      // the statistics of y (NaN when they cannot be computed: no value, or a single one for the others)
 	double sd = 0;
 	double se = 0;
 	double lower = 0;     // confidence interval of the mean
@@ -72,6 +81,9 @@ struct BarResult
 	// cells[facet][group][category]
 	std::vector<std::vector<std::vector<BarCell>>> cells;
 	bool means = false;   // true if the bars are means of y
+
+	// tracks[facet][group]: the means of each unit, empty without units.
+	std::vector<std::vector<std::vector<UnitTrack>>> tracks;
 };
 
 BarResult compute_bars(const BarInput &input, double level = 0.95);

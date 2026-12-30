@@ -341,13 +341,21 @@ public:
 	/// curve.label is shown in a top-right legend; if all curves have empty
 	/// labels, no legend is drawn (single-curve case).
 	///
-	/// traces (numeric focal only) are individual tracks drawn behind the
+	/// color_index and style_index give the curve the colour of a group and the
+	/// line type (and marker) of a style; by default the colour is that of its
+	/// position in the list, and the line is solid. See setEffectsStyles for
+	/// the legend of a plot whose curves have both.
+	///
+	/// traces are individual tracks drawn behind the
 	/// curve as thin translucent lines in the curve's colour, e.g. the f0 or
-	/// formant track of each token in the Trajectory plot of the Explore tab.
+	/// formant track of each token in the Trajectory plot of the Explore tab,
+	/// or with a categorical focal, the means of each speaker. A NaN is a gap.
 	/// fit may then be empty or all NaN to show the tracks alone. When a
 	/// trace has source rows (aligned with x/y), the whole track is a click
 	/// target: hovering it highlights it and shows its label as a tooltip,
 	/// and clicking it emits pointClicked with the row of the nearest point.
+	/// A trace with a label but no source rows (one that stands for several
+	/// rows) is highlighted and shows its label, but cannot be clicked.
 	struct EffectsTrace {
 		std::vector<double> x;
 		std::vector<double> y;
@@ -361,6 +369,8 @@ public:
 		std::vector<double> ci_lower;
 		std::vector<double> ci_upper;
 		std::vector<EffectsTrace> traces;
+		int color_index = -1;   // -1: the position of the curve
+		int style_index = -1;   // -1: no style (solid line)
 	};
 	void setEffectsPlotData(std::vector<EffectsCurve> curves,
 	                        const QString &x_label, const QString &y_label,
@@ -369,6 +379,15 @@ public:
 	                        std::vector<QString> level_labels = {},
 	                        bool show_ci = true,
 	                        bool show_legend = true);
+
+	/// Call AFTER setEffectsPlotData when the curves have styles: the names
+	/// of the colours and of the styles, for a legend in two sections as in
+	/// grouped scatter plots. Without styles, the legend lists the curves.
+	/// (Faceted plots: the style_labels of setFacetedData.)
+	void setEffectsStyles(std::vector<QString> color_labels, std::vector<QString> style_labels);
+
+	/// The number of line types; the styles beyond it use the same ones again.
+	static int styleCount();
 
 	/// Draw the lines of an effects plot with a numeric focal (curves, their
 	/// ribbons and their traces) as smooth curves rather than straight
@@ -767,6 +786,7 @@ private:
 	void renderFacetGrid(QPainter &p, int left, int top, int pw, int ph);
 	void renderTitle(QPainter &p, int left, int pw, int top);
 	void renderLegend(QPainter &p, int left, int top, int pw, int ph);
+	void renderStyledLegend(QPainter &p, int left, int top, int pw, bool markers);
 	void rebuildCache();
 
 public:
@@ -937,6 +957,8 @@ private:
 
 	// Effects plot data (one or more curves, each with its own x/fit/CI bounds)
 	std::vector<EffectsCurve> m_eff_curves;
+	std::vector<QString> m_eff_color_labels;  // with styles: the two sections of the legend
+	std::vector<QString> m_eff_style_labels;
 	std::vector<QString> m_eff_level_labels;  // empty for numeric focal
 	QString m_eff_caption;
 	bool m_eff_show_ci = true;   // when false, ribbons / error bars are suppressed
@@ -1057,10 +1079,10 @@ private:
 	// hovering and clicking. Populated with the hit targets, in rebuildCache.
 	struct TrackHit
 	{
-		QPolygonF line;                // the drawn line, in widget pixels
-		QRectF bounds;                 // line's bounding box, for a quick test
+		std::vector<QPolygonF> lines;  // the drawn line, in widget pixels: one piece on each side of a gap
+		QRectF bounds;                 // its bounding box, for a quick test
 		std::vector<QPointF> points;   // the data points, with their rows
-		std::vector<intptr_t> rows;
+		std::vector<intptr_t> rows;    // empty: the track is not a link to the data
 		QColor color;
 		QString label;
 	};

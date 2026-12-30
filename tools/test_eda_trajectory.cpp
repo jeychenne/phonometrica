@@ -195,6 +195,53 @@ int main()
 		check(res.point_count == 0 && res.grid_size == 0 && std::isnan(res.x_min), "empty input");
 	}
 
+	// Units: the mean track of each unit, then the mean of the units. (R: aggregate(y ~ unit + x, d, mean), then t.test()
+	// and median() at each time.) Units 0 to 3 have 5, 2, 2 and 1 series; one series of unit 1 lacks the last point, and
+	// the only one of unit 3 the first.
+	{
+		TrajectoryInput in;
+		in.series = {0, 0, 0, 1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 4, 5, 5, 6, 6, 6, 7, 7, 7, 8, 8, 8, 9, 9};
+		in.unit = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 3, 3};
+		in.x = {0, 0.5, 1, 0, 0.5, 1, 0, 0.5, 1, 0, 0.5, 1, 0, 0.5, 1, 0, 0.5, 0, 0.5, 1, 0, 0.5, 1, 0, 0.5, 1, 0.5, 1};
+		in.y = {131.4, 124, 136.5, 117.9, 125.1, 135.3, 123.7, 129.4, 140.8, 130.9, 131.8, 153.6, 131.4, 131.6, 149.5,
+		        137.3, 140.5, 135, 149.9, 159.2, 153.5, 166.5, 163.1, 156.4, 160.9, 173.8, 170.1, 183.6};
+		struct Expected { double x; int n, units; double mean, sd, lower, upper, median; };
+		const Expected expected[] = {
+			{ 0, 9, 3, 139.386666666667, 14.2239246810904, 104.052478957274, 174.72085437606, 136.15 },
+			{ 0.5, 10, 4, 151.845, 18.872804949627, 121.81415580886, 181.87584419114, 154.45 },
+			{ 1, 9, 4, 163.5975, 16.9459343698324, 136.632736887573, 190.562263112427, 163.825 },
+		};
+		auto res = compute_trajectories(in, {});
+		TrajectoryOptions opt;
+		opt.statistic = TrajectoryStatistic::Median;
+		auto med = compute_trajectories(in, opt);
+		bool counts = true, values = true;
+		for (size_t k = 0; k < 3; k++)
+		{
+			auto &e = expected[k];
+			auto &m = res.cells[0][0].mean[k];
+			counts = counts && close(m.x, e.x) && m.n == e.n && m.units == e.units;
+			values = values && close(m.centre, e.mean, 1e-12) && close(m.sd, e.sd, 1e-12) && close(m.lower, e.lower, 1e-12)
+			         && close(m.upper, e.upper, 1e-12) && close(med.cells[0][0].mean[k].centre, e.median, 1e-12);
+		}
+		check(counts, "units: number of series and of units at each time");
+		check(values, "units: mean, SD, interval and median, as in R");
+		auto &traces = res.cells[0][0].traces;
+		check(traces.size() == 4 && traces[0].unit == 0 && traces[0].rows.empty() && close(traces[0].y[0], 127.06),
+		      "units: the traces are the mean tracks of the units");
+		check(traces.size() == 4 && traces[3].x == std::vector<double>({0.5, 1.0}), "units: a missing time point is left out");
+		check(close(res.trace_y_min, 127.06) && close(res.trace_y_max, 183.6), "units: range of the mean tracks");
+
+		// Without series, the rows of a unit are averaged.
+		TrajectoryInput rows;
+		rows.x = {0, 0, 0};
+		rows.y = {10, 20, 45};
+		rows.unit = {0, 0, 1};
+		auto averaged = compute_trajectories(rows, {});
+		auto &m = averaged.cells[0][0].mean[0];
+		check(m.n == 3 && m.units == 2 && close(m.centre, 30), "units without series");
+	}
+
 	if (g_failures)
 		std::printf("\n%d check(s) FAILED\n", g_failures);
 	else

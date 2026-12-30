@@ -102,6 +102,17 @@ try
     var tr = plot("f0 ~ time", t, "trajectory", series = "token", group = "tone", align = "normalized", line = "median")
     failures = failures + check(f, tr.kind == "trajectory", "trajectory")
 
+    # Means and proportions by speaker, and line types.
+    var pm = plot("f1 ~ vowel", vowels, "means", group = "gender", pool = "speaker")
+    var units = get_column(pm.summary, "N(speaker)")
+    failures = failures + check(f, units[1] > 1 and units[1] < get_column(pm.summary, "N")[1], "pooled means: speakers and tokens in the summary ({units[1]} speakers)")
+    failures = failures + check(f, find(pm.title, "vowel") > 0 and pm.nobs == vowels.nrow, "pooled means: every token is used")
+    var pp = plot("realized ~ position", schwa, "proportion", group = "style", pool = "speaker", tracks = false)
+    failures = failures + check(f, pp.kind == "proportion" and pp.summary.nrow == pr.summary.nrow, "pooled proportions")
+    var ls = plot("y_gauss ~ vowel", gam, "means", group = "vowel", style = "y_bin")
+    failures = failures + check(f, get_header(ls.summary, 3) == "y_bin", "means with Style (got {get_header(ls.summary, 3)})")
+    failures = failures + check(f, find(plot_error("f1 ~ vowel", vowels, "means", { "tracks": true }), "pool") > 0, "tracks needs pool in a plot of means")
+
     # ── Files ──
     export_figure(fc, base & "/fc.pdf")
     var pdf = File(base & "/fc.pdf", "r")

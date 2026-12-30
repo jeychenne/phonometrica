@@ -134,8 +134,8 @@ const std::vector<DataOption> &dataOptions()
 		{ "group",      { T::Histogram, T::BarChart, T::Means, T::Proportion, T::BoxPlot, T::Scatter, T::FormantChart,
 		                  T::Trajectory } },
 		{ "facet",      {} },
-		{ "pool",       { T::Scatter, T::FormantChart } },
-		{ "style",      { T::Scatter, T::FormantChart } },
+		{ "pool",       { T::BarChart, T::Means, T::Proportion, T::BoxPlot, T::Scatter, T::FormantChart, T::Trajectory } },
+		{ "style",      { T::Means, T::Proportion, T::Scatter, T::FormantChart, T::Trajectory } },
 		{ "label",      { T::Scatter, T::FormantChart } },
 		{ "series",     { T::Trajectory } },
 		{ "bins",       { T::Histogram, T::Trajectory } },
@@ -155,7 +155,7 @@ const std::vector<DataOption> &dataOptions()
 		{ "scale",      { T::FormantChart } },
 		{ "rotation",   { T::FormantChart } },
 		{ "align",      { T::Trajectory } },
-		{ "tracks",     { T::Trajectory } },
+		{ "tracks",     { T::Trajectory, T::Means, T::Proportion } },
 		{ "smooth",     { T::Trajectory } },
 		{ "line",       { T::Trajectory } },
 		{ "order",      {} },
@@ -618,7 +618,13 @@ ExploreSpec buildDataSpec(Isolate &iso, const PlotFormula &formula, const DataTa
 	// Options that only make sense with another one.
 	auto has = [&](const char *name) { return std::find(given.begin(), given.end(), String(name)) != given.end(); };
 	if (has("style") && spec.group.isEmpty())
-		fail(iso, QStringLiteral("option \"style\" needs \"group\": it varies the marker shape within each group"));
+		fail(iso, QStringLiteral("option \"style\" needs \"group\": it varies the marker shape or the line type within "
+		                         "each group"));
+	if (has("tracks") && (type == T::Means || type == T::Proportion) && spec.pool.isEmpty())
+		fail(iso, QStringLiteral("option \"tracks\" needs \"pool\" in %1: the lines are those of the levels of this "
+		                         "variable, for example the speakers").arg(kind_article));
+	if (has("pool") && type == T::BarChart && spec.y.isEmpty())
+		fail(iso, QStringLiteral("option \"pool\" applies to bars of means (\"y ~ x\"), not to bars of counts"));
 	if (has("span") && !spec.loess)
 		fail(iso, QStringLiteral("option \"span\" applies to the LOESS curve: add loess = true"));
 	if (has("smoothing") && spec.hist_show == QLatin1String("bars"))
@@ -1061,7 +1067,7 @@ QString exploreSpecToScript(const ExploreSpec &spec, const QString &data)
 
 	if (type != T::Heatmap) column("group", spec.group);
 	if (!chart3d) column("facet", spec.facet);
-	column("pool", spec.pool);
+	if (type != T::BarChart || !y.isEmpty()) column("pool", spec.pool);
 	if (!spec.group.isEmpty()) column("style", spec.style);
 	column("label", spec.label);
 	column("series", spec.series);
@@ -1085,6 +1091,10 @@ QString exploreSpecToScript(const ExploreSpec &spec, const QString &data)
 			const char *e = (spec.error_bar == eda::ErrorBar::SE) ? "se" : (spec.error_bar == eda::ErrorBar::SD) ? "sd" : "none";
 			args << QStringLiteral("error_bars = \"%1\"").arg(QLatin1String(e));
 		}
+		if (type == T::Means && !spec.pool.isEmpty()) flag("tracks", spec.tracks, true);
+		break;
+	case T::Proportion:
+		if (!spec.pool.isEmpty()) flag("tracks", spec.tracks, true);
 		break;
 	case T::BoxPlot:
 		flag("means", spec.means, false);

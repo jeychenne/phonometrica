@@ -174,7 +174,9 @@ void AnalysisView::applyEdaPlotTypeDefaults(EdaPlotType type)
 		break;
 	case EdaPlotType::Means:
 		// Means of Y per X level with error bars, one line per Group level
-		// (interaction plot). Other overlays don't apply.
+		// (interaction plot), and one per level of Pool by if there is one.
+		// Other overlays don't apply.
+		guard(m_eda_tracks_check, true);
 		guard(m_eda_regline_check, false);
 		guard(m_eda_mean_check, false);
 		guard(m_eda_ellipse_check, false);
@@ -183,7 +185,9 @@ void AnalysisView::applyEdaPlotTypeDefaults(EdaPlotType type)
 	case EdaPlotType::Proportion:
 		// Proportion plot computes mean(Y) per X level with Wilson CIs.
 		// Optional Group splits each X level into one curve per Group
-		// level. Other overlays don't apply.
+		// level. With Pool by, the proportions of its levels are drawn too.
+		// Other overlays don't apply.
+		guard(m_eda_tracks_check, true);
 		guard(m_eda_regline_check, false);
 		guard(m_eda_mean_check, false);
 		guard(m_eda_ellipse_check, false);
@@ -901,6 +905,7 @@ void AnalysisView::applyEdaControls(const ExploreControls &ctl)
 	m_eda_span_spin->setVisible(ctl.span_spin);
 	// Texts that depend on the plot; left as they are when the plot does not set them.
 	if (!ctl.bins_spin_tooltip.isEmpty()) m_bins_spin->setToolTip(ctl.bins_spin_tooltip);
+	if (!ctl.tracks_check_tooltip.isEmpty()) m_eda_tracks_check->setToolTip(ctl.tracks_check_tooltip);
 	if (!ctl.mean_check_tooltip.isEmpty()) m_eda_mean_check->setToolTip(ctl.mean_check_tooltip);
 	if (!ctl.ellipse_check_text.isEmpty()) m_eda_ellipse_check->setText(ctl.ellipse_check_text);
 	if (!ctl.ellipse_check_tooltip.isEmpty()) m_eda_ellipse_check->setToolTip(ctl.ellipse_check_tooltip);
@@ -911,7 +916,7 @@ void AnalysisView::updateEdaPlot()
 	auto plotter = edaPlotter();
 	plotter.render(m_eda_plot);
 	applyEdaControls(plotter.controls());
-	setEdaHint(plotter.hint());
+	setEdaHint(plotter.hint().isEmpty() ? plotter.note() : plotter.hint());
 	m_eda_level_variables = plotter.levelVariables();
 	m_eda_order_action->setEnabled(!m_eda_level_variables.isEmpty());
 }

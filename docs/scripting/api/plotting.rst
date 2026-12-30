@@ -79,11 +79,13 @@ The plots are described in :ref:`stat-exploratory-plots`. The values of the opti
    * - ``facet``
      - Column whose levels are in separate plots
    * - ``style``
-     - Scatter plots and formant charts: column that determines the shape of the points
+     - Column that determines the shape of the points (scatter plots and formant charts) or the type of the lines (means,
+       proportions and trajectories). It requires ``group``.
    * - ``label``
      - Scatter plots and formant charts: column whose values are written next to the points
    * - ``pool``
-     - Scatter plots and formant charts: column for which the points are averaged, for example the speaker
+     - Column for which the observations are averaged first, for example the speaker. It is not available for histograms,
+       heatmaps and bars of counts.
    * - ``series``
      - Trajectories: column that identifies each trajectory. It is not necessary for a concordance in long layout.
    * - ``order``
@@ -146,9 +148,19 @@ that the data do not contain are ignored:
    * - ``line``
      - ``trajectory``
      - Central curve: ``"mean"`` (the default), ``"median"`` or ``"none"``
-   * - ``tracks``, ``smooth``
+   * - ``tracks``
+     - ``trajectory``, ``means``, ``proportion``
+     - ``false`` to hide the individual trajectories, or the lines of the levels of ``pool``
+   * - ``smooth``
      - ``trajectory``
-     - ``false`` to hide the individual trajectories or to avoid smoothing the curve
+     - ``false`` to avoid smoothing the curve
+
+With ``pool``, the plot displays the :ref:`means of the speakers <stat-pooled-means>` and their intervals, in which every speaker
+has the same weight:
+
+.. code:: phon
+
+   var p = plot("Duration ~ Stress", data, "means", group = "Sex", pool = "Speaker")
 
 .. list-table:: Appearance
    :header-rows: 1

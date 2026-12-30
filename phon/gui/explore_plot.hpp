@@ -35,6 +35,7 @@
 #include <phon/string.hpp>
 #include <phon/application/dataset.hpp>
 #include <phon/gui/eda_bars.hpp>
+#include <phon/gui/eda_proportion.hpp>
 #include <phon/gui/eda_trajectory.hpp>
 #include <phon/gui/level_order.hpp>
 #include <phon/gui/plot_widget.hpp>
@@ -102,7 +103,9 @@ struct ExploreSpec
 {
 	ExplorePlotType type = ExplorePlotType::Auto;
 
-	// Variable slots. z is the third formant of the 3D formant chart.
+	// Variable slots. z is the third formant of the 3D formant chart. pool is the unit (e.g. the speaker) over which the
+	// observations are averaged first, so that the plot shows the units and their statistics; style, with group, is a
+	// second grouping variable (shape of the points, type of the lines).
 	QString x, y, z;
 	QString group, facet, pool, style, label, series;
 
@@ -130,7 +133,7 @@ struct ExploreSpec
 	double pitch = std::nan("");
 
 	// Trajectory: alignment of the tracks, whether they are drawn and smoothed, and the central line: "mean",
-	// "median" or "" (none).
+	// "median" or "" (none). With pool, the tracks are those of its levels, in means and proportions too.
 	eda::TimeAlignment align = eda::TimeAlignment::AsIs;
 	bool tracks = true;
 	bool smooth = true;
@@ -184,6 +187,7 @@ struct ExploreControls
 	QString mean_check_tooltip;
 	QString ellipse_check_text;
 	QString ellipse_check_tooltip;
+	QString tracks_check_tooltip;
 };
 
 // The summary table under the plot: its column headers, its rows (as displayed), and the number of leading key
@@ -224,6 +228,9 @@ public:
 	// render().
 	const QString &hint() const { return m_hint; }
 
+	// A remark about a plot that is drawn (more styles than line types...), or empty. Set by render().
+	const QString &note() const { return m_note; }
+
 	// The choices of the tab that apply to the plot. Set by render().
 	const ExploreControls &controls() const { return m_ctl; }
 
@@ -245,34 +252,70 @@ public:
 
 private:
 
-	struct EdaTrajectoryData
+	// A curve (or a series of bars) of a plot: a level of Group, and one of Style when it is used (-1 otherwise). Without
+	// Group, there is a single curve of group 0.
+	struct EdaCurve { int group = 0; int style = -1; };
+
+	// The levels of the variables of a plot that summarizes the observations. The curves are the second index of the
+	// cells computed by the eda functions, and the levels of Pool by are their units.
+	struct EdaLevels
 	{
-		eda::TrajectoryResult result;
+		std::vector<EdaCurve> curves;
 		std::vector<QString> facet_levels;
 		std::vector<QString> group_levels;
+		std::vector<QString> style_levels;
+		std::vector<QString> pool_levels;
 	};
 
-	struct EdaBarData
+	struct EdaTrajectoryData : EdaLevels
+	{
+		eda::TrajectoryResult result;
+	};
+
+	struct EdaBarData : EdaLevels
 	{
 		eda::BarResult result;
 		std::vector<QString> categories;
-		std::vector<QString> facet_levels;
-		std::vector<QString> group_levels;
 	};
+
+	struct EdaProportionData : EdaLevels
+	{
+		eda::BinaryValues binary;   // the plot is empty if it is not valid
+		eda::ProportionResult result;
+		std::vector<QString> categories;
+	};
+
+	// The columns of the grouping variables of a plot, -1 for those that are not used.
+	struct EdaColumns { intptr_t group = -1, facet = -1, style = -1, pool = -1; };
 
 	bool isColumnNumeric(const String &col_name) const;
 	bool isColumnBinary(const String &col_name) const;
 	void edaNumericTypes(ExplorePlotType ptype, const String &x_name, bool has_y, const String &y_name,
 	                     bool &x_numeric, bool &y_numeric) const;
+	// Number the levels of a categorical variable, among the rows in use (all of them if `used` is empty), in the order in
+	// which they are shown. The rows without a value or not in use get -1.
+	void indexLevels(const QString &variable, const std::function<String(intptr_t)> &cell, const std::vector<bool> &used,
+	                 std::vector<int> &index, std::vector<QString> &labels) const;
+	// Number the curves (combinations of Group and Style that exist in the rows in use): the curve of each row.
+	void indexCurves(const EdaColumns &cols, const std::vector<bool> &used, std::vector<int> &index, EdaLevels &out) const;
 	EdaTrajectoryData computeEdaTrajectories(const std::function<double(intptr_t)> &xn,
-	                                         const std::function<double(intptr_t)> &yn,
-	                                         intptr_t g_col, intptr_t f_col) const;
+	                                         const std::function<double(intptr_t)> &yn, const EdaColumns &cols) const;
 	EdaBarData computeEdaBars(const std::function<String(intptr_t)> &xc, const std::function<double(intptr_t)> *yn,
-	                          intptr_t g_col, intptr_t f_col) const;
+	                          const EdaColumns &cols) const;
+	EdaProportionData computeEdaProportions(const std::function<String(intptr_t)> &xc,
+	                                        const std::function<double(intptr_t)> &yn, const EdaColumns &cols) const;
+	// The columns of the grouping variables that apply to a type of plot which summarizes the observations.
+	EdaColumns edaColumns(ExplorePlotType type) const;
+	// "20 levels of Speaker"
+	QString edaPoolText(const EdaLevels &levels) const;
+	// The label of the line of a unit: its name, and those of its group and style.
+	QString edaUnitLabel(const EdaLevels &levels, int unit, const EdaCurve &curve) const;
+	// A remark if there are more styles than types of lines.
+	void checkStyleCount(const EdaLevels &levels);
 	bool edaDensityWanted() const;
 	bool edaDensityOnly() const;
 	eda::ErrorBar edaErrorBar() const { return m_spec.error_bar; }
-	QString edaErrorBarCaption() const;
+	QString edaErrorBarCaption(bool pooled, const EdaLevels &levels) const;
 	QString edaTrajectoryTimeLabel(const QString &x_name) const;
 	FormantScale formantScale() const;
 	bool hasSeries() const;
@@ -295,6 +338,7 @@ private:
 
 	PlotWidget *m_plot = nullptr;
 	QString m_hint;
+	QString m_note;
 	QStringList m_level_variables;
 	ExploreControls m_ctl;
 	ExplorePlotType m_drawn_type = ExplorePlotType::Auto;

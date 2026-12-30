@@ -23,8 +23,6 @@
 #include <cmath>
 #include <limits>
 
-#include <boost/math/distributions/students_t.hpp>
-
 #include <phon/gui/eda_bars.hpp>
 
 namespace phonometrica::eda {
@@ -45,28 +43,49 @@ BarResult compute_bars(const BarInput &input, double level)
 	const int nc = std::max(0, input.category_count);
 	result.cells.assign(size_t(nf), std::vector<std::vector<BarCell>>(size_t(ng), std::vector<BarCell>(size_t(nc))));
 
-	// Sums for the means; values kept for the standard deviation (two passes, for accuracy).
+	result.tracks.assign(size_t(nf), std::vector<std::vector<UnitTrack>>(size_t(ng)));
+	const bool pooled = result.means && !input.unit.empty();
+
+	// The observations of each cell: the rows, or the means of the units.
 	std::vector<std::vector<std::vector<std::vector<double>>>> values;
 	if (result.means)
 		values.assign(size_t(nf), std::vector<std::vector<std::vector<double>>>(size_t(ng),
 		              std::vector<std::vector<double>>(size_t(nc))));
+	UnitMeans unit_means(nc);
 
 	for (size_t r = 0; r < input.category.size(); r++)
 	{
 		int c = input.category[r];
 		int f = input.facet.empty() ? 0 : (r < input.facet.size() ? input.facet[r] : -1);
 		int g = input.group.empty() ? 0 : (r < input.group.size() ? input.group[r] : -1);
-		if (c < 0 || c >= nc || f < 0 || f >= nf || g < 0 || g >= ng) continue;
+		int u = !pooled ? 0 : (r < input.unit.size() ? input.unit[r] : -1);
+		if (c < 0 || c >= nc || f < 0 || f >= nf || g < 0 || g >= ng || u < 0) continue;
 		if (result.means)
 		{
 			double y = (r < input.y.size()) ? input.y[r] : NaN;
 			if (!std::isfinite(y)) continue;
-			values[size_t(f)][size_t(g)][size_t(c)].push_back(y);
+			if (pooled) unit_means.add(f, g, u, c, y);
+			else values[size_t(f)][size_t(g)][size_t(c)].push_back(y);
 		}
 		result.cells[size_t(f)][size_t(g)][size_t(c)].n++;
 	}
+	if (pooled)
+	{
+		for (int f = 0; f < nf; f++)
+		{
+			for (int g = 0; g < ng; g++)
+			{
+				auto &tracks = result.tracks[size_t(f)][size_t(g)];
+				tracks = unit_means.tracks(f, g);
+				for (size_t c = 0; c < size_t(nc); c++)
+				{
+					values[size_t(f)][size_t(g)][c] = unit_values(tracks, c);
+					result.cells[size_t(f)][size_t(g)][c].units = int(values[size_t(f)][size_t(g)][c].size());
+				}
+			}
+		}
+	}
 
-	const double p = 0.5 + std::clamp(level, 0.0, 0.9999) / 2.0;
 	for (size_t f = 0; f < size_t(nf); f++)
 	{
 		for (size_t c = 0; c < size_t(nc); c++)
@@ -78,22 +97,13 @@ BarResult compute_bars(const BarInput &input, double level)
 			{
 				auto &cell = result.cells[f][g][c];
 				cell.share = (total > 0) ? double(cell.n) / total : NaN;
-				cell.mean = cell.sd = cell.se = cell.lower = cell.upper = NaN;
-				if (!result.means || cell.n == 0) continue;
-
-				const auto &v = values[f][g][c];
-				double sum = 0;
-				for (double y : v) sum += y;
-				cell.mean = sum / cell.n;
-				if (cell.n < 2) continue;
-				double ss = 0;
-				for (double y : v) ss += (y - cell.mean) * (y - cell.mean);
-				cell.sd = std::sqrt(ss / (cell.n - 1));
-				cell.se = cell.sd / std::sqrt(double(cell.n));
-				boost::math::students_t dist(double(cell.n - 1));
-				double half = boost::math::quantile(dist, p) * cell.se;
-				cell.lower = cell.mean - half;
-				cell.upper = cell.mean + half;
+				MeanStatistics s;
+				if (result.means) s = mean_statistics(values[f][g][c], level);
+				cell.mean = s.mean;
+				cell.sd = s.sd;
+				cell.se = s.se;
+				cell.lower = s.lower;
+				cell.upper = s.upper;
 			}
 		}
 	}

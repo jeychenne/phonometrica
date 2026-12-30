@@ -1692,10 +1692,10 @@ void AnalysisView::setupUi()
 	eda_vars->addWidget(m_eda_pool_label);
 	m_eda_pool_combo = new QComboBox;
 	m_eda_pool_combo->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-	m_eda_pool_combo->setToolTip(tr("Average X and Y values within each pool cell before plotting. "
-	                                "Without Group: one point per pool level (e.g. one point per "
-	                                "speaker). With Group: one point per (group, pool) cell (e.g. "
-	                                "one point per speaker per vowel)."));
+	m_eda_pool_combo->setToolTip(tr("Average the observations of each level of a variable (e.g. each speaker) before "
+	                                "plotting. Scatter plots and formant charts then show one point per speaker, or "
+	                                "per speaker and group. In the other plots, the means, the proportions, the boxes "
+	                                "and their intervals are those of the speakers, who all have the same weight."));
 	m_eda_pool_combo->setVisible(false);
 	eda_vars->addWidget(m_eda_pool_combo);
 	m_eda_style_label = new QLabel(tr("Style"));
@@ -1703,8 +1703,8 @@ void AnalysisView::setupUi()
 	eda_vars->addWidget(m_eda_style_label);
 	m_eda_style_combo = new QComboBox;
 	m_eda_style_combo->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-	m_eda_style_combo->setToolTip(tr("Differentiate ellipse line style and marker shape by a second categorical variable "
-	                                 "(e.g. condition). Color still encodes the Group variable."));
+	m_eda_style_combo->setToolTip(tr("Show a second categorical variable (e.g. condition) with the type of the lines and "
+	                                 "the shape of the points. Color still encodes the Group variable."));
 	m_eda_style_combo->setVisible(false);
 	eda_vars->addWidget(m_eda_style_combo);
 	m_eda_label_label = new QLabel(tr("Label"));
