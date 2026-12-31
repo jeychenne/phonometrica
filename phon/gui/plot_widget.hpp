@@ -24,6 +24,7 @@
 #define PHONOMETRICA_PLOT_WIDGET_HPP
 
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -263,20 +264,40 @@ public:
 	/// first one. Cleared by the next data.
 	void setBarReferenceLines(std::vector<double> values);
 
-	/// Heatmap of a contingency table for two categorical variables.
+	/// A scale that gives a color to each value of a numeric variable. Its color bar is at the right of the plot.
+	struct ColorScale
+	{
+		enum class Kind { Number, Count, Percent };   // how its values are written
+		double lo = 0;            // the values beyond the limits have the color of the nearest one
+		double hi = 1;
+		QString label;            // the title of the bar
+		Kind kind = Kind::Number;
+		bool from_zero = false;   // shades of the main color that start from the background, for amounts (counts,
+		                          // percentages); otherwise viridis, or shades of gray with a gray palette
+	};
+
+	/// The color scale of a heatmap, of the points of a scatter plot (see setPointValues) or of the tracks of an effects
+	/// plot (see EffectsTrace), and of their panels in a faceted plot. Kept until changed.
+	void setColorScale(std::optional<ColorScale> scale);
+	const std::optional<ColorScale> &colorScale() const { return m_color_scale; }
+
+	/// Whether the colors of the plot are those of a continuous scale, so that there is no main color to choose.
+	bool hasContinuousColors() const { return m_color_scale && !m_color_scale->from_zero; }
+
+	/// Call after setData: the values of the points on the color scale, aligned with them.
+	void setPointValues(std::vector<double> values);
+
+	/// Heatmap of a table of two categorical variables.
 	/// x_labels are the column labels (ordered left-to-right); y_labels are
-	/// the row labels (ordered top-to-bottom). counts[r][c] is the count of
-	/// observations falling in the (y_labels[r], x_labels[c]) cell. Cells
-	/// are painted with a light-to-dark single-hue gradient proportional to
-	/// the count and labelled with the count text. show_zero controls
-	/// whether zero-count cells are painted white (false) or with the
-	/// gradient base colour (true).
+	/// the row labels (ordered top-to-bottom). values[r][c] is the value of
+	/// the (y_labels[r], x_labels[c]) cell, which has the color of this value
+	/// (see setColorScale) and shows it as text. A cell whose value is NaN is
+	/// left blank.
 	void setHeatmapData(std::vector<QString> x_labels,
 	                    std::vector<QString> y_labels,
-	                    std::vector<std::vector<int>> counts,
+	                    std::vector<std::vector<double>> values,
 	                    const QString &x_label, const QString &y_label,
-	                    const QString &title,
-	                    bool show_zero = false);
+	                    const QString &title);
 
 	/// Line plot: multiple named curves on the same axes.
 	/// Used for posterior density plots and other multi-curve displays.
@@ -365,11 +386,14 @@ public:
 	/// and clicking it emits pointClicked with the row of the nearest point.
 	/// A trace with a label but no source rows (one that stands for several
 	/// rows) is highlighted and shows its label, but cannot be clicked.
+	/// With a color scale (see setColorScale), a trace that has a value has
+	/// its color, and the curves are in the neutral color of the axes.
 	struct EffectsTrace {
 		std::vector<double> x;
 		std::vector<double> y;
 		std::vector<intptr_t> source_rows;
 		QString label;
+		double value = std::numeric_limits<double>::quiet_NaN();
 	};
 	/// Points drawn with a curve: the observations behind a prediction, or
 	/// statistics with their intervals. Those with a source row are click
@@ -665,6 +689,7 @@ public:
 		std::vector<double> y;
 		std::vector<QString> point_labels;
 		std::vector<intptr_t> source_rows;
+		std::vector<double> point_values;   // on the color scale, or empty (see setPointValues)
 		std::vector<GroupData> group_data;
 		bool show_regression = false;
 		double reg_intercept = 0;
@@ -686,11 +711,11 @@ public:
 		std::vector<std::vector<double>> bar_err_lo;
 		std::vector<std::vector<double>> bar_err_hi;
 
-		// Heatmap. heatmap_counts[r][c] is the count in row r (a Y level
+		// Heatmap. heatmap_values[r][c] is the value in row r (a Y level
 		// at the grid level — see m_facet_heatmap_y_labels) and column c
 		// (an X level — m_facet_heatmap_x_labels). All cells share the
-		// same axes and the same max_count for a comparable colour scale.
-		std::vector<std::vector<int>> heatmap_counts;
+		// same axes and the same color scale.
+		std::vector<std::vector<double>> heatmap_values;
 
 		// EffectsPlot (used by the Proportion plot type when faceted).
 		// Each cell has its own set of curves; level labels (categorical
@@ -742,11 +767,10 @@ public:
 
 	/// Call BEFORE setFacetedData with inner_mode = Heatmap. Establishes
 	/// the shared X/Y categorical axes (every panel uses the same level
-	/// ordering, so cells line up) and the global max count (every panel
-	/// uses the same gradient end, so cell colours are comparable).
+	/// ordering, so cells line up). The panels share the color scale too
+	/// (see setColorScale).
 	void setFacetHeatmapShared(std::vector<QString> x_labels,
-	                           std::vector<QString> y_labels,
-	                           int max_count);
+	                           std::vector<QString> y_labels);
 
 	/// Call BEFORE setFacetedData with inner_mode = EffectsPlot.
 	/// level_labels are the categorical X-axis tick labels (shared across
@@ -840,6 +864,10 @@ private:
 	void renderEffectsPlot(QPainter &p, int left, int top, int pw, int ph);
 	void renderSurface(QPainter &p, int left, int top, int pw, int ph);
 	void renderFacetGrid(QPainter &p, int left, int top, int pw, int ph);
+	int colorBarSpace(const QFontMetrics &fm) const;
+	void renderColorBar(QPainter &p, int left, int top, int height);
+	QColor scaleColor(double value) const;
+	QString scaleText(double value, int decimals) const;
 	void renderTitle(QPainter &p, int left, int pw, int top);
 	void renderLegend(QPainter &p, int left, int top, int pw, int ph);
 	void renderStyledLegend(QPainter &p, int left, int top, int pw, int ph, bool markers);
@@ -901,6 +929,10 @@ private:
 	std::vector<QString> m_point_labels; // per-point text labels for plain scatter (empty = draw circles)
 	// Aligned 1:1 with m_x/m_y when click-to-source is enabled; empty otherwise.
 	std::vector<intptr_t> m_source_rows;
+	std::vector<double> m_point_values;   // aligned with m_x, or empty (see setPointValues)
+	std::optional<ColorScale> m_color_scale;
+	int m_color_bar_space = 0;            // the room at the right of the plot being drawn for its color bar
+	int m_color_bar_bottom = 0;           // the bottom of the frame at whose right it is
 	RefLine m_ref_line = RefLine::None;
 	bool m_reverse_x = false;
 	bool m_reverse_y = false;
@@ -997,15 +1029,12 @@ private:
 	BarLayout m_bar_layout = BarLayout::Dodge;
 
 	// Heatmap data (Mode::Heatmap).
-	// m_heatmap_counts[r][c] is the count for row r (y level) and column c
-	// (x level). m_heatmap_x_labels indexes the columns; m_heatmap_y_labels
-	// indexes the rows. m_heatmap_show_zero controls whether zero-count
-	// cells are painted with the gradient base colour (true) or left white
-	// (false; the default — keeps sparse tables readable).
+	// m_heatmap_values[r][c] is the value for row r (y level) and column c
+	// (x level), NaN if the cell is empty. m_heatmap_x_labels indexes the
+	// columns; m_heatmap_y_labels indexes the rows.
 	std::vector<QString> m_heatmap_x_labels;
 	std::vector<QString> m_heatmap_y_labels;
-	std::vector<std::vector<int>> m_heatmap_counts;
-	bool m_heatmap_show_zero = false;
+	std::vector<std::vector<double>> m_heatmap_values;
 
 	// Line plot data (multiple curves)
 	std::vector<LineCurve> m_line_curves;
@@ -1064,14 +1093,10 @@ private:
 	std::vector<QString> m_facet_color_labels;
 	std::vector<QString> m_facet_style_labels;
 
-	// Heatmap facet shared state. Every panel uses the same X/Y level lists
-	// (so the cells line up across panels) and the same max_count (so the
-	// gradient is comparable). The grid-level gradient legend is drawn once
-	// outside the panel loop; renderHeatmap suppresses its per-panel gradient
-	// when m_facet_render_active is true.
+	// Heatmap facet shared state. Every panel uses the same X/Y level lists,
+	// so that the cells line up across panels.
 	std::vector<QString> m_facet_heatmap_x_labels;
 	std::vector<QString> m_facet_heatmap_y_labels;
-	int m_facet_heatmap_max_count = 0;
 
 	// EffectsPlot facet shared state. Categorical focal-level labels (the
 	// X-axis tick labels — typically the levels of the X variable for a

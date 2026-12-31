@@ -48,7 +48,7 @@ Types of plots
      - Vowel space, with reversed axes
    * - **Heatmap**
      - Two categorical variables
-     - Number of observations for each combination
+     - Number of observations, percentage or mean of a variable for each combination
    * - **Means**
      - Categorical X, numeric Y
      - Interaction plot, e.g. duration by stress and condition
@@ -75,6 +75,8 @@ In addition to X and Y, you can use other variables to divide the data. They are
 certain types of plots.
 
 - **Group** displays each level of a variable in a different color (e.g. one color for each vowel).
+- **Color by** displays a numeric variable, such as the duration or F3, with a :ref:`color scale <stat-color-scale>` (scatter plots,
+  formant charts and trajectories). It replaces **Group**: if you choose one, the other is reset.
 - **Facet** draws a separate panel for each level of a variable (e.g. one panel per speaker). A group has the same color in all
   the panels, and the categories of the X axis are in the same order. A category that has no data in a panel leaves an empty space
   there.
@@ -86,7 +88,28 @@ certain types of plots.
 - **Path by** displays the :ref:`movement <stat-formant-paths>` of each group in a formant chart instead of its points.
 - **Pool by** replaces the observations with their mean for each level of a variable, usually the speaker. If you group a formant
   chart by vowel and pool it by speaker, for instance, each point represents the mean of a speaker for a vowel. This variable is
-  also available for :ref:`means, proportions <stat-pooled-means>`, boxplots and trajectories.
+  also available for :ref:`means, proportions <stat-pooled-means>`, boxplots, trajectories and :ref:`heatmaps <stat-heatmaps>` of means.
+
+.. _stat-color-scale:
+
+Color scale of a numeric variable
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+With **Color by**, the color of each point represents its value, from violet for the lowest one to yellow for the highest one. With the
+*Grayscale* :ref:`palette <stat-plot-colors>`, the scale is made of shades of gray. The bar to the right of the plot indicates the values that
+correspond to the colors, which are the same in all the panels. A formant chart can thus show whether the shortest vowels are also the most
+centralized ones.
+
+The scale covers all the values. If a few extreme values take up most of it, the other points have similar colors. In this case, set the
+**Custom color range** in the **Customize…** dialog: the values beyond the limits have the color of the nearest one. Since the
+points do not belong to groups, **Means** and **Ellipses** are not available, unlike the regression line and the LOESS curve. The rows
+that have no value for this variable are left out, and they are counted as missing in the summary table.
+
+In a trajectory plot, the colors are those of the tracks, and the central line is displayed in a neutral color. The value of a track is the mean of
+its rows, and if you use **Pool by**, the value of a speaker is the mean of their tracks.
+
+A color scale gives a general impression of a third variable, but colors are more difficult to compare than positions. If the relation
+is important for your analysis, plot this variable on one of the axes as well.
 
 .. _stat-overlay-options:
 
@@ -163,6 +186,28 @@ effect and its uncertainty, use a :ref:`mixed model <stat-random-effects>`.
 
 If the two values of Y do not overlap along X in a group, for instance if all the tokens above a given speech rate are deleted and none
 below it, the slope of the curve is infinite. The curve is then left out, and a message below the plot indicates the reason.
+
+.. _stat-heatmaps:
+
+Heatmaps
+~~~~~~~~
+
+A heatmap is a table of two categorical variables in which the color of each cell represents its value. The **Cells** menu determines this
+value:
+
+- *Counts* displays the number of observations.
+- *Percent of the row* and *Percent of the column* display the share of the cell in its row or its column. They are preferable to counts if the rows
+  or the columns have very different sizes. In a confusion matrix whose rows are the stimuli, for instance, the percentages of the
+  rows are the rates of each response.
+- *Mean of...* displays the mean of a numeric variable, which you choose in the **Variable** menu, for example the duration of a vowel
+  according to the preceding and the following consonant. If its values are 0 and 1, the mean is a proportion, which is displayed as a
+  percentage. Choose the speaker in **Pool by** to give the same weight to every speaker.
+
+A blank cell has no observations, which must not be confused with a zero. With **Facet**, the panels share the same colors, and the
+percentages are calculated separately in each panel. If the cells are too small for their values, only the colors are displayed.
+
+A mean that is based on a few observations has the same appearance as a reliable one. It is therefore advisable to check the number
+of observations of each cell in the summary table.
 
 Scatter plots
 ~~~~~~~~~~~~~
@@ -253,7 +298,7 @@ Summary table
 -------------
 
 The table below the plot contains descriptive statistics for the variables that are displayed. They depend on the type of plot: the count, the
-mean, the standard deviation and the quartiles for a histogram or a boxplot, for example, and proportions with their intervals for a **Proportion** plot. With **Pool by**, a column such as *N(Speaker)* indicates the number of
+mean, the standard deviation and the quartiles for a histogram or a boxplot, for example, and proportions with their intervals for a **Proportion** plot. For a heatmap of counts or percentages, it is a contingency table with the percentages of the rows or of the columns; for a heatmap of means, it has one row per cell. With **Pool by**, a column such as *N(Speaker)* indicates the number of
 speakers next to the number of observations, and the other statistics are those of the speakers' means. If there are groups or panels, the statistics are given separately for each of them. In some types of plots, a
 **Missing** column indicates the number of rows that were left out because a value is missing.
 
@@ -265,8 +310,9 @@ proposes the :ref:`default format <preferences-table-format>`, and the arrow let
 Customization and export
 ------------------------
 
-**Customize…** allows you to change the title, the labels and the range of the axes, and the number of panels per row. These
-settings are kept when you change the variables, but not when you choose another type of plot.
+**Customize…** allows you to change the title, the labels and the range of the axes, the limits of the color scale if the plot has one, and
+the number of panels per row. These settings are kept when you change the variables, but not when you choose another type of plot. The
+limits of the color scale are also reset when it represents another variable.
 
 .. _stat-plot-colors:
 
@@ -290,7 +336,8 @@ updated immediately.
    * - Grayscale
      - Shades of gray, for printing in black and white. Beyond four groups, the shades are difficult to tell apart.
 
-If the plot has no groups, you can choose its main color instead. The colors are shared by the plots of the **Explore**,
+If the plot has no groups, you can choose its main color instead. If its colors represent a numeric variable, only the *Grayscale* palette
+changes them. The colors are shared by the plots of the **Explore**,
 **Effects** and **Diagnostics** tabs and are attached to the names of the groups: a vowel has the same color in a formant chart
 and in an effects plot. They are kept until the analysis is closed, but they are not saved with it.
 

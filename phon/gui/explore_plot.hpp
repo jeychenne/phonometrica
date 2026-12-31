@@ -26,6 +26,7 @@
 
 #include <cmath>
 #include <functional>
+#include <map>
 #include <optional>
 #include <vector>
 #include <QCoreApplication>
@@ -38,6 +39,7 @@
 #include <phon/gui/eda_logistic.hpp>
 #include <phon/gui/eda_proportion.hpp>
 #include <phon/gui/eda_path.hpp>
+#include <phon/gui/eda_table.hpp>
 #include <phon/gui/eda_trajectory.hpp>
 #include <phon/gui/level_order.hpp>
 #include <phon/gui/plot_widget.hpp>
@@ -79,6 +81,8 @@ struct ExploreCustomization
 	std::optional<double> x_max;
 	std::optional<double> y_min;
 	std::optional<double> y_max;
+	std::optional<double> color_min;   // the limits of the color scale
+	std::optional<double> color_max;
 	int facet_ncols = 0;        // 0 = auto (default cap of 4)
 	PlotColors colors;          // chosen in a dialog of its own
 
@@ -87,6 +91,7 @@ struct ExploreCustomization
 		return title.isEmpty() && x_label.isEmpty() && y_label.isEmpty()
 		    && !x_min.has_value() && !x_max.has_value()
 		    && !y_min.has_value() && !y_max.has_value()
+		    && !color_min.has_value() && !color_max.has_value()
 		    && facet_ncols == 0 && colors.isDefault();
 	}
 	void clear()
@@ -94,6 +99,7 @@ struct ExploreCustomization
 		title.clear(); x_label.clear(); y_label.clear();
 		x_min.reset(); x_max.reset();
 		y_min.reset(); y_max.reset();
+		color_min.reset(); color_max.reset();
 		facet_ncols = 0;
 		colors = PlotColors();
 	}
@@ -108,9 +114,10 @@ struct ExploreSpec
 	// Variable slots. z is the third formant of the 3D formant chart. pool is the unit (e.g. the speaker) over which the
 	// observations are averaged first, so that the plot shows the units and their statistics; style, with group, is a
 	// second grouping variable (shape of the points, type of the lines). path (formant chart) is the time, or a variable
-	// such as the decade, along which the mean position of each group is followed.
+	// such as the decade, along which the mean position of each group is followed. color (scatter plot, formant chart and
+	// trajectory, without group) is a numeric variable shown by the color of the points or of the tracks.
 	QString x, y, z;
-	QString group, facet, pool, style, label, series, path;
+	QString group, facet, pool, style, label, series, path, color;
 
 	// Histogram: bins (0 = automatic; also the time bins of a trajectory, and those of a proportion with a numeric X), "bars", "both" (bars and density curves)
 	// or "density", and the bandwidth factor of the density curves.
@@ -131,6 +138,10 @@ struct ExploreSpec
 	bool means = false;
 	bool ellipses = false;
 	int ellipse_level = 68;
+
+	// Heatmap: what the cells show, and for means, the variable that is averaged.
+	eda::CellValue cells = eda::CellValue::Count;
+	QString value;
 
 	// Formant chart, and the view of the 3D chart (radians; NaN: the plot's current view).
 	FormantPair formant_pair = FormantPair::F1F2;
@@ -173,6 +184,10 @@ struct ExploreControls
 	bool style_label = false, style_combo = false;
 	bool label_label = false, label_combo = false;
 	bool path_label = false, path_combo = false;
+	bool color_label = false, color_combo = false;
+	bool color_limits = false;   // the plot has a color scale, whose limits can be chosen
+	bool cells_label = false, cells_combo = false;
+	bool value_label = false, value_combo = false;
 	bool facet_label = false, facet_combo = false;
 	bool mean_check = false;
 	bool ellipse_check = false, ellipse_spin = false;
@@ -257,10 +272,14 @@ public:
 	// Whether a column of the data holds numbers (its first non-empty values parse as numbers).
 	static bool columnIsNumeric(const DataTable *data, const String &name);
 
-	// Remove from a formant chart the options of its paths that do not apply to them: all of them without a path; those of
+	// Remove the options that do not apply to the plot. From any plot: the color scale of the points if it has groups, and
+	// the options of heatmaps if it is not one. From a formant chart the options of its paths that do not apply to them: all of them without a path; those of
 	// the time if the path follows the levels of a categorical variable; the tracks if there is nothing to draw them from.
 	// Remove from a plot of proportions the bins and the logistic curve if X is not a number.
 	static void cleanOptions(ExploreSpec &spec, const DataTable *data);
+
+	// The type of plot that Auto draws with the variables of a spec, or the type of the spec.
+	static ExplorePlotType effectiveType(const ExploreSpec &spec, const DataTable *data);
 
 	// Whether the X of a plot of proportions is read as a number: a numeric column other than a 0/1 one, or a virtual column.
 	static bool proportionIsNumeric(const DataTable *data, const QString &x);
@@ -288,6 +307,19 @@ private:
 	struct EdaTrajectoryData : EdaLevels
 	{
 		eda::TrajectoryResult result;
+		std::vector<double> colors;                      // Color by: the value of each row
+		std::vector<std::map<int, double>> unit_colors;  // and of each unit, by facet
+		// The value of a track on the color scale, NaN without one.
+		double colorOf(const eda::TrajectoryTrace &trace, size_t facet) const;
+	};
+
+	struct EdaTableData : EdaLevels
+	{
+		eda::TableResult result;
+		std::vector<QString> rows, columns;   // the levels of Y and of X
+		bool percent = false;                 // the means are proportions
+		// The value of a cell as the plot shows it, NaN if it has no observation.
+		double value(const eda::TableCell &cell, eda::CellValue kind) const;
 	};
 
 	struct EdaPathData : EdaLevels
@@ -318,7 +350,7 @@ private:
 	};
 
 	// The columns of the grouping variables of a plot, -1 for those that are not used.
-	struct EdaColumns { intptr_t group = -1, facet = -1, style = -1, pool = -1; };
+	struct EdaColumns { intptr_t group = -1, facet = -1, style = -1, pool = -1, color = -1; };
 
 	bool isColumnNumeric(const String &col_name) const;
 	bool isColumnBinary(const String &col_name) const { return columnIsBinary(m_data, col_name); }
@@ -347,6 +379,17 @@ private:
 	// Proportions with a numeric X.
 	EdaRateData computeEdaRates(const std::function<double(intptr_t)> &xn, const std::function<double(intptr_t)> &yn,
 	                            const EdaColumns &cols) const;
+	// The table behind a heatmap.
+	EdaTableData computeEdaTable(const std::function<String(intptr_t)> &xc, const std::function<String(intptr_t)> &yc,
+	                             const EdaColumns &cols) const;
+	// The column of Color by if it applies to this type of plot with the other choices, or -1.
+	intptr_t colorColumn(ExplorePlotType type) const;
+	// The column of the means of a heatmap, or -1.
+	intptr_t valueColumn() const;
+	// Give the plot a color scale over these values, or within the limits chosen by the user.
+	void setColorScale(double lo, double hi, const QString &label, PlotWidget::ColorScale::Kind kind, bool from_zero);
+	// The name of a column with its unit.
+	QString nameWithUnit(const QString &name) const;
 	// The columns of the grouping variables that apply to a type of plot which summarizes the observations.
 	EdaColumns edaColumns(ExplorePlotType type) const;
 	// "20 levels of Speaker"

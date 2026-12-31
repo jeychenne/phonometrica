@@ -1667,6 +1667,12 @@ if(WITH_APPLICATION)
     set_target_properties(test_eda_path PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
     add_test(NAME eda_path COMMAND test_eda_path)
 
+    # Headless test of the data behind the Explore tab's heatmaps, against R (see tools/test_eda_table.cpp).
+    add_executable(test_eda_table tools/test_eda_table.cpp phon/gui/eda_table.cpp)
+    target_include_directories(test_eda_table PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    set_target_properties(test_eda_table PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
+    add_test(NAME eda_table COMMAND test_eda_table)
+
     # Headless test of the LOESS smoother of the Explore tab's scatter plots, against R (see tools/test_eda_loess.cpp).
     add_executable(test_eda_loess tools/test_eda_loess.cpp phon/gui/eda_loess.cpp)
     target_include_directories(test_eda_loess PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})

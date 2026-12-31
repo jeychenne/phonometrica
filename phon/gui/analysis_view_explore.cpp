@@ -85,6 +85,9 @@ void AnalysisView::onEdaPlotTypeChanged()
 		reset(m_eda_style_combo);
 		reset(m_eda_label_combo);
 		reset(m_eda_path_combo);
+		reset(m_eda_color_combo);
+		reset(m_eda_cells_combo);
+		reset(m_eda_value_combo);
 		reset(m_eda_facet_combo);
 		reset(m_eda_series_combo);
 		reset(m_eda_z_combo);
@@ -238,6 +241,29 @@ void AnalysisView::applyEdaPlotTypeDefaults(EdaPlotType type)
 	}
 }
 
+void AnalysisView::onEdaGroupChanged()
+{
+	if (m_eda_group_combo->currentIndex() > 0 && m_eda_color_combo->currentIndex() > 0)
+	{
+		QSignalBlocker blocker(m_eda_color_combo);
+		m_eda_color_combo->setCurrentIndex(0);
+	}
+	onEdaChanged();
+}
+
+void AnalysisView::onEdaColorChanged()
+{
+	if (sender() == m_eda_color_combo && m_eda_color_combo->currentIndex() > 0)
+	{
+		QSignalBlocker blocker(m_eda_group_combo);
+		m_eda_group_combo->setCurrentIndex(0);
+	}
+	// The limits of the scale were those of another quantity.
+	m_eda_customization.color_min.reset();
+	m_eda_customization.color_max.reset();
+	onEdaChanged();
+}
+
 void AnalysisView::onEdaChanged()
 {
 	updateEdaPlot();
@@ -353,6 +379,24 @@ void AnalysisView::onCustomizeEda()
 	form->addRow(xrange_check, make_range_row(xmin_edit, xmax_edit));
 	form->addRow(yrange_check, make_range_row(ymin_edit, ymax_edit));
 
+	// The limits of the color scale, if the plot has one.
+	auto *cmin_edit = make_range_field(m_eda_customization.color_min);
+	auto *cmax_edit = make_range_field(m_eda_customization.color_max);
+	const bool c_initial = m_eda_customization.color_min.has_value() && m_eda_customization.color_max.has_value();
+	auto *crange_check = new QCheckBox(tr("Custom color range:"));
+	crange_check->setToolTip(tr("The limits of the color scale. The values beyond them have the color of the nearest limit."));
+	crange_check->setChecked(c_initial);
+	cmin_edit->setEnabled(c_initial);
+	cmax_edit->setEnabled(c_initial);
+	connect(crange_check, &QCheckBox::toggled, &dlg, [cmin_edit, cmax_edit](bool on) {
+		cmin_edit->setEnabled(on);
+		cmax_edit->setEnabled(on);
+		if (on) cmin_edit->setFocus();
+	});
+	auto *crange_row = make_range_row(cmin_edit, cmax_edit);
+	form->addRow(crange_check, crange_row);
+	form->setRowVisible(crange_row, m_eda_color_limits);
+
 	// Facet columns spinbox. 0 means auto.
 	auto *facet_ncols_spin = new QSpinBox;
 	facet_ncols_spin->setRange(0, 8);
@@ -403,6 +447,16 @@ void AnalysisView::onCustomizeEda()
 				return;
 			}
 		}
+		if (crange_check->isChecked()) {
+			auto lo = parse_range_field(cmin_edit);
+			auto hi = parse_range_field(cmax_edit);
+			if (!lo.has_value() || !hi.has_value() || *lo == *hi) {
+				QMessageBox::warning(&dlg, tr("Custom color range"),
+				    tr("The color range needs two different numbers. Uncheck \u201cCustom color range\u201d to cover all "
+				       "the values instead."));
+				return;
+			}
+		}
 		dlg.accept();
 	};
 	connect(bbox, &QDialogButtonBox::accepted, &dlg, try_accept);
@@ -421,6 +475,9 @@ void AnalysisView::onCustomizeEda()
 		ymax_edit->clear();
 		xrange_check->setChecked(false);
 		yrange_check->setChecked(false);
+		cmin_edit->clear();
+		cmax_edit->clear();
+		crange_check->setChecked(false);
 		facet_ncols_spin->setValue(0);
 	});
 
@@ -452,6 +509,12 @@ void AnalysisView::onCustomizeEda()
 		m_eda_customization.y_min.reset();
 		m_eda_customization.y_max.reset();
 	}
+	m_eda_customization.color_min.reset();
+	m_eda_customization.color_max.reset();
+	if (crange_check->isChecked()) {
+		m_eda_customization.color_min = parse_range_field(cmin_edit);
+		m_eda_customization.color_max = parse_range_field(cmax_edit);
+	}
 	m_eda_customization.facet_ncols = facet_ncols_spin->value();
 
 	// If the user inverted min/max (e.g. typed 200 in min, 100 in max),
@@ -462,6 +525,7 @@ void AnalysisView::onCustomizeEda()
 	};
 	fix(m_eda_customization.x_min, m_eda_customization.x_max);
 	fix(m_eda_customization.y_min, m_eda_customization.y_max);
+	fix(m_eda_customization.color_min, m_eda_customization.color_max);
 
 	// Re-render with new customization applied.
 	updateEdaPlot();
@@ -768,6 +832,9 @@ ExploreSpec AnalysisView::exploreSpec() const
 	spec.style = slot(m_eda_style_combo);
 	spec.label = slot(m_eda_label_combo);
 	spec.path = slot(m_eda_path_combo);
+	spec.color = slot(m_eda_color_combo);
+	spec.cells = static_cast<eda::CellValue>(m_eda_cells_combo->currentData().toInt());
+	spec.value = slot(m_eda_value_combo);
 	spec.series = slot(m_eda_series_combo);
 	spec.bins = m_bins_spin->value();
 	spec.hist_show = m_eda_hist_show_combo->currentData().toString();
@@ -842,6 +909,9 @@ void AnalysisView::setExploreSpec(const ExploreSpec &spec)
 	set_slot(m_eda_style_combo, spec.style);
 	set_slot(m_eda_label_combo, spec.label);
 	set_slot(m_eda_path_combo, spec.path);
+	set_slot(m_eda_color_combo, spec.color);
+	set_data(m_eda_cells_combo, (int) spec.cells);
+	set_slot(m_eda_value_combo, spec.value);
 	set_slot(m_eda_series_combo, spec.series);
 	set_value(m_bins_spin, spec.bins);
 	set_data(m_eda_hist_show_combo, spec.hist_show);
@@ -897,6 +967,13 @@ void AnalysisView::applyEdaControls(const ExploreControls &ctl)
 	m_eda_label_combo->setVisible(ctl.label_combo);
 	m_eda_path_label->setVisible(ctl.path_label);
 	m_eda_path_combo->setVisible(ctl.path_combo);
+	m_eda_color_label->setVisible(ctl.color_label);
+	m_eda_color_combo->setVisible(ctl.color_combo);
+	m_eda_cells_label->setVisible(ctl.cells_label);
+	m_eda_cells_combo->setVisible(ctl.cells_combo);
+	m_eda_value_label->setVisible(ctl.value_label);
+	m_eda_value_combo->setVisible(ctl.value_combo);
+	m_eda_color_limits = ctl.color_limits;
 	m_eda_facet_label->setVisible(ctl.facet_label);
 	m_eda_facet_combo->setVisible(ctl.facet_combo);
 	m_eda_mean_check->setVisible(ctl.mean_check);

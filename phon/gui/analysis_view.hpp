@@ -635,8 +635,19 @@ private:
 	QComboBox *m_eda_label_combo = nullptr;
 	QLabel *m_eda_path_label = nullptr;
 	QComboBox *m_eda_path_combo = nullptr;   // formant chart: the variable that the paths follow
+	// The numeric variable shown by a color scale. It excludes Group: choosing one resets the other.
+	QLabel *m_eda_color_label = nullptr;
+	QComboBox *m_eda_color_combo = nullptr;
+	void onEdaGroupChanged();
+	void onEdaColorChanged();
 	QLabel *m_eda_facet_label = nullptr;
 	QComboBox *m_eda_facet_combo = nullptr;
+	// Heatmap: what the cells show, and the variable of their means.
+	QLabel *m_eda_cells_label = nullptr;
+	QComboBox *m_eda_cells_combo = nullptr;
+	QLabel *m_eda_value_label = nullptr;
+	QComboBox *m_eda_value_combo = nullptr;
+	bool m_eda_color_limits = false;   // the plot has a color scale (see onCustomizeEda)
 	QCheckBox *m_eda_mean_check = nullptr;
 	QCheckBox *m_eda_ellipse_check = nullptr;
 	QSpinBox *m_eda_ellipse_spin = nullptr;

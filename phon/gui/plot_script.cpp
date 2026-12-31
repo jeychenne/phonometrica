@@ -134,9 +134,13 @@ const std::vector<DataOption> &dataOptions()
 		{ "group",      { T::Histogram, T::BarChart, T::Means, T::Proportion, T::BoxPlot, T::Scatter, T::FormantChart,
 		                  T::Trajectory } },
 		{ "facet",      {} },
-		{ "pool",       { T::BarChart, T::Means, T::Proportion, T::BoxPlot, T::Scatter, T::FormantChart, T::Trajectory } },
+		{ "pool",       { T::BarChart, T::Means, T::Proportion, T::BoxPlot, T::Scatter, T::FormantChart, T::Trajectory,
+		                  T::Heatmap } },
 		{ "style",      { T::Means, T::Proportion, T::Scatter, T::FormantChart, T::Trajectory } },
 		{ "label",      { T::Scatter, T::FormantChart } },
+		{ "color",      { T::Scatter, T::FormantChart, T::Trajectory } },
+		{ "cells",      { T::Heatmap } },
+		{ "value",      { T::Heatmap } },
 		{ "path",       { T::FormantChart } },
 		{ "series",     { T::Trajectory, T::FormantChart } },
 		{ "bins",       { T::Histogram, T::Proportion, T::Trajectory, T::FormantChart } },
@@ -166,6 +170,7 @@ const std::vector<DataOption> &dataOptions()
 		{ "ylab",       {} },
 		{ "xlim",       {} },
 		{ "ylim",       {} },
+		{ "colorlim",   { T::Scatter, T::FormantChart, T::Trajectory, T::Heatmap } },
 		{ "columns",    {} },
 		{ "palette",    {} },
 		{ "colors",     {} },
@@ -288,7 +293,8 @@ struct OptionReader
 		QString name;
 		try { name = qstr(v.to<String>()); } catch (std::exception &) { }
 		const QColor c = QColor::fromString(name);
-		if (!c.isValid()) bad(QStringLiteral("colors, e.g. \"#1f77b4\" or \"darkred\""));
+		if (!c.isValid()) bad(QStringLiteral("colors, e.g. \"#1f77b4\" or \"darkred\" (the option \"color\" "
+		                                    "is the numeric variable shown by the color)"));
 		return c;
 	}
 
@@ -538,6 +544,34 @@ ExploreSpec buildDataSpec(Isolate &iso, const PlotFormula &formula, const DataTa
 		else if (key == "label") column(spec.label);
 		else if (key == "series") column(spec.series);
 		else if (key == "path") column(spec.path);
+		else if (key == "value") column(spec.value);
+		else if (key == "color")
+		{
+			const QString expected = QStringLiteral("the name of a numeric column (the colors themselves are chosen with the "
+			                                        "option \"colors\")");
+			if (!v.is<String>()) r.bad(expected);
+			spec.color = r.string(v);
+			if (data.find_column(pstr(spec.color)) < 0)
+			{
+				if (QColor::fromString(spec.color).isValid()) r.bad(expected);
+				checkColumn(iso, data, spec.color, "color");
+			}
+		}
+		else if (key == "cells")
+		{
+			QString s = r.choice(v, { "count", "row", "column", "mean" });
+			spec.cells = (s == QLatin1String("row")) ? eda::CellValue::RowPercent
+			           : (s == QLatin1String("column")) ? eda::CellValue::ColumnPercent
+			           : (s == QLatin1String("mean")) ? eda::CellValue::Mean : eda::CellValue::Count;
+		}
+		else if (key == "colorlim")
+		{
+			auto [lo, hi] = r.pair(v);
+			if (lo > hi) std::swap(lo, hi);
+			if (lo == hi) r.bad(QStringLiteral("two different numbers"));
+			spec.custom.color_min = lo;
+			spec.custom.color_max = hi;
+		}
 		else if (key == "order") spec.order = r.levelOrders(v, data);
 		else if (key == "bins")
 		{
@@ -629,6 +663,54 @@ ExploreSpec buildDataSpec(Isolate &iso, const PlotFormula &formula, const DataTa
 	if (has("style") && spec.group.isEmpty())
 		fail(iso, QStringLiteral("option \"style\" needs \"group\": it varies the marker shape or the line type within "
 		                         "each group"));
+	// The color scale, and the values of a heatmap. "auto" has already chosen its kind for these checks.
+	const ExplorePlotType drawn = ExplorePlotter::effectiveType(spec, &data);
+	if (!spec.color.isEmpty())
+	{
+		if (!ExplorePlotter::columnIsNumeric(&data, pstr(spec.color)))
+			fail(iso, QStringLiteral("option \"color\" needs a numeric column: \"%1\" is not numeric. The option \"group\" "
+			                         "shows its levels in different colors").arg(spec.color));
+		if (!spec.group.isEmpty())
+			fail(iso, QStringLiteral("options \"color\" and \"group\" cannot be used together: the colors show either a numeric "
+			                         "variable or groups"));
+		if (has("colors"))
+			fail(iso, QStringLiteral("option \"colors\" gives the colors of the groups, which a plot with \"color\" does not have: "
+			                         "the limits of its color scale are set with \"colorlim\""));
+		for (auto *name : { "path", "means", "ellipses", "level" })
+			if (has(name))
+				fail(iso, QStringLiteral("option \"%1\" does not apply with \"color\": it is for groups").arg(QLatin1String(name)));
+		if (spec.formant_pair == FormantPair::F1F2F3)
+			fail(iso, QStringLiteral("option \"color\" does not apply to the 3D formant chart"));
+		const bool has_series = has("series") || (data.row_count() > 0 && data.row_series(0) >= 0);
+		if (drawn == T::Trajectory && (!spec.tracks || (!has_series && spec.pool.isEmpty())))
+			fail(iso, !spec.tracks ? QStringLiteral("option \"color\" of a trajectory plot is the color of the tracks: it cannot be "
+			                                        "used with tracks = false")
+			                       : QStringLiteral("option \"color\" of a trajectory plot is the color of the tracks: it needs "
+			                                        "\"series\", the column that identifies the tokens, or \"pool\""));
+	}
+	else if (has("colorlim") && drawn != T::Heatmap && drawn != T::Auto)
+	{
+		fail(iso, QStringLiteral("option \"colorlim\" sets the limits of a color scale: it needs \"color\", a numeric variable"));
+	}
+	if (drawn == T::Heatmap)
+	{
+		if (has("value") && spec.cells != eda::CellValue::Mean)
+			fail(iso, QStringLiteral("option \"value\" is the variable whose mean the cells show: add cells = \"mean\""));
+		if (spec.cells == eda::CellValue::Mean)
+		{
+			if (spec.value.isEmpty())
+				fail(iso, QStringLiteral("cells = \"mean\" needs the option \"value\", the numeric variable that is averaged"));
+			if (!ExplorePlotter::columnIsNumeric(&data, pstr(spec.value)))
+				fail(iso, QStringLiteral("option \"value\" needs a numeric column: \"%1\" is not numeric").arg(spec.value));
+			if (has("colors"))
+				fail(iso, QStringLiteral("option \"colors\" does not apply to a heatmap of means, which has a color scale: its "
+				                         "limits are set with \"colorlim\""));
+		}
+		else if (has("pool"))
+		{
+			fail(iso, QStringLiteral("option \"pool\" of a heatmap applies to means: add cells = \"mean\" and value"));
+		}
+	}
 	if (type == T::FormantChart)
 	{
 		// The options of the paths, and those of the points, which the paths replace.
@@ -1064,6 +1146,8 @@ void appendCustomization(QStringList &args, const ExploreCustomization &c)
 	if (!c.y_label.isEmpty()) args << QStringLiteral("ylab = ") + literal(c.y_label);
 	if (c.x_min && c.x_max) args << QStringLiteral("xlim = [%1, %2]").arg(number(*c.x_min), number(*c.x_max));
 	if (c.y_min && c.y_max) args << QStringLiteral("ylim = [%1, %2]").arg(number(*c.y_min), number(*c.y_max));
+	if (c.color_min && c.color_max)
+		args << QStringLiteral("colorlim = [%1, %2]").arg(number(*c.color_min), number(*c.color_max));
 	if (!c.colors.palette.isEmpty()) args << QStringLiteral("palette = ") + literal(c.colors.palette);
 	const auto &custom = c.colors.custom;
 	QStringList colors;
@@ -1118,10 +1202,19 @@ QString exploreSpecToScript(const ExploreSpec &spec, const QString &data)
 
 	if (type != T::Heatmap) column("group", spec.group);
 	if (!chart3d) column("facet", spec.facet);
-	if (type != T::BarChart || !y.isEmpty()) column("pool", spec.pool);
+	if (type == T::Heatmap ? spec.cells == eda::CellValue::Mean : (type != T::BarChart || !y.isEmpty()))
+		column("pool", spec.pool);
 	if (!spec.group.isEmpty()) column("style", spec.style);
 	if (!paths) column("label", spec.label);
 	if (paths) column("path", spec.path);
+	if (spec.group.isEmpty() && !paths && !chart3d) column("color", spec.color);
+	if ((type == T::Heatmap || type == T::Auto) && spec.cells != defaults.cells)
+	{
+		args << QStringLiteral("cells = \"%1\"").arg(spec.cells == eda::CellValue::RowPercent ? QStringLiteral("row")
+		                                           : spec.cells == eda::CellValue::ColumnPercent ? QStringLiteral("column")
+		                                                                                         : QStringLiteral("mean"));
+		if (spec.cells == eda::CellValue::Mean) column("value", spec.value);
+	}
 	if (paths || type != T::FormantChart) column("series", spec.series);
 	appendOrder(args, spec.order);
 

@@ -131,6 +131,56 @@ static constexpr double MEAN_MARKER_SIZE = 5.0;
 
 static constexpr int ELLIPSE_SEGMENTS = 64;
 
+static constexpr int COLOR_BAR_GAP = 12;         // between the plot and its color bar
+static constexpr int COLOR_BAR_WIDTH = 14;
+static constexpr int FACET_HEADER_HEIGHT = 18;   // the title of a panel
+
+
+// ── Continuous colors ───────────────────────────────────────────────
+
+static QColor mix_colors(const QColor &a, const QColor &b, double t)
+{
+	auto mix = [t](int from, int to) { return int(std::lround(from + (to - from) * t)); };
+	return QColor(mix(a.red(), b.red()), mix(a.green(), b.green()), mix(a.blue(), b.blue()));
+}
+
+// Viridis (matplotlib's perceptually uniform sequential map), piecewise
+// linear through nine anchors; t in [0, 1].
+static QColor viridis(double t)
+{
+	static const QColor anchors[9] = {
+		{68, 1, 84}, {71, 44, 122}, {59, 81, 139}, {44, 113, 142}, {33, 144, 141},
+		{39, 173, 129}, {92, 200, 99}, {170, 220, 50}, {253, 231, 37}
+	};
+	if (!(t >= 0)) t = 0;
+	if (t > 1) t = 1;
+	const double pos = t * 8.0;
+	const int i = std::min(7, (int) std::floor(pos));
+	return mix_colors(anchors[i], anchors[i + 1], pos - i);
+}
+
+// The color of a value at t in [0, 1] of a continuous scale: viridis, or with a gray palette, a gray that stands out more
+// and more from the background.
+static QColor continuous_color(double t)
+{
+	if (!pal().gray) return viridis(t);
+	return mix_colors(pal().background, pal().emphasis, 0.15 + 0.85 * t);
+}
+
+// A vertical color bar in its frame; color(t) is the color at t in [0, 1] from the bottom.
+static void draw_color_bar(QPainter &p, const QRect &rect, const std::function<QColor(double)> &color)
+{
+	QImage bar(1, 256, QImage::Format_ARGB32);
+	for (int i = 0; i < 256; i++) bar.setPixelColor(0, 255 - i, color(i / 255.0));
+	p.save();
+	p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+	p.drawImage(QRectF(rect), bar);
+	p.restore();
+	p.setPen(QPen(pal().axis, 1));
+	p.setBrush(Qt::NoBrush);
+	p.drawRect(rect);
+}
+
 
 // ── Axis tick helpers ───────────────────────────────────────────────
 
@@ -308,6 +358,7 @@ void PlotWidget::setData(std::vector<double> x, std::vector<double> y,
 	m_guide_lines.clear();
 	m_point_labels = std::move(point_labels);
 	m_source_rows = std::move(source_rows);
+	m_point_values.clear();
 	m_x_label = x_label;
 	m_y_label = y_label;
 	m_title = title;
@@ -1167,18 +1218,37 @@ void PlotWidget::setBarReferenceLines(std::vector<double> values)
 	update();
 }
 
+void PlotWidget::setColorScale(std::optional<ColorScale> scale)
+{
+	m_color_scale = std::move(scale);
+	if (m_color_scale && !(m_color_scale->hi > m_color_scale->lo))
+	{
+		// A single value: it is in the middle of the scale.
+		const double pad = (m_color_scale->lo != 0) ? std::abs(m_color_scale->lo) * 0.1 : 0.5;
+		m_color_scale->lo -= pad;
+		m_color_scale->hi = m_color_scale->lo + 2 * pad;
+	}
+	m_cache_valid = false;
+	update();
+}
+
+void PlotWidget::setPointValues(std::vector<double> values)
+{
+	m_point_values = std::move(values);
+	m_cache_valid = false;
+	update();
+}
+
 void PlotWidget::setHeatmapData(std::vector<QString> x_labels,
                                  std::vector<QString> y_labels,
-                                 std::vector<std::vector<int>> counts,
+                                 std::vector<std::vector<double>> values,
                                  const QString &x_label, const QString &y_label,
-                                 const QString &title,
-                                 bool show_zero)
+                                 const QString &title)
 {
 	m_mode = Mode::Heatmap;
 	m_heatmap_x_labels = std::move(x_labels);
 	m_heatmap_y_labels = std::move(y_labels);
-	m_heatmap_counts = std::move(counts);
-	m_heatmap_show_zero = show_zero;
+	m_heatmap_values = std::move(values);
 	m_x_label = x_label;
 	m_y_label = y_label;
 	m_title = title;
@@ -1600,12 +1670,10 @@ void PlotWidget::setFacetedData(std::vector<FacetCell> cells,
 
 
 void PlotWidget::setFacetHeatmapShared(std::vector<QString> x_labels,
-                                       std::vector<QString> y_labels,
-                                       int max_count)
+                                       std::vector<QString> y_labels)
 {
 	m_facet_heatmap_x_labels = std::move(x_labels);
 	m_facet_heatmap_y_labels = std::move(y_labels);
-	m_facet_heatmap_max_count = max_count;
 }
 
 
@@ -1661,8 +1729,9 @@ void PlotWidget::clear()
 	m_bar_group_labels.clear();
 	m_heatmap_x_labels.clear();
 	m_heatmap_y_labels.clear();
-	m_heatmap_counts.clear();
-	m_heatmap_show_zero = false;
+	m_heatmap_values.clear();
+	m_point_values.clear();
+	m_color_scale.reset();
 	m_group_data.clear();
 	m_color_labels.clear();
 	m_style_labels.clear();
@@ -1692,7 +1761,6 @@ void PlotWidget::clear()
 	m_facet_style_labels.clear();
 	m_facet_heatmap_x_labels.clear();
 	m_facet_heatmap_y_labels.clear();
-	m_facet_heatmap_max_count = 0;
 	m_facet_eff_level_labels.clear();
 	m_facet_eff_curve_labels.clear();
 	m_facet_eff_caption.clear();
@@ -2105,6 +2173,19 @@ void PlotWidget::renderPlot(QPainter &p, int w, int h)
 	p.setRenderHint(QPainter::Antialiasing);
 	p.fillRect(0, 0, w, h, pal().background);
 
+	// The color bar has a strip of its own, unless there is no room for it.
+	m_color_bar_space = 0;
+	m_color_bar_bottom = (m_mode == Mode::Heatmap || (m_mode == Mode::Facet && m_facet_inner_mode == FacetInnerMode::Heatmap))
+	                     ? 0 : top + ph;   // a heatmap has its labels under its frame (see renderHeatmap)
+	if (m_color_scale)
+	{
+		QFont font;
+		font.setPixelSize(11);
+		const int space = colorBarSpace(QFontMetrics(font));
+		if (pw - space >= 60) m_color_bar_space = space;
+		pw -= m_color_bar_space;
+	}
+
 	switch (m_mode)
 	{
 	case Mode::Scatter:        renderScatter(p, left, top, pw, ph, 0, 0, 0, 0); break;
@@ -2121,6 +2202,96 @@ void PlotWidget::renderPlot(QPainter &p, int w, int h)
 	case Mode::Scatter3D:      renderScatter3D(p, left, top, pw, ph); break;
 	default: break;
 	}
+
+	if (m_color_bar_space > 0 && m_color_bar_bottom > top)
+	{
+		// At the height of the frames of the panels, under their titles.
+		const int header = (m_mode == Mode::Facet) ? FACET_HEADER_HEIGHT : 0;
+		renderColorBar(p, left + pw + COLOR_BAR_GAP, top + header, m_color_bar_bottom - top - header);
+	}
+}
+
+
+// ── Color scale ─────────────────────────────────────────────────────
+
+QColor PlotWidget::scaleColor(double value) const
+{
+	const auto &scale = *m_color_scale;
+	const double t = std::clamp((value - scale.lo) / (scale.hi - scale.lo), 0.0, 1.0);
+	if (!scale.from_zero) return continuous_color(t);
+	if (value <= 0) return pal().background;
+	// The smallest amount is still visible.
+	return mix_colors(pal().background, pal().groups[0], 0.10 + 0.90 * t);
+}
+
+QString PlotWidget::scaleText(double value, int decimals) const
+{
+	switch (m_color_scale->kind)
+	{
+	case ColorScale::Kind::Count:
+		return QString::number(std::llround(value));
+	case ColorScale::Kind::Percent:
+		return QString::number(value, 'f', decimals) + QLatin1Char('%');
+	case ColorScale::Kind::Number:
+		break;
+	}
+	// Very small or very large numbers.
+	const double size = std::max(std::abs(m_color_scale->lo), std::abs(m_color_scale->hi));
+	if (decimals > 5 || size >= 1e6) return QString::number(value, 'g', 3);
+	return QString::number(value, 'f', decimals);
+}
+
+// The ticks of a color bar, and their labels.
+static std::vector<std::pair<double, QString>> scale_ticks(const PlotWidget::ColorScale &scale)
+{
+	using Kind = PlotWidget::ColorScale::Kind;
+	double tick = nice_tick(scale.hi - scale.lo);
+	if (scale.kind == Kind::Count) tick = std::max(tick, 1.0);
+	std::vector<std::pair<double, QString>> ticks;
+	const auto first = std::llround(std::ceil(scale.lo / tick - 1e-9)), last = std::llround(std::floor(scale.hi / tick + 1e-9));
+	for (auto i = first; i <= last; i++)
+	{
+		const double v = double(i) * tick;
+		ticks.emplace_back(v, tick_number(v, tick) + (scale.kind == Kind::Percent ? QStringLiteral("%") : QString()));
+	}
+	return ticks;
+}
+
+int PlotWidget::colorBarSpace(const QFontMetrics &fm) const
+{
+	int label_width = 0;
+	for (auto &[v, label] : scale_ticks(*m_color_scale)) label_width = std::max(label_width, fm.horizontalAdvance(label));
+	return COLOR_BAR_GAP + COLOR_BAR_WIDTH + 5 + label_width + (m_color_scale->label.isEmpty() ? 0 : 4 + fm.height()) - 8;
+}
+
+void PlotWidget::renderColorBar(QPainter &p, int left, int top, int height)
+{
+	if (height < 30) return;
+	const auto &scale = *m_color_scale;
+	QFont font;
+	font.setPixelSize(11);
+	p.setFont(font);
+	QFontMetrics fm(font);
+
+	std::vector<std::pair<double, QString>> labels = scale_ticks(scale);
+	draw_color_bar(p, QRect(left, top, COLOR_BAR_WIDTH, height),
+	               [&](double t) { return scaleColor(scale.lo + t * (scale.hi - scale.lo)); });
+	int label_width = 0;
+	LabelRow row;
+	for (auto &[v, label] : labels)
+	{
+		const double y = top + height - (v - scale.lo) / (scale.hi - scale.lo) * height;
+		p.drawLine(QPointF(left + COLOR_BAR_WIDTH, y), QPointF(left + COLOR_BAR_WIDTH + 3, y));
+		if (row.placeY(y)) p.drawText(QPointF(left + COLOR_BAR_WIDTH + 5, y + fm.ascent() / 2 - 1), label);
+		label_width = std::max(label_width, fm.horizontalAdvance(label));
+	}
+	if (scale.label.isEmpty()) return;
+	p.save();
+	p.translate(left + COLOR_BAR_WIDTH + 5 + label_width + 4 + fm.ascent(), top + height / 2);
+	p.rotate(-90);
+	const QString label = fm.elidedText(scale.label, Qt::ElideRight, height);
+	p.drawText(-fm.horizontalAdvance(label) / 2, 0, label);
+	p.restore();
 }
 
 void PlotWidget::renderScatter(QPainter &p, int left, int top, int pw, int ph,
@@ -2293,6 +2464,7 @@ void PlotWidget::renderScatter(QPainter &p, int left, int top, int pw, int ph,
 	// Points
 	bool track_hits = m_collect_hits && !m_source_rows.empty();
 	size_t n = std::min(m_x.size(), m_y.size());
+	const bool scaled = m_color_scale && m_point_values.size() == m_x.size();
 	if (track_hits)
 		m_hit_targets.reserve(m_hit_targets.size() + n);
 
@@ -2308,6 +2480,7 @@ void PlotWidget::renderScatter(QPainter &p, int left, int top, int pw, int ph,
 		for (size_t i = 0; i < n; i++) {
 			double x = dataToX(m_x[i]);
 			double y = dataToY(m_y[i]);
+			if (scaled) p.setPen(scaleColor(m_point_values[i]));
 			const auto &sym = (i < m_point_labels.size()) ? m_point_labels[i] : QString();
 			int tw = lfm.horizontalAdvance(sym);
 			p.drawText(int(x) - tw / 2, int(y) + lfm.ascent() / 2, sym);
@@ -2324,9 +2497,21 @@ void PlotWidget::renderScatter(QPainter &p, int left, int top, int pw, int ph,
 	{
 		p.setPen(Qt::NoPen);
 		p.setBrush(pal().point);
+		if (scaled)
+		{
+			// A thin outline, so that the ends of the scale stand out from the background.
+			QColor outline = pal().axis;
+			outline.setAlpha(110);
+			p.setPen(QPen(outline, 0.6));
+		}
 		for (size_t i = 0; i < n; i++) {
 			double x = dataToX(m_x[i]);
 			double y = dataToY(m_y[i]);
+			if (scaled) {
+				QColor color = scaleColor(m_point_values[i]);
+				color.setAlpha(225);
+				p.setBrush(color);
+			}
 			p.drawEllipse(QPointF(x, y), POINT_RADIUS, POINT_RADIUS);
 			if (track_hits && i < m_source_rows.size()
 			    && m_source_rows[i] != INVALID_ROW) {
@@ -4025,21 +4210,9 @@ void PlotWidget::renderHeatmap(QPainter &p, int left, int top, int pw, int ph)
 	int nrows = (int)m_heatmap_y_labels.size();
 	int ncols = (int)m_heatmap_x_labels.size();
 	if (nrows == 0 || ncols == 0) return;
-	if ((int)m_heatmap_counts.size() < nrows) return;
-
-	int max_count = 0;
-	int total = 0;
-	for (int r = 0; r < nrows; r++)
-	{
-		if ((int)m_heatmap_counts[r].size() < ncols) return;
-		for (int c = 0; c < ncols; c++)
-		{
-			int v = m_heatmap_counts[r][c];
-			max_count = std::max(max_count, v);
-			total += v;
-		}
-	}
-	if (max_count <= 0) return;
+	if (!m_color_scale || (int)m_heatmap_values.size() < nrows) return;
+	for (auto &row : m_heatmap_values)
+		if ((int)row.size() < ncols) return;
 
 	int bottom = top + ph;
 
@@ -4073,33 +4246,42 @@ void PlotWidget::renderHeatmap(QPainter &p, int left, int top, int pw, int ph)
 	for (const auto &lbl : m_heatmap_x_labels)
 		x_label_w = std::max(x_label_w, fm.horizontalAdvance(lbl));
 	const bool need_rotate = x_label_w > cw - 4;
-	// In a faceted plot, rotated labels must stay above the next panel: they take at most half of this one.
+	// In a faceted plot, rotated labels must stay above the next panel: they take at most half of this one. In a single
+	// one, they can go down to the title of the axis.
 	int x_label_max = x_label_w;
-	if (need_rotate && m_facet_render_active)
+	if (need_rotate)
 	{
 		const double diagonal = std::sqrt(0.5);
+		const int below = m_facet_render_active ? 0 : MARGIN_BOTTOM - 8 - fm.height();
 		const int room = std::min(int(std::ceil((x_label_w + fm.height()) * diagonal)) + 4, ph / 2);
 		x_label_max = std::max(0, int((room - 4) / diagonal) - fm.height());
-		grid_bottom = bottom - std::max(x_tick_h, room);
+		grid_bottom = bottom - std::max(x_tick_h, room - below);
 		grid_h = grid_bottom - grid_top;
 	}
+	m_color_bar_bottom = std::max(m_color_bar_bottom, grid_bottom);
 	double rh = (double)grid_h / nrows;
 
-	// Single-hue gradient: lerp from white toward GRADIENT_END, intensity
-	// proportional to count / max_count. We base on D3 blue so cell colour
-	// reads as "more / less"; cell labels carry the absolute number.
-	const QColor GRADIENT_START = pal().background;
-	const QColor GRADIENT_END = pal().groups[0];
-	auto cell_color = [&](int count) -> QColor {
-		if (count <= 0 && !m_heatmap_show_zero) return GRADIENT_START;
-		double t = (max_count > 0) ? (double)count / (double)max_count : 0.0;
-		// Floor so the smallest non-zero cell is still visible.
-		if (count > 0) t = 0.10 + 0.90 * t;
-		int r = (int)std::lround(GRADIENT_START.red()   + (GRADIENT_END.red()   - GRADIENT_START.red())   * t);
-		int g = (int)std::lround(GRADIENT_START.green() + (GRADIENT_END.green() - GRADIENT_START.green()) * t);
-		int b = (int)std::lround(GRADIENT_START.blue()  + (GRADIENT_END.blue()  - GRADIENT_START.blue())  * t);
-		return QColor(r, g, b);
+	// The cells show their values with as many decimals as there is room for: the same in every cell, those of the other
+	// panels included. Without room for all of them, none is shown.
+	const auto &scale = *m_color_scale;
+	int decimals = 1;
+	if (scale.kind == ColorScale::Kind::Number)
+		decimals = std::max(0, 2 - (int)std::floor(std::log10(scale.hi - scale.lo)));
+	auto fits = [&]() {
+		auto widest = [&](const std::vector<std::vector<double>> &values) {
+			int width = 0;
+			for (auto &row : values)
+				for (double v : row)
+					if (!std::isnan(v)) width = std::max(width, fm.horizontalAdvance(scaleText(v, decimals)));
+			return width;
+		};
+		int width = widest(m_heatmap_values);
+		if (m_facet_render_active)
+			for (auto &cell : m_facet_cells) width = std::max(width, widest(cell.heatmap_values));
+		return width < cw - 4;
 	};
+	while (decimals > 0 && scale.kind != ColorScale::Kind::Count && !fits()) decimals--;
+	const bool show_text = rh >= fm.ascent() && fits();
 
 	// Cells.
 	p.setRenderHint(QPainter::Antialiasing, false);
@@ -4110,27 +4292,17 @@ void PlotWidget::renderHeatmap(QPainter &p, int left, int top, int pw, int ph)
 			QRectF rect(grid_left + c * cw,
 			            grid_top + r * rh,
 			            cw, rh);
-			int count = m_heatmap_counts[r][c];
+			const double value = m_heatmap_values[r][c];
+			const QColor fill = std::isnan(value) ? pal().background : scaleColor(value);
 			p.setPen(QPen(pal().grid, 1));
-			p.setBrush(cell_color(count));
+			p.setBrush(fill);
 			p.drawRect(rect);
+			if (std::isnan(value) || !show_text) continue;
 
-			if (count > 0 || m_heatmap_show_zero)
-			{
-				// Pick label colour for contrast against the cell fill.
-				double t = (max_count > 0) ? (double)count / (double)max_count : 0.0;
-				QColor text_color = pal().customized ? textOver(cell_color(count), pal())
-				                  : (t > 0.55) ? pal().heat_text_high : pal().axis;
-				p.setPen(text_color);
-				QString text = QString::number(count);
-				int tw = fm.horizontalAdvance(text);
-				if (tw < rect.width() - 4)
-				{
-					p.drawText(QPointF(rect.center().x() - tw / 2.0,
-					                   rect.center().y() + fm.ascent() / 2.0 - 1),
-					           text);
-				}
-			}
+			p.setPen(textOver(fill, pal()));
+			const QString text = scaleText(value, decimals);
+			p.drawText(QPointF(rect.center().x() - fm.horizontalAdvance(text) / 2.0,
+			                   rect.center().y() + fm.ascent() / 2.0 - 1), text);
 		}
 	}
 	p.setRenderHint(QPainter::Antialiasing, true);
@@ -4200,41 +4372,6 @@ void PlotWidget::renderHeatmap(QPainter &p, int left, int top, int pw, int ph)
 
 	// Title.
 	renderTitle(p, left, pw, top);
-
-	// Compact colour-scale legend (top-right of the grid). Shows "0" and
-	// the max count so the user can interpret the gradient. Skipped in
-	// faceted mode — the grid renderer draws one shared gradient legend
-	// at the grid level instead, so each panel keeps its full plot area.
-	if (!m_facet_render_active)
-	{
-		int swatch_w = 14;
-		int swatch_h = std::min(grid_h - 8, 110);
-		if (swatch_h > 30)
-		{
-			int lx = grid_right - swatch_w - 6;
-			// Move outside the grid frame on the right if there's room.
-			if (left + pw - grid_right > swatch_w + 30)
-				lx = grid_right + 8;
-
-			int ly = grid_top + 4;
-
-			// Vertical gradient.
-			for (int i = 0; i < swatch_h; i++) {
-				double t = 1.0 - (double)i / (double)(swatch_h - 1);
-				int count = (int)std::round(t * max_count);
-				p.setPen(cell_color(count));
-				p.drawLine(lx, ly + i, lx + swatch_w, ly + i);
-			}
-			p.setPen(QPen(pal().axis, 1));
-			p.setBrush(Qt::NoBrush);
-			p.drawRect(lx, ly, swatch_w, swatch_h);
-
-			QString top_lbl = QString::number(max_count);
-			QString bot_lbl = QStringLiteral("0");
-			p.drawText(QPointF(lx + swatch_w + 3, ly + fm.ascent()),    top_lbl);
-			p.drawText(QPointF(lx + swatch_w + 3, ly + swatch_h - 1),   bot_lbl);
-		}
-	}
 }
 
 
@@ -5032,7 +5169,9 @@ void PlotWidget::renderEffectsPlot(QPainter &p, int left, int top, int pw, int p
 	// With overlapping ribbons we lower the alpha so multiple translucent
 	// fills don't stack into opacity. Single-curve uses the original alpha.
 	int ribbon_alpha = (ncurves > 1) ? 35 : 50;
+	const bool scaled = m_color_scale.has_value();   // the tracks have the colors of the scale
 	auto curve_color = [&](int c) {
+		if (scaled) return pal().axis;
 		const int index = m_eff_curves[(size_t) c].color_index;
 		return group_color(index >= 0 ? index : c);
 	};
@@ -5060,6 +5199,8 @@ void PlotWidget::renderEffectsPlot(QPainter &p, int left, int top, int pw, int p
 		int alpha = ntraces <= 20 ? 140 : ntraces <= 100 ? 90 : ntraces <= 500 ? 55 : 35;
 		// Behind a mean curve, the tracks recede further.
 		if (has_fit) alpha = alpha * 2 / 3;
+		// Colors that blend with one another or with the background cannot be read on the color bar.
+		if (scaled) alpha = std::min(255, alpha * 2);
 		for (int c = 0; c < ncurves; c++)
 		{
 			auto &cv = m_eff_curves[(size_t) c];
@@ -5070,6 +5211,13 @@ void PlotWidget::renderEffectsPlot(QPainter &p, int left, int top, int pw, int p
 			p.setBrush(Qt::NoBrush);
 			for (auto &t : cv.traces)
 			{
+				if (scaled)
+				{
+					full = std::isfinite(t.value) ? scaleColor(t.value) : curve_color(c);
+					color = full;
+					color.setAlpha(alpha);
+					p.setPen(QPen(color, 1.2));
+				}
 				size_t n = std::min(t.x.size(), t.y.size());
 				const bool linked = t.source_rows.size() == n;
 				bool track_hits = m_collect_hits && (linked || (t.source_rows.empty() && !t.label.isEmpty()));
@@ -5490,16 +5638,6 @@ void PlotWidget::renderFacetGrid(QPainter &p, int left, int top, int pw, int ph)
 				content_w = std::max(content_w, STYLE_SAMPLE_WIDTH + legend_spacing + fm.horizontalAdvance(lbl));
 		LEGEND_STRIP_W = legend_outer_margin + legend_padding + content_w + legend_padding;
 	}
-	// Heatmap: reserve a strip for a single shared gradient legend (a
-	// vertical bar with "0" at the bottom and the global max count at the
-	// top). Width is fixed-ish — accommodating a 4-digit count is plenty.
-	bool heatmap_legend = (m_facet_inner_mode == FacetInnerMode::Heatmap
-	                       && m_facet_heatmap_max_count > 0);
-	if (heatmap_legend) {
-		int max_count_w = fm.horizontalAdvance(
-		    QString::number(m_facet_heatmap_max_count));
-		LEGEND_STRIP_W = legend_outer_margin + 14 + 3 + max_count_w + 6;
-	}
 
 	// Outer title.
 	if (!m_title.isEmpty())
@@ -5509,7 +5647,7 @@ void PlotWidget::renderFacetGrid(QPainter &p, int left, int top, int pw, int ph)
 		p.setPen(QPen(pal().axis, 1));
 		QFontMetrics tfm(tf);
 		// Centred over the panels rather than over the panels and the legend, but always within the plot.
-		const int x_min = left - MARGIN_LEFT + 4, x_max = left + pw + MARGIN_RIGHT - 4;
+		const int x_min = left - MARGIN_LEFT + 4, x_max = left + pw + m_color_bar_space + MARGIN_RIGHT - 4;
 		const QString title = tfm.elidedText(m_title, Qt::ElideRight, x_max - x_min);
 		const int tw = tfm.horizontalAdvance(title);
 		const int x = left + (pw - LEGEND_STRIP_W - tw) / 2;
@@ -5617,7 +5755,7 @@ void PlotWidget::renderFacetGrid(QPainter &p, int left, int top, int pw, int ph)
 
 	// Layout of the panels. Each has its title above it and its tick labels outside its frame: under it, and on its
 	// left, where those of the first column have the margin of the plot. The gaps between the panels make room for them.
-	const int PANEL_HEADER_H = 18;
+	const int PANEL_HEADER_H = FACET_HEADER_HEIGHT;
 	const bool heatmap = (m_facet_inner_mode == FacetInnerMode::Heatmap);   // its labels are inside the panel
 	int tick_h = 4, col_gap = 8, lead = 0;
 	if (!heatmap)
@@ -5695,6 +5833,7 @@ void PlotWidget::renderFacetGrid(QPainter &p, int left, int top, int pw, int ph)
 			std::swap(m_y, cell.y);
 			std::swap(m_point_labels, cell.point_labels);
 			std::swap(m_source_rows, cell.source_rows);
+			std::swap(m_point_values, cell.point_values);
 			std::swap(m_loess_single, cell.loess);
 			std::swap(m_loess_single_done, cell.loess_done);
 			m_reverse_x = saved_reverse_x;
@@ -5707,6 +5846,7 @@ void PlotWidget::renderFacetGrid(QPainter &p, int left, int top, int pw, int ph)
 			renderScatter(p, cell_left, inner_top, cell_pw, inner_ph, 0, 0, 0, 0);
 			std::swap(m_loess_single_done, cell.loess_done);
 			std::swap(m_loess_single, cell.loess);
+			std::swap(m_point_values, cell.point_values);
 			std::swap(m_source_rows, cell.source_rows);
 			std::swap(m_point_labels, cell.point_labels);
 			std::swap(m_y, cell.y);
@@ -5749,19 +5889,16 @@ void PlotWidget::renderFacetGrid(QPainter &p, int left, int top, int pw, int ph)
 		}
 		case FacetInnerMode::Heatmap:
 		{
-			// Heatmap swaps mirror the other modes: move per-cell counts
-			// into m_heatmap_counts and the shared X/Y labels into
+			// Heatmap swaps mirror the other modes: move per-cell values
+			// into m_heatmap_values and the shared X/Y labels into
 			// m_heatmap_x/y_labels for the duration of the inner call.
-			// renderHeatmap detects m_facet_render_active and skips its
-			// own gradient legend; we draw one shared gradient legend at
-			// the grid level after the panel loop.
-			std::swap(m_heatmap_counts, cell.heatmap_counts);
+			std::swap(m_heatmap_values, cell.heatmap_values);
 			std::swap(m_heatmap_x_labels, m_facet_heatmap_x_labels);
 			std::swap(m_heatmap_y_labels, m_facet_heatmap_y_labels);
 			renderHeatmap(p, cell_left, inner_top, cell_pw, inner_ph);
 			std::swap(m_heatmap_y_labels, m_facet_heatmap_y_labels);
 			std::swap(m_heatmap_x_labels, m_facet_heatmap_x_labels);
-			std::swap(m_heatmap_counts, cell.heatmap_counts);
+			std::swap(m_heatmap_values, cell.heatmap_values);
 			break;
 		}
 		case FacetInnerMode::EffectsPlot:
@@ -5878,47 +6015,8 @@ void PlotWidget::renderFacetGrid(QPainter &p, int left, int top, int pw, int ph)
 		draw_legend(m_facet_eff_curve_labels, false, m_facet_style_labels);
 		break;
 	case FacetInnerMode::Scatter:
-		break;  // no legend for ungrouped scatter
 	case FacetInnerMode::Heatmap:
-	{
-		// Shared gradient legend across all panels. Vertical bar in the
-		// reserved right strip; "0" at the bottom, max_count at the top.
-		// Uses the same white→D3-blue ramp as renderHeatmap so the colour
-		// reading is identical across panels.
-		if (!heatmap_legend) break;
-		int max_count = m_facet_heatmap_max_count;
-		const QColor GRADIENT_START = pal().background;
-		const QColor GRADIENT_END = pal().groups[0];
-		auto cell_color = [&](int count) -> QColor {
-			if (count <= 0) return GRADIENT_START;
-			double t = (max_count > 0) ? (double)count / (double)max_count : 0.0;
-			if (count > 0) t = 0.10 + 0.90 * t;
-			int r = (int)std::lround(GRADIENT_START.red()   + (GRADIENT_END.red()   - GRADIENT_START.red())   * t);
-			int g = (int)std::lround(GRADIENT_START.green() + (GRADIENT_END.green() - GRADIENT_START.green()) * t);
-			int b = (int)std::lround(GRADIENT_START.blue()  + (GRADIENT_END.blue()  - GRADIENT_START.blue())  * t);
-			return QColor(r, g, b);
-		};
-		int swatch_w = 14;
-		int lx = left + pw - LEGEND_STRIP_W + legend_outer_margin;
-		int ly = top + 4;
-		int swatch_h = std::min(ph - 8, 200);
-		if (swatch_h < 30) break;
-		for (int i = 0; i < swatch_h; i++) {
-			double t = 1.0 - (double)i / (double)(swatch_h - 1);
-			int count = (int)std::round(t * max_count);
-			p.setPen(cell_color(count));
-			p.drawLine(lx, ly + i, lx + swatch_w, ly + i);
-		}
-		p.setPen(QPen(pal().axis, 1));
-		p.setBrush(Qt::NoBrush);
-		p.drawRect(lx, ly, swatch_w, swatch_h);
-		QString top_lbl = QString::number(max_count);
-		QString bot_lbl = QStringLiteral("0");
-		p.setPen(pal().axis);
-		p.drawText(QPointF(lx + swatch_w + 3, ly + fm.ascent()),    top_lbl);
-		p.drawText(QPointF(lx + swatch_w + 3, ly + swatch_h - 1),   bot_lbl);
-		break;
-	}
+		break;  // no groups: at most a color bar (see renderPlot)
 	}
 }
 
@@ -5926,23 +6024,6 @@ void PlotWidget::renderFacetGrid(QPainter &p, int left, int top, int pw, int ph)
 // ── Surface plot ─────────────────────────────────────────────────────
 
 namespace {
-
-// Viridis (matplotlib's perceptually uniform sequential map), piecewise
-// linear through nine anchors; t in [0, 1].
-QColor viridis(double t)
-{
-	static const int anchors[9][3] = {
-		{68, 1, 84}, {71, 44, 122}, {59, 81, 139}, {44, 113, 142}, {33, 144, 141},
-		{39, 173, 129}, {92, 200, 99}, {170, 220, 50}, {253, 231, 37}
-	};
-	if (!(t >= 0)) t = 0;
-	if (t > 1) t = 1;
-	double pos = t * 8.0;
-	int i = std::min(7, (int) std::floor(pos));
-	double f = pos - i;
-	auto mix = [&](int c) { return (int) std::lround(anchors[i][c] + f * (anchors[i + 1][c] - anchors[i][c])); };
-	return QColor(mix(0), mix(1), mix(2));
-}
 
 // Contour segments of the field z (nx × ny, z[j * nx + i] at (x[i], y[j]))
 // at `level`, by marching squares, appended to `out` in data coordinates.
@@ -6210,15 +6291,7 @@ void PlotWidget::renderSurface(QPainter &p, int left, int top, int pw, int ph)
 		int bh = bb - bt;
 		if (bh > 20)
 		{
-			QImage bar(1, 256, QImage::Format_ARGB32);
-			for (int i = 0; i < 256; i++) bar.setPixelColor(0, 255 - i, viridis(i / 255.0));
-			p.save();
-			p.setRenderHint(QPainter::SmoothPixmapTransform, true);
-			p.drawImage(QRectF(bx, bt, bar_w, bh), bar);
-			p.restore();
-			p.setPen(QPen(pal().axis, 1));
-			p.setBrush(Qt::NoBrush);
-			p.drawRect(bx, bt, bar_w, bh);
+			draw_color_bar(p, QRect(bx, bt, bar_w, bh), viridis);
 			// Ticks at the contour levels (every other one if crowded).
 			int step = (levels.size() > 1 && bh / (int) levels.size() < fm.height()) ? 2 : 1;
 			for (size_t i = 0; i < levels.size(); i += (size_t) step)
@@ -6254,7 +6327,7 @@ void PlotWidget::renderTitle(QPainter &p, int left, int pw, int top)
 	if (m_facet_render_active) title = tfm.elidedText(title, Qt::ElideRight, pw);
 	// Centred over the frame, but always within the plot, as the title of a faceted plot.
 	const int x_min = m_facet_render_active ? left : left - MARGIN_LEFT + 4;
-	const int x_max = m_facet_render_active ? left + pw : left + pw + MARGIN_RIGHT - 4;
+	const int x_max = m_facet_render_active ? left + pw : left + pw + m_color_bar_space + MARGIN_RIGHT - 4;
 	title = tfm.elidedText(title, Qt::ElideRight, x_max - x_min);
 	int tw = tfm.horizontalAdvance(title);
 	p.drawText(std::max(x_min, std::min(left + (pw - tw) / 2, x_max - tw)), top - 4, title);
@@ -6562,6 +6635,7 @@ const std::vector<QString> *PlotWidget::facetLegendLabels() const
 
 std::vector<QString> PlotWidget::colorNames() const
 {
+	if (hasContinuousColors()) return {};
 	std::vector<QString> names;
 	switch (m_mode)
 	{

@@ -37,6 +37,7 @@
 #include <string>
 #include <vector>
 #include <QApplication>
+#include <QComboBox>
 #include <QDir>
 #include <QFile>
 #include <QFileDialog>
@@ -1380,6 +1381,268 @@ int main(int argc, char **argv)
 			view.setExploreSpec(spec);
 			spec = view.exploreSpec();
 			check(!spec.tracks && spec.align == eda::TimeAlignment::Normalized, "paths: aligned, without tracks by default");
+		}
+	}
+
+	// ── Color as a quantity: the color scale and the heatmaps of values ──────────────────────────────────────────────
+
+	{
+		QTemporaryDir dir;
+		// Tokens far from one another, with a duration (two are missing, one is far above the others), a time along six
+		// tokens, two contexts of which one combination does not exist, and a 0/1 variable.
+		const QString path = dir.filePath("tokens.csv");
+		{
+			QFile file(path);
+			if (!file.open(QIODevice::WriteOnly)) return 2;
+			file.write("x\ty\tduration\tleft\tright\tpanel\tspeaker\tliaison\ttoken\ttime\tword\n");
+			for (int i = 0; i < 36; i++)
+			{
+				const int l = i % 3, r = (i / 3) % 4;
+				if (l == 2 && r == 3) continue;
+				const QByteArray duration = (i == 7 || i == 20) ? QByteArray() : QByteArray::number(i == 30 ? 500 : 40 + 4 * i);
+				file.write(QByteArray::number(i % 9) + "\t" + QByteArray::number(i / 9 + 0.03 * (i % 9)) + "\t" + duration + "\t"
+				           + QByteArray(l == 0 ? "nasal" : l == 1 ? "fricative" : "stop") + "\t" + QByteArray(1, "iaue"[r]) + "\t"
+				           + (i % 2 ? "p2" : "p1") + "\ts" + QByteArray::number(i % 5) + "\t" + (i % 4 == 0 ? "1" : "0") + "\tt"
+				           + QByteArray::number(i / 6) + "\t" + QByteArray::number(i % 6) + "\tw" + QByteArray::number(i % 2) + "\n");
+			}
+		}
+		auto data = open_path(String(path.toUtf8().constData()));
+		const intptr_t rows = data->row_count();
+		AnalysisView view(Handle<Analysis>::make(nullptr, data));
+
+		ExploreSpec scatter;
+		scatter.type = ExplorePlotType::Scatter;
+		scatter.x = "x";
+		scatter.y = "y";
+		scatter.color = "duration";
+		roundTrip(rt, view, scatter, "scatter with a color scale");
+		ExploreSpec limited = scatter;
+		limited.custom.color_min = 60;
+		limited.custom.color_max = 150;
+		limited.custom.colors.palette = "grayscale";
+		limited.facet = "panel";
+		limited.regression = true;
+		roundTrip(rt, view, limited, "faceted scatter with a limited color scale in gray");
+		check(exploreSpecToScript(limited, "data").contains("color = \"duration\"")
+		      && exploreSpecToScript(limited, "data").contains("colorlim = [60, 150]"), "color scale: options of the script");
+		ExploreSpec chart = scatter;
+		chart.type = ExplorePlotType::FormantChart;
+		chart.ellipse_level = 95;
+		chart.align = eda::TimeAlignment::Normalized;
+		chart.tracks = false;
+		chart.pool = "speaker";
+		chart.label = "word";
+		roundTrip(rt, view, chart, "formant chart with a color scale, pooled");
+		ExploreSpec tracks;
+		tracks.type = ExplorePlotType::Trajectory;
+		tracks.x = "time";
+		tracks.y = "y";
+		tracks.series = "token";
+		tracks.color = "duration";
+		roundTrip(rt, view, tracks, "trajectories with a color scale");
+		ExploreSpec speaker_tracks = tracks;
+		speaker_tracks.pool = "speaker";
+		speaker_tracks.facet = "panel";
+		roundTrip(rt, view, speaker_tracks, "trajectories of speakers with a color scale");
+		ExploreSpec heat;
+		heat.type = ExplorePlotType::Heatmap;
+		heat.x = "right";
+		heat.y = "left";
+		std::vector<std::pair<ExploreSpec, std::string>> heatmaps = { { heat, "counts" } };
+		heat.cells = eda::CellValue::RowPercent;
+		heatmaps.push_back({ heat, "row percentages" });
+		heat.cells = eda::CellValue::ColumnPercent;
+		heatmaps.push_back({ heat, "column percentages" });
+		heat.cells = eda::CellValue::Mean;
+		heat.value = "duration";
+		heatmaps.push_back({ heat, "means" });
+		heat.value = "liaison";
+		heatmaps.push_back({ heat, "proportions" });
+		heat.value = "duration";
+		heat.pool = "speaker";
+		heat.custom.color_min = 0;
+		heat.custom.color_max = 200;
+		heatmaps.push_back({ heat, "means of speakers" });
+		for (auto [spec, what] : heatmaps)
+		{
+			roundTrip(rt, view, spec, "heatmap of " + what);
+			spec.facet = "panel";
+			roundTrip(rt, view, spec, "faceted heatmap of " + what);
+			spec.facet.clear();
+			spec.type = ExplorePlotType::Auto;
+			roundTrip(rt, view, spec, "auto heatmap of " + what);
+		}
+
+		// ── The colors of the points ──
+		{
+			const auto hues = rowHues(scatter, data.get());
+			const intptr_t duration = data->find_column("duration");
+			bool only_values = true;
+			intptr_t shown = 0, lowest = 0, highest = 0;
+			for (intptr_t r = 0; r < rows; r++)
+			{
+				const double d = data->get_number(r, duration);
+				if (std::isfinite(d) != (hues.count(r) > 0)) only_values = false;
+				if (!std::isfinite(d)) continue;
+				shown++;
+				if (d < data->get_number(lowest, duration)) lowest = r;
+				if (d > data->get_number(highest, duration)) highest = r;
+			}
+			check(only_values && shown == rows - 2, "color scale: the points without a value are left out");
+			// The ends of viridis are violet and yellow. The value of 500 leaves all the others in violet and blue.
+			auto hue = [](const std::map<intptr_t, int> &all, intptr_t r) { auto it = all.find(r); return it == all.end() ? -1 : it->second; };
+			check(sameHue(hue(hues, lowest), 288) && sameHue(hue(hues, highest), 54), "color scale: violet for the lowest value, yellow for the highest");
+			ExploreSpec narrow = scatter;
+			narrow.custom.color_min = 60;
+			narrow.custom.color_max = 150;
+			const auto limited_hues = rowHues(narrow, data.get());
+			bool ends = true;
+			for (intptr_t r = 0; r < rows; r++)
+			{
+				const double d = data->get_number(r, duration);
+				if (d <= 60 && !sameHue(hue(limited_hues, r), 288)) ends = false;
+				if (d >= 150 && !sameHue(hue(limited_hues, r), 54)) ends = false;
+			}
+			check(ends && limited_hues.size() == hues.size(), "color scale: the values beyond the limits have the color of the nearest one");
+			narrow.facet = "panel";
+			const auto faceted_hues = rowHues(narrow, data.get());
+			bool same_colors = faceted_hues.size() == limited_hues.size();
+			for (auto &[r, h] : limited_hues) same_colors = same_colors && sameHue(hue(faceted_hues, r), h);
+			check(same_colors, "color scale: the panels share it");
+
+			ExplorePlotter plotter(scatter, data.get());
+			PlotWidget plot;
+			plotter.render(&plot);
+			check(plotter.drawnRowCount() == rows - 2, "color scale: the rows without a value are not counted");
+			const auto summary = plotter.summary();
+			check(summary.headers.contains("Mean(duration)") && summary.headers.contains("Missing")
+			      && summary.rows[0][int(summary.headers.indexOf("Missing"))] == "2", "color scale: its variable is in the summary");
+			check(plot.colorNames().empty(), "color scale: no color to choose");
+			scatter.color.clear();
+			ExplorePlotter(scatter, data.get()).render(&plot);
+			check(!plot.colorScale(), "color scale: it goes away with its variable");
+			scatter.color = "duration";
+		}
+
+		// ── The tracks: the mean of their rows, and for a speaker, that of its tracks ──
+		{
+			auto scale = [&](const ExploreSpec &spec) {
+				PlotWidget plot;
+				ExplorePlotter(spec, data.get()).render(&plot);
+				return plot.colorScale();
+			};
+			std::map<std::string, std::pair<double, int>> tokens;
+			std::map<std::string, std::map<std::string, std::pair<double, int>>> speakers;
+			for (intptr_t r = 0; r < rows; r++)
+			{
+				const double d = data->get_number(r, data->find_column("duration"));
+				if (!std::isfinite(d)) continue;
+				const std::string token = data->get_cell(r, data->find_column("token")).data();
+				auto &t = tokens[token];
+				auto &s = speakers[data->get_cell(r, data->find_column("speaker")).data()][token];
+				t.first += d; t.second++;
+				s.first += d; s.second++;
+			}
+			auto range = [](const std::vector<double> &v) { return std::minmax_element(v.begin(), v.end()); };
+			std::vector<double> by_token, by_speaker;
+			for (auto &[name, t] : tokens) by_token.push_back(t.first / t.second);
+			for (auto &[name, all] : speakers)
+			{
+				double sum = 0;
+				for (auto &[token, t] : all) sum += t.first / t.second;
+				by_speaker.push_back(sum / double(all.size()));
+			}
+			auto close = [](double a, double b) { return std::abs(a - b) < 1e-9; };
+			auto s1 = scale(tracks);
+			auto [lo1, hi1] = range(by_token);
+			check(s1 && close(s1->lo, *lo1) && close(s1->hi, *hi1), "color scale of tracks: the mean of each one");
+			ExploreSpec pooled = tracks;
+			pooled.pool = "speaker";
+			auto s2 = scale(pooled);
+			auto [lo2, hi2] = range(by_speaker);
+			check(s2 && close(s2->lo, *lo2) && close(s2->hi, *hi2), "color scale of pooled tracks: the mean of the tracks of each speaker");
+			pooled.tracks = false;
+			PlotWidget plot;
+			ExplorePlotter plotter(pooled, data.get());
+			plotter.render(&plot);
+			check(!plot.colorScale() && plot.hasData() && plotter.note().contains("Tracks"), "color scale of tracks: a note if they are not drawn");
+		}
+
+		// ── The values of the cells ──
+		{
+			auto summary = [&](const ExploreSpec &spec) { return ExplorePlotter(spec, data.get()).summary(); };
+			auto counts = summary(heatmaps[0].first), columns = summary(heatmaps[2].first);
+			check(same(counts, summary(heatmaps[1].first)), "heatmap: the summary has the counts and the percentages of the rows");
+			// i, a, u, e by nasal, fricative, stop: 3 tokens each, but none of stop + e.
+			check(counts.rows.size() == 4 && counts.rows[0].size() == 6 && counts.rows[0][1] == "3 (25.0%)", "heatmap: percentages of a row");
+			check(columns.headers[0].contains("column") && columns.rows[0][1] == "3 (33.3%)", "heatmap: percentages of a column");
+			auto means = summary(heatmaps[3].first);
+			check(means.rows.size() == 11 && means.headers.last() == "Missing" && means.rows[0].last() == "2"
+			      && means.key_count == 2, "heatmap: a row for each cell with observations in the summary of the means");
+			auto proportions = summary(heatmaps[4].first);
+			check(proportions.headers.contains("Percent"), "heatmap: the mean of a 0/1 variable is a percentage");
+			double sum = 0;
+			for (auto &row : proportions.rows) sum += row[int(proportions.headers.indexOf("Percent"))].toDouble() * 3 / 100;
+			check(std::abs(sum - 9) < 0.01, "heatmap: the percentages give the number of 1");
+			auto texts = plotTexts(heatmaps[4].first, data.get(), QSize(900, 500));
+			int percents = 0;
+			for (auto &t : texts) percents += t.text.endsWith('%') && t.rect.right() < 780;
+			check(percents == 11, "heatmap: the cells without observations are blank");
+			check(summary(heatmaps[5].first).headers.contains("N(speaker)"), "heatmap: the speakers in the summary of pooled means");
+		}
+
+		// ── Leftovers of another choice ──
+		{
+			ExploreSpec left = scatter;
+			left.means = left.ellipses = true;
+			left.cells = eda::CellValue::Mean;
+			left.value = "duration";
+			ExplorePlotter::cleanOptions(left, data.get());
+			check(!left.means && !left.ellipses && left.value.isEmpty() && left.cells == eda::CellValue::Count && !left.color.isEmpty(),
+			      "color scale: no means and no ellipses, and nothing of a heatmap");
+			left.group = "left";
+			left.custom.color_min = left.custom.color_max = 3;
+			ExplorePlotter::cleanOptions(left, data.get());
+			check(left.color.isEmpty() && !left.custom.color_min, "color scale: a group takes its place");
+			ExploreSpec heat_left = heatmaps[5].first;
+			heat_left.cells = eda::CellValue::Count;
+			ExplorePlotter::cleanOptions(heat_left, data.get());
+			check(heat_left.value.isEmpty() && heat_left.pool.isEmpty(), "heatmap of counts: no variable and no pooling");
+
+			// In the tab, choosing one of Group and Color by resets the other.
+			view.setExploreSpec(scatter);
+			QComboBox *group = nullptr, *color = nullptr;
+			for (auto *combo : view.findChildren<QComboBox *>())
+			{
+				if (combo->toolTip().startsWith("Color points by")) group = combo;
+				if (combo->toolTip().startsWith("Show a numeric variable")) color = combo;
+			}
+			check(group && color, "the tab has Group and Color by");
+			if (!group || !color) return 1;
+			group->setCurrentText("left");
+			check(view.exploreSpec().group == "left" && color->currentIndex() == 0, "Group replaces Color by");
+			color->setCurrentText("duration");
+			check(view.exploreSpec().color == "duration" && group->currentIndex() == 0, "Color by replaces Group");
+			color->setCurrentText("left");
+			ExplorePlotter plotter(view.exploreSpec(), data.get());
+			PlotWidget plot;
+			plotter.render(&plot);
+			check(plotter.hint().contains("Group") && plotter.controls().color_combo, "Color by with a variable that is not numeric: a hint");
+		}
+
+		// ── Labels: no text touches another one, in small plots too ──
+		{
+			std::vector<std::pair<ExploreSpec, std::string>> all = heatmaps;
+			all.push_back({ scatter, "scatter" });
+			all.push_back({ tracks, "trajectories" });
+			for (auto [spec, what] : all)
+				for (bool faceted : { false, true })
+					for (auto size : { QSize(900, 500), QSize(420, 260) })
+					{
+						spec.facet = faceted ? "panel" : "";
+						const std::string name = "color scale, " + what + (faceted ? " in panels, " : ", ") + std::to_string(size.width()) + " pixels";
+						check(textsApart(plotTexts(spec, data.get(), size), size, name), name + ": no label touches another one");
+					}
 		}
 	}
 

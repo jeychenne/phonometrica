@@ -58,7 +58,7 @@ Creates a plot of a dataset or a concordance. The formula indicates the variable
      - Scatter plot
    * - ``"heatmap"``
      - ``y ~ x``
-     - Number of observations for each combination of two categorical variables
+     - Number of observations, percentage or mean for each combination of two categorical variables
    * - ``"formant"``
      - ``F1 ~ F2``, ``F3 ~ F2`` or ``F1 ~ F2 + F3``
      - Formant chart, in three dimensions with the last formula
@@ -76,6 +76,9 @@ The plots are described in :ref:`stat-exploratory-plots`. The values of the opti
      - Value
    * - ``group``
      - Column whose levels have different colors
+   * - ``color``
+     - Scatter plots, formant charts in two dimensions and trajectories: numeric column displayed with a :ref:`color scale
+       <stat-color-scale>`. It cannot be combined with ``group``. The colors themselves are chosen with ``colors`` and ``palette``.
    * - ``facet``
      - Column whose levels are in separate plots
    * - ``style``
@@ -85,7 +88,9 @@ The plots are described in :ref:`stat-exploratory-plots`. The values of the opti
      - Scatter plots and formant charts: column whose values are written next to the points
    * - ``pool``
      - Column for which the observations are averaged first, for example the speaker. It is not available for histograms,
-       heatmaps and bars of counts.
+       bars of counts, and heatmaps of counts or percentages.
+   * - ``value``
+     - Heatmaps with ``cells = "mean"``: numeric column that is averaged in each cell
    * - ``path``
      - Formant charts in two dimensions: column that the :ref:`path <stat-formant-paths>` of each group follows, instead of the
        points. It is a time, or a categorical variable such as the age group.
@@ -122,6 +127,10 @@ that the data do not contain are ignored:
    * - ``bars``
      - ``bar``
      - Position of the bars of a ``group``: ``"dodge"`` (the default), ``"stack"`` or ``"fill"``
+   * - ``cells``
+     - ``heatmap``
+     - Content of the cells: ``"count"`` (the default), ``"row"`` or ``"column"`` for the percentage of the row or of the column, or
+       ``"mean"`` for the mean of ``value``
    * - ``error_bars``
      - ``bar``, ``means``
      - ``"ci"`` (the default), ``"se"``, ``"sd"`` or ``"none"``
@@ -178,6 +187,14 @@ limits of the bins and, with ``logistic``, the intercept, the slope and the 50% 
    var p = plot("Deleted ~ Rate", data, "proportion", group = "Style", bins = 8, logistic = true)
    summarize(p)
 
+A numeric variable can be represented by the color of the points or of the trajectories. The first plot below displays the duration of each
+vowel in this way; the second one is a heatmap of the mean duration of vowels according to the surrounding consonants:
+
+.. code:: phon
+
+   var p = plot("F1 ~ F2", data, "formant", color = "Duration", colorlim = [40, 200])
+   var q = plot("Preceding ~ Following", data, "heatmap", cells = "mean", value = "Duration", pool = "Speaker")
+
 With ``path``, a formant chart displays the movement of each group, with an arrow at the end. The following plots show the movement of
 diphthongs over time, and the change of vowels from one generation to the next:
 
@@ -198,13 +215,16 @@ The options ``series``, ``bins`` and ``align`` require a numeric ``path``, and `
      - Title of the plot and of the axes
    * - ``xlim``, ``ylim``
      - Limits of the axes, for example ``[200, 1000]``
+   * - ``colorlim``
+     - Limits of the color scale of a heatmap or of ``color``, for example ``[40, 200]``. The values beyond them have the color of the
+       nearest limit.
    * - ``columns``
      - Number of plots per row with ``facet`` (automatic by default)
    * - ``palette``
      - ``"default"``, ``"colorblind"``, ``"deep"``, ``"soft"`` or ``"grayscale"`` (see :ref:`the palettes <stat-plot-colors>`)
    * - ``colors``
      - Colors of the groups: a table with the names of the groups, or a list in the order of the legend. If the plot has no
-       groups, a single color.
+       groups, a single color. It is not available with ``color``, nor for a heatmap of means.
 
 A color is a name, such as ``"darkred"``, or a hexadecimal code, such as ``"#1f77b4"``. In a table, the groups that are left out
 have the colors of the palette:

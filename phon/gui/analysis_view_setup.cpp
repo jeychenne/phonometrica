@@ -1699,6 +1699,37 @@ void AnalysisView::setupUi()
 	m_eda_group_combo->setToolTip(tr("Color points by a categorical variable"));
 	m_eda_group_combo->setVisible(false);
 	eda_vars->addWidget(m_eda_group_combo);
+	m_eda_color_label = new QLabel(tr("Color by"));
+	m_eda_color_label->setVisible(false);
+	eda_vars->addWidget(m_eda_color_label);
+	m_eda_color_combo = new QComboBox;
+	m_eda_color_combo->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+	m_eda_color_combo->setToolTip(tr("Show a numeric variable (e.g. duration) with the color of the points or of the "
+	                                 "tracks. It takes the place of the colors of Group. The limits of the scale can be "
+	                                 "changed with Customize."));
+	m_eda_color_combo->setVisible(false);
+	eda_vars->addWidget(m_eda_color_combo);
+	m_eda_cells_label = new QLabel(tr("Cells"));
+	m_eda_cells_label->setVisible(false);
+	eda_vars->addWidget(m_eda_cells_label);
+	m_eda_cells_combo = new QComboBox;
+	m_eda_cells_combo->addItem(tr("Counts"), (int) eda::CellValue::Count);
+	m_eda_cells_combo->addItem(tr("Percent of the row"), (int) eda::CellValue::RowPercent);
+	m_eda_cells_combo->addItem(tr("Percent of the column"), (int) eda::CellValue::ColumnPercent);
+	m_eda_cells_combo->addItem(tr("Mean of..."), (int) eda::CellValue::Mean);
+	m_eda_cells_combo->setToolTip(tr("The number of observations of each cell, its percentage of the row or of the column, "
+	                                 "or the mean of a numeric variable"));
+	m_eda_cells_combo->setVisible(false);
+	eda_vars->addWidget(m_eda_cells_combo);
+	m_eda_value_label = new QLabel(tr("Variable"));
+	m_eda_value_label->setVisible(false);
+	eda_vars->addWidget(m_eda_value_label);
+	m_eda_value_combo = new QComboBox;
+	m_eda_value_combo->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+	m_eda_value_combo->setToolTip(tr("The numeric variable whose mean the cells show. The mean of a variable with the "
+	                                 "values 0 and 1 is shown as a percentage."));
+	m_eda_value_combo->setVisible(false);
+	eda_vars->addWidget(m_eda_value_combo);
 	m_eda_pool_label = new QLabel(tr("Pool by"));
 	m_eda_pool_label->setVisible(false);
 	eda_vars->addWidget(m_eda_pool_label);
@@ -1759,7 +1790,8 @@ void AnalysisView::setupUi()
 	// the QScrollArea below absorbs any overflow at narrow widths.
 	for (QComboBox *c : {m_eda_plot_type_combo, m_eda_x_combo, m_eda_y_combo, m_eda_z_combo, m_eda_series_combo,
 	                     m_eda_group_combo, m_eda_pool_combo, m_eda_style_combo,
-	                     m_eda_label_combo, m_eda_path_combo, m_eda_facet_combo})
+	                     m_eda_label_combo, m_eda_path_combo, m_eda_facet_combo, m_eda_color_combo,
+	                     m_eda_value_combo})
 	{
 		c->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
 		c->setMinimumContentsLength(14);
@@ -1770,7 +1802,7 @@ void AnalysisView::setupUi()
 	                      m_eda_series_label,
 	                      m_eda_group_label,
 	                      m_eda_pool_label, m_eda_style_label, m_eda_label_label, m_eda_path_label,
-	                      m_eda_facet_label})
+	                      m_eda_facet_label, m_eda_color_label, m_eda_cells_label, m_eda_value_label})
 		Theme::setTone(label, TextTone::Hint);
 
 	// Row 2: secondary options (bins, checkboxes, smoothing)
@@ -2159,7 +2191,9 @@ void AnalysisView::setupUi()
 		m_eda_bw_slider->blockSignals(false);
 		onEdaChanged();
 	});
-	connect(m_eda_group_combo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &AnalysisView::onEdaChanged);
+	connect(m_eda_group_combo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &AnalysisView::onEdaGroupChanged);
+	for (auto *combo : { m_eda_color_combo, m_eda_cells_combo, m_eda_value_combo })
+		connect(combo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &AnalysisView::onEdaColorChanged);
 	connect(m_eda_pool_combo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &AnalysisView::onEdaChanged);
 	connect(m_eda_style_combo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &AnalysisView::onEdaChanged);
 	connect(m_eda_label_combo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &AnalysisView::onEdaChanged);
