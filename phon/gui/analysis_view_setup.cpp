@@ -1434,17 +1434,20 @@ void AnalysisView::setupUi()
 	effects_detach_action->setToolTip(tr("Open the plot in a resizable window"));
 	ToolbarKit::addTextToggle(effects_toolbar, effects_detach_action);
 
-	// The choices: "Effect of <predictor> and <second axis> by <factor> · per <random group> <levels>", and on the
-	// right, when a variable is transformed, the scale on which to show it.
+	// The choices: "Effect of <predictor> and <second axis> by <factor> · per <random group> <levels> · Data <points>",
+	// which wrap when the tab is too narrow, and on the right, when a variable is transformed, the scale on which to show
+	// it.
 	auto *effects_controls = new QWidget;
 	effects_controls->setObjectName(QStringLiteral("resultControls"));
 	effects_controls->setAttribute(Qt::WA_StyledBackground, true);
-	auto *effects_top = new QHBoxLayout(effects_controls);
-	effects_top->setContentsMargins(12, 8, 12, 8);
-	effects_top->setSpacing(6);
+	auto *effects_strip = new QHBoxLayout(effects_controls);
+	effects_strip->setContentsMargins(12, 8, 12, 8);
+	effects_strip->setSpacing(6);
+	auto *effects_top = new FlowLayout(6, 4);
+	effects_strip->addLayout(effects_top, 1);
 	auto addEffectsControl = [effects_top](const QString &label, QWidget *control, int gap) {
-		if (gap > 0) effects_top->addSpacing(gap);
 		auto *text = new QLabel(label);
+		text->setContentsMargins(gap, 0, 0, 0);
 		Theme::setTone(text, TextTone::Hint);
 		text->setBuddy(control);
 		effects_top->addWidget(text);
@@ -1493,7 +1496,16 @@ void AnalysisView::setupUi()
 	m_effects_re_levels->setMinimumWidth(110);
 	m_effects_re_levels->setEnabled(false);
 	effects_top->addWidget(m_effects_re_levels);
-	effects_top->addStretch();
+
+	m_effects_data_combo = new QComboBox;
+	m_effects_data_combo->setToolTip(
+		tr("Data drawn behind the predictions: the observations (for a binary response, the observed proportions), their mean "
+		   "for each level of a grouping factor such as the speaker, or the partial residuals, which are the observations "
+		   "with the other predictors and the random effects held as they are for the curve."));
+	m_effects_data_combo->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+	m_effects_data_combo->addItem(tr("None"), QString());
+	addEffectsControl(tr("Data"), m_effects_data_combo, 8);
+	connect(m_effects_data_combo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) { updateEffectsPlot(); });
 
 	// Scale of transformed variables: as in the model (log(ms)) or back on the original scale (ms). Only shown when a
 	// variable is transformed.
@@ -1514,7 +1526,7 @@ void AnalysisView::setupUi()
 	}
 	m_effects_scale_box->setVisible(false);
 	connect(m_effects_scale, &SegmentedControl::currentIndexChanged, this, [this](int) { updateEffectsPlot(); });
-	effects_top->addWidget(m_effects_scale_box);
+	effects_strip->addWidget(m_effects_scale_box, 0, Qt::AlignTop);
 
 	// The toolbar and the strip form one header, so that the plot stays at index 1 of the layout (detach/reattach).
 	auto *effects_header = new QWidget;
@@ -1870,6 +1882,11 @@ void AnalysisView::setupUi()
 	                                 "confidence band: one curve per group, over the range of the group's values"));
 	m_eda_loess_check->setVisible(false);
 	eda_options->addWidget(m_eda_loess_check);
+	m_eda_logistic_check = new QCheckBox(tr("Logistic curve"));
+	m_eda_logistic_check->setToolTip(tr("Overlay the logistic regression of Y on X with its 95% confidence band: one curve per group. "
+	                                    "With Pool by, the curve has no band, since it would treat the observations as independent."));
+	m_eda_logistic_check->setVisible(false);
+	eda_options->addWidget(m_eda_logistic_check);
 	m_eda_span_label = new QLabel(tr("Span"));
 	m_eda_span_label->setVisible(false);
 	eda_options->addWidget(m_eda_span_label);
@@ -2157,6 +2174,7 @@ void AnalysisView::setupUi()
 	connect(m_eda_errbar_combo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &AnalysisView::onEdaChanged);
 	connect(m_eda_points_check, &QCheckBox::toggled, this, &AnalysisView::onEdaChanged);
 	connect(m_eda_loess_check, &QCheckBox::toggled, this, &AnalysisView::onEdaChanged);
+	connect(m_eda_logistic_check, &QCheckBox::toggled, this, &AnalysisView::onEdaChanged);
 	connect(m_eda_z_combo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &AnalysisView::onEdaChanged);
 	connect(m_eda_scale_combo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &AnalysisView::onEdaChanged);
 	connect(m_eda_formant_pair_combo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) {
@@ -2190,6 +2208,13 @@ void AnalysisView::setupUi()
 	// the plot is silently inert. Posterior-density plots are line plots
 	// with no per-observation points, so they're inert by construction.
 	connect(m_plot, &PlotWidget::pointClicked, this, [this](intptr_t row) {
+		if (!m_analysis->has_source())
+			return;
+		emit requestOpenSourceRow(m_analysis->source(), row);
+	});
+
+	// The observations and the partial residuals of the Effects plot, likewise.
+	connect(m_effects_plot, &PlotWidget::pointClicked, this, [this](intptr_t row) {
 		if (!m_analysis->has_source())
 			return;
 		emit requestOpenSourceRow(m_analysis->source(), row);

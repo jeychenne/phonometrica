@@ -31,6 +31,7 @@
 #include <QImage>
 #include <QPainterPath>
 #include <Eigen/Dense>
+#include <phon/gui/eda_stats.hpp>
 #include <phon/gui/plot_widget.hpp>
 #include <phon/gui/theme/plot_palette.hpp>
 #include <phon/gui/theme/theme.hpp>
@@ -2957,14 +2958,18 @@ bool PlotWidget::namedPaths() const
 QPoint PlotWidget::legendCorner(int left, int top, int pw, int ph, int width, int height) const
 {
 	const int right = left + pw - width - 8;
-	if (m_mode != Mode::GroupedScatter || !m_paths) return QPoint(right, top + 8);
-	const int upper = top + (m_path_caption.isEmpty() ? 8 : 22), lower = top + ph - height - 8;
+	const bool paths = m_mode == Mode::GroupedScatter && m_paths;
+	const bool effects = m_mode == Mode::EffectsPlot && !m_eff_marks.empty();
+	if (!paths && !effects) return QPoint(right, top + 8);
+	const std::vector<QPointF> &marks = paths ? m_path_marks : m_eff_marks;
+	// The top of an effects plot is already that of the room under its caption.
+	const int upper = top + (paths && !m_path_caption.isEmpty() ? 22 : 8), lower = top + ph - height - 8;
 	QPoint best;
 	int best_count = std::numeric_limits<int>::max();
 	for (QPoint corner : { QPoint(right, upper), QPoint(left + 8, upper), QPoint(right, lower), QPoint(left + 8, lower) })
 	{
 		const QRectF box(corner.x() - 4, corner.y() - 4, width + 8, height + 8);
-		const int count = int(std::count_if(m_path_marks.begin(), m_path_marks.end(),
+		const int count = int(std::count_if(marks.begin(), marks.end(),
 		                                    [&](const QPointF &mark) { return box.contains(mark); }));
 		if (count < best_count) { best_count = count; best = corner; }
 	}
@@ -3282,15 +3287,6 @@ void PlotWidget::renderBoxPlot(QPainter &p, int left, int top, int pw, int ph)
 		return (vl.d[i] * (1 - f) + vl.d[i + 1] * f) * vl.scale;
 	};
 
-	// Deterministic jitter in [-1, 1] (SplitMix64), so that the points do not move when the plot is redrawn.
-	auto jitter = [](uint64_t key) {
-		uint64_t z = key + 0x9E3779B97F4A7C15ULL;
-		z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
-		z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
-		z ^= z >> 31;
-		return double(z >> 11) / double(1ULL << 53) * 2.0 - 1.0;
-	};
-
 	for (int c = 0; c < nclusters; c++)
 	{
 		auto &members = cluster_members[cluster_order[c]];
@@ -3374,7 +3370,7 @@ void PlotWidget::renderBoxPlot(QPainter &p, int left, int top, int pw, int ph)
 				{
 					uint64_t key = (uint64_t(bi) << 32) ^ uint64_t(i);
 					double h = has_violin ? std::min(half, 0.85 * violin_half_width(vl, b.values[i])) : half;
-					QPointF pt(cx + jitter(key) * h, dataToY(b.values[i]));
+					QPointF pt(cx + eda::jitter(key) * h, dataToY(b.values[i]));
 					p.drawEllipse(pt, r, r);
 					if (track_hits && b.rows[i] != INVALID_ROW) {
 						HitTarget ht;
@@ -4876,6 +4872,28 @@ void PlotWidget::renderEffectsPlot(QPainter &p, int left, int top, int pw, int p
 			}
 		}
 	}
+	// So do the points and their intervals.
+	size_t npoints = 0;   // drawn behind the curves
+	bool any_points = false;
+	for (auto &c : m_eff_curves)
+	{
+		auto &pts = c.points;
+		if (pts.kind != EffectsPoints::Kind::Statistics) npoints += pts.x.size();
+		for (size_t i = 0; i < pts.x.size(); i++)
+		{
+			if (!std::isfinite(pts.x[i]) || !std::isfinite(pts.y[i])) continue;
+			any_points = true;
+			// The room of each level is there even without a curve.
+			xlo = std::min(xlo, categorical ? std::round(pts.x[i]) - 0.5 : pts.x[i]);
+			xhi = std::max(xhi, categorical ? std::round(pts.x[i]) + 0.5 : pts.x[i]);
+			ylo = std::min(ylo, pts.y[i]);
+			yhi = std::max(yhi, pts.y[i]);
+			if (i < pts.lower.size() && std::isfinite(pts.lower[i])) ylo = std::min(ylo, pts.lower[i]);
+			if (i < pts.upper.size() && std::isfinite(pts.upper[i])) yhi = std::max(yhi, pts.upper[i]);
+		}
+	}
+	// Curves over tracks or many points are thicker, on a halo, so as not to be lost among them.
+	const bool busy = ntraces > 0 || npoints > 0;
 	if (xlo == 1e300 || ylo == 1e300) return; // all NaN / empty
 
 	if (xhi <= xlo) { xlo -= 1; xhi += 1; }
@@ -4901,6 +4919,10 @@ void PlotWidget::renderEffectsPlot(QPainter &p, int left, int top, int pw, int p
 		ylo = m_forced_yrange->first;
 		yhi = m_forced_yrange->second;
 	}
+	else if (any_points && !m_eff_caption.isEmpty() && ph > 60) {
+		// The caption does not cover the points.
+		yhi = ylo + (yhi - ylo) * ph / (ph - 14.0);
+	}
 
 	xrange = xhi - xlo;
 	yrange = yhi - ylo;
@@ -4909,6 +4931,17 @@ void PlotWidget::renderEffectsPlot(QPainter &p, int left, int top, int pw, int p
 
 	auto dataToX = [&](double v) -> double { return left + ((v - xlo) / xrange) * pw; };
 	auto dataToY = [&](double v) -> double { return bottom - ((v - ylo) / yrange) * ph; };
+
+	// The places that the legend should not hide.
+	m_eff_marks.clear();
+	if (any_points)
+		for (auto &c : m_eff_curves)
+		{
+			for (size_t i = 0; i < c.points.x.size(); i++)
+				m_eff_marks.emplace_back(dataToX(c.points.x[i]), dataToY(c.points.y[i]));
+			for (size_t i = 0; i < c.x.size() && i < c.fit.size(); i++)
+				m_eff_marks.emplace_back(dataToX(c.x[i]), dataToY(c.fit[i]));
+		}
 
 	// ── Frame ───────────────────────────────────────────────────────
 	p.setPen(QPen(pal().axis, 1));
@@ -5084,6 +5117,65 @@ void PlotWidget::renderEffectsPlot(QPainter &p, int left, int top, int pw, int p
 	QColor halo = pal().background;
 	halo.setAlpha(220);
 
+	auto draw_points = [&](int c) {
+		auto &cv = m_eff_curves[(size_t) c];
+		auto &pts = cv.points;
+		const bool statistics = pts.kind == EffectsPoints::Kind::Statistics;
+		const double radius = pts.kind == EffectsPoints::Kind::Data ? POINT_RADIUS : statistics ? 3.5 : 3.0;
+		QColor full = curve_color(c), color = full;
+		if (pts.kind == EffectsPoints::Kind::Data)
+			color.setAlpha(npoints <= 200 ? 150 : npoints <= 1000 ? 100 : npoints <= 5000 ? 60 : 35);
+		else if (!statistics)
+			color.setAlpha(npoints <= 200 ? 170 : 110);
+		for (size_t i = 0; i < pts.x.size(); i++)
+		{
+			if (!std::isfinite(pts.x[i]) || !std::isfinite(pts.y[i])) continue;
+			const QPointF pt(dataToX(pts.x[i]), dataToY(pts.y[i]));
+			if (statistics && i < pts.lower.size() && i < pts.upper.size() && std::isfinite(pts.lower[i]) && std::isfinite(pts.upper[i]))
+			{
+				const double y1 = dataToY(pts.lower[i]), y2 = dataToY(pts.upper[i]), cap = 3.5;
+				auto draw_bar = [&]() {
+					p.drawLine(QPointF(pt.x(), y1), QPointF(pt.x(), y2));
+					p.drawLine(QPointF(pt.x() - cap, y1), QPointF(pt.x() + cap, y1));
+					p.drawLine(QPointF(pt.x() - cap, y2), QPointF(pt.x() + cap, y2));
+				};
+				if (ntraces > 0) {
+					p.setPen(QPen(halo, 4.0));
+					draw_bar();
+				}
+				p.setPen(QPen(full, 1.3));
+				draw_bar();
+			}
+			if (statistics)
+			{
+				p.setPen(pts.hollow ? QPen(full, 1.5) : QPen(halo, 1.0));
+				p.setBrush(pts.hollow ? pal().background : full);
+			}
+			else
+			{
+				p.setPen(Qt::NoPen);
+				p.setBrush(color);
+			}
+			drawMarker(p, pt.x(), pt.y(), radius, std::max(cv.style_index, 0));
+			if (!m_collect_hits) continue;
+			if (i < pts.source_rows.size() && pts.source_rows[i] != INVALID_ROW)
+				m_hit_targets.push_back({ pt, pts.source_rows[i] });
+			else if (i < pts.labels.size() && !pts.labels[i].isEmpty())
+			{
+				TrackHit hit;
+				hit.lines.push_back(QPolygonF() << pt);
+				hit.bounds = QRectF(pt.x() - 0.5, pt.y() - 0.5, 1, 1);
+				hit.points.push_back(pt);
+				hit.color = full;
+				hit.label = pts.labels[i];
+				m_track_hits.push_back(std::move(hit));
+			}
+		}
+		p.setBrush(Qt::NoBrush);
+	};
+	for (int c = 0; c < ncurves; c++)
+		if (m_eff_curves[(size_t) c].points.kind != EffectsPoints::Kind::Statistics) draw_points(c);
+
 	if (categorical)
 	{
 		// For categorical focal, also draw a connecting polyline across
@@ -5111,12 +5203,12 @@ void PlotWidget::renderEffectsPlot(QPainter &p, int left, int top, int pw, int p
 				if (line.size() >= 2) {
 					p.setBrush(Qt::NoBrush);
 					// Over tracks, the line is thicker, on a halo.
-					if (ntraces > 0) {
+					if (busy) {
 						p.setPen(QPen(halo, 5.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
 						p.drawPolyline(line);
 					}
 					QPen pen(color, 1.5);
-					if (ntraces > 0 || cv.style_index >= 0) pen = style_pen(color, ntraces > 0 ? 2.5 : 1.5, cv.style_index);
+					if (busy || cv.style_index >= 0) pen = style_pen(color, busy ? 2.5 : 1.5, cv.style_index);
 					p.setPen(pen);
 					p.drawPolyline(line);
 				}
@@ -5138,16 +5230,16 @@ void PlotWidget::renderEffectsPlot(QPainter &p, int left, int top, int pw, int p
 						p.drawLine(QPointF(x - cap_half, ylo_px), QPointF(x + cap_half, ylo_px));
 						p.drawLine(QPointF(x - cap_half, yhi_px), QPointF(x + cap_half, yhi_px));
 					};
-					if (ntraces > 0) {
+					if (busy) {
 						p.setPen(QPen(halo, 4.5));
 						draw_bar();
 					}
-					p.setPen(QPen(color, ntraces > 0 ? 2.0 : 1.5));
+					p.setPen(QPen(color, busy ? 2.0 : 1.5));
 					draw_bar();
 				}
 				p.setPen(QPen(color, 1.0));
 				p.setBrush(color);
-				if (ntraces > 0) {
+				if (busy) {
 					p.setPen(QPen(halo, 1.5));
 					drawMarker(p, x, yf, r + 1.0, std::max(cv.style_index, 0));
 				}
@@ -5172,7 +5264,7 @@ void PlotWidget::renderEffectsPlot(QPainter &p, int left, int top, int pw, int p
 				auto &cv = m_eff_curves[(size_t) c];
 				QColor color = curve_color(c);
 				QColor ribbon_color = color;
-				ribbon_color.setAlpha(ntraces > 0 ? 2 * ribbon_alpha : ribbon_alpha);
+				ribbon_color.setAlpha(busy ? 2 * ribbon_alpha : ribbon_alpha);
 				QColor edge_color = color;
 				edge_color.setAlpha(170);
 
@@ -5201,7 +5293,7 @@ void PlotWidget::renderEffectsPlot(QPainter &p, int left, int top, int pw, int p
 					p.setPen(Qt::NoPen);
 					p.setBrush(ribbon_color);
 					p.drawPolygon(seg);
-					if (ntraces > 0)
+					if (busy)
 					{
 						p.setPen(QPen(edge_color, 1.0));
 						p.setBrush(Qt::NoBrush);
@@ -5236,7 +5328,7 @@ void PlotWidget::renderEffectsPlot(QPainter &p, int left, int top, int pw, int p
 
 				QPolygonF line = draw_line(cv.x, cv.fit, s, e);
 				p.setBrush(Qt::NoBrush);
-				if (ntraces > 0)
+				if (busy)
 				{
 					p.setPen(QPen(halo, 6.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
 					p.drawPolyline(line);
@@ -5251,6 +5343,9 @@ void PlotWidget::renderEffectsPlot(QPainter &p, int left, int top, int pw, int p
 		}
 	}
 
+	for (int c = 0; c < ncurves; c++)
+		if (m_eff_curves[(size_t) c].points.kind == EffectsPoints::Kind::Statistics) draw_points(c);
+
 	// Lift the clip set for the curves: in a faceted grid, the next panel's
 	// frame, axes and title would otherwise be clipped to this panel.
 	p.setClipping(false);
@@ -5259,13 +5354,14 @@ void PlotWidget::renderEffectsPlot(QPainter &p, int left, int top, int pw, int p
 	// Suppressed when too many curves to display readably (set by
 	// setEffectsPlotData based on curve count). Color-cycling still
 	// distinguishes the lines.
+	const int legend_top = m_eff_caption.isEmpty() ? top : top + 14;
 	if (any_label && m_eff_show_legend && !m_eff_style_labels.empty())
 	{
 		// Two sections, as in grouped scatter plots. Pushed down by the caption,
 		// if any, so that the two do not collide.
 		std::swap(m_color_labels, m_eff_color_labels);
 		std::swap(m_style_labels, m_eff_style_labels);
-		renderStyledLegend(p, left, m_eff_caption.isEmpty() ? top : top + 14, pw, ph, /*markers=*/categorical);
+		renderStyledLegend(p, left, legend_top, pw, bottom - legend_top, /*markers=*/categorical || any_points);
 		std::swap(m_style_labels, m_eff_style_labels);
 		std::swap(m_color_labels, m_eff_color_labels);
 		p.setFont(font);
@@ -5289,13 +5385,10 @@ void PlotWidget::renderEffectsPlot(QPainter &p, int left, int top, int pw, int p
 		int legend_w = padding + swatch + spacing + max_w + padding;
 		int legend_h = padding + ncurves * line_h + padding;
 
-		// Place at top-right inside the plot area, with a small inset so it
-		// doesn't touch the frame.
-		int lx = left + pw - legend_w - 8;
-		int ly = top + 8;
-		// If a caption is present, push the legend down so the two don't
-		// collide.
-		if (!m_eff_caption.isEmpty()) ly += 14;
+		// At the top right inside the plot area (or with points, in the corner that hides the least), with a small inset so
+		// that it does not touch the frame, and under the caption if there is one.
+		const QPoint corner = legendCorner(left, legend_top, pw, bottom - legend_top, legend_w, legend_h);
+		const int lx = corner.x(), ly = corner.y();
 
 		QColor bg = pal().background;
 		bg.setAlpha(220);
@@ -5548,6 +5641,7 @@ void PlotWidget::renderFacetGrid(QPainter &p, int left, int top, int pw, int ph)
 	const double panel_h = std::max(10.0, double(ph - nrows * PANEL_HEADER_H - (nrows - 1) * tick_h) / nrows);
 
 	m_facet_render_active = true;
+	bool has_points = false;   // effects plot: whether its styles are also those of points
 
 	// Inner-pass: for each cell, move data into the matching member fields,
 	// call the right inner renderer, then move it back. std::swap is move-
@@ -5672,6 +5766,7 @@ void PlotWidget::renderFacetGrid(QPainter &p, int left, int top, int pw, int ph)
 		}
 		case FacetInnerMode::EffectsPlot:
 		{
+			for (auto &curve : cell.eff_curves) has_points = has_points || !curve.points.x.empty();
 			// EffectsPlot uses categorical focal positions (one per X
 			// level) shared across panels via m_facet_eff_level_labels,
 			// so cells align column-by-column. Curve labels (per-Group
@@ -5757,7 +5852,7 @@ void PlotWidget::renderFacetGrid(QPainter &p, int left, int top, int pw, int ph)
 			int ey = sy + sep_h + i * line_h;
 			drawStyleSample(p, lx + padding, ey + line_h / 2, STYLE_SAMPLE_WIDTH, i,
 			                m_facet_inner_mode == FacetInnerMode::GroupedScatter ? !m_paths
-			                : m_facet_inner_mode != FacetInnerMode::EffectsPlot || !m_facet_eff_level_labels.empty());
+			                : m_facet_inner_mode != FacetInnerMode::EffectsPlot || !m_facet_eff_level_labels.empty() || has_points);
 			p.setPen(pal().axis);
 			p.drawText(lx + padding + STYLE_SAMPLE_WIDTH + spacing,
 			           ey + (line_h + fm.ascent() - fm.descent()) / 2,

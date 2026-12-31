@@ -371,6 +371,25 @@ public:
 		std::vector<intptr_t> source_rows;
 		QString label;
 	};
+	/// Points drawn with a curve: the observations behind a prediction, or
+	/// statistics with their intervals. Those with a source row are click
+	/// targets; those without one show their label, if any, when they are
+	/// hovered. Without a curve (empty x and fit), the points stand alone.
+	struct EffectsPoints {
+		enum class Kind {
+			Data,        // small and transparent, behind the curve
+			Units,       // means of speakers, for example: larger, behind the curve too
+			Statistics   // with intervals, over the curve
+		};
+		Kind kind = Kind::Data;
+		bool hollow = false;   // statistics: hollow markers, to tell them from the predictions of a categorical focal
+		std::vector<double> x;
+		std::vector<double> y;
+		std::vector<double> lower;           // statistics: their intervals (NaN: none), or empty
+		std::vector<double> upper;
+		std::vector<intptr_t> source_rows;   // aligned with x, or empty
+		std::vector<QString> labels;         // aligned with x, or empty
+	};
 	struct EffectsCurve {
 		QString label;
 		std::vector<double> x;
@@ -378,6 +397,7 @@ public:
 		std::vector<double> ci_lower;
 		std::vector<double> ci_upper;
 		std::vector<EffectsTrace> traces;
+		EffectsPoints points;
 		int color_index = -1;   // -1: the position of the curve
 		int style_index = -1;   // -1: no style (solid line)
 	};
@@ -741,6 +761,9 @@ public:
 	void setFacetBoxCategories(std::vector<QString> categories);
 
 	void clear();
+	// The curves of an effects plot (for tests).
+	const std::vector<EffectsCurve> &effectsCurves() const { return m_eff_curves; }
+
 	bool hasData() const;
 
 	/// Clear the plot and show a short message in its place (for instance while its data are being computed). The
@@ -805,7 +828,9 @@ private:
 	void renderPaths(QPainter &p, const QRectF &frame, const std::function<QPointF(double, double)> &position);
 	bool namedPaths() const;   // a single panel whose groups have their name at the end of their path
 	// The top left corner of a legend: at the top right of the plot, or for paths, in the corner that hides the least.
+	// Likewise for effects plots with points.
 	QPoint legendCorner(int left, int top, int pw, int ph, int width, int height) const;
+	std::vector<QPointF> m_eff_marks;
 	void renderBoxPlot(QPainter &p, int left, int top, int pw, int ph);
 	void renderHistogram(QPainter &p, int left, int top, int pw, int ph);
 	void renderBarChart(QPainter &p, int left, int top, int pw, int ph);

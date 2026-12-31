@@ -35,6 +35,7 @@
 #include <phon/string.hpp>
 #include <phon/application/dataset.hpp>
 #include <phon/gui/eda_bars.hpp>
+#include <phon/gui/eda_logistic.hpp>
 #include <phon/gui/eda_proportion.hpp>
 #include <phon/gui/eda_path.hpp>
 #include <phon/gui/eda_trajectory.hpp>
@@ -111,7 +112,7 @@ struct ExploreSpec
 	QString x, y, z;
 	QString group, facet, pool, style, label, series, path;
 
-	// Histogram: bins (0 = automatic; also the time bins of a trajectory), "bars", "both" (bars and density curves)
+	// Histogram: bins (0 = automatic; also the time bins of a trajectory, and those of a proportion with a numeric X), "bars", "both" (bars and density curves)
 	// or "density", and the bandwidth factor of the density curves.
 	int bins = 0;
 	QString hist_show = QStringLiteral("bars");
@@ -122,6 +123,9 @@ struct ExploreSpec
 	bool loess = false;
 	double span = 0.75;
 	bool formant = false;
+
+	// Proportion with a numeric X: a logistic curve for each group.
+	bool logistic = false;
 
 	// Scatter, formant chart and boxplot: means; scatter and formant chart: ellipses and their level (in %).
 	bool means = false;
@@ -182,6 +186,7 @@ struct ExploreControls
 	bool errbar_label = false, errbar_combo = false;
 	bool points_check = false, violin_check = false;
 	bool loess_check = false;
+	bool logistic_check = false;
 	bool formant_pair_label = false, formant_pair_combo = false;
 	bool scale_label = false, scale_combo = false;
 	bool z_slot_label = false, z_combo = false;
@@ -254,7 +259,11 @@ public:
 
 	// Remove from a formant chart the options of its paths that do not apply to them: all of them without a path; those of
 	// the time if the path follows the levels of a categorical variable; the tracks if there is nothing to draw them from.
-	static void cleanPathOptions(ExploreSpec &spec, const DataTable *data);
+	// Remove from a plot of proportions the bins and the logistic curve if X is not a number.
+	static void cleanOptions(ExploreSpec &spec, const DataTable *data);
+
+	// Whether the X of a plot of proportions is read as a number: a numeric column other than a 0/1 one, or a virtual column.
+	static bool proportionIsNumeric(const DataTable *data, const QString &x);
 
 	// Whether a name is that of a virtual column of the tab.
 	static bool isVirtualColumn(const QString &name);
@@ -302,11 +311,18 @@ private:
 		std::vector<QString> categories;
 	};
 
+	struct EdaRateData : EdaLevels
+	{
+		eda::BinaryValues binary;   // the plot is empty if it is not valid
+		eda::RateResult result;
+	};
+
 	// The columns of the grouping variables of a plot, -1 for those that are not used.
 	struct EdaColumns { intptr_t group = -1, facet = -1, style = -1, pool = -1; };
 
 	bool isColumnNumeric(const String &col_name) const;
-	bool isColumnBinary(const String &col_name) const;
+	bool isColumnBinary(const String &col_name) const { return columnIsBinary(m_data, col_name); }
+	static bool columnIsBinary(const DataTable *data, const String &col_name);
 	void edaNumericTypes(ExplorePlotType ptype, const String &x_name, bool has_y, const String &y_name,
 	                     bool &x_numeric, bool &y_numeric) const;
 	// Number the levels of a categorical variable, among the rows in use (all of them if `used` is empty), in the order in
@@ -328,6 +344,9 @@ private:
 	                          const EdaColumns &cols) const;
 	EdaProportionData computeEdaProportions(const std::function<String(intptr_t)> &xc,
 	                                        const std::function<double(intptr_t)> &yn, const EdaColumns &cols) const;
+	// Proportions with a numeric X.
+	EdaRateData computeEdaRates(const std::function<double(intptr_t)> &xn, const std::function<double(intptr_t)> &yn,
+	                            const EdaColumns &cols) const;
 	// The columns of the grouping variables that apply to a type of plot which summarizes the observations.
 	EdaColumns edaColumns(ExplorePlotType type) const;
 	// "20 levels of Speaker"

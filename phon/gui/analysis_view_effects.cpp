@@ -22,13 +22,16 @@
 
 #include <cmath>
 #include <map>
+#include <memory>
 #include <numeric>
 #include <QScopeGuard>
+#include <QStandardItemModel>
 #include <phon/analysis/fitting.hpp>
 #include <phon/analysis/predict.hpp>
 #include <phon/application/dataset.hpp>
 #include <phon/gui/analysis_view.hpp>
 #include <phon/gui/back_transform.hpp>
+#include <phon/gui/effects_points.hpp>
 #include <phon/gui/theme/segmented_control.hpp>
 
 namespace phonometrica {
@@ -238,6 +241,7 @@ void AnalysisView::populateEffectsFocalCombo()
 		m_effects_y_combo->blockSignals(false);
 		m_effects_re_combo->blockSignals(false);
 		m_effects_re_levels->blockSignals(false);
+		populateEffectsDataCombo();
 		return;
 	}
 
@@ -377,6 +381,62 @@ void AnalysisView::populateEffectsFocalCombo()
 	// could be picked by name; now leave out the focal.
 	m_effects_prev_focal = m_effects_focal_combo->currentText();
 	refreshEffectsSecondAxis();
+	populateEffectsDataCombo();
+}
+
+
+// The data that can be shown behind the predictions of the current model. The choice is kept from one model to the next
+// if it is available for both.
+void AnalysisView::populateEffectsDataCombo()
+{
+	QSignalBlocker blocker(m_effects_data_combo);
+	const QString keep = m_effects_data_combo->currentData().toString();
+	m_effects_data_combo->clear();
+	auto add = [this](const QString &text, const QString &id, const QString &tip, const QString &unavailable = {}) {
+		m_effects_data_combo->addItem(text, id);
+		const int i = m_effects_data_combo->count() - 1;
+		m_effects_data_combo->setItemData(i, unavailable.isEmpty() ? tip : unavailable, Qt::ToolTipRole);
+		if (unavailable.isEmpty()) return;
+		if (auto *items = qobject_cast<QStandardItemModel *>(m_effects_data_combo->model())) items->item(i)->setEnabled(false);
+	};
+	add(tr("None"), QString(), tr("The predictions only"));
+	if (m_current_model >= 0 && m_current_model < m_analysis->model_count())
+	{
+		auto &m = m_analysis->model(m_current_model);
+		add(tr("Observations"), QStringLiteral("observations"),
+		    m.family == "binomial" ? tr("The observed proportions, with their 95% Wilson intervals")
+		                           : tr("The observations used by the model"),
+		    EffectsPoints::unavailable(m, EffectsData::Observations));
+		for (auto &group : EffectsPoints::groupingFactors(m))
+			add(tr("Means by %1").arg(group), QStringLiteral("means:") + group, tr("One mean of the observations per level of %1").arg(group),
+			    EffectsPoints::unavailable(m, EffectsData::Means));
+		add(tr("Partial residuals"), QStringLiteral("partial"),
+		    tr("The prediction at the value of each observation, plus its residual: the observations with the other predictors "
+		       "and the random effects held as they are for the curve"),
+		    EffectsPoints::unavailable(m, EffectsData::PartialResiduals));
+	}
+	selectEffectsData(keep);
+}
+
+
+bool AnalysisView::selectEffectsData(const QString &id)
+{
+	QSignalBlocker blocker(m_effects_data_combo);
+	const int i = m_effects_data_combo->findData(id);
+	auto *items = qobject_cast<QStandardItemModel *>(m_effects_data_combo->model());
+	const bool available = i >= 0 && (!items || items->item(i)->isEnabled());
+	m_effects_data_combo->setCurrentIndex(available ? i : 0);
+	return available;
+}
+
+
+std::pair<EffectsData, QString> AnalysisView::effectsData() const
+{
+	const QString id = m_effects_data_combo->currentData().toString();
+	if (id == QLatin1String("observations")) return { EffectsData::Observations, QString() };
+	if (id == QLatin1String("partial")) return { EffectsData::PartialResiduals, QString() };
+	if (id.startsWith(QLatin1String("means:"))) return { EffectsData::Means, id.mid(6) };
+	return { EffectsData::None, QString() };
 }
 
 
@@ -708,6 +768,7 @@ void AnalysisView::updateEffectsPlot()
 	}
 	const bool surface = !surf_name.empty() && focal_is_numeric;
 	m_effects_show_ci_check->setEnabled(!surface);
+	m_effects_data_combo->setEnabled(!surface);   // a surface has its own dots
 	m_effects_show_legend_check->setText(surface ? tr("Color bar") : tr("Legend"));
 	if (surface)
 	{
@@ -932,12 +993,9 @@ void AnalysisView::updateEffectsPlot()
 	if (re_active)      n_by = (intptr_t) re_selected_levels.size();
 	else if (has_by)    n_by = (intptr_t) by_levels.size();
 	else                n_by = 1;
-	intptr_t n_rows = n_grid * n_by;
 
-	auto grid = Dataset::create_empty(n_rows);
-
-	// Focal column (repeated n_by times across blocks).
-	std::vector<double> focal_x(n_grid, 0.0);
+	// The values of the focal, or the positions of its levels.
+	std::vector<double> focal_x((size_t) n_grid, 0.0);
 	if (focal_is_numeric)
 	{
 		std::string key(focal_name.data(), focal_name.size());
@@ -954,177 +1012,196 @@ void AnalysisView::updateEffectsPlot()
 		double hi = hi_it->second;
 		double step = (hi - lo) / (double) (n_grid - 1);
 		for (intptr_t i = 0; i < n_grid; i++) focal_x[(size_t) i] = lo + step * i;
-
-		std::vector<double> col_vals((size_t) n_rows);
-		for (intptr_t b = 0; b < n_by; b++)
-			for (intptr_t i = 0; i < n_grid; i++)
-				col_vals[(size_t)(b * n_grid + i)] = focal_x[(size_t) i];
-		grid->add_numeric_column(focal_name, col_vals);
 	}
 	else
 	{
-		std::vector<String> col_vals((size_t) n_rows);
 		for (intptr_t i = 0; i < n_grid; i++) focal_x[(size_t) i] = (double) i;
-		for (intptr_t b = 0; b < n_by; b++)
-			for (intptr_t i = 0; i < n_grid; i++)
-				col_vals[(size_t)(b * n_grid + i)] = focal_levels[i];
-		grid->add_text_column(focal_name, col_vals);
 	}
 
-	// By-factor column: each block fills with that block's by-level.
-	if (has_by)
+	// The predictions of all curves at some values of the focal (or positions of its levels), one block per curve. False
+	// if they cannot be computed: a message was then shown. Also used by the partial residuals, at the values of the data.
+	QString offset_text;
+	auto predict_on = [&](const std::vector<double> &values, stats::PredictResult &pr) -> bool
 	{
-		std::vector<String> col_vals((size_t) n_rows);
-		for (intptr_t b = 0; b < n_by; b++) {
-			String level = by_levels[b];
-			for (intptr_t i = 0; i < n_grid; i++)
-				col_vals[(size_t)(b * n_grid + i)] = level;
-		}
-		grid->add_text_column(by_name, col_vals);
-	}
-	// Random-effects grouping column: each block carries the level identifier
-	// for that block. predict() reads this column to look up the BLUP row to
-	// add to η for each grid point (Z·u contribution).
-	// A nested group g1:g2 has one column for each of its factors.
-	else if (re_active)
-	{
-		std::vector<String> columns = {re_group_name};
-		for (auto &rt : stats::Formula::parse(m.formula).random)
+		const intptr_t n_grid = (intptr_t) values.size();
+		const intptr_t n_rows = n_grid * n_by;
+		auto grid = Dataset::create_empty(n_rows);
+
+		// Focal column (repeated n_by times across blocks).
+		if (focal_is_numeric)
 		{
-			if (!rt.is_synthetic_group || rt.group != re_group_name) continue;
-			columns.clear();
-			for (auto &c : QString::fromUtf8(rt.group.data(), (int) rt.group.size()).split(QLatin1Char(':')))
-				columns.push_back(String(c.toUtf8().constData()));
-			break;
+			std::vector<double> col_vals((size_t) n_rows);
+			for (intptr_t b = 0; b < n_by; b++)
+				for (intptr_t i = 0; i < n_grid; i++)
+					col_vals[(size_t)(b * n_grid + i)] = values[(size_t) i];
+			grid->add_numeric_column(focal_name, col_vals);
 		}
-		std::vector<std::vector<String>> cells(columns.size(), std::vector<String>((size_t) n_rows));
-		for (intptr_t b = 0; b < n_by; b++)
+		else
 		{
-			const auto values = stats::split_nested_level(re_selected_levels[b], columns.size());
-			if (values.empty()) {
-				show_message(tr("The level '%1' of %2 cannot be read (this model was fitted by an earlier version): "
-				                "refit the model.")
-					.arg(QString::fromUtf8(re_selected_levels[b].data(), (int) re_selected_levels[b].size()),
-					     m_effects_re_combo->currentText()));
-				return;
+			std::vector<String> col_vals((size_t) n_rows);
+			for (intptr_t b = 0; b < n_by; b++)
+				for (intptr_t i = 0; i < n_grid; i++)
+					col_vals[(size_t)(b * n_grid + i)] = focal_levels[intptr_t(values[(size_t) i])];
+			grid->add_text_column(focal_name, col_vals);
+		}
+
+		// By-factor column: each block fills with that block's by-level.
+		if (has_by)
+		{
+			std::vector<String> col_vals((size_t) n_rows);
+			for (intptr_t b = 0; b < n_by; b++) {
+				String level = by_levels[b];
+				for (intptr_t i = 0; i < n_grid; i++)
+					col_vals[(size_t)(b * n_grid + i)] = level;
+			}
+			grid->add_text_column(by_name, col_vals);
+		}
+		// Random-effects grouping column: each block carries the level identifier
+		// for that block. predict() reads this column to look up the BLUP row to
+		// add to η for each grid point (Z·u contribution).
+		// A nested group g1:g2 has one column for each of its factors.
+		else if (re_active)
+		{
+			std::vector<String> columns = {re_group_name};
+			for (auto &rt : stats::Formula::parse(m.formula).random)
+			{
+				if (!rt.is_synthetic_group || rt.group != re_group_name) continue;
+				columns.clear();
+				for (auto &c : QString::fromUtf8(rt.group.data(), (int) rt.group.size()).split(QLatin1Char(':')))
+					columns.push_back(String(c.toUtf8().constData()));
+				break;
+			}
+			std::vector<std::vector<String>> cells(columns.size(), std::vector<String>((size_t) n_rows));
+			for (intptr_t b = 0; b < n_by; b++)
+			{
+				const auto parts = stats::split_nested_level(re_selected_levels[b], columns.size());
+				if (parts.empty()) {
+					show_message(tr("The level '%1' of %2 cannot be read (this model was fitted by an earlier version): "
+					                "refit the model.")
+						.arg(QString::fromUtf8(re_selected_levels[b].data(), (int) re_selected_levels[b].size()),
+						     m_effects_re_combo->currentText()));
+					return false;
+				}
+				for (size_t k = 0; k < columns.size(); k++)
+					for (intptr_t i = 0; i < n_grid; i++)
+						cells[k][(size_t)(b * n_grid + i)] = parts[k];
 			}
 			for (size_t k = 0; k < columns.size(); k++)
-				for (intptr_t i = 0; i < n_grid; i++)
-					cells[k][(size_t)(b * n_grid + i)] = values[k];
-		}
-		for (size_t k = 0; k < columns.size(); k++)
-		{
-			if (columns.size() > 1 && columns[k] == focal_name) {
-				show_message(tr("The levels of %1 differ by their value of %2: a curve along %2 would join several of "
-				                "them. Choose another predictor or another random effect.")
-					.arg(m_effects_re_combo->currentText(), focal_qname));
-				return;
+			{
+				if (columns.size() > 1 && columns[k] == focal_name) {
+					show_message(tr("The levels of %1 differ by their value of %2: a curve along %2 would join several of "
+					                "them. Choose another predictor or another random effect.")
+						.arg(m_effects_re_combo->currentText(), focal_qname));
+					return false;
+				}
+				grid->add_text_column(columns[k], cells[k]);
 			}
-			grid->add_text_column(columns[k], cells[k]);
 		}
-	}
 
-	// Other numeric predictors at their mean (constant across all rows).
-	for (auto &name : all_numeric)
-	{
-		if (name == focal_name) continue;
-		std::string key(name.data(), name.size());
-		auto mit = src_stats.numeric_mean.find(key);
-		if (mit == src_stats.numeric_mean.end()) {
-			show_message(tr(
-				"Could not compute mean for '%1' (no numeric values in source).")
-				.arg(QString::fromUtf8(name.data(), (int) name.size())));
-			return;
-		}
-		std::vector<double> vals((size_t) n_rows, mit->second);
-		grid->add_numeric_column(name, vals);
-	}
-
-	// Other categorical predictors at their reference level (vi.levels[0]).
-	// Skip the focal and by-variable; for everything else, fill the same
-	// reference value across all n_rows.
-	for (intptr_t i = 0; i < m.variable_info.size(); i++)
-	{
-		auto &vi = m.variable_info[i];
-		if (vi.numeric) continue;
-		if (vi.name == focal_name) continue;
-		if (has_by && vi.name == by_name) continue;
-		if (re_active && grid->find_column(vi.name) >= 0) continue;   // a factor of the nested group
-		if (vi.levels.empty()) {
-			show_message(tr(
-				"Categorical predictor '%1' has no recorded levels.")
-				.arg(QString::fromUtf8(vi.name.data(), (int) vi.name.size())));
-			return;
-		}
-		std::vector<String> vals((size_t) n_rows, vi.levels[0]);
-		grid->add_text_column(vi.name, vals);
-	}
-	// Factors with random slopes only, at their reference level too.
-	for (intptr_t i = 0; re_active && i < m.random_variable_info.size(); i++)
-	{
-		auto &vi = m.random_variable_info[i];
-		if (vi.numeric || vi.levels.empty() || grid->find_column(vi.name) >= 0) continue;
-		grid->add_text_column(vi.name, std::vector<String>((size_t) n_rows, vi.levels[0]));
-	}
-	// By-factors of s(x, by=f) smooths without a parametric term of their
-	// own (so not in variable_info): also at their reference (first) level.
-	for (intptr_t i = 0; i < m.smooth_terms.size(); i++)
-	{
-		auto key = stats::smooth_term_key(m.smooth_terms[i]);
-		// The numeric by-variable z of s(x, by=z): at its mean, as emmeans holds it.
-		if (key.by_numeric && grid->find_column(key.by) < 0)
-			grid->add_numeric_column(key.by, std::vector<double>((size_t) n_rows, m.smooth_terms[i].basis_data.by_mean));
-		// The by-factor h of a random smooth s(x, g, by=h, bs=fs) that is not a
-		// parametric term: at its reference level (that of the difference
-		// smooths) or else the first level with a slice. It only matters when
-		// the curves of the levels of g are shown.
-		if (key.is_factor_smooth_slice() && key.by != focal_name && !(has_by && key.by == by_name)
-		    && grid->find_column(key.by) < 0)
+		// Other numeric predictors at their mean (constant across all rows).
+		for (auto &name : all_numeric)
 		{
-			const String &lv = key.difference_from.empty() ? key.level : key.difference_from;
-			grid->add_text_column(key.by, std::vector<String>((size_t) n_rows, lv));
-			continue;
+			if (name == focal_name) continue;
+			std::string key(name.data(), name.size());
+			auto mit = src_stats.numeric_mean.find(key);
+			if (mit == src_stats.numeric_mean.end()) {
+				show_message(tr(
+					"Could not compute mean for '%1' (no numeric values in source).")
+					.arg(QString::fromUtf8(name.data(), (int) name.size())));
+				return false;
+			}
+			std::vector<double> vals((size_t) n_rows, mit->second);
+			grid->add_numeric_column(name, vals);
 		}
-		if (!key.is_by_factor() || key.by == focal_name) continue;
-		if (has_by && key.by == by_name) continue;
-		if (grid->find_column(key.by) >= 0) continue;
-		std::vector<String> vals((size_t) n_rows, by_smooth_levels(m, key.by)[0]);
-		grid->add_text_column(key.by, vals);
-	}
-	QString offset_text;
-	try
-	{
-		offset_text = addOffsetColumn(m, *grid, n_rows);
-	}
-	catch (std::exception &e)
-	{
-		show_message(QString::fromUtf8(e.what()));
-		return;
-	}
-	grid->mark_loaded();
 
-	// ── Run predict ─────────────────────────────────────────────────
-	stats::PredictOptions opts;
-	opts.scale = "response";
-	opts.bare = true;
-	// GAM random-effect smooths s(g, bs=re): population level (zero) unless
-	// g is the selected Random group.
-	opts.re_smooths = "none";
-	if (re_active) {
-		if (!re_smooth_levels(m, re_group_name).empty()) {
-			// Include this grouping factor's random-effect smooths (intercepts
-			// and slopes) for the level in each row.
-			opts.re_smooths = re_group_name;
-		} else {
-			// Tell predict() to add Z·u from this group's BLUPs per row.
-			opts.re_form = re_group_name;
+		// Other categorical predictors at their reference level (vi.levels[0]).
+		// Skip the focal and by-variable; for everything else, fill the same
+		// reference value across all n_rows.
+		for (intptr_t i = 0; i < m.variable_info.size(); i++)
+		{
+			auto &vi = m.variable_info[i];
+			if (vi.numeric) continue;
+			if (vi.name == focal_name) continue;
+			if (has_by && vi.name == by_name) continue;
+			if (re_active && grid->find_column(vi.name) >= 0) continue;   // a factor of the nested group
+			if (vi.levels.empty()) {
+				show_message(tr(
+					"Categorical predictor '%1' has no recorded levels.")
+					.arg(QString::fromUtf8(vi.name.data(), (int) vi.name.size())));
+				return false;
+			}
+			std::vector<String> vals((size_t) n_rows, vi.levels[0]);
+			grid->add_text_column(vi.name, vals);
 		}
-	}
-	auto pr = stats::predict_at(m, *grid, opts);
-	if (!pr.ok) {
-		show_message(QString::fromUtf8(pr.error.data(), (int) pr.error.size()));
-		return;
-	}
+		// Factors with random slopes only, at their reference level too.
+		for (intptr_t i = 0; re_active && i < m.random_variable_info.size(); i++)
+		{
+			auto &vi = m.random_variable_info[i];
+			if (vi.numeric || vi.levels.empty() || grid->find_column(vi.name) >= 0) continue;
+			grid->add_text_column(vi.name, std::vector<String>((size_t) n_rows, vi.levels[0]));
+		}
+		// By-factors of s(x, by=f) smooths without a parametric term of their
+		// own (so not in variable_info): also at their reference (first) level.
+		for (intptr_t i = 0; i < m.smooth_terms.size(); i++)
+		{
+			auto key = stats::smooth_term_key(m.smooth_terms[i]);
+			// The numeric by-variable z of s(x, by=z): at its mean, as emmeans holds it.
+			if (key.by_numeric && grid->find_column(key.by) < 0)
+				grid->add_numeric_column(key.by, std::vector<double>((size_t) n_rows, m.smooth_terms[i].basis_data.by_mean));
+			// The by-factor h of a random smooth s(x, g, by=h, bs=fs) that is not a
+			// parametric term: at its reference level (that of the difference
+			// smooths) or else the first level with a slice. It only matters when
+			// the curves of the levels of g are shown.
+			if (key.is_factor_smooth_slice() && key.by != focal_name && !(has_by && key.by == by_name)
+			    && grid->find_column(key.by) < 0)
+			{
+				const String &lv = key.difference_from.empty() ? key.level : key.difference_from;
+				grid->add_text_column(key.by, std::vector<String>((size_t) n_rows, lv));
+				continue;
+			}
+			if (!key.is_by_factor() || key.by == focal_name) continue;
+			if (has_by && key.by == by_name) continue;
+			if (grid->find_column(key.by) >= 0) continue;
+			std::vector<String> vals((size_t) n_rows, by_smooth_levels(m, key.by)[0]);
+			grid->add_text_column(key.by, vals);
+		}
+		try
+		{
+			offset_text = addOffsetColumn(m, *grid, n_rows);
+		}
+		catch (std::exception &e)
+		{
+			show_message(QString::fromUtf8(e.what()));
+			return false;
+		}
+		grid->mark_loaded();
+
+		// ── Run predict ─────────────────────────────────────────────────
+		stats::PredictOptions opts;
+		opts.scale = "response";
+		opts.bare = true;
+		// GAM random-effect smooths s(g, bs=re): population level (zero) unless
+		// g is the selected Random group.
+		opts.re_smooths = "none";
+		if (re_active) {
+			if (!re_smooth_levels(m, re_group_name).empty()) {
+				// Include this grouping factor's random-effect smooths (intercepts
+				// and slopes) for the level in each row.
+				opts.re_smooths = re_group_name;
+			} else {
+				// Tell predict() to add Z·u from this group's BLUPs per row.
+				opts.re_form = re_group_name;
+			}
+		}
+		pr = stats::predict_at(m, *grid, opts);
+		if (!pr.ok) {
+			show_message(QString::fromUtf8(pr.error.data(), (int) pr.error.size()));
+			return false;
+		}
+		return true;
+	};
+	stats::PredictResult pr;
+	if (!predict_on(focal_x, pr)) return;
 
 	// ── Build the curve list, slicing by block ──────────────────────
 	// Each block in the grid produced n_grid prediction rows. We slice
@@ -1162,6 +1239,39 @@ void AnalysisView::updateEffectsPlot()
 		curves.push_back(std::move(cv));
 	}
 
+	// ── Data behind the predictions ─────────────────────────────────
+	QString points_text;
+	const auto [data_kind, data_unit] = effectsData();
+	std::unique_ptr<EffectsPoints> data_points;
+	if (data_kind != EffectsData::None)
+	{
+		try
+		{
+			data_points = std::make_unique<EffectsPoints>(m, *src);
+			data_points->setFocal(focal_name, focal_is_numeric, focal_levels);
+			if (has_by) data_points->setCurves(by_name, by_levels, false);
+			else if (re_active) data_points->setCurves(re_group_name, re_selected_levels, true);
+			auto points = data_points->compute(data_kind, data_unit, [&](const std::vector<double> &values) {
+				stats::PredictResult at;
+				std::vector<std::vector<double>> fits;
+				if (!predict_on(values, at)) throw error("The predictions at the values of the data could not be computed");
+				for (intptr_t b = 0; b < n_by; b++)
+				{
+					const double *first = at.fit.data() + b * (intptr_t) values.size();
+					fits.emplace_back(first, first + values.size());
+				}
+				return fits;
+			});
+			for (size_t c = 0; c < curves.size(); c++) curves[c].points = std::move(points[c]);
+			points_text = data_points->description();
+		}
+		catch (std::exception &e)
+		{
+			show_message(QString::fromUtf8(e.what()));
+			return;
+		}
+	}
+
 	// ── Units, and the original scale of transformed variables ─────
 	const QString resp_name = QString::fromUtf8(m.formula.data(), (int) m.formula.size()).section('~', 0, 0).trimmed();
 	auto qstr = [](const String &s) { return QString::fromUtf8(s.data(), (int) s.size()); };
@@ -1174,21 +1284,29 @@ void AnalysisView::updateEffectsPlot()
 	m_effects_scale_box->setVisible(bt_x || bt_y);
 	const bool original = !m_effects_scale_box->isHidden() && m_effects_scale->currentIndex() == 1;
 	QString x_label = focal_is_numeric ? withUnit(focal_qname, qstr(focal_unit.unit)) : focal_qname;
-	QString y_label = tr("Predicted ") + withUnit(resp_name, qstr(m.response_unit.unit));
+	// With the data, the axis is that of the response.
+	const QString y_prefix = data_points ? QString() : tr("Predicted ");
+	QString y_label = y_prefix + withUnit(resp_name, qstr(m.response_unit.unit));
+	if (data_points && m.family == "binomial")
+		y_label = tr("Proportion (%1 = %2)").arg(resp_name, m.response_levels.size() == 2 ? qstr(m.response_levels[1]) : QStringLiteral("1"));
 	if (original)
 	{
 		for (auto &cv : curves)
 		{
-			if (bt_x) for (auto &v : cv.x) v = bt_x(v);
+			if (bt_x)
+				for (auto *values : { &cv.x, &cv.points.x })
+					for (auto &v : *values) v = bt_x(v);
 			if (bt_y)
 			{
+				for (auto *values : { &cv.points.y, &cv.points.lower, &cv.points.upper })
+					for (auto &v : *values) v = bt_y(v);
 				for (auto &v : cv.fit) v = bt_y(v);
 				for (auto &v : cv.ci_lower) v = bt_y(v);
 				for (auto &v : cv.ci_upper) v = bt_y(v);
 			}
 		}
 		if (bt_x) x_label = withUnit(bt_x.name, bt_x.unit);
-		if (bt_y) y_label = tr("Predicted ") + withUnit(bt_y.name, bt_y.unit);
+		if (bt_y) y_label = y_prefix + withUnit(bt_y.name, bt_y.unit);
 	}
 
 	// ── Feed PlotWidget ─────────────────────────────────────────────
@@ -1255,6 +1373,8 @@ void AnalysisView::updateEffectsPlot()
 		caption += bt_y.isLog() ? tr("; back-transformed from %1: geometric means").arg(qstr(m.response_unit.unit))
 		                        : tr("; back-transformed from %1").arg(qstr(m.response_unit.unit));
 
+	if (!points_text.isEmpty()) caption = points_text + QStringLiteral("; ") + caption.left(1).toLower() + caption.mid(1);
+
 	bool show_ci = m_effects_show_ci_check->isChecked();
 	bool show_legend = m_effects_show_legend_check->isChecked();
 
@@ -1280,6 +1400,11 @@ void AnalysisView::updateEffectsPlot()
 			}
 		}
 	}
+
+	// The curves of a categorical focal are side by side, as their points are.
+	if (data_points)
+		for (size_t c = 0; c < curves.size(); c++)
+			for (auto &v : curves[c].x) v += data_points->dodge(c);
 
 	m_effects_plot->setEffectsPlotData(
 		std::move(curves),

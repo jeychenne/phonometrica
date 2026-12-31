@@ -315,6 +315,11 @@ ModelPlotSpec AnalysisView::effectsSpec() const
 	{
 		spec.by = m_effects_by_combo->currentText();
 	}
+	if (m_effects_data_combo->isEnabled())
+	{
+		spec.points = m_effects_data_combo->currentData().toString().section(QLatin1Char(':'), 0, 0);
+		spec.pool = effectsData().second;
+	}
 	spec.intervals = m_effects_show_ci_check->isChecked();
 	spec.legend = m_effects_show_legend_check->isChecked();
 	spec.original_scale = !m_effects_scale_box->isHidden() && m_effects_scale->currentIndex() == 1;
@@ -471,6 +476,27 @@ QString AnalysisView::setModelPlotSpec(int index, const ModelPlotSpec &spec)
 		// Without "by", no curve per level, unless the tab's default for the focal has one (by-factor smooth).
 		if (!spec.term.isEmpty())
 			select(m_effects_by_combo, m_effects_by_combo->itemText(0));
+	}
+	selectEffectsData(QString());
+	if (!spec.points.isEmpty())
+	{
+		auto &m = m_analysis->model(index);
+		if (m_effects_y_combo->currentIndex() > 0)
+			return tr("\"points\" does not apply to a surface, which already shows the observed values of its two predictors.");
+		const EffectsData kind = spec.points == QLatin1String("partial") ? EffectsData::PartialResiduals
+		                         : spec.points == QLatin1String("means") ? EffectsData::Means : EffectsData::Observations;
+		const QString reason = EffectsPoints::unavailable(m, kind);
+		if (!reason.isEmpty()) return reason;
+		QString id = spec.points;
+		if (kind == EffectsData::Means)
+		{
+			const auto factors = EffectsPoints::groupingFactors(m);
+			if (!factors.contains(spec.pool))
+				return tr("\"%1\" is not a grouping factor of the model. Grouping factors: \"%2\"")
+					.arg(spec.pool, factors.join(QStringLiteral("\", \"")));
+			id += QLatin1Char(':') + spec.pool;
+		}
+		selectEffectsData(id);
 	}
 	auto set_check = [](QCheckBox *check, std::optional<bool> on) {
 		if (!on.has_value()) return;

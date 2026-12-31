@@ -249,11 +249,17 @@ ExploreSummary ExplorePlotter::summary() const
 	return result;
 }
 
-bool ExplorePlotter::isColumnBinary(const String &col_name) const
+bool ExplorePlotter::proportionIsNumeric(const DataTable *data, const QString &x)
+{
+	const String name(x.toUtf8().constData());
+	return isVirtualColumn(x) || (columnIsNumeric(data, name) && !columnIsBinary(data, name));
+}
+
+bool ExplorePlotter::columnIsBinary(const DataTable *data, const String &col_name)
 {
 	QString qname = QString::fromUtf8(col_name.data(), (int)col_name.size());
-	if (isVirtualColumn(qname) || !(m_data != nullptr)) return false;
-	auto *dt = m_data;
+	if (isVirtualColumn(qname) || !data) return false;
+	auto *dt = data;
 	intptr_t nc = dt->column_count();
 	intptr_t col = -1;
 	for (intptr_t j = 0; j < nc; j++) {
@@ -525,8 +531,13 @@ intptr_t ExplorePlotter::pathColumn() const
 	return m_data->find_column(String(m_spec.path.toUtf8().constData()));
 }
 
-void ExplorePlotter::cleanPathOptions(ExploreSpec &spec, const DataTable *data)
+void ExplorePlotter::cleanOptions(ExploreSpec &spec, const DataTable *data)
 {
+	if (spec.type == ExplorePlotType::Proportion && !proportionIsNumeric(data, spec.x))
+	{
+		spec.bins = 0;
+		spec.logistic = false;
+	}
 	if (spec.type != ExplorePlotType::FormantChart) return;
 	const ExploreSpec defaults;
 	if (spec.formant_pair == FormantPair::F1F2F3) spec.path.clear();
@@ -701,6 +712,48 @@ ExplorePlotter::EdaProportionData ExplorePlotter::computeEdaProportions(const st
 	if (cols.pool >= 0)
 		indexLevels(m_spec.pool, [&](intptr_t r) { return dt->get_cell(r, cols.pool); }, used, in.unit, out.pool_levels);
 	out.result = eda::compute_proportions(in);
+	return out;
+}
+
+ExplorePlotter::EdaRateData ExplorePlotter::computeEdaRates(const std::function<double(intptr_t)> &xn,
+                                                           const std::function<double(intptr_t)> &yn,
+                                                           const EdaColumns &cols) const
+{
+	EdaRateData out;
+	const DataTable *dt = m_data;
+	const intptr_t nr = dt->row_count();
+
+	eda::RateInput in;
+	in.x.resize(size_t(nr));
+	in.y.resize(size_t(nr));
+	for (intptr_t r = 0; r < nr; r++)
+	{
+		in.x[size_t(r)] = xn(r);
+		in.y[size_t(r)] = yn(r);
+	}
+	out.binary = eda::binary_values(in.y);
+	if (!out.binary.valid()) return out;
+	in.success = out.binary.success;
+
+	std::vector<bool> used(size_t(nr), true);
+	for (intptr_t r = 0; r < nr; r++)
+	{
+		if (!std::isfinite(in.x[size_t(r)]) || !std::isfinite(in.y[size_t(r)])) used[size_t(r)] = false;
+		for (intptr_t c : { cols.group, cols.facet, cols.style, cols.pool })
+			if (c >= 0 && dt->get_cell(r, c).empty()) used[size_t(r)] = false;
+	}
+	indexCurves(cols, used, in.group, out);
+	in.group_count = (int) out.curves.size();
+	if (cols.facet >= 0) {
+		// Every level has a panel, as with a categorical X.
+		indexLevels(m_spec.facet, [&](intptr_t r) { return dt->get_cell(r, cols.facet); }, {}, in.facet, out.facet_levels);
+		in.facet_count = (int) out.facet_levels.size();
+	}
+	if (cols.pool >= 0)
+		indexLevels(m_spec.pool, [&](intptr_t r) { return dt->get_cell(r, cols.pool); }, used, in.unit, out.pool_levels);
+	in.bins = m_spec.bins;
+	in.logistic = m_spec.logistic;
+	out.result = eda::compute_rates(in);
 	return out;
 }
 
@@ -976,8 +1029,7 @@ void ExplorePlotter::render(PlotWidget *plot)
 			break;
 		case ExplorePlotType::Proportion:
 			kind = KProportion;
-			if (!has_y) hint = tr("%1 needs both X (categorical) and Y (binary 0/1 numeric).").arg(type_label);
-			else if (x_numeric) hint = tr("%1 needs a categorical X.").arg(type_label);
+			if (!has_y) hint = tr("%1 needs both X and Y (binary 0/1 numeric).").arg(type_label);
 			else if (!y_numeric) hint = tr("%1 needs a numeric Y (binary 0/1).").arg(type_label);
 			break;
 		case ExplorePlotType::Means:
@@ -1037,6 +1089,7 @@ void ExplorePlotter::render(PlotWidget *plot)
 	// Group as a colour-dodged second factor and Facet as a panel splitter.
 	bool is_heatmap   = (kind == KHeatmap);
 	bool is_proportion = (kind == KProportion);
+	const bool is_rate = is_proportion && x_numeric;   // proportions against a number
 	bool show_group = !is_heatmap;
 	// The 3D chart is a single panel.
 	bool show_facet = (kind != KScatter3D);
@@ -1053,12 +1106,15 @@ void ExplorePlotter::render(PlotWidget *plot)
 	m_ctl.facet_combo = (show_facet);
 	bool is_trajectory = (kind == KTrajectory);
 	// Bins: of the histogram (not drawn with density curves only), or of the time of trajectories.
-	bool bins_used = (kind == KHistogram && !edaDensityOnly()) || is_trajectory || numeric_path;
+	bool bins_used = (kind == KHistogram && !edaDensityOnly()) || is_trajectory || numeric_path || is_rate;
 	m_ctl.bins_label = (bins_used);
 	m_ctl.bins_spin = (bins_used);
 	m_ctl.bins_spin_tooltip = (is_trajectory || numeric_path
 		? tr("Number of time bins over which the mean is computed (Auto: each distinct time value if there are "
 		     "at most 50 of them, as with measurements at fixed percentages of the duration, and 20 bins otherwise)")
+		: is_rate
+		? tr("Number of bins of X in which the proportions are computed, with the same number of observations in each "
+		     "(Auto: each distinct value if there are at most 20 of them, as with the steps of a continuum, and 10 bins otherwise)")
 		: tr("Number of histogram bins (0 = automatic)"));
 	m_ctl.series_label = (is_trajectory || numeric_path);
 	m_ctl.series_combo = (is_trajectory || numeric_path);
@@ -1127,6 +1183,7 @@ void ExplorePlotter::render(PlotWidget *plot)
 		m_ctl.bw_spin = (density_on);
 	}
 	m_ctl.regline_check = (kind == KScatter && !is_formant_chart);
+	m_ctl.logistic_check = is_rate;
 	// Pool by applies to the plots that average observations: not to counts.
 	const bool pool_ok = kind == KScatter || kind == KScatter3D || kind == KBoxPlot || kind == KMeans || is_proportion
 	                  || is_trajectory || (kind == KBarChart && has_y);
@@ -1166,7 +1223,7 @@ void ExplorePlotter::render(PlotWidget *plot)
 	// The variables whose levels the plot shows (not the virtual columns, which are numeric).
 	{
 		auto add = [this](const QString &name) { if (!name.isEmpty() && !m_level_variables.contains(name)) m_level_variables << name; };
-		if (is_heatmap || is_proportion || kind == KBarChart || kind == KMeans || (kind == KBoxPlot && !box_single)) add(x_name_q);
+		if (is_heatmap || (is_proportion && !is_rate) || kind == KBarChart || kind == KMeans || (kind == KBoxPlot && !box_single)) add(x_name_q);
 		if (is_heatmap) add(y_name_q);
 		if (show_group) add(group_name_q);
 		if (style_ok && resolveCombo(m_spec.style) >= 0) add(m_spec.style);
@@ -1581,7 +1638,7 @@ void ExplorePlotter::render(PlotWidget *plot)
 	// own values are drawn as thin lines. Faceted: one panel per facet level,
 	// with the same levels, groups and Y axis in every panel.
 	// ====================================================================
-	if (kind == KMeans || kind == KProportion)
+	if (kind == KMeans || (is_proportion && !is_rate))
 	{
 		std::function<double(intptr_t)> y_fn = yn;
 		EdaBarData bars;
@@ -1741,6 +1798,177 @@ void ExplorePlotter::render(PlotWidget *plot)
 		m_plot->setEffectsPlotData(make_curves(0), x_name_q, y_label, title, caption, categories,
 		                                /*show_ci=*/show_err, /*show_legend=*/g_col >= 0);
 		m_plot->setEffectsStyles(levels.group_levels, levels.style_levels);
+	}
+
+	// ====================================================================
+	// Proportion with a numeric X — the proportion of the larger of the two
+	// values of Y at each value of X, or in bins, with error bars. The points
+	// of a group are connected by a line, or go with its logistic curve. With
+	// Pool by, they are means over its levels, whose own values are drawn as
+	// thin lines.
+	// ====================================================================
+	if (is_rate)
+	{
+		auto data = computeEdaRates(xn, yn, cols);
+		const auto &res = data.result;
+		if (!data.binary.valid()) {
+			setHint(tr("Proportion needs a binary Y (exactly two unique numeric values; "
+			           "found %1).").arg(data.binary.count));
+			m_plot->clear();
+			return;
+		}
+		if (res.bins.count() == 0) {
+			setHint(tr("No row has a numeric value for both %1 and %2.").arg(x_name_q, y_name_q));
+			m_plot->clear();
+			return;
+		}
+		const bool pooled = cols.pool >= 0;
+		const bool logistic = m_spec.logistic;
+		checkStyleCount(data);
+
+		double xlo = std::nan(""), xhi = std::nan(""), ylo = std::nan(""), yhi = std::nan("");
+		auto extend = [](double &lo, double &hi, double v) {
+			if (!std::isfinite(v)) return;
+			lo = std::isnan(lo) ? v : std::min(lo, v);
+			hi = std::isnan(hi) ? v : std::max(hi, v);
+		};
+		QStringList overlap, single;   // the groups without a curve
+		auto make_curves = [&](size_t f) {
+			std::vector<PlotWidget::EffectsCurve> curves;
+			for (size_t c = 0; c < data.curves.size(); c++)
+			{
+				PlotWidget::EffectsCurve curve;
+				curve.color_index = data.curves[c].group;
+				curve.style_index = data.curves[c].style;
+				if (g_col >= 0) curve.label = data.group_levels[size_t(data.curves[c].group)];
+				curve.points.kind = PlotWidget::EffectsPoints::Kind::Statistics;
+				for (size_t b = 0; b < size_t(res.bins.count()); b++)
+				{
+					const auto &cell = res.proportions.cells[f][c][b];
+					if (cell.n == 0) continue;
+					curve.points.x.push_back(res.x[f][c][b]);
+					curve.points.y.push_back(cell.p);
+					curve.points.lower.push_back(cell.lower);
+					curve.points.upper.push_back(cell.upper);
+					extend(xlo, xhi, res.x[f][c][b]);
+					for (double v : { cell.p, cell.lower, cell.upper }) extend(ylo, yhi, v);
+				}
+				if (logistic)
+				{
+					const auto &fit = res.curves[f][c];
+					if (fit.fitted())
+					{
+						curve.x = fit.x;
+						curve.fit = fit.p;
+						// The band would treat the observations of a speaker as independent.
+						curve.ci_lower = pooled ? std::vector<double>(fit.x.size(), std::nan("")) : fit.lower;
+						curve.ci_upper = pooled ? std::vector<double>(fit.x.size(), std::nan("")) : fit.upper;
+						for (double v : fit.x) extend(xlo, xhi, v);
+						for (auto *values : { &curve.fit, &curve.ci_lower, &curve.ci_upper })
+							for (double v : *values) extend(ylo, yhi, v);
+					}
+					else if (fit.status != eda::LogisticCurve::Status::Empty)
+					{
+						QStringList name;
+						if (f_col >= 0) name << data.facet_levels[f];
+						if (g_col >= 0) name << curve.label;
+						if (curve.style_index >= 0) name << data.style_levels[size_t(curve.style_index)];
+						(fit.status == eda::LogisticCurve::Status::Separated ? overlap : single) << name.join(QStringLiteral(" × "));
+					}
+				}
+				else
+				{
+					curve.x = curve.points.x;
+					curve.fit = curve.points.y;
+					curve.ci_lower = curve.ci_upper = std::vector<double>(curve.x.size(), std::nan(""));
+				}
+				if (pooled && m_spec.tracks)
+				{
+					const auto &tracks = res.proportions.tracks[f][c];
+					for (size_t t = 0; t < tracks.size(); t++)
+					{
+						PlotWidget::EffectsTrace trace;
+						trace.label = edaUnitLabel(data, tracks[t].unit, data.curves[c]);
+						for (size_t b = 0; b < tracks[t].y.size(); b++)
+						{
+							// A line goes on over the bins in which its level has no observation.
+							if (std::isnan(tracks[t].y[b])) continue;
+							trace.x.push_back(res.track_x[f][c][t].y[b]);
+							trace.y.push_back(tracks[t].y[b]);
+							extend(xlo, xhi, trace.x.back());
+							extend(ylo, yhi, trace.y.back());
+						}
+						curve.traces.push_back(std::move(trace));
+					}
+				}
+				curves.push_back(std::move(curve));
+			}
+			return curves;
+		};
+
+		const QString y_label = tr("Proportion (%1 = %2)").arg(y_name_q).arg(data.binary.success);
+		QString title = y_label + QStringLiteral(" by ") + x_name_q;
+		if (g_col >= 0) title += QStringLiteral(" | ") + group_name_q;
+		if (cols.style >= 0) title += QStringLiteral(" × ") + m_spec.style;
+		QString caption = pooled ? tr("Mean proportions of %1").arg(edaPoolText(data)) : tr("Proportions");
+		if (res.bins.binned) caption += tr(" in %1 bins").arg(res.bins.count());
+		caption += pooled ? tr(", 95% confidence intervals") : tr(" with 95% Wilson intervals");
+		if (logistic) caption += pooled ? tr("; curves of all the observations") : tr("; logistic curves with 95% confidence bands");
+
+		std::vector<PlotWidget::FacetCell> cells;
+		std::vector<PlotWidget::EffectsCurve> curves;
+		if (f_col < 0) curves = make_curves(0);
+		for (size_t f = 0; f < data.facet_levels.size(); f++)
+		{
+			PlotWidget::FacetCell cell;
+			cell.label = data.facet_levels[f];
+			cell.eff_curves = make_curves(f);
+			cells.push_back(std::move(cell));
+		}
+		{
+			QStringList notes;
+			auto add = [&](const QStringList &groups, const QString &one, const QString &several) {
+				if (groups.isEmpty()) return;
+				if (groups.size() == 1 && groups[0].isEmpty()) notes << one;
+				else notes << several.arg(QStringList(groups.mid(0, 5)).join(QStringLiteral(", ")) + (groups.size() > 5 ? QStringLiteral("…") : QString()));
+			};
+			add(overlap, tr("No logistic curve: the two values of %1 do not overlap along %2, and the slope is infinite.").arg(y_name_q, x_name_q),
+			    tr("No logistic curve for %3: the two values of %1 do not overlap along %2, and the slope is infinite.").arg(y_name_q, x_name_q, QStringLiteral("%1")));
+			add(single, tr("No logistic curve: %1 or %2 has a single value.").arg(y_name_q, x_name_q),
+			    tr("No logistic curve for %3: %1 or %2 has a single value.").arg(y_name_q, x_name_q, QStringLiteral("%1")));
+			if (!notes.isEmpty()) m_note = (m_note.isEmpty() ? QString() : m_note + QLatin1Char(' ')) + notes.join(QLatin1Char(' '));
+		}
+
+		if (f_col >= 0)
+		{
+			if (std::isnan(ylo)) { m_plot->clear(); return; }
+			const double pad = xhi > xlo ? (xhi - xlo) * 0.04 : 1.0;
+			std::pair<double, double> x_range{ xlo - pad, xhi + pad };
+			std::pair<double, double> y_range{ -0.04, 1.04 };
+			if (m_spec.custom.x_min && m_spec.custom.x_max)
+				x_range = { *m_spec.custom.x_min, *m_spec.custom.x_max };
+			if (m_spec.custom.y_min && m_spec.custom.y_max)
+				y_range = { *m_spec.custom.y_min, *m_spec.custom.y_max };
+			title += QStringLiteral(" | facet: ") + facet_name_q;
+			if (pooled) title += pooled_suffix;
+			m_plot->setFacetEffectsShared({}, data.group_levels, caption);
+			m_plot->setFacetedData(std::move(cells), PlotWidget::FacetInnerMode::EffectsPlot,
+			                            x_name_q, y_label, title, facet_name_q, x_range, y_range, true,
+			                            {}, {}, {}, {}, data.style_levels);
+			if (!m_spec.custom.title.isEmpty())
+				m_plot->setTitle(m_spec.custom.title);
+			if (!m_spec.custom.x_label.isEmpty())
+				m_plot->setXLabel(m_spec.custom.x_label);
+			if (!m_spec.custom.y_label.isEmpty())
+				m_plot->setYLabel(m_spec.custom.y_label);
+			m_plot->setFacetNColsOverride(m_spec.custom.facet_ncols);
+			return;
+		}
+
+		// Single panel: the user's customization is applied at the end of this function, as for the other plots.
+		m_plot->setEffectsPlotData(std::move(curves), x_name_q, y_label, title, caption, {},
+		                                /*show_ci=*/true, /*show_legend=*/g_col >= 0);
+		m_plot->setEffectsStyles(data.group_levels, data.style_levels);
 	}
 
 	// ====================================================================
@@ -2963,7 +3191,7 @@ void ExplorePlotter::computeSummary(ExploreSummary &result) const
 	};
 
 	// ── Which summary, matching the plot ──
-	enum class Mode { Histogram, BarChart, MeanBars, Scatter, Scatter3D, Proportion, BoxPlot, Contingency, Trajectory,
+	enum class Mode { Histogram, BarChart, MeanBars, Scatter, Scatter3D, Proportion, Rate, BoxPlot, Contingency, Trajectory,
 	                  Paths };
 	Mode mode;
 	if (chart3d) {
@@ -2973,6 +3201,9 @@ void ExplorePlotter::computeSummary(ExploreSummary &result) const
 	else if (ptype == ExplorePlotType::Trajectory) {
 		if (!has_y || !x_numeric || !y_numeric) return;   // no plot, no summary
 		mode = Mode::Trajectory;
+	}
+	else if (ptype == ExplorePlotType::Proportion && has_y && x_numeric && y_numeric) {
+		mode = Mode::Rate;
 	}
 	else if (!has_y) {
 		mode = x_numeric ? Mode::Histogram : Mode::BarChart;
@@ -3001,7 +3232,7 @@ void ExplorePlotter::computeSummary(ExploreSummary &result) const
 	intptr_t g_col = (mode == Mode::Contingency) ? -1 : combo_col(m_spec.group);
 	const EdaColumns cols = edaColumns(mode == Mode::Trajectory ? ExplorePlotType::Trajectory
 	                                 : mode == Mode::Paths ? ExplorePlotType::FormantChart
-	                                 : mode == Mode::Proportion ? ExplorePlotType::Proportion
+	                                 : (mode == Mode::Proportion || mode == Mode::Rate) ? ExplorePlotType::Proportion
 	                                 : mode == Mode::BoxPlot ? ExplorePlotType::BoxPlot
 	                                 : (mode == Mode::BarChart || mode == Mode::MeanBars) ? ptype : ExplorePlotType::Auto);
 	intptr_t l_col = -1, s_col = cols.style, p_col = cols.pool;
@@ -3446,6 +3677,52 @@ void ExplorePlotter::computeSummary(ExploreSummary &result) const
 					row << props.categories[k] << QString::number(cell.n) << QString::number(cell.k);
 					if (cols.pool >= 0) row << QString::number(cell.units);
 					row << num(cell.p) << num(cell.lower) << num(cell.upper);
+					out.push_back(row);
+				}
+			}
+		}
+		break;
+	}
+	case Mode::Rate:
+	{
+		// ── The same with a numeric X: per value of X, or bin (its mean and its limits). The intercept (log-odds), the
+		// slope and the 50% point of the logistic curve of a group are repeated on its rows ──
+		const auto data = computeEdaRates(xn, yn, cols);
+		if (!data.binary.valid()) return;
+		const auto &res = data.result;
+
+		if (g_col >= 0) { headers << group_name_q; n_keys++; }
+		if (cols.style >= 0) { headers << m_spec.style; n_keys++; }
+		headers << x_name_q;
+		if (res.bins.binned) headers << tr("From") << tr("To");
+		headers << tr("n") << tr("k");
+		if (cols.pool >= 0) headers << units_header;
+		headers << QStringLiteral("p̂") << QStringLiteral("CI₂․₅") << QStringLiteral("CI₉₇․₅");
+		if (m_spec.logistic) headers << tr("Intercept") << tr("Slope") << tr("50% point");
+		// Slopes may be small, and values of X large.
+		auto precise = [](double v) { return std::isfinite(v) ? QString::number(v, 'g', 6) : QStringLiteral("—"); };
+		for (size_t f = 0; f < res.proportions.cells.size(); f++)
+		{
+			for (size_t c = 0; c < res.proportions.cells[f].size(); c++)
+			{
+				for (size_t b = 0; b < size_t(res.bins.count()); b++)
+				{
+					const auto &cell = res.proportions.cells[f][c][b];
+					if (cell.n == 0) continue;
+					QStringList row;
+					if (f_col >= 0) row << data.facet_levels[f];
+					if (g_col >= 0) row << data.group_levels[size_t(data.curves[c].group)];
+					if (cols.style >= 0) row << data.style_levels[size_t(data.curves[c].style)];
+					row << num(res.x[f][c][b]);
+					if (res.bins.binned) row << num(res.bins.from[b]) << num(res.bins.to[b]);
+					row << QString::number(cell.n) << QString::number(cell.k);
+					if (cols.pool >= 0) row << QString::number(cell.units);
+					row << num(cell.p) << num(cell.lower) << num(cell.upper);
+					if (m_spec.logistic)
+					{
+						const auto &fit = res.curves[f][c];
+						row << precise(fit.intercept) << precise(fit.slope) << precise(fit.midpoint());
+					}
 					out.push_back(row);
 				}
 			}

@@ -57,6 +57,11 @@ struct ModelPlotSpec
 	QString re_form;
 	QStringList levels;
 
+	// Effects: the data behind the predictions ("", "observations", "means" or "partial"), and the grouping factor of the
+	// means.
+	QString points;
+	QString pool;
+
 	// Effects: intervals and legend (unset: the tab's default for the mode), and the original scale of transformed
 	// variables rather than the model's.
 	std::optional<bool> intervals;

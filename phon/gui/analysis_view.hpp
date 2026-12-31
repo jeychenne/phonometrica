@@ -46,6 +46,7 @@
 #include <QAction>
 #include <atomic>
 #include <memory>
+#include <phon/gui/effects_points.hpp>
 #include <phon/gui/background_task.hpp>
 #include <phon/gui/view.hpp>
 #include <phon/gui/plot_widget.hpp>
@@ -316,6 +317,11 @@ private:
 	// keeping the current choice; if the focal moved onto the second axis's
 	// variable, the two axes swap.
 	void refreshEffectsSecondAxis();
+	// The data shown behind the predictions: the choices for the current model, one of them (false and None if it is not
+	// available), and the current one, with the grouping factor of the means.
+	void populateEffectsDataCombo();
+	bool selectEffectsData(const QString &id);
+	std::pair<EffectsData, QString> effectsData() const;
 	void updateEffectsPlot();
 	void updateEdaPlot();
 	void updateEdaSummary();
@@ -531,6 +537,7 @@ private:
 	QString m_effects_prev_focal;             // focal before the last change (axis swap)
 	QComboBox *m_effects_re_combo = nullptr;
 	CheckableComboBox *m_effects_re_levels = nullptr;
+	QComboBox *m_effects_data_combo = nullptr;   // the data behind the predictions
 	QCheckBox *m_effects_show_ci_check = nullptr;
 	QCheckBox *m_effects_show_legend_check = nullptr;
 	// Model scale or original scale (back-transformed), shown when the response or the focal predictor is transformed.
@@ -665,6 +672,8 @@ private:
 	// Rename the X/Y/Z slots after the formants of the chosen pair, and pick the columns F1, F2, F3 if they exist.
 	void applyFormantPair(bool select_columns);
 	FormantPair edaFormantPair() const;
+	// Proportion with a numeric X: a logistic curve per group.
+	QCheckBox *m_eda_logistic_check = nullptr;
 	// Scatter: a LOESS smoother per group, and its span.
 	QCheckBox *m_eda_loess_check = nullptr;
 	QLabel *m_eda_span_label = nullptr;

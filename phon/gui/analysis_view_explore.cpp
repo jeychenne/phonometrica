@@ -196,6 +196,13 @@ void AnalysisView::applyEdaPlotTypeDefaults(EdaPlotType type)
 		// Proportion plot computes mean(Y) per X level with Wilson CIs.
 		// Optional Group splits each X level into one curve per Group
 		// level. With Pool by, the proportions of its levels are drawn too.
+		// The logistic curve of a numeric X is opt-in, and the bins of
+		// another plot do not apply.
+		guard(m_eda_logistic_check, false);
+		{
+			QSignalBlocker blocker(m_bins_spin);
+			m_bins_spin->setValue(0);
+		}
 		// Other overlays don't apply.
 		guard(m_eda_tracks_check, true);
 		guard(m_eda_regline_check, false);
@@ -767,6 +774,7 @@ ExploreSpec AnalysisView::exploreSpec() const
 	spec.bandwidth = m_eda_bw_spin->value();
 	spec.regression = m_eda_regline_check->isChecked();
 	spec.loess = m_eda_loess_check->isChecked();
+	spec.logistic = m_eda_logistic_check->isChecked();
 	spec.span = m_eda_span_spin->value();
 	spec.formant = m_eda_formant_check->isChecked();
 	spec.means = m_eda_mean_check->isChecked();
@@ -790,7 +798,7 @@ ExploreSpec AnalysisView::exploreSpec() const
 		spec.yaw = m_eda_plot->yaw3D();
 		spec.pitch = m_eda_plot->pitch3D();
 	}
-	ExplorePlotter::cleanPathOptions(spec, m_analysis->has_source() ? m_analysis->data() : nullptr);
+	ExplorePlotter::cleanOptions(spec, m_analysis->has_source() ? m_analysis->data() : nullptr);
 	return spec;
 }
 
@@ -841,6 +849,7 @@ void AnalysisView::setExploreSpec(const ExploreSpec &spec)
 	set_value(m_eda_bw_slider, int(std::lround(spec.bandwidth * 100)));
 	set_check(m_eda_regline_check, spec.regression);
 	set_check(m_eda_loess_check, spec.loess);
+	set_check(m_eda_logistic_check, spec.logistic);
 	set_value(m_eda_span_spin, spec.span);
 	set_check(m_eda_formant_check, spec.formant);
 	set_check(m_eda_mean_check, spec.means);
@@ -911,6 +920,7 @@ void AnalysisView::applyEdaControls(const ExploreControls &ctl)
 	m_eda_points_check->setVisible(ctl.points_check);
 	m_eda_violin_check->setVisible(ctl.violin_check);
 	m_eda_loess_check->setVisible(ctl.loess_check);
+	m_eda_logistic_check->setVisible(ctl.logistic_check);
 	m_eda_formant_pair_label->setVisible(ctl.formant_pair_label);
 	m_eda_formant_pair_combo->setVisible(ctl.formant_pair_combo);
 	m_eda_scale_label->setVisible(ctl.scale_label);

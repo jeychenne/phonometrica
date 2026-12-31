@@ -53,8 +53,8 @@ Types of plots
      - Categorical X, numeric Y
      - Interaction plot, e.g. duration by stress and condition
    * - **Proportion**
-     - Categorical X, numeric Y with two values (0 and 1)
-     - Rate of a variant, e.g. schwa deletion by context
+     - X, numeric Y with two values (0 and 1)
+     - Rate of a variant, e.g. schwa deletion by context or by speech rate
    * - **Trajectory**
      - Time, numeric Y
      - Formant or pitch contours
@@ -136,6 +136,33 @@ It must be noted that each interval describes one mean, and not the difference b
 categories, the intervals may overlap even though the difference is consistent. The lines of the speakers are more informative in
 this case: if most of them go in the same direction, the difference does not depend on a few speakers. In order to test it, use a
 :ref:`mixed model <stat-random-effects>`.
+
+.. _stat-rates:
+
+Proportions along a numeric variable
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The X axis of a **Proportion** plot can also be a numeric variable, such as the speech rate, the age of the speaker or the step of a
+continuum in an identification task. If the variable has 20 distinct values or fewer, there is one proportion for each of them.
+Otherwise, its values are divided into 10 bins with the same number of observations, and each point is placed at the mean of its bin.
+**Bins** sets another number of bins. A larger number shows more detail, but the intervals become wider. The bins are the same for all the
+groups and panels, so that they can be compared.
+
+**Logistic curve** adds the curve of a simple logistic regression to each group, with its 95% confidence band. Since it is based on the
+observations and not on the bins, it does not depend on their number. If the points follow the curve, the effect of the variable is linear on
+the scale of log-odds, which is the assumption made by a logistic model. If they depart from it in a systematic way, consider a
+:ref:`smooth term <stat-generalized-additive-models>`.
+
+The summary table contains the limits of the bins, and the intercept, the slope and the *50% point* of each curve. The latter is the value of X
+at which both variants are equally likely, i.e. the category boundary in an identification task. It must be interpreted with caution if
+it lies outside the range of the data.
+
+With **Pool by**, each point is the mean of the proportions of the speakers. The curve is still based on all the observations, but it
+is displayed without its band, which would be too narrow because it treats the observations of a speaker as independent. To estimate the
+effect and its uncertainty, use a :ref:`mixed model <stat-random-effects>`.
+
+If the two values of Y do not overlap along X in a group, for instance if all the tokens above a given speech rate are deleted and none
+below it, the slope of the curve is infinite. The curve is then left out, and a message below the plot indicates the reason.
 
 Scatter plots
 ~~~~~~~~~~~~~

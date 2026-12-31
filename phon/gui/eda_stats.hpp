@@ -26,6 +26,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <limits>
 #include <map>
 #include <tuple>
@@ -34,6 +35,16 @@
 #include <boost/math/distributions/students_t.hpp>
 
 namespace phonometrica::eda {
+
+// Deterministic jitter in [-1, 1] (SplitMix64), so that the points do not move when the plot is redrawn.
+inline double jitter(std::uint64_t key)
+{
+	std::uint64_t z = key + 0x9E3779B97F4A7C15ULL;
+	z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
+	z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
+	z ^= z >> 31;
+	return double(z >> 11) / double(1ULL << 53) * 2.0 - 1.0;
+}
 
 // The mean of a sample. The statistics that cannot be computed are NaN: all of them for an empty sample, all but the
 // mean for a single value.

@@ -139,7 +139,7 @@ const std::vector<DataOption> &dataOptions()
 		{ "label",      { T::Scatter, T::FormantChart } },
 		{ "path",       { T::FormantChart } },
 		{ "series",     { T::Trajectory, T::FormantChart } },
-		{ "bins",       { T::Histogram, T::Trajectory, T::FormantChart } },
+		{ "bins",       { T::Histogram, T::Proportion, T::Trajectory, T::FormantChart } },
 		{ "show",       { T::Histogram } },
 		{ "smoothing",  { T::Histogram } },
 		{ "bars",       { T::BarChart } },
@@ -149,6 +149,7 @@ const std::vector<DataOption> &dataOptions()
 		{ "violins",    { T::BoxPlot } },
 		{ "regression", { T::Scatter } },
 		{ "loess",      { T::Scatter } },
+		{ "logistic",   { T::Proportion } },
 		{ "span",       { T::Scatter } },
 		{ "ellipses",   { T::Scatter, T::FormantChart } },
 		{ "level",      { T::Scatter, T::FormantChart } },
@@ -573,6 +574,7 @@ ExploreSpec buildDataSpec(Isolate &iso, const PlotFormula &formula, const DataTa
 		else if (key == "violins") spec.violins = r.boolean(v);
 		else if (key == "regression") spec.regression = r.boolean(v);
 		else if (key == "loess") spec.loess = r.boolean(v);
+		else if (key == "logistic") spec.logistic = r.boolean(v);
 		else if (key == "span")
 		{
 			double s = r.number(v);
@@ -653,8 +655,13 @@ ExploreSpec buildDataSpec(Isolate &iso, const PlotFormula &formula, const DataTa
 			                                       "or \"pool\""));
 		if (has("align") && !has_series)
 			fail(iso, QStringLiteral("option \"align\" needs \"series\", the column that identifies the tokens"));
-		ExplorePlotter::cleanPathOptions(spec, &data);
+		ExplorePlotter::cleanOptions(spec, &data);
 	}
+	if (type == T::Proportion && !ExplorePlotter::proportionIsNumeric(&data, spec.x))
+		for (auto *name : { "bins", "logistic" })
+			if (has(name))
+				fail(iso, QStringLiteral("option \"%1\" applies to proportions against a number: \"%2\" is not numeric")
+				              .arg(QLatin1String(name), spec.x));
 	if (has("tracks") && (type == T::Means || type == T::Proportion) && spec.pool.isEmpty())
 		fail(iso, QStringLiteral("option \"tracks\" needs \"pool\" in %1: the lines are those of the levels of this "
 		                         "variable, for example the speakers").arg(kind_article));
@@ -689,7 +696,8 @@ ModelPlotSpec buildModelSpec(Isolate &iso, ModelPlotSpec::Kind kind, const DataT
 	const bool posterior = (kind == ModelPlotSpec::Kind::Posterior);
 	QStringList supported = { "\"title\"", "\"xlab\"", "\"ylab\"", "\"xlim\"", "\"ylim\"", "\"palette\"", "\"colors\"" };
 	if (effects)
-		supported = QStringList{ "\"term\"", "\"by\"", "\"re_form\"", "\"levels\"", "\"intervals\"", "\"legend\"",
+		supported = QStringList{ "\"term\"", "\"by\"", "\"re_form\"", "\"levels\"", "\"points\"", "\"pool\"",
+		                         "\"intervals\"", "\"legend\"",
 		                         "\"scale\"", "\"order\"" } + supported;
 	if (posterior) supported.prepend(QStringLiteral("\"coefficients\""));
 	const bool scaled = (kind == ModelPlotSpec::Kind::ScaledResiduals || kind == ModelPlotSpec::Kind::ScaledQQ);
@@ -720,6 +728,8 @@ ModelPlotSpec buildModelSpec(Isolate &iso, ModelPlotSpec::Kind kind, const DataT
 		else if (effects && key == "re_form") spec.re_form = r.string(v);
 		else if (effects && key == "levels") spec.levels = r.strings(v);
 		else if (effects && key == "order") spec.order = r.levelOrders(v, data);
+		else if (effects && key == "points") spec.points = r.choice(v, { "observations", "means", "partial" });
+		else if (effects && key == "pool") spec.pool = r.string(v);
 		else if (effects && key == "intervals") spec.intervals = r.boolean(v);
 		else if (effects && key == "legend") spec.legend = r.boolean(v);
 		else if (effects && key == "scale") spec.original_scale = (r.choice(v, { "model", "original" }) == "original");
@@ -745,6 +755,11 @@ ModelPlotSpec buildModelSpec(Isolate &iso, ModelPlotSpec::Kind kind, const DataT
 			              .arg(qstr(key), kind_name, supported.join(QStringLiteral(", "))));
 		}
 	}
+	if (spec.points == QLatin1String("means") && spec.pool.isEmpty())
+		fail(iso, QStringLiteral("points = \"means\" needs the option \"pool\": the grouping factor of the model with one mean "
+		                         "per level, e.g. pool = \"Speaker\""));
+	if (!spec.pool.isEmpty() && spec.points != QLatin1String("means"))
+		fail(iso, QStringLiteral("option \"pool\" of a model plot needs points = \"means\""));
 	return spec;
 }
 
@@ -1131,6 +1146,8 @@ QString exploreSpecToScript(const ExploreSpec &spec, const QString &data)
 		if (type == T::Means && !spec.pool.isEmpty()) flag("tracks", spec.tracks, true);
 		break;
 	case T::Proportion:
+		if (spec.bins != 0) args << QStringLiteral("bins = %1").arg(spec.bins);
+		flag("logistic", spec.logistic, false);
 		if (!spec.pool.isEmpty()) flag("tracks", spec.tracks, true);
 		break;
 	case T::BoxPlot:
@@ -1205,6 +1222,8 @@ QString modelPlotSpecToScript(const ModelPlotSpec &spec, const QString &model, c
 			for (auto &l : spec.levels) levels << literal(l);
 			args << QStringLiteral("levels = [%1]").arg(levels.join(QStringLiteral(", ")));
 		}
+		if (!spec.points.isEmpty()) args << QStringLiteral("points = %1").arg(literal(spec.points));
+		if (!spec.pool.isEmpty()) args << QStringLiteral("pool = %1").arg(literal(spec.pool));
 		// The tab's defaults: intervals with population-level curves, not with one curve per group.
 		const bool per_group = !spec.re_form.isEmpty();
 		if (spec.intervals.has_value() && *spec.intervals == per_group)

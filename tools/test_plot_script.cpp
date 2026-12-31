@@ -844,6 +844,77 @@ int main(int argc, char **argv)
 		ExplorePlotter plotter(p, schwa.get());
 		plotter.render(&plot);
 		check(plot.hasData() && plotter.hint().isEmpty() && plotter.note().contains("Facet"), "more styles than line types: a remark");
+		// Choices left from another plot do not go into the script, in which they would be errors.
+		p.style.clear();
+		p.bins = 7;
+		p.logistic = true;
+		view.setExploreSpec(p);
+		const QString script = view.plotScript(AnalysisView::Page::Exploration);
+		check(run(rt, script) && !script.contains("bins") && !script.contains("logistic"), "proportions by category: neither bins nor curves");
+	}
+	{
+		// Proportions against a number.
+		AnalysisView view(Handle<Analysis>::make(nullptr, gam));
+		ExploreSpec p;
+		p.type = ExplorePlotType::Proportion;
+		p.x = "duration";
+		p.y = "y_bin";
+		roundTrip(rt, view, p, "rates");
+		auto summary = draw(p, gam.get()).summary;
+		check(summary.rows.size() == 10 && summary.headers == QStringList({ "duration", "From", "To", "n", "k", "p̂", "CI₂․₅", "CI₉₇․₅" }),
+		      "rates: ten bins with their limits");
+		intptr_t n = 0;
+		for (auto &row : summary.rows) n += row[3].toLongLong();
+		check(n == gam->row_count(), "rates: every row is in a bin");
+		p.bins = 6;
+		p.logistic = true;
+		p.group = "vowel";
+		roundTrip(rt, view, p, "rates with bins and logistic curves");
+		check(g_viewed.spec.bins == 6 && g_viewed.spec.logistic, "rates with bins and logistic curves: the script has them");
+		summary = draw(p, gam.get()).summary;
+		check(summary.headers.mid(summary.headers.size() - 3) == QStringList({ "Intercept", "Slope", "50% point" }), "rates: the curve is in the summary");
+		check(summary.rows.size() > 6 && std::abs(summary.rows[0][11].toDouble() + summary.rows[0][9].toDouble() / summary.rows[0][10].toDouble())
+		      < 1e-3 * std::abs(summary.rows[0][11].toDouble()), "rates: 50% point = -intercept / slope");
+		ExploreSpec faceted = p;
+		faceted.facet = "vowel";
+		faceted.style = "vowel";
+		roundTrip(rt, view, faceted, "faceted rates with Style");
+		for (auto size : { QSize(900, 500), QSize(454, 340) })
+		{
+			const std::string name = "faceted rates, " + std::to_string(size.width()) + " pixels";
+			check(textsApart(plotTexts(faceted, gam.get(), size), size, name), name + ": no label touches another one");
+		}
+
+		// The bins of a histogram do not apply to proportions, nor does the curve stay from one plot to the next.
+		QComboBox *types = nullptr;
+		for (auto *combo : view.findChildren<QComboBox *>())
+			if (combo->findText("Formant chart") >= 0) types = combo;
+		types->setCurrentIndex(types->findText("Histogram"));
+		types->setCurrentIndex(types->findText("Proportion"));
+		check(view.exploreSpec().bins == 0 && !view.exploreSpec().logistic, "rates: automatic bins and no curve by default");
+	}
+	{
+		// Small data: one point per step, pooled by speaker, and a group without a curve.
+		run(rt, "var data = create_dataset([\"y\", \"x\", \"g\", \"s\"], [[0, 0, 0, 1, 1, 1, 0, 1, 0, 0, 1, 1], [1, 1, 2, 2, 3, 3, 1, 2, 2, 3, 3, 3], "
+		        "[\"a\", \"a\", \"a\", \"b\", \"a\", \"a\", \"b\", \"b\", \"b\", \"b\", \"b\", \"b\"], "
+		        "[\"s1\", \"s2\", \"s1\", \"s2\", \"s1\", \"s2\", \"s1\", \"s2\", \"s1\", \"s2\", \"s1\", \"s2\"]])\n"
+		        "view(plot(\"y ~ x\", data, \"proportion\", group = \"g\", logistic = true))");
+		const Handle<DataTable> small = g_viewed.data;
+		ExploreSpec p = g_viewed.spec;
+		auto drawn = draw(p, small.get());
+		check(drawn.summary.rows.size() == 6 && drawn.summary.rows[0][1] == "1.0000" && drawn.summary.rows[0][2] == "2", "rates of a continuum: one row per step");
+		check(drawn.summary.rows[0][7] == "—" && drawn.summary.rows[5][7] != "—", "separated group: no curve in the summary, the other one has its own");
+		PlotWidget plot;
+		ExplorePlotter plotter(p, small.get());
+		plotter.render(&plot);
+		check(plotter.note().contains("for a:") && plotter.note().contains("infinite"), "separated group: the reason is given (" + str(plotter.note()) + ")");
+		p.pool = "s";
+		bool clickable = false;
+		auto texts = hoverTexts(p, small.get(), clickable);
+		// The lines of the two speakers of /a/ are the same: that of the second one is over the other.
+		check(texts.count("s: s1\ng: b") && texts.count("s: s2\ng: a") && !clickable, "rates by speaker: the names of the speakers");
+		auto pooled = draw(p, small.get()).summary;
+		check(pooled.headers.contains("N(s)") && pooled.rows.size() == 6, "rates by speaker: speakers in the summary");
 	}
 	{
 		// Trajectories: 95 % intervals over the speakers' mean tracks.
@@ -884,6 +955,8 @@ int main(int argc, char **argv)
 		check(error("plot(\"~ x\", data, \"bar\", pool = \"s\")").find("bars of means") != std::string::npos, "no pool in bars of counts");
 		check(error("plot(\"~ y\", data, \"histogram\", pool = \"s\")").find("does not apply") != std::string::npos, "no pool in a histogram");
 		check(error("plot(\"y ~ x\", data, \"means\", style = \"s\")").find("needs \"group\"") != std::string::npos, "style needs group");
+		check(error("plot(\"y ~ x\", data, \"proportion\", bins = 5)").find("not numeric") != std::string::npos, "bins need a numeric x in proportions");
+		check(error("plot(\"y ~ x\", data, \"means\", logistic = true)").find("does not apply") != std::string::npos, "no logistic curve in means");
 		check(error("plot(\"y ~ x\", data, \"means\", pool = \"s\", tracks = false)").empty(), "means pooled in a script");
 	}
 
@@ -1340,6 +1413,20 @@ int main(int argc, char **argv)
 		r.re_form = "speaker";
 		r.levels = QStringList{ "spk01", "spk03" };
 		modelTrip(r, AnalysisView::Page::Effects, "effects per speaker, two levels");
+
+		// The data behind the predictions.
+		for (auto &[points, pool] : { std::pair<const char *, const char *>("observations", ""), { "partial", "" }, { "means", "speaker" } })
+		{
+			ModelPlotSpec d = e;
+			d.points = points;
+			d.pool = pool;
+			modelTrip(d, AnalysisView::Page::Effects, std::string("effects with ") + points);
+			check(g_viewed.model_spec.points == points && g_viewed.model_spec.pool == pool, std::string("effects with ") + points + ": in the script");
+			d.by.clear();
+			d.re_form = "speaker";
+			modelTrip(d, AnalysisView::Page::Effects, std::string("effects per speaker with ") + points);
+		}
+		check(view.setModelPlotSpec(0, e).isEmpty() && view.effectsSpec().points.isEmpty(), "effects: no data unless asked for");
 
 		ModelPlotSpec q;
 		q.kind = ModelPlotSpec::Kind::ScaledQQ;

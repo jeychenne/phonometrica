@@ -49,7 +49,7 @@ Creates a plot of a dataset or a concordance. The formula indicates the variable
      - Means connected by lines (interaction plot)
    * - ``"proportion"``
      - ``y ~ x``
-     - Proportions of a binary variable
+     - Proportions of a binary variable, by category or :ref:`along a numeric variable <stat-rates>`
    * - ``"boxplot"``
      - ``y ~ x`` or ``~ y``
      - Box plots
@@ -111,7 +111,7 @@ that the data do not contain are ignored:
      - Type of plot
      - Value
    * - ``bins``
-     - ``histogram``, ``trajectory``, ``formant`` with ``path``
+     - ``histogram``, ``proportion`` with a numeric ``x``, ``trajectory``, ``formant`` with ``path``
      - Number of intervals, or 0 to choose it automatically (the default)
    * - ``show``
      - ``histogram``
@@ -134,6 +134,9 @@ that the data do not contain are ignored:
    * - ``regression``, ``loess``
      - ``scatter``
      - ``true`` to add a regression line or a smooth curve. ``span``, between 0.1 and 1, is the smoothness of the latter.
+   * - ``logistic``
+     - ``proportion`` with a numeric ``x``
+     - ``true`` to add the curve of a logistic regression to each group
    * - ``ellipses``, ``level``
      - ``scatter``, ``formant``
      - ``true`` to add ellipses, and their confidence level (0.68 by default for scatter plots, and 0.95 for formant charts)
@@ -166,6 +169,14 @@ has the same weight:
 .. code:: phon
 
    var p = plot("Duration ~ Stress", data, "means", group = "Sex", pool = "Speaker")
+
+In a plot of proportions, ``x`` can be a number, such as the speech rate or the step of a continuum. The summary then contains the
+limits of the bins and, with ``logistic``, the intercept, the slope and the 50% point of each curve:
+
+.. code:: phon
+
+   var p = plot("Deleted ~ Rate", data, "proportion", group = "Style", bins = 8, logistic = true)
+   summarize(p)
 
 With ``path``, a formant chart displays the movement of each group, with an arrow at the end. The following plots show the movement of
 diphthongs over time, and the change of vowels from one generation to the next:
@@ -248,6 +259,7 @@ Creates a plot of a model. ``data`` must be the data to which the model was fitt
    var m = fit("F1 ~ Vowel + s(Time, by=Vowel) + s(Speaker, bs=re)", data)
    view(plot(m, data, term = "Time", by = "Vowel"))
    view(plot(m, data, term = "Time", re_form = "Speaker", levels = ["s01", "s04"]))
+   view(plot(m, data, term = "Time", by = "Vowel", points = "partial"))
    export_figure(plot(m, data, "scaled_qq"), "/home/ana/qq.pdf")
 
 .. list-table:: Options of effects plots
@@ -264,6 +276,11 @@ Creates a plot of a model. ``data`` must be the data to which the model was fitt
      - Random effect: one curve per level, for example per speaker. It cannot be combined with ``by``.
    * - ``levels``
      - List of the levels of ``re_form`` to display
+   * - ``points``
+     - :ref:`Data <stat-effects-data>` displayed behind the predictions: ``"observations"``, ``"means"`` or ``"partial"`` (partial
+       residuals). They are not available for surfaces.
+   * - ``pool``
+     - Grouping factor of the model with one mean per level, for example the speaker. It is required by ``points = "means"``.
    * - ``intervals``, ``legend``
      - ``true`` or ``false`` to display or hide the intervals or the legend
    * - ``scale``

@@ -109,6 +109,9 @@ try
     failures = failures + check(f, find(pm.title, "vowel") > 0 and pm.nobs == vowels.nrow, "pooled means: every token is used")
     var pp = plot("realized ~ position", schwa, "proportion", group = "style", pool = "speaker", tracks = false)
     failures = failures + check(f, pp.kind == "proportion" and pp.summary.nrow == pr.summary.nrow, "pooled proportions")
+    var pn = plot("y_bin ~ duration", gam, "proportion", group = "vowel", bins = 5, logistic = true)
+    failures = failures + check(f, get_header(pn.summary, pn.summary.ncol) == "50% point", "proportions against a number, with logistic curves")
+    failures = failures + check(f, find(plot_error("realized ~ position", schwa, "proportion", { "bins": 5 }), "not numeric") > 0, "bins refused with a categorical x")
     var ls = plot("y_gauss ~ vowel", gam, "means", group = "vowel", style = "y_bin")
     failures = failures + check(f, get_header(ls.summary, 3) == "y_bin", "means with Style (got {get_header(ls.summary, 3)})")
     failures = failures + check(f, find(plot_error("f1 ~ vowel", vowels, "means", { "tracks": true }), "pool") > 0, "tracks needs pool in a plot of means")
@@ -181,6 +184,15 @@ try
     failures = failures + check(f, ef2.summary.nrow == 2 * ev.summary.nrow, "effects by gender: one curve per gender ({ef2.summary.nrow} rows, {ev.summary.nrow} without by)")
     var ef3 = plot(m, vowels, term = "vowel", re_form = "speaker", levels = ["spk01", "spk02"])
     failures = failures + check(f, ef3.summary.nrow == 2 * ev.summary.nrow, "effects per speaker for two speakers ({ef3.summary.nrow})")
+    for points in ["observations", "partial"] do
+        var ep = plot(m, vowels, term = "vowel", by = "gender", points = points)
+        failures = failures + check(f, ep.summary.nrow == ef2.summary.nrow and find(ep.ylab, "Predicted") == 0, "effects with {points}: same predictions, axis of the response ({ep.ylab})")
+    end
+    var em = plot(m, vowels, term = "vowel", points = "means", pool = "speaker")
+    failures = failures + check(f, em.kind == "effects", "effects with the means of the speakers")
+    failures = failures + check(f, find(model_plot_error(m, vowels, "effects", { "points": "means" }), "pool") > 0, "means need pool in a model plot")
+    failures = failures + check(f, find(model_plot_error(m, vowels, "effects", { "points": "means", "pool": "vowel" }), "not a grouping factor") > 0, "means by another variable refused")
+    failures = failures + check(f, model_plot_error(m, vowels, "effects", { "points": "dots" }) != "", "unknown data refused")
     var q = plot(m, vowels, "scaled_qq")
     failures = failures + check(f, q.kind == "scaled_qq" and q.summary.nrow == 3, "scaled Q-Q with its three tests")
     # The seed and the number of simulations of the scaled residuals (audit A8-F10): another seed gives other tests.

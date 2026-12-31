@@ -1284,6 +1284,14 @@ if(WITH_APPLICATION)
         set_tests_properties(plot_script PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 300)
     endif()
 
+    # The data behind the predictions of the Effects tab (see tools/test_effects_points.cpp).
+    if(WITH_GUI)
+        add_executable(test_effects_points tools/test_effects_points.cpp)
+        target_link_libraries(test_effects_points PRIVATE phon-gui phon-app phon_engine Qt6::Widgets)
+        add_test(NAME effects_points COMMAND test_effects_points ${CMAKE_CURRENT_SOURCE_DIR}/test/data)
+        set_tests_properties(effects_points PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 300)
+    endif()
+
     # Texts and errors of the threads of a script in the console (see tools/test_console_threads.cpp).
     if(WITH_GUI)
         add_executable(test_console_threads tools/test_console_threads.cpp)
@@ -1646,6 +1654,12 @@ if(WITH_APPLICATION)
     target_include_directories(test_eda_proportion PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     set_target_properties(test_eda_proportion PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
     add_test(NAME eda_proportion COMMAND test_eda_proportion)
+
+    # Headless test of the data behind the proportions with a numeric X (see tools/test_eda_logistic.cpp).
+    add_executable(test_eda_logistic tools/test_eda_logistic.cpp phon/gui/eda_logistic.cpp phon/gui/eda_proportion.cpp)
+    target_include_directories(test_eda_logistic PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    set_target_properties(test_eda_logistic PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
+    add_test(NAME eda_logistic COMMAND test_eda_logistic)
 
     # Headless test of the data behind the paths of the formant chart (see tools/test_eda_path.cpp).
     add_executable(test_eda_path tools/test_eda_path.cpp phon/gui/eda_path.cpp phon/gui/eda_trajectory.cpp)

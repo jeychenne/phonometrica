@@ -56,6 +56,39 @@ interval, i.e. the mean lies in this range with a probability of 95%, given the 
 It must be noted that two intervals may overlap even if the difference between the two means is significant. To test a difference,
 use the :ref:`post-hoc tests <stat-post-hoc-tests>`.
 
+.. _stat-effects-data:
+
+Data behind the predictions
+---------------------------
+
+Predictions do not show whether the model fits the data. In order to compare the two, choose the data to display in the **Data**
+menu:
+
+- **Observations** displays the response of each row that was used by the model. If the response is binary, it displays the observed
+  proportions as hollow points with their 95% intervals, for each category or in bins of the numeric predictor, as in a
+  :ref:`proportion plot <stat-rates>`.
+- **Means by** displays the mean of the observations for each level of a grouping factor of the model, usually the speaker. Hover the mouse
+  over a point to display its name.
+- **Partial residuals** displays the prediction for each observation at its position on the curve, plus its residual.
+
+The points have the color of their curve. If you choose *Speaker* in the **per** menu, only the observations of the selected speakers
+are displayed. Click an observation or a partial residual to open its row.
+
+It must be noted that the observations may lie away from a curve that is nevertheless correct. The curve holds the other predictors
+constant, whereas the observations differ in all respects. Suppose, for example, that the vowels of men are shorter in the data, and that the
+curve represents the reference level, *female*: a part of the observations then lies below the curve, although
+the model takes the sex of the speaker into account. In the same way, if the fast tokens come mostly from a few speakers with a low pitch,
+the observations suggest an effect of speech rate that the model attributes to these speakers.
+
+Partial residuals remove this gap, since they represent the observations with the other predictors and the random effects held as
+they are for the curve. They are therefore more appropriate to evaluate the shape of an effect: if they follow a curve
+where the model predicts a straight line, consider a transformation or a :ref:`smooth term <stat-generalized-additive-models>`. On the other hand, they depend on the model, and
+they are not the values that were measured. The caption of the plot indicates which data are displayed.
+
+Partial residuals are only available for Gaussian and Student *t* models, in which the residuals have the unit of the response. If the model
+has an offset, the observations are converted to the mean offset, at which the curve is drawn: the counts are those that would be expected
+if all the rows had the same exposure. The **Data** menu does not apply to surfaces, which always display the position of the observations.
+
 .. _stat-units-and-transformed-variables:
 
 Transformed variables

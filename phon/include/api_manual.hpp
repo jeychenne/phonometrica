@@ -775,6 +775,7 @@ static const struct { const char *function, *name, *description; } api_manual_op
 	{ "plot", "violins", "`true` to display the observations or their density" },
 	{ "plot", "regression", "`true` to add a regression line or a smooth curve. `span`, between 0.1 and 1, is the smoothness of the latter." },
 	{ "plot", "loess", "`true` to add a regression line or a smooth curve. `span`, between 0.1 and 1, is the smoothness of the latter." },
+	{ "plot", "logistic", "`true` to add the curve of a logistic regression to each group" },
 	{ "plot", "ellipses", "`true` to add ellipses, and their confidence level (0.68 by default for scatter plots, and 0.95 for formant charts)" },
 	{ "plot", "level", "`true` to add ellipses, and their confidence level (0.68 by default for scatter plots, and 0.95 for formant charts)" },
 	{ "plot", "reverse", "`true` to reverse both axes" },
