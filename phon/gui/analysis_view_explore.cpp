@@ -89,6 +89,16 @@ void AnalysisView::onEdaPlotTypeChanged()
 		reset(m_eda_cells_combo);
 		reset(m_eda_value_combo);
 		reset(m_eda_facet_combo);
+		reset(m_eda_facet_rows_combo);
+		reset(m_eda_axes_combo);
+		reset(m_eda_x_scale_combo);
+		reset(m_eda_y_scale_combo);
+		m_eda_x_scale = m_eda_y_scale = AxisScale::Linear;
+		setMeasurements({});
+		{
+			QSignalBlocker blocker(m_eda_same_panel_check);
+			m_eda_same_panel_check->setChecked(false);
+		}
 		reset(m_eda_series_combo);
 		reset(m_eda_z_combo);
 
@@ -264,6 +274,53 @@ void AnalysisView::onEdaColorChanged()
 	onEdaChanged();
 }
 
+void AnalysisView::onEdaScaleChanged()
+{
+	// The limits stay at the same place on the axis.
+	auto convert = [](auto &lo, auto &hi, AxisScale from, AxisScale to) {
+		auto unit = [](AxisScale scale) { return scale == AxisScale::Semitones ? scale : AxisScale::Linear; };
+		lo = toAxisScale(unit(to), fromAxisScale(unit(from), lo));
+		hi = toAxisScale(unit(to), fromAxisScale(unit(from), hi));
+		return std::isfinite(lo) && std::isfinite(hi);
+	};
+	auto change = [&](QComboBox *combo, AxisScale &scale, std::optional<double> &lo, std::optional<double> &hi, auto *ranges) {
+		const auto now = static_cast<AxisScale>(combo->currentData().toInt());
+		if (now == scale) return;
+		if (lo && hi && !convert(*lo, *hi, scale, now))
+		{
+			lo.reset();
+			hi.reset();
+		}
+		if (ranges) ranges->removeIf([&](auto it) { return !convert(it->first, it->second, scale, now); });
+		scale = now;
+	};
+	auto &custom = m_eda_customization;
+	change(m_eda_x_scale_combo, m_eda_x_scale, custom.x_min, custom.x_max, static_cast<decltype(&custom.y_ranges)>(nullptr));
+	change(m_eda_y_scale_combo, m_eda_y_scale, custom.y_min, custom.y_max, &custom.y_ranges);
+	onEdaChanged();
+}
+
+void AnalysisView::setMeasurements(const QStringList &names)
+{
+	m_eda_more_y_count = std::min(size_t(names.size()), m_eda_more_y.size());
+	for (size_t i = 0; i < m_eda_more_y.size(); i++)
+	{
+		auto *combo = m_eda_more_y[i].combo;
+		QSignalBlocker blocker(combo);
+		const QString name = names.value(int(i));
+		combo->setCurrentIndex(name.isEmpty() ? 0 : std::max(combo->findText(name), 0));
+	}
+}
+
+void AnalysisView::removeMeasurement(size_t i)
+{
+	QStringList names;
+	for (size_t k = 0; k < m_eda_more_y_count; k++)
+		if (k != i) names << (m_eda_more_y[k].combo->currentIndex() > 0 ? m_eda_more_y[k].combo->currentText() : QString());
+	setMeasurements(names);
+	onEdaChanged();
+}
+
 void AnalysisView::onEdaChanged()
 {
 	updateEdaPlot();
@@ -288,7 +345,7 @@ void AnalysisView::setEdaHint(const QString &msg)
 
 void AnalysisView::onCustomizeEda()
 {
-	// Opens a modal dialog with seven form fields. Pre-fills from the
+	// Opens a modal dialog. Pre-fills from the
 	// current m_eda_customization so the user sees their last settings.
 	// On Accept, copy field values back into m_eda_customization and
 	// trigger a re-render. On Reset, clear customization in-place.
@@ -325,11 +382,6 @@ void AnalysisView::onCustomizeEda()
 		if (v.has_value()) e->setText(QString::number(*v));
 		return e;
 	};
-	auto *xmin_edit = make_range_field(m_eda_customization.x_min);
-	auto *xmax_edit = make_range_field(m_eda_customization.x_max);
-	auto *ymin_edit = make_range_field(m_eda_customization.y_min);
-	auto *ymax_edit = make_range_field(m_eda_customization.y_max);
-
 	// X/Y range live on one row each as min/max pairs so the dialog stays
 	// compact. Layout: [min] – [max].
 	auto make_range_row = [](QLineEdit *lo, QLineEdit *hi) {
@@ -342,59 +394,53 @@ void AnalysisView::onCustomizeEda()
 		return w;
 	};
 
-	// "Custom X range" / "Custom Y range" checkboxes sit in the form's
-	// label slot and gate the min/max fields. Unchecked = auto-fit
-	// (fields disabled, greyed out). Checked = override (fields enabled
-	// and both required at Accept time, enforced below). Pre-check the
-	// box if the user already had a range saved from a previous open.
-	bool x_initial = m_eda_customization.x_min.has_value()
-	              && m_eda_customization.x_max.has_value();
-	bool y_initial = m_eda_customization.y_min.has_value()
-	              && m_eda_customization.y_max.has_value();
-
-	auto *xrange_check = new QCheckBox(tr("Custom X range:"));
-	xrange_check->setChecked(x_initial);
-	xmin_edit->setEnabled(x_initial);
-	xmax_edit->setEnabled(x_initial);
-	connect(xrange_check, &QCheckBox::toggled, &dlg,
-	        [xmin_edit, xmax_edit](bool on) {
-		xmin_edit->setEnabled(on);
-		xmax_edit->setEnabled(on);
-		if (on) xmin_edit->setFocus();
-	});
-
-	auto *yrange_check = new QCheckBox(tr("Custom Y range:"));
-	yrange_check->setChecked(y_initial);
-	ymin_edit->setEnabled(y_initial);
-	ymax_edit->setEnabled(y_initial);
-	connect(yrange_check, &QCheckBox::toggled, &dlg,
-	        [ymin_edit, ymax_edit](bool on) {
-		ymin_edit->setEnabled(on);
-		ymax_edit->setEnabled(on);
-		if (on) ymin_edit->setFocus();
-	});
-
-	// QFormLayout::addRow accepts a QWidget* as the left-hand cell, so
-	// the checkbox can replace the usual QLabel.
-	form->addRow(xrange_check, make_range_row(xmin_edit, xmax_edit));
-	form->addRow(yrange_check, make_range_row(ymin_edit, ymax_edit));
-
+	// A check box in the label slot of the form enables the limits of an axis or of the color scale. Unchecked: the limits
+	// are those of the data. Checked: both are required.
+	struct RangeRow
+	{
+		QCheckBox *check;
+		QLineEdit *lo, *hi;
+		QString title;       // of the message about invalid limits
+		bool positive;       // logarithmic axis
+	};
+	std::vector<RangeRow> ranges;
+	auto add_range = [&](const QString &name, const QString &unit, const std::optional<double> &lo, const std::optional<double> &hi,
+	                     bool positive) {
+		const bool on = lo.has_value() && hi.has_value();
+		RangeRow row{ new QCheckBox(unit.isEmpty() ? name + QLatin1Char(':') : QStringLiteral("%1 (%2):").arg(name, unit)),
+		              make_range_field(lo), make_range_field(hi), name, positive };
+		row.check->setChecked(on);
+		row.lo->setEnabled(on);
+		row.hi->setEnabled(on);
+		connect(row.check, &QCheckBox::toggled, &dlg, [row](bool checked) {
+			row.lo->setEnabled(checked);
+			row.hi->setEnabled(checked);
+			if (checked) row.lo->setFocus();
+		});
+		auto *fields = make_range_row(row.lo, row.hi);
+		form->addRow(row.check, fields);
+		ranges.push_back(row);
+		return fields;
+	};
+	const ExploreSpec spec = exploreSpec();
+	const auto &custom = m_eda_customization;
+	auto unit = [&](AxisScale scale) { return scale == AxisScale::Semitones ? tr("semitones") : QString(); };
+	add_range(tr("Custom X range"), unit(spec.x_scale), custom.x_min, custom.x_max, spec.x_scale == AxisScale::Log);
+	// With several measurements in rows of panels, each has its own Y axis.
+	const QStringList measurements = (spec.more_y.isEmpty() || spec.same_panel) ? QStringList() : ExplorePlotter::measurements(spec);
+	auto *yrange_row = add_range(tr("Custom Y range"), unit(spec.y_scale), custom.y_min, custom.y_max, spec.y_scale == AxisScale::Log);
+	form->setRowVisible(yrange_row, measurements.isEmpty());
+	if (!measurements.isEmpty()) ranges.back().check->setChecked(false);
+	for (auto &name : measurements)
+	{
+		const auto it = custom.y_ranges.find(name);
+		const bool set = it != custom.y_ranges.end();
+		add_range(tr("Custom range of %1").arg(name), unit(spec.y_scale), set ? std::optional(it->first) : std::nullopt,
+		          set ? std::optional(it->second) : std::nullopt, spec.y_scale == AxisScale::Log);
+	}
 	// The limits of the color scale, if the plot has one.
-	auto *cmin_edit = make_range_field(m_eda_customization.color_min);
-	auto *cmax_edit = make_range_field(m_eda_customization.color_max);
-	const bool c_initial = m_eda_customization.color_min.has_value() && m_eda_customization.color_max.has_value();
-	auto *crange_check = new QCheckBox(tr("Custom color range:"));
-	crange_check->setToolTip(tr("The limits of the color scale. The values beyond them have the color of the nearest limit."));
-	crange_check->setChecked(c_initial);
-	cmin_edit->setEnabled(c_initial);
-	cmax_edit->setEnabled(c_initial);
-	connect(crange_check, &QCheckBox::toggled, &dlg, [cmin_edit, cmax_edit](bool on) {
-		cmin_edit->setEnabled(on);
-		cmax_edit->setEnabled(on);
-		if (on) cmin_edit->setFocus();
-	});
-	auto *crange_row = make_range_row(cmin_edit, cmax_edit);
-	form->addRow(crange_check, crange_row);
+	auto *crange_row = add_range(tr("Custom color range"), QString(), custom.color_min, custom.color_max, false);
+	ranges.back().check->setToolTip(tr("The limits of the color scale. The values beyond them have the color of the nearest limit."));
 	form->setRowVisible(crange_row, m_eda_color_limits);
 
 	// Facet columns spinbox. 0 means auto.
@@ -405,6 +451,7 @@ void AnalysisView::onCustomizeEda()
 	facet_ncols_spin->setToolTip(tr("Columns per row in faceted layouts. "
 	                                 "0 = auto (capped at 4 for readability)."));
 	form->addRow(tr("Facet columns:"), facet_ncols_spin);
+	form->setRowVisible(facet_ncols_spin, m_eda_facet_ncols);
 
 	// Buttons: Reset, then standard Cancel/OK.
 	auto *bbox = new QDialogButtonBox(
@@ -425,35 +472,19 @@ void AnalysisView::onCustomizeEda()
 		return d;
 	};
 	auto try_accept = [&]() {
-		if (xrange_check->isChecked()) {
-			auto lo = parse_range_field(xmin_edit);
-			auto hi = parse_range_field(xmax_edit);
-			if (!lo.has_value() || !hi.has_value()) {
-				QMessageBox::warning(&dlg, tr("Custom X range"),
-				    tr("Custom X range needs both min and max set to "
-				       "valid numbers. Uncheck \u201cCustom X range\u201d "
-				       "to use the auto range instead."));
+		for (auto &range : ranges)
+		{
+			if (!range.check->isChecked()) continue;
+			const auto lo = parse_range_field(range.lo), hi = parse_range_field(range.hi);
+			if (!lo || !hi || *lo == *hi)
+			{
+				QMessageBox::warning(&dlg, range.title, tr("This range needs two different numbers. Uncheck \u201c%1\u201d to use the "
+				                                           "automatic range instead.").arg(range.title));
 				return;
 			}
-		}
-		if (yrange_check->isChecked()) {
-			auto lo = parse_range_field(ymin_edit);
-			auto hi = parse_range_field(ymax_edit);
-			if (!lo.has_value() || !hi.has_value()) {
-				QMessageBox::warning(&dlg, tr("Custom Y range"),
-				    tr("Custom Y range needs both min and max set to "
-				       "valid numbers. Uncheck \u201cCustom Y range\u201d "
-				       "to use the auto range instead."));
-				return;
-			}
-		}
-		if (crange_check->isChecked()) {
-			auto lo = parse_range_field(cmin_edit);
-			auto hi = parse_range_field(cmax_edit);
-			if (!lo.has_value() || !hi.has_value() || *lo == *hi) {
-				QMessageBox::warning(&dlg, tr("Custom color range"),
-				    tr("The color range needs two different numbers. Uncheck \u201cCustom color range\u201d to cover all "
-				       "the values instead."));
+			if (range.positive && (*lo <= 0 || *hi <= 0))
+			{
+				QMessageBox::warning(&dlg, range.title, tr("The limits of a logarithmic axis must be greater than zero."));
 				return;
 			}
 		}
@@ -469,15 +500,12 @@ void AnalysisView::onCustomizeEda()
 		title_edit->clear();
 		xlabel_edit->clear();
 		ylabel_edit->clear();
-		xmin_edit->clear();
-		xmax_edit->clear();
-		ymin_edit->clear();
-		ymax_edit->clear();
-		xrange_check->setChecked(false);
-		yrange_check->setChecked(false);
-		cmin_edit->clear();
-		cmax_edit->clear();
-		crange_check->setChecked(false);
+		for (auto &range : ranges)
+		{
+			range.lo->clear();
+			range.hi->clear();
+			range.check->setChecked(false);
+		}
 		facet_ncols_spin->setValue(0);
 	});
 
@@ -489,43 +517,30 @@ void AnalysisView::onCustomizeEda()
 
 	// Parse field values into the customization struct. A blank field is
 	// "use auto"; a value that fails to parse is treated as blank rather
-	// than producing a user-hostile error. Range fields are only consulted
-	// when the matching checkbox is on — try_accept already verified both
-	// fields parse when the checkbox is on, so the parses here can't fail.
+	// than producing a user-hostile error.
 	m_eda_customization.title    = title_edit->text().trimmed();
 	m_eda_customization.x_label  = xlabel_edit->text().trimmed();
 	m_eda_customization.y_label  = ylabel_edit->text().trimmed();
-	if (xrange_check->isChecked()) {
-		m_eda_customization.x_min = parse_range_field(xmin_edit);
-		m_eda_customization.x_max = parse_range_field(xmax_edit);
-	} else {
-		m_eda_customization.x_min.reset();
-		m_eda_customization.x_max.reset();
-	}
-	if (yrange_check->isChecked()) {
-		m_eda_customization.y_min = parse_range_field(ymin_edit);
-		m_eda_customization.y_max = parse_range_field(ymax_edit);
-	} else {
-		m_eda_customization.y_min.reset();
-		m_eda_customization.y_max.reset();
-	}
-	m_eda_customization.color_min.reset();
-	m_eda_customization.color_max.reset();
-	if (crange_check->isChecked()) {
-		m_eda_customization.color_min = parse_range_field(cmin_edit);
-		m_eda_customization.color_max = parse_range_field(cmax_edit);
-	}
-	m_eda_customization.facet_ncols = facet_ncols_spin->value();
-
-	// If the user inverted min/max (e.g. typed 200 in min, 100 in max),
-	// silently swap so the renderer doesn't get a degenerate range.
-	auto fix = [](std::optional<double> &lo, std::optional<double> &hi) {
-		if (lo.has_value() && hi.has_value() && *lo > *hi)
-			std::swap(lo, hi);
+	// The limits in the order of the rows, and in increasing order: X, Y, the measurements and the color scale.
+	auto read_range = [&](const RangeRow &range, std::optional<double> &lo, std::optional<double> &hi) {
+		lo.reset();
+		hi.reset();
+		if (!range.check->isChecked()) return;
+		lo = parse_range_field(range.lo);
+		hi = parse_range_field(range.hi);
+		if (lo && hi && *lo > *hi) std::swap(lo, hi);
 	};
-	fix(m_eda_customization.x_min, m_eda_customization.x_max);
-	fix(m_eda_customization.y_min, m_eda_customization.y_max);
-	fix(m_eda_customization.color_min, m_eda_customization.color_max);
+	read_range(ranges[0], m_eda_customization.x_min, m_eda_customization.x_max);
+	read_range(ranges[1], m_eda_customization.y_min, m_eda_customization.y_max);
+	m_eda_customization.y_ranges.clear();
+	for (int i = 0; i < measurements.size(); i++)
+	{
+		std::optional<double> lo, hi;
+		read_range(ranges[size_t(2 + i)], lo, hi);
+		if (lo && hi) m_eda_customization.y_ranges[measurements[i]] = { *lo, *hi };
+	}
+	read_range(ranges.back(), m_eda_customization.color_min, m_eda_customization.color_max);
+	m_eda_customization.facet_ncols = facet_ncols_spin->value();
 
 	// Re-render with new customization applied.
 	updateEdaPlot();
@@ -828,6 +843,13 @@ ExploreSpec AnalysisView::exploreSpec() const
 	spec.z = slot(m_eda_z_combo);
 	spec.group = slot(m_eda_group_combo);
 	spec.facet = slot(m_eda_facet_combo);
+	spec.facet_rows = slot(m_eda_facet_rows_combo);
+	spec.free_x = m_eda_axes_combo->currentData().toInt() & 1;
+	spec.free_y = m_eda_axes_combo->currentData().toInt() & 2;
+	for (size_t i = 0; i < m_eda_more_y_count; i++) spec.more_y << slot(m_eda_more_y[i].combo);
+	spec.same_panel = m_eda_same_panel_check->isChecked();
+	spec.x_scale = static_cast<AxisScale>(m_eda_x_scale_combo->currentData().toInt());
+	spec.y_scale = static_cast<AxisScale>(m_eda_y_scale_combo->currentData().toInt());
 	spec.pool = slot(m_eda_pool_combo);
 	spec.style = slot(m_eda_style_combo);
 	spec.label = slot(m_eda_label_combo);
@@ -905,6 +927,14 @@ void AnalysisView::setExploreSpec(const ExploreSpec &spec)
 	set_slot(m_eda_z_combo, spec.z);
 	set_slot(m_eda_group_combo, spec.group);
 	set_slot(m_eda_facet_combo, spec.facet);
+	set_slot(m_eda_facet_rows_combo, spec.facet_rows);
+	set_data(m_eda_axes_combo, (spec.free_x ? 1 : 0) + (spec.free_y ? 2 : 0));
+	setMeasurements(spec.more_y);
+	set_check(m_eda_same_panel_check, spec.same_panel);
+	set_data(m_eda_x_scale_combo, (int) spec.x_scale);
+	set_data(m_eda_y_scale_combo, (int) spec.y_scale);
+	m_eda_x_scale = spec.x_scale;
+	m_eda_y_scale = spec.y_scale;
 	set_slot(m_eda_pool_combo, spec.pool);
 	set_slot(m_eda_style_combo, spec.style);
 	set_slot(m_eda_label_combo, spec.label);
@@ -976,6 +1006,18 @@ void AnalysisView::applyEdaControls(const ExploreControls &ctl)
 	m_eda_color_limits = ctl.color_limits;
 	m_eda_facet_label->setVisible(ctl.facet_label);
 	m_eda_facet_combo->setVisible(ctl.facet_combo);
+	m_eda_facet_rows_label->setVisible(ctl.facet_rows_label);
+	m_eda_facet_rows_combo->setVisible(ctl.facet_rows_combo);
+	m_eda_axes_label->setVisible(ctl.axes_label);
+	m_eda_axes_combo->setVisible(ctl.axes_combo);
+	m_eda_facet_ncols = ctl.facet_ncols;
+	for (size_t i = 0; i < m_eda_more_y.size(); i++) m_eda_more_y[i].box->setVisible(ctl.more_y && i < m_eda_more_y_count);
+	m_eda_add_y_button->setVisible(ctl.more_y && m_eda_more_y_count < m_eda_more_y.size());
+	m_eda_same_panel_check->setVisible(ctl.same_panel_check);
+	m_eda_x_scale_label->setVisible(ctl.x_scale_label);
+	m_eda_x_scale_combo->setVisible(ctl.x_scale_combo);
+	m_eda_y_scale_label->setVisible(ctl.y_scale_label);
+	m_eda_y_scale_combo->setVisible(ctl.y_scale_combo);
 	m_eda_mean_check->setVisible(ctl.mean_check);
 	m_eda_ellipse_check->setVisible(ctl.ellipse_check);
 	m_eda_ellipse_spin->setVisible(ctl.ellipse_spin);

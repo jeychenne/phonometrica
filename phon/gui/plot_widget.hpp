@@ -34,6 +34,7 @@
 #include <functional>
 #include <phon/gui/eda_loess.hpp>
 #include <phon/gui/figure_export.hpp>
+#include <phon/gui/plot_axis.hpp>
 #include <phon/gui/theme/plot_palette.hpp>
 
 namespace phonometrica {
@@ -436,7 +437,7 @@ public:
 	/// Call AFTER setEffectsPlotData when the curves have styles: the names
 	/// of the colours and of the styles, for a legend in two sections as in
 	/// grouped scatter plots. Without styles, the legend lists the curves.
-	/// (Faceted plots: the style_labels of setFacetedData.)
+	/// (Faceted plots: FacetedPlot::style_labels.)
 	void setEffectsStyles(std::vector<QString> color_labels, std::vector<QString> style_labels);
 
 	/// The number of line types; the styles beyond it use the same ones again.
@@ -524,8 +525,8 @@ public:
 	/// renderer uses these bounds instead of computing them from data.
 	/// Apply to scatter, grouped scatter, boxplot, and histogram (Y for
 	/// histograms is governed by max counts; we override the X axis only
-	/// in that path). For faceted plots the override is propagated as the
-	/// shared range across all panels (set before calling setFacetedData).
+	/// in that path). In faceted plots, the limits are those of each panel
+	/// (see FacetCell::x_range).
 	/// Calling clear*Range removes the override, restoring auto-fit.
 	void setForcedXRange(double lo, double hi);
 	void setForcedYRange(double lo, double hi);
@@ -669,6 +670,12 @@ public:
 	struct FacetCell {
 		QString label;  // e.g. "speaker_03" — shown as panel sub-title
 
+		// The limits of the axes, on their scale. Without them, the axis covers the data of the panel.
+		std::optional<std::pair<double, double>> x_range, y_range;
+
+		// The categories of X in a box plot or an effects plot, if they are not those of all the panels.
+		std::vector<QString> categories;
+
 		// Histogram (single-series or grouped overlay; group_counts populated
 		// only when the overall grid has m_facet_hist_group_labels set).
 		std::vector<HistBin> bins;
@@ -724,65 +731,43 @@ public:
 		std::vector<EffectsCurve> eff_curves;
 	};
 
-	/// Faceted layout. cells[i] holds the data for the i-th sub-panel; layout
-	/// is auto-computed as a near-square grid (ncols = ceil(sqrt(n))).
-	///
-	/// x_range and y_range are the shared axis bounds across all panels —
-	/// computed once by the caller from the pooled data — so that the small
-	/// multiples are visually comparable. Pass {NaN, NaN} for an axis where
-	/// the inner renderer should compute its own range (typically y_range
-	/// for histograms whose y-axis is per-panel count). For consistency the
-	/// renderer applies x_range globally to all numeric x scales.
-	///
-	/// shared_y_count is honoured by faceted histograms / bar charts: when
-	/// true, every panel uses the global max count so counts are visually
-	/// comparable; when false, each panel scales to its own max.
-	///
-	/// hist_group_labels (non-empty only when the inner mode is Histogram and
-	/// each cell's bins have group_counts populated) drives the per-grid
-	/// legend.  box_secondary_labels / bar_group_labels / color_labels /
-	/// style_labels play the analogous role for the other inner modes. The
-	/// cells must number their groups by these lists (pass the lists to
-	/// buildGroups and computeBoxStats), so that a group has the color and the
-	/// shape of the legend in every panel, whichever groups the panel has.
-	///
-	/// show_means marks group means in grouped scatter panels and box means
-	/// (red diamonds) in box-plot panels.
-	void setFacetedData(std::vector<FacetCell> cells,
-	                    FacetInnerMode inner_mode,
-	                    const QString &x_label, const QString &y_label,
-	                    const QString &title,
-	                    const QString &facet_var_name,
-	                    std::pair<double, double> x_range,
-	                    std::pair<double, double> y_range,
-	                    bool shared_y_count = true,
-	                    std::vector<QString> hist_group_labels = {},
-	                    std::vector<QString> box_secondary_labels = {},
-	                    std::vector<QString> bar_group_labels = {},
-	                    std::vector<QString> color_labels = {},
-	                    std::vector<QString> style_labels = {},
-	                    bool reverse_x = false, bool reverse_y = false,
-	                    bool show_means = false, bool show_ellipses = false,
-	                    bool show_group_regression = false);
+	/// A faceted plot: its panels, and what they have in common.
+	struct FacetedPlot
+	{
+		FacetInnerMode mode = FacetInnerMode::Scatter;
+		std::vector<FacetCell> cells;   // row by row
 
-	/// Call BEFORE setFacetedData with inner_mode = Heatmap. Establishes
-	/// the shared X/Y categorical axes (every panel uses the same level
-	/// ordering, so cells line up). The panels share the color scale too
-	/// (see setColorScale).
-	void setFacetHeatmapShared(std::vector<QString> x_labels,
-	                           std::vector<QString> y_labels);
+		// By default, the panels are laid out in a near-square grid (see setFacetNColsOverride), each with its label above
+		// it and its tick labels. With `columns` > 0, they are a table with this number of columns: the labels of the
+		// columns are above the first row and those of the rows on the right, and each of them is written once. The panels
+		// of a column must then have the same X axis, and those of a row the same Y axis, since the tick labels are only on
+		// the left and at the bottom.
+		int columns = 0;
+		std::vector<QString> column_labels, row_labels;   // may be empty
+		std::vector<QString> row_names;                   // the name of the Y axis of each row, in place of `y_label`
 
-	/// Call BEFORE setFacetedData with inner_mode = EffectsPlot.
-	/// level_labels are the categorical X-axis tick labels (shared across
-	/// panels); curve_labels are the per-curve legend entries. caption is
-	/// optional and is shown as a single small line below the title.
-	void setFacetEffectsShared(std::vector<QString> level_labels,
-	                           std::vector<QString> curve_labels,
-	                           const QString &caption = QString());
+		QString x_label, y_label, title;
 
-	/// Call BEFORE setFacetedData with inner_mode = BoxPlot: the X categories of the whole plot, in order. Every
-	/// panel shows them all, so that the boxes line up from one panel to the next.
-	void setFacetBoxCategories(std::vector<QString> categories);
+		// The legend: the levels of the groups and of the styles. The cells must number their groups by these lists (pass
+		// them to buildGroups and computeBoxStats), so that a group has the color and the shape of the legend in every
+		// panel, whichever groups the panel has.
+		std::vector<QString> group_labels, style_labels;
+
+		// The X categories of all the panels, in order (box plot, effects plot with a categorical focal, heatmap), so that
+		// they line up from one panel to the next, and the rows of a heatmap.
+		std::vector<QString> categories;
+		std::vector<QString> heatmap_rows;
+
+		bool reverse_axes = false;
+		bool show_means = false;        // of the groups of a scatter plot, or of the boxes (red diamonds)
+		bool show_ellipses = false;
+		bool show_regression = false;   // of the groups of a scatter plot
+	};
+
+	void setFacetedData(FacetedPlot plot);
+
+	/// The scales of the axes of the plot, whose data and limits are already on these scales. Kept until clear().
+	void setAxisScales(AxisScale x, AxisScale y);
 
 	void clear();
 	// The curves of an effects plot (for tests).
@@ -892,7 +877,7 @@ public:
 	/// overlay path. group_labels_out is filled with the unique group labels
 	/// in first-seen order (after group_levels, when given, which must all be
 	/// levels of groups) — pass it to FacetCell::bins users via the
-	/// hist_group_labels argument of setFacetedData.
+	/// group_labels of the FacetedPlot.
 	static std::vector<HistBin> computeGroupedBins(const std::vector<double> &values,
 	                                                const std::vector<QString> &groups,
 	                                                std::vector<QString> &group_labels_out,
@@ -1065,9 +1050,7 @@ private:
 	//
 	// Active when m_mode == Mode::Facet. m_facet_cells holds the per-panel
 	// data; m_facet_inner_mode dispatches to the right renderer for each
-	// panel. m_facet_x_range / m_facet_y_range are the shared axis bounds
-	// computed once at setFacetedData time so panels are visually comparable;
-	// a NaN bound means "fall back to per-panel auto range" for that axis.
+	// panel.
 	//
 	// While renderFacetGrid iterates cells, it swaps each cell's data into
 	// the matching member fields (m_bins / m_boxes / m_x / m_y / m_group_data
@@ -1079,16 +1062,16 @@ private:
 	// lieu of computing ranges from data — same idea as m_fixed_y_ticks.
 	std::vector<FacetCell> m_facet_cells;
 	FacetInnerMode m_facet_inner_mode = FacetInnerMode::Histogram;
-	QString m_facet_var_name;
-	bool m_facet_shared_y_count = true;
-	std::pair<double, double> m_facet_x_range{0, 0};
-	std::pair<double, double> m_facet_y_range{0, 0};
+	int m_facet_columns = 0;   // table of panels (see FacetedPlot::columns)
+	std::vector<QString> m_facet_column_labels;
+	std::vector<QString> m_facet_row_labels;
+	std::vector<QString> m_facet_row_names;
 
 	// Grid-level legend labels: only the matching one is populated based on
 	// the inner mode. Empty otherwise.
 	std::vector<QString> m_facet_hist_group_labels;
 	std::vector<QString> m_facet_box_secondary_labels;
-	std::vector<QString> m_facet_box_categories;   // the X categories of every panel, see setFacetBoxCategories
+	std::vector<QString> m_facet_box_categories;   // the X categories of every panel, see FacetedPlot::categories
 	std::vector<QString> m_facet_bar_group_labels;
 	std::vector<QString> m_facet_color_labels;
 	std::vector<QString> m_facet_style_labels;
@@ -1105,12 +1088,13 @@ private:
 	// legend path.
 	std::vector<QString> m_facet_eff_level_labels;
 	std::vector<QString> m_facet_eff_curve_labels;
-	QString m_facet_eff_caption;
 
 	// Inner-pass state set by renderFacetGrid before swapping data into
 	// member fields and calling an inner renderer.
 	bool m_facet_render_active = false;
 	QString m_facet_panel_title;
+	bool m_x_tick_labels = true;   // whether the panel has them (see FacetedPlot::columns)
+	bool m_y_tick_labels = true;
 	// How far the names of the X categories may stick out of the frame, in pixels, without reaching the next panel.
 	double m_category_label_margin = 1e9;
 
@@ -1119,17 +1103,14 @@ private:
 	// independent draws). When set, the renderer uses these instead of
 	// computing the range from data. Reset to nullopt outside of facet
 	// rendering. Apply to histograms / scatter / grouped scatter for X;
-	// scatter / grouped scatter / boxplot for Y (histograms compute Y from
-	// count and are governed by m_facet_shared_y_count instead).
+	// all of them for Y.
 	std::optional<std::pair<double, double>> m_forced_xrange;
 	std::optional<std::pair<double, double>> m_forced_yrange;
 
 	// Persistent user-supplied range overrides (set via setForcedXRange /
 	// setForcedYRange). Separate from m_forced_xrange/yrange because those
 	// are scratch state that renderFacetGrid mutates on each draw; the user
-	// overrides need to survive the inner-pass restore. updateEdaPlot reads
-	// these in the non-facet path and forwards them as the shared range to
-	// setFacetedData in the faceted path.
+	// overrides need to survive the inner-pass restore.
 	std::optional<std::pair<double, double>> m_user_xrange;
 	std::optional<std::pair<double, double>> m_user_yrange;
 
@@ -1137,6 +1118,9 @@ private:
 	// auto (the default cap of 4 applies). Used by renderFacetGrid via the
 	// facet_layout helper.
 	int m_facet_ncols_override = 0;
+
+	AxisScale m_x_scale = AxisScale::Linear;
+	AxisScale m_y_scale = AxisScale::Linear;
 
 	// Shared
 	QString m_x_label;

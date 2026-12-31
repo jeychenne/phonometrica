@@ -115,6 +115,11 @@ QString kindList(const T (&kinds)[N])
 }
 
 
+QString number(double v)
+{
+	return QString::number(v, 'g', 10);
+}
+
 // ── Options of data plots ────────────────────────────────────────────
 //
 // Which options apply to which kind of plot. An option given for a kind to which it does not apply is an error, as
@@ -134,6 +139,9 @@ const std::vector<DataOption> &dataOptions()
 		{ "group",      { T::Histogram, T::BarChart, T::Means, T::Proportion, T::BoxPlot, T::Scatter, T::FormantChart,
 		                  T::Trajectory } },
 		{ "facet",      {} },
+		{ "free_axes",  { T::Histogram, T::BarChart, T::Means, T::Proportion, T::BoxPlot, T::Scatter, T::FormantChart,
+		                  T::Trajectory } },
+		{ "same_panel", { T::Trajectory } },
 		{ "pool",       { T::BarChart, T::Means, T::Proportion, T::BoxPlot, T::Scatter, T::FormantChart, T::Trajectory,
 		                  T::Heatmap } },
 		{ "style",      { T::Means, T::Proportion, T::Scatter, T::FormantChart, T::Trajectory } },
@@ -170,6 +178,8 @@ const std::vector<DataOption> &dataOptions()
 		{ "ylab",       {} },
 		{ "xlim",       {} },
 		{ "ylim",       {} },
+		{ "xscale",     { T::Histogram, T::Proportion, T::Scatter } },
+		{ "yscale",     { T::Means, T::BoxPlot, T::Scatter, T::Trajectory } },
 		{ "colorlim",   { T::Scatter, T::FormantChart, T::Trajectory, T::Heatmap } },
 		{ "columns",    {} },
 		{ "palette",    {} },
@@ -325,6 +335,15 @@ struct OptionReader
 		}
 	}
 
+	// The limits of an axis, in order.
+	std::pair<double, double> limits(const Variant &v) const
+	{
+		auto [lo, hi] = pair(v);
+		if (lo > hi) std::swap(lo, hi);
+		if (lo == hi) bad(QStringLiteral("two different numbers"));
+		return { lo, hi };
+	}
+
 	// Two numbers, as a List or an Array.
 	std::pair<double, double> pair(const Variant &v) const
 	{
@@ -366,9 +385,7 @@ bool readCustomization(const OptionReader &r, const Variant &v, ExploreCustomiza
 	else if (key == "ylab") custom.y_label = r.string(v);
 	else if (key == "xlim" || key == "ylim")
 	{
-		auto [lo, hi] = r.pair(v);
-		if (lo > hi) std::swap(lo, hi);
-		if (lo == hi) r.bad(QStringLiteral("two different numbers"));
+		auto [lo, hi] = r.limits(v);
 		(key == "xlim" ? custom.x_min : custom.y_min) = lo;
 		(key == "xlim" ? custom.x_max : custom.y_max) = hi;
 	}
@@ -389,11 +406,11 @@ bool readCustomization(const OptionReader &r, const Variant &v, ExploreCustomiza
 
 struct PlotFormula
 {
-	QString lhs;
+	QStringList lhs;   // empty: "~ x"
 	QStringList rhs;
 };
 
-// "y ~ x", "~ x" or, for the 3D formant chart, "y ~ x + z". Names that are not plain identifiers are quoted, as in
+// "y ~ x", "~ x", "y1 + y2 ~ x" for several measurements or, for the 3D formant chart, "y ~ x + z". Names that are not plain identifiers are quoted, as in
 // fit(): 'Time (normalized)'.
 PlotFormula parseFormula(Isolate &iso, const String &text)
 {
@@ -442,20 +459,24 @@ PlotFormula parseFormula(Isolate &iso, const String &text)
 		fail(iso, QStringLiteral("unterminated quoted name in formula \"%1\"").arg(f));
 	flush();
 
-	// parts: [lhs, "~", term, ("+", term)*]
+	// parts: names separated by "~" or "+", with a single "~"; only the left-hand side may be empty.
 	PlotFormula out;
 	auto syntax = [&]() {
-		fail(iso, QStringLiteral("invalid formula \"%1\": expected \"y ~ x\" or \"~ x\" (or \"y ~ x + z\" for a 3D "
-		                         "formant chart)").arg(f));
+		fail(iso, QStringLiteral("invalid formula \"%1\": expected \"y ~ x\" or \"~ x\" (or \"y1 + y2 ~ x\" for several "
+		                         "measurements, and \"y ~ x + z\" for a 3D formant chart)").arg(f));
 	};
-	if (parts.size() < 3 || parts[1] != QLatin1String("~")) syntax();
-	out.lhs = parts[0];
-	for (size_t i = 2; i < parts.size(); i += 2)
+	bool right = false;
+	for (size_t i = 0; i < parts.size(); i += 2)
 	{
-		if (parts[i].isEmpty() || parts[i] == QLatin1String("~") || parts[i] == QLatin1String("+")) syntax();
-		out.rhs << parts[i];
-		if (i + 1 < parts.size() && parts[i + 1] != QLatin1String("+")) syntax();
-		if (i + 1 == parts.size() - 1) syntax();   // trailing '+'
+		const QString separator = i + 1 < parts.size() ? parts[i + 1] : QString();
+		const bool one_sided = i == 0 && separator == QLatin1String("~");
+		if (parts[i].isEmpty() ? !one_sided : (parts[i] == QLatin1String("~") || parts[i] == QLatin1String("+"))) syntax();
+		if (!parts[i].isEmpty()) (right ? out.rhs : out.lhs) << parts[i];
+		if (separator == QLatin1String("~"))
+		{
+			if (right) syntax();
+			right = true;
+		}
 	}
 	if (out.rhs.isEmpty()) syntax();
 	return out;
@@ -474,7 +495,7 @@ ExploreSpec buildDataSpec(Isolate &iso, const PlotFormula &formula, const DataTa
 	// Axes.
 	const bool one_sided = formula.lhs.isEmpty();
 	if (formula.rhs.size() > 2 || (formula.rhs.size() == 2 && type != T::FormantChart))
-		fail(iso, QStringLiteral("a formula with \"+\" is only for the 3D formant chart, e.g. "
+		fail(iso, QStringLiteral("a formula with \"+\" on its right-hand side is only for the 3D formant chart, e.g. "
 		                         "plot(\"F1 ~ F2 + F3\", data, \"formant\")"));
 	if (one_sided)
 	{
@@ -488,19 +509,33 @@ ExploreSpec buildDataSpec(Isolate &iso, const PlotFormula &formula, const DataTa
 			fail(iso, QStringLiteral("a histogram has a single variable: write the formula \"~ %1\"")
 			              .arg(formula.rhs[0]));
 		spec.x = formula.rhs[0];
-		spec.y = formula.lhs;
+		spec.y = formula.lhs[0];
+		spec.more_y = formula.lhs.mid(1);
 		if (formula.rhs.size() == 2)
 		{
 			spec.z = formula.rhs[1];
 			spec.formant_pair = FormantPair::F1F2F3;
 		}
-		else if (type == T::FormantChart && formula.lhs.compare(QLatin1String("F3"), Qt::CaseInsensitive) == 0)
+		else if (type == T::FormantChart && spec.y.compare(QLatin1String("F3"), Qt::CaseInsensitive) == 0)
 		{
 			spec.formant_pair = FormantPair::F2F3;
 		}
 	}
 	for (auto *name : { &spec.x, &spec.y, &spec.z })
 		if (!name->isEmpty()) checkColumn(iso, data, *name, "formula");
+	for (auto &name : spec.more_y) checkColumn(iso, data, name, "formula");
+	if (!spec.more_y.isEmpty())
+	{
+		const ExplorePlotType drawn = ExplorePlotter::effectiveType(spec, &data);
+		if (!ExplorePlotter::acceptsMeasurements(drawn))
+			fail(iso, QStringLiteral("%1 cannot show several measurements (\"y1 + y2 ~ x\"): this formula is for a trajectory plot, "
+			                         "a means plot, a boxplot or a scatter plot").arg(QLatin1String(dataKind(drawn).article)));
+		if (formula.lhs.size() > 4)
+			fail(iso, QStringLiteral("a plot shows at most four measurements"));
+		for (auto &name : formula.lhs)
+			if (formula.lhs.count(name) > 1)
+				fail(iso, QStringLiteral("the formula has \"%1\" several times on its left-hand side").arg(name));
+	}
 
 	// Defaults of the kind, as the Explore tab sets them when the plot type is chosen.
 	if (type == T::FormantChart)
@@ -536,9 +571,52 @@ ExploreSpec buildDataSpec(Isolate &iso, const PlotFormula &formula, const DataTa
 			checkColumn(iso, data, slot, key.data());
 		};
 
+		if (key == "ylim" && v.is<Table>())
+		{
+			// The limits of each measurement.
+			const QString expected = QStringLiteral("two numbers, e.g. [200, 1000], or with several measurements, a Table with the "
+			                                        "limits of each one, e.g. {\"F1\": [200, 1000]}");
+			if (spec.more_y.isEmpty()) r.bad(expected);
+			Table table = v.to<Table>();
+			List names = table.keys();
+			for (intptr_t i = 1; i <= names.size(); i++)
+			{
+				if (!names.get(i).is<String>()) r.bad(expected);
+				const QString name = qstr(names.get(i).to<String>());
+				if (!ExplorePlotter::measurements(spec).contains(name))
+					fail(iso, QStringLiteral("option \"ylim\": \"%1\" is not one of the measurements of the formula").arg(name));
+				spec.custom.y_ranges[name] = r.limits(table.get(names.get(i)));
+			}
+			continue;
+		}
 		if (readCustomization(r, v, spec.custom)) continue;
 		if (key == "group") column(spec.group);
-		else if (key == "facet") column(spec.facet);
+		else if (key == "facet")
+		{
+			// One variable, or two: those of the columns and of the rows.
+			const QStringList names = r.strings(v);
+			if (names.isEmpty() || names.size() > 2)
+				r.bad(QStringLiteral("the name of a column, or a List of two of them: the columns and the rows of panels"));
+			for (auto &name : names) checkColumn(iso, data, name, "facet");
+			if (names.size() == 2 && names[0] == names[1])
+				fail(iso, QStringLiteral("option \"facet\": the columns and the rows of panels need two different variables"));
+			spec.facet = names[0];
+			spec.facet_rows = names.value(1);
+		}
+		else if (key == "free_axes")
+		{
+			const QString s = r.choice(v, { "none", "x", "y", "both" });
+			spec.free_x = (s == QLatin1String("x") || s == QLatin1String("both"));
+			spec.free_y = (s == QLatin1String("y") || s == QLatin1String("both"));
+		}
+		else if (key == "same_panel") spec.same_panel = r.boolean(v);
+		else if (key == "xscale" || key == "yscale")
+		{
+			const QString s = r.choice(v, { "linear", "log", "semitones" });
+			(key == "xscale" ? spec.x_scale : spec.y_scale) = s == QLatin1String("log") ? AxisScale::Log
+			                                                : s == QLatin1String("semitones") ? AxisScale::Semitones
+			                                                                                  : AxisScale::Linear;
+		}
 		else if (key == "pool") column(spec.pool);
 		else if (key == "style") column(spec.style);
 		else if (key == "label") column(spec.label);
@@ -566,9 +644,7 @@ ExploreSpec buildDataSpec(Isolate &iso, const PlotFormula &formula, const DataTa
 		}
 		else if (key == "colorlim")
 		{
-			auto [lo, hi] = r.pair(v);
-			if (lo > hi) std::swap(lo, hi);
-			if (lo == hi) r.bad(QStringLiteral("two different numbers"));
+			auto [lo, hi] = r.limits(v);
 			spec.custom.color_min = lo;
 			spec.custom.color_max = hi;
 		}
@@ -663,8 +739,52 @@ ExploreSpec buildDataSpec(Isolate &iso, const PlotFormula &formula, const DataTa
 	if (has("style") && spec.group.isEmpty())
 		fail(iso, QStringLiteral("option \"style\" needs \"group\": it varies the marker shape or the line type within "
 		                         "each group"));
-	// The color scale, and the values of a heatmap. "auto" has already chosen its kind for these checks.
+	// "auto" has already chosen its kind for the next checks.
 	const ExplorePlotType drawn = ExplorePlotter::effectiveType(spec, &data);
+
+	// The axes.
+	const auto [scalable_x, scalable_y] = ExplorePlotter::scalableAxes(spec, &data);
+	if (has("xscale") && !scalable_x)
+		fail(iso, QStringLiteral("option \"xscale\" does not apply: the X axis of this plot does not show the values of a "
+		                         "numeric variable"));
+	if (has("yscale") && !scalable_y)
+		fail(iso, QStringLiteral("option \"yscale\" does not apply: the Y axis of this plot does not show the values of a "
+		                         "numeric variable"));
+	if (spec.x_scale == AxisScale::Log && spec.custom.x_min && *spec.custom.x_min <= 0)
+		fail(iso, QStringLiteral("option \"xlim\": the limits of a logarithmic axis must be greater than zero"));
+	bool positive = !spec.custom.y_min || *spec.custom.y_min > 0;
+	for (auto &range : spec.custom.y_ranges) positive = positive && range.first > 0;
+	if (spec.y_scale == AxisScale::Log && !positive)
+		fail(iso, QStringLiteral("option \"ylim\": the limits of a logarithmic axis must be greater than zero"));
+
+	// Several measurements, and the panels.
+	if (spec.same_panel && spec.more_y.isEmpty())
+		fail(iso, QStringLiteral("option \"same_panel\" needs several measurements, e.g. \"F1 + F2 ~ Time\""));
+	if (spec.same_panel && !ExplorePlotter::canSharePanel(spec, &data))
+		fail(iso, QStringLiteral("option \"same_panel\": the measurements must have the same unit"));
+	const bool measurement_rows = !spec.more_y.isEmpty() && !spec.same_panel;
+	if (measurement_rows)
+	{
+		if (!spec.facet_rows.isEmpty())
+			fail(iso, QStringLiteral("option \"facet\": the rows of panels are those of the measurements, so that a single variable "
+			                         "can be given (the columns)"));
+		if (spec.free_x || spec.free_y)
+			fail(iso, QStringLiteral("option \"free_axes\" does not apply to several measurements: each of them has its own Y axis, "
+			                         "and the X axis is shared"));
+		if (spec.custom.y_min)
+			fail(iso, QStringLiteral("option \"ylim\": give the limits of each measurement, e.g. ylim = {\"%1\": [%2, %3]}")
+			              .arg(spec.y, number(*spec.custom.y_min), number(*spec.custom.y_max)));
+	}
+	else if (!spec.custom.y_ranges.isEmpty())
+	{
+		fail(iso, QStringLiteral("option \"ylim\": the measurements have the same Y axis: give two numbers"));
+	}
+	if ((spec.free_x || spec.free_y) && spec.facet.isEmpty())
+		fail(iso, QStringLiteral("option \"free_axes\" needs \"facet\": it applies to the axes of the panels"));
+	if (has("columns") && (!spec.facet_rows.isEmpty() || measurement_rows))
+		fail(iso, QStringLiteral("option \"columns\" does not apply: the columns of panels are the levels of \"facet\""));
+
+	// The color scale, and the values of a heatmap.
 	if (!spec.color.isEmpty())
 	{
 		if (!ExplorePlotter::columnIsNumeric(&data, pstr(spec.color)))
@@ -1117,11 +1237,6 @@ QString literal(const QString &s)
 	return QLatin1Char('"') + out + QLatin1Char('"');
 }
 
-QString number(double v)
-{
-	return QString::number(v, 'g', 10);
-}
-
 QString formulaName(const QString &name)
 {
 	return qstr(stats::quote_name(pstr(name)));
@@ -1146,6 +1261,13 @@ void appendCustomization(QStringList &args, const ExploreCustomization &c)
 	if (!c.y_label.isEmpty()) args << QStringLiteral("ylab = ") + literal(c.y_label);
 	if (c.x_min && c.x_max) args << QStringLiteral("xlim = [%1, %2]").arg(number(*c.x_min), number(*c.x_max));
 	if (c.y_min && c.y_max) args << QStringLiteral("ylim = [%1, %2]").arg(number(*c.y_min), number(*c.y_max));
+	if (!c.y_ranges.isEmpty())
+	{
+		QStringList ranges;
+		for (auto it = c.y_ranges.begin(); it != c.y_ranges.end(); ++it)
+			ranges << QStringLiteral("%1: [%2, %3]").arg(literal(it.key()), number(it->first), number(it->second));
+		args << QStringLiteral("ylim = {%1}").arg(ranges.join(QStringLiteral(", ")));
+	}
 	if (c.color_min && c.color_max)
 		args << QStringLiteral("colorlim = [%1, %2]").arg(number(*c.color_min), number(*c.color_max));
 	if (!c.colors.palette.isEmpty()) args << QStringLiteral("palette = ") + literal(c.colors.palette);
@@ -1180,8 +1302,11 @@ QString exploreSpecToScript(const ExploreSpec &spec, const QString &data)
 	// Formula. A boxplot of a single variable may be set through Y alone.
 	QString x = spec.x, y = spec.y;
 	if (type == T::BoxPlot && x.isEmpty()) { x = y; y.clear(); }
-	QString formula = y.isEmpty() ? QStringLiteral("~ %1").arg(formulaName(x))
-	                              : QStringLiteral("%1 ~ %2").arg(formulaName(y), formulaName(x));
+	const bool several = !y.isEmpty() && !spec.more_y.isEmpty();
+	QStringList left;
+	if (!y.isEmpty())
+		for (auto &name : several ? ExplorePlotter::measurements(spec) : QStringList{ y }) left << formulaName(name);
+	QString formula = QStringLiteral("%1 ~ %2").arg(left.join(QStringLiteral(" + ")), formulaName(x)).trimmed();
 	if (chart3d) formula += QStringLiteral(" + ") + formulaName(spec.z);
 
 	QStringList args;
@@ -1201,7 +1326,20 @@ QString exploreSpecToScript(const ExploreSpec &spec, const QString &data)
 	};
 
 	if (type != T::Heatmap) column("group", spec.group);
-	if (!chart3d) column("facet", spec.facet);
+	if (!chart3d && !spec.facet.isEmpty())
+	{
+		if (spec.facet_rows.isEmpty()) column("facet", spec.facet);
+		else args << QStringLiteral("facet = [%1, %2]").arg(literal(spec.facet), literal(spec.facet_rows));
+		if (spec.free_x || spec.free_y)
+			args << QStringLiteral("free_axes = \"%1\"").arg(QLatin1String(spec.free_x && spec.free_y ? "both" : spec.free_x ? "x" : "y"));
+	}
+	if (several) flag("same_panel", spec.same_panel, false);
+	auto scale = [&](const char *name, AxisScale value) {
+		if (value != AxisScale::Linear)
+			args << QStringLiteral("%1 = \"%2\"").arg(QLatin1String(name), QLatin1String(value == AxisScale::Log ? "log" : "semitones"));
+	};
+	scale("xscale", spec.x_scale);
+	scale("yscale", spec.y_scale);
 	if (type == T::Heatmap ? spec.cells == eda::CellValue::Mean : (type != T::BarChart || !y.isEmpty()))
 		column("pool", spec.pool);
 	if (!spec.group.isEmpty()) column("style", spec.style);
@@ -1290,7 +1428,7 @@ QString exploreSpecToScript(const ExploreSpec &spec, const QString &data)
 		break;
 	}
 	appendCustomization(args, spec.custom);
-	if (spec.custom.facet_ncols != 0 && !spec.facet.isEmpty())
+	if (spec.custom.facet_ncols != 0 && !spec.facet.isEmpty() && spec.facet_rows.isEmpty() && (!several || spec.same_panel))
 		args << QStringLiteral("columns = %1").arg(spec.custom.facet_ncols);
 	return QStringLiteral("plot(%1)").arg(args.join(QStringLiteral(", ")));
 }

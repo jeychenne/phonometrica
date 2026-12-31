@@ -1670,6 +1670,35 @@ void AnalysisView::setupUi()
 	m_eda_y_combo = new QComboBox;
 	m_eda_y_combo->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
 	eda_vars->addWidget(m_eda_y_combo);
+	// Other measurements, each with a button that removes it, and the button that adds one.
+	for (size_t i = 0; i < m_eda_more_y.size(); i++)
+	{
+		auto &measurement = m_eda_more_y[i];
+		measurement.box = new QWidget;
+		measurement.box->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+		auto *layout = new QHBoxLayout(measurement.box);
+		layout->setContentsMargins(0, 0, 0, 0);
+		layout->setSpacing(2);
+		measurement.combo = new QComboBox;
+		measurement.combo->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+		measurement.combo->setToolTip(tr("Another measurement, drawn in a row of panels of its own"));
+		layout->addWidget(measurement.combo);
+		auto *remove = new QToolButton;
+		remove->setText(QStringLiteral("−"));
+		remove->setAutoRaise(true);
+		remove->setToolTip(tr("Remove this measurement"));
+		connect(remove, &QToolButton::clicked, this, [this, i]() { removeMeasurement(i); });
+		layout->addWidget(remove);
+		measurement.box->setVisible(false);
+		eda_vars->addWidget(measurement.box);
+	}
+	m_eda_add_y_button = new QToolButton;
+	m_eda_add_y_button->setText(QStringLiteral("+"));
+	m_eda_add_y_button->setAutoRaise(true);
+	m_eda_add_y_button->setToolTip(tr("Add a measurement (e.g. F2 and F3 below F1): each has a row of panels with its own Y "
+	                                  "axis, and the X axis is shared"));
+	m_eda_add_y_button->setVisible(false);
+	eda_vars->addWidget(m_eda_add_y_button);
 	// Third variable of the 3D formant chart.
 	m_eda_z_slot_label = new QLabel(tr("F3"));
 	m_eda_z_slot_label->setVisible(false);
@@ -1778,6 +1807,15 @@ void AnalysisView::setupUi()
 	                                  "condition → overlaid histograms per speaker."));
 	m_eda_facet_combo->setVisible(false);
 	eda_vars->addWidget(m_eda_facet_combo);
+	m_eda_facet_rows_label = new QLabel(tr("Facet rows"));
+	m_eda_facet_rows_label->setVisible(false);
+	eda_vars->addWidget(m_eda_facet_rows_label);
+	m_eda_facet_rows_combo = new QComboBox;
+	m_eda_facet_rows_combo->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+	m_eda_facet_rows_combo->setToolTip(tr("Lay the panels out as a table: the levels of Facet are the columns, and those of "
+	                                      "this variable the rows"));
+	m_eda_facet_rows_combo->setVisible(false);
+	eda_vars->addWidget(m_eda_facet_rows_combo);
 
 	// Keep each combo's size hint content-independent: by default a combo
 	// sizes its minimum to its widest item, so a single long column name
@@ -1791,7 +1829,8 @@ void AnalysisView::setupUi()
 	for (QComboBox *c : {m_eda_plot_type_combo, m_eda_x_combo, m_eda_y_combo, m_eda_z_combo, m_eda_series_combo,
 	                     m_eda_group_combo, m_eda_pool_combo, m_eda_style_combo,
 	                     m_eda_label_combo, m_eda_path_combo, m_eda_facet_combo, m_eda_color_combo,
-	                     m_eda_value_combo})
+	                     m_eda_value_combo, m_eda_facet_rows_combo, m_eda_more_y[0].combo, m_eda_more_y[1].combo,
+	                     m_eda_more_y[2].combo})
 	{
 		c->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
 		c->setMinimumContentsLength(14);
@@ -1802,7 +1841,7 @@ void AnalysisView::setupUi()
 	                      m_eda_series_label,
 	                      m_eda_group_label,
 	                      m_eda_pool_label, m_eda_style_label, m_eda_label_label, m_eda_path_label,
-	                      m_eda_facet_label, m_eda_color_label, m_eda_cells_label, m_eda_value_label})
+	                      m_eda_facet_label, m_eda_facet_rows_label, m_eda_color_label, m_eda_cells_label, m_eda_value_label})
 		Theme::setTone(label, TextTone::Hint);
 
 	// Row 2: secondary options (bins, checkboxes, smoothing)
@@ -1981,6 +2020,41 @@ void AnalysisView::setupUi()
 	m_eda_formant_check->setToolTip(tr("Reverse both axes (high values at bottom-left, as in F1\u00D7F2 plots)"));
 	m_eda_formant_check->setVisible(false);
 	eda_options->addWidget(m_eda_formant_check);
+	m_eda_same_panel_check = new QCheckBox(tr("Same panel"));
+	m_eda_same_panel_check->setToolTip(tr("Draw all the measurements on the same axes, as in a chart of the formants over time. "
+	                                      "They must have the same unit."));
+	m_eda_same_panel_check->setVisible(false);
+	eda_options->addWidget(m_eda_same_panel_check);
+	m_eda_axes_label = new QLabel(tr("Shared axes"));
+	m_eda_axes_label->setVisible(false);
+	eda_options->addWidget(m_eda_axes_label);
+	// The data of each entry: whether X (1) and Y (2) are free.
+	m_eda_axes_combo = new QComboBox;
+	m_eda_axes_combo->addItem(tr("Both"), 0);
+	m_eda_axes_combo->addItem(tr("X only"), 2);
+	m_eda_axes_combo->addItem(tr("Y only"), 1);
+	m_eda_axes_combo->addItem(tr("None"), 3);
+	m_eda_axes_combo->setToolTip(tr("The axes that have the same limits in every panel. The panels cannot be compared at a glance "
+	                                "along an axis that is not shared. In a table of panels, such an axis is still the same within "
+	                                "a column (X) or a row (Y)."));
+	m_eda_axes_combo->setVisible(false);
+	eda_options->addWidget(m_eda_axes_combo);
+	auto make_scale = [&](QLabel *&label, QComboBox *&combo, const QString &text) {
+		label = new QLabel(text);
+		label->setVisible(false);
+		eda_options->addWidget(label);
+		combo = new QComboBox;
+		combo->addItem(tr("Linear"), (int) AxisScale::Linear);
+		combo->addItem(tr("Logarithmic"), (int) AxisScale::Log);
+		combo->addItem(tr("Semitones"), (int) AxisScale::Semitones);
+		combo->setToolTip(tr("The scale of the axis. The statistics are computed on it: with a logarithmic scale, or with semitones "
+		                     "(relative to 100 Hz), the mean is the geometric mean. Zero and negative values cannot be shown."));
+		combo->setVisible(false);
+		eda_options->addWidget(combo);
+	};
+	make_scale(m_eda_x_scale_label, m_eda_x_scale_combo, tr("X scale"));
+	make_scale(m_eda_y_scale_label, m_eda_y_scale_combo, tr("Y scale"));
+	for (QLabel *label : { m_eda_axes_label, m_eda_x_scale_label, m_eda_y_scale_label }) Theme::setTone(label, TextTone::Hint);
 	Theme::setTone(m_bins_label, TextTone::Hint);
 	Theme::setTone(m_eda_bw_label, TextTone::Hint);
 	Theme::setTone(m_eda_align_label, TextTone::Hint);
@@ -2217,6 +2291,17 @@ void AnalysisView::setupUi()
 	});
 	connect(m_eda_span_spin, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, &AnalysisView::onEdaChanged);
 	connect(m_eda_violin_check, &QCheckBox::toggled, this, &AnalysisView::onEdaChanged);
+	for (auto *combo : { m_eda_facet_rows_combo, m_eda_axes_combo, m_eda_more_y[0].combo, m_eda_more_y[1].combo, m_eda_more_y[2].combo })
+		connect(combo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &AnalysisView::onEdaChanged);
+	for (auto *combo : { m_eda_x_scale_combo, m_eda_y_scale_combo })
+		connect(combo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &AnalysisView::onEdaScaleChanged);
+	connect(m_eda_same_panel_check, &QCheckBox::toggled, this, &AnalysisView::onEdaChanged);
+	connect(m_eda_add_y_button, &QToolButton::clicked, this, [this]() {
+		if (m_eda_more_y_count == m_eda_more_y.size()) return;
+		QSignalBlocker blocker(m_eda_more_y[m_eda_more_y_count].combo);
+		m_eda_more_y[m_eda_more_y_count++].combo->setCurrentIndex(0);
+		onEdaChanged();
+	});
 	// Plot type uses its own slot so we can apply per-type defaults (Mean /
 	// Ellipse / Density / Regline) once at the moment of change, before
 	// triggering the redraw. onEdaChanged is invoked at the end of that slot.

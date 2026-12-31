@@ -200,6 +200,13 @@ void AnalysisView::populateColumns()
 	m_eda_path_combo->clear();
 	m_eda_color_combo->clear();
 	m_eda_value_combo->clear();
+	const std::array<QComboBox *, 4> others = { m_eda_facet_rows_combo, m_eda_more_y[0].combo, m_eda_more_y[1].combo,
+	                                            m_eda_more_y[2].combo };
+	for (auto *combo : others)
+	{
+		combo->clear();
+		combo->addItem(tr("(None)"));
+	}
 	m_eda_facet_combo->clear();
 	m_eda_series_combo->clear();
 	m_eda_z_combo->clear();
@@ -265,6 +272,7 @@ void AnalysisView::populateColumns()
 		m_eda_color_combo->addItem(qname);
 		m_eda_value_combo->addItem(qname);
 		m_eda_facet_combo->addItem(qname);
+		for (auto *combo : others) combo->addItem(qname);
 		m_eda_series_combo->addItem(qname);
 		m_eda_z_combo->addItem(qname);
 	}
@@ -292,10 +300,11 @@ void AnalysisView::refreshColumns()
 		same = (m_column_list->item((int) i)->text() == QString::fromUtf8(names[i].data(), (int) names[i].size()));
 	if (same) return;
 
-	const std::array<QComboBox *, 12> combos = { m_eda_x_combo, m_eda_y_combo, m_eda_z_combo, m_eda_group_combo,
+	const std::array<QComboBox *, 16> combos = { m_eda_x_combo, m_eda_y_combo, m_eda_z_combo, m_eda_group_combo,
 	    m_eda_pool_combo, m_eda_style_combo, m_eda_label_combo, m_eda_path_combo, m_eda_facet_combo,
-	    m_eda_series_combo, m_eda_color_combo, m_eda_value_combo };
-	std::array<QString, 12> selected;   // empty: the first entry, "(None)"
+	    m_eda_series_combo, m_eda_color_combo, m_eda_value_combo, m_eda_facet_rows_combo, m_eda_more_y[0].combo,
+	    m_eda_more_y[1].combo, m_eda_more_y[2].combo };
+	std::array<QString, 16> selected;   // empty: the first entry, "(None)"
 	bool lost = false;
 	{
 		std::vector<QSignalBlocker> blockers;

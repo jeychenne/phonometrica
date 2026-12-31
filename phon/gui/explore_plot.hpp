@@ -26,6 +26,7 @@
 
 #include <cmath>
 #include <functional>
+#include <limits>
 #include <map>
 #include <optional>
 #include <vector>
@@ -83,6 +84,7 @@ struct ExploreCustomization
 	std::optional<double> y_max;
 	std::optional<double> color_min;   // the limits of the color scale
 	std::optional<double> color_max;
+	QMap<QString, std::pair<double, double>> y_ranges;   // several measurements: the limits of the Y axis of each one
 	int facet_ncols = 0;        // 0 = auto (default cap of 4)
 	PlotColors colors;          // chosen in a dialog of its own
 
@@ -91,7 +93,7 @@ struct ExploreCustomization
 		return title.isEmpty() && x_label.isEmpty() && y_label.isEmpty()
 		    && !x_min.has_value() && !x_max.has_value()
 		    && !y_min.has_value() && !y_max.has_value()
-		    && !color_min.has_value() && !color_max.has_value()
+		    && !color_min.has_value() && !color_max.has_value() && y_ranges.isEmpty()
 		    && facet_ncols == 0 && colors.isDefault();
 	}
 	void clear()
@@ -100,6 +102,7 @@ struct ExploreCustomization
 		x_min.reset(); x_max.reset();
 		y_min.reset(); y_max.reset();
 		color_min.reset(); color_max.reset();
+		y_ranges.clear();
 		facet_ncols = 0;
 		colors = PlotColors();
 	}
@@ -118,6 +121,21 @@ struct ExploreSpec
 	// trajectory, without group) is a numeric variable shown by the color of the points or of the tracks.
 	QString x, y, z;
 	QString group, facet, pool, style, label, series, path, color;
+
+	// Trajectory, means, boxplot and scatter plot: other measurements, each in a row of panels of its own like y, or in the
+	// same panel (trajectories whose variables have the same unit).
+	QStringList more_y;
+	bool same_panel = false;
+
+	// The panels: a second variable, whose levels are the rows of a table of panels (the levels of facet are its
+	// columns), and the axes that are not shared by the panels. In a table of panels, a free X axis is that of a column, and
+	// a free Y axis that of a row.
+	QString facet_rows;
+	bool free_x = false, free_y = false;
+
+	// The scales of numeric axes (see scalableAxes()). The limits of the axes are in the original unit on a logarithmic
+	// axis, and in semitones on an axis in semitones.
+	AxisScale x_scale = AxisScale::Linear, y_scale = AxisScale::Linear;
 
 	// Histogram: bins (0 = automatic; also the time bins of a trajectory, and those of a proportion with a numeric X), "bars", "both" (bars and density curves)
 	// or "density", and the bandwidth factor of the density curves.
@@ -189,6 +207,13 @@ struct ExploreControls
 	bool cells_label = false, cells_combo = false;
 	bool value_label = false, value_combo = false;
 	bool facet_label = false, facet_combo = false;
+	bool facet_rows_label = false, facet_rows_combo = false;
+	bool axes_label = false, axes_combo = false;       // the axes shared by the panels
+	bool facet_ncols = false;                          // the number of panels per row can be chosen
+	bool x_scale_label = false, x_scale_combo = false;
+	bool y_scale_label = false, y_scale_combo = false;
+	bool more_y = false;                               // the plot can show several measurements
+	bool same_panel_check = false;
 	bool mean_check = false;
 	bool ellipse_check = false, ellipse_spin = false;
 	bool formant_check = false;
@@ -284,6 +309,19 @@ public:
 	// Whether the X of a plot of proportions is read as a number: a numeric column other than a 0/1 one, or a virtual column.
 	static bool proportionIsNumeric(const DataTable *data, const QString &x);
 
+	// Which axes of the plot of a spec can be logarithmic or in semitones: those of numeric variables, except the formants
+	// (which have a scale of their own), the time of trajectories, counts and proportions.
+	static std::pair<bool, bool> scalableAxes(const ExploreSpec &spec, const DataTable *data);
+
+	// Whether a type of plot can show several measurements.
+	static bool acceptsMeasurements(ExplorePlotType type);
+
+	// The measurements of a plot: y and more_y, without those that are empty or repeated.
+	static QStringList measurements(const ExploreSpec &spec);
+
+	// Whether the measurements of a plot can be in the same panel: those of a trajectory plot with the same unit.
+	static bool canSharePanel(const ExploreSpec &spec, const DataTable *data);
+
 	// Whether a name is that of a virtual column of the tab.
 	static bool isVirtualColumn(const QString &name);
 
@@ -293,12 +331,52 @@ private:
 	// Group, there is a single curve of group 0.
 	struct EdaCurve { int group = 0; int style = -1; };
 
+	using Range = std::pair<double, double>;
+
+	// The panels of a faceted plot, in the order in which they are drawn: one for each level of Facet, or row by row, with
+	// the levels of Facet as the columns and those of Facet rows as the rows. Without Facet, there is a single panel.
+	struct PanelList
+	{
+		std::vector<QString> columns, rows;
+		size_t columnCount() const { return std::max<size_t>(columns.size(), 1); }
+		size_t rowCount() const { return std::max<size_t>(rows.size(), 1); }
+		size_t count() const { return columnCount() * rowCount(); }
+		QString name(size_t panel) const;            // the levels of a panel
+		QStringList keys(size_t panel) const;        // the same, as the cells of the summary
+		std::vector<size_t> byColumn() const;        // the panels column by column, as in the summary
+	};
+
+	// The interval of the values found so far.
+	struct Extent
+	{
+		double lo = std::numeric_limits<double>::infinity(), hi = -std::numeric_limits<double>::infinity();
+		bool empty() const { return lo > hi; }
+		void add(double v) { if (std::isfinite(v)) { lo = std::min(lo, v); hi = std::max(hi, v); } }
+		void add(const Extent &e) { lo = std::min(lo, e.lo); hi = std::max(hi, e.hi); }
+	};
+
+	// A plot with panels, before the limits of their axes are known.
+	struct Panels
+	{
+		using Limits = std::function<std::optional<Range>(const Extent&)>;
+
+		PlotWidget::FacetedPlot plot;
+		PanelList list;
+		std::vector<Extent> x, y;            // what each panel shows on each axis; empty lists: the axis has no limits
+		std::optional<Extent> all_x, all_y;  // what shared axes show, if it is not the union of the panels
+		Limits x_limits, y_limits;           // the limits of an axis that shows an interval
+		QString caption;
+		Extent colors;                       // on the color scale
+
+		Panels(PlotWidget::FacetInnerMode mode, const PanelList &list);
+	};
+
 	// The levels of the variables of a plot that summarizes the observations. The curves are the second index of the
 	// cells computed by the eda functions, and the levels of Pool by are their units.
 	struct EdaLevels
 	{
 		std::vector<EdaCurve> curves;
-		std::vector<QString> facet_levels;
+		PanelList panels;
 		std::vector<QString> group_levels;
 		std::vector<QString> style_levels;
 		std::vector<QString> pool_levels;
@@ -350,7 +428,7 @@ private:
 	};
 
 	// The columns of the grouping variables of a plot, -1 for those that are not used.
-	struct EdaColumns { intptr_t group = -1, facet = -1, style = -1, pool = -1, color = -1; };
+	struct EdaColumns { intptr_t group = -1, facet = -1, facet_rows = -1, style = -1, pool = -1, color = -1; };
 
 	bool isColumnNumeric(const String &col_name) const;
 	bool isColumnBinary(const String &col_name) const { return columnIsBinary(m_data, col_name); }
@@ -361,6 +439,9 @@ private:
 	// which they are shown. The rows without a value or not in use get -1.
 	void indexLevels(const QString &variable, const std::function<String(intptr_t)> &cell, const std::vector<bool> &used,
 	                 std::vector<int> &index, std::vector<QString> &labels) const;
+	// Number the panels: the panel of each row of the data (-1: none), and their list. Returns their number. Without Facet,
+	// `index` is left empty.
+	int indexPanels(const EdaColumns &cols, const std::vector<bool> &used, std::vector<int> &index, PanelList &list) const;
 	// Number the curves (combinations of Group and Style that exist in the rows in use): the curve of each row.
 	void indexCurves(const EdaColumns &cols, const std::vector<bool> &used, std::vector<int> &index, EdaLevels &out) const;
 	EdaTrajectoryData computeEdaTrajectories(const std::function<double(intptr_t)> &xn,
@@ -411,7 +492,37 @@ private:
 	void setHint(const QString &msg) { m_hint = msg; }
 	// The levels of a variable, given in the order of the data, in the order in which they are shown.
 	std::vector<QString> arrange(const QString &variable, const std::vector<QString> &levels) const
-	{ return arrangeLevels(m_spec.order, variable, levels); }
+	{ return m_levels.contains(variable) ? m_levels[variable] : arrangeLevels(m_spec.order, variable, levels); }
+
+	// The scales of the axes, and the limits chosen by the user, on these scales.
+	std::optional<Range> userRange(const std::optional<double> &lo, const std::optional<double> &hi, AxisScale scale) const;
+	// The label of an axis named after a column, with its unit and its scale.
+	QString axisLabel(const QString &label, AxisScale scale) const;
+	// "F0 (Hz)" -> what is shown between the parentheses, or nothing.
+	QString axisUnit(const QString &column, AxisScale scale) const;
+	// "Mean", or "Geometric mean" of values that are averaged on another scale.
+	QString meanText(AxisScale scale) const;
+	// A remark about the values that a logarithmic scale cannot show.
+	void checkScale(const QString &variable, AxisScale scale);
+
+	// Draw a plot with panels, or keep it if it is a part of a plot of several measurements.
+	void showPanels(Panels panels);
+	// Give each panel the limits of its axes.
+	void setLimits(Panels &panels) const;
+	// The title, labels and limits chosen by the user.
+	void applyCustomization();
+
+	// Several measurements: each is a plot of its own, whose panels are a row of the figure.
+	using CommonLevels = QMap<QString, std::vector<QString>>;
+	bool hasSeveralMeasurements() const
+	{ return !m_spec.x.isEmpty() && measurements(m_spec).size() > 1 && acceptsMeasurements(effectiveType(m_spec, m_data)); }
+	// Whether the measurements are in the same panel.
+	bool sharesPanel() const { return m_spec.same_panel && canSharePanel(m_spec, m_data); }
+	ExplorePlotter measurementPlotter(const QString &name, const CommonLevels &levels) const;
+	// The levels of the categorical variables, over the rows that at least one measurement uses.
+	CommonLevels commonLevels() const;
+	void renderMeasurements();
+	void computeMeasurementsSummary(ExploreSummary &result) const;
 	// The levels found in `values` in the order chosen for the variable, or nothing if it has the default order.
 	std::vector<QString> chosenOrder(const QString &variable, const std::vector<QString> &values) const;
 	void computeSummary(ExploreSummary &result) const;
@@ -423,6 +534,18 @@ private:
 	// The X and Y variables as the plot reads them: a boxplot of a single variable may be requested through Y alone,
 	// which is then read as X.
 	QString m_x, m_y;
+
+	// The scales of the axes, if the plot can have them, and that of the values of X (which are on the Y axis in a boxplot
+	// of a single variable).
+	AxisScale m_x_scale = AxisScale::Linear, m_y_scale = AxisScale::Linear, m_x_value_scale = AxisScale::Linear;
+	std::optional<Range> m_xlim, m_ylim;
+
+	// Part of a plot of several measurements: its panels are kept in m_panels instead of being drawn, the levels of its
+	// variables are those of the whole plot, and its title and its summary name no measurement.
+	bool m_part = false;
+	CommonLevels m_levels;
+	QString m_y_title;                   // the name of Y in the title
+	std::optional<Panels> m_panels;
 
 	PlotWidget *m_plot = nullptr;
 	QString m_hint;

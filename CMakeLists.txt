@@ -1673,6 +1673,13 @@ if(WITH_APPLICATION)
     set_target_properties(test_eda_table PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
     add_test(NAME eda_table COMMAND test_eda_table)
 
+    # Headless test of the axes of the plots (see tools/test_plot_axis.cpp).
+    add_executable(test_plot_axis tools/test_plot_axis.cpp phon/gui/plot_axis.cpp)
+    target_include_directories(test_plot_axis PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(test_plot_axis PRIVATE Qt6::Core)
+    set_target_properties(test_plot_axis PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
+    add_test(NAME plot_axis COMMAND test_plot_axis)
+
     # Headless test of the LOESS smoother of the Explore tab's scatter plots, against R (see tools/test_eda_loess.cpp).
     add_executable(test_eda_loess tools/test_eda_loess.cpp phon/gui/eda_loess.cpp)
     target_include_directories(test_eda_loess PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})

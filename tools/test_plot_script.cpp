@@ -464,6 +464,46 @@ static std::vector<PlotText> plotTexts(const ExploreSpec &spec, const DataTable 
 	return texts;
 }
 
+// The places where a click opens each row: the centres of its points, one for each panel that shows it.
+struct Place { double x = 0, y = 0; int hue = -1; };
+
+static std::map<intptr_t, std::vector<Place>> rowPlaces(const ExploreSpec &spec, const DataTable *data)
+{
+	PlotWidget plot;
+	plot.resize(900, 600);
+	ExplorePlotter(spec, data).render(&plot);
+	const QImage image = plot.grab().toImage();
+	struct Blob { double x, y; int n; };
+	std::map<intptr_t, std::vector<Blob>> blobs;
+	int cx = 0, cy = 0;
+	QObject::connect(&plot, &PlotWidget::pointClicked, [&](intptr_t row) {
+		auto &all = blobs[row];
+		for (auto &b : all)
+			if (std::hypot(b.x / b.n - cx, b.y / b.n - cy) < 14)
+			{
+				b.x += cx; b.y += cy; b.n++;
+				return;
+			}
+		all.push_back({ double(cx), double(cy), 1 });
+	});
+	for (cx = 0; cx < plot.width(); cx += 2)
+		for (cy = 0; cy < plot.height(); cy += 2)
+			for (auto type : { QEvent::MouseButtonPress, QEvent::MouseButtonRelease })
+			{
+				QMouseEvent e(type, QPointF(cx, cy), plot.mapToGlobal(QPointF(cx, cy)), Qt::LeftButton,
+				              type == QEvent::MouseButtonPress ? Qt::LeftButton : Qt::NoButton, Qt::NoModifier);
+				QApplication::sendEvent(&plot, &e);
+			}
+	std::map<intptr_t, std::vector<Place>> places;
+	for (auto &[row, all] : blobs)
+		for (auto &b : all)
+		{
+			const double x = b.x / b.n, y = b.y / b.n;
+			places[row].push_back({ x, y, hueOf(image.pixel(int(std::lround(x)), int(std::lround(y)))) });
+		}
+	return places;
+}
+
 // Whether no text of the plot touches another one, or runs out of the plot.
 static bool textsApart(const std::vector<PlotText> &texts, QSize size, const std::string &what)
 {
@@ -1789,6 +1829,450 @@ int main(int argc, char **argv)
 		check(written && r.startsWith("0.") && r != QLatin1String("0.0000"), "units: correlation shown, " + str(r));
 		check(correlation("small") == r, "units: same correlation, got " + str(correlation("small")));
 		check(correlation("constant") == QStringLiteral("—"), "units: no correlation with a constant, got " + str(correlation("constant")));
+	}
+
+	// ── Scales of the axes, tables of panels and several measurements ────────────────────────────────────────────────
+
+	{
+		QTemporaryDir dir;
+		const QString path = dir.filePath("scales.csv");
+		{
+			// Sixty rows whose reference values were computed by R (see below), and two others without a logarithm. The second
+			// measurement is in the same unit as x, and is missing for a whole group (g0) and a few rows. The third is a rank.
+			QFile file(path);
+			if (!file.open(QIODevice::WriteOnly)) return 2;
+			file.write("x\ty\tg\tgender\tstyle\tspeaker\tz\trank\ttime\ttrack\n");
+			for (int i = 0; i < 62; i++)
+			{
+				const int k = (i * 37) % 60;
+				const double x = i < 60 ? std::round(std::exp(3 + k / 20.0) * 1000) / 1000 : i == 60 ? 0 : -5;
+				const bool missing = i % 3 == 0 || i % 11 == 0;
+				file.write(QByteArray::number(x) + "\t" + QByteArray::number((i * 7) % 10 < 2 + k / 9.0 ? 1 : 0) + "\tg"
+				           + QByteArray::number(i % 3) + "\t" + (i % 2 ? "m" : "f") + "\t" + (i % 5 < 2 ? "read" : "free") + "\ts"
+				           + QByteArray::number(i % 4) + "\t" + (missing ? QByteArray() : QByteArray::number(900 + 5 * k)) + "\t"
+				           + QByteArray::number(k) + "\t" + QByteArray::number(i / 12) + "\tt" + QByteArray::number(i % 12) + "\n");
+			}
+		}
+		auto data = open_path(String(path.toUtf8().constData()));
+		data->set_unit(data->find_column("x"), "Hz");
+		data->set_unit(data->find_column("z"), "Hz");
+		AnalysisView view(Handle<Analysis>::make(nullptr, data));
+		auto summary = [&](const ExploreSpec &spec) { return ExplorePlotter(spec, data.get()).summary(); };
+		auto value = [](const ExploreSummary &table, int row, const char *header, bool last = false) {
+			const auto column = last ? table.headers.lastIndexOf(header) : table.headers.indexOf(header);
+			return column < 0 || row >= int(table.rows.size()) ? std::nan("") : table.rows[size_t(row)][column].toDouble();
+		};
+		auto near = [](double a, double b) { return std::abs(a - b) <= 6e-5 * std::max(1.0, std::abs(b) / 100); };
+
+		ExploreSpec means;
+		means.type = ExplorePlotType::Means;
+		means.x = "g";
+		means.y = "x";
+		means.y_scale = AxisScale::Log;
+		ExploreSpec box = means;
+		box.type = ExplorePlotType::BoxPlot;
+		ExploreSpec proportion;
+		proportion.type = ExplorePlotType::Proportion;
+		proportion.x = "x";
+		proportion.y = "y";
+		proportion.logistic = true;
+		proportion.x_scale = AxisScale::Log;
+		ExploreSpec scatter;
+		scatter.type = ExplorePlotType::Scatter;
+		scatter.x = "x";
+		scatter.y = "rank";
+		scatter.x_scale = AxisScale::Log;
+		scatter.regression = true;
+		ExploreSpec histogram;
+		histogram.type = ExplorePlotType::Histogram;
+		histogram.x = "x";
+		histogram.x_scale = AxisScale::Log;
+
+		// ── The statistics on a logarithmic scale, against t.test(log10(x)), quantile() and glm(y ~ log10(x)) in R ──
+		{
+			const double mean[] = { 83.512710716, 87.794480424, 92.295730870 }, sd[] = { 2.428832518, 2.428835257, 2.428839821 };
+			const double se[] = { 1.219487958, 1.219488266, 1.219488778 }, lo[] = { 55.129108083, 57.955595072, 60.926942966 };
+			const double hi[] = { 126.509807498, 132.996146160, 139.815023079 };
+			const auto table = summary(means), boxes = summary(box);
+			bool ok = table.rows.size() == 3 && boxes.rows.size() == 3;
+			for (int k = 0; k < 3; k++)
+				ok = ok && near(value(table, k, "Geometric mean"), mean[k]) && near(value(table, k, "Geometric SD"), sd[k])
+				     && near(value(table, k, "Geometric SE"), se[k]) && near(value(table, k, "95% CI lower"), lo[k])
+				     && near(value(table, k, "95% CI upper"), hi[k]) && near(value(boxes, k, "Geometric mean"), mean[k]);
+			check(ok, "log scale: geometric means, their deviations and intervals as in R");
+			check(near(value(boxes, 0, "Q1"), 40.95594399) && near(value(boxes, 0, "Median"), 83.51249683)
+			      && near(value(boxes, 0, "Q3"), 170.28952415) && near(value(boxes, 0, "Max"), 347.234), "log scale: quartiles as in R");
+			ExploreSpec semitones = means;
+			semitones.y_scale = AxisScale::Semitones;
+			const auto st = summary(semitones);
+			check(near(value(st, 0, "Geometric mean"), mean[0]) && near(value(st, 0, "SD (semitones)"), 15.36315613)
+			      && near(value(st, 0, "95% CI lower"), lo[0]), "semitones: the same means, and deviations in semitones");
+			const auto fit = summary(proportion);
+			check(std::abs(value(fit, 0, "50% point") - 53.7139) < 0.001 && std::abs(value(fit, 0, "Slope (per factor of 10)") - 1.74064) < 1e-4
+			      && std::abs(value(fit, 0, "Intercept") + 3.01146) < 1e-4, "log scale: the logistic curve of R");
+		}
+
+		// ── Zero and negative values, and the labels of the axis ──
+		for (auto [spec, name] : { std::pair(means, "means"), std::pair(box, "boxplot"), std::pair(scatter, "scatter"), std::pair(histogram, "histogram"),
+		                           std::pair(proportion, "proportion") })
+		{
+			PlotWidget plot;
+			ExplorePlotter plotter(spec, data.get());
+			plotter.render(&plot);
+			const bool on_x = spec.x_scale == AxisScale::Log;
+			check(plotter.drawnRowCount() == 60 && plotter.note().contains("2 rows") && plotter.note().contains("zero or negative"),
+			      std::string("log scale: the rows without a logarithm are left out, with a note: ") + name);
+			check((on_x ? plot.xLabel() : plot.yLabel()).endsWith(QStringLiteral("(Hz, log scale)")), std::string("log scale: said by the axis: ") + name);
+			auto linear = spec;
+			linear.x_scale = linear.y_scale = AxisScale::Linear;
+			ExplorePlotter other(linear, data.get());
+			other.render(&plot);
+			check(other.drawnRowCount() == 62 && other.note().isEmpty(), std::string("linear scale: every row is drawn: ") + name);
+		}
+		{
+			// rank is a straight line in log x: the points are evenly spaced along the axis, in the order of the ranks.
+			auto places = rowPlaces(scatter, data.get());
+			std::map<int, double> at;
+			for (auto &[row, all] : places) at[int(data->get_number(row, data->find_column("rank")))] = all[0].x;
+			const double step = (at[59] - at[0]) / 59;
+			bool even = at.size() == 60;
+			for (auto &[rank, x] : at) even = even && std::abs(x - at[0] - rank * step) < 2.5;
+			check(even, "log scale: equal ratios are equal distances");
+			// The limits are those of the original unit.
+			ExploreSpec limited = scatter;
+			limited.custom.x_min = 10;
+			limited.custom.x_max = 1000;
+			auto texts = plotTexts(limited, data.get(), QSize(900, 500));
+			std::map<QString, double> ticks;
+			for (auto &t : texts)
+				if (t.rect.top() > 440) ticks[t.text] = t.rect.center().x();   // under the X axis
+			check(ticks.count("10") && ticks.count("100") && ticks.count("1000")
+			      && std::abs(ticks["100"] - (ticks["10"] + ticks["1000"]) / 2) < 2, "log scale: limits in the original unit");
+			limited.custom.x_min = -10;
+			ExplorePlotter plotter(limited, data.get());
+			PlotWidget plot;
+			plotter.render(&plot);
+			check(plotter.note().contains("greater than zero") && plot.hasData(), "log scale: a note if a limit is negative");
+		}
+
+		// ── A table of panels: the columns, then the rows ──
+		ExploreSpec table = scatter;
+		table.x_scale = AxisScale::Linear;
+		table.regression = false;
+		table.facet = "g";
+		table.facet_rows = "gender";
+		{
+			const intptr_t g = data->find_column("g"), gender = data->find_column("gender");
+			// The bounds of the points of each panel.
+			auto bounds = [&](const ExploreSpec &spec, intptr_t &shown) {
+				std::map<std::pair<std::string, std::string>, QRectF> rects;
+				shown = 0;
+				for (auto &[row, all] : rowPlaces(spec, data.get()))
+				{
+					shown += all.size() == 1;
+					auto &r = rects[{ data->get_cell(row, g).data(), data->get_cell(row, gender).data() }];
+					const QPointF p(all[0].x, all[0].y);
+					if (r.isNull()) r = QRectF(p, QSizeF(0.01, 0.01));
+					r.setLeft(std::min(r.left(), p.x())); r.setRight(std::max(r.right(), p.x()));
+					r.setTop(std::min(r.top(), p.y())); r.setBottom(std::max(r.bottom(), p.y()));
+				}
+				return rects;
+			};
+			intptr_t shown = 0;
+			auto rects = bounds(table, shown);
+			bool placed = rects.size() == 6 && shown == 62;
+			for (std::string s : { "f", "m" })
+				placed = placed && rects[{ "g0", s }].right() < rects[{ "g1", s }].left() && rects[{ "g1", s }].right() < rects[{ "g2", s }].left();
+			for (std::string c : { "g0", "g1", "g2" }) placed = placed && rects[{ c, "f" }].bottom() < rects[{ c, "m" }].top();
+			check(placed, "table of panels: every point is in the column and the row of its levels");
+			const auto keys = summary(table);
+			check(keys.key_count == 2 && keys.headers[0] == "g" && keys.headers[1] == "gender" && keys.rows.size() == 6
+			      && keys.rows[1] .mid(0, 2) == QStringList({ "g0", "m" }), "table of panels: its summary has two keys");
+
+			// A combination without data leaves an empty panel.
+			ExploreSpec sparse = table;
+			sparse.type = ExplorePlotType::Means;
+			sparse.x = "gender";
+			sparse.y = "rank";
+			sparse.facet = "track";
+			PlotWidget plot;
+			ExplorePlotter(sparse, data.get()).render(&plot);
+			check(plot.hasData() && summary(sparse).rows.size() == 12, "table of panels: some panels may be empty");
+		}
+
+		// ── Free axes ──
+		{
+			// Panels whose values of x are in different ranges.
+			auto spans = [&](bool free_x, bool free_y, bool rows) {
+				ExploreSpec spec = scatter;
+				spec.x_scale = AxisScale::Linear;
+				spec.regression = false;
+				spec.x = "rank";
+				spec.y = "time";
+				spec.facet = "time";
+				if (rows) spec.facet_rows = "gender";
+				spec.free_x = free_x;
+				spec.free_y = free_y;
+				return spec;
+			};
+			auto count_ticks = [&](const ExploreSpec &spec, const QString &label) {
+				int n = 0;
+				for (auto &t : plotTexts(spec, data.get(), QSize(900, 600))) n += t.text == label && t.rect.height() < 9 && t.rect.width() > 0;
+				return n;
+			};
+			ExplorePlotter plotter(spans(false, true, false), data.get());
+			PlotWidget plot;
+			plotter.render(&plot);
+			check(plot.title().contains("(free Y axis)"), "free axes: said by the title");
+			// With a shared axis, the ticks 0 to 5 are in each of the six panels. With a free one, a panel has the ticks around its value.
+			check(count_ticks(spans(false, false, false), "3") > count_ticks(spans(false, true, false), "3"), "free Y axis: the panels have their own limits");
+
+			ExploreSpec shared = means;
+			shared.y_scale = AxisScale::Linear;
+			shared.y = "rank";
+			shared.x = "track";
+			shared.facet = "speaker";
+			int before = 0, after = 0;
+			for (auto &t : plotTexts(shared, data.get(), QSize(1600, 900))) before += t.text.startsWith('t') && t.text.size() <= 3;
+			shared.free_x = true;
+			for (auto &t : plotTexts(shared, data.get(), QSize(1600, 900))) after += t.text.startsWith('t') && t.text.size() <= 3;
+			// The rows of a speaker belong to three of the twelve tracks. "track" itself is the label of the axis.
+			check(before == 48 && after == 12, "free X axis: a panel has the categories of its rows (" + std::to_string(before) + ", " + std::to_string(after) + ")");
+		}
+
+		// ── Several measurements ──
+		ExploreSpec several = scatter;
+		several.x = "rank";
+		several.x_scale = AxisScale::Linear;
+		several.regression = false;
+		several.y = "x";
+		several.more_y = { "z", "y" };
+		several.group = "g";
+		{
+			const auto places = rowPlaces(several, data.get());
+			const intptr_t z = data->find_column("z");
+			bool ok = places.size() == 62, colors = true, column = true;
+			for (auto &[row, all] : places)
+			{
+				// The last two rows have the same rank as the first two, and may hide them in the last panel.
+				if (row > 1 && row < 60) ok = ok && all.size() == (std::isfinite(data->get_number(row, z)) ? 3u : 2u);
+				for (auto &p : all)
+				{
+					column = column && std::abs(p.x - all[0].x) < 3;
+					// Points of two groups may overlap in the last panel, whose values are 0 and 1.
+					if (&p != &all.back()) colors = colors && sameHue(p.hue, all[0].hue);
+				}
+			}
+			check(ok, "measurements: a row is in the panels of the values that it has, and a click opens it");
+			check(column, "measurements: the X axis is shared");
+			check(colors, "measurements: a group has the same color in every panel, one of them without the first group");
+			ExplorePlotter plotter(several, data.get());
+			PlotWidget plot;
+			plotter.render(&plot);
+			check(plot.title().contains("x, z, y ~ rank") && plotter.drawnRowCount() == 62, "measurements: named in the title");
+			check(plotter.controls().more_y && !plotter.controls().facet_rows_combo && plotter.controls().facet_combo && !plotter.controls().axes_combo,
+			      "measurements: Facet gives the columns only");
+
+			const auto all = summary(several);
+			check(all.headers[0] == "Measurement" && all.key_count == 2 && all.rows.size() == 3 + 2 + 3 && all.rows[3][0] == "z"
+			      && all.headers.contains("Mean(Y)"), "measurements: the summary begins with their names");
+			ExploreSpec alone = several;
+			alone.y = "z";
+			alone.more_y.clear();
+			const auto one = summary(alone);
+			check(all.rows[3][int(all.headers.indexOf("Mean(Y)"))] == one.rows[0][int(one.headers.indexOf("Mean(z)"))],
+			      "measurements: the same statistics as alone");
+
+			ExploreSpec bad = several;
+			bad.more_y = { "gender" };
+			ExplorePlotter bad_plotter(bad, data.get());
+			bad_plotter.render(&plot);
+			check(bad_plotter.hint().contains("gender") && !plot.hasData(), "measurements: a hint names the one that is not numeric");
+
+			// Colors of the levels when a measurement lacks the first one.
+			ExploreSpec boxes = several;
+			boxes.type = ExplorePlotType::BoxPlot;
+			boxes.x = "style";
+			boxes.more_y = { "z" };
+			check(summary(boxes).rows.size() == 6 + 4, "measurements: boxplots of each one");
+			// Without X, a boxplot shows a single variable.
+			boxes.x.clear();
+			ExplorePlotter single(boxes, data.get());
+			single.render(&plot);
+			ExplorePlotter::cleanOptions(boxes, data.get());
+			check(plot.hasData() && plot.title() == "x | g" && boxes.more_y.isEmpty() && !single.controls().more_y,
+			      "measurements: they need an X axis (" + str(plot.title()) + (single.controls().more_y ? ", button)" : ")"));
+			ExploreSpec limited = several;
+			limited.custom.y_ranges["z"] = { 0, 5000 };
+			auto texts = plotTexts(limited, data.get(), QSize(900, 600));
+			check(std::any_of(texts.begin(), texts.end(), [](auto &t) { return t.text == "4000"; }), "measurements: the limits of one of them");
+		}
+
+		// ── Several measurements in the same panel ──
+		ExploreSpec same_panel;
+		same_panel.type = ExplorePlotType::Trajectory;
+		same_panel.x = "time";
+		same_panel.y = "x";
+		same_panel.more_y = { "z" };
+		same_panel.series = "track";
+		same_panel.group = "g";
+		same_panel.same_panel = true;
+		{
+			check(ExplorePlotter::canSharePanel(same_panel, data.get()), "same panel: for variables of the same unit");
+			auto other = same_panel;
+			other.more_y = { "rank" };
+			check(!ExplorePlotter::canSharePanel(other, data.get()), "same panel: not for variables of different units");
+			PlotWidget plot;
+			ExplorePlotter plotter(same_panel, data.get());
+			plotter.render(&plot);
+			check(plot.yLabel() == "x, z (Hz)" && plotter.controls().same_panel_check && plotter.controls().axes_combo == false,
+			      "same panel: the axis has all the names");
+			int entries = 0;
+			for (auto &t : plotTexts(same_panel, data.get(), QSize(900, 500))) entries += t.text == "g1";
+			check(entries == 1, "same panel: a group is once in the legend");
+			auto separate = same_panel;
+			separate.same_panel = false;
+			check(same(summary(same_panel), summary(separate)), "same panel: the summary does not change");
+			bool clickable = false;
+			auto texts = hoverTexts(same_panel, data.get(), clickable);
+			check(clickable && std::any_of(texts.begin(), texts.end(), [](auto &t) { return t.rfind("z\n", 0) == 0; }),
+			      "same panel: the tracks say what they measure");
+		}
+
+		// ── The tab and its scripts, and the labels in small plots ──
+		{
+			std::vector<std::pair<ExploreSpec, std::string>> specs = { { means, "means on a log scale" }, { box, "boxplot on a log scale" },
+			    { proportion, "proportion on a log scale" }, { scatter, "scatter on a log scale" }, { histogram, "histogram on a log scale" },
+			    { table, "table of panels" }, { several, "several measurements" }, { same_panel, "measurements in the same panel" } };
+			auto add = [&](ExploreSpec spec, const std::string &what) { specs.push_back({ spec, what }); };
+			auto s = scatter;
+			s.y = "x";
+			s.x = "z";
+			s.x_scale = AxisScale::Semitones;
+			s.y_scale = AxisScale::Log;
+			s.custom.x_min = 30;
+			s.custom.x_max = 60;
+			add(s, "scatter with two scales");
+			s = table;
+			s.free_x = s.free_y = true;
+			add(s, "table of panels with free axes");
+			s = means;
+			s.facet = "gender";
+			s.facet_rows = "style";
+			s.free_x = true;
+			add(s, "table of means with a free X axis");
+			s = several;
+			s.type = ExplorePlotType::Means;
+			s.x = "style";
+			s.facet = "gender";
+			s.pool = "speaker";
+			s.custom.y_ranges["z"] = { 0, 2000 };
+			add(s, "means of several measurements with panels");
+			s = same_panel;
+			s.facet = "gender";
+			s.facet_rows = "style";
+			s.free_y = true;
+			s.y_scale = AxisScale::Semitones;
+			s.tracks = false;
+			add(s, "measurements in the same panels, in semitones");
+			for (auto [type, x, y] : { std::tuple(ExplorePlotType::BarChart, "g", ""), std::tuple(ExplorePlotType::Heatmap, "g", "speaker"),
+			                           std::tuple(ExplorePlotType::Histogram, "rank", ""), std::tuple(ExplorePlotType::BoxPlot, "g", "rank"),
+			                           std::tuple(ExplorePlotType::Proportion, "g", "y"), std::tuple(ExplorePlotType::Proportion, "rank", "y"),
+			                           std::tuple(ExplorePlotType::Trajectory, "time", "rank") })
+			{
+				ExploreSpec spec;
+				spec.type = type;
+				spec.x = x;
+				spec.y = y;
+				spec.facet = "style";
+				spec.facet_rows = "gender";
+				if (type == ExplorePlotType::Trajectory) spec.series = "track";
+				add(spec, "table of panels, " + str(ExplorePlotter(spec, data.get()).summary().headers.join(' ')));
+				if (type == ExplorePlotType::Heatmap) continue;
+				spec.free_x = spec.free_y = true;
+				add(spec, "table with free axes, " + str(ExplorePlotter(spec, data.get()).summary().headers.join(' ')));
+			}
+			ExploreSpec chart;
+			chart.type = ExplorePlotType::FormantChart;
+			chart.x = "z";
+			chart.y = "x";
+			chart.ellipse_level = 95;
+			chart.align = eda::TimeAlignment::Normalized;
+			chart.tracks = false;
+			chart.group = "g";
+			chart.means = true;
+			chart.facet = "style";
+			chart.facet_rows = "gender";
+			add(chart, "table of formant charts");
+			chart.means = false;
+			chart.path = "time";
+			chart.series = "track";
+			add(chart, "table of formant paths");
+			for (auto &[spec, what] : specs)
+			{
+				roundTrip(rt, view, spec, what);
+				for (auto size : { QSize(900, 600), QSize(454, 340) })
+					check(textsApart(plotTexts(spec, data.get(), size), size, what), what + ": the labels are apart at " + std::to_string(size.width()));
+			}
+			check(exploreSpecToScript(several, "data").contains("x + z + y ~ rank"), "measurements: the formula of the script");
+			check(exploreSpecToScript(table, "data").contains("facet = [\"g\", \"gender\"]"), "table of panels: the option of the script");
+		}
+
+		// ── The choices of the tab ──
+		{
+			ExploreSpec start = scatter;
+			start.x_scale = AxisScale::Linear;
+			start.custom.x_min = 100;
+			start.custom.x_max = 400;
+			view.setExploreSpec(start);
+			auto combo = [&](const char *tooltip, int index = 0) -> QComboBox * {
+				for (auto *c : view.findChildren<QComboBox *>())
+					if (c->toolTip().startsWith(tooltip) && index-- == 0) return c;
+				return nullptr;
+			};
+			auto button = [&](const char *tooltip, int index = 0) -> QToolButton * {
+				for (auto *b : view.findChildren<QToolButton *>())
+					if (b->toolTip().startsWith(tooltip) && index-- == 0) return b;
+				return nullptr;
+			};
+			auto *x_scale = combo("The scale of the axis"), *facet = combo("Split the plot"), *rows = combo("Lay the panels out");
+			auto *axes = combo("The axes that have"), *second = combo("Another measurement");
+			auto *add = button("Add a measurement"), *remove = button("Remove this measurement");
+			check(x_scale && facet && rows && axes && second && add && remove, "the tab has the scales, the rows of panels and the measurements");
+			if (!x_scale || !facet || !rows || !axes || !second || !add || !remove) return 1;
+			x_scale->setCurrentText("Semitones");
+			auto shown = view.exploreSpec();
+			check(shown.x_scale == AxisScale::Semitones && std::abs(*shown.custom.x_min) < 1e-9 && std::abs(*shown.custom.x_max - 24) < 1e-9,
+			      "tab: the limits follow the scale");
+			x_scale->setCurrentText("Logarithmic");
+			shown = view.exploreSpec();
+			check(std::abs(*shown.custom.x_min - 100) < 1e-6 && std::abs(*shown.custom.x_max - 400) < 1e-6, "tab: the limits are back in Hz");
+
+			check(rows->isHidden() && axes->isHidden(), "tab: no rows of panels without Facet");
+			facet->setCurrentText("g");
+			check(!rows->isHidden() && !axes->isHidden(), "tab: rows of panels with Facet");
+			rows->setCurrentText("gender");
+			axes->setCurrentText("X only");
+			shown = view.exploreSpec();
+			check(shown.facet_rows == "gender" && shown.free_y && !shown.free_x, "tab: the choices of the panels");
+			check(second->parentWidget()->isHidden(), "tab: a single measurement at first");
+			add->click();
+			check(!second->parentWidget()->isHidden() && view.exploreSpec().more_y.isEmpty(), "tab: a second menu, still empty");
+			second->setCurrentText("z");
+			shown = view.exploreSpec();
+			check(shown.more_y == QStringList("z") && shown.facet_rows.isEmpty() && !shown.free_y && rows->isHidden(),
+			      "tab: a second measurement takes the place of the rows of panels");
+			add->click();
+			add->click();
+			check(add->isHidden(), "tab: four measurements at most");
+			combo("Another measurement", 2)->setCurrentText("y");
+			remove->click();
+			shown = view.exploreSpec();
+			check(shown.more_y == QStringList("y") && !add->isHidden(), "tab: a measurement is removed");
+			combo("Choose a plot type")->setCurrentText("Means");
+			check(view.exploreSpec().more_y.isEmpty() && x_scale->currentText() == "Linear" && facet->currentIndex() == 0,
+			      "tab: another type of plot starts afresh");
+		}
 	}
 
 	std::printf("\n%s\n", g_failures == 0 ? "All tests passed." : (std::to_string(g_failures) + " test(s) FAILED.").c_str());

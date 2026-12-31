@@ -642,6 +642,28 @@ private:
 	void onEdaColorChanged();
 	QLabel *m_eda_facet_label = nullptr;
 	QComboBox *m_eda_facet_combo = nullptr;
+	// The rows of a table of panels, and the axes that the panels share.
+	QLabel *m_eda_facet_rows_label = nullptr;
+	QComboBox *m_eda_facet_rows_combo = nullptr;
+	QLabel *m_eda_axes_label = nullptr;
+	QComboBox *m_eda_axes_combo = nullptr;
+	bool m_eda_facet_ncols = false;    // the number of panels per row can be chosen (see onCustomizeEda)
+	// Other measurements than Y: each has a menu and a button that removes it. The first m_eda_more_y_count are shown.
+	struct Measurement { QWidget *box = nullptr; QComboBox *combo = nullptr; };
+	std::array<Measurement, 3> m_eda_more_y;
+	size_t m_eda_more_y_count = 0;
+	QToolButton *m_eda_add_y_button = nullptr;
+	QCheckBox *m_eda_same_panel_check = nullptr;
+	void setMeasurements(const QStringList &names);
+	void removeMeasurement(size_t i);
+	// The scales of the axes. The limits chosen by the user are in semitones on a scale of semitones, and in the original
+	// unit otherwise: they are converted when the scale changes.
+	QLabel *m_eda_x_scale_label = nullptr;
+	QComboBox *m_eda_x_scale_combo = nullptr;
+	QLabel *m_eda_y_scale_label = nullptr;
+	QComboBox *m_eda_y_scale_combo = nullptr;
+	AxisScale m_eda_x_scale = AxisScale::Linear, m_eda_y_scale = AxisScale::Linear;   // those of the limits
+	void onEdaScaleChanged();
 	// Heatmap: what the cells show, and the variable of their means.
 	QLabel *m_eda_cells_label = nullptr;
 	QComboBox *m_eda_cells_combo = nullptr;

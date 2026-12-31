@@ -26,7 +26,7 @@ Plots of data
 
 .. function:: plot(formula as String, data as DataTable [, type as String] [, options as Table])
 
-Creates a plot of a dataset or a concordance. The formula indicates the variables: ``"y ~ x"``, or ``"~ x"`` for a single variable. If the name of a column contains spaces or other special characters, write it between single quotes, as in ``"f0 ~ 'Normalized time'"``.
+Creates a plot of a dataset or a concordance. The formula indicates the variables: ``"y ~ x"``, or ``"~ x"`` for a single variable. If the name of a column contains spaces or other special characters, write it between single quotes, as in ``"f0 ~ 'Normalized time'"``. A formula such as ``"F1 + F2 + F3 ~ Time"`` displays up to four measurements (see :ref:`below <plotting-measurements>`).
 
 .. list-table::
    :header-rows: 1
@@ -80,7 +80,11 @@ The plots are described in :ref:`stat-exploratory-plots`. The values of the opti
      - Scatter plots, formant charts in two dimensions and trajectories: numeric column displayed with a :ref:`color scale
        <stat-color-scale>`. It cannot be combined with ``group``. The colors themselves are chosen with ``colors`` and ``palette``.
    * - ``facet``
-     - Column whose levels are in separate plots
+     - Column whose levels are in separate panels, or list of two columns that gives a :ref:`table of panels <stat-panels>`: ``["Vowel", "Sex"]``
+       puts the vowels in columns and the sexes in rows
+   * - ``free_axes``
+     - Axes that are not shared by the panels: ``"none"`` (the default), ``"x"``, ``"y"`` or ``"both"``. It requires ``facet`` and is not
+       available for heatmaps.
    * - ``style``
      - Column that determines the shape of the points (scatter plots and formant charts) or the type of the lines (means,
        proportions and trajectories). It requires ``group``.
@@ -172,6 +176,18 @@ that the data do not contain are ignored:
      - ``trajectory``
      - ``false`` to avoid smoothing the curve
 
+.. _plotting-measurements:
+
+If the formula has several measurements on its left-hand side, :ref:`each of them <stat-several-measurements>` has a row of panels and its own Y axis. They
+are available for trajectories, means, boxplots and scatter plots. In a trajectory plot, ``same_panel = true`` draws them on the same axes,
+provided that they have the same unit:
+
+.. code:: phon
+
+   var p = plot("F1 + F2 + F3 ~ 'Time (normalized)'", data, "trajectory", group = "Vowel", facet = "Sex")
+   var q = plot("F1 + F2 + F3 ~ 'Time (normalized)'", data, "trajectory", group = "Vowel", same_panel = true)
+   var r = plot("F1 + F2 ~ Vowel", data, "boxplot", ylim = {"F1": [200, 1000]})
+
 With ``pool``, the plot displays the :ref:`means of the speakers <stat-pooled-means>` and their intervals, in which every speaker
 has the same weight:
 
@@ -213,13 +229,18 @@ The options ``series``, ``bins`` and ``align`` require a numeric ``path``, and `
      - Value
    * - ``title``, ``xlab``, ``ylab``
      - Title of the plot and of the axes
+   * - ``xscale``, ``yscale``
+     - Scale of an axis with a numeric variable: ``"linear"`` (the default), ``"log"`` or ``"semitones"`` (relative to 100 Hz). The statistics are
+       :ref:`calculated on this scale <stat-axis-scales>`. ``xscale`` applies to histograms, scatter plots and proportions, and ``yscale`` to means,
+       boxplots, scatter plots and trajectories.
    * - ``xlim``, ``ylim``
-     - Limits of the axes, for example ``[200, 1000]``
+     - Limits of the axes, for example ``[200, 1000]``. They are in the original unit with a logarithmic scale, and in semitones with the scale
+       in semitones. With several measurements, ``ylim`` is a table such as ``{"F1": [200, 1000]}``.
    * - ``colorlim``
      - Limits of the color scale of a heatmap or of ``color``, for example ``[40, 200]``. The values beyond them have the color of the
        nearest limit.
    * - ``columns``
-     - Number of plots per row with ``facet`` (automatic by default)
+     - Number of panels per row with ``facet`` (automatic by default). It is not available for a table of panels.
    * - ``palette``
      - ``"default"``, ``"colorblind"``, ``"deep"``, ``"soft"`` or ``"grayscale"`` (see :ref:`the palettes <stat-plot-colors>`)
    * - ``colors``
@@ -232,6 +253,13 @@ have the colors of the palette:
 .. code:: phon
 
    var p = plot("F1 ~ F2", data, "formant", group = "Vowel", palette = "colorblind", colors = {"a": "#d62728"})
+
+The following plots display the geometric mean of the duration, and the pitch in semitones with a separate Y axis for each speaker:
+
+.. code:: phon
+
+   var p = plot("Duration ~ Stress", data, "means", yscale = "log", facet = ["Vowel", "Sex"])
+   var q = plot("F0 ~ Time", data, "trajectory", yscale = "semitones", facet = "Speaker", free_axes = "y")
 
 The following script creates one figure per speaker:
 
