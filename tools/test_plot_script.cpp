@@ -2723,6 +2723,61 @@ int main(int argc, char **argv)
 				}
 		}
 
+		// ── Legends: in the frame if there is room, or else on its right, always whole ──
+		{
+			const QString many_path = dir.filePath("legends.csv");
+			{
+				QFile file(many_path);
+				if (!file.open(QIODevice::WriteOnly)) return 2;
+				file.write("x\ty\tspeaker\tvowel\tage\tsex\tname\n");
+				for (int i = 0; i < 624; i++)
+					file.write(QByteArray::number(400 + (i * 37) % 1900) + "\t" + QByteArray::number(250 + (i * 53) % 640) + "\tspk_" + QByteArray::number(10 + i % 26)
+					           + "\tv" + QByteArray::number(i % 8) + "\tage" + QByteArray::number((i / 8) % 3) + "\t" + (i % 52 < 26 ? "f" : "m") + "\tgroup with a long name "
+					           + QByteArray::number(i % 3) + "\n");
+			}
+			auto many = open_path(String(many_path.toUtf8().constData()));
+			auto spec = [](ExplorePlotType type, const char *x, const char *y, const char *group, const char *style = "", const char *facet = "") {
+				ExploreSpec s;
+				s.type = type;
+				s.x = x; s.y = y; s.group = group; s.style = style; s.facet = facet;
+				return s;
+			};
+			struct Case { ExploreSpec spec; std::string what; int labels; const char *start; };
+			std::vector<Case> cases;
+			for (auto [group, labels, start] : { std::tuple("vowel", 8, "v"), std::tuple("speaker", 26, "spk_"), std::tuple("name", 3, "group with") })
+			{
+				const std::string by = std::string(" by ") + group;
+				cases.push_back({ spec(ExplorePlotType::Scatter, "x", "y", group), "scatter plot" + by, labels, start });
+				cases.push_back({ spec(ExplorePlotType::FormantChart, "x", "y", group), "formant chart" + by, labels, start });
+				cases.push_back({ spec(ExplorePlotType::BoxPlot, "sex", "y", group), "boxplot" + by, labels, start });
+				cases.push_back({ spec(ExplorePlotType::Means, "sex", "y", group), "means" + by, labels, start });
+				cases.push_back({ spec(ExplorePlotType::Histogram, "x", "", group), "histogram" + by, labels, start });
+				cases.push_back({ spec(ExplorePlotType::BarChart, "sex", "", group), "bar chart" + by, labels, start });
+				cases.push_back({ spec(ExplorePlotType::Scatter, "x", "y", group, "", "sex"), "panels" + by, labels, start });
+				cases.push_back({ spec(ExplorePlotType::Scatter, "x", "y", group, "age"), "scatter plot with styles" + by, labels, start });
+			}
+			for (auto &c : cases)
+			{
+				for (auto [width, height, font_size] : { std::tuple(900, 600, 0.0), std::tuple(605, 378, 18.0), std::tuple(454, 340, 9.0), std::tuple(302, 227, 9.0),
+				                                         std::tuple(302, 227, 12.0), std::tuple(700, 260, 14.0) })
+				{
+					auto s = c.spec;
+					s.custom.font_size = font_size;
+					s.custom.title = "Title";
+					const QSize size(width, height);
+					const std::string name = c.what + ", " + std::to_string(width) + " x " + std::to_string(height) + " at " + std::to_string(int(font_size)) + " pt";
+					const auto texts = plotTexts(s, many.get(), size);
+					check(textsApart(texts, size, name), "legends: no text touches another one, or is out of the plot, " + name);
+					// The names are shortened in the middle: their first and last characters are there. The lowest one is over the
+					// labels of the X axis.
+					std::set<QString> found;
+					for (auto &t : texts)
+						if (t.text.startsWith(QString(c.start).left(1)) && (t.text.contains(QChar(0x2026)) || t.text.startsWith(c.start))) found.insert(t.text);
+					check(int(found.size()) == c.labels, "legends: a different text for each group, " + name + ": " + std::to_string(found.size()));
+				}
+			}
+		}
+
 		// ── The points are where they are drawn ──
 		for (double size : { 0.0, 7.0, 20.0 })
 		{

@@ -107,7 +107,8 @@ const std::vector<NamedPalette> &namedPalettes()
 		{ "colorblind", QT_TRANSLATE_NOOP("PlotPalette", "Color-blind safe"),
 		  { "#0072B2", "#D55E00", "#009E73", "#CC79A7", "#E69F00", "#56B4E9", "#000000", "#F0E442" },
 		  { "#3D9BD6", "#E8702A", "#1DB98B", "#D98DB7", "#F0AE1E", "#8ACDF2", "#F2F2F2", "#F0E442" } },
-		// ColorBrewer Dark2 and Set2.
+		// ColorBrewer's Dark2 and Set2: Copyright (c) 2002 Cynthia Brewer, Mark Harrower, and The Pennsylvania State
+		// University, Apache License 2.0 (see docs/about/notices.rst).
 		{ "deep", QT_TRANSLATE_NOOP("PlotPalette", "Deep"),
 		  { "#1B9E77", "#D95F02", "#7570B3", "#E7298A", "#66A61E", "#E6AB02", "#A6761D", "#666666" }, {} },
 		{ "soft", QT_TRANSLATE_NOOP("PlotPalette", "Soft"),

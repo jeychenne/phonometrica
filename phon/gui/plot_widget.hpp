@@ -917,8 +917,44 @@ private:
 	QColor scaleColor(double value) const;
 	QString scaleText(double value, int decimals) const;
 	void renderTitle(QPainter &p, int left, int pw, int top);
-	void renderLegend(QPainter &p, int left, int top, int pw, int ph);
-	void renderStyledLegend(QPainter &p, int left, int top, int pw, int ph, bool markers);
+
+	// The legend of the groups. It is inside the frame, at the top right, or if it is too large for that, in a strip on the
+	// right, in several columns and with a smaller text if it has to. In a faceted plot, it is always in a strip.
+	struct LegendEntry
+	{
+		QString label;
+		std::function<void(QPainter &, int x, int y, int height)> sample;   // drawn at the left of a line of this height
+	};
+	struct LegendSection
+	{
+		std::vector<LegendEntry> entries;
+		int sample_width = 10;
+		int rows = 0;
+	};
+	struct Legend
+	{
+		LegendSection sections[2];   // the groups, then the levels of Style, under a line
+		int text_size = 11;
+		int line_gap = 2;
+		int line_height = 0;
+		int separator = 6;
+		int opacity = 0;             // of the background, inside the frame (0: no box)
+		bool framed = true;
+		bool outside = false;
+		// Set by arrangeLegend(). The sizes are those of the drawing before it is scaled.
+		double scale = 1;
+		int columns = 1;
+		int column_width = 0;
+		bool shortened = false;      // the names that are wider than a column
+		QSize size;
+		int width() const;
+		int height() const;
+	};
+	Legend legend() const;   // that of the plot
+	void arrangeLegend(Legend &legend, int pw, int ph) const;   // in a plot whose frame has this size without a strip
+	void drawLegend(QPainter &p, int left, int top, int pw, int ph) const;
+	Legend m_legend;         // of the plot being drawn
+	int m_legend_space = 0;  // the room at the right of its frame for the legend
 	void rebuildCache();
 
 public:

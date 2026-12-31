@@ -398,6 +398,10 @@ the data, whereas a larger one remains legible if the figure is reduced in a doc
 figures of a given size, in which the text has exactly the size that you choose. Both settings are shared by the plots of the **Explore**, **Effects** and
 **Diagnostics** tabs, and they are kept when you choose another type of plot.
 
+The legend is inside the frame if there is enough room for it. If it would cover more than a fifth of the frame, it is on the right of
+the plot instead, in several columns if there are many groups. In a small plot, its text is reduced if necessary, and long names are
+shortened in the middle. The legend of a bar chart and that of a plot with several panels are always on the right.
+
 .. _stat-lines-and-notes:
 
 **Lines and notes** contains the marks that you add to the plot. Click **Add**, and then choose one of the following:
@@ -429,9 +433,9 @@ updated immediately.
    * - Color-blind safe
      - Eight colors that remain distinct with the most common forms of color blindness (Okabe and Ito's palette)
    * - Deep
-     - Eight dark colors, suited to lines and points
+     - Eight dark colors, suited to lines and points (ColorBrewer's Dark2)
    * - Soft
-     - Eight light colors, suited to bars and boxes
+     - Eight light colors, suited to bars and boxes (ColorBrewer's Set2)
    * - Grayscale
      - Shades of gray, for printing in black and white. Beyond four groups, the shades are difficult to tell apart.
 

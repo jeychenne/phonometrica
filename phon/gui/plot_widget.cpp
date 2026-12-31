@@ -167,6 +167,19 @@ static constexpr int MARGIN_RIGHT  = 20;
 static constexpr int MARGIN_TOP    = 30;
 static constexpr int MARGIN_BOTTOM = 45;
 
+// The sizes of a legend: the sample of a group, the space between a sample and its text, that around the entries,
+// that between two columns, and that between the legend and the frame on its left.
+static constexpr int LEGEND_SWATCH = 10;
+static constexpr int LEGEND_SPACING = 4;
+static constexpr int LEGEND_PADDING = 6;
+static constexpr int LEGEND_COLUMN_GAP = 10;
+static constexpr int LEGEND_GAP = 10;
+// The largest share of the frame that a legend can cover inside it, and of the width that it can take outside it.
+static constexpr double LEGEND_MAX_SHARE = 0.2;
+static constexpr double LEGEND_MAX_WIDTH = 0.45;
+// Under this size, a plot has no room for a legend.
+static constexpr QSize LEGEND_MIN_FRAME = QSize(60, 30);
+
 static constexpr double POINT_RADIUS = 2.5;
 static constexpr double MEAN_MARKER_SIZE = 5.0;
 
@@ -1006,35 +1019,7 @@ void PlotWidget::renderScatter3D(QPainter &p, int left, int top, int pw, int ph)
 		}
 	}
 
-	// ── Legend ──
-	bool any_label = false;
-	for (auto &gr : m_s3_groups) if (!gr.label.isEmpty()) { any_label = true; break; }
-	if (m_s3_show_legend && any_label)
-	{
-		int swatch = 10, spacing = 4, padding = 6;
-		int line_h = std::max(fm.height(), swatch) + 2;
-		int max_lbl = 0;
-		for (auto &gr : m_s3_groups) max_lbl = std::max(max_lbl, fm.horizontalAdvance(gr.label));
-		int legend_w = padding + swatch + spacing + max_lbl + padding;
-		int legend_h = padding + (int) m_s3_groups.size() * line_h + padding;
-		int lx = left + pw - legend_w, ly = top + 4;
-		QColor bg = pal().background;
-		bg.setAlpha(225);
-		p.setPen(QPen(pal().grid, 1));
-		p.setBrush(bg);
-		p.drawRoundedRect(QRectF(lx, ly, legend_w, legend_h), 3, 3);
-		for (size_t i = 0; i < m_s3_groups.size(); i++)
-		{
-			QColor c = group_color(m_s3_groups[i].color_index);
-			int ey = ly + padding + int(i) * line_h;
-			p.setPen(Qt::NoPen);
-			p.setBrush(c);
-			p.drawEllipse(QRectF(lx + padding, ey + (line_h - swatch) / 2.0, swatch, swatch));
-			p.setPen(pal().axis);
-			p.drawText(lx + padding + swatch + spacing, ey + (line_h + fm.ascent() - fm.descent()) / 2,
-			           m_s3_groups[i].label);
-		}
-	}
+	drawLegend(p, left, top, pw, ph);
 
 	// How to rotate (on screen only, not in exported figures).
 	if (m_collect_hits)
@@ -2438,6 +2423,12 @@ void PlotWidget::renderLayout(QPainter &p, int w, int h)
 		pw -= m_color_bar_space;
 	}
 
+	// A legend that is too large for the frame has a strip of its own too. A faceted plot arranges its own legend.
+	m_legend = m_mode == Mode::Facet ? Legend() : legend();
+	arrangeLegend(m_legend, pw, ph);
+	m_legend_space = m_legend.outside ? m_legend.width() + LEGEND_GAP : 0;
+	pw -= m_legend_space;
+
 	switch (m_mode)
 	{
 	case Mode::Scatter:        renderScatter(p, left, top, pw, ph, 0, 0, 0, 0); break;
@@ -2468,7 +2459,7 @@ void PlotWidget::renderLayout(QPainter &p, int w, int h)
 	{
 		// At the height of the frames of the panels, under their titles.
 		const int header = (m_mode == Mode::Facet) ? FACET_HEADER_HEIGHT : 0;
-		renderColorBar(p, left + pw + COLOR_BAR_GAP, top + header, m_color_bar_bottom - top - header);
+		renderColorBar(p, left + pw + m_legend_space + COLOR_BAR_GAP, top + header, m_color_bar_bottom - top - header);
 	}
 }
 
@@ -3060,8 +3051,7 @@ void PlotWidget::renderGroupedScatter(QPainter &p, int left, int top, int pw, in
 		draw_caption(p, m_path_caption, left, top, pw);
 
 	// Legend
-	if (!m_facet_render_active)
-		renderLegend(p, left, top, pw, ph);
+	drawLegend(p, left, top, pw, ph);
 }
 
 
@@ -3287,6 +3277,7 @@ bool PlotWidget::namedPaths() const
 
 QPoint PlotWidget::legendCorner(int left, int top, int pw, int ph, int width, int height) const
 {
+	if (m_mode == Mode::Scatter3D) return QPoint(left + pw - width, top + 4);   // no frame
 	const int right = left + pw - width - 8;
 	const bool paths = m_mode == Mode::GroupedScatter && m_paths;
 	const bool effects = m_mode == Mode::EffectsPlot && !m_eff_marks.empty();
@@ -3306,141 +3297,354 @@ QPoint PlotWidget::legendCorner(int left, int top, int pw, int ph, int width, in
 	return best;
 }
 
-void PlotWidget::renderLegend(QPainter &p, int left, int top, int pw, int ph)
+// Samples of a legend: a disc, or a square in its outline.
+static std::function<void(QPainter &, int, int, int)> disc_sample(const QColor &color)
 {
-	if (m_group_data.empty()) return;
-	// The names of the groups are written along their paths: the legend only has the styles, if any.
-	if (namedPaths() && m_style_labels.empty()) return;
-	if (m_group_data.size() == 1 && m_group_data[0].label.isEmpty()) return;   // tracks without groups
+	return [color](QPainter &p, int x, int y, int height) {
+		p.setPen(Qt::NoPen);
+		p.setBrush(color);
+		p.drawEllipse(QPointF(x + LEGEND_SWATCH / 2.0, y + height / 2.0), LEGEND_SWATCH / 2.0, LEGEND_SWATCH / 2.0);
+	};
+}
 
-	QFont font = plot_font(SMALL_SIZE);
-	p.setFont(font);
-	QFontMetrics fm(font);
+static std::function<void(QPainter &, int, int, int)> square_sample(const QPen &pen, const QColor &fill)
+{
+	return [pen, fill](QPainter &p, int x, int y, int height) {
+		p.setPen(pen);
+		p.setBrush(fill);
+		p.drawRect(QRectF(x, y + (height - LEGEND_SWATCH) / 2.0, LEGEND_SWATCH, LEGEND_SWATCH));
+	};
+}
 
-	int swatch = 10;
-	int spacing = 4;
-	int line_h = std::max(fm.height(), swatch) + 2;
-	int padding = 6;
+static std::function<void(QPainter &, int, int, int)> line_sample(const QPen &pen, int width)
+{
+	return [pen, width](QPainter &p, int x, int y, int height) {
+		const int cy = y + height / 2;
+		p.setPen(pen);
+		p.drawLine(QPointF(x, cy), QPointF(x + width, cy));
+	};
+}
 
-	if (!m_style_labels.empty())
+static std::function<void(QPainter &, int, int, int)> style_sample(int style_index, bool marker)
+{
+	return [style_index, marker](QPainter &p, int x, int y, int height) {
+		drawStyleSample(p, x, y + height / 2, STYLE_SAMPLE_WIDTH, style_index, marker);
+	};
+}
+
+PlotWidget::Legend PlotWidget::legend() const
+{
+	Legend legend;
+	auto &groups = legend.sections[0], &styles = legend.sections[1];
+	int least_height = LEGEND_SWATCH;   // of the samples
+
+	auto add_styles = [&](const std::vector<QString> &labels, bool markers) {
+		styles.sample_width = STYLE_SAMPLE_WIDTH;
+		for (int i = 0; i < (int) labels.size(); i++) styles.entries.push_back({ labels[size_t(i)], style_sample(i, markers) });
+	};
+
+	switch (m_mode)
 	{
-		renderStyledLegend(p, left, top, pw, ph, /*markers=*/!m_paths);
+	case Mode::GroupedScatter:
+		if (m_group_data.empty() || (m_group_data.size() == 1 && m_group_data[0].label.isEmpty())) break;   // tracks without groups
+		legend.text_size = SMALL_SIZE;
+		legend.opacity = 210;
+		// The names of the groups are written along their paths: the legend only has the styles, if any.
+		if (!namedPaths())
+		{
+			const size_t n = m_style_labels.empty() ? m_group_data.size() : m_color_labels.size();
+			for (size_t i = 0; i < n; i++)
+				groups.entries.push_back({ m_style_labels.empty() ? m_group_data[i].label : m_color_labels[i], disc_sample(group_color(int(i))) });
+		}
+		add_styles(m_style_labels, !m_paths);
+		break;
+
+	case Mode::EffectsPlot:
+		if (!m_eff_show_legend || std::all_of(m_eff_curves.begin(), m_eff_curves.end(), [](const EffectsCurve &c) { return c.label.isEmpty(); }))
+			break;
+		legend.text_size = SMALL_SIZE;
+		if (!m_eff_style_labels.empty())
+		{
+			// Two sections, as in grouped scatter plots.
+			legend.opacity = 210;
+			for (size_t i = 0; i < m_eff_color_labels.size(); i++)
+				groups.entries.push_back({ m_eff_color_labels[i], disc_sample(group_color(int(i))) });
+			const bool points = std::any_of(m_eff_curves.begin(), m_eff_curves.end(), [](const EffectsCurve &c) { return !c.points.x.empty(); });
+			add_styles(m_eff_style_labels, !m_eff_level_labels.empty() || points);
+			break;
+		}
+		legend.opacity = 220;
+		groups.sample_width = least_height = 14;
+		for (int i = 0; i < (int) m_eff_curves.size(); i++)
+		{
+			// One entry for each group, which may have several curves (several measurements in the same panel).
+			auto &curve = m_eff_curves[size_t(i)];
+			if (std::any_of(groups.entries.begin(), groups.entries.end(), [&](const LegendEntry &e) { return e.label == curve.label; })) continue;
+			const QColor color = m_color_scale ? pal().axis : group_color(curve.color_index >= 0 ? curve.color_index : i);
+			groups.entries.push_back({ curve.label, line_sample(QPen(color, 2.0), groups.sample_width) });
+		}
+		break;
+
+	case Mode::BoxPlot:
+		for (int i = 0; i < (int) m_box_secondary_labels.size(); i++)
+			groups.entries.push_back({ m_box_secondary_labels[size_t(i)], square_sample(Qt::NoPen, group_color(i)) });
+		break;
+
+	case Mode::Histogram:
+		for (int i = 0; i < (int) m_hist_group_labels.size(); i++)
+		{
+			QColor fill = group_color(i);
+			fill.setAlpha(100);
+			groups.entries.push_back({ m_hist_group_labels[size_t(i)], square_sample(QPen(group_color(i), 1), fill) });
+		}
+		break;
+
+	case Mode::BarChart:
+		// Always outside, so that it never hides a bar (stacked bars reach the top of the plot).
+		legend.outside = true;
+		for (int i = 0; i < (int) m_bar_group_labels.size(); i++)
+			groups.entries.push_back({ m_bar_group_labels[size_t(i)], square_sample(QPen(group_color(i).darker(120), 1), group_color(i)) });
+		break;
+
+	case Mode::Scatter3D:
+		if (!m_s3_show_legend || std::all_of(m_s3_groups.begin(), m_s3_groups.end(), [](const Scatter3DGroup &g) { return g.label.isEmpty(); }))
+			break;
+		legend.opacity = 225;
+		for (auto &group : m_s3_groups) groups.entries.push_back({ group.label, disc_sample(group_color(group.color_index)) });
+		break;
+
+	case Mode::LinePlot:
+	{
+		// With curves in the background (the replicates of a posterior predictive check), the legend has a single entry for
+		// them. A curve with an empty name stays out of the legend; its color is kept, so that the legend matches the drawing.
+		const auto background = std::count_if(m_line_curves.begin(), m_line_curves.end(), [](const LineCurve &c) { return !c.highlight; });
+		legend.text_size = SMALL_SIZE;
+		legend.opacity = 210;
+		groups.sample_width = 18;
+		least_height = 4;
+		int index = 0;
+		for (auto &curve : m_line_curves)
+		{
+			if (!curve.highlight) continue;
+			const QColor color = curve.color.isValid() ? fixed_color(curve.color) : background == 0 ? group_color(index) : pal().emphasis;
+			index++;
+			if (curve.name.isEmpty()) continue;
+			groups.entries.push_back({ curve.name, line_sample(QPen(color, curve.dashed ? 1.2 : 2.0, curve.dashed ? Qt::DashLine : Qt::SolidLine),
+			                                                   groups.sample_width) });
+		}
+		if (background > 0)
+		{
+			QColor color = pal().groups[0];
+			color.setAlpha(120);
+			groups.entries.push_back({ QStringLiteral("y_rep"), line_sample(QPen(color, 2.0), groups.sample_width) });
+		}
+		if (groups.entries.size() < 2) groups.entries.clear();
+		break;
+	}
+
+	case Mode::PpcDiscrete:
+	{
+		legend.text_size = SMALL_SIZE;
+		legend.opacity = 210;
+		const int width = groups.sample_width = 18;
+		least_height = 4;
+		groups.entries.push_back({ QStringLiteral("y (observed)"), [width](QPainter &p, int x, int y, int height) {
+			p.setPen(QPen(pal().bar_border, 1));
+			p.setBrush(pal().bar_fill);
+			p.drawRect(QRectF(x, y + height / 2 - 4, width, 8));
+		} });
+		groups.entries.push_back({ QStringLiteral("y_rep (5\u201395%)"), [width](QPainter &p, int x, int y, int height) {
+			const int xm = (x + x + width) / 2, cy = y + height / 2;
+			p.setPen(QPen(pal().expected, 1.5));
+			p.drawLine(QPointF(xm, cy - 5), QPointF(xm, cy + 5));
+			p.drawLine(QPointF(xm - 3, cy - 5), QPointF(xm + 3, cy - 5));
+			p.drawLine(QPointF(xm - 3, cy + 5), QPointF(xm + 3, cy + 5));
+			p.setPen(QPen(pal().expected, 1.0));
+			p.setBrush(pal().expected);
+			p.drawEllipse(QPointF(xm, cy), 3.0, 3.0);
+		} });
+		break;
+	}
+
+	case Mode::Facet:
+	{
+		// One legend for all the panels, with the levels of Style, if any, under the groups.
+		const auto *labels = facetLegendLabels();
+		if (!labels || labels->empty()) break;
+		legend.outside = true;
+		legend.framed = false;
+		legend.separator = 8;
+		legend.line_gap = 4;
+		for (int i = 0; i < (int) labels->size(); i++)
+		{
+			const QColor color = group_color(i);
+			QColor fill = color;
+			fill.setAlpha(110);
+			groups.entries.push_back({ (*labels)[size_t(i)], m_facet_inner_mode == FacetInnerMode::Histogram
+			                                                 ? square_sample(QPen(color, 1), fill) : square_sample(Qt::NoPen, color) });
+		}
+		if (m_facet_inner_mode == FacetInnerMode::GroupedScatter) add_styles(m_facet_style_labels, !m_paths);
+		if (m_facet_inner_mode == FacetInnerMode::EffectsPlot)
+		{
+			const bool points = std::any_of(m_facet_cells.begin(), m_facet_cells.end(), [](const FacetCell &cell) {
+				return std::any_of(cell.eff_curves.begin(), cell.eff_curves.end(), [](const EffectsCurve &c) { return !c.points.x.empty(); });
+			});
+			add_styles(m_facet_style_labels, !m_facet_eff_level_labels.empty() || points);
+		}
+		break;
+	}
+
+	case Mode::Empty:
+	case Mode::Scatter:
+	case Mode::Ridges:   // the names are on the axis
+	case Mode::Heatmap:
+	case Mode::Surface:
+		break;
+	}
+
+	legend.line_height = std::max(QFontMetrics(plot_font(legend.text_size)).height(), least_height) + legend.line_gap;
+	return legend;
+}
+
+int PlotWidget::Legend::width() const { return int(std::ceil(size.width() * scale)); }
+
+int PlotWidget::Legend::height() const { return int(std::ceil(size.height() * scale)); }
+
+void PlotWidget::arrangeLegend(Legend &legend, int pw, int ph) const
+{
+	auto &sections = legend.sections;
+	const size_t longest = std::max(sections[0].entries.size(), sections[1].entries.size());
+	if (longest == 0 || pw < LEGEND_MIN_FRAME.width() || ph < LEGEND_MIN_FRAME.height())
+	{
+		legend = Legend();
 		return;
 	}
 
-	// ── Single-factor legend ──
-	int ngroups = (int)m_group_data.size();
+	const QFontMetrics fm(plot_font(legend.text_size));
+	int entry_width = 0;
+	for (auto &section : sections)
+		for (auto &entry : section.entries)
+			entry_width = std::max(entry_width, section.sample_width + LEGEND_SPACING + fm.horizontalAdvance(entry.label));
 
-	int max_label_w = 0;
-	for (auto &gd : m_group_data)
-		max_label_w = std::max(max_label_w, fm.horizontalAdvance(gd.label));
+	// The entries fill the columns from the top to the bottom.
+	auto arrange = [&](int columns) {
+		legend.columns = columns;
+		legend.column_width = entry_width;
+		int height = 2 * LEGEND_PADDING;
+		for (auto &section : sections)
+		{
+			section.rows = (int(section.entries.size()) + columns - 1) / columns;
+			height += section.rows * legend.line_height;
+		}
+		if (sections[0].rows > 0 && sections[1].rows > 0) height += legend.separator;
+		legend.size = QSize(2 * LEGEND_PADDING + columns * entry_width + (columns - 1) * LEGEND_COLUMN_GAP, height);
+	};
 
-	int legend_w = padding + swatch + spacing + max_label_w + padding;
-	int legend_h = padding + ngroups * line_h + padding;
-
-	const QPoint corner = legendCorner(left, top, pw, ph, legend_w, legend_h);
-	const int lx = corner.x(), ly = corner.y();
-
-	QColor bg = pal().background;
-	bg.setAlpha(210);
-	p.setPen(QPen(pal().grid, 1));
-	p.setBrush(bg);
-	p.drawRoundedRect(lx, ly, legend_w, legend_h, 3, 3);
-
-	for (int g = 0; g < ngroups; g++)
+	arrange(1);
+	if (!legend.outside)
 	{
-		QColor c = group_color(g);
-		int ey = ly + padding + g * line_h;
+		// Inside the frame, the legend must leave most of the room to the data.
+		const int caption = (m_mode == Mode::EffectsPlot && !m_eff_caption.isEmpty()) || (m_mode == Mode::GroupedScatter && m_paths && !m_path_caption.isEmpty()) ? 14 : 0;
+		const QSize size = legend.size;
+		if (size.width() + 16 <= pw && size.height() + 16 + caption <= ph
+		    && double(size.width()) * size.height() <= LEGEND_MAX_SHARE * pw * ph) return;
+		legend.outside = true;
+	}
 
-		p.setPen(Qt::NoPen);
-		p.setBrush(c);
-		p.drawEllipse(QPointF(lx + padding + swatch / 2.0, ey + line_h / 2.0),
-		              swatch / 2.0, swatch / 2.0);
+	// On the right of the frame: in as many columns as the height requires, then with a smaller text if they are too wide.
+	const int room_h = ph - (m_mode == Mode::Facet ? 4 : 0);
+	const int room_w = int(LEGEND_MAX_WIDTH * pw) - LEGEND_GAP;
+	constexpr double SCALES[] = { 1, 0.9, 0.8, 0.7, 0.6 };
+	for (double scale : SCALES)
+	{
+		legend.scale = scale;
+		for (int columns = 1; columns <= int(longest); columns++)
+		{
+			arrange(columns);
+			if (legend.width() > room_w) break;
+			if (legend.height() <= room_h) return;
+		}
+	}
 
-		p.setPen(pal().axis);
-		p.drawText(lx + padding + swatch + spacing,
-		           ey + (line_h + fm.ascent() - fm.descent()) / 2,
-		           m_group_data[g].label);
+	// There is no room for the whole names. They are shortened in the middle, since those of speakers often differ by their
+	// end only. If there is still no room, the text gets as small as it takes.
+	legend.shortened = true;
+	for (; ; legend.scale *= 0.9)
+	{
+		int columns = 1;
+		for (arrange(1); legend.height() > room_h && columns < int(longest); arrange(++columns)) { }
+		const int least = std::max(sections[0].sample_width, sections[1].entries.empty() ? 0 : sections[1].sample_width) + LEGEND_SPACING + 24;
+		const int width = (int(room_w / legend.scale) - 2 * LEGEND_PADDING - (columns - 1) * LEGEND_COLUMN_GAP) / columns;
+		if ((width < least || legend.height() > room_h) && legend.scale > 0.1) continue;
+		legend.column_width = std::clamp(width, 1, entry_width);
+		legend.size.setWidth(2 * LEGEND_PADDING + columns * legend.column_width + (columns - 1) * LEGEND_COLUMN_GAP);
+		return;
 	}
 }
 
-// Legend in two sections: the colours (m_color_labels), then the line types and markers (m_style_labels).
-void PlotWidget::renderStyledLegend(QPainter &p, int left, int top, int pw, int ph, bool markers)
+void PlotWidget::drawLegend(QPainter &p, int left, int top, int pw, int ph) const
 {
-	QFont font = plot_font(SMALL_SIZE);
-	p.setFont(font);
-	QFontMetrics fm(font);
+	const Legend &legend = m_legend;
+	if (m_facet_render_active || (legend.sections[0].entries.empty() && legend.sections[1].entries.empty())) return;
 
-	int swatch = 10;
-	int spacing = 4;
-	int line_h = std::max(fm.height(), swatch) + 2;
-	int padding = 6;
-
-	int ncolors = namedPaths() ? 0 : (int)m_color_labels.size();
-	int nstyles = (int)m_style_labels.size();
-
-	// Measure widths.
-	int max_color_w = 0;
-	for (int i = 0; i < ncolors; i++)
-		max_color_w = std::max(max_color_w, fm.horizontalAdvance(m_color_labels[i]));
-	int max_style_w = 0;
-	for (auto &lbl : m_style_labels)
-		max_style_w = std::max(max_style_w, fm.horizontalAdvance(lbl));
-
-	int line_sample_w = STYLE_SAMPLE_WIDTH;
-	int content_w = std::max(swatch + spacing + max_color_w,
-	                         line_sample_w + spacing + max_style_w);
-	int legend_w = padding + content_w + padding;
-
-	// Height: color entries + separator + style entries.
-	int sep_h = (ncolors > 0) ? 6 : 0;
-	int legend_h = padding + ncolors * line_h + sep_h + nstyles * line_h + padding;
-
-	const QPoint corner = legendCorner(left, top, pw, ph, legend_w, legend_h);
+	QPoint corner(left + pw + LEGEND_GAP, top);
+	if (m_mode == Mode::Facet) corner = QPoint(left + pw - legend.width(), top + 4);
+	else if (!legend.outside)
+	{
+		// At the top right inside the plot (or with points or paths, in the corner that hides the least), with a small inset
+		// so that it does not touch the frame, and under the caption if there is one.
+		const int caption = m_mode == Mode::EffectsPlot && !m_eff_caption.isEmpty() ? 14 : 0;
+		corner = legendCorner(left, top + caption, pw, ph - caption, legend.width(), legend.height());
+	}
+	const bool scaled = legend.scale != 1;
+	if (scaled)
+	{
+		p.save();
+		p.translate(corner);
+		p.scale(legend.scale, legend.scale);
+		corner = QPoint(0, 0);
+	}
 	const int lx = corner.x(), ly = corner.y();
 
-	QColor bg = pal().background;
-	bg.setAlpha(210);
-	p.setPen(QPen(pal().grid, 1));
-	p.setBrush(bg);
-	p.drawRoundedRect(lx, ly, legend_w, legend_h, 3, 3);
+	const QFont font = plot_font(legend.text_size);
+	p.setFont(font);
+	const QFontMetrics fm(font);
 
-	// Color entries.
-	for (int i = 0; i < ncolors; i++)
+	// Over the data, on a background that hides them in part.
+	if (legend.framed && (legend.outside || legend.opacity > 0))
 	{
-		QColor c = group_color(i);
-		int ey = ly + padding + i * line_h;
-
-		p.setPen(Qt::NoPen);
-		p.setBrush(c);
-		p.drawEllipse(QPointF(lx + padding + swatch / 2.0, ey + line_h / 2.0),
-		              swatch / 2.0, swatch / 2.0);
-
-		p.setPen(pal().axis);
-		p.drawText(lx + padding + swatch + spacing,
-		           ey + (line_h + fm.ascent() - fm.descent()) / 2,
-		           m_color_labels[i]);
+		QColor background = pal().background;
+		background.setAlpha(legend.opacity);
+		p.setPen(QPen(pal().grid, 1));
+		p.setBrush(legend.outside ? QBrush(Qt::NoBrush) : QBrush(background));
+		p.drawRoundedRect(QRect(corner, legend.size), 3, 3);
 	}
 
-	// Separator line.
-	int sep_y = ly + padding + ncolors * line_h + sep_h / 2;
-	p.setPen(QPen(pal().grid, 1));
-	if (sep_h > 0) p.drawLine(lx + padding, sep_y, lx + legend_w - padding, sep_y);
-
-	// Style entries (line-style sample + marker + label).
-	for (int i = 0; i < nstyles; i++)
+	int y = ly + LEGEND_PADDING;
+	for (auto &section : legend.sections)
 	{
-		int ey = ly + padding + ncolors * line_h + sep_h + i * line_h;
-		int cy = ey + line_h / 2;
-
-		drawStyleSample(p, lx + padding, cy, line_sample_w, i, markers);
-
-		// Label
-		p.setPen(pal().axis);
-		p.drawText(lx + padding + line_sample_w + spacing,
-		           ey + (line_h + fm.ascent() - fm.descent()) / 2,
-		           m_style_labels[i]);
+		if (section.entries.empty()) continue;
+		if (&section == &legend.sections[1] && legend.sections[0].rows > 0)
+		{
+			p.setPen(QPen(pal().grid, 1));
+			p.drawLine(lx + LEGEND_PADDING, y + legend.separator / 2, lx + legend.size.width() - LEGEND_PADDING, y + legend.separator / 2);
+			y += legend.separator;
+		}
+		for (int i = 0; i < int(section.entries.size()); i++)
+		{
+			auto &entry = section.entries[size_t(i)];
+			const int ex = lx + LEGEND_PADDING + (i / section.rows) * (legend.column_width + LEGEND_COLUMN_GAP);
+			const int ey = y + (i % section.rows) * legend.line_height;
+			entry.sample(p, ex, ey, legend.line_height);
+			p.setPen(pal().axis);
+			p.drawText(ex + section.sample_width + LEGEND_SPACING, ey + (legend.line_height + fm.ascent() - fm.descent()) / 2,
+			           legend.shortened ? fm.elidedText(entry.label, Qt::ElideMiddle, legend.column_width - section.sample_width - LEGEND_SPACING)
+			                            : entry.label);
+		}
+		y += section.rows * legend.line_height;
 	}
+	if (scaled) p.restore();
+	p.setFont(plot_font(TEXT_SIZE));
 }
 
 
@@ -3722,38 +3926,7 @@ void PlotWidget::renderBoxPlot(QPainter &p, int left, int top, int pw, int ph)
 	if (m_x_tick_labels) draw_category_labels(p, fm, cluster_order, [&](int c) { return left + cluster_width * (c + 0.5); }, cluster_width,
 	                     bottom + 4 + fm.ascent() + 2, left - m_category_label_margin, left + pw + m_category_label_margin);
 
-	// Legend for the secondary grouping (when active).
-	if (has_secondary && !m_facet_render_active)
-	{
-		int swatch = 10;
-		int spacing = 4;
-		int line_h = std::max(fm.height(), swatch) + 2;
-		int padding = 6;
-		int nlevels = (int)m_box_secondary_labels.size();
-
-		int max_lbl = 0;
-		for (auto &lbl : m_box_secondary_labels)
-			max_lbl = std::max(max_lbl, fm.horizontalAdvance(lbl));
-
-		int legend_w = padding + swatch + spacing + max_lbl + padding;
-		int legend_h = padding + nlevels * line_h + padding;
-		int lx = left + pw - legend_w - 8;
-		int ly = top + 8;
-		(void)legend_h;
-
-		for (int i = 0; i < nlevels; i++)
-		{
-			QColor c0 = group_color(i);
-			int ey = ly + padding + i * line_h;
-			p.setPen(Qt::NoPen);
-			p.setBrush(c0);
-			p.drawRect(QRectF(lx + padding, ey + (line_h - swatch) / 2.0, swatch, swatch));
-			p.setPen(pal().axis);
-			p.drawText(lx + padding + swatch + spacing,
-			           ey + (line_h + fm.ascent() - fm.descent()) / 2,
-			           m_box_secondary_labels[i]);
-		}
-	}
+	drawLegend(p, left, top, pw, ph);
 }
 
 
@@ -3933,39 +4106,7 @@ void PlotWidget::renderHistogram(QPainter &p, int left, int top, int pw, int ph)
 	drawReferences(p, &dataToX, &dataToY, left, top, pw, ph);
 	unclip(p);
 
-	// Legend for the grouped overlay.
-	if (grouped && !m_facet_render_active)
-	{
-		int swatch = 10;
-		int spacing = 4;
-		int line_h = std::max(fm.height(), swatch) + 2;
-		int padding = 6;
-		int nlevels = ng;
-
-		int max_lbl = 0;
-		for (auto &lbl : m_hist_group_labels)
-			max_lbl = std::max(max_lbl, fm.horizontalAdvance(lbl));
-
-		int legend_w = padding + swatch + spacing + max_lbl + padding;
-		int legend_h = padding + nlevels * line_h + padding;
-		int lx = left + pw - legend_w - 8;
-		int ly = top + 8;
-		(void)legend_h;
-
-		for (int i = 0; i < nlevels; i++)
-		{
-			QColor c0 = group_color(i);
-			QColor fill = c0; fill.setAlpha(100);
-			int ey = ly + padding + i * line_h;
-			p.setPen(QPen(c0, 1));
-			p.setBrush(fill);
-			p.drawRect(QRectF(lx + padding, ey + (line_h - swatch) / 2.0, swatch, swatch));
-			p.setPen(pal().axis);
-			p.drawText(lx + padding + swatch + spacing,
-			           ey + (line_h + fm.ascent() - fm.descent()) / 2,
-			           m_hist_group_labels[i]);
-		}
-	}
+	drawLegend(p, left, top, pw, ph);
 }
 
 
@@ -4205,23 +4346,6 @@ void PlotWidget::renderBarChart(QPainter &p, int left, int top, int pw, int ph)
 	bool grouped = !m_bar_group_labels.empty();
 	int ng = grouped ? (int)m_bar_group_labels.size() : 1;
 
-	// The legend of the groups goes to the right of the plot, outside it, so that it never hides a bar (stacked
-	// bars reach the top of the plot). In a faceted grid, the grid draws one legend for all the panels.
-	QFont legend_font = plot_font(TEXT_SIZE);
-	QFontMetrics lfm(legend_font);
-	const int swatch = 10, spacing = 4, padding = 6;
-	const int line_h = std::max(lfm.height(), swatch) + 2;
-	bool outer_legend = grouped && !m_facet_render_active;
-	int legend_w = 0;
-	if (outer_legend)
-	{
-		int max_lbl = 0;
-		for (auto &lbl : m_bar_group_labels)
-			max_lbl = std::max(max_lbl, lfm.horizontalAdvance(lbl));
-		legend_w = padding + swatch + spacing + max_lbl + padding;
-		pw = std::max(40, pw - legend_w - 10);
-	}
-
 	// The bars as values[g][c]: given (setBarValueData), or the counts.
 	std::vector<std::vector<double>> values(size_t(ng), std::vector<double>(size_t(nbars), std::nan("")));
 	if (!m_bar_values.empty())
@@ -4426,31 +4550,7 @@ void PlotWidget::renderBarChart(QPainter &p, int left, int top, int pw, int ph)
 	if (m_x_tick_labels) draw_category_labels(p, fm, m_bar_labels, [&](int i) { return left + bar_area * (i + 0.5); }, bar_area,
 	                     bottom + 4 + fm.ascent() + 2, left - m_category_label_margin, left + pw + m_category_label_margin);
 
-	// Legend for the grouped layout, to the right of the plot.
-	if (outer_legend)
-	{
-		p.setFont(legend_font);
-		int legend_h = padding + ng * line_h + padding;
-		int lx = left + pw + 10;
-		int ly = top;
-		p.setPen(QPen(pal().grid, 1));
-		p.setBrush(Qt::NoBrush);
-		p.drawRoundedRect(QRectF(lx, ly, legend_w, legend_h), 3, 3);
-
-		for (int i = 0; i < ng; i++)
-		{
-			auto [fill, border] = bar_colors(i);
-			int ey = ly + padding + i * line_h;
-			p.setPen(QPen(border, 1));
-			p.setBrush(fill);
-			p.drawRect(QRectF(lx + padding, ey + (line_h - swatch) / 2.0, swatch, swatch));
-			p.setPen(pal().axis);
-			p.drawText(lx + padding + swatch + spacing,
-			           ey + (line_h + lfm.ascent() - lfm.descent()) / 2,
-			           m_bar_group_labels[i]);
-		}
-		p.setFont(font);
-	}
+	drawLegend(p, left, top, pw, ph);
 }
 
 
@@ -4753,83 +4853,7 @@ void PlotWidget::renderLinePlot(QPainter &p, int left, int top, int pw, int ph)
 	drawReferences(p, &dataToX, &dataToY, left, top, pw, ph);
 	unclip(p);
 
-	// ── Legend ──────────────────────────────────────────────────────
-	// When backgrounds exist, the legend collapses to two entries: the
-	// observed-curve highlights (named individually) and a single "y_rep"
-	// row representing the entire replicate overlay.
-	bool show_legend_bg = !bg_idx.empty();
-	// Highlight curves with an empty name stay out of the legend; their
-	// colour index is kept so that the legend matches the drawing.
-	int named_hl = 0;
-	for (int c : hl_idx)
-		if (!m_line_curves[(size_t)c].name.isEmpty()) named_hl++;
-	int legend_entries = named_hl + (show_legend_bg ? 1 : 0);
-
-	if (legend_entries >= 2)
-	{
-		font.setPixelSize(SMALL_SIZE);
-		p.setFont(font);
-		QFontMetrics lfm(font);
-
-		int line_w = 18;
-		int spacing = 4;
-		int padding = 6;
-		int line_h = std::max(lfm.height(), 4) + 2;
-
-		int max_label_w = 0;
-		for (int c : hl_idx)
-			max_label_w = std::max(max_label_w,
-			                       lfm.horizontalAdvance(m_line_curves[(size_t)c].name));
-		const QString rep_label = QStringLiteral("y_rep");
-		if (show_legend_bg)
-			max_label_w = std::max(max_label_w, lfm.horizontalAdvance(rep_label));
-
-		int legend_w = padding + line_w + spacing + max_label_w + padding;
-		int legend_h = padding + legend_entries * line_h + padding;
-
-		int lx = left + pw - legend_w - 8;
-		int ly = top + 8;
-
-		QColor bg = pal().background;
-		bg.setAlpha(210);
-		p.setPen(QPen(pal().grid, 1));
-		p.setBrush(bg);
-		p.drawRoundedRect(lx, ly, legend_w, legend_h, 3, 3);
-
-		int row = 0;
-		for (size_t hi = 0; hi < hl_idx.size(); hi++)
-		{
-			auto &curve = m_line_curves[(size_t)hl_idx[hi]];
-			if (curve.name.isEmpty()) continue;
-			QColor color = curve.color.isValid() ? fixed_color(curve.color)
-			             : bg_idx.empty()
-			             ? group_color((int) hi)
-			             : pal().emphasis;
-			int ey = ly + padding + row * line_h;
-			int cy = ey + line_h / 2;
-
-			p.setPen(QPen(color, curve.dashed ? 1.2 : 2.0, curve.dashed ? Qt::DashLine : Qt::SolidLine));
-			p.drawLine(lx + padding, cy, lx + padding + line_w, cy);
-			p.setPen(pal().axis);
-			p.drawText(lx + padding + line_w + spacing,
-			           ey + (line_h + lfm.ascent() - lfm.descent()) / 2,
-			           m_line_curves[(size_t)hl_idx[hi]].name);
-			row++;
-		}
-		if (show_legend_bg)
-		{
-			QColor bg_color = pal().groups[0];
-			bg_color.setAlpha(120);
-			int ey = ly + padding + row * line_h;
-			int cy = ey + line_h / 2;
-			p.setPen(QPen(bg_color, 2.0));
-			p.drawLine(lx + padding, cy, lx + padding + line_w, cy);
-			p.setPen(pal().axis);
-			p.drawText(lx + padding + line_w + spacing,
-			           ey + (line_h + lfm.ascent() - lfm.descent()) / 2,
-			           rep_label);
-		}
-	}
+	drawLegend(p, left, top, pw, ph);
 }
 
 
@@ -4983,62 +5007,7 @@ void PlotWidget::renderPpcDiscrete(QPainter &p, int left, int top, int pw, int p
 	drawReferences(p, &dataToX, &dataToY, left, top, pw, ph);
 	unclip(p);
 
-	// ── Legend (top-right) ──────────────────────────────────────────
-	{
-		font.setPixelSize(SMALL_SIZE);
-		p.setFont(font);
-		QFontMetrics lfm(font);
-
-		const QString obs_label = QStringLiteral("y (observed)");
-		const QString rep_label = QStringLiteral("y_rep (5\u201395%)");
-
-		int line_w = 18;
-		int spacing = 4;
-		int padding = 6;
-		int line_h = std::max(lfm.height(), 4) + 2;
-		int max_label_w = std::max(lfm.horizontalAdvance(obs_label),
-		                            lfm.horizontalAdvance(rep_label));
-		int legend_w = padding + line_w + spacing + max_label_w + padding;
-		int legend_h = padding + 2 * line_h + padding;
-
-		int lx = left + pw - legend_w - 8;
-		int ly = top + 8;
-
-		QColor bg = pal().background;
-		bg.setAlpha(210);
-		p.setPen(QPen(pal().grid, 1));
-		p.setBrush(bg);
-		p.drawRoundedRect(lx, ly, legend_w, legend_h, 3, 3);
-
-		// Bar swatch row
-		int ey = ly + padding;
-		QRectF swatch(lx + padding, ey + line_h / 2 - 4, line_w, 8);
-		p.setPen(QPen(pal().bar_border, 1));
-		p.setBrush(pal().bar_fill);
-		p.drawRect(swatch);
-		p.setPen(pal().axis);
-		p.drawText(lx + padding + line_w + spacing,
-		           ey + (line_h + lfm.ascent() - lfm.descent()) / 2,
-		           obs_label);
-
-		// Interval row (I-bar + marker)
-		ey += line_h;
-		int cy = ey + line_h / 2;
-		p.setPen(QPen(exp_color, 1.5));
-		int x0 = lx + padding;
-		int x1 = lx + padding + line_w;
-		int xm = (x0 + x1) / 2;
-		p.drawLine(QPointF(xm, cy - 5), QPointF(xm, cy + 5));
-		p.drawLine(QPointF(xm - 3, cy - 5), QPointF(xm + 3, cy - 5));
-		p.drawLine(QPointF(xm - 3, cy + 5), QPointF(xm + 3, cy + 5));
-		p.setPen(QPen(exp_color, 1.0));
-		p.setBrush(exp_marker);
-		p.drawEllipse(QPointF(xm, cy), 3.0, 3.0);
-		p.setPen(pal().axis);
-		p.drawText(lx + padding + line_w + spacing,
-		           ey + (line_h + lfm.ascent() - lfm.descent()) / 2,
-		           rep_label);
-	}
+	drawLegend(p, left, top, pw, ph);
 }
 
 
@@ -5121,12 +5090,6 @@ void PlotWidget::renderEffectsPlot(QPainter &p, int left, int top, int pw, int p
 
 	const bool categorical = !m_eff_level_labels.empty();
 	const int  ncurves = (int) m_eff_curves.size();
-
-	// Only show a legend when at least one curve carries a label. Single
-	// curves with empty labels (the original Phase 2 behaviour) get no
-	// legend.
-	bool any_label = false;
-	for (auto &c : m_eff_curves) if (!c.label.isEmpty()) { any_label = true; break; }
 
 	int bottom = top + ph;
 	int right  = left + pw;
@@ -5613,76 +5576,7 @@ void PlotWidget::renderEffectsPlot(QPainter &p, int left, int top, int pw, int p
 	drawReferences(p, categorical ? nullptr : &dataToX, &dataToY, left, top, pw, ph);
 	unclip(p);
 
-	// ── Legend ──────────────────────────────────────────────────────
-	// Suppressed when too many curves to display readably (set by
-	// setEffectsPlotData based on curve count). Color-cycling still
-	// distinguishes the lines.
-	const int legend_top = m_eff_caption.isEmpty() ? top : top + 14;
-	if (any_label && m_eff_show_legend && !m_eff_style_labels.empty())
-	{
-		// Two sections, as in grouped scatter plots. Pushed down by the caption,
-		// if any, so that the two do not collide.
-		std::swap(m_color_labels, m_eff_color_labels);
-		std::swap(m_style_labels, m_eff_style_labels);
-		renderStyledLegend(p, left, legend_top, pw, bottom - legend_top, /*markers=*/categorical || any_points);
-		std::swap(m_style_labels, m_eff_style_labels);
-		std::swap(m_color_labels, m_eff_color_labels);
-		p.setFont(font);
-	}
-	else if (any_label && m_eff_show_legend)
-	{
-		QFont lfont = plot_font(SMALL_SIZE);
-		p.setFont(lfont);
-		QFontMetrics lfm(lfont);
-
-		int swatch = 14;
-		int spacing = 4;
-		int line_h = std::max(lfm.height(), swatch) + 2;
-		int padding = 6;
-
-		// One entry for each group, which may have several curves (several measurements in the same panel).
-		std::vector<int> entries;
-		for (int c = 0; c < ncurves; c++)
-			if (std::none_of(entries.begin(), entries.end(), [&](int e) { return m_eff_curves[size_t(e)].label == m_eff_curves[size_t(c)].label; }))
-				entries.push_back(c);
-
-		int max_w = 0;
-		for (auto &c : m_eff_curves)
-			max_w = std::max(max_w, lfm.horizontalAdvance(c.label));
-
-		int legend_w = padding + swatch + spacing + max_w + padding;
-		int legend_h = padding + int(entries.size()) * line_h + padding;
-
-		// At the top right inside the plot area (or with points, in the corner that hides the least), with a small inset so
-		// that it does not touch the frame, and under the caption if there is one.
-		const QPoint corner = legendCorner(left, legend_top, pw, bottom - legend_top, legend_w, legend_h);
-		const int lx = corner.x(), ly = corner.y();
-
-		QColor bg = pal().background;
-		bg.setAlpha(220);
-		p.setPen(QPen(pal().grid, 1));
-		p.setBrush(bg);
-		p.drawRoundedRect(lx, ly, legend_w, legend_h, 3, 3);
-
-		for (int i = 0; i < int(entries.size()); i++)
-		{
-			const int c = entries[size_t(i)];
-			QColor color = curve_color(c);
-			int ey = ly + padding + i * line_h;
-			// Short coloured line as the swatch (matches "line + ribbon"
-			// rendering for numeric, "connected markers" for categorical).
-			int sx = lx + padding;
-			int sy = ey + line_h / 2;
-			p.setPen(QPen(color, 2.0));
-			p.drawLine(QPointF(sx, sy), QPointF(sx + swatch, sy));
-
-			p.setPen(pal().axis);
-			p.drawText(sx + swatch + spacing,
-			           ey + (line_h + lfm.ascent() - lfm.descent()) / 2,
-			           m_eff_curves[(size_t) c].label);
-		}
-		p.setFont(font);
-	}
+	drawLegend(p, left, top, pw, ph);
 }
 
 
@@ -5751,27 +5645,10 @@ void PlotWidget::renderFacetGrid(QPainter &p, int left, int top, int pw, int ph)
 	p.setFont(font);
 	QFontMetrics fm(font);
 
-	// Compute the legend strip width upfront so the panel grid can be shrunk
-	// to make room — otherwise the legend overlaps the rightmost panels.
-	// The legend is right-anchored in its own column with a small gap.
-	const auto *legend_label_list = facetLegendLabels();
-	bool has_legend = legend_label_list && !legend_label_list->empty();
-	int LEGEND_STRIP_W = 0;
-	int legend_swatch = 10;
-	int legend_spacing = 4;
-	int legend_padding = 6;
-	int legend_outer_margin = 8;  // gap between panels and legend strip
-	if (has_legend) {
-		int max_lbl = 0;
-		for (auto &lbl : *legend_label_list)
-			max_lbl = std::max(max_lbl, fm.horizontalAdvance(lbl));
-		int content_w = legend_swatch + legend_spacing + max_lbl;
-		// The levels of Style, in a second section under the groups.
-		if (m_facet_inner_mode == FacetInnerMode::GroupedScatter || m_facet_inner_mode == FacetInnerMode::EffectsPlot)
-			for (auto &lbl : m_facet_style_labels)
-				content_w = std::max(content_w, STYLE_SAMPLE_WIDTH + legend_spacing + fm.horizontalAdvance(lbl));
-		LEGEND_STRIP_W = legend_outer_margin + legend_padding + content_w + legend_padding;
-	}
+	// The legend has a strip on the right of the panels.
+	m_legend = legend();
+	arrangeLegend(m_legend, pw, ph);
+	const int legend_strip = m_legend.outside ? m_legend.width() + 8 : 0;
 	const int row_label_w = (table && !m_facet_row_labels.empty()) ? FACET_HEADER_HEIGHT : 0;   // on the right of the panels
 
 	// Outer title.
@@ -5785,7 +5662,7 @@ void PlotWidget::renderFacetGrid(QPainter &p, int left, int top, int pw, int ph)
 		const int x_min = left - MARGIN_LEFT + 4 + letterWidth(), x_max = left + pw + m_color_bar_space + MARGIN_RIGHT - 4;
 		const QString title = tfm.elidedText(m_title, Qt::ElideRight, x_max - x_min);
 		const int tw = tfm.horizontalAdvance(title);
-		const int x = left + (pw - LEGEND_STRIP_W - tw) / 2;
+		const int x = left + (pw - legend_strip - tw) / 2;
 		p.drawText(std::max(x_min, std::min(x, x_max - tw)), top - 4, title);
 		p.setFont(font);
 	}
@@ -5795,7 +5672,7 @@ void PlotWidget::renderFacetGrid(QPainter &p, int left, int top, int pw, int ph)
 	if (!m_x_label.isEmpty())
 	{
 		int tw = fm.horizontalAdvance(m_x_label);
-		int label_box_w = pw - LEGEND_STRIP_W;
+		int label_box_w = pw - legend_strip;
 		p.drawText(left + (label_box_w - tw) / 2, top + ph + MARGIN_BOTTOM - 4, m_x_label);
 	}
 	if (!m_y_label.isEmpty())
@@ -5869,7 +5746,7 @@ void PlotWidget::renderFacetGrid(QPainter &p, int left, int top, int pw, int ph)
 		lead = std::max(0, y_w + 14 + fm.descent() + 2 - MARGIN_LEFT);
 	}
 	m_category_label_margin = col_gap / 2.0 - 2;
-	const double panel_w = std::max(10.0, double(pw - LEGEND_STRIP_W - row_label_w - lead - (ncols - 1) * col_gap) / ncols);
+	const double panel_w = std::max(10.0, double(pw - legend_strip - row_label_w - lead - (ncols - 1) * col_gap) / ncols);
 	const double panel_h = std::max(10.0, double(ph - first_header - (nrows - 1) * (other_header + tick_h)) / nrows);
 	auto panel_top = [&](int row) {
 		return top + first_header + (int) std::round(row * (panel_h + other_header + tick_h));
@@ -5893,7 +5770,7 @@ void PlotWidget::renderFacetGrid(QPainter &p, int left, int top, int pw, int ph)
 		{
 			const QString text = bfm.elidedText(m_facet_row_labels[size_t(row)], Qt::ElideRight, int(panel_h));
 			p.save();
-			p.translate(left + pw - LEGEND_STRIP_W - row_label_w + 6, panel_top(row) + panel_h / 2);
+			p.translate(left + pw - legend_strip - row_label_w + 6, panel_top(row) + panel_h / 2);
 			p.rotate(90);
 			p.drawText(-bfm.horizontalAdvance(text) / 2, 0, text);
 			p.restore();
@@ -5905,7 +5782,6 @@ void PlotWidget::renderFacetGrid(QPainter &p, int left, int top, int pw, int ph)
 	}
 
 	m_facet_render_active = true;
-	bool has_points = false;   // effects plot: whether its styles are also those of points
 
 	// Inner-pass: for each cell, move data into the matching member fields,
 	// call the right inner renderer, then move it back. std::swap is move-
@@ -6046,7 +5922,6 @@ void PlotWidget::renderFacetGrid(QPainter &p, int left, int top, int pw, int ph)
 		}
 		case FacetInnerMode::EffectsPlot:
 		{
-			for (auto &curve : cell.eff_curves) has_points = has_points || !curve.points.x.empty();
 			// EffectsPlot uses categorical focal positions (one per X
 			// level) shared across panels via m_facet_eff_level_labels,
 			// so cells align column-by-column. Curve labels (per-Group
@@ -6086,84 +5961,7 @@ void PlotWidget::renderFacetGrid(QPainter &p, int left, int top, int pw, int ph)
 	m_reverse_x = saved_reverse_x;
 	m_reverse_y = saved_reverse_y;
 
-	// Grid-level legend (drawn once after all panels). Picks the legend
-	// labels matching the inner mode; pure single-series modes have no
-	// legend. The levels of Style, if any, follow the groups under a line.
-	auto draw_legend = [&](const std::vector<QString> &labels, bool filled_rect,
-	                       const std::vector<QString> &styles = {}) {
-		if (labels.empty()) return;
-		int swatch = legend_swatch;
-		int spacing = legend_spacing;
-		int line_h = std::max(fm.height(), swatch) + 4;
-		int padding = legend_padding;
-		int nlevels = (int)labels.size();
-
-		// Anchor the legend in the reserved right strip. Top edge aligns
-		// with the panels; vertically centered would also work but
-		// top-aligned matches ggplot's default and stays predictable when
-		// there are many levels.
-		int lx = left + pw - LEGEND_STRIP_W + legend_outer_margin;
-		int ly = top + 4;
-
-		for (int i = 0; i < nlevels; i++)
-		{
-			QColor c0 = group_color(i);
-			int ey = ly + padding + i * line_h;
-			if (filled_rect) {
-				QColor fill = c0; fill.setAlpha(110);
-				p.setPen(QPen(c0, 1));
-				p.setBrush(fill);
-			} else {
-				p.setPen(Qt::NoPen);
-				p.setBrush(c0);
-			}
-			p.drawRect(QRectF(lx + padding, ey + (line_h - swatch) / 2.0, swatch, swatch));
-			p.setPen(pal().axis);
-			p.drawText(lx + padding + swatch + spacing,
-			           ey + (line_h + fm.ascent() - fm.descent()) / 2,
-			           labels[i]);
-		}
-
-		if (styles.empty()) return;
-		const int sep_h = 8;
-		int sy = ly + padding + nlevels * line_h;
-		p.setPen(QPen(pal().grid, 1));
-		p.drawLine(lx + padding, sy + sep_h / 2, left + pw - padding, sy + sep_h / 2);
-		for (int i = 0; i < (int)styles.size(); i++)
-		{
-			int ey = sy + sep_h + i * line_h;
-			drawStyleSample(p, lx + padding, ey + line_h / 2, STYLE_SAMPLE_WIDTH, i,
-			                m_facet_inner_mode == FacetInnerMode::GroupedScatter ? !m_paths
-			                : m_facet_inner_mode != FacetInnerMode::EffectsPlot || !m_facet_eff_level_labels.empty() || has_points);
-			p.setPen(pal().axis);
-			p.drawText(lx + padding + STYLE_SAMPLE_WIDTH + spacing,
-			           ey + (line_h + fm.ascent() - fm.descent()) / 2,
-			           styles[i]);
-		}
-	};
-
-	switch (m_facet_inner_mode)
-	{
-	case FacetInnerMode::Histogram:
-		draw_legend(m_facet_hist_group_labels, true);
-		break;
-	case FacetInnerMode::BoxPlot:
-		draw_legend(m_facet_box_secondary_labels, false);
-		break;
-	case FacetInnerMode::BarChart:
-		draw_legend(m_facet_bar_group_labels, false);
-		break;
-	case FacetInnerMode::GroupedScatter:
-		draw_legend(m_facet_color_labels, false, m_facet_style_labels);
-		break;
-	case FacetInnerMode::EffectsPlot:
-		draw_legend(m_facet_eff_curve_labels, false, m_facet_style_labels);
-		break;
-	case FacetInnerMode::Scatter:
-	case FacetInnerMode::Ridges:
-	case FacetInnerMode::Heatmap:
-		break;  // no groups: at most a color bar (see renderPlot)
-	}
+	drawLegend(p, left, top, pw, ph);
 }
 
 
@@ -6395,7 +6193,7 @@ void PlotWidget::renderTitle(QPainter &p, int left, int pw, int top)
 	if (m_facet_render_active) title = tfm.elidedText(title, Qt::ElideRight, pw);
 	// Centred over the frame, but always within the plot, as the title of a faceted plot.
 	const int x_min = m_facet_render_active ? left : left - MARGIN_LEFT + 4 + letterWidth();
-	const int x_max = m_facet_render_active ? left + pw : left + pw + m_color_bar_space + MARGIN_RIGHT - 4;
+	const int x_max = m_facet_render_active ? left + pw : left + pw + m_legend_space + m_color_bar_space + MARGIN_RIGHT - 4;
 	title = tfm.elidedText(title, Qt::ElideRight, x_max - x_min);
 	int tw = tfm.horizontalAdvance(title);
 	p.drawText(std::max(x_min, std::min(left + (pw - tw) / 2, x_max - tw)), top - 4, title);

@@ -29,6 +29,10 @@ programs from which it only adapts some routines or reimplements a method, such 
      - John MacFarlane, GitHub and contributors
      - BSD-2-Clause
      - `github.com/github/cmark-gfm <https://github.com/github/cmark-gfm>`_
+   * - ColorBrewer (the *Deep* and *Soft* palettes; see :ref:`Plots <adapted-plots>`)
+     - Cynthia Brewer, Mark Harrower and The Pennsylvania State University
+     - Apache-2.0
+     - `colorbrewer2.org <https://colorbrewer2.org>`_
    * - CppAD
      - Brad Bell and contributors
      - EPL-2.0 / GPL-2+
@@ -188,6 +192,14 @@ Other programs
 
 We are grateful to the authors of the programs whose code or methods were adapted in Phonometrica, and of those that served as
 references for its results. They are listed in :ref:`Adapted code <adapted-code>`.
+
+The plots owe much to `ggplot2 <https://ggplot2.tidyverse.org>`_ (Wickham 2016), by Hadley Wickham, Winston Chang, Lionel Henry, Thomas
+Lin Pedersen, Kohske Takahashi, Claus Wilke, Kara Woo, Hiroaki Yutani, Dewey Dunnington and Teun van den Brand. Its features served as a
+reference in the choice of those of Phonometrica, and several of its conventions were adopted (see :ref:`Plots <adapted-plots>`).
+
+- Wickham, H. (2016). *ggplot2: Elegant Graphics for Data Analysis* (2nd ed.). New York: Springer.
+
+This product includes color specifications and designs developed by Cynthia Brewer (https://colorbrewer.org/).
 
 Corpora
 -------

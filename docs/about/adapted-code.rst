@@ -155,6 +155,44 @@ The Poisson sampler of the scaled residuals (the PTRS algorithm of Hörmann 1993
 samplers are adapted from ``random_poisson_ptrs`` and ``random_loggam`` in **NumPy** (3-Clause BSD License). Its notices are in
 ``phon/analysis/BSD-NumPy.txt`` and in :doc:`notices`.
 
+.. _adapted-plots:
+
+Plots
+-----
+
+The plots are drawn by Phonometrica's own code. Several of their conventions follow **ggplot2** (Wickham 2016), but no code of ggplot2 is
+used:
+
+- the regression line of a group covers the range of its own data;
+- violins have the same maximum width (``scale = "width"`` in ggplot2);
+- the panels of a variable are arranged in a grid that is as square as possible, and with panels for two variables, free axes are shared
+  by the panels of a row or of a column;
+- the legend of a plot with several panels is on their right.
+
+Ridgelines are inspired by those of **ggridges**, by Claus O. Wilke; no code of ggridges is used either.
+
+The LOESS curve reimplements local regression (Cleveland & Devlin 1988) with the definitions of R's ``loess()``, against which it is
+validated. The density contours reimplement the product of normal kernels of Venables & Ripley (2002), with the bandwidths and the values of
+``kde2d()`` and ``bandwidth.nrd()`` in **MASS**. The smooth curves through predictions use the monotone interpolation of Fritsch & Carlson
+(1980).
+
+The colors have the following origins:
+
+- the *Deep* and *Soft* palettes are Dark2 and Set2 of **ColorBrewer**, by Cynthia Brewer, Mark Harrower and The Pennsylvania State
+  University (Apache License 2.0); its notice is in :doc:`notices`;
+- the *Default* palette is the Category10 scheme of `D3 <https://d3js.org>`_ (Mike Bostock; ISC License), with lighter colors in the dark
+  theme;
+- the *Color-blind safe* palette is that of Okabe & Ito (2008);
+- the continuous scale approximates viridis, by Stéfan van der Walt and Nathaniel Smith, which was designed for matplotlib and
+  released into the public domain (CC0).
+
+- Cleveland, W.S. & Devlin, S.J. (1988). Locally weighted regression: an approach to regression analysis by local fitting. *Journal of the
+  American Statistical Association*, 83(403), 596–610.
+- Fritsch, F.N. & Carlson, R.E. (1980). Monotone piecewise cubic interpolation. *SIAM Journal on Numerical Analysis*, 17(2), 238–246.
+- Okabe, M. & Ito, K. (2008). *Color Universal Design: How to make figures and presentations that are friendly to colorblind people*.
+  https://jfly.uni-koeln.de/color/
+- Wickham, H. (2016). *ggplot2: Elegant Graphics for Data Analysis* (2nd ed.). New York: Springer.
+
 .. _reference-programs:
 
 Reference programs
@@ -187,6 +225,15 @@ values), uses some of their documented default values or conventions, or compare
      - GPL-2 / GPL-3
      - Method and conventions reimplemented (estimated marginal means, contrasts; Searle, Speed & Milliken 1980; Lenth
        2016); validated against
+   * - `ggplot2 <https://CRAN.R-project.org/package=ggplot2>`_ 4.0.2
+     - Hadley Wickham, Winston Chang, Lionel Henry, Thomas Lin Pedersen, Kohske Takahashi, Claus Wilke, Kara Woo, Hiroaki
+       Yutani, Dewey Dunnington and Teun van den Brand
+     - MIT
+     - Reference for the features of the plots; conventions (see :ref:`Plots <adapted-plots>`)
+   * - `ggridges <https://CRAN.R-project.org/package=ggridges>`_ 0.5.7
+     - Claus O. Wilke
+     - GPL-2
+     - Reference for the ridgelines
    * - `glmmTMB <https://CRAN.R-project.org/package=glmmTMB>`_ 1.1.13
      - Mollie Brooks, Ben Bolker, Kasper Kristensen, Martin Maechler, Arni Magnusson, Hans Skaug, Anders Nielsen,
        Casper Berg and Koen van Bentham
@@ -210,7 +257,8 @@ values), uses some of their documented default values or conventions, or compare
    * - `MASS <https://CRAN.R-project.org/package=MASS>`_ 7.3-65
      - Brian Ripley and Bill Venables
      - GPL-2 / GPL-3
-     - Validated against (negative binomial regression)
+     - Validated against (negative binomial regression); definitions reimplemented (density in two dimensions, Venables & Ripley 2002);
+       validated against
    * - `Stan Reference Manual <https://mc-stan.org/docs/reference-manual/>`_
      - Stan Development Team
      - CC BY (manual)

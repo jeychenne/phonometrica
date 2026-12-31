@@ -38,6 +38,11 @@ License: Unicode-3.0
  Repository (CLDR), as included in ICU. The full text of the license is in
  packaging/licenses/Unicode-3.0.txt.
 
+Files: phon/gui/theme/plot_palette.cpp
+Copyright: 2026 Julien Eychenne
+           2002 Cynthia Brewer, Mark Harrower, and The Pennsylvania State University (Deep and Soft palettes)
+License: GPL-3+ and Apache-2.0
+
 Files: phon/third_party/espeak-ng/*
 Copyright: 1995-2014 Jonathan Duddington, 2015-2024 Reece H. Dunn and the espeak-ng contributors
 License: GPL-3+
@@ -73,6 +78,9 @@ License: GPL-3+
  (at your option) any later version.
  .
  On Debian systems, the full text is at /usr/share/common-licenses/GPL-3.
+
+License: Apache-2.0
+ On Debian systems, see /usr/share/common-licenses/Apache-2.0.
 
 License: MPL-2.0
  On Debian systems, see /usr/share/common-licenses/MPL-2.0.
