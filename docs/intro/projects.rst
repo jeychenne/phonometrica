@@ -50,7 +50,7 @@ file**, or select the annotation and click **Bind...** in the **File** tab of th
 Properties and descriptions
 ---------------------------
 
-A **property** consists of a category and a value, such as *Speaker* = *s01*, *Sex* = *female* or *Age* = *25*. The value can be a text, a
+A **property** consists of a category and a value, such as *Speaker* = *s01*, *Gender* = *female* or *Age* = *25*. The value can be a text, a
 number or a Boolean (*true* or *false*). A category always has the same type: if *Age* is a number, its value cannot be *unknown*.
 
 Properties serve two purposes. First, they determine the files in which a :ref:`query <queries>` is run, for example only the
@@ -85,7 +85,7 @@ The first row contains the names of the categories, and the first column the nam
 
    * - File
      - Speaker
-     - Sex
+     - Gender
      - Age
    * - s01.TextGrid
      - s01
@@ -104,7 +104,7 @@ In a CSV file, the first two lines of this table are:
 
 .. code:: text
 
-   File;Speaker;Sex;Age
+   File;Speaker;Gender;Age
    s01.TextGrid;s01;female;25
 
 An empty value, like the age of the last speaker, is ignored. In a CSV file, all the lines must nevertheless have the same number of columns.

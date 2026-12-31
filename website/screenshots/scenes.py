@@ -92,12 +92,21 @@ VOWEL_CHART = '''
 view(plot("F1 ~ F2", long, "formant", group = "Vowel", means = true, ellipses = true, level = 0.68, xlim = [2800, 500], ylim = [1000, 150]))
 '''
 
+# The pitch after the stops of Korean, one of the plots of the gallery
+PITCH = '''
+phon.project.load("{base}/Seoul speech rate.phon-project")
+phon.project.add_file("{base}/Pitch after stops.phon-conc")
+var pitch = get_concordance("{base}/Pitch after stops.phon-conc")
+view(plot("F0_st ~ Time", pitch, "trajectory", group = "Stop", facet = "Gender", pool = "Speaker", tracks = false,
+          ylab = "F0 (semitones re speaker median)", order = {"Stop": ["lenis", "fortis", "aspirated"]}))
+'''
+
 SCENES = {
     # Website and manual
     'annotation': dict(VOWEL, size=WEBSITE, inspector='288', steps=['action Utilities', 'wait 2500']),
     'concordance': dict(open='Vowels.phon-conc', size=WEBSITE, inspector='230', steps=['action Utilities', 'wait 1500']),
     'analysis': dict(HEIGHT, size=WEBSITE, steps=['action Utilities', 'action Inspector', 'wait 1500']),
-    'vowels': dict(size=WEBSITE, steps=['action Utilities', 'action Inspector', 'wait 1500'], script=ONE_SPEAKER + VOWEL_CHART),
+    'pitch': dict(size=WEBSITE, steps=CLOSE_PANELS + ['wait 1000', 'size ' + WEBSITE, 'wait 1000'], script=PITCH, gallery_data=True),
 
     # Home page: the same vowel in each of the linked views. The page circles it in the two plots: if the data or the
     # size change, correct the position of the circles in website/pages/index.html.
@@ -163,8 +172,8 @@ view(get_sound("{base}/Corpus/s11m25f1.flac"), t1 = 73.03, t2 = 74.16)
     'transform': dict(open='Vowels.phon-conc', steps=['wait 1000', 'action Formula column...', 'wait 800', 'choose F1', 'type e.g. log(x), bark(x), x/1000, st(x, 200)=bark(x)',
                                                          'type New column name:=F1 (Bark)', 'wait 600', 'size 480x460'], shot='dialog'),
     'normalize': dict(open='Vowels.phon-conc', steps=['wait 1000', 'action Normalize vowels...', 'wait 800', 'check F1|F2|F3', 'choose Speaker column:=Speaker'], shot='dialog'),
-    'semitones': dict(open='Vowel pitch.phon-conc', steps=['wait 1000', 'action Convert to semitones...', 'wait 800', 'choose One frequency per group (e.g. sex)', 'wait 300',
-                                                              'choose Group column:=Sex', 'wait 500'], shot='dialog'),
+    'semitones': dict(open='Vowel pitch.phon-conc', steps=['wait 1000', 'action Convert to semitones...', 'wait 800', 'choose One frequency per group (e.g. gender)', 'wait 300',
+                                                              'choose Group column:=Gender', 'wait 500'], shot='dialog'),
     'note': view('Corpus notes.md', 'NoteView'),
     'script': dict(open='Vowel lengths.phon', steps=['action Inspector', 'wait 800', 'click Run', 'wait 1500'], size='1180x860'),
 

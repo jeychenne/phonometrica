@@ -1049,7 +1049,7 @@ static std::vector<std::pair<const char*, std::vector<const char *>>> function_d
 		"hertz_to_semitones(f0 as Array)\nConverts an array of frequencies (in Hertz) to semitones, using the default reference frequency.",
 		"hertz_to_semitones(f0 as Array, reference as Number)\nConverts an array of frequencies (in Hertz) to semitones, using `reference` as the reference frequency.",
 		"hertz_to_semitones(table as DataTable, columns as Object)\nAdds a column in semitones for each column of frequencies (a column or a list), relative to 100 Hz, and returns the names of the new columns.",
-		"hertz_to_semitones(table as DataTable, columns as Object, options as Table)\nThe same; options \"reference\" (a frequency in Hz, a Table with the frequency of each group, or \"median\"), \"groups\" (column of the groups, usually the sex or the speaker), \"suffix\" (\"st\" by default)."
+		"hertz_to_semitones(table as DataTable, columns as Object, options as Table)\nThe same; options \"reference\" (a frequency in Hz, a Table with the frequency of each group, or \"median\"), \"groups\" (column of the groups, usually the gender or the speaker), \"suffix\" (\"st\" by default)."
 	}},
 	{ "semitones_to_hertz",  {
 		"semitones_to_hertz(st as Number)\nConverts the number of semitones `st` to Hertz, using the default reference frequency.",

@@ -11,7 +11,7 @@ The following script fits a mixed model, displays its summary and compares the v
 .. code:: phon
 
    var data = load("/home/ana/vowels.csv")
-   var m = fit("F1 ~ Vowel + Sex + (1 | Speaker)", data)
+   var m = fit("F1 ~ Vowel + Gender + (1 | Speaker)", data)
    summarize(m)
    emmeans(m, "Vowel", adjust = "holm", print = true)
 
@@ -103,8 +103,8 @@ The keys of the result are ``t``, ``df``, ``p`` and ``estimate`` (the mean, or t
 
 .. code:: phon
 
-   var women = filter(data, "Sex == 'F'")
-   var men = filter(data, "Sex == 'M'")
+   var women = filter(data, "Gender == 'F'")
+   var men = filter(data, "Gender == 'M'")
    var r = t_test(get_column(women, "F1"), get_column(men, "F1"))
    print("t({to_string(r["df"], 1)}) = {to_string(r["t"], 2)}, p = {to_string(r["p"], 3)}")
 
@@ -163,7 +163,7 @@ See :ref:`stat-model-families` for more details on the families.
 
    var m1 = fit("Realized ~ Position + (1 | Speaker)", data, "binomial")
    var m2 = fit("F1 ~ Vowel + (1 | Speaker)", data, reference_levels = { "Vowel": "i" })
-   var m3 = fit("F1 ~ Vowel * Sex", data, contrasts = "sum")
+   var m3 = fit("F1 ~ Vowel * Gender", data, contrasts = "sum")
    var m4 = fit("Realized ~ Position + (1 | Speaker)", data, "binomial", quadrature = 25)
 
 .. list-table:: Options
@@ -173,7 +173,7 @@ See :ref:`stat-model-families` for more details on the families.
    * - Option
      - Value
    * - ``reference_levels``
-     - Table that associates categorical variables with their reference level, as in ``{ "Vowel": "i", "Sex": "F" }``. By default, the reference is the first level in alphabetical order (uppercase letters come before lowercase letters, and
+     - Table that associates categorical variables with their reference level, as in ``{ "Vowel": "i", "Gender": "F" }``. By default, the reference is the first level in alphabetical order (uppercase letters come before lowercase letters, and
        ``10`` before ``2``).
    * - ``contrasts``
      - Coding of the categorical variables: ``"treatment"`` (the default) for differences from the reference level, or ``"sum"`` for deviations from the mean of the levels (see :ref:`stat-coding-of-factors`). It is either a single value for all the
@@ -217,7 +217,7 @@ Returns the coefficients of the fixed effects in an ``Array``. Their names are i
 
 .. code:: phon
 
-   var m = fit("F1 ~ Vowel + Sex", data)
+   var m = fit("F1 ~ Vowel + Gender", data)
    var beta = get_coef(m)
    for i, name in m.coef_names do
        print(name, round(beta[i], 1), round(m.p[i], 4))
@@ -256,7 +256,7 @@ Compares two or more models that were fitted to the same observations, and retur
 .. code:: phon
 
    var m1 = fit("F1 ~ Vowel + (1 | Speaker)", data)
-   var m2 = fit("F1 ~ Vowel + Sex + (1 | Speaker)", data)
+   var m2 = fit("F1 ~ Vowel + Gender + (1 | Speaker)", data)
    var result = compare(m1, m2, print = true)
    print(get_column(result["tests"], "p")[1])
 
@@ -304,8 +304,8 @@ With the option ``by``, the first column of both datasets is ``By``. The computa
 
 .. code:: phon
 
-   var m = fit("F1 ~ Vowel * Sex + (1 | Speaker)", data)
-   var result = emmeans(m, "Vowel", adjust = "holm", by = "Sex")
+   var m = fit("F1 ~ Vowel * Gender + (1 | Speaker)", data)
+   var result = emmeans(m, "Vowel", adjust = "holm", by = "Gender")
    var contrasts = result["contrasts"]
    for i = 1 to contrasts.nrow do
        print(get_cell(contrasts, i, "By"), get_cell(contrasts, i, "Contrast"), get_cell(contrasts, i, "p"))
@@ -350,7 +350,7 @@ The result is a ``Table`` with the following keys:
 
 .. code:: phon
 
-   var m = fit("F1 ~ Vowel * Sex + (1 | Speaker)", data)
+   var m = fit("F1 ~ Vowel * Gender + (1 | Speaker)", data)
    var tests = joint_tests(m, print = true)["tests"]
    for i = 1 to tests.nrow do
        print(get_cell(tests, i, "Term"), get_cell(tests, i, "F"), get_cell(tests, i, "p"))
@@ -491,7 +491,7 @@ The result is a ``Table``:
 
 .. code:: phon
 
-   var m = fit("Count ~ Sex + (1 | Speaker)", data, "poisson")
+   var m = fit("Count ~ Gender + (1 | Speaker)", data, "poisson")
    var d = dharma(m, nsim = 2000, print = true)
    if d["dispersion_reliable"] and d["dispersion_p"] < 0.05 then
        print("dispersion ratio: {d["dispersion_ratio"]}")
@@ -512,7 +512,7 @@ Saves one model, or a list of models, to the file ``path``, adds this analysis t
 .. code:: phon
 
    var m1 = fit("F1 ~ Vowel + (1 | Speaker)", data)
-   var m2 = fit("F1 ~ Vowel * Sex + (1 | Speaker)", data)
+   var m2 = fit("F1 ~ Vowel * Gender + (1 | Speaker)", data)
    create_analysis(data, [m1, m2], "/home/ana/F1 models.phon-analysis")
 
 ------------
@@ -694,7 +694,7 @@ The following arrays, and the list ``coef_names``, contain one value per coeffic
    * - Field
      - Content
    * - ``coef_names``
-     - Names, for example ``"Intercept"``, ``"Vowel[i]"`` or ``"Vowel[i]:Sex[M]"``. With sum contrasts, they are of the form ``"Vowel[i-mean]"``
+     - Names, for example ``"Intercept"``, ``"Vowel[i]"`` or ``"Vowel[i]:Gender[M]"``. With sum contrasts, they are of the form ``"Vowel[i-mean]"``
    * - ``se``
      - Standard errors
    * - ``stat``

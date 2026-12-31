@@ -66,7 +66,7 @@ few sounds and their Praat TextGrids.
    ``File > Save project`` (see :ref:`projects`).
 
 2. **Describe the files.** Select one or more files in the file manager, open the **File** tab of the inspector and click **+** to add a
-   property, such as *Speaker* or *Sex*. Properties are used to select files in queries, and as variables in statistical analyses.
+   property, such as *Speaker* or *Gender*. Properties are used to select files in queries, and as variables in statistical analyses.
 
 3. **Open an annotation.** Double-click an annotation in the file manager. Click an interval to select it: its label and its duration
    are displayed in the inspector, along with its pitch, formants and intensity. Press ``Space`` to play it. See

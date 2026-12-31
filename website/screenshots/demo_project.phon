@@ -8,7 +8,7 @@
 
 var base = "__BASE__"
 
-# Speaker codes of the corpus: number, sex, age
+# Speaker codes of the corpus: number, gender, age
 var files = __FILES__
 
 # Not the whole folder: it also contains the recordings of the other project (demo_rate.phon). The list is sorted by capture.py.
@@ -20,12 +20,12 @@ end
 for i = 1 to len(files) do
 	var name = files[i]
 	var annot = get_annotation(base & "/Corpus/" & name & ".TextGrid")
-	var sex = "female"
+	var gender = "female"
 	if slice(name, 4, 4) == "m" then
-		sex = "male"
+		gender = "male"
 	end
 	add_property(annot, "Speaker", slice(name, 1, 3))
-	add_property(annot, "Sex", sex)
+	add_property(annot, "Gender", gender)
 	add_property(annot, "Age", to_int(slice(name, 5, 6)))
 end
 
@@ -49,7 +49,7 @@ recode(conc, "Target", {"aa": "a", "ee": "ɛ", "ii": "i", "oo": "o", "uu": "u", 
 save(conc, base & "/Vowels.phon-conc")
 
 var m1 = fit("F1 ~ Vowel + (1|Speaker)", conc)
-var m2 = fit("F1 ~ Vowel * Sex + (1|Speaker)", conc)
+var m2 = fit("F1 ~ Vowel * Gender + (1|Speaker)", conc)
 create_analysis(conc, [m1, m2], base & "/Vowel height.phon-analysis")
 
 # The pitch of the long vowels, to convert it to semitones
@@ -98,7 +98,7 @@ create_analysis(long, [g1], base & "/Formant tracks.phon-analysis")
 # A Bayesian model, of two vowels
 var two = filter(conc, "Vowel in [o, ʌ] and 'Duration (ms)' > 60", label = "o and ʌ")
 save(two, base & "/o and ʌ.phon-conc")
-var b1 = fit("F2 ~ Vowel + Sex + (1|Speaker)", two, Prior())
+var b1 = fit("F2 ~ Vowel + Gender + (1|Speaker)", two, Prior())
 create_analysis(two, [b1], base & "/Bayesian.phon-analysis")
 
 phon.project.add_file(base & "/Corpus notes.md")

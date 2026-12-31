@@ -277,7 +277,7 @@ Converts one or more columns of frequencies to :ref:`semitones <semitones>`, and
    * - ``reference``
      - Frequency of 0 semitones: a number in Hz (100 by default), a ``Table`` with the frequency of each group, or ``"median"`` for the median of each group
    * - ``groups``
-     - Column of the groups, usually the sex or the speaker, or a list of columns. It is mandatory if ``reference`` is a ``Table``. With ``"median"``, the median of the whole data table is used if there are no groups.
+     - Column of the groups, usually the gender or the speaker, or a list of columns. It is mandatory if ``reference`` is a ``Table``. With ``"median"``, the median of the whole data table is used if there are no groups.
    * - ``suffix``
      - Suffix of the new columns (``st`` by default)
 
@@ -287,8 +287,8 @@ An error occurs if a group has no reference in this ``Table``.
 
    hertz_to_semitones(data, "F0")                 # new column F0_st, relative to 100 Hz
 
-   # A reference for each sex.
-   hertz_to_semitones(data, "F0", reference = {"F": 150, "M": 100}, groups = "Sex", suffix = "st_sex")
+   # A reference for each gender.
+   hertz_to_semitones(data, "F0", reference = {"F": 150, "M": 100}, groups = "Gender", suffix = "st_gender")
 
    # The median of each speaker, calculated on the three columns.
    hertz_to_semitones(data, ["F0(25%)", "F0(50%)", "F0(75%)"], reference = "median", groups = "Speaker")
@@ -303,7 +303,7 @@ Creates a data table with the rows that satisfy a condition. The option ``label`
 
 .. code:: phon
 
-   var women = filter(data, "Sex == 'F' and Duration > 0.05")
+   var women = filter(data, "Gender == 'F' and Duration > 0.05")
    var high = filter(data, "Vowel in [i, u] and F1 is not missing")
 
 .. list-table::
@@ -313,7 +313,7 @@ Creates a data table with the rows that satisfy a condition. The option ``label`
    * - Condition
      - Example
    * - Comparison
-     - ``F1 > 500``, ``Sex == 'F'``, ``Vowel != 'a'``
+     - ``F1 > 500``, ``Gender == 'F'``, ``Vowel != 'a'``
    * - Text
      - ``Word contains 'ch'``, ``Word matches '^ch'`` (regular expression)
    * - List

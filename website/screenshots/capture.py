@@ -71,7 +71,7 @@ def build_rate_project(app, corpus, base):
 
 
 def build_gallery_data(app, base):
-    print('Measuring the data of the gallery (less than a minute)...', flush=True)
+    print('Measuring the data of the gallery (about three minutes)...', flush=True)
     run_builder(app, base, 'demo_gallery.phon', [])
 
 
@@ -160,7 +160,7 @@ def main():
     if not base.exists():
         build_project(app, args.corpus, base)
     scenes = [SCENES[s] for s in args.scenes or SCENES]
-    gallery = any('gallery' in s for s in scenes)
+    gallery = any('gallery' in s or 'gallery_data' in s for s in scenes)
     if not (base / RATE).exists() and (gallery or any(s.get('project') == RATE for s in scenes)):
         build_rate_project(app, args.corpus, base)
     if gallery and not (base / GALLERY_DATA).exists():

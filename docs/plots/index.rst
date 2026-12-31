@@ -26,7 +26,7 @@ Vowel space
 - .. image:: /img/plots/speaker-means.webp
      :alt: Mean vowels of 40 speakers
 
-  :ref:`Means of the speakers <stat-speaker-means>` by vowel and sex
+  :ref:`Means of the speakers <stat-speaker-means>` by vowel and gender
 
 - .. image:: /img/plots/contours.webp
      :alt: Nested regions for each vowel
@@ -59,7 +59,7 @@ Pitch and formants over time
   :ref:`Trajectories <stat-trajectories>` by group, with one line per speaker
 
 - .. image:: /img/plots/formant-tracks.webp
-     :alt: Three formants of five diphthongs
+     :alt: Three formants of two diphthongs
 
   :ref:`Several measurements <stat-several-measurements>` on the same axes or in separate panels
 
@@ -94,12 +94,12 @@ Distributions, means and rates
   :ref:`Rate of a variant <stat-rates>` along a numeric variable
 
 - .. image:: /img/plots/bars.webp
-     :alt: Stacked bars for each speaker
+     :alt: Stacked bars for three positions
 
   :ref:`Counts and shares <stat-counts>` of the variants
 
 - .. image:: /img/plots/heatmap.webp
-     :alt: Colored table of durations
+     :alt: Colored table of percentages
 
   :ref:`Heatmaps <stat-heatmaps>` of counts, percentages or means
 
@@ -206,7 +206,8 @@ Data of the examples
 
 The plots of this section represent the Seoul Corpus (Yun et al., 2015), a corpus of spontaneous Korean. The scripts below the pictures
 use the following variables: ``vowels`` contains the formants of 49,899 monophthongs produced by 40 speakers, and ``speaker`` those of
-one speaker. ``diphthongs`` and ``pitch`` contain several time points per vowel, for eight speakers. In your own scripts, replace them with
+one speaker. ``durations`` contains the duration of the vowels and their position. ``diphthongs`` and ``pitch`` contain several time points per
+vowel, and ``h`` the words in which /h/ can be deleted. In your own scripts, replace them with
 the :ref:`concordance <concordance-view>` or the :ref:`dataset <data-tables>` that contains your data.
 
 .. note::

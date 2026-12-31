@@ -666,7 +666,7 @@ if(WITH_GUI)
         set(DOC_CACHE_DIR "${CMAKE_BINARY_DIR}/docs_doctrees")
         set(DOC_STAMP    "${DOC_HTML_DIR}/.stamp")
 
-        file(GLOB_RECURSE DOC_SOURCES
+        file(GLOB_RECURSE DOC_SOURCES CONFIGURE_DEPENDS
             "${CMAKE_SOURCE_DIR}/docs/*.rst"
             "${CMAKE_SOURCE_DIR}/docs/plots/*.phon"
             "${CMAKE_SOURCE_DIR}/docs/conf.py"

@@ -35,7 +35,7 @@ Interactions
 ------------
 
 In order to visualize an interaction, choose the second variable in the **by** menu: the plot then displays a separate line for each
-of its levels. With the model ``F1 ~ Vowel * Sex``, for example, choose the effect of *Vowel* by *Sex*. If the lines are
+of its levels. With the model ``F1 ~ Vowel * Gender``, for example, choose the effect of *Vowel* by *Gender*. If the lines are
 parallel, the difference between women and men is the same for all vowels, and there is no interaction. If they diverge or cross,
 the difference depends on the vowel. The effect of a numeric variable can be displayed in the same way. In the picture above, F1 decreases with speech
 rate in [a], but hardly changes in the high vowels.
@@ -77,7 +77,7 @@ are displayed. Click an observation or a partial residual to open its row.
 It must be noted that the observations may lie away from a curve that is nevertheless correct. The curve holds the other predictors
 constant, whereas the observations differ in all respects. Suppose, for example, that the vowels of men are shorter in the data, and that the
 curve represents the reference level, *female*: a part of the observations then lies below the curve, although
-the model takes the sex of the speaker into account. In the same way, if the fast tokens come mostly from a few speakers with a low pitch,
+the model takes the gender of the speaker into account. In the same way, if the fast tokens come mostly from a few speakers with a low pitch,
 the observations suggest an effect of speech rate that the model attributes to these speakers.
 
 Partial residuals remove this gap, since they represent the observations with the other predictors and the random effects held as

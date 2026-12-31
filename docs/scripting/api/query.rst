@@ -117,7 +117,7 @@ Files and properties
    * - ``files``
      - List of the annotations to search, or of their paths. By default, all the annotations of the project are searched.
    * - ``properties``
-     - Table that associates properties with the required value, or with a list of possible values, for example ``{ "Sex": "F", "Task": ["reading", "interview"] }``. An error occurs if no file of the project has this property.
+     - Table that associates properties with the required value, or with a list of possible values, for example ``{ "Gender": "F", "Task": ["reading", "interview"] }``. An error occurs if no file of the project has this property.
    * - ``metadata``
      - List of more complex conditions. For a numeric property, indicate a comparison, ``{ "property": "Age", "op": ">=", "value": 20 }``, or a range, ``{ "property": "Age", "range": [20, 40] }``. The limits of the range are included, unless ``bounds`` is ``"()"``,
        ``"[)"`` or ``"(]"``.
@@ -311,7 +311,7 @@ Formants of the vowels at three points, with a different maximum frequency for w
        op = "matches",
        text = '^(aa|ii|uu)$',
        overrides = {
-           "property": "Sex",
+           "property": "Gender",
            "values": { "female": { "max_frequency": 5500 }, "male": { "max_frequency": 5000 } }
        },
        measurement_points = [25, 50, 75],

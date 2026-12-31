@@ -131,8 +131,8 @@ In a script, use the option ``fit_method``:
 
 .. code:: phon
 
-   var m_reml = fit("F1 ~ Sex + (1 | Speaker)", ds)                      # REML, the default
-   var m_ml = fit("F1 ~ Sex + (1 | Speaker)", ds, fit_method = "ML")
+   var m_reml = fit("F1 ~ Gender + (1 | Speaker)", ds)                      # REML, the default
+   var m_ml = fit("F1 ~ Gender + (1 | Speaker)", ds, fit_method = "ML")
 
 .. _adaptive-quadrature:
 

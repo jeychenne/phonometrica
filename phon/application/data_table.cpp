@@ -3249,7 +3249,7 @@ void DataTable::initialize(Runtime &rt)
 
 	// hertz_to_semitones(table, columns [, options]): adds a column in semitones for each column of frequencies, and returns
 	// their names. Options: "reference" (Hz, 100 by default; a table that gives the frequency of each group; or "median" for
-	// that of each group), "groups" (a column or a list of columns, usually the sex or the speaker), "suffix" ("st").
+	// that of each group), "groups" (a column or a list of columns, usually the gender or the speaker), "suffix" ("st").
 	auto to_semitones = [columns_arg](DataTable &table, const Variant &cols, const Table *options) -> List {
 		SemitoneReference reference;
 		std::vector<intptr_t> groups;

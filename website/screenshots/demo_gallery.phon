@@ -1,15 +1,33 @@
 # =====================================================================
-# demo_gallery.phon — two more datasets, for the gallery of plots
+# demo_gallery.phon — the other data of the gallery of plots
 # =====================================================================
-# Adds two datasets to the project of demo_project.phon: the formants of the diphthongs and the pitch of the vowels that follow
-# a word-initial stop, both at several points. Run by website/screenshots/capture.py, only for the pictures of the
-# gallery (docs/plots/gallery.phon). The datasets are not listed in the project, so that the other pictures do not show them.
+# Measures the 40 recordings of demo_rate.phon again for the gallery: diphthongs and pitch at several points, duration of the
+# vowels, and deletion of /h/. Run by website/screenshots/capture.py, only for the pictures of the gallery (docs/plots/gallery.phon) and
+# for the plot of the website. The data are not listed in the project, so that the other pictures do not show them.
+# The layers are those of the Seoul Corpus: phonemes (1), words as pronounced (3), utterances (4), and words (5 and 6).
 # =====================================================================
 
 var base = "__BASE__"
-phon.project.load(base & "/Seoul vowels.phon-project")
+phon.project.load(base & "/Seoul speech rate.phon-project")
 
-var vowels = {"ya": "ja", "yo": "jo", "yv": "jʌ", "wa": "wa", "wv": "wʌ"}
+local const SYLLABLE = Regex('^[aeiouvxyw]')    # vowels and diphthongs
+var points = [10, 20, 30, 40, 50, 60, 70, 80, 90]
+
+local function middle(event)
+	return (event.start_time + event.end_time) / 2
+end
+
+# The event of another layer that contains the middle of an event
+local function event_at(annot, layer, event)
+	return get_event(annot, layer, get_event_index(annot, layer, middle(event)))
+end
+
+# Pauses, noises and the turns of the interviewer are written between angle brackets.
+local function is_pause(event)
+	return not event or starts_with(event.text, "<")
+end
+
+# === diphthongs
 var diphthongs = run(Query({
 	"label": "Diphthongs",
 	"measure": "formants",
@@ -19,16 +37,16 @@ var diphthongs = run(Query({
 	"include_duration": true,
 	"duration_in_ms": true,
 	"automatic": true,
-	"measurement_points": [10, 20, 30, 40, 50, 60, 70, 80, 90],
+	"measurement_points": points,
 	"layout": "long",
-	"context": "none"
+	"context": "labels"
 }))
 diphthongs = filter(diphthongs, "'Duration (ms)' > 80 and F1 > 200 and F1 < 1100 and F2 > 600 and F2 < 2900", label = "Diphthongs")
-recode(diphthongs, "Target", vowels, "Vowel")
+recode(diphthongs, "Target", {"ya": "ja", "yo": "jo", "yv": "jʌ", "wa": "wa", "wv": "wʌ"}, "Vowel")
 rename_column(diphthongs, "Time (normalized)", "Time")
 save(diphthongs, base & "/Diphthongs.phon-conc")
 
-# The first vowel of a word that begins with a stop, with the type of the stop
+# === pitch: the first vowel of an utterance that begins with a stop, in semitones relative to the median of the speaker
 var types = {"p0": "lenis", "t0": "lenis", "k0": "lenis", "pp": "fortis", "tt": "fortis", "kk": "fortis", "ph": "aspirated", "th": "aspirated", "kh": "aspirated"}
 var pitch = run(Query({
 	"label": "Pitch after stops",
@@ -38,23 +56,113 @@ var pitch = run(Query({
 	"text": '^(aa|ee|ii|oo|uu|vv|xx)$',
 	"include_duration": true,
 	"duration_in_ms": true,
-	"measurement_points": [10, 20, 30, 40, 50, 60, 70, 80, 90],
+	"measurement_points": points,
 	"layout": "long",
 	"context": "labels"
 }))
-local function stop_type(m)
+hertz_to_semitones(pitch, "F0", reference = "median", groups = "Speaker")
+local function initial_stop(m)
 	var stop = get_previous(m.target)
-	if not stop or not contains(types, stop.text) then
-		return null
-	end
-	var word = get_event(m.annotation, 5, get_event_index(m.annotation, 5, m.target.start_time + 0.001))
-	if abs(word.start_time - stop.start_time) > 0.005 then
+	if not stop or not contains(types, stop.text) or not is_pause(get_previous(stop)) then
 		return null
 	end
 	return types[stop.text]
 end
-add_columns(pitch, ["Stop"], stop_type)
-pitch = filter(pitch, "Stop in [lenis, fortis, aspirated] and 'Duration (ms)' > 60", label = "Pitch after stops")
+add_columns(pitch, ["Stop"], initial_stop)
+pitch = filter(pitch, "Stop in [lenis, fortis, aspirated] and 'Duration (ms)' > 50", label = "Pitch after stops")
+
+# Only the vowels that are voiced throughout, without a jump of more than 3 semitones between two points (octave errors, creaky voice).
+# Each vowel has one row per point.
+local const N = len(points)
+var f0 = get_column(pitch, "F0_st")
+var regular = []
+for first = 1 to len(f0) step N do
+	var ok = 1
+	for i = first to first + N - 1 do
+		if is_nan(f0[i]) or (i > first and abs(f0[i] - f0[i - 1]) > 3) then
+			ok = 0
+		end
+	end
+	for i = 1 to N do
+		append(regular, ok)
+	end
+end
+add_column(pitch, regular, "Regular")
+pitch = filter(pitch, "Regular == 1", label = "Pitch after stops")
 rename_column(pitch, "Time (normalized)", "Time")
 save(pitch, base & "/Pitch after stops.phon-conc")
+
+# === durations: all the monophthongs, and their position
+var durations = run(Query({
+	"label": "Vowel durations of 40 speakers",
+	"layer": 1,
+	"op": "matches",
+	"text": '^(aa|ee|ii|oo|uu|vv|xx)$',
+	"include_duration": true,
+	"duration_in_ms": true,
+	"context": "none"
+}))
+local function position(m)
+	var utterance = event_at(m.annotation, 4, m.target)
+	var word = event_at(m.annotation, 5, m.target)
+	if is_pause(utterance) or is_pause(word) then
+		return null
+	end
+	if abs(utterance.end_time - m.target.end_time) < 0.001 then
+		return "utterance-final"
+	end
+	if abs(word.end_time - m.target.end_time) < 0.001 then
+		return "word-final"
+	end
+	return "medial"
+end
+add_columns(durations, ["Position"], position)
+rename_column(durations, "Duration (ms)", "Duration")
+recode(durations, "Target", {"aa": "a", "ee": "ɛ", "ii": "i", "oo": "o", "uu": "u", "vv": "ʌ", "xx": "ɯ"}, "Vowel")
+durations = filter(durations, "Position in ['medial', 'word-final', 'utterance-final'] and Duration >= 20", label = "Vowel durations of 40 speakers")
+save(durations, base & "/Vowel durations of 40 speakers.phon-conc")
+
+# === deletion of /h/ at the beginning of a syllable, after a vowel or a sonorant. The first one of each word is coded from the
+# syllables of the pronunciation, if there are as many as in the spelling.
+local const CONTEXT = Regex('([aeiouvxyw]|mm|nn|ll|ng)$')
+var h = run(Query({
+	"label": "Deletion of h",
+	"layer": 6,
+	"op": "matches",
+	"text": '([aeiouvxyw]|mm|nn|ll|ng)-hh',
+	"context": "none"
+}))
+local function code_h(m)
+	var annot = m.annotation
+	var spoken = event_at(annot, 3, m.target)
+	var spelling = split(m.target.text, "-")
+	var syllables = split(spoken.text, "-")
+	if len(spelling) != len(syllables) then
+		return [null, null]
+	end
+	var utterance = event_at(annot, 4, m.target)
+	var count = 0
+	for phoneme in get_events(annot, 1, utterance.start_time, utterance.end_time) do
+		if match(SYLLABLE, phoneme.text) then
+			count += 1
+		end
+	end
+	# The rate of a very short utterance is not meaningful.
+	if is_pause(utterance) or count < 3 then
+		return [null, null]
+	end
+	for i = 2 to len(spelling) do
+		if starts_with(spelling[i], "hh") and match(CONTEXT, spelling[i - 1]) then
+			var deleted = 1
+			if starts_with(syllables[i], "hh") then
+				deleted = 0
+			end
+			return [deleted, count / (utterance.end_time - utterance.start_time)]
+		end
+	end
+	return [null, null]
+end
+add_columns(h, ["Deleted", "SpeechRate"], code_h)
+h = filter(h, "SpeechRate > 0", label = "Deletion of h")
+save(h, base & "/Deletion of h.phon-conc")
 print("done")

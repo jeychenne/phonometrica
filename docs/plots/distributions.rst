@@ -22,7 +22,7 @@ Histograms
 .. example-plot:: histogram
    :alt: Three density curves of duration on a logarithmic axis
 
-   The duration of high, mid and low vowels, as density curves on a logarithmic axis.
+   The duration of vowels according to their position, on a logarithmic axis. Vowels are much longer at the end of an utterance.
 
 In a **histogram**, **Bins** sets the number of bars (0 for an automatic choice). **Show** adds a density curve to the bars, or
 replaces them with it, and **Smoothing** controls the smoothness of this curve. Density curves are preferable if the groups have
@@ -36,9 +36,9 @@ Ridgelines
 ~~~~~~~~~~
 
 .. example-plot:: ridgelines
-   :alt: Eight density curves of F0, one above the other
+   :alt: Ten density curves of F0, one above the other
 
-   The distribution of F0 for eight speakers, sorted by their median.
+   The distribution of F0 for five men (s01 to s05) and five women (s06 to s10).
 
 If there are more than four or five groups, their curves hide each other. *Ridgelines*, in the **Show** menu, draws the curve of each
 level of **Group** on a row of its own, for example the distribution of F0 or VOT for each speaker. All the curves have the same area
@@ -67,9 +67,9 @@ Counts
 ------
 
 .. example-plot:: bars
-   :alt: One stacked bar for each speaker, divided into five diphthongs
+   :alt: One stacked bar for each position, divided into seven vowels
 
-   The share of each diphthong for each speaker.
+   The share of each vowel according to its position. /ɯ/ is frequent within words, but it rarely ends an utterance.
 
 If a **bar chart** represents counts for several groups, the bars can be displayed **side by side**, **stacked**, or stacked
 as percentages with **100 %**. The last option is appropriate to compare the share of each variant between speakers.
@@ -81,9 +81,10 @@ Means and proportions by speaker
 --------------------------------
 
 .. example-plot:: means
-   :alt: Means of duration for three vowel heights, with error bars and one thin line for each speaker
+   :alt: Means of duration in three positions, with error bars and one thin line for each speaker
 
-   The duration of vowels by height and sex. The thin lines are the means of the speakers.
+   Final lengthening: the duration of vowels within words, at the end of words and at the end of utterances. The thin lines are the 40 speakers,
+   almost all of whom have the same pattern.
 
 If the plot displays means, **Error bars** offers a choice between the 95% confidence interval of the mean, the standard error (SE)
 and the standard deviation (SD), or *None*. The first two represent the uncertainty of the mean, whereas the third represents the
@@ -112,9 +113,9 @@ Proportions along a numeric variable
 ------------------------------------
 
 .. example-plot:: proportion
-   :alt: Proportions in ten bins of speech rate, with three logistic curves
+   :alt: Proportions in six bins of speech rate, with a logistic curve for men and one for women
 
-   The proportion of vowels shorter than 70 ms as a function of the speech rate, with **Logistic curve**.
+   The deletion of /h/ after a vowel or a sonorant as a function of the speech rate, in syllables per second, with **Logistic curve**.
 
 The X axis of a **Proportion** plot can also be a numeric variable, such as the speech rate, the age of the speaker or the step of a
 continuum in an identification task. If the variable has 20 distinct values or fewer, there is one proportion for each of them.
@@ -144,9 +145,10 @@ Heatmaps
 --------
 
 .. example-plot:: heatmap
-   :alt: A table of colored cells, with segments in rows and vowels in columns
+   :alt: A table of colored cells, with places of articulation in rows and vowels in columns
 
-   The mean duration of each vowel, in ms, according to the type of the preceding segment.
+   The share of each vowel after the consonants of each place of articulation. The glottal consonant /h/ mostly precedes /a/, partly because of the frequent
+   verb *hada* 'to do'.
 
 A heatmap is a table of two categorical variables in which the color of each cell represents its value. The **Cells** menu determines this
 value:

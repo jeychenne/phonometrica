@@ -6,7 +6,7 @@ A ``Table`` associates keys with values. It must not be confused with a :doc:`da
 .. code:: phon
 
     var speaker = { "code": "s03", "age": 15 }
-    speaker["sex"] = "male"          # adds or replaces a value
+    speaker["gender"] = "male"          # adds or replaces a value
     print(speaker["age"])            # 15
     print(contains(speaker, "language"))             # false
     print(get(speaker, "language", "unknown"))       # unknown

@@ -137,8 +137,8 @@ A ``Table`` associates *keys* with *values*, as a dictionary associates words wi
 
     var speaker = { "code": "s03", "age": 15 }
     print(speaker["age"])         # 15
-    speaker["sex"] = "male"
-    print(contains(speaker, "sex")) # true
+    speaker["gender"] = "male"
+    print(contains(speaker, "gender")) # true
 
 Tables are useful to count items:
 
@@ -286,7 +286,7 @@ Only ``false`` and ``null`` are false. Contrary to other languages, ``0``, an em
 
 The operands of an operator, the arguments of a function and the items of a list are evaluated from left to right, and each of them keeps the value that it had at that point: in ``x + f()``, the sum uses the value of ``x`` before the call, even if ``f`` modifies this variable.
 
-``and`` and ``or`` only evaluate their second operand if necessary: in ``x > 0 and f(x)``, ``f`` is not called if ``x`` is not positive. Their result is one of their operands, and not necessarily a Boolean: ``a or b`` gives ``a`` if it is true, and ``b`` otherwise. This provides a default value for a result that may be ``null``, as in ``var sex = get_property(annot, "Sex") or "unknown"``. In a table, on the other hand, reading a missing key is an error: use ``get(speaker, "sex", "unknown")`` instead.
+``and`` and ``or`` only evaluate their second operand if necessary: in ``x > 0 and f(x)``, ``f`` is not called if ``x`` is not positive. Their result is one of their operands, and not necessarily a Boolean: ``a or b`` gives ``a`` if it is true, and ``b`` otherwise. This provides a default value for a result that may be ``null``, as in ``var gender = get_property(annot, "Gender") or "unknown"``. In a table, on the other hand, reading a missing key is an error: use ``get(speaker, "gender", "unknown")`` instead.
 
 If a function returns ``null`` when it finds nothing, you can create the variable in the condition itself. It is available in this branch only, and not in the following ones, but an ``elsif`` can create its own variable:
 
@@ -305,8 +305,8 @@ Finally, a condition can also provide a value:
 
 .. code:: phon
 
-    var sex = "f"
-    var max_formant = if sex == "f" then 5500 else 5000 end
+    var gender = "f"
+    var max_formant = if gender == "f" then 5500 else 5000 end
 
 Loops
 -----

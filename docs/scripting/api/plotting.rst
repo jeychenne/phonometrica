@@ -10,7 +10,7 @@ The functions on this page create the same plots as the :ref:`analysis view <ana
    var data = load("/home/ana/vowels.csv")
 
    # Vowel chart with the mean and the 95% ellipse of each vowel, separately for women and men
-   var p = plot("F1 ~ F2", data, "formant", group = "Vowel", facet = "Sex", means = true, ellipses = true)
+   var p = plot("F1 ~ F2", data, "formant", group = "Vowel", facet = "Gender", means = true, ellipses = true)
    view(p)
    export_figure(p, "/home/ana/vowels.pdf", width = 16, height = 8)
 
@@ -80,8 +80,8 @@ The plots are described in :ref:`stat-exploratory-plots`. The values of the opti
      - Scatter plots, formant charts in two dimensions and trajectories: numeric column displayed with a :ref:`color scale
        <stat-color-scale>`. It cannot be combined with ``group``. The colors themselves are chosen with ``colors`` and ``palette``.
    * - ``facet``
-     - Column whose levels are in separate panels, or list of two columns that gives a :ref:`table of panels <stat-panels>`: ``["Vowel", "Sex"]``
-       puts the vowels in columns and the sexes in rows
+     - Column whose levels are in separate panels, or list of two columns that gives a :ref:`table of panels <stat-panels>`: ``["Vowel", "Gender"]``
+       puts the vowels in columns and the genders in rows
    * - ``free_axes``
      - Axes that are not shared by the panels: ``"none"`` (the default), ``"x"``, ``"y"`` or ``"both"``. It requires ``facet`` and is not
        available for heatmaps.
@@ -110,7 +110,7 @@ that the data do not contain are ignored:
 
 .. code:: phon
 
-   var p = plot("F1 ~ Vowel", data, "boxplot", group = "Sex", order = {"Vowel": ["i", "e", "a", "o", "u"], "Sex": ["F", "M"]})
+   var p = plot("F1 ~ Vowel", data, "boxplot", group = "Gender", order = {"Vowel": ["i", "e", "a", "o", "u"], "Gender": ["F", "M"]})
 
 .. list-table:: Content
    :header-rows: 1
@@ -194,7 +194,7 @@ provided that they have the same unit:
 
 .. code:: phon
 
-   var p = plot("F1 + F2 + F3 ~ 'Time (normalized)'", data, "trajectory", group = "Vowel", facet = "Sex")
+   var p = plot("F1 + F2 + F3 ~ 'Time (normalized)'", data, "trajectory", group = "Vowel", facet = "Gender")
    var q = plot("F1 + F2 + F3 ~ 'Time (normalized)'", data, "trajectory", group = "Vowel", same_panel = true)
    var r = plot("F1 + F2 ~ Vowel", data, "boxplot", ylim = {"F1": [200, 1000]})
 
@@ -203,7 +203,7 @@ has the same weight:
 
 .. code:: phon
 
-   var p = plot("Duration ~ Stress", data, "means", group = "Sex", pool = "Speaker")
+   var p = plot("Duration ~ Stress", data, "means", group = "Gender", pool = "Speaker")
 
 In a plot of proportions, ``x`` can be a number, such as the speech rate or the step of a continuum. The summary then contains the
 limits of the bins and, with ``logistic``, the intercept, the slope and the 50% point of each curve:
@@ -294,7 +294,7 @@ The following plots display the geometric mean of the duration, and the pitch in
 
 .. code:: phon
 
-   var p = plot("Duration ~ Stress", data, "means", yscale = "log", facet = ["Vowel", "Sex"])
+   var p = plot("Duration ~ Stress", data, "means", yscale = "log", facet = ["Vowel", "Gender"])
    var q = plot("F0 ~ Time", data, "trajectory", yscale = "semitones", facet = "Speaker", free_axes = "y")
 
 The following script creates one figure per speaker:

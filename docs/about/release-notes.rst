@@ -156,7 +156,7 @@ Release notes
 
 - Automatic formant measurement now uses **Fast Track**, a reimplementation of Santiago Barreda's method (Barreda 2021). Each match is analysed at a range of maximum frequencies; the analysis whose formant tracks are best captured by smooth curves wins, and formants are read from those curves (or, optionally, measured with the winning setting). See :ref:`automatic parameter selection <automatic-formants>`.
 - Fast Track replaces **Weenink's method** and the method labelled **Optimal**, which are no longer offered for new queries. Queries saved with either still run with the method they were saved with.
-- The range of maximum frequencies now **defaults to 5000–7000 Hz**, and the editor offers Barreda's recommended ranges by speaker height. A range can also be set for each level of a property, such as sex or speaker. A new note in the documentation explains how to choose the range: a wider range is not safer.
+- The range of maximum frequencies now **defaults to 5000–7000 Hz**, and the editor offers Barreda's recommended ranges by speaker height. A range can also be set for each level of a property, such as gender or speaker. A new note in the documentation explains how to choose the range: a wider range is not safer.
 - After a query, Phonometrica lists the files in which **many matches got the lowest or highest maximum frequency** of the range, a sign that the range does not suit the speaker.
 
 **Acoustic queries**

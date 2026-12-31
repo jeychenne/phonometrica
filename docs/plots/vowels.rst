@@ -39,10 +39,10 @@ Means of the speakers
 .. example-plot:: speaker-means
    :alt: The mean vowels of 40 speakers, with circles for men and triangles for women
 
-   The vowels of 40 speakers. Each small point is the mean of a speaker, and the markers represent the sex.
+   The vowels of 40 speakers. Each small point is the mean of a speaker, and the markers represent their gender.
 
 If the data contain many speakers, choose the speaker in **Pool by**: each point then represents the mean of a speaker for a vowel, and every speaker has the
-same weight in the means and the ellipses. **Style** adds a second categorical variable, such as the sex or the dialect. It must be noted that
+same weight in the means and the ellipses. **Style** adds a second categorical variable, such as the gender or the dialect. It must be noted that
 differences between the vocal tracts of the speakers remain visible in these charts. To reduce them, use
 :ref:`vowel normalization <vowel-normalization>` first.
 
@@ -87,7 +87,8 @@ Movement in the vowel space
 .. example-plot:: diphthongs
    :alt: The path of five diphthongs in the vowel space, with an arrow at the end of each path
 
-   The movement of the Korean diphthongs, from 10% to 90% of their duration. The paths are the means of eight speakers.
+   The diphthongs of Korean longer than 120 ms, as the mean paths of 40 speakers. The glides /j/ and /w/ start from the front and the back of the vowel space. The last
+   30% of the duration are left out, since they are a transition towards the next sound.
 
 Diphthongs and sound changes are movements rather than positions. In order to display them in a formant chart (*F1 × F2* or *F2 × F3*),
 choose a variable in **Path by**. The points are then replaced with one path per group, which connects the successive mean positions
@@ -115,9 +116,10 @@ Trajectories
 ------------
 
 .. example-plot:: pitch-tracks
-   :alt: Three pitch curves for men and three for women, in semitones
+   :alt: Three pitch curves for men and three for women, highest after aspirated stops and lowest after lenis stops
 
-   The pitch of vowels after word-initial lenis, aspirated and fortis stops, for four men and four women. The thin lines are the speakers.
+   The pitch of vowels after utterance-initial stops in Seoul Korean, in semitones relative to the median of each speaker. It is highest after aspirated
+   stops and lowest after lenis stops, for both men and women. Vowels that are partly voiceless or have pitch jumps are excluded.
 
 A trajectory plot displays the evolution of a measurement over time. Each token is represented by a thin line (a *track*), and each
 group by a thick line with a 95% confidence band. In a concordance in long layout, each match is a track. For other data, choose the
@@ -134,6 +136,9 @@ column that identifies each token in **Series**.
 
 If you choose the speaker in **Pool by**, the thin lines represent the mean track of each speaker, and the central line and its
 band are calculated from these tracks, so that every speaker has the same weight.
+
+In order to compare the pitch of several speakers, convert it to :ref:`semitones <semitones>` relative to the median of each speaker, or to a
+reference for each gender. The differences between voices then no longer hide those between categories.
 
 Since the axes include all the values, a few tracking errors may compress the rest of the plot. In this case, set the range of the
 Y axis in the **Customize…** dialog, or uncheck **Tracks**.

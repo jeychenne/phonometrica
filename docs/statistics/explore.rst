@@ -119,9 +119,9 @@ Several measurements
 ~~~~~~~~~~~~~~~~~~~~
 
 .. example-plot:: formant-tracks
-   :alt: The first three formants of five diphthongs over time, on the same axes
+   :alt: The first three formants of two diphthongs over time, on the same axes
 
-   The first three formants of the diphthongs, with **Same panel**.
+   The first three formants of /ja/ and /wa/, with **Same panel**. F2 falls after /j/ and rises after /w/. The thin lines are the speakers.
 
 Trajectories, means, boxplots and scatter plots can display up to four measurements, for instance F1, F2 and F3 over time. Click the button **+** next
 to **Y** to add a measurement, and the button **−** next to a measurement to remove it. Each measurement has its own row of panels and its own Y axis,

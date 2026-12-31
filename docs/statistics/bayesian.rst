@@ -336,7 +336,7 @@ The representation depends on the response:
      - Durations, intensities and other positive variables
      - Log transformation
    * - Two peaks
-     - Missing predictor, e.g. vowel or sex
+     - Missing predictor, e.g. vowel or gender
      - Additional fixed or random effect
    * - Too many zeros in counts
      - Overdispersion
@@ -531,7 +531,7 @@ observations. It must be noted that these indicators concern the computation of 
 approximation of the posterior is accurate for the model as a whole (see :ref:`bayesian-range`).
 
 These criteria concern new observations from the *same* speakers. As a result, they hardly change if you add a predictor that only
-differs between speakers, such as sex or dialect, even if its effect is large. In this case, rely on the estimate and its credible
+differs between speakers, such as gender or dialect, even if its effect is large. In this case, rely on the estimate and its credible
 interval instead.
 
 Bayes factors

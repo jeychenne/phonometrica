@@ -50,7 +50,7 @@ The model shown at the top of this page describes the first formant (*F1*) of th
 data are 49,899 vowels produced by 40 speakers of the Seoul Corpus (Yun et al., 2015), 20 women and 20 men. The question is whether the low
 vowel [a] is reduced in fast speech, when speakers have less time to open their mouth. The concordance contains the following columns:
 
-- *Vowel*, *Speaker*, *Sex* and *Word*;
+- *Vowel*, *Speaker*, *Gender* and *Word*;
 - *Height*: *low* for [a], *mid* for [ɛ] and [ʌ], and *high* for [i], [ɯ], [u] and [o]. This column was created by
   :ref:`recoding <data-tables>` the vowels. Although [o] is usually described as a mid vowel, its F1 is very close to that of [u] in these data;
 - *Place*: the place of articulation of the preceding consonant, *vowel* if the preceding segment is a vowel, or *none* after a pause;
@@ -61,9 +61,9 @@ vowel [a] is reduced in fast speech, when speakers have less time to open their 
 1. **Data.** Open the concordance, use **Filter** to exclude implausible measurements and click **Subset** to create a new data table
    from the remaining rows (see :ref:`Concordances <concordance-view>`). This step is necessary because models are always fitted
    to the whole data table, even if a filter is applied. Then click **Analyze** in the new data table.
-2. **Formula.** Type ``F1 ~ Vowel * Sex + Vowel * Rate + Place + (1 + Height | Speaker) + (1 | Word)``, or build the formula from the
-   :ref:`list of columns <stat-columns-panel>`. The interactions allow the effects of sex and speech rate to be different for each vowel. Note that the report writes
-   ``Vowel * Rate`` in full, as ``Rate + Vowel:Rate``, because *Vowel* is already in ``Vowel * Sex``.
+2. **Formula.** Type ``F1 ~ Vowel * Gender + Vowel * Rate + Place + (1 + Height | Speaker) + (1 | Word)``, or build the formula from the
+   :ref:`list of columns <stat-columns-panel>`. The interactions allow the effects of gender and speech rate to be different for each vowel. Note that the report writes
+   ``Vowel * Rate`` in full, as ``Rate + Vowel:Rate``, because *Vowel* is already in ``Vowel * Gender``.
    The reference levels are *a*, *female* and *alveolar*, which come first in alphabetical order; to choose another one, right-click the column.
 3. **Fit.** Make sure that the outcome is **Continuous** and click **Fit**. The **Summary** tab displays the results.
 4. **Diagnostics.** Open the **Diagnostics** tab and check that the model provides an adequate description of the data. In this example, many
@@ -74,7 +74,7 @@ vowel [a] is reduced in fast speech, when speakers have less time to open their 
 The random effects deserve some explanation. ``(1 + Height | Speaker)`` contains a random intercept and random slopes: speakers may differ
 in their F1 in general, and in the distance between their high, mid and low vowels. Without these slopes, the model would treat the
 thousands of vowels as independent evidence about the difference between women and men, although there are only 40 speakers, and the
-*p*-values of the interaction between *Vowel* and *Sex* would be too small. ``(1 | Word)`` accounts for the fact that the vowels of the same
+*p*-values of the interaction between *Vowel* and *Gender* would be too small. ``(1 | Word)`` accounts for the fact that the vowels of the same
 word resemble each other.
 
 A slope for each vowel, ``(1 + Vowel | Speaker)``, would be more precise, but it requires 28 variances and correlations instead of 6. With 40
@@ -96,7 +96,7 @@ Model builder
 
 The following settings are available above the results:
 
-- **Formula**: the specification of the model, in the syntax of R (e.g. ``F1 ~ Vowel + Sex``). See
+- **Formula**: the specification of the model, in the syntax of R (e.g. ``F1 ~ Vowel + Gender``). See
   :ref:`Formulas <stat-formulas>`.
 - **Outcome**: the type of the response variable (see the table below).
 - **Estimation**: **Frequentist** (the default) or **Bayesian** (see :ref:`Bayesian models <stat-bayesian-models>`).

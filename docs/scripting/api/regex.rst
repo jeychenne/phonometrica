@@ -84,12 +84,12 @@ Create the expression with ``Regex``, between single quotes, and search for it w
 
 .. code:: phon
 
-    # Extracts the speaker, the sex and the age from the name of a file
+    # Extracts the speaker, the gender and the age from the name of a file
     var name = "s03m15m1"
 
     if var m = match(Regex('^(s\d+)([fm])(\d+)'), name) then
         print("Speaker: {get_group(m, 1)}")   # s03
-        print("Sex: {get_group(m, 2)}")       # m
+        print("Gender: {get_group(m, 2)}")       # m
         print("Age: {get_group(m, 3)}")       # 15
     end
 

@@ -320,7 +320,7 @@ QWidget *PitchQueryEditor::createPitchSettingsPanel()
 	m_semitones_check = new QCheckBox(tr("Add semitones (ref:"));
 	m_semitone_ref_edit = new QLineEdit(QString::number(defaults->semitone_reference()));
 	m_semitone_ref_edit->setFixedWidth(50);
-	m_semitone_ref_edit->setToolTip(tr("The frequency of 0 semitones, the same for all the speakers. To use one per sex, or the median of each\n"
+	m_semitone_ref_edit->setToolTip(tr("The frequency of 0 semitones, the same for all the speakers. To use one per gender, or the median of each\n"
 	                                   "speaker, choose Transform > Convert to semitones... in the concordance."));
 	m_semitone_ref_edit->setEnabled(false);
 	m_erb_check = new QCheckBox(tr("Add ERB"));

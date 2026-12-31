@@ -174,10 +174,10 @@ named ``Vowel[i]`` and ``Vowel[i-mean]`` respectively.
 
 The two codings describe the same model: the fitted values, the predictions, the marginal means and the :ref:`post-hoc tests
 <stat-post-hoc-tests>` are identical. The choice of a coding is therefore a matter of interpretation. It is mostly relevant if
-the factor is involved in an interaction. In ``F1 ~ Vowel * Sex``, the coefficient of *i* is the following:
+the factor is involved in an interaction. In ``F1 ~ Vowel * Gender``, the coefficient of *i* is the following:
 
-- with treatment contrasts, the difference between *i* and *a* for the reference level of *Sex* only (a *simple effect*);
-- if *Sex* has sum contrasts, the effect averaged over the two sexes (a *main effect* in the sense of an analysis of variance).
+- with treatment contrasts, the difference between *i* and *a* for the reference level of *Gender* only (a *simple effect*);
+- if *Gender* has sum contrasts, the effect averaged over the two genders (a *main effect* in the sense of an analysis of variance).
 
 It must be noted that the meaning of the coefficients of *Vowel* depends on the coding of the *other* factor. In order to
 interpret all the coefficients as main effects, use sum contrasts for every factor of the interaction. A numeric predictor that

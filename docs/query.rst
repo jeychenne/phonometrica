@@ -78,7 +78,7 @@ By default, the query searches all the annotations of the project. You can restr
   those of the other files of the project (sounds, scripts, etc.).
 
 If you tick several values of the same property, a file is included if it has any of them. If you use several properties, it must satisfy all the
-conditions. For example, if you tick *reading* and *interview* for the property *Task*, and *F* for the property *Sex*, the query searches the readings
+conditions. For example, if you tick *reading* and *interview* for the property *Task*, and *F* for the property *Gender*, the query searches the readings
 and the interviews of female speakers. For a numeric property such as *Age*, you can enter a value or a range.
 
 Duration

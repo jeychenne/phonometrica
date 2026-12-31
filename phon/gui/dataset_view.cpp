@@ -121,7 +121,7 @@ void DatasetView::setupUi()
 	norm_action->setToolTip(tr("Apply vowel normalization (Lobanov, Nearey, Watt & Fabricius)"));
 
 	auto *semitone_action = addCommand(transform_menu, "data_table.convert_to_semitones", Theme::icon(":/icons/pitch.svg"));
-	semitone_action->setToolTip(tr("Convert pitch values to semitones, with the same reference for all, one per sex or the median of each speaker"));
+	semitone_action->setToolTip(tr("Convert pitch values to semitones, with the same reference for all, one per gender or the median of each speaker"));
 	ToolbarKit::addMenuButton(m_toolbar, QStringLiteral(":/icons/sigma.svg"), tr("Transform"),
 	                          tr("Add computed columns"), transform_menu);
 

@@ -135,7 +135,7 @@ void SemitoneDialog::setupUi()
 	m_kind_combo->addItem(tr("Same frequency for all"), int(Kind::Value));
 	if (!m_group_names.isEmpty())
 	{
-		m_kind_combo->addItem(tr("One frequency per group (e.g. sex)"), int(Kind::Groups));
+		m_kind_combo->addItem(tr("One frequency per group (e.g. gender)"), int(Kind::Groups));
 		m_kind_combo->addItem(tr("Median of each speaker"), int(Kind::Median));
 	}
 	form->addRow(tr("Reference:"), m_kind_combo);
@@ -191,7 +191,7 @@ void SemitoneDialog::setupUi()
 	connect(m_kind_combo, &QComboBox::currentIndexChanged, this, [this](int) {
 		// Propose the column that usually has this role.
 		const int column = kind() == SemitoneReference::Kind::Groups
-			? findGroup(m_group_names, { QStringLiteral("sex"), QStringLiteral("gender"), QStringLiteral("genre") })
+			? findGroup(m_group_names, { QStringLiteral("gender"), QStringLiteral("sex"), QStringLiteral("genre") })
 			: findGroup(m_group_names, { QStringLiteral("speaker"), QStringLiteral("locuteur"), QStringLiteral("subject"),
 			                             QStringLiteral("participant"), QStringLiteral("talker") });
 		if (column >= 0) m_group_combo->setCurrentIndex(column);

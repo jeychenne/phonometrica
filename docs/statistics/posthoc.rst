@@ -21,7 +21,7 @@ The comparison is specified at the top of the tab:
 
 - **Compare**: the factor whose levels are compared (e.g. *Vowel*).
 - **within**: a second factor. The levels of the first factor are compared separately for each level of this factor (e.g. the
-  vowels within each sex). If you choose *(None)*, the results are averaged over the other factors.
+  vowels within each gender). If you choose *(None)*, the results are averaged over the other factors.
 - **slopes of**: a numeric variable. If you choose one, the slopes of this variable are compared instead of the means.
 - **Adjustment**: the correction for multiple comparisons. *Holm* (the default; Holm, 1979) and *Bonferroni* both control the probability of
   at least one false positive, but Holm's method is more powerful. *None* leaves the *p*-values as they are. If there is a **within** factor, the correction is applied

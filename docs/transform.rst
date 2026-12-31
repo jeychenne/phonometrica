@@ -136,7 +136,7 @@ the reference (the frequency of 0 semitones) is adapted to each voice. If the re
 4. Click **OK**. The values are added as new columns, whose names end with the **suffix** that is displayed.
 
 .. screenshot:: semitones
-   :alt: The pitch column, a reference for each sex and the suffix of the new column
+   :alt: The pitch column, a reference for each gender and the suffix of the new column
 
 .. list-table::
    :header-rows: 1
@@ -147,7 +147,7 @@ the reference (the frequency of 0 semitones) is adapted to each voice. If the re
    * - **Same frequency for all**
      - Description of a single speaker, or comparison of the height of the voices. The default value is 100 Hz.
    * - **One frequency per group**
-     - Each value of the **group column** has its own reference. If this column contains the sex of the speakers, the usual references are proposed: 150 Hz for women and 100 Hz for men.
+     - Each value of the **group column** has its own reference. If this column contains the gender of the speakers, the usual references are proposed: 150 Hz for women and 100 Hz for men.
    * - **Median of each speaker**
      - The reference is calculated from the data, and 0 semitones represents the usual pitch of the speaker.
 
