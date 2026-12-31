@@ -377,6 +377,23 @@ int main(int argc, char **argv)
 		check(explored("vowel") == QStringList({ "i", "a", "u" }) && !analysis->modified() && analysis->level_orders().empty(),
 		      "Cancel restores the order, and nothing is to be saved");
 
+		// The rows of ridgelines are ordered by the median of the variable that they show.
+		{
+			ExploreSpec ridges;
+			ridges.type = T::Histogram;
+			ridges.x = "F1";
+			ridges.group = "vowel";
+			ridges.hist_show = "ridges";
+			view.setExploreSpec(ridges);
+			drive(explore_action, [&](LevelOrderDialog &d) {
+				check(d.findChild<QAction *>("median")->isEnabled(), "ridgelines: the median of X is available");
+				choose(d, "median");
+				check(levels(d).size() == 3 && levels(d).last() == "a", "ridgelines: median of X");
+				d.reject();
+			});
+			view.setExploreSpec(spec);
+		}
+
 		drive(explore_action, [&](LevelOrderDialog &d) {
 			auto *list = d.findChild<QListWidget *>("levels");
 			list->model()->moveRow(QModelIndex(), 2, QModelIndex(), 0);   // as when the level is dragged

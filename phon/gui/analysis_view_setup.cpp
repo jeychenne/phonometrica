@@ -1977,11 +1977,16 @@ void AnalysisView::setupUi()
 	m_eda_hist_show_combo->addItem(tr("Bars"), QStringLiteral("bars"));
 	m_eda_hist_show_combo->addItem(tr("Bars + density"), QStringLiteral("both"));
 	m_eda_hist_show_combo->addItem(tr("Density"), QStringLiteral("density"));
+	m_eda_hist_show_combo->addItem(tr("Ridgelines"), QStringLiteral("ridges"));
 	m_eda_hist_show_combo->setToolTip(tr("Show the histogram's bars, the bars with a kernel density curve scaled to "
 	                                     "them, or only the density curves (one per group, each of area 1, so that "
-	                                     "groups of different sizes compare)"));
+	                                     "groups of different sizes compare), in the same frame or each on a row of its own "
+	                                     "(ridgelines)"));
 	m_eda_hist_show_combo->setVisible(false);
 	eda_options->addWidget(m_eda_hist_show_combo);
+	m_eda_contour_check = new QCheckBox(tr("Contours"));
+	m_eda_contour_check->setVisible(false);
+	eda_options->addWidget(m_eda_contour_check);
 	m_eda_bw_label = new QLabel(tr("Smoothing"));
 	m_eda_bw_label->setVisible(false);
 	eda_options->addWidget(m_eda_bw_label);
@@ -2016,6 +2021,12 @@ void AnalysisView::setupUi()
 	m_eda_ellipse_spin->setToolTip(tr("Confidence level for the ellipses (68% \u2248 1\u03C3, 95% \u2248 2\u03C3)"));
 	m_eda_ellipse_spin->setVisible(false);
 	eda_options->addWidget(m_eda_ellipse_spin);
+	m_eda_show_points_check = new QCheckBox(tr("Points"));
+	m_eda_show_points_check->setToolTip(tr("Draw the points. If there are so many of them that they hide each other, contours or "
+	                                       "ellipses alone may be easier to read."));
+	m_eda_show_points_check->setChecked(true);
+	m_eda_show_points_check->setVisible(false);
+	eda_options->addWidget(m_eda_show_points_check);
 	m_eda_formant_check = new QCheckBox(tr("Formant chart"));
 	m_eda_formant_check->setToolTip(tr("Reverse both axes (high values at bottom-left, as in F1\u00D7F2 plots)"));
 	m_eda_formant_check->setVisible(false);
@@ -2308,6 +2319,8 @@ void AnalysisView::setupUi()
 	connect(m_eda_plot_type_combo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &AnalysisView::onEdaPlotTypeChanged);
 	connect(m_eda_mean_check, &QCheckBox::toggled, this, &AnalysisView::onEdaChanged);
 	connect(m_eda_ellipse_check, &QCheckBox::toggled, this, &AnalysisView::onEdaChanged);
+	connect(m_eda_contour_check, &QCheckBox::toggled, this, &AnalysisView::onEdaChanged);
+	connect(m_eda_show_points_check, &QCheckBox::toggled, this, &AnalysisView::onEdaChanged);
 	connect(m_eda_ellipse_spin, QOverload<int>::of(&QSpinBox::valueChanged), this, &AnalysisView::onEdaChanged);
 	connect(m_eda_formant_check, &QCheckBox::toggled, this, &AnalysisView::onEdaChanged);
 

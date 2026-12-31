@@ -124,10 +124,11 @@ that the data do not contain are ignored:
      - Number of intervals, or 0 to choose it automatically (the default)
    * - ``show``
      - ``histogram``
-     - ``"bars"`` (the default), ``"density"`` or ``"bars+density"``
+     - ``"bars"`` (the default), ``"density"``, ``"bars+density"``, or ``"ridges"`` for the density curve of each level of ``group`` on a
+       row of its own
    * - ``smoothing``
-     - ``histogram``
-     - Smoothing of the density curve, between 0.1 and 5 (1 by default)
+     - ``histogram``, ``scatter``, ``formant``
+     - Smoothing of the density curves or of the ``contours``, between 0.1 and 5 (1 by default)
    * - ``bars``
      - ``bar``
      - Position of the bars of a ``group``: ``"dodge"`` (the default), ``"stack"`` or ``"fill"``
@@ -144,6 +145,9 @@ that the data do not contain are ignored:
    * - ``points``, ``violins``
      - ``boxplot``
      - ``true`` to display the observations or their density
+   * - ``points``
+     - ``scatter``, ``formant``
+     - ``false`` to hide the points, if the plot has contours, ellipses, means or lines
    * - ``regression``, ``loess``
      - ``scatter``
      - ``true`` to add a regression line or a smooth curve. ``span``, between 0.1 and 1, is the smoothness of the latter.
@@ -153,6 +157,12 @@ that the data do not contain are ignored:
    * - ``ellipses``, ``level``
      - ``scatter``, ``formant``
      - ``true`` to add ellipses, and their confidence level (0.68 by default for scatter plots, and 0.95 for formant charts)
+   * - ``contours``
+     - ``scatter``, ``formant``
+     - ``true`` to outline the smallest regions that contain given shares of the estimated distribution of each group
+   * - ``contour_levels``
+     - ``scatter``, ``formant``
+     - Shares of the ``contours``: one to five numbers between 0.05 and 0.99 (``[0.5, 0.95]`` by default)
    * - ``reverse``
      - ``scatter``
      - ``true`` to reverse both axes
@@ -210,6 +220,17 @@ vowel in this way; the second one is a heatmap of the mean duration of vowels ac
 
    var p = plot("F1 ~ F2", data, "formant", color = "Duration", colorlim = [40, 200])
    var q = plot("Preceding ~ Following", data, "heatmap", cells = "mean", value = "Duration", pool = "Speaker")
+
+If there are many observations, the shape of their distribution may be easier to read than the points. The first plot below displays the
+:ref:`density contours <stat-density-contours>` of each vowel instead of its tokens; the second one draws the distribution of F0 for
+each speaker on a row of its own:
+
+.. code:: phon
+
+   var p = plot("F1 ~ F2", data, "formant", group = "Vowel", contours = true, points = false)
+   var q = plot("~ F0", data, "histogram", group = "Speaker", show = "ridges")
+
+The contours are not available in three dimensions or with ``path``.
 
 With ``path``, a formant chart displays the movement of each group, with an arrow at the end. The following plots show the movement of
 diphthongs over time, and the change of vowels from one generation to the next:

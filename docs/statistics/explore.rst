@@ -181,6 +181,12 @@ replaces them with it, and **Smoothing** controls the smoothness of this curve. 
 very different sizes, since each curve has an area of 1. If they are drawn
 on top of the bars, however, they are scaled to the counts.
 
+If there are more than four or five groups, their curves hide each other. *Ridgelines*, in the **Show** menu, draws the curve of each
+level of **Group** on a row of its own, for example the distribution of F0 or VOT for each speaker. All the curves have the same area
+and the same vertical scale: a high, narrow curve therefore indicates that the values of a group are close to each other, not that
+the group has more observations. A curve may overlap the row above it. The rows are easier to compare if they are sorted: use *Median*
+in the **Order…** dialog. A group whose values are all identical is represented by a vertical line instead of a curve.
+
 In a **boxplot**, **Means** adds the mean of each box, **Points** displays the individual observations, and **Violins** represents
 the shape of each distribution. The latter is useful to detect distributions with two peaks, which a box cannot show. With **Pool
 by**, the boxes, the points and the violins represent the means of the speakers instead of the observations.
@@ -274,6 +280,17 @@ the two to determine whether a relation is linear. A smaller **Span** makes the 
 **Ellipses** show the center and the dispersion of each group. **Formant chart** reverses both axes, for a plot of F1 and F2 whose
 columns have other names.
 
+.. _stat-density-contours:
+
+**Contours** outlines the regions in which the points are most concentrated. The inner and outer lines enclose the smallest regions
+that contain 50% and 95% of the estimated distribution of each group, or of all the points if there is no **Group**. Unlike an ellipse,
+a contour does not assume that the points are normally distributed: it can be asymmetrical, or consist of several parts if a category
+has several variants. **Smoothing** controls the level of detail. With a small value, however, the contours follow individual points
+rather than the distribution. At least 20 points are necessary: a message below the plot indicates the groups that have fewer.
+
+If there are thousands of points, they may hide each other. In this case, uncheck **Points** in order to keep only the contours, the
+ellipses, the means or the lines. Observations can only be opened with a click if the points are displayed.
+
 .. _stat-formant-charts:
 
 Formant charts
@@ -291,7 +308,8 @@ perception of vowels than hertz.
 
 **Means** displays the mean of each vowel, and **Ellipses** an ellipse that is expected to contain a given proportion of the tokens
 of this vowel (95% by default), provided that they are normally distributed. The proportion of the observed tokens that lie inside
-the ellipse may therefore be slightly different.
+the ellipse may therefore be slightly different. If a vowel has several allophones, or if two vowels are partly merged, its tokens are
+probably not normally distributed: :ref:`Contours <stat-density-contours>` displays the shape of their distribution.
 
 .. _stat-formant-paths:
 

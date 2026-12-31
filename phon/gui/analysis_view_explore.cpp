@@ -144,6 +144,11 @@ void AnalysisView::applyEdaPlotTypeDefaults(EdaPlotType type)
 	if (type == EdaPlotType::FormantChart)
 		applyFormantPair(true);
 
+	// The points of scatter plots and formant charts, without contours.
+	guard(m_eda_contour_check, false);
+	guard(m_eda_show_points_check, true);
+	m_eda_contour_levels = ExploreSpec().contour_levels;
+
 	switch (type)
 	{
 	case EdaPlotType::FormantChart:
@@ -429,8 +434,9 @@ void AnalysisView::onCustomizeEda()
 	// With several measurements in rows of panels, each has its own Y axis.
 	const QStringList measurements = (spec.more_y.isEmpty() || spec.same_panel) ? QStringList() : ExplorePlotter::measurements(spec);
 	auto *yrange_row = add_range(tr("Custom Y range"), unit(spec.y_scale), custom.y_min, custom.y_max, spec.y_scale == AxisScale::Log);
-	form->setRowVisible(yrange_row, measurements.isEmpty());
-	if (!measurements.isEmpty()) ranges.back().check->setChecked(false);
+	const bool numeric_y = measurements.isEmpty() && !ExplorePlotter::isRidges(spec, m_analysis->has_source() ? m_analysis->data() : nullptr);
+	form->setRowVisible(yrange_row, numeric_y);
+	if (!numeric_y) ranges.back().check->setChecked(false);
 	for (auto &name : measurements)
 	{
 		const auto it = custom.y_ranges.find(name);
@@ -869,6 +875,9 @@ ExploreSpec AnalysisView::exploreSpec() const
 	spec.means = m_eda_mean_check->isChecked();
 	spec.ellipses = m_eda_ellipse_check->isChecked();
 	spec.ellipse_level = m_eda_ellipse_spin->value();
+	spec.contours = m_eda_contour_check->isChecked();
+	spec.contour_levels = m_eda_contour_levels;
+	spec.show_points = m_eda_show_points_check->isChecked();
 	spec.formant_pair = edaFormantPair();
 	spec.formant_scale = static_cast<FormantScale>(m_eda_scale_combo->currentData().toInt());
 	spec.align = static_cast<eda::TimeAlignment>(m_eda_align_combo->currentData().toInt());
@@ -955,6 +964,9 @@ void AnalysisView::setExploreSpec(const ExploreSpec &spec)
 	set_check(m_eda_mean_check, spec.means);
 	set_check(m_eda_ellipse_check, spec.ellipses);
 	set_value(m_eda_ellipse_spin, spec.ellipse_level);
+	set_check(m_eda_contour_check, spec.contours);
+	m_eda_contour_levels = spec.contour_levels;
+	set_check(m_eda_show_points_check, spec.show_points);
 	set_data(m_eda_align_combo, (int) spec.align);
 	set_check(m_eda_tracks_check, spec.tracks);
 	set_check(m_eda_smooth_check, spec.smooth);
@@ -1021,6 +1033,8 @@ void AnalysisView::applyEdaControls(const ExploreControls &ctl)
 	m_eda_mean_check->setVisible(ctl.mean_check);
 	m_eda_ellipse_check->setVisible(ctl.ellipse_check);
 	m_eda_ellipse_spin->setVisible(ctl.ellipse_spin);
+	m_eda_contour_check->setVisible(ctl.contour_check);
+	m_eda_show_points_check->setVisible(ctl.show_points_check);
 	m_eda_formant_check->setVisible(ctl.formant_check);
 	m_eda_series_label->setVisible(ctl.series_label);
 	m_eda_series_combo->setVisible(ctl.series_combo);
@@ -1055,6 +1069,7 @@ void AnalysisView::applyEdaControls(const ExploreControls &ctl)
 	if (!ctl.mean_check_tooltip.isEmpty()) m_eda_mean_check->setToolTip(ctl.mean_check_tooltip);
 	if (!ctl.ellipse_check_text.isEmpty()) m_eda_ellipse_check->setText(ctl.ellipse_check_text);
 	if (!ctl.ellipse_check_tooltip.isEmpty()) m_eda_ellipse_check->setToolTip(ctl.ellipse_check_tooltip);
+	if (!ctl.contour_check_tooltip.isEmpty()) m_eda_contour_check->setToolTip(ctl.contour_check_tooltip);
 }
 
 void AnalysisView::updateEdaPlot()

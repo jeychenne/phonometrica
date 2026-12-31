@@ -74,8 +74,10 @@ void AnalysisView::onOrderLevels(Page page)
 		variables.push_back({ name, LevelOrderDialog::levelsOf(*m_analysis->data(), name) });
 	const auto spec = exploreSpec();
 	// A variable whose levels are shown is not the one that they are compared on.
-	const bool numeric = !m_eda_level_variables.contains(spec.y) && ExplorePlotter::columnIsNumeric(m_analysis->data(), spec.y);
-	orderLevels(std::move(variables), numeric ? spec.y : QString());
+	// Without Y, this is the variable of a histogram.
+	const QString &value = spec.y.isEmpty() ? spec.x : spec.y;
+	const bool numeric = !m_eda_level_variables.contains(value) && ExplorePlotter::columnIsNumeric(m_analysis->data(), value);
+	orderLevels(std::move(variables), numeric ? value : QString());
 }
 
 void AnalysisView::orderLevels(std::vector<LevelOrderDialog::Variable> variables, const QString &y)

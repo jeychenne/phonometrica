@@ -32,6 +32,7 @@
 #include <QPixmap>
 #include <QPolygonF>
 #include <functional>
+#include <phon/gui/eda_density2d.hpp>
 #include <phon/gui/eda_loess.hpp>
 #include <phon/gui/figure_export.hpp>
 #include <phon/gui/plot_axis.hpp>
@@ -198,6 +199,15 @@ public:
 	/// the fraction of the points in each local fit. The fits are computed
 	/// when first drawn and kept with the data.
 	void setLoess(bool on, double span);
+
+	/// Whether scatter plots draw their points (default), kept until changed. Without them, only what is computed from the
+	/// points is drawn, over the same axes: means, ellipses, contours and lines. There is nothing to click.
+	void setPointsVisible(bool visible);
+
+	/// Density contours of a scatter plot, to call after its data: those of the points, or of each group. A region is
+	/// filled behind the points, and its outline is drawn over them. The axes cover the regions.
+	void setPointContours(std::vector<eda::DensityRegion> regions);
+	void setGroupContours(const std::function<std::vector<eda::DensityRegion>(const GroupData &)> &regions);
 
 	/// Overlays of box plots, kept until changed: every value as a point,
 	/// jittered sideways (each point with a source row is a click target;
@@ -516,6 +526,19 @@ public:
 	void setDensityCurves(std::vector<DensityCurve> curves);
 	void clearDensityCurve();
 
+	/// Ridgelines: the density curve of each level of a variable on a row of its own, whose name is on the Y axis. The first
+	/// row is at the top, and a curve may cover a part of the row above it. All the curves have the same vertical scale. A
+	/// row whose values do not make a curve shows them as ticks.
+	struct Ridge
+	{
+		int row = 0;                  // from the top
+		int color_index = 0;          // the level
+		std::vector<double> x, y;     // the curve: y is its height, in rows
+		std::vector<double> values;   // the ticks, if there is no curve
+	};
+	void setRidgeData(std::vector<Ridge> ridges, std::vector<QString> rows, const QString &x_label, const QString &y_label,
+	                  const QString &title);
+
 	/// Set fixed Y-axis tick positions (overrides auto-computed ticks).
 	/// Used for scaled residual plots where ticks should be at 0, 0.25, 0.50, 0.75, 1.
 	void setFixedYTicks(std::vector<double> ticks);
@@ -647,6 +670,9 @@ public:
 		eda::LoessCurve loess;
 		bool loess_done = false;
 
+		// Density contours of the group, if they are displayed (see setGroupContours).
+		std::vector<eda::DensityRegion> contours;
+
 		// Path of the group (see setPathData): its points in order, with an arrow at the last one, the name written near
 		// the arrow, and the thin lines behind it.
 		std::vector<double> path_x, path_y;
@@ -660,7 +686,7 @@ public:
 
 	/// Inner plot type within a faceted grid. One of these is set by the
 	/// caller via setFacetedData() and applied uniformly to every facet panel.
-	enum class FacetInnerMode { Histogram, BoxPlot, Scatter, GroupedScatter, BarChart, Heatmap, EffectsPlot };
+	enum class FacetInnerMode { Histogram, BoxPlot, Scatter, GroupedScatter, BarChart, Heatmap, EffectsPlot, Ridges };
 
 	/// Per-panel data for a faceted layout. Only the fields relevant to the
 	/// grid's inner mode are populated by the caller; the rest stay empty.
@@ -673,7 +699,8 @@ public:
 		// The limits of the axes, on their scale. Without them, the axis covers the data of the panel.
 		std::optional<std::pair<double, double>> x_range, y_range;
 
-		// The categories of X in a box plot or an effects plot, if they are not those of all the panels.
+		// The categories of X in a box plot or an effects plot, or the rows of ridgelines, if they are not those of all the
+		// panels.
 		std::vector<QString> categories;
 
 		// Histogram (single-series or grouped overlay; group_counts populated
@@ -683,6 +710,8 @@ public:
 		// per group when histogram is grouped; one curve total (with
 		// color_index == -1) for ungrouped histograms. Empty = no density.
 		std::vector<DensityCurve> density_curves;
+
+		std::vector<Ridge> ridges;
 
 		// BoxPlot (with optional dodged secondary grouping baked into
 		// BoxStats.secondary_index / .secondary_label; the legend uses
@@ -705,6 +734,7 @@ public:
 		// LOESS fit of the ungrouped scatter (see setLoess), computed when first drawn.
 		eda::LoessCurve loess;
 		bool loess_done = false;
+		std::vector<eda::DensityRegion> contours;   // of the ungrouped scatter
 
 		// BarChart (single-series or grouped). For grouped, bar_grouped_counts
 		// is populated; the legend labels live at the grid level
@@ -754,7 +784,7 @@ public:
 		std::vector<QString> group_labels, style_labels;
 
 		// The X categories of all the panels, in order (box plot, effects plot with a categorical focal, heatmap), so that
-		// they line up from one panel to the next, and the rows of a heatmap.
+		// they line up from one panel to the next, and the rows of a heatmap. The rows of ridgelines are the groups.
 		std::vector<QString> categories;
 		std::vector<QString> heatmap_rows;
 
@@ -824,7 +854,7 @@ protected:
 
 private:
 
-	enum class Mode { Empty, Scatter, GroupedScatter, BoxPlot, Histogram, BarChart, Heatmap, LinePlot, EffectsPlot, Surface, PpcDiscrete, Facet, Scatter3D };
+	enum class Mode { Empty, Scatter, GroupedScatter, BoxPlot, Histogram, BarChart, Heatmap, LinePlot, EffectsPlot, Surface, PpcDiscrete, Facet, Scatter3D, Ridges };
 	void renderScatter3D(QPainter &p, int left, int top, int pw, int ph);
 
 	void renderPlot(QPainter &p, int w, int h);
@@ -842,6 +872,12 @@ private:
 	std::vector<QPointF> m_eff_marks;
 	void renderBoxPlot(QPainter &p, int left, int top, int pw, int ph);
 	void renderHistogram(QPainter &p, int left, int top, int pw, int ph);
+	void renderRidges(QPainter &p, int left, int top, int pw, int ph);
+	// The color of a level: that of the group with this number, or for ridgelines with more rows than the palette has
+	// colors, a single color for all the rows that the user did not choose.
+	int colorSlot(int index) const;
+	const std::vector<QString> &ridgeLevels() const;
+	static int ridgeLabelWidth(const QFontMetrics &fm, const std::vector<QString> &labels, int limit);
 	void renderBarChart(QPainter &p, int left, int top, int pw, int ph);
 	void renderHeatmap(QPainter &p, int left, int top, int pw, int ph);
 	void renderLinePlot(QPainter &p, int left, int top, int pw, int ph);
@@ -938,6 +974,8 @@ private:
 	std::vector<GroupData> m_group_data;
 	bool m_show_means = false;
 	bool m_hist_bars = true;
+	bool m_points_visible = true;
+	std::vector<eda::DensityRegion> m_contours;   // of the single scatter
 
 	// 3D scatter (setScatter3DData): data, labels, and the view, which the user rotates by dragging.
 	std::vector<Scatter3DGroup> m_s3_groups;
@@ -992,6 +1030,11 @@ private:
 	// !m_density_curves.empty().
 	bool m_show_density = false;
 	std::vector<DensityCurve> m_density_curves;
+
+	// Ridgelines (setRidgeData). In a panel, the rows may be some of the levels.
+	std::vector<Ridge> m_ridges;
+	std::vector<QString> m_ridge_rows;
+	int m_ridge_label_width = 0;   // the room for the names of the rows, in a panel
 
 	// Fixed Y-axis ticks (empty = auto-compute via nice_tick)
 	std::vector<double> m_fixed_y_ticks;
@@ -1070,6 +1113,7 @@ private:
 	// Grid-level legend labels: only the matching one is populated based on
 	// the inner mode. Empty otherwise.
 	std::vector<QString> m_facet_hist_group_labels;
+	std::vector<QString> m_facet_ridge_levels;
 	std::vector<QString> m_facet_box_secondary_labels;
 	std::vector<QString> m_facet_box_categories;   // the X categories of every panel, see FacetedPlot::categories
 	std::vector<QString> m_facet_bar_group_labels;

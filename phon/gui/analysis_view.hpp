@@ -673,6 +673,11 @@ private:
 	QCheckBox *m_eda_mean_check = nullptr;
 	QCheckBox *m_eda_ellipse_check = nullptr;
 	QSpinBox *m_eda_ellipse_spin = nullptr;
+	// Scatter and formant chart: density contours (their levels can only be changed in scripts), and whether the points
+	// are drawn.
+	QCheckBox *m_eda_contour_check = nullptr;
+	std::vector<double> m_eda_contour_levels = ExploreSpec().contour_levels;
+	QCheckBox *m_eda_show_points_check = nullptr;
 	QCheckBox *m_eda_formant_check = nullptr;
 	// Trajectory plot: the column that identifies each track (by default, each match of a concordance in long
 	// layout), how the time of each track is aligned, and whether the individual tracks are drawn.

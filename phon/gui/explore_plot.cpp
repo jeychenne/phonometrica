@@ -926,6 +926,18 @@ void ExplorePlotter::cleanOptions(ExploreSpec &spec, const DataTable *data)
 		spec.custom.color_max.reset();
 	}
 
+	// The names of the rows of ridgelines are not numbers.
+	if (isRidges(spec, data))
+	{
+		spec.custom.y_min.reset();
+		spec.custom.y_max.reset();
+	}
+
+	// The contours, and the points, which can be hidden if there is something else to show.
+	if (!chart || (type == ExplorePlotType::FormantChart && (!spec.path.isEmpty() || spec.formant_pair == FormantPair::F1F2F3)))
+		spec.contours = false;
+	if (!canHidePoints(spec, data)) spec.show_points = true;
+
 	// The scales of the axes, the measurements and the panels.
 	const auto [scalable_x, scalable_y] = scalableAxes(spec, data);
 	if (!scalable_x) spec.x_scale = AxisScale::Linear;
@@ -1164,7 +1176,23 @@ bool ExplorePlotter::edaDensityWanted() const
 
 bool ExplorePlotter::edaDensityOnly() const
 {
-	return m_spec.hist_show == QLatin1String("density");
+	return m_spec.hist_show == QLatin1String("density") || m_spec.hist_show == QLatin1String("ridges");
+}
+
+bool ExplorePlotter::canHidePoints(const ExploreSpec &spec, const DataTable *data)
+{
+	const auto type = effectiveType(spec, data);
+	const bool formants = type == ExplorePlotType::FormantChart;
+	if (type != ExplorePlotType::Scatter && !formants) return false;
+	if (formants && (!spec.path.isEmpty() || spec.formant_pair == FormantPair::F1F2F3)) return false;
+	const bool groups = !spec.group.isEmpty();
+	if (!groups && !spec.color.isEmpty()) return false;
+	return spec.contours || (!formants && (spec.regression || spec.loess)) || (groups && (spec.means || spec.ellipses));
+}
+
+bool ExplorePlotter::isRidges(const ExploreSpec &spec, const DataTable *data)
+{
+	return spec.hist_show == QLatin1String("ridges") && effectiveType(spec, data) == ExplorePlotType::Histogram;
 }
 
 QString ExplorePlotter::edaErrorBarCaption(bool pooled, const EdaLevels &levels) const
@@ -1705,6 +1733,10 @@ void ExplorePlotter::render(PlotWidget *plot)
 	    && !isColumnNumeric(String(m_spec.color.toUtf8().constData())))
 		hint = tr("%1 is not numeric: use Group to show its levels in different colors.").arg(m_spec.color);
 
+	const bool ridges = kind == KHistogram && m_spec.hist_show == QLatin1String("ridges");
+	if (hint.isEmpty() && ridges && (m_spec.group.isEmpty() || dt->find_column(String(m_spec.group.toUtf8().constData())) < 0))
+		hint = tr("Ridgelines need a Group, whose levels are the rows.");
+
 	// Surface or clear the hint label. Visible only on validation failure.
 	if (!hint.isEmpty()) {
 		m_hint = hint;
@@ -1864,6 +1896,22 @@ void ExplorePlotter::render(PlotWidget *plot)
 		m_ctl.bw_spin = (density_on);
 	}
 	m_ctl.regline_check = (kind == KScatter && !is_formant_chart);
+	const bool contours_ok = kind == KScatter && !paths;
+	const bool contours = contours_ok && m_spec.contours;
+	{
+		m_ctl.contour_check = contours_ok;
+		QStringList shares;
+		auto levels = m_spec.contour_levels;
+		std::sort(levels.begin(), levels.end());
+		for (double share : levels) shares << QStringLiteral("%1%").arg(100 * share);
+		const QString text = shares.size() < 2 ? shares.join(QString())
+		                     : tr("%1 and %2").arg(shares.mid(0, shares.size() - 1).join(QStringLiteral(", ")), shares.last());
+		m_ctl.contour_check_tooltip = tr("Outline the smallest regions that contain %1 of the estimated distribution of the "
+		                                 "points, whatever its shape (kernel density)").arg(text);
+		if (contours) m_ctl.bw_label = m_ctl.bw_slider = m_ctl.bw_spin = true;
+		m_ctl.show_points_check = canHidePoints(m_spec, m_data);
+		m_plot->setPointsVisible(!m_ctl.show_points_check || m_spec.show_points);
+	}
 	m_ctl.logistic_check = is_rate;
 	// Pool by applies to the plots that average observations: not to counts.
 	const bool pool_ok = kind == KScatter || kind == KScatter3D || kind == KBoxPlot || kind == KMeans || is_proportion
@@ -3164,6 +3212,125 @@ void ExplorePlotter::render(PlotWidget *plot)
 	}
 
 	// ====================================================================
+	// Ridgelines: the density curve of each level of Group on its own row,
+	// in one panel or in several of them.
+	// ====================================================================
+	if (ridges)
+	{
+		partitionRows();
+		const size_t npanel = panel_rows.size();
+		std::vector<std::map<QString, std::vector<double>>> values(npanel);
+		LevelOrder group_order;
+		for (size_t f = 0; f < npanel; f++)
+			for (intptr_t r : panel_rows[f])
+			{
+				const auto group = dt->get_cell(r, g_col);
+				if (xc(r).empty() || group.empty()) continue;
+				const double d = xn(r);
+				if (!std::isfinite(d)) continue;
+				const QString level = QString::fromUtf8(group.data(), (int) group.size());
+				values[f][level].push_back(d);
+				group_order.add({ level }, { r });
+			}
+		const auto levels = arrange(group_name_q, group_order.levels());
+		if (levels.empty()) { m_plot->clear(); return; }
+
+		Panels panels(PlotWidget::FacetInnerMode::Ridges, panel_list);
+		panels.x.resize(npanel);
+		panels.y.resize(npanel);
+		double peak = 0;
+		const size_t ncol = panel_list.columnCount();
+		for (size_t f = 0; f < npanel; f++)
+		{
+			// With a free Y axis, the rows are the levels of the panels with this axis.
+			auto &cell = panels.plot.cells[f];
+			std::vector<size_t> rows;
+			for (size_t k = 0; k < levels.size(); k++)
+			{
+				bool shown = !m_spec.free_y;
+				for (size_t g = 0; g < npanel && !shown; g++)
+					shown = (panel_list.rows.empty() ? g == f : g / ncol == f / ncol) && values[g].count(levels[k]);
+				if (shown) rows.push_back(k);
+			}
+			if (m_spec.free_y) cell.categories = permuted(levels, rows);
+			for (size_t row = 0; row < rows.size(); row++)
+			{
+				panels.y[f].add(-double(row));
+				auto it = values[f].find(levels[rows[row]]);
+				if (it == values[f].end()) continue;
+				PlotWidget::Ridge ridge;
+				ridge.row = int(row);
+				ridge.color_index = int(rows[row]);
+				const auto [lo, hi] = std::minmax_element(it->second.begin(), it->second.end());
+				if (*lo < *hi)
+				{
+					auto curve = buildDensityCurve(std::move(it->second), 0, std::nan(""), std::nan(""), 0, ridge.color_index);
+					ridge.x = std::move(curve.x);
+					ridge.y = std::move(curve.y);
+					for (double v : ridge.y) peak = std::max(peak, v);
+				}
+				else ridge.values = { *lo };
+				for (double v : ridge.x) panels.x[f].add(v);
+				for (double v : ridge.values) panels.x[f].add(v);
+				cell.ridges.push_back(std::move(ridge));
+			}
+		}
+		// The same vertical scale in every row of every panel: the highest curve takes the height of 1.6 rows.
+		for (size_t f = 0; f < npanel; f++)
+			for (auto &ridge : panels.plot.cells[f].ridges)
+				for (double &v : ridge.y)
+				{
+					v *= 1.6 / peak;
+					panels.y[f].add(v - ridge.row);
+				}
+		const QString title = x_name_q + QStringLiteral(" by ") + group_name_q + facet_suffix;
+		if (!panelled)
+		{
+			m_plot->setRidgeData(std::move(panels.plot.cells[0].ridges), levels, x_name_q, group_name_q, title);
+			applyCustomization();
+			return;
+		}
+		panels.x_limits = [](const Extent &e) -> std::optional<Range> {
+			return e.hi > e.lo ? Range(e.lo, e.hi) : Range(e.lo - 0.5, e.hi + 0.5);
+		};
+		panels.y_limits = [](const Extent &e) -> std::optional<Range> { return Range(e.lo - 0.3, std::max(e.hi, 0.4) + 0.1); };
+		panels.plot.group_labels = levels;
+		panels.plot.x_label = x_name_q;
+		panels.plot.y_label = group_name_q;
+		panels.plot.title = title;
+		showPanels(std::move(panels));
+		return;
+	}
+
+	// ── Helper: the density contours of the points of a scatter plot, or of a group ──
+	QStringList no_contours;   // the groups that do not have enough points
+	auto contoursOf = [&](const std::vector<double> &x, const std::vector<double> &y, const QString &group) {
+		if (!contours || x.empty()) return std::vector<eda::DensityRegion>();
+		eda::Density2DOptions options;
+		options.regions = m_spec.contour_levels;
+		options.adjust = m_spec.bandwidth;
+		auto density = eda::density_2d(x, y, options);
+		QString name = group;
+		name.replace(QChar(0x1F), QStringLiteral(" × "));
+		if (!density.valid() && !no_contours.contains(name)) no_contours << name;
+		return std::move(density.regions);
+	};
+	auto groupContours = [&](const PlotWidget::GroupData &gd) { return contoursOf(gd.x, gd.y, gd.label); };
+	auto noteContours = [&]() {
+		if (no_contours.isEmpty()) return;
+		const QString reason = tr("a contour needs at least 20 points that vary in both directions");
+		if (g_col < 0)
+		{
+			addNote(m_note, panelled ? tr("Some panels have no contours: %1.").arg(reason) : tr("There are no contours: %1.").arg(reason));
+			return;
+		}
+		QString names = no_contours.mid(0, 6).join(QStringLiteral(", "));
+		if (no_contours.size() > 6) names += QStringLiteral("…");
+		addNote(m_note, panelled ? tr("Contours are missing for %1 in some panels: %2.").arg(names, reason)
+		                         : tr("There are no contours for %1: %2.").arg(names, reason));
+	};
+
+	// ====================================================================
 	// Faceted dispatch — when Facet is active, partition rows by facet
 	// level, build a per-cell data structure, then ship the whole thing
 	// to PlotWidget::setFacetedData() which lays them out as small
@@ -3386,7 +3553,12 @@ void ExplorePlotter::render(PlotWidget *plot)
 					for (double v : { y - dy, y + dy }) panels.y[f].add(v);
 				};
 				for (size_t i = 0; i < pts.x.size(); i++) extend(pts.x[i], pts.y[i], 0, 0);
+				auto extendContours = [&](const std::vector<eda::DensityRegion> &regions) {
+					eda::extend_range(regions, panels.x[f].lo, panels.x[f].hi, panels.y[f].lo, panels.y[f].hi);
+				};
 				if (g_col < 0) {
+					cell.contours = contoursOf(pts.x, pts.y, QString());
+					extendContours(cell.contours);
 					if (m_spec.regression) {
 						auto line = fitLine(pts.x, pts.y);
 						cell.show_regression = line.valid;
@@ -3404,6 +3576,8 @@ void ExplorePlotter::render(PlotWidget *plot)
 					cell.group_data = PlotWidget::buildGroups(pts.groups, pts.x, pts.y, chi2_scale, pts.labels, pts.styles,
 					                                          pts.rows, group_labels, style_labels);
 					for (auto &gd : cell.group_data) {
+						gd.contours = groupContours(gd);
+						extendContours(gd.contours);
 						if (!show_ellipses || !gd.ellipse_valid) continue;
 						double c = std::cos(gd.ellipse_angle), s = std::sin(gd.ellipse_angle);
 						extend(gd.mean_x, gd.mean_y, std::hypot(gd.ellipse_a * c, gd.ellipse_b * s),
@@ -3412,6 +3586,7 @@ void ExplorePlotter::render(PlotWidget *plot)
 				}
 			}
 			if (std::all_of(panels.x.begin(), panels.x.end(), [](auto &e) { return e.empty(); })) { m_plot->clear(); return; }
+			noteContours();
 			applyColorScale();
 			panels.colors.lo = color_lo;
 			panels.colors.hi = color_hi;
@@ -3573,6 +3748,7 @@ void ExplorePlotter::render(PlotWidget *plot)
 				formant, formant,
 				std::move(pts.labels), std::move(pts.styles), std::move(pts.rows),
 				show_regression_lines, group_levels, style_levels);
+			if (contours) m_plot->setGroupContours(groupContours);
 		}
 		else
 		{
@@ -3580,6 +3756,7 @@ void ExplorePlotter::render(PlotWidget *plot)
 			FittedLine line;
 			if (m_spec.regression) line = fitLine(pts.x, pts.y);
 
+			auto regions = contoursOf(pts.x, pts.y, QString());
 			QString title = y_name_q + QStringLiteral(" ~ ") + x_name_q;
 			if (has_label && l_col >= 0)
 				title += QStringLiteral(" / ") + m_spec.label;
@@ -3592,12 +3769,14 @@ void ExplorePlotter::render(PlotWidget *plot)
 			for (double v : pts.colors) extendColors(v);
 			m_plot->setPointValues(std::move(pts.colors));
 			applyColorScale();
+			m_plot->setPointContours(std::move(regions));
 
 			if (line.valid)
 				m_plot->setRegressionLine(line.intercept, line.slope, line.r2);
 			else
 				m_plot->clearRegressionLine();
 		}
+		noteContours();
 	}
 
 	// The user's customization is applied at the very end, so that it overrides the title, the labels and the limits set above.

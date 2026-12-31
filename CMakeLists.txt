@@ -1673,6 +1673,12 @@ if(WITH_APPLICATION)
     set_target_properties(test_eda_table PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
     add_test(NAME eda_table COMMAND test_eda_table)
 
+    # Headless test of the density contours of the Explore tab's scatter plots, against R (see tools/test_eda_density2d.cpp).
+    add_executable(test_eda_density2d tools/test_eda_density2d.cpp phon/gui/eda_density2d.cpp)
+    target_include_directories(test_eda_density2d PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    set_target_properties(test_eda_density2d PROPERTIES AUTOMOC OFF AUTOUIC OFF AUTORCC OFF)
+    add_test(NAME eda_density2d COMMAND test_eda_density2d)
+
     # Headless test of the axes of the plots (see tools/test_plot_axis.cpp).
     add_executable(test_plot_axis tools/test_plot_axis.cpp phon/gui/plot_axis.cpp)
     target_include_directories(test_plot_axis PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})

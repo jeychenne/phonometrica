@@ -153,11 +153,11 @@ const std::vector<DataOption> &dataOptions()
 		{ "series",     { T::Trajectory, T::FormantChart } },
 		{ "bins",       { T::Histogram, T::Proportion, T::Trajectory, T::FormantChart } },
 		{ "show",       { T::Histogram } },
-		{ "smoothing",  { T::Histogram } },
+		{ "smoothing",  { T::Histogram, T::Scatter, T::FormantChart } },
 		{ "bars",       { T::BarChart } },
 		{ "error_bars", { T::BarChart, T::Means } },
 		{ "means",      { T::BoxPlot, T::Scatter, T::FormantChart } },
-		{ "points",     { T::BoxPlot } },
+		{ "points",     { T::BoxPlot, T::Scatter, T::FormantChart } },
 		{ "violins",    { T::BoxPlot } },
 		{ "regression", { T::Scatter } },
 		{ "loess",      { T::Scatter } },
@@ -165,6 +165,8 @@ const std::vector<DataOption> &dataOptions()
 		{ "span",       { T::Scatter } },
 		{ "ellipses",   { T::Scatter, T::FormantChart } },
 		{ "level",      { T::Scatter, T::FormantChart } },
+		{ "contours",   { T::Scatter, T::FormantChart } },
+		{ "contour_levels", { T::Scatter, T::FormantChart } },
 		{ "reverse",    { T::Scatter } },
 		{ "scale",      { T::FormantChart } },
 		{ "rotation",   { T::FormantChart } },
@@ -230,6 +232,18 @@ struct OptionReader
 	bool boolean(const Variant &v) const
 	{
 		try { return v.to<bool>(); } catch (std::exception &) { bad(QStringLiteral("true or false")); }
+	}
+
+	// The shares of the distribution inside density contours.
+	std::vector<double> shares(const Variant &v) const
+	{
+		const QString expected = QStringLiteral("a list of one to five different numbers between 0.05 and 0.99, e.g. [0.5, 0.95]");
+		std::vector<double> values = numbers(v);
+		std::sort(values.begin(), values.end());
+		const bool valid = !values.empty() && values.size() <= 5 && values.front() >= 0.05 && values.back() <= 0.99
+		                   && std::adjacent_find(values.begin(), values.end()) == values.end();
+		if (!valid) bad(expected);
+		return values;
 	}
 
 	QString string(const Variant &v) const
@@ -345,7 +359,8 @@ struct OptionReader
 	}
 
 	// Two numbers, as a List or an Array.
-	std::pair<double, double> pair(const Variant &v) const
+	// A list or an array of numbers; empty if it is something else.
+	static std::vector<double> numbers(const Variant &v)
 	{
 		std::vector<double> values;
 		try
@@ -363,6 +378,12 @@ struct OptionReader
 			}
 			catch (std::exception &) { values.clear(); }
 		}
+		return values;
+	}
+
+	std::pair<double, double> pair(const Variant &v) const
+	{
+		const std::vector<double> values = numbers(v);
 		if (values.size() != 2 || !std::isfinite(values[0]) || !std::isfinite(values[1]))
 			bad(QStringLiteral("two numbers, e.g. [200, 1000]"));
 		return { values[0], values[1] };
@@ -657,7 +678,7 @@ ExploreSpec buildDataSpec(Isolate &iso, const PlotFormula &formula, const DataTa
 		}
 		else if (key == "show")
 		{
-			QString s = r.choice(v, { "bars", "bars+density", "density" });
+			QString s = r.choice(v, { "bars", "bars+density", "density", "ridges" });
 			spec.hist_show = (s == QLatin1String("bars+density")) ? QStringLiteral("both") : s;
 		}
 		else if (key == "smoothing")
@@ -680,7 +701,9 @@ ExploreSpec buildDataSpec(Isolate &iso, const PlotFormula &formula, const DataTa
 			               : (s == QLatin1String("none")) ? eda::ErrorBar::None : eda::ErrorBar::CI;
 		}
 		else if (key == "means") spec.means = r.boolean(v);
-		else if (key == "points") spec.points = r.boolean(v);
+		else if (key == "points") spec.points = spec.show_points = r.boolean(v);
+		else if (key == "contours") spec.contours = r.boolean(v);
+		else if (key == "contour_levels") spec.contour_levels = r.shares(v);
 		else if (key == "violins") spec.violins = r.boolean(v);
 		else if (key == "regression") spec.regression = r.boolean(v);
 		else if (key == "loess") spec.loess = r.boolean(v);
@@ -741,6 +764,37 @@ ExploreSpec buildDataSpec(Isolate &iso, const PlotFormula &formula, const DataTa
 		                         "each group"));
 	// "auto" has already chosen its kind for the next checks.
 	const ExplorePlotType drawn = ExplorePlotter::effectiveType(spec, &data);
+
+	// The points: those of a box plot, which are hidden by default, or of a scatter plot, and its contours.
+	if (drawn == T::Scatter || drawn == T::FormantChart)
+	{
+		spec.points = false;
+		for (auto *name : { "contours", "contour_levels", "smoothing", "points" })
+		{
+			if (has(name) && spec.formant_pair == FormantPair::F1F2F3)
+				fail(iso, QStringLiteral("option \"%1\" does not apply to the 3D formant chart").arg(QLatin1String(name)));
+			if (has(name) && has("path"))
+				fail(iso, QStringLiteral("option \"%1\" does not apply to a formant chart with \"path\", in which the paths "
+				                         "replace the points").arg(QLatin1String(name)));
+		}
+		for (auto *name : { "contour_levels", "smoothing" })
+			if (has(name) && !spec.contours)
+				fail(iso, QStringLiteral("option \"%1\" applies to the density contours: add contours = true").arg(QLatin1String(name)));
+		if (!spec.show_points && !spec.color.isEmpty())
+			fail(iso, QStringLiteral("points = false cannot be used with \"color\", which is the color of the points"));
+		if (!spec.show_points && !ExplorePlotter::canHidePoints(spec, &data))
+			fail(iso, QStringLiteral("points = false would leave nothing to show: add contours, or for groups, means or ellipses"));
+	}
+	else spec.show_points = true;
+	if (spec.hist_show == QLatin1String("ridges"))
+	{
+		if (spec.group.isEmpty())
+			fail(iso, QStringLiteral("show = \"ridges\" needs \"group\": its levels are the rows of the plot"));
+		if (has("bins"))
+			fail(iso, QStringLiteral("option \"bins\" does not apply to ridgelines, which are density curves: use \"smoothing\""));
+		if (has("ylim"))
+			fail(iso, QStringLiteral("option \"ylim\" does not apply to ridgelines, whose Y axis has the levels of \"group\""));
+	}
 
 	// The axes.
 	const auto [scalable_x, scalable_y] = ExplorePlotter::scalableAxes(spec, &data);
@@ -871,9 +925,9 @@ ExploreSpec buildDataSpec(Isolate &iso, const PlotFormula &formula, const DataTa
 		fail(iso, QStringLiteral("option \"pool\" applies to bars of means (\"y ~ x\"), not to bars of counts"));
 	if (has("span") && !spec.loess)
 		fail(iso, QStringLiteral("option \"span\" applies to the LOESS curve: add loess = true"));
-	if (has("smoothing") && spec.hist_show == QLatin1String("bars"))
-		fail(iso, QStringLiteral("option \"smoothing\" applies to density curves: add show = \"density\" or "
-		                         "show = \"bars+density\""));
+	if (has("smoothing") && !spec.contours && spec.hist_show == QLatin1String("bars"))
+		fail(iso, QStringLiteral("option \"smoothing\" applies to density curves: add show = \"density\", "
+		                         "show = \"bars+density\" or show = \"ridges\""));
 	if (has("bars") && (!spec.y.isEmpty() || spec.group.isEmpty()))
 		fail(iso, QStringLiteral("option \"bars\" applies to bars of counts with a group (\"~ x\" and group = ...)"));
 	if (has("error_bars") && type == T::BarChart && spec.y.isEmpty())
@@ -1359,7 +1413,7 @@ QString exploreSpecToScript(const ExploreSpec &spec, const QString &data)
 	switch (type)
 	{
 	case T::Histogram:
-		if (spec.bins != 0 && spec.hist_show != QLatin1String("density")) args << QStringLiteral("bins = %1").arg(spec.bins);
+		if (spec.bins != 0 && spec.hist_show != QLatin1String("density") && spec.hist_show != QLatin1String("ridges")) args << QStringLiteral("bins = %1").arg(spec.bins);
 		if (spec.hist_show != defaults.hist_show)
 			args << QStringLiteral("show = %1").arg(literal(spec.hist_show == QLatin1String("both") ? QStringLiteral("bars+density") : spec.hist_show));
 		if (spec.hist_show != QLatin1String("bars") && spec.bandwidth != defaults.bandwidth)
@@ -1408,6 +1462,23 @@ QString exploreSpecToScript(const ExploreSpec &spec, const QString &data)
 		flag("ellipses", spec.ellipses, false);
 		if (spec.ellipses && spec.ellipse_level != (type == T::FormantChart ? 95 : 68))
 			args << QStringLiteral("level = %1").arg(number(spec.ellipse_level / 100.0));
+		if (!paths && !chart3d && spec.contours)
+		{
+			args << QStringLiteral("contours = true");
+			if (spec.contour_levels != defaults.contour_levels)
+			{
+				QStringList levels;
+				for (double share : spec.contour_levels) levels << number(share);
+				args << QStringLiteral("contour_levels = [%1]").arg(levels.join(QStringLiteral(", ")));
+			}
+			if (spec.bandwidth != defaults.bandwidth) args << QStringLiteral("smoothing = %1").arg(number(spec.bandwidth));
+		}
+		if (!spec.show_points)
+		{
+			ExploreSpec typed = spec;
+			typed.type = type;
+			if (ExplorePlotter::canHidePoints(typed, nullptr)) args << QStringLiteral("points = false");
+		}
 		if (type == T::FormantChart && spec.formant_scale != FormantScale::Hz)
 			args << QStringLiteral("scale = \"%1\"").arg(spec.formant_scale == FormantScale::Bark ? "bark" : "erb");
 		if (chart3d && std::isfinite(spec.yaw) && std::isfinite(spec.pitch)

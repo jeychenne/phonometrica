@@ -37,8 +37,10 @@
 #include <string>
 #include <vector>
 #include <QApplication>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -2272,6 +2274,332 @@ int main(int argc, char **argv)
 			combo("Choose a plot type")->setCurrentText("Means");
 			check(view.exploreSpec().more_y.isEmpty() && x_scale->currentText() == "Linear" && facet->currentIndex() == 0,
 			      "tab: another type of plot starts afresh");
+		}
+	}
+
+	// ── Density contours and ridgelines ──────────────────────────────────────────────────────────────────────────────
+
+	{
+		QTemporaryDir dir;
+		const QString path = dir.filePath("densities.csv");
+		{
+			// Two groups of 60 points, the first one (a) at the bottom left, one of 8 points (few), and one of 25 points with
+			// the same x (flat). "level" has 24 levels, more than a palette has colors, each of five values.
+			QFile file(path);
+			if (!file.open(QIODevice::WriteOnly)) return 2;
+			std::mt19937 rng(7);
+			auto normal = [&rng]() {   // the same on every platform
+				const double u = (rng() + 0.5) / 4294967296.0, v = (rng() + 0.5) / 4294967296.0;
+				return std::sqrt(-2 * std::log(u)) * std::cos(6.283185307179586 * v);
+			};
+			file.write("x\ty\tg\tsex\tstyle\tlevel\tpos\tsame\n");
+			struct Part { const char *name; int n; double x, y, sx, sy; };
+			int row = 0;
+			for (auto &part : { Part{ "a", 60, 400, 300, 30, 25 }, Part{ "b", 60, 700, 520, 40, 45 }, Part{ "few", 8, 560, 420, 20, 20 },
+			                    Part{ "flat", 25, 500, 500, 0, 30 } })
+				for (int i = 0; i < part.n; i++, row++)
+				{
+					const double x = part.x + part.sx * normal(), y = part.y + part.sy * normal();
+					file.write(QByteArray::number(x, 'f', 3) + "\t" + QByteArray::number(y, 'f', 3) + "\t" + part.name + "\t"
+					           + (i % 2 ? "m" : "f") + "\t" + (i % 4 < 2 ? "read" : "free") + "\tl" + QByteArray::number(10 + row % 24) + "\t"
+					           + QByteArray::number(i % 10) + "\t5\n");
+				}
+		}
+		auto data = open_path(String(path.toUtf8().constData()));
+		AnalysisView view(Handle<Analysis>::make(nullptr, data));
+		const intptr_t x_col = data->find_column("x"), y_col = data->find_column("y"), g_col = data->find_column("g");
+		auto column = [&](const char *group, intptr_t col) {
+			std::vector<double> values;
+			for (intptr_t r = 0; r < data->row_count(); r++)
+				if (!group || std::string(data->get_cell(r, g_col).data()) == group) values.push_back(data->get_number(r, col));
+			return values;
+		};
+		auto note = [&](const ExploreSpec &spec) {
+			PlotWidget plot;
+			ExplorePlotter plotter(spec, data.get());
+			plotter.render(&plot);
+			return plotter.note();
+		};
+		auto image = [&](const ExploreSpec &spec) {
+			PlotWidget plot;
+			plot.resize(900, 600);
+			ExplorePlotter(spec, data.get()).render(&plot);
+			return plot.grab().toImage();
+		};
+
+		ExploreSpec scatter;
+		scatter.type = ExplorePlotType::Scatter;
+		scatter.x = "x";
+		scatter.y = "y";
+		scatter.group = "g";
+		scatter.contours = true;
+		ExploreSpec alone = scatter;
+		alone.show_points = false;
+
+		// ── The outline drawn is that of density_2d() ──
+		{
+			// The places of the points give the scale of the axes, which is the same without the points.
+			const auto places = rowPlaces(scatter, data.get());
+			auto scale = [&](intptr_t col, bool across) {
+				double n = 0, sv = 0, sp = 0, svv = 0, svp = 0;
+				for (auto &[row, all] : places)
+				{
+					const double v = data->get_number(row, col), p = across ? all[0].x : all[0].y;
+					n++; sv += v; sp += p; svv += v * v; svp += v * p;
+				}
+				const double slope = (n * svp - sv * sp) / (n * svv - sv * sv);
+				return std::pair((sp - slope * sv) / n, slope);
+			};
+			const auto [x0, x1] = scale(x_col, true);
+			const auto [y0, y1] = scale(y_col, false);
+			for (double smoothing : { 1.0, 2.0 })
+			{
+				auto spec = alone;
+				spec.bandwidth = smoothing;
+				double left = 1e9, right = -1e9, bottom = 1e9, top = -1e9;
+				eda::Density2DOptions options;
+				options.adjust = smoothing;
+				const auto density = eda::density_2d(column("a", x_col), column("a", y_col), options);
+				eda::extend_range(density.regions, left, right, bottom, top);
+				// The blue pixels of the frame, away from the legend.
+				const QImage drawn = image(spec);
+				const int blue = rowHues(scatter, data.get()).at(0);
+				int l = 1000, r = -1, t = 1000, b = -1;
+				for (int x = 60; x < 600; x++)
+					for (int y = 20; y < 560; y++)
+						if (sameHue(hueOf(drawn.pixel(x, y)), blue)) { l = std::min(l, x); r = std::max(r, x); t = std::min(t, y); b = std::max(b, y); }
+				if (smoothing == 1.0)
+				{
+					auto close = [](double pixel, double place) { return std::abs(pixel - place) <= 4; };
+					const bool ok = close(l, x0 + x1 * left) && close(r, x0 + x1 * right) && close(b, y0 + y1 * bottom) && close(t, y0 + y1 * top);
+					if (!ok) std::printf("  expected: %.1f %.1f %.1f %.1f, drawn: %d %d %d %d\n", x0 + x1 * left, x0 + x1 * right,
+					                     y0 + y1 * bottom, y0 + y1 * top, l, r, b, t);
+					check(ok, "contours: the outline of a group is that of its 95% region, on the axes of the points");
+				}
+				// The axes make room for a larger region.
+				else check(l > 65 && b < 545 && r > l, "contours: the axes cover the regions with more smoothing");
+			}
+		}
+
+		// ── The points, and the groups without contours ──
+		{
+			check(draw(scatter, data.get()).clicks > 0 && draw(alone, data.get()).clicks == 0, "contours: nothing to click without the points");
+			const QString text = note(scatter);
+			check(text.contains("few") && text.contains("flat") && text.contains("at least 20 points") && !text.contains("a, "),
+			      "contours: a note names the groups that have none (" + str(text) + ")");
+			auto one = scatter;
+			one.group.clear();
+			auto bare = one;
+			bare.contours = false;
+			check(note(one).isEmpty() && image(one) != image(bare),
+			      "contours: without groups");
+			auto levels = one;
+			levels.contour_levels = { 0.25, 0.5, 0.75 };
+			check(image(levels) != image(one), "contours: other levels give other lines");
+			auto constant = one;
+			constant.x = "same";
+			check(note(constant).contains("There are no contours"), "contours: a note if there are none at all");
+			auto panels = scatter;
+			panels.facet = "sex";
+			panels.show_points = false;
+			check(note(panels).contains("in some panels") && image(panels) != image(alone), "contours: in panels");
+			auto plain = scatter;
+			plain.contours = false;
+			plain.show_points = false;
+			check(!ExplorePlotter::canHidePoints(plain, data.get()) && draw(plain, data.get()).clicks > 0,
+			      "points: they are drawn if there is nothing else");
+			plain.ellipses = true;
+			check(ExplorePlotter::canHidePoints(plain, data.get()) && draw(plain, data.get()).clicks == 0, "points: hidden under ellipses");
+			auto colored = one;
+			colored.color = "pos";
+			colored.show_points = false;
+			check(!ExplorePlotter::canHidePoints(colored, data.get()) && draw(colored, data.get()).clicks > 0,
+			      "points: they are drawn if their color shows a variable");
+			auto pooled = scatter;
+			pooled.pool = "level";
+			check(note(pooled).contains("few"), "contours: of the means of the speakers");
+			auto same_summary = scatter;
+			same_summary.contours = false;
+			check(same(ExplorePlotter(scatter, data.get()).summary(), ExplorePlotter(same_summary, data.get()).summary()),
+			      "contours: the summary does not change");
+		}
+
+		// ── Ridgelines ──
+		ExploreSpec ridges;
+		ridges.type = ExplorePlotType::Histogram;
+		ridges.x = "x";
+		ridges.group = "g";
+		ridges.hist_show = "ridges";
+		{
+			auto names = [&](const ExploreSpec &spec, const QStringList &wanted, QSize size = QSize(900, 600)) {
+				std::map<double, QString> rows;   // from the top
+				for (auto &t : plotTexts(spec, data.get(), size))
+					if (wanted.contains(t.text)) rows[t.rect.center().y() + t.rect.center().x() * 1e-4] = t.text;
+				QStringList out;
+				for (auto &[y, name] : rows) out << name;
+				return out;
+			};
+			const QStringList groups = { "a", "b", "few", "flat" };
+			check(names(ridges, groups) == groups, "ridgelines: a row for each level, from the top (" + str(names(ridges, groups).join(' ')) + ")");
+			auto ordered = ridges;
+			ordered.order["g"] = { "flat", "b", "a", "few" };
+			check(names(ordered, groups) == QStringList({ "flat", "b", "a", "few" }), "ridgelines: the rows follow the chosen order");
+
+			// The colors of the groups, from the top to the bottom; the third row is narrow, and the fourth one is a tick.
+			const QImage drawn = image(ridges);
+			std::vector<int> seen;
+			for (int y = 0; y < drawn.height(); y++)
+				for (int x = 80; x < drawn.width(); x++)
+				{
+					const int hue = hueOf(drawn.pixel(x, y));
+					if (hue >= 0 && std::none_of(seen.begin(), seen.end(), [&](int h) { return sameHue(h, hue); })) seen.push_back(hue);
+				}
+			check(seen.size() >= 4, "ridgelines: a color for each row (" + std::to_string(seen.size()) + ")");
+
+			auto many = ridges;
+			many.group = "level";
+			many.x = "y";
+			std::set<int> hues;
+			const QImage rows = image(many);
+			for (int y = 0; y < rows.height(); y++)
+				for (int x = 80; x < rows.width(); x++)
+					if (int hue = hueOf(rows.pixel(x, y)); hue >= 0) hues.insert(hue);
+			check(!hues.empty() && sameHue(*hues.begin(), *hues.rbegin()), "ridgelines: one color for more rows than there are colors");
+			many.custom.colors.custom["l15"] = QColor(220, 40, 40);
+			const QImage chosen = image(many);
+			int red = 0;
+			for (int y = 0; y < chosen.height(); y++)
+				for (int x = 80; x < chosen.width(); x++)
+					if (int hue = hueOf(chosen.pixel(x, y)); hue >= 0) red += sameHue(hue, 0);
+			check(red > 50, "ridgelines: except for a level whose color was chosen (" + std::to_string(red) + " pixels)");
+			QStringList levels;
+			for (int i = 0; i < 24; i++) levels << QStringLiteral("l%1").arg(10 + i);
+			check(names(many, levels).size() == 24, "ridgelines: the names of 24 rows");
+			check(names(many, levels, QSize(454, 200)).size() < 24, "ridgelines: some of the names if there is no room for all");
+
+			PlotWidget plot;
+			auto none = ridges;
+			none.group.clear();
+			ExplorePlotter plotter(none, data.get());
+			plotter.render(&plot);
+			check(!plot.hasData() && plotter.hint().contains("Group"), "ridgelines: a hint without a group");
+			ExplorePlotter drawer(ridges, data.get());
+			drawer.render(&plot);
+			check(drawer.drawnRowCount() == 153 && plot.yLabel() == "g" && plot.xLabel() == "x" && !drawer.controls().bins_spin,
+			      "ridgelines: the names of the axes, and no bins");
+
+			// Panels: the same rows in each of them, or with a free Y axis, those that have data.
+			auto panels = ridges;
+			panels.facet = "pos";
+			// The group of 8 points is not in the panels of the positions 8 and 9.
+			const auto shared = names(panels, { "few" }, QSize(1600, 1200)).size();
+			panels.free_y = true;
+			const auto own = names(panels, { "few" }, QSize(1600, 1200)).size();
+			check(shared == 10 && own == 8, "ridgelines: a free Y axis has the rows with data (" + std::to_string(shared) + ", " + std::to_string(own) + ")");
+		}
+
+		// ── The tab, its scripts, and the labels in small plots ──
+		{
+			std::vector<std::pair<ExploreSpec, std::string>> specs = { { scatter, "contours" }, { alone, "contours without points" }, { ridges, "ridgelines" } };
+			auto add = [&](ExploreSpec spec, const std::string &what) { specs.push_back({ spec, what }); };
+			auto s = scatter;
+			s.contour_levels = { 0.25, 0.5, 0.9 };
+			s.bandwidth = 1.5;
+			s.facet = "sex";
+			s.facet_rows = "style";
+			add(s, "contours in a table of panels");
+			s = alone;
+			s.group.clear();
+			s.x_scale = s.y_scale = AxisScale::Log;
+			s.regression = true;
+			add(s, "contours on log axes, without groups");
+			s = scatter;
+			s.style = "sex";
+			add(s, "contours with line types");
+			s = scatter;
+			s.contours = false;
+			s.show_points = false;
+			s.means = s.ellipses = true;
+			s.type = ExplorePlotType::FormantChart;
+			s.ellipse_level = 95;
+			add(s, "formant chart with ellipses only");
+			s.contours = true;
+			s.ellipses = false;
+			s.formant_scale = FormantScale::Bark;
+			add(s, "formant chart with contours and means");
+			s = ridges;
+			s.bandwidth = 0.5;
+			s.x_scale = AxisScale::Log;
+			add(s, "ridgelines on a log axis");
+			s.facet = "sex";
+			s.facet_rows = "style";
+			s.free_x = s.free_y = true;
+			add(s, "ridgelines in a table of panels");
+			s = ridges;
+			s.group = "level";
+			s.x = "y";
+			add(s, "ridgelines with many rows");
+			for (auto &[spec, what] : specs)
+			{
+				roundTrip(rt, view, spec, what);
+				for (auto size : { QSize(900, 600), QSize(454, 340) })
+					check(textsApart(plotTexts(spec, data.get(), size), size, what), what + ": the labels are apart at " + std::to_string(size.width()));
+			}
+			check(exploreSpecToScript(alone, "data").contains("contours = true, points = false"), "contours: the options of the script");
+
+			auto box = [&](const char *text, bool points_of_scatter = false) -> QCheckBox * {
+				for (auto *c : view.findChildren<QCheckBox *>())
+					if (c->text() == text && (!points_of_scatter || c->toolTip().startsWith("Draw the points."))) return c;
+				return nullptr;
+			};
+			auto *contours = box("Contours"), *points = box("Points", true);
+			check(contours && points, "tab: the check boxes of the contours and of the points");
+			if (!contours || !points) return 1;
+			auto start = scatter;
+			start.contours = false;
+			view.setExploreSpec(start);
+			check(!contours->isHidden() && points->isHidden(), "tab: the points cannot be hidden if there is nothing else");
+			contours->setChecked(true);
+			check(!points->isHidden() && points->isChecked() && contours->toolTip().contains("50% and 95%"), "tab: they can with contours");
+			points->setChecked(false);
+			check(view.exploreSpec().contours && !view.exploreSpec().show_points, "tab: contours without points");
+			contours->setChecked(false);
+			check(points->isHidden() && ExplorePlotter::canHidePoints(view.exploreSpec(), data.get()) == false, "tab: the points are back");
+			contours->setChecked(true);
+			for (auto *c : view.findChildren<QComboBox *>())
+				if (c->toolTip().startsWith("Choose a plot type")) c->setCurrentText("Histogram");
+			check(contours->isHidden() && !view.exploreSpec().contours && view.exploreSpec().show_points, "tab: another type of plot starts afresh");
+		}
+
+		// ── Speed: contours of 50,000 points in three groups ──
+		{
+			const QString big = dir.filePath("big.csv");
+			{
+				QFile file(big);
+				if (!file.open(QIODevice::WriteOnly)) return 2;
+				std::mt19937 rng(3);
+				std::normal_distribution<double> z;
+				QByteArray text = "x\ty\tg\n";
+				for (int i = 0; i < 50000; i++)
+					text += QByteArray::number(500 + 200 * (i % 3) + 50 * z(rng)) + "\t" + QByteArray::number(400 + 30 * z(rng)) + "\tg" + QByteArray::number(i % 3) + "\n";
+				file.write(text);
+			}
+			auto tokens = open_path(String(big.toUtf8().constData()));
+			for (bool contours : { false, true })
+			{
+				auto spec = alone;
+				spec.contours = contours;
+				spec.show_points = !contours;
+				PlotWidget plot;
+				plot.resize(900, 600);
+				QElapsedTimer timer;
+				timer.start();
+				ExplorePlotter(spec, tokens.get()).render(&plot);
+				const auto computed = timer.elapsed();
+				plot.grab();
+				std::printf("  50,000 points, %s: %lld ms, drawn in %lld ms\n", contours ? "contours" : "points", (long long) computed,
+				            (long long) (timer.elapsed() - computed));
+			}
 		}
 	}
 

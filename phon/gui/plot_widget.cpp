@@ -437,6 +437,7 @@ void PlotWidget::setData(std::vector<double> x, std::vector<double> y,
                           std::vector<intptr_t> source_rows)
 {
 	m_loess_single_done = false;
+	m_contours.clear();
 	m_mode = Mode::Scatter;
 	m_x = std::move(x);
 	m_y = std::move(y);
@@ -496,6 +497,7 @@ void PlotWidget::setGroupedScatterData(std::vector<QString> groups,
 	m_title = title;
 	m_x.clear();
 	m_loess_single_done = false;
+	m_contours.clear();
 	m_y.clear();
 	m_point_labels.clear();
 	m_source_rows.clear();
@@ -618,6 +620,7 @@ void PlotWidget::setBoxPlotData(std::vector<QString> groups, std::vector<double>
 	m_title = title;
 	m_x.clear();
 	m_loess_single_done = false;
+	m_contours.clear();
 	m_y.clear();
 	m_bins.clear();
 	m_hist_group_labels.clear();
@@ -1075,6 +1078,64 @@ void PlotWidget::drawLoess(QPainter &p, const eda::LoessCurve &curve, QColor col
 	p.drawPolyline(line);
 }
 
+void PlotWidget::setPointsVisible(bool visible)
+{
+	if (m_points_visible == visible) return;
+	m_points_visible = visible;
+	m_cache_valid = false;
+	update();
+}
+
+void PlotWidget::setPointContours(std::vector<eda::DensityRegion> regions)
+{
+	m_contours = std::move(regions);
+	m_cache_valid = false;
+	update();
+}
+
+void PlotWidget::setGroupContours(const std::function<std::vector<eda::DensityRegion>(const GroupData &)> &regions)
+{
+	for (auto &gd : m_group_data) gd.contours = regions(gd);
+	m_cache_valid = false;
+	update();
+}
+
+// The regions of a density: filled, the smaller ones over the larger ones, or as outlines with a halo that makes them
+// visible over dense points.
+static void draw_regions(QPainter &p, const std::vector<eda::DensityRegion> &regions, QColor color, bool filled,
+                         Qt::PenStyle style, bool halo, const Axis &toX, const Axis &toY)
+{
+	for (auto &region : regions)
+	{
+		QPainterPath path;   // with holes, if any
+		for (auto &line : region.lines)
+		{
+			if (line.x.size() < 2) continue;
+			path.moveTo(toX(line.x[0]), toY(line.y[0]));
+			for (size_t i = 1; i < line.x.size(); i++) path.lineTo(toX(line.x[i]), toY(line.y[i]));
+			if (line.closed) path.closeSubpath();
+		}
+		if (filled)
+		{
+			color.setAlpha(36);
+			p.setPen(Qt::NoPen);
+			p.setBrush(color);
+			p.drawPath(path);
+			continue;
+		}
+		p.setBrush(Qt::NoBrush);
+		if (halo)
+		{
+			QColor background = pal().background;
+			background.setAlpha(190);
+			p.setPen(QPen(background, 3.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+			p.drawPath(path);
+		}
+		p.setPen(QPen(color, 1.7, style, Qt::FlatCap, Qt::RoundJoin));
+		p.drawPath(path);
+	}
+}
+
 void PlotWidget::setGuideLines(std::vector<GuideLine> lines)
 {
 	m_guide_lines = std::move(lines);
@@ -1102,6 +1163,7 @@ void PlotWidget::setHistogramData(std::vector<double> values,
 	m_title = title;
 	m_x.clear();
 	m_loess_single_done = false;
+	m_contours.clear();
 	m_y.clear();
 	m_source_rows.clear();
 	m_boxes.clear();
@@ -1172,6 +1234,7 @@ void PlotWidget::setHistogramData(std::vector<double> values, std::vector<QStrin
 	m_title = title;
 	m_x.clear();
 	m_loess_single_done = false;
+	m_contours.clear();
 	m_y.clear();
 	m_source_rows.clear();
 	m_boxes.clear();
@@ -1204,6 +1267,7 @@ void PlotWidget::setBarChartData(std::vector<QString> labels, std::vector<int> c
 	m_title = title;
 	m_x.clear();
 	m_loess_single_done = false;
+	m_contours.clear();
 	m_y.clear();
 	m_source_rows.clear();
 	m_boxes.clear();
@@ -1250,6 +1314,7 @@ void PlotWidget::setBarChartData(std::vector<QString> labels,
 	m_title = title;
 	m_x.clear();
 	m_loess_single_done = false;
+	m_contours.clear();
 	m_y.clear();
 	m_source_rows.clear();
 	m_boxes.clear();
@@ -1343,6 +1408,7 @@ void PlotWidget::setHeatmapData(std::vector<QString> x_labels,
 	// pattern other setters follow makes detach/save paths predictable.
 	m_x.clear();
 	m_loess_single_done = false;
+	m_contours.clear();
 	m_y.clear();
 	m_point_labels.clear();
 	m_source_rows.clear();
@@ -1390,6 +1456,7 @@ void PlotWidget::setLinePlotData(std::vector<LineCurve> curves,
 	m_title = title;
 	m_x.clear();
 	m_loess_single_done = false;
+	m_contours.clear();
 	m_y.clear();
 	m_source_rows.clear();
 	m_boxes.clear();
@@ -1427,6 +1494,7 @@ void PlotWidget::setPpcDiscreteData(std::vector<PpcBarPoint> points,
 	m_title = title;
 	m_x.clear();
 	m_loess_single_done = false;
+	m_contours.clear();
 	m_y.clear();
 	m_source_rows.clear();
 	m_boxes.clear();
@@ -1504,6 +1572,21 @@ void PlotWidget::setFixedYTicks(std::vector<double> ticks)
 {
 	m_fixed_y_ticks = std::move(ticks);
 	m_cache_valid = false;
+	update();
+}
+
+void PlotWidget::setRidgeData(std::vector<Ridge> ridges, std::vector<QString> rows, const QString &x_label,
+                              const QString &y_label, const QString &title)
+{
+	const auto x_scale = m_x_scale;
+	clear();
+	m_x_scale = x_scale;
+	m_mode = Mode::Ridges;
+	m_ridges = std::move(ridges);
+	m_ridge_rows = std::move(rows);
+	m_x_label = x_label;
+	m_y_label = y_label;
+	m_title = title;
 	update();
 }
 
@@ -1620,6 +1703,7 @@ void PlotWidget::setEffectsPlotData(std::vector<EffectsCurve> curves,
 	// ellipses or legend entries.
 	m_x.clear();
 	m_loess_single_done = false;
+	m_contours.clear();
 	m_y.clear();
 	m_point_labels.clear();
 	m_source_rows.clear();
@@ -1702,6 +1786,7 @@ void PlotWidget::setFacetedData(FacetedPlot plot)
 	m_facet_row_names = std::move(plot.row_names);
 
 	m_facet_hist_group_labels.clear();
+	m_facet_ridge_levels.clear();
 	m_facet_box_secondary_labels.clear();
 	m_facet_box_categories.clear();
 	m_facet_bar_group_labels.clear();
@@ -1733,6 +1818,9 @@ void PlotWidget::setFacetedData(FacetedPlot plot)
 		m_facet_eff_level_labels = std::move(plot.categories);
 		m_facet_eff_curve_labels = std::move(plot.group_labels);
 		break;
+	case FacetInnerMode::Ridges:
+		m_facet_ridge_levels = std::move(plot.group_labels);
+		break;
 	case FacetInnerMode::Scatter:
 		break;
 	}
@@ -1750,6 +1838,7 @@ void PlotWidget::setFacetedData(FacetedPlot plot)
 	// during the inner pass.
 	m_x.clear();
 	m_loess_single_done = false;
+	m_contours.clear();
 	m_y.clear();
 	m_point_labels.clear();
 	m_source_rows.clear();
@@ -1791,12 +1880,15 @@ void PlotWidget::clear()
 {
 	m_mode = Mode::Empty;
 	m_message.clear();
+	m_ridges.clear();
+	m_ridge_rows.clear();
 	m_paths = false;
 	m_path_caption.clear();
 	m_guide_lines.clear();
 	m_s3_groups.clear();
 	m_x.clear();
 	m_loess_single_done = false;
+	m_contours.clear();
 	m_y.clear();
 	m_point_labels.clear();
 	m_source_rows.clear();
@@ -1840,6 +1932,7 @@ void PlotWidget::clear()
 	m_fixed_y_ticks.clear();
 	m_facet_cells.clear();
 	m_facet_hist_group_labels.clear();
+	m_facet_ridge_levels.clear();
 	m_facet_box_secondary_labels.clear();
 	m_facet_box_categories.clear();
 	m_facet_bar_group_labels.clear();
@@ -2281,6 +2374,7 @@ void PlotWidget::renderPlot(QPainter &p, int w, int h)
 	case Mode::GroupedScatter: renderGroupedScatter(p, left, top, pw, ph); break;
 	case Mode::BoxPlot:        renderBoxPlot(p, left, top, pw, ph); break;
 	case Mode::Histogram:      renderHistogram(p, left, top, pw, ph); break;
+	case Mode::Ridges:         renderRidges(p, left, top, pw, ph); break;
 	case Mode::BarChart:       renderBarChart(p, left, top, pw, ph); break;
 	case Mode::Heatmap:        renderHeatmap(p, left, top, pw, ph); break;
 	case Mode::LinePlot:       renderLinePlot(p, left, top, pw, ph); break;
@@ -2390,8 +2484,21 @@ void PlotWidget::renderScatter(QPainter &p, int left, int top, int pw, int ph,
 	int right  = left + pw;
 
 	double xlo, xhi, ylo, yhi;
-	axis_range(m_x, xlo, xhi);
-	axis_range(m_y, ylo, yhi);
+	if (m_contours.empty())
+	{
+		axis_range(m_x, xlo, xhi);
+		axis_range(m_y, ylo, yhi);
+	}
+	else
+	{
+		double x1 = 1e300, x2 = -1e300, y1 = 1e300, y2 = -1e300;
+		eda::extend_range(m_contours, x1, x2, y1, y2);
+		std::vector<double> xs = m_x, ys = m_y;
+		xs.insert(xs.end(), { x1, x2 });
+		ys.insert(ys.end(), { y1, y2 });
+		axis_range(xs, xlo, xhi);
+		axis_range(ys, ylo, yhi);
+	}
 
 	if (m_forced_xrange.has_value()) {
 		xlo = m_forced_xrange->first;
@@ -2472,9 +2579,13 @@ void PlotWidget::renderScatter(QPainter &p, int left, int top, int pw, int ph,
 		p.setFont(base_font);
 	}
 
+	// The density contours have the neutral color of the axes if the colors are those of a scale.
+	const QColor contour_color = hasContinuousColors() ? pal().axis : pal().density;
+	draw_regions(p, m_contours, contour_color, true, Qt::SolidLine, false, dataToX, dataToY);
+
 	// Points
 	bool track_hits = m_collect_hits && !m_source_rows.empty();
-	size_t n = std::min(m_x.size(), m_y.size());
+	size_t n = m_points_visible ? std::min(m_x.size(), m_y.size()) : 0;
 	const bool scaled = m_color_scale && m_point_values.size() == m_x.size();
 	if (track_hits)
 		m_hit_targets.reserve(m_hit_targets.size() + n);
@@ -2533,6 +2644,7 @@ void PlotWidget::renderScatter(QPainter &p, int left, int top, int pw, int ph,
 			}
 		}
 	}
+	draw_regions(p, m_contours, contour_color, false, Qt::SolidLine, m_points_visible, dataToX, dataToY);
 	// LOESS smoother, over the points.
 	if (m_loess_on)
 		drawLoess(p, loessOf(m_x, m_y, m_loess_single, m_loess_single_done), pal().regline, dataToX, dataToY);
@@ -2582,6 +2694,7 @@ void PlotWidget::renderGroupedScatter(QPainter &p, int left, int top, int pw, in
 		for (double v : gd.x) { xlo = std::min(xlo, v); xhi = std::max(xhi, v); }
 		for (double v : gd.y) { ylo = std::min(ylo, v); yhi = std::max(yhi, v); }
 		if (m_paths) gd.extendRange(m_show_ellipses, xlo, xhi, ylo, yhi);
+		eda::extend_range(gd.contours, xlo, xhi, ylo, yhi);
 	}
 	// Pad the ellipses into the axis range if they would extend beyond data bounds.
 	if (m_show_ellipses && !m_paths)
@@ -2682,8 +2795,12 @@ void PlotWidget::renderGroupedScatter(QPainter &p, int left, int top, int pw, in
 		}
 	}
 
+	auto style_of = [styled](const GroupData &gd) { return styled ? STYLE_PENS[gd.style_index % NUM_STYLE_PENS] : Qt::SolidLine; };
+	for (auto &gd : m_group_data)
+		draw_regions(p, gd.contours, group_color(gd.color_index), true, Qt::SolidLine, false, dataToX, dataToY);
+
 	// Draw points per group.
-	for (int g = 0; g < ngroups; g++)
+	for (int g = 0; g < ngroups && m_points_visible; g++)
 	{
 		auto &gd = m_group_data[g];
 		QColor pc = group_color(gd.color_index);
@@ -2746,6 +2863,9 @@ void PlotWidget::renderGroupedScatter(QPainter &p, int left, int top, int pw, in
 			}
 		}
 	}
+
+	for (auto &gd : m_group_data)
+		draw_regions(p, gd.contours, group_color(gd.color_index).darker(110), false, style_of(gd), m_points_visible, dataToX, dataToY);
 
 	// Per-group OLS regression lines, drawn on top of points so the
 	// trend is clearly visible against the scatter, but under the mean
@@ -3767,6 +3887,107 @@ void PlotWidget::renderHistogram(QPainter &p, int left, int top, int pw, int ph)
 	}
 }
 
+
+int PlotWidget::ridgeLabelWidth(const QFontMetrics &fm, const std::vector<QString> &labels, int limit)
+{
+	int widest = 0;
+	for (auto &label : labels) widest = std::max(widest, fm.horizontalAdvance(label));
+	return std::min(widest, limit);
+}
+
+void PlotWidget::renderRidges(QPainter &p, int left, int top, int pw, int ph)
+{
+	const int nrows = int(m_ridge_rows.size());
+	if (nrows == 0) return;
+	QFont font;
+	font.setPixelSize(11);
+	int label_width = m_ridge_label_width;
+	if (!m_facet_render_active)
+	{
+		// The names of the rows may need more room than the numbers of another axis.
+		const QFontMetrics fm(font);
+		label_width = ridgeLabelWidth(fm, m_ridge_rows, std::max(40, pw / 3));
+		const int lead = std::max(0, label_width + 20 + fm.descent() + 2 - MARGIN_LEFT);
+		left += lead;
+		pw -= lead;
+	}
+	if (pw < 10) return;
+
+	double xlo = 1e300, xhi = -1e300, yhi = 0;
+	for (auto &ridge : m_ridges)
+	{
+		for (auto *values : { &ridge.x, &ridge.values })
+			for (double v : *values) { xlo = std::min(xlo, v); xhi = std::max(xhi, v); }
+		for (double v : ridge.y) yhi = std::max(yhi, v - ridge.row);
+	}
+	if (xlo > xhi) { xlo = 0; xhi = 1; }
+	if (!(xhi > xlo)) { xlo -= 0.5; xhi += 0.5; }
+	if (m_forced_xrange) std::tie(xlo, xhi) = *m_forced_xrange;
+	// The base of the first row is at 0, and that of the last one at 1 - nrows.
+	double ylo = 0.7 - nrows;
+	yhi = std::max(yhi, 0.4) + 0.1;
+	if (m_facet_render_active && m_forced_yrange) std::tie(ylo, yhi) = *m_forced_yrange;
+
+	const Axis dataToX = Axis::across(xlo, xhi, left, pw, false, m_x_scale);
+	const Axis dataToY = Axis::up(ylo, yhi, top, ph);
+	const QFontMetrics fm = draw_frame(p, left, top, pw, ph);
+	draw_x_axis(p, fm, dataToX, left, top, pw, ph, m_x_tick_labels);
+	draw_x_name(p, fm, m_x_label, left, pw, top + ph);
+	draw_y_name(p, fm, m_y_label, top, ph);
+	renderTitle(p, left, pw, top);
+
+	// The names of the rows, in smaller letters if the rows are close to each other.
+	const double spacing = std::abs(dataToY(-1) - dataToY(0));
+	QFont name_font = font;
+	name_font.setPixelSize(std::clamp(int(spacing), 7, 11));
+	const QFontMetrics nfm(name_font);
+	LabelRow names;
+	p.setFont(name_font);
+	for (int row = 0; row < nrows; row++)
+	{
+		const double y = dataToY(-row);
+		const double half = name_font.pixelSize() / 2.0;
+		const bool named = names.place(y - half, y + half);
+		// Very many rows: the lines of those that are named.
+		if (!named && spacing < 4) continue;
+		p.setPen(QPen(pal().grid, 1));
+		p.drawLine(QPointF(left + 1, y), QPointF(left + pw - 1, y));
+		p.setPen(QPen(pal().axis, 1));
+		p.drawLine(QPointF(left - 4, y), QPointF(left, y));
+		if (!named || !m_y_tick_labels) continue;
+		QString name = m_ridge_rows[size_t(row)];
+		if (nfm.horizontalAdvance(name) > label_width) name = nfm.elidedText(name, Qt::ElideRight, label_width);
+		p.drawText(QPointF(left - 6 - nfm.horizontalAdvance(name), y + nfm.ascent() / 2.0 - 1), name);
+	}
+	p.setFont(font);
+
+	// From the top to the bottom, so that a curve is over the row above it.
+	p.setClipRect(left, top, pw, ph);
+	std::vector<const Ridge*> order;
+	for (auto &ridge : m_ridges) order.push_back(&ridge);
+	std::stable_sort(order.begin(), order.end(), [](auto *a, auto *b) { return a->row < b->row; });
+	for (auto *ridge : order)
+	{
+		const QColor color = group_color(colorSlot(ridge->color_index));
+		const double base = -ridge->row;
+		p.setPen(QPen(color.darker(115), 1.3));
+		for (double v : ridge->values)
+			p.drawLine(QPointF(dataToX(v), dataToY(base)), QPointF(dataToX(v), dataToY(base + 0.35)));
+		if (ridge->x.size() < 2) continue;
+		QPainterPath path(QPointF(dataToX(ridge->x[0]), dataToY(base + ridge->y[0])));
+		for (size_t i = 1; i < ridge->x.size(); i++) path.lineTo(dataToX(ridge->x[i]), dataToY(base + ridge->y[i]));
+		QPainterPath area = path;
+		area.lineTo(dataToX(ridge->x.back()), dataToY(base));
+		area.lineTo(dataToX(ridge->x.front()), dataToY(base));
+		area.closeSubpath();
+		QColor fill = mix_colors(pal().background, color, 0.55);
+		fill.setAlpha(225);
+		p.fillPath(area, fill);
+		p.setBrush(Qt::NoBrush);
+		p.drawPath(path);
+	}
+	p.setClipping(false);
+}
 
 void PlotWidget::renderBarChart(QPainter &p, int left, int top, int pw, int ph)
 {
@@ -5389,6 +5610,15 @@ void PlotWidget::renderFacetGrid(QPainter &p, int left, int top, int pw, int ph)
 		// The width of the tick labels of the panels, those of the widest one.
 		auto label_width = [&](bool vertical) {
 			int widest = 0;
+			if (vertical && m_facet_inner_mode == FacetInnerMode::Ridges)
+			{
+				// The names of the rows.
+				for (auto &cell : m_facet_cells)
+					widest = std::max(widest, ridgeLabelWidth(fm, cell.categories.empty() ? m_facet_ridge_levels : cell.categories,
+					                                          std::max(30, (table ? pw : pw / ncols) / 3)));
+				m_ridge_label_width = widest;
+				return widest;
+			}
 			for (auto &cell : m_facet_cells)
 			{
 				const auto &range = vertical ? cell.y_range : cell.x_range;
@@ -5495,6 +5725,13 @@ void PlotWidget::renderFacetGrid(QPainter &p, int left, int top, int pw, int ph)
 			std::swap(m_bins, cell.bins);
 			break;
 		}
+		case FacetInnerMode::Ridges:
+			std::swap(m_ridges, cell.ridges);
+			m_ridge_rows = cell.categories.empty() ? m_facet_ridge_levels : cell.categories;
+			renderRidges(p, cell_left, inner_top, cell_pw, inner_ph);
+			m_ridge_rows.clear();
+			std::swap(m_ridges, cell.ridges);
+			break;
 		case FacetInnerMode::BoxPlot:
 		{
 			std::swap(m_boxes, cell.boxes);
@@ -5517,6 +5754,7 @@ void PlotWidget::renderFacetGrid(QPainter &p, int left, int top, int pw, int ph)
 			std::swap(m_point_values, cell.point_values);
 			std::swap(m_loess_single, cell.loess);
 			std::swap(m_loess_single_done, cell.loess_done);
+			std::swap(m_contours, cell.contours);
 			m_reverse_x = saved_reverse_x;
 			m_reverse_y = saved_reverse_y;
 			m_show_regression = cell.show_regression;
@@ -5525,6 +5763,7 @@ void PlotWidget::renderFacetGrid(QPainter &p, int left, int top, int pw, int ph)
 			m_reg_r2 = cell.reg_r2;
 			m_use_labels = !m_point_labels.empty();
 			renderScatter(p, cell_left, inner_top, cell_pw, inner_ph, 0, 0, 0, 0);
+			std::swap(m_contours, cell.contours);
 			std::swap(m_loess_single_done, cell.loess_done);
 			std::swap(m_loess_single, cell.loess);
 			std::swap(m_point_values, cell.point_values);
@@ -5698,6 +5937,7 @@ void PlotWidget::renderFacetGrid(QPainter &p, int left, int top, int pw, int ph)
 		draw_legend(m_facet_eff_curve_labels, false, m_facet_style_labels);
 		break;
 	case FacetInnerMode::Scatter:
+	case FacetInnerMode::Ridges:
 	case FacetInnerMode::Heatmap:
 		break;  // no groups: at most a color bar (see renderPlot)
 	}
@@ -5705,72 +5945,6 @@ void PlotWidget::renderFacetGrid(QPainter &p, int left, int top, int pw, int ph)
 
 
 // ── Surface plot ─────────────────────────────────────────────────────
-
-namespace {
-
-// Contour segments of the field z (nx × ny, z[j * nx + i] at (x[i], y[j]))
-// at `level`, by marching squares, appended to `out` in data coordinates.
-// A cell with a NaN corner is skipped; saddle cells are resolved with the
-// cell-centre average.
-void contour_segments(const std::vector<double> &x, const std::vector<double> &y,
-                      const std::vector<double> &z, double level,
-                      std::vector<QLineF> &out)
-{
-	size_t nx = x.size(), ny = y.size();
-	auto Z = [&](size_t i, size_t j) { return z[j * nx + i]; };
-	auto interp = [&](double xa, double ya, double za, double xb, double yb, double zb) {
-		double t = (level - za) / (zb - za);
-		return QPointF(xa + t * (xb - xa), ya + t * (yb - ya));
-	};
-	for (size_t j = 0; j + 1 < ny; j++)
-	{
-		for (size_t i = 0; i + 1 < nx; i++)
-		{
-			// Corners counter-clockwise: 0 (i, j), 1 (i+1, j), 2 (i+1, j+1), 3 (i, j+1).
-			double c[4] = { Z(i, j), Z(i + 1, j), Z(i + 1, j + 1), Z(i, j + 1) };
-			double cx[4] = { x[i], x[i + 1], x[i + 1], x[i] };
-			double cy[4] = { y[j], y[j], y[j + 1], y[j + 1] };
-			if (std::isnan(c[0]) || std::isnan(c[1]) || std::isnan(c[2]) || std::isnan(c[3])) continue;
-			int code = 0;
-			for (int k = 0; k < 4; k++) if (c[k] > level) code |= (1 << k);
-			if (code == 0 || code == 15) continue;
-			// Crossing points on the four edges (edge k joins corner k and k+1).
-			QPointF e[4];
-			bool has[4] = { false, false, false, false };
-			for (int k = 0; k < 4; k++)
-			{
-				int a = k, b = (k + 1) % 4;
-				if ((c[a] > level) != (c[b] > level)) {
-					e[k] = interp(cx[a], cy[a], c[a], cx[b], cy[b], c[b]);
-					has[k] = true;
-				}
-			}
-			std::vector<int> edges;
-			for (int k = 0; k < 4; k++) if (has[k]) edges.push_back(k);
-			if (edges.size() == 2)
-			{
-				out.emplace_back(e[edges[0]], e[edges[1]]);
-			}
-			else if (edges.size() == 4)
-			{
-				// Saddle: pair the edges according to the centre value.
-				double centre = 0.25 * (c[0] + c[1] + c[2] + c[3]);
-				bool centre_high = centre > level;
-				bool c0_high = c[0] > level;
-				if (centre_high == c0_high) {
-					out.emplace_back(e[0], e[1]);
-					out.emplace_back(e[2], e[3]);
-				} else {
-					out.emplace_back(e[3], e[0]);
-					out.emplace_back(e[1], e[2]);
-				}
-			}
-		}
-	}
-}
-
-} // anonymous namespace
-
 
 void PlotWidget::renderSurface(QPainter &p, int left, int top, int pw, int ph)
 {
@@ -5899,12 +6073,8 @@ void PlotWidget::renderSurface(QPainter &p, int left, int top, int pw, int ph)
 			// Contour lines.
 			p.setPen(QPen(pal().contour, 0.9));
 			for (double level : levels)
-			{
-				std::vector<QLineF> segs;
-				contour_segments(m_surf_x, m_surf_y, panel.z, level, segs);
-				for (auto &sgm : segs)
-					p.drawLine(QPointF(toX(sgm.x1()), toY(sgm.y1())), QPointF(toX(sgm.x2()), toY(sgm.y2())));
-			}
+				for (auto &sgm : eda::contour_segments(m_surf_x, m_surf_y, panel.z, level))
+					p.drawLine(QPointF(toX(sgm.x1), toY(sgm.y1)), QPointF(toX(sgm.x2), toY(sgm.y2)));
 
 			// Observed data: small dots, where the surface is backed by data.
 			size_t nd = std::min(panel.data_x.size(), panel.data_y.size());
@@ -6305,6 +6475,7 @@ const std::vector<QString> *PlotWidget::facetLegendLabels() const
 	case FacetInnerMode::GroupedScatter: return &m_facet_color_labels;
 	case FacetInnerMode::EffectsPlot:    return &m_facet_eff_curve_labels;
 	case FacetInnerMode::Scatter:
+	case FacetInnerMode::Ridges:         // the names are on the axis
 	case FacetInnerMode::Heatmap:        break;
 	}
 	return nullptr;
@@ -6333,6 +6504,9 @@ std::vector<QString> PlotWidget::colorNames() const
 	case Mode::Histogram:
 		names = m_hist_group_labels;
 		break;
+	case Mode::Ridges:
+		names = m_ridge_rows;
+		break;
 	case Mode::BarChart:
 		names = m_bar_group_labels;
 		break;
@@ -6358,6 +6532,7 @@ std::vector<QString> PlotWidget::colorNames() const
 		break;
 	case Mode::Facet:
 		if (auto *labels = facetLegendLabels()) names = *labels;
+		else if (m_facet_inner_mode == FacetInnerMode::Ridges) names = m_facet_ridge_levels;
 		break;
 	case Mode::Scatter:
 	case Mode::Heatmap:
@@ -6371,7 +6546,26 @@ std::vector<QString> PlotWidget::colorNames() const
 QColor PlotWidget::colorOf(int index, bool dark) const
 {
 	const auto palette = plotPalette(dark, m_colors, colorNames());
-	return palette.groups[size_t(std::max(index, 0)) % palette.groups.size()];
+	return palette.groups[size_t(std::max(colorSlot(index), 0)) % palette.groups.size()];
+}
+
+const std::vector<QString> &PlotWidget::ridgeLevels() const
+{
+	return m_mode == Mode::Facet ? m_facet_ridge_levels : m_ridge_rows;
+}
+
+int PlotWidget::colorSlot(int index) const
+{
+	const auto &levels = ridgeLevels();
+	const PlotColors shared{ m_colors.palette, m_colors.sequence, {} };
+	const size_t count = plotPalette(false, shared, {}).groups.size();
+	if (levels.size() <= count) return index;
+	auto chosen = [&](size_t i) { return i < levels.size() && m_colors.custom.contains(levels[i]); };
+	if (chosen(size_t(std::max(index, 0)))) return index;
+	// The first color of the palette, from a row that has it.
+	for (size_t i = 0; i < levels.size(); i += count)
+		if (!chosen(i)) return int(i);
+	return 0;
 }
 
 

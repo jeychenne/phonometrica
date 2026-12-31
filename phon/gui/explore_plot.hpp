@@ -37,6 +37,7 @@
 #include <phon/string.hpp>
 #include <phon/application/dataset.hpp>
 #include <phon/gui/eda_bars.hpp>
+#include <phon/gui/eda_density2d.hpp>
 #include <phon/gui/eda_logistic.hpp>
 #include <phon/gui/eda_proportion.hpp>
 #include <phon/gui/eda_path.hpp>
@@ -137,8 +138,9 @@ struct ExploreSpec
 	// axis, and in semitones on an axis in semitones.
 	AxisScale x_scale = AxisScale::Linear, y_scale = AxisScale::Linear;
 
-	// Histogram: bins (0 = automatic; also the time bins of a trajectory, and those of a proportion with a numeric X), "bars", "both" (bars and density curves)
-	// or "density", and the bandwidth factor of the density curves.
+	// Histogram: bins (0 = automatic; also the time bins of a trajectory, and those of a proportion with a numeric X), "bars", "both" (bars and density curves),
+	// "density" or "ridges" (the density curve of each level of group on a row of its own), and the bandwidth factor of the
+	// density curves, which is also that of the contours of a scatter plot.
 	int bins = 0;
 	QString hist_show = QStringLiteral("bars");
 	double bandwidth = 1.0;
@@ -156,6 +158,12 @@ struct ExploreSpec
 	bool means = false;
 	bool ellipses = false;
 	int ellipse_level = 68;
+
+	// Scatter plot and 2D formant chart: the outlines of the smallest regions that contain given shares of the estimated
+	// distribution, and whether the points are drawn. They are always drawn if there is nothing else, or with a color scale.
+	bool contours = false;
+	std::vector<double> contour_levels = { 0.5, 0.95 };
+	bool show_points = true;
 
 	// Heatmap: what the cells show, and for means, the variable that is averaged.
 	eda::CellValue cells = eda::CellValue::Count;
@@ -216,6 +224,8 @@ struct ExploreControls
 	bool same_panel_check = false;
 	bool mean_check = false;
 	bool ellipse_check = false, ellipse_spin = false;
+	bool contour_check = false;
+	bool show_points_check = false;                    // of a scatter plot, not of a box plot (points_check)
 	bool formant_check = false;
 	bool series_label = false, series_combo = false;
 	bool align_label = false, align_combo = false, align_combo_enabled = true;
@@ -236,6 +246,7 @@ struct ExploreControls
 	QString mean_check_tooltip;
 	QString ellipse_check_text;
 	QString ellipse_check_tooltip;
+	QString contour_check_tooltip;
 	QString tracks_check_tooltip;
 	QString centre_combo_tooltip;
 };
@@ -312,6 +323,13 @@ public:
 	// Which axes of the plot of a spec can be logarithmic or in semitones: those of numeric variables, except the formants
 	// (which have a scale of their own), the time of trajectories, counts and proportions.
 	static std::pair<bool, bool> scalableAxes(const ExploreSpec &spec, const DataTable *data);
+
+	// Whether the plot of a spec consists of ridgelines, whose Y axis has the levels of group.
+	static bool isRidges(const ExploreSpec &spec, const DataTable *data);
+
+	// Whether the points of a scatter plot or of a formant chart can be hidden: if something else is drawn, and if their
+	// colors do not show a variable.
+	static bool canHidePoints(const ExploreSpec &spec, const DataTable *data);
 
 	// Whether a type of plot can show several measurements.
 	static bool acceptsMeasurements(ExplorePlotType type);
