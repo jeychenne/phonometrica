@@ -130,7 +130,8 @@ formant and the corpus.
 Statistical models
 ------------------
 
-The statistical engine is validated by a large test suite of more than 100 scripts, most of which compare its results with those of R packages,
+The statistical engine is validated by a large test suite of more than 100 scripts fitting over 2000 models, or real and simulated data.
+ Most of these scripts compare the engine's results with those of R packages,
 Stan or exact calculations. The suite covers all the model families, mixed models and GAMs, both frequentist and Bayesian, and is run
 automatically when the engine is modified (see :ref:`stat-validation`).
 
