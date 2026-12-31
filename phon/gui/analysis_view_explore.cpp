@@ -29,6 +29,7 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDoubleValidator>
+#include <QFontComboBox>
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -45,6 +46,7 @@
 #include <phon/gui/analysis_view_internal.hpp>
 #include <phon/gui/file_dialog.hpp>
 #include <phon/gui/main_window.hpp>
+#include <phon/gui/plot_references_editor.hpp>
 
 namespace phonometrica {
 
@@ -288,7 +290,12 @@ void AnalysisView::onEdaScaleChanged()
 		hi = toAxisScale(unit(to), fromAxisScale(unit(from), hi));
 		return std::isfinite(lo) && std::isfinite(hi);
 	};
-	auto change = [&](QComboBox *combo, AxisScale &scale, std::optional<double> &lo, std::optional<double> &hi, auto *ranges) {
+	auto move = [&](double &value, AxisScale from, AxisScale to) {
+		double same = value;
+		return convert(value, same, from, to);
+	};
+	auto change = [&](QComboBox *combo, AxisScale &scale, std::optional<double> &lo, std::optional<double> &hi, auto *ranges,
+	                  std::vector<ReferenceLine> &lines, double PlotNote::*position) {
 		const auto now = static_cast<AxisScale>(combo->currentData().toInt());
 		if (now == scale) return;
 		if (lo && hi && !convert(*lo, *hi, scale, now))
@@ -297,11 +304,15 @@ void AnalysisView::onEdaScaleChanged()
 			hi.reset();
 		}
 		if (ranges) ranges->removeIf([&](auto it) { return !convert(it->first, it->second, scale, now); });
+		std::erase_if(lines, [&](ReferenceLine &line) { return !move(line.value, scale, now); });
+		std::erase_if(m_eda_customization.references.notes, [&](PlotNote &note) { return !move(note.*position, scale, now); });
 		scale = now;
 	};
 	auto &custom = m_eda_customization;
-	change(m_eda_x_scale_combo, m_eda_x_scale, custom.x_min, custom.x_max, static_cast<decltype(&custom.y_ranges)>(nullptr));
-	change(m_eda_y_scale_combo, m_eda_y_scale, custom.y_min, custom.y_max, &custom.y_ranges);
+	change(m_eda_x_scale_combo, m_eda_x_scale, custom.x_min, custom.x_max, static_cast<decltype(&custom.y_ranges)>(nullptr),
+	       custom.references.vertical, &PlotNote::x);
+	change(m_eda_y_scale_combo, m_eda_y_scale, custom.y_min, custom.y_max, &custom.y_ranges,
+	       custom.references.horizontal, &PlotNote::y);
 	onEdaChanged();
 }
 
@@ -459,6 +470,33 @@ void AnalysisView::onCustomizeEda()
 	form->addRow(tr("Facet columns:"), facet_ncols_spin);
 	form->setRowVisible(facet_ncols_spin, m_eda_facet_ncols);
 
+	// The text of the plots, in the three tabs.
+	auto *font_check = new QCheckBox(tr("Custom font:"));
+	auto *font_combo = new QFontComboBox;
+	const QString style_tip = tr("The font and the text size are those of all the plots of the analysis (Explore, Effects and Diagnostics).");
+	font_check->setToolTip(style_tip);
+	font_check->setChecked(!m_plot_font.isEmpty());
+	font_combo->setCurrentFont(m_plot_font.isEmpty() ? QApplication::font() : QFont(m_plot_font));
+	font_combo->setEnabled(font_check->isChecked());
+	connect(font_check, &QCheckBox::toggled, font_combo, &QWidget::setEnabled);
+	form->addRow(font_check, font_combo);
+	const double default_size = 11;
+	auto *font_size_spin = new QDoubleSpinBox;
+	font_size_spin->setRange(4, 36);
+	font_size_spin->setDecimals(1);
+	font_size_spin->setSingleStep(0.5);
+	font_size_spin->setSuffix(tr(" pt"));
+	font_size_spin->setValue(m_plot_font_size > 0 ? m_plot_font_size : default_size);
+	font_size_spin->setToolTip(tr("The size of the text of the axes. The margins, the legend and the points follow it.") + QLatin1Char(' ') + style_tip);
+	form->addRow(tr("Text size:"), font_size_spin);
+
+	// The lines and notes that the axes of the plot can show.
+	const auto [numeric_x, numeric_y_axis] = m_eda_plot->numericAxes();
+	auto *references = new PlotReferencesEditor(numeric_x, numeric_y_axis, spec.x_scale == AxisScale::Log, spec.y_scale == AxisScale::Log);
+	references->setReferences(custom.references);
+	form->addRow(tr("Lines and notes:"), references);
+	form->setRowVisible(references, numeric_x || numeric_y_axis);
+
 	// Buttons: Reset, then standard Cancel/OK.
 	auto *bbox = new QDialogButtonBox(
 	    QDialogButtonBox::Ok | QDialogButtonBox::Cancel | QDialogButtonBox::Reset);
@@ -494,6 +532,11 @@ void AnalysisView::onCustomizeEda()
 				return;
 			}
 		}
+		if (const QString error = references->error(); !error.isEmpty())
+		{
+			QMessageBox::warning(&dlg, tr("Lines and notes"), error);
+			return;
+		}
 		dlg.accept();
 	};
 	connect(bbox, &QDialogButtonBox::accepted, &dlg, try_accept);
@@ -513,6 +556,9 @@ void AnalysisView::onCustomizeEda()
 			range.check->setChecked(false);
 		}
 		facet_ncols_spin->setValue(0);
+		font_check->setChecked(false);
+		font_size_spin->setValue(default_size);
+		references->setReferences({});
 	});
 
 	auto *dlg_layout = new QVBoxLayout(&dlg);
@@ -547,6 +593,9 @@ void AnalysisView::onCustomizeEda()
 	}
 	read_range(ranges.back(), m_eda_customization.color_min, m_eda_customization.color_max);
 	m_eda_customization.facet_ncols = facet_ncols_spin->value();
+	m_eda_customization.references = references->references();
+	setPlotTextStyle(font_check->isChecked() ? font_combo->currentFont().family() : QString(),
+	                 font_size_spin->value() == default_size ? 0 : font_size_spin->value());
 
 	// Re-render with new customization applied.
 	updateEdaPlot();
@@ -891,6 +940,8 @@ ExploreSpec AnalysisView::exploreSpec() const
 	spec.order = m_level_orders;
 	spec.custom = m_eda_customization;
 	spec.custom.colors = m_plot_colors;
+	spec.custom.font = m_plot_font;
+	spec.custom.font_size = m_plot_font_size;
 	if (spec.type == EdaPlotType::FormantChart && spec.formant_pair == FormantPair::F1F2F3)
 	{
 		spec.yaw = m_eda_plot->yaw3D();
@@ -978,6 +1029,7 @@ void AnalysisView::setExploreSpec(const ExploreSpec &spec)
 	m_eda_customization = spec.custom;
 	replaceLevelOrders(spec.order);
 	setPlotColors(spec.custom.colors);
+	setPlotTextStyle(spec.custom.font, spec.custom.font_size);
 	if (std::isfinite(spec.yaw) && std::isfinite(spec.pitch))
 		m_eda_plot->setView3D(spec.yaw, spec.pitch);
 	onEdaChanged();

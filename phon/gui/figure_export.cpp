@@ -21,6 +21,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numeric>
 #include <QBuffer>
 #include <QCoreApplication>
 #include <QFile>
@@ -155,6 +156,65 @@ bool figureFormatFromPath(const QString &path, FigureFormat &format, QString *er
 		return false;
 	}
 	return true;
+}
+
+
+// ── Several figures ──────────────────────────────────────────────────
+
+std::vector<QRectF> FigurePage::cells(int count) const
+{
+	const int rows = (count + columns - 1) / columns;
+	// The limits of the columns or of the rows, in whole points: plots have a size in whole units.
+	auto divide = [this](double length, int n, const std::vector<double> &proportions) {
+		const double total = proportions.empty() ? n : std::accumulate(proportions.begin(), proportions.end(), 0.0);
+		std::vector<std::pair<double, double>> parts;
+		double before = 0;
+		for (int i = 0; i < n; i++)
+		{
+			const double share = proportions.empty() ? 1 : proportions[size_t(i)];
+			const double room = length - gap * (n - 1);
+			parts.emplace_back(std::round(room * before / total + gap * i), std::round(room * (before + share) / total + gap * i));
+			before += share;
+		}
+		return parts;
+	};
+	const auto across = divide(size.width(), columns, widths), down = divide(size.height(), rows, heights);
+	std::vector<QRectF> out;
+	for (int i = 0; i < count; i++)
+	{
+		const auto [left, right] = across[size_t(i % columns)];
+		const auto [top, bottom] = down[size_t(i / columns)];
+		out.emplace_back(left, top, right - left, bottom - top);
+	}
+	return out;
+}
+
+Figure figurePage(std::vector<Figure> figures, const FigurePage &page)
+{
+	Figure out;
+	out.size = page.size;
+	out.dpi = page.dpi;
+	const auto cells = page.cells(int(figures.size()));
+	out.paint = [figures = std::move(figures), cells](QPainter &p) {
+		for (size_t i = 0; i < figures.size(); i++)
+		{
+			if (figures[i].isEmpty()) continue;
+			p.save();
+			p.translate(cells[i].topLeft());
+			const QSizeF &size = figures[i].size;
+			if (size != cells[i].size()) p.scale(cells[i].width() / size.width(), cells[i].height() / size.height());
+			figures[i].paint(p);
+			p.restore();
+		}
+	};
+	return out;
+}
+
+QString figureLetter(int index)
+{
+	QString letters;
+	for (int n = index + 1; n > 0; n = (n - 1) / 26) letters.prepend(QChar(u'a' + (n - 1) % 26));
+	return QLatin1Char('(') + letters + QLatin1Char(')');
 }
 
 

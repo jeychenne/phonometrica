@@ -558,6 +558,7 @@ void AnalysisView::updateEffectsPlot()
 {
 	m_effects_table = ExploreSummary();
 	m_effects_level_variables.clear();
+	m_effects_plot->setReferences({});
 	auto order_guard = qScopeGuard([this]() { m_effects_order_action->setEnabled(!m_effects_level_variables.empty()); });
 	// Arrange the levels of a variable in the order chosen by the user. The reference level, at which the variables
 	// that are not in the plot are held, does not depend on it.

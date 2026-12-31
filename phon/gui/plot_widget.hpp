@@ -36,6 +36,7 @@
 #include <phon/gui/eda_loess.hpp>
 #include <phon/gui/figure_export.hpp>
 #include <phon/gui/plot_axis.hpp>
+#include <phon/gui/plot_references.hpp>
 #include <phon/gui/theme/plot_palette.hpp>
 
 namespace phonometrica {
@@ -788,6 +789,7 @@ public:
 		std::vector<QString> categories;
 		std::vector<QString> heatmap_rows;
 
+		bool separate_y = false;        // the rows of panels show different variables
 		bool reverse_axes = false;
 		bool show_means = false;        // of the groups of a scatter plot, or of the boxes (red diamonds)
 		bool show_ellipses = false;
@@ -810,6 +812,24 @@ public:
 	void showMessage(const QString &text);
 	QString message() const { return m_message; }
 
+	/// The font family of the plot (empty: that of the application) and the size of its text (0: the default, 11), in
+	/// pixels on the screen and in points in a figure. The margins, legends and markers follow the size. Kept until changed.
+	void setTextStyle(const QString &family, double size);
+	const QString &fontFamily() const { return m_font_family; }
+	double textSize() const { return m_scale * 11; }
+
+	/// The lines and notes drawn over the data, in every panel, with values on the scales of the axes. The axes make room
+	/// for them, unless their limits are given (see setForcedXRange) or are those of a panel. Kept until changed.
+	void setReferences(PlotReferences references);
+	const PlotReferences &references() const { return m_references; }
+
+	/// Whether the X and Y axes of the plot are numeric: those on which lines can be drawn. False for the Y axis if the rows
+	/// of panels show different variables.
+	std::pair<bool, bool> numericAxes() const;
+
+	/// A letter such as "(a)" at the top left of the plot, for a figure that contains several plots. Kept until changed.
+	void setLetter(const QString &letter) { m_letter = letter; m_cache_valid = false; update(); }
+
 	/// The colours chosen by the user. They are kept when the data change.
 	void setColors(const PlotColors &colors);
 	const PlotColors &colors() const { return m_colors; }
@@ -822,8 +842,9 @@ public:
 	QColor colorOf(int index, bool dark) const;
 
 	/// The plot as a figure that can be saved (see figure_export.hpp), in the size of the widget or in the given size,
-	/// with a white background whatever the interface theme. Empty if there is no plot. It must not outlive the widget.
-	Figure figure(QSizeF size = QSizeF());
+	/// with a white background whatever the interface theme. Empty if there is no plot. It must not outlive the widget. With
+	/// `clip`, nothing is drawn beyond its size, for a page that contains several figures.
+	Figure figure(QSizeF size = QSizeF(), bool clip = false);
 
 	QSize sizeHint() const override { return {500, 400}; }
 
@@ -858,6 +879,12 @@ private:
 	void renderScatter3D(QPainter &p, int left, int top, int pw, int ph);
 
 	void renderPlot(QPainter &p, int w, int h);
+	void renderLayout(QPainter &p, int w, int h);   // the same for the default text size
+	int letterWidth() const;   // with the space after it; 0 without a letter
+	// The limits of an axis of a panel, with the lines and notes of the user.
+	std::optional<std::pair<double, double>> cellRange(const FacetCell &cell, bool vertical) const;
+	// The lines and notes of the user, over the data. A null axis is not numeric.
+	void drawReferences(QPainter &p, const Axis *x_axis, const Axis *y_axis, int left, int top, int pw, int ph) const;
 
 	/// The groups in the legend of a faceted plot (null: none).
 	const std::vector<QString> *facetLegendLabels() const;
@@ -975,6 +1002,10 @@ private:
 	bool m_show_means = false;
 	bool m_hist_bars = true;
 	bool m_points_visible = true;
+	QString m_font_family;
+	double m_scale = 1;       // of the drawing, for the size of the text (see setTextStyle)
+	QString m_letter;
+	PlotReferences m_references;
 	std::vector<eda::DensityRegion> m_contours;   // of the single scatter
 
 	// 3D scatter (setScatter3DData): data, labels, and the view, which the user rotates by dragging.
@@ -1105,6 +1136,7 @@ private:
 	// lieu of computing ranges from data — same idea as m_fixed_y_ticks.
 	std::vector<FacetCell> m_facet_cells;
 	FacetInnerMode m_facet_inner_mode = FacetInnerMode::Histogram;
+	bool m_facet_separate_y = false;
 	int m_facet_columns = 0;   // table of panels (see FacetedPlot::columns)
 	std::vector<QString> m_facet_column_labels;
 	std::vector<QString> m_facet_row_labels;

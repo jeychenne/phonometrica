@@ -117,3 +117,6 @@ every annotation in the project:
         var name = strip_extension(get_base_name(a.path))
         export_figure(a, "/home/me/figures/" & name & ".pdf", panels = ["waveform", "spectrogram"], formants = true)
     end
+
+A script can also put several figures on :ref:`the same page <figure-page>`, for example a spectrogram and a plot, with the letters (a), (b)
+and (c).

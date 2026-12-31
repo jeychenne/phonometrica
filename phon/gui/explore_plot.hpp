@@ -88,6 +88,9 @@ struct ExploreCustomization
 	QMap<QString, std::pair<double, double>> y_ranges;   // several measurements: the limits of the Y axis of each one
 	int facet_ncols = 0;        // 0 = auto (default cap of 4)
 	PlotColors colors;          // chosen in a dialog of its own
+	QString font;               // family; empty: that of the application
+	double font_size = 0;       // of the text, in points; 0: 11
+	PlotReferences references;  // with values in the unit of the limits of the axes
 
 	bool isEmpty() const
 	{
@@ -95,7 +98,7 @@ struct ExploreCustomization
 		    && !x_min.has_value() && !x_max.has_value()
 		    && !y_min.has_value() && !y_max.has_value()
 		    && !color_min.has_value() && !color_max.has_value() && y_ranges.isEmpty()
-		    && facet_ncols == 0 && colors.isDefault();
+		    && facet_ncols == 0 && colors.isDefault() && font.isEmpty() && font_size == 0 && references.isEmpty();
 	}
 	void clear()
 	{
@@ -106,6 +109,9 @@ struct ExploreCustomization
 		y_ranges.clear();
 		facet_ncols = 0;
 		colors = PlotColors();
+		font.clear();
+		font_size = 0;
+		references = PlotReferences();
 	}
 };
 
@@ -313,6 +319,9 @@ public:
 	// the time if the path follows the levels of a categorical variable; the tracks if there is nothing to draw them from.
 	// Remove from a plot of proportions the bins and the logistic curve if X is not a number.
 	static void cleanOptions(ExploreSpec &spec, const DataTable *data);
+
+	// Lines and notes with their positions on the scales of the axes, without those that a logarithmic axis cannot show.
+	static PlotReferences scaledReferences(PlotReferences references, AxisScale x_scale, AxisScale y_scale);
 
 	// The type of plot that Auto draws with the variables of a spec, or the type of the spec.
 	static ExplorePlotType effectiveType(const ExploreSpec &spec, const DataTable *data);

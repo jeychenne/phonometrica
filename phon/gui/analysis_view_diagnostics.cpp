@@ -47,6 +47,7 @@ void AnalysisView::onPlotTypeChanged(int)
 void AnalysisView::updateDiagnosticPlot()
 {
 	m_diag_table = ExploreSummary();
+	m_plot->setReferences({});
 	if (m_current_model < 0 || m_current_model >= m_analysis->model_count())
 	{
 		m_plot->clear();

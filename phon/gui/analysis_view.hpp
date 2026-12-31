@@ -584,6 +584,12 @@ private:
 	PlotColors m_plot_colors;
 	void setPlotColors(const PlotColors &colors);
 
+	// The font and the size of the text of these plots, chosen in the Customize dialog of the Explore tab (see
+	// PlotWidget::setTextStyle).
+	QString m_plot_font;
+	double m_plot_font_size = 0;
+	void setPlotTextStyle(const QString &family, double size);
+
 	// The order of the levels of categorical variables, shared by the plots of the Explore and Effects tabs. The
 	// analysis saves it.
 	LevelOrders m_level_orders;

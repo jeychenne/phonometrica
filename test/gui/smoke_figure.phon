@@ -88,6 +88,17 @@ try
     var f0t = get_pitch(sound, 1, 0.5, { "min_pitch": 80, "max_pitch": 400 })
     failures = failures + check(f, f0 == f0t, "named and Table options give the same pitch")
 
+    # Several figures on a page: sounds and annotations with options of their own.
+    export_figure([sound, [sound, { "t1": 0.2, "t2": 0.6, "panels": ["spectrogram"], "title": "Vowel" }], annot, [annot, { "layers": [1] }]], base & "/page.pdf", columns = 2, letters = true, width = 17, height = 14, font_size = 9)
+    failures = failures + check(f, exists(base & "/page.pdf"), "several figures on a page")
+    var page_error = ""
+    try
+        export_figure([[sound, { "width": 5 }]], base & "/bad.pdf")
+    catch e
+        page_error = e.message
+    end
+    failures = failures + check(f, find(page_error, "whole page") > 0, "the size is that of the page")
+
     # Invalid options raise errors instead of writing anything.
     failures = failures + check(f, raises(base & "/bad.doc", {}), "unknown file type raises")
     failures = failures + check(f, raises(base & "/bad.pdf", { "colour_map": 1 }), "unknown option raises")

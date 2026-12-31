@@ -41,6 +41,15 @@ local function plot_error(formula, data, kind, options)
     return ""
 end
 
+local function page_error(plots, options)
+    try
+        export_figure(plots, base & "/bad_page.pdf", options)
+    catch e
+        return e.message
+    end
+    return ""
+end
+
 local function model_plot_error(m, data, kind, options)
     try
         plot(m, data, kind, options)
@@ -321,7 +330,40 @@ try
     failures = failures + check(f, find(plot_error("F1 ~ F2 + F3", fd, "formant", { "group": "vowel", "contours": true }), "3D") > 0, "no contours in 3D")
     failures = failures + check(f, find(plot_error("y_gauss ~ duration", gam, "formant", { "group": "vowel", "path": "age", "contours": true }), "path") > 0, "no contours with paths")
 
+    # ── Text, lines and notes, several plots on a page ──
+    var tx = plot("y_gauss ~ duration", gam, "scatter", font = "Noto Sans", font_size = 9, hline = { "mean": 5, "": [4, 6] }, vline = 100, notes = [[100, 5, "note"]])
+    failures = failures + check(f, tx.kind == "scatter", "font, lines and notes")
+    export_figure(tx, base & "/text.pdf", font_size = 14, font = "Noto Sans")
+    failures = failures + check(f, exists(base & "/text.pdf"), "text size of an exported plot")
+    failures = failures + check(f, plot("y_gauss ~ duration", gam, "scatter", vline = [50, 100], notes = [100, 5, "alone"]).kind == "scatter", "a list of lines and a single note")
+    failures = failures + check(f, find(plot_error("y_gauss ~ duration", gam, "scatter", { "font": "No Such Font" }), "installed") > 0, "unknown font")
+    failures = failures + check(f, find(plot_error("y_gauss ~ duration", gam, "scatter", { "font_size": 2 }), "between 4 and 36") > 0, "font too small")
+    failures = failures + check(f, find(plot_error("y_gauss ~ duration", gam, "scatter", { "hline": "a" }), "number") > 0, "a line is a number")
+    failures = failures + check(f, find(plot_error("y_gauss ~ duration", gam, "scatter", { "hline": [] }), "number") > 0, "no line at all")
+    failures = failures + check(f, find(plot_error("y_gauss ~ duration", gam, "scatter", { "notes": [[1, 2]] }), "list of notes") > 0, "a note without a text")
+    failures = failures + check(f, find(plot_error("y_gauss ~ duration", gam, "scatter", { "xscale": "log", "vline": 0 }), "greater than zero") > 0, "a line on a logarithmic axis")
+    failures = failures + check(f, find(plot_error("y_gauss ~ vowel", gam, "boxplot", { "vline": 1 }), "vline") > 0, "no vertical line in a boxplot")
+    failures = failures + check(f, find(plot_error("~ y_gauss", gam, "histogram", { "group": "vowel", "show": "ridges", "hline": 1 }), "not numeric") > 0, "no horizontal line in ridgelines")
+    failures = failures + check(f, find(plot_error("y_gauss + duration ~ vowel", gam, "boxplot", { "hline": 1 }), "its own Y axis") > 0, "no horizontal line with several measurements")
+    failures = failures + check(f, find(plot_error("vowel ~ speaker", gam, "heatmap", { "hline": 1 }), "hline") > 0, "no lines in a heatmap")
+    var le = plot(m, vowels, term = "vowel", hline = { "mean": 500 }, font_size = 9)
+    export_figure(le, base & "/effects_line.svg")
+    failures = failures + check(f, exists(base & "/effects_line.svg"), "a line in a plot of a model")
+    failures = failures + check(f, find(model_plot_error(m, vowels, "effects", { "term": "vowel", "vline": 1 }), "not numeric") > 0, "no vertical line over the levels of a factor")
+    failures = failures + check(f, plot(m, vowels, "residuals", hline = 0, vline = [400], notes = [[400, 0, "a"]]).kind == "residuals", "lines and notes in a diagnostic plot")
+    export_figure([tx, sc, rl], base & "/page.pdf", columns = 2, letters = true, width = 16, height = 12, font_size = 8)
+    failures = failures + check(f, exists(base & "/page.pdf"), "several plots on a page")
+    failures = failures + check(f, find(page_error([], {}), "empty") > 0, "a page without plots")
+    failures = failures + check(f, find(page_error([1, 2], {}), "expected a plot") > 0, "a page of numbers")
+    failures = failures + check(f, find(page_error([tx, sc], { "widths": [1, 2, 3] , "columns": 2 }), "widths") > 0, "a width for each column")
+    failures = failures + check(f, find(page_error([tx, sc], { "heights": [1, 2] }), "heights") > 0, "a height for each row")
+    failures = failures + check(f, find(page_error([tx, sc], { "title": "a" }), "unknown option") > 0, "unknown option of a page")
+    failures = failures + check(f, find(page_error([tx, sc, tx, sc], { "width": 5, "columns": 4 }), "too small") > 0, "a page that is too small")
+    failures = failures + check(f, not exists(base & "/bad_page.pdf"), "nothing written for an invalid page")
+
     # ── view() ──
+    view(tx)
+    view(le)
     view(sc)
     view(m1)
     view(ef2)

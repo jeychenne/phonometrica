@@ -61,6 +61,13 @@ void AnalysisView::setPlotColors(const PlotColors &colors)
 	for (auto *plot : { m_eda_plot, m_effects_plot, m_plot }) plot->setColors(colors);
 }
 
+void AnalysisView::setPlotTextStyle(const QString &family, double size)
+{
+	m_plot_font = family;
+	m_plot_font_size = size;
+	for (auto *plot : { m_eda_plot, m_effects_plot, m_plot }) plot->setTextStyle(family, size);
+}
+
 void AnalysisView::onOrderLevels(Page page)
 {
 	if (!m_analysis->has_source()) return;
@@ -329,6 +336,8 @@ ModelPlotSpec AnalysisView::effectsSpec() const
 	for (auto &v : m_effects_level_variables) variables << v.name;
 	spec.order = restrictedTo(m_level_orders, variables);
 	spec.custom.colors = m_plot_colors;
+	spec.custom.font = m_plot_font;
+	spec.custom.font_size = m_plot_font_size;
 	return spec;
 }
 
@@ -345,6 +354,8 @@ ModelPlotSpec AnalysisView::diagnosticsSpec() const
 	if (spec.kind == ModelPlotSpec::Kind::Posterior && !m_posterior_predictors_combo->isHidden())
 		spec.coefficients = m_posterior_predictors_combo->checkedItems();
 	spec.custom.colors = m_plot_colors;
+	spec.custom.font = m_plot_font;
+	spec.custom.font_size = m_plot_font_size;
 	return spec;
 }
 
@@ -354,6 +365,7 @@ QString AnalysisView::setModelPlotSpec(int index, const ModelPlotSpec &spec)
 		return tr("There is no model %1 in this analysis.").arg(index + 1);
 	replaceLevelOrders(spec.order);
 	setPlotColors(spec.custom.colors);
+	setPlotTextStyle(spec.custom.font, spec.custom.font_size);
 	if (m_current_model != index)
 		m_model_list->setCurrentRow(index);   // displays the model, drawing its plots with the tabs' defaults
 	if (m_current_model != index)
@@ -550,6 +562,8 @@ QString AnalysisView::plotScript(Page page) const
 		auto spec = exploreSpec();
 		spec.order = restrictedTo(m_level_orders, m_eda_level_variables);
 		spec.custom.colors = m_plot_colors.restrictedTo(m_eda_plot->colorNames());
+		const auto [numeric_x, numeric_y] = m_eda_plot->numericAxes();
+		spec.custom.references = spec.custom.references.restrictedTo(numeric_x, numeric_y);
 		lines << QStringLiteral("var p = ") + exploreSpecToScript(spec, QStringLiteral("data"));
 	}
 	else

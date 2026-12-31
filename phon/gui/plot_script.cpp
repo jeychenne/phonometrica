@@ -21,6 +21,7 @@
 
 #include <cmath>
 #include <memory>
+#include <QFontDatabase>
 #include <QSet>
 #include <phon/application/analysis.hpp>
 #include <phon/application/bindings.hpp>
@@ -29,6 +30,7 @@
 #include <phon/gui/analysis_view.hpp>
 #include <phon/gui/plot_script.hpp>
 #include <phon/gui/figure_export.hpp>
+#include <phon/gui/signal_figure.hpp>
 #include <phon/gui/theme/plot_palette.hpp>
 
 namespace phonometrica {
@@ -45,9 +47,9 @@ String pstr(const QString &s)
 	return String(s.toUtf8().constData());
 }
 
-[[noreturn]] void fail(Isolate &iso, const QString &message)
+[[noreturn]] void fail(Isolate &iso, const QString &message, const char *function = "plot()")
 {
-	iso.raise(pstr(QStringLiteral("[Value error] plot(): ") + message), 0);
+	iso.raise(pstr(QStringLiteral("[Value error] %1: ").arg(QLatin1String(function)) + message), 0);
 	std::abort();   // not reached: raise() throws
 }
 
@@ -184,6 +186,12 @@ const std::vector<DataOption> &dataOptions()
 		{ "yscale",     { T::Means, T::BoxPlot, T::Scatter, T::Trajectory } },
 		{ "colorlim",   { T::Scatter, T::FormantChart, T::Trajectory, T::Heatmap } },
 		{ "columns",    {} },
+		{ "font",       {} },
+		{ "font_size",  {} },
+		{ "hline",      { T::Histogram, T::BarChart, T::Means, T::Proportion, T::BoxPlot, T::Scatter, T::FormantChart,
+		                  T::Trajectory } },
+		{ "vline",      { T::Histogram, T::Proportion, T::Scatter, T::FormantChart, T::Trajectory } },
+		{ "notes",      { T::Histogram, T::Proportion, T::Scatter, T::FormantChart, T::Trajectory } },
 		{ "palette",    {} },
 		{ "colors",     {} },
 	};
@@ -218,10 +226,11 @@ struct OptionReader
 {
 	Isolate &iso;
 	String key;
+	const char *function = "plot()";
 
 	[[noreturn]] void bad(const QString &expected) const
 	{
-		fail(iso, QStringLiteral("option \"%1\": expected %2").arg(qstr(key), expected));
+		fail(iso, QStringLiteral("option \"%1\": expected %2").arg(qstr(key), expected), function);
 	}
 
 	double number(const Variant &v) const
@@ -349,6 +358,83 @@ struct OptionReader
 		}
 	}
 
+	QString font(const Variant &v) const
+	{
+		const QString family = string(v);
+		if (!QFontDatabase::hasFamily(family)) bad(QStringLiteral("the name of a font installed on this computer"));
+		return family;
+	}
+
+	double fontSize(const Variant &v) const
+	{
+		const double size = number(v);
+		if (!(size >= 4 && size <= 36)) bad(QStringLiteral("a size between 4 and 36 points"));
+		return size;
+	}
+
+	// Lines: a number, a list of numbers, or a Table with the number or numbers of each label.
+	std::vector<ReferenceLine> lines(const Variant &v) const
+	{
+		const QString expected = QStringLiteral("a number, a list of numbers, or a Table with the position of each label, e.g. "
+		                                        "{\"chance level\": 0.5}");
+		std::vector<ReferenceLine> out;
+		auto add = [&](const Variant &item, const QString &label) {
+			std::vector<double> values;
+			try { values.push_back(item.to<double>()); } catch (std::exception &) { values = numbers(item); }
+			if (values.empty()) bad(expected);
+			for (double value : values)
+			{
+				if (!std::isfinite(value)) bad(expected);
+				out.push_back({ value, label });
+			}
+		};
+		if (!v.is<Table>())
+		{
+			add(v, QString());
+			return out;
+		}
+		Table table = v.to<Table>();
+		List labels = table.keys();
+		if (labels.size() == 0) bad(expected);
+		for (intptr_t i = 1; i <= labels.size(); i++)
+		{
+			const Variant label = labels.get(i);
+			if (!label.is<String>()) bad(expected);
+			add(table.get(label), qstr(label.to<String>()));
+		}
+		return out;
+	}
+
+	// Notes: a List of lists of two numbers and a text. A single note need not be in a list of its own.
+	std::vector<PlotNote> notes(const Variant &v) const
+	{
+		const QString expected = QStringLiteral("a list of notes, each with its position on both axes and its text, e.g. "
+		                                        "[[1500, 300, \"merger\"]]");
+		std::vector<PlotNote> out;
+		auto add = [&](const Variant &item) {
+			PlotNote note;
+			try
+			{
+				List list = item.to<List>();
+				if (list.size() != 3 || !list.get(3).is<String>()) bad(expected);
+				note = { list.get(1).to<double>(), list.get(2).to<double>(), qstr(list.get(3).to<String>()) };
+			}
+			catch (std::exception &) { bad(expected); }
+			if (!std::isfinite(note.x) || !std::isfinite(note.y) || note.text.trimmed().isEmpty()) bad(expected);
+			out.push_back(note);
+		};
+		List list;
+		try { list = v.to<List>(); } catch (std::exception &) { bad(expected); }
+		if (list.size() == 0) bad(expected);
+		if (!list.get(1).is<List>())
+		{
+			add(v);
+			return out;
+		}
+		for (intptr_t i = 1; i <= list.size(); i++) add(list.get(i));
+		return out;
+	}
+
 	// The limits of an axis, in order.
 	std::pair<double, double> limits(const Variant &v) const
 	{
@@ -418,6 +504,11 @@ bool readCustomization(const OptionReader &r, const Variant &v, ExploreCustomiza
 		custom.colors.palette = (id == plotPaletteIds().first()) ? QString() : id;
 	}
 	else if (key == "colors") r.colors(v, custom.colors);
+	else if (key == "font") custom.font = r.font(v);
+	else if (key == "font_size") custom.font_size = r.fontSize(v);
+	else if (key == "hline") custom.references.horizontal = r.lines(v);
+	else if (key == "vline") custom.references.vertical = r.lines(v);
+	else if (key == "notes") custom.references.notes = r.notes(v);
 	else return false;
 	return true;
 }
@@ -810,6 +901,14 @@ ExploreSpec buildDataSpec(Isolate &iso, const PlotFormula &formula, const DataTa
 	for (auto &range : spec.custom.y_ranges) positive = positive && range.first > 0;
 	if (spec.y_scale == AxisScale::Log && !positive)
 		fail(iso, QStringLiteral("option \"ylim\": the limits of a logarithmic axis must be greater than zero"));
+	{
+		const auto &all = spec.custom.references;
+		const auto drawn = ExplorePlotter::scaledReferences(all, spec.x_scale, spec.y_scale);
+		const char *option = drawn.horizontal.size() < all.horizontal.size() ? "hline"
+			: drawn.vertical.size() < all.vertical.size() ? "vline" : drawn.notes.size() < all.notes.size() ? "notes" : nullptr;
+		if (option)
+			fail(iso, QStringLiteral("option \"%1\": a position on a logarithmic axis must be greater than zero").arg(QLatin1String(option)));
+	}
 
 	// Several measurements, and the panels.
 	if (spec.same_panel && spec.more_y.isEmpty())
@@ -950,7 +1049,8 @@ ModelPlotSpec buildModelSpec(Isolate &iso, ModelPlotSpec::Kind kind, const DataT
 
 	const bool effects = (kind == ModelPlotSpec::Kind::Effects);
 	const bool posterior = (kind == ModelPlotSpec::Kind::Posterior);
-	QStringList supported = { "\"title\"", "\"xlab\"", "\"ylab\"", "\"xlim\"", "\"ylim\"", "\"palette\"", "\"colors\"" };
+	QStringList supported = { "\"title\"", "\"xlab\"", "\"ylab\"", "\"xlim\"", "\"ylim\"", "\"palette\"", "\"colors\"",
+	                          "\"font\"", "\"font_size\"", "\"hline\"", "\"vline\"", "\"notes\"" };
 	if (effects)
 		supported = QStringList{ "\"term\"", "\"by\"", "\"re_form\"", "\"levels\"", "\"points\"", "\"pool\"",
 		                         "\"intervals\"", "\"legend\"",
@@ -1059,12 +1159,7 @@ public:
 		if (error.isEmpty() && !out->m_widget->hasData())
 			error = QObject::tr("this plot cannot be drawn for this model");
 		// Title, labels and ranges over the tab's.
-		const auto &c = plot.model_spec.custom;
-		if (!c.title.isEmpty()) out->m_widget->setTitle(c.title);
-		if (!c.x_label.isEmpty()) out->m_widget->setXLabel(c.x_label);
-		if (!c.y_label.isEmpty()) out->m_widget->setYLabel(c.y_label);
-		if (c.x_min && c.x_max) out->m_widget->setForcedXRange(*c.x_min, *c.x_max);
-		if (c.y_min && c.y_max) out->m_widget->setForcedYRange(*c.y_min, *c.y_max);
+		applyModelCustomization(out->m_widget, plot.model_spec.custom);
 		return out;
 	}
 
@@ -1104,6 +1199,20 @@ Handle<ScriptPlot> finish(Isolate &iso, ScriptPlot plot, const std::vector<Strin
 		          ? QStringLiteral("option \"colors\": the plot has no groups: give a single color, e.g. colors = \"darkred\"")
 		          : QStringLiteral("option \"colors\": expected the colors of the groups %1").arg(names.join(QStringLiteral(", "))));
 	}
+	// Lines and notes need numeric axes.
+	const auto [numeric_x, numeric_y] = w->numericAxes();
+	const auto &references = (plot.is_model_plot ? plot.model_spec.custom : plot.spec.custom).references;
+	const QString no_x = QStringLiteral("the X axis of this plot is not numeric");
+	const QString no_y = plot.is_model_plot || plot.spec.more_y.isEmpty() || plot.spec.same_panel
+	                     ? QStringLiteral("the Y axis of this plot is not numeric")
+	                     : QStringLiteral("each measurement has its own Y axis");
+	auto refuse = [&](const char *option, const QString &reason) {
+		fail(iso, QStringLiteral("option \"%1\" does not apply: %2").arg(QLatin1String(option), reason));
+	};
+	if (!numeric_y && !references.horizontal.empty()) refuse("hline", no_y);
+	if (!numeric_x && !references.vertical.empty()) refuse("vline", no_x);
+	if (!(numeric_x && numeric_y) && !references.notes.empty()) refuse("notes", numeric_x ? no_y : no_x);
+
 	if (!plot.is_model_plot)
 	{
 		plot.kind = dataKind(drawn->drawnType()).name;
@@ -1223,61 +1332,184 @@ String summaryText(const ScriptPlot &plot)
 
 // ── export_figure() ──────────────────────────────────────────────────
 
+[[noreturn]] void exportFail(Isolate &iso, const QString &message, const char *kind = "Value")
+{
+	iso.raise(pstr(QStringLiteral("[%1 error] export_figure: ").arg(QLatin1String(kind)) + message), 0);
+	std::abort();   // not reached: raise() throws
+}
+
+// The options of export_figure() for a plot, or for a page that contains several figures.
+struct ExportOptions
+{
+	double width = 16, height = 0;   // in centimeters; a height of 0 is the default one
+	int dpi = 300;
+	std::optional<QString> title;
+	QString font;                    // empty: that of each plot
+	double font_size = 0;            // 0: that of each plot
+	int columns = 0;                 // 0: default
+	bool letters = false;
+	std::vector<double> widths, heights;
+};
+
+ExportOptions readExportOptions(Isolate &iso, const Table *options, bool page)
+{
+	ExportOptions out;
+	if (!options) return out;
+	List keys = options->keys();
+	for (intptr_t n = 1; n <= keys.size(); n++)
+	{
+		Variant k = keys.get(n);
+		String key;
+		try { key = k.to<String>(); } catch (std::exception &) { exportFail(iso, QStringLiteral("option names must be strings")); }
+		const Variant v = options->get(k);
+		OptionReader r{ iso, key, "export_figure" };
+		auto proportions = [&]() {
+			const auto values = OptionReader::numbers(v);
+			if (values.empty() || !std::all_of(values.begin(), values.end(), [](double x) { return std::isfinite(x) && x > 0; }))
+				r.bad(QStringLiteral("a list of proportions greater than zero, e.g. [2, 1]"));
+			return values;
+		};
+		if (key == "width") out.width = std::clamp(r.number(v), 2.0, 100.0);
+		else if (key == "height") out.height = std::clamp(r.number(v), 2.0, 100.0);
+		else if (key == "dpi") out.dpi = std::clamp(int(r.number(v)), 72, 2400);
+		else if (key == "font") out.font = r.font(v);
+		else if (key == "font_size") out.font_size = r.fontSize(v);
+		else if (!page && key == "title") out.title = r.string(v);
+		else if (page && key == "letters") out.letters = r.boolean(v);
+		else if (page && key == "widths") out.widths = proportions();
+		else if (page && key == "heights") out.heights = proportions();
+		else if (page && key == "columns")
+		{
+			const double columns = r.number(v);
+			if (!(columns >= 1 && columns <= 20) || columns != std::floor(columns)) r.bad(QStringLiteral("an integer between 1 and 20"));
+			out.columns = int(columns);
+		}
+		else if (page)
+			exportFail(iso, QStringLiteral("unknown option \"%1\". Options for several figures: \"columns\", \"letters\", \"widths\", "
+			                               "\"heights\", \"width\", \"height\", \"font\", \"font_size\", \"dpi\"").arg(qstr(key)));
+		else
+			exportFail(iso, QStringLiteral("unknown option \"%1\". Options for a plot: \"width\", \"height\", \"dpi\", \"title\", "
+			                               "\"font\", \"font_size\"").arg(qstr(key)));
+	}
+	return out;
+}
+
+// A plot as a figure of the given size, in points. The figure keeps the plot that it draws.
+Figure plotFigure(Isolate &iso, ScriptPlot plot, const ExportOptions &options, QSizeF size, bool page = false, const QString &letter = QString())
+{
+	auto &custom = plot.is_model_plot ? plot.model_spec.custom : plot.spec.custom;
+	if (!options.font.isEmpty()) custom.font = options.font;
+	if (options.font_size > 0) custom.font_size = options.font_size;
+	QString error;
+	std::shared_ptr<DrawnPlot> drawn = DrawnPlot::draw(plot, error);
+	if (!error.isEmpty()) exportFail(iso, error, "Runtime");
+	PlotWidget *w = drawn->widget();
+	if (options.title) w->setTitle(*options.title);
+	w->setLetter(letter);
+	auto figure = w->figure(size, page);
+	figure.dpi = options.dpi;
+	figure.paint = [drawn, paint = std::move(figure.paint)](QPainter &painter) { paint(painter); };
+	return figure;
+}
+
+double toPoints(double centimeters)
+{
+	return centimeters / 2.54 * 72;
+}
+
 void exportPlot(Isolate &iso, const ScriptPlot &plot, const String &path, const Table *options)
 {
-	auto efail = [&](const QString &message) {
-		iso.raise(pstr(QStringLiteral("[Value error] export_figure: ") + message), 0);
-	};
 	FigureFormat format;
 	const QString qpath = qstr(path);
 	QString error;
 	if (!figureFormatFromPath(qpath, format, &error))
-		efail(error);
-
-	double width_cm = 16, height_cm = 10;
-	int dpi = 300;
-	QString title;
-	bool title_given = false;
-	if (options)
-	{
-		List keys = options->keys();
-		for (intptr_t n = 1; n <= keys.size(); n++)
-		{
-			Variant k = keys.get(n);
-			String key;
-			try { key = k.to<String>(); } catch (std::exception &) { efail(QStringLiteral("option names must be strings")); }
-			const Variant v = options->get(k);
-			auto number = [&]() -> double {
-				try { return v.to<double>(); }
-				catch (std::exception &) { efail(QStringLiteral("option \"%1\": expected a number").arg(qstr(key))); }
-				return 0;
-			};
-			if (key == "width") width_cm = std::clamp(number(), 2.0, 100.0);
-			else if (key == "height") height_cm = std::clamp(number(), 2.0, 100.0);
-			else if (key == "dpi") dpi = std::clamp(int(number()), 72, 2400);
-			else if (key == "title")
-			{
-				try { title = qstr(v.to<String>()); }
-				catch (std::exception &) { efail(QStringLiteral("option \"title\": expected a string")); }
-				title_given = true;
-			}
-			else
-				efail(QStringLiteral("unknown option \"%1\". Options for a plot: \"width\", \"height\", \"dpi\", "
-				                     "\"title\"").arg(qstr(key)));
-		}
-	}
-
-	auto drawn = DrawnPlot::draw(plot, error);
-	if (!error.isEmpty())
-		iso.raise(pstr(QStringLiteral("[Runtime error] export_figure: ") + error), 0);
-	PlotWidget *w = drawn->widget();
-	if (title_given) w->setTitle(title);
+		exportFail(iso, error);
 
 	// The plot is laid out in points: a 16 cm wide figure is 454 units wide, and the plot's text (11 units) is 11 pt.
-	auto figure = w->figure(QSizeF(std::round(width_cm / 2.54 * 72), std::round(height_cm / 2.54 * 72)));
-	figure.dpi = dpi;
+	const ExportOptions opt = readExportOptions(iso, options, false);
+	const double height = opt.height > 0 ? opt.height : 10;
+	const auto figure = plotFigure(iso, plot, opt, QSizeF(std::round(toPoints(opt.width)), std::round(toPoints(height))));
 	if (!saveFigure(qpath, figure, &error))
-		iso.raise(pstr(QStringLiteral("[Runtime error] export_figure: ") + error), 0);
+		exportFail(iso, error, "Runtime");
+}
+
+// Several figures on a page: plots, sounds and annotations, the last two with their options if they are in a list, as in
+// [snd, {"t1": 1.2, "t2": 1.8}].
+void exportPage(Isolate &iso, const List &items, const String &path, const Table *options)
+{
+	FigureFormat format;
+	const QString qpath = qstr(path);
+	QString error;
+	if (!figureFormatFromPath(qpath, format, &error))
+		exportFail(iso, error);
+	const ExportOptions opt = readExportOptions(iso, options, true);
+
+	const int count = int(items.size());
+	if (count == 0) exportFail(iso, QStringLiteral("the list of figures is empty"));
+	FigurePage page;
+	page.columns = opt.columns > 0 ? opt.columns : opt.widths.empty() ? 2 : int(opt.widths.size());
+	page.columns = std::min(page.columns, std::max(count, int(opt.widths.size())));
+	page.widths = opt.widths;
+	page.heights = opt.heights;
+	const int rows = (count + page.columns - 1) / page.columns;
+	if (!page.widths.empty() && int(page.widths.size()) != page.columns)
+		exportFail(iso, QStringLiteral("option \"widths\": expected a proportion for each of the %1 columns").arg(page.columns));
+	if (!page.heights.empty() && int(page.heights.size()) != rows)
+		exportFail(iso, QStringLiteral("option \"heights\": expected a proportion for each of the %1 rows").arg(rows));
+	// By default, the height of a figure is three quarters of its width.
+	const double height = opt.height > 0 ? opt.height : std::clamp(opt.width / page.columns * 0.75 * rows, 2.0, 100.0);
+	page.size = QSizeF(std::round(toPoints(opt.width)), std::round(toPoints(height)));
+	page.dpi = opt.dpi;
+	const auto cells = page.cells(count);
+	for (auto &cell : cells)
+		if (cell.width() < toPoints(2) || cell.height() < toPoints(2))
+			exportFail(iso, QStringLiteral("the page is too small: each figure needs at least 2 cm in width and in height"));
+
+	std::vector<Figure> figures;
+	for (int i = 0; i < count; i++)
+	{
+		const QString letter = opt.letters ? figureLetter(i) : QString();
+		Variant item = items.get(i + 1);
+		std::optional<Table> own;
+		if (item.is<List>())
+		{
+			List list = item.to<List>();
+			if (list.size() == 2 && list.get(2).is<Table>())
+			{
+				own = list.get(2).to<Table>();
+				item = Variant(list.get(1));
+			}
+		}
+		if (item.is<Handle<ScriptPlot>>())
+		{
+			if (own) exportFail(iso, QStringLiteral("item %1: the options of a plot are those of plot()").arg(i + 1));
+			figures.push_back(plotFigure(iso, *item.to<Handle<ScriptPlot>>(), opt, cells[size_t(i)].size(), true, letter));
+			continue;
+		}
+		Handle<Annotation> annot;
+		Handle<Sound> sound;
+		if (item.is<Handle<Annotation>>())
+		{
+			annot = item.to<Handle<Annotation>>();
+			bindings::guarded(iso, [&] { annot->open(); return 0; });
+			if (!annot->has_sound()) exportFail(iso, QStringLiteral("the annotation is not bound to a sound"));
+			sound = annot->sound();
+		}
+		else if (item.is<Handle<Sound>>()) sound = item.to<Handle<Sound>>();
+		else
+		{
+			exportFail(iso, QStringLiteral("item %1: expected a plot, a sound or an annotation, or a list that contains a sound or an "
+			                               "annotation and a Table of its options").arg(i + 1));
+		}
+		SignalFigureStyle style;
+		style.font = opt.font;
+		style.font_size = opt.font_size > 0 ? opt.font_size : 11;   // that of the plots
+		style.dpi = opt.dpi;
+		style.letter = letter;
+		figures.push_back(scriptSignalFigure(iso, *sound, annot.get(), own ? &*own : nullptr, cells[size_t(i)].size(), style));
+	}
+	if (!saveFigure(qpath, figurePage(std::move(figures), page), &error))
+		exportFail(iso, error, "Runtime");
 }
 
 
@@ -1288,6 +1520,7 @@ QString literal(const QString &s)
 	QString out = s;
 	out.replace(QLatin1Char('\\'), QStringLiteral("\\\\"));
 	out.replace(QLatin1Char('"'), QStringLiteral("\\\""));
+	out.replace(QLatin1Char('\n'), QStringLiteral("\\n"));
 	return QLatin1Char('"') + out + QLatin1Char('"');
 }
 
@@ -1324,6 +1557,33 @@ void appendCustomization(QStringList &args, const ExploreCustomization &c)
 	}
 	if (c.color_min && c.color_max)
 		args << QStringLiteral("colorlim = [%1, %2]").arg(number(*c.color_min), number(*c.color_max));
+	if (!c.font.isEmpty()) args << QStringLiteral("font = ") + literal(c.font);
+	if (c.font_size > 0) args << QStringLiteral("font_size = ") + number(c.font_size);
+	auto lines = [&](const char *option, const std::vector<ReferenceLine> &all) {
+		if (all.empty()) return;
+		// The values of each label.
+		QStringList labels;
+		for (auto &line : all) if (!labels.contains(line.label)) labels << line.label;
+		QStringList parts;
+		for (auto &label : labels)
+		{
+			QStringList values;
+			for (auto &line : all) if (line.label == label) values << number(line.value);
+			const QString value = values.size() == 1 ? values[0] : QStringLiteral("[%1]").arg(values.join(QStringLiteral(", ")));
+			parts << (labels.size() == 1 && label.isEmpty() ? value : QStringLiteral("%1: %2").arg(literal(label), value));
+		}
+		const bool labelled = labels.size() > 1 || !labels[0].isEmpty();
+		args << QStringLiteral("%1 = %2").arg(QLatin1String(option), labelled ? QStringLiteral("{%1}").arg(parts.join(QStringLiteral(", "))) : parts[0]);
+	};
+	lines("hline", c.references.horizontal);
+	lines("vline", c.references.vertical);
+	if (!c.references.notes.empty())
+	{
+		QStringList notes;
+		for (auto &note : c.references.notes)
+			notes << QStringLiteral("[%1, %2, %3]").arg(number(note.x), number(note.y), literal(note.text));
+		args << QStringLiteral("notes = [%1]").arg(notes.join(QStringLiteral(", ")));
+	}
 	if (!c.colors.palette.isEmpty()) args << QStringLiteral("palette = ") + literal(c.colors.palette);
 	const auto &custom = c.colors.custom;
 	QStringList colors;
@@ -1346,6 +1606,16 @@ void appendCustomization(QStringList &args, const ExploreCustomization &c)
 
 } // namespace
 
+
+void applyModelCustomization(PlotWidget *plot, const ExploreCustomization &custom)
+{
+	if (!custom.title.isEmpty()) plot->setTitle(custom.title);
+	if (!custom.x_label.isEmpty()) plot->setXLabel(custom.x_label);
+	if (!custom.y_label.isEmpty()) plot->setYLabel(custom.y_label);
+	if (custom.x_min && custom.x_max) plot->setForcedXRange(*custom.x_min, *custom.x_max);
+	if (custom.y_min && custom.y_max) plot->setForcedYRange(*custom.y_min, *custom.y_max);
+	plot->setReferences(custom.references);
+}
 
 QString exploreSpecToScript(const ExploreSpec &spec, const QString &data)
 {
@@ -1608,6 +1878,12 @@ void registerPlotFunctions(Runtime &rt, std::function<void(const ScriptPlot &)> 
 	});
 	rt.add_function("export_figure", [](Isolate &iso, const ScriptPlot &p, const String &path, const Table &options) {
 		exportPlot(iso, p, path, &options);
+	});
+	rt.add_function("export_figure", [](Isolate &iso, const List &figures, const String &path) {
+		exportPage(iso, figures, path, nullptr);
+	});
+	rt.add_function("export_figure", [](Isolate &iso, const List &figures, const String &path, const Table &options) {
+		exportPage(iso, figures, path, &options);
 	});
 }
 

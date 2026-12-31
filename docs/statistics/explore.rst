@@ -392,6 +392,27 @@ the number of panels per row. If each measurement has its own axis, there is one
 range is in the original unit; with semitones, it is in semitones. These settings are kept when you change the variables, but not when you choose another type of plot. The
 limits of the color scale are also reset when it represents another variable.
 
+**Custom font** and **Text size** determine the text of the plots. The size, in points, is that of the axes and the legend (11 by default).
+The margins, the legend, the lines and the points follow it, so that the plot keeps its proportions. A smaller text leaves more room for
+the data, whereas a larger one remains legible if the figure is reduced in a document. In addition, the function :func:`export_figure` creates
+figures of a given size, in which the text has exactly the size that you choose. Both settings are shared by the plots of the **Explore**, **Effects** and
+**Diagnostics** tabs, and they are kept when you choose another type of plot.
+
+.. _stat-lines-and-notes:
+
+**Lines and notes** contains the marks that you add to the plot. Click **Add**, and then choose one of the following:
+
+- A *horizontal line* or a *vertical line* is a dashed line at a value of an axis, for example the chance level in a plot of proportions
+  or the boundary between two categories. It can have a label.
+- A *note* is a short text at a position of the plot.
+
+The positions are in the unit of the axes: hertz in a formant chart in hertz and semitones on an axis in semitones, for example. On a
+logarithmic scale, they are in the original unit. The lines and notes are displayed in all the panels, and the axes are extended if
+necessary, unless you chose their range. A line requires a numeric axis: a boxplot, for example, can only have horizontal lines, and
+heatmaps and charts in three dimensions have none. Likewise, if each measurement has its own Y axis, only vertical lines are available.
+
+To put several plots on the same page, use the function :func:`export_figure` :ref:`in a script <figure-page>`.
+
 .. _stat-plot-colors:
 
 **Colors…** opens a dialog in which you can choose one of the following palettes, and then the color of each group. The plot is

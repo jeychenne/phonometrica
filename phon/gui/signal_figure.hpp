@@ -28,6 +28,7 @@
 #include <QImage>
 #include <QString>
 #include <QStringList>
+#include <phon/runtime.hpp>
 #include <phon/application/sound.hpp>
 #include <phon/application/annotation.hpp>
 #include <phon/application/signal_analysis.hpp>
@@ -115,6 +116,7 @@ struct SignalFigureSpec
 	double anchor_width = 0.5;    // pt
 	bool continuous_anchors = false; // one line from the top panel down to the layer, instead of one per panel
 	QString title;                  // not remembered
+	QString letter;                 // such as "(a)", at the start of the line of the title; not remembered
 
 	double widthPt() const { return width_cm / 2.54 * 72; }
 	double heightPt() const { return height_cm / 2.54 * 72; }
@@ -235,6 +237,18 @@ Figure signalFigure(const SignalFigureSpec &spec, const SignalFigureData &data);
 
 // The figure as a raster image (at spec.dpi) and as SVG, for the clipboard.
 QMimeData *signalFigureMimeData(const SignalFigureSpec &spec, const SignalFigureData &data);
+
+// The figure of a sound, or of an annotation of this sound, with the options of export_figure(), for a page of the given
+// size in points. It keeps its data. Errors are raised in the script.
+struct SignalFigureStyle
+{
+	QString font;            // the default font of the figure; empty: that of figures
+	double font_size = 10;   // the default size of its text
+	int dpi = 300;
+	QString letter;          // such as "(a)", at its top left
+};
+Figure scriptSignalFigure(Isolate &iso, Sound &sound, Annotation *annot, const Table *options, QSizeF size,
+                          const SignalFigureStyle &style);
 
 // The export_figure() script function (see signal_figure_script.cpp).
 void registerSignalFigureFunctions(Runtime &rt);

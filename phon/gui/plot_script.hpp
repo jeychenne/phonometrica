@@ -63,6 +63,9 @@ struct ScriptPlot
 // plot in an analysis view of the GUI.
 void registerPlotFunctions(Runtime &rt, std::function<void(const ScriptPlot &)> view);
 
+// Give a plot of a model its title, labels, limits, lines and notes. Its colors and its font are those of the analysis view.
+void applyModelCustomization(PlotWidget *plot, const ExploreCustomization &custom);
+
 // The plot() call that makes the Explore plot of `spec` on a data table named `data` in the script, e.g.
 // plot("F1 ~ F2", ds, "formant", group = "vowel"). Options at their default are left out.
 QString exploreSpecToScript(const ExploreSpec &spec, const QString &data);

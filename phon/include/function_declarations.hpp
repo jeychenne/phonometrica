@@ -1136,7 +1136,9 @@ static std::vector<std::pair<const char*, std::vector<const char *>>> function_d
 		"export_figure(annot as Annotation, path as String)\nWrites a figure of the annotation and its sound to a PDF, SVG, PNG or TIFF file.",
 		"export_figure(annot as Annotation, path as String, options as Table)\nWrites a figure of the annotation with options (layers, panels, t1, t2...).",
 		"export_figure(plot as Plot, path as String)\nWrites a plot to a PDF, SVG, PNG or TIFF file (16 x 10 cm).",
-		"export_figure(plot as Plot, path as String, options as Table)\nWrites a plot with options: width, height (cm), dpi, title."
+		"export_figure(plot as Plot, path as String, options as Table)\nWrites a plot with options: width, height (cm), dpi, title, font, font_size.",
+		"export_figure(figures as List, path as String)\nWrites several plots, sounds or annotations on the same page.",
+		"export_figure(figures as List, path as String, options as Table)\nWrites several figures on the same page with options: columns, letters, widths, heights, width, height (cm), font, font_size, dpi."
 	}},
 	{ "get_spectral_moments",  {
 		"get_spectral_moments(sound as Sound, channel as Integer, time as Number, window as Number, min_freq as Number, max_freq as Number)\nComputes the four spectral moments (center of gravity, spread, skewness, kurtosis)\nat the given time. Returns a Table with keys \"cog\", \"spread\", \"skewness\", \"kurtosis\".",

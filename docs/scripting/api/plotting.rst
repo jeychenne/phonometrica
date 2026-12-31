@@ -267,6 +267,13 @@ The options ``series``, ``bins`` and ``align`` require a numeric ``path``, and `
    * - ``colors``
      - Colors of the groups: a table with the names of the groups, or a list in the order of the legend. If the plot has no
        groups, a single color. It is not available with ``color``, nor for a heatmap of means.
+   * - ``font``, ``font_size``
+     - Font of the plot, and size of its text in points, between 4 and 36 (11 by default). The margins, the legend and the points follow the size.
+   * - ``hline``, ``vline``
+     - Horizontal or vertical :ref:`lines <stat-lines-and-notes>`: a value of the axis, a list of values, or a table that associates labels with
+       values. They require a numeric axis.
+   * - ``notes``
+     - List of notes. Each of them is a list that contains its position on both axes and its text: ``[1500, 300, "merger"]``.
 
 A color is a name, such as ``"darkred"``, or a hexadecimal code, such as ``"#1f77b4"``. In a table, the groups that are left out
 have the colors of the palette:
@@ -274,6 +281,14 @@ have the colors of the palette:
 .. code:: phon
 
    var p = plot("F1 ~ F2", data, "formant", group = "Vowel", palette = "colorblind", colors = {"a": "#d62728"})
+
+The lines and the notes have their positions in the unit of the axes, as is the case for ``xlim`` and ``ylim``, and they are drawn in every
+panel. The first plot below has a line at chance level; the second one has two vertical lines, only one of which has a label, and a note:
+
+.. code:: phon
+
+   var p = plot("Correct ~ Step", data, "proportion", group = "Language", hline = {"chance level": 0.5}, font_size = 9)
+   var q = plot("F1 ~ F2", data, "formant", group = "Vowel", vline = {"boundary": 1500, "": 2000}, notes = [[1200, 700, "merger"]])
 
 The following plots display the geometric mean of the duration, and the pitch in semitones with a separate Y axis for each speaker:
 
@@ -358,7 +373,8 @@ Creates a plot of a model. ``data`` must be the data to which the model was fitt
      - Order of the levels of categorical variables, as for the plots of data. By default, the reference level comes first,
        followed by the other levels in alphabetical order.
 
-The options ``title``, ``xlab``, ``ylab``, ``xlim``, ``ylim``, ``palette`` and ``colors`` are available for all the types.
+The options ``title``, ``xlab``, ``ylab``, ``xlim``, ``ylim``, ``palette``, ``colors``, ``font``, ``font_size``, ``hline``, ``vline`` and ``notes`` are
+available for all the types.
 
 
 Use of a plot
@@ -372,7 +388,44 @@ Displays a plot in the analysis view, where it can be modified.
 
 .. function:: export_figure(plot as Plot, path as String [, options as Table])
 
-Saves a plot to a file. The extension determines the format: ``.pdf``, ``.svg``, ``.png`` or ``.tif``. The options are ``width`` and ``height``, in centimeters (16 × 10 by default), ``dpi`` (300 by default) and ``title``.
+Saves a plot to a file. The extension determines the format: ``.pdf``, ``.svg``, ``.png`` or ``.tif``. The options are ``width`` and ``height``, in centimeters (16 × 10 by default), ``dpi`` (300 by default), ``title``, and ``font`` and ``font_size``, which replace those of the plot.
+
+------------
+
+.. _figure-page:
+
+.. function:: export_figure(figures as List, path as String [, options as Table])
+
+Puts several figures on the same page, from left to right and from top to bottom. The list can contain plots, sounds and annotations. To give options to a sound or to an annotation, replace it with a list that contains the sound or the annotation and a table of the options described for :func:`export_figure`, except the size and the resolution, which are those of the page. The following script places the spectrogram of a word next to the trajectories of its formants, above a formant chart:
+
+.. code:: phon
+
+   var spectrogram = [annot, {"t1": 1.2, "t2": 1.8, "panels": ["spectrogram"], "layers": [1]}]
+   var p = plot("F1 + F2 ~ Time", data, "trajectory", group = "Vowel", same_panel = true)
+   var q = plot("F1 ~ F2", data, "formant", group = "Vowel", means = true)
+   export_figure([spectrogram, p, q], "/home/ana/figure2.pdf", columns = 2, letters = true, width = 17, height = 14, font_size = 8)
+
+.. list-table:: Options
+   :header-rows: 1
+   :widths: 25 75
+
+   * - Option
+     - Value
+   * - ``columns``
+     - Number of columns (2 by default)
+   * - ``letters``
+     - ``true`` to write (a), (b), (c)... at the top left of the figures
+   * - ``widths``, ``heights``
+     - Proportions of the columns and of the rows: with ``widths = [2, 1]``, the first column is twice as wide as the second one. By default, all
+       the figures have the same size.
+   * - ``width``, ``height``
+     - Size of the page in centimeters. The default width is 16, and by default the height of a figure is three quarters of its width.
+   * - ``font``, ``font_size``
+     - Font of the text and its size in points. On a page, the default values are those of each plot, and 11 points for sounds and annotations.
+   * - ``dpi``
+     - Resolution of images and spectrograms (300 by default)
+
+Each plot keeps its own legend and its own axes.
 
 ------------
 

@@ -25,9 +25,11 @@
 #define PHONOMETRICA_FIGURE_EXPORT_HPP
 
 #include <functional>
+#include <vector>
 #include <QColor>
 #include <QImage>
 #include <QList>
+#include <QRectF>
 #include <QSizeF>
 #include <QString>
 
@@ -59,6 +61,25 @@ struct Figure
 
 	bool isEmpty() const { return !paint || size.isEmpty(); }
 };
+
+// A page that contains several figures in rows and columns, from left to right and from top to bottom.
+struct FigurePage
+{
+	QSizeF size;                            // in points
+	int columns = 1;
+	std::vector<double> widths, heights;    // proportions of the columns and of the rows; empty: all the same
+	double gap = 12;                        // between the figures, in points
+	int dpi = 300;
+
+	// The place of each of `count` figures.
+	std::vector<QRectF> cells(int count) const;
+};
+
+// The figures in their places on the page. Each should have the size of its place: it is scaled to it otherwise.
+Figure figurePage(std::vector<Figure> figures, const FigurePage &page);
+
+// (a), (b)... for the figure of a page whose position is `index` (from 0).
+QString figureLetter(int index);
 
 // Formats that this system can write. TIFF needs a Qt plugin (Qt Image Formats).
 QList<FigureFormat> availableFigureFormats();

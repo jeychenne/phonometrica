@@ -228,6 +228,32 @@ int main(int argc, char **argv)
 		check(contents(out.filePath("c.pdf")).startsWith("%PDF"), "another extension gives its format");
 	}
 
+	// ── Several figures on a page ────────────────────────────────────────────────────────────────────────────────────
+	{
+		FigurePage page;
+		page.size = QSizeF(412, 212);
+		page.columns = 2;
+		auto cells = page.cells(3);
+		check(cells.size() == 3 && cells[0] == QRectF(0, 0, 200, 100) && cells[1] == QRectF(212, 0, 200, 100) && cells[2] == QRectF(0, 112, 200, 100),
+		      "a page of two columns");
+		page.widths = { 3, 1 };
+		page.heights = { 1, 3 };
+		cells = page.cells(4);
+		check(cells[3] == QRectF(312, 62, 100, 150), "a page with columns and rows of different sizes");
+		check(figureLetter(0) == "(a)" && figureLetter(25) == "(z)" && figureLetter(26) == "(aa)", "the letters of figures");
+		std::vector<Figure> figures(4);
+		const Qt::GlobalColor colors[] = { Qt::red, Qt::green, Qt::blue, Qt::black };
+		for (size_t i = 0; i < 4; i++)
+		{
+			figures[i].size = QSizeF(10, 10);
+			figures[i].paint = [color = colors[i]](QPainter &p) { p.fillRect(0, 0, 10, 10, color); };
+		}
+		page.dpi = 72;
+		const QImage image = figureImage(figurePage(std::move(figures), page));
+		check(image.pixelColor(150, 25) == Qt::red && image.pixelColor(330, 25) == Qt::green && image.pixelColor(150, 190) == Qt::blue
+		      && image.pixelColor(330, 190) == Qt::black && image.pixelColor(306, 25) == Qt::white, "each figure is drawn in its place");
+	}
+
 	// ── Plots, spectra and tables ────────────────────────────────────────────────────────────────────────────────────
 	{
 		auto sound = Handle<Sound>::make(nullptr, filesystem::join(data_dir, "vowel_f500_1500_2500.wav"));

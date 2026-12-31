@@ -944,7 +944,7 @@ void renderSignalFigure(QPainter &p, const SignalFigureSpec &spec, const SignalF
 	// ── Vertical layout ──
 
 	double top = pad + tfm.height() / 2;
-	if (!spec.title.isEmpty())
+	if (!spec.title.isEmpty() || !spec.letter.isEmpty())
 		top += hfm.height() + 0.4 * fs;
 	const double bottom = pad + tick_len + tick_gap + tfm.height() + 0.3 * fs + lfm.height();
 	const double gap_signal = tfm.height();
@@ -1132,12 +1132,22 @@ void renderSignalFigure(QPainter &p, const SignalFigureSpec &spec, const SignalF
 
 	// ── Title ──
 
+	double title_left = pad;
+	if (!spec.letter.isEmpty())
+	{
+		p.setFont(title_font);
+		p.setPen(pal.ink);
+		p.drawText(QPointF(0.4 * fs, pad + hfm.ascent()), spec.letter);
+		title_left = 0.9 * fs + hfm.horizontalAdvance(spec.letter);
+	}
 	if (!spec.title.isEmpty())
 	{
 		p.setFont(title_font);
 		p.setPen(pal.ink);
-		p.drawText(QRectF(0, pad, W, hfm.height()), Qt::AlignHCenter | Qt::AlignTop,
-		           hfm.elidedText(spec.title, Qt::ElideRight, W - 2 * pad));
+		const QString title = hfm.elidedText(spec.title, Qt::ElideRight, W - pad - title_left);
+		// Centered, but after the letter.
+		const double shift = std::max(0.0, title_left - (W - hfm.horizontalAdvance(title)) / 2);
+		p.drawText(QRectF(spec.letter.isEmpty() ? 0 : shift, pad, W, hfm.height()), Qt::AlignHCenter | Qt::AlignTop, title);
 	}
 
 	// ── Signal panels: content ──

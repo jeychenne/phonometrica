@@ -39,14 +39,19 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDialogButtonBox>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QFontDatabase>
+#include <QFontComboBox>
 #include <QMenu>
 #include <QMessageBox>
 #include <QMouseEvent>
+#include <QPushButton>
+#include <QTableWidget>
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QToolButton>
@@ -61,6 +66,7 @@
 #include <phon/gui/analysis_view.hpp>
 #include <phon/gui/file_dialog.hpp>
 #include <phon/gui/plot_script.hpp>
+#include <phon/gui/theme/plot_palette.hpp>
 #include <phon/utils/file_system.hpp>
 #include <phon/utils/xlsx.hpp>
 
@@ -421,14 +427,9 @@ static FacetHues facetHues(const QImage &image)
 // The texts of a plot of the given size, with the rectangle that each takes, read from its SVG export.
 struct PlotText { QString text; QRectF rect; };
 
-static std::vector<PlotText> plotTexts(const ExploreSpec &spec, const DataTable *data, QSize size)
+static std::vector<PlotText> svgTexts(const QString &path)
 {
-	PlotWidget plot;
-	plot.resize(size);
-	ExplorePlotter(spec, data).render(&plot);
-	QTemporaryDir dir;
-	saveFigure(dir.filePath("plot.svg"), plot.figure());
-	QFile file(dir.filePath("plot.svg"));
+	QFile file(path);
 	if (!file.open(QIODevice::ReadOnly)) return {};
 	QXmlStreamReader xml(&file);
 	std::vector<QTransform> transforms(1);
@@ -456,6 +457,8 @@ static std::vector<PlotText> plotTexts(const ExploreSpec &spec, const DataTable 
 			QFont font;
 			font.setPixelSize(attributes.value("font-size").toInt());
 			font.setBold(attributes.value("font-weight").toInt() > 500);
+			const QString family = attributes.value("font-family").toString().section('\'', 1, 1);
+			if (!family.isEmpty()) font.setFamily(family);
 			const QString text = xml.readElementText().trimmed();
 			// The height of the digits and capitals, about three quarters of the size of the font.
 			const double h = font.pixelSize() * 0.73;
@@ -464,6 +467,49 @@ static std::vector<PlotText> plotTexts(const ExploreSpec &spec, const DataTable 
 		}
 	}
 	return texts;
+}
+
+static std::vector<PlotText> plotTexts(const ExploreSpec &spec, const DataTable *data, QSize size)
+{
+	PlotWidget plot;
+	plot.resize(size);
+	ExplorePlotter(spec, data).render(&plot);
+	QTemporaryDir dir;
+	saveFigure(dir.filePath("plot.svg"), plot.figure());
+	return svgTexts(dir.filePath("plot.svg"));
+}
+
+// The horizontal and vertical lines of the user in a plot: the centers of the rows and of the columns of the image that
+// have at least `least` pixels of their color.
+struct DrawnLines { std::vector<double> rows, columns; };
+
+static DrawnLines drawnLines(const QImage &image, int least = 100)
+{
+	const QColor color = plotPalette(false).refline;
+	auto find = [&](int n, int length, auto pixel) {
+		std::vector<double> centers;
+		int start = -1;
+		for (int i = 0; i <= n; i++)
+		{
+			int count = 0;
+			for (int k = 0; i < n && k < length; k++)
+			{
+				const QColor c(pixel(i, k));
+				count += std::abs(c.red() - color.red()) + std::abs(c.green() - color.green()) + std::abs(c.blue() - color.blue()) < 120;
+			}
+			if (count >= least && start < 0) start = i;
+			if (count < least && start >= 0)
+			{
+				centers.push_back((start + i - 1) / 2.0);
+				start = -1;
+			}
+		}
+		return centers;
+	};
+	DrawnLines lines;
+	lines.rows = find(image.height(), image.width(), [&](int y, int x) { return image.pixel(x, y); });
+	lines.columns = find(image.width(), image.height(), [&](int x, int y) { return image.pixel(x, y); });
+	return lines;
 }
 
 // The places where a click opens each row: the centres of its points, one for each panel that shows it.
@@ -2600,6 +2646,303 @@ int main(int argc, char **argv)
 				std::printf("  50,000 points, %s: %lld ms, drawn in %lld ms\n", contours ? "contours" : "points", (long long) computed,
 				            (long long) (timer.elapsed() - computed));
 			}
+		}
+	}
+
+	// ── Finishing of figures: text, lines and notes, pages ───────────────────────────────────────────────────────────
+
+	{
+		QTemporaryDir dir;
+		const QString path = dir.filePath("points.csv");
+		{
+			// 16 points far from each other, two groups and two panels.
+			QFile file(path);
+			if (!file.open(QIODevice::WriteOnly)) return 2;
+			file.write("x\ty\tg\tsex\ttime\n");
+			for (int i = 0; i < 16; i++)
+				file.write(QByteArray::number(400 + 130 * i) + "\t" + QByteArray::number(250 + 40 * ((i * 7) % 16)) + "\t" + (i % 2 ? "b" : "a") + "\t"
+				           + (i % 4 < 2 ? "f" : "m") + "\t" + QByteArray::number(i % 4) + "\n");
+		}
+		auto data = open_path(String(path.toUtf8().constData()));
+		AnalysisView view(Handle<Analysis>::make(nullptr, data));
+		auto image = [&](const ExploreSpec &spec) {
+			PlotWidget plot;
+			plot.resize(900, 600);
+			ExplorePlotter(spec, data.get()).render(&plot);
+			return plot.grab().toImage();
+		};
+		ExploreSpec scatter;
+		scatter.type = ExplorePlotType::Scatter;
+		scatter.x = "x";
+		scatter.y = "y";
+		scatter.group = "g";
+		ExploreSpec box = scatter;
+		box.type = ExplorePlotType::BoxPlot;
+		box.x = "g";
+		box.group = "sex";
+		ExploreSpec histogram = scatter;
+		histogram.type = ExplorePlotType::Histogram;
+		histogram.y.clear();
+		ExploreSpec panels = scatter;
+		panels.facet = "sex";
+		ExploreSpec means = box;
+		means.type = ExplorePlotType::Means;
+		ExploreSpec ridges = histogram;
+		ridges.hist_show = "ridges";
+		ExploreSpec chart = scatter;
+		chart.type = ExplorePlotType::FormantChart;
+		ExploreSpec colored = scatter;
+		colored.group.clear();
+		colored.color = "time";
+		const std::vector<std::pair<ExploreSpec, std::string>> all = {
+			{ scatter, "scatter plot" }, { box, "boxplot" }, { histogram, "histogram" }, { panels, "panels" }, { means, "means" },
+			{ ridges, "ridgelines" }, { chart, "formant chart" }, { colored, "color scale" } };
+
+		// ── The size of the text is that of the whole drawing ──
+		for (auto &[spec, what] : all)
+		{
+			auto twice = spec;
+			twice.custom.font_size = 22;
+			const auto small = plotTexts(spec, data.get(), QSize(500, 350)), large = plotTexts(twice, data.get(), QSize(1000, 700));
+			bool same = small.size() == large.size() && small.size() > 8;
+			for (size_t i = 0; same && i < small.size(); i++)
+				same = small[i].text == large[i].text && std::abs(2 * small[i].rect.x() - large[i].rect.x()) < 0.5
+				       && std::abs(2 * small[i].rect.bottom() - large[i].rect.bottom()) < 0.5
+				       && std::abs(2 * small[i].rect.width() - large[i].rect.width()) < 0.5;
+			check(same, "text size: twice the text in twice the size is the same drawing, " + what);
+			for (auto [size, width] : { std::pair(7.0, 227), std::pair(9.0, 340), std::pair(14.0, 454), std::pair(18.0, 700) })
+				for (const char *family : { "", "Noto Serif", "Noto Sans", "Inter" })
+				{
+					if (*family && !QFontDatabase::hasFamily(family)) continue;
+					auto s = spec;
+					s.custom.font = family;
+					s.custom.font_size = size;
+					const QSize plot_size(width, int(width * 0.75));
+					const auto name = what + " at " + std::to_string(int(size)) + " pt, " + (*family ? family : "default font");
+					check(textsApart(plotTexts(s, data.get(), plot_size), plot_size, name), "text size: the labels are apart, " + name);
+				}
+		}
+
+		// ── The points are where they are drawn ──
+		for (double size : { 0.0, 7.0, 20.0 })
+		{
+			auto s = scatter;
+			s.custom.font_size = size;
+			const auto places = rowPlaces(s, data.get());
+			std::set<int> hues[2];
+			for (auto &[row, all_places] : places)
+				if (all_places.size() == 1 && all_places[0].hue >= 0) hues[row % 2].insert(all_places[0].hue / 12);
+			// The legend may cover a point.
+			check(places.size() == 16 && hues[0].size() == 1 && hues[1].size() == 1 && hues[0] != hues[1],
+			      "text size: a click opens the row of the point under the mouse, at " + std::to_string(int(size)));
+			bool clickable = false;
+			const auto texts = hoverTexts(s, data.get(), clickable);
+			check(clickable, "text size: the points can be clicked, at " + std::to_string(int(size)));
+		}
+
+		// ── Lines at the points through which they go ──
+		for (auto [what, x_scale, y_scale, formant, size] : { std::tuple("linear axes", AxisScale::Linear, AxisScale::Linear, false, 0.0),
+		                                                std::tuple("logarithmic axes", AxisScale::Log, AxisScale::Log, false, 0.0),
+		                                                std::tuple("axes in semitones", AxisScale::Semitones, AxisScale::Semitones, false, 0.0),
+		                                                std::tuple("reversed axes", AxisScale::Linear, AxisScale::Linear, true, 0.0),
+		                                                std::tuple("large text", AxisScale::Linear, AxisScale::Linear, false, 18.0) })
+		{
+			auto s = scatter;
+			if (formant) s = chart;
+			s.x_scale = x_scale;
+			s.y_scale = y_scale;
+			s.custom.font_size = size;
+			const intptr_t row = 5;
+			auto value = [&](const char *name, AxisScale scale) {
+				const double v = data->get_number(row, data->find_column(name));
+				return scale == AxisScale::Semitones ? 12 * std::log2(v / 100) : v;
+			};
+			auto places = rowPlaces(s, data.get());
+			s.custom.references.vertical = { { value("x", x_scale), "" } };
+			s.custom.references.horizontal = { { value("y", y_scale), "" } };
+			const auto lines = drawnLines(image(s));
+			const bool found = places[row].size() == 1 && lines.rows.size() == 1 && lines.columns.size() == 1;
+			check(found && std::abs(lines.columns[0] - places[row][0].x) < 2.5 && std::abs(lines.rows[0] - places[row][0].y) < 2.5,
+			      std::string("lines: they go through the point with the same values, ") + what);
+		}
+		{
+			// The axes make room for them, unless their limits are given.
+			auto s = scatter;
+			s.custom.references.horizontal = { { 20, "low" }, { 500, "" } };
+			s.custom.references.vertical = { { 4000, "far" } };
+			s.custom.references.notes = { { 3000, 1500, "a note" } };
+			auto texts = plotTexts(s, data.get(), QSize(900, 600));
+			auto count = [&](const char *text) { return std::count_if(texts.begin(), texts.end(), [&](const PlotText &t) { return t.text == text; }); };
+			auto lines = drawnLines(image(s));
+			check(lines.rows.size() == 2 && lines.columns.size() == 1 && count("low") == 1 && count("far") == 1 && count("a note") == 1,
+			      "lines: the axes show those beyond the data, with their labels");
+			s.custom.x_min = 300; s.custom.x_max = 2500;
+			s.custom.y_min = 200; s.custom.y_max = 900;
+			texts = plotTexts(s, data.get(), QSize(900, 600));
+			lines = drawnLines(image(s));
+			check(lines.rows.size() == 1 && lines.columns.empty() && count("low") == 0 && count("a note") == 0, "lines: the limits given are kept");
+
+			// In every panel, also if each has its own axes.
+			for (bool free : { false, true })
+			{
+				auto p = panels;
+				p.free_x = p.free_y = free;
+				p.custom.references.horizontal = { { 20, "low" } };
+				p.custom.references.vertical = { { 4000, "far" } };
+				p.custom.references.notes = { { 1000, 1200, "here" } };
+				texts = plotTexts(p, data.get(), QSize(900, 600));
+				lines = drawnLines(image(p));
+				check(count("low") == 2 && count("far") == 2 && count("here") == 2 && lines.columns.size() == 2,
+				      std::string("lines: in both panels") + (free ? " with free axes" : ""));
+			}
+			// Labels of lines that are close to each other do not overlap.
+			s = histogram;
+			s.custom.references.vertical = { { 1000, "first" }, { 1010, "second" }, { 1020, "third" } };
+			s.custom.references.horizontal = { { 1, "one" }, { 1.02, "two" } };
+			texts = plotTexts(s, data.get(), QSize(700, 500));
+			check(count("first") == 1 && count("second") == 1 && count("third") == 1 && count("one") == 1 && count("two") == 1
+			      && textsApart(texts, QSize(700, 500), "close lines"), "lines: the labels of close lines are apart");
+			for (auto spec : { box, means })
+			{
+				spec.custom.references.horizontal = { { 400, "level" } };
+				spec.custom.references.vertical = { { 1, "ignored" } };
+				texts = plotTexts(spec, data.get(), QSize(700, 500));
+				lines = drawnLines(image(spec));
+				check(count("level") == 1 && count("ignored") == 0 && lines.rows.size() == 1 && lines.columns.empty(), "lines: only on numeric axes");
+			}
+		}
+
+		// ── The tab and its scripts ──
+		{
+			auto s = scatter;
+			s.custom.font_size = 9;
+			if (QFontDatabase::hasFamily("Noto Serif")) s.custom.font = "Noto Serif";
+			s.custom.references.horizontal = { { 300, "" }, { 400, "chance \"level\"" }, { 450, "" } };
+			s.custom.references.vertical = { { 1000.5, "" } };
+			s.custom.references.notes = { { 1000, 500, "one\ntwo" }, { 1500, 300, "merger" } };
+			roundTrip(rt, view, s, "lines, notes and text");
+			check(g_viewed.spec.custom.references == PlotReferences({ { { 300, "" }, { 450, "" }, { 400, "chance \"level\"" } }, { { 1000.5, "" } },
+			                                                        s.custom.references.notes }), "lines: the script has the same ones");
+			for (auto [spec, what] : { std::pair(panels, "panels"), std::pair(box, "boxplot"), std::pair(ridges, "ridgelines") })
+			{
+				spec.custom.references = s.custom.references;
+				// Those that the axes cannot show are left out of the script.
+				view.setExploreSpec(spec);
+				check(run(rt, view.plotScript(AnalysisView::Page::Exploration)), std::string("lines: the copied script runs, ") + what);
+			}
+			// The scale of the axis changes, but not the place of the lines.
+			view.setExploreSpec(s);
+			for (auto *c : view.findChildren<QComboBox *>())
+				if (c->findData(int(AxisScale::Semitones)) >= 0 && c->currentText() == "Linear" && c->findText("Semitones") >= 0 && !c->isHidden())
+					c->setCurrentIndex(c->findData(int(AxisScale::Semitones)));
+			{
+				const auto spec = view.exploreSpec();
+				const auto &lines = spec.custom.references;
+				check(spec.x_scale == AxisScale::Semitones && spec.y_scale == AxisScale::Semitones
+				      && std::abs(lines.horizontal.at(0).value - 12 * std::log2(3.0)) < 1e-9 && std::abs(lines.vertical.at(0).value - 12 * std::log2(10.005)) < 1e-9
+				      && std::abs(lines.notes.at(1).x - 12 * std::log2(15.0)) < 1e-9 && std::abs(lines.notes.at(1).y - 12 * std::log2(3.0)) < 1e-9,
+				      "the tab: the lines and notes stay at their place on an axis in semitones");
+			}
+			for (auto *c : view.findChildren<QComboBox *>())
+				if (c->findText("Boxplot") >= 0 && c->toolTip().startsWith("Choose a plot type")) c->setCurrentText("Boxplot");
+			const auto after = view.exploreSpec().custom;
+			check(after.references.isEmpty() && after.font_size == 9 && after.font == s.custom.font,
+			      "the tab: another type of plot starts without lines, but with the same text");
+			check(view.diagnosticsSpec().custom.font_size == 9 && view.effectsSpec().custom.font_size == 9, "the tab: the text is that of the other tabs too");
+		}
+
+		// ── The dialog ──
+		{
+			view.setExploreSpec(scatter);
+			QAction *customize = nullptr;
+			for (auto *a : view.findChildren<QAction *>()) if (a->text().startsWith("Customize")) customize = a;
+			check(customize != nullptr, "dialog: the action");
+			if (!customize) return 1;
+			auto inDialog = [&](auto edit) {
+				bool done = false;
+				QTimer::singleShot(0, [&]() {
+					auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+					if (!dialog) return;
+					edit(dialog);
+					done = true;
+					if (dialog->isVisible()) dialog->reject();
+				});
+				customize->trigger();
+				return done;
+			};
+			auto ok = [](QDialog *dialog) { dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click(); };
+			auto add = [](QDialog *dialog, int kind, const QStringList &cells) {
+				for (auto *button : dialog->findChildren<QPushButton *>())
+					if (button->menu()) button->menu()->actions()[kind]->trigger();
+				auto *table = dialog->findChild<QTableWidget *>();
+				for (int i = 0; i < 3; i++) table->item(table->rowCount() - 1, i + 1)->setText(cells[i]);
+			};
+			bool refused = false;
+			check(inDialog([&](QDialog *dialog) {
+				add(dialog, 0, { "", "300,5", "level" });
+				add(dialog, 1, { "abc", "", "" });
+				QTimer::singleShot(0, [&]() {
+					if (auto *message = qobject_cast<QMessageBox *>(QApplication::activeModalWidget()))
+					{
+						refused = message->text().contains("Row 2");
+						message->accept();
+					}
+				});
+				ok(dialog);
+				refused = refused && dialog->isVisible();
+				auto *table = dialog->findChild<QTableWidget *>();
+				table->item(1, 1)->setText("900");
+				add(dialog, 2, { "1000", "500", "here" });
+				for (auto *spin : dialog->findChildren<QDoubleSpinBox *>()) spin->setValue(14);
+				if (argc > 2) dialog->grab().save(QString::fromLocal8Bit(argv[2]) + "/customize.png");
+				ok(dialog);
+			}), "dialog: opened");
+			const auto custom = view.exploreSpec().custom;
+			check(refused, "dialog: a line without a number is refused");
+			check(custom.references == PlotReferences({ { { 300.5, "level" } }, { { 900, "" } }, { { 1000, 500, "here" } } }) && custom.font_size == 14
+			      && custom.font.isEmpty(), "dialog: lines, notes and text size");
+			inDialog([&](QDialog *dialog) {
+				check(dialog->findChild<QTableWidget *>()->rowCount() == 3, "dialog: it shows the lines and notes");
+				dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Reset)->click();
+				ok(dialog);
+			});
+			check(view.exploreSpec().custom.isEmpty(), "dialog: Reset");
+			view.setExploreSpec(box);
+			inDialog([&](QDialog *dialog) {
+				int kinds = 0;
+				for (auto *button : dialog->findChildren<QPushButton *>()) if (button->menu()) kinds = int(button->menu()->actions().size());
+				check(kinds == 1, "dialog: only horizontal lines in a boxplot");
+			});
+		}
+
+		// ── Several plots on a page ──
+		{
+			const QString file = dir.filePath("page.svg");
+			const QString plots = QStringLiteral("var data = get_dataset(\"%1\")\nvar a = plot(\"y ~ x\", data, \"scatter\", title = \"First\", font_size = 8)\n"
+			                                     "var b = plot(\"~ x\", data, \"histogram\", title = \"Second\", font_size = 8)\n").arg(QString::fromUtf8(data->path().data()));
+			auto page = [&](const QString &call) {
+				QFile::remove(file);
+				run(rt, plots + QStringLiteral("export_figure(%1)\nview(a)").arg(QString(call).replace("FILE", QLatin1Char('"') + file + QLatin1Char('"'))));
+				return svgTexts(file);
+			};
+			auto where = [](const std::vector<PlotText> &texts, const char *text) {
+				for (auto &t : texts) if (t.text == text) return t.rect.topLeft();
+				return QPointF(-1, -1);
+			};
+			auto texts = page("[a, b, a], FILE, columns = 2, letters = true, width = 16, height = 12");
+			const QPointF a = where(texts, "(a)"), b = where(texts, "(b)"), c = where(texts, "(c)");
+			// 454 x 340 points, with 12 points between the plots.
+			check(a.x() > 0 && std::abs(b.x() - a.x() - 233) < 1.5 && std::abs(b.y() - a.y()) < 0.5 && std::abs(c.x() - a.x()) < 0.5
+			      && std::abs(c.y() - a.y() - 176) < 1.5, "page: the letters are at the places of the plots");
+			check(std::abs(where(texts, "First").y() - a.y()) < 3 && where(texts, "First").x() > a.x() + 10, "page: a letter is on the line of the title");
+			check(textsApart(texts, QSize(454, 340), "page"), "page: the labels are apart");
+			texts = page("[a, b], FILE, widths = [2, 1], width = 18, height = 6, font_size = 7, letters = true");
+			check(std::abs(where(texts, "(b)").x() - where(texts, "(a)").x() - (510 - 12) * 2 / 3.0 - 12) < 1.5, "page: widths");
+			texts = page("[a, b], FILE, columns = 1, heights = [1, 3], width = 8, height = 16, letters = true");
+			check(std::abs(where(texts, "(b)").y() - where(texts, "(a)").y() - (454 - 12) / 4.0 - 12) < 1.5, "page: heights");
+			check(where(page("[a], FILE"), "(a)").x() < 0, "page: no letters by default");
+			QFile svg(file);
+			check(svg.open(QIODevice::ReadOnly) && !svg.readAll().contains("<image"), "page: the plots are not images");
 		}
 	}
 

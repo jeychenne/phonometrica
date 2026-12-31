@@ -43,6 +43,21 @@ namespace phonometrica {
 // Colours come from the PlotPalette in use: the theme's on screen, always the light one for exported figures
 // (see PaletteScope in rebuildCache() and the save* functions).
 static const PlotPalette *s_palette = nullptr;
+static QString s_family;   // of the font; empty: that of the application
+
+// The place of the plot on a page that contains several figures, which nothing may leave; null for a plot of its own.
+static QRect s_place;
+
+static void clip_to(QPainter &p, const QRect &frame)
+{
+	p.setClipRect(s_place.isNull() ? frame : frame & s_place);
+}
+
+static void unclip(QPainter &p)
+{
+	if (s_place.isNull()) p.setClipping(false);
+	else p.setClipRect(s_place);
+}
 
 static const PlotPalette &pal()
 {
@@ -51,15 +66,41 @@ static const PlotPalette &pal()
 
 namespace {
 
-// Selects the palette for the duration of one rendering.
+// Selects the palette and the font for the duration of one rendering.
 struct PaletteScope
 {
 	const PlotPalette *saved;
-	explicit PaletteScope(const PlotPalette &p) : saved(s_palette) { s_palette = &p; }
-	~PaletteScope() { s_palette = saved; }
+	QString saved_family;
+	explicit PaletteScope(const PlotPalette &p, const QString &family = QString()) : saved(s_palette), saved_family(s_family)
+	{
+		s_palette = &p;
+		s_family = family;
+	}
+	~PaletteScope()
+	{
+		s_palette = saved;
+		s_family = saved_family;
+	}
 };
 
 } // namespace
+
+// The sizes of the texts of a plot, in units of the drawing: text of the axes and legends, small text (captions, labels of
+// points), title, and names on the means. The rest of the layout (margins, gaps, markers) is designed for these sizes. For
+// another text size, the whole drawing is scaled (see PlotWidget::setTextStyle).
+static constexpr int TEXT_SIZE = 11;
+static constexpr int SMALL_SIZE = 10;
+static constexpr int TITLE_SIZE = 13;
+static constexpr int MEAN_SIZE = 16;
+
+static QFont plot_font(int size, bool bold = false)
+{
+	QFont font;
+	if (!s_family.isEmpty()) font.setFamily(s_family);
+	font.setPixelSize(size);
+	if (bold) font.setBold(true);
+	return font;
+}
 
 // The colour of a group, by its index in the legend.
 static QColor group_color(int index)
@@ -101,11 +142,11 @@ static QPen style_pen(const QColor &color, double width, int style_index)
 // if these are still too large.
 static void draw_caption(QPainter &p, const QString &caption, int left, int top, int width)
 {
-	QFont font;
+	QFont font = plot_font(SMALL_SIZE);
 	font.setItalic(true);
 	const int room = width - 8;
 	QString text = caption;
-	for (int size = 10; ; size--)
+	for (int size = SMALL_SIZE; ; size--)
 	{
 		font.setPixelSize(size);
 		QFontMetrics fm(font);
@@ -241,8 +282,7 @@ static QFontMetrics draw_frame(QPainter &p, int left, int top, int pw, int ph)
 	p.setBrush(Qt::NoBrush);
 	p.drawRect(left, top, pw, ph);
 
-	QFont font;
-	font.setPixelSize(11);
+	QFont font = plot_font(TEXT_SIZE);
 	p.setFont(font);
 	return QFontMetrics(font);
 }
@@ -714,8 +754,7 @@ void PlotWidget::renderScatter3D(QPainter &p, int left, int top, int pw, int ph)
 		return { QPointF(cx0 + a1 * S, cy0 - b2 * S), c2 };
 	};
 
-	QFont font;
-	font.setPixelSize(11);
+	QFont font = plot_font(TEXT_SIZE);
 	p.setFont(font);
 	QFontMetrics fm(font);
 
@@ -893,7 +932,7 @@ void PlotWidget::renderScatter3D(QPainter &p, int left, int top, int pw, int ph)
 	const double dmax = std::sqrt(3.0);
 	QFont sym_font = font;
 	sym_font.setBold(true);
-	sym_font.setPixelSize(11);
+	sym_font.setPixelSize(TEXT_SIZE);
 	for (auto &it : items)
 	{
 		auto &gr = m_s3_groups[(size_t) it.g];
@@ -930,7 +969,7 @@ void PlotWidget::renderScatter3D(QPainter &p, int left, int top, int pw, int ph)
 	{
 		QFont mean_font = font;
 		mean_font.setBold(true);
-		mean_font.setPixelSize(13);
+		mean_font.setPixelSize(TITLE_SIZE);
 		QFontMetrics mfm(mean_font);
 		for (auto &gr : m_s3_groups)
 		{
@@ -1001,7 +1040,7 @@ void PlotWidget::renderScatter3D(QPainter &p, int left, int top, int pw, int ph)
 	if (m_collect_hits)
 	{
 		QFont hint_font = font;
-		hint_font.setPixelSize(10);
+		hint_font.setPixelSize(SMALL_SIZE);
 		hint_font.setItalic(true);
 		p.setFont(hint_font);
 		p.setPen(pal().muted);
@@ -1824,6 +1863,7 @@ void PlotWidget::setFacetedData(FacetedPlot plot)
 	case FacetInnerMode::Scatter:
 		break;
 	}
+	m_facet_separate_y = plot.separate_y;
 	m_facet_style_labels = std::move(plot.style_labels);
 	m_reverse_x = plot.reverse_axes;
 	m_reverse_y = plot.reverse_axes;
@@ -2343,7 +2383,37 @@ std::vector<PlotWidget::GroupData> PlotWidget::buildGroups(
 
 // ── Rendering ───────────────────────────────────────────────────────
 
+void PlotWidget::setTextStyle(const QString &family, double size)
+{
+	const double scale = size > 0 ? size / TEXT_SIZE : 1;
+	if (m_font_family == family && m_scale == scale) return;
+	m_font_family = family;
+	m_scale = scale;
+	m_cache_valid = false;
+	update();
+}
+
 void PlotWidget::renderPlot(QPainter &p, int w, int h)
+{
+	if (m_scale == 1)
+	{
+		renderLayout(p, w, h);
+		return;
+	}
+	// The layout is that of a larger or smaller plot, so that every part of it keeps its proportion to the text.
+	p.fillRect(0, 0, w, h, pal().background);
+	p.save();
+	p.scale(m_scale, m_scale);
+	renderLayout(p, int(w / m_scale), int(h / m_scale));
+	p.restore();
+}
+
+int PlotWidget::letterWidth() const
+{
+	return m_letter.isEmpty() ? 0 : QFontMetrics(plot_font(TITLE_SIZE, true)).horizontalAdvance(m_letter) + 6;
+}
+
+void PlotWidget::renderLayout(QPainter &p, int w, int h)
 {
 	int pw = w - MARGIN_LEFT - MARGIN_RIGHT;
 	int ph = h - MARGIN_TOP - MARGIN_BOTTOM;
@@ -2354,6 +2424,7 @@ void PlotWidget::renderPlot(QPainter &p, int w, int h)
 
 	p.setRenderHint(QPainter::Antialiasing);
 	p.fillRect(0, 0, w, h, pal().background);
+	if (!s_place.isNull()) p.setClipRect(s_place);
 
 	// The color bar has a strip of its own, unless there is no room for it.
 	m_color_bar_space = 0;
@@ -2361,8 +2432,7 @@ void PlotWidget::renderPlot(QPainter &p, int w, int h)
 	                     ? 0 : top + ph;   // a heatmap has its labels under its frame (see renderHeatmap)
 	if (m_color_scale)
 	{
-		QFont font;
-		font.setPixelSize(11);
+		QFont font = plot_font(TEXT_SIZE);
 		const int space = colorBarSpace(QFontMetrics(font));
 		if (pw - space >= 60) m_color_bar_space = space;
 		pw -= m_color_bar_space;
@@ -2384,6 +2454,14 @@ void PlotWidget::renderPlot(QPainter &p, int w, int h)
 	case Mode::Facet:          renderFacetGrid(p, left, top, pw, ph); break;
 	case Mode::Scatter3D:      renderScatter3D(p, left, top, pw, ph); break;
 	default: break;
+	}
+
+	if (!m_letter.isEmpty())
+	{
+		// On the line of the title.
+		p.setFont(plot_font(TITLE_SIZE, true));
+		p.setPen(QPen(pal().axis, 1));
+		p.drawText(4, top - 4, m_letter);
 	}
 
 	if (m_color_bar_space > 0 && m_color_bar_bottom > top)
@@ -2451,8 +2529,7 @@ void PlotWidget::renderColorBar(QPainter &p, int left, int top, int height)
 {
 	if (height < 30) return;
 	const auto &scale = *m_color_scale;
-	QFont font;
-	font.setPixelSize(11);
+	QFont font = plot_font(TEXT_SIZE);
 	p.setFont(font);
 	QFontMetrics fm(font);
 
@@ -2500,6 +2577,8 @@ void PlotWidget::renderScatter(QPainter &p, int left, int top, int pw, int ph,
 		axis_range(ys, ylo, yhi);
 	}
 
+	m_references.cover(true, xlo, xhi);
+	m_references.cover(false, ylo, yhi);
 	if (m_forced_xrange.has_value()) {
 		xlo = m_forced_xrange->first;
 		xhi = m_forced_xrange->second;
@@ -2531,7 +2610,7 @@ void PlotWidget::renderScatter(QPainter &p, int left, int top, int pw, int ph,
 	renderTitle(p, left, pw, top);
 
 	// Reference line
-	p.setClipRect(left, top, pw, ph);
+	clip_to(p, QRect(left, top, pw, ph));
 	if (m_ref_line == RefLine::HorizontalAtZero)
 	{
 		double y = dataToY(0);
@@ -2563,8 +2642,7 @@ void PlotWidget::renderScatter(QPainter &p, int left, int top, int pw, int ph,
 		           QPointF(dataToX(xhi), dataToY(y_at_xhi)));
 
 		// R² annotation in the top-right corner of the plot area
-		QFont ann_font;
-		ann_font.setPixelSize(11);
+		QFont ann_font = plot_font(TEXT_SIZE);
 		ann_font.setItalic(true);
 		p.setFont(ann_font);
 		p.setPen(pal().regline);
@@ -2574,8 +2652,7 @@ void PlotWidget::renderScatter(QPainter &p, int left, int top, int pw, int ph,
 		p.drawText(left + pw - tw - 6, top + afm.ascent() + 4, r2_text);
 
 		// Restore base font
-		QFont base_font;
-		base_font.setPixelSize(11);
+		QFont base_font = plot_font(TEXT_SIZE);
 		p.setFont(base_font);
 	}
 
@@ -2592,8 +2669,7 @@ void PlotWidget::renderScatter(QPainter &p, int left, int top, int pw, int ph,
 
 	if (m_use_labels && !m_point_labels.empty())
 	{
-		QFont label_font;
-		label_font.setPixelSize(10);
+		QFont label_font = plot_font(SMALL_SIZE);
 		label_font.setBold(true);
 		p.setFont(label_font);
 		QFontMetrics lfm(label_font);
@@ -2672,7 +2748,8 @@ void PlotWidget::renderScatter(QPainter &p, int left, int top, int pw, int ph,
 		p.setPen(QPen(pal().axis, w, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
 		p.drawPolyline(line);
 	}
-	p.setClipping(false);
+	drawReferences(p, &dataToX, &dataToY, left, top, pw, ph);
+	unclip(p);
 }
 
 
@@ -2724,6 +2801,8 @@ void PlotWidget::renderGroupedScatter(QPainter &p, int left, int top, int pw, in
 	}
 	xlo -= xpad; xhi += xpad;
 	ylo -= ypad; yhi += ypad;
+	m_references.cover(true, xlo, xhi);
+	m_references.cover(false, ylo, yhi);
 	if (m_forced_xrange.has_value()) {
 		xlo = m_forced_xrange->first;
 		xhi = m_forced_xrange->second;
@@ -2746,7 +2825,7 @@ void PlotWidget::renderGroupedScatter(QPainter &p, int left, int top, int pw, in
 	renderTitle(p, left, pw, top);
 
 	// Clip to plot area
-	p.setClipRect(left, top, pw, ph);
+	clip_to(p, QRect(left, top, pw, ph));
 
 	int ngroups = (int)m_group_data.size();
 
@@ -2817,8 +2896,7 @@ void PlotWidget::renderGroupedScatter(QPainter &p, int left, int top, int pw, in
 		if (has_symbols)
 		{
 			// Render text labels at each data point.
-			QFont label_font;
-			label_font.setPixelSize(10);
+			QFont label_font = plot_font(SMALL_SIZE);
 			label_font.setBold(true);
 			p.setFont(label_font);
 			QFontMetrics lfm(label_font);
@@ -2931,8 +3009,7 @@ void PlotWidget::renderGroupedScatter(QPainter &p, int left, int top, int pw, in
 					if (sep >= 0) display_label = display_label.left(sep);
 				}
 
-				QFont mean_font;
-				mean_font.setPixelSize(16);
+				QFont mean_font = plot_font(MEAN_SIZE);
 				mean_font.setBold(true);
 				p.setFont(mean_font);
 				QFontMetrics mfm(mean_font);
@@ -2976,7 +3053,8 @@ void PlotWidget::renderGroupedScatter(QPainter &p, int left, int top, int pw, in
 	if (m_paths)
 		renderPaths(p, QRectF(left, top, pw, ph), [&](double x, double y) { return QPointF(dataToX(x), dataToY(y)); });
 
-	p.setClipping(false);
+	drawReferences(p, &dataToX, &dataToY, left, top, pw, ph);
+	unclip(p);
 
 	if (m_paths && !m_path_caption.isEmpty() && !m_facet_render_active)
 		draw_caption(p, m_path_caption, left, top, pw);
@@ -3117,8 +3195,7 @@ void PlotWidget::renderPaths(QPainter &p, const QRectF &frame, const std::functi
 	}
 
 	// The names, near the arrows: beyond the head if possible, otherwise around it, where they hide the least.
-	QFont font;
-	font.setPixelSize(12);
+	QFont font = plot_font(12);
 	font.setBold(true);
 	QFontMetrics fm(font);
 	// Inside the frame, and below the caption.
@@ -3236,8 +3313,7 @@ void PlotWidget::renderLegend(QPainter &p, int left, int top, int pw, int ph)
 	if (namedPaths() && m_style_labels.empty()) return;
 	if (m_group_data.size() == 1 && m_group_data[0].label.isEmpty()) return;   // tracks without groups
 
-	QFont font;
-	font.setPixelSize(10);
+	QFont font = plot_font(SMALL_SIZE);
 	p.setFont(font);
 	QFontMetrics fm(font);
 
@@ -3291,8 +3367,7 @@ void PlotWidget::renderLegend(QPainter &p, int left, int top, int pw, int ph)
 // Legend in two sections: the colours (m_color_labels), then the line types and markers (m_style_labels).
 void PlotWidget::renderStyledLegend(QPainter &p, int left, int top, int pw, int ph, bool markers)
 {
-	QFont font;
-	font.setPixelSize(10);
+	QFont font = plot_font(SMALL_SIZE);
 	p.setFont(font);
 	QFontMetrics fm(font);
 
@@ -3416,6 +3491,7 @@ void PlotWidget::renderBoxPlot(QPainter &p, int left, int top, int pw, int ph)
 	double pad = range * 0.06;
 	ylo -= pad;
 	yhi += pad;
+	m_references.cover(false, ylo, yhi);
 	if (m_forced_yrange.has_value()) {
 		ylo = m_forced_yrange->first;
 		yhi = m_forced_yrange->second;
@@ -3432,7 +3508,7 @@ void PlotWidget::renderBoxPlot(QPainter &p, int left, int top, int pw, int ph)
 
 	// Draw boxes — geometry split by cluster width and per-cluster member
 	// count for dodged layout.
-	p.setClipRect(left, top, pw, ph);
+	clip_to(p, QRect(left, top, pw, ph));
 
 	double cluster_width = (double)pw / nclusters;
 	// Geometry of the slot of each box: its centre and width.
@@ -3638,7 +3714,8 @@ void PlotWidget::renderBoxPlot(QPainter &p, int left, int top, int pw, int ph)
 		}
 	}
 
-	p.setClipping(false);
+	drawReferences(p, nullptr, &dataToY, left, top, pw, ph);
+	unclip(p);
 
 	// One label per cluster, centred under it.
 	p.setPen(QPen(pal().axis, 1));
@@ -3704,6 +3781,7 @@ void PlotWidget::renderHistogram(QPainter &p, int left, int top, int pw, int ph)
 			for (double v : c.x) { xlo = std::min(xlo, v); xhi = std::max(xhi, v); }
 		if (xhi <= xlo) { xlo = m_bins.front().lo; xhi = m_bins.back().hi; }
 	}
+	m_references.cover(true, xlo, xhi);
 	if (m_forced_xrange.has_value()) {
 		xlo = m_forced_xrange->first;
 		xhi = m_forced_xrange->second;
@@ -3736,6 +3814,8 @@ void PlotWidget::renderHistogram(QPainter &p, int left, int top, int pw, int ph)
 	double yhi = ymax * 1.08;
 	if (bars && yhi < 1) yhi = 1;
 	if (yhi <= 0) yhi = 1;
+	double zero = 0;
+	m_references.cover(false, zero, yhi);
 	// Faceted shared-y: outer caller has already computed the global max and
 	// supplied it via m_forced_yrange (upper bound only; the lower bound
 	// stays at 0 for count histograms).
@@ -3758,7 +3838,7 @@ void PlotWidget::renderHistogram(QPainter &p, int left, int top, int pw, int ph)
 	renderTitle(p, left, pw, top);
 
 	// Draw bars
-	p.setClipRect(left, top, pw, ph);
+	clip_to(p, QRect(left, top, pw, ph));
 
 	if (!bars)
 	{
@@ -3850,7 +3930,8 @@ void PlotWidget::renderHistogram(QPainter &p, int left, int top, int pw, int ph)
 		}
 	}
 
-	p.setClipping(false);
+	drawReferences(p, &dataToX, &dataToY, left, top, pw, ph);
+	unclip(p);
 
 	// Legend for the grouped overlay.
 	if (grouped && !m_facet_render_active)
@@ -3888,6 +3969,131 @@ void PlotWidget::renderHistogram(QPainter &p, int left, int top, int pw, int ph)
 }
 
 
+void PlotWidget::setReferences(PlotReferences references)
+{
+	if (m_references == references) return;
+	m_references = std::move(references);
+	m_cache_valid = false;
+	update();
+}
+
+std::pair<bool, bool> PlotWidget::numericAxes() const
+{
+	switch (m_mode)
+	{
+	case Mode::Scatter:
+	case Mode::GroupedScatter:
+	case Mode::Histogram:
+	case Mode::LinePlot:
+	case Mode::PpcDiscrete:
+	case Mode::Surface:     return { true, true };
+	case Mode::EffectsPlot: return { m_eff_level_labels.empty(), true };
+	case Mode::Ridges:      return { true, false };
+	case Mode::BoxPlot:
+	case Mode::BarChart:    return { false, true };
+	case Mode::Facet:       break;
+	default:                return { false, false };
+	}
+	const bool y = !m_facet_separate_y;
+	switch (m_facet_inner_mode)
+	{
+	case FacetInnerMode::Scatter:
+	case FacetInnerMode::GroupedScatter:
+	case FacetInnerMode::Histogram:      return { true, y };
+	case FacetInnerMode::EffectsPlot:    return { m_facet_eff_level_labels.empty(), y };
+	case FacetInnerMode::Ridges:         return { true, false };
+	case FacetInnerMode::BoxPlot:
+	case FacetInnerMode::BarChart:       return { false, y };
+	case FacetInnerMode::Heatmap:        break;
+	}
+	return { false, false };
+}
+
+void PlotWidget::drawReferences(QPainter &p, const Axis *x_axis, const Axis *y_axis, int left, int top, int pw, int ph) const
+{
+	if (m_references.isEmpty()) return;
+	const QFont saved = p.font();
+	const QRectF frame(left, top, pw, ph);
+	auto inside = [](double v, double from, double length) { return v >= from - 0.5 && v <= from + length + 0.5; };
+
+	// The lines, then their labels, so that no line crosses one.
+	p.setPen(QPen(pal().refline, 1.5, Qt::DashLine));
+	if (y_axis)
+		for (auto &line : m_references.horizontal)
+			if (const double y = (*y_axis)(line.value); inside(y, top, ph)) p.drawLine(QPointF(left, y), QPointF(left + pw, y));
+	if (x_axis)
+		for (auto &line : m_references.vertical)
+			if (const double x = (*x_axis)(line.value); inside(x, left, pw)) p.drawLine(QPointF(x, top), QPointF(x, top + ph));
+
+	std::vector<QRectF> placed;
+	auto free = [&](const QRectF &r) {
+		return frame.contains(r) && std::none_of(placed.begin(), placed.end(), [&](const QRectF &o) { return o.intersects(r); });
+	};
+	auto write = [&](const QRectF &r, const QString &text, const QColor &color) {
+		QColor background = pal().background;
+		background.setAlpha(200);
+		p.setPen(Qt::NoPen);
+		p.setBrush(background);
+		p.drawRoundedRect(r, 2, 2);
+		p.setPen(color);
+		p.drawText(r, Qt::AlignCenter, text);
+		placed.push_back(r);
+	};
+
+	// The notes, centered on their positions, but within the frame.
+	const QFont font = plot_font(TEXT_SIZE);
+	p.setFont(font);
+	const QFontMetricsF fm(font);
+	if (x_axis && y_axis)
+		for (auto &note : m_references.notes)
+		{
+			const double x = (*x_axis)(note.x), y = (*y_axis)(note.y);
+			if (!inside(x, left, pw) || !inside(y, top, ph)) continue;
+			const QSizeF size = fm.boundingRect(QRectF(0, 0, 1e4, 1e4), Qt::AlignCenter, note.text).size() + QSizeF(4, 0);
+			QRectF r(QPointF(x - size.width() / 2, y - size.height() / 2), size);
+			r.moveLeft(std::max(left + 1.0, std::min(r.left(), left + pw - 1 - r.width())));
+			r.moveTop(std::max(top + 1.0, std::min(r.top(), top + ph - 1 - r.height())));
+			write(r, note.text, pal().axis);
+		}
+
+	// The labels of the lines: at the left end of a horizontal line, above it, and at the top of a vertical one, on its
+	// right. Each has other places if this one is taken. A label without any room is left out.
+	const QFont small = plot_font(SMALL_SIZE);
+	p.setFont(small);
+	const QFontMetricsF sfm(small);
+	const double h = sfm.height();
+	if (y_axis)
+		for (auto &line : m_references.horizontal)
+		{
+			const double y = (*y_axis)(line.value), w = sfm.horizontalAdvance(line.label) + 4;
+			if (line.label.isEmpty() || !inside(y, top, ph)) continue;
+			for (auto &corner : { QPointF(left + 3, y - h - 2), QPointF(left + 3, y + 2), QPointF(left + pw - w - 3, y - h - 2),
+			                      QPointF(left + pw - w - 3, y + 2) })
+				if (const QRectF r(corner, QSizeF(w, h)); free(r))
+				{
+					write(r, line.label, pal().muted);
+					break;
+				}
+		}
+	const bool caption = !m_facet_render_active && ((m_mode == Mode::BarChart && !m_bar_caption.isEmpty())
+		|| ((m_mode == Mode::EffectsPlot || m_mode == Mode::Surface) && !m_eff_caption.isEmpty()) || (m_paths && !m_path_caption.isEmpty()));
+	if (x_axis)
+		for (auto &line : m_references.vertical)
+		{
+			const double x = (*x_axis)(line.value), w = sfm.horizontalAdvance(line.label) + 4;
+			if (line.label.isEmpty() || !inside(x, left, pw)) continue;
+			bool done = false;
+			for (int row = 0; row < 6 && !done; row++)
+				for (double from : { x + 3, x - w - 3 })
+					if (const QRectF r(from, top + 3 + (caption ? 14 : 0) + row * (h + 1), w, h); !done && free(r))
+					{
+						write(r, line.label, pal().muted);
+						done = true;
+					}
+		}
+	p.setFont(saved);
+}
+
 int PlotWidget::ridgeLabelWidth(const QFontMetrics &fm, const std::vector<QString> &labels, int limit)
 {
 	int widest = 0;
@@ -3899,8 +4105,7 @@ void PlotWidget::renderRidges(QPainter &p, int left, int top, int pw, int ph)
 {
 	const int nrows = int(m_ridge_rows.size());
 	if (nrows == 0) return;
-	QFont font;
-	font.setPixelSize(11);
+	QFont font = plot_font(TEXT_SIZE);
 	int label_width = m_ridge_label_width;
 	if (!m_facet_render_active)
 	{
@@ -3922,6 +4127,7 @@ void PlotWidget::renderRidges(QPainter &p, int left, int top, int pw, int ph)
 	}
 	if (xlo > xhi) { xlo = 0; xhi = 1; }
 	if (!(xhi > xlo)) { xlo -= 0.5; xhi += 0.5; }
+	m_references.cover(true, xlo, xhi);
 	if (m_forced_xrange) std::tie(xlo, xhi) = *m_forced_xrange;
 	// The base of the first row is at 0, and that of the last one at 1 - nrows.
 	double ylo = 0.7 - nrows;
@@ -3962,7 +4168,7 @@ void PlotWidget::renderRidges(QPainter &p, int left, int top, int pw, int ph)
 	p.setFont(font);
 
 	// From the top to the bottom, so that a curve is over the row above it.
-	p.setClipRect(left, top, pw, ph);
+	clip_to(p, QRect(left, top, pw, ph));
 	std::vector<const Ridge*> order;
 	for (auto &ridge : m_ridges) order.push_back(&ridge);
 	std::stable_sort(order.begin(), order.end(), [](auto *a, auto *b) { return a->row < b->row; });
@@ -3986,7 +4192,8 @@ void PlotWidget::renderRidges(QPainter &p, int left, int top, int pw, int ph)
 		p.setBrush(Qt::NoBrush);
 		p.drawPath(path);
 	}
-	p.setClipping(false);
+	drawReferences(p, &dataToX, nullptr, left, top, pw, ph);
+	unclip(p);
 }
 
 void PlotWidget::renderBarChart(QPainter &p, int left, int top, int pw, int ph)
@@ -4000,8 +4207,7 @@ void PlotWidget::renderBarChart(QPainter &p, int left, int top, int pw, int ph)
 
 	// The legend of the groups goes to the right of the plot, outside it, so that it never hides a bar (stacked
 	// bars reach the top of the plot). In a faceted grid, the grid draws one legend for all the panels.
-	QFont legend_font;
-	legend_font.setPixelSize(11);
+	QFont legend_font = plot_font(TEXT_SIZE);
 	QFontMetrics lfm(legend_font);
 	const int swatch = 10, spacing = 4, padding = 6;
 	const int line_h = std::max(lfm.height(), swatch) + 2;
@@ -4091,6 +4297,7 @@ void PlotWidget::renderBarChart(QPainter &p, int left, int top, int pw, int ph)
 		if (ylo < 0) ylo -= span * 0.08;
 		if (yhi <= ylo) yhi = ylo + 1;
 	}
+	m_references.cover(false, ylo, yhi);
 	if (m_forced_yrange.has_value() && m_forced_yrange->second > m_forced_yrange->first)
 	{
 		ylo = m_forced_yrange->first;
@@ -4116,7 +4323,7 @@ void PlotWidget::renderBarChart(QPainter &p, int left, int top, int pw, int ph)
 	}
 
 	// Draw bars
-	p.setClipRect(left, top, pw, ph);
+	clip_to(p, QRect(left, top, pw, ph));
 
 	double bar_area = (double)pw / nbars;
 	auto bar_colors = [&](int g) -> std::pair<QColor, QColor> {
@@ -4211,7 +4418,8 @@ void PlotWidget::renderBarChart(QPainter &p, int left, int top, int pw, int ph)
 		p.setPen(QPen(pal().axis, 1));
 		p.drawLine(QPointF(left, base_y), QPointF(left + pw, base_y));
 	}
-	p.setClipping(false);
+	drawReferences(p, nullptr, &dataToY, left, top, pw, ph);
+	unclip(p);
 
 	// Category labels below x-axis
 	p.setPen(QPen(pal().axis, 1));
@@ -4263,8 +4471,7 @@ void PlotWidget::renderHeatmap(QPainter &p, int left, int top, int pw, int ph)
 
 	int bottom = top + ph;
 
-	QFont font;
-	font.setPixelSize(11);
+	QFont font = plot_font(TEXT_SIZE);
 	p.setFont(font);
 	QFontMetrics fm(font);
 
@@ -4448,7 +4655,8 @@ void PlotWidget::renderLinePlot(QPainter &p, int left, int top, int pw, int ph)
 	double ypad = yrange * 0.08;
 	xlo -= xpad; xhi += xpad;
 	yhi += ypad;
-
+	m_references.cover(true, xlo, xhi);
+	m_references.cover(false, ylo, yhi);
 
 	const Axis dataToX = Axis::across(xlo, xhi, left, pw);
 	const Axis dataToY = Axis::up(ylo, yhi, top, ph);
@@ -4477,7 +4685,7 @@ void PlotWidget::renderLinePlot(QPainter &p, int left, int top, int pw, int ph)
 			bg_idx.push_back(c);
 	}
 
-	p.setClipRect(left, top, pw, ph);
+	clip_to(p, QRect(left, top, pw, ph));
 
 	// ── Background pass ─────────────────────────────────────────────
 	// Posterior-predictive replicate curves: drawn in a single muted blue,
@@ -4542,7 +4750,8 @@ void PlotWidget::renderLinePlot(QPainter &p, int left, int top, int pw, int ph)
 			           QPointF(dataToX(curve.x[i]),   dataToY(curve.y[i])));
 	}
 
-	p.setClipping(false);
+	drawReferences(p, &dataToX, &dataToY, left, top, pw, ph);
+	unclip(p);
 
 	// ── Legend ──────────────────────────────────────────────────────
 	// When backgrounds exist, the legend collapses to two entries: the
@@ -4558,7 +4767,7 @@ void PlotWidget::renderLinePlot(QPainter &p, int left, int top, int pw, int ph)
 
 	if (legend_entries >= 2)
 	{
-		font.setPixelSize(10);
+		font.setPixelSize(SMALL_SIZE);
 		p.setFont(font);
 		QFontMetrics lfm(font);
 
@@ -4655,6 +4864,8 @@ void PlotWidget::renderPpcDiscrete(QPainter &p, int left, int top, int pw, int p
 	if (yhi <= 0) yhi = 1.0;
 	yhi *= 1.08;
 	double ylo = 0;
+	m_references.cover(true, xlo, xhi);
+	m_references.cover(false, ylo, yhi);
 
 	const Axis dataToX = Axis::across(xlo, xhi, left, pw);
 	const Axis dataToY = Axis::up(ylo, yhi, top, ph);
@@ -4701,7 +4912,7 @@ void PlotWidget::renderPpcDiscrete(QPainter &p, int left, int top, int pw, int p
 	renderTitle(p, left, pw, top);
 
 	// ── Draw observed bars ──────────────────────────────────────────
-	p.setClipRect(left, top, pw, ph);
+	clip_to(p, QRect(left, top, pw, ph));
 
 	// Bar half-width: for rootograms with many bins, slim bars; for
 	// binomial (2 bars), wider bars.
@@ -4769,11 +4980,12 @@ void PlotWidget::renderPpcDiscrete(QPainter &p, int left, int top, int pw, int p
 		p.drawEllipse(QPointF(x, y_md), marker_radius, marker_radius);
 	}
 
-	p.setClipping(false);
+	drawReferences(p, &dataToX, &dataToY, left, top, pw, ph);
+	unclip(p);
 
 	// ── Legend (top-right) ──────────────────────────────────────────
 	{
-		font.setPixelSize(10);
+		font.setPixelSize(SMALL_SIZE);
 		p.setFont(font);
 		QFontMetrics lfm(font);
 
@@ -5000,6 +5212,8 @@ void PlotWidget::renderEffectsPlot(QPainter &p, int left, int top, int pw, int p
 	double ypad = yrange * 0.08;
 	if (!categorical) { xlo -= xpad; xhi += xpad; }
 	ylo -= ypad; yhi += ypad;
+	if (!categorical) m_references.cover(true, xlo, xhi);
+	m_references.cover(false, ylo, yhi);
 
 	// Forced range overrides honored when set (faceted layout uses these
 	// so panels share comparable axes — see renderFacetGrid). Categorical
@@ -5064,7 +5278,7 @@ void PlotWidget::renderEffectsPlot(QPainter &p, int left, int top, int pw, int p
 	}
 
 	// ── Curves ──────────────────────────────────────────────────────
-	p.setClipRect(left, top, pw, ph);
+	clip_to(p, QRect(left, top, pw, ph));
 
 	// With overlapping ribbons we lower the alpha so multiple translucent
 	// fills don't stack into opacity. Single-curve uses the original alpha.
@@ -5396,7 +5610,8 @@ void PlotWidget::renderEffectsPlot(QPainter &p, int left, int top, int pw, int p
 
 	// Lift the clip set for the curves: in a faceted grid, the next panel's
 	// frame, axes and title would otherwise be clipped to this panel.
-	p.setClipping(false);
+	drawReferences(p, categorical ? nullptr : &dataToX, &dataToY, left, top, pw, ph);
+	unclip(p);
 
 	// ── Legend ──────────────────────────────────────────────────────
 	// Suppressed when too many curves to display readably (set by
@@ -5416,8 +5631,7 @@ void PlotWidget::renderEffectsPlot(QPainter &p, int left, int top, int pw, int p
 	}
 	else if (any_label && m_eff_show_legend)
 	{
-		QFont lfont;
-		lfont.setPixelSize(10);
+		QFont lfont = plot_font(SMALL_SIZE);
 		p.setFont(lfont);
 		QFontMetrics lfm(lfont);
 
@@ -5509,6 +5723,16 @@ inline void facet_layout(int n, int &ncols, int &nrows, int override_ncols)
 
 } // anonymous namespace
 
+std::optional<std::pair<double, double>> PlotWidget::cellRange(const FacetCell &cell, bool vertical) const
+{
+	auto range = vertical ? cell.y_range : cell.x_range;
+	// The limits chosen by the user are kept.
+	const auto [numeric_x, numeric_y] = numericAxes();
+	if (range && (vertical ? numeric_y && !m_user_yrange : numeric_x && !m_user_xrange))
+		m_references.restrictedTo(numeric_x, numeric_y).cover(!vertical, range->first, range->second);
+	return range;
+}
+
 void PlotWidget::renderFacetGrid(QPainter &p, int left, int top, int pw, int ph)
 {
 	if (m_facet_cells.empty()) return;
@@ -5523,8 +5747,7 @@ void PlotWidget::renderFacetGrid(QPainter &p, int left, int top, int pw, int ph)
 
 	// The title and the axis labels are shared by the panels and drawn once, in the margins of the plot, where a plot
 	// with one panel has them. The legend (if any) lives in the top-right corner of the grid area and is drawn last.
-	QFont font;
-	font.setPixelSize(11);
+	QFont font = plot_font(TEXT_SIZE);
 	p.setFont(font);
 	QFontMetrics fm(font);
 
@@ -5554,12 +5777,12 @@ void PlotWidget::renderFacetGrid(QPainter &p, int left, int top, int pw, int ph)
 	// Outer title.
 	if (!m_title.isEmpty())
 	{
-		QFont tf; tf.setPixelSize(13); tf.setBold(true);
+		QFont tf = plot_font(TITLE_SIZE, true);
 		p.setFont(tf);
 		p.setPen(QPen(pal().axis, 1));
 		QFontMetrics tfm(tf);
 		// Centred over the panels rather than over the panels and the legend, but always within the plot.
-		const int x_min = left - MARGIN_LEFT + 4, x_max = left + pw + m_color_bar_space + MARGIN_RIGHT - 4;
+		const int x_min = left - MARGIN_LEFT + 4 + letterWidth(), x_max = left + pw + m_color_bar_space + MARGIN_RIGHT - 4;
 		const QString title = tfm.elidedText(m_title, Qt::ElideRight, x_max - x_min);
 		const int tw = tfm.horizontalAdvance(title);
 		const int x = left + (pw - LEGEND_STRIP_W - tw) / 2;
@@ -5621,7 +5844,7 @@ void PlotWidget::renderFacetGrid(QPainter &p, int left, int top, int pw, int ph)
 			}
 			for (auto &cell : m_facet_cells)
 			{
-				const auto &range = vertical ? cell.y_range : cell.x_range;
+				const auto range = cellRange(cell, vertical);
 				if (!range) return fm.horizontalAdvance(QStringLiteral("-0.0000"));
 				Axis axis = Axis::up(range->first, range->second, 0, 100, false, vertical ? m_y_scale : m_x_scale);
 				if (vertical && long_labels) axis.format = Axis::Format::Long;
@@ -5699,8 +5922,8 @@ void PlotWidget::renderFacetGrid(QPainter &p, int left, int top, int pw, int ph)
 		int inner_ph  = (int)std::round(panel_h);
 
 		m_facet_panel_title = table ? QString() : cell.label;
-		m_forced_xrange = cell.x_range;
-		m_forced_yrange = cell.y_range;
+		m_forced_xrange = cellRange(cell, false);
+		m_forced_yrange = cellRange(cell, true);
 		m_x_tick_labels = !table || row == nrows - 1;
 		m_y_tick_labels = !table || col == 0;
 
@@ -5974,8 +6197,7 @@ void PlotWidget::renderSurface(QPainter &p, int left, int top, int pw, int ph)
 		if (v > zlo) levels.push_back(v);
 	}
 
-	QFont font;
-	font.setPixelSize(11);
+	QFont font = plot_font(TEXT_SIZE);
 	p.setFont(font);
 	QFontMetrics fm(font);
 
@@ -5997,8 +6219,7 @@ void PlotWidget::renderSurface(QPainter &p, int left, int top, int pw, int ph)
 	int caption_h = 0;
 	if (!m_eff_caption.isEmpty())
 	{
-		QFont capFont;
-		capFont.setPixelSize(10);
+		QFont capFont = plot_font(SMALL_SIZE);
 		capFont.setItalic(true);
 		p.setFont(capFont);
 		p.setPen(pal().muted);
@@ -6066,7 +6287,7 @@ void PlotWidget::renderSurface(QPainter &p, int left, int top, int pw, int ph)
 			}
 			double hx = 0.5 * cell_w / (double) (nx - 1), hy = 0.5 * cell_h / (double) (ny - 1);
 			p.save();
-			p.setClipRect(cl, ct, cell_w, cell_h);
+			clip_to(p, QRect(cl, ct, cell_w, cell_h));
 			p.setRenderHint(QPainter::SmoothPixmapTransform, true);
 			p.drawImage(QRectF(cl - hx, ct - hy, cell_w + 2 * hx, cell_h + 2 * hy), img);
 
@@ -6094,6 +6315,7 @@ void PlotWidget::renderSurface(QPainter &p, int left, int top, int pw, int ph)
 				}
 				p.setBrush(Qt::NoBrush);
 			}
+			drawReferences(p, &toX, &toY, cl, ct, cell_w, cell_h);
 			p.restore();
 		}
 
@@ -6165,23 +6387,21 @@ void PlotWidget::renderTitle(QPainter &p, int left, int pw, int top)
 	QString title = m_facet_render_active ? m_facet_panel_title : m_title;
 	if (title.isEmpty()) return;
 
-	QFont titleFont;
-	titleFont.setPixelSize(m_facet_render_active ? 11 : 13);
+	QFont titleFont = plot_font(m_facet_render_active ? TEXT_SIZE : TITLE_SIZE);
 	titleFont.setBold(true);
 	p.setFont(titleFont);
 	p.setPen(QPen(pal().axis, 1));
 	QFontMetrics tfm(titleFont);
 	if (m_facet_render_active) title = tfm.elidedText(title, Qt::ElideRight, pw);
 	// Centred over the frame, but always within the plot, as the title of a faceted plot.
-	const int x_min = m_facet_render_active ? left : left - MARGIN_LEFT + 4;
+	const int x_min = m_facet_render_active ? left : left - MARGIN_LEFT + 4 + letterWidth();
 	const int x_max = m_facet_render_active ? left + pw : left + pw + m_color_bar_space + MARGIN_RIGHT - 4;
 	title = tfm.elidedText(title, Qt::ElideRight, x_max - x_min);
 	int tw = tfm.horizontalAdvance(title);
 	p.drawText(std::max(x_min, std::min(left + (pw - tw) / 2, x_max - tw)), top - 4, title);
 
 	// Restore base font
-	QFont font;
-	font.setPixelSize(11);
+	QFont font = plot_font(TEXT_SIZE);
 	p.setFont(font);
 }
 
@@ -6205,7 +6425,7 @@ void PlotWidget::rebuildCache()
 	m_collect_hits = true;
 
 	const PlotPalette colors = plotPalette(Theme::isDark(), m_colors, colorNames());
-	PaletteScope palette(colors);
+	PaletteScope palette(colors, m_font_family);
 	QPainter painter(&m_cache);
 	if (m_mode == Mode::Empty) {
 		m_cache.fill(pal().background);
@@ -6238,6 +6458,7 @@ void PlotWidget::paintEvent(QPaintEvent *)
 		PaletteScope palette(plotPalette(Theme::isDark()));
 		const TrackHit &t = m_track_hits[(size_t) m_hover_track];
 		p.setRenderHint(QPainter::Antialiasing);
+		p.scale(m_scale, m_scale);
 		QColor halo = pal().background;
 		halo.setAlpha(230);
 		p.setBrush(Qt::NoBrush);
@@ -6352,20 +6573,20 @@ void PlotWidget::mousePressEvent(QMouseEvent *event)
 	}
 
 	intptr_t row = INVALID_ROW;
-	if (find_nearest_hit(m_hit_targets, event->position(), HIT_TOLERANCE_PX, row)) {
+	if (find_nearest_hit(m_hit_targets, event->position() / m_scale, HIT_TOLERANCE_PX, row)) {
 		event->accept();
 		emit pointClicked(row);
 		return;
 	}
 	// A track: open the row of its data point nearest to the cursor.
-	int track = findTrack(event->position());
+	int track = findTrack(event->position() / m_scale);
 	if (track >= 0)
 	{
 		const TrackHit &t = m_track_hits[(size_t) track];
 		double best = 1e300;
 		for (size_t k = 0; k < t.points.size(); k++)
 		{
-			QPointF q = t.points[k] - event->position();
+			QPointF q = t.points[k] - event->position() / m_scale;
 			double d2 = q.x() * q.x() + q.y() * q.y();
 			if (k < t.rows.size() && d2 < best && t.rows[k] != INVALID_ROW) { best = d2; row = t.rows[k]; }
 		}
@@ -6397,12 +6618,12 @@ void PlotWidget::mouseMoveEvent(QMouseEvent *event)
 	bool over = false;
 	if (m_cache_valid && !m_hit_targets.empty()) {
 		intptr_t row = INVALID_ROW;
-		over = find_nearest_hit(m_hit_targets, event->position(),
+		over = find_nearest_hit(m_hit_targets, event->position() / m_scale,
 		                        HIT_TOLERANCE_PX, row);
 	}
 	if (m_cache_valid && !m_track_hits.empty())
 	{
-		int track = over ? -1 : findTrack(event->position());
+		int track = over ? -1 : findTrack(event->position() / m_scale);
 		setHoverTrack(track, event->globalPosition().toPoint());
 		over = over || (track >= 0 && !m_track_hits[(size_t) track].rows.empty());
 	}
@@ -6425,7 +6646,7 @@ void PlotWidget::mouseReleaseEvent(QMouseEvent *event)
 		m_hover_on_target = false;
 		intptr_t row = INVALID_ROW;
 		if (!dragged && m_cache_valid
-		    && find_nearest_hit(m_hit_targets, event->position(), HIT_TOLERANCE_PX, row))
+		    && find_nearest_hit(m_hit_targets, event->position() / m_scale, HIT_TOLERANCE_PX, row))
 			emit pointClicked(row);
 		event->accept();
 		return;
@@ -6571,18 +6792,21 @@ int PlotWidget::colorSlot(int index) const
 
 // ── Export ───────────────────────────────────────────────────────────
 
-Figure PlotWidget::figure(QSizeF size)
+Figure PlotWidget::figure(QSizeF size, bool clip)
 {
 	Figure figure;
 	if (!hasData()) return figure;
 	figure.size = size.isEmpty() ? QSizeF(this->size()) : size;
 	figure.title = m_title;
 	figure.background = plotPalette(false).background;
-	figure.paint = [this, size = figure.size](QPainter &painter) {
+	figure.paint = [this, clip, size = figure.size](QPainter &painter) {
 		// Figures have a white background whatever the interface theme.
 		const PlotPalette colors = plotPalette(false, m_colors, colorNames());
-		PaletteScope palette(colors);
-		renderPlot(painter, int(std::lround(size.width())), int(std::lround(size.height())));
+		PaletteScope palette(colors, m_font_family);
+		const int w = int(std::lround(size.width())), h = int(std::lround(size.height()));
+		if (clip) s_place = QRect(0, 0, int(std::ceil(w / m_scale)), int(std::ceil(h / m_scale)));
+		renderPlot(painter, w, h);
+		s_place = QRect();
 	};
 	return figure;
 }

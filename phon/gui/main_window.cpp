@@ -5496,12 +5496,7 @@ void MainWindow::viewScriptPlot(const ScriptPlot &plot)
 		if (!message.isEmpty())
 			throw std::runtime_error("view(): " + message.toStdString());
 		auto *w = view->modelPlotWidget(plot.model_spec.kind);
-		const auto &c = plot.model_spec.custom;
-		if (!c.title.isEmpty()) w->setTitle(c.title);
-		if (!c.x_label.isEmpty()) w->setXLabel(c.x_label);
-		if (!c.y_label.isEmpty()) w->setYLabel(c.y_label);
-		if (c.x_min && c.x_max) w->setForcedXRange(*c.x_min, *c.x_max);
-		if (c.y_min && c.y_max) w->setForcedYRange(*c.y_min, *c.y_max);
+		applyModelCustomization(w, plot.model_spec.custom);
 		view->setActiveTab(plot.model_spec.isEffects() ? AnalysisView::Page::Effects : AnalysisView::Page::Diagnostics);
 		return;
 	}

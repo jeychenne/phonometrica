@@ -20,6 +20,8 @@
  *                                                                                                                     *
  ***********************************************************************************************************************/
 
+#include <memory>
+#include <QPainter>
 #include <phon/runtime.hpp>
 #include <phon/application/bindings.hpp>
 #include <phon/engine/types/table.hpp>
@@ -169,17 +171,11 @@ void parseOptions(Isolate &iso, const Table &tab, SignalFigureSpec &spec, std::v
 	}
 }
 
-void exportFigure(Isolate &iso, Sound &sound, Annotation *annot, const String &path, const Table *options)
+// Complete the description of a figure (its style is given) with the options, and compute its data.
+void prepareFigure(Isolate &iso, Sound &sound, Annotation *annot, const Table *options, SignalFigureSpec &spec, SignalFigureData &data)
 {
-	FigureFormat format;
-	const QString qpath = toQString(path);
-	QString error;
-	if (!figureFormatFromPath(qpath, format, &error))
-		iso.raise(String::format("[Value error] export_figure: %s", error.toUtf8().constData()), 0);
-
 	bindings::guarded(iso, [&] { sound.open(); if (annot) annot->open(); return 0; });
 
-	SignalFigureSpec spec;
 	spec.t1 = 0;
 	spec.t2 = sound.duration();
 	std::vector<FigurePanelKind> kinds{FigurePanelKind::Waveform, FigurePanelKind::Spectrogram};
@@ -228,7 +224,6 @@ void exportFigure(Isolate &iso, Sound &sound, Annotation *annot, const String &p
 	if (spec.visiblePanelCount() + spec.visibleLayerCount() == 0)
 		iso.raise(String("[Value error] export_figure: nothing to draw (no panels and no layers)"), 0);
 
-	SignalFigureData data;
 	bindings::guarded(iso, [&] {
 		data.panels = computeFigurePanels(sound, spec, FigureAnalysisSettings::fromSettings(sound));
 		if (annot)
@@ -240,12 +235,62 @@ void exportFigure(Isolate &iso, Sound &sound, Annotation *annot, const String &p
 		if (!panel.error.isEmpty())
 			iso.raise(String::format("[Runtime error] export_figure: %s", panel.error.toUtf8().constData()), 0);
 	}
+}
 
+void exportFigure(Isolate &iso, Sound &sound, Annotation *annot, const String &path, const Table *options)
+{
+	FigureFormat format;
+	const QString qpath = toQString(path);
+	QString error;
+	if (!figureFormatFromPath(qpath, format, &error))
+		iso.raise(String::format("[Value error] export_figure: %s", error.toUtf8().constData()), 0);
+
+	SignalFigureSpec spec;
+	SignalFigureData data;
+	prepareFigure(iso, sound, annot, options, spec, data);
 	if (!saveFigure(qpath, signalFigure(spec, data), &error))
 		iso.raise(String::format("[Runtime error] export_figure: %s", error.toUtf8().constData()), 0);
 }
 
 } // namespace
+
+Figure scriptSignalFigure(Isolate &iso, Sound &sound, Annotation *annot, const Table *options, QSizeF size,
+                          const SignalFigureStyle &style)
+{
+	if (options)
+	{
+		const List keys = options->keys();
+		for (intptr_t n = 1; n <= keys.size(); n++)
+		{
+			const Variant key = keys.get(n);
+			if (!key.is<String>()) continue;   // an error below
+			const String name = key.to<String>();
+			if (name == "width" || name == "height" || name == "dpi")
+				iso.raise(String::format("[Value error] export_figure: the option \"%s\" is that of the whole page", name.data()), 0);
+		}
+	}
+	auto spec = std::make_shared<SignalFigureSpec>();
+	auto data = std::make_shared<SignalFigureData>();
+	if (!style.font.isEmpty()) spec->font_family = style.font;
+	spec->font_size = style.font_size;
+	spec->dpi = style.dpi;
+
+	spec->letter = style.letter;
+
+	// The line of the title is lower in a plot (see PlotWidget): the figure is moved to align the letters of a row.
+	const double shift = style.letter.isEmpty() ? 0 : std::round(style.font_size * 0.6);
+	spec->width_cm = size.width() / 72 * 2.54;
+	spec->height_cm = (size.height() - shift) / 72 * 2.54;
+	prepareFigure(iso, sound, annot, options, *spec, *data);
+
+	Figure figure = signalFigure(*spec, *data);
+	figure.size = size;
+	figure.paint = [spec, data, shift, paint = std::move(figure.paint)](QPainter &p) {
+		p.translate(0, shift);
+		paint(p);
+	};
+	return figure;
+}
 
 void registerSignalFigureFunctions(Runtime &rt)
 {

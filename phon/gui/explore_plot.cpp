@@ -133,6 +133,18 @@ std::optional<ExplorePlotter::Range> ExplorePlotter::userRange(const std::option
 	return range;
 }
 
+PlotReferences ExplorePlotter::scaledReferences(PlotReferences references, AxisScale x_scale, AxisScale y_scale)
+{
+	auto convert = [](double &value, AxisScale scale) {
+		if (scale == AxisScale::Log) value = toAxisScale(scale, value);
+		return std::isfinite(value);
+	};
+	std::erase_if(references.horizontal, [&](ReferenceLine &line) { return !convert(line.value, y_scale); });
+	std::erase_if(references.vertical, [&](ReferenceLine &line) { return !convert(line.value, x_scale); });
+	std::erase_if(references.notes, [&](PlotNote &note) { return !convert(note.x, x_scale) || !convert(note.y, y_scale); });
+	return references;
+}
+
 QString ExplorePlotter::axisUnit(const QString &column, AxisScale scale) const
 {
 	if (scale == AxisScale::Semitones) return tr("semitones re 100 Hz");
@@ -1440,6 +1452,7 @@ void ExplorePlotter::renderMeasurements()
 	if (m_spec.custom.y_label.isEmpty()) all.plot.row_names = labels;
 	else all.plot.row_labels = std::vector<QString>(names.begin(), names.end());
 	all.plot.y_label.clear();
+	all.plot.separate_y = true;
 	m_plot->setFacetedData(std::move(all.plot));
 	applyCustomization();
 }
@@ -1483,6 +1496,8 @@ void ExplorePlotter::render(PlotWidget *plot)
 {
 	m_plot = plot;
 	m_plot->setColors(m_spec.custom.colors);
+	m_plot->setTextStyle(m_spec.custom.font, m_spec.custom.font_size);
+	m_plot->setReferences(scaledReferences(m_spec.custom.references, m_x_scale, m_y_scale));
 	m_plot->setColorScale(std::nullopt);
 	m_plot->setAxisScales(m_x_scale, m_y_scale);
 	m_panels.reset();
