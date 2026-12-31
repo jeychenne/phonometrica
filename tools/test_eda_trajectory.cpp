@@ -117,6 +117,50 @@ int main()
 		      "normalized points fall on the same grid");
 	}
 
+	// Tokens with other numbers of points: they are interpolated at the time points of most of the data.
+	{
+		TrajectoryInput in;
+		auto add = [&](intptr_t series, const std::vector<double> &x, const std::vector<double> &y) {
+			for (size_t i = 0; i < x.size(); i++)
+			{
+				in.x.push_back(x[i]);
+				in.y.push_back(y[i]);
+				in.series.push_back(series);
+			}
+		};
+		add(0, {0, 1, 2, 3, 4}, {10, 12, 14, 12, 10});
+		add(1, {5, 6, 7, 8, 9}, {20, 22, 24, 22, 20});
+		add(2, {0, 1, 3, 4}, {30, 32, 32, 30});      // no measurement in the middle: nothing is interpolated there
+		add(3, {0, 1, 2, 3}, {40, 43, 46, 40});      // times 0, 1/3, 2/3, 1
+		add(4, {2}, {50});                           // a single point is at 0
+		TrajectoryOptions opt;
+		opt.alignment = TimeAlignment::Normalized;
+		auto res = compute_trajectories(in, opt);
+		auto &m = res.cells[0][0].mean;
+		check(!res.binned && res.grid_size == 5 && m.size() == 5 && close(m[1].x, 0.25) && close(m[3].x, 0.75),
+		      "incomplete tracks: time points of most of the data");
+		if (m.size() == 5)
+		{
+			check(m[0].n == 5 && m[1].n == 4 && m[2].n == 3 && m[4].n == 4, "incomplete tracks: number of tracks at each point");
+			check(close(m[0].centre, 30) && close(m[1].centre, (12 + 22 + 32 + 42.25) / 4) && close(m[2].centre, (14 + 24 + 44.5) / 3)
+			      && close(m[3].centre, (12 + 22 + 32 + 44.5) / 4) && close(m[4].centre, 25), "incomplete tracks: means");
+		}
+		check(res.cells[0][0].traces[3].x.size() == 4 && close(res.cells[0][0].traces[3].x[1], 1.0 / 3), "incomplete tracks: traces as measured");
+
+		in.unit = std::vector<int>(in.x.size(), 0);
+		for (size_t i = 10; i < in.unit.size(); i++) in.unit[i] = 1;
+		res = compute_trajectories(in, opt);
+		auto &pooled = res.cells[0][0].mean;
+		check(pooled.size() == 5 && pooled[1].units == 2 && close(pooled[1].centre, ((12 + 22) / 2.0 + (32 + 42.25) / 2) / 2),
+		      "incomplete tracks: units");
+
+		// From the onset, the times are not stretched: nothing is interpolated.
+		in.unit.clear();
+		opt.alignment = TimeAlignment::FromOnset;
+		res = compute_trajectories(in, opt);
+		check(res.grid_size == 5 && res.cells[0][0].mean[4].n == 3, "incomplete tracks from the onset: measured points only");
+	}
+
 	// Many distinct time values: equal-width bins.
 	{
 		TrajectoryInput in;

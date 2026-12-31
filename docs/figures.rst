@@ -4,12 +4,12 @@
 
 .. _figure-export:
 
-Figures
-=======
+Figures of sounds and annotations
+=================================
 
 Sound and annotation views can be exported as figures for articles, presentations and theses. A figure can contain the waveform, the
 spectrogram, the pitch, the intensity and the layers of the annotation. It is drawn specially for publication, at the size that you choose, and does
-not depend on the appearance of the interface.
+not depend on the appearance of the interface. For the plots of measurements and models, see the :ref:`overview <plots>`.
 
 .. figure:: img/figure_example.png
    :alt: The waveform, the spectrogram, the pitch and the intensity of a word, with its phonemes and its spelling below
@@ -25,7 +25,7 @@ Creation of a figure
 2. Press ``Ctrl+Shift+E``, or choose **Export figure...** in the ``⋯`` menu of the toolbar.
 3. Choose the size of the figure in the list **Preset**: for instance, a single column for a journal article.
 4. Adjust the other settings on the left, if necessary. The preview on the right is the figure itself.
-5. Click **Save as...** and choose the format, or **Copy** to paste the figure into another program.
+5. Click **Save as...** and choose the :ref:`format <figure-formats>`, or **Copy** to paste the figure into another program.
 
 .. screenshot:: figure-dialog
    :alt: The settings on the left and the figure on the right
@@ -78,33 +78,6 @@ default.
 
 When you save or copy a figure, the settings of the size, the style and the layers are kept for the next one.
 
-.. _figure-formats:
-
-File formats
-------------
-
-The figures of a signal, the plots, the spectra and the tables of results can all be saved in these formats:
-
-.. list-table::
-   :header-rows: 1
-   :widths: 15 85
-
-   * - Format
-     - Use
-   * - PDF
-     - Journals and LaTeX documents. Lines and text remain sharp at any size.
-   * - SVG
-     - Figures that you want to modify in a program such as Inkscape or Illustrator.
-   * - PNG
-     - Word processors, slides and websites.
-   * - TIFF
-     - Journals that require this format.
-
-The **resolution** applies to PNG and TIFF files, and to the spectrogram in the other formats. The default value (300 dpi) is suitable for most purposes, but some
-journals require 600 dpi. You can choose it for figures of a signal and for the figures created by a script; plots, spectra and tables are saved at 300 dpi.
-
-Saved figures have a light background, even if you use the dark theme.
-
 Figures from a script
 ---------------------
 
@@ -118,5 +91,5 @@ every annotation in the project:
         export_figure(a, "/home/me/figures/" & name & ".pdf", panels = ["waveform", "spectrogram"], formants = true)
     end
 
-A script can also put several figures on :ref:`the same page <figure-page>`, for example a spectrogram and a plot, with the letters (a), (b)
+A script can also put several figures on :ref:`the same page <figure-letters>`, for example a spectrogram and a plot, with the letters (a), (b)
 and (c).

@@ -70,6 +70,7 @@ PathResult compute_paths(const PathInput &input, TrajectoryOptions options)
 	in.x.assign(input.time.begin(), input.time.begin() + (std::ptrdiff_t) nrow);
 	result.has_series = !input.series.empty();
 	result.moving = result.has_series && !input.categorical && align_series(input, options.alignment, in.x);
+	options.proportions = result.moving && options.alignment == TimeAlignment::Normalized;
 	options.alignment = TimeAlignment::AsIs;
 	for (size_t r = 0; r < nrow; r++)
 		if (!std::isfinite(input.x[r]) || !std::isfinite(input.y[r]))

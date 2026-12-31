@@ -6,6 +6,8 @@ Release notes
 
 - **Excel files.** Datasets, imported columns and metadata can be read from Excel workbooks (``.xlsx``), and data tables can be exported to them. Excel is now the default format for new datasets and exports; CSV can be chosen instead in the preferences. See :ref:`xlsx-files`.
 
+- **Plots.** Vowel charts can show density contours, the movement of diphthongs and changes across generations. Distributions can be displayed as ridgelines, and rates as a function of a numeric variable, such as speech rate. Means and rates can give the same weight to every speaker, and colors can represent a measurement. Plots can also have logarithmic or semitone axes, panels by two variables, several measurements, reference lines and notes, and the categories can be reordered. The data can be displayed behind the predictions of a model, and a script can put several figures on the same page. The manual has a new section with a gallery of plots: see :ref:`plots`.
+
 - **Regular expressions.** Some matches were missed in queries, coding protocols and scripts: with alternatives, as in ``ʃ\w{2}s|d``, and with ``\w+`` or ``\w*`` followed by a diacritic, such as the tilde of a nasal vowel.
 
 - **Unicode 18.0.** Texts follow the latest version of the Unicode standard, with new phonetic letters and diacritics. Regular expressions follow version 17.0.

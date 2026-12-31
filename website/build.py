@@ -98,12 +98,15 @@ def build_pages(release):
 
 
 def copy_screenshots():
-    """The screenshots that the pages show, from those of the manual."""
+    """The screenshots and the plots that the pages show, from those of the manual."""
     folder = SITE / 'assets' / 'img'
     folder.mkdir(exist_ok=True)
     text = ''.join(p.read_text(encoding='utf-8') for p in SITE.glob('*.html'))
     for name in sorted(set(re.findall(r'assets/img/([\w-]+\.webp)', text))):
         shutil.copy(DOCS / 'img' / 'ui' / name, folder)
+    (folder / 'plots').mkdir(exist_ok=True)
+    for name in sorted(set(re.findall(r'assets/img/plots/([\w-]+\.webp)', text))):
+        shutil.copy(DOCS / 'img' / 'plots' / name, folder / 'plots')
 
 
 def build_manual():
@@ -126,7 +129,8 @@ def source_dates():
             date = line[5:]
         elif line:
             dates.setdefault(line, date)
-    changed = git('-c', 'core.quotePath=false', 'ls-files', '--modified', '--others', '--exclude-standard', *sources)
+    changed = git('-c', 'core.quotePath=false', 'diff', '--name-only', 'HEAD', *sources)   # staged or not
+    changed += git('-c', 'core.quotePath=false', 'ls-files', '--others', '--exclude-standard', *sources)
     return dates | dict.fromkeys(changed, datetime.date.today().isoformat())
 
 

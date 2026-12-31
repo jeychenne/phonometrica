@@ -16,4 +16,13 @@
 </figure>
 {% endmacro %}
 
+{# Plots of the gallery of the manual (docs/img/plots), each with a link to its description: (name, label, text, page). #}
+{% macro plots(items) %}
+<ul class="plot-strip">
+  {% for name, label, alt, page in items %}
+  <li><img src="assets/img/plots/{{ name }}.webp" alt="{{ alt }}" width="787" height="592" loading="lazy"><a href="docs/{{ page }}">{{ label }}</a></li>
+  {% endfor %}
+</ul>
+{% endmacro %}
+
 {% macro credit() %}Recordings: <a href="https://www.openslr.org/113/">Seoul Corpus</a> (Yun et al. 2015), CC BY-NC 2.0{% endmacro %}

@@ -20,7 +20,9 @@
  ***********************************************************************************************************************/
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
+#include <cstdint>
 #include <limits>
 #include <map>
 #include <tuple>
@@ -77,6 +79,36 @@ bool median_interval(const std::vector<double> &v, double level, double &lower, 
 	lower = v[k - 1];
 	upper = v[n - k];
 	return true;
+}
+
+// A set of time points, as one bit per distinct time.
+using TimeSet = std::uint64_t;
+constexpr size_t MAX_TIMES = 64;
+
+// The time points of the central track if the times are proportions of the series, given those of each series.
+//
+// A series that lacks its first or last points is stretched to times of its own: with 9 points, k/8 becomes k/7. If every
+// distinct time were kept, some of them would be averages over a few series, and the central track would jump each time the
+// series change. The time points are those of a kind of series instead: the one whose times account for the largest number of
+// points, including those of the series that only lack some of these times. The series that have other times are interpolated.
+TimeSet common_times(const std::vector<TimeSet> &series_times)
+{
+	std::map<TimeSet, size_t> counts;   // number of points of the series that have these times
+	for (TimeSet times : series_times) counts[times] += size_t(std::popcount(times));
+	TimeSet best = 0;
+	size_t best_count = 0;
+	for (auto &[times, _] : counts)
+	{
+		size_t count = 0;
+		for (auto &[other, n] : counts)
+			if ((other & ~times) == 0) count += n;
+		if (count > best_count || (count == best_count && std::popcount(times) > std::popcount(best)))
+		{
+			best = times;
+			best_count = count;
+		}
+	}
+	return best;
 }
 
 } // namespace
@@ -203,7 +235,6 @@ TrajectoryResult compute_trajectories(const TrajectoryInput &input, const Trajec
 		return std::min(size_t(std::max(0.0, std::floor(t))), grid.size() - 1);
 	};
 
-	// ── Central value and interval, per cell ─────────────────────────────────────────────────────────────────────────
 	// The time shown for each point of the grid.
 	std::vector<double> grid_time = grid;
 	if (!result.binned && options.tolerance > 0)
@@ -218,8 +249,80 @@ TrajectoryResult compute_trajectories(const TrajectoryInput &input, const Trajec
 		for (size_t k = 0; k < grid.size(); k++) grid_time[k] = sums[k].first / sums[k].second;
 	}
 
+	// The averages of a series at the grid points where it has values: (grid point, mean).
+	auto series_means = [&](const std::vector<Point> &pts) {
+		std::vector<std::pair<size_t, double>> means;
+		std::vector<double> sums(grid.size(), 0.0);
+		std::vector<int> counts(grid.size(), 0);
+		for (auto &pt : pts)
+		{
+			const size_t k = grid_index(pt.x);
+			sums[k] += pt.y;
+			counts[k]++;
+		}
+		for (size_t k = 0; k < grid.size(); k++)
+			if (counts[k] > 0) means.emplace_back(k, sums[k] / counts[k]);
+		return means;
+	};
+
+	// Proportions: the grid points that are kept.
+	const bool proportions = result.has_series && !result.binned && grid.size() <= MAX_TIMES
+	                         && (options.proportions || options.alignment == TimeAlignment::Normalized);
+	std::vector<size_t> kept;
+	TimeSet kept_set = 0;
+	auto time_set = [](const std::vector<std::pair<size_t, double>> &means) {
+		TimeSet set = 0;
+		for (auto &[k, y] : means) set |= TimeSet(1) << k;
+		return set;
+	};
+	if (proportions)
+	{
+		std::vector<TimeSet> series_times;
+		for (auto &facet_points : points)
+			for (auto &cell_points : facet_points)
+				for (auto &pts : cell_points) series_times.push_back(time_set(series_means(pts)));
+		kept_set = common_times(series_times);
+		for (size_t k = 0; k < grid.size(); k++)
+			if (kept_set >> k & 1) kept.push_back(k);
+	}
+	// The values of a series in the central track: (index of the time point, value). There is at most one per time point, so that
+	// every series has the same weight.
+	auto series_values = [&](const std::vector<Point> &pts) {
+		auto means = series_means(pts);
+		if (!proportions) return means;
+		std::vector<std::pair<size_t, double>> values;
+		const bool interpolated = (time_set(means) & ~kept_set) != 0;
+		size_t next = 0;   // first point of the series that is not before the time point
+		for (size_t i = 0; i < kept.size(); i++)
+		{
+			while (next < means.size() && means[next].first < kept[i]) next++;
+			if (next == means.size()) break;
+			auto &[k, y] = means[next];
+			if (k == kept[i])
+			{
+				values.emplace_back(i, y);
+			}
+			else if (interpolated && next > 0)   // between two points of the series, never beyond them
+			{
+				auto &[k0, y0] = means[next - 1];
+				const double t0 = grid_time[k0], t1 = grid_time[k];
+				values.emplace_back(i, y0 + (y - y0) * (grid_time[kept[i]] - t0) / (t1 - t0));
+			}
+		}
+		return values;
+	};
+
+	// ── Central value and interval, per cell ─────────────────────────────────────────────────────────────────────────
+	std::vector<double> times = grid_time;
+	if (proportions)
+	{
+		times.clear();
+		for (size_t k : kept) times.push_back(grid_time[k]);
+		result.grid_size = int(times.size());
+	}
+
 	const double p = 0.5 + std::clamp(options.level, 0.0, 0.9999) / 2.0;
-	const size_t ng = grid.size();
+	const size_t ng = times.size();
 	for (size_t f = 0; f < size_t(nfacet); f++)
 	{
 		for (size_t g = 0; g < size_t(ngroup); g++)
@@ -248,17 +351,7 @@ TrajectoryResult compute_trajectories(const TrajectoryInput &input, const Trajec
 				};
 				if (result.has_series)
 				{
-					// Average the series within each grid point first: one value per series and time point.
-					std::vector<double> s_sum(ng, 0.0);
-					std::vector<int> s_n(ng, 0);
-					for (auto &pt : pts)
-					{
-						size_t k = grid_index(pt.x);
-						s_sum[k] += pt.y;
-						s_n[k]++;
-					}
-					for (size_t k = 0; k < ng; k++)
-						if (s_n[k] > 0) add_value(k, s_sum[k] / s_n[k]);
+					for (auto &[k, y] : series_values(pts)) add_value(k, y);
 					if (pooled) continue;
 
 					TrajectoryTrace trace;
@@ -289,7 +382,7 @@ TrajectoryResult compute_trajectories(const TrajectoryInput &input, const Trajec
 				{
 					if (sums[k].second == 0) continue;
 					double y = sums[k].first / sums[k].second;
-					trace.x.push_back(grid_time[k]);
+					trace.x.push_back(times[k]);
 					trace.y.push_back(y);
 					values[k].push_back(y);
 					extend(y, result.trace_y_min, result.trace_y_max);
@@ -302,7 +395,7 @@ TrajectoryResult compute_trajectories(const TrajectoryInput &input, const Trajec
 			{
 				auto &m = cell.mean[k];
 				auto &v = values[k];
-				m.x = grid_time[k];
+				m.x = times[k];
 				m.n = n_values[k];
 				m.units = pooled ? int(v.size()) : 0;
 				m.centre = m.sd = m.q1 = m.q3 = m.lower = m.upper = NaN;

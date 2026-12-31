@@ -75,6 +75,21 @@ ul.cards > li a { display: block; margin-bottom: 3px; font-weight: 600; font-siz
 /* The whole card is a link. */
 ul.cards > li a::after { content: ""; position: absolute; inset: 0; }
 
+/* Pictures of plots (plots/index.rst): the whole card is a link, as above. */
+ul.gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 14px; list-style: none; padding: 0; margin: 1rem 0 2rem; }
+ul.gallery > li { position: relative; margin: 0; padding: 8px 8px 10px; border: 1px solid var(--phon-border); border-radius: 5px; color: var(--phon-text-2); font-size: 0.88rem; line-height: 1.45; }
+ul.gallery > li:hover { background: var(--phon-soft); }
+ul.gallery > li > p { margin: 0; padding: 0 4px; }
+ul.gallery > li img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: contain; margin: 0 0 8px; border-radius: 3px; background: #fff; }
+ul.gallery > li a { font-weight: 600; text-decoration: none; }
+ul.gallery > li a::after { content: ""; position: absolute; inset: 0; }
+
+/* A plot and its script (_ext/example_plot.py) */
+article figure.example-plot { margin-bottom: 0.6rem; }
+article figure.example-plot img { display: block; max-width: 100%; height: auto; margin: 0; background: #fff; }
+details.plot-script { margin: 0 0 1.6rem; font-size: 0.87rem; }
+details.plot-script > summary { width: fit-content; color: var(--phon-link); cursor: pointer; }
+
 /* On narrow windows, the header stays at the top: without this, it hides the heading that a link points to. */
 @media (max-width: 67em) {
   :target {

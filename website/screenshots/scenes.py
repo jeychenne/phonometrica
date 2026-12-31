@@ -14,6 +14,8 @@ The scenes of the screenshots, used by capture.py.
 {base} stands for the folder of the demo project.
 """
 
+import pathlib
+
 # The website shows its images in one frame: they all have this size.
 WEBSITE = '1562x982'
 
@@ -55,6 +57,10 @@ BUTTONS = ['{"type": "button", "label": "button 1"}', '{"type": "button", "label
 def container(*items):
     return '{"type": "container", "items": [' + ', '.join(items) + ']}'
 
+
+# The plots of the manual, and one of the datasets that demo_gallery.phon adds for them
+GALLERY = (pathlib.Path(__file__).resolve().parents[2] / 'docs' / 'plots' / 'gallery.phon').read_text(encoding='utf-8')
+GALLERY_DATA = 'Diphthongs.phon-conc'
 
 # One word, with its phonemes in IPA. The annotation is only changed in memory.
 FIGURE_EXAMPLE = """
@@ -164,6 +170,9 @@ view(get_sound("{base}/Corpus/s11m25f1.flac"), t1 = 73.03, t2 = 74.16)
 
     # The figure at the top of the page on figures: not a picture of a window, but the file that the script makes.
     'figure-example': dict(script=FIGURE_EXAMPLE, figure='figure_example.png'),
+
+    # Every plot of the gallery of the manual, from the script that the manual displays
+    'gallery': dict(script=GALLERY, gallery=True),
 
     # Statistics
     'stat-summary': analysis(HEIGHT['open'], project=RATE),

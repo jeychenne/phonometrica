@@ -1,0 +1,60 @@
+# =====================================================================
+# demo_gallery.phon — two more datasets, for the gallery of plots
+# =====================================================================
+# Adds two datasets to the project of demo_project.phon: the formants of the diphthongs and the pitch of the vowels that follow
+# a word-initial stop, both at several points. Run by website/screenshots/capture.py, only for the pictures of the
+# gallery (docs/plots/gallery.phon). The datasets are not listed in the project, so that the other pictures do not show them.
+# =====================================================================
+
+var base = "__BASE__"
+phon.project.load(base & "/Seoul vowels.phon-project")
+
+var vowels = {"ya": "ja", "yo": "jo", "yv": "jʌ", "wa": "wa", "wv": "wʌ"}
+var diphthongs = run(Query({
+	"label": "Diphthongs",
+	"measure": "formants",
+	"layer": 1,
+	"op": "matches",
+	"text": '^(ya|yo|yv|wa|wv)$',
+	"include_duration": true,
+	"duration_in_ms": true,
+	"automatic": true,
+	"measurement_points": [10, 20, 30, 40, 50, 60, 70, 80, 90],
+	"layout": "long",
+	"context": "none"
+}))
+diphthongs = filter(diphthongs, "'Duration (ms)' > 80 and F1 > 200 and F1 < 1100 and F2 > 600 and F2 < 2900", label = "Diphthongs")
+recode(diphthongs, "Target", vowels, "Vowel")
+rename_column(diphthongs, "Time (normalized)", "Time")
+save(diphthongs, base & "/Diphthongs.phon-conc")
+
+# The first vowel of a word that begins with a stop, with the type of the stop
+var types = {"p0": "lenis", "t0": "lenis", "k0": "lenis", "pp": "fortis", "tt": "fortis", "kk": "fortis", "ph": "aspirated", "th": "aspirated", "kh": "aspirated"}
+var pitch = run(Query({
+	"label": "Pitch after stops",
+	"measure": "pitch",
+	"layer": 1,
+	"op": "matches",
+	"text": '^(aa|ee|ii|oo|uu|vv|xx)$',
+	"include_duration": true,
+	"duration_in_ms": true,
+	"measurement_points": [10, 20, 30, 40, 50, 60, 70, 80, 90],
+	"layout": "long",
+	"context": "labels"
+}))
+local function stop_type(m)
+	var stop = get_previous(m.target)
+	if not stop or not contains(types, stop.text) then
+		return null
+	end
+	var word = get_event(m.annotation, 5, get_event_index(m.annotation, 5, m.target.start_time + 0.001))
+	if abs(word.start_time - stop.start_time) > 0.005 then
+		return null
+	end
+	return types[stop.text]
+end
+add_columns(pitch, ["Stop"], stop_type)
+pitch = filter(pitch, "Stop in [lenis, fortis, aspirated] and 'Duration (ms)' > 60", label = "Pitch after stops")
+rename_column(pitch, "Time (normalized)", "Time")
+save(pitch, base & "/Pitch after stops.phon-conc")
+print("done")

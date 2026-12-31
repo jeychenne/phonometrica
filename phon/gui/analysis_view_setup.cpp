@@ -252,7 +252,13 @@ void AnalysisView::setupUi()
 	ToolbarKit::addSpacer(view_toolbar);
 	auto *help_action = view_toolbar->addAction(Theme::icon(QStringLiteral(":/icons/circle-help.svg")), tr("Help"));
 	help_action->setToolTip(tr("Open documentation for the Analysis view"));
-	connect(help_action, &QAction::triggered, this, [this]() { HelpBrowser::showPage(QStringLiteral("statistics/index"), this); });
+	connect(help_action, &QAction::triggered, this, [this]() {
+		// The plots of the data have a page of their own.
+		if (m_right_tabs->currentWidget() == m_eda_tab)
+			HelpBrowser::showPage(QStringLiteral("statistics/explore"), this);
+		else
+			HelpBrowser::showPage(QStringLiteral("statistics/index"), this);
+	});
 	main_layout->addWidget(view_toolbar);
 
 	m_add_to_data_action = new QAction(Theme::icon(QStringLiteral(":/icons/import-columns.svg")), tr("Add to data…"), this);

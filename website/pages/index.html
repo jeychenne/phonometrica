@@ -2,7 +2,7 @@
 {% set title = "Phonometrica" %}
 {% block title %}Phonometrica | Free software for phonetics and speech corpora{% endblock %}
 
-{% from "capture.html" import capture, credit %}
+{% from "capture.html" import capture, credit, plots %}
 
 {% set shots = [
   ('main-window', 'Annotation', 'Recording and time-aligned annotation', 'The main window with the project, an annotation, the inspector and the utilities'),
@@ -67,6 +67,17 @@
     <article class="feature">{{ icon(name) }}<div><h3><a href="docs/{{ link }}.html">{{ heading }}</a></h3><p>{{ text }}</p></div></article>
     {% endfor %}
   </div>
+</section>
+
+<section class="section">
+  <div class="section-heading"><h2>Visualize your data</h2><a href="docs/plots/index.html">All plots</a></div>
+  <p>Draw vowel charts, trajectories, distributions, rates and predictions of models from your measurements, and save them for publication.</p>
+  {{ plots([
+    ('vowel-chart', 'Vowel charts', 'The vowels of a speaker, with a mean and an ellipse for each vowel', 'plots/vowels.html#formant-charts'),
+    ('diphthongs', 'Movement of diphthongs', 'The path of five diphthongs in the vowel space', 'plots/vowels.html#movement-in-the-vowel-space'),
+    ('pitch-tracks', 'Pitch and formants over time', 'The pitch of men and women after three types of stops', 'plots/vowels.html#trajectories'),
+    ('means', 'Means by speaker', 'Means of duration, with one line for each speaker', 'plots/distributions.html#means-and-proportions-by-speaker'),
+  ]) }}
 </section>
 
 <section class="section chain" id="linked-views">

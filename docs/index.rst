@@ -19,8 +19,8 @@ It is also installed with the application: open it from the **Help** menu, or wi
 - :doc:`Annotation <annotation>` Layers, intervals, instants and labels.
 - :doc:`Speech tools <speech/index>` Transcribe, phonetize, align and anonymize recordings.
 - :doc:`Queries <query>` Search annotations and take acoustic measurements.
-- :doc:`Statistics <statistics/index>` Regression, mixed models and GAMs, with plots and diagnostics.
-- :doc:`Figures <figures>` Publication figures of signals and annotations.
+- :doc:`Plots and figures <plots/index>` Vowel charts, trajectories, distributions, model predictions and spectrograms.
+- :doc:`Statistics <statistics/index>` Regression, mixed models and GAMs, with post-hoc tests and diagnostics.
 - :doc:`Scripting <scripting/index>` Automate your work and write plugins.
 - :doc:`Benchmarks <about/benchmarks>` Comparison of the results with Praat and R.
 
@@ -47,7 +47,6 @@ please :ref:`cite it <how-to-cite>`.
    measurements
    annotation
    file_operations
-   figures
    intro/praat
 
 .. toctree::
@@ -79,12 +78,23 @@ please :ref:`cite it <how-to-cite>`.
    units
 
 .. toctree::
+   :caption: Plots and figures
+   :hidden:
+
+   Overview of the plots <plots/index>
+   statistics/explore
+   plots/vowels
+   plots/distributions
+   plots/appearance
+   figures
+   plots/export
+
+.. toctree::
    :caption: Statistics
    :hidden:
 
    statistics/index
    statistics/formulas
-   statistics/explore
    statistics/models
    statistics/summary
    statistics/posthoc

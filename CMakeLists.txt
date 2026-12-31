@@ -668,6 +668,7 @@ if(WITH_GUI)
 
         file(GLOB_RECURSE DOC_SOURCES
             "${CMAKE_SOURCE_DIR}/docs/*.rst"
+            "${CMAKE_SOURCE_DIR}/docs/plots/*.phon"
             "${CMAKE_SOURCE_DIR}/docs/conf.py"
             "${CMAKE_SOURCE_DIR}/docs/phon_lexer/phon/lexer.py"
             "${CMAKE_SOURCE_DIR}/docs/_ext/*.py"

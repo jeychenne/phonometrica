@@ -86,6 +86,11 @@ struct TrajectoryOptions
 	// Exact time points: values closer than this fraction of the range of the time are the same time point, whose time is
 	// their mean. By default, only values that are equal but for the rounding of the alignment are merged.
 	double tolerance = 0;
+
+	// The times are proportions of each series. The central track then has the time points of most of the data, where the series
+	// that were measured at other proportions are interpolated (see common_times). Always the case with TimeAlignment::Normalized;
+	// for callers that normalize the time themselves. It has no effect with bins.
+	bool proportions = false;
 };
 
 struct TrajectoryTrace

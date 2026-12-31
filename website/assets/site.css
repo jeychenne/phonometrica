@@ -113,6 +113,13 @@ kbd { padding: 1px 6px; border: 1px solid var(--phon-border); border-bottom-widt
 .feature h3 a { color: inherit; text-decoration: none; }
 .feature h3 a:hover { color: var(--phon-link); text-decoration: underline; }
 .feature p { margin: 0; color: var(--phon-text-2); font-size: 0.96rem; }
+.plot-strip { display: grid; grid-template-columns: repeat(4, 1fr); gap: 18px; list-style: none; padding: 0; margin: 18px 0 0; }
+.plot-strip li { position: relative; margin: 0; padding: 8px 8px 10px; background: var(--phon-surface); border: 1px solid var(--phon-border); border-radius: 5px; }
+.plot-strip li:hover { background: var(--phon-soft); }
+.plot-strip img { width: 100%; border-radius: 3px; background: #fff; }
+.plot-strip a { display: block; margin: 8px 4px 0; font-size: 0.92rem; line-height: 1.4; text-decoration: none; }
+/* The whole card is a link. */
+.plot-strip a::after { content: ""; position: absolute; inset: 0; }
 .split { display: grid; grid-template-columns: 1fr 1fr; gap: 0 48px; }
 .with-capture { align-items: start; }
 .with-capture > div { min-width: 0; }
@@ -137,7 +144,7 @@ kbd { padding: 1px 6px; border: 1px solid var(--phon-border); border-bottom-widt
 .footer .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 24px; }
 
 @media (max-width: 900px) {
-  .feature-grid { grid-template-columns: 1fr 1fr; }
+  .feature-grid, .plot-strip { grid-template-columns: 1fr 1fr; }
   .hero { grid-template-columns: 1fr; padding: 28px 26px; gap: 26px; }
   .hero h1 { font-size: 1.9rem; }
   .with-capture { grid-template-columns: 1fr; gap: 12px; }

@@ -7,7 +7,8 @@ Makes the screenshots of the manual and of the website, in the light and the dar
 Use a build with every speech tool (-DWITH_WHISPER=ON -DWITH_ESPEAK=ON): otherwise the dialogs of the Speech menu lack some
 of their options. The application runs without a display, with a profile of its own: yours is neither read nor changed. The demo project
 is built once, in a temporary folder that --keep reuses. The pictures of the mixed model need a second project, with 40
-speakers, which takes much longer to build. Needs Pillow. The images go to docs/img/ui as
+speakers, which takes much longer to build. The scene "gallery" draws all the plots of docs/plots/gallery.phon, in docs/img/plots.
+Needs Pillow. The images go to docs/img/ui as
 <scene>-light.webp and <scene>-dark.webp; website/build.py copies those that the website shows.
 
 Each scene says what to open and the steps that lead to the picture (see phon/gui/ui_steps.hpp).
@@ -23,10 +24,11 @@ import tempfile
 
 from PIL import Image
 
-from scenes import RATE, SCENES
+from scenes import GALLERY_DATA, RATE, SCENES
 
 HERE = pathlib.Path(__file__).resolve().parent
 IMG = HERE.parent.parent / 'docs' / 'img' / 'ui'
+PLOTS = IMG.parent / 'plots'
 SPEAKERS = ['s06f18m1', 's08f16m1', 's16f22m1', 's19f24f1', 's03m15m1', 's11m25f1', 's13m26m1', 's15m22m1']
 # One recording from each speaker of the corpus, for the second project
 ALL_SPEAKERS = sorted(SPEAKERS + ['s01m16f1', 's02m16f1', 's04m15m1', 's05m16f1', 's07f16m1', 's09f17f1', 's10f17f1', 's12m23f1',
@@ -66,6 +68,11 @@ def build_rate_project(app, corpus, base):
     shutil.copy(HERE / 'files' / 'Speech rate.phon', base)
     print('Building the project with 40 speakers (about ten minutes)...', flush=True)
     run_builder(app, base, 'demo_rate.phon', ALL_SPEAKERS)
+
+
+def build_gallery_data(app, base):
+    print('Measuring the data of the gallery (less than a minute)...', flush=True)
+    run_builder(app, base, 'demo_gallery.phon', [])
 
 
 def environment(home, **variables):
@@ -118,6 +125,15 @@ def capture(app, base, name, theme):
     notes = [line for line in run.stderr.split('\n') if line.startswith('[steps]')]
     if not png.exists():
         return f'{name}-{theme}: NO PICTURE (exit code {run.returncode}) {" ".join(notes)} {run.stderr[-300:]}'
+    if 'gallery' in scene:
+        PLOTS.mkdir(exist_ok=True)
+        pictures = sorted(work.glob('*.png'))
+        for path in pictures:
+            Image.open(path).convert('RGB').save(PLOTS / f'{path.stem}.webp', quality=82, method=6)
+        # The script prints an error in the console of the application only.
+        expected = scene['script'].count('\n# === ')
+        shutil.rmtree(home)
+        return f'gallery: {len(pictures)} plots' + ('' if len(pictures) == expected else f' instead of {expected}: ERROR in gallery.phon')
     if 'figure' in scene:
         target = IMG.parent / scene['figure']
         shutil.copy(work / scene['figure'], target)
@@ -143,13 +159,18 @@ def main():
     base = args.keep.resolve() if args.keep else pathlib.Path(tempfile.mkdtemp()) / 'demo'
     if not base.exists():
         build_project(app, args.corpus, base)
-    if not (base / RATE).exists() and any(SCENES[s].get('project') == RATE for s in args.scenes or SCENES):
+    scenes = [SCENES[s] for s in args.scenes or SCENES]
+    gallery = any('gallery' in s for s in scenes)
+    if not (base / RATE).exists() and (gallery or any(s.get('project') == RATE for s in scenes)):
         build_rate_project(app, args.corpus, base)
+    if gallery and not (base / GALLERY_DATA).exists():
+        build_gallery_data(app, base)
     IMG.mkdir(parents=True, exist_ok=True)
     themes = [args.theme] if args.theme else ['light', 'dark']
     with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
-        # A figure does not depend on the theme.
-        jobs = [(s, t) for s in args.scenes or SCENES for t in (['light'] if 'figure' in SCENES[s] else themes)]
+        # Figures do not depend on the theme.
+        fixed = lambda s: 'figure' in SCENES[s] or 'gallery' in SCENES[s]
+        jobs = [(s, t) for s in args.scenes or SCENES for t in (['light'] if fixed(s) else themes)]
         for line in pool.map(lambda job: capture(app, base, *job), jobs):
             print(line, flush=True)
     if not args.keep:

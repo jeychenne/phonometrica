@@ -26,6 +26,7 @@ extensions = [
     'mathml',
     'overloads',
     'screenshot',
+    'example_plot',
 ]
 
 highlight_language = "phon"

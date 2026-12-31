@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% set title = "Features: annotation, acoustic analysis, statistics" %}
 
-{% from "capture.html" import capture, credit %}
+{% from "capture.html" import capture, credit, plots %}
 
 {% block main %}
 <div class="page-intro">
@@ -50,9 +50,8 @@
       <li>Praat TextGrids opened and saved directly, and a direct link to Praat.</li>
       <li>Import and export of <a href="docs/intro/praat.html#elan-files">ELAN files</a> (partial support: labels and times).</li>
       <li>Resampling, filtering, channel extraction and level adjustment, for one recording or many.</li>
-      <li>Publication figures of the signal and its annotation, in PDF, SVG, PNG or TIFF.</li>
     </ul>
-    <p><a href="docs/sound.html">Sound views</a> · <a href="docs/annotation.html">Annotation</a> · <a href="docs/figures.html">Figures</a></p>
+    <p><a href="docs/sound.html">Sound views</a> · <a href="docs/annotation.html">Annotation</a></p>
   </div>
   {{ capture('annotation', 'Recording and time-aligned annotation', 'An annotation view with the waveform, spectrogram, pitch, intensity and annotation layers') }}
 </section>
@@ -90,6 +89,35 @@
   {{ capture('concordance', 'Formants of 9,635 vowels found by a query', 'A concordance of vowels with their context and measurements') }}
 </section>
 
+<section class="section" id="plots">
+  <h2>Plots and figures</h2>
+  <div class="split">
+    <ul>
+      <li>Vowel charts with means, ellipses and density contours, in hertz, Bark or ERB, in two or three dimensions.</li>
+      <li>Movement of diphthongs, changes across generations, and trajectories of pitch and formants.</li>
+      <li>Histograms, ridgelines, boxplots, violins, scatter plots and heatmaps.</li>
+      <li>Means and rates of variants, with the same weight for every speaker.</li>
+    </ul>
+    <ul>
+      <li>Predictions and diagnostics of statistical models.</li>
+      <li>Waveforms and spectrograms with their annotation.</li>
+      <li>Panels by one or two variables, logarithmic and semitone axes, color-blind safe palettes.</li>
+      <li>Export at print size in PDF, SVG, PNG or TIFF, and several figures on a page with a script.</li>
+    </ul>
+  </div>
+  {{ plots([
+    ('vowel-chart', 'Vowel charts', 'The vowels of a speaker, with a mean and an ellipse for each vowel', 'plots/vowels.html#formant-charts'),
+    ('contours', 'Density contours', 'Nested regions for each vowel', 'plots/vowels.html#density-contours'),
+    ('diphthongs', 'Movement of diphthongs', 'The path of five diphthongs in the vowel space', 'plots/vowels.html#movement-in-the-vowel-space'),
+    ('pitch-tracks', 'Pitch and formants over time', 'The pitch of men and women after three types of stops', 'plots/vowels.html#trajectories'),
+    ('ridgelines', 'Distributions', 'The distribution of F0 for eight speakers, one above the other', 'plots/distributions.html#ridgelines'),
+    ('means', 'Means by speaker', 'Means of duration, with one line for each speaker', 'plots/distributions.html#means-and-proportions-by-speaker'),
+    ('proportion', 'Rates of variants', 'Proportions as a function of the speech rate, with logistic curves', 'plots/distributions.html#proportions-along-a-numeric-variable'),
+    ('gam', 'Predictions of models', 'The curves of a GAM, with the means of the speakers', 'statistics/effects.html'),
+  ]) }}
+  <p><a href="docs/plots/index.html">All plots</a> · <a href="docs/figures.html">Figures of sounds and annotations</a> · <a href="docs/plots/export.html">Export and pages</a></p>
+</section>
+
 <section class="section split with-capture">
   <div>
     <h2>Statistics</h2>
@@ -97,7 +125,6 @@
       <li>Linear, logistic, count, beta and robust regression, mixed models and generalized additive models.</li>
       <li>Estimation by maximum likelihood or REML, or approximate Bayesian inference in the manner of INLA.</li>
       <li>Model comparison, tests of whole terms, post-hoc tests, effect plots and diagnostics.</li>
-      <li>Exploratory plots, including vowel charts and trajectories.</li>
       <li>Results compared with R and Stan. The manual says which models to check further before publishing.</li>
       <li>Export of analyses as R scripts that refit every model, with Stan for Bayesian models.</li>
     </ul>

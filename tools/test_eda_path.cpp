@@ -195,6 +195,72 @@ int main()
 		check(res.cells[0][0].points.size() == 4 && res.cells[0][0].points[0].time == 0.25, "a missing onset does not shift the other points");
 	}
 	{
+		// Tokens whose first or last rows are not in the data (e.g. left out by a filter): their times are stretched to k/7 or
+		// k/6. Each token is a straight line at a height of its own, so that averages over a few tokens would jump.
+		PathInput cut;
+		double sum_x = 0, sum_y = 0;
+		const int ntoken = 12;
+		for (int t = 0; t < ntoken; t++)
+		{
+			const int first = (t == 3 || t == 7) ? 1 : 0, last = (t == 5) ? 6 : (t == 7) ? 7 : 8;
+			const double x0 = 1000 + 90 * ((t * 5) % ntoken), y0 = 400 + 25 * ((t * 7) % ntoken);
+			for (int k = first; k <= last; k++)
+			{
+				const double u = double(k - first) / (last - first);
+				cut.time.push_back(0.1 + 0.1 * k);
+				cut.x.push_back(x0 + 300 * u);
+				cut.y.push_back(y0 - 80 * u);
+				cut.series.push_back(t);
+			}
+			sum_x += x0;
+			sum_y += y0;
+		}
+		TrajectoryOptions normalized_time;
+		normalized_time.alignment = TimeAlignment::Normalized;
+		auto res = compute_paths(cut, normalized_time);
+		auto &points = res.cells[0][0].points;
+		bool grid = points.size() == 9 && res.grid_size == 9, all = true, line = true;
+		for (size_t k = 0; k < points.size(); k++)
+		{
+			if (!(std::abs(points[k].time - k / 8.0) < 1e-9)) grid = false;
+			if (points[k].n != ntoken) all = false;
+			if (!close(points[k].x, sum_x / ntoken + 300 * points[k].time) || !close(points[k].y, sum_y / ntoken - 80 * points[k].time)) line = false;
+		}
+		check(grid, "incomplete tokens: the path has the time points of the complete ones");
+		check(all, "incomplete tokens: every token counts at each point");
+		check(line, "incomplete tokens: the path does not jump");
+		check(!points.empty() && close(points.back().length, std::hypot(300, 80)), "incomplete tokens: length of the path");
+		check(res.cells[0][0].tracks[3].x.size() == 8, "incomplete tokens: the tracks have the measured points only");
+
+		normalized_time.statistic = TrajectoryStatistic::Median;
+		check(compute_paths(cut, normalized_time).cells[0][0].points.size() == 9, "incomplete tokens: median");
+	}
+	{
+		// The onset has no formants in most tokens: it stays in the path, with the only token that has it, and a token that
+		// was measured at other times is not extended to it.
+		PathInput onset;
+		auto add = [&](intptr_t token, int n, bool missing, double value) {
+			for (int k = 0; k < n; k++)
+			{
+				onset.time.push_back(double(k) / (n - 1));
+				onset.x.push_back(missing && k == 0 ? NaN : value);
+				onset.y.push_back(1);
+				onset.series.push_back(token);
+			}
+		};
+		add(0, 5, true, 10);
+		add(1, 5, true, 20);
+		add(2, 5, true, 30);
+		add(3, 5, false, 40);
+		add(4, 4, true, 50);   // times 1/3, 2/3 and 1
+		TrajectoryOptions normalized_time;
+		normalized_time.alignment = TimeAlignment::Normalized;
+		auto points = compute_paths(onset, normalized_time).cells[0][0].points;
+		check(points.size() == 5 && points[0].time == 0 && points[0].n == 1 && points[0].x == 40, "missing onsets: the onset of the other token is kept");
+		check(points.size() == 5 && points[1].n == 4 && close(points[1].x, 25) && points[2].n == 5 && close(points[2].x, 30),
+		      "missing onsets: a token is not extended before its first measurement");
+	}
+	{
 		// A group without data in a panel, and no data at all.
 		PathInput empty;
 		empty.time = { 0, 1 };
