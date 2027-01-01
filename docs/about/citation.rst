@@ -20,7 +20,7 @@ To allow others to reproduce your results, please also mention the version that 
 which can be cited as follows:
 
    Eychenne, Julien & Léa Courdès-Murphy (2027). *Phonometrica* (version |release|) [Computer software]. Zenodo.
-   https://doi.org/10.5281/zenodo.XXXXXXX
+   https://doi.org/10.5281/zenodo.25868879
 
 This DOI is the same for all versions and leads to the latest one. The DOI of each version is displayed on the same page.
 
