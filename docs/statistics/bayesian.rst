@@ -126,7 +126,7 @@ They differ in the following respects:
      - A few seconds for most models
    * - Range of models
      - Very wide
-     - Models available in Phonometrica, with few hyperparameters
+     - Models available in Phonometrica, within the limits described in the :ref:`next section <bayesian-range>`
 
 The second row is the most important one in practice. In a Gaussian model, the distribution of the coefficients in the second step is exact,
 and only a small numerical error remains. In the other families, the normal approximation is accurate if the data provide enough information
