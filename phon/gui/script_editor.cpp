@@ -10,7 +10,6 @@
 #include <QToolTip>
 #include <QHelpEvent>
 #include <QRegularExpression>
-#include <phon/application/settings.hpp>
 #include <phon/gui/command_registry.hpp>
 #include <phon/gui/completion_popup.hpp>
 #include <phon/gui/help_browser.hpp>
@@ -2115,9 +2114,8 @@ void ScriptEditor::keyPressEvent(QKeyEvent *e)
 	m_in_key = typed || erased;
 	const bool in_field = m_field >= 0 && m_in_key;
 	const char sign = typed && e->text().size() == 1 ? e->text().at(0).toLatin1() : 0;
-	const bool paired = sign && std::string_view("()[]{}\"'").find(sign) != std::string_view::npos
-	                    && Settings::value_or(String(CLOSE_PAIRS_SETTING[0]), String(CLOSE_PAIRS_SETTING[1]), true);
-	const bool empty_pair = e->key() == Qt::Key_Backspace && !(modifiers & ~Qt::ShiftModifier) && !isReadOnly() && inEmptyPair();
+	const bool paired = m_close_pairs && sign && std::string_view("()[]{}\"'").find(sign) != std::string_view::npos;
+	const bool empty_pair = m_close_pairs && e->key() == Qt::Key_Backspace && !(modifiers & ~Qt::ShiftModifier) && !isReadOnly() && inEmptyPair();
 	const bool grouped = in_field || paired || empty_pair;
 	if (grouped)
 		beginUndoAction();

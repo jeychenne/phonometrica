@@ -244,9 +244,9 @@ QWidget *PreferencesDialog::createGeneralPage()
 	m_autohints->setChecked(Settings::get_boolean("autohints"));
 	addCheck(card, m_autohints);
 
-	m_close_pairs = new QCheckBox(tr("Close brackets and quotation marks automatically"));
+	m_close_pairs = new QCheckBox(tr("Close brackets and quotation marks in script views by default"));
 	m_close_pairs->setChecked(Settings::value_or(String(CLOSE_PAIRS_SETTING[0]), String(CLOSE_PAIRS_SETTING[1]), true));
-	addCheck(card, m_close_pairs, tr("Adds the closing sign in the script editor when you type the opening one."));
+	addCheck(card, m_close_pairs, tr("Adds the closing sign when you type the opening one. Each script view can change this in its Edit menu."));
 
 	// ── Speech recognition ────────────────────────────────────────────────
 	card = addSection(page, tr("Speech recognition"));

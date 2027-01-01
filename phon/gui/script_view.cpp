@@ -273,6 +273,14 @@ void ScriptView::setupUi()
 	edit_menu->addSeparator();
 	auto *line_action = addCommand(edit_menu, "script.go_to_line");
 	connect(line_action, &QAction::triggered, this, &ScriptView::onGoToLine);
+	edit_menu->addSeparator();
+	// Like auto-completion, the preference is only the initial choice: this one is for the view.
+	auto *pairs_action = addCommand(edit_menu, "script.close_pairs");
+	pairs_action->setToolTip(tr("Add the closing bracket or quotation mark when you type the opening one"));
+	pairs_action->setCheckable(true);
+	const bool close_pairs = Settings::value_or(String(CLOSE_PAIRS_SETTING[0]), String(CLOSE_PAIRS_SETTING[1]), true);
+	pairs_action->setChecked(close_pairs);
+	connect(pairs_action, &QAction::toggled, this, [this](bool checked) { m_editor->activatePairClosing(checked); });
 	ToolbarKit::addMenuButton(m_toolbar, QStringLiteral(":/icons/pencil-line.svg"), tr("Edit"),
 	                          tr("Indent or comment out lines, rename, go to a definition, an error or a line"), edit_menu);
 
@@ -396,6 +404,7 @@ void ScriptView::setupUi()
 	m_editor->activateHints(autohints);
 	m_editor->activateErrorChecking(error_checking);
 	m_editor->activateScriptHints(script_hints);
+	m_editor->activatePairClosing(close_pairs);
 	layout->addWidget(m_editor, 1);
 
 	// ── Search bar ─────────────────────────────────

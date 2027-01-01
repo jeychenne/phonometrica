@@ -278,6 +278,7 @@ const std::vector<CommandRegistry::Command> &CommandRegistry::commands()
 		add("script.previous_error", tr("Previous error"), Qt::SHIFT | Qt::Key_F8);
 		add("script.correct_error", tr("Correct error"), Qt::CTRL | Qt::Key_Period);
 		add("script.go_to_line", tr("Go to line..."), Qt::CTRL | Qt::Key_G);
+		add("script.close_pairs", tr("Close brackets and quotation marks"));
 		add("script.auto_completion", tr("Auto-completion and call tips"));
 		add("script.check_errors", tr("Check for errors as you type"));
 		add("script.show_hints", tr("Show hints"));

@@ -618,7 +618,7 @@ static QLabel *call_tip(ScriptEditor &e)
 }
 
 // Brackets and quotation marks that are closed automatically.
-static void test_pairs(ScriptEditor &e)
+static void test_pairs(ScriptView *view, ScriptEditor &e, Runtime &rt)
 {
 	auto check_typed = [&e](const char *text, const char *keys, const char *expected) {
 		check_text(typed(e, QString::fromUtf8(text), QString::fromUtf8(keys)), QString::fromUtf8(expected),
@@ -731,10 +731,34 @@ static void test_pairs(ScriptEditor &e)
 	press(&e, Qt::Key_Tab, "\t");
 	check_text(text(), "for item in f(a) do\n\t|\nend", "pairs: Tab leaves the field");
 
-	// Switched off.
-	Settings::set_value(CLOSE_PAIRS_SETTING[0], CLOSE_PAIRS_SETTING[1], false);
+	// Switched off in the menu Edit, for this view only.
+	auto option = [](ScriptView *v) -> QAction * {
+		for (auto *action : v->findChildren<QAction *>())
+			if (action->text() == "Close brackets and quotation marks")
+				return action;
+		return nullptr;
+	};
+	auto *action = option(view);
+	check(action && action->isCheckable() && action->isChecked(), "pairs: option of the view, on by default");
+	if (!action)
+		return;
+	typed(e, "|", "f(");
+	action->trigger();
+	press(&e, Qt::Key_Backspace);
+	check_text(text(), "f|)", "pairs: off: Backspace deletes one sign");
 	check_typed("|", "f(\"", "f(\"|");
 	test_typing(e);
+	check(Settings::value_or(String(CLOSE_PAIRS_SETTING[0]), String(CLOSE_PAIRS_SETTING[1]), true), "pairs: the preference stays as it is");
+	action->trigger();
+	check_typed("|", "f(", "f(|)");
+
+	// The preference is for new views.
+	Settings::set_value(CLOSE_PAIRS_SETTING[0], CLOSE_PAIRS_SETTING[1], false);
+	{
+		ScriptView other(rt, Handle<Script>::make(Project::get()->scripts().get()));
+		check(option(&other) && !option(&other)->isChecked() && !other.findChild<ScriptEditor *>()->pairClosingActive(), "pairs: a new view follows the preference");
+	}
+	check(e.pairClosingActive(), "pairs: an open view does not");
 	Settings::set_value(CLOSE_PAIRS_SETTING[0], CLOSE_PAIRS_SETTING[1], true);
 }
 
@@ -1815,7 +1839,7 @@ int main(int argc, char **argv)
 	window.activateWindow();
 	editor.setFocus();
 	test_completion(editor);
-	test_pairs(editor);
+	test_pairs(view, editor, rt);
 
 	// --- Lines of the errors when a selection is run ---
 	editor.setText("var a = 1\nvar b = 2\n\tnot_declared()\n");

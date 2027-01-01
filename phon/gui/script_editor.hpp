@@ -34,7 +34,7 @@ class RenameField;
 class Runtime;
 struct ScriptDiagnostic;
 
-// Setting of the preferences: close brackets and quotation marks as they are typed (on by default).
+// Setting of the preferences: whether new script views close brackets and quotation marks as they are typed (true by default).
 constexpr const char *CLOSE_PAIRS_SETTING[2] = { "script_editor", "close_pairs" };
 
 class ScriptEditor : public QsciScintilla
@@ -238,6 +238,11 @@ public:
 	void activateScriptHints(bool value);
 
 	bool scriptHintsActive() const { return m_script_hints_active; }
+
+	// Close brackets and quotation marks as they are typed. On by default.
+	void activatePairClosing(bool value) { m_close_pairs = value; }
+
+	bool pairClosingActive() const { return m_close_pairs; }
 
 	// Show the signatures of the function whose call the caret is in. QScintilla calls this when '(' is typed. It
 	// replaces Scintilla's call tip, whose bevelled box cannot be styled, with a themed popup (see updateCallTip).
@@ -465,6 +470,7 @@ private:
 		long close = 0;
 	};
 	std::vector<Pair> m_pairs;
+	bool m_close_pairs = true;
 
 	// The fields of the template that is being filled in, as ranges of the document.
 	struct TemplateField

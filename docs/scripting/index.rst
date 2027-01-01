@@ -131,7 +131,7 @@ No hint is displayed if the script has syntax errors, or for a function that mig
 Editing
 ~~~~~~~
 
-- When you type ``(``, ``[``, ``{``, ``"`` or ``'``, the closing sign is added after the caret. If you type this sign yourself, it is not duplicated, and ``Backspace`` between the two signs deletes both. Nothing is added in front of a word, in comments or in the text of strings, except for the braces of an expression in a string, as in ``"{x} ms"``. This can be turned off in the :ref:`preferences <preferences>`.
+- When you type ``(``, ``[``, ``{``, ``"`` or ``'``, the closing sign is added after the caret. If you type this sign yourself, it is not duplicated, and ``Backspace`` between the two signs deletes both. Nothing is added in front of a word, in comments or in the text of strings, except for the braces of an expression in a string, as in ``"{x} ms"``. To turn this off, use **Close brackets and quotation marks** in the menu **Edit** or, for all new script views, the :ref:`preferences <preferences>`.
 - When you press ``Enter`` after the first line of a block, such as a function or a loop, the new line is indented and the corresponding ``end`` is added. Words such as ``else`` and ``end`` are aligned with their block as you type them.
 - The menu **Edit** can indent several lines at once, or turn them into comments and back into code. **Reindent** corrects the indentation of the selected lines or, if there is no selection, of the whole script.
 - ``Ctrl+G`` goes to a line.

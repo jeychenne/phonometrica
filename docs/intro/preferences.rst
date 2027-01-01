@@ -54,8 +54,9 @@ General
 - **Activate syntax hints in script views by default**: when checked, the script editor and the console
   suggest names as you type, and the editor shows the parameters of functions and the description of names (see
   :ref:`script-completion`). Enabled by default. Each script view can switch them on and off in its **View** menu.
-- **Close brackets and quotation marks automatically**: when checked, the script editor adds the closing sign when you
-  type ``(``, ``[``, ``{``, ``"`` or ``'`` (see :ref:`script-editing`). Enabled by default.
+- **Close brackets and quotation marks in script views by default**: when checked, the script editor adds the closing sign
+  when you type ``(``, ``[``, ``{``, ``"`` or ``'`` (see :ref:`script-editing`). Enabled by default. Each script view can
+  switch this on and off in its **Edit** menu.
 
 **Speech recognition**
 
