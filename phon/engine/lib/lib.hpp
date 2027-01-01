@@ -1,5 +1,5 @@
 // Phonometrica engine — standard library registration (architecture §12).
-// Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 //
 // One registration unit per module, each written against the typed registration front end (runtime/native_traits.hpp).
 // init_runtime() calls these once at process start; they add methods to the shared

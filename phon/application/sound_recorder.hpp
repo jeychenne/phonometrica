@@ -1,26 +1,10 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2026 Julien Eychenne                                                                                  *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 09/05/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: Live audio capture from an input device. Streams interleaved float samples through a pre-allocated         *
- * lock-free block pool to a background writer thread that calls libsndfile. Recording is unbounded in duration: the   *
- * cost model is one disk-write per BLOCK_FRAMES, never an in-memory buffer the size of the recording. The audio      *
- * callback never allocates and never touches the file. Pure C++; no Qt dependency.                                   *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — live audio capture from an input device.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// Streams interleaved float samples through a pre-allocated lock-free block pool to a background writer thread that
+// calls libsndfile. Recording is unbounded in duration: the cost model is one disk-write per BLOCK_FRAMES, never an
+// in-memory buffer the size of the recording. The audio callback never allocates and never touches the file. Pure C++;
+// no Qt dependency.
 
 #ifndef PHONOMETRICA_SOUND_RECORDER_HPP
 #define PHONOMETRICA_SOUND_RECORDER_HPP

@@ -1,11 +1,5 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2026 Julien Eychenne                                                                                  *
- * Created: 22/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: see header.                                                                                                *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — implementation of compare_layers_dialog.hpp.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 
 #include <algorithm>
 #include <cmath>

@@ -1,6 +1,6 @@
 // Phonometrica engine — the runtime façade: a persistent session that compiles
-// and runs scripts (architecture §11). Copyright (C) 2019-2026 Julien Eychenne.
-// GPLv3 (see LICENSE).
+// and runs scripts (architecture §11).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 //
 // This is the orchestration layer above the VM (`phon/engine/vm/`, the register machine
 // that runs bytecode): a long-lived object that runs scripts, resolves imports and

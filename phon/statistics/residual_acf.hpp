@@ -1,31 +1,13 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2026 Julien Eychenne                                                                                  *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 26/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: autocorrelation function of the residuals of a GAM, within the series (trajectories) of the data when they *
- * are known: a pair of residuals that belong to two series says nothing about the correlation within a series.        *
- *                                                                                                                     *
- * With one series, the definition is that of R's stats::acf() (R Core Team, GPL-2 or later; the formula is            *
- * reimplemented, no R code is used): the sum of the products over the n - k pairs is divided by n. With several       *
- * series, the sum over the n_k pairs of a lag that belong to the same series is divided by n_k: with n, the value of  *
- * a lag would be multiplied by the proportion of the pairs that are left, about 1 - k/L for series of L rows. The     *
- * mean and the variance are those of all residuals. The means of the series are not subtracted, since they would bias *
- * the correlations of short series downwards.                                                                         *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — autocorrelation function of the residuals of a GAM, within the series (trajectories) of the data when
+// they are known: a pair of residuals that belong to two series says nothing about the correlation within a series.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// With one series, the definition is that of R's stats::acf() (R Core Team, GPL-2 or later; the formula is
+// reimplemented, no R code is used): the sum of the products over the n - k pairs is divided by n. With several
+// series, the sum over the n_k pairs of a lag that belong to the same series is divided by n_k: with n, the value of
+// a lag would be multiplied by the proportion of the pairs that are left, about 1 - k/L for series of L rows. The
+// mean and the variance are those of all residuals. The means of the series are not subtracted, since they would bias
+// the correlations of short series downwards.
 
 #ifndef PHONOMETRICA_RESIDUAL_ACF_HPP
 #define PHONOMETRICA_RESIDUAL_ACF_HPP

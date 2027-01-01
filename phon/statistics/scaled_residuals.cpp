@@ -1,44 +1,26 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * Portions of this file (the observed randomised PIT residual, after getQuantile with method = "PIT", and the         *
- * dispersion test, after testDispersion and getP) are adapted from the R package DHARMa, version 0.4.7, by Florian    *
- * Hartig (author and maintainer) with contributions by Lukas Lohse and Melina de Souza Leite (Copyright (C) Florian   *
- * Hartig and contributors): Hartig, F. (2024). DHARMa: Residual Diagnostics for Hierarchical (Multi-Level / Mixed)    *
- * Regression Models. R package version 0.4.7. https://CRAN.R-project.org/package=DHARMa. DHARMa is distributed under  *
- * the GNU General Public License, version 3 or later ("GPL (>= 3)"), and those portions are included here under the   *
- * same terms. The definition of outliers and the conventions of the plot against the ranked predictions are DHARMa's. *
- * The AR(1) transform applied to the responses of AR(1) GAMs is adapted from the R package mgcv, version 1.9-3        *
- * (bam.fit, AR.resid; Copyright (C) Simon N. Wood; GNU GPL version 2 or later), as in Model::compute_ar_residuals.    *
- * The binomial test of the outlier count (kept for comparison) is adapted from R's binom.test (R 4.5.0, package       *
- * stats; R Core Team; GNU GPL version 2 or 3). The samplers, the unconditional simulation and the two Monte Carlo     *
- * tests described below (uniformity, outliers) are Phonometrica's own, not DHARMa's.                                  *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 31/03/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: see header.                                                                                                *
- *                                                                                                                     *
- * Note: The core architecture and integration logic were designed and authored by Julien Eychenne. Portions of the    *
- * statistical estimation logic in this file were developed with the assistance of Claude Opus 4.6 (Anthropic), based  *
- * on published statistical literature and reference R implementations (including DHARMa, as noted above).             *
- * All AI-assisted logic has been manually audited, refactored, and validated against a diverse suite of datasets and  *
- * reference R packages to ensure mathematical accuracy and implementation integrity.                                  *
- * While every effort has been made to ensure reliability, this software is provided without a guarantee of being      *
- * bug-free. In the event that discrepancies or errors are discovered, the author will do his best to address them.    *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — implementation of scaled_residuals.hpp.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// Portions of this file (the observed randomised PIT residual, after getQuantile with method = "PIT", and the
+// dispersion test, after testDispersion and getP) are adapted from the R package DHARMa, version 0.4.7, by Florian
+// Hartig (author and maintainer) with contributions by Lukas Lohse and Melina de Souza Leite (Copyright (C) Florian
+// Hartig and contributors): Hartig, F. (2024). DHARMa: Residual Diagnostics for Hierarchical (Multi-Level / Mixed)
+// Regression Models. R package version 0.4.7. https://CRAN.R-project.org/package=DHARMa. DHARMa is distributed under
+// the GNU General Public License, version 3 or later ("GPL (>= 3)"), and those portions are included here under the
+// same terms. The definition of outliers and the conventions of the plot against the ranked predictions are DHARMa's.
+// The AR(1) transform applied to the responses of AR(1) GAMs is adapted from the R package mgcv, version 1.9-3
+// (bam.fit, AR.resid; Copyright (C) Simon N. Wood; GNU GPL version 2 or later), as in Model::compute_ar_residuals.
+// The binomial test of the outlier count (kept for comparison) is adapted from R's binom.test (R 4.5.0, package
+// stats; R Core Team; GNU GPL version 2 or 3). The samplers, the unconditional simulation and the two Monte Carlo
+// tests described below (uniformity, outliers) are Phonometrica's own, not DHARMa's.
+//
+// Note: The core architecture and integration logic were designed and authored by Julien Eychenne. The statistical
+// estimation logic in this file was developed with the assistance of Claude Opus 4.6 and later (Anthropic), based on
+// published statistical literature and reference R implementations (including DHARMa, as noted above). All AI-assisted
+// logic has been manually audited, refactored, and validated against a diverse suite of datasets and reference R
+// packages to ensure mathematical accuracy and implementation integrity. While every effort has been made to ensure
+// reliability, this software is provided without a guarantee of being bug-free. In the event that discrepancies or
+// errors are discovered, the author will do his best to address them.
 
 // Compiled with -ffp-contract=off (CMakeLists.txt), like sampling.cpp: the simulated values are computed with the same
 // rounding on every processor (see sampling.hpp).

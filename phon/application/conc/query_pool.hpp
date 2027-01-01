@@ -1,27 +1,11 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 26/07/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: The thread pool queries run on, kept separate from the engine's ThreadPool (which serves NumArray          *
- * kernels) because the two want opposite things. A numeric kernel is uniform, so the engine's pool splits the range   *
- * into equal contiguous pieces and lets the submitting thread run one of them. A query is neither: annotations differ  *
- * in size by orders of magnitude, so work has to be handed out dynamically, and the submitting thread is the GUI      *
- * thread, which must stay free to repaint and to notice a click on Cancel instead of disappearing into a work item.    *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — the thread pool queries run on, kept separate from the engine's ThreadPool (which serves NumArray
+// kernels) because the two want opposite things.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// A numeric kernel is uniform, so the engine's pool splits the range into equal contiguous pieces and lets the
+// submitting thread run one of them. A query is neither: annotations differ in size by orders of magnitude, so work has
+// to be handed out dynamically, and the submitting thread is the GUI thread, which must stay free to repaint and to
+// notice a click on Cancel instead of disappearing into a work item.
 
 #ifndef PHONOMETRICA_QUERY_POOL_HPP
 #define PHONOMETRICA_QUERY_POOL_HPP

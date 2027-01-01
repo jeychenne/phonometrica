@@ -1,38 +1,22 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 17/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: ctest posterior_plots (fix batch 23, audit A6-F4). The plots of the posterior in the Diagnostics tab,      *
- * offscreen, on the data of test/statistics/bayesian/gen_reference_ppc.R (the replicates themselves are checked by    *
- * test_ppc.phon, the curves of the densities by test_posterior_density.phon):                                         *
- *   - the three presentations of the posterior predictive check are drawn, with their caption;                        *
- *   - the posterior densities are the curves of the engine (those of the coefficient table);                          *
- *   - an analysis saved and reloaded gives the same check, densities, medians and modes as before, for every kind of  *
- *     posterior;                                                                                                      *
- *   - the covariances of the components (fix batch 23b) are the same to the last bit after a reload; in an old or     *
- *     unknown layout, or damaged, they are not read, and what needs them says so;                                     *
- *   - the log marginal likelihood and its Monte Carlo error (fix batch 24) are the same after a reload;               *
- *   - a file without the parameters of the components (saved by an earlier version) opens; the check works for the    *
- *     models that do not need them and is refused with a message for the others. Without the posterior of the         *
- *     coefficients, the densities are normal curves, with a note;                                                     *
- *   - the large arrays of a model (fix batch 27: design matrix, vcov, arrays of one value per row...) are saved in    *
- *     base64, come back to the last bit, are read from a file of the version before (test/data/ppc/old-form.phon-     *
- *     analysis, decimal text), and are left empty, with the analysis still opening, when their node cannot be read.   *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — ctest posterior_plots (fix batch 23, audit A6-F4).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// The plots of the posterior in the Diagnostics tab, offscreen, on the data of
+// test/statistics/bayesian/gen_reference_ppc.R (the replicates themselves are checked by test_ppc.phon, the curves of
+// the densities by test_posterior_density.phon):
+//   - the three presentations of the posterior predictive check are drawn, with their caption;
+//   - the posterior densities are the curves of the engine (those of the coefficient table);
+//   - an analysis saved and reloaded gives the same check, densities, medians and modes as before, for every kind of
+//     posterior;
+//   - the covariances of the components (fix batch 23b) are the same to the last bit after a reload; in an old or
+//     unknown layout, or damaged, they are not read, and what needs them says so;
+//   - the log marginal likelihood and its Monte Carlo error (fix batch 24) are the same after a reload;
+//   - a file without the parameters of the components (saved by an earlier version) opens; the check works for the
+//     models that do not need them and is refused with a message for the others. Without the posterior of the
+//     coefficients, the densities are normal curves, with a note;
+//   - the large arrays of a model (fix batch 27: design matrix, vcov, arrays of one value per row...) are saved in
+//     base64, come back to the last bit, are read from a file of the version before (test/data/ppc/old-form.phon-
+//     analysis, decimal text), and are left empty, with the analysis still opening, when their node cannot be read.
 
 #include <clocale>
 #include <cmath>

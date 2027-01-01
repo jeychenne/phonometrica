@@ -1,3 +1,6 @@
+// Phonometrica — descriptions of the script functions, displayed by the editor (see api_index.cpp).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+
 #include <vector>
 #include <utility>
 

@@ -1,28 +1,12 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2026 Julien Eychenne                                                                                  *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more        *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 14/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: the number of speakers in the Transcribe audio dialog (phon/gui/transcribe_dialog.cpp): with 2 or more,    *
- * pause detection and splitting at pauses are forced on and come back as the user left them with 1, the speaker      *
- * model is required, and the options carry the speakers. Run offscreen, with HOME and the XDG folders pointing to a   *
- * scratch folder (see CMakeLists.txt), so that the user's settings and models are not touched.                        *
- *                                                                                                                     *
- *     test_transcribe_dialog [SCREENSHOT.png]                                                                         *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — the number of speakers in the Transcribe audio dialog (phon/gui/transcribe_dialog.cpp): with 2 or
+// more, pause detection and splitting at pauses are forced on and come back as the user left them with 1, the speaker
+// model is required, and the options carry the speakers.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// Run offscreen, with HOME and the XDG folders pointing to a scratch folder (see CMakeLists.txt), so that the user's
+// settings and models are not touched.
+//
+//     test_transcribe_dialog [SCREENSHOT.png]
 
 #include <clocale>
 #include <cstdio>

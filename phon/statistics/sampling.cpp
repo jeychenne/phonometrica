@@ -1,41 +1,23 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 12/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: see header.                                                                                                *
- *                                                                                                                     *
- * Credits: the Poisson sampler PTRS (RandomStream::poisson for mu >= 10) and log_gamma_fn are adapted from NumPy's    *
- * random_poisson_ptrs and random_loggam (numpy.random; Copyright (c) 2005-2025, NumPy Developers; numpy.random:       *
- * Copyright (c) 2019 Kevin Sheppard; 3-Clause BSD License): see file BSD-NumPy.txt, which reproduces NumPy's          *
- * copyright notices, licence conditions and disclaimer. The algorithm is Hoermann's (1993). The other samplers are    *
- * written from the publications cited.                                                                                *
- *                                                                                                                     *
- * References:                                                                                                         *
- *   - Marsaglia, G. & Bray, T. A. (1964). A convenient method for generating normal variables. SIAM Review 6(3),      *
- *     260-264.                                                                                                        *
- *   - Marsaglia, G. & Tsang, W. W. (2000). A simple method for generating gamma variables. ACM Transactions on        *
- *     Mathematical Software 26(3), 363-372.                                                                           *
- *   - Bailey, R. W. (1994). Polar generation of random variates with the t-distribution. Mathematics of Computation   *
- *     62(206), 779-781.                                                                                               *
- *   - Hoermann, W. (1993). The transformed rejection method for generating Poisson random variables. Insurance:       *
- *     Mathematics and Economics 12(1), 39-45.                                                                         *
- *   - Devroye, L. (1986). Non-Uniform Random Variate Generation. Springer (inversion by sequential search, X.3).       *
- *   - Steele, G. L., Lea, D. & Flood, C. H. (2014). Fast splittable pseudorandom number generators. OOPSLA 2014.      *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — implementation of sampling.hpp.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// Credits: the Poisson sampler PTRS (RandomStream::poisson for mu >= 10) and log_gamma_fn are adapted from NumPy's
+// random_poisson_ptrs and random_loggam (numpy.random; Copyright (c) 2005-2025, NumPy Developers; numpy.random:
+// Copyright (c) 2019 Kevin Sheppard; 3-Clause BSD License): see file BSD-NumPy.txt, which reproduces NumPy's
+// copyright notices, licence conditions and disclaimer. The algorithm is Hoermann's (1993). The other samplers are
+// written from the publications cited.
+//
+// References:
+//   - Marsaglia, G. & Bray, T. A. (1964). A convenient method for generating normal variables. SIAM Review 6(3),
+//     260-264.
+//   - Marsaglia, G. & Tsang, W. W. (2000). A simple method for generating gamma variables. ACM Transactions on
+//     Mathematical Software 26(3), 363-372.
+//   - Bailey, R. W. (1994). Polar generation of random variates with the t-distribution. Mathematics of Computation
+//     62(206), 779-781.
+//   - Hoermann, W. (1993). The transformed rejection method for generating Poisson random variables. Insurance:
+//     Mathematics and Economics 12(1), 39-45.
+//   - Devroye, L. (1986). Non-Uniform Random Variate Generation. Springer (inversion by sequential search, X.3).
+//   - Steele, G. L., Lea, D. & Flood, C. H. (2014). Fast splittable pseudorandom number generators. OOPSLA 2014.
 
 // Compiled with -ffp-contract=off (see the header and CMakeLists.txt).
 

@@ -1,32 +1,16 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 19/07/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: script bindings of the headless statistics host. Registers the app classes (DataTable, Dataset, Model,     *
- * Prior) and the statistics natives via the typed rt.add_function / rt.add_class / rt.add_field surface, as           *
- * phon/application/data_table.cpp (fit/priors/model fields) and project.cpp (load) do in the application.             *
- *                                                                                                                     *
- * Conventions:                                                                                                        *
- *   - Analysis-layer throws (the formatted `error(...)` std::runtime_error) are converted to catchable script errors  *
- *     at the binding: every native that can throw takes a leading `Isolate &` and wraps its body in                   *
- *     `catch (std::exception &) -> iso.raise(...)`. The engine deliberately converts only RuntimeError/ScriptError.   *
- *   - The fields of a model are registered with rt.add_field.                                                         *
- *   - Script indices (get_cell row/col) are 1-based with negative-from-the-end support.                               *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — script bindings of the headless statistics host.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// Registers the app classes (DataTable, Dataset, Model, Prior) and the statistics natives via the typed rt.add_function
+// / rt.add_class / rt.add_field surface, as phon/application/data_table.cpp (fit/priors/model fields) and project.cpp
+// (load) do in the application.
+//
+// Conventions:
+//   - Analysis-layer throws (the formatted `error(...)` std::runtime_error) are converted to catchable script errors
+//     at the binding: every native that can throw takes a leading `Isolate &` and wraps its body in
+//     `catch (std::exception &) -> iso.raise(...)`. The engine deliberately converts only RuntimeError/ScriptError.
+//   - The fields of a model are registered with rt.add_field.
+//   - Script indices (get_cell row/col) are 1-based with negative-from-the-end support.
 
 #include <cmath>
 #include <map>

@@ -1,5 +1,5 @@
 // Phonometrica engine — AST node/visitor tests.
-// Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 //
 // The tests of the parser and of the dumper exercise the AST fully; this file just
 // checks the node/visitor plumbing: construction, ownership, the RTTI-free

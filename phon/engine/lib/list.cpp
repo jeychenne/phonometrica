@@ -1,5 +1,5 @@
 // Phonometrica engine — list standard library (architecture §12).
-// Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 //
 // Queries take the list by `const List &`; mutators (append/prepend/insert/remove_at/
 // clear/pop/shift/reverse/sort…) take it by `List &` and write back. `pop`/`shift` show

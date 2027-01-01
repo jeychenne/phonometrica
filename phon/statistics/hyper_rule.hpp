@@ -1,27 +1,10 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 16/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: the pieces of the rule that integrates a Bayesian fit over its hyperparameters, shared by Bayesian GAMs    *
- * (regression.cpp, hyper_integrate) and Bayesian mixed models and dispersion families (mixed_model.cpp): densities    *
- * tabulated along the axes of the Gaussian approximation at the mode, a Latin hypercube drawn from their product,     *
- * a platform-independent normal stream, quantiles of a weighted sample. See audit A5b, "The integration rule of       *
- * mixed models".                                                                                                      *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — the pieces of the rule that integrates a Bayesian fit over its hyperparameters, shared by Bayesian
+// GAMs (regression.cpp, hyper_integrate) and Bayesian mixed models and dispersion families (mixed_model.cpp): densities
+// tabulated along the axes of the Gaussian approximation at the mode, a Latin hypercube drawn from their product, a
+// platform-independent normal stream, quantiles of a weighted sample.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// See audit A5b, "The integration rule of mixed models".
 
 #ifndef PHONOMETRICA_HYPER_RULE_HPP
 #define PHONOMETRICA_HYPER_RULE_HPP

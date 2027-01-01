@@ -1,26 +1,9 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 17/05/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: Dialog for voice quality queries. Adds an F0 range and a 17-feature checkbox grid (with "select all",      *
- *          "select none" and "select essentials" presets, and the formant analysis used to correct H1*-H2*) on top of *
- *          the query infrastructure. Voice quality is always measured over the whole interval — there is no           *
- *          measurement-location panel.                                                                                *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — dialog for voice quality queries.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// Adds an F0 range and a 17-feature checkbox grid (with "select all", "select none" and "select essentials" presets,
+// and the formant analysis used to correct H1*-H2*) on top of the query infrastructure. Voice quality is always
+// measured over the whole interval — there is no measurement-location panel.
 
 #ifndef PHONOMETRICA_VOICE_QUALITY_QUERY_EDITOR_HPP
 #define PHONOMETRICA_VOICE_QUALITY_QUERY_EDITOR_HPP

@@ -1,28 +1,11 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 20/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: headless test of what the concordance view does with the rows of a concordance in long layout and scripts  *
- * cannot do: undoing the removal of a match, removing a column and putting it back, merging two concordances, editing *
- * cells in wide layout. The rest is in test/sound/test_long_concordances.phon. The measurements are made up: each is  *
- * 100 * match + point.                                                                                                *
- *                                                                                                                     *
- * Usage: test_concordance_rows                                                                                        *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — headless test of what the concordance view does with the rows of a concordance in long layout and
+// scripts cannot do: undoing the removal of a match, removing a column and putting it back, merging two concordances,
+// editing cells in wide layout.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// The rest is in test/sound/test_long_concordances.phon. The measurements are made up: each is 100 * match + point.
+//
+// Usage: test_concordance_rows
 
 #include <cmath>
 #include <cstdio>

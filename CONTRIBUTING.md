@@ -30,6 +30,13 @@ pull request against `main`.
 - [BUILD.md](BUILD.md) explains how to build the application, run the tests and read the results of continuous
   integration.
 - Follow the style of the surrounding code, and keep a pull request to a single subject.
+- Start each C++ file with this header, followed by more details if necessary. The license is not repeated:
+
+  ```cpp
+  // Phonometrica — subject of the file, in one sentence.
+  // Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+  ```
+
 - Add a test for a bug fix or a new behaviour (see [test/README.md](test/README.md)).
 - Update the manual (`docs/`) when a change is visible to users, including changes to the scripting API.
 - A new third-party library or borrowed code must have a license compatible with the GNU GPL, version 3, and be listed

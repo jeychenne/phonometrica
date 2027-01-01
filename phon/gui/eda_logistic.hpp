@@ -1,23 +1,10 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- * Purpose: Rate of a binary variable against a numeric one, for the Explore tab's plots of proportions with a         *
- * numeric X: proportions at each value of X or in bins with the same number of observations, and simple logistic      *
- * regression of each group. The bins are also used by the Effects tab. The computation has no GUI dependency, so      *
- * that it can be tested on its own.                                                                                   *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — rate of a binary variable against a numeric one, for the Explore tab's plots of proportions with a
+// numeric X: proportions at each value of X or in bins with the same number of observations, and simple logistic
+// regression of each group.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// The bins are also used by the Effects tab. The computation has no GUI dependency, so that it can be tested on its
+// own.
 
 #ifndef PHONOMETRICA_GUI_EDA_LOGISTIC_HPP
 #define PHONOMETRICA_GUI_EDA_LOGISTIC_HPP

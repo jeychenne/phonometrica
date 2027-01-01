@@ -1,53 +1,35 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 12/04/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: Prior specification for INLA-style approximate Bayesian inference.                                         *
- *                                                                                                                     *
- * The individual prior types provide log_density() as a template so that the same code works for both double          *
- * (general use) and CppAD::AD<double> (automatic differentiation in the Laplace engine). The template bodies use      *
- * only standard arithmetic operators and, where needed, unqualified calls to log() — ADL finds CppAD::log for         *
- * AD<double>, and the using-declaration provides std::log for plain double.                                           *
- *                                                                                                                     *
- * Credits: the priors are written from the publications below. The PC prior on a standard deviation is the            *
- * exponential prior of Simpson et al. (2017), as in R-INLA's inla.pc.dprec (R-INLA: Håvard Rue, Finn Lindgren, Elias  *
- * Teixeira Krainski; MIT); the Gamma(2, 0.1) prior of the Student t's nu is the documented default of brms            *
- * (Paul-Christian Bürkner; GPL-2), taken from Juárez & Steel (2010); the LKJ prior on correlation matrices is that of *
- * Lewandowski, Kurowicka & Joe (2009). No code of R-INLA or brms is used.                                             *
- *                                                                                                                     *
- * References:                                                                                                         *
- *   Simpson, Rue, Riebler, Martins & Sørbye (2017). Penalising model component complexity: a principled,              *
- *     practical approach to constructing priors. Statistical Science 32(1).                                           *
- *   Rue, Martino & Chopin (2009). Approximate Bayesian inference for latent Gaussian models by using integrated       *
- *     nested Laplace approximations. JRSS-B 71(2).                                                                    *
- *   Juárez, M. A. & Steel, M. F. J. (2010). Model-based clustering of non-Gaussian panel data based on skew-t         *
- *     distributions. Journal of Business & Economic Statistics 28(1), 52–66.                                          *
- *   Lewandowski, Kurowicka & Joe (2009). Generating random correlation matrices based on vines and extended onion     *
- *     method. Journal of Multivariate Analysis 100(9), 1989–2001.                                                     *
- *   Bürkner (2017). brms: An R package for Bayesian multilevel models using Stan. JSS 80(1), 1–28.                    *
- *                                                                                                                     *
- * Note: The core architecture and integration logic were designed and authored by Julien Eychenne. Portions of the    *
- * statistical estimation logic in this file were developed with the assistance of Claude Opus 4.6 (Anthropic), based  *
- * on published statistical literature and reference R implementations.                                                *
- * All AI-assisted logic has been manually audited, refactored, and validated against a diverse suite of datasets and  *
- * reference R packages to ensure mathematical accuracy and implementation integrity.                                  *
- * While every effort has been made to ensure reliability, this software is provided without a guarantee of being      *
- * bug-free. In the event that discrepancies or errors are discovered, the author will do his best to address them.    *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — prior specification for INLA-style approximate Bayesian inference.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// The individual prior types provide log_density() as a template so that the same code works for both double
+// (general use) and CppAD::AD<double> (automatic differentiation in the Laplace engine). The template bodies use
+// only standard arithmetic operators and, where needed, unqualified calls to log() — ADL finds CppAD::log for
+// AD<double>, and the using-declaration provides std::log for plain double.
+//
+// Credits: the priors are written from the publications below. The PC prior on a standard deviation is the
+// exponential prior of Simpson et al. (2017), as in R-INLA's inla.pc.dprec (R-INLA: Håvard Rue, Finn Lindgren, Elias
+// Teixeira Krainski; MIT); the Gamma(2, 0.1) prior of the Student t's nu is the documented default of brms
+// (Paul-Christian Bürkner; GPL-2), taken from Juárez & Steel (2010); the LKJ prior on correlation matrices is that of
+// Lewandowski, Kurowicka & Joe (2009). No code of R-INLA or brms is used.
+//
+// References:
+//   Simpson, Rue, Riebler, Martins & Sørbye (2017). Penalising model component complexity: a principled,
+//     practical approach to constructing priors. Statistical Science 32(1).
+//   Rue, Martino & Chopin (2009). Approximate Bayesian inference for latent Gaussian models by using integrated
+//     nested Laplace approximations. JRSS-B 71(2).
+//   Juárez, M. A. & Steel, M. F. J. (2010). Model-based clustering of non-Gaussian panel data based on skew-t
+//     distributions. Journal of Business & Economic Statistics 28(1), 52–66.
+//   Lewandowski, Kurowicka & Joe (2009). Generating random correlation matrices based on vines and extended onion
+//     method. Journal of Multivariate Analysis 100(9), 1989–2001.
+//   Bürkner (2017). brms: An R package for Bayesian multilevel models using Stan. JSS 80(1), 1–28.
+//
+// Note: The core architecture and integration logic were designed and authored by Julien Eychenne. The statistical
+// estimation logic in this file was developed with the assistance of Claude Opus 4.6 and later (Anthropic), based on
+// published statistical literature and reference R implementations. All AI-assisted logic has been manually audited,
+// refactored, and validated against a diverse suite of datasets and reference R packages to ensure mathematical
+// accuracy and implementation integrity. While every effort has been made to ensure reliability, this software is
+// provided without a guarantee of being bug-free. In the event that discrepancies or errors are discovered, the author
+// will do his best to address them.
 
 #ifndef PHONOMETRICA_PRIOR_HPP
 #define PHONOMETRICA_PRIOR_HPP

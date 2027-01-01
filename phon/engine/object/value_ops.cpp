@@ -1,5 +1,5 @@
 // Phonometrica engine — value-level hashing and equality implementation.
-// Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 
 #include <phon/engine/object/value_ops.hpp>
 

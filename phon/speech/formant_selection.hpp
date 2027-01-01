@@ -1,42 +1,25 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 03/07/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: Phase-1 "intrinsic ladder" for automatic LPC parameter selection in formant queries. This is a drop-in    *
- * replacement for speech::find_lpc_parameters() (Weenink's smoothness-only W criterion). Instead of picking the       *
- * smoothest analysis, it minimizes a weighted sum of single-token penalties, each with an interior optimum or a       *
- * plausibility floor, so selection is not driven to the grid corners (the documented failure mode of W on natural     *
- * data; see Eychenne & Courdès-Murphy, LFDI 2024).                                                                    *
- *                                                                                                                     *
- * Every term looks only at the token being measured, so this pass is non-circular by construction: no cell centres,   *
- * no cross-token consensus, no EM. Those belong to Phase 2. The Legendre fit itself is reused from weenink.hpp        *
- * (model_segment / WeeninkModel::predict).                                                                            *
- *                                                                                                                     *
- * Terms (all scaled so a "meaningfully bad" value is ~1, hence default weights of 1):                                 *
- *   R    de-biased relative roughness   RMS of (f - f_hat)/f_hat about the Legendre fit                               *
- *   U    within-segment instability     median relative frame-to-frame jump (catches slot-jumping)                    *
- *   Cov  coverage                        penalizes formants left undefined on too many frames                          *
- *   D    pole-density prior              (formants_below_C - C/spacing)^2                                              *
- *   Bd   bandwidth plausibility          squared log-ratio of median bandwidth to an expected-bandwidth curve          *
- *   O    ordering                        hard constant when the fitted centres are not strictly increasing            *
- *                                                                                                                     *
- * Set the environment variable PHON_DIAG_FORMANT_SELECT=1 to dump per-candidate scores to stderr. Permanent, zero     *
- * cost when off.                                                                                                      *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — Phase-1 "intrinsic ladder" for automatic LPC parameter selection in formant queries.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// This is a drop-in replacement for speech::find_lpc_parameters() (Weenink's smoothness-only W criterion). Instead of
+// picking the smoothest analysis, it minimizes a weighted sum of single-token penalties, each with an interior optimum
+// or a plausibility floor, so selection is not driven to the grid corners (the documented failure mode of W on natural
+// data; see Eychenne & Courdès-Murphy, LFDI 2024).
+//
+// Every term looks only at the token being measured, so this pass is non-circular by construction: no cell centres,
+// no cross-token consensus, no EM. Those belong to Phase 2. The Legendre fit itself is reused from weenink.hpp
+// (model_segment / WeeninkModel::predict).
+//
+// Terms (all scaled so a "meaningfully bad" value is ~1, hence default weights of 1):
+//   R    de-biased relative roughness   RMS of (f - f_hat)/f_hat about the Legendre fit
+//   U    within-segment instability     median relative frame-to-frame jump (catches slot-jumping)
+//   Cov  coverage                        penalizes formants left undefined on too many frames
+//   D    pole-density prior              (formants_below_C - C/spacing)^2
+//   Bd   bandwidth plausibility          squared log-ratio of median bandwidth to an expected-bandwidth curve
+//   O    ordering                        hard constant when the fitted centres are not strictly increasing
+//
+// Set the environment variable PHON_DIAG_FORMANT_SELECT=1 to dump per-candidate scores to stderr. Permanent, zero
+// cost when off.
 
 #ifndef PHONOMETRICA_FORMANT_SELECTION_HPP
 #define PHONOMETRICA_FORMANT_SELECTION_HPP

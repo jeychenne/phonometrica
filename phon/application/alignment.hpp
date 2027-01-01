@@ -1,26 +1,9 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2026 Julien Eychenne                                                                                  *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more        *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 06/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: core of forced alignment, independent of Qt, ggml and the acoustic model. Given per-frame CTC log          *
- * posteriors for a chunk of speech (one row per 20 ms frame) and a pronunciation lattice (words with alternative      *
- * pronunciations, optional pauses), find the best path with the Viterbi algorithm and turn it into phone, pause and   *
- * word segments, then optionally move each boundary to the point of maximum spectral change nearby.                   *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — core of forced alignment, independent of Qt, ggml and the acoustic model.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// Given per-frame CTC log posteriors for a chunk of speech (one row per 20 ms frame) and a pronunciation lattice (words
+// with alternative pronunciations, optional pauses), find the best path with the Viterbi algorithm and turn it into
+// phone, pause and word segments, then optionally move each boundary to the point of maximum spectral change nearby.
 
 #ifndef PHONOMETRICA_ALIGNMENT_HPP
 #define PHONOMETRICA_ALIGNMENT_HPP

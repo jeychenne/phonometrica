@@ -1,51 +1,33 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 30/03/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: mixed-effects model fitting via Laplace approximation.                                                     *
- *                                                                                                                     *
- * This is a unified engine: the same code path handles Gaussian, binomial, Poisson, and negative binomial families    *
- * with one or more random-effects terms (intercepts and/or slopes, crossed or nested). The only family-dependent      *
- * piece is the conditional log-likelihood and its derivatives, supplied by the Family struct.                         *
- * Estimation is by maximum likelihood (ML), or by REML for Gaussian LMMs (their default in fit(); FitOptions.method).  *
- * Fixed effects of Gaussian LMMs are tested on Satterthwaite's df (lmerTest's method), the others with Wald z.        *
- *                                                                                                                     *
- * Algorithm references: the publications below. Satterthwaite's degrees of freedom are adapted from lmerTest (GNU GPL *
- * version 2 or later; as_lmerModLT, contest1D; see model.hpp and satterthwaite_setup in mixed_model.cpp); the other   *
- * routines were written from the publications, with lme4, lmerTest and glmmTMB consulted for conventions and used for *
- * validation (lme4 1.1-38, lmerTest 3.1-3, glmmTMB 1.1.13). No code of glmmTMB or TMB is used. See the header of      *
- * mixed_model.cpp.                                                                                                    *
- *   - Breslow & Clayton (1993). Approximate inference in generalized linear mixed models. JASA 88(421).               *
- *   - Kristensen et al. (2016). TMB: Automatic Differentiation and Laplace Approximation. JSS 70(5).                  *
- *   - Bates et al. (2015). Fitting Linear Mixed-Effects Models Using lme4. JSS 67(1).                                 *
- *   - Henderson (1984). Applications of Linear Models in Animal Breeding. University of Guelph Press.                 *
- *   - Henderson (1975). Best linear unbiased estimation and prediction under a selection model. Biometrics 31(2).     *
- *   - Kuznetsova, Brockhoff & Christensen (2017). lmerTest package: tests in linear mixed effects models. JSS 82(13). *
- *   - Stan Development Team. Stan Reference Manual, "Cholesky factors of correlation matrices" (stick-breaking        *
- *     transform).                                                                                                     *
- *                                                                                                                     *
- * Note: The core architecture and integration logic were designed and authored by Julien Eychenne. Portions of the    *
- * statistical estimation logic in this file were developed with the assistance of Claude Opus 4.6 (Anthropic), based  *
- * on published statistical literature and reference R implementations.                                                *
- * All AI-assisted logic has been manually audited, refactored, and validated against a diverse suite of datasets and  *
- * reference R packages to ensure mathematical accuracy and implementation integrity.                                  *
- * While every effort has been made to ensure reliability, this software is provided without a guarantee of being      *
- * bug-free. In the event that discrepancies or errors are discovered, the author will do his best to address them.    *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — mixed-effects model fitting via Laplace approximation.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// This is a unified engine: the same code path handles Gaussian, binomial, Poisson, and negative binomial families
+// with one or more random-effects terms (intercepts and/or slopes, crossed or nested). The only family-dependent
+// piece is the conditional log-likelihood and its derivatives, supplied by the Family struct.
+// Estimation is by maximum likelihood (ML), or by REML for Gaussian LMMs (their default in fit(); FitOptions.method).
+// Fixed effects of Gaussian LMMs are tested on Satterthwaite's df (lmerTest's method), the others with Wald z.
+//
+// Algorithm references: the publications below. Satterthwaite's degrees of freedom are adapted from lmerTest (GNU GPL
+// version 2 or later; as_lmerModLT, contest1D; see model.hpp and satterthwaite_setup in mixed_model.cpp); the other
+// routines were written from the publications, with lme4, lmerTest and glmmTMB consulted for conventions and used for
+// validation (lme4 1.1-38, lmerTest 3.1-3, glmmTMB 1.1.13). No code of glmmTMB or TMB is used. See the header of
+// mixed_model.cpp.
+//   - Breslow & Clayton (1993). Approximate inference in generalized linear mixed models. JASA 88(421).
+//   - Kristensen et al. (2016). TMB: Automatic Differentiation and Laplace Approximation. JSS 70(5).
+//   - Bates et al. (2015). Fitting Linear Mixed-Effects Models Using lme4. JSS 67(1).
+//   - Henderson (1984). Applications of Linear Models in Animal Breeding. University of Guelph Press.
+//   - Henderson (1975). Best linear unbiased estimation and prediction under a selection model. Biometrics 31(2).
+//   - Kuznetsova, Brockhoff & Christensen (2017). lmerTest package: tests in linear mixed effects models. JSS 82(13).
+//   - Stan Development Team. Stan Reference Manual, "Cholesky factors of correlation matrices" (stick-breaking
+//     transform).
+//
+// Note: The core architecture and integration logic were designed and authored by Julien Eychenne. The statistical
+// estimation logic in this file was developed with the assistance of Claude Opus 4.6 and later (Anthropic), based on
+// published statistical literature and reference R implementations. All AI-assisted logic has been manually audited,
+// refactored, and validated against a diverse suite of datasets and reference R packages to ensure mathematical
+// accuracy and implementation integrity. While every effort has been made to ensure reliability, this software is
+// provided without a guarantee of being bug-free. In the event that discrepancies or errors are discovered, the author
+// will do his best to address them.
 
 #ifndef PHONOMETRICA_MIXED_MODEL_HPP
 #define PHONOMETRICA_MIXED_MODEL_HPP

@@ -1,5 +1,5 @@
 // Phonometrica engine — cycle collector unit tests (architecture §8.2).
-// Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 //
 // These exercise the Bacon–Rajan collector directly on a tiny instrumented cell
 // type, so reclamation is observable without the whole VM. A garbage cycle is

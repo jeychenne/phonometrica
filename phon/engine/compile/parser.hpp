@@ -1,5 +1,5 @@
 // Phonometrica engine — the parser (design/design.md §12).
-// Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 //
 // Recursive descent with Pratt-style precedence climbing for expressions
 // (architecture §9.1). Drives the Scanner one token at a time with a single-token

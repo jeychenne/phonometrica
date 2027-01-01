@@ -1,39 +1,21 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2026 Julien Eychenne                                                                                  *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 27/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: collinearity of the terms of a model (generalized variance inflation factors, GVIF), for the Diagnostics   *
- *          tab and the script function vif().                                                                         *
- *                                                                                                                     *
- *          The GVIF of a term with covariance C_jj of its contrasts, among all the contrasts of the model with        *
- *          covariance C, is det(R_jj) det(R_kk) / det(R), where R is the correlation matrix of C and k stands for     *
- *          the other terms (Fox & Monette 1992). For a term with one coefficient it is the usual VIF. The covariance  *
- *          is that of the estimates, as in vif() of the R package car: it accounts for the weights of a GLM and for   *
- *          the random effects of a mixed model.                                                                       *
- *                                                                                                                     *
- *          The products of an interaction are correlated with their factors for a reason that has nothing to do with  *
- *          the predictors: the origin of the covariates and the coding of the factors. The GVIF is therefore          *
- *          computed on the contrasts of joint_tests() (term_contrasts(), emmeans.hpp), which are taken at the means   *
- *          of the covariates and averaged over the levels of the factors. This is the GVIF that car reports for the   *
- *          same model fitted with centered covariates and sum contrasts, without another fit. The GVIF of the         *
- *          coefficients as they are coded, which is that of car on the user's model, is given beside it (vif_coded).  *
- *                                                                                                                     *
- *          Reference: Fox & Monette (1992). Generalized collinearity diagnostics. JASA 87(417), 178-183.              *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — collinearity of the terms of a model (generalized variance inflation factors, GVIF), for the
+// Diagnostics tab and the script function vif().
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// The GVIF of a term with covariance C_jj of its contrasts, among all the contrasts of the model with
+// covariance C, is det(R_jj) det(R_kk) / det(R), where R is the correlation matrix of C and k stands for
+// the other terms (Fox & Monette 1992). For a term with one coefficient it is the usual VIF. The covariance
+// is that of the estimates, as in vif() of the R package car: it accounts for the weights of a GLM and for
+// the random effects of a mixed model.
+//
+// The products of an interaction are correlated with their factors for a reason that has nothing to do with
+// the predictors: the origin of the covariates and the coding of the factors. The GVIF is therefore
+// computed on the contrasts of joint_tests() (term_contrasts(), emmeans.hpp), which are taken at the means
+// of the covariates and averaged over the levels of the factors. This is the GVIF that car reports for the
+// same model fitted with centered covariates and sum contrasts, without another fit. The GVIF of the
+// coefficients as they are coded, which is that of car on the user's model, is given beside it (vif_coded).
+//
+// Reference: Fox & Monette (1992). Generalized collinearity diagnostics. JASA 87(417), 178-183.
 
 #ifndef PHONOMETRICA_COLLINEARITY_HPP
 #define PHONOMETRICA_COLLINEARITY_HPP

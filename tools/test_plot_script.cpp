@@ -1,31 +1,14 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2026 Julien Eychenne                                                                                  *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more        *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 10/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: test of plot() in scripts against the analysis view (phon/gui/plot_script.cpp). Runs offscreen on CSV      *
- * files of test/data, given as the first argument.                                                                    *
- *                                                                                                                     *
- * A plot set in the Explore, Effects or Diagnostics tab is copied as a script (Copy as script), and the script is     *
- * run: the plot it draws must be the tab's, i.e. have the same summary table, and copy as the same script. Each       *
- * plot is also set in a tab from a spec (what view() does in scripts), and read back from the tab unchanged.          *
- * The charts pooled with Pool by, in one panel or faceted, are compared with those of a table of the means, and so    *
- * are the boxplots, means and trajectories.                                                                           *
- * In a faceted plot, a group has the colour of the legend, and a style its shape, in every panel.                     *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — test of plot() in scripts against the analysis view (phon/gui/plot_script.cpp).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// Runs offscreen on CSV files of test/data, given as the first argument.
+//
+// A plot set in the Explore, Effects or Diagnostics tab is copied as a script (Copy as script), and the script is
+// run: the plot it draws must be the tab's, i.e. have the same summary table, and copy as the same script. Each
+// plot is also set in a tab from a spec (what view() does in scripts), and read back from the tab unchanged.
+// The charts pooled with Pool by, in one panel or faceted, are compared with those of a table of the means, and so
+// are the boxplots, means and trajectories.
+// In a faceted plot, a group has the colour of the legend, and a style its shape, in every panel.
 
 #include <algorithm>
 #include <clocale>

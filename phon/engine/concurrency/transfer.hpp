@@ -1,5 +1,5 @@
 // Phonometrica engine — the cross-thread transfer walk (architecture §8.3).
-// Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 //
 // A value crosses between script threads (channel send, spawn arguments) only after
 // being reconstructed into a self-contained graph the receiver can own without ever

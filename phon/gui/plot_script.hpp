@@ -1,26 +1,10 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 10/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: the plot() script function and the Plot values it returns. A data plot is a plot of the Explore tab (an   *
- * ExploreSpec over a data table); a model plot is a plot of the Effects or Diagnostics tab of an analysis. A Plot is *
- * shown with view(), written to a file with export_figure() and its summary printed with summarize(). The functions  *
- * also turn a plot back into the plot() call that makes it (Copy as script in the analysis view).                    *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — the plot() script function and the Plot values it returns.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// A data plot is a plot of the Explore tab (an ExploreSpec over a data table); a model plot is a plot of the Effects or
+// Diagnostics tab of an analysis. A Plot is shown with view(), written to a file with export_figure() and its summary
+// printed with summarize(). The functions also turn a plot back into the plot() call that makes it (Copy as script in
+// the analysis view).
 
 #ifndef PHONOMETRICA_GUI_PLOT_SCRIPT_HPP
 #define PHONOMETRICA_GUI_PLOT_SCRIPT_HPP

@@ -1,24 +1,8 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 21/03/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: Core data structures for time-aligned annotations. Layers contain sorted arrays of events. Cross-layer     *
- * relations (dominance, alignment, precedence) are computed from time coordinates at query time.                      *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — core data structures for time-aligned annotations.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// Layers contain sorted arrays of events. Cross-layer relations (dominance, alignment, precedence) are computed from
+// time coordinates at query time.
 
 #ifndef PHONOMETRICA_ANNOTATION_DATA_HPP
 #define PHONOMETRICA_ANNOTATION_DATA_HPP

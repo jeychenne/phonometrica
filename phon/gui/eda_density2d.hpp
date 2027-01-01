@@ -1,27 +1,11 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 06/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: density of a cloud of points in two dimensions, for the contours of the scatter plots and formant charts of *
- * the Explore tab. The density is the sum of a product of normal kernels at each point, evaluated on a grid: the values *
- * are those of MASS::kde2d() in R, with the bandwidths of MASS::bandwidth.nrd(). Each contour is the outline of the   *
- * smallest region that contains a given share of the estimated distribution (a highest density region), so that it can *
- * be compared with a confidence ellipse, whatever the shape of the cloud.                                             *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — density of a cloud of points in two dimensions, for the contours of the scatter plots and formant
+// charts of the Explore tab.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// The density is the sum of a product of normal kernels at each point, evaluated on a grid: the values are those of
+// MASS::kde2d() in R, with the bandwidths of MASS::bandwidth.nrd(). Each contour is the outline of the smallest region
+// that contains a given share of the estimated distribution (a highest density region), so that it can be compared with
+// a confidence ellipse, whatever the shape of the cloud.
 
 #ifndef PHONOMETRICA_GUI_EDA_DENSITY2D_HPP
 #define PHONOMETRICA_GUI_EDA_DENSITY2D_HPP

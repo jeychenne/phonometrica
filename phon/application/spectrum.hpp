@@ -1,36 +1,19 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 28/03/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: Power spectrum (spectral slice) computed from a windowed segment of a sound file. Given a sound, a         *
- *          channel, a time window [t1, t2], and analysis parameters, this class extracts the segment, applies a        *
- *          window function, computes the FFT, and stores the resulting power spectral density in dB.                   *
- *                                                                                                                     *
- *          Optionally, an LPC (Linear Predictive Coding) spectrum can be computed alongside the FFT. The LPC          *
- *          spectrum provides a smooth spectral envelope that highlights formant structure. When lpc_order > 0,         *
- *          the LPC coefficients are estimated using Burg's method, and the frequency response of the all-pole         *
- *          model is evaluated at each FFT bin frequency.                                                              *
- *                                                                                                                     *
- *          Spectrum is a Document subclass, so it can be saved to disk, added to a project, and manipulated            *
- *          uniformly with other file types (Sound, Annotation, Script, etc.).                                          *
- *                                                                                                                     *
- *          File format (.phon-spectrum): a simple text format with a header section followed by one dB value           *
- *          per line. See write() for details.                                                                          *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — power spectrum (spectral slice) computed from a windowed segment of a sound file.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// Given a sound, a channel, a time window [t1, t2], and analysis parameters, this class extracts the segment, applies a
+// window function, computes the FFT, and stores the resulting power spectral density in dB.
+//
+// Optionally, an LPC (Linear Predictive Coding) spectrum can be computed alongside the FFT. The LPC
+// spectrum provides a smooth spectral envelope that highlights formant structure. When lpc_order > 0,
+// the LPC coefficients are estimated using Burg's method, and the frequency response of the all-pole
+// model is evaluated at each FFT bin frequency.
+//
+// Spectrum is a Document subclass, so it can be saved to disk, added to a project, and manipulated
+// uniformly with other file types (Sound, Annotation, Script, etc.).
+//
+// File format (.phon-spectrum): a simple text format with a header section followed by one dB value
+// per line. See write() for details.
 
 #ifndef PHONOMETRICA_SPECTRUM_HPP
 #define PHONOMETRICA_SPECTRUM_HPP

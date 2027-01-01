@@ -1,34 +1,18 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2026 Julien Eychenne                                                                                  *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more        *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 17/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: test of the comparison of models (statistics/model_comparison.cpp) in the cases a script cannot make, in   *
- * the Comparison tab, and after a save and reload of an analysis. Runs offscreen on the files of                      *
- * test/data/model_comparison (gen_reference_model_comparison.R), given as the first argument.                         *
- *                                                                                                                     *
- *  - Audit A6-F9: a larger model with the lower log-likelihood gives no test (it was shown as 0 with p = 1); nor does *
- *    a log-likelihood that is not a number; a fit that did not converge gives a warning.                              *
- *  - Audit A6-F1: with three Bayesian models, every pair is in the order of the list, whatever the order of the rows, *
- *    and the Comparison tab names the right model.                                                                    *
- *  - Audit A6-F3, F8: the tab shows no likelihood ratio test for GAMs, and no difference, test or Bayes factor for    *
- *    models fitted to different rows.                                                                                 *
- *  - The fields added for these comparisons survive a save and reload, and reloaded models compare as they did before *
- *    the save. A file without them opens: its LOO-IC, computed with a wrong Pareto k, is dropped.                     *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — test of the comparison of models (statistics/model_comparison.cpp) in the cases a script cannot make,
+// in the Comparison tab, and after a save and reload of an analysis.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// Runs offscreen on the files of test/data/model_comparison (gen_reference_model_comparison.R), given as the first
+// argument.
+//
+//  - Audit A6-F9: a larger model with the lower log-likelihood gives no test (it was shown as 0 with p = 1); nor does
+//    a log-likelihood that is not a number; a fit that did not converge gives a warning.
+//  - Audit A6-F1: with three Bayesian models, every pair is in the order of the list, whatever the order of the rows,
+//    and the Comparison tab names the right model.
+//  - Audit A6-F3, F8: the tab shows no likelihood ratio test for GAMs, and no difference, test or Bayes factor for
+//    models fitted to different rows.
+//  - The fields added for these comparisons survive a save and reload, and reloaded models compare as they did before
+//    the save. A file without them opens: its LOO-IC, computed with a wrong Pareto k, is dropped.
 
 #include <clocale>
 #include <cmath>

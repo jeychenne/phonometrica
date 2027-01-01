@@ -1,35 +1,17 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 09/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: headless test of sound processing (phon/speech/fir_filter.cpp and process_sound in                         *
- * phon/application/annotation_ops.cpp):                                                                               *
- *                                                                                                                     *
- *   * the filter design: gain in the passband, at the cutoff (-6 dB) and in the stopband, for the four types and for  *
- *     a cascade; the validation of impossible specifications;                                                         *
- *   * the streaming convolver: identical to a direct convolution whatever the size of the chunks it is fed, aligned  *
- *     with its input (no delay) and of the same length;                                                               *
- *   * process_sound on synthetic stereo files: mixing to mono, picking a channel, resampling down and up, filtering   *
- *     (sines that must be kept are kept in phase, the others removed), clipping, cancellation, errors;               *
- *   * the gain stage of process_sound: change of level, peak and intensity scaling (measured after the other steps);  *
- *   * anonymize_sound (silence, tone, formula, low-pass; ramps; merged spans), find_labelled_spans and                *
- *     anonymize_annotation on a TextGrid;                                                                             *
- *   * the script functions, by running test/sound/test_sound_processing.phon with the sounds injected as globals.    *
- *                                                                                                                     *
- **********************************************************************************************************************/
+// Phonometrica — headless test of sound processing (phon/speech/fir_filter.cpp and process_sound in
+// phon/application/annotation_ops.cpp).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+//   * the filter design: gain in the passband, at the cutoff (-6 dB) and in the stopband, for the four types and for
+//     a cascade; the validation of impossible specifications;
+//   * the streaming convolver: identical to a direct convolution whatever the size of the chunks it is fed, aligned
+//     with its input (no delay) and of the same length;
+//   * process_sound on synthetic stereo files: mixing to mono, picking a channel, resampling down and up, filtering
+//     (sines that must be kept are kept in phase, the others removed), clipping, cancellation, errors;
+//   * the gain stage of process_sound: change of level, peak and intensity scaling (measured after the other steps);
+//   * anonymize_sound (silence, tone, formula, low-pass; ramps; merged spans), find_labelled_spans and
+//     anonymize_annotation on a TextGrid;
+//   * the script functions, by running test/sound/test_sound_processing.phon with the sounds injected as globals.
 
 #include <algorithm>
 #include <cmath>

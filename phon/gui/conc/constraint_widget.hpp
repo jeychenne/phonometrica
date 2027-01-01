@@ -1,26 +1,10 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 27/03/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: Widget representing a single search constraint in the query editor. Each constraint allows the user to     *
- *          specify a layer (by index or pattern), a search operator (equals/contains/matches), a target text, and     *
- *          optionally a relation to the previous constraint (for complex queries). Rows can be reordered with the     *
- *          drag handle, the row menu or keyboard shortcuts; the list itself is managed by ConstraintListWidget.       *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — widget representing a single search constraint in the query editor.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// Each constraint allows the user to specify a layer (by index or pattern), a search operator
+// (equals/contains/matches), a target text, and optionally a relation to the previous constraint (for complex queries).
+// Rows can be reordered with the drag handle, the row menu or keyboard shortcuts; the list itself is managed by
+// ConstraintListWidget.
 
 #ifndef PHONOMETRICA_CONSTRAINT_WIDGET_HPP
 #define PHONOMETRICA_CONSTRAINT_WIDGET_HPP

@@ -1,25 +1,8 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 02/04/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: Compute per-column distance metrics for outlier detection in phonetic data. Supports grouping              *
- *          (e.g. per speaker, per vowel) so that metrics are computed within each group. NaN values in the             *
- *          input are propagated as NaN in the output.                                                                 *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — compute per-column distance metrics for outlier detection in phonetic data.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// Supports grouping (e.g. per speaker, per vowel) so that metrics are computed within each group. NaN values in the
+// input are propagated as NaN in the output.
 
 #ifndef PHONOMETRICA_COLUMN_METRICS_HPP
 #define PHONOMETRICA_COLUMN_METRICS_HPP

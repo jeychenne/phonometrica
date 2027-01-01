@@ -1,33 +1,16 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 21/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: export of Bayesian models to Stan, as part of "Export to R" (export_to_r() in export_r.hpp is the only     *
- * entry point). For each Bayesian model, the folder receives stan/m<k>/model.stan (the model, read from the structure *
- * of the fit), stan/m<k>/data.json (every number: design, response, offset, priors; CmdStan's format),               *
- * stan/m<k>/priors.txt (one line per prior), and the analysis gets fit_bayes.R (design check, sampling with rstan,    *
- * diagnostics, comparison) and bayesian_estimates.csv (Phonometrica's posterior summaries). The source of the        *
- * numbers is the fitted Model only.                                                                                  *
- *                                                                                                                     *
- * Covered: the six families with their default links (Gaussian, binomial, Poisson, negative binomial, beta,           *
- * Student t), with any random terms (random intercepts and slopes with their correlations, crossed and nested         *
- * terms), or with smooth terms: s(), by-factor, numeric-by and difference smooths, te(), ti(), s(g, bs=re) and the    *
- * random smooths s(x, g, bs=fs).                                                                                      *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — export of Bayesian models to Stan, as part of "Export to R" (export_to_r() in export_r.hpp is the only
+// entry point).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// For each Bayesian model, the folder receives stan/m<k>/model.stan (the model, read from the structure of the fit),
+// stan/m<k>/data.json (every number: design, response, offset, priors; CmdStan's format), stan/m<k>/priors.txt (one
+// line per prior), and the analysis gets fit_bayes.R (design check, sampling with rstan, diagnostics, comparison) and
+// bayesian_estimates.csv (Phonometrica's posterior summaries). The source of the numbers is the fitted Model only.
+//
+// Covered: the six families with their default links (Gaussian, binomial, Poisson, negative binomial, beta,
+// Student t), with any random terms (random intercepts and slopes with their correlations, crossed and nested
+// terms), or with smooth terms: s(), by-factor, numeric-by and difference smooths, te(), ti(), s(g, bs=re) and the
+// random smooths s(x, g, bs=fs).
 
 #ifndef PHONOMETRICA_EXPORT_STAN_HPP
 #define PHONOMETRICA_EXPORT_STAN_HPP

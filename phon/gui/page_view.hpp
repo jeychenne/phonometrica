@@ -1,27 +1,9 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 20/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: what plugin authors need: create a plugin from a template, list its files, check it, and write the ZIP     *
- * Purpose: view that shows a Markdown page of the documentation of a plugin, read-only, in the widget of the research *
- * notes. Links to other pages open in the same view. The page is read again when its file changes, so that the view   *
- * shows the result while the page is edited elsewhere.                                                                *
- *                                                                                                                     *
- **********************************************************************************************************************/
-
+// Phonometrica — view that shows a Markdown page of the documentation of a plugin, read-only, in the widget of the
+// research notes.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// Links to other pages open in the same view. The page is read again when its file changes, so that the view shows the
+// result while the page is edited elsewhere.
 
 #ifndef PHONOMETRICA_PAGE_VIEW_HPP
 #define PHONOMETRICA_PAGE_VIEW_HPP

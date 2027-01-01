@@ -1,30 +1,12 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2026 Julien Eychenne                                                                                  *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more        *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 13/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: check of the ggml port of the speaker embedding model against the original (onnxruntime).                 *
- *                                                                                                                     *
- *     test_speaker_embedder MODEL.gguf REFERENCE_DIR [THREADS]                                                        *
- *                                                                                                                     *
- * REFERENCE_DIR is written by tools/speaker_reference.py. For every window of every sound, the embedding must have a  *
- * cosine similarity of at least 0.999 with the reference. Also checks that the order of the windows does not change   *
- * the result, that invalid windows are refused, and reports the speed. Needs a model, so it is built on demand        *
- * (target test_speaker_embedder) and not run by ctest.                                                                *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — check of the ggml port of the speaker embedding model against the original (onnxruntime).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+//     test_speaker_embedder MODEL.gguf REFERENCE_DIR [THREADS]
+//
+// REFERENCE_DIR is written by tools/speaker_reference.py. For every window of every sound, the embedding must have a
+// cosine similarity of at least 0.999 with the reference. Also checks that the order of the windows does not change
+// the result, that invalid windows are refused, and reports the speed. Needs a model, so it is built on demand
+// (target test_speaker_embedder) and not run by ctest.
 
 #include <algorithm>
 #include <chrono>

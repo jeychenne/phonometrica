@@ -1,24 +1,8 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2026 Julien Eychenne                                                                                  *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more        *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 22/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: test of the console (phon/gui/console.cpp) with scripts that start threads. The texts and the errors of a  *
- * thread are written in the console, on the thread of the window, even if the script has ended. Runs offscreen.       *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — test of the console (phon/gui/console.cpp) with scripts that start threads.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// The texts and the errors of a thread are written in the console, on the thread of the window, even if the script has
+// ended. Runs offscreen.
 
 #include <cstdio>
 #include <string>

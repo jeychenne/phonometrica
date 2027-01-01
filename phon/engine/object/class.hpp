@@ -1,5 +1,5 @@
 // Phonometrica engine — Class descriptors, subtype intervals, and the registry.
-// Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 //
 // The type system (design/architecture.md §6). Two id spaces, deliberately
 // distinct:

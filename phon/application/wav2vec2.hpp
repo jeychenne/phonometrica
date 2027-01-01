@@ -1,26 +1,9 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2026 Julien Eychenne                                                                                  *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more        *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 06/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: wav2vec2 CTC acoustic model (wav2vec2, XLS-R and HuBERT-style fine-tunes) run on the CPU through ggml,     *
- * the runtime vendored with whisper.cpp. Reads GGUF files written by tools/convert_wav2vec2.py and produces one       *
- * vector of log posteriors per 20 ms frame. Only functional when built with WITH_WHISPER (PHON_WITH_WHISPER=1);      *
- * otherwise the constructor throws.                                                                                   *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — wav2vec2 CTC acoustic model (wav2vec2, XLS-R and HuBERT-style fine-tunes) run on the CPU through ggml,
+// the runtime vendored with whisper.cpp.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// Reads GGUF files written by tools/convert_wav2vec2.py and produces one vector of log posteriors per 20 ms frame. Only
+// functional when built with WITH_WHISPER (PHON_WITH_WHISPER=1); otherwise the constructor throws.
 
 #ifndef PHONOMETRICA_WAV2VEC2_HPP
 #define PHONOMETRICA_WAV2VEC2_HPP

@@ -1,5 +1,5 @@
 // Phonometrica engine — a Unicode-path file handle (the script `File` type).
-// Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 //
 // Wraps a C `FILE *` opened through os_open_file, which uses `_wfopen` with a UTF-16
 // path on Windows and `fopen` on POSIX — so a script can open a file by its UTF-8 path

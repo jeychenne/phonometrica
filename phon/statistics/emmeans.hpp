@@ -1,53 +1,36 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 05/04/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: estimated marginal means (EMMs) and pairwise contrasts for post-hoc analysis of fitted models.             *
- *          Reimplements the method and conventions of the R package emmeans (Russell V. Lenth; GNU GPL version        *
- *          2 or 3), validated against emmeans 1.10.7.                                                                 *
- *                                                                                                                     *
- *          EMMs are predictions at each level of a target factor, averaged with equal weights over the levels of      *
- *          the other factors, with every numeric covariate held at its mean over the rows used in the fit (a          *
- *          covariate with two distinct values too, where emmeans keeps both values) and the offset, if any, at its    *
- *          mean. For a mixed model only the fixed effects enter: the prediction for a speaker (item) whose random     *
- *          effects are zero. Results are computed on the link scale; on the response scale of a non-identity link     *
- *          h(L beta) is the mean of that typical speaker, not the average of the speakers' means (emmeans' bias.adjust *
- *          has no counterpart). Back-transformation: delta method for SEs, endpoint transformation for intervals.     *
- *                                                                                                                     *
- *          The rows of the reference grid are built from the design of the fit (DesignLayout, predict.hpp), never     *
- *          from the coefficient names (audit A7-F1). In a model with smooth terms each row also carries the basis of  *
- *          every smooth at the grid point (its covariates at their means, a by-factor slice weighted by its level in   *
- *          the row, random-effect smooths left out), as emmeans does on a gam, and the slope of a covariate of a      *
- *          smooth is the smooth's derivative there (audit A7-F7). Bayesian fits take the interval and pd of each mean, *
- *          contrast and slope from the posterior the coefficient table summarises (posthoc_linear_posterior, A7-F9).  *
- *                                                                                                                     *
- *          Mathematical reference:                                                                                    *
- *            Searle, Speed & Milliken (1980). Population marginal means in the linear model:                          *
- *                an alternative to least squares means. The American Statistician, 34(4), 216–221.                    *
- *            Lenth (2016). Least-squares means: the R package lsmeans. JSS 69(1), 1–33.                               *
- *                                                                                                                     *
- * Note: The core architecture and integration logic were designed and authored by Julien Eychenne. Portions of the    *
- * statistical estimation logic in this file were developed with the assistance of Claude Opus 4.6 (Anthropic), based  *
- * on published statistical literature and reference R implementations.                                                *
- * All AI-assisted logic has been manually audited, refactored, and validated against a diverse suite of datasets and  *
- * reference R packages to ensure mathematical accuracy and implementation integrity.                                  *
- * While every effort has been made to ensure reliability, this software is provided without a guarantee of being      *
- * bug-free. In the event that discrepancies or errors are discovered, the author will do his best to address them.    *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — estimated marginal means (EMMs) and pairwise contrasts for post-hoc analysis of fitted models.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// Reimplements the method and conventions of the R package emmeans (Russell V. Lenth; GNU GPL version 2 or 3),
+// validated against emmeans 1.10.7.
+//
+// EMMs are predictions at each level of a target factor, averaged with equal weights over the levels of
+// the other factors, with every numeric covariate held at its mean over the rows used in the fit (a
+// covariate with two distinct values too, where emmeans keeps both values) and the offset, if any, at its
+// mean. For a mixed model only the fixed effects enter: the prediction for a speaker (item) whose random
+// effects are zero. Results are computed on the link scale; on the response scale of a non-identity link
+// h(L beta) is the mean of that typical speaker, not the average of the speakers' means (emmeans' bias.adjust
+// has no counterpart). Back-transformation: delta method for SEs, endpoint transformation for intervals.
+//
+// The rows of the reference grid are built from the design of the fit (DesignLayout, predict.hpp), never
+// from the coefficient names (audit A7-F1). In a model with smooth terms each row also carries the basis of
+// every smooth at the grid point (its covariates at their means, a by-factor slice weighted by its level in
+// the row, random-effect smooths left out), as emmeans does on a gam, and the slope of a covariate of a
+// smooth is the smooth's derivative there (audit A7-F7). Bayesian fits take the interval and pd of each mean,
+// contrast and slope from the posterior the coefficient table summarises (posthoc_linear_posterior, A7-F9).
+//
+// Mathematical reference:
+//   Searle, Speed & Milliken (1980). Population marginal means in the linear model:
+//       an alternative to least squares means. The American Statistician, 34(4), 216–221.
+//   Lenth (2016). Least-squares means: the R package lsmeans. JSS 69(1), 1–33.
+//
+// Note: The core architecture and integration logic were designed and authored by Julien Eychenne. The statistical
+// estimation logic in this file was developed with the assistance of Claude Opus 4.6 and later (Anthropic), based on
+// published statistical literature and reference R implementations. All AI-assisted logic has been manually audited,
+// refactored, and validated against a diverse suite of datasets and reference R packages to ensure mathematical
+// accuracy and implementation integrity. While every effort has been made to ensure reliability, this software is
+// provided without a guarantee of being bug-free. In the event that discrepancies or errors are discovered, the author
+// will do his best to address them.
 
 #ifndef PHONOMETRICA_EMMEANS_HPP
 #define PHONOMETRICA_EMMEANS_HPP

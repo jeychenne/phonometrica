@@ -1,30 +1,12 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 17/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: simulation of the response of a fitted model, shared by the scaled residuals (scaled_residuals.cpp) and    *
- * the posterior predictive check (posterior_predictive.cpp): the inverse links and the samplers of the response       *
- * families, and the random effects that both redraw for every simulated data set.                                     *
- *                                                                                                                     *
- * Both draw new levels of every grouping factor (new speakers, new words), whether the term is written (1 + x | g),   *
- * s(g, bs=re) or s(x, g, bs=fs): the coefficients b_j of each level are drawn from N(0, L L'), L given by the         *
- * variance parameters of the model. The two functions differ in the parameters they use: the point estimates for the  *
- * scaled residuals, a draw of the posterior for the predictive check.                                                 *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — simulation of the response of a fitted model, shared by the scaled residuals (scaled_residuals.cpp)
+// and the posterior predictive check (posterior_predictive.cpp): the inverse links and the samplers of the response
+// families, and the random effects that both redraw for every simulated data set.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// Both draw new levels of every grouping factor (new speakers, new words), whether the term is written (1 + x | g),
+// s(g, bs=re) or s(x, g, bs=fs): the coefficients b_j of each level are drawn from N(0, L L'), L given by the
+// variance parameters of the model. The two functions differ in the parameters they use: the point estimates for the
+// scaled residuals, a draw of the posterior for the predictive check.
 
 #ifndef PHONOMETRICA_SIMULATE_RESPONSE_HPP
 #define PHONOMETRICA_SIMULATE_RESPONSE_HPP

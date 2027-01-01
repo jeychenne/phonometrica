@@ -1,30 +1,14 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2026 Julien Eychenne                                                                                  *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more        *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 11/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: speaker separation spike (diarize_spike.py). Runs whisper.cpp on a 16 kHz mono float32 .npy                *
- * file with the settings of Transcriber (greedy, no context, Silero VAD, token timestamps) and prints the text        *
- * tokens as tab-separated lines: segment, start, end (seconds), text. Built by hand against the vendored whisper:     *
- *                                                                                                                     *
- *   g++ -O2 -std=c++20 tools/whisper_tokens.cpp -Iphon/third_party/whisper/include                                    *
- *       -Iphon/third_party/whisper/ggml/include -L<build> -lwhisper -lggml -lggml-cpu -lggml-base -lpthread           *
- *                                                                                                                     *
- * Usage: whisper_tokens <model> <vad model> <language> <samples.npy> [threads]                                       *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — speaker separation spike (diarize_spike.py).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// Runs whisper.cpp on a 16 kHz mono float32 .npy file with the settings of Transcriber (greedy, no context, Silero VAD,
+// token timestamps) and prints the text tokens as tab-separated lines: segment, start, end (seconds), text. Built by
+// hand against the vendored whisper:
+//
+//   g++ -O2 -std=c++20 tools/whisper_tokens.cpp -Iphon/third_party/whisper/include
+//       -Iphon/third_party/whisper/ggml/include -L<build> -lwhisper -lggml -lggml-cpu -lggml-base -lpthread
+//
+// Usage: whisper_tokens <model> <vad model> <language> <samples.npy> [threads]
 
 #include <cstdio>
 #include <cstdlib>

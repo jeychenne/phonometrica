@@ -1,5 +1,5 @@
 // Phonometrica engine — Handle<T>: intrusive refcounted smart pointer over cells.
-// Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 //
 // The C++-side owner type for cell-headed objects (design/architecture.md §3.4).
 // `Value` is the script-side

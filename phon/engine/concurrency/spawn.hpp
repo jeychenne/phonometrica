@@ -1,5 +1,5 @@
 // Phonometrica engine — spawn: run a function on a fresh Isolate + OS thread (§13).
-// Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 //
 // `spawn f(args…)` launches `f` with transferred copies of its arguments on a brand-new
 // Isolate (fresh heap, its own collector) running on a dedicated OS thread. The worker is

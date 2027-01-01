@@ -1,32 +1,14 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 07/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: headless test of the spectral level and H1-H2 measurements (phon/speech/harmonics.cpp and the Sound        *
- * methods built on it), on synthetic signals whose harmonic amplitudes are known:                                     *
- *                                                                                                                     *
- *   * the kernel: the formant boost of Iseli & Alwan against the analogue resonator, H1 and H2 of a sum of sines      *
- *     (also with a mistuned f0), the spectral level of a sine in closed form;                                         *
- *   * the Sound methods, on a vowel-like harmonic complex filtered by known formants, through the real pitch and      *
- *     formant trackers: the raw H1-H2 is that of the filtered harmonics and the corrected H1*-H2* that of the source; *
- *   * spectral flatness: the kernel on known power spectra, then white noise, the vowel and the sine through the     *
- *     Sound path, with one frame and with Welch averaging;                                                            *
- *   * the script functions, by running test/sound/test_spectral_measures.phon with the sounds injected as globals.    *
- *                                                                                                                     *
- **********************************************************************************************************************/
+// Phonometrica — headless test of the spectral level and H1-H2 measurements (phon/speech/harmonics.cpp and the Sound
+// methods built on it), on synthetic signals whose harmonic amplitudes are known.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+//   * the kernel: the formant boost of Iseli & Alwan against the analogue resonator, H1 and H2 of a sum of sines
+//     (also with a mistuned f0), the spectral level of a sine in closed form;
+//   * the Sound methods, on a vowel-like harmonic complex filtered by known formants, through the real pitch and
+//     formant trackers: the raw H1-H2 is that of the filtered harmonics and the corrected H1*-H2* that of the source;
+//   * spectral flatness: the kernel on known power spectra, then white noise, the vowel and the sine through the
+//     Sound path, with one frame and with Welch averaging;
+//   * the script functions, by running test/sound/test_spectral_measures.phon with the sounds injected as globals.
 
 #include <algorithm>
 #include <cmath>

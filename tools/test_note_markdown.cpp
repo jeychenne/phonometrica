@@ -1,28 +1,11 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 13/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: research notes in Markdown, through the note editor (headless):                                            *
- *  1. Markdown that the editor supports is saved back unchanged;                                                      *
- *  2. notes written by Phonometrica 0.9 (Qt HTML) are saved as the expected Markdown;                                 *
- *  3. Markdown that the editor cannot keep is reported (the view opens such a note read-only);                        *
- *  4. editing: lists, headings and code blocks made with the editor's commands and keys are saved as Markdown;        *
- *  5. display: tables and images are shown as such in a read-only note and in a page of a plugin, whose links work.    *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — research notes in Markdown, through the note editor (headless).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+//  1. Markdown that the editor supports is saved back unchanged;
+//  2. notes written by Phonometrica 0.9 (Qt HTML) are saved as the expected Markdown;
+//  3. Markdown that the editor cannot keep is reported (the view opens such a note read-only);
+//  4. editing: lists, headings and code blocks made with the editor's commands and keys are saved as Markdown;
+//  5. display: tables and images are shown as such in a read-only note and in a page of a plugin, whose links work.
 
 #include <clocale>
 #include <functional>

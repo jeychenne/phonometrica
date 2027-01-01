@@ -1,5 +1,5 @@
 // Phonometrica engine — the bytecode interpreter (architecture §10.3).
-// Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 //
 // A register machine over the Isolate's stack. It uses a switch-dispatch loop
 // (MSVC does not support computed goto); each opcode body is a self-contained unit so the door to a copy-and-patch JIT

@@ -1,28 +1,11 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 05/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: the rich-text editor of research notes. The text is laid out as a page: a column of a readable width,      *
- * starting at the left, with spacing between paragraphs and headings. Notes are stored in Markdown (notes written by  *
- * Phonometrica 0.9, in HTML, are still read), so only what Markdown can say is kept: headings, lists and checklists,  *
- * bold, italic, strikethrough, links, inline code, code blocks, block quotes and thematic breaks. Notes follow the    *
- * theme: fonts and colours are never stored nor taken from pasted text. It also handles checklists (click the box to  *
- * tick it) and links (Ctrl+click to open them).                                                                       *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — the rich-text editor of research notes.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// The text is laid out as a page: a column of a readable width, starting at the left, with spacing between paragraphs
+// and headings. Notes are stored in Markdown (notes written by Phonometrica 0.9, in HTML, are still read), so only what
+// Markdown can say is kept: headings, lists and checklists, bold, italic, strikethrough, links, inline code, code
+// blocks, block quotes and thematic breaks. Notes follow the theme: fonts and colours are never stored nor taken from
+// pasted text. It also handles checklists (click the box to tick it) and links (Ctrl+click to open them).
 
 #ifndef PHONOMETRICA_NOTE_EDITOR_HPP
 #define PHONOMETRICA_NOTE_EDITOR_HPP

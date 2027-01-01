@@ -1,12 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-#
-# Copyright (C) 2026 Julien Eychenne
-#
-# This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public
-# License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any
-# later version.
-#
+# Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 """Reference log posteriors from PyTorch, to check the ggml port of wav2vec2 (development tool).
 
     python tools/wav2vec2_reference.py facebook/wav2vec2-xlsr-53-espeak-cv-ft OUTDIR sound1.wav[:start:end] ...

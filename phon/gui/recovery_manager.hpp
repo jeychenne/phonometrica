@@ -1,27 +1,10 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 06/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: crash recovery. Every minute, the annotations, scripts, notes, concordances and analyses that have unsaved *
- * changes are copied to a folder of this session, under the settings directory (Recovery/session-...). The folder is  *
- * held by a lock file and deleted when the application closes normally. At the next start, a folder whose lock is no  *
- * longer held (its process has died) is a session that crashed: its copies are offered for restoration                *
- * (MainWindow::offerRecovery).                                                                                        *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — crash recovery.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// Every minute, the annotations, scripts, notes, concordances and analyses that have unsaved changes are copied to a
+// folder of this session, under the settings directory (Recovery/session-...). The folder is held by a lock file and
+// deleted when the application closes normally. At the next start, a folder whose lock is no longer held (its process
+// has died) is a session that crashed: its copies are offered for restoration (MainWindow::offerRecovery).
 
 #ifndef PHONOMETRICA_RECOVERY_MANAGER_HPP
 #define PHONOMETRICA_RECOVERY_MANAGER_HPP

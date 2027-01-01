@@ -1,5 +1,5 @@
 // Phonometrica engine — Table standard library (architecture §12).
-// Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 //
 // Queries take `const Table &`;
 // mutators take `Table &` (write-back ref, copy-on-write like the List module).

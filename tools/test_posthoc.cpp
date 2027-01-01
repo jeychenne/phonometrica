@@ -1,36 +1,19 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2026 Julien Eychenne                                                                                  *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more        *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 12/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: test of the Post-hoc tab and of post hoc results after a save and reload of an analysis. Runs offscreen on *
- * the files of test/data/posthoc (gen_reference_posthoc.R), given as the first argument.                             *
- *                                                                                                                     *
- *  - Audit A7-F4: with "within" and "slopes of" both set, the tab showed the marginal means under the headings of     *
- *    slopes. Its tables must now hold the slopes of x within each level of b (R's emtrends(~ a | b, var = "x")),     *
- *    headed "Slope", and the marginal means headed "EMM" when "slopes of" is cleared.                                *
- *  - Audit A7-F6, F7, F9, F11: conditional predictions (random slopes without a fixed counterpart, crossed groups),   *
- *    post hoc results of a GAM and of Bayesian fits (their posterior mixture) are the same after a save and reload;  *
- *    a Bayesian model without its saved posterior falls back to the normal approximation, with a note.             *
- *  - Audit A4-F4, F8, F12: a Gaussian GAM fitted by REML with a random term keeps Satterthwaite's degrees of freedom *
- *    after a save and reload; a GCV fit keeps GCV, and so does a GAM saved without a method (refit included).       *
- *  - Audit A7-F1, F3: marginal means, contrasts and trends of a model reloaded from its analysis file equal those    *
- *    before the save, for level labels with ':', '[', ']', '*', ',', spaces, a leading digit and IPA characters; the  *
- *    offset survives the save (predict(model) at the rows of the fit is still the fitted values).                    *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — test of the Post-hoc tab and of post hoc results after a save and reload of an analysis.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// Runs offscreen on the files of test/data/posthoc (gen_reference_posthoc.R), given as the first argument.
+//
+//  - Audit A7-F4: with "within" and "slopes of" both set, the tab showed the marginal means under the headings of
+//    slopes. Its tables must now hold the slopes of x within each level of b (R's emtrends(~ a | b, var = "x")),
+//    headed "Slope", and the marginal means headed "EMM" when "slopes of" is cleared.
+//  - Audit A7-F6, F7, F9, F11: conditional predictions (random slopes without a fixed counterpart, crossed groups),
+//    post hoc results of a GAM and of Bayesian fits (their posterior mixture) are the same after a save and reload;
+//    a Bayesian model without its saved posterior falls back to the normal approximation, with a note.
+//  - Audit A4-F4, F8, F12: a Gaussian GAM fitted by REML with a random term keeps Satterthwaite's degrees of freedom
+//    after a save and reload; a GCV fit keeps GCV, and so does a GAM saved without a method (refit included).
+//  - Audit A7-F1, F3: marginal means, contrasts and trends of a model reloaded from its analysis file equal those
+//    before the save, for level labels with ':', '[', ']', '*', ',', spaces, a leading digit and IPA characters; the
+//    offset survives the save (predict(model) at the rows of the fit is still the fitted values).
 
 #include <clocale>
 #include <cmath>

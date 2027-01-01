@@ -1,5 +1,5 @@
 // Phonometrica engine — Cell: the mandatory 8-byte heap-object header.
-// Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 //
 // [INVARIANT — layout] Every heap object begins with a Cell (design/architecture.md
 // §3.2). The arena is a raw byte source; allocation computes header + payload,

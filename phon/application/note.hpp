@@ -1,36 +1,19 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 06/04/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: Research note, stored in Markdown (.md, or .phon-note; notes written before 1.0 hold HTML). Its metadata   *
- * (description and properties) is stored in the note itself, as YAML front matter (see phon/utils/front_matter.hpp), *
- * not in the project file:                                                                                            *
- *                                                                                                                     *
- *     ---                                                                                                             *
- *     description: Outliers found in the second session                                                               *
- *     Speaker: F03                                                                                                    *
- *     Age: 34                                                                                                         *
- *     ---                                                                                                             *
- *                                                                                                                     *
- * The key `description` is the description; every other key whose value is a one-line text, number or boolean is a  *
- * property (a number or a boolean if the value is not quoted, unless the category already has another type). The    *
- * other entries (lists, maps, values whose type does not match their category...) are kept as they are and written   *
- * back unchanged.                                                                                                     *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — research note, stored in Markdown (.md, or .phon-note; notes written before 1.0 hold HTML).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// Its metadata (description and properties) is stored in the note itself, as YAML front matter (see
+// phon/utils/front_matter.hpp), not in the project file:
+//
+//     ---
+//     description: Outliers found in the second session
+//     Speaker: F03
+//     Age: 34
+//     ---
+//
+// The key `description` is the description; every other key whose value is a one-line text, number or boolean is a
+// property (a number or a boolean if the value is not quoted, unless the category already has another type). The
+// other entries (lists, maps, values whose type does not match their category...) are kept as they are and written
+// back unchanged.
 
 #ifndef PHONOMETRICA_NOTE_HPP
 #define PHONOMETRICA_NOTE_HPP

@@ -1,5 +1,5 @@
 // Phonometrica engine — bytecode instruction set and encoding.
-// Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 //
 // [INVARIANT] Fixed 32-bit instructions (design/architecture.md §9.3): the single
 // choke point for the encoding. Layout is `op:8 A:8 B:8 C:8`, with two derived

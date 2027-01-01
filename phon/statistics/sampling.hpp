@@ -1,30 +1,12 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 12/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: random streams and samplers of the response distributions, written out so that a seed gives the same       *
- *          draws whatever the C++ standard library (see below).                                                       *
- *                                                                                                                     *
- * Credits: the Poisson sampler PTRS (RandomStream::poisson for mu >= 10) and log_gamma_fn are adapted from NumPy's    *
- * random_poisson_ptrs and random_loggam (numpy.random; Copyright (c) 2005-2025, NumPy Developers; numpy.random:       *
- * Copyright (c) 2019 Kevin Sheppard; 3-Clause BSD License): see file BSD-NumPy.txt, which reproduces NumPy's          *
- * copyright notices, licence conditions and disclaimer. The algorithm is Hoermann's (1993). The other samplers are    *
- * written from the publications cited.                                                                                *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — random streams and samplers of the response distributions, written out so that a seed gives the same
+// draws whatever the C++ standard library (see below).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// Credits: the Poisson sampler PTRS (RandomStream::poisson for mu >= 10) and log_gamma_fn are adapted from NumPy's
+// random_poisson_ptrs and random_loggam (numpy.random; Copyright (c) 2005-2025, NumPy Developers; numpy.random:
+// Copyright (c) 2019 Kevin Sheppard; 3-Clause BSD License): see file BSD-NumPy.txt, which reproduces NumPy's
+// copyright notices, licence conditions and disclaimer. The algorithm is Hoermann's (1993). The other samplers are
+// written from the publications cited.
 
 #ifndef PHONOMETRICA_SAMPLING_HPP
 #define PHONOMETRICA_SAMPLING_HPP

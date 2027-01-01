@@ -1,32 +1,14 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 07/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: spectral level at a frequency, and the amplitudes of the first two harmonics (H1, H2).                     *
- *                                                                                                                     *
- *   * The spectral level is the power spectral density of a windowed frame, evaluated exactly at the requested        *
- *     frequency (a DFT at one frequency rather than an FFT sampled on bins). It is on the same scale as the FFT       *
- *     spectrum (see Spectrum), so a value read here matches the curve of the spectrum view.                           *
- *   * H1 and H2 are the amplitudes of the spectral peaks found near f0 and 2 f0 in a Hann-windowed frame of a few     *
- *     pitch periods, in dB relative to a sine of amplitude 1: a component a sin(2 pi f t) measures 20 log10(a).       *
- *   * H1* and H2* are H1 and H2 corrected for the boost of the first two formants, following Iseli & Alwan (2004)     *
- *     and Iseli, Shue & Alwan (2007), as in VoiceSauce: each formant is modelled as a digital resonator with unit     *
- *     gain at DC, and its gain at the harmonic is subtracted.                                                         *
- *                                                                                                                     *
- **********************************************************************************************************************/
+// Phonometrica — spectral level at a frequency, and the amplitudes of the first two harmonics (H1, H2).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+//   * The spectral level is the power spectral density of a windowed frame, evaluated exactly at the requested
+//     frequency (a DFT at one frequency rather than an FFT sampled on bins). It is on the same scale as the FFT
+//     spectrum (see Spectrum), so a value read here matches the curve of the spectrum view.
+//   * H1 and H2 are the amplitudes of the spectral peaks found near f0 and 2 f0 in a Hann-windowed frame of a few
+//     pitch periods, in dB relative to a sine of amplitude 1: a component a sin(2 pi f t) measures 20 log10(a).
+//   * H1* and H2* are H1 and H2 corrected for the boost of the first two formants, following Iseli & Alwan (2004)
+//     and Iseli, Shue & Alwan (2007), as in VoiceSauce: each formant is modelled as a digital resonator with unit
+//     gain at DC, and its gain at the harmonic is subtracted.
 
 #ifndef PHONOMETRICA_HARMONICS_HPP
 #define PHONOMETRICA_HARMONICS_HPP

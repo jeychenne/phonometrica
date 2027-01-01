@@ -1,25 +1,7 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 30/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: offscreen test of the commands of the list of columns of an analysis that change the formula when it has no*
- *          response: "Remove from formula" on the response leaves "~ a + b", or nothing if there are no terms left (it*
- *          used to leave "'' ~ a + b"), the other commands still apply to such a formula, and a new response can be set.*
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — offscreen test of the commands of the list of columns of an analysis that change the formula when it
+// has no response: "Remove from formula" on the response leaves "~ a + b", or nothing if there are no terms left (it
+// used to leave "'' ~ a + b"), the other commands still apply to such a formula, and a new response can be set.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 
 #include <clocale>
 #include <cstdio>

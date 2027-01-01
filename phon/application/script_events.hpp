@@ -1,25 +1,9 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 20/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: events of annotations and matches of concordances as script objects (classes Event and QueryMatch), the    *
- * functions that go from one event to another, get_match(), and add_columns(), which adds columns to a concordance    *
- * from a script function that is called for each match. Also runs the script attached to a query.                     *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — events of annotations and matches of concordances as script objects (classes Event and QueryMatch),
+// the functions that go from one event to another, get_match(), and add_columns(), which adds columns to a concordance
+// from a script function that is called for each match.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// Also runs the script attached to a query.
 
 #ifndef PHONOMETRICA_SCRIPT_EVENTS_HPP
 #define PHONOMETRICA_SCRIPT_EVENTS_HPP

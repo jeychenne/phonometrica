@@ -1,5 +1,5 @@
 // Phonometrica engine — Set: a value-semantic set.
-// Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 //
 // Mirrors Table (architecture §4): a stable cell wrapping FlatHashSet<Value>, keyed
 // by structural hashing/equality, with copy-on-write value semantics. Iteration

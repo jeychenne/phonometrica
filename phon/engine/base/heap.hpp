@@ -1,5 +1,5 @@
 // Phonometrica engine — size-class free-list heap.
-// Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 //
 // A per-thread heap (design/architecture.md §8.1). It carves 64 KiB blocks from
 // BlockAllocator into size-segregated free lists:

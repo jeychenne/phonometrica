@@ -1,5 +1,5 @@
 // Phonometrica engine — UTF-8 / Unicode tests.
-// Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 //
 // This file is UTF-8 encoded; narrow string literals below carry UTF-8 bytes.
 

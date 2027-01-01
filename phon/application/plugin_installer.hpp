@@ -1,24 +1,6 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 14/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: install a plugin from a ZIP archive: unpack it into a staging folder, check it without running any of its  *
- *          code, then move it into the user's plugin folder, keeping the previous version as a backup.                *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — install a plugin from a ZIP archive: unpack it into a staging folder, check it without running any of
+// its code, then move it into the user's plugin folder, keeping the previous version as a backup.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 
 #ifndef PHONOMETRICA_PLUGIN_INSTALLER_HPP
 #define PHONOMETRICA_PLUGIN_INSTALLER_HPP

@@ -1,5 +1,5 @@
 // Phonometrica engine — AST visit dispatch. See ast.hpp.
-// Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 //
 // Each node's visit() forwards to the matching AstVisitor hook. Kept in one file
 // so ast.hpp stays declaration-only and AstVisitor is complete at the point of

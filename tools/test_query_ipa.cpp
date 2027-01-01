@@ -1,30 +1,14 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2026 Julien Eychenne                                                                                  *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more        *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 23/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: test of the IPA keyboard of the query editors. Runs offscreen.                                             *
- *                                                                                                                     *
- * The query editors are modal, so that the IPA panel of the main window cannot be used while one is open: they have   *
- * their own, shown with a button below the constraints. A symbol must go to the field that has the focus (the search  *
- * field of the first constraint if none has), at the cursor or in place of the selected text, and end up in the       *
- * query. Clicks are sent through the window, so that a click that takes the focus away is noticed.                    *
- *                                                                                                                     *
- * Usage: QT_QPA_PLATFORM=offscreen test_query_ipa [folder for screenshots]                                            *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — test of the IPA keyboard of the query editors.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// Runs offscreen.
+//
+// The query editors are modal, so that the IPA panel of the main window cannot be used while one is open: they have
+// their own, shown with a button below the constraints. A symbol must go to the field that has the focus (the search
+// field of the first constraint if none has), at the cursor or in place of the selected text, and end up in the
+// query. Clicks are sent through the window, so that a click that takes the focus away is noticed.
+//
+// Usage: QT_QPA_PLATFORM=offscreen test_query_ipa [folder for screenshots]
 
 #include <clocale>
 #include <cstdio>

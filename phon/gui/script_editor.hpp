@@ -1,25 +1,9 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 22/03/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: Script editing widget based on QScintilla. This is a direct port of the wxWidgets ScriptControl, which     *
- * was itself based on wxStyledTextCtrl (Scintilla). Since QScintilla wraps the same Scintilla library, the mapping    *
- * is nearly 1:1: auto-completion, call tips, indicators and line numbering are provided by Scintilla natively.        *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — script editing widget based on QScintilla.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// This is a direct port of the wxWidgets ScriptControl, which was itself based on wxStyledTextCtrl (Scintilla). Since
+// QScintilla wraps the same Scintilla library, the mapping is nearly 1:1: auto-completion, call tips, indicators and
+// line numbering are provided by Scintilla natively.
 
 #ifndef PHONOMETRICA_SCRIPT_EDITOR_HPP
 #define PHONOMETRICA_SCRIPT_EDITOR_HPP

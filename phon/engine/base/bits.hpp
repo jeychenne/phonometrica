@@ -1,5 +1,5 @@
 // Phonometrica engine — bit and alignment utilities.
-// Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 //
 // Every representation detail that these helpers touch is funnelled through a
 // single inline choke point (design/architecture.md §16.1).

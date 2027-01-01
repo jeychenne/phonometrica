@@ -1,3 +1,5 @@
+// Phonometrica — places of the manual where the script functions are described.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 // Generated from the manual by tools/generate_api_manual.py: do not edit.
 
 #ifndef PHONOMETRICA_API_MANUAL_HPP

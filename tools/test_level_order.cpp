@@ -1,26 +1,8 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 30/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: the order of the levels of categorical variables in plots, chosen in the interface or by a script. In every*
- *          type of plot, choosing an order gives the plot and the summary of the same data with its rows sorted in    *
- *          that order. The order is shared by the Explore and Effects tabs, saved with the analysis, and does not     *
- *          change the models.                                                                                         *
- *                                                                                                                     *
- **********************************************************************************************************************/
+// Phonometrica — the order of the levels of categorical variables in plots, chosen in the interface or by a script.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// In every type of plot, choosing an order gives the plot and the summary of the same data with its rows sorted in that
+// order. The order is shared by the Explore and Effects tabs, saved with the analysis, and does not change the models.
 
 #include <algorithm>
 #include <cstdio>

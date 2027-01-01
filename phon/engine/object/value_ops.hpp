@@ -1,5 +1,5 @@
 // Phonometrica engine — value-level hashing and equality.
-// Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 //
 // Structural hash/equality over any Value, dispatched through the per-class
 // hooks (§6). Used as key semantics for the script Table/Set and by List search.

@@ -1,38 +1,20 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2026 Julien Eychenne                                                                                  *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more        *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 09/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: test of sound views (SoundView, phon/gui/sound_view.cpp), offscreen.                                       *
- *                                                                                                                     *
- * Pitch placement (Display > Pitch placement): the pitch is drawn in a track of its own or over the spectrogram,      *
- * never in both places. Placed over the spectrogram, it goes back to its track while the spectrogram is hidden, so    *
- * that a pitch that is switched on is always visible. The choice is remembered, and the figure made from the view     *
- * starts with the same placement.                                                                                     *
- *                                                                                                                     *
- * Mouse tracking (the crosshair button of the toolbar): with tracking on, moving the pointer over a plot gives the     *
- * time model the time under the pointer, the plot, the height of the pointer and the value there (which the Y axis    *
- * shows next to the plot); nothing is tracked once it is switched off. The choice is remembered.                      *
- *                                                                                                                     *
- * Find silences and Transcribe audio (the "…" menu) ask for the command to be run on the view's sound.                *
- *                                                                                                                     *
- * Settings are seeded with an empty table, so the user's profile is neither read nor written.                         *
- *                                                                                                                     *
- * Usage: QT_QPA_PLATFORM=offscreen test_sound_view <path-to-test/data>                                                *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — test of sound views (SoundView, phon/gui/sound_view.cpp), offscreen.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// Pitch placement (Display > Pitch placement): the pitch is drawn in a track of its own or over the spectrogram,
+// never in both places. Placed over the spectrogram, it goes back to its track while the spectrogram is hidden, so
+// that a pitch that is switched on is always visible. The choice is remembered, and the figure made from the view
+// starts with the same placement.
+//
+// Mouse tracking (the crosshair button of the toolbar): with tracking on, moving the pointer over a plot gives the
+// time model the time under the pointer, the plot, the height of the pointer and the value there (which the Y axis
+// shows next to the plot); nothing is tracked once it is switched off. The choice is remembered.
+//
+// Find silences and Transcribe audio (the "…" menu) ask for the command to be run on the view's sound.
+//
+// Settings are seeded with an empty table, so the user's profile is neither read nor written.
+//
+// Usage: QT_QPA_PLATFORM=offscreen test_sound_view <path-to-test/data>
 
 #include <clocale>
 #include <cmath>

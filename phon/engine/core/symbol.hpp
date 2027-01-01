@@ -1,5 +1,5 @@
 // Phonometrica engine — Symbol: a 32-bit interned-identifier handle.
-// Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 //
 // A Symbol is a 32-bit index into the global atom table (design/architecture.md
 // §5.1). Symbols are hot in dispatch and as field/enum names; they compare and

@@ -1,29 +1,13 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 30/03/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: see header. The methods of AnalysisView are divided between several files: this one holds what concerns    *
- * the view as a whole (opening, saving, tab title), the list of columns, the texts of the list of models, and the     *
- * helpers shared by several files (declared in analysis_view_internal.hpp). The others are analysis_view_setup.cpp    *
- * (widgets), analysis_view_fit.cpp (fitting, priors, export to R), analysis_view_models.cpp (selection and            *
- * comparison of models, add to data), analysis_view_formula.cpp (formula building), analysis_view_summary.cpp,        *
- * analysis_view_explore.cpp, analysis_view_effects.cpp, analysis_view_diagnostics.cpp and analysis_view_posthoc.cpp   *
- * (one per tab), and analysis_view_plots.cpp (functions common to the plots of several tabs).                         *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — implementation of analysis_view.hpp.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// The methods of AnalysisView are divided between several files: this one holds what concerns the view as a whole
+// (opening, saving, tab title), the list of columns, the texts of the list of models, and the helpers shared by several
+// files (declared in analysis_view_internal.hpp). The others are analysis_view_setup.cpp (widgets),
+// analysis_view_fit.cpp (fitting, priors, export to R), analysis_view_models.cpp (selection and comparison of models,
+// add to data), analysis_view_formula.cpp (formula building), analysis_view_summary.cpp, analysis_view_explore.cpp,
+// analysis_view_effects.cpp, analysis_view_diagnostics.cpp and analysis_view_posthoc.cpp (one per tab), and
+// analysis_view_plots.cpp (functions common to the plots of several tabs).
 
 #include <cmath>
 #include <algorithm>

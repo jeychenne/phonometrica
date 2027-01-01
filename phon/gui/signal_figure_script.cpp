@@ -1,24 +1,6 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 06/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: The export_figure() script function: a figure of a sound or annotation (the same as the Export figure      *
- *          dialog makes) written to a PDF, SVG, PNG or TIFF file, its content and style given in an options Table.    *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — the export_figure() script function: a figure of a sound or annotation (the same as the Export figure
+// dialog makes) written to a PDF, SVG, PNG or TIFF file, its content and style given in an options Table.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 
 #include <memory>
 #include <QPainter>

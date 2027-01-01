@@ -1,5 +1,5 @@
-// Phonometrica engine — modules & imports (design §11). Copyright (C) 2019-2026
-// Julien Eychenne. GPLv3.
+// Phonometrica engine — modules & imports (design §11).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 //
 // A module is a `.phon` file; `import M` compiles+runs it once and makes its public
 // functions callable bare (they join the global dispatch table). Fixtures live in

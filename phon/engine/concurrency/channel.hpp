@@ -1,5 +1,5 @@
 // Phonometrica engine — Channel: the script-visible cross-thread queue (§13).
-// Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 //
 // A Channel is a reference-class value carrying a mutex + condition variables + a FIFO
 // of transferred values. `send` runs the transfer walk (§8.3) on the sender BEFORE

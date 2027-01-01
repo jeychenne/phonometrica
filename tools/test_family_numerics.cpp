@@ -1,21 +1,12 @@
-/**********************************************************************************************************************
- *                                                                                                                    *
- * Copyright (C) 2019-2026 Julien Eychenne <jeychenne@gmail.com>                                                      *
- *                                                                                                                    *
- * The contents of this file are subject to the Mozilla Public License Version 2.0 (the "License"); you may not use   *
- * this file except in compliance with the License. You may obtain a copy of the License at                           *
- * http://www.mozilla.org/MPL/.                                                                                       *
- *                                                                                                                    *
- * Created: 11/12/2026                                                                                                *
- *                                                                                                                    *
- * Purpose: check the pointwise functions of phon/statistics/family.hpp against high-precision references (audit     *
- * findings A1-F3, A1-F7, A1-F8): the NB2 log-density for every θ, the Bernoulli log-likelihood and its derivatives   *
- * computed from η, and the closed-form third derivative of the beta log-likelihood. The references are written by    *
- * test/statistics/frequentist/gen_reference_family_numerics.R (Rmpfr, 300 and 400 bits) to test/data/family_numerics. *
- * Also the Gauss-Hermite rule of the likelihood by quadrature (gauss_hermite_rule in hyper_rule.hpp), against rules  *
- * with 2 to 203 nodes computed with mpmath (gen_reference_gauss_hermite.py, gauss_hermite.tsv).                        *
- *                                                                                                                    *
- **********************************************************************************************************************/
+// Phonometrica — check the pointwise functions of phon/statistics/family.hpp against high-precision references (audit
+// findings A1-F3, A1-F7, A1-F8): the NB2 log-density for every θ, the Bernoulli log-likelihood and its derivatives
+// computed from η, and the closed-form third derivative of the beta log-likelihood.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// The references are written by test/statistics/frequentist/gen_reference_family_numerics.R (Rmpfr, 300 and 400 bits)
+// to test/data/family_numerics. Also the Gauss-Hermite rule of the likelihood by quadrature (gauss_hermite_rule in
+// hyper_rule.hpp), against rules with 2 to 203 nodes computed with mpmath (gen_reference_gauss_hermite.py,
+// gauss_hermite.tsv).
 
 #include <cmath>
 #include <cstdio>

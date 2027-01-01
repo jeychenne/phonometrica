@@ -1,27 +1,9 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2026 Julien Eychenne                                                                                  *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 27/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: see header.                                                                                                *
- *                                                                                                                     *
- * Credits: the generalized variance inflation factor is that of Fox & Monette (1992), computed from the covariance    *
- * of the estimates as vif() of the R package car does (John Fox, Sanford Weisberg; GNU GPL version 2 or later). Its   *
- * computation on the contrasts between marginal means is Phonometrica's own; validated against car 3.1-5.             *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — implementation of collinearity.hpp.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// Credits: the generalized variance inflation factor is that of Fox & Monette (1992), computed from the covariance
+// of the estimates as vif() of the R package car does (John Fox, Sanford Weisberg; GNU GPL version 2 or later). Its
+// computation on the contrasts between marginal means is Phonometrica's own; validated against car 3.1-5.
 
 #include <algorithm>
 #include <cmath>

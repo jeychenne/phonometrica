@@ -1,27 +1,10 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 22/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: completion and help of the script editor and of the console, without the interface: the names that can be  *
- * written at a place of a script, and the description of a name. They are found from the tokens of the script, so     *
- * that a script that is not finished has them too, and from the index of the script API. The types of the values are  *
- * known in the simple cases (literals, constructors, parameters with a type, functions whose result is known); when   *
- * they are not, nothing is excluded.                                                                                  *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — completion and help of the script editor and of the console, without the interface: the names that can
+// be written at a place of a script, and the description of a name.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// They are found from the tokens of the script, so that a script that is not finished has them too, and from the index
+// of the script API. The types of the values are known in the simple cases (literals, constructors, parameters with a
+// type, functions whose result is known); when they are not, nothing is excluded.
 
 #ifndef PHONOMETRICA_SCRIPT_COMPLETION_HPP
 #define PHONOMETRICA_SCRIPT_COMPLETION_HPP

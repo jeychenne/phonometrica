@@ -1,24 +1,8 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 18/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: Compute a numeric column of a data table from a formula over up to nine of its numeric                     *
- *          columns (see FormulaEngine::parse_columns). Shared by the dataset and concordance views and by scripts.    *
- *                                                                                                                     *
- **********************************************************************************************************************/
+// Phonometrica — compute a numeric column of a data table from a formula over up to nine of its numeric columns (see
+// FormulaEngine::parse_columns).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// Shared by the dataset and concordance views and by scripts.
 
 #ifndef PHONOMETRICA_COLUMN_FORMULA_HPP
 #define PHONOMETRICA_COLUMN_FORMULA_HPP

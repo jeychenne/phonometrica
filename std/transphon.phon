@@ -1,23 +1,7 @@
-########################################################################################################################
-# Copyright (C) 2019-2025 Léa Courdès-Murphy <lea.courdes.murphy@gmail.com>, Julien Eychenne <jeychenne@gmail.com>     #
-#                                                                                                                      #
-# This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public    #
-# License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any       #
-# later version.                                                                                                       #
-#                                                                                                                      #
-# This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied   #
-# warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more        #
-# details.                                                                                                             #
-#                                                                                                                      #
-# You should have received a copy of the GNU General Public License along with this program. If not, see               #
-# <http://www.gnu.org/licenses/>.                                                                                      #
-#                                                                                                                      #
-# Created: 18/10/2019                                                                                                  #
-#                                                                                                                      #
-# Purpose: Save annotations in a text file.        				                                                       #
-#                                                                                                                      #
-# The annotation objects, dialogs and viewers come from the application.                                               #
-########################################################################################################################
+# Phonometrica — save annotations in a text file.
+# Copyright (C) 2019-2025 Léa Courdès-Murphy, 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+#
+# The annotation objects, dialogs and viewers come from the application.
 
 # Parse a layer number out of a possibly space-padded field.
 local function parse_int(s as String)

@@ -1,29 +1,13 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2026 Julien Eychenne                                                                                  *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more        *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 14/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: speaker separation with a known number of speakers, after the speaker embeddings (speaker_embedder.hpp):   *
- * the speech regions are cut into windows, the embeddings of the windows are clustered into k speakers, and the       *
- * labels of the windows are turned into speaker turns. Independent of ggml and of the model, so it is compiled in     *
- * every build and tested without a model (tools/test_speaker_clustering.cpp).                                         *
- *                                                                                                                     *
- * The algorithms and their settings were chosen on the PFC conversations by tools/diarize_spike.py (functions          *
- * make_windows, capped, spectral, kmeans_pp and make_turns), which is the reference implementation.                   *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — speaker separation with a known number of speakers, after the speaker embeddings
+// (speaker_embedder.hpp): the speech regions are cut into windows, the embeddings of the windows are clustered into k
+// speakers, and the labels of the windows are turned into speaker turns.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// Independent of ggml and of the model, so it is compiled in every build and tested without a model
+// (tools/test_speaker_clustering.cpp).
+//
+// The algorithms and their settings were chosen on the PFC conversations by tools/diarize_spike.py (functions
+// make_windows, capped, spectral, kmeans_pp and make_turns), which is the reference implementation.
 
 #ifndef PHONOMETRICA_SPEAKER_CLUSTERING_HPP
 #define PHONOMETRICA_SPEAKER_CLUSTERING_HPP

@@ -1,5 +1,5 @@
 // Phonometrica engine — AST pretty-printer (structural dump).
-// Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 //
 // Renders an AST to a stable, readable, indented tree. This is the front end's
 // primary debugging aid and the basis of the golden-dump regression tests

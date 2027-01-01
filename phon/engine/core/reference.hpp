@@ -1,5 +1,5 @@
 // Phonometrica engine — reading through a first-class reference.
-// Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 //
 // `deref` is the single-branch ZVAL_DEREF of design/references.md §5: it turns a
 // reference Value into the value it currently stands for. It lives in this low

@@ -1,27 +1,11 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2026 Julien Eychenne                                                                                  *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more        *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 19/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: transcription in the background (phon/gui/transcription_worker.cpp, transcription_status.cpp): the worker  *
- * shares no string with the GUI thread, reports its end once and on the GUI thread, can be cancelled and destroyed at *
- * any time; the status bar shows the right buttons in each state. No Whisper model is needed: the transcription fails.*
- *                                                                                                                     *
- *     test_transcription_background SOUND.wav                                                                         *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — transcription in the background (phon/gui/transcription_worker.cpp, transcription_status.cpp): the
+// worker shares no string with the GUI thread, reports its end once and on the GUI thread, can be cancelled and
+// destroyed at any time; the status bar shows the right buttons in each state.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// No Whisper model is needed: the transcription fails.
+//
+//     test_transcription_background SOUND.wav
 
 #include <clocale>
 #include <cstdio>

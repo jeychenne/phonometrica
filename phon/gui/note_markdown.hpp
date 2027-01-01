@@ -1,31 +1,15 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 13/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: research notes in Markdown. Conversion between a Markdown tree (phon/utils/markdown.hpp) and the           *
- * QTextDocument of the note editor, and the parts of Markdown that the editor cannot keep.                            *
- *                                                                                                                     *
- * In the document, the structure is carried by formats that Qt already defines: heading levels, lists (bullets and    *
- * numbers, nested by the list's indent), task items (the block's marker), code blocks (BlockCodeFence and             *
- * BlockCodeLanguage, one block per line), block quotes (BlockQuoteLevel), thematic breaks (an empty block with        *
- * BlockTrailingHorizontalRulerWidth). Characters: bold (weight above Medium), italic, strikethrough, inline code       *
- * (fixed pitch), links (anchor and address, the title in LinkTitleProperty). Fonts, sizes, spacing and colours are     *
- * the editor's business (NoteEditor::normalize), not this file's.                                                     *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — research notes in Markdown.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// Conversion between a Markdown tree (phon/utils/markdown.hpp) and the QTextDocument of the note editor, and the parts
+// of Markdown that the editor cannot keep.
+//
+// In the document, the structure is carried by formats that Qt already defines: heading levels, lists (bullets and
+// numbers, nested by the list's indent), task items (the block's marker), code blocks (BlockCodeFence and
+// BlockCodeLanguage, one block per line), block quotes (BlockQuoteLevel), thematic breaks (an empty block with
+// BlockTrailingHorizontalRulerWidth). Characters: bold (weight above Medium), italic, strikethrough, inline code
+// (fixed pitch), links (anchor and address, the title in LinkTitleProperty). Fonts, sizes, spacing and colours are
+// the editor's business (NoteEditor::normalize), not this file's.
 
 #ifndef PHONOMETRICA_NOTE_MARKDOWN_HPP
 #define PHONOMETRICA_NOTE_MARKDOWN_HPP

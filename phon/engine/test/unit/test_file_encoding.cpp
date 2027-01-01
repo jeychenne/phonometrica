@@ -1,5 +1,5 @@
 // Phonometrica engine — multi-encoding File reads (UTF-16/UTF-32, LE/BE).
-// Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 //
 // Writes byte-exact fixtures (BOM + code units, explicit byte order so the test is
 // host-endianness independent) and reads them back through the engine's `File` /

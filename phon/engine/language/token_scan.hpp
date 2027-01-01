@@ -1,5 +1,5 @@
 // Phonometrica engine — the scan that the script editor works from.
-// Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 //
 // A script is invalid most of the time while it is being typed, so what the editor shows of its structure cannot come
 // from the parser, which stops at the first error. This scan never fails: it splits any text into coloured tokens,

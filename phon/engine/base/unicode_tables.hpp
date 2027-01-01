@@ -1,5 +1,5 @@
 // Phonometrica engine — Unicode property table declarations.
-// Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 //
 // The tables are defined in base/unicode_tables.cpp. These extern declarations
 // give them external linkage (namespace-scope `const` is internal by default in

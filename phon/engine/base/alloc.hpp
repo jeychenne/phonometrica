@@ -1,5 +1,5 @@
 // Phonometrica engine — raw allocation primitives and the page/block allocator.
-// Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 //
 // Three tiers live here:
 //   * sys_alloc/sys_free/sys_realloc — malloc-backed, OOM-checked bytes.

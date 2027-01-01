@@ -1,5 +1,5 @@
 // Phonometrica engine — common definitions, assertions, and compiler intrinsics.
-// Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 //
 // This header is the root of the base layer (layer 1). Everything below includes
 // it; it includes nothing from the engine. All sizes and indices in the engine

@@ -1,29 +1,12 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2026 Julien Eychenne                                                                                  *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more        *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 07/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: test of grapheme-to-phoneme conversion with espeak-ng (phon/application/g2p.hpp) and of the mapping of its *
- * phones onto the inventory of the default acoustic model (facebook/wav2vec2-xlsr-53-espeak-cv-ft). No model is       *
- * needed: its vocabulary is copied below.                                                                             *
- *                                                                                                                     *
- *     test_g2p DATA_DIR                          run the tests (DATA_DIR contains espeak-ng-data)                     *
- *     test_g2p DATA_DIR --stats LANG WORDS.txt   phonemize one word per line (or the first field of a dictionary)     *
- *                                                and report how espeak-ng's phones map onto the model's inventory     *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — test of grapheme-to-phoneme conversion with espeak-ng (phon/application/g2p.hpp) and of the mapping of
+// its phones onto the inventory of the default acoustic model (facebook/wav2vec2-xlsr-53-espeak-cv-ft).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// No model is needed: its vocabulary is copied below.
+//
+//     test_g2p DATA_DIR                          run the tests (DATA_DIR contains espeak-ng-data)
+//     test_g2p DATA_DIR --stats LANG WORDS.txt   phonemize one word per line (or the first field of a dictionary)
+//                                                and report how espeak-ng's phones map onto the model's inventory
 
 #include <algorithm>
 #include <atomic>

@@ -1,5 +1,5 @@
 // Phonometrica engine — Table and Set implementation.
-// Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 //
 // Both wrap the engine's one hash table (FlatHashMap/FlatHashSet) in a stable,
 // copy-on-write cell. The wrapper drives retain/release on the contained cells;

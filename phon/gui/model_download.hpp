@@ -1,26 +1,9 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2026 Julien Eychenne                                                                                  *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more        *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 07/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: download a model file (acoustic model for forced alignment, whisper models) into the user's models folder, *
- * with progress, cancel, resume after a cancel or a network error, and a SHA-256 check. The data is first written to  *
- * "<file>.part", which is renamed once the checksum matches, so a model file in the folder is always complete. A      *
- * licence notice can be written next to the model.                                                                    *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — download a model file (acoustic model for forced alignment, whisper models) into the user's models
+// folder, with progress, cancel, resume after a cancel or a network error, and a SHA-256 check.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// The data is first written to "<file>.part", which is renamed once the checksum matches, so a model file in the folder
+// is always complete. A licence notice can be written next to the model.
 
 #ifndef PHONOMETRICA_MODEL_DOWNLOAD_HPP
 #define PHONOMETRICA_MODEL_DOWNLOAD_HPP

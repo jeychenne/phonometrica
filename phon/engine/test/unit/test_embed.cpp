@@ -1,5 +1,5 @@
 // Phonometrica engine — typed C++ registration front end tests (architecture §11.3).
-// Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 //
 // Exercises rt.add_function(...) end-to-end: register an ordinary C++ callable, call
 // it from a script, and check the boxed result. Covers scalar/String box-unbox, a

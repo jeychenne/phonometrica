@@ -1,48 +1,30 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 30/03/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: GLM family abstraction (link function, inverse link, log-likelihood, variance function).                   *
- *                                                                                                                     *
- * Credits. stirlerr and bd0 are translated from R's mathematical library nmath (stirlerr.c, as in R before version    *
- * 4.4, and bd0.c), and negbin_logpdf is adapted from R's dnbinom_mu and dbinom_raw (nmath dnbinom.c, dbinom.c): code  *
- * by Catherine Loader, merged into R by the R Core Team (Copyright (C) 2000 The R Core Team; GNU General Public       *
- * License version 2 or later; https://www.r-project.org). They are included here under the GNU GPL version 3 or       *
- * later, which that licence allows (Loader 2000). The parameterisations of the families (NB2; beta in mean and        *
- * precision, Ferrari & Cribari-Neto 2004; Student t with log nu) are the documented ones of glmmTMB and brms, against *
- * which the fits are validated (glmmTMB 1.1.13, brms 2.22.0); no code of either is used. The negative binomial theta  *
- * is validated against MASS 7.3-65 (glm.nb).                                                                          *
- *                                                                                                                     *
- * References:                                                                                                         *
- *   - Loader, C. (2000). Fast and accurate computation of binomial probabilities. Technical report, Bell              *
- *     Laboratories.                                                                                                   *
- *   - Ferrari, S. L. P. & Cribari-Neto, F. (2004). Beta regression for modelling rates and proportions. Journal of    *
- *     Applied Statistics 31(7), 799-815.                                                                              *
- *   - Lange, K. L., Little, R. J. A. & Taylor, J. M. G. (1989). Robust statistical modeling using the t distribution. *
- *     Journal of the American Statistical Association 84(408), 881-896.                                               *
- *                                                                                                                     *
- * Note: The core architecture and integration logic were designed and authored by Julien Eychenne. Portions of the    *
- * statistical estimation logic in this file were developed with the assistance of Claude Opus 4.6 (Anthropic), based  *
- * on published statistical literature and reference R implementations.                                                *
- * All AI-assisted logic has been manually audited, refactored, and validated against a diverse suite of datasets and  *
- * reference R packages to ensure mathematical accuracy and implementation integrity.                                  *
- * While every effort has been made to ensure reliability, this software is provided without a guarantee of being      *
- * bug-free. In the event that discrepancies or errors are discovered, the author will do his best to address them.    *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — GLM family abstraction (link function, inverse link, log-likelihood, variance function).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// Credits. stirlerr and bd0 are translated from R's mathematical library nmath (stirlerr.c, as in R before version
+// 4.4, and bd0.c), and negbin_logpdf is adapted from R's dnbinom_mu and dbinom_raw (nmath dnbinom.c, dbinom.c): code
+// by Catherine Loader, merged into R by the R Core Team (Copyright (C) 2000 The R Core Team; GNU General Public
+// License version 2 or later; https://www.r-project.org). They are included here under the GNU GPL version 3 or
+// later, which that licence allows (Loader 2000). The parameterisations of the families (NB2; beta in mean and
+// precision, Ferrari & Cribari-Neto 2004; Student t with log nu) are the documented ones of glmmTMB and brms, against
+// which the fits are validated (glmmTMB 1.1.13, brms 2.22.0); no code of either is used. The negative binomial theta
+// is validated against MASS 7.3-65 (glm.nb).
+//
+// References:
+//   - Loader, C. (2000). Fast and accurate computation of binomial probabilities. Technical report, Bell
+//     Laboratories.
+//   - Ferrari, S. L. P. & Cribari-Neto, F. (2004). Beta regression for modelling rates and proportions. Journal of
+//     Applied Statistics 31(7), 799-815.
+//   - Lange, K. L., Little, R. J. A. & Taylor, J. M. G. (1989). Robust statistical modeling using the t distribution.
+//     Journal of the American Statistical Association 84(408), 881-896.
+//
+// Note: The core architecture and integration logic were designed and authored by Julien Eychenne. The statistical
+// estimation logic in this file was developed with the assistance of Claude Opus 4.6 and later (Anthropic), based on
+// published statistical literature and reference R implementations. All AI-assisted logic has been manually audited,
+// refactored, and validated against a diverse suite of datasets and reference R packages to ensure mathematical
+// accuracy and implementation integrity. While every effort has been made to ensure reliability, this software is
+// provided without a guarantee of being bug-free. In the event that discrepancies or errors are discovered, the author
+// will do his best to address them.
 
 #ifndef PHONOMETRICA_FAMILY_HPP
 #define PHONOMETRICA_FAMILY_HPP

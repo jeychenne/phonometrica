@@ -1,29 +1,12 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2026 Julien Eychenne                                                                                  *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more        *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 13/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: Kaldi-compatible log mel filterbank, the front end of the speaker embedding model. It reproduces           *
- * torchaudio.compliance.kaldi.fbank without dither and without the energy term: frames that fit entirely in the       *
- * signal (snip_edges), DC removal, pre-emphasis, a window function, zero padding to a power of two, power spectrum,   *
- * triangular filters on the mel scale 1127 ln(1 + f/700), and the log of each energy floored at the float epsilon.    *
- * Independent of Qt and ggml.                                                                                         *
- *                                                                                                                     *
- * tools/test_fbank.cpp compares it with torchaudio (reference files from tools/speaker_reference.py).                 *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — Kaldi-compatible log mel filterbank, the front end of the speaker embedding model.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// It reproduces torchaudio.compliance.kaldi.fbank without dither and without the energy term: frames that fit entirely
+// in the signal (snip_edges), DC removal, pre-emphasis, a window function, zero padding to a power of two, power
+// spectrum, triangular filters on the mel scale 1127 ln(1 + f/700), and the log of each energy floored at the float
+// epsilon. Independent of Qt and ggml.
+//
+// tools/test_fbank.cpp compares it with torchaudio (reference files from tools/speaker_reference.py).
 
 #ifndef PHONOMETRICA_FBANK_HPP
 #define PHONOMETRICA_FBANK_HPP

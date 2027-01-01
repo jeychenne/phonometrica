@@ -1,5 +1,5 @@
 // Phonometrica engine — Array<T>: generic growable array with copy-on-write.
-// Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 //
 // The application-facing generic container (embedding surface, §11): element types
 // are plain C++ values (String, Handle<T>, structs, double, complex, …). The

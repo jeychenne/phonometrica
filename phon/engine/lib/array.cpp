@@ -1,5 +1,5 @@
 // Phonometrica engine — numeric NumArray standard library (architecture §12).
-// Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 //
 // Constructors (zeros/ones), reductions (sum/mean/min/max), shape queries, in-place
 // clear, and elementwise math over arrays. The elementwise functions overload the

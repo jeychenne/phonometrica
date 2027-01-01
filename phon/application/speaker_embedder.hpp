@@ -1,27 +1,10 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2026 Julien Eychenne                                                                                  *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more        *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 13/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: speaker embeddings for speaker separation in transcription. A speaker embedding model in GGUF format       *
- * (tools/convert_speaker_model.py) is run on ggml's CPU backend: for each window of speech, a log mel filterbank      *
- * (fbank.hpp) with its mean over the window subtracted goes through the network, and the output is L2-normalised, so  *
- * that the dot product of two embeddings is their cosine similarity. The class is named after the task rather than   *
- * the model, so that a change of model stays internal.                                                                *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — speaker embeddings for speaker separation in transcription.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// A speaker embedding model in GGUF format (tools/convert_speaker_model.py) is run on ggml's CPU backend: for each
+// window of speech, a log mel filterbank (fbank.hpp) with its mean over the window subtracted goes through the network,
+// and the output is L2-normalised, so that the dot product of two embeddings is their cosine similarity. The class is
+// named after the task rather than the model, so that a change of model stays internal.
 
 #ifndef PHONOMETRICA_SPEAKER_EMBEDDER_HPP
 #define PHONOMETRICA_SPEAKER_EMBEDDER_HPP

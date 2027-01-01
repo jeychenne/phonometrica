@@ -1,5 +1,5 @@
 // Phonometrica engine — regular-expression standard library (architecture §12).
-// Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 //
 // Exposes the immutable `Regex` and its `Match` results to scripts. Both are registered
 // as Value classes (add_class<…>(…, ClassKind::Value)); a Regex is built through the

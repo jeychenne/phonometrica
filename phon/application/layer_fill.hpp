@@ -1,24 +1,8 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2026 Julien Eychenne                                                                                  *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more        *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 04/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: Fill the intervals of a layer with the lines of a text file, one line per interval (e.g. the words of a    *
- * word list after "Find silences"). Used by the annotation editor and by the Find silences action.                    *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — fill the intervals of a layer with the lines of a text file, one line per interval (e.g. the words of
+// a word list after "Find silences").
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// Used by the annotation editor and by the Find silences action.
 
 #ifndef PHONOMETRICA_LAYER_FILL_HPP
 #define PHONOMETRICA_LAYER_FILL_HPP

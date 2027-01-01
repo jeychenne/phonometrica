@@ -1,5 +1,5 @@
 // Phonometrica engine — unit tests: breakpoints, steps and pauses on errors (vm/debugger.hpp).
-// Copyright (C) 2019-2026 Julien Eychenne.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 
 #include "test_framework.hpp"
 

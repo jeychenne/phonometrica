@@ -1,32 +1,14 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 16/05/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: voice-quality kernel.                                                                                      *
- *                                                                                                                     *
- *   * Glottal-pulse detection via Praat-style Sound_Pitch_to_PointProcess_cc.                                          *
- *   * Jitter family: local (relative), local absolute, RAP, PPQ5, DDP.                                                *
- *   * Shimmer family: local (relative), local dB, APQ3, APQ5, APQ11.                                                  *
- *   * HNR derived from the Viterbi-chosen normalised autocorrelation strength of                                      *
- *     the Praat-style pitch tracker (Boersma 1993).                                                                   *
- *                                                                                                                     *
- * The pulses, jitter, shimmer and means are derived from Praat, by Paul Boersma (GNU GPL 3 or later): see the .cpp.   *
- * Defaults mirror Praat's "Voice report".                                                                             *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — voice-quality kernel.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+//   * Glottal-pulse detection via Praat-style Sound_Pitch_to_PointProcess_cc.
+//   * Jitter family: local (relative), local absolute, RAP, PPQ5, DDP.
+//   * Shimmer family: local (relative), local dB, APQ3, APQ5, APQ11.
+//   * HNR derived from the Viterbi-chosen normalised autocorrelation strength of
+//     the Praat-style pitch tracker (Boersma 1993).
+//
+// The pulses, jitter, shimmer and means are derived from Praat, by Paul Boersma (GNU GPL 3 or later): see the .cpp.
+// Defaults mirror Praat's "Voice report".
 
 #ifndef PHONOMETRICA_VOICE_QUALITY_HPP
 #define PHONOMETRICA_VOICE_QUALITY_HPP

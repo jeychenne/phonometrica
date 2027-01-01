@@ -1,26 +1,9 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2026 Julien Eychenne                                                                                  *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more        *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 09/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: part-of-speech tagging from the user interface, as forced alignment does it (alignment_worker.hpp):        *
- *   - TaggingWorker runs Tagger::tag() on a list of jobs off the GUI thread;                                          *
- *   - runTagging() loads the model, then tags in the background with a progress dialog that can cancel. The caller  *
- *     adds the resulting layers to the annotations, in the GUI thread.                                                *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — part-of-speech tagging from the user interface, as forced alignment does it (alignment_worker.hpp).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+//   - TaggingWorker runs Tagger::tag() on a list of jobs off the GUI thread;
+//   - runTagging() loads the model, then tags in the background with a progress dialog that can cancel. The caller
+//     adds the resulting layers to the annotations, in the GUI thread.
 
 #ifndef PHONOMETRICA_TAGGING_WORKER_HPP
 #define PHONOMETRICA_TAGGING_WORKER_HPP

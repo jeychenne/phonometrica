@@ -1,40 +1,24 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2026 Julien Eychenne                                                                                  *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more        *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 15/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: development tool (not built by CMake; ICU is not needed at run time). Writes the CLDR rules that spell out *
- * numbers ("spellout" rule-based number format rules, and the plural rules they use), as ICU has them, to the data    *
- * file read by phon/application/number_speller.cpp, and the output of ICU itself, to test our interpreter against.    *
- *                                                                                                                     *
- *   g++ -std=c++17 -O2 tools/dump_number_rules.cpp -o dump_number_rules $(pkg-config --cflags --libs icu-i18n zlib)  *
- *   ./dump_number_rules phon/application/data/number_rules.dat [--text RULES.txt]                                    *
- *   ./dump_number_rules --reference REFERENCE.tsv [LOCALE...]                                                        *
- *                                                                                                                     *
- * The data file is the text of every locale with spellout rules, compressed with zlib and preceded by its length      *
- * (4 bytes, little endian). In the text, each locale starts with "@locale NAME" and "@decimal SEPARATOR" (which of *
- * the rules "x.x" and "x,x" spells out decimals when there are both), followed by "@cardinal RULES" and/or            *
- * "@ordinal RULES" (plural rules without their samples) if its spellout rules use them, then its spellout rules as    *
- * ICU writes them (rule sets as "%name:" lines, one rule per line ending with ';').                                    *
- *                                                                                                                     *
- * The reference file has one line per locale, public rule set and number (integers, and a few decimals for rule sets *
- * that spell out decimals): locale, rule set, number, text, separated by tabs. Without locales, all are written.      *
- *                                                                                                                     *
- * The rules come from CLDR through ICU's data, under the Unicode License v3 (packaging/licenses/Unicode-3.0.txt).     *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — development tool (not built by CMake; ICU is not needed at run time).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// Writes the CLDR rules that spell out numbers ("spellout" rule-based number format rules, and the plural rules they
+// use), as ICU has them, to the data file read by phon/application/number_speller.cpp, and the output of ICU itself, to
+// test our interpreter against.
+//
+//   g++ -std=c++17 -O2 tools/dump_number_rules.cpp -o dump_number_rules $(pkg-config --cflags --libs icu-i18n zlib)
+//   ./dump_number_rules phon/application/data/number_rules.dat [--text RULES.txt]
+//   ./dump_number_rules --reference REFERENCE.tsv [LOCALE...]
+//
+// The data file is the text of every locale with spellout rules, compressed with zlib and preceded by its length
+// (4 bytes, little endian). In the text, each locale starts with "@locale NAME" and "@decimal SEPARATOR" (which of
+// the rules "x.x" and "x,x" spells out decimals when there are both), followed by "@cardinal RULES" and/or
+// "@ordinal RULES" (plural rules without their samples) if its spellout rules use them, then its spellout rules as
+// ICU writes them (rule sets as "%name:" lines, one rule per line ending with ';').
+//
+// The reference file has one line per locale, public rule set and number (integers, and a few decimals for rule sets
+// that spell out decimals): locale, rule set, number, text, separated by tabs. Without locales, all are written.
+//
+// The rules come from CLDR through ICU's data, under the Unicode License v3 (packaging/licenses/Unicode-3.0.txt).
 
 #include <unicode/dcfmtsym.h>
 #include <unicode/locid.h>

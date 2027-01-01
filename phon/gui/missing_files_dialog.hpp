@@ -1,25 +1,9 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 06/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: the "Locate missing files" dialog. It lists the files of the project that were not found, and finds them  *
- * again (Project::relink): locate one file and the others that moved with it are found by the same folder move, or   *
- * search a folder for them by name. Files can also be removed from the project.                                       *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — the "Locate missing files" dialog.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// It lists the files of the project that were not found, and finds them again (Project::relink): locate one file and
+// the others that moved with it are found by the same folder move, or search a folder for them by name. Files can also
+// be removed from the project.
 
 #ifndef PHONOMETRICA_MISSING_FILES_DIALOG_HPP
 #define PHONOMETRICA_MISSING_FILES_DIALOG_HPP

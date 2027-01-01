@@ -1,6 +1,7 @@
-// Forwarding header — the engine's hash map. The engine's type is FlatHashMap; app code refers to the
-// container as Hashmap (see also dictionary.hpp).
-// Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
+// Phonometrica — the engine's hash map (forwarding header).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// The engine's type is FlatHashMap; the application refers to the container as Hashmap (see also dictionary.hpp).
 
 #ifndef PHONSCRIPT_HASHMAP_INC_HPP
 #define PHONSCRIPT_HASHMAP_INC_HPP

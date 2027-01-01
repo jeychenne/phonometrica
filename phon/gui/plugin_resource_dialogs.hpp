@@ -1,24 +1,6 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2026 Julien Eychenne                                                                                  *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more        *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 20/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: the two dialogs shared by the fields that choose a resource of a plugin (DictionaryField, ModelField): the *
- * license and references of an installed resource, and the list of those that can be downloaded.                      *
- *                                                                                                                     *
- **********************************************************************************************************************/
+// Phonometrica — the two dialogs shared by the fields that choose a resource of a plugin (DictionaryField, ModelField):
+// the license and references of an installed resource, and the list of those that can be downloaded.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 
 #ifndef PHONOMETRICA_PLUGIN_RESOURCE_DIALOGS_HPP
 #define PHONOMETRICA_PLUGIN_RESOURCE_DIALOGS_HPP

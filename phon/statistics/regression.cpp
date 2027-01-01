@@ -1,94 +1,76 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 08/11/2019                                                                                                 *
- *                                                                                                                     *
- * Purpose: see header.                                                                                                *
- *                                                                                                                     *
- * mgcv. The generalized additive models of this file (penalized_lm, penalized_glm and their helpers) reimplement      *
- * parts of the R package mgcv, version 1.9-3, by Simon N. Wood (Copyright (C) Simon N. Wood; GNU General Public       *
- * License version 2 or later, "GPL (>= 2)"; https://CRAN.R-project.org/package=mgcv). Four routines are translated or *
- * adapted from mgcv's source, and are included here under the GNU GPL version 3 or later, which mgcv's licence        *
- * allows:                                                                                                             *
- *                                                                                                                     *
- *   - wood_test_stat is translated, statement by statement, from testStat (R/mgcv.r; Wood 2013a), with a factor of    *
- *     the smooth's block of X'WX in place of the QR factor of its columns and Imhof's method in place of Davies'      *
- *     algorithm;                                                                                                      *
- *   - random_effect_test is adapted from reTest and recov (Wood 2013b): the tail of reTest is translated, the two     *
- *     branches of recov are redone with a Schur complement;                                                           *
- *   - smooth_term_tests is adapted from the loop over the smooth terms of summary.gam (with the edf1 of               *
- *     gam.fit3.post.proc);                                                                                            *
- *   - the AR(1) transform of penalized_lm and its log-determinant correction of the REML score and the AIC are        *
- *     adapted from bam.fit and bam (R/bam.r).                                                                         *
- *                                                                                                                     *
- * The rest of the GAM code reimplements the methods of gam, gam.fit3 and magic and of the extended families nb, betar *
- * and scat from Wood's publications (Wood 2004, 2011; Wood, Pya & Säfken 2016), with mgcv's source consulted for      *
- * conventions (sigma^2 under REML and ML, the REML and ML scores reported, the expected-weight covariance and EDF of  *
- * the extended families). The P-IRLS has step halving as in gam.fit3, with its own weights, convergence rule and      *
- * thresholds; the smoothing-parameter searches are Phonometrica's own: a Newton iteration on the derivatives of the   *
- * criteria with                                                                                                       *
- * respect to the log smoothing parameters, which follow Wood (2004, 2011) (newton_box_search, gaussian_derivs,        *
- * log_pdet_derivs and the Newton searches of penalized_lm and penalized_glm_core; no code of mgcv's gam.outer, newton *
- * or gam.fit3 was translated), with the earlier derivative-free search as its fallback; psum_chisq evaluates the      *
- * probability of psum.chisq by Imhof's method (Imhof 1961). Results are validated against mgcv 1.9-3. See the         *
- * comments at each routine and                                                                                        *
- * docs/about/adapted-code.rst.                                                                                        *
- *                                                                                                                     *
- * lmerTest. Satterthwaite's degrees of freedom of the parametric terms of Gaussian GAMs fitted by REML with a random  *
- * term (gam_satterthwaite_setup) are adapted from the R package lmerTest, version 3.1-3, by Alexandra Kuznetsova, Per *
- * Bruun Brockhoff and Rune Haubo Bojesen Christensen, who hold its copyright (GNU General Public License version 2 or *
- * later, "GPL (>= 2)"; https://CRAN.R-project.org/package=lmerTest): the inversion of the Hessian of the REML         *
- * criterion in the variance parameters through its eigen-decomposition (a Moore-Penrose inverse over the eigenvalues  *
- * above 1e-8 of the deviance Hessian) and the warning about the eigenvalues dropped follow as_lmerModLT, as in        *
- * mixed_model.cpp; included here under the GNU GPL version 3 or later, which lmerTest's licence allows. The Hessian   *
- * and the derivatives of the covariance are Phonometrica's own analytic ones (Kuznetsova, Brockhoff & Christensen     *
- * 2017, for the method).                                                                                              *
- *                                                                                                                     *
- * R and MASS. The GLM fit (glm) uses the conventions of R's stats package (R Core Team; GPL-2 | GPL-3): the starting  *
- * values of the binomial and Poisson families (initialize), the convergence rule and step halving of glm.fit, the     *
- * perfect-fit rule of summary.lm; the algorithms are Phonometrica's own (McCullagh & Nelder 1989). The negative       *
- * binomial is validated against MASS 7.3-65 (glm.nb; Brian Ripley and Bill Venables; GPL-2 | GPL-3; Venables & Ripley *
- * 2002).                                                                                                              *
- *                                                                                                                     *
- * References:                                                                                                         *
- *   - Imhof, J. P. (1961). Computing the distribution of quadratic forms in normal variables. Biometrika 48(3/4),     *
- *     419-426.                                                                                                        *
- *   - Kuznetsova, A., Brockhoff, P. B. & Christensen, R. H. B. (2017). lmerTest package: tests in linear mixed        *
- *     effects models. Journal of Statistical Software 82(13), 1-26.                                                   *
- *   - McCullagh, P. & Nelder, J. A. (1989). Generalized Linear Models (2nd ed.). Chapman and Hall.                    *
- *   - Nocedal, J. & Wright, S. J. (2006). Numerical Optimization (2nd ed.). Springer.                                 *
- *   - Venables, W. N. & Ripley, B. D. (2002). Modern Applied Statistics with S (4th ed.). Springer.                   *
- *   - Wood, S. N. (2004). Stable and efficient multiple smoothing parameter estimation for generalized additive       *
- *     models. Journal of the American Statistical Association 99(467), 673-686.                                       *
- *   - Wood, S. N. (2011). Fast stable restricted maximum likelihood and marginal likelihood estimation of             *
- *     semiparametric generalized linear models. Journal of the Royal Statistical Society, Series B 73(1), 3-36.       *
- *   - Wood, S. N. (2013a). On p-values for smooth components of an extended generalized additive model. Biometrika    *
- *     100(1), 221-228.                                                                                                *
- *   - Wood, S. N. (2013b). A simple test for random effects in regression models. Biometrika 100(4), 1005-1010.       *
- *   - Wood, S. N., Pya, N. & Säfken, B. (2016). Smoothing parameter and model selection for general smooth models.    *
- *     Journal of the American Statistical Association 111(516), 1548-1563.                                            *
- *                                                                                                                     *
- * Note: The core architecture and integration logic were designed and authored by Julien Eychenne. Portions of the    *
- * statistical estimation logic in this file were developed with the assistance of Claude Opus 4.6 (Anthropic), based  *
- * on published statistical literature and reference R implementations.                                                *
- * All AI-assisted logic has been manually audited, refactored, and validated against a diverse suite of datasets and  *
- * reference R packages to ensure mathematical accuracy and implementation integrity.                                  *
- * While every effort has been made to ensure reliability, this software is provided without a guarantee of being      *
- * bug-free. In the event that discrepancies or errors are discovered, the author will do his best to address them.    *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — implementation of regression.hpp.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// mgcv. The generalized additive models of this file (penalized_lm, penalized_glm and their helpers) reimplement
+// parts of the R package mgcv, version 1.9-3, by Simon N. Wood (Copyright (C) Simon N. Wood; GNU General Public
+// License version 2 or later, "GPL (>= 2)"; https://CRAN.R-project.org/package=mgcv). Four routines are translated or
+// adapted from mgcv's source, and are included here under the GNU GPL version 3 or later, which mgcv's licence
+// allows:
+//
+//   - wood_test_stat is translated, statement by statement, from testStat (R/mgcv.r; Wood 2013a), with a factor of
+//     the smooth's block of X'WX in place of the QR factor of its columns and Imhof's method in place of Davies'
+//     algorithm;
+//   - random_effect_test is adapted from reTest and recov (Wood 2013b): the tail of reTest is translated, the two
+//     branches of recov are redone with a Schur complement;
+//   - smooth_term_tests is adapted from the loop over the smooth terms of summary.gam (with the edf1 of
+//     gam.fit3.post.proc);
+//   - the AR(1) transform of penalized_lm and its log-determinant correction of the REML score and the AIC are
+//     adapted from bam.fit and bam (R/bam.r).
+//
+// The rest of the GAM code reimplements the methods of gam, gam.fit3 and magic and of the extended families nb, betar
+// and scat from Wood's publications (Wood 2004, 2011; Wood, Pya & Säfken 2016), with mgcv's source consulted for
+// conventions (sigma^2 under REML and ML, the REML and ML scores reported, the expected-weight covariance and EDF of
+// the extended families). The P-IRLS has step halving as in gam.fit3, with its own weights, convergence rule and
+// thresholds; the smoothing-parameter searches are Phonometrica's own: a Newton iteration on the derivatives of the
+// criteria with
+// respect to the log smoothing parameters, which follow Wood (2004, 2011) (newton_box_search, gaussian_derivs,
+// log_pdet_derivs and the Newton searches of penalized_lm and penalized_glm_core; no code of mgcv's gam.outer, newton
+// or gam.fit3 was translated), with the earlier derivative-free search as its fallback; psum_chisq evaluates the
+// probability of psum.chisq by Imhof's method (Imhof 1961). Results are validated against mgcv 1.9-3. See the
+// comments at each routine and
+// docs/about/adapted-code.rst.
+//
+// lmerTest. Satterthwaite's degrees of freedom of the parametric terms of Gaussian GAMs fitted by REML with a random
+// term (gam_satterthwaite_setup) are adapted from the R package lmerTest, version 3.1-3, by Alexandra Kuznetsova, Per
+// Bruun Brockhoff and Rune Haubo Bojesen Christensen, who hold its copyright (GNU General Public License version 2 or
+// later, "GPL (>= 2)"; https://CRAN.R-project.org/package=lmerTest): the inversion of the Hessian of the REML
+// criterion in the variance parameters through its eigen-decomposition (a Moore-Penrose inverse over the eigenvalues
+// above 1e-8 of the deviance Hessian) and the warning about the eigenvalues dropped follow as_lmerModLT, as in
+// mixed_model.cpp; included here under the GNU GPL version 3 or later, which lmerTest's licence allows. The Hessian
+// and the derivatives of the covariance are Phonometrica's own analytic ones (Kuznetsova, Brockhoff & Christensen
+// 2017, for the method).
+//
+// R and MASS. The GLM fit (glm) uses the conventions of R's stats package (R Core Team; GPL-2 | GPL-3): the starting
+// values of the binomial and Poisson families (initialize), the convergence rule and step halving of glm.fit, the
+// perfect-fit rule of summary.lm; the algorithms are Phonometrica's own (McCullagh & Nelder 1989). The negative
+// binomial is validated against MASS 7.3-65 (glm.nb; Brian Ripley and Bill Venables; GPL-2 | GPL-3; Venables & Ripley
+// 2002).
+//
+// References:
+//   - Imhof, J. P. (1961). Computing the distribution of quadratic forms in normal variables. Biometrika 48(3/4),
+//     419-426.
+//   - Kuznetsova, A., Brockhoff, P. B. & Christensen, R. H. B. (2017). lmerTest package: tests in linear mixed
+//     effects models. Journal of Statistical Software 82(13), 1-26.
+//   - McCullagh, P. & Nelder, J. A. (1989). Generalized Linear Models (2nd ed.). Chapman and Hall.
+//   - Nocedal, J. & Wright, S. J. (2006). Numerical Optimization (2nd ed.). Springer.
+//   - Venables, W. N. & Ripley, B. D. (2002). Modern Applied Statistics with S (4th ed.). Springer.
+//   - Wood, S. N. (2004). Stable and efficient multiple smoothing parameter estimation for generalized additive
+//     models. Journal of the American Statistical Association 99(467), 673-686.
+//   - Wood, S. N. (2011). Fast stable restricted maximum likelihood and marginal likelihood estimation of
+//     semiparametric generalized linear models. Journal of the Royal Statistical Society, Series B 73(1), 3-36.
+//   - Wood, S. N. (2013a). On p-values for smooth components of an extended generalized additive model. Biometrika
+//     100(1), 221-228.
+//   - Wood, S. N. (2013b). A simple test for random effects in regression models. Biometrika 100(4), 1005-1010.
+//   - Wood, S. N., Pya, N. & Säfken, B. (2016). Smoothing parameter and model selection for general smooth models.
+//     Journal of the American Statistical Association 111(516), 1548-1563.
+//
+// Note: The core architecture and integration logic were designed and authored by Julien Eychenne. The statistical
+// estimation logic in this file was developed with the assistance of Claude Opus 4.6 and later (Anthropic), based on
+// published statistical literature and reference R implementations. All AI-assisted logic has been manually audited,
+// refactored, and validated against a diverse suite of datasets and reference R packages to ensure mathematical
+// accuracy and implementation integrity. While every effort has been made to ensure reliability, this software is
+// provided without a guarantee of being bug-free. In the event that discrepancies or errors are discovered, the author
+// will do his best to address them.
 
 #include <boost/math/distributions/students_t.hpp>
 #include <boost/math/distributions/chi_squared.hpp>

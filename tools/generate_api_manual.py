@@ -159,7 +159,9 @@ def generate():
                             functions.append((name, '', f'scripting/api/{page}{section}'))
     functions += [(name, '', page) for name, page in OTHER_PAGES.items() if name not in known]
 
-    out = ['// Generated from the manual by tools/generate_api_manual.py: do not edit.', '',
+    out = ['// Phonometrica — places of the manual where the script functions are described.',
+           '// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).',
+           '// Generated from the manual by tools/generate_api_manual.py: do not edit.', '',
            '#ifndef PHONOMETRICA_API_MANUAL_HPP', '#define PHONOMETRICA_API_MANUAL_HPP', '',
            '// The place where a function is described, and the type of the first parameter of the version described there.',
            'static const struct { const char *name, *type, *page; } api_manual_pages[] = {']

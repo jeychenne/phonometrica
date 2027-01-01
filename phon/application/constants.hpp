@@ -1,3 +1,6 @@
+// Phonometrica — extensions of the files of Phonometrica.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+
 #ifndef PHONOMETRICA_CONSTANTS_HPP
 #define PHONOMETRICA_CONSTANTS_HPP
 

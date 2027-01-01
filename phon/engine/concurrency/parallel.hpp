@@ -1,5 +1,5 @@
 // Phonometrica engine — data-parallel map over the runtime thread pool (§13).
-// Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 //
 // `parallel_map(list, fn)` applies `fn` to every element concurrently and returns a new
 // List of the results, in order. Each participating worker runs on its own scratch

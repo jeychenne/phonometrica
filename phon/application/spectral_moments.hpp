@@ -1,29 +1,12 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 11/04/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: Spectral shape measures from a power spectrum: the four spectral moments (centre of gravity, spread,      *
- *          skewness, kurtosis) and spectral flatness (Wiener entropy). The moments treat the power spectrum as a      *
- *          probability distribution over frequency; flatness is the ratio of the geometric to the arithmetic mean of   *
- *          the power, in dB (0 dB for a flat spectrum, lower for a peaky one). The power spectrum is that of a single  *
- *          window or the average of several overlapping windows (Welch's method).                                     *
- *                                                                                                                     *
- *          This module is Qt-free and belongs to the application layer.                                                *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — spectral shape measures from a power spectrum: the four spectral moments (centre of gravity, spread,
+// skewness, kurtosis) and spectral flatness (Wiener entropy).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// The moments treat the power spectrum as a probability distribution over frequency; flatness is the ratio of the
+// geometric to the arithmetic mean of the power, in dB (0 dB for a flat spectrum, lower for a peaky one). The power
+// spectrum is that of a single window or the average of several overlapping windows (Welch's method).
+//
+// This module is Qt-free and belongs to the application layer.
 
 #ifndef PHONOMETRICA_SPECTRAL_MOMENTS_HPP
 #define PHONOMETRICA_SPECTRAL_MOMENTS_HPP

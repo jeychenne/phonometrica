@@ -1,5 +1,5 @@
 // Phonometrica engine — the Bacon–Rajan synchronous cycle collector (§8.2).
-// Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 //
 // Reference counting reclaims everything except cycles of otherwise-dead objects
 // (a list that contains itself, two instances that point at each other). This is

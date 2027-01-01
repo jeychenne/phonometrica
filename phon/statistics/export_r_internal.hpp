@@ -1,26 +1,9 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 21/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: internal header shared by export_r.cpp (frequentist models, fit.R) and export_stan.cpp (Bayesian models,   *
- * fit_bayes.R and the Stan files). It holds the resolved description of a model (Plan, made by make_plan), the       *
- * analysis-wide view of an export (Export) and the string helpers of the two writers. Not part of the public API:     *
- * export_r.hpp is.                                                                                                    *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — internal header shared by export_r.cpp (frequentist models, fit.R) and export_stan.cpp (Bayesian
+// models, fit_bayes.R and the Stan files).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// It holds the resolved description of a model (Plan, made by make_plan), the analysis-wide view of an export (Export)
+// and the string helpers of the two writers. Not part of the public API: export_r.hpp is.
 
 #ifndef PHONOMETRICA_EXPORT_R_INTERNAL_HPP
 #define PHONOMETRICA_EXPORT_R_INTERNAL_HPP

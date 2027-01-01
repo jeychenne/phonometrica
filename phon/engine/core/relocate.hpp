@@ -1,5 +1,5 @@
 // Phonometrica engine — trivial-relocation trait and helpers.
-// Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 //
 // A type is *trivially relocatable* if moving it to fresh storage and destroying
 // the source is equivalent to memcpy-ing the bytes. This is true for all trivially

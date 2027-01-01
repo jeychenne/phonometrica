@@ -1,30 +1,14 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 12/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: ctest sampling_streams (audit A8-F10). The random streams and samplers of phon/statistics/sampling.hpp:    *
- *   - std::mt19937_64 against the value the C++ standard prescribes;                                                  *
- *   - the first draws of every sampler from a fixed stream, so that a change of algorithm, of the order of the        *
- *     draws or of platform behaviour is seen: integer and uniform draws exactly, continuous draws to 1e-12 (they      *
- *     go through log, exp or pow, whose last bit the C library does not fix);                                         *
- *   - the mean and variance of 200,000 draws of each sampler against their closed forms (within 5 standard errors).  *
- * The full verification of the samplers (Kolmogorov-Smirnov and chi-square tests over the parameter ranges of the     *
- * families) is in the hand-over note of fix batch 12.                                                                 *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — ctest sampling_streams (audit A8-F10).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// The random streams and samplers of phon/statistics/sampling.hpp:
+//   - std::mt19937_64 against the value the C++ standard prescribes;
+//   - the first draws of every sampler from a fixed stream, so that a change of algorithm, of the order of the
+//     draws or of platform behaviour is seen: integer and uniform draws exactly, continuous draws to 1e-12 (they
+//     go through log, exp or pow, whose last bit the C library does not fix);
+//   - the mean and variance of 200,000 draws of each sampler against their closed forms (within 5 standard errors).
+// The full verification of the samplers (Kolmogorov-Smirnov and chi-square tests over the parameter ranges of the
+// families) is in the hand-over note of fix batch 12.
 
 #include <cmath>
 #include <cstdio>

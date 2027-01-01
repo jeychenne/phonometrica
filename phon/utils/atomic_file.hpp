@@ -1,27 +1,11 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne <jeychenne@gmail.com>                                                       *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 07/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: atomic file saves. The new content is written to a temporary file in the destination's directory, flushed *
- * to disk, and only then renamed over the destination, so that the previous version of a document stays intact until *
- * the new one is complete: a crash, a full disk or a locked file in the middle of a save never leaves a truncated     *
- * document behind. Every failure throws a SaveError that names the file and the reason. This is the application      *
- * layer's equivalent of QSaveFile, which it cannot use because it does not link Qt.                                   *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — atomic file saves.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// The new content is written to a temporary file in the destination's directory, flushed to disk, and only then renamed
+// over the destination, so that the previous version of a document stays intact until the new one is complete: a crash,
+// a full disk or a locked file in the middle of a save never leaves a truncated document behind. Every failure throws a
+// SaveError that names the file and the reason. This is the application layer's equivalent of QSaveFile, which it
+// cannot use because it does not link Qt.
 
 #ifndef PHONOMETRICA_ATOMIC_FILE_HPP
 #define PHONOMETRICA_ATOMIC_FILE_HPP

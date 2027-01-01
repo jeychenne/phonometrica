@@ -1,5 +1,5 @@
 // Phonometrica engine — FlatHashMap, a Swiss-table open-addressing hash map.
-// Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 //
 // One implementation backs the script Table, atom-table shards, module namespaces,
 // dispatch memo tables, and compiler scopes (design/architecture.md §4). Design:

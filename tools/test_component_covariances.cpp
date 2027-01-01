@@ -1,26 +1,10 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2026 Julien Eychenne                                                                                  *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more        *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 17/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: ctest component_covariances (fix batch 23b). The covariances that the components of the posterior of a     *
- * Bayesian GAM keep (phon/statistics/component_covariances.hpp), on random matrices: every covariance but those       *
- * between two levels of the same factor, whatever the order of the coefficients; a covariance that is left out is     *
- * NaN, and a linear function that needs one is refused; the size.                                                     *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — ctest component_covariances (fix batch 23b).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// The covariances that the components of the posterior of a Bayesian GAM keep
+// (phon/statistics/component_covariances.hpp), on random matrices: every covariance but those between two levels of the
+// same factor, whatever the order of the coefficients; a covariance that is left out is NaN, and a linear function that
+// needs one is refused; the size.
 
 #include <cmath>
 #include <cstdio>

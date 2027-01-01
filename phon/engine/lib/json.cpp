@@ -1,5 +1,5 @@
 // Phonometrica engine — JSON standard library (architecture §12).
-// Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 //
 // Two flat-global functions:
 //   to_json(value[, indent])  serialize a value to a JSON string. With a positive

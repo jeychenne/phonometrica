@@ -1,24 +1,7 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 11/04/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: Query subclass for spectral moment measurements (centre of gravity, spread, skewness, kurtosis).           *
- *          First runs a text search (via Query::search()), then computes spectral moments on each match.              *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — query subclass for spectral moment measurements (centre of gravity, spread, skewness, kurtosis).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// First runs a text search (via Query::search()), then computes spectral moments on each match.
 
 #ifndef PHONOMETRICA_SPECTRAL_MOMENTS_QUERY_HPP
 #define PHONOMETRICA_SPECTRAL_MOMENTS_QUERY_HPP

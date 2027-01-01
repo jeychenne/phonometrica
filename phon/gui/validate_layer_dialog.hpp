@@ -1,14 +1,9 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2026 Julien Eychenne                                                                                  *
- * Created: 09/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: Dialog that checks the labels of a layer against a coding protocol, the way a controlled vocabulary is     *
- * checked: every label that is not empty must follow the protocol (validate_layer, protocol_apply.hpp). The user      *
- * picks the layer and the protocol (one of a loaded plugin, or a file); the labels that do not follow the protocol    *
- * are listed, and the dialog is accepted when the user asks for a concordance of them.                                *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — dialog that checks the labels of a layer against a coding protocol, the way a controlled vocabulary is
+// checked: every label that is not empty must follow the protocol (validate_layer, protocol_apply.hpp).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// The user picks the layer and the protocol (one of a loaded plugin, or a file); the labels that do not follow the
+// protocol are listed, and the dialog is accepted when the user asks for a concordance of them.
 
 #ifndef PHONOMETRICA_VALIDATE_LAYER_DIALOG_HPP
 #define PHONOMETRICA_VALIDATE_LAYER_DIALOG_HPP

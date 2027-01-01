@@ -1,74 +1,56 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 01/04/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: Penalized regression spline basis construction for generalized additive models (GAMs).                     *
- *                                                                                                                     *
- * Currently implements the cubic regression spline ("cr") basis following Wood (2017) §5.3.1–5.3.2.                   *
- * The "cr" basis parameterizes a natural cubic spline in terms of its values at k knots.                              *
- * The penalty is the integrated squared second derivative (rank k−2, null space = linear functions).                  *
- *                                                                                                                     *
- * An identifiability constraint (sum-to-zero across the data) is absorbed by default, reducing the                    *
- * effective basis dimension from k to k−1. This ensures smooth terms are identifiable in the                          *
- * presence of an intercept.                                                                                           *
- *                                                                                                                     *
- * Mathematical references:                                                                                            *
- *   Green, P.J. & Silverman, B.W. (1994). Nonparametric Regression and Generalized Linear Models.                     *
- *   Wood, S.N. (2017). Generalized Additive Models: An Introduction with R (2nd ed.). CRC Press.                      *
- *   Eilers, P.H.C. & Marx, B.D. (1996). Flexible Smoothing with B-splines and Penalties.                              *
- *       Statistical Science, 11(2), 89–121.                                                                           *
- *                                                                                                                     *
- * mgcv: the bases of this file reimplement parts of the R package mgcv, version 1.9-3, by Simon N. Wood (Copyright    *
- * (C) Simon N. Wood; GNU General Public License version 2 or later, "GPL (>= 2)";                                     *
- * https://CRAN.R-project.org/package=mgcv), with Wood's publications, mgcv's documentation and its source code as the *
- * reference. Three parts are taken from mgcv's source, and are included here under the GNU GPL version 3 or later,    *
- * which mgcv's licence allows: the constructor of tensor products te() and ti() (build_tensor_basis, row_kronecker    *
- * and the tensor prediction of SmoothBasis::predict) is adapted from smooth.construct.tensor.smooth.spec,             *
- * tensor.prod.model.matrix, tensor.prod.penalties and Predict.matrix.tensor.smooth (Wood 2006); the constructor of    *
- * random smooths s(x, g, bs = "fs", xt = "cr") and s(x, g, bs = "fs", m = 1) (assemble_factor_smooth,                 *
- * build_fs_basis, build_fs_tp_basis, SmoothBasis::predict_factor_smooth) is adapted from                              *
- * smooth.construct.fs.smooth.spec, nat.param                                                                          *
- * (type 1, unit.fnorm) and Predict.matrix.fs.interaction; the penalty scaling (penalty_scale) is translated from the  *
- * scale.penalty block of smoothCon (R/smooth.r). The other parts reimplement the method: the one-dimensional thin     *
- * plate regression spline basis with m = 1 (build_fs_tp_basis, thin_plate_knots; smooth.construct.tp.smooth.spec and  *
- * Wood 2003: the shift of x by its mean, knots at its distinct values, the truncated eigen-decomposition and the      *
- * null space; mgcv's C routines construct_tprs and predict_tprs were not read; with more than 2,000 distinct values   *
- * the knots are chosen by a rule of Phonometrica's), the cubic regression spline basis                                *
- * (smooth.construct.cr.smooth.spec; Green & Silverman 1994;                                                           *
- * Wood 2017) with its default knots at quantiles of the unique covariate values (the same knots as place.knots) and   *
- * linear extrapolation beyond the outer knots (as mgcv's C routine crspl), the sum-to-zero constraint (smoothCon),    *
- * the uncentred basis of a numeric by-variable (smoothCon), random-effect smooths (smooth.construct.re.smooth.spec)   *
- * and the evaluation at new data (Predict.matrix), which follow mgcv's conventions. Validated against mgcv 1.9-3. See *
- * docs/about/adapted-code.rst.                                                                                        *
- *                                                                                                                     *
- * References (in addition to those above):                                                                            *
- *   - Wood, S. N. (2003). Thin plate regression splines. Journal of the Royal Statistical Society, Series B 65(1),    *
- *     95-114.                                                                                                         *
- *   - Wood, S. N. (2006). Low-rank scale-invariant tensor product smooths for generalized additive mixed models.      *
- *     Biometrics 62(4), 1025-1036.                                                                                    *
- *                                                                                                                     *
- * Note: The core architecture and integration logic were designed and authored by Julien Eychenne. Portions of the    *
- * statistical estimation logic in this file were developed with the assistance of Claude Opus 4.6 (Anthropic), based  *
- * on published statistical literature and reference R implementations.                                                *
- * All AI-assisted logic has been manually audited, refactored, and validated against a diverse suite of datasets and  *
- * reference R packages to ensure mathematical accuracy and implementation integrity.                                  *
- * While every effort has been made to ensure reliability, this software is provided without a guarantee of being      *
- * bug-free. In the event that discrepancies or errors are discovered, the author will do his best to address them.    *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — penalized regression spline basis construction for generalized additive models (GAMs).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// Currently implements the cubic regression spline ("cr") basis following Wood (2017) §5.3.1–5.3.2.
+// The "cr" basis parameterizes a natural cubic spline in terms of its values at k knots.
+// The penalty is the integrated squared second derivative (rank k−2, null space = linear functions).
+//
+// An identifiability constraint (sum-to-zero across the data) is absorbed by default, reducing the
+// effective basis dimension from k to k−1. This ensures smooth terms are identifiable in the
+// presence of an intercept.
+//
+// Mathematical references:
+//   Green, P.J. & Silverman, B.W. (1994). Nonparametric Regression and Generalized Linear Models.
+//   Wood, S.N. (2017). Generalized Additive Models: An Introduction with R (2nd ed.). CRC Press.
+//   Eilers, P.H.C. & Marx, B.D. (1996). Flexible Smoothing with B-splines and Penalties.
+//       Statistical Science, 11(2), 89–121.
+//
+// mgcv: the bases of this file reimplement parts of the R package mgcv, version 1.9-3, by Simon N. Wood (Copyright
+// (C) Simon N. Wood; GNU General Public License version 2 or later, "GPL (>= 2)";
+// https://CRAN.R-project.org/package=mgcv), with Wood's publications, mgcv's documentation and its source code as the
+// reference. Three parts are taken from mgcv's source, and are included here under the GNU GPL version 3 or later,
+// which mgcv's licence allows: the constructor of tensor products te() and ti() (build_tensor_basis, row_kronecker
+// and the tensor prediction of SmoothBasis::predict) is adapted from smooth.construct.tensor.smooth.spec,
+// tensor.prod.model.matrix, tensor.prod.penalties and Predict.matrix.tensor.smooth (Wood 2006); the constructor of
+// random smooths s(x, g, bs = "fs", xt = "cr") and s(x, g, bs = "fs", m = 1) (assemble_factor_smooth,
+// build_fs_basis, build_fs_tp_basis, SmoothBasis::predict_factor_smooth) is adapted from
+// smooth.construct.fs.smooth.spec, nat.param
+// (type 1, unit.fnorm) and Predict.matrix.fs.interaction; the penalty scaling (penalty_scale) is translated from the
+// scale.penalty block of smoothCon (R/smooth.r). The other parts reimplement the method: the one-dimensional thin
+// plate regression spline basis with m = 1 (build_fs_tp_basis, thin_plate_knots; smooth.construct.tp.smooth.spec and
+// Wood 2003: the shift of x by its mean, knots at its distinct values, the truncated eigen-decomposition and the
+// null space; mgcv's C routines construct_tprs and predict_tprs were not read; with more than 2,000 distinct values
+// the knots are chosen by a rule of Phonometrica's), the cubic regression spline basis
+// (smooth.construct.cr.smooth.spec; Green & Silverman 1994;
+// Wood 2017) with its default knots at quantiles of the unique covariate values (the same knots as place.knots) and
+// linear extrapolation beyond the outer knots (as mgcv's C routine crspl), the sum-to-zero constraint (smoothCon),
+// the uncentred basis of a numeric by-variable (smoothCon), random-effect smooths (smooth.construct.re.smooth.spec)
+// and the evaluation at new data (Predict.matrix), which follow mgcv's conventions. Validated against mgcv 1.9-3. See
+// docs/about/adapted-code.rst.
+//
+// References (in addition to those above):
+//   - Wood, S. N. (2003). Thin plate regression splines. Journal of the Royal Statistical Society, Series B 65(1),
+//     95-114.
+//   - Wood, S. N. (2006). Low-rank scale-invariant tensor product smooths for generalized additive mixed models.
+//     Biometrics 62(4), 1025-1036.
+//
+// Note: The core architecture and integration logic were designed and authored by Julien Eychenne. The statistical
+// estimation logic in this file was developed with the assistance of Claude Opus 4.6 and later (Anthropic), based on
+// published statistical literature and reference R implementations. All AI-assisted logic has been manually audited,
+// refactored, and validated against a diverse suite of datasets and reference R packages to ensure mathematical
+// accuracy and implementation integrity. While every effort has been made to ensure reliability, this software is
+// provided without a guarantee of being bug-free. In the event that discrepancies or errors are discovered, the author
+// will do his best to address them.
 
 #ifndef PHONOMETRICA_SMOOTH_HPP
 #define PHONOMETRICA_SMOOTH_HPP

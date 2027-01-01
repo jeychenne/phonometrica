@@ -1,25 +1,9 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 20/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: the one place where figures are written to files. A Figure describes a drawing (its size and a function    *
- *          that paints it); any Figure can be saved as PDF, SVG, PNG or TIFF. To make something exportable, write a   *
- *          function that returns a Figure and give it to addSaveFigureActions(), which fills a Save as menu.          *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — the one place where figures are written to files.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// A Figure describes a drawing (its size and a function that paints it); any Figure can be saved as PDF, SVG, PNG or
+// TIFF. To make something exportable, write a function that returns a Figure and give it to addSaveFigureActions(),
+// which fills a Save as menu.
 
 #ifndef PHONOMETRICA_FIGURE_EXPORT_HPP
 #define PHONOMETRICA_FIGURE_EXPORT_HPP

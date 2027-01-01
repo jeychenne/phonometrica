@@ -1,5 +1,5 @@
 // Phonometrica engine — SmallVector<T, N> tests, incl. fuzz vs std::vector.
-// Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 
 #include <phon/engine/core/small_vector.hpp>
 #include "test_framework.hpp"

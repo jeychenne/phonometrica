@@ -1,41 +1,25 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2026 Julien Eychenne                                                                                  *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more        *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 07/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: test of coding protocols in the GUI: their query editor (ProtocolQueryEditor), the protocol builder and    *
- *          protocol files in a project. Runs offscreen.                                                               *
- *                                                                                                                     *
- * Edit last query: a query made with a protocol of a plugin must open again in the protocol's form, with the values   *
- * the user checked, its name and its context, and searching again from it must build the same query. If the protocol  *
- * no longer has the same fields, the form opens with nothing checked. A saved query file keeps the protocol and the   *
- * checked values, so that it opens in the protocol's form too.                                                        *
- *                                                                                                                     *
- * The protocol builder must keep, when it loads a protocol and builds it again, what it does not show (the field      *
- * that chooses the layer, choices, version, fields per row), and its Layer box sets the layer to search. A protocol   *
- * file (.phon-protocol) added to a project is listed with the queries, and still there once the project is saved and  *
- * opened again. A protocol may let a field choose the layer: the search form searches the layers of the values        *
- * checked in it (or the field's pattern), and that field is not part of the codes.                                    *
- *                                                                                                                     *
- * The script of a query is chosen among those of the project; one that is not in the project is kept.                 *
- *                                                                                                                     *
- * The file properties are those of the annotations, without the properties and values that only other files have.      *
- *                                                                                                                     *
- * Usage: QT_QPA_PLATFORM=offscreen test_protocol_query                                                                *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — test of coding protocols in the GUI: their query editor (ProtocolQueryEditor), the protocol builder
+// and protocol files in a project.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// Runs offscreen.
+//
+// Edit last query: a query made with a protocol of a plugin must open again in the protocol's form, with the values
+// the user checked, its name and its context, and searching again from it must build the same query. If the protocol
+// no longer has the same fields, the form opens with nothing checked. A saved query file keeps the protocol and the
+// checked values, so that it opens in the protocol's form too.
+//
+// The protocol builder must keep, when it loads a protocol and builds it again, what it does not show (the field
+// that chooses the layer, choices, version, fields per row), and its Layer box sets the layer to search. A protocol
+// file (.phon-protocol) added to a project is listed with the queries, and still there once the project is saved and
+// opened again. A protocol may let a field choose the layer: the search form searches the layers of the values
+// checked in it (or the field's pattern), and that field is not part of the codes.
+//
+// The script of a query is chosen among those of the project; one that is not in the project is kept.
+//
+// The file properties are those of the annotations, without the properties and values that only other files have.
+//
+// Usage: QT_QPA_PLATFORM=offscreen test_protocol_query
 
 #include <clocale>
 #include <phon/application/annotation.hpp>

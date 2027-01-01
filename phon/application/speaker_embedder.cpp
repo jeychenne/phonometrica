@@ -1,31 +1,15 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2026 Julien Eychenne                                                                                  *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more        *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 13/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: see header. The network is the WeSpeaker ResNet34 described in tools/convert_speaker_model.py, whose      *
- * forward() is the reference implementation; keep the two in step. Batch normalisation is folded into the            *
- * convolutions at conversion time, so the network is made of:                                                         *
- *   - 3x3 convolutions with padding 1 (ggml_conv_2d_direct, which keeps the kernel in f32 and bounds the im2col       *
- *     buffer), ReLU and residual blocks, with a 1x1 shortcut convolution where the stride or the width changes;       *
- *   - statistics pooling over time: mean and standard deviation (unbiased variance + epsilon) for each channel and    *
- *     frequency row, flattened channel-major and concatenated;                                                        *
- *   - one linear layer.                                                                                               *
- * Tensors are laid out [time, frequency, channels, batch] (ggml's [W, H, C, N]).                                      *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — implementation of speaker_embedder.hpp.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// The network is the WeSpeaker ResNet34 described in tools/convert_speaker_model.py, whose forward() is the reference
+// implementation; keep the two in step. Batch normalisation is folded into the convolutions at conversion time, so the
+// network is made of:
+//   - 3x3 convolutions with padding 1 (ggml_conv_2d_direct, which keeps the kernel in f32 and bounds the im2col
+//     buffer), ReLU and residual blocks, with a 1x1 shortcut convolution where the stride or the width changes;
+//   - statistics pooling over time: mean and standard deviation (unbiased variance + epsilon) for each channel and
+//     frequency row, flattened channel-major and concatenated;
+//   - one linear layer.
+// Tensors are laid out [time, frequency, channels, batch] (ggml's [W, H, C, N]).
 
 #include <phon/application/speaker_embedder.hpp>
 #include <phon/application/speech_cpu.hpp>

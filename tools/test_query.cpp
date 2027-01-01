@@ -1,29 +1,12 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 26/07/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: Headless acceptance test for the query pipeline. It exists mainly to pin the ordering guarantees the       *
- * search loop relies on now that reading files has been separated from scanning them, since those are invisible in    *
- * the concordance a user sees: every annotation is open before any scanning starts, only the sound files behind       *
- * actual matches are read, and they are read before any measurement runs. The parallel search planned on top of this  *
- * breaks silently if any of those stops holding.                                                                      *
- *                                                                                                                     *
- * Usage: test_query <path-to-test/data>                                                                               *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — headless acceptance test for the query pipeline.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// It exists mainly to pin the ordering guarantees the search loop relies on now that reading files has been separated
+// from scanning them, since those are invisible in the concordance a user sees: every annotation is open before any
+// scanning starts, only the sound files behind actual matches are read, and they are read before any measurement runs.
+// The parallel search planned on top of this breaks silently if any of those stops holding.
+//
+// Usage: test_query <path-to-test/data>
 
 #include <algorithm>
 #include <any>

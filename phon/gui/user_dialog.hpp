@@ -1,24 +1,7 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 28/03/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: Create a dialog based on a user-provided Table specification. Used by the create_dialog() scripting        *
- *          function to let plugin scripts build custom GUI forms.                                                     *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — create a dialog based on a user-provided Table specification.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// Used by the create_dialog() scripting function to let plugin scripts build custom GUI forms.
 
 #ifndef PHONOMETRICA_USER_DIALOG_HPP
 #define PHONOMETRICA_USER_DIALOG_HPP

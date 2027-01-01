@@ -1,16 +1,5 @@
-/**********************************************************************************************************************
- *                                                                                                                    *
- * Copyright (C) 2019-2026 Julien Eychenne <jeychenne@gmail.com>                                                      *
- *                                                                                                                    *
- * The contents of this file are subject to the Mozilla Public License Version 2.0 (the "License"); you may not use   *
- * this file except in compliance with the License. You may obtain a copy of the License at                           *
- * http://www.mozilla.org/MPL/.                                                                                       *
- *                                                                                                                    *
- * Created: 01/12/2026                                                                                                *
- *                                                                                                                    *
- * Purpose: test the version parsing and comparison used by the update check (phon/utils/version.hpp).               *
- *                                                                                                                    *
- **********************************************************************************************************************/
+// Phonometrica — test the version parsing and comparison used by the update check (phon/utils/version.hpp).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 
 #include <cstdio>
 #include <string>

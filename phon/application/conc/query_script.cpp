@@ -1,27 +1,10 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 19/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: script bindings of queries: Query(spec), create_query(spec), run(query), save(query [, path]),            *
- * get_queries(), get_query(path). A spec is a Table that mirrors the query editors; each key is refused when it is    *
- * unknown or does not apply, as the options of export_figure are. The defaults are those of a new query, written     *
- * once in conc/*.hpp: the editors read them too, so that a script and a dialog left untouched give the same          *
- * concordance.                                                                                                        *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — script bindings of queries: Query(spec), create_query(spec), run(query), save(query [, path]),
+// get_queries(), get_query(path).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// A spec is a Table that mirrors the query editors; each key is refused when it is unknown or does not apply, as the
+// options of export_figure are. The defaults are those of a new query, written once in conc/*.hpp: the editors read
+// them too, so that a script and a dialog left untouched give the same concordance.
 
 #include <algorithm>
 #include <chrono>

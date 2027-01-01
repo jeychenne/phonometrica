@@ -1,25 +1,8 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2026 Julien Eychenne                                                                                  *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more        *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 12/05/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: Dialog for the "Extract slice..." action. Takes either an annotation, a sound, or both (when the           *
- * annotation has a bound sound), and produces sliced output(s). When both are extracted in a single operation, the    *
- * new annotation is automatically bound to the new sound.                                                             *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — dialog for the "Extract slice..." action.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// Takes either an annotation, a sound, or both (when the annotation has a bound sound), and produces sliced output(s).
+// When both are extracted in a single operation, the new annotation is automatically bound to the new sound.
 
 #ifndef PHONOMETRICA_EXTRACT_SLICE_DIALOG_HPP
 #define PHONOMETRICA_EXTRACT_SLICE_DIALOG_HPP

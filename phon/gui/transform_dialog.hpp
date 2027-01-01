@@ -1,25 +1,9 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 03/04/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: Dialog for computing a numeric column from a formula over one to nine numeric columns, bound to the        *
- *          variables x, y, z (or x1 ... x9). Provides the column bindings, a formula input field with live preview,   *
- *          a column name field with auto-generation, and a help summary of available functions.                       *
- *                                                                                                                     *
- **********************************************************************************************************************/
+// Phonometrica — dialog for computing a numeric column from a formula over one to nine numeric columns, bound to the
+// variables x, y, z (or x1 ... x9).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// Provides the column bindings, a formula input field with live preview, a column name field with auto-generation, and
+// a help summary of available functions.
 
 #ifndef PHONOMETRICA_TRANSFORM_DIALOG_HPP
 #define PHONOMETRICA_TRANSFORM_DIALOG_HPP

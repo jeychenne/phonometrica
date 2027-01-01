@@ -1,5 +1,5 @@
 // Phonometrica engine — the runtime-internal thread pool (architecture §13).
-// Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 //
 // Fine-grained data parallelism lives *inside* the runtime, not in script-visible
 // threads (design §2): a fixed pool of `hardware_concurrency - 1` workers runs

@@ -1,24 +1,8 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 30/03/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: Reusable plot widget supporting scatter plots, grouped scatter plots with confidence ellipses,             *
- *          box plots, histograms and bar charts. Follows the same rendering pattern as SpectrumView.                  *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — reusable plot widget supporting scatter plots, grouped scatter plots with confidence ellipses, box
+// plots, histograms and bar charts.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// Follows the same rendering pattern as SpectrumView.
 
 #ifndef PHONOMETRICA_PLOT_WIDGET_HPP
 #define PHONOMETRICA_PLOT_WIDGET_HPP

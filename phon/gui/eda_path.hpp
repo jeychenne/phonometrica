@@ -1,26 +1,10 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 30/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: data behind the paths of a formant chart (Path by): the mean position of each group in the vowel space at  *
- * each time point, or at each level of a variable (an age group, a decade...), in order. The two formants are averaged*
- * over the same observations and the same time points, with the rules of the Trajectory plot (see eda_trajectory.hpp):*
- * one value per series, then per unit. The computation has no GUI dependency, so that it can be tested on its own.    *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — data behind the paths of a formant chart (Path by): the mean position of each group in the vowel space
+// at each time point, or at each level of a variable (an age group, a decade...), in order.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// The two formants are averaged over the same observations and the same time points, with the rules of the Trajectory
+// plot (see eda_trajectory.hpp): one value per series, then per unit. The computation has no GUI dependency, so that it
+// can be tested on its own.
 
 #ifndef PHONOMETRICA_GUI_EDA_PATH_HPP
 #define PHONOMETRICA_GUI_EDA_PATH_HPP

@@ -1,27 +1,11 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 07/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: headless test of atomic file saves (phon/utils/atomic_file.hpp) and of the writers built on them: XML      *
- * documents (write_xml), TextGrids, CSV files, annotations and projects. A normal save replaces the file; a save into *
- * a read-only directory or over a read-only file throws and leaves the original untouched; a failure in the middle of *
- * writing (an exception, or a real write error caused by a file size limit) leaves the original intact; no temporary *
- * file is left behind; a document that could not be saved stays modified.                                             *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — headless test of atomic file saves (phon/utils/atomic_file.hpp) and of the writers built on them: XML
+// documents (write_xml), TextGrids, CSV files, annotations and projects.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// A normal save replaces the file; a save into a read-only directory or over a read-only file throws and leaves the
+// original untouched; a failure in the middle of writing (an exception, or a real write error caused by a file size
+// limit) leaves the original intact; no temporary file is left behind; a document that could not be saved stays
+// modified.
 
 #include <algorithm>
 #include <cstdio>

@@ -1,36 +1,18 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2026 Julien Eychenne                                                                                  *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more        *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 09/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: check the C++ part-of-speech tagger (Tagger, TextEncoder) against the treebanks and against PyTorch.       *
- *                                                                                                                     *
- *     test_tagger_parity MODEL.gguf TESTDIR [REFDIR]                                                                  *
- *                                                                                                                     *
- * TESTDIR is written by tools/train_tagger.py --write-tests, REFDIR by tools/tagger_reference.py. Prints:             *
- *   1. tokenisation round trip: for every sentence of roundtrip.tsv, the words of its text (PronunciationDictionary:: *
- *      words()) split by Tagger::tokenize() against the treebank's tokens; the differences are listed;               *
- *   2. WordPiece: the ids of TextEncoder::subwords() against Hugging Face's for every line of wordpiece.tsv;          *
- *   3. with REFDIR: the labels and scores of the C++ model against PyTorch's on the same token streams;              *
- *   4. end to end, for every evaluation set in TESTDIR (rhap_test.tsv...): words from the sentences' text, tokenised  *
- *      and tagged in C++, against the treebank (a gold token whose sentence is tokenised differently counts as an    *
- *      error unless it is matched by a longest common subsequence).                                                   *
- * Returns 1 if the round trip is below 99.5 %, a WordPiece id differs or fewer than 99.9 % of labels agree.          *
- * Not run by ctest: it needs the model and the test files.                                                            *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — check the C++ part-of-speech tagger (Tagger, TextEncoder) against the treebanks and against PyTorch.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+//     test_tagger_parity MODEL.gguf TESTDIR [REFDIR]
+//
+// TESTDIR is written by tools/train_tagger.py --write-tests, REFDIR by tools/tagger_reference.py. Prints:
+//   1. tokenisation round trip: for every sentence of roundtrip.tsv, the words of its text (PronunciationDictionary::
+//      words()) split by Tagger::tokenize() against the treebank's tokens; the differences are listed;
+//   2. WordPiece: the ids of TextEncoder::subwords() against Hugging Face's for every line of wordpiece.tsv;
+//   3. with REFDIR: the labels and scores of the C++ model against PyTorch's on the same token streams;
+//   4. end to end, for every evaluation set in TESTDIR (rhap_test.tsv...): words from the sentences' text, tokenised
+//      and tagged in C++, against the treebank (a gold token whose sentence is tokenised differently counts as an
+//      error unless it is matched by a longest common subsequence).
+// Returns 1 if the round trip is below 99.5 %, a WordPiece id differs or fewer than 99.9 % of labels agree.
+// Not run by ctest: it needs the model and the test files.
 
 #include <chrono>
 #include <cmath>

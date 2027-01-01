@@ -1,5 +1,5 @@
 // Phonometrica engine — SmallVector<T, N>, inline storage with heap spill.
-// Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 //
 // N elements live inline; the (N+1)-th spills to a heap buffer. Used pervasively
 // in the compiler (child lists, register lists) and dispatch (argument type

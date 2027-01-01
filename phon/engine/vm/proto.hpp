@@ -1,5 +1,5 @@
 // Phonometrica engine — Proto: a compiled function prototype (the "Chunk" of §9.3).
-// Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 //
 // A Proto is the immutable output of lowering (compile/lower.cpp): bytecode plus
 // everything needed to execute and debug it. Both the module top level and every

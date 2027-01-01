@@ -1,30 +1,13 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2026 Julien Eychenne                                                                                  *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more        *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 24/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: test of the contrasts of the factors of an analysis (treatment or sum). Runs offscreen on                  *
- * test/data/sum_contrasts.csv; test/data is given as the first argument.                                              *
- *                                                                                                                     *
- *  - The models fitted by an analysis have the contrasts of its factors, and those fitted earlier keep theirs.        *
- *  - A save and reload keeps the contrasts of the analysis and of each model: same names, coefficients, marginal means*
- *    and predictions (fixed effects and random slopes). Without sum contrasts, the file says nothing of them, and a   *
- *    file without them opens with treatment contrasts.                                                                *
- *  - The summary states the contrasts, and the script copied from the Effects tab fits the same model.                *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — test of the contrasts of the factors of an analysis (treatment or sum).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// Runs offscreen on test/data/sum_contrasts.csv; test/data is given as the first argument.
+//
+//  - The models fitted by an analysis have the contrasts of its factors, and those fitted earlier keep theirs.
+//  - A save and reload keeps the contrasts of the analysis and of each model: same names, coefficients, marginal means
+//    and predictions (fixed effects and random slopes). Without sum contrasts, the file says nothing of them, and a
+//    file without them opens with treatment contrasts.
+//  - The summary states the contrasts, and the script copied from the Effects tab fits the same model.
 
 #include <clocale>
 #include <cmath>

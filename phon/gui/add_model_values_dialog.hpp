@@ -1,25 +1,10 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Purpose: Dialog to select which per-observation model quantities (fitted values, residuals, scaled residuals) the   *
- *          user wants to append as new numeric columns to the source DataTable backing an Analysis. The user picks    *
- *          a column-name prefix (defaulting to the model label); final column names are "{prefix}_fitted",            *
- *          "{prefix}_resid", "{prefix}_scaled_resid". Existing column headers are checked for collisions; overwrite   *
- *          is not supported in this version.                                                                          *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — dialog to select which per-observation model quantities (fitted values, residuals, scaled residuals)
+// the user wants to append as new numeric columns to the source DataTable backing an Analysis.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// The user picks a column-name prefix (defaulting to the model label); final column names are "{prefix}_fitted",
+// "{prefix}_resid", "{prefix}_scaled_resid". Existing column headers are checked for collisions; overwrite is not
+// supported in this version.
 
 #ifndef PHONOMETRICA_ADD_MODEL_VALUES_DIALOG_HPP
 #define PHONOMETRICA_ADD_MODEL_VALUES_DIALOG_HPP

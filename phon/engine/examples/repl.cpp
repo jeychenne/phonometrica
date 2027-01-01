@@ -1,5 +1,5 @@
 // Phonometrica engine — example host application: REPL and script runner.
-// Copyright (C) 2019-2026 Julien Eychenne. GPLv3.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 //
 // A small program that *embeds* the engine, exercising the whole embedding
 // surface end to end:

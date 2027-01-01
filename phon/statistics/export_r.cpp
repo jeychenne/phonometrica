@@ -1,53 +1,35 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 21/11/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: see export_r.hpp.                                                                                          *
- *                                                                                                                     *
- * The generated script must fit *the same model on the same rows*, or the comparison manufactures a discrepancy that  *
- * is not a bug. Each rule below closes one way in which the R fit could silently differ:                              *
- *                                                                                                                     *
- *   rows            data.csv is the model frame (Model::source_rows), not the source table.                           *
- *   column types    read.csv gets an explicit colClasses, so a categorical column with numeric-looking codes ("01",   *
- *                   "1.0") stays a string and groups exactly as Phonometrica grouped it.                              *
- *   column names    check.names = FALSE, and non-syntactic names are written in backticks.                            *
- *   factor levels   every categorical variable gets factor(..., levels = ...) with Phonometrica's order, which puts    *
- *                   a user-set reference level first.                                                                 *
- *   contrasts       options(contrasts = ...) is reset, in case the user's .Rprofile changed it; a factor with sum     *
- *                   contrasts gets its contrast matrix.                                                               *
- *   coding          Phonometrica codes factors by R's own margin rule (full_dummy_coding, formula.hpp), so a formula  *
- *                   without an intercept or without its lower-order terms has the same columns in both programs;    *
- *                   compute_names derives the expected names with the same rule.                                      *
- *   method          REML/ML is always written out.                                                                    *
- *   Student t       glmmTMB's t_family diverges on a Hz-scale response, so the script fits a standardized response    *
- *                   and transforms back (exact for a location-scale family).                                          *
- *   smooths         GAMs go to mgcv::gam() with the basis spelled out (s(x) is "cr" here, "tp" in mgcv) and the       *
- *                   same criterion (GCV.Cp, REML or ML). mgcv cannot read non-syntactic names in such a formula, so   *
- *                   script aliases them. Compared per smooth: EDF and log10(sp), keyed by mgcv's label.               *
- *   AR(1)           Gaussian GAMs with AR(1) residuals go to mgcv::bam(rho, AR.start, discrete = FALSE). The series   *
- *                   columns are exported with the model; the script sorts by series and time if Phonometrica did,    *
- *                   rebuilds AR.start, and uses Phonometrica's rho (estimated or not). The fit itself reimplements   *
- *                   bam()'s AR(1) model (mgcv, by Simon N. Wood, GPL-2+): see penalized_lm() in regression.cpp.      *
- *                                                                                                                     *
- * Coefficients are joined on a canonical R-side key: the R coefficient name without backticks, with the components of *
- * an interaction sorted bytewise (R orders interaction components by first appearance in the formula, which need not  *
- * be Phonometrica's order). Random-effect groups are joined by position, because glmmTMB passes group names through   *
- * make.names() (so "school:class" becomes "school.class" and a repeated "speaker" becomes "speaker.1").               *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — implementation of export_r.hpp.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// The generated script must fit *the same model on the same rows*, or the comparison manufactures a discrepancy that
+// is not a bug. Each rule below closes one way in which the R fit could silently differ:
+//
+//   rows            data.csv is the model frame (Model::source_rows), not the source table.
+//   column types    read.csv gets an explicit colClasses, so a categorical column with numeric-looking codes ("01",
+//                   "1.0") stays a string and groups exactly as Phonometrica grouped it.
+//   column names    check.names = FALSE, and non-syntactic names are written in backticks.
+//   factor levels   every categorical variable gets factor(..., levels = ...) with Phonometrica's order, which puts
+//                   a user-set reference level first.
+//   contrasts       options(contrasts = ...) is reset, in case the user's .Rprofile changed it; a factor with sum
+//                   contrasts gets its contrast matrix.
+//   coding          Phonometrica codes factors by R's own margin rule (full_dummy_coding, formula.hpp), so a formula
+//                   without an intercept or without its lower-order terms has the same columns in both programs;
+//                   compute_names derives the expected names with the same rule.
+//   method          REML/ML is always written out.
+//   Student t       glmmTMB's t_family diverges on a Hz-scale response, so the script fits a standardized response
+//                   and transforms back (exact for a location-scale family).
+//   smooths         GAMs go to mgcv::gam() with the basis spelled out (s(x) is "cr" here, "tp" in mgcv) and the
+//                   same criterion (GCV.Cp, REML or ML). mgcv cannot read non-syntactic names in such a formula, so
+//                   script aliases them. Compared per smooth: EDF and log10(sp), keyed by mgcv's label.
+//   AR(1)           Gaussian GAMs with AR(1) residuals go to mgcv::bam(rho, AR.start, discrete = FALSE). The series
+//                   columns are exported with the model; the script sorts by series and time if Phonometrica did,
+//                   rebuilds AR.start, and uses Phonometrica's rho (estimated or not). The fit itself reimplements
+//                   bam()'s AR(1) model (mgcv, by Simon N. Wood, GPL-2+): see penalized_lm() in regression.cpp.
+//
+// Coefficients are joined on a canonical R-side key: the R coefficient name without backticks, with the components of
+// an interaction sorted bytewise (R orders interaction components by first appearance in the formula, which need not
+// be Phonometrica's order). Random-effect groups are joined by position, because glmmTMB passes group names through
+// make.names() (so "school:class" becomes "school.class" and a repeated "speaker" becomes "speaker.1").
 
 #include <algorithm>
 #include <charconv>

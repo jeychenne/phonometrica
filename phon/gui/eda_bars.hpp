@@ -1,27 +1,11 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 06/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: data behind the bar charts of the Explore tab: the number of rows in each cell (facet × group × category), *
- * or, with a numeric variable, its mean in each cell with the standard deviation, the standard error and a Student t *
- * confidence interval. Shares (for 100 % bars) are the count of a cell over the count of its category in its facet.  *
- * With units (e.g. speakers), the means are those of the units' own means. The computation has no GUI dependency, so  *
- * that it can be tested on its own.                                                                                   *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — data behind the bar charts of the Explore tab: the number of rows in each cell (facet × group ×
+// category), or, with a numeric variable, its mean in each cell with the standard deviation, the standard error and a
+// Student t confidence interval.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// Shares (for 100 % bars) are the count of a cell over the count of its category in its facet. With units (e.g.
+// speakers), the means are those of the units' own means. The computation has no GUI dependency, so that it can be
+// tested on its own.
 
 #ifndef PHONOMETRICA_GUI_EDA_BARS_HPP
 #define PHONOMETRICA_GUI_EDA_BARS_HPP

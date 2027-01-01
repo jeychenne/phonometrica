@@ -1,28 +1,19 @@
-/**********************************************************************************************************************
- *                                                                                                                    *
- * Copyright (C) 2019-2026 Julien Eychenne <jeychenne@gmail.com>                                                      *
- *                                                                                                                    *
- * The contents of this file are subject to the Mozilla Public License Version 2.0 (the "License"); you may not use   *
- * this file except in compliance with the License. You may obtain a copy of the License at                           *
- * http://www.mozilla.org/MPL/.                                                                                       *
- *                                                                                                                    *
- * Created: 15/12/2026                                                                                                *
- *                                                                                                                    *
- * Purpose: check the density of the fixed-effect prior of Bayesian fits (FixedEffectPrior in statistics/prior.hpp,    *
- * fix batch 16, audit A5a-F1). The automatic priors are independent normals on Cβ, C unit triangular (the intercept  *
- * at the means of the columns, the other coefficients with their numeric components centred inside every product    *
- * column). Checked on y ~ x * z * f (8 coefficients): det C = 1 and C − I nilpotent; the log density FixedEffectPrior *
- * computes (nll) against the log density of the multivariate normal with precision Λ = C'DC and mean Λ⁻¹C'Dm, at     *
- * random points; and, for two coefficients with a C far from the identity, that exp(−nll) integrates to 1.           *
- * Also the prior of the covariance of a random term on the centred covariance T D Tᵀ (fix batch 16b): equal to the  *
- * prior on D when T = I, a change of variables of the centred density when T is far from I, and its mass.          *
- * And the density of the exported Stan program of a term with priors set by the user (export_stan.cpp).              *
- * The prior of a random term is computed from the engine's parameters (log SDs and stick-breaking coordinates), not   *
- * from the covariance matrix: checked against values computed with mpmath from the definitions                        *
- * (gen_prior_density_reference.py), also where the covariance is singular in double precision, and against the form   *
- * that factorized the covariance (the engine's until 2026-12-28, kept here as a reference away from the boundary).    *
- *                                                                                                                    *
- **********************************************************************************************************************/
+// Phonometrica — check the density of the fixed-effect prior of Bayesian fits (FixedEffectPrior in
+// statistics/prior.hpp, fix batch 16, audit A5a-F1).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// The automatic priors are independent normals on Cβ, C unit triangular (the intercept at the means of the columns, the
+// other coefficients with their numeric components centred inside every product column). Checked on y ~ x * z * f (8
+// coefficients): det C = 1 and C − I nilpotent; the log density FixedEffectPrior computes (nll) against the log density
+// of the multivariate normal with precision Λ = C'DC and mean Λ⁻¹C'Dm, at random points; and, for two coefficients with
+// a C far from the identity, that exp(−nll) integrates to 1. Also the prior of the covariance of a random term on the
+// centred covariance T D Tᵀ (fix batch 16b): equal to the prior on D when T = I, a change of variables of the centred
+// density when T is far from I, and its mass. And the density of the exported Stan program of a term with priors set by
+// the user (export_stan.cpp). The prior of a random term is computed from the engine's parameters (log SDs and
+// stick-breaking coordinates), not from the covariance matrix: checked against values computed with mpmath from the
+// definitions (gen_prior_density_reference.py), also where the covariance is singular in double precision, and against
+// the form that factorized the covariance (the engine's until 2026-12-28, kept here as a reference away from the
+// boundary).
 
 #include <algorithm>
 #include <cmath>

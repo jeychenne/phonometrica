@@ -1,27 +1,10 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2026 Julien Eychenne                                                                                  *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more        *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 09/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: settings for "Tag parts of speech": tag the words of an orthographic transcription with their part of     *
- * speech, lemma and morphological features (Tagger), in new layers. With an annotation, the user picks one of its     *
- * interval layers; without one (batch mode, from the Speech menu), the user picks annotations of the project and the  *
- * name of the layer to tag in each. The model is that of a plugin or a file (see TaggingModelField).                  *
- * Settings are remembered between sessions (tag/...).                     *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — settings for "Tag parts of speech": tag the words of an orthographic transcription with their part of
+// speech, lemma and morphological features (Tagger), in new layers.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// With an annotation, the user picks one of its interval layers; without one (batch mode, from the Speech menu), the
+// user picks annotations of the project and the name of the layer to tag in each. The model is that of a plugin or a
+// file (see TaggingModelField). Settings are remembered between sessions (tag/...).
 
 #ifndef PHONOMETRICA_TAG_DIALOG_HPP
 #define PHONOMETRICA_TAG_DIALOG_HPP

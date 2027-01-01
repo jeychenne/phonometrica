@@ -1,5 +1,5 @@
 // Phonometrica engine — UTF-8 codec and UAX #29 segmentation implementation.
-// Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 //
 // Adapted from calao's src/runtime/utf8.c. The property tables are in
 // base/unicode_tables.cpp; the rules follow UAX #29 as of Unicode 18.0.

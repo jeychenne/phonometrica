@@ -1,36 +1,19 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2026 Julien Eychenne                                                                                  *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more        *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 15/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: see header. The interpreter follows ICU's (i18n/nfrule.cpp, nfrs.cpp, nfsubs.cpp), whose behaviour defines *
- * what the rules mean:                                                                                                *
- *                                                                                                                     *
- * - A rule "base: text;" applies to the numbers from its base value up to the next rule's. Its divisor is the largest *
- *   power of its radix (10, or the one given as "base/radix") not above the base value. A rule with a modulus         *
- *   substitution whose base value is not a multiple of its divisor is not used for multiples of the divisor: the     *
- *   rule before it is ("rollback": "101: cent >>;" is not used for 200).                                              *
- * - In the text, "<<" is the number divided by the divisor, ">>" the remainder, "==" the number itself, each spelled  *
- *   out with the rule set named between the marks ("<%spellout-cardinal<"), or the rule's own set if none is named,   *
- *   or written with digits ("=#,##0="). ">>>" spells out the remainder with the rule just before this one.            *
- * - "$(cardinal,one{...}other{...})$" is chosen with the plural rules of the locale, for the number divided by the    *
- *   divisor.                                                                                                          *
- * - "x.x:" spells out decimals: "<<" is the integral part, ">>" the fractional digits one by one (separated by        *
- *   spaces; not with ">>>"). "0.x:" is used instead for numbers below 1, "-x:" for negative numbers.                  *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — implementation of number_speller.hpp.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// The interpreter follows ICU's (i18n/nfrule.cpp, nfrs.cpp, nfsubs.cpp), whose behaviour defines what the rules mean:
+//
+// - A rule "base: text;" applies to the numbers from its base value up to the next rule's. Its divisor is the largest
+//   power of its radix (10, or the one given as "base/radix") not above the base value. A rule with a modulus
+//   substitution whose base value is not a multiple of its divisor is not used for multiples of the divisor: the
+//   rule before it is ("rollback": "101: cent >>;" is not used for 200).
+// - In the text, "<<" is the number divided by the divisor, ">>" the remainder, "==" the number itself, each spelled
+//   out with the rule set named between the marks ("<%spellout-cardinal<"), or the rule's own set if none is named,
+//   or written with digits ("=#,##0="). ">>>" spells out the remainder with the rule just before this one.
+// - "$(cardinal,one{...}other{...})$" is chosen with the plural rules of the locale, for the number divided by the
+//   divisor.
+// - "x.x:" spells out decimals: "<<" is the integral part, ">>" the fractional digits one by one (separated by
+//   spaces; not with ">>>"). "0.x:" is used instead for numbers below 1, "-x:" for negative numbers.
 
 #include <algorithm>
 #include <map>

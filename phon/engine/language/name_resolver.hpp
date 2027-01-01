@@ -1,5 +1,5 @@
 // Phonometrica engine — the names of a script, for the script editor.
-// Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 //
 // Links every name written in a script to the thing that it stands for: two variables called `x` in two functions are two
 // names, whereas all the versions of a function are one. The scopes are those of the compiler (compile/lower.cpp): a name

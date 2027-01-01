@@ -1,5 +1,5 @@
 // Phonometrica engine — system / filesystem standard library (architecture §12).
-// Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 //
 // Path and directory functions. Every
 // operation goes through base/file_system.* — the Unicode-correct path

@@ -1,27 +1,11 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2026 Julien Eychenne                                                                                  *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more        *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 07/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: conversion of orthographic transcriptions into phonemic ones (grapheme-to-phoneme conversion), with a      *
- * pronunciation dictionary (MFA format) and/or espeak-ng. The result is an interval layer with the same boundaries    *
- * as the source, which the user can check and correct, and then align as a phonemic transcription (ForcedAligner,     *
- * Input::Phones): words are separated by spaces, and phones of several letters are written with tie bars (d͡ʒ), so    *
- * that the aligner reads back the same phones. No acoustic model is needed.                                           *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — conversion of orthographic transcriptions into phonemic ones (grapheme-to-phoneme conversion), with a
+// pronunciation dictionary (MFA format) and/or espeak-ng.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// The result is an interval layer with the same boundaries as the source, which the user can check and correct, and
+// then align as a phonemic transcription (ForcedAligner, Input::Phones): words are separated by spaces, and phones of
+// several letters are written with tie bars (d͡ʒ), so that the aligner reads back the same phones. No acoustic model is
+// needed.
 
 #ifndef PHONOMETRICA_PHONETIZER_HPP
 #define PHONOMETRICA_PHONETIZER_HPP

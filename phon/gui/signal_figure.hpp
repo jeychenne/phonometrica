@@ -1,25 +1,7 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 05/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: Publication figures of a sound or annotation view: the description of a figure (time range, signal panels, *
- *          annotation layers, style), the data computed for it at the output resolution, and a renderer that paints   *
- *          it with QPainter in points, shared by the preview and the PDF, SVG, PNG and TIFF exports.                  *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — publication figures of a sound or annotation view: the description of a figure (time range, signal
+// panels, annotation layers, style), the data computed for it at the output resolution, and a renderer that paints it
+// with QPainter in points, shared by the preview and the PDF, SVG, PNG and TIFF exports.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 
 #ifndef PHONOMETRICA_SIGNAL_FIGURE_HPP
 #define PHONOMETRICA_SIGNAL_FIGURE_HPP

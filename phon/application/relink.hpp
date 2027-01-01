@@ -1,26 +1,9 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 06/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: finding the files of a project that were moved (see Project::relink). Two ways: from one file that the    *
- * user located, infer how its folder moved and apply the same move to the other files (a corpus moved or renamed as   *
- * a whole); or index a folder and find each file by name, choosing among files of the same name the one whose path    *
- * ends like the old one.                                                                                              *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — finding the files of a project that were moved (see Project::relink).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// Two ways: from one file that the user located, infer how its folder moved and apply the same move to the other files
+// (a corpus moved or renamed as a whole); or index a folder and find each file by name, choosing among files of the
+// same name the one whose path ends like the old one.
 
 #ifndef PHONOMETRICA_RELINK_HPP
 #define PHONOMETRICA_RELINK_HPP

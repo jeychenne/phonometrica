@@ -1,31 +1,15 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2026 Julien Eychenne                                                                                  *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more        *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 06/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: see header. The graph follows Hugging Face's Wav2Vec2ForCTC:                                               *
- *   - feature encoder: 1-D convolutions, each followed by a layer norm over channels (or, for "group" models, a      *
- *     group norm on the first layer only) and GELU;                                                                   *
- *   - feature projection: layer norm and linear layer;                                                                *
- *   - convolutional positional embedding: grouped 1-D convolution (ggml has no grouped convolution, so each group     *
- *     is an im2col and a matrix product), "same" padding, GELU, added to the input;                                   *
- *   - transformer encoder, pre-norm ("stable layer norm", XLS-R) or post-norm (base models);                          *
- *   - linear CTC head, then a log softmax computed in double precision.                                               *
- * Tensors are laid out channels first (ne0 = channels, ne1 = time) except where a convolution needs time first.      *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — implementation of wav2vec2.hpp.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// The graph follows Hugging Face's Wav2Vec2ForCTC:
+//   - feature encoder: 1-D convolutions, each followed by a layer norm over channels (or, for "group" models, a
+//     group norm on the first layer only) and GELU;
+//   - feature projection: layer norm and linear layer;
+//   - convolutional positional embedding: grouped 1-D convolution (ggml has no grouped convolution, so each group
+//     is an im2col and a matrix product), "same" padding, GELU, added to the input;
+//   - transformer encoder, pre-norm ("stable layer norm", XLS-R) or post-norm (base models);
+//   - linear CTC head, then a log softmax computed in double precision.
+// Tensors are laid out channels first (ne0 = channels, ne1 = time) except where a convolution needs time first.
 
 #include <phon/application/wav2vec2.hpp>
 #include <phon/application/speech_cpu.hpp>

@@ -1,22 +1,9 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- * Purpose: The data behind the predictions of a model, for the Effects tab: the observations used by the model,       *
- * their means for each level of a grouping factor (e.g. each speaker), or the partial residuals. The points are       *
- * computed on the scale of the response, as the predictions are, before any variable is shown on its original scale.  *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — the data behind the predictions of a model, for the Effects tab: the observations used by the model,
+// their means for each level of a grouping factor (e.g. each speaker), or the partial residuals.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// The points are computed on the scale of the response, as the predictions are, before any variable is shown on its
+// original scale.
 
 #ifndef PHONOMETRICA_GUI_EFFECTS_POINTS_HPP
 #define PHONOMETRICA_GUI_EFFECTS_POINTS_HPP

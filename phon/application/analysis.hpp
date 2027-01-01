@@ -1,24 +1,8 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 30/03/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: an Analysis holds a reference to a DataTable (concordance or dataset) and a collection of fitted models.   *
- *          Serialized as XML (.phon-analysis). The source DataTable is referenced by path.                            *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — an Analysis holds a reference to a DataTable (concordance or dataset) and a collection of fitted
+// models.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// Serialized as XML (.phon-analysis). The source DataTable is referenced by path.
 
 #ifndef PHONOMETRICA_ANALYSIS_HPP
 #define PHONOMETRICA_ANALYSIS_HPP

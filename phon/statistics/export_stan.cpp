@@ -1,167 +1,149 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 21/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: see export_stan.hpp.                                                                                       *
- *                                                                                                                     *
- * The exported model must be the model Phonometrica fitted, so that the comparison measures the accuracy of the       *
- * approximation and nothing else. For a Gaussian model without random effects, the fit (gaussian_posterior() in      *
- * bayesian.cpp) targets                                                                                               *
- *                                                                                                                     *
- *     p(beta, sigma | y)  ∝  Π_i N(y_i − offset_i; x_i'beta, sigma²) · Π_j N(c_j'beta; m_j, s_j²) · p(sigma)           *
- *                                                                                                                     *
- * on the stored X, y and offset, with the rows c_j of C from resolve_fixed_prior() (det C = 1; the prior of beta does  *
- * not depend on sigma) and p(sigma) = priors.residual. Nothing rescales the response. The Stan program states exactly *
- * this; the coefficients are sampled in the coordinates theta of the thin QR decomposition of the design, X = Q R    *
- * (beta = R⁻¹ theta, X beta = Q theta: a linear map with a constant Jacobian), which only helps NUTS. Centering the  *
- * columns was not enough: a factor column and its interaction with a predictor far from zero stay collinear (most  *
- * transitions then reach the maximum tree depth). fit() refuses N ≤ K and rank-deficient designs, so R is          *
- * invertible; the export checks it again.                                                                            *
- *                                                                                                                     *
- * The stored summaries are those of the exact posterior (σ integrated by quadrature): the mean, SD and median of each *
- * coefficient, and its equal-tailed 2.5% and 97.5% quantiles; the mean, SD and equal-tailed bounds of sigma (no       *
- * median). fit_bayes.R compares them with the same summaries of the draws.                                           *
- *                                                                                                                     *
- * The five other families (step 2) have the same design, prior of beta and offset, on the link scale; their fits    *
- * (checked 2026-12-21) target the likelihood times the priors below, which the program states:                       *
- *                                                                                                                     *
- *   - binomial (logit, Bernoulli y in {0, 1}) and Poisson (log): no hyperparameter. bayesian_adjust() in            *
- *     bayesian.cpp stores as the mean the posterior mode plus the simplified Laplace shift (capped at 2.5 SD), not an *
- *     exact posterior mean; the SD, median and equal-tailed bounds come from importance-weighted t draws (control     *
- *     variates against the normal approximation), or, without draws (n (p + 60) + 3 p^2 above 2.5e5, i.e. thousands *
- *     of rows, or a failed mode: legacy_adjust), from the normal approximation: median = mean, bounds                 *
- *     mean ± 1.96 SD (detected here from the stored numbers, normal_bounds());                                     *
- *   - negative binomial (log, variance mu + mu^2 / theta: Stan's neg_binomial_2), beta (logit, shapes mu phi and     *
- *     (1 − mu) phi) and Student t (identity, scale sigma, nu degrees of freedom): no_re_bayesian_laplace() in          *
- *     mixed_model.cpp integrates over the logs of the dispersion parameters (inla_grid_integrate_pirls); the priors   *
- *     are Gamma(shape, rate) on theta (priors.negbin_theta) and phi (priors.beta_phi), priors.residual on sigma and  *
- *     priors.student_nu on nu, a Gamma or a Uniform(a, b) with 2 <= a < b <= 1000, nu restricted to [2, 1000]          *
- *     (student_bounds.hpp: the rule places no point outside this box, a uniform prior gives no weight outside [a, b]).*
- *     Mean, SD, median and equal-tailed bounds of each coefficient from the mixture over the points; mean, SD and    *
- *     equal-tailed bounds of each dispersion parameter on its natural scale. The Student t fit works in units of the  *
- *     scale of the response inside its optimiser only (apply_response_scale): the target is that of the raw response.*
- *     When the Hessian in the dispersion parameters is not positive definite, the fit falls back to                   *
- *     bayesian_summaries() in fitting.cpp: posterior.kind "gaussian", bounds mean ± 1.96 SD, and no summary of the    *
- *     dispersion parameters at all (hyper_names empty). Such a fit is still exported, its missing summaries empty.   *
- *                                                                                                                     *
- * Random terms with one column (step 3: (1 | g), (0 + x | g), crossed, nested; checked 2026-12-21). The mixed fits  *
- * (mixed_model_posterior() in mixed_model.cpp) target the likelihood given eta = offset + X beta + Σ_k Z_k u_k, times *
- * N(u_kj; 0, sd_k²) for each level j of term k, the prior of beta above, the prior of each sd_k and the priors of     *
- * the family. The SDs are absolute in every family: the Gaussian objective works with the absolute Cholesky factor   *
- * of the covariance and σ² not profiled out (GaussianCholObjective, GaussianSystem::solve, u = Λv), the others with  *
- * N(u; 0, D) in the Laplace objective. The prior of sd_k is priors.variance_prior_at(k, G) (prior.hpp): one          *
- * PC(s / d_k, 0.05) per SD when variance_auto (resolve_random_effect_priors() in fitting.cpp, d_k the scale of the   *
- * column), else the common variance_components (PC = exponential on the SD, half-Cauchy, half-normal); a term with   *
- * one column has T = I (random_centring empty for it), so no centring enters. (1 | a/b) is the two terms (1 | a)    *
- * and (1 | b:a); RandomEffectGroup::indices gives the level of each observation (levels: the cells as text, the    *
- * pair of cells for b:a), Z_design its column. The integration over θ (log SDs, then the logs of the dispersion parameters) uses the *
- * rule of inla_hyper_rule(); given θ, (beta, u) are integrated exactly for a Gaussian response and by the Laplace    *
- * approximation otherwise, the mean of beta with the simplified Laplace shift (and the correction of GroupPass for   *
- * binomial, Poisson and negative binomial models with one term). Stored: coefficients from the mixture              *
- * (write_mixture_coefficients: mean, SD, median, equal-tailed quantiles); for each term sd(<term>|<group>) then the   *
- * family items, mean, SD and equal-tailed bounds on the log scale mapped back, no median (mixed_hyper_items,         *
- * write_rule_hyper_summaries). Fallbacks: bayesian_summaries() in fitting.cpp when the posterior step left nothing   *
- * (posterior.kind "gaussian", bounds mean ± 1.96 SD, SDs at their mode with NaN SD and bounds, no dispersion item:   *
- * mixed_fallback()); a rule that kept the mode alone (integration_points == 1: mixed_mode_alone()). The warnings of  *
- * the rule and of separation are in fit_warning, which is not saved with an analysis.                               *
- *                                                                                                                     *
- * Random terms with q >= 2 columns (step 4; checked 2026-12-21). The engine works on θ = (log σ_t, stick-breaking    *
- * coordinates ω of the Cholesky factor L_R of the correlation matrix), D = diag(σ) L_R L_R' diag(σ)                  *
- * (unpack_cholesky() in mixed_model.cpp), and adds random_term_log_prior() (prior.hpp) through                       *
- * variance_prior_log_density() (mixed_model.cpp). With T = I that is Σ_t [log p_t(σ_t) + log σ_t] + Σ_{i≥1} (q − i − *
- * 1 + 2(η − 1)) log L_R[i,i] + log |∂L_R/∂ω|: the density of the SD priors and of an LKJ(η) prior of R, whose density *
- * on L_R is lkj_corr_cholesky(η), with the Jacobians of θ. With the stored T (priors.random_centring[k], unit         *
- * triangular up to the order of the columns), it is that function at D_c = T D T' plus K(D) − K(D_c), K = log         *
- * |∂D/∂θ|, i.e. the same prior on (SDs, correlations) of D_c, as |∂D_c/∂D| = |det T|^(q+1) = 1. The program samples   *
- * the SDs and the Cholesky factor of D_c, so that no Jacobian is needed, and reports those of D.                    *
- *                                                                                                                     *
- * T is built once, by resolve_random_effect_priors() (fitting.cpp), from the means over the rows of the fit:         *
- * T[k,j] is the product of the means of the numeric variables that column j has in addition to those of column k,     *
- * for the columns with the same factor levels (none included). (1 + x | g): T[0,1] = mean(x). (1 + f + x | g): the   *
- * same, the columns of f untouched; (1 + f * x | g): also T[f, f:x] = mean(x). It is empty (I) for a term without     *
- * such a pair (factors alone, (0 + x + z | g)) or with zero means. The export writes the stored T. The mode search    *
- * of the engine keeps det R ≥ 1e-8 (OuterFrame::correlations_ok), the integration does not: the target has no such    *
- * limit.                                                                                                              *
- *                                                                                                                     *
- * Priors set by the user (added 2026-12-23). When the variance or the LKJ prior was set by the user, the fit stores   *
- * no T, and the priors of every random term are on D. The SDs and correlations of D are bad coordinates for the       *
- * sampler when a predictor is far from zero: the posterior is a thin ridge, on which the chains do not mix (R-hat     *
- * 2.66 on bayes_rs_raw_far of test_export_r.phon). re_centring() therefore rebuilds the T that the default priors     *
- * would have, for the sampling only: the parameters are the SDs σ_c and the Cholesky factor L_c of the correlations   *
- * of D_c = T D T', with the priors on (σ, R) of D and the Jacobian. As D_tt = σ_t² and D_ij = σ_i σ_j R_ij, |∂D/∂(σ,  *
- * R)| = 2^q Π σ_t^q; with |∂D/∂D_c| = 1,                                                                              *
- *                                                                                                                     *
- *     |∂(σ, R)/∂(σ_c, R_c)| = p^q,    p = Π σ_c,t / Π σ_t,    |R| = |D| / Π σ_t² = |R_c| p²,                          *
- *                                                                                                                     *
- * so that the LKJ density |R|^(η − 1) times the Jacobian is |R_c|^(η − 1) p^(q + 2(η − 1)). The first factor, with the*
- * Jacobian of R_c = L_c L_c', is lkj_corr_cholesky(η) on L_c; the program adds (q + 2(η − 1)) log p. The T of the     *
- * sampling has no effect on the target (any unit triangular matrix would do), so it is used for every term that has   *
- * one, whether or not the predictor is far from zero; the fit itself changes coordinates only if the mean of the      *
- * predictor exceeds its SD (far_from_zero() in mixed_model.cpp). A term with T = I keeps the direct program. Checked  *
- * against raw_term_log_prior() in tools/test_prior_density.cpp.                                                       *
- *                                                                                                                     *
- * Stored for a term: sd(<column>|<group>) for each column, then cor(<column_j>,<column_i>|<group>) for the pairs      *
- * (0,1), (0,2), (1,2), ..., of D, on their natural scale; the bounds of a correlation on the scale of Fisher's z,    *
- * mapped back (mixed_hyper_items). The normal fallback (mixed_fallback()) stores no correlation at all. fit() warns   *
- * from uncompared_random_params() variance and correlation parameters on (bayesian_range_warning() in fitting.cpp).   *
- *                                                                                                                     *
- * Smooth terms (step 5; checked 2026-12-22 in "Bayesian GAMs" of regression.cpp). A GAM has the design X = [X_p X_1   *
- * X_2 ...], K parametric columns with the prior of beta above and the columns of each smooth (fit() refuses smooths   *
- * together with (1 | g) terms). hyper_eval in penalized_lm() and penalized_glm_core() targets the likelihood given    *
- * eta = offset + X beta, times N(beta_s; 0, (Σ_m (c_m / tau_m)² S_m)⁻) for each smooth, improper: flat on the null    *
- * space of Σ S_m, with the factor |Σ_m (c_m / tau_m)² S_m|₊^(1/2) (PenaltySet::log_pdet), times the priors of tau_m   *
- * (priors.variance_components, common to all of them, whatever variance_term_priors holds), of sigma (absolute, not a *
- * factor of tau: lambda_m = (c_m sigma / tau_m)² in units of sigma² for a Gaussian response) and of the dispersion    *
- * parameters. S_m is the penalty with mgcv's scaling, c_m that of penalty_reference_sd(); both are kept in            *
- * Model::smooth_penalties. The Student t fit works on y / s0 with rescaled priors, which is the same posterior.       *
- * The fit clamps log10(lambda) to [−5, 12]; the program has no such limit, which would matter only for a posterior    *
- * that reaches tau_m = 316 c_m (times sigma for a Gaussian response).                                                 *
- *                                                                                                                     *
- * The program samples every smooth in non-centered form (the centered form leaves about 1,500 divergent transitions   *
- * on model M_A of gen_reference_gam.R): with one penalty, tau times standard normal coordinates in the eigenbasis of  *
- * S; for a tensor product, in the eigenbasis of Σ c_m² S_m, standard normal coordinates divided by the Cholesky       *
- * factor of the precision matrix, which gives the prior its determinant. The centered form with the log-determinant   *
- * written out, that of the reference program, was tried first (2026-12-22): it agrees on model M_TE, but on s(x) +    *
- * s(z) + ti(x, z), where the SDs of ti() reach 0, it left 29 of 8,000 transitions divergent with adapt_delta = 0.99,  *
- * against 2, and did not converge on te() by a factor. The parametric columns and the null spaces of the penalties    *
- * are orthogonalized together (thin QR), as the columns of a model without smooths. Stored summaries: beta, se for    *
- * all the coefficients (posterior means and SDs), with quantiles for the parametric ones; the quantiles of the        *
- * smooths' coefficients come from the stored posterior (smooth_coef_summary() in emmeans.cpp), as those of the        *
- * parametric ones, the curves and the predictions: with the shape of its weighted draws, or, for a Gaussian model (no *
- * draws), from its mixture.                                                                                           *
- *                                                                                                                     *
- * Random smooths s(x, g, bs=fs) (added 2026-12-23). assemble_factor_smooth() in smooth.cpp builds one block of q      *
- * columns per level of g, with the same q basis functions in each (thin plate basis with m = 1: q - 1 functions and a *
- * column of ones, up to the sign; cubic basis: q - 2 functions and two straight lines), and two or three diagonal     *
- * penalties with disjoint supports: the wiggliness on the first functions of every level, then one ridge per          *
- * remaining function. fit() applies mgcv's scale.penalty (S_scale), no centering constraint, and masks the rows of    *
- * the other levels of a by-factor. The precision matrix of the prior, Σ_m (c_m / tau_m)² S_m (above), is therefore    *
- * diagonal: coefficient j, whose only penalty is m, has the prior N(0, tau_m² / (c_m² S_m[j,j])), independent of the  *
- * others, and the factor |Σ_m (c_m / tau_m)² S_m|^(1/2) (the diagonal branch of PenaltySet::log_pdet) is that of the  *
- * normalizing constants of these priors. The program states exactly this, non-centered, from the penalty of each      *
- * coefficient (pen_k) and its entry in it (S_diag_k): no Cholesky factor of the size of the term (hundreds of         *
- * coefficients), and no null space. The c_m are those of penalty_reference_sd() and the priors of the tau_m the       *
- * common one, as for the other smooths. Checked on 2026-12-23 against a program with the dense penalties of mgcv      *
- * (rstan's log_prob, equal up to a constant); check_export_bayes.R keeps the part that needs no Stan (the density of  *
- * the prior). mgcv may choose other signs of the basis functions, and another pair of straight lines on the cubic     *
- * basis, hence .align_random_smooths() in fit_bayes.R.                                                                *
- *                                                                                                                     *
- * Labels, formulas and coefficient names appear in the Stan program inside comments only, on one line each.          *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — implementation of export_stan.hpp.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// The exported model must be the model Phonometrica fitted, so that the comparison measures the accuracy of the
+// approximation and nothing else. For a Gaussian model without random effects, the fit (gaussian_posterior() in
+// bayesian.cpp) targets
+//
+//     p(beta, sigma | y)  ∝  Π_i N(y_i − offset_i; x_i'beta, sigma²) · Π_j N(c_j'beta; m_j, s_j²) · p(sigma)
+//
+// on the stored X, y and offset, with the rows c_j of C from resolve_fixed_prior() (det C = 1; the prior of beta does
+// not depend on sigma) and p(sigma) = priors.residual. Nothing rescales the response. The Stan program states exactly
+// this; the coefficients are sampled in the coordinates theta of the thin QR decomposition of the design, X = Q R
+// (beta = R⁻¹ theta, X beta = Q theta: a linear map with a constant Jacobian), which only helps NUTS. Centering the
+// columns was not enough: a factor column and its interaction with a predictor far from zero stay collinear (most
+// transitions then reach the maximum tree depth). fit() refuses N ≤ K and rank-deficient designs, so R is
+// invertible; the export checks it again.
+//
+// The stored summaries are those of the exact posterior (σ integrated by quadrature): the mean, SD and median of each
+// coefficient, and its equal-tailed 2.5% and 97.5% quantiles; the mean, SD and equal-tailed bounds of sigma (no
+// median). fit_bayes.R compares them with the same summaries of the draws.
+//
+// The five other families (step 2) have the same design, prior of beta and offset, on the link scale; their fits
+// (checked 2026-12-21) target the likelihood times the priors below, which the program states:
+//
+//   - binomial (logit, Bernoulli y in {0, 1}) and Poisson (log): no hyperparameter. bayesian_adjust() in
+//     bayesian.cpp stores as the mean the posterior mode plus the simplified Laplace shift (capped at 2.5 SD), not an
+//     exact posterior mean; the SD, median and equal-tailed bounds come from importance-weighted t draws (control
+//     variates against the normal approximation), or, without draws (n (p + 60) + 3 p^2 above 2.5e5, i.e. thousands
+//     of rows, or a failed mode: legacy_adjust), from the normal approximation: median = mean, bounds
+//     mean ± 1.96 SD (detected here from the stored numbers, normal_bounds());
+//   - negative binomial (log, variance mu + mu^2 / theta: Stan's neg_binomial_2), beta (logit, shapes mu phi and
+//     (1 − mu) phi) and Student t (identity, scale sigma, nu degrees of freedom): no_re_bayesian_laplace() in
+//     mixed_model.cpp integrates over the logs of the dispersion parameters (inla_grid_integrate_pirls); the priors
+//     are Gamma(shape, rate) on theta (priors.negbin_theta) and phi (priors.beta_phi), priors.residual on sigma and
+//     priors.student_nu on nu, a Gamma or a Uniform(a, b) with 2 <= a < b <= 1000, nu restricted to [2, 1000]
+//     (student_bounds.hpp: the rule places no point outside this box, a uniform prior gives no weight outside [a, b]).
+//     Mean, SD, median and equal-tailed bounds of each coefficient from the mixture over the points; mean, SD and
+//     equal-tailed bounds of each dispersion parameter on its natural scale. The Student t fit works in units of the
+//     scale of the response inside its optimiser only (apply_response_scale): the target is that of the raw response.
+//     When the Hessian in the dispersion parameters is not positive definite, the fit falls back to
+//     bayesian_summaries() in fitting.cpp: posterior.kind "gaussian", bounds mean ± 1.96 SD, and no summary of the
+//     dispersion parameters at all (hyper_names empty). Such a fit is still exported, its missing summaries empty.
+//
+// Random terms with one column (step 3: (1 | g), (0 + x | g), crossed, nested; checked 2026-12-21). The mixed fits
+// (mixed_model_posterior() in mixed_model.cpp) target the likelihood given eta = offset + X beta + Σ_k Z_k u_k, times
+// N(u_kj; 0, sd_k²) for each level j of term k, the prior of beta above, the prior of each sd_k and the priors of
+// the family. The SDs are absolute in every family: the Gaussian objective works with the absolute Cholesky factor
+// of the covariance and σ² not profiled out (GaussianCholObjective, GaussianSystem::solve, u = Λv), the others with
+// N(u; 0, D) in the Laplace objective. The prior of sd_k is priors.variance_prior_at(k, G) (prior.hpp): one
+// PC(s / d_k, 0.05) per SD when variance_auto (resolve_random_effect_priors() in fitting.cpp, d_k the scale of the
+// column), else the common variance_components (PC = exponential on the SD, half-Cauchy, half-normal); a term with
+// one column has T = I (random_centring empty for it), so no centring enters. (1 | a/b) is the two terms (1 | a)
+// and (1 | b:a); RandomEffectGroup::indices gives the level of each observation (levels: the cells as text, the
+// pair of cells for b:a), Z_design its column. The integration over θ (log SDs, then the logs of the dispersion parameters) uses the
+// rule of inla_hyper_rule(); given θ, (beta, u) are integrated exactly for a Gaussian response and by the Laplace
+// approximation otherwise, the mean of beta with the simplified Laplace shift (and the correction of GroupPass for
+// binomial, Poisson and negative binomial models with one term). Stored: coefficients from the mixture
+// (write_mixture_coefficients: mean, SD, median, equal-tailed quantiles); for each term sd(<term>|<group>) then the
+// family items, mean, SD and equal-tailed bounds on the log scale mapped back, no median (mixed_hyper_items,
+// write_rule_hyper_summaries). Fallbacks: bayesian_summaries() in fitting.cpp when the posterior step left nothing
+// (posterior.kind "gaussian", bounds mean ± 1.96 SD, SDs at their mode with NaN SD and bounds, no dispersion item:
+// mixed_fallback()); a rule that kept the mode alone (integration_points == 1: mixed_mode_alone()). The warnings of
+// the rule and of separation are in fit_warning, which is not saved with an analysis.
+//
+// Random terms with q >= 2 columns (step 4; checked 2026-12-21). The engine works on θ = (log σ_t, stick-breaking
+// coordinates ω of the Cholesky factor L_R of the correlation matrix), D = diag(σ) L_R L_R' diag(σ)
+// (unpack_cholesky() in mixed_model.cpp), and adds random_term_log_prior() (prior.hpp) through
+// variance_prior_log_density() (mixed_model.cpp). With T = I that is Σ_t [log p_t(σ_t) + log σ_t] + Σ_{i≥1} (q − i −
+// 1 + 2(η − 1)) log L_R[i,i] + log |∂L_R/∂ω|: the density of the SD priors and of an LKJ(η) prior of R, whose density
+// on L_R is lkj_corr_cholesky(η), with the Jacobians of θ. With the stored T (priors.random_centring[k], unit
+// triangular up to the order of the columns), it is that function at D_c = T D T' plus K(D) − K(D_c), K = log
+// |∂D/∂θ|, i.e. the same prior on (SDs, correlations) of D_c, as |∂D_c/∂D| = |det T|^(q+1) = 1. The program samples
+// the SDs and the Cholesky factor of D_c, so that no Jacobian is needed, and reports those of D.
+//
+// T is built once, by resolve_random_effect_priors() (fitting.cpp), from the means over the rows of the fit:
+// T[k,j] is the product of the means of the numeric variables that column j has in addition to those of column k,
+// for the columns with the same factor levels (none included). (1 + x | g): T[0,1] = mean(x). (1 + f + x | g): the
+// same, the columns of f untouched; (1 + f * x | g): also T[f, f:x] = mean(x). It is empty (I) for a term without
+// such a pair (factors alone, (0 + x + z | g)) or with zero means. The export writes the stored T. The mode search
+// of the engine keeps det R ≥ 1e-8 (OuterFrame::correlations_ok), the integration does not: the target has no such
+// limit.
+//
+// Priors set by the user (added 2026-12-23). When the variance or the LKJ prior was set by the user, the fit stores
+// no T, and the priors of every random term are on D. The SDs and correlations of D are bad coordinates for the
+// sampler when a predictor is far from zero: the posterior is a thin ridge, on which the chains do not mix (R-hat
+// 2.66 on bayes_rs_raw_far of test_export_r.phon). re_centring() therefore rebuilds the T that the default priors
+// would have, for the sampling only: the parameters are the SDs σ_c and the Cholesky factor L_c of the correlations
+// of D_c = T D T', with the priors on (σ, R) of D and the Jacobian. As D_tt = σ_t² and D_ij = σ_i σ_j R_ij, |∂D/∂(σ,
+// R)| = 2^q Π σ_t^q; with |∂D/∂D_c| = 1,
+//
+//     |∂(σ, R)/∂(σ_c, R_c)| = p^q,    p = Π σ_c,t / Π σ_t,    |R| = |D| / Π σ_t² = |R_c| p²,
+//
+// so that the LKJ density |R|^(η − 1) times the Jacobian is |R_c|^(η − 1) p^(q + 2(η − 1)). The first factor, with the
+// Jacobian of R_c = L_c L_c', is lkj_corr_cholesky(η) on L_c; the program adds (q + 2(η − 1)) log p. The T of the
+// sampling has no effect on the target (any unit triangular matrix would do), so it is used for every term that has
+// one, whether or not the predictor is far from zero; the fit itself changes coordinates only if the mean of the
+// predictor exceeds its SD (far_from_zero() in mixed_model.cpp). A term with T = I keeps the direct program. Checked
+// against raw_term_log_prior() in tools/test_prior_density.cpp.
+//
+// Stored for a term: sd(<column>|<group>) for each column, then cor(<column_j>,<column_i>|<group>) for the pairs
+// (0,1), (0,2), (1,2), ..., of D, on their natural scale; the bounds of a correlation on the scale of Fisher's z,
+// mapped back (mixed_hyper_items). The normal fallback (mixed_fallback()) stores no correlation at all. fit() warns
+// from uncompared_random_params() variance and correlation parameters on (bayesian_range_warning() in fitting.cpp).
+//
+// Smooth terms (step 5; checked 2026-12-22 in "Bayesian GAMs" of regression.cpp). A GAM has the design X = [X_p X_1
+// X_2 ...], K parametric columns with the prior of beta above and the columns of each smooth (fit() refuses smooths
+// together with (1 | g) terms). hyper_eval in penalized_lm() and penalized_glm_core() targets the likelihood given
+// eta = offset + X beta, times N(beta_s; 0, (Σ_m (c_m / tau_m)² S_m)⁻) for each smooth, improper: flat on the null
+// space of Σ S_m, with the factor |Σ_m (c_m / tau_m)² S_m|₊^(1/2) (PenaltySet::log_pdet), times the priors of tau_m
+// (priors.variance_components, common to all of them, whatever variance_term_priors holds), of sigma (absolute, not a
+// factor of tau: lambda_m = (c_m sigma / tau_m)² in units of sigma² for a Gaussian response) and of the dispersion
+// parameters. S_m is the penalty with mgcv's scaling, c_m that of penalty_reference_sd(); both are kept in
+// Model::smooth_penalties. The Student t fit works on y / s0 with rescaled priors, which is the same posterior.
+// The fit clamps log10(lambda) to [−5, 12]; the program has no such limit, which would matter only for a posterior
+// that reaches tau_m = 316 c_m (times sigma for a Gaussian response).
+//
+// The program samples every smooth in non-centered form (the centered form leaves about 1,500 divergent transitions
+// on model M_A of gen_reference_gam.R): with one penalty, tau times standard normal coordinates in the eigenbasis of
+// S; for a tensor product, in the eigenbasis of Σ c_m² S_m, standard normal coordinates divided by the Cholesky
+// factor of the precision matrix, which gives the prior its determinant. The centered form with the log-determinant
+// written out, that of the reference program, was tried first (2026-12-22): it agrees on model M_TE, but on s(x) +
+// s(z) + ti(x, z), where the SDs of ti() reach 0, it left 29 of 8,000 transitions divergent with adapt_delta = 0.99,
+// against 2, and did not converge on te() by a factor. The parametric columns and the null spaces of the penalties
+// are orthogonalized together (thin QR), as the columns of a model without smooths. Stored summaries: beta, se for
+// all the coefficients (posterior means and SDs), with quantiles for the parametric ones; the quantiles of the
+// smooths' coefficients come from the stored posterior (smooth_coef_summary() in emmeans.cpp), as those of the
+// parametric ones, the curves and the predictions: with the shape of its weighted draws, or, for a Gaussian model (no
+// draws), from its mixture.
+//
+// Random smooths s(x, g, bs=fs) (added 2026-12-23). assemble_factor_smooth() in smooth.cpp builds one block of q
+// columns per level of g, with the same q basis functions in each (thin plate basis with m = 1: q - 1 functions and a
+// column of ones, up to the sign; cubic basis: q - 2 functions and two straight lines), and two or three diagonal
+// penalties with disjoint supports: the wiggliness on the first functions of every level, then one ridge per
+// remaining function. fit() applies mgcv's scale.penalty (S_scale), no centering constraint, and masks the rows of
+// the other levels of a by-factor. The precision matrix of the prior, Σ_m (c_m / tau_m)² S_m (above), is therefore
+// diagonal: coefficient j, whose only penalty is m, has the prior N(0, tau_m² / (c_m² S_m[j,j])), independent of the
+// others, and the factor |Σ_m (c_m / tau_m)² S_m|^(1/2) (the diagonal branch of PenaltySet::log_pdet) is that of the
+// normalizing constants of these priors. The program states exactly this, non-centered, from the penalty of each
+// coefficient (pen_k) and its entry in it (S_diag_k): no Cholesky factor of the size of the term (hundreds of
+// coefficients), and no null space. The c_m are those of penalty_reference_sd() and the priors of the tau_m the
+// common one, as for the other smooths. Checked on 2026-12-23 against a program with the dense penalties of mgcv
+// (rstan's log_prob, equal up to a constant); check_export_bayes.R keeps the part that needs no Stan (the density of
+// the prior). mgcv may choose other signs of the basis functions, and another pair of straight lines on the cubic
+// basis, hence .align_random_smooths() in fit_bayes.R.
+//
+// Labels, formulas and coefficient names appear in the Stan program inside comments only, on one line each.
 
 #include <algorithm>
 #include <charconv>

@@ -1,26 +1,9 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 22/03/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: Widget to display time information between the toolbar and the plots in sound and annotation views.        *
- *          Shows the current viewport boundaries (left/right) and selection times in a contrasting colour.             *
- *          Clicking the widget clears the current selection, except over a time-span selection when a sound can be    *
- *          played: the band is then a play button (darker on hover, with a play or stop icon), as in Praat.           *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — widget to display time information between the toolbar and the plots in sound and annotation views.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// Shows the current viewport boundaries (left/right) and selection times in a contrasting colour. Clicking the widget
+// clears the current selection, except over a time-span selection when a sound can be played: the band is then a play
+// button (darker on hover, with a play or stop icon), as in Praat.
 
 #ifndef PHONOMETRICA_TIME_AXIS_WIDGET_HPP
 #define PHONOMETRICA_TIME_AXIS_WIDGET_HPP

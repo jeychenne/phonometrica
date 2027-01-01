@@ -1,29 +1,13 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2026 Julien Eychenne                                                                                  *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more        *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 25/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: a document that keeps its metadata in its own file, as YAML: a note (in its front matter) or a script (in  *
- * a block of comments). The project file does not store it.                                                           *
- *                                                                                                                     *
- * The key `description` is the description; every other key whose value is a one-line text, number or boolean is a    *
- * property (a number or a boolean if the value is not quoted, unless the category already has another type). The      *
- * other entries (lists, maps, values whose type does not match their category...) are kept as they are and written    *
- * back unchanged.                                                                                                     *
- *                                                                                                                     *
- **********************************************************************************************************************/
+// Phonometrica — a document that keeps its metadata in its own file, as YAML: a note (in its front matter) or a script
+// (in a block of comments).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// The project file does not store it.
+//
+// The key `description` is the description; every other key whose value is a one-line text, number or boolean is a
+// property (a number or a boolean if the value is not quoted, unless the category already has another type). The
+// other entries (lists, maps, values whose type does not match their category...) are kept as they are and written
+// back unchanged.
 
 #ifndef PHONOMETRICA_FRONT_MATTER_DOCUMENT_HPP
 #define PHONOMETRICA_FRONT_MATTER_DOCUMENT_HPP

@@ -1,24 +1,6 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2026 Julien Eychenne                                                                                  *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more        *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 19/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: the transcription that runs in the background, in the status bar: its progress and a Cancel button, then a *
- * button that shows the result, or the error, when it has ended.                                                      *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — the transcription that runs in the background, in the status bar: its progress and a Cancel button,
+// then a button that shows the result, or the error, when it has ended.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 
 #ifndef PHONOMETRICA_TRANSCRIPTION_STATUS_HPP
 #define PHONOMETRICA_TRANSCRIPTION_STATUS_HPP

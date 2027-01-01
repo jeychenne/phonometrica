@@ -1,33 +1,17 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2026 Julien Eychenne                                                                                  *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more        *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 15/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: spells out numbers in words with the CLDR rules ("spellout" rule-based number format), the same rules and  *
- * the same results as ICU's RuleBasedNumberFormat, without ICU. One interpreter for every language: what is specific *
- * to a language is in the rules, which are data (phon/application/data/number_rules.dat, written by                   *
- * tools/dump_number_rules.cpp from ICU's copy of CLDR, embedded in the library).                                      *
- *                                                                                                                     *
- * A locale has several rule sets: e.g. for French "%spellout-numbering-year" (1936 -> "dix-neuf-cent trente-six"),    *
- * "%spellout-cardinal-masculine" (1936 -> "mille neuf cent trente-six"), "%spellout-ordinal-feminine" (1 ->           *
- * "première"), etc. Regional variants have their own rules (fr_BE and fr_CH say "septante", "nonante").               *
- *                                                                                                                     *
- * Not supported: negative numbers, and decimals whose fractional part is spelled out as a fraction (Russian "две     *
- * целых пять десятых") rather than digit by digit ("deux virgule cinq"); format_decimal() returns nothing for them.  *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — spells out numbers in words with the CLDR rules ("spellout" rule-based number format), the same rules
+// and the same results as ICU's RuleBasedNumberFormat, without ICU.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// One interpreter for every language: what is specific to a language is in the rules, which are data
+// (phon/application/data/number_rules.dat, written by tools/dump_number_rules.cpp from ICU's copy of CLDR, embedded in
+// the library).
+//
+// A locale has several rule sets: e.g. for French "%spellout-numbering-year" (1936 -> "dix-neuf-cent trente-six"),
+// "%spellout-cardinal-masculine" (1936 -> "mille neuf cent trente-six"), "%spellout-ordinal-feminine" (1 ->
+// "première"), etc. Regional variants have their own rules (fr_BE and fr_CH say "septante", "nonante").
+//
+// Not supported: negative numbers, and decimals whose fractional part is spelled out as a fraction (Russian "две
+// целых пять десятых") rather than digit by digit ("deux virgule cinq"); format_decimal() returns nothing for them.
 
 #ifndef PHONOMETRICA_NUMBER_SPELLER_HPP
 #define PHONOMETRICA_NUMBER_SPELLER_HPP

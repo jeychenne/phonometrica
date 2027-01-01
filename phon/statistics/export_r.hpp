@@ -1,32 +1,15 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 21/11/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: export the frequentist models of an analysis to R. Writes a self-contained folder holding the data the     *
- * models were fitted on (data.csv), a runnable R script that fits each equivalent model (fit.R), Phonometrica's own   *
- * estimates (phonometrica_estimates.csv) and a README. When run, the script prints a side-by-side comparison of the   *
- * two programs' estimates for each model. Models that cannot be exported are listed with the reason.                  *
- * Bayesian models go to Stan instead (fit_bayes.R, stan/m<k>/, bayesian_estimates.csv; see export_stan.hpp), for the  *
- * structures that export covers.                                                                                      *
- *                                                                                                                     *
- * This module is Qt-free and depends only on the statistics layer and on the DataTable read surface shared by the     *
- * application and the headless statistics host (row_count, column_count, get_header, get_cell), so that phon_stats   *
- * can drive it for the self-test in test/statistics/export_r.                                                         *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — export the frequentist models of an analysis to R.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// Writes a self-contained folder holding the data the models were fitted on (data.csv), a runnable R script that fits
+// each equivalent model (fit.R), Phonometrica's own estimates (phonometrica_estimates.csv) and a README. When run, the
+// script prints a side-by-side comparison of the two programs' estimates for each model. Models that cannot be exported
+// are listed with the reason. Bayesian models go to Stan instead (fit_bayes.R, stan/m<k>/, bayesian_estimates.csv; see
+// export_stan.hpp), for the structures that export covers.
+//
+// This module is Qt-free and depends only on the statistics layer and on the DataTable read surface shared by the
+// application and the headless statistics host (row_count, column_count, get_header, get_cell), so that phon_stats
+// can drive it for the self-test in test/statistics/export_r.
 
 #ifndef PHONOMETRICA_EXPORT_R_HPP
 #define PHONOMETRICA_EXPORT_R_HPP

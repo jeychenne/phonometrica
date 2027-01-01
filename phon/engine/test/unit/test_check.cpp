@@ -1,5 +1,5 @@
 // Phonometrica engine — tests of Runtime::check: all the errors of a script, without running it.
-// Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 
 #include <phon/engine/compile/diagnostic.hpp>
 #include <phon/engine/runtime/runtime.hpp>

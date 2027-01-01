@@ -1,5 +1,5 @@
 // Phonometrica engine — the atom table: interned identifiers as Symbols.
-// Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 //
 // Identifiers, field names, and enum names intern to a 32-bit Symbol (design
 // §5.1) so they compare and hash in one word and dispatch stays cheap. The table

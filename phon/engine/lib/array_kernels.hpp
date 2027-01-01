@@ -1,5 +1,5 @@
 // Phonometrica engine — elementwise NumArray kernels (architecture §5.3).
-// Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 //
 // [INVARIANT] All elementwise NumArray kernels live here as free functions over raw
 // contiguous `double` spans, so that any work on SIMD or threads targets one file

@@ -1,32 +1,14 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2026 Julien Eychenne                                                                                  *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more        *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 14/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: speaker turns from the embeddings of the speaker separation spike, to compare the C++ clustering and turns *
- * (phon/application/speaker_clustering.cpp) with the Python reference (development tool).                            *
- *                                                                                                                     *
- *     python tools/diarize_spike.py dump --model resnet34 --out DIR                                                   *
- *     diarize_turns DIR [min_turn]                                                                                    *
- *     python tools/diarize_spike.py eval --model resnet34 --min-turn 0.5 --by-k --cpp-turns DIR                       *
- *                                                                                                                     *
- * For each recording of DIR/index.txt, recomputes the windows from the speech regions (they must be those of the      *
- * spike), clusters the embeddings, compares the labels with the spike's (agreement under the best permutation of the  *
- * speakers), and writes DIR/NAME.turns.tsv (start, end, speaker), which the spike scores.                             *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — speaker turns from the embeddings of the speaker separation spike, to compare the C++ clustering and
+// turns (phon/application/speaker_clustering.cpp) with the Python reference (development tool).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+//     python tools/diarize_spike.py dump --model resnet34 --out DIR
+//     diarize_turns DIR [min_turn]
+//     python tools/diarize_spike.py eval --model resnet34 --min-turn 0.5 --by-k --cpp-turns DIR
+//
+// For each recording of DIR/index.txt, recomputes the windows from the speech regions (they must be those of the
+// spike), clusters the embeddings, compares the labels with the spike's (agreement under the best permutation of the
+// speakers), and writes DIR/NAME.turns.tsv (start, end, speaker), which the spike scores.
 
 #include <algorithm>
 #include <chrono>

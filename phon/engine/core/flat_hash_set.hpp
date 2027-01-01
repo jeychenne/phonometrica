@@ -1,5 +1,5 @@
 // Phonometrica engine — FlatHashSet, a thin wrapper over FlatHashMap.
-// Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 //
 // A set is a map whose value is empty (design/architecture.md §4). Iteration
 // yields keys directly.

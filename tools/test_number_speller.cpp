@@ -1,26 +1,11 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2026 Julien Eychenne                                                                                  *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more        *
- * details.                                                                                                            *
- *                                                                                                                     *
- * Created: 15/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: headless test of the interpreter of the CLDR rules that spell out numbers                                  *
- * (phon/application/number_speller.cpp) against ICU's own output, written by tools/dump_number_rules.cpp --reference: *
- *                                                                                                                     *
- *     test_number_speller REFERENCE.tsv                                                                               *
- *                                                                                                                     *
- * Every line (locale, rule set, number, text) must give the same text, except where ICU writes digits (very large    *
- * numbers in some rule sets, which are never used) and decimals that the interpreter does not spell out (fractions). *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — headless test of the interpreter of the CLDR rules that spell out numbers
+// (phon/application/number_speller.cpp) against ICU's own output, written by tools/dump_number_rules.cpp --reference.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+//     test_number_speller REFERENCE.tsv
+//
+// Every line (locale, rule set, number, text) must give the same text, except where ICU writes digits (very large
+// numbers in some rule sets, which are never used) and decimals that the interpreter does not spell out (fractions).
 
 #include <cstdio>
 #include <fstream>

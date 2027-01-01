@@ -1,5 +1,5 @@
 // Phonometrica engine — typed C++ registration front end (architecture §11.3).
-// Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 //
 // The primary style for exposing C++ to scripts. Instead of hand-writing a
 // `Value(Isolate&, NativeCell*, Value*, int)` callback that unboxes arguments by

@@ -1,25 +1,9 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 25/03/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: The File tab of the inspector. Shows the file(s) selected in the project or the current view: details      *
- *          (duration of a sound, sound file of an annotation), properties and description, and edits them. Several    *
- *          files can be selected to edit their properties at once.                                                    *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — the File tab of the inspector.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// Shows the file(s) selected in the project or the current view: details (duration of a sound, sound file of an
+// annotation), properties and description, and edits them. Several files can be selected to edit their properties at
+// once.
 
 #ifndef PHONOMETRICA_INFO_PANEL_HPP
 #define PHONOMETRICA_INFO_PANEL_HPP

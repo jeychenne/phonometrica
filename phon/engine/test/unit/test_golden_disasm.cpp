@@ -1,5 +1,5 @@
 // Phonometrica engine — golden disassembly tests.
-// Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 //
 // For each `test/golden/disasm/<name>.phon`, compile it to bytecode, disassemble,
 // and compare to the checked-in `<name>.dis`. This locks codegen against

@@ -1,49 +1,31 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 30/03/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: see header.                                                                                                *
- *                                                                                                                     *
- * Credits. The construction of the smooth terms of GAMs reimplements the conventions of mgcv's smoothCon (R package   *
- * mgcv, version 1.9-3, by Simon N. Wood; Copyright (C) Simon N. Wood; GNU GPL version 2 or later): by-variables, the  *
- * use of the penalty scaling, random-effect smooths and the labels of the terms; one rule is taken from its source,   *
- * the constancy test of a numeric by-variable (sd > mean · eps · 1000). See the note before fit() and                 *
- * docs/about/adapted-code.rst. The checks of the response and of the design follow R's conventions (R Core Team):     *
- * the integer test of R_nonint, the rank rule of lm.fit. Random-effects terms are coded as R's model.matrix codes     *
- * them. The default priors of Bayesian fits (resolve_default_priors) are data-dependent weakly informative priors:    *
- * the rule of Gelman et al. (2008), predictors rescaled and centred, also rstanarm's documented default for a         *
- * Gaussian response (no rstanarm code is used), with PC priors on standard deviations (Simpson et al. 2017); they are *
- * not those of brms (see the comment there).                                                                          *
- *                                                                                                                     *
- * References:                                                                                                         *
- *   - Gelman, A., Jakulin, A., Pittau, M. G. & Su, Y.-S. (2008). A weakly informative default prior distribution for  *
- *     logistic and other regression models. Annals of Applied Statistics 2(4), 1360-1383.                             *
- *   - Simpson, D., Rue, H., Riebler, A., Martins, T. G. & Sørbye, S. H. (2017). Penalising model component            *
- *     complexity: a principled, practical approach to constructing priors. Statistical Science 32(1), 1-28.           *
- *   - Wood, S. N. (2017). Generalized Additive Models: An Introduction with R (2nd ed.). Chapman and Hall/CRC.        *
- *                                                                                                                     *
- * Note: The core architecture and integration logic were designed and authored by Julien Eychenne. Portions of the    *
- * statistical estimation logic in this file were developed with the assistance of Claude Opus 4.6 (Anthropic), based  *
- * on published statistical literature and reference R implementations.                                                *
- * All AI-assisted logic has been manually audited, refactored, and validated against a diverse suite of datasets and  *
- * reference R packages to ensure mathematical accuracy and implementation integrity.                                  *
- * While every effort has been made to ensure reliability, this software is provided without a guarantee of being      *
- * bug-free. In the event that discrepancies or errors are discovered, the author will do his best to address them.    *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — implementation of fitting.hpp.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// Credits. The construction of the smooth terms of GAMs reimplements the conventions of mgcv's smoothCon (R package
+// mgcv, version 1.9-3, by Simon N. Wood; Copyright (C) Simon N. Wood; GNU GPL version 2 or later): by-variables, the
+// use of the penalty scaling, random-effect smooths and the labels of the terms; one rule is taken from its source,
+// the constancy test of a numeric by-variable (sd > mean · eps · 1000). See the note before fit() and
+// docs/about/adapted-code.rst. The checks of the response and of the design follow R's conventions (R Core Team):
+// the integer test of R_nonint, the rank rule of lm.fit. Random-effects terms are coded as R's model.matrix codes
+// them. The default priors of Bayesian fits (resolve_default_priors) are data-dependent weakly informative priors:
+// the rule of Gelman et al. (2008), predictors rescaled and centred, also rstanarm's documented default for a
+// Gaussian response (no rstanarm code is used), with PC priors on standard deviations (Simpson et al. 2017); they are
+// not those of brms (see the comment there).
+//
+// References:
+//   - Gelman, A., Jakulin, A., Pittau, M. G. & Su, Y.-S. (2008). A weakly informative default prior distribution for
+//     logistic and other regression models. Annals of Applied Statistics 2(4), 1360-1383.
+//   - Simpson, D., Rue, H., Riebler, A., Martins, T. G. & Sørbye, S. H. (2017). Penalising model component
+//     complexity: a principled, practical approach to constructing priors. Statistical Science 32(1), 1-28.
+//   - Wood, S. N. (2017). Generalized Additive Models: An Introduction with R (2nd ed.). Chapman and Hall/CRC.
+//
+// Note: The core architecture and integration logic were designed and authored by Julien Eychenne. The statistical
+// estimation logic in this file was developed with the assistance of Claude Opus 4.6 and later (Anthropic), based on
+// published statistical literature and reference R implementations. All AI-assisted logic has been manually audited,
+// refactored, and validated against a diverse suite of datasets and reference R packages to ensure mathematical
+// accuracy and implementation integrity. While every effort has been made to ensure reliability, this software is
+// provided without a guarantee of being bug-free. In the event that discrepancies or errors are discovered, the author
+// will do his best to address them.
 
 #include <algorithm>
 #include <cmath>

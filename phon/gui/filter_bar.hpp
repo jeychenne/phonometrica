@@ -1,27 +1,10 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 02/04/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: Compact filter bar widget for data table views. Displays one row per active filter rule with a column      *
- *          selector, operator selector, value field, and remove button. An "Add rule" button appends new rules,       *
- *          followed by AND/OR radio buttons controlling how rules combine, and an "Add boolean column" button that   *
- *          produces a 0/1 column flagging rows that match the current filter. Reusable by DatasetView and             *
- *          ConcordanceView.                                                                                           *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — compact filter bar widget for data table views.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// Displays one row per active filter rule with a column selector, operator selector, value field, and remove button. An
+// "Add rule" button appends new rules, followed by AND/OR radio buttons controlling how rules combine, and an "Add
+// boolean column" button that produces a 0/1 column flagging rows that match the current filter. Reusable by
+// DatasetView and ConcordanceView.
 
 #ifndef PHONOMETRICA_FILTER_BAR_HPP
 #define PHONOMETRICA_FILTER_BAR_HPP

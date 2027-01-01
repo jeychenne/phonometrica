@@ -1,5 +1,5 @@
 // Phonometrica engine — cell allocation backend and finalizer dispatch.
-// Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 //
 // Every cell takes the FOREIGN allocation path (design/architecture.md §11.5):
 // cells are sys_alloc'd and carry size-class byte SC_FOREIGN, so growth is a

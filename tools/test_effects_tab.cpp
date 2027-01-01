@@ -1,32 +1,15 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2026 Julien Eychenne                                                                                  *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more        *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 26/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: test of the predictions drawn in the Effects tab against predict_at() (findings 05 and 09 of the external  *
- * audit of 2026-12-26), and of the autocorrelation plot of the Diagnostics tab (finding 11). Runs offscreen on        *
- * data made here, except the autocorrelations. Argument: the folder test/data.                                        *
- *                                                                                                                     *
- *  - The range of a curve and the means of the other predictors are those of the rows of the fit: a row left out      *
- *    because its response is missing does not count.                                                                  *
- *  - One curve per level of a nested group g1:g2, also when a value contains a colon, of the group of a random slope  *
- *    that is not in the fixed part, and a message for a predictor that is one of the factors of the nested group.     *
- *  - The autocorrelations are those of the pairs of rows of the same series, from R (gen_reference_external_audit.R), *
- *    when the series are known: those of the AR(1) model, or of the table (one per match in a long concordance).      *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — test of the predictions drawn in the Effects tab against predict_at() (findings 05 and 09 of the
+// external audit of 2026-12-26), and of the autocorrelation plot of the Diagnostics tab (finding 11).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// Runs offscreen on data made here, except the autocorrelations. Argument: the folder test/data.
+//
+//  - The range of a curve and the means of the other predictors are those of the rows of the fit: a row left out
+//    because its response is missing does not count.
+//  - One curve per level of a nested group g1:g2, also when a value contains a colon, of the group of a random slope
+//    that is not in the fixed part, and a message for a predictor that is one of the factors of the nested group.
+//  - The autocorrelations are those of the pairs of rows of the same series, from R (gen_reference_external_audit.R),
+//    when the series are known: those of the AR(1) model, or of the table (one per match in a long concordance).
 
 #include <algorithm>
 #include <clocale>

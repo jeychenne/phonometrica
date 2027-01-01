@@ -1,5 +1,5 @@
 // Phonometrica engine — NumArray: the numeric workhorse (design §9, architecture §5.3).
-// Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 //
 // Two cells: a value-semantic **view** (`ArrayCell`) and a separately refcounted
 // **buffer** (`ArrayBuffer`) of `double`s. Slicing produces a new view sharing the

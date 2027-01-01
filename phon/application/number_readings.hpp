@@ -1,34 +1,17 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2026 Julien Eychenne                                                                                  *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more        *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 15/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: the numbers written with digits in a text, and the ways each one may have been said, in words: every      *
- * spelling of the CLDR rules of the language and of its regional variants (number_speller.hpp). For "1936" in French:  *
- * "mille neuf cent trente-six" (cardinal), "dix-neuf-cent trente-six" (year), "mille neuf cent trente-sixième"        *
- * (ordinal); for "92", also "nonante-deux" (fr_BE, fr_CH); for "06", "zéro six" (digit by digit, for numbers written *
- * with a leading zero or five digits or more). Which one was said is for the audio to decide (the Transcriber scores  *
- * them with whisper).                                                                                                  *
- *                                                                                                                     *
- * A number is a run of decimal digits of any script, not preceded by a letter or a digit, with groups of three        *
- * digits separated by '.', ',' or a space ("1 000", "1,000", "1.000"), an optional decimal part ("2,5", "2.5"), and   *
- * the letters attached to it ("4e", "1st", "14h"). Several readings are given when the separators are ambiguous     *
- * ("1.000": a thousand, or one point zero zero zero). Letters attached to a number are dropped (ordinals: "4e" ->    *
- * "quatrième" is one of the readings) or kept as a separate word ("14h" -> "quatorze h").                            *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — the numbers written with digits in a text, and the ways each one may have been said, in words: every
+// spelling of the CLDR rules of the language and of its regional variants (number_speller.hpp).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// For "1936" in French: "mille neuf cent trente-six" (cardinal), "dix-neuf-cent trente-six" (year), "mille neuf cent
+// trente-sixième" (ordinal); for "92", also "nonante-deux" (fr_BE, fr_CH); for "06", "zéro six" (digit by digit, for
+// numbers written with a leading zero or five digits or more). Which one was said is for the audio to decide (the
+// Transcriber scores them with whisper).
+//
+// A number is a run of decimal digits of any script, not preceded by a letter or a digit, with groups of three
+// digits separated by '.', ',' or a space ("1 000", "1,000", "1.000"), an optional decimal part ("2,5", "2.5"), and
+// the letters attached to it ("4e", "1st", "14h"). Several readings are given when the separators are ambiguous
+// ("1.000": a thousand, or one point zero zero zero). Letters attached to a number are dropped (ordinals: "4e" ->
+// "quatrième" is one of the readings) or kept as a separate word ("14h" -> "quatorze h").
 
 #ifndef PHONOMETRICA_NUMBER_READINGS_HPP
 #define PHONOMETRICA_NUMBER_READINGS_HPP

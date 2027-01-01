@@ -1,29 +1,12 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 28/03/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: Dialog that displays a power spectrum (spectral slice) as a frequency-vs-power line plot. Similar to       *
- *          Praat's "View spectral slice". The user can hover over the plot to read frequency and power values.         *
- *                                                                                                                     *
- *          Supports three display modes:                                                                              *
- *            - FFT only:      traditional power spectrum (blue curve).                                                *
- *            - LPC only:      smooth spectral envelope from LPC analysis (red curve).                                 *
- *            - FFT + LPC:     FFT spectrum with LPC envelope superimposed.                                            *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — dialog that displays a power spectrum (spectral slice) as a frequency-vs-power line plot.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// Similar to Praat's "View spectral slice". The user can hover over the plot to read frequency and power values.
+//
+// Supports three display modes:
+//   - FFT only:      traditional power spectrum (blue curve).
+//   - LPC only:      smooth spectral envelope from LPC analysis (red curve).
+//   - FFT + LPC:     FFT spectrum with LPC envelope superimposed.
 
 #ifndef PHONOMETRICA_SPECTRUM_VIEW_HPP
 #define PHONOMETRICA_SPECTRUM_VIEW_HPP

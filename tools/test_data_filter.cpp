@@ -1,31 +1,15 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 09/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: test of missing values (NaN, empty cells) in the filter and sort model of concordances and datasets        *
- * (DataFilterProxyModel). Runs offscreen.                                                                             *
- *                                                                                                                     *
- * Sorting a column puts its missing values last whichever way it is sorted, numbers in numeric order and text after   *
- * the numbers. The comparison operators of a filter never match a missing value; "is missing" and "is not missing"    *
- * (and "= nan", "≠ nan") select on it. A column is tested both as a concordance gives it (the number in NumberRole,   *
- * NaN if there is none) and as plain text.                                                                            *
- *                                                                                                                     *
- * Usage: QT_QPA_PLATFORM=offscreen test_data_filter                                                                   *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — test of missing values (NaN, empty cells) in the filter and sort model of concordances and datasets
+// (DataFilterProxyModel).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// Runs offscreen.
+//
+// Sorting a column puts its missing values last whichever way it is sorted, numbers in numeric order and text after
+// the numbers. The comparison operators of a filter never match a missing value; "is missing" and "is not missing"
+// (and "= nan", "≠ nan") select on it. A column is tested both as a concordance gives it (the number in NumberRole,
+// NaN if there is none) and as plain text.
+//
+// Usage: QT_QPA_PLATFORM=offscreen test_data_filter
 
 #include <cmath>
 #include <cstdio>

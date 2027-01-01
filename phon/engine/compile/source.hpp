@@ -1,5 +1,5 @@
 // Phonometrica engine — source buffers for the compiler front end.
-// Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 //
 // A Source owns the full UTF-8 text of a script (from a file or a string) plus an
 // index of line-start byte offsets, so the scanner can scan the whole buffer in

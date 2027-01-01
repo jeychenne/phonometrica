@@ -1,5 +1,5 @@
 // Phonometrica engine — Table: a value-semantic dictionary.
-// Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 //
 // The script Table is a stable cell wrapping the engine's one hash table
 // (FlatHashMap), keyed by Value with structural hashing/equality (architecture

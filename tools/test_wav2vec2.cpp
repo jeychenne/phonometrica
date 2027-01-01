@@ -1,30 +1,12 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2026 Julien Eychenne                                                                                  *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 06/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: check the ggml port of wav2vec2 (phon/application/wav2vec2.cpp) against PyTorch, frame by frame.           *
- *                                                                                                                     *
- *     test_wav2vec2 MODEL.gguf REFDIR [max_window_seconds]                                                            *
- *                                                                                                                     *
- * REFDIR is written by tools/wav2vec2_reference.py. For each sound, prints the largest absolute difference of the     *
- * log posteriors (over all entries, and over entries whose reference log posterior is above -5, i.e. tokens with a    *
- * posterior above 0.7%), the largest difference of the posteriors themselves, the share of frames whose most likely   *
- * token agrees, and the speed. Not run by ctest: it needs the model and the reference files.                          *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — check the ggml port of wav2vec2 (phon/application/wav2vec2.cpp) against PyTorch, frame by frame.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+//     test_wav2vec2 MODEL.gguf REFDIR [max_window_seconds]
+//
+// REFDIR is written by tools/wav2vec2_reference.py. For each sound, prints the largest absolute difference of the
+// log posteriors (over all entries, and over entries whose reference log posterior is above -5, i.e. tokens with a
+// posterior above 0.7%), the largest difference of the posteriors themselves, the share of frames whose most likely
+// token agrees, and the speed. Not run by ctest: it needs the model and the reference files.
 
 #include <chrono>
 #include <cmath>

@@ -1,25 +1,8 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 30/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: headless tests of the paths of the formant chart (Path by), see phon/gui/eda_path.hpp. The expected values *
- * come from R: aggregate() by token, speaker and group at each time point, with missing values and unequal numbers of *
- * tokens.                                                                                                             *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — headless tests of the paths of the formant chart (Path by), see phon/gui/eda_path.hpp.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// The expected values come from R: aggregate() by token, speaker and group at each time point, with missing values and
+// unequal numbers of tokens.
 
 #include <cmath>
 #include <cstdio>

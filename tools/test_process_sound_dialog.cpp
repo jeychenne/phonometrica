@@ -1,29 +1,13 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 09/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: the Process sound dialog: each command opens it with its own section ticked, mono sounds cannot be mixed   *
- * to mono, the settings become a SoundProcessing, impossible filters are refused with a message, the output names     *
- * describe the processing; the amplitude section; the new sound is listed after its source. The Anonymize dialog: the *
- * selection or labelled intervals, the method, the names of the copies, and the whole command, whose copies are added *
- * to the project and bound. With PHON_SCREENSHOT_DIR set, saves pictures of the dialogs there.                        *
- *                                                                                                                     *
- * Usage: QT_QPA_PLATFORM=offscreen test_process_sound_dialog                                                          *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — the Process sound dialog: each command opens it with its own section ticked, mono sounds cannot be
+// mixed to mono, the settings become a SoundProcessing, impossible filters are refused with a message, the output names
+// describe the processing; the amplitude section; the new sound is listed after its source.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// The Anonymize dialog: the selection or labelled intervals, the method, the names of the copies, and the whole
+// command, whose copies are added to the project and bound. With PHON_SCREENSHOT_DIR set, saves pictures of the dialogs
+// there.
+//
+// Usage: QT_QPA_PLATFORM=offscreen test_process_sound_dialog
 
 #include <clocale>
 #include <cstdio>

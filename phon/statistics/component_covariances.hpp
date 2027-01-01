@@ -1,46 +1,27 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 17/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: the covariance matrices of the coefficients in the components of the posterior of a Bayesian model         *
- * (PosteriorForm, model.hpp), without the covariances between two levels of the same grouping factor (fix batch       *
- * 23b).                                                                                                               *
- *                                                                                                                     *
- * A Bayesian GAM has several hundred components, and a random smooth s(x, speaker, bs=fs) one block of coefficients   *
- * per speaker: the full matrices grow with the square of the number of speakers (1.2 GB in the file of a model with   *
- * 40 speakers). Almost all of it is the covariance between two speakers, which no function of the program uses: a     *
- * row of predictions has one level of each factor, and marginal means, contrasts, posterior densities and the         *
- * posterior predictive check leave the random smooths out or draw them afresh. What is kept, in one triangle:         *
- *                                                                                                                     *
- *   - the covariances among the coefficients that belong to no level (parametric terms, ordinary smooths);            *
- *   - between those and the coefficients of every level;                                                              *
- *   - among the coefficients of one level, whatever the terms they come from: s(speaker, bs=re) and s(x, speaker,     *
- *     bs=fs) share the levels of speaker;                                                                             *
- *   - between the levels of different factors (a speaker and a word).                                                 *
- *                                                                                                                     *
- * A covariance that is not kept is never read as 0: at() gives NaN, and quadratic_forms() refuses a linear function   *
- * that needs one. All reading goes through these functions.                                                           *
- *                                                                                                                     *
- * Layout of one component. The coefficients are put in the order u: those of no level, then factor by factor and      *
- * level by level, each in the order of the model. Row u of the lower triangle holds the columns [0, F) and [A, u], F  *
- * the first coefficient of its factor and A the first of its level (F = A = 0 for a coefficient of no level): the     *
- * gap [F, A) is the earlier levels of the same factor. The rows follow one another. Without random smooths this is    *
- * the packed lower triangle.                                                                                          *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — the covariance matrices of the coefficients in the components of the posterior of a Bayesian model
+// (PosteriorForm, model.hpp), without the covariances between two levels of the same grouping factor (fix batch 23b).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// A Bayesian GAM has several hundred components, and a random smooth s(x, speaker, bs=fs) one block of coefficients
+// per speaker: the full matrices grow with the square of the number of speakers (1.2 GB in the file of a model with
+// 40 speakers). Almost all of it is the covariance between two speakers, which no function of the program uses: a
+// row of predictions has one level of each factor, and marginal means, contrasts, posterior densities and the
+// posterior predictive check leave the random smooths out or draw them afresh. What is kept, in one triangle:
+//
+//   - the covariances among the coefficients that belong to no level (parametric terms, ordinary smooths);
+//   - between those and the coefficients of every level;
+//   - among the coefficients of one level, whatever the terms they come from: s(speaker, bs=re) and s(x, speaker,
+//     bs=fs) share the levels of speaker;
+//   - between the levels of different factors (a speaker and a word).
+//
+// A covariance that is not kept is never read as 0: at() gives NaN, and quadratic_forms() refuses a linear function
+// that needs one. All reading goes through these functions.
+//
+// Layout of one component. The coefficients are put in the order u: those of no level, then factor by factor and
+// level by level, each in the order of the model. Row u of the lower triangle holds the columns [0, F) and [A, u], F
+// the first coefficient of its factor and A the first of its level (F = A = 0 for a coefficient of no level): the
+// gap [F, A) is the earlier levels of the same factor. The rows follow one another. Without random smooths this is
+// the packed lower triangle.
 
 #ifndef PHONOMETRICA_COMPONENT_COVARIANCES_HPP
 #define PHONOMETRICA_COMPONENT_COVARIANCES_HPP

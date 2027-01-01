@@ -1,27 +1,11 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 10/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: the Anonymize dialog, which hides parts of recordings (names, places...) by writing a copy of the sound in *
- * which they are silenced, replaced by a tone or a formula, or low-pass filtered, and a copy of its annotation bound  *
- * to the new sound, whose labels in those parts can be replaced. The parts are the selection of a sound or annotation *
- * view, or the intervals of a layer whose label matches, in one annotation or in a batch of annotations. The sources  *
- * are not modified. The work itself is anonymize_sound() and anonymize_annotation() (annotation_ops).                 *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — the Anonymize dialog, which hides parts of recordings (names, places...) by writing a copy of the
+// sound in which they are silenced, replaced by a tone or a formula, or low-pass filtered, and a copy of its annotation
+// bound to the new sound, whose labels in those parts can be replaced.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// The parts are the selection of a sound or annotation view, or the intervals of a layer whose label matches, in one
+// annotation or in a batch of annotations. The sources are not modified. The work itself is anonymize_sound() and
+// anonymize_annotation() (annotation_ops).
 
 #ifndef PHONOMETRICA_ANONYMIZE_DIALOG_HPP
 #define PHONOMETRICA_ANONYMIZE_DIALOG_HPP

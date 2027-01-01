@@ -1,56 +1,38 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 30/03/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: unified statistical model class for fixed-effects and (eventually) mixed-effects models.                   *
- *                                                                                                                     *
- * Credits. Satterthwaite's degrees of freedom of a contrast (Model::satterthwaite_df) are adapted from the R package  *
- * lmerTest, version 3.1-3, by Alexandra Kuznetsova, Per Bruun Brockhoff and Rune Haubo Bojesen Christensen, who hold  *
- * its copyright (GNU General Public License version 2 or later, "GPL (>= 2)";                                         *
- * https://CRAN.R-project.org/package=lmerTest): the Satterthwaite branch of contest1D.lmerModLmerTest and its qform   *
- * helper; the stored satt_jacobian and satt_varpar correspond to lmerTest's Jac_list and vcov_varpar (Kuznetsova,     *
- * Brockhoff & Christensen 2017); gam_satterthwaite_df takes the same steps for GAMs, with the gradient formed from    *
- * the roots of the penalties (Phonometrica's own). The normalized residuals of AR(1) GAMs (compute_ar_residuals) are  *
- * adapted from AR.resid of the R package mgcv, version 1.9-3, by Simon N. Wood (Copyright (C) Simon N. Wood; GNU GPL  *
- * version 2 or later). Both are included here under the GNU GPL version 3 or later, which those licences allow. The   *
- * pseudo-R² of mixed models (compute_pseudo_r2) implements the published formulas of Nakagawa & Schielzeth (2013),    *
- * Johnson (2014) and Nakagawa, Johnson & Schielzeth (2017).                                                           *
- *                                                                                                                     *
- * References:                                                                                                         *
- *   - Ferrari, S. L. P. & Cribari-Neto, F. (2004). Beta regression for modelling rates and proportions. Journal of    *
- *     Applied Statistics 31(7), 799-815.                                                                              *
- *   - Johnson, P. C. D. (2014). Extension of Nakagawa & Schielzeth's R2GLMM to random slopes models. Methods in       *
- *     Ecology and Evolution 5(9), 944-946.                                                                            *
- *   - Kuznetsova, A., Brockhoff, P. B. & Christensen, R. H. B. (2017). lmerTest package: tests in linear mixed        *
- *     effects models. Journal of Statistical Software 82(13), 1-26.                                                   *
- *   - Nakagawa, S. & Schielzeth, H. (2013). A general and simple method for obtaining R2 from generalized linear      *
- *     mixed-effects models. Methods in Ecology and Evolution 4(2), 133-142.                                           *
- *   - Nakagawa, S., Johnson, P. C. D. & Schielzeth, H. (2017). The coefficient of determination R2 and intra-class    *
- *     correlation coefficient from generalized linear mixed-effects models revisited and expanded. Journal of the     *
- *     Royal Society Interface 14(134), 20170213.                                                                      *
- *                                                                                                                     *
- * Note: The core architecture and integration logic were designed and authored by Julien Eychenne. Portions of the    *
- * statistical estimation logic in this file were developed with the assistance of Claude Opus 4.6 (Anthropic), based  *
- * on published statistical literature and reference R implementations.                                                *
- * All AI-assisted logic has been manually audited, refactored, and validated against a diverse suite of datasets and  *
- * reference R packages to ensure mathematical accuracy and implementation integrity.                                  *
- * While every effort has been made to ensure reliability, this software is provided without a guarantee of being      *
- * bug-free. In the event that discrepancies or errors are discovered, the author will do his best to address them.    *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — unified statistical model class for fixed-effects and (eventually) mixed-effects models.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// Credits. Satterthwaite's degrees of freedom of a contrast (Model::satterthwaite_df) are adapted from the R package
+// lmerTest, version 3.1-3, by Alexandra Kuznetsova, Per Bruun Brockhoff and Rune Haubo Bojesen Christensen, who hold
+// its copyright (GNU General Public License version 2 or later, "GPL (>= 2)";
+// https://CRAN.R-project.org/package=lmerTest): the Satterthwaite branch of contest1D.lmerModLmerTest and its qform
+// helper; the stored satt_jacobian and satt_varpar correspond to lmerTest's Jac_list and vcov_varpar (Kuznetsova,
+// Brockhoff & Christensen 2017); gam_satterthwaite_df takes the same steps for GAMs, with the gradient formed from
+// the roots of the penalties (Phonometrica's own). The normalized residuals of AR(1) GAMs (compute_ar_residuals) are
+// adapted from AR.resid of the R package mgcv, version 1.9-3, by Simon N. Wood (Copyright (C) Simon N. Wood; GNU GPL
+// version 2 or later). Both are included here under the GNU GPL version 3 or later, which those licences allow. The
+// pseudo-R² of mixed models (compute_pseudo_r2) implements the published formulas of Nakagawa & Schielzeth (2013),
+// Johnson (2014) and Nakagawa, Johnson & Schielzeth (2017).
+//
+// References:
+//   - Ferrari, S. L. P. & Cribari-Neto, F. (2004). Beta regression for modelling rates and proportions. Journal of
+//     Applied Statistics 31(7), 799-815.
+//   - Johnson, P. C. D. (2014). Extension of Nakagawa & Schielzeth's R2GLMM to random slopes models. Methods in
+//     Ecology and Evolution 5(9), 944-946.
+//   - Kuznetsova, A., Brockhoff, P. B. & Christensen, R. H. B. (2017). lmerTest package: tests in linear mixed
+//     effects models. Journal of Statistical Software 82(13), 1-26.
+//   - Nakagawa, S. & Schielzeth, H. (2013). A general and simple method for obtaining R2 from generalized linear
+//     mixed-effects models. Methods in Ecology and Evolution 4(2), 133-142.
+//   - Nakagawa, S., Johnson, P. C. D. & Schielzeth, H. (2017). The coefficient of determination R2 and intra-class
+//     correlation coefficient from generalized linear mixed-effects models revisited and expanded. Journal of the
+//     Royal Society Interface 14(134), 20170213.
+//
+// Note: The core architecture and integration logic were designed and authored by Julien Eychenne. The statistical
+// estimation logic in this file was developed with the assistance of Claude Opus 4.6 and later (Anthropic), based on
+// published statistical literature and reference R implementations. All AI-assisted logic has been manually audited,
+// refactored, and validated against a diverse suite of datasets and reference R packages to ensure mathematical
+// accuracy and implementation integrity. While every effort has been made to ensure reliability, this software is
+// provided without a guarantee of being bug-free. In the event that discrepancies or errors are discovered, the author
+// will do his best to address them.
 
 #ifndef PHONOMETRICA_MODEL_HPP
 #define PHONOMETRICA_MODEL_HPP

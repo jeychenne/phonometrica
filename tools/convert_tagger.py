@@ -1,12 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-#
-# Copyright (C) 2026 Julien Eychenne
-#
-# This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public
-# License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any
-# later version.
-#
+# Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 """Convert a checkpoint of tools/train_tagger.py into a GGUF file for Phonometrica's part-of-speech tagger
 (development tool; Python is not needed at run time).
 

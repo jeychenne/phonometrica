@@ -1,5 +1,5 @@
 // Phonometrica engine — Variant: the public RAII value wrapper over Value.
-// Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 //
 // Variant is the public value type (architecture §3.1): an RAII wrapper
 // over the same 8 bytes as Value, whose copy constructor retains and destructor

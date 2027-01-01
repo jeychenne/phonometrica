@@ -1,5 +1,5 @@
 # Phonometrica engine — build system.
-# Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
+# Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 #
 # The engine is an embeddable library with no third-party runtime dependencies
 # beyond PCRE2 and a thread library (design/architecture.md §0). It is a

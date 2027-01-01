@@ -1,28 +1,11 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 13/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: tests of the Markdown layer (phon/utils/markdown.hpp):                                                     *
- *  1. the canonical form written for Markdown read from elsewhere;                                                    *
- *  2. escaping: text full of syntax characters is written so that it reads back unchanged;                            *
- *  3. idempotence: writing what was written gives the same text, and the same tree;                                   *
- *  4. random documents: writing and parsing any tree gives the same tree back (the parser checks the writer);        *
- *  5. front matter (YAML metadata at the top of a document): reading, keeping what is not understood, quoting.        *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — tests of the Markdown layer (phon/utils/markdown.hpp).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+//  1. the canonical form written for Markdown read from elsewhere;
+//  2. escaping: text full of syntax characters is written so that it reads back unchanged;
+//  3. idempotence: writing what was written gives the same text, and the same tree;
+//  4. random documents: writing and parsing any tree gives the same tree back (the parser checks the writer);
+//  5. front matter (YAML metadata at the top of a document): reading, keeping what is not understood, quoting.
 
 #include <cstdio>
 #include <random>

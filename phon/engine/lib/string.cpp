@@ -1,5 +1,5 @@
 // Phonometrica engine — string standard library (architecture §12).
-// Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 //
 // Two shapes appear: non-mutating queries/derivations take the string by `const
 // String &` and return a new value; in-place mutators take it by `String &` (a `ref`

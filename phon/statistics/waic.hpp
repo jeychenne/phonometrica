@@ -1,45 +1,27 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 13/04/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: WAIC (Watanabe-Akaike Information Criterion) computation.                                                  *
- *                                                                                                                     *
- * WAIC is a fully observation-level Bayesian model comparison criterion, asymptotically                               *
- * equivalent to leave-one-out cross-validation.                                                                       *
- *                                                                                                                     *
- * Algorithm reference (published mathematical specification):                                                         *
- *   Gelman, A., Hwang, J. & Vehtari, A. (2014). Understanding predictive information                                  *
- *     criteria for Bayesian models. Statistics and Computing 24(6), 997-1016.                                         *
- *   Vehtari, A., Gelman, A. & Gabry, J. (2017). Practical Bayesian model evaluation                                   *
- *     using leave-one-out cross-validation and WAIC. Statistics and Computing 27(5),                                  *
- *     1413-1432.                                                                                                      *
- *                                                                                                                     *
- * Credits: the formulas of the publications above (lppd, p_WAIC as the variance of the pointwise log-likelihood, SE = *
- * sqrt(n var)); validated against the R package loo, version 2.8.0 (Aki Vehtari, Jonah Gabry et al.; GNU GPL version  *
- * 3 or later), whose code is not used.                                                                                *
- *                                                                                                                     *
- * Note: The core architecture and integration logic were designed and authored by Julien Eychenne. Portions of the    *
- * statistical estimation logic in this file were developed with the assistance of Claude Opus 4.6 (Anthropic), based  *
- * on published statistical literature and reference R implementations.                                                *
- * All AI-assisted logic has been manually audited, refactored, and validated against a diverse suite of datasets and  *
- * reference R packages to ensure mathematical accuracy and implementation integrity.                                  *
- * While every effort has been made to ensure reliability, this software is provided without a guarantee of being      *
- * bug-free. In the event that discrepancies or errors are discovered, the author will do his best to address them.    *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — WAIC (Watanabe-Akaike Information Criterion) computation.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// WAIC is a fully observation-level Bayesian model comparison criterion, asymptotically
+// equivalent to leave-one-out cross-validation.
+//
+// Algorithm reference (published mathematical specification):
+//   Gelman, A., Hwang, J. & Vehtari, A. (2014). Understanding predictive information
+//     criteria for Bayesian models. Statistics and Computing 24(6), 997-1016.
+//   Vehtari, A., Gelman, A. & Gabry, J. (2017). Practical Bayesian model evaluation
+//     using leave-one-out cross-validation and WAIC. Statistics and Computing 27(5),
+//     1413-1432.
+//
+// Credits: the formulas of the publications above (lppd, p_WAIC as the variance of the pointwise log-likelihood, SE =
+// sqrt(n var)); validated against the R package loo, version 2.8.0 (Aki Vehtari, Jonah Gabry et al.; GNU GPL version
+// 3 or later), whose code is not used.
+//
+// Note: The core architecture and integration logic were designed and authored by Julien Eychenne. The statistical
+// estimation logic in this file was developed with the assistance of Claude Opus 4.6 and later (Anthropic), based on
+// published statistical literature and reference R implementations. All AI-assisted logic has been manually audited,
+// refactored, and validated against a diverse suite of datasets and reference R packages to ensure mathematical
+// accuracy and implementation integrity. While every effort has been made to ensure reliability, this software is
+// provided without a guarantee of being bug-free. In the event that discrepancies or errors are discovered, the author
+// will do his best to address them.
 
 #ifndef PHONOMETRICA_WAIC_HPP
 #define PHONOMETRICA_WAIC_HPP

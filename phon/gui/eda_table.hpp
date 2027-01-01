@@ -1,24 +1,9 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Purpose: the data behind the heatmaps of the Explore tab: a table of two categorical variables, with the number of  *
- * observations of each cell, their percentages of the row and of the column, and the mean of a numeric variable.      *
- * With units (e.g. speakers), the mean of a cell is that of the units' own means. The computation has no GUI          *
- * dependency, so that it can be tested on its own.                                                                    *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — the data behind the heatmaps of the Explore tab: a table of two categorical variables, with the number
+// of observations of each cell, their percentages of the row and of the column, and the mean of a numeric variable.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// With units (e.g. speakers), the mean of a cell is that of the units' own means. The computation has no GUI
+// dependency, so that it can be tested on its own.
 
 #ifndef PHONOMETRICA_GUI_EDA_TABLE_HPP
 #define PHONOMETRICA_GUI_EDA_TABLE_HPP

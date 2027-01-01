@@ -1,5 +1,5 @@
 // Phonometrica engine — the scanner (lexical analysis).
-// Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 //
 // The scanner turns a UTF-8 Source into a stream of Tokens, one per next() call.
 // It is hand-written and scans the whole buffer one code point at a time

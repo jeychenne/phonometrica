@@ -1,25 +1,8 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 24/11/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: dialog to import columns from a CSV file into a concordance, by ID, by line or by key lookup. The dialog   *
- *          previews the file, lets the user choose the separator, the key columns, the columns to import (and their   *
- *          names) and how to handle missing values, and reports how many rows will be matched before importing.       *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — dialog to import columns from a CSV file into a concordance, by ID, by line or by key lookup.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// The dialog previews the file, lets the user choose the separator, the key columns, the columns to import (and their
+// names) and how to handle missing values, and reports how many rows will be matched before importing.
 
 #ifndef PHONOMETRICA_IMPORT_COLUMNS_DIALOG_HPP
 #define PHONOMETRICA_IMPORT_COLUMNS_DIALOG_HPP

@@ -1,34 +1,18 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2026 Julien Eychenne                                                                                  *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more        *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 09/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: see header. The graph follows Hugging Face's BertModel/RobertaModel (post-layer-norm):                     *
- *   - embeddings: word + absolute position (starting at encoder.position_offset: 2 for RoBERTa models whose padding  *
- *     id is 1, 1 for CamemBERTv2 whose padding id is 0, 0 for BERT) + token type 0, then a layer norm;                *
- *   - transformer layers: self-attention, residual, layer norm; feed-forward with GELU (erf), residual, layer norm.  *
- * One window is one sequence, so there is no padding and no attention mask. Tensors are laid out hidden size first  *
- * (ne0 = hidden, ne1 = sequence).                                                                                     *
- *                                                                                                                     *
- * The tokeniser applies, in order, the normaliser's regular-expression replacements, the pre-tokeniser's regular-    *
- * expression splits ("isolated": matches become pieces of their own; "removed": matches are dropped) and WordPiece    *
- * (greedy longest match, continuation prefix, pieces longer than the maximum become the unknown token). The regular   *
- * expressions are those of tokenizer.json, compiled by PCRE2 with Unicode properties (the Hugging Face library uses   *
- * Oniguruma; tools/test_tagger_parity.cpp checks the ids on every token of the treebanks and on hard cases).          *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — implementation of text_encoder.hpp.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// The graph follows Hugging Face's BertModel/RobertaModel (post-layer-norm):
+//   - embeddings: word + absolute position (starting at encoder.position_offset: 2 for RoBERTa models whose padding
+//     id is 1, 1 for CamemBERTv2 whose padding id is 0, 0 for BERT) + token type 0, then a layer norm;
+//   - transformer layers: self-attention, residual, layer norm; feed-forward with GELU (erf), residual, layer norm.
+// One window is one sequence, so there is no padding and no attention mask. Tensors are laid out hidden size first
+// (ne0 = hidden, ne1 = sequence).
+//
+// The tokeniser applies, in order, the normaliser's regular-expression replacements, the pre-tokeniser's regular-
+// expression splits ("isolated": matches become pieces of their own; "removed": matches are dropped) and WordPiece
+// (greedy longest match, continuation prefix, pieces longer than the maximum become the unknown token). The regular
+// expressions are those of tokenizer.json, compiled by PCRE2 with Unicode properties (the Hugging Face library uses
+// Oniguruma; tools/test_tagger_parity.cpp checks the ids on every token of the treebanks and on hard cases).
 
 #include <phon/application/text_encoder.hpp>
 #include <phon/application/speech_cpu.hpp>

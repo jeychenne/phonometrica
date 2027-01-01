@@ -1,41 +1,23 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 21/11/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: Automatic selection of the maximum formant frequency with Santiago Barreda's Fast Track method:            *
- *                                                                                                                     *
- *     Barreda, S. (2021). Fast Track: fast (nearly) automatic formant-tracking using Praat. Linguistics Vanguard,     *
- *     7(1). https://doi.org/10.1515/lingvan-2020-0051                                                                 *
- *                                                                                                                     *
- * This is a C++ reimplementation of the selection procedure of the Fast Track Praat plugin                            *
- * (https://github.com/santiagobarreda/FastTrack, MIT licence, Copyright (c) 2020 Santiago Barreda), following its     *
- * scripts trackAutoselectProcedure.praat, findError.praat and predictFormants.praat:                                  *
- *                                                                                                                     *
- *   1. The token is analysed with Burg's method (5.5 formants, i.e. LPC order 11) at `nsteps` maximum formant         *
- *      frequencies ("ceilings") evenly spaced between the lowest and highest ceiling.                                 *
- *   2. For each analysis, only the frames in which more than 3 formants were found are kept. Each formant track is    *
- *      fitted by ordinary least squares with an intercept and `ncoeff` cosine terms cos(pi * c * i / N), where i is   *
- *      the rank of the frame (1..N) among the kept frames.                                                            *
- *   3. The error of a formant is its mean absolute residual (Hz), rounded to 0.1 Hz; the error of an analysis is the  *
- *      sum over formants, rounded to 0.1 Hz. Heuristics add 10000 to the error of a formant when the medians of the   *
- *      tracks are implausible.                                                                                        *
- *   4. The analysis with the lowest error wins (the first one in case of a tie). Its smooth tracks (the fitted         *
- *      cosine series) are the measured formants.                                                                      *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — automatic selection of the maximum formant frequency with Santiago Barreda's Fast Track method.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+//     Barreda, S. (2021). Fast Track: fast (nearly) automatic formant-tracking using Praat. Linguistics Vanguard,
+//     7(1). https://doi.org/10.1515/lingvan-2020-0051
+//
+// This is a C++ reimplementation of the selection procedure of the Fast Track Praat plugin
+// (https://github.com/santiagobarreda/FastTrack, MIT licence, Copyright (c) 2020 Santiago Barreda), following its
+// scripts trackAutoselectProcedure.praat, findError.praat and predictFormants.praat:
+//
+//   1. The token is analysed with Burg's method (5.5 formants, i.e. LPC order 11) at `nsteps` maximum formant
+//      frequencies ("ceilings") evenly spaced between the lowest and highest ceiling.
+//   2. For each analysis, only the frames in which more than 3 formants were found are kept. Each formant track is
+//      fitted by ordinary least squares with an intercept and `ncoeff` cosine terms cos(pi * c * i / N), where i is
+//      the rank of the frame (1..N) among the kept frames.
+//   3. The error of a formant is its mean absolute residual (Hz), rounded to 0.1 Hz; the error of an analysis is the
+//      sum over formants, rounded to 0.1 Hz. Heuristics add 10000 to the error of a formant when the medians of the
+//      tracks are implausible.
+//   4. The analysis with the lowest error wins (the first one in case of a tie). Its smooth tracks (the fitted
+//      cosine series) are the measured formants.
 
 #ifndef PHONOMETRICA_FAST_TRACK_HPP
 #define PHONOMETRICA_FAST_TRACK_HPP

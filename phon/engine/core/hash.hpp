@@ -1,5 +1,5 @@
 // Phonometrica engine — hashing primitives and default hashers.
-// Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 //
 // FlatHashMap needs a well-mixed 64-bit hash: the low bits pick the slot and
 // bits 0..6 form the control tag, so a weak hash clusters badly. Two primitives:

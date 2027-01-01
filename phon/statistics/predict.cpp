@@ -1,29 +1,11 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 05/05/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: see header.                                                                                                *
- *                                                                                                                     *
- * Credits: predictions follow the conventions of R's predict.lm and predict.glm (the offset; R Core Team; GNU GPL     *
- * version 2 or 3) and, for smooth terms, those of Predict.matrix in the R package mgcv (version 1.9-3, by Simon N.    *
- * Wood; GNU GPL version 2 or later); the rows of the reference grid of marginal means follow the conventions of the R *
- * package emmeans (Russell V. Lenth; GNU GPL version 2 or 3). Validated against R, mgcv 1.9-3, lme4 1.1-38 and        *
- * emmeans 1.10.7.                                                                                                     *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — implementation of predict.hpp.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// Credits: predictions follow the conventions of R's predict.lm and predict.glm (the offset; R Core Team; GNU GPL
+// version 2 or 3) and, for smooth terms, those of Predict.matrix in the R package mgcv (version 1.9-3, by Simon N.
+// Wood; GNU GPL version 2 or later); the rows of the reference grid of marginal means follow the conventions of the R
+// package emmeans (Russell V. Lenth; GNU GPL version 2 or 3). Validated against R, mgcv 1.9-3, lme4 1.1-38 and
+// emmeans 1.10.7.
 
 #include <algorithm>
 #include <cmath>

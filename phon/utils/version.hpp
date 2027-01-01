@@ -1,23 +1,13 @@
-/**********************************************************************************************************************
- *                                                                                                                    *
- * Copyright (C) 2019-2026 Julien Eychenne <jeychenne@gmail.com>                                                      *
- *                                                                                                                    *
- * The contents of this file are subject to the Mozilla Public License Version 2.0 (the "License"); you may not use   *
- * this file except in compliance with the License. You may obtain a copy of the License at                           *
- * http://www.mozilla.org/MPL/.                                                                                       *
- *                                                                                                                    *
- * Created: 01/12/2026                                                                                                *
- *                                                                                                                    *
- * Purpose: parse and compare version numbers (used by the update check). Header-only and free of dependencies so    *
- * that it can be tested on its own (tools/test_version.cpp).                                                         *
- *                                                                                                                    *
- * A version is major.minor.micro.devel, as in CMakeLists.txt (PHON_VERSION_*). A devel number of 0 is a release;     *
- * devel d > 0 is the d-th development build leading up to major.minor.micro, so it is newer than every earlier       *
- * release and older than the release major.minor.micro itself:                                                       *
- *                                                                                                                    *
- *     0.9.11  <  0.9.12.1  <  0.9.12.2  <  0.9.12  <  0.9.13.1                                                       *
- *                                                                                                                    *
- **********************************************************************************************************************/
+// Phonometrica — parse and compare version numbers (used by the update check).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// Header-only and free of dependencies so that it can be tested on its own (tools/test_version.cpp).
+//
+// A version is major.minor.micro.devel, as in CMakeLists.txt (PHON_VERSION_*). A devel number of 0 is a release;
+// devel d > 0 is the d-th development build leading up to major.minor.micro, so it is newer than every earlier
+// release and older than the release major.minor.micro itself:
+//
+//     0.9.11  <  0.9.12.1  <  0.9.12.2  <  0.9.12  <  0.9.13.1
 
 #ifndef PHONOMETRICA_VERSION_HPP
 #define PHONOMETRICA_VERSION_HPP

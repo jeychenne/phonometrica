@@ -1,5 +1,5 @@
 // Phonometrica engine — tokens for the scripting language (design/design.md §12).
-// Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 //
 // A Token is the scanner's unit of output: a Lexeme (its syntactic category), the
 // source text it spans, and the (line, column) where it starts. The parser

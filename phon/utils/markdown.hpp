@@ -1,44 +1,26 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 13/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: Markdown documents: a tree of nodes, a parser (CommonMark with the GitHub extensions) and a writer.        *
- *                                                                                                                     *
- * This header is the only place that knows the parser (cmark-gfm, in phon/third_party/cmark-gfm). Its users see a     *
- * tree of plain C++ nodes holding Phonometrica strings, so that the parser can be replaced without touching them. The  *
- * writer is ours and does not depend on the parser: it writes one canonical form, so that saving a document twice     *
- * gives the same text and diffs stay small:                                                                           *
- *                                                                                                                     *
- *  - ATX headings (`# Title`), `*emphasis*`, `**strong**`, `~~strikethrough~~`, `` `code` ``;                       *
- *  - `-` bullets and `1.` numbered lists (`*` and `)` for a list that directly follows another one of the same type,  *
- *    which would otherwise merge with it), `- [ ]` and `- [x]` task items;                                            *
- *  - fenced code blocks, `___` for thematic breaks, `>` block quotes, GitHub tables without padding;                  *
- *  - one line per paragraph, unless the document itself has line breaks; a blank line between blocks;                *
- *  - every character that would otherwise be read as Markdown syntax is escaped, but only where it would be (a        *
- *    bracket in a phonetic transcription such as [ʁ] is left alone).                                                 *
- *                                                                                                                     *
- * Strikethrough needs two tildes when parsing (`~~x~~`): a single tilde is common in linguistic notation (a~e for     *
- * free variation) and GitHub's single-tilde rule would strike text between two such tildes.                           *
- *                                                                                                                     *
- * Known limitation of Markdown itself: emphasis that starts or ends with punctuation in the middle of a word          *
- * (a**(b)**c) cannot be written so that it reads back as emphasis.                                                    *
- *                                                                                                                     *
- * Metadata (YAML front matter) is handled by phon/utils/front_matter.hpp: parse() skips it, write() does not write it.*
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — Markdown documents: a tree of nodes, a parser (CommonMark with the GitHub extensions) and a writer.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// This header is the only place that knows the parser (cmark-gfm, in phon/third_party/cmark-gfm). Its users see a
+// tree of plain C++ nodes holding Phonometrica strings, so that the parser can be replaced without touching them. The
+// writer is ours and does not depend on the parser: it writes one canonical form, so that saving a document twice
+// gives the same text and diffs stay small:
+//
+//  - ATX headings (`# Title`), `*emphasis*`, `**strong**`, `~~strikethrough~~`, `` `code` ``;
+//  - `-` bullets and `1.` numbered lists (`*` and `)` for a list that directly follows another one of the same type,
+//    which would otherwise merge with it), `- [ ]` and `- [x]` task items;
+//  - fenced code blocks, `___` for thematic breaks, `>` block quotes, GitHub tables without padding;
+//  - one line per paragraph, unless the document itself has line breaks; a blank line between blocks;
+//  - every character that would otherwise be read as Markdown syntax is escaped, but only where it would be (a
+//    bracket in a phonetic transcription such as [ʁ] is left alone).
+//
+// Strikethrough needs two tildes when parsing (`~~x~~`): a single tilde is common in linguistic notation (a~e for
+// free variation) and GitHub's single-tilde rule would strike text between two such tildes.
+//
+// Known limitation of Markdown itself: emphasis that starts or ends with punctuation in the middle of a word
+// (a**(b)**c) cannot be written so that it reads back as emphasis.
+//
+// Metadata (YAML front matter) is handled by phon/utils/front_matter.hpp: parse() skips it, write() does not write it.
 
 #ifndef PHONOMETRICA_MARKDOWN_HPP
 #define PHONOMETRICA_MARKDOWN_HPP

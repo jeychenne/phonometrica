@@ -1,105 +1,87 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 30/03/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: see header.                                                                                                *
- *                                                                                                                     *
- * The outer optimization over variance parameters dispatches between Newton's method (outer dimension ≤ 2: one random *
- * intercept) and L-BFGS (anything else, including random-slope models and non-Gaussian Phase 2), both with            *
- * finite-difference derivatives, inside checked_optimize (restarts, boundary rules); L-BFGS takes the exact gradient  *
- * of the Gaussian objective without priors (GaussianSystem).  Newton uses a finite-difference                         *
- * Hessian with Levenberg-Marquardt eigenvalue damping when indefinite, and Armijo backtracking. For Gaussian LMMs, β  *
- * is profiled out and the objective is evaluated in the form of Bates et al. (2015) (u = Λv, with Λ the absolute      *
- * Cholesky factor and σ² not profiled out, where lme4's Λ is relative to σ) by one sparse solve (GaussianSystem:      *
- * cross-products accumulated once per fit, the random-effects block factorised sparsely, β eliminated through its     *
- * Schur complement).  For non-Gaussian GLMMs, Phase 1 concentrates β out via PIRLS; Phase 2 then re-optimizes (β, θ)  *
- * jointly with u profiled out, matching the two-stage strategy of lme4's glmer, whose nAGQ = 0 step corresponds to    *
- * Phase 1 (u is found by Newton's method on the observed information, so that the Laplace objective, and the          *
- * finite-difference Hessian of the covariance taken from it, are accurate to rounding; see solve_u_given_beta).       *
- * Bayesian fits locate θ at the mode of its posterior with β integrated out (exactly for the Gaussian family, by the  *
- * Laplace approximation in (β, u) jointly otherwise: GaussianCholObjective, beta_schur_log_det), skip Phase 2, and    *
- * integrate over θ on a grid weighted by the same function (audit A5a-F3).  The                                       *
- * random-effects covariance D_g = diag(σ) R diag(σ) is parameterized by the log SDs τ = log σ and, for the            *
- * correlation matrix R, the stick-breaking transform documented in the Stan Reference Manual (z = tanh ω) of its      *
- * Cholesky factor (see the (τ, ω) section below); the optimiser works on these coordinates translated and rescaled    *
- * (OuterFrame), for the Student t relative to the scale of the response as well, so that its fit is the same in every *
- * unit (apply_response_scale).                                                                                        *
- *                                                                                                                     *
- * Credits. Satterthwaite's degrees of freedom (satterthwaite_setup, with SattCoords) are adapted from the R package   *
- * lmerTest, version 3.1-3, by Alexandra Kuznetsova, Per Bruun Brockhoff and Rune Haubo Bojesen Christensen, who hold  *
- * its copyright (GNU General Public License version 2 or later, "GPL (>= 2)";                                         *
- * https://CRAN.R-project.org/package=lmerTest): the Hessian of the deviance in (θ, σ) at the estimate, its inversion  *
- * through the eigen-decomposition (a Moore-Penrose inverse over the positive eigenvalues), the warnings about         *
- * negative and near-zero eigenvalues and the Jacobian of Cov(β̂) follow as_lmerModLT, devfun_vp and get_covbeta. They *
- * are included here under the GNU GPL version 3 or later, which lmerTest's licence allows. The coordinates (on the    *
- * working columns, with boundary snapping), the finite-difference scheme (two Richardson levels, not numDeriv's) and  *
- * the wording of the warning are Phonometrica's own; the df of conditional predictions apply the same method          *
- * (Kuznetsova, Brockhoff & Christensen 2017) to the prediction-error variance.                                        *
- *                                                                                                                     *
- * Other packages. The rest of this file was written from the publications below. It reimplements the method of lme4   *
- * (Douglas Bates, Martin Mächler, Ben Bolker, Steven Walker; GNU GPL version 2 or later): the Gaussian objective in   *
- * the form of Bates et al. (2015), with Λ the absolute Cholesky factor and σ² not profiled; the singular-fit          *
- * convention (the tolerance of isSingular and the phrase "boundary (singular) fit"); the two-stage strategy of glmer; *
- * validated against lme4 1.1-38. The Laplace approximation, the inner Newton steps, the log-determinants and the      *
- * finite-difference covariances are Phonometrica's own; non-Gaussian and Student t fits are validated against glmmTMB *
- * 1.1.13 (Mollie Brooks et al.; AGPL-3) and its documented parameterisations; no code of glmmTMB or of TMB            *
- * (Kristensen et al. 2016) is used. The approximate Bayesian inference reimplements the method of Rue, Martino &      *
- * Chopin (2009) and Tierney & Kadane (1986), that of R-INLA (Håvard Rue, Finn Lindgren, Elias Teixeira Krainski;      *
- * MIT), from the publications; it is validated against INLA 25.10.19 and brms 2.22.0 (Paul-Christian Bürkner; GPL-2), *
- * whose code is not used. The prior on correlation matrices (variance_prior_log_density) is the LKJ density           *
- * (Lewandowski, Kurowicka & Joe 2009) on the Cholesky factor, with the Jacobian of the stick-breaking transform, as   *
- * the Stan Reference Manual documents them.                                                                           *
- *                                                                                                                     *
- * Mathematical references:                                                                                            *
- *   Breslow & Clayton (1993). Approximate inference in generalized linear mixed models.                               *
- *       JASA 88(421), 9–25.                                                                                           *
- *   Bates, Mächler, Bolker & Walker (2015). Fitting linear mixed-effects models using lme4.                           *
- *       JSS 67(1), 1–48.                                                                                              *
- *   Henderson (1984). Applications of Linear Models in Animal Breeding. University of Guelph Press.                   *
- *   Henderson (1975). Best linear unbiased estimation and prediction under a selection model.                         *
- *       Biometrics 31(2), 423–447.                                                                                    *
- *   Kuznetsova, Brockhoff & Christensen (2017). lmerTest package: tests in linear mixed effects models.               *
- *       JSS 82(13), 1–26.                                                                                             *
- *   Rue, Martino & Chopin (2009). Approximate Bayesian inference for latent Gaussian models by using integrated       *
- *       nested Laplace approximations. JRSS-B 71(2), 319–392.                                                         *
- *   Tierney & Kadane (1986). Accurate approximations for posterior moments and marginal densities.                    *
- *       JASA 81(393), 82–86.                                                                                          *
- *   Lewandowski, Kurowicka & Joe (2009). Generating random correlation matrices based on vines and extended onion     *
- *       method. Journal of Multivariate Analysis 100(9), 1989–2001.                                                   *
- *   Stan Development Team. Stan Reference Manual, section "Cholesky factors of correlation matrices".                 *
- *       https://mc-stan.org/docs/reference-manual/                                                                    *
- *   Kristensen, Nielsen, Berg, Skaug & Bell (2016). TMB: automatic differentiation and Laplace approximation.         *
- *       JSS 70(5), 1–21.                                                                                              *
- *   Brooks et al. (2017). glmmTMB balances speed and flexibility among packages for zero-inflated generalized linear  *
- *       mixed modeling. The R Journal 9(2), 378–400.                                                                  *
- *   Vehtari, Mononen, Tolvanen, Sivula & Winther (2016). Bayesian leave-one-out cross-validation approximations for   *
- *       Gaussian latent variable models. JMLR 17(103), 1–38 (WAIC and LOO without draws).                             *
- *   Pinheiro & Bates (1995). Approximations to the log-likelihood function in the nonlinear mixed-effects model.      *
- *       JCGS 4(1), 12–35 (adaptive Gauss–Hermite quadrature over the random effects of a level).                      *
- *   Stroud (1971). Approximate Calculation of Multiple Integrals. Prentice-Hall (the rule of degree 5 over β).        *
- *                                                                                                                     *
- * Note: The core architecture and integration logic were designed and authored by Julien Eychenne. Portions of the    *
- * statistical estimation logic in this file were developed with the assistance of Claude Opus 4.6 (Anthropic), based  *
- * on published statistical literature and reference R implementations.                                                *
- * All AI-assisted logic has been manually audited, refactored, and validated against a diverse suite of datasets and  *
- * reference R packages to ensure mathematical accuracy and implementation integrity.                                  *
- * While every effort has been made to ensure reliability, this software is provided without a guarantee of being      *
- * bug-free. In the event that discrepancies or errors are discovered, the author will do his best to address them.    *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — implementation of mixed_model.hpp.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// The outer optimization over variance parameters dispatches between Newton's method (outer dimension ≤ 2: one random
+// intercept) and L-BFGS (anything else, including random-slope models and non-Gaussian Phase 2), both with
+// finite-difference derivatives, inside checked_optimize (restarts, boundary rules); L-BFGS takes the exact gradient
+// of the Gaussian objective without priors (GaussianSystem).  Newton uses a finite-difference
+// Hessian with Levenberg-Marquardt eigenvalue damping when indefinite, and Armijo backtracking. For Gaussian LMMs, β
+// is profiled out and the objective is evaluated in the form of Bates et al. (2015) (u = Λv, with Λ the absolute
+// Cholesky factor and σ² not profiled out, where lme4's Λ is relative to σ) by one sparse solve (GaussianSystem:
+// cross-products accumulated once per fit, the random-effects block factorised sparsely, β eliminated through its
+// Schur complement).  For non-Gaussian GLMMs, Phase 1 concentrates β out via PIRLS; Phase 2 then re-optimizes (β, θ)
+// jointly with u profiled out, matching the two-stage strategy of lme4's glmer, whose nAGQ = 0 step corresponds to
+// Phase 1 (u is found by Newton's method on the observed information, so that the Laplace objective, and the
+// finite-difference Hessian of the covariance taken from it, are accurate to rounding; see solve_u_given_beta).
+// Bayesian fits locate θ at the mode of its posterior with β integrated out (exactly for the Gaussian family, by the
+// Laplace approximation in (β, u) jointly otherwise: GaussianCholObjective, beta_schur_log_det), skip Phase 2, and
+// integrate over θ on a grid weighted by the same function (audit A5a-F3).  The
+// random-effects covariance D_g = diag(σ) R diag(σ) is parameterized by the log SDs τ = log σ and, for the
+// correlation matrix R, the stick-breaking transform documented in the Stan Reference Manual (z = tanh ω) of its
+// Cholesky factor (see the (τ, ω) section below); the optimiser works on these coordinates translated and rescaled
+// (OuterFrame), for the Student t relative to the scale of the response as well, so that its fit is the same in every
+// unit (apply_response_scale).
+//
+// Credits. Satterthwaite's degrees of freedom (satterthwaite_setup, with SattCoords) are adapted from the R package
+// lmerTest, version 3.1-3, by Alexandra Kuznetsova, Per Bruun Brockhoff and Rune Haubo Bojesen Christensen, who hold
+// its copyright (GNU General Public License version 2 or later, "GPL (>= 2)";
+// https://CRAN.R-project.org/package=lmerTest): the Hessian of the deviance in (θ, σ) at the estimate, its inversion
+// through the eigen-decomposition (a Moore-Penrose inverse over the positive eigenvalues), the warnings about
+// negative and near-zero eigenvalues and the Jacobian of Cov(β̂) follow as_lmerModLT, devfun_vp and get_covbeta. They
+// are included here under the GNU GPL version 3 or later, which lmerTest's licence allows. The coordinates (on the
+// working columns, with boundary snapping), the finite-difference scheme (two Richardson levels, not numDeriv's) and
+// the wording of the warning are Phonometrica's own; the df of conditional predictions apply the same method
+// (Kuznetsova, Brockhoff & Christensen 2017) to the prediction-error variance.
+//
+// Other packages. The rest of this file was written from the publications below. It reimplements the method of lme4
+// (Douglas Bates, Martin Mächler, Ben Bolker, Steven Walker; GNU GPL version 2 or later): the Gaussian objective in
+// the form of Bates et al. (2015), with Λ the absolute Cholesky factor and σ² not profiled; the singular-fit
+// convention (the tolerance of isSingular and the phrase "boundary (singular) fit"); the two-stage strategy of glmer;
+// validated against lme4 1.1-38. The Laplace approximation, the inner Newton steps, the log-determinants and the
+// finite-difference covariances are Phonometrica's own; non-Gaussian and Student t fits are validated against glmmTMB
+// 1.1.13 (Mollie Brooks et al.; AGPL-3) and its documented parameterisations; no code of glmmTMB or of TMB
+// (Kristensen et al. 2016) is used. The approximate Bayesian inference reimplements the method of Rue, Martino &
+// Chopin (2009) and Tierney & Kadane (1986), that of R-INLA (Håvard Rue, Finn Lindgren, Elias Teixeira Krainski;
+// MIT), from the publications; it is validated against INLA 25.10.19 and brms 2.22.0 (Paul-Christian Bürkner; GPL-2),
+// whose code is not used. The prior on correlation matrices (variance_prior_log_density) is the LKJ density
+// (Lewandowski, Kurowicka & Joe 2009) on the Cholesky factor, with the Jacobian of the stick-breaking transform, as
+// the Stan Reference Manual documents them.
+//
+// Mathematical references:
+//   Breslow & Clayton (1993). Approximate inference in generalized linear mixed models.
+//       JASA 88(421), 9–25.
+//   Bates, Mächler, Bolker & Walker (2015). Fitting linear mixed-effects models using lme4.
+//       JSS 67(1), 1–48.
+//   Henderson (1984). Applications of Linear Models in Animal Breeding. University of Guelph Press.
+//   Henderson (1975). Best linear unbiased estimation and prediction under a selection model.
+//       Biometrics 31(2), 423–447.
+//   Kuznetsova, Brockhoff & Christensen (2017). lmerTest package: tests in linear mixed effects models.
+//       JSS 82(13), 1–26.
+//   Rue, Martino & Chopin (2009). Approximate Bayesian inference for latent Gaussian models by using integrated
+//       nested Laplace approximations. JRSS-B 71(2), 319–392.
+//   Tierney & Kadane (1986). Accurate approximations for posterior moments and marginal densities.
+//       JASA 81(393), 82–86.
+//   Lewandowski, Kurowicka & Joe (2009). Generating random correlation matrices based on vines and extended onion
+//       method. Journal of Multivariate Analysis 100(9), 1989–2001.
+//   Stan Development Team. Stan Reference Manual, section "Cholesky factors of correlation matrices".
+//       https://mc-stan.org/docs/reference-manual/
+//   Kristensen, Nielsen, Berg, Skaug & Bell (2016). TMB: automatic differentiation and Laplace approximation.
+//       JSS 70(5), 1–21.
+//   Brooks et al. (2017). glmmTMB balances speed and flexibility among packages for zero-inflated generalized linear
+//       mixed modeling. The R Journal 9(2), 378–400.
+//   Vehtari, Mononen, Tolvanen, Sivula & Winther (2016). Bayesian leave-one-out cross-validation approximations for
+//       Gaussian latent variable models. JMLR 17(103), 1–38 (WAIC and LOO without draws).
+//   Pinheiro & Bates (1995). Approximations to the log-likelihood function in the nonlinear mixed-effects model.
+//       JCGS 4(1), 12–35 (adaptive Gauss–Hermite quadrature over the random effects of a level).
+//   Stroud (1971). Approximate Calculation of Multiple Integrals. Prentice-Hall (the rule of degree 5 over β).
+//
+// Note: The core architecture and integration logic were designed and authored by Julien Eychenne. The statistical
+// estimation logic in this file was developed with the assistance of Claude Opus 4.6 and later (Anthropic), based on
+// published statistical literature and reference R implementations. All AI-assisted logic has been manually audited,
+// refactored, and validated against a diverse suite of datasets and reference R packages to ensure mathematical
+// accuracy and implementation integrity. While every effort has been made to ensure reliability, this software is
+// provided without a guarantee of being bug-free. In the event that discrepancies or errors are discovered, the author
+// will do his best to address them.
 
 #include <cmath>
 #include <cstdio>

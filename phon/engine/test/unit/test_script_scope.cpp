@@ -1,5 +1,5 @@
 // Phonometrica engine — unit tests: the variables of a script that is run several times (Runtime::run_scoped).
-// Copyright (C) 2019-2026 Julien Eychenne.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 
 #include "test_framework.hpp"
 

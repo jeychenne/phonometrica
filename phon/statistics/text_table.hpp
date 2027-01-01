@@ -1,25 +1,9 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 01/01/2027                                                                                                 *
- *                                                                                                                     *
- * Purpose: width and padding of the labels in the tables printed as text (summary of a model, marginal means,         *
- * contrasts, tests of the terms, variance inflation factors...). The labels are names and values of the user's data,  *
- * often IPA: they are measured in characters as they are displayed, not in bytes.                                     *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — width and padding of the labels in the tables printed as text (summary of a model, marginal means,
+// contrasts, tests of the terms, variance inflation factors...).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// The labels are names and values of the user's data, often IPA: they are measured in characters as they are displayed,
+// not in bytes.
 
 #ifndef PHONOMETRICA_TEXT_TABLE_HPP
 #define PHONOMETRICA_TEXT_TABLE_HPP

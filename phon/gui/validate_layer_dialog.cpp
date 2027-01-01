@@ -1,11 +1,5 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2026 Julien Eychenne                                                                                  *
- * Created: 09/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: see header.                                                                                                *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — implementation of validate_layer_dialog.hpp.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 
 #include <QDialogButtonBox>
 #include <QFileInfo>

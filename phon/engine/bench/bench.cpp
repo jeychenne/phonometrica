@@ -1,5 +1,5 @@
 // Phonometrica engine — benchmark harness (architecture §14).
-// Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 //
 // Runs each `bench/scripts/<name>.phon` a few times on a fresh Runtime and reports the
 // best (min) and median wall-clock time — the standard microbenchmark set from

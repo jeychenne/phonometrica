@@ -1,31 +1,14 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 19/07/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: headless stand-in for the application's DataTable. This header SHADOWS                                     *
- * phon/application/data_table.hpp in the phon_stats build (the shim include directory precedes the repository root),  *
- * so that the statistics layer compiles without dragging in the Document/VFS hierarchy.                               *
- * It provides exactly the surface phon/statistics consumes — get_cell / row_count / column_count / get_header, all    *
- * 0-based, cells as strings — backed by a separator-delimited text file (tab by default, like the real Dataset).      *
- * Column-type suffixes (.num/.bool/.text) are stripped from headers for name parity; cells keep their raw file text   *
- * (the real Dataset re-stringifies parsed numerics, which only differs for cosmetic forms like "2.0" vs "2";          *
- * the fitting layer re-parses numerics from text either way). Boolean columns are NOT normalized to "true"/"false"    *
- * — none of the statistics test data uses .bool columns.                                                              *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — headless stand-in for the application's DataTable.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// This header SHADOWS phon/application/data_table.hpp in the phon_stats build (the shim include directory precedes the
+// repository root), so that the statistics layer compiles without dragging in the Document/VFS hierarchy. It provides
+// exactly the surface phon/statistics consumes — get_cell / row_count / column_count / get_header, all 0-based, cells
+// as strings — backed by a separator-delimited text file (tab by default, like the real Dataset). Column-type suffixes
+// (.num/.bool/.text) are stripped from headers for name parity; cells keep their raw file text (the real Dataset
+// re-stringifies parsed numerics, which only differs for cosmetic forms like "2.0" vs "2"; the fitting layer re-parses
+// numerics from text either way). Boolean columns are NOT normalized to "true"/"false" — none of the statistics test
+// data uses .bool columns.
 
 #ifndef PHONOMETRICA_HEADLESS_DATA_TABLE_HPP
 #define PHONOMETRICA_HEADLESS_DATA_TABLE_HPP

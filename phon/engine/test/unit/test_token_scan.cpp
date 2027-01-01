@@ -1,5 +1,5 @@
 // Phonometrica engine — tests of the scan that the script editor works from.
-// Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 
 #include <phon/engine/compile/diagnostic.hpp>
 #include <phon/engine/compile/parser.hpp>

@@ -1,42 +1,24 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 09/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: linear-phase FIR filters (low-pass, high-pass, band-pass, band-stop) designed with the Kaiser window       *
- * method, and a streaming FFT convolver (overlap-save) that compensates the filter's delay, so that the filtered      *
- * signal is exactly aligned with the input and has the same length (zero phase shift).                                *
- *                                                                                                                     *
- * Design (Oppenheim & Schafer, Discrete-Time Signal Processing, §7.6): the number of taps and the window's shape (β)   *
- * follow from the stopband attenuation A (dB) and the transition width Δf (Hz):                                       *
- *                                                                                                                     *
- *     N = ceil((A - 7.95) / (2.285 · 2π Δf / fs)) + 1, made odd                                                       *
- *     β = 0.1102 (A - 8.7)                               if A > 50                                                    *
- *       = 0.5842 (A - 21)^0.4 + 0.07886 (A - 21)         if 21 <= A <= 50                                             *
- *       = 0                                              otherwise                                                    *
- *                                                                                                                     *
- * A cutoff frequency is the middle of its transition band, where the gain is -6 dB. The low-pass kernel is a windowed *
- * sinc; the other types derive from it (δ is a unit impulse at the kernel's centre): high-pass = δ - LP(fc),          *
- * band-pass = LP(f2) - LP(f1), band-stop = δ - band-pass. The window is designed for a little more than the requested *
- * attenuation (1.5 dB, 7 dB for bands, whose two edges' ripples add up), so that the attenuation is reached           *
- * everywhere in the stopband(s). Several filters applied in a row are merged into one kernel by convolving them.      *
- *                                                                                                                     *
- * The hum filter removes the frequency of the electric network and its harmonics. All its notches share one window:   *
- * the kernel is δ - LP(3 Hz) · Σ 2 cos(2π k f n / fs), no longer than that of a single notch.                         *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — linear-phase FIR filters (low-pass, high-pass, band-pass, band-stop) designed with the Kaiser window
+// method, and a streaming FFT convolver (overlap-save) that compensates the filter's delay, so that the filtered signal
+// is exactly aligned with the input and has the same length (zero phase shift).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// Design (Oppenheim & Schafer, Discrete-Time Signal Processing, §7.6): the number of taps and the window's shape (β)
+// follow from the stopband attenuation A (dB) and the transition width Δf (Hz):
+//
+//     N = ceil((A - 7.95) / (2.285 · 2π Δf / fs)) + 1, made odd
+//     β = 0.1102 (A - 8.7)                               if A > 50
+//       = 0.5842 (A - 21)^0.4 + 0.07886 (A - 21)         if 21 <= A <= 50
+//       = 0                                              otherwise
+//
+// A cutoff frequency is the middle of its transition band, where the gain is -6 dB. The low-pass kernel is a windowed
+// sinc; the other types derive from it (δ is a unit impulse at the kernel's centre): high-pass = δ - LP(fc),
+// band-pass = LP(f2) - LP(f1), band-stop = δ - band-pass. The window is designed for a little more than the requested
+// attenuation (1.5 dB, 7 dB for bands, whose two edges' ripples add up), so that the attenuation is reached
+// everywhere in the stopband(s). Several filters applied in a row are merged into one kernel by convolving them.
+//
+// The hum filter removes the frequency of the electric network and its harmonics. All its notches share one window:
+// the kernel is δ - LP(3 Hz) · Σ 2 cos(2π k f n / fs), no longer than that of a single notch.
 
 #ifndef PHONOMETRICA_FIR_FILTER_HPP
 #define PHONOMETRICA_FIR_FILTER_HPP

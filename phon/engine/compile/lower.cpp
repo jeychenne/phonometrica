@@ -1,5 +1,5 @@
 // Phonometrica engine — lowering: AST -> bytecode implementation.
-// Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 //
 // A recursive code generator (not the void-returning AstVisitor: codegen threads
 // destination registers and returns register indices, which the visitor cannot).

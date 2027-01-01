@@ -1,25 +1,10 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Purpose: apply a coding protocol (see phon/application/protocol.hpp) to a column of text values, splitting each     *
- * row into one output column per protocol field and optionally translating raw codes into human-readable labels.      *
- * This primitive is consumed by the protocol-builder dialog (for live preview), by the "Apply coding protocol..."     *
- * action on concordance and dataset columns, and by the scripting API. It operates on plain string arrays so that a   *
- * single implementation serves all call sites.                                                                        *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — apply a coding protocol (see phon/application/protocol.hpp) to a column of text values, splitting each
+// row into one output column per protocol field and optionally translating raw codes into human-readable labels.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// This primitive is consumed by the protocol-builder dialog (for live preview), by the "Apply coding protocol..."
+// action on concordance and dataset columns, and by the scripting API. It operates on plain string arrays so that a
+// single implementation serves all call sites.
 
 #ifndef PHONOMETRICA_PROTOCOL_APPLY_HPP
 #define PHONOMETRICA_PROTOCOL_APPLY_HPP

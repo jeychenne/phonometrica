@@ -1,24 +1,8 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 30/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: Fitting models in the analysis view: fit and refit, export to R, and the options of the fit (priors,       *
- * estimation method, quadrature, AR(1) residuals). See analysis_view.hpp.                                             *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — fitting models in the analysis view: fit and refit, export to R, and the options of the fit (priors,
+// estimation method, quadrature, AR(1) residuals).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// See analysis_view.hpp.
 
 #include <QApplication>
 #include <QCheckBox>

@@ -1,46 +1,28 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 14/04/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: PSIS-LOO (Pareto Smoothed Importance Sampling Leave-One-Out cross-validation).                             *
- *                                                                                                                     *
- * Algorithm reference (published mathematical specifications):                                                        *
- *   Vehtari, A., Gelman, A. & Gabry, J. (2017). Practical Bayesian model evaluation using leave-one-out               *
- *     cross-validation and WAIC. Statistics and Computing 27(5), 1413-1432.                                           *
- *   Vehtari, A., Simpson, D., Gelman, A., Yao, Y. & Gabry, J. (2024). Pareto smoothed importance sampling. Journal of *
- *     Machine Learning Research 25(72), 1-58. (the weak prior on k, the threshold min(1 - 1/log10(S), 0.7))           *
- *   Zhang, J. & Stephens, M.A. (2009). A new and efficient estimation method for the generalized Pareto distribution. *
- *     Technometrics 51(3), 316-325.                                                                                   *
- *                                                                                                                     *
- * Credits: gpdfit, gpd_quantile, psis_tail_length, pareto_k_threshold and the smoothing of the weights in             *
- * compute_loo_from_loglik are adapted from the R package loo, version 2.8.0 (gpdfit, lx, adjust_k_wip, qgpd,          *
- * n_pareto, do_psis_i, psis_smooth_tail, ps_khat_threshold, pointwise_loo_calcs), by Aki Vehtari, Jonah Gabry, Måns   *
- * Magnusson, Yuling Yao, Paul-Christian Bürkner, Topi Paananen and Andrew Gelman (Copyright (C) the authors;          *
- * https://CRAN.R-project.org/package=loo). loo is distributed under the GNU General Public License, version 3 or later*
- * ("GPL (>= 3)"), and those portions are included here under the same terms. Validated against loo 2.8.0.             *
- *                                                                                                                     *
- * Note: The core architecture and integration logic were designed and authored by Julien Eychenne. Portions of the    *
- * statistical estimation logic in this file were developed with the assistance of Claude Opus 4.6 (Anthropic), based  *
- * on published statistical literature and reference R implementations.                                                *
- * All AI-assisted logic has been manually audited, refactored, and validated against a diverse suite of datasets and  *
- * reference R packages to ensure mathematical accuracy and implementation integrity.                                  *
- * While every effort has been made to ensure reliability, this software is provided without a guarantee of being      *
- * bug-free. In the event that discrepancies or errors are discovered, the author will do his best to address them.    *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — PSIS-LOO (Pareto Smoothed Importance Sampling Leave-One-Out cross-validation).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// Algorithm reference (published mathematical specifications):
+//   Vehtari, A., Gelman, A. & Gabry, J. (2017). Practical Bayesian model evaluation using leave-one-out
+//     cross-validation and WAIC. Statistics and Computing 27(5), 1413-1432.
+//   Vehtari, A., Simpson, D., Gelman, A., Yao, Y. & Gabry, J. (2024). Pareto smoothed importance sampling. Journal of
+//     Machine Learning Research 25(72), 1-58. (the weak prior on k, the threshold min(1 - 1/log10(S), 0.7))
+//   Zhang, J. & Stephens, M.A. (2009). A new and efficient estimation method for the generalized Pareto distribution.
+//     Technometrics 51(3), 316-325.
+//
+// Credits: gpdfit, gpd_quantile, psis_tail_length, pareto_k_threshold and the smoothing of the weights in
+// compute_loo_from_loglik are adapted from the R package loo, version 2.8.0 (gpdfit, lx, adjust_k_wip, qgpd,
+// n_pareto, do_psis_i, psis_smooth_tail, ps_khat_threshold, pointwise_loo_calcs), by Aki Vehtari, Jonah Gabry, Måns
+// Magnusson, Yuling Yao, Paul-Christian Bürkner, Topi Paananen and Andrew Gelman (Copyright (C) the authors;
+// https://CRAN.R-project.org/package=loo). loo is distributed under the GNU General Public License, version 3 or later
+// ("GPL (>= 3)"), and those portions are included here under the same terms. Validated against loo 2.8.0.
+//
+// Note: The core architecture and integration logic were designed and authored by Julien Eychenne. The statistical
+// estimation logic in this file was developed with the assistance of Claude Opus 4.6 and later (Anthropic), based on
+// published statistical literature and reference R implementations. All AI-assisted logic has been manually audited,
+// refactored, and validated against a diverse suite of datasets and reference R packages to ensure mathematical
+// accuracy and implementation integrity. While every effort has been made to ensure reliability, this software is
+// provided without a guarantee of being bug-free. In the event that discrepancies or errors are discovered, the author
+// will do his best to address them.
 
 #ifndef PHONOMETRICA_PSIS_HPP
 #define PHONOMETRICA_PSIS_HPP

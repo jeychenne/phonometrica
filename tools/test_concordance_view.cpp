@@ -1,28 +1,12 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 20/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: offscreen test of the commands of the concordance view on a concordance in long layout: a subset of the    *
- * rows that a filter shows (sorted or not), a column of 0s and 1s, removing a match and undoing it, and the switch to *
- * the wide layout, columns added by a script (Transform > Columns from a script) and the Script section of the query  *
- * editors. The dialogs are accepted by the test. See also tools/test_concordance_rows.cpp.                            *
- *                                                                                                                     *
- * Usage: QT_QPA_PLATFORM=offscreen test_concordance_view [image of the subset to write]                               *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — offscreen test of the commands of the concordance view on a concordance in long layout: a subset of
+// the rows that a filter shows (sorted or not), a column of 0s and 1s, removing a match and undoing it, and the switch
+// to the wide layout, columns added by a script (Transform > Columns from a script) and the Script section of the query
+// editors.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// The dialogs are accepted by the test. See also tools/test_concordance_rows.cpp.
+//
+// Usage: QT_QPA_PLATFORM=offscreen test_concordance_view [image of the subset to write]
 
 #include <cmath>
 #include <cstdio>

@@ -1,28 +1,12 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 20/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: offscreen test of the filter rules of the dataset view: they stay on their columns when columns are added, *
- * deleted, moved, duplicated or renamed, by the view, its undo commands or a script, and a rule whose column is gone  *
- * is set aside. The dialogs are answered by the test. Also the choice of columns in two dialogs of the Transform menu.  *
- * See also tools/test_concordance_view.cpp.                                                                           *
- *                                                                                                                     *
- * Usage: QT_QPA_PLATFORM=offscreen test_dataset_view [images of the filter bar and of the two dialogs to write]       *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — offscreen test of the filter rules of the dataset view: they stay on their columns when columns are
+// added, deleted, moved, duplicated or renamed, by the view, its undo commands or a script, and a rule whose column is
+// gone is set aside.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// The dialogs are answered by the test. Also the choice of columns in two dialogs of the Transform menu. See also
+// tools/test_concordance_view.cpp.
+//
+// Usage: QT_QPA_PLATFORM=offscreen test_dataset_view [images of the filter bar and of the two dialogs to write]
 
 #include <clocale>
 #include <cmath>

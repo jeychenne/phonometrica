@@ -1,28 +1,10 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 12/05/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: Numerical clamp bounds for Student-t degrees of freedom ν.                                                 *
- *                                                                                                                     *
- * Owned here rather than in family.hpp to keep prior.hpp (which consumes these bounds for the UniformPrior            *
- * student_nu default) free of the boost::math::special_functions and Eigen transitive includes that family.hpp        *
- * brings in.  All ν-clamping sites in the engine must reference these constants — refactoring NU_MAX (e.g., to        *
- * widen for very near-Gaussian datasets) is therefore a single-line change.                                           *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — numerical clamp bounds for Student-t degrees of freedom ν.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// Owned here rather than in family.hpp to keep prior.hpp (which consumes these bounds for the UniformPrior
+// student_nu default) free of the boost::math::special_functions and Eigen transitive includes that family.hpp
+// brings in.  All ν-clamping sites in the engine must reference these constants — refactoring NU_MAX (e.g., to
+// widen for very near-Gaussian datasets) is therefore a single-line change.
 
 #ifndef PHONOMETRICA_STUDENT_BOUNDS_HPP
 #define PHONOMETRICA_STUDENT_BOUNDS_HPP

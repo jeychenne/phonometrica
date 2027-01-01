@@ -1,6 +1,6 @@
 // Phonometrica engine — handle_cast<D>(Handle<B>): safe up/down casts for boxed
 // application classes (embedding, §11.5).
-// Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 //
 // Casts a Handle between two classes related by single, non-virtual inheritance —
 // the constraint every add_class<T> hierarchy satisfies.

@@ -1,28 +1,10 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 22/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: test of the script editor (ScriptEditor, ScriptView, phon/gui) and of its outline in the inspector,        *
- * offscreen: syntax colours, new lines and alignment of blocks as they are typed, comments, folding, the lines of the *
- * errors when a selection is run, and the outline (contents, caret, filter, errors, folded items kept while typing).  *
- *                                                                                                                     *
- * Usage: QT_QPA_PLATFORM=offscreen test_script_editor [picture.png [dark]]                                            *
- * With a file name, a picture of the editor and its outline is saved as well.                                         *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — test of the script editor (ScriptEditor, ScriptView, phon/gui) and of its outline in the inspector,
+// offscreen: syntax colours, new lines and alignment of blocks as they are typed, comments, folding, the lines of the
+// errors when a selection is run, and the outline (contents, caret, filter, errors, folded items kept while typing).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// Usage: QT_QPA_PLATFORM=offscreen test_script_editor [picture.png [dark]]
+// With a file name, a picture of the editor and its outline is saved as well.
 
 #include <clocale>
 #include <cstdio>

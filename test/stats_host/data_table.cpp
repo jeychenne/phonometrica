@@ -1,25 +1,8 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 19/07/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: implementation of the headless DataTable (see shim/phon/application/data_table.hpp). Mirrors               *
- * utils::parse_csv + Dataset::read_from_csv: skip empty lines, strip a trailing '\r', enforce rectangularity,         *
- * strip .num/.bool/.text header suffixes. Unlike the application, quoted cells are not supported.                     *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — implementation of the headless DataTable (see shim/phon/application/data_table.hpp).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// Mirrors utils::parse_csv + Dataset::read_from_csv: skip empty lines, strip a trailing '\r', enforce rectangularity,
+// strip .num/.bool/.text header suffixes. Unlike the application, quoted cells are not supported.
 
 #include <cmath>
 #include <fstream>

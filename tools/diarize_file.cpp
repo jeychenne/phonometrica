@@ -1,36 +1,19 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2026 Julien Eychenne                                                                                  *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more        *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 14/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: headless speaker separation of one sound file, through the same code as the user interface. Development   *
- * tool, not run by ctest (it needs models). Two modes:                                                                *
- *                                                                                                                     *
- *     diarize_file SPEAKER.gguf SOUND K OUT.tsv --regions REGIONS [--crop START END] [--threads N]                     *
- *                                                                                                                     *
- * Speaker turns (find_speaker_turns) in the speech regions of REGIONS (float64 pairs, seconds, relative to the start   *
- * of the crop, as written by `tools/diarize_spike.py dump`), written to OUT.tsv as start, end, speaker (relative       *
- * times), which `diarize_spike.py eval --cpp-turns` scores. The samples come from Transcriber::prepare_samples.        *
- *                                                                                                                     *
- *     diarize_file SPEAKER.gguf SOUND K OUT.TextGrid --whisper MODEL --vad VAD [--language L] [--threads N]           *
- *                  [--no-hesitations]                                                                                 *
- *                                                                                                                     *
- * Full transcription with K speakers (Transcriber, Silero pause detection): writes the speaker layers and the pause   *
- * layer as a TextGrid and reports the time of the transcription and of the speaker separation.                       *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — headless speaker separation of one sound file, through the same code as the user interface.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// Development tool, not run by ctest (it needs models). Two modes:
+//
+//     diarize_file SPEAKER.gguf SOUND K OUT.tsv --regions REGIONS [--crop START END] [--threads N]
+//
+// Speaker turns (find_speaker_turns) in the speech regions of REGIONS (float64 pairs, seconds, relative to the start
+// of the crop, as written by `tools/diarize_spike.py dump`), written to OUT.tsv as start, end, speaker (relative
+// times), which `diarize_spike.py eval --cpp-turns` scores. The samples come from Transcriber::prepare_samples.
+//
+//     diarize_file SPEAKER.gguf SOUND K OUT.TextGrid --whisper MODEL --vad VAD [--language L] [--threads N]
+//                  [--no-hesitations]
+//
+// Full transcription with K speakers (Transcriber, Silero pause detection): writes the speaker layers and the pause
+// layer as a TextGrid and reports the time of the transcription and of the speaker separation.
 
 #include <chrono>
 #include <cstdio>

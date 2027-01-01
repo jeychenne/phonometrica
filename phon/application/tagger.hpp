@@ -1,30 +1,13 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2026 Julien Eychenne                                                                                  *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more        *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 09/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: part-of-speech tagging of orthographic transcriptions of speech. The words of an interval layer (as        *
- * PronunciationDictionary::words() splits its text, so that the result can label the words of an aligned layer) are  *
- * split into tokens (l'homme -> l' homme, est-ce -> est -ce), tagged by a fine-tuned text encoder (TextEncoder) with  *
- * three outputs per token: universal part of speech (UPOS), morphological features (UD FEATS) and lemma, and written *
- * to new layers with the same events as the source. The labels of the tokens of a word are joined with '+', as are  *
- * the parts of a contraction (du -> ADP+DET, de+le), so that an item never contains a space. Everything specific to a *
- * language (tokenisation rules, label inventories, lemma rules) is read from the model file, written by              *
- * tools/convert_tagger.py.                                                                                            *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — part-of-speech tagging of orthographic transcriptions of speech.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// The words of an interval layer (as PronunciationDictionary::words() splits its text, so that the result can label the
+// words of an aligned layer) are split into tokens (l'homme -> l' homme, est-ce -> est -ce), tagged by a fine-tuned
+// text encoder (TextEncoder) with three outputs per token: universal part of speech (UPOS), morphological features (UD
+// FEATS) and lemma, and written to new layers with the same events as the source. The labels of the tokens of a word
+// are joined with '+', as are the parts of a contraction (du -> ADP+DET, de+le), so that an item never contains a
+// space. Everything specific to a language (tokenisation rules, label inventories, lemma rules) is read from the model
+// file, written by tools/convert_tagger.py.
 
 #ifndef PHONOMETRICA_TAGGER_HPP
 #define PHONOMETRICA_TAGGER_HPP

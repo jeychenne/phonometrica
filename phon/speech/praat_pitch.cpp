@@ -1,36 +1,18 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * Portions of this file are derived from Praat's Sound_to_Pitch.cpp, Pitch.cpp and NUMinterpol.cpp, specifically the   *
- * autocorrelation candidate extraction, the refinement of the candidates by sinc interpolation, the frame-intensity   *
- * model and the Viterbi path finder.                                                                                  *
- *     Praat: doing phonetics by computer. Copyright (C) 1992-2026 Paul Boersma.                                       *
- *     https://github.com/praat/praat — licensed under the GNU General Public License v3 or later.                     *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 24/03/2026                                                                                                 *
- * Revised: 23/04/2026 — rewrite to faithfully match Praat's raw autocorrelation pitch tracker.                        *
- *                                                                                                                     *
- * Purpose: implementation of Praat's "raw autocorrelation" pitch tracking algorithm, as described in                  *
- *     Boersma, P. (1993). Accurate short-term analysis of the fundamental frequency and the harmonics-to-noise       *
- *     ratio of a sampled sound. Proceedings of the Institute of Phonetic Sciences, 17, 97–110.                        *
- *                                                                                                                     *
- * Two window types are supported, mirroring Praat:                                                                    *
- *     - Hanning, 3 periods per window (Praat's default, fast mode).                                                   *
- *     - Gaussian, 6 periods per window ("very accurate" mode).                                                        *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — Praat's "raw autocorrelation" pitch tracker.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// Portions of this file are derived from Praat's Sound_to_Pitch.cpp, Pitch.cpp and NUMinterpol.cpp, specifically the
+// autocorrelation candidate extraction, the refinement of the candidates by sinc interpolation, the frame-intensity
+// model and the Viterbi path finder.
+//     Praat: doing phonetics by computer. Copyright (C) 1992-2026 Paul Boersma.
+//     https://github.com/praat/praat — licensed under the GNU General Public License v3 or later.
+//
+// Boersma, P. (1993). Accurate short-term analysis of the fundamental frequency and the harmonics-to-noise ratio of a
+// sampled sound. Proceedings of the Institute of Phonetic Sciences, 17, 97–110.
+//
+// Two window types are supported, mirroring Praat:
+//     - Hanning, 3 periods per window (Praat's default, fast mode).
+//     - Gaussian, 6 periods per window ("very accurate" mode).
 
 #include <vector>
 #include <cmath>

@@ -1,55 +1,37 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 05/05/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: predict() — produce fitted values, standard errors, and confidence/credible intervals from a fitted Model  *
- *          on training rows or new data.                                                                              *
- *                                                                                                                     *
- *          Supported scope:                                                                                           *
- *            - Fixed-effects models, all six families.                                                                *
- *            - Mixed-effects models: population-level prediction (re_form = "none", default), or conditional on the   *
- *              conditional modes of every grouping factor (re_form = "all") or of one (re_form = "<group>"; the      *
- *              others at 0), with the prediction-error variance of the conditional prediction as its variance       *
- *              (audit A7-F6) and the random-effects row of new data built from the random terms (A7-F11).            *
- *            - GAM smooths via persisted basis_data. By-factor smooths s(x, by=f): each level's block is the shared   *
- *              basis at x for rows of that level, zeros otherwise (an unseen level of f cannot be predicted).         *
- *              Random-effect smooths s(g, bs="re") and s(g, by=z, bs="re"), and random smooths s(x, g, bs="fs"):     *
- *              included by default, as in mgcv (re_smooths selects them); an unseen level of g gives the            *
- *              population-level prediction (random effect or curve = 0), as predict.gam does.                       *
- *            - The offset, if the formula has one: its value in the row (the stored values at the rows of the fit,   *
- *              the offset column of newdata otherwise) is added to the linear predictor, as R's predict() does.      *
- *            - Both Frequentist and Bayesian estimation. For Bayesian models, the same X·β / x'Vx arithmetic          *
- *              produces posterior mean and posterior SD because model.beta and model.vcov are populated with          *
- *              the posterior mean and posterior covariance. The interval is a credible interval from the posterior    *
- *              the coefficient table summarises (posthoc_linear_posterior, audit A7-F9); conditional predictions      *
- *              and models saved without their posterior use the normal approximation. The column names ("Fit",       *
- *              "SE fit", "CI lower", "CI upper") stay the same.                                                       *
- *            - Confidence/credible intervals only (no prediction intervals for new observations).                     *
- *                                                                                                                     *
- *          Quantile of the intervals (audit A7-F5): that of the estimated marginal means, row by row: t on n - p df  *
- *          for a Gaussian model without random effects, t on Satterthwaite's df of the row's linear function for a  *
- *          Gaussian mixed model, t on n - edf for a Gaussian model with smooth terms, the standard normal otherwise   *
- *          (Model::contrast_df). A conditional prediction of a Gaussian mixed model: t on Satterthwaite's df of its  *
- *          prediction-error variance (A7-F6).                                                                         *
- *                                                                                                                     *
- *          Documented refusals (clear errors when invoked):                                                           *
- *            - type = "pi" or "both": prediction intervals are not available.                                         *
- *            - re_form other than "none" on a model without random effects.                                          *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — predict() — produce fitted values, standard errors, and confidence/credible intervals from a fitted
+// Model on training rows or new data.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// Supported scope:
+//   - Fixed-effects models, all six families.
+//   - Mixed-effects models: population-level prediction (re_form = "none", default), or conditional on the
+//     conditional modes of every grouping factor (re_form = "all") or of one (re_form = "<group>"; the
+//     others at 0), with the prediction-error variance of the conditional prediction as its variance
+//     (audit A7-F6) and the random-effects row of new data built from the random terms (A7-F11).
+//   - GAM smooths via persisted basis_data. By-factor smooths s(x, by=f): each level's block is the shared
+//     basis at x for rows of that level, zeros otherwise (an unseen level of f cannot be predicted).
+//     Random-effect smooths s(g, bs="re") and s(g, by=z, bs="re"), and random smooths s(x, g, bs="fs"):
+//     included by default, as in mgcv (re_smooths selects them); an unseen level of g gives the
+//     population-level prediction (random effect or curve = 0), as predict.gam does.
+//   - The offset, if the formula has one: its value in the row (the stored values at the rows of the fit,
+//     the offset column of newdata otherwise) is added to the linear predictor, as R's predict() does.
+//   - Both Frequentist and Bayesian estimation. For Bayesian models, the same X·β / x'Vx arithmetic
+//     produces posterior mean and posterior SD because model.beta and model.vcov are populated with
+//     the posterior mean and posterior covariance. The interval is a credible interval from the posterior
+//     the coefficient table summarises (posthoc_linear_posterior, audit A7-F9); conditional predictions
+//     and models saved without their posterior use the normal approximation. The column names ("Fit",
+//     "SE fit", "CI lower", "CI upper") stay the same.
+//   - Confidence/credible intervals only (no prediction intervals for new observations).
+//
+// Quantile of the intervals (audit A7-F5): that of the estimated marginal means, row by row: t on n - p df
+// for a Gaussian model without random effects, t on Satterthwaite's df of the row's linear function for a
+// Gaussian mixed model, t on n - edf for a Gaussian model with smooth terms, the standard normal otherwise
+// (Model::contrast_df). A conditional prediction of a Gaussian mixed model: t on Satterthwaite's df of its
+// prediction-error variance (A7-F6).
+//
+// Documented refusals (clear errors when invoked):
+//   - type = "pi" or "both": prediction intervals are not available.
+//   - re_form other than "none" on a model without random effects.
 
 #ifndef PHONOMETRICA_PREDICT_HPP
 #define PHONOMETRICA_PREDICT_HPP

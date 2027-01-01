@@ -1,5 +1,5 @@
 // Phonometrica engine — callable cells: closures, native functions, upvalues.
-// Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 //
 // A Proto (vm/proto.hpp) is inert; a *Closure* binds it to captured upvalues to
 // become a callable Value. Three cell-headed types live here:

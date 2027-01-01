@@ -1,29 +1,12 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2026 Julien Eychenne                                                                                  *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more        *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 07/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: grapheme-to-phoneme conversion with espeak-ng (phon/third_party/espeak-ng), independent of Qt. Used by     *
- * forced alignment to pronounce words that have no dictionary entry, or whole transcriptions when there is no         *
- * dictionary. The acoustic model of the aligner was trained on espeak phonemizations, so the phones produced here     *
- * are, for the most part, symbols of its inventory.                                                                   *
- *                                                                                                                     *
- * espeak-ng keeps global state (the current voice, its dictionary...), so every call is serialised by a mutex. All    *
- * functions are thread-safe. Without WITH_ESPEAK, available() returns false and the other functions throw.            *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — grapheme-to-phoneme conversion with espeak-ng (phon/third_party/espeak-ng), independent of Qt.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// Used by forced alignment to pronounce words that have no dictionary entry, or whole transcriptions when there is no
+// dictionary. The acoustic model of the aligner was trained on espeak phonemizations, so the phones produced here are,
+// for the most part, symbols of its inventory.
+//
+// espeak-ng keeps global state (the current voice, its dictionary...), so every call is serialised by a mutex. All
+// functions are thread-safe. Without WITH_ESPEAK, available() returns false and the other functions throw.
 
 #ifndef PHONOMETRICA_G2P_HPP
 #define PHONOMETRICA_G2P_HPP

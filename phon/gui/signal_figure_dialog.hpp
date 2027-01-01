@@ -1,25 +1,7 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 05/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: Non-modal dialog to make a publication figure from a sound or annotation view: choice of the time range,   *
- *          signal panels and annotation layers, size and style, with a live preview, export to PDF, SVG, PNG or TIFF  *
- *          and copy to the clipboard.                                                                                 *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — non-modal dialog to make a publication figure from a sound or annotation view: choice of the time
+// range, signal panels and annotation layers, size and style, with a live preview, export to PDF, SVG, PNG or TIFF and
+// copy to the clipboard.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 
 #ifndef PHONOMETRICA_SIGNAL_FIGURE_DIALOG_HPP
 #define PHONOMETRICA_SIGNAL_FIGURE_DIALOG_HPP

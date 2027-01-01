@@ -1,5 +1,5 @@
 // Phonometrica engine — debugger: pauses of a running script (breakpoints, steps, errors).
-// Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 //
 // A debugger is attached to a session with Runtime::set_debugger before a run. The interpreter then uses a second version
 // of its loop, which calls at_statement() each time a statement of the source starts (Proto::statements). The code of the

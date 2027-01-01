@@ -1,5 +1,5 @@
 // Phonometrica engine — math standard library (architecture §12).
-// Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 //
 // A scalar `double` parameter dispatches on Real, so a function like `sin` accepts an
 // Integer or a Float and coerces. abs /

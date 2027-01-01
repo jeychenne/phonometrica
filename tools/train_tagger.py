@@ -1,12 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-#
-# Copyright (C) 2026 Julien Eychenne
-#
-# This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public
-# License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any
-# later version.
-#
+# Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 """Train the part-of-speech tagger for spoken transcriptions (development tool; Python is not needed at run time).
 
     python -I tools/train_tagger.py --data ~/Data/tagger-spike/ud --out runs/validation \\

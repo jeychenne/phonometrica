@@ -1,14 +1,9 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2026 Julien Eychenne                                                                                  *
- * Created: 22/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: dialog that shows the agreement between two layers of an annotation (see layer_agreement.hpp): the events  *
- * found in both layers, Cohen's kappa on their labels, and the differences between their boundaries. The results are  *
- * updated at each change of the settings. The dialog is accepted if the user asks for a concordance of the            *
- * disagreements, which the caller builds.                                                                             *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — dialog that shows the agreement between two layers of an annotation (see layer_agreement.hpp): the
+// events found in both layers, Cohen's kappa on their labels, and the differences between their boundaries.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// The results are updated at each change of the settings. The dialog is accepted if the user asks for a concordance of
+// the disagreements, which the caller builds.
 
 #ifndef PHONOMETRICA_COMPARE_LAYERS_DIALOG_HPP
 #define PHONOMETRICA_COMPARE_LAYERS_DIALOG_HPP

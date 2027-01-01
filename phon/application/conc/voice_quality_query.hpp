@@ -1,27 +1,10 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 17/05/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: Query subclass for voice quality measurements (jitter, shimmer, HNR, pulse summary, H1-H2). Runs a text    *
- *          search first (via Query::search()), then computes the full voice report on each match using Praat-derived  *
- *          pulses. The measurement is always over the entire interval — there is no midpoint / n-point machinery.     *
- *          Matches whose target is an instant (start_time == end_time) cannot be measured; their cells become NaN and *
- *          the transient `instant_target_count()` lets the GUI raise a one-shot warning after execute().              *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — query subclass for voice quality measurements (jitter, shimmer, HNR, pulse summary, H1-H2).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// Runs a text search first (via Query::search()), then computes the full voice report on each match using Praat-derived
+// pulses. The measurement is always over the entire interval — there is no midpoint / n-point machinery. Matches whose
+// target is an instant (start_time == end_time) cannot be measured; their cells become NaN and the transient
+// `instant_target_count()` lets the GUI raise a one-shot warning after execute().
 
 #ifndef PHONOMETRICA_VOICE_QUALITY_QUERY_HPP
 #define PHONOMETRICA_VOICE_QUALITY_QUERY_HPP

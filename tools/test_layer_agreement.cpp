@@ -1,29 +1,13 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2026 Julien Eychenne                                                                                  *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 22/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: test of the agreement between two layers (layer_agreement.hpp): Cohen's kappa against R, pairing of the    *
- * events, measures, fields of a coding protocol, dialog (CompareLayersDialog), and concordance of the disagreements   *
- * built by the annotation view. Runs offscreen.                                                                       *
- *                                                                                                                     *
- * Usage: QT_QPA_PLATFORM=offscreen test_layer_agreement [image]                                                       *
- *                                                                                                                     *
- * With an argument, the dialog is also drawn to image-light.png and image-dark.png, in the themes of the application. *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — test of the agreement between two layers (layer_agreement.hpp): Cohen's kappa against R, pairing of
+// the events, measures, fields of a coding protocol, dialog (CompareLayersDialog), and concordance of the disagreements
+// built by the annotation view.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// Runs offscreen.
+//
+// Usage: QT_QPA_PLATFORM=offscreen test_layer_agreement [image]
+//
+// With an argument, the dialog is also drawn to image-light.png and image-dark.png, in the themes of the application.
 
 #include <clocale>
 #include <cmath>

@@ -1,41 +1,25 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 13/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: the front matter of a Markdown document: a block of YAML between two lines of three dashes at the very     *
- * top of the file, which holds its metadata. This is the convention of Pandoc, Quarto, R Markdown, Jekyll, Hugo and   *
- * Obsidian (whose "properties" it stores); GitHub shows it as a table. CommonMark itself has no metadata: a parser    *
- * would read the block as a thematic break followed by a heading, so it is split off before parsing.                 *
- *                                                                                                                     *
- *     ---                                                                                                             *
- *     description: Outliers found in the second session                                                               *
- *     speaker: F03                                                                                                    *
- *     age: 34                                                                                                         *
- *     tags: [vowels, outliers]                                                                                        *
- *     ---                                                                                                             *
- *                                                                                                                     *
- * Only the YAML that metadata needs is understood: one entry per line, `key: value`, the value a plain, single-quoted *
- * or double-quoted scalar. Anything else (lists, maps, block scalars, anchors, comments) is kept verbatim, attached   *
- * to its entry, and written back as it was: a document written by another program loses nothing. An entry whose     *
- * value did not change is also written back exactly as it was read.                                                  *
- *                                                                                                                     *
- * No dependency on the Markdown parser: the application layer (phon/application/note.cpp) uses this header without   *
- * linking cmark-gfm.                                                                                                  *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — the front matter of a Markdown document: a block of YAML between two lines of three dashes at the very
+// top of the file, which holds its metadata.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// This is the convention of Pandoc, Quarto, R Markdown, Jekyll, Hugo and Obsidian (whose "properties" it stores);
+// GitHub shows it as a table. CommonMark itself has no metadata: a parser would read the block as a thematic break
+// followed by a heading, so it is split off before parsing.
+//
+//     ---
+//     description: Outliers found in the second session
+//     speaker: F03
+//     age: 34
+//     tags: [vowels, outliers]
+//     ---
+//
+// Only the YAML that metadata needs is understood: one entry per line, `key: value`, the value a plain, single-quoted
+// or double-quoted scalar. Anything else (lists, maps, block scalars, anchors, comments) is kept verbatim, attached
+// to its entry, and written back as it was: a document written by another program loses nothing. An entry whose
+// value did not change is also written back exactly as it was read.
+//
+// No dependency on the Markdown parser: the application layer (phon/application/note.cpp) uses this header without
+// linking cmark-gfm.
 
 #ifndef PHONOMETRICA_FRONT_MATTER_HPP
 #define PHONOMETRICA_FRONT_MATTER_HPP

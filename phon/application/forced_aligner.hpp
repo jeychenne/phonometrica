@@ -1,30 +1,14 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2026 Julien Eychenne                                                                                  *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more        *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 06/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: forced alignment of an annotation. Each non-empty interval of a source layer holds a transcription, either *
- * phonemic (phones in IPA, words separated by spaces) or orthographic (words looked up in a pronunciation dictionary  *
- * in MFA's format). The sound under each interval is run through a wav2vec2 phone recogniser (Wav2Vec2), and the      *
- * transcription is aligned to it (phon/application/alignment.hpp). The result is a word layer and a phone layer that  *
- * tile the whole sound, plus optionally an instant layer marking phones whose confidence is low, for review.          *
- *                                                                                                                     *
- * Requires WITH_WHISPER for the acoustic model; without it, align() throws. Words with no dictionary entry can be     *
- * pronounced by espeak-ng (phon/application/g2p.hpp) if Phonometrica was built WITH_ESPEAK.                           *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — forced alignment of an annotation.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// Each non-empty interval of a source layer holds a transcription, either phonemic (phones in IPA, words separated by
+// spaces) or orthographic (words looked up in a pronunciation dictionary in MFA's format). The sound under each
+// interval is run through a wav2vec2 phone recogniser (Wav2Vec2), and the transcription is aligned to it
+// (phon/application/alignment.hpp). The result is a word layer and a phone layer that tile the whole sound, plus
+// optionally an instant layer marking phones whose confidence is low, for review.
+//
+// Requires WITH_WHISPER for the acoustic model; without it, align() throws. Words with no dictionary entry can be
+// pronounced by espeak-ng (phon/application/g2p.hpp) if Phonometrica was built WITH_ESPEAK.
 
 #ifndef PHONOMETRICA_FORCED_ALIGNER_HPP
 #define PHONOMETRICA_FORCED_ALIGNER_HPP

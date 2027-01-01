@@ -1,28 +1,11 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2026 Julien Eychenne                                                                                  *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more        *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 06/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: from text to phones for forced alignment, independent of Qt and ggml.                                      *
- *   - PhoneMapper maps phone symbols (IPA) onto the inventory of the acoustic model, with substitutions for symbols   *
- *     the model lacks, and splits phonemic transcriptions written without spaces into phones.                         *
- *   - PronunciationDictionary reads dictionaries in the plain-text format of the Montreal Forced Aligner (one         *
- *     "word phones" entry per line, optionally with probability columns) and turns orthographic text into words with  *
- *     their alternative pronunciations.                                                                               *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — from text to phones for forced alignment, independent of Qt and ggml.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+//   - PhoneMapper maps phone symbols (IPA) onto the inventory of the acoustic model, with substitutions for symbols
+//     the model lacks, and splits phonemic transcriptions written without spaces into phones.
+//   - PronunciationDictionary reads dictionaries in the plain-text format of the Montreal Forced Aligner (one
+//     "word phones" entry per line, optionally with probability columns) and turns orthographic text into words with
+//     their alternative pronunciations.
 
 #ifndef PHONOMETRICA_PRONUNCIATION_HPP
 #define PHONOMETRICA_PRONUNCIATION_HPP

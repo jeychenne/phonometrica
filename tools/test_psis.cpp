@@ -1,27 +1,10 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2026 Julien Eychenne                                                                                  *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more        *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 17/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: PSIS-LOO and the pointwise p_WAIC (statistics/psis.hpp, waic.hpp) against the R package loo on the same    *
- * matrices of log-likelihoods (audit A6-F2: the generalized Pareto distribution was fitted to the logarithms of the   *
- * importance ratios, so that k was near 0 whatever the data). Run as test_psis <test/data/psis>, the folder of        *
- * reference.tsv and engine_draws.tsv, written by test/statistics/bayesian/gen_reference_psis.R, which describes the   *
- * matrices.                                                                                                           *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — PSIS-LOO and the pointwise p_WAIC (statistics/psis.hpp, waic.hpp) against the R package loo on the
+// same matrices of log-likelihoods (audit A6-F2: the generalized Pareto distribution was fitted to the logarithms of
+// the importance ratios, so that k was near 0 whatever the data).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// Run as test_psis <test/data/psis>, the folder of reference.tsv and engine_draws.tsv, written by
+// test/statistics/bayesian/gen_reference_psis.R, which describes the matrices.
 
 #include <clocale>
 #include <cmath>

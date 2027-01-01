@@ -1,31 +1,14 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2026 Julien Eychenne                                                                                  *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more        *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 09/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: headless part-of-speech tagging of one layer of an annotation, through the same code as the user           *
- * interface and the script function (Tagger). Development tool, for end-to-end checks and timing; not run by ctest    *
- * (it needs a model):                                                                                                 *
- *                                                                                                                     *
- *     tag_file MODEL.gguf ANNOTATION LAYER OUTPUT.TextGrid [--features]                                               *
- *                                                                                                                     *
- * LAYER is the 1-based index of the interval layer to tag. The pos and lemma layers (and morph with --features) are   *
- * appended and the result is written as a TextGrid. Prints the number of words, the time taken (loading the model     *
- * excluded) and the peak memory of the process.                                                                       *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — headless part-of-speech tagging of one layer of an annotation, through the same code as the user
+// interface and the script function (Tagger).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// Development tool, for end-to-end checks and timing; not run by ctest (it needs a model):
+//
+//     tag_file MODEL.gguf ANNOTATION LAYER OUTPUT.TextGrid [--features]
+//
+// LAYER is the 1-based index of the interval layer to tag. The pos and lemma layers (and morph with --features) are
+// appended and the result is written as a TextGrid. Prints the number of words, the time taken (loading the model
+// excluded) and the peak memory of the process.
 
 #include <chrono>
 #include <cstdio>

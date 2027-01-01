@@ -1,5 +1,5 @@
 // Phonometrica engine — Vector<T>, the workhorse growable buffer.
-// Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 //
 // Contiguous, move-only-friendly, intptr_t-sized. Growth factor 1.5, initial
 // capacity 8 (design/architecture.md §4). Grows with memcpy when T is trivially

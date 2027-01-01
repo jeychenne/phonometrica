@@ -1,25 +1,8 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2019-2026 Julien Eychenne                                                                             *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 02/04/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: Filter proxy model for data tables. Sits between a DatasetModel or ConcordanceModel and the QTableView,   *
- *          providing non-destructive row filtering based on user-defined column rules, plus free column sorting.       *
- *          Rules can be combined with AND (default) or OR logic.                                                      *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — filter proxy model for data tables.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// Sits between a DatasetModel or ConcordanceModel and the QTableView, providing non-destructive row filtering based on
+// user-defined column rules, plus free column sorting. Rules can be combined with AND (default) or OR logic.
 
 #ifndef PHONOMETRICA_DATA_FILTER_HPP
 #define PHONOMETRICA_DATA_FILTER_HPP

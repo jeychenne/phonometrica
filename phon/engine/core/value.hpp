@@ -1,5 +1,5 @@
 // Phonometrica engine — Value: the 64-bit NaN-boxed value representation.
-// Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 //
 // [INVARIANT] This is the single choke point for the value encoding
 // (design/architecture.md §3.1, §16.1). No code outside this header may extract

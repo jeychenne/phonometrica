@@ -1,5 +1,5 @@
 // Phonometrica engine — regular expressions (Regex + Match), built on PCRE2 with JIT.
-// Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 //
 // `Regex` is an immutable value type —
 // a compiled pattern with no mutable match state — and matching produces a separate

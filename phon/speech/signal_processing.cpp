@@ -1,45 +1,27 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 1992-2008,2010-2012,2014-2020 Paul Boersma                                                            *
- * Copyright (C) 1997-2005  Kåre Sjölander <kare@speech.kth.se>                                                        *
- * Copyright (C) 2019-2026 Julien Eychenne <jeychenne@gmail.com>                                                       *
- *                                                                                                                     *
- * Portions of this file are derived from Praat: the resampling of sounds for LPC analysis, from Sound.cpp             *
- * (Sound_resample: anti-aliasing filter) and NUMinterpol.cpp (NUM_interpolate_sinc); the intensity analysis, from     *
- * Sound_to_Intensity.cpp; and the Gaussian window, from Sound_to_Pitch.cpp.                                           *
- *     Praat: doing phonetics by computer. Copyright (C) 1992-2026 Paul Boersma.                                       *
- *     https://github.com/praat/praat — licensed under the GNU General Public License v3 or later.                     *
- *                                                                                                                     *
- * The LPC analysis (lpc_burg) is translated from librosa (Copyright (c) 2013-2026, librosa development team; ISC      *
- * License): see file ISC-librosa.txt, which reproduces librosa's notice and licence. https://librosa.org              *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for more       *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 31/03/2019                                                                                                 *
- *                                                                                                                     *
- * Purpose: signal processing routines.                                                                                *
- *                                                                                                                     *
- * Note: This file contains code derived from the Snack Sound Toolkit. See file BSD.txt. The latest version can be     *
- * found at http://www.speech.kth.se/snack/.                                                                           *
- *                                                                                                                     *
- * Note: The core architecture and integration logic were designed and authored by Julien Eychenne. Portions of the    *
- * statistical estimation logic in this file were developed with the assistance of Claude Opus 4.6 (Anthropic), based  *
- * on published statistical literature and reference R implementations.                                                *
- * All AI-assisted logic has been manually audited, refactored, and validated against a diverse suite of datasets and  *
- * reference R packages to ensure mathematical accuracy and implementation integrity.                                  *
- * While every effort has been made to ensure reliability, this software is provided without a guarantee of being      *
- * bug-free. In the event that discrepancies or errors are discovered, the author will do his best to address them.    *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — signal processing routines.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+// Copyright (C) 1992-2008,2010-2012,2014-2020 Paul Boersma
+// Copyright (C) 1997-2005 Kåre Sjölander <kare@speech.kth.se>
+//
+// Portions of this file are derived from Praat: the resampling of sounds for LPC analysis, from Sound.cpp
+// (Sound_resample: anti-aliasing filter) and NUMinterpol.cpp (NUM_interpolate_sinc); the intensity analysis, from
+// Sound_to_Intensity.cpp; and the Gaussian window, from Sound_to_Pitch.cpp.
+//     Praat: doing phonetics by computer. Copyright (C) 1992-2026 Paul Boersma.
+//     https://github.com/praat/praat — licensed under the GNU General Public License v3 or later.
+//
+// The LPC analysis (lpc_burg) is translated from librosa (Copyright (c) 2013-2026, librosa development team; ISC
+// License): see file ISC-librosa.txt, which reproduces librosa's notice and licence. https://librosa.org
+//
+// Note: This file contains code derived from the Snack Sound Toolkit. See file BSD.txt. The latest version can be
+// found at http://www.speech.kth.se/snack/.
+//
+// Note: The core architecture and integration logic were designed and authored by Julien Eychenne. Parts of the signal
+// processing code in this file were developed with the assistance of Claude Opus 4.6 and later (Anthropic), based on
+// published literature and reference implementations. All AI-assisted logic has been manually audited, refactored, and
+// validated against a diverse suite of datasets and reference implementations to ensure mathematical accuracy and
+// implementation integrity. While every effort has been made to ensure reliability, this software is provided without a
+// guarantee of being bug-free. In the event that discrepancies or errors are discovered, the author will do his best to
+// address them.
 
 #include <cstdlib>
 #include <memory>

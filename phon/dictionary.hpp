@@ -1,3 +1,6 @@
+// Phonometrica — hash map whose keys are texts.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+
 #ifndef PHONOMETRICA_DICTIONARY_HPP
 #define PHONOMETRICA_DICTIONARY_HPP
 

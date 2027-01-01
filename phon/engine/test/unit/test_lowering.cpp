@@ -1,5 +1,5 @@
 // Phonometrica engine — tests of the lowering: scopes and jumps of the control flow, limits of the encoding.
-// Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 //
 // The cases come from the audit of the scripting engine of December 2026: each one failed before its fix.
 // Those that concern the bytecode only compile the script, or read its listing: a wrong jump must not be executed.

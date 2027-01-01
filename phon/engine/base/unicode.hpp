@@ -1,5 +1,5 @@
 // Phonometrica engine — UTF-8 codec and Unicode algorithms.
-// Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 //
 // Self-contained UTF-8 handling with prefetched Unicode property tables (no
 // third-party dependency — satisfies the §0 invariant; no utf8proc). Adapted

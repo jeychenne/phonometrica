@@ -1,26 +1,10 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2026 Julien Eychenne                                                                                  *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more        *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 07/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: settings for "Phonetize transcription": convert an orthographic layer into a phonemic one (IPA), with a    *
- * pronunciation dictionary or espeak-ng (Phonetizer). With an annotation, the user picks one of its interval layers;  *
- * without one (batch mode, from the Speech menu), the user picks annotations of the project and the name of the       *
- * layer to convert in each. The dictionaries and the language are shared with "Align transcription".                  *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — settings for "Phonetize transcription": convert an orthographic layer into a phonemic one (IPA), with
+// a pronunciation dictionary or espeak-ng (Phonetizer).
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// With an annotation, the user picks one of its interval layers; without one (batch mode, from the Speech menu), the
+// user picks annotations of the project and the name of the layer to convert in each. The dictionaries and the language
+// are shared with "Align transcription".
 
 #ifndef PHONOMETRICA_PHONETIZE_DIALOG_HPP
 #define PHONOMETRICA_PHONETIZE_DIALOG_HPP

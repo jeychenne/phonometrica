@@ -1,46 +1,30 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2026 Julien Eychenne                                                                                  *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more        *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 07/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: test of annotation views. Runs offscreen on a throwaway TextGrid.                                           *
- *                                                                                                                     *
- * Keyboard navigation between the events of a layer (LayerWidget, phon/gui/layer_widget.cpp): the left and right      *
- * arrow keys must visit every event of the layer once, in order, whatever the zoom level. Adjacent intervals share a  *
- * boundary and the window's edges may fall exactly on one, which is where events used to be skipped or to be out of   *
- * reach. The selection must also stay on the same event when the view is scrolled, and the Delete key must clear the  *
- * label of the selected event and no other.                                                                           *
- *                                                                                                                     *
- * Undo (AnnotationView, phon/gui/annotation_commands.cpp): undoing the removal of a layer must bring the layer back   *
- * with its events, and clearing a layer must be undoable.                                                             *
- *                                                                                                                     *
- * Layer menu (YAxisWidget, AnnotationView::showLayerMenu): the button next to a layer's name and a right click on its *
- * row open a menu that renames, duplicates, clears, moves, hides or removes that layer, whichever layer has the       *
- * focus, and that shows that layer alone or all the layers again.                                                     *
- *                                                                                                                     *
- * Time axis (TimeAxisWidget): when a sound can be played, the selection band of the time axis is a play button: the   *
- * pointer over it is noticed, and a click there asks to play the selection instead of clearing it. Anywhere else, or  *
- * without a sound, a click clears the selection.                                                                      *
- *                                                                                                                     *
- * Selection edges (SignalPainter::drawTimeOverlays): at a fractional scale such as 1.7, the two edges of a selection  *
- * must have the same width wherever they fall, rather than one or two device pixels depending on their position.     *
- *                                                                                                                     *
- * Usage: QT_QPA_PLATFORM=offscreen test_annotation_view [annotation]                                                  *
- * With an annotation file, its layers are walked with the arrow keys as well (the file is only read).                 *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — test of annotation views.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// Runs offscreen on a throwaway TextGrid.
+//
+// Keyboard navigation between the events of a layer (LayerWidget, phon/gui/layer_widget.cpp): the left and right
+// arrow keys must visit every event of the layer once, in order, whatever the zoom level. Adjacent intervals share a
+// boundary and the window's edges may fall exactly on one, which is where events used to be skipped or to be out of
+// reach. The selection must also stay on the same event when the view is scrolled, and the Delete key must clear the
+// label of the selected event and no other.
+//
+// Undo (AnnotationView, phon/gui/annotation_commands.cpp): undoing the removal of a layer must bring the layer back
+// with its events, and clearing a layer must be undoable.
+//
+// Layer menu (YAxisWidget, AnnotationView::showLayerMenu): the button next to a layer's name and a right click on its
+// row open a menu that renames, duplicates, clears, moves, hides or removes that layer, whichever layer has the
+// focus, and that shows that layer alone or all the layers again.
+//
+// Time axis (TimeAxisWidget): when a sound can be played, the selection band of the time axis is a play button: the
+// pointer over it is noticed, and a click there asks to play the selection instead of clearing it. Anywhere else, or
+// without a sound, a click clears the selection.
+//
+// Selection edges (SignalPainter::drawTimeOverlays): at a fractional scale such as 1.7, the two edges of a selection
+// must have the same width wherever they fall, rather than one or two device pixels depending on their position.
+//
+// Usage: QT_QPA_PLATFORM=offscreen test_annotation_view [annotation]
+// With an annotation file, its layers are walked with the arrow keys as well (the file is only read).
 
 #include <algorithm>
 #include <clocale>

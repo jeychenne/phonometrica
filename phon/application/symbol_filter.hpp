@@ -1,31 +1,15 @@
-/***********************************************************************************************************************
- *                                                                                                                     *
- * Copyright (C) 2026 Julien Eychenne                                                                                  *
- *                                                                                                                     *
- * This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public   *
- * License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any      *
- * later version.                                                                                                      *
- *                                                                                                                     *
- * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied  *
- * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more        *
- * details.                                                                                                            *
- *                                                                                                                     *
- * You should have received a copy of the GNU General Public License along with this program. If not, see              *
- * <http://www.gnu.org/licenses/>.                                                                                     *
- *                                                                                                                     *
- * Created: 15/12/2026                                                                                                 *
- *                                                                                                                     *
- * Purpose: stops whisper from writing symbols and most punctuation, so that the text can be tagged and aligned word   *
- * by word. Symbols are never written: amounts and percentages come out in words ("20 pour cent" rather than "20 %",   *
- * "5 euros" rather than "5 €"). The only punctuation left is the comma, the full stop and the question mark (and      *
- * their forms in other scripts), with apostrophes and hyphens inside words ("l'homme", "peut-être"): no ellipsis,     *
- * exclamation mark, colon, quotes, brackets or dashes. Decimal digits are allowed: whisper writes numbers reliably    *
- * with digits, and makes up words for those it has hardly ever seen in words (years); they are written in words       *
- * afterwards (number_readings.hpp). Nothing here is specific to a language, except that Greek writes its question     *
- * mark as a semicolon. Independent of whisper, so it is compiled in every build and tested on its own                 *
- * (tools/test_symbol_filter.cpp).                                                                                     *
- *                                                                                                                     *
- ***********************************************************************************************************************/
+// Phonometrica — stops whisper from writing symbols and most punctuation, so that the text can be tagged and aligned
+// word by word.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
+//
+// Symbols are never written: amounts and percentages come out in words ("20 pour cent" rather than "20 %", "5 euros"
+// rather than "5 €"). The only punctuation left is the comma, the full stop and the question mark (and their forms in
+// other scripts), with apostrophes and hyphens inside words ("l'homme", "peut-être"): no ellipsis, exclamation mark,
+// colon, quotes, brackets or dashes. Decimal digits are allowed: whisper writes numbers reliably with digits, and makes
+// up words for those it has hardly ever seen in words (years); they are written in words afterwards
+// (number_readings.hpp). Nothing here is specific to a language, except that Greek writes its question mark as a
+// semicolon. Independent of whisper, so it is compiled in every build and tested on its own
+// (tools/test_symbol_filter.cpp).
 
 #ifndef PHONOMETRICA_SYMBOL_FILTER_HPP
 #define PHONOMETRICA_SYMBOL_FILTER_HPP

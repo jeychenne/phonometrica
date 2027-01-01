@@ -1,5 +1,6 @@
 // Phonometrica engine — concurrency: thread-local plumbing, safepoints,
-// cooperative interruption. Copyright (C) 2019-2026 Julien Eychenne. GPLv3.
+// cooperative interruption.
+// Copyright (C) 2019-2027 Julien Eychenne. GPLv3 or later (see LICENSE).
 //
 // These tests must pass under ThreadSanitizer; run the suite under a
 // TSan build (-DPHON_TSAN=ON) as well as the normal one.
