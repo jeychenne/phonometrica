@@ -1,7 +1,7 @@
 // Phonometrica engine — regular expressions (Regex + Match), built on PCRE2 with JIT.
 // Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
 //
-// A *new* design (not ported from Phonometrica): `Regex` is an immutable value type —
+// `Regex` is an immutable value type —
 // a compiled pattern with no mutable match state — and matching produces a separate
 // `Match` object. Because a Regex holds no per-match state, the same compiled pattern
 // is safe to share and match from many threads at once (each match() allocates its own
@@ -46,7 +46,7 @@ public:
 	// Number of groups including the implicit group 0 (so `(a)(b)(c)` yields 4).
 	int group_count() const noexcept { return m_total_groups; }
 
-	// --- old Phonometrica accessors (thin wrappers used by the application) ---
+	// --- thin wrappers used by the application ---
 
 	// Number of capture groups excluding group 0 (so `(a)(b)(c)` yields 3).
 	intptr_t count() const noexcept { return m_total_groups > 0 ? m_total_groups - 1 : 0; }
@@ -104,7 +104,7 @@ private:
 class Regex final
 {
 public:
-	// PCRE2 option bits, exposed under Phonometrica's names. Combined internally from a
+	// PCRE2 option bits, exposed as constants. Combined internally from a
 	// flags string (parse_flags); scripts never see the raw bits.
 	enum Option
 	{
@@ -142,7 +142,7 @@ public:
 	// genuine PCRE2 error, sets `*error` (if non-null) and returns an empty Match.
 	Match match(const String &subject, intptr_t from = 0, String *error = nullptr) const;
 
-	// Old Phonometrica overload: start at an iterator into `subject`.
+	// Start at an iterator into `subject`.
 	Match match(const String &subject, String::const_iterator from) const
 	{
 		return match(subject, static_cast<intptr_t>(from - subject.begin()));

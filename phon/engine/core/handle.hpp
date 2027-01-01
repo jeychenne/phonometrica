@@ -1,8 +1,8 @@
 // Phonometrica engine — Handle<T>: intrusive refcounted smart pointer over cells.
 // Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
 //
-// The C++-side owner type for cell-headed objects (design/architecture.md §3.4),
-// mirroring the current engine's Handle<T>. `Value` is the script-side
+// The C++-side owner type for cell-headed objects (design/architecture.md §3.4).
+// `Value` is the script-side
 // representation; conversions both ways are explicit and cheap. Non-atomic RC
 // (thread-confined heaps). T must be a cell-headed type: its first member is a
 // `Cell header` (checked below).
@@ -44,8 +44,7 @@ public:
 
 	Handle() = default;
 
-	// Null handle (old Phonometrica parity: handles are compared to and reset with
-	// nullptr all over the application).
+	// Null handle: the application compares handles to nullptr and resets them with it.
 	Handle(std::nullptr_t) noexcept {}
 
 	// Retaining constructor: takes a borrowed pointer and adds a reference.
@@ -68,13 +67,11 @@ public:
 
 	// Upcasting constructor: build a Handle<T> from a Handle<U> where U derives from T
 	// under single, non-virtual inheritance (the constraint every add_class hierarchy
-	// satisfies — MIGRATION_NOTES step 5). The boxed base subobject shares the payload
+	// satisfies). The boxed base subobject shares the payload
 	// address (offset 0) and box_value_offset is alignment-only, so it is identical for
 	// T and U; the cell is therefore the same box, and this just retains it. Implicit,
 	// so a Handle<Derived> flows into a Handle<Base> slot or an Array<Handle<Base>>
-	// element. Mirrors the old poly-box seam's `operator Handle<Base>`
-	// (phon/runtime/typed_object.hpp) that roadmap A0 relied on; the checked inverse is
-	// `handle_cast<Derived>` (core/handle_cast.hpp).
+	// element. The checked inverse is `handle_cast<Derived>` (core/handle_cast.hpp).
 	template<class U, class = std::enable_if_t<!std::is_same_v<T, U> && std::is_base_of_v<T, U>>>
 	Handle(const Handle<U> &o) noexcept : m_ptr(o.get() ? static_cast<T *>(o.get()) : nullptr)
 	{

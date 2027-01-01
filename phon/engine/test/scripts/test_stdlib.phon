@@ -1,5 +1,5 @@
-# Standard library: the math and string modules (architecture §12), ported to the
-# typed C++ registration API. Exercises value returns, Integer-vs-Real overload
+# Standard library: the math and string modules (architecture §12).
+# Exercises value returns, Integer-vs-Real overload
 # dispatch, and the in-place (ref) string mutators.
 
 # --- math: scalar functions accept Integer or Float -------------------------------

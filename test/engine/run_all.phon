@@ -1,7 +1,7 @@
 # =====================================================================
 # engine/run_all.phon — runs every test_*.phon under engine/.
 # =====================================================================
-# Run with the new engine's script runner:
+# Run with the engine's script runner:
 #
 #     phon_repl run_all.phon
 #
@@ -13,7 +13,7 @@
 # are no shared counters, so this orchestrator is just a sequential
 # `import` of every test file in this directory.
 #
-# PORT NOTE: `import` is now a statement (not a function), and every
+# `import` is a statement, and every
 # imported module's top level runs BEFORE this file's own statements,
 # in import order — so the closing banner below prints after all
 # tests, and there is no opening banner. A regression in any test
@@ -45,8 +45,8 @@ import test_list_comprehension
 import test_condition_decl
 import test_debug_off
 import test_class_ref
-import test_base_migration
-import test_fixed_gaps
+import test_base_types
+import test_regressions
 import test_native_keywords
 import test_special_values
 

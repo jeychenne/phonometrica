@@ -1,5 +1,5 @@
 #!/bin/sh
-# Offscreen GUI smoke test for Plugins > Reload all plugins (PLAN-plugins.md §8.4).
+# Offscreen GUI smoke test for Plugins > Reload all plugins.
 #
 # Usage: test/gui/run_smoke_plugin_reload.sh <binary>
 #

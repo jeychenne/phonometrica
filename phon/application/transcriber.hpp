@@ -62,7 +62,7 @@ Array<TranscriptWord> group_tokens_into_words(const std::vector<TranscriptToken>
 // words gets an empty text. Spans must be sorted and must not overlap; they may touch (speaker turns).
 Array<String> place_words(const Array<TranscriptWord> &words, const std::vector<SpeechDetector::Region> &spans);
 
-// One transcription layer per speaker (PLAN-diarization.md, section 7). `turns` are the speaker turns (speakers 0..k-1,
+// One transcription layer per speaker. `turns` are the speaker turns (speakers 0..k-1,
 // numbered by first appearance), `texts` the text of each turn. Speakers are renumbered by decreasing speech time (ties
 // by first appearance); layer i is labelled "<stem> - <prefix><i + 1>" and tiles [0, duration]: one interval per turn
 // of speaker i with its text, an empty interval for each turn of another speaker, and `silence_label` between speech

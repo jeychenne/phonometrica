@@ -2,10 +2,9 @@
 // Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
 //
 // The application-facing generic container (embedding surface, §11): element types
-// are plain C++ values (String, Handle<T>, structs, double, complex, …). Adopted
-// wholesale from Phonometrica's phon/base/array.hpp so the type swap at VM cutover
-// is mechanical (see DEVIATIONS "Embedding gaps"); the script-visible numeric class
-// keeps the script name "Array" but its C++ name is NumArray (types/array.hpp).
+// are plain C++ values (String, Handle<T>, structs, double, complex, …). The
+// script-visible numeric class is another type: it has the script name "Array" but its
+// C++ name is NumArray (types/array.hpp).
 //
 // Indices are 0-based and non-negative throughout: the 1-based (possibly negative)
 // indices of the scripting language are converted at the script/native bridge only,

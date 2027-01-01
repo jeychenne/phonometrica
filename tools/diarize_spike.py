@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Speaker separation spike (PLAN-diarization.md, section 4): speech regions, windows, embeddings, clustering into K
+"""Speaker separation spike: speech regions, windows, embeddings, clustering into K
 speakers, speaker turns, scored on the PFC conversations by diarize_eval.py.
 
 Stages, each cached in --cache:

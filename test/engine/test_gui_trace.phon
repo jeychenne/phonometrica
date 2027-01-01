@@ -5,15 +5,11 @@
 # UNCAUGHT error so the surrounding application (script editor /
 # console) can demonstrate its trace rendering. Run it by hand.
 #
-# PORT NOTE (old -> new engine): `get_error_line()`/`get_error_trace()`
-# do not exist; a caught error carries `e.message` and `e.trace` (a
-# rendered String, innermost-first, one `at <fn> (line N)` per frame,
-# with no file component — gap-logged). The old `bad_math()` used float
-# 1/0, which no longer raises (it yields inf): it now uses `1 div 0`.
-# The old `bad_var()` (undefined variable at runtime) is gone — an
-# unresolved name is a COMPILE error in the new engine.
+# A caught error carries `e.message` and `e.trace`, a rendered String,
+# innermost frame first. The math error is `1 div 0`, since a float 1/0
+# yields inf; an undefined name is a compile error.
 #
-# What to expect when run under the future GUI runtime:
+# What to expect when run in the application:
 # 1. The caught-error section prints each error's message and trace.
 # 2. The final uncaught error should be rendered by the host with its
 #    trace, and the editor should highlight the deepest in-file frame

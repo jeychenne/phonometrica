@@ -15,10 +15,6 @@
 # Created: 28/02/2019                                                                                                  #
 #                                                                                                                      #
 # Purpose: Initialization code.                                                                                        #
-#                                                                                                                      #
-# PORT NOTE (old -> new engine): `let` -> `var`, `foreach ... do` -> `for ... in ... do`. `exists()` and                #
-# `create_directory()` are engine builtins; the get_*_directory() natives come from the application                    #
-# (Settings::initialize). See MIGRATION_NOTES.md.                                                                      #
 ########################################################################################################################
 
 # Create directories for user settings.

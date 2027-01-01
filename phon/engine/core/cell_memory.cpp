@@ -1,11 +1,10 @@
 // Phonometrica engine — cell allocation backend and finalizer dispatch.
 // Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
 //
-// M1 uses the FOREIGN allocation path exclusively (design/architecture.md §11.5):
+// Every cell takes the FOREIGN allocation path (design/architecture.md §11.5):
 // cells are sys_alloc'd and carry size-class byte SC_FOREIGN, so growth is a
-// realloc and deallocation is a sys_free that can happen on any thread. The
-// Isolate-arena path (real size classes, arena free lists) replaces this in M4;
-// only this file changes.
+// realloc and deallocation is a sys_free that can happen on any thread. Cells
+// allocated from the per-thread heap (base/heap.hpp) would only change this file.
 
 #include <phon/engine/core/cell.hpp>
 
@@ -112,7 +111,7 @@ Cell *cell_realloc(Cell *cell, intptr_t new_total_size)
 {
 	PHON_ASSERT(cell != nullptr);
 	PHON_ASSERT_MSG(cell->size_class() == Cell::SC_FOREIGN,
-	                "cell_realloc: only FOREIGN cells realloc in place (M1)");
+	                "cell_realloc: only FOREIGN cells realloc in place");
 	PHON_ASSERT_MSG(cell->is_unique(), "cell_realloc: cell must be uniquely owned");
 	PHON_ASSERT(new_total_size >= static_cast<intptr_t>(sizeof(Cell)));
 	// A buffered cell (a live cycle-collection candidate) may move here; the collector
@@ -138,8 +137,7 @@ void cell_free(Cell *cell) noexcept
 		sys_free(cell);
 		break;
 	default:
-		// The Isolate-arena and large paths land here in M4.
-		PHON_UNREACHABLE_MSG("cell_free: non-FOREIGN size class not supported until M4");
+		PHON_UNREACHABLE_MSG("cell_free: non-FOREIGN size class not supported");
 	}
 }
 

@@ -1,10 +1,8 @@
-// Phonometrica engine — .phon acceptance-script runner (M4).
+// Phonometrica engine — .phon acceptance-script runner.
 // Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
 //
 // Each `test/scripts/<name>.phon` self-checks with assert(); running it to
-// completion without a RuntimeError is the pass condition. This ports the spirit
-// of Phonometrica's test/engine/run_all.phon suite to the new grammar (the old
-// scripts used `let`/`assert`/bare `print`, all changed in the new language).
+// completion without a RuntimeError is the pass condition.
 
 #include <phon/engine/compile/diagnostic.hpp>
 #include <phon/engine/runtime/runtime.hpp>

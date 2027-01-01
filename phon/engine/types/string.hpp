@@ -1,16 +1,15 @@
 // Phonometrica engine — String: dynamic UTF-8 strings with CoW value semantics.
 // Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
 //
-// API-compatible (in spirit) with Phonometrica's String so the application port
-// is mechanical. Storage and semantics follow the new engine:
+// Storage and semantics:
 //
-//   * Single allocation (design §5.1): the UTF-8 bytes live inline after the
+//   * Single allocation (architecture §5.1): the UTF-8 bytes live inline after the
 //     header, so growing a unique string may move its cell — mutators write the
 //     moved pointer back through the owning Handle slot.
 //   * Value semantics via copy-on-write: mutation checks refcount == 1 and
 //     clones if shared.
 //   * Indexing is by GRAPHEME CLUSTER (user-perceived character, UAX #29), 1-based,
-//     negative indices count from the end — matching Phonometrica's behavior.
+//     negative indices count from the end.
 //     Random access is O(1)-amortized via a lazily built breadcrumb index over
 //     grapheme boundaries. A codepoint/byte-level API sits underneath.
 //
@@ -100,7 +99,7 @@ public:
 	String(Substring s);
 	String(const std::string &s);
 	String(char32_t codepoint, intptr_t count);
-	// Wide-string interop (old Phonometrica parity): std::wstring is UTF-16 where
+	// Wide-string interop: std::wstring is UTF-16 where
 	// wchar_t is 2 bytes (Windows) and UTF-32 where it is 4 (POSIX). Used by the app's
 	// wide OS-path code (mostly under PHON_WINDOWS).
 	explicit String(const std::wstring &other);
@@ -113,7 +112,7 @@ public:
 	String &operator=(String &&) noexcept = default;
 
 #ifdef PHON_WITH_QT
-	// Qt interop (opt-in): mirrors old Phonometrica's String exactly.
+	// Qt interop (opt-in): conversions from and to QString.
 	String(const QString &str) : String(str.toUtf8()) {}
 	explicit String(const QByteArray &utf8) : String(utf8.data(), intptr_t(utf8.size())) {}
 	operator QString() const { return QString::fromUtf8(data(), int(size())); }
@@ -229,7 +228,7 @@ public:
 	// Replace the first `ntimes` matches of `pattern` (-1 = all) in one pass, with $0...$9, ${n} and $$ in `after`
 	// (see Match::expand and Regex::substitute). Defined in types/regex.cpp.
 	String &replace(const Regex &pattern, const String &after, intptr_t ntimes = 1);
-	// Replace the byte range [from, to) with `after` (old Phonometrica parity; used
+	// Replace the byte range [from, to) with `after` (used
 	// with the iterator-based searches above).
 	String &replace(const_iterator from, const_iterator to, Substring after);
 	String &replace_first(Substring before, Substring after);
@@ -240,7 +239,7 @@ public:
 
 	// Replace positional arguments %1 to %9, Qt-style (each `arg` is substituted in
 	// order, so a placeholder occurring in an earlier argument's text is rewritten by
-	// the later ones — exactly the old Phonometrica behavior).
+	// the later ones).
 	String &arg(Substring a1);
 	String &arg(Substring a1, Substring a2);
 	String &arg(Substring a1, Substring a2, Substring a3);
@@ -257,7 +256,7 @@ public:
 	String &trim();
 	String &ltrim();
 	String &rtrim();
-	// Strip trailing '\n'/'\r' bytes (old Phonometrica parity; line-oriented readers).
+	// Strip trailing '\n'/'\r' bytes (line-oriented readers).
 	String &trim_new_line();
 
 	// --- non-mutating derivations (return a new String) ---
@@ -272,7 +271,7 @@ public:
 	// Grapheme-range substring view: `count` graphemes from 1-based `from`.
 	Substring mid(intptr_t from, intptr_t count = -1) const;
 
-	// Iterator-based substring views (old Phonometrica parity: the app's annotation /
+	// Iterator-based substring views (the app's annotation /
 	// concordance context extraction walks strings by iterator). `mid(from, count)`
 	// takes `count` graphemes forward from `from`; `rmid(to, count)` takes `count`
 	// graphemes backward, ending at `to`; a negative count means "to the end"
@@ -288,7 +287,7 @@ public:
 	// The last occurrence that starts at or before `from`.
 	intptr_t rfind(Substring needle, intptr_t from) const;
 
-	// Iterator-based search (old Phonometrica parity): first occurrence at or after
+	// Iterator-based search: first occurrence at or after
 	// `from`; end() when not found.
 	const_iterator find(Substring needle, const_iterator from) const;
 	const_iterator find(char32_t c, const_iterator from) const;
@@ -300,7 +299,7 @@ public:
 	// Case-insensitive equality (simple code-point lowercase folding).
 	static bool iequals(Substring self, Substring other);
 
-	// Split on a byte-wise separator (old Phonometrica semantics: an empty separator
+	// Split on a byte-wise separator (an empty separator
 	// throws; a separator no shorter than the string yields the whole string as the
 	// single element; leading/trailing separators yield empty chunks).
 	Array<String> split(Substring separator) const;
@@ -309,7 +308,7 @@ public:
 	static String join(const Array<String> &strings, Substring separator);
 	bool contains(Substring needle) const;
 	bool contains(char32_t c) const;
-	// Case-insensitive contains (old Phonometrica parity; quick-search filters).
+	// Case-insensitive contains (quick-search filters).
 	bool icontains(Substring needle) const { return ifind(needle, begin()) != end(); }
 	bool starts_with(Substring prefix) const;
 	bool ends_with(Substring suffix) const;
@@ -328,7 +327,7 @@ public:
 	bool to_bool(bool strict = false) const;
 	static String format(const char *fmt, ...);
 
-	// True if `codepoint` is a letter (old-Phonometrica String API parity, used by
+	// True if `codepoint` is a letter (used by
 	// tokenizers for non-ASCII identifier characters). Approximated by the Unicode
 	// ID_Start property minus '_' — ID_Start ≈ the letter categories plus Nl, which
 	// is the right notion for identifier-shaped names.
@@ -339,7 +338,7 @@ public:
 	static String from_utf16(const std::u16string &s);
 	static String from_utf32(const std::u32string &s);
 
-	// std::wstring interop (old Phonometrica parity): UTF-16 on a 2-byte wchar_t,
+	// std::wstring interop: UTF-16 on a 2-byte wchar_t,
 	// UTF-32 on a 4-byte one. The app uses these for wide OS paths (Windows).
 	std::wstring to_wide() const;
 	static std::wstring to_wide(std::string_view s);

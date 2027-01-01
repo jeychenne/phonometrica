@@ -1,8 +1,8 @@
 // Phonometrica engine — generic Array<T> tests (CoW, growth, matrix, queries).
 // Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
 //
-// Array<T> (core/array.hpp) is the application-facing generic container adopted
-// from Phonometrica's phon/base/array.hpp: 0-based, copy-on-write, npos == -1.
+// Array<T> (core/array.hpp) is the application-facing generic container:
+// 0-based, copy-on-write, npos == -1.
 
 #include <phon/engine/core/array.hpp>
 #include <phon/engine/types/string.hpp>
@@ -134,7 +134,7 @@ TEST_CASE("Array<T>: find/rfind return npos when absent, match at boundaries")
 	CHECK(a.rfind(3) == 3);
 	CHECK(a.rfind(3, 2) == 1);
 	CHECK(a.rfind(42) == Array<int>::npos);
-	// A match in the last slot is found (the old engine's rfind bug).
+	// A match in the last slot is found.
 	CHECK(a.rfind(9) == 4);
 	CHECK(a.find(5) == 0);
 	CHECK(a.contains(7));

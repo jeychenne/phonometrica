@@ -5,13 +5,10 @@
 # Each block prints a banner so any failure is localized; assert halts
 # the script at the first regression.
 #
-# PORT NOTE (old -> new engine): the interpolation marker changed from
-# ${expr} to {expr} (design.md §12). A literal brace in a double-quoted
-# string is written \{ (unknown escapes are now hard errors). The two
-# string families also changed semantics: "..." (and """...""")
-# interpolates and processes escapes; '...' (and '''...''') is RAW —
-# single-quoted strings NO LONGER interpolate, reversing the old
-# behaviour pinned by the original test 9. See MIGRATION_NOTES.md.
+# The marker is {expr} (design §12). A literal brace in a double-quoted
+# string is written \{ (unknown escapes are errors). "..." (and
+# """...""") interpolates and processes escapes; '...' (and
+# '''...''') is raw.
 # =====================================================================
 
 # 1. Basic single-variable interpolation.
@@ -63,8 +60,7 @@ assert("\{" & "}" == "\{}", "escaped brace pair")
 assert("\{ then {m}" == "\{ then ZZZ", "escaped then real")
 
 # 8. Single-quoted strings are RAW: no interpolation, no escapes.
-#    (Old engine interpolated single-quoted strings; the new language
-#    reserves them for regexes and Windows paths.)
+#    They are meant for regexes and Windows paths.
 print("--- 8. single quotes are raw ---")
 var q = "hi"
 assert('{q} there' == "\{q} there", "single-quoted string does not interpolate")

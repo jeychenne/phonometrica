@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Reference speaker turns from the PFC conversations, and scoring of a diarization against them.
 
-Part of the speaker separation spike (PLAN-diarization.md, section 4).
+Part of the speaker separation spike (diarize_spike.py).
 
 The PFC conversation TextGrids (*gg.TextGrid, *lg.TextGrid) have a first tier with one interval per turn, whose text
 starts with the speaker's code ("E : ...", "CM : ..."); overlapping speech is written inside "<CODE : ...>". Each

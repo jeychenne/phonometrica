@@ -21,7 +21,7 @@
 # The disk image is <OUTDIR>/package/Phonometrica-<version>.dmg, or Phonometrica-<version>-intel.dmg on an Intel Mac. The
 # application of the build folder is not changed.
 #
-# To be done once on a computer (see packaging/NOTES-windows-macos.md, section 10): install the "Developer ID
+# To be done once on a computer (see "Certificate for macOS" in BUILD.md): install the "Developer ID
 # Application" certificate, and save the profile for notarization with `xcrun notarytool store-credentials`.
 
 # Adapt to your system, here or in the environment

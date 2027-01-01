@@ -4,9 +4,7 @@
 # The predefined names nan and inf. They are Floats that can be used
 # wherever an expression is accepted. Like PI and E, they cannot be
 # redefined (test_check.cpp tests the errors), except as the names of
-# fields, which are always written after a dot. In the first versions
-# of the new engine, they were undeclared names, and a script had to
-# write 0 / 0 and 1 / 0.
+# fields, which are always written after a dot.
 # =====================================================================
 
 print("==== nan and inf ====")

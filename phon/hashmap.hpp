@@ -1,5 +1,4 @@
-// Forwarding header — Phonometrica-compatible name for the NEW engine's hash map
-// (A1 base-type swap). The engine's type is FlatHashMap; app code refers to the
+// Forwarding header — the engine's hash map. The engine's type is FlatHashMap; app code refers to the
 // container as Hashmap (see also dictionary.hpp).
 // Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
 

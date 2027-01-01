@@ -2,6 +2,7 @@
 CMakeLists.txt.user
 .DS_Store
 __pycache__/
+*.egg-info/
 .cache/
 .claude/
 build*/

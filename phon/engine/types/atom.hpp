@@ -6,8 +6,7 @@
 // is a process-global, append-only structure: interned bytes live forever and
 // their storage never moves, so a Symbol->bytes lookup is a plain read.
 //
-// M1 uses a single mutex; the design's 16-way sharding is a concurrency
-// optimization deferred to M7 (recorded in DEVIATIONS.md).
+// A single mutex protects it; sharding would be a possible optimization.
 
 #ifndef PHON_TYPES_ATOM_HPP
 #define PHON_TYPES_ATOM_HPP

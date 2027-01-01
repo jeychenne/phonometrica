@@ -101,7 +101,7 @@ void register_list_class()
 	g_list_class.id = CID_LIST;
 	g_list_class.name = "List";
 	g_list_class.base = get_class(CID_OBJECT);
-	// Lists can contain themselves -> NOT acyclic (cycle collector wired in M5).
+	// Lists can contain themselves -> NOT acyclic.
 	g_list_class.flags = CLASS_BUILTIN | CLASS_VALUE;
 	g_list_class.instance_size = -1;
 	g_list_class.finalize = &list_finalize;

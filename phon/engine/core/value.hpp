@@ -248,7 +248,7 @@ public:
 	}
 
 	// Bitwise identity (NOT value equality: two NaNs with different payloads
-	// differ here, and -0.0 != 0.0 bitwise). Value equality is a generic (M2+).
+	// differ here, and -0.0 != 0.0 bitwise). Value equality is in object/value_ops.hpp.
 	PHON_FORCE_INLINE bool identical(Value o) const noexcept { return m_bits == o.m_bits; }
 
 private:

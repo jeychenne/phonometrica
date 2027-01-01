@@ -1,9 +1,8 @@
 // Phonometrica engine — math standard library (architecture §12).
 // Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
 //
-// Ported from the old engine's func_math.hpp against the typed registration API. A
-// scalar `double` parameter dispatches on Real, so a function like `sin` accepts an
-// Integer or a Float and coerces (matching the old `Number`-typed overloads). abs /
+// A scalar `double` parameter dispatches on Real, so a function like `sin` accepts an
+// Integer or a Float and coerces. abs /
 // round / min / max carry a second Integer-typed overload so integer inputs stay
 // integers — a direct demonstration of type-based dispatch from C++ registrations.
 

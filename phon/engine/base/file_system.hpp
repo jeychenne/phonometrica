@@ -1,8 +1,7 @@
 // Phonometrica engine — cross-platform, Unicode-correct path routines.
 // Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
 //
-// Vendored and adapted from Phonometrica's phon/utils/file_system.* so the new engine
-// handles Unicode paths identically on every platform: on Windows the wide Win32 API
+// Handles Unicode paths identically on every platform: on Windows the wide Win32 API
 // (GetFullPathNameW, FindFirstFileW, …) is driven from a UTF-16 conversion of the
 // engine's UTF-8 String (to_wide, below); on POSIX the UTF-8 bytes are passed straight
 // to the C library. This is the layer the `system` stdlib module (lib/system.cpp) is

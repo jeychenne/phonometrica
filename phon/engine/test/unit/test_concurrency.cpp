@@ -1,7 +1,7 @@
-// Phonometrica engine — concurrency (M7): thread-local plumbing, safepoints,
+// Phonometrica engine — concurrency: thread-local plumbing, safepoints,
 // cooperative interruption. Copyright (C) 2019-2026 Julien Eychenne. GPLv3.
 //
-// The acceptance bar for M7 is TSan-clean (architecture §15); run the suite under a
+// These tests must pass under ThreadSanitizer; run the suite under a
 // TSan build (-DPHON_TSAN=ON) as well as the normal one.
 
 #include "test_framework.hpp"
@@ -129,7 +129,7 @@ TEST_CASE("concurrency: a consumed interrupt does not leak into the next run")
 	CHECK(rt.do_string("40 + 2").as_int() == 42);
 }
 
-// --- Stage 2: freeze() + atomic shared-buffer refcounts ------------------------
+// --- freeze() + atomic shared-buffer refcounts ------------------------
 
 // Freezing a String flips it into the frozen / shared-buffer regime, eagerly building
 // its lazy caches, and leaves it fully readable.
@@ -228,7 +228,7 @@ TEST_CASE("concurrency: last release of a shared frozen cell disposes once")
 	// tmp owns the final reference; its destructor disposes exactly once on scope exit.
 }
 
-// --- Stage 3: the transfer walk ------------------------------------------------
+// --- the transfer walk ------------------------------------------------
 
 namespace {
 
@@ -441,12 +441,12 @@ TEST_CASE("concurrency: a frozen NumArray buffer is shared across threads by ide
 	CHECK(worker_sum.load() == ms);    // both threads saw the same data
 }
 
-// --- Stage 4: Channel (cross-thread producer/consumer) -------------------------
+// --- Channel (cross-thread producer/consumer) -------------------------
 
 namespace {
 
 // Install a fresh Isolate + collector for the current worker thread, mirroring what a
-// spawned Isolate will do (M7 Stage 5). Returned by value; keep it alive for the run.
+// spawned Isolate does. Returned by value; keep it alive for the run.
 struct WorkerScope
 {
 	Isolate iso;
@@ -500,7 +500,7 @@ TEST_CASE("concurrency: producer/consumer over a bounded Channel")
 	drop(ch);
 }
 
-// The C++-side receive API (design §11.4): a GUI thread pulls results a worker pushed,
+// The C++-side receive API (architecture §11.4): a GUI thread pulls results a worker pushed,
 // using a timed poll for event-loop friendliness.
 TEST_CASE("concurrency: C++ channel_receive and channel_try_receive")
 {
@@ -628,7 +628,7 @@ TEST_CASE("concurrency: a frozen NumArray sent through a Channel is shared zero-
 	drop(ch);
 }
 
-// --- Stage 5: spawn (end-to-end through the VM) --------------------------------
+// --- spawn (end-to-end through the VM) --------------------------------
 
 // Eight spawned workers each sum a disjoint range and report through one channel; the
 // main thread aggregates. Exercises thread creation/teardown, argument transfer, and
@@ -689,7 +689,7 @@ TEST_CASE("concurrency: spawn freezes shared constants (relaxed-refcount UAF gua
 	CHECK(r.as_int() == 16 * 50000); // every worker's 50000-iteration count, aggregated
 }
 
-// Regression (N10 of dev/audit-ledger-engine.md): the function that `spawn` starts is the
+// Regression (finding N10 of the engine audit, 2026-12-28): the function that `spawn` starts is the
 // cell that the table of functions shares between all the threads. vm_spawn used to add a
 // reference to it and the end of the thread to remove it, without atomic operations, so
 // two threads that started the same function at the same time lost references: the count
@@ -744,7 +744,7 @@ TEST_CASE("concurrency: the count of a built-in function is atomic")
 	CHECK(rt.do_string(src).as_int() == 8 * 300);
 }
 
-// --- Stage 6: pooled elementwise kernels ---------------------------------------
+// --- pooled elementwise kernels ---------------------------------------
 
 // Above PHON_PARALLEL_THRESHOLD the kernels fan out across the thread pool. Verify they
 // compute bit-identically to a serial reference (disjoint output ranges, same arithmetic).

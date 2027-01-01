@@ -15,12 +15,9 @@
  *                                                                                                                     *
  * Created: 19/07/2026                                                                                                 *
  *                                                                                                                     *
- * Purpose: model summary/comparison printers for the headless statistics host (MIGRATION_NOTES step 4b). Ported       *
- * verbatim from phon/application/data_table.cpp (print_model_summary + the compare_models callback body). Output now   *
- * routes through the engine's redirectable sink (Isolate::write_output, roadmap E3 / gap G4) via the local emit()      *
- * helper — the format strings are unchanged from the old rt.printf calls, so output is byte-identical; with no hook    *
- * installed the headless host still lands on stdout. The GUI cutover installs a console hook (Runtime::set_output_hook)*
- * and these printers move back next to the registrations unchanged.                                                   *
+ * Purpose: model summary/comparison printers for the headless statistics host, as in phon/application/data_table.cpp  *
+ * (print_model_summary and the function compare()). Output goes through the engine's redirectable sink                *
+ * (Isolate::write_output) via the local emit() helper: with no hook installed, it lands on stdout.                    *
  *                                                                                                                     *
  ***********************************************************************************************************************/
 
@@ -41,10 +38,7 @@
 
 namespace phonometrica::stats_host {
 
-// printf-formatted output routed through the engine's redirectable sink (roadmap E3):
-// the headless host still lands on stdout by default (no hook installed), while the GUI
-// cutover will set a console hook. Replaces the port's std::printf stopgap; the format
-// strings are unchanged, so the output is byte-identical.
+// printf-formatted output routed through the engine's redirectable sink (stdout by default).
 static void emit(Isolate &iso, const char *fmt, ...)
 {
 	char buf[2048];

@@ -2,8 +2,8 @@
 // Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
 //
 // A Token is the scanner's unit of output: a Lexeme (its syntactic category), the
-// source text it spans, and the (line, column) where it starts. The parser (M3
-// step 3) consumes a stream of these. Identifiers and keywords share the spelling
+// source text it spans, and the (line, column) where it starts. The parser
+// consumes a stream of these. Identifiers and keywords share the spelling
 // machinery; keyword recognition happens at scan time (keyword_lexeme()), so the
 // parser never string-compares against reserved words.
 

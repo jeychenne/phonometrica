@@ -1,7 +1,7 @@
 # =====================================================================
 # gen_reference_external_audit.R -- exact posteriors for the findings of
 # the external audit of the statistical code of 2026-12-26
-# (audit-ledger.md) that concern the WAIC and LOO-IC of Bayesian fits.
+# that concern the WAIC and LOO-IC of Bayesian fits.
 # =====================================================================
 # Run:    Rscript --vanilla gen_reference_external_audit.R
 #

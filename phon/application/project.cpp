@@ -1963,7 +1963,7 @@ void Project::initialize(Runtime &rt)
 		iso.raise(String::format("File \"%s\" is not a dataset", path.data()), 0);
 	});
 
-	// ── Analyses (M6) ───────────────────────────────────────────
+	// ── Analyses ───────────────────────────────────────────
 
 	rt.add_function("get_analyses", []() -> List {
 		List result;
@@ -2022,7 +2022,7 @@ void Project::initialize(Runtime &rt)
 		return guarded(iso, [&] { List l; l.append(Variant::make(model)); return create_analysis(data, l, path); });
 	});
 
-	// ── Coding protocols (M1) ───────────────────────────────────
+	// ── Coding protocols ───────────────────────────────────
 	//
 	// A protocol is given as a CodingProtocol document of the project (get_protocol, get_protocols) or as the path of
 	// a .phon-protocol file (for instance one that a plugin provides).
@@ -2297,14 +2297,11 @@ void Project::initialize(Runtime &rt)
 
 	// ── phon.project ────────────────────────────────────────────
 	//
-	// The old engine hung these on a Module; the new `phon` namespace is a Table
-	// (roadmap E2), so the members are first-class function values: each native is
-	// registered under an internal generic name and its function value stored under
-	// the public key (`phon.project.load(...)` chains GETFIELDs then calls).
+	// The `phon` namespace is a Table, so its members are first-class function values: each native is registered
+	// under an internal generic name and its function value stored under the public key
+	// (`phon.project.load(...)` chains GETFIELDs then calls).
 	//
-	// NOTE: the old member name was `open`, a keyword of the new language until
-	// 2026-12-21; the member is `load` since A4 (owner decision, 2026-07-22). The global document `load()` generic is
-	// unrelated — this is a Table key, not a generic.
+	// The global document `load()` generic is unrelated: `load` is a Table key here, not a generic.
 
 	rt.add_function("__project_load", [](Isolate &iso, const String &path) {
 		guarded(iso, [&] { Project::get()->open(path); return 0; });
@@ -2625,8 +2622,8 @@ bool Project::is_root(const Directory *folder) const
 
 void Project::emit_signal(const String &signal, Variant value)
 {
-	// Dispatch through the script-side signal hub `emit(event, payload)` (roadmap E1:
-	// Runtime::call drives a script function value from C++).
+	// Dispatch through the script-side signal hub `emit(event, payload)`: Runtime::call drives a script function
+	// value from C++.
 	auto fn = rt.get_function(emit_name.data());
 	if (fn.is_null())
 		return; // signal system not loaded yet (startup scripts not run)
@@ -3015,10 +3012,8 @@ void Project::compress(String &path, std::string_view project_dir)
 
 void Project::preinitialize(Runtime &rt)
 {
-	// Register the VFS hierarchy with the NEW engine (roadmap A2): base-first, the
-	// same names the old registrations used — `class_name()` and the project-XML
-	// format depend on them. All Reference kind (the old is_clonable<T> : false_type
-	// specializations). "PriorSpec" follows the class + Prior() factory idiom (G6b).
+	// Register the VFS hierarchy base-first. `class_name()` and the project-XML format depend on these names.
+	// All the classes are of Reference kind.
 	Class *object = rt.get_class("Object");
 	Class *elem_type = rt.add_class<Element>("Element", object);
 	rt.add_class<Directory>("Directory", elem_type);

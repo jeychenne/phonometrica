@@ -1,5 +1,5 @@
 #!/bin/sh
-# Offscreen GUI smoke test for the plugin contract (PLAN-plugins.md §5 and §8.2-8.3).
+# Offscreen GUI smoke test for the plugin contract.
 #
 # Usage: test/gui/run_smoke_plugins.sh <binary>
 #

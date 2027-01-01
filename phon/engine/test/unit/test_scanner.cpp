@@ -1,4 +1,4 @@
-// Phonometrica engine — scanner tests (M3 step 1).
+// Phonometrica engine — scanner tests.
 // Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
 //
 // This file is UTF-8 encoded.

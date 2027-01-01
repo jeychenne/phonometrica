@@ -57,7 +57,7 @@ MEL_BINS = 80
 EMBEDDING = 256
 STD_EPS = 1e-7
 
-# Settings of the speaker separation, chosen in the spike (PLAN-diarization.md, section 4.1).
+# Settings of the speaker separation, chosen in the spike (diarize_spike.py).
 WINDOW = 1.5
 STEP = 0.75
 

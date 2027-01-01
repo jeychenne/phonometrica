@@ -1,7 +1,6 @@
 # Engine regression tests
 
-Pure-phon tests of the scripting language (see `MIGRATION_NOTES.md` at
-the repo root for the old→new engine gap log). Each test exercises one
+Pure-phon tests of the scripting language. Each test exercises one
 slice of the parser/compiler/runtime and aborts on the first failed
 `assert` with a clear message.
 
@@ -27,21 +26,21 @@ lacks the application natives, which these tests do not use.
 
 ## Tests
 
-| File                              | What it covers                                                                  |
+| File                              | Subject                                                                         |
 |-----------------------------------|---------------------------------------------------------------------------------|
 | `test_scientific_notation.phon`   | Numeric literals: `1e10`, `1.5e-3`, signed exponents, underscore separators     |
 | `test_string_interpolation.phon`  | `{expr}` interpolation, `\{` escapes, raw single-quoted strings, nesting        |
 | `test_compound_assignment.phon`   | `+= -= *= /= &=` on locals, module bindings, upvalues, subscripts               |
-| `test_multiple_declaration.phon`  | Single-target equivalents of the REMOVED multi-LHS declaration feature          |
+| `test_multiple_declaration.phon`  | Single-target declarations and assignments, swap, `for k, v in ...`             |
 | `test_upvalues.phon`              | Captured-variable mutation across `local function`, mutating natives (`append`) |
 | `test_try_catch.phon`             | `try`/`catch`/`finally`, Error values, typed catches, return/break inside try   |
 | `test_try_catch_loops.phon`       | Stress test: break/continue × try/catch handler-stack accounting                |
 | `test_nested_error_lines.phon`    | `e.trace` reports the inner throw site, not the outer call boundary             |
 | `test_error_trace.phon`           | `e.trace` captures the full call stack, innermost-first                         |
-| `test_list_comprehension.phon`    | Loop equivalents of the REMOVED comprehension syntax                            |
+| `test_list_comprehension.phon`    | List comprehensions, with and without `if` and `else`                           |
 | `test_class_ref.phon`             | Value classes (copy-on-write) vs `ref` classes (identity)                       |
-| `test_base_migration.phon`        | The phase-1 base-class contract: 1-based lists/arrays, stateless Regex/Match    |
-| `test_fixed_gaps.phon`            | Pins the engine fixes for the gaps the port found (crashes, Table lib, traces…) |
+| `test_base_types.phon`            | Base types: 1-based lists/arrays, value semantics, stateless Regex/Match        |
+| `test_regressions.phon`           | Defects fixed in the engine (index errors, Table functions, traces…)            |
 | `test_special_values.phon`        | The predefined names `nan` and `inf`, which cannot be redefined                 |
 
 `test_gui_trace.phon` is a manual smoke test (it deliberately ends

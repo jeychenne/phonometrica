@@ -21,8 +21,7 @@
  * every build and tested without a model (tools/test_speaker_clustering.cpp).                                         *
  *                                                                                                                     *
  * The algorithms and their settings were chosen on the PFC conversations by tools/diarize_spike.py (functions          *
- * make_windows, capped, spectral, kmeans_pp and make_turns), which is the reference implementation; see                *
- * PLAN-diarization.md, sections 4.1, 6.3 and 6.4.                                                                     *
+ * make_windows, capped, spectral, kmeans_pp and make_turns), which is the reference implementation.                   *
  *                                                                                                                     *
  ***********************************************************************************************************************/
 

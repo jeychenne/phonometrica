@@ -3,10 +3,9 @@
 //
 // One Isolate per script thread owns the register stack, the call-frame vector,
 // the open-upvalue list, the module namespace, and the current error. Compiled
-// Protos are immutable and shared; everything mutable lives here (§10.4). M4 is
-// single-threaded: a process-global "current" Isolate lets upvalue finalizers and
-// native callbacks find their thread without threading a pointer everywhere; the
-// real thread-local wiring lands with concurrency (M7).
+// Protos are immutable and shared; everything mutable lives here (§10.4).
+// A thread-local "current" Isolate lets upvalue finalizers and
+// native callbacks find their thread without passing a pointer everywhere.
 
 #ifndef PHON_VM_ISOLATE_HPP
 #define PHON_VM_ISOLATE_HPP
@@ -40,7 +39,7 @@ struct Class;
 struct GenericFunction;
 class Debugger; // vm/debugger.hpp
 
-// One inline-cache slot for a CALLG site (architecture §10.4). Monomorphic in M4:
+// One inline-cache slot for a CALLG site (architecture §10.4). Monomorphic:
 // caches the last argument-class tuple and the method it resolved to, guarded by
 // the type/generic epochs so it self-invalidates when the hierarchy or method set
 // changes. `key == kICEmpty` marks a cold slot.
@@ -85,7 +84,7 @@ struct RuntimeError : std::exception
 	Value error = Value::make_null();
 	std::vector<ErrorFrame> frames;
 
-	// Derives from std::exception (roadmap E5/G6c) so an embedder's catch-all
+	// Derives from std::exception so an embedder's catch-all
 	// (`catch (std::exception &)`) catches an uncaught script error instead of letting
 	// it reach std::terminate. `what()` returns the message bytes; the copy is built
 	// here (the error path is rare) so what() stays trivially noexcept and the pointer
@@ -210,10 +209,10 @@ public:
 	// the comparison, or after the built-in function that made it.
 	bool comparison_too_deep = false;
 
-	// --- output redirection (embedding, roadmap E3) ------------------------------
+	// --- output redirection (embedding) ------------------------------
 	//
-	// Redirectable sinks for script/host output, mirroring the old Runtime's print /
-	// show_error / clear_output seams the GUI console swaps (phon/gui/console.cpp).
+	// Redirectable sinks for script/host output, which the GUI console replaces
+	// (phon/gui/console.cpp).
 	// Null by default: write_output goes to stdout and write_error_output to stderr, so
 	// a headless run prints normally. The GUI installs hooks (Runtime::set_output_hook /
 	// set_error_output_hook / set_clear_output_hook) so `print`, error-styled output, and
@@ -432,7 +431,7 @@ private:
 	void yield_if_due();
 };
 
-// The Isolate executing on this thread (M4: process-global). Set while a run is in
+// The Isolate executing on this thread. Set while a run is in
 // progress; used by upvalue finalizers and native callbacks.
 Isolate *current_isolate() noexcept;
 void set_current_isolate(Isolate *iso) noexcept;

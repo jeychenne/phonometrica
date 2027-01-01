@@ -1,3 +1,0 @@
-
-[pygments.lexers]
-phon = phon.lexer:PhonLexer

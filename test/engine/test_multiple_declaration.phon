@@ -1,35 +1,24 @@
 # =====================================================================
 # test_multiple_declaration.phon
 # =====================================================================
-# PORT NOTE (old -> new engine): THIS FEATURE WAS REMOVED.
-#
-# The old engine supported multi-LHS declarations and assignments:
-#     let x, y            let x, y = 1, 2         let x, y = lst
-#     x, y = b, a         a, b, c = lst
-# The new language deliberately has neither multiple declaration nor
-# multiple assignment (DEVIATIONS.md, M3 AST #4): `var`/`const` and
-# assignment are single-target; the only multi-binding construct is
-# `for k, v in ...`. Implicit globals (assignment declaring a new name)
-# are also gone: assignment never declares (design §11), so a typo'd
-# target is now a COMPILE error.
-#
-# This file keeps the old path and pins the new-language equivalents of
-# the patterns the old suite covered, so the cutover suite still
-# exercises the surface scripts will actually use. The removal itself
-# is gap-logged in MIGRATION_NOTES.md.
+# The language has neither multiple declaration nor multiple assignment:
+# `var`/`const` and assignment have a single target, and the only
+# construct that binds several names is `for k, v in ...`. Assignment
+# never declares a name (design §11), so a mistyped target is a compile
+# error. This file tests the forms that replace them.
 # =====================================================================
 
-print("==== multiple declaration (removed) -> single-target equivalents ====")
+print("==== single-target declarations and assignments ====")
 
-# Old shape 1: `let x, y = 1, 2`  ->  two declarations.
-print("--- 1. parallel declaration -> two vars ---")
+# 1. Two declarations.
+print("--- 1. two declarations ---")
 var x1 = 1
 var y1 = 2
 assert(x1 == 1, "T1a")
 assert(y1 == 2, "T1b")
 
-# Old shape 2: `let x, y = lst`  ->  explicit element reads.
-print("--- 2. destructure -> explicit indexing ---")
+# 2. Explicit element reads.
+print("--- 2. explicit indexing ---")
 var pair = [3, 10]
 var lo = pair[1]
 var hi = pair[2]
@@ -40,8 +29,8 @@ var inner = pair
 append(inner, 99)
 assert(len(pair) == 2, "T2c: source list must stay length 2 (CoW)")
 
-# Old shape 3: swap `a, b = b, a`  ->  explicit temporary.
-print("--- 3. swap -> explicit temporary ---")
+# 3. Swap through a temporary.
+print("--- 3. swap with a temporary ---")
 var a = 1
 var b = 2
 var tmp = a
@@ -49,7 +38,7 @@ a = b
 b = tmp
 assert(a == 2 and b == 1, "T3: swap via temporary")
 
-# The one surviving multi-binding construct: `for k, v in ...`.
+# The one multi-binding construct: `for k, v in ...`.
 print("--- 4. for k, v in list (the remaining multi-binding form) ---")
 var ks = []
 var vs = []

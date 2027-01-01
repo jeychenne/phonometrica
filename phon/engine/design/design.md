@@ -1,884 +1,1079 @@
-# Phonometrica Scripting Engine — Design Document
+# Phonometrica Scripting Engine — Language Design
 
-*Working draft — summarizes design decisions to date.*
+This document specifies the semantics and the syntax of the scripting language of
+Phonometrica, with the reasons for the decisions that a maintainer could be tempted to
+undo. Two companion documents describe the implementation:
+[architecture.md](architecture.md) (the C++ architecture) and
+[references.md](references.md) (first-class references). The tutorial for the authors of
+scripts is in `docs/scripting/tutorial/`.
+
+Comments in the sources cite the sections of the three documents by number, so the numbers
+must stay as they are. The mark **[INVARIANT]**, in the documents and in the sources,
+means "do not change without understanding the consequences": other parts of the engine
+rely on the statement without checking it.
 
 ## 1. Goals and Constraints
 
-A high-performance, embeddable scripting engine in C++ for Phonometrica (phonetic
-analysis software). The target audience is phoneticians and speech scientists familiar
-with Praat scripting, MATLAB, R, and some Python.
+The engine is a fast, embeddable scripting engine in C++ for Phonometrica, a program for
+the analysis of speech. Its users are phoneticians and speech scientists who may know
+Praat scripting, MATLAB, R or some Python.
 
-Design constraints, fixed from the outset:
+Design constraints:
 
 - Single-inheritance object model; all types derive from `Object`.
-- Multiple dispatch: no methods on objects; generic functions with runtime type
-  resolution select the correct overload.
-- Designed from the ground up for multi-threading.
-- Distinction between value types (Boolean, Integer, Float, String, List, Table, Array, …)
-  and reference types (e.g. File), with the ability to pass value types by reference
-  when needed.
+- Multiple dispatch: objects have no methods of their own; generic functions select the
+  version to run according to the types of all the arguments.
+- Multi-threading taken into account in the memory model from the outset (§2).
+- Distinction between value types (Boolean, Integer, Float, String, List, Table, Set,
+  Array, …) and reference types (e.g. File), with the possibility of passing a value type
+  by reference.
 - A specialized multi-dimensional numeric array type for fast numerical processing.
-- NaN-tagging for value representation.
+- NaN-boxing for the representation of values.
 - 1-based indexing.
 
 ## 2. Threading Model
 
-**Thread-confined heaps with message passing.** Each script thread owns its heap.
-No script-visible shared mutable state.
+**Thread-confined heaps with message passing.** Each script thread owns its values. There
+is no shared mutable state that a script can see.
 
-- Values cross threads only through channels, by copy or by move.
-- Within a thread, reference counts are plain non-atomic integers; the interpreter
-  hot path contains no locks and no atomic operations.
-- Large numeric arrays have a **freeze-and-share** path: an immutable (frozen)
-  array's buffer is shared zero-copy across threads, with a single atomic refcount
-  on the buffer object only — never on individual values.
-- Fine-grained data parallelism lives **inside the runtime**, not in script-visible
-  threads: a C++ thread pool executes `parallel_map` / elementwise array kernels on
-  raw buffers above a size threshold. Script-level threads with channels cover
-  coarse-grained parallelism (background analysis, batch jobs).
+- Values cross threads through channels, the arguments of `spawn`, the result of `wait`,
+  and the copy of the module variables that a thread receives. They are copied in every
+  case, apart from frozen values.
+- Within a thread, reference counts are not synchronized, and the interpreter takes no
+  lock.
+- Frozen values have a **freeze-and-share** path: the immutable buffer of an array, or an
+  immutable text, is shared between threads without a copy, and its reference count is
+  atomic. This regime concerns a whole heap object, never the values inside it.
+- Fine-grained data parallelism is **inside the runtime**: a C++ thread pool executes the
+  elementwise array kernels above a size threshold, and `parallel_map`. Script-level
+  threads with channels cover coarse-grained parallelism (background analysis, batch
+  jobs).
 
-Copy-on-write uniqueness checks are exact (not racy) under thread confinement.
+Since a value belongs to one thread, the uniqueness check of copy-on-write is exact, not
+racy.
 
 ## 3. Memory Management
 
-**Non-atomic reference counting with a Bacon–Rajan-style cycle collector** running
-at safepoints. Rationale:
+**Reference counting with a Bacon–Rajan cycle collector** that runs at safepoints.
+Rationale:
 
-- Deterministic destruction: a `File` closes when its last reference dies; clean
-  C++ interop with RAII, no finalizer complications.
-- RC is what makes copy-on-write value semantics cheap: `refcount == 1` implies
-  unique ownership, so mutation happens in place; otherwise clone. This single
-  check is the entire implementation of value-type mutation.
-- Naturally incremental pauses, appropriate for a GUI-embedded engine.
+- Deterministic destruction: a `File` closes when its last reference disappears, and the
+  C++ classes of the application follow RAII without finalizer complications.
+- Reference counting makes copy-on-write cheap: `refcount == 1` implies unique ownership,
+  so that a mutation happens in place; otherwise the value is cloned. This single check
+  implements the mutation of all value types.
+- Collections are short, which suits an engine embedded in a user interface.
 
-Supporting measures:
+The counts must be exact, not only safe: a register that keeps a value longer than needed
+is a second owner, and a second owner turns a store in place into a copy. The compiler
+therefore clears the registers that hold containers once they have been used (see
+architecture §10.3 and references §7).
 
-- Size-segregated thread-local free lists for allocation throughput.
-- The bytecode compiler elides refcount operations on borrowed locals by tracking
-  ownership; most locals never incur retain/release.
-
-**Cell header:** 8 bytes — 32-bit class ID, 32-bit refcount with a few stolen flag
-bits (cycle-candidate, frozen), followed by the payload.
+**Cell header:** each heap object starts with 8 bytes, namely a class id, a size class, a
+saturating reference count, the color of the cycle collector and three flags
+(architecture §3.2).
 
 ## 4. Value Representation
 
-**NaN-boxing on 64 bits, favoring doubles.** Doubles are stored as-is; all other
-values live in the quiet-NaN space (sign bit + 3 tag bits + 48-bit payload).
+**NaN-boxing on 64 bits, favoring doubles.** Doubles are stored as they are; all other
+values live in the quiet-NaN space (sign bit, 2 tag bits, 48-bit payload).
 
-Tags: null, boolean, small integer, cell pointer, interned symbol (32-bit index
-into a global atom table; symbols are hot in dispatch and as field/enum names).
+Tags: immediate (null, booleans), integer, interned symbol (32-bit index into a global
+atom table; symbols are hot in dispatch and as field names), pointer to a heap cell, and
+reference (pointer to a box, §7). The bit assignments are in architecture §3.1.
 
 Details:
 
-- **Pointers:** 48-bit raw pointers are no longer future-proof (Intel LAM,
-  ARM 52/56-bit VA). All cells are allocated through the engine's own arenas;
-  payloads store offsets from a heap base (or low-address allocations are
-  requested), never raw high-half pointers.
-- **Integers:** inline integers are signed and **48-bit** (±2^47). Sample counts and byte offsets in
-  long audio files exceed 2^31; 2^47 covers all realistic indexing. Integer
-  overflow is a runtime **error** — no silent promotion to double.
-- **Division:** `/` always produces a Float; `div` and `mod` provide integer
-  division and remainder.
-- The both-operands-are-doubles fast path for arithmetic is a two-instruction
-  NaN-mask test, which is the main payoff of this representation.
+- **Integers** are signed and have **48 bits** (from −140,737,488,355,328 to
+  140,737,488,355,327). Sample counts and byte offsets in long audio files exceed 2^31,
+  and 2^47 covers all realistic indices. Integer overflow is an **error**: there is no
+  silent promotion to Float and no wrap-around, including in literals, in `div` and in the
+  results of native functions.
+- **Division:** `/` and `^` always produce a Float. `div` and `mod` only accept integers;
+  `div` rounds toward zero, and the result of `mod` has the sign of the first operand.
+- **Missing values:** `nan` is an ordinary Float. It differs from all values, itself
+  included, and every ordered comparison with it is false. The names `nan`, `inf`, `PI`
+  and `E` are predefined constants (§11).
+- The test "both operands are doubles" is very cheap, which is the main benefit of this
+  representation.
 
 ## 5. Type System
 
-Single-inheritance hierarchy rooted at `Object`.
+Single-inheritance hierarchy rooted at `Object`. `null` is the only instance of `Null`.
+The numeric types form a tower: `Object` → `Number` → `Real` → {`Integer`, `Float`}.
+`Number` and `Real` are abstract; `Number` leaves room for a complex type beside `Real`.
 
-- **Class IDs by pre-order traversal:** each class owns a contiguous interval
-  `[id, max_subclass_id]`; every subtype test is two integer comparisons
-  (branch-free if desired). This makes `is` tests and slow-path dispatch cheap.
-- **Value classes vs. reference classes.** `class` defines a value type
-  (the default); `ref class` defines a reference type. Value types have
-  copy-on-write value semantics; reference types have identity and are always
-  passed by reference.
-- **Classes are first-class values.** `Float`, `Sound`, etc. are expressions
-  denoting singleton class objects. Each class has its own metaclass ID, so class
-  objects participate in dispatch (this is what makes `cast` extensible, §7).
-- **Open classes and generics.** Any module may subclass a class or add a method
-  to a generic, at any time; a per-generic generation counter invalidates the
-  dispatch caches when a generic gains a method. (An earlier draft sealed both at
-  the end of module load, with `open class` / `open function` to opt out, so that
-  calls could be devirtualized. Neither the sealing nor the devirtualization was
-  implemented, and the `open` modifier was removed on 2026-12-21; see DEVIATIONS.)
-- **Errors** derive from an `Error` base class (see §12, Error handling).
+- **Subtype test by interval.** The classes are numbered by a pre-order traversal of the
+  hierarchy, so that each one owns a contiguous interval and a subtype test is two integer
+  comparisons (architecture §6). This makes `is` and dispatch cheap.
+- **Value classes and reference classes.** `class` defines a value type (the default);
+  `ref class` defines a reference type. Value types have copy-on-write semantics;
+  reference types have identity.
+- **Classes are first-class values.** `Float` or `Sound` is an expression that denotes a
+  class object. Each class has its own metaclass, so that class objects take part in
+  dispatch.
+- **Open classes and generics.** Any module may derive a class from a class of a script,
+  or add a version to a function, at any time. There is no sealing, and no modifier to opt
+  out of it: an epoch counter per function invalidates the dispatch caches.
+- **Base classes.** A script can derive a class from `Object`, `Error`, and its own or
+  imported classes. Other built-in types (`Integer`, `List`, `Sound`, …) are refused:
+  their content is not made of fields, and the functions that accept them expect it.
+- **Errors** derive from the class `Error` (§12, Error handling).
+
+**Typing contract.** Types are optional, and exist only where they are always enforced:
+the parameters and the result of a function, its options, and the fields of a class.
+
+- A variable or a constant has no type: `var x as Integer` is a syntax error. Enforcing it
+  would require a check at every write, references and closures included, for little
+  benefit in a script, and an annotation that is not enforced is misleading.
+- The type of a parameter is checked at the call; the parameter is then an ordinary
+  variable. A field is checked at every store, including through a reference.
+- **`null` fits every declared type**, since it represents the absence of a value of this
+  type. The exceptions are `this`, the result of a method `to_string`, and the typed
+  parameters of native functions, whose C++ code needs a value.
+- An annotation without type is `Object`, which accepts everything.
 
 ## 6. Generic Functions and Multiple Dispatch
 
-All behavior lives in generic functions. Defining a function with an existing name
-and a new signature adds a method to that generic.
+Defining a function with an existing name and a new signature adds a version (a *method*)
+to the generic function of this name. A definition with the same signature replaces the
+previous version. A call selects the most specific version that applies to the types of
+its arguments.
 
-Dispatch pipeline, fast to slow:
+Dispatch pipeline, from fast to slow:
 
-1. **Per-call-site inline cache:** the last 1–4 argument-class-ID tuples with
-   resolved method pointers. Monomorphic sites (the common case) dispatch in a
-   couple of compares. Caches are per-thread by construction.
-2. **Flat/compressed tables:** arity-1 and arity-2 generics (arithmetic, indexing,
-   printing — the overwhelming majority) use tables indexed by class ID; higher
-   arities hash on the ID tuple.
-3. **Full resolution:** most-specific applicable method computed via interval
-   subtype checks, memoized into the tables.
+1. **Inline cache at the call site:** the last argument classes and the version they
+   selected, for calls with one or two arguments.
+2. **Memo table on the generic**, for the same arities.
+3. **Full resolution:** the most specific applicable version, computed with interval
+   subtype tests.
 
 Policies:
 
-- **Ambiguity is detected at method-definition time**, not call time. With single
-  inheritance, specificity is a product order over linear chains; the user must
-  write the disambiguating overload immediately.
-- Arithmetic and indexing are generic functions semantically, but the VM emits
-  type-specialized opcodes (`ADD`, etc.) with inlined double/double fast paths,
-  falling back to generic dispatch otherwise.
-- **Variadics.** A method may declare one trailing vararg (`name as T...`) after
-  its fixed parameters; it is applicable when argc ≥ the fixed count and every
-  remaining argument subtypes `T`. Specificity: fixed-arity beats variadic;
-  among variadics, more fixed parameters wins; ties compare pointwise, then on
-  the vararg element type. Definition-time ambiguity detection extends to these
-  comparisons. Varargs cannot be `ref`.
-- Default and named arguments are compiled as trailing options and **do not
-  participate in dispatch**, keeping method tables small. Options are
-  **keyword-only**: positional arguments map exclusively to fixed parameters and
-  the vararg, so the parser statically splits every call into a dispatched
-  positional part and a named part, and no resolution ambiguity between
-  overloads, vararg elements, and option fillers can arise.
-- `ref`-ness participates in **applicability** (an rvalue never matches a `ref`
-  parameter) but not in specificity ranking.
+- **Ambiguity is detected when a version is defined**, not when it is called. Two
+  signatures that overlap without one being more specific than the other (`(Integer,
+  Number)` and `(Number, Integer)`) are refused unless a version for their intersection
+  exists already.
+- **`null` arguments** do not help to choose, since `null` fits every type. The other
+  arguments select the version; if several remain, a version that declares `Null`, or no
+  type, for the null argument is preferred; otherwise the call is an error (*ambiguous
+  call*).
+- **Variadics.** A function may declare one trailing variadic parameter (`name as T...`)
+  after its fixed parameters. It applies when there are at least as many arguments as
+  fixed parameters and every remaining one is a `T`. Specificity compares the types first,
+  position by position. Only when they are identical does a version with a fixed number of
+  parameters precede a variadic one, and a variadic one with more fixed parameters
+  another. A variadic parameter cannot be `ref`.
+- **Options** (parameters with a default value) **do not take part in dispatch**, and are
+  **keyword-only**: positional arguments fill the fixed and the variadic parameters, and
+  nothing else. The parser thus splits every call into a dispatched part and a named part,
+  and no confusion between overloads, variadic arguments and options is possible. The type
+  of an option is checked after the version has been chosen.
+- **Names for a function that takes a `Table`.** If no version accepts the positional
+  arguments alone, the named arguments are gathered in a `Table`, passed as the last
+  argument. Native functions receive their options in this way.
+- **Construction** is the exception: the arguments of `init` can all be given by name
+  (§12, Classes).
+- `ref` is a uniform property of a generic (§7). It plays no part in the selection.
+- **`local`, nested and anonymous functions are not dispatched**: they are values held by
+  a variable. The types of their parameters are checked at each call by the same rule as
+  dispatch.
+- **Named functions are first-class values.** `var f = increment` holds the generic, not
+  one of its versions: the call is dispatched at the call site, so that references and
+  options reach the selected version, and versions added later are seen.
+- **Operators are not dispatched.** The opcodes of `+`, `==`, `<`, `x[i]`, … handle the
+  built-in types and raise an error for the others; `x[i]` on an instance calls its
+  methods `get_item` and `set_item`. The parser accepts `function +(a as T, b as T)`, but
+  no operator calls such a function (§15).
 
 ## 7. Value Semantics, `ref`, and Casting
 
-**Value types** (String, List, Table, Array, …) are heap cells with value semantics:
-assignment and argument passing bump a refcount; mutation checks uniqueness
-(`refcount == 1`) and clones if shared.
+**Value types** (String, List, Table, Set, Array, instances of a `class`, …) are heap
+cells with value semantics: an assignment or the passing of an argument increments a
+reference count; a mutation checks uniqueness and clones the value if it is shared. This
+holds at every depth: `a[i][j] = v` and `t["k"].f = v` modify the container held by the
+variable, and leave the other holders of `a`, of `a[i]` or of `t` unchanged. The store is
+made in place when the path is the only owner of each container (architecture §10.3).
 
-**First-class references.** `ref` is a property of the **parameter**, not the call
-site — `trim(s)`, not `trim(ref s)`. Whether an argument is passed by reference is
-determined by the callee's signature. A reference is a heap-allocated, refcounted
-**box** that transparently stands in for the value it wraps (PHP 7+'s
-`zend_reference` / Phonometrica's `Alias`); the register-pointer "second-class" form
-described in earlier drafts is **retired**. The full specification is
-[references.md](references.md); the implementation is recorded in DEVIATIONS
-("First-class references"). In brief:
+**Equality** compares values by content: numbers by value (`2 == 2.0`), lists, tables,
+sets and arrays by their elements, and instances of a value class field by field, within
+the same class. Reference types are equal only to themselves. Values nested more than 1000
+levels deep cannot be compared nor converted to text: both are an error, rather than a
+wrong result or an overflow of the C++ stack.
 
-- **Uniform ref-ness.** `ref` is a uniform property of a generic, not a per-overload
-  one: all overloads of a name must agree on which positions are `ref`, so ref-ness
-  is *not* a dispatch dimension (overloads are selected by argument types only).
-- **Promotion at the source.** Loading a `ref` argument boxes the source lvalue, so
-  the caller's slot and the callee's parameter share one box and mutation writes back
-  with no copy. The box unifies with the closure upvalue cell (an upvalue *is* a
-  reference to a captured variable). A reference read is a single-branch `DEREF`; a
-  box with no other referrer auto-collapses back to a plain value.
-- **Lvalues only.** A variable, a list element (`c[i]`), or an object field
-  (`o.field`) can be passed by reference; a non-lvalue at a `ref` position is a
-  compile error (for a direct call) or is boxed without write-back (for an indirect
-  call, where the callee's ref-mask is only known at runtime).
-- `ref` is only meaningful for value types. The compiler rejects `ref` on a
-  parameter whose declared type is a reference class (it would be a silent no-op).
-- Most in-place mutation needs no `ref` at all: compound assignment (`s &= ".txt"`),
-  indexed assignment (`a[i] = 0`), and masked updates (`x[x > 0] *= 2`) are lowered
-  directly to CoW-checked in-place operations.
+**First-class references.** `ref` is a property of the **parameter**, not of the call:
+`trim(s)`, not `trim(ref s)`. A reference is a heap-allocated, reference-counted **box**
+that stands for the value it holds; the model is that of PHP 7 (`zend_reference`). The
+full specification is in [references.md](references.md). In brief:
 
-**Casting.** `cast x as T` is the only conversion syntax; it lowers to a call to
-the generic function `cast(x, T)`, dispatching on the singleton class object `T`.
-Users extend casting by defining methods on `cast`. Failure throws; a library
-`try_cast(x, T)` returns null instead. On reference types, `cast` is a checked,
-identity-preserving downcast; on value types it is a conversion producing a new
-value.
+- **Uniformity.** All the versions of a function must agree on the positions that are
+  `ref`, so that `ref` is not a dimension of dispatch. `init` is the exception: its
+  versions only have to agree within one class.
+- **Promotion at the source.** The variable, element or field given as argument is
+  replaced by a box that the caller and the callee share, so that a mutation reaches the
+  caller without any copy back. A box that nothing else refers to collapses into a plain
+  value.
+- **Lvalues only.** A variable, an element of a List, a value of a Table and a field can
+  be passed by reference. Another expression is refused in a direct call, and passed by
+  value in an indirect one, whose callee is only known at run time. The elements of an
+  Array (raw doubles), the members of a Set, the keys of a Table and the characters of a
+  String have no reference.
+- `ref` is only meaningful for value types, and is refused on a parameter whose declared
+  type is a reference class, for which it would have no effect.
+- A `const` cannot be passed to a `ref` parameter.
+- Most mutations in place need no `ref`: compound assignment (`s &= ".txt"`), indexed
+  assignment (`a[i] = 0`) and assignment to a slice (`a[1:3] = 0`) are lowered to
+  copy-on-write stores.
+
+**Casting.** `cast x as T` is a checked downcast that preserves the value: it returns `x`
+if it is a `T`, and raises an error otherwise, `null` included. It converts nothing.
+Conversions are functions: `to_int`, `to_float`, `to_string`. It lowers to a call of the
+generic `cast(x, T)`, dispatched on the class object `T`; `cast` is a reserved word, so a
+script cannot add a version.
 
 ## 8. Strings
 
-- UTF-8 storage; **indexing by code point**, 1-based.
-- A lazy breadcrumb index (byte offset of every Nth code point) is built on first
-  random access, so sequential scans never pay for it.
-- Grapheme-cluster iteration (needed constantly for IPA with combining diacritics)
-  is provided as library functions; indexing remains code-point-based and this is
-  documented prominently.
+- UTF-8 storage, and **indexing by grapheme cluster** (UAX #29), 1-based. A character is
+  one that a reader would count as such: an IPA symbol and its diacritics form one
+  character, whatever the number of code points. Phoneticians expect this of `s[i]`,
+  `len(s)` and the positions that `find` returns. A code-point and byte-level API exists
+  in C++ only.
+- A lazy index (the byte offset of every 32nd grapheme) is built on the first random
+  access, so that sequential scans never pay for it.
+- Texts are compared byte by byte, which is the order of the code points. There is no
+  Unicode normalization: a composed and a decomposed "é" are different texts of one
+  character each.
+- **Searching functions work on the text as it is written.** `split`, `count`, `replace`
+  and `contains` match bytes, so that `split("a\r\nb", "\n")` divides the text although
+  `\r\n` is one grapheme, and `join(split(s, sep), sep)` is `s`. Only positions are
+  counted in characters.
+- `s[a:b]` refuses a position outside the text, whereas `slice(s, a, b)` ignores the part
+  of the range that is outside.
+- Strings cannot be modified through an index: a character is not a storage slot.
+- Grapheme boundaries, case mappings and the characters of identifiers come from the
+  Unicode tables that `tools/unicode` generates.
 
 ## 9. The Array Type
 
 The numeric workhorse, designed for signal processing:
 
-- Header: rank + dims + strides + flags; separate refcounted **buffer** object, so
-  slices are views sharing the buffer. 64-byte-aligned allocation (AVX-512).
-- **Column-major** layout: matches the MATLAB/Praat mental model and gives free
-  interop with LAPACK/FFTW conventions.
-- Initial element type: `double` only, plus a boolean mask type for logical
-  indexing. Additional dtypes (complex, etc.) deferred; each dtype multiplies the
-  overload surface and SIMD kernel count.
-- Elementwise operations are eager, SIMD-vectorized C++ kernels. A fused
-  `map`-style primitive handles common broadcast expressions (`a*2 + b`) without
-  intermediate temporaries. The internal thread pool parallelizes above a size
-  threshold.
-- **1-based indexing is a boundary concern:** index opcodes subtract 1, and the
-  compiler hoists/folds the adjustment in counted loops, so inner loops pay zero
-  cost.
-- Slices are **inclusive on both ends** (`a[1:n]` has n elements). Negative
-  indices count from the end (`-1` is the last element) and compose with slicing.
+- A **view** (rank, dimensions, strides, offset) and a separate reference-counted
+  **buffer**: a slice is a view that shares the buffer, without a copy.
+- **Column-major** layout, which matches the mental model of MATLAB and Praat, and the
+  conventions of LAPACK, Eigen and FFTW.
+- The elements are `double`s. Each additional type would multiply the overloads and the
+  kernels.
+- Literals: `@[1, 2, 3]` has one dimension, and `@[1, 2; 3, 4]` two (`;` separates the
+  rows). Integers are converted to Float. `Array(list)` converts a list of numbers or of
+  rows.
+- `+ - * / ^` work element by element between two arrays of the same shape, or an array
+  and a number. The functions of the math library (`sqrt`, `log`, …) have a version for
+  arrays. `==` compares two whole arrays. The ordered comparisons, `div`, `mod`, the unary
+  minus and logical masks are not defined on arrays.
+- The kernels of these operators are C++ functions that the internal thread pool runs in
+  parallel above a size threshold. Results do not depend on the number of threads.
+- **1-based indexing is a boundary concern:** the opcodes convert indices, and everything
+  below them is 0-based.
+- Slices are **inclusive on both ends** (`a[1:n]` has n elements). Negative indices count
+  from the end (`-1` is the last element).
+- A slice can be assigned a number, which fills it, or an array of exactly the same shape.
 
 ## 10. Interpreter Architecture
 
-- **Register-based bytecode**, Lua-style: fixed 32-bit instructions, 8-bit opcode,
-  contiguous register frames on a contiguous stack.
-- Computed-goto dispatch; each opcode body written as a self-contained unit,
-  keeping the door open to a copy-and-patch template JIT later without bytecode
-  redesign.
-- Shallow compiler pipeline: parse → AST → single lowering pass with constant
-  folding, register allocation for locals, and opcode specialization. No heavy IR:
-  the performance wins are in value representation, dispatch caching, and array
-  kernels.
+- **Register-based bytecode** in the style of Lua: fixed 32-bit instructions, 8-bit
+  opcode, contiguous register frames on a contiguous stack.
+- Switch dispatch. The body of each opcode is self-contained.
+- Shallow compiler pipeline: parse → AST → a single lowering pass with register allocation
+  for locals and opcode specialization. There is no intermediate representation and no
+  optimizer: the performance comes from the representation of values, the caches of
+  dispatch and the array kernels.
 - Notable lowerings:
-  - String interpolation compiles to a variadic `CONCAT n` opcode (one buffer,
-    no intermediate strings).
-  - `for i = a to b [step s]` is the counted-loop form; the 1-based index
-    adjustment is folded into it.
-  - `list += [expr]` with a literal one-element list lowers to a direct append.
+  - `&` and string interpolation compile to one `CONCAT` over a range of registers (one
+    buffer, no intermediate strings).
+  - `for i = a to b [step s]` compiles to two counted-loop opcodes.
+  - Stores through a module variable, a captured variable, a `ref`, a field or another
+    container are made in place when that path is the only owner (`INPLACE`).
 
 ## 11. Scopes, Modules, and Execution Surfaces
 
 ### Storage tiers
 
-Declaration syntax and binding storage are independent axes. There are three
+The syntax of a declaration and the storage of a binding are independent. There are three
 storage tiers:
 
-- **Function locals.** `var`/`const` inside a function declare register-allocated,
-  lexically scoped locals that die with their scope.
-- **Module bindings.** Every script file is a **module** with a namespace: a slot
-  vector plus a name→slot index. `var`, `const`, `function`, and `class` at the
-  top level of a script declare module bindings. These persist for the module's
-  lifetime and are **public by default** — visible to importers with no extra
-  ceremony (a plain analysis script "just works" as an importable library).
-  The `local` modifier makes a top-level binding module-private:
-  `local var cache = {}`, `local function helper(…)`, `local class Cursor`.
-- **Isolate globals.** One distinguished namespace per Isolate, declared script-side
-  with `global var` / `global const` (top level only) and written by the embedder
-  via `rt.add_global(…)` (the GUI injecting the current selection, app settings, …).
-  "Global" honestly means *per-Isolate*: a spawned isolate starts with a fresh
-  global namespace plus whatever the runtime pre-injects. State intended for
-  worker scripts travels through spawn arguments or channels, like everything else.
+- **Function locals.** `var` and `const` inside a function declare lexically scoped
+  variables that live in registers.
+- **Module bindings.** Every script file is a **module** with a namespace. `var`, `const`,
+  `function` and `class` at the top level declare module bindings, including when the
+  declaration of a variable is inside a loop or a condition of the top level. They are
+  **public by default**, so that a plain analysis script can be imported as a library
+  without any ceremony. The modifier `local` makes a top-level binding private.
+- **Globals.** One namespace per session, declared in scripts with `global var` or
+  `global const` (at the top level only) and by the host application with
+  `Runtime::add_global` (the object `phon`, the current selection, …).
 
 ```
-local var cache = {}          # module-private
-var threshold = 0.025         # module-public (default)
-global var session_dir = ""   # isolate-global
+local var cache = {}          # private to the module
+var threshold = 0.025         # public (default)
+global var session_dir = ""   # visible in all the scripts of the session
 ```
 
 ### Name resolution
 
-**Assignment never declares; it resolves.** The search order is: innermost lexical
-scope → enclosing functions (upvalues) → module namespace → isolate globals.
-An assignment or read that resolves to nothing is a compile error. Consequences:
+**Assignment never declares; it resolves.** The search order is: innermost lexical scope →
+enclosing functions → module → names imported with `for` → globals → built-in and
+registered classes → functions → predefined constants. An assignment or a read that
+resolves to nothing is a compile error. Consequences:
 
-- No `global`/`nonlocal`-style statements are needed inside functions; a function
-  body can write `total += x` and it resolves outward to the module binding.
-- Typo protection is fully preserved in scripts: a misspelled assignment target
-  fails to resolve and errors at compile time.
-- Compiled access to namespace bindings is **slot-indexed**
-  (`GET_MODULE n` / `SET_MODULE n` — an array load, as fast as an upvalue).
-  The name→slot hash is consulted only at compile time and by reflective access.
-  New declarations append slots; existing slot indices never move. Cross-module
-  access via `import` resolves to (module, slot) pairs.
+- No `global` or `nonlocal` statement is needed inside a function: `total += x` resolves
+  outward to the module binding.
+- A misspelled name is an error before the script starts.
+- Module bindings are accessed **by slot**: the names are only looked up at compile time,
+  and the index of a slot never changes.
+
+**A variable exists once its first value has been calculated.** In `var label = label &
+"!"`, inside a function or a block, the second `label` is the variable that the new one is
+about to hide. The same rule applies to the variables of conditions, and to the default
+value of an option, which can use the parameters and the options that precede it. A
+function stored in a variable is the exception (`var fact = function(n) … fact(n - 1) …
+end`): its body runs later, so the name is in scope. Module variables exist from the start
+of the script, and hold `null` until their declaration is executed.
+
+**Constants.** A `const` is never bound again, whether it is local, captured, imported or
+global, and cannot be passed by reference. The value itself is not immutable:
+`VOWELS[1] = "e"` is allowed.
+
+**Predefined constants.** `PI`, `E`, `nan` and `inf` cannot be declared again nor
+assigned, since a script that hides one of them is wrong more often than not. They are not
+reserved words: a field and a named argument of a call can have these names.
 
 ### Visibility rules of note
 
-- **`local function` colliding with a visible generic is a compile error** (with a
-  message directing the user to drop `local` to extend the generic, or rename).
-  A module-private *method* on a shared generic is not a coherent concept under
-  per-generic dispatch tables, and silently shadowing the whole visible method set
-  is a footgun. Permitting shadowing later is compatible; retracting it would not be.
-- **`local class` privatizes the name, not the type.** Public functions may return
-  instances of a private class; callers can hold them and dispatch on them.
-  Visibility governs the namespace only.
+- **Functions are not qualified.** A public function adds a version to the generic of its
+  name, which is shared by the whole session. Once a module is loaded, its public
+  functions can be called without the name of the module, whatever the form of the
+  `import`.
+- **A `local function` is a variable of the module**, not a version of a generic: a
+  private version of a shared function is not a coherent concept. It hides the public
+  functions of the same name in its file.
+- **`local class` makes the name private, not the type.** Public functions may return
+  instances of a private class, and callers can hold them and dispatch on them.
+
+### Imports
+
+| Statement | Effect |
+|---|---|
+| `import M` | Loads `M`; `M.x` designates its public variables, constants and classes |
+| `import M as A` | The same, with `A.x` |
+| `import M for X, Y as Z` | Makes the chosen names available without a prefix |
+| `import M for *` | The same for all the public names |
+| `import M, N as A` | Several modules |
+
+- `import` is only allowed at the top level, and is resolved at compile time. The modules
+  are executed before the script that imports them, in the order of their dependencies.
+- `M.x` is compiled as a direct access to the slot of `x`, not as the access to a field of
+  an object. Assigning to `M.x` is an error; a name imported with `for` designates the
+  variable of the module itself, and can be assigned.
+- `import M` looks for `M.phon`, then `M/initialize.phon`, in the folder of the importing
+  file, the folders added by the host, those of the environment variable
+  `PHON_MODULE_PATH`, and finally the folders that the host added as last ones (those of
+  the plugins, so that installing a plugin never changes the meaning of an existing
+  `import`).
+- A module is executed once per session and keeps its state. It is loaded again, as a new
+  instance, if its file or that of a module it imports has changed.
+- An import cycle is an error.
+- The class of a module is constructed with `M.C(…)`. The default values of its fields are
+  evaluated in the scope of the module that declares them (architecture §5.6).
 
 ### Two-pass top level
 
-A module's top level is processed in two passes: the first collects `function`,
-`class`, and `var`/`const` *declarations* (so top-level code can call functions
-defined later in the file, and mutually recursive functions work); the second
-executes statements top to bottom, running initializers in order. Reading a
-declared-but-not-yet-initialized binding raises an error (sentinel-checked)
-rather than yielding null, turning initialization-order bugs into clear messages.
+The top level of a module is processed in two passes. The first one collects the
+declarations, so that the code can call functions that are defined later in the file, and
+functions can be mutually recursive. Classes and functions are then registered, in this
+order, before the statements are executed from top to bottom. Since the classes are
+registered in the order of the file, a class must come after its base class and after the
+classes that type its fields.
 
 ### Execution surfaces
 
-The engine distinguishes three ways of running code; the module machinery serves
-all three, with interactive leniencies strictly gated to interactive mode:
-
-- **REPL / console.** A session is one persistent module (`shell`) whose namespace
-  lives as long as the session; each command compiles as a small chunk against
-  that live namespace, so persistence across commands is automatic. Interactive
-  mode enables three leniencies that never apply to files: (1) bare assignment to
-  an unresolved name auto-declares a `shell` binding (reads of unknown names still
-  error); (2) redeclaration rebinds instead of erroring (re-running edited lines,
-  redefining a function under iteration); (3) a bare expression prints its value
-  (with a trailing `;` to suppress, MATLAB-style).
-- **Editor: run script.** Each run creates a **fresh module instance** — full
-  recompile, new namespace, execute top to bottom — so re-running behaves as a
-  first run and edited functions take effect with no stale bindings, matching the
-  Praat mental model. Before the new instance loads, the previous instance's
-  **registration journal** is retracted (below). After a successful run, the
-  script's public namespace is visible from the console as if imported, so users
-  can poke at results interactively.
-- **Editor: run selection.** Semantically a REPL paste, not a document run:
-  executes incrementally against the script's current live instance (or `shell`
-  if the script hasn't run), with interactive leniencies active.
+- **Console.** A session is one persistent module; each command is a small chunk compiled
+  against its namespace. In this mode only, an assignment to an unknown name declares it
+  (reading an unknown name remains an error). The value of a trailing expression is the
+  result of the chunk, which the console displays. Files never have this leniency
+  (`Runtime::set_interactive`).
+- **Script run from the editor.** Each run has a fresh namespace (`Runtime::run_scoped`):
+  the functions of the previous run are retracted and its variables released, so that
+  nothing stale remains. A selection is executed with the variables of the last run
+  (`Runtime::run_part`).
+- **Script run by the application** (the command of a plugin, `phonometrica -r`): a module
+  of its own, with the modules of its context imported implicitly (`Runtime::run_file`),
+  or the namespace of the session (`Runtime::do_file`).
 
 ### Registration journal (reload and unload)
 
-A module instance's effects are not confined to its namespace: it may add methods
-to public generics it does not own, register classes, or create isolate globals.
-Each instance journals these external registrations; re-running a script (or
-unloading a plugin — same machinery) retracts the previous journal: added methods
-are removed, registered classes are marked dead in the registry, created globals
-are dropped, and affected generics' epochs are bumped so inline caches
-self-invalidate. For a plain script that defines no classes and touches no
-globals, the journal is empty and reload is trivially clean.
+The effects of a module are not confined to its namespace: it adds versions to public
+functions, registers classes, and declares globals. The engine records these
+registrations, and retracts those of a file when a script is run again, a module that was
+edited is loaded again, or a plugin is unloaded:
 
-One accepted, documented limitation (shared with every reloadable environment):
-**live instances of a redefined class keep their old class.** An object created
-by run #1 and still alive during run #2 continues to work and finalize correctly,
-but `x is MyFilter` against the new class object is false; dispatch failures on
-such orphans produce a message identifying the instance as belonging to a
-previous definition.
+- a version is removed, or replaced with the version that it had itself replaced (a
+  built-in function gets its own code back);
+- for a module or a plugin, the globals that its files declare are dropped, and their
+  classes are *retired*: no code can name them any more.
+
+Values that scripts still hold are not affected: a closure can still be called. One
+limitation remains, as in every environment that reloads code: **the living instances of a
+class that was defined again keep their old class**. `x is C` is false for the new `C`,
+and the error raised when no function accepts such an object says that its class was
+unloaded.
 
 ## 12. Syntax
 
+There is no separate grammar: the parser (`compile/parser.cpp`) is a recursive-descent
+parser whose functions correspond to the constructs below.
+
 ### Lexical rules
 
-- Statements are newline-terminated. **A line continues iff it ends with an
-  operator, a comma, or an opening bracket.** No backslash continuations.
-- Comments: `#` to end of line; `#* ... *#` for blocks. Shebang lines work.
-- Numeric literals: `_` separators and scientific notation allowed; `1` is an
-  Integer, `1.0` a Float.
-- Two string literal forms: double quotes interpolate with `{expr}`; single
-  quotes are raw (regexes, Windows paths).
+- Statements end at the end of the line, or with `;`. **A line continues if it ends with
+  an operator, a comma, a colon, a period or an opening bracket**, and inside brackets.
+  There is no continuation character. The body of an anonymous function written inside
+  brackets is a block of statements that follows the ordinary rule. The `*` of `import M
+  for *` is not an operator, and does not continue the line.
+- Comments: `#` to the end of the line; `#* … *#` for blocks. A shebang line is a comment.
+- Numbers: `_` separators and scientific notation are allowed; `1` is an Integer, `1.0` a
+  Float.
+- Identifiers follow UAX #31. Reserved words are never usable as names, even where the
+  context would make them unambiguous; `get` and `set` are only special inside a field.
+- Two families of strings: double quotes interpolate `{expr}` and process escapes; single
+  quotes are raw (regular expressions, Windows paths). Each one has a triple-quoted form
+  (`"""`, `'''`) that can span several lines. An unknown escape is an error, and a literal
+  brace in double quotes is written `\{` or `\}`.
 
 ```
+var path = 'C:\Corpus\s01.wav'
+var n = 12
 var msg = "Analyzing {path}: {n} intervals found"
 var pat = '\b[aeiou]+\b'
 ```
 
 ### Declarations and annotations
 
-`var` declares, `const` declares an immutable binding. Scope follows position
-(§11): inside a function, declarations are lexically scoped locals; at the top
-level of a script they are module bindings, public by default, with the `local`
-modifier for module-private and `global` for isolate-global (top level only).
-`local` also applies to top-level `function` and `class`. Assignment never
-declares (§11).
+`var` declares a variable, and `const` a binding that cannot change, which must have a
+value. The scope follows the position (§11). The modifiers `local` and `global` precede
+`ref`. Each declaration has a single target: there is no multiple assignment.
 
-Type annotations use `as` and are always optional. They exist on the parameters and
-the result of a function and on the fields of a class, where they are always checked;
-an unannotated one is `Object`. A variable or a constant has no type (a parse error). `as` is **declarative only** — it never appears as an expression
-operator (conversion is `cast … as`, §7; type testing is `is`).
+Types are introduced by `as`, and are always optional. They exist on parameters, options,
+results and fields, where they are enforced (§5). `as` also appears in `cast … as`, `catch
+… as` and `import … as`; a type is tested with `is`.
 
 ```
-function analyze(s as Sound)
-    var threshold = 0.025            # function local (register)
-    ...
+function analyze(name as String, count as Integer) as String
+    var threshold = 0.025            # local to the function
+    return "{name}: {count * threshold}"
 end
 
-const SR = 16000                     # module binding, public
-local var cache = {}                 # module binding, private
-global var session_dir = ""          # isolate-global
+const SR = 16000                     # public constant of the module
+local var cache = {}                 # private variable of the module
+global var session_dir = ""          # global
 ```
-
-
 
 ### Control flow
 
 ```
-if f0 > 0 then
-    count += 1
-elsif voiced then
-    interpolate(track, i)
+var total = 0
+var count = 3
+
+if count > 5 then
+    print("many")
+elsif count > 0 then
+    print("some")
 else
-    count = 0
+    print("none")
 end
 
-while not eof(file) do
-    process(read_line(file))
+while count > 0 do
+    count -= 1
 end
 
-repeat
-    line = read_line(file)
-until line == ""
+repeat                               # the body runs at least once
+    count += 1
+until count == 3
 
-for i = 1 to len(samples) step 2 do   # counted loop: for … = … to … [step …]
-    total += samples[i]
+for i = 1 to 10 step 2 do            # counted loop: for … = … to … [step …]
+    total += i
 end
 
-for interval in tier do               # iteration: for … in … (see Iteration protocol)
-    print(interval.text)
+for label in ["a", "", "u"] do       # iteration: for … in …
+    if label == "" then
+        continue
+    end
+    print(label)
 end
 ```
 
-Two `for` forms, distinguished by the token after the loop variable (Lua-style):
-the counted form `for i = a to b [step s]` (inclusive bounds; `step` may be
-negative; a loop whose direction contradicts its step runs zero times; a step of
-zero and a bound or step that is `nan` are errors) compiles
-to counted-loop opcodes with no object and no protocol; the iteration form
-`for x in expr` drives the iteration protocol. `for k, v in table` binds pairs.
-There is no first-class Range value; evenly spaced vectors come from library
-functions (`seq`, `linspace`), and slice syntax is bracket-only (see Indexing
-and slicing).
+- **Truth.** Only `false` and `null` are false. `0`, `""` and `[]` are true. `and` and
+  `or` return one of their operands, and evaluate the second one only if necessary.
+- **Counted loop.** The bounds are inclusive and evaluated once. `step` may be negative or
+  a Float; a loop whose direction contradicts its step does not run. These are errors: a
+  step of zero, a bound or a step that is `nan` (a missing value would otherwise go
+  unnoticed, since no comparison with it is true), and a step too small to change the
+  variable. The first value is the start as it is written; the following ones are obtained
+  by adding the step.
+- **Iteration.** `for x in expr` goes through a List, a Table (its values), a Set, a
+  String (its characters), an Array with one dimension, or an instance that follows the
+  iteration protocol. `for k, v in expr` also gives the key, or the position. The order of
+  a Table and of a Set is unspecified. Iterating over an Array with two dimensions is an
+  error, since rows, columns and elements are equally plausible.
+- There is no Range value: evenly spaced numbers come from `linspace`, and the slice
+  syntax only exists in brackets.
+- **The variable of a loop is shared by all its passes**, so the functions created in the
+  body see its last value. A variable declared in the body is a new one at each pass.
+
+**Declaration in a condition.** `if var`, `elsif var` and `while var` declare a variable
+and test its value. It exists in the guarded block only: neither in `else`, where it would
+be `null`, nor in the following conditions. `while` evaluates the expression again before
+each pass.
+
+```
+if var m = match(Regex('^([a-z]+)([0-9])$'), "a1") then
+    print(get_group(m, 1), get_group(m, 2))
+end
+
+var queue = [1, 2, 3]
+function take()
+    return if is_empty(queue) then null else shift(queue) end
+end
+while var item = take() do
+    print(item)
+end
+```
+
+This form relies on functions that return `null` when they have nothing more to give, such
+as `read_line` at the end of a file (an empty line is `""`, which is true).
+
+**Conditional expression.** `if c then a elsif d then b else e end` is also an expression,
+in which `else` is required.
+
+**List comprehension.** `[y for v in c]`, `[y for v in c if f]` (filter: `y` is not
+evaluated for a rejected item), and `[y for v in c if f else e]` (one result per item).
+Two variables are allowed, `ref` is not.
+
+```
+var durations = [0.082, 0.015, 0.104]
+print([d * 1000 for d in durations if d > 0.03])
+print([k for k, v in {"a": 1, "b": 2} if v == 2])
+```
 
 ### Functions
 
 ```
+class Interval
+    field xmin as Float = 0.0
+    field xmax as Float = 0.0
+end
+
 function duration(i as Interval) as Float
     return i.xmax - i.xmin
 end
 
-function duration(s as Sound) as Float      # adds an overload to the generic
-    return dim(s.data, 1) / s.rate
-end
-```
-
-- Named arguments with defaults (do not participate in dispatch; **keyword-only** —
-  they cannot be filled positionally, which keeps dispatch unambiguous and makes
-  many-knob analysis calls self-documenting):
-
-```
-function pitch(s as Sound, floor as Float = 70, ceiling as Float = 500,
-               step as Float = 0.01)
-    ...
+function duration(samples as Array, rate as Number) as Float   # adds a version
+    return len(samples) / rate
 end
 
-var track = pitch(snd, ceiling = 300)      # pitch(snd, 300) is an error
+print(duration(Interval(xmin = 1.0, xmax = 1.5)))
+print(duration(zeros(8000), 16000))
 ```
 
-- Variadic parameters: one trailing `name as T...` after the fixed parameters
-  and before the options; remaining positional arguments are packed into `name`
-  as a List (one freelist allocation, paid only when the resolved method is
-  variadic). Call sites can splat a List into positional arguments: `f(xs...)`
-  (splat sites resolve through the generic's memo table rather than the inline
-  cache, since their argc is dynamic). Signature segments in order:
-  fixed parameters, optional vararg, keyword-only options.
+- A function without `return` returns `null`. The declared type of the result is checked
+  at each `return`, after the `finally` blocks.
+- **Options** are keyword-only, so dispatch stays unambiguous and calls with many
+  parameters document themselves. A default value is evaluated at each call that needs it.
 
 ```
-function print(values as Object..., sep as String = " ", end_line as String = "\n")
+function pitch(samples as Array, floor as Number = 70, ceiling as Number = 500)
+    return "{len(samples)} samples, {floor}-{ceiling} Hz"
+end
+
+print(pitch(zeros(100), ceiling = 300))    # pitch(zeros(100), 70, 300) is an error
+```
+
+- **Variadic parameter:** one trailing `name as T...` after the fixed parameters and
+  before the options; the remaining arguments are gathered in a List. In a call, `xs...`
+  gives the items of a List as separate arguments. Such a call passes values, and cannot
+  have named arguments.
+
+```
 function log_run(tag as String, values as Object...)
-    print("[" & tag & "]", values...)       # forwarding via splat
+    print("[" & tag & "]", values...)
 end
+
+log_run("f0", 120, 135)
 ```
 
-- Anonymous functions: full form `function(x) return x^2 end`; thin-arrow lambdas
-  for single expressions: `map(x -> x * 2, values)`. `->` is exclusively the
-  lambda arrow.
-- **No dot-call sugar.** `play(snd)`, never `snd.play()`. Verb-first calling is
-  uniform; no argument is syntactically privileged.
-- By-reference parameters and calls:
+- **Anonymous functions:** the full form `function(x) return x ^ 2 end`, and the arrow for
+  one parameter and a single expression: `x -> x * 2`. They capture variables, not values.
+- **Named functions inside a function** are local variables.
+- **No dot-call sugar.** `play(snd)`, never `snd.play()`: no argument has a privileged
+  place.
+- **Parameters by reference.** The `ref` is in the signature only. The name and the
+  documentation of a function must make it clear that it modifies its argument.
 
 ```
 function normalize(ref x as Array)
     x /= max(abs(x))
 end
 
-normalize(ref samples)      # mutation visible at the call site
+var samples = @[0.1, -0.5, 0.25]
+normalize(samples)                   # the variable is modified
+print(samples)
 ```
 
 ### Classes
 
-Class bodies contain **state and special methods only**: `field` declarations
-and `method` declarations drawn from a **closed set** of protocol hooks. General
-behavior lives in generic functions — `method` is not general OO: the compiler
-rejects unknown method names with a directed error.
+The body of a class contains **fields and a closed set of methods**. General behavior
+lives in functions: any method name outside the set is an error, whose message suggests an
+ordinary function.
 
-**A `method` is surface syntax for an ordinary generic method** with `this` as
-the first parameter: `method to_string()` in `class Fraction` registers
-`function to_string(this as Fraction)` on the public `to_string` generic.
-There is no second dispatch mechanism. Consequences: the hooks are invoked
-through the ordinary functional spelling (`to_string(x)`, `get_item(x, i)`) and
-by the constructs that lower through those generics (`&`, `print`, `x[i]`,
-`for x in …`); overriding in a subclass is ordinary specificity; delegation is
-ordinary calling; inline caches apply unchanged. No sigil marks the names —
-being declared with `method` inside a class body *is* the marker, and the names
-must stay clean because they appear at ordinary call sites.
+| Method | Called by |
+|---|---|
+| `init(…)` | `C(…)` |
+| `to_string()` | `print`, `&`, interpolation, `to_string(x)` |
+| `get_item(i, …)` | `x[i, …]` |
+| `set_item(i, …, value)` | `x[i, …] = value` |
+| `iterate()` | `for … in x` |
+| `next()` | `for … in x`, once for each item |
 
-The method set: `init` (constructor), `to_string`, `get_item`, `set_item`,
-`iterate`, `next`. Reserved for future use (rejected as method and field names
-today): `len`, `hash`, `compare`, `finalize`. `this` is available in all method
-bodies. Constructing is calling the class name; `init` overloads participate in
-ordinary dispatch on the metaclass, so constructor inheritance and copy
-constructors need no special rules.
+**A `method` is an ordinary version of a generic function** whose first parameter is
+`this`. There is no second dispatch mechanism: overriding is specificity, and constructors
+are inherited because a version for the base class applies to an instance of the derived
+class.
 
 ```
 class Interval                       # value class (default)
+    field xmin as Number = 0
+    field xmax as Number = 0
+    field text as String
 
-    field xmin as Float = 0
-    field xmax as Float = 0
-    field text as String = ""
-
-    method init(xmin as Float, xmax as Float, text as String)
+    method init(xmin as Number, xmax as Number, text as String)
         this.xmin = xmin
         this.xmax = xmax
         this.text = text
     end
 
-    method to_string() as String
+    method to_string()
         return "[{this.xmin}, {this.xmax}] {this.text}"
     end
 end
 
-ref class File                       # reference class: identity semantics
-    ...
+ref class Tier                       # reference class: identity semantics
+    field name as String
+    field intervals = []
 end
 
-class PointTier is Tier              # single inheritance
-    field points as List = []
+class Word is Interval               # single inheritance
+    field frequency as Number = null
 end
+
+var w = Word(0, 0.5, "chat")         # the init of Interval
+print(w, w.frequency, w is Interval)
 ```
 
-A field declaration may omit its type (defaulting to `Object`) and/or its
-initializer: `field xmin as Float`, `field text`, and `field label = ""` are all
-valid. A field with **no initializer** starts with the empty value of its declared
-type if this is a basic type (`false`, `0`, `0.0`, `""`, `[]`, `{}`, an empty `Set` or
-`Array`), and is `null` otherwise. A field
-with an initializer runs that expression **once per construction**; the
-initializer is an ordinary runtime expression (not restricted to constants) and
-may reference module bindings, but not `this` or other fields, since the instance
-is still being built. Instances are laid out as a fixed-size `Cell` header
-followed by one `Value` slot per field, in declaration order with a subclass's own
-fields appended after its base's.
-
-Constructing an instance is **calling the class**: `Interval(1, 2, "x")` allocates
-an instance, initializes its fields (defaults, then the matching `init` overload),
-and yields the instance. `Interval()` with no `init` is the default constructor —
-every field takes its default. A value `class` has copy-on-write value semantics
-(sharing bumps a refcount; a mutation of a shared instance detaches a private
-copy); a `ref class` has identity (mutations are visible through every alias).
-`this` inside a method behaves as a `ref` to the receiver, so a method that
-mutates `this` writes back to the caller's variable under the same detach rule.
-
-When a class declaration carries several modifiers they are written in a fixed
-order — **`local ref class`** — so the reading is unambiguous: `local`
-(namespace visibility) then `ref` (value vs. identity). Each is independently
-optional; the other ordering is a syntax error. Functions take `local`
-(`local function`); `ref` applies only to classes and `global` only to
-`var`/`const`.
+- **Fields.** The type and the default value are optional. A field without default value
+  starts with the empty value of its type if this is a basic type (`false`, `0`, `0.0`,
+  `""`, `[]`, `{}`, an empty `Set` or `Array`), and with `null` otherwise. The default
+  value is evaluated for each new instance, in the scope of the module that declares the
+  class; it may not use `this`. A typed field checks every store and does not convert:
+  `field f1 as Float = 0` is an error when an instance is created, since `0` is an
+  Integer. `Number` accepts both.
+- **Construction.** `C(…)` makes an instance, applies the default values from the base
+  class to the derived one, then calls the version of `init` that applies. The names of
+  the arguments are those of the parameters of `init`. For a class that neither declares
+  nor inherits an `init`, they are those of the fields: `Vowel(label = "i", f1 = 280)`.
+- **Results.** `init` and `set_item` cannot return a value: they implicitly return `this`,
+  which is how the modified instance of a value class reaches its variable. `to_string`
+  must return a `String`.
+- An instance has no other field than those of its class, and the period only gives access
+  to fields.
+- **Modifiers** have a fixed order: `local ref class`.
+- The names of classes, functions and types share one convention: `Query(…)`, a function
+  named after a type, makes a value and has no side effect, whereas `create_query(…)` also
+  adds its result to the project, the disk or the screen. `C(…)` for a built-in or
+  registered class calls the function of this name, if there is one.
+- **Properties of built-in types:** a property that takes no argument and requires no work
+  is a read-only field (`m.group_count`), one that takes an argument or computes is a
+  function with `get_`. The core value types have no fields and keep functions with a bare
+  noun (`len`, `keys`), since a period after a Table reads a key.
 
 #### Field accessors (`get` / `set`)
 
-A `field` may carry an optional `get` and/or `set` block that intercepts reads and
-writes. Reading or writing the field **from outside the class, or from another
-method**, routes through the accessor when one is present; a field with no accessor
-is a plain storage slot.
+A field may have a `get` block, a `set` block, or both, which intercept the reads and the
+writes of the field.
 
 ```
 class Circle
-    field radius as Float = 1.0
+    field radius as Number = 1
 
-    field area as Float          # read-only: getter, no setter
+    field area as Number             # read-only: no setter
         get
-            return this.radius * this.radius * 3.14159
+            return this.radius ^ 2 * PI
         end
     end
 
-    field diameter as Float      # computed read/write
+    field diameter as Number         # computed
         get
             return this.radius * 2
         end
-        set(v as Float)
+        set(v as Number)
             this.radius = v / 2
         end
     end
 
-    field count as Integer = 0   # validated storage
+    field count as Integer = 0       # validated storage
         set(v as Integer)
-            assert(v >= 0, "count must be non-negative")
-            this.count = v        # raw slot here — see the recursion rule
+            assert(v >= 0, "count must not be negative")
+            this.count = v           # the slot itself
         end
     end
 end
+
+var c = Circle()
+c.diameter = 6
+print(c.radius, c.area)
 ```
 
-Rules:
-
-- **Recursion safety.** Inside an accessor's own body, `this.<that same field>` is
-  the **raw storage slot**, not the accessor — so a setter can write
-  `this.count = v` without recursing. Accesses to *other* fields route normally.
-- A getter with **no** setter is **read-only**: writing it from outside is a
-  runtime error. (A setter with no getter is likewise write-only.)
-- Every field reserves a storage slot even when it is purely computed (uniform
-  layout), so a computed field simply leaves its slot unused.
-- `get` / `set` are **contextual** — meaningful only in a field body — so they
-  remain usable as ordinary identifiers elsewhere.
-- Accessors are **inherited**: a subclass inherits its base's fields together with
-  their accessors, and dispatch reaches the base's getter/setter for an inherited
-  field.
+- **Recursion.** Inside the accessors of a field, `this.<the same field>` is the storage
+  slot.
+- Writing to a field that has a getter and no setter is an error. A field that has a
+  setter and no getter reads its slot.
+- Every field has a slot, even if it is purely computed.
+- Accessors are inherited.
+- The default value of a field is stored without calling the setter.
 
 #### Private fields (`local field`)
 
-A field marked `local` is **private**: it is reachable only through `this`, never
-through an external `obj.field`. Privacy is protected-style — a subclass's methods
-may read and write an inherited private field through `this`, but code outside the
-class hierarchy cannot. A private field is a plain storage slot (accessors are not
-allowed on it — routing private storage through public accessors would be
-incoherent); writing or reading it from outside raises a `[Name error] … is
-private`.
+A `local field` can only be reached through `this`, in the methods and accessors of the
+class and of the classes derived from it. Anywhere else, reading or writing it, naming it
+in a construction or taking a reference to it is an error. It cannot have accessors.
 
 ```
-ref class Account
-    local field balance as Float = 0.0     # private storage
+ref class Counter
+    local field n = 0
 
-    method init(opening as Float)
-        this.balance = opening
+    field value as Integer
+        get
+            return this.n
+        end
     end
-    method deposit(amount as Float)
-        this.balance = this.balance + amount
+
+    method next()
+        this.n += 1
+        return if this.n <= 3 then this.n else null end
     end
+end
+
+for i in Counter() do
+    print(i)
 end
 ```
 
 ### Iteration protocol
 
-`for x in expr` desugars to:
+The built-in collections are iterated by the interpreter itself, without an iterator
+object nor a call. For an instance:
+
+- If its class has a method `iterate`, the loop goes through the result of `iterate()`,
+  which is a collection or an iterator. Returning a collection stored in a field is the
+  usual case, and the loop then runs at the speed of a built-in loop.
+- Otherwise, the instance must be an **iterator**: an object whose method `next` returns
+  the next item, or `null` at the end. An item can therefore not be `null`. `next` is
+  called when an item is needed, so that a loop left with `break` does not compute the
+  others.
+- The class of an iterator must be a `ref class`, because `next` changes the state of the
+  object, and a value class would lose the change at each call.
+- With two variables, the first one counts the items of an iterator from 1.
 
 ```
-var it = iterate(expr)
-var x
-while next(it, ref x) do
-    ...
-end
-```
-
-- `iterate(x)` returns an iterator — any value, typically a `ref class`
-  (mutable state with identity, so `next` mutates it without `ref`).
-- `next(it, ref v)` writes the next element through the ref and returns `true`,
-  or returns `false` when exhausted — one dispatch per step, no allocation per
-  step, and no reserved sentinel (collections containing `null` iterate
-  correctly).
-- `for k, v in table` desugars to `next(it, ref k, ref v)`: the loop's variable
-  count selects the `next` overload by arity, so pair iteration is not a
-  special case and user types may support both shapes.
-
-**By-reference iteration.** The *value* variable may be taken by reference so it
-aliases the collection element and writes propagate back into the collection —
-the loop-body analogue of a `ref` parameter (§7):
-
-```
-for ref sample in samples do    # single value, by reference
-    sample *= 2                 # mutates samples in place
-end
-
-for i, ref v in list do         # index/value; value by reference
-    v += 1
-end
-
-for k, ref v in table do        # key/value; value by reference
-    v = normalize(v)
-end
-```
-
-`ref` attaches only to the value: the **key/index is never by reference**
-(`for ref k, v in …` and `for ref i = … to …` are syntax errors), since it is a
-freshly produced index, not a slot in the collection. By-ref iteration lowers to
-the iteration protocol with the value slot bound to the element's storage rather
-than to a copy; plain (by-value) iteration is unchanged and remains the default.
-
-Performance is two-tier. The VM's `ITER_INIT`/`ITER_NEXT` opcodes recognize
-builtin collections directly and keep iteration state in hidden loop registers —
-no iterator object exists and no dispatch occurs. User classes reach builtin
-speed by **delegation**: `method iterate()` returning a builtin collection's
-iterator (`return iterate(this.items)`) costs one generic call at loop entry,
-after which `ITER_NEXT`'s fast path recognizes the builtin iterator class.
-Builtin iterators therefore exist as real classes for explicit protocol use,
-though direct loops never materialize them. Genuinely custom iterators
-(`method next(ref v)` on a user iterator class) pay one monomorphic, IC-cached
-call per step.
-
-```
-ref class Tier
-    field intervals as List = []
+class Recording
+    field labels = []
 
     method iterate()
-        return iterate(this.intervals)   # loop body runs at builtin speed
+        return this.labels
     end
 end
+
+for i, label in Recording(labels = ["a", "u"]) do
+    print(i, label)
+end
 ```
+
+**Iteration by reference.** The value can be taken by reference, and writes then reach the
+collection:
+
+```
+var samples = [1, 2, 3]
+for ref sample in samples do
+    sample *= 2
+end
+
+var table = {"a": 0.12, "i": 0.08}
+for key, ref value in table do
+    value = value * 1000
+end
+print(samples, table["a"])
+```
+
+`ref` only applies to the value, never to the key or the position. The collection is a
+List or the values of a Table, and must be reachable for writing (a variable, a field, an
+element). The loop works on a copy of its own, which replaces the collection when the loop
+ends, including with `break` and `return`. If an error interrupts the loop, the collection
+is unchanged. Inside the loop, the name of the collection gives its previous content.
 
 ### Operators
 
 | Operator | Meaning |
 |---|---|
-| `+ - * /` | Arithmetic; `/` always yields Float |
-| `^` | Exponentiation |
+| `+ - * /` | Arithmetic; `/` always gives a Float |
+| `^` | Exponentiation (right-associative); always gives a Float |
 | `div`, `mod` | Integer division, remainder |
-| `== != < <= > >=` | Comparison |
-| `and or not` | Boolean logic (keywords) |
-| `&` | Concatenation **with implicit stringification** of operands |
-| `+` (sequences) | List concatenation — no implicit conversion |
-| `:`, `step` | Slices — bracket context only (`a[2:5]`, `a[1:n step 2]`, `m[:, 3]`) |
-| `is` | Runtime type test (expression) |
-| `cast … as` | Checked conversion (expression) |
-| `+= -= *= /= &=` | Compound assignment (lowered to in-place mutation via CoW) |
+| `== != < <= > >=` | Comparison; only numbers and texts are ordered |
+| `and or not` | Logic (keywords) |
+| `&` | Concatenation **with conversion to text** of the operands |
+| `+` (lists) | Concatenation of two lists |
+| `:`, `step` | Slices, in brackets only (`a[2:5]`, `a[1:9 step 2]`, `m[:, 3]`) |
+| `is` | Type test |
+| `cast … as` | Checked downcast |
+| `+= -= *= /= &=` | Compound assignment |
+| `->` | Anonymous function |
+
+Precedence, from the lowest to the highest: `or`, `and`, `not`, comparisons and `is`, `&`,
+`+ -`, `* / div mod`, unary `+ -`, `^`, then calls, indices and fields. Hence `-2 ^ 2` is
+−4, and `"total: " & n + 1` joins the text and `n + 1`.
 
 Principles:
 
-- **`&` is the only implicitly-converting operator in the language.** It lowers
-  through the `to_string(x)` generic (as do `print` and interpolation), so any
-  user type becomes `&`-able by defining one method — `method to_string()` in
-  the class body, or a free `function to_string(x as T)`. The `String(x)`
-  conversion constructor forwards to `to_string` for objects.
-  Chains compile to a single variadic `CONCAT`.
-  `&` binds below arithmetic: `"total: " & n + 1` means `"total: " & (n + 1)`.
-- `+` never converts: `"3" + 1` is a type error. `list + list` concatenates.
-- No `+` on tables; merging is a named function with an explicit collision policy.
-- No bitwise operators in the grammar; `band`, `bor`, `shl`, … are library
-  functions.
-- Operator overloading is defining a method on the operator's generic:
-
-```
-function +(a as Fraction, b as Fraction) as Fraction
-    return Fraction(a.num * b.den + b.num * a.den, a.den * b.den)
-end
-```
+- **`&` is the only operator that converts.** It stringifies its operands like `print` and
+  interpolation, so that a class takes part in it with its method `to_string`.
+- `+` never converts: `"3" + 1` is a type error, and so is `"a" + "b"`.
+- No `+` on tables; merging needs an explicit policy for the keys that collide.
+- No bitwise operators.
+- **Evaluation order.** Operands, arguments and elements are evaluated from left to right,
+  and each one keeps the value that it had when it was evaluated: in `x + f()`, the sum
+  uses the value of `x` before the call, even if `f` modifies `x`.
+- **Order of a store.** `t[i][j] = f()` evaluates the indices from left to right, then the
+  value, and only then reads the containers and stores. Nothing can run between the read
+  and the store, so that the stores made by `f` in `t` are kept (a recursive function that
+  fills a memo table relies on it). A compound assignment reads the element first, then
+  evaluates the value, and evaluates the indices once.
+- `a or b` gives a default value for a result that may be `null`.
 
 ### Indexing and slicing
 
-1-based, inclusive slice bounds, negative indices from the end. Slices use the
-colon, **legal only inside brackets** (so it never collides with the map-literal
-colon, which lives inside braces); `1:10` outside brackets is a syntax error
-pointing at `seq()`. Strides use `step`, the same word as the counted loop.
-The three-part MATLAB/NumPy colon is deliberately rejected: MATLAB reads
-`1:2:100` as from:step:to and NumPy reads `1:100:2` as start:stop:step, so a
-bare three-part form guarantees silent off-by-stride bugs in this audience.
+Indices are 1-based, slices include both ends, and negative indices count from the end.
+The slice colon is **only legal inside brackets**. The stride uses `step`, the same word
+as the counted loop. The three-part colon is deliberately rejected: MATLAB reads `1:2:100`
+as from:step:to and NumPy reads `1:100:2` as start:stop:step, so a bare three-part form
+would guarantee silent errors in this audience.
 
 ```
-x = a[i]
-y = a[2:5]                      # inclusive both ends
-m = spec[:, 3]                  # bare colon: everything along the dimension
-w = samples[-400:-1]            # last 400 samples
-a[1:100 step 2] = 0             # strided assignment
-z = a[3:]                       # open end
-v = track[track > 0]            # logical mask indexing
+var a = @[1, 2, 3, 4, 5, 6]
+print(a[2], a[2:5], a[-3:-1], a[3:])
+a[1:5 step 2] = 0                    # assignment with a stride
+print(a, a[6:1 step -1])
+
+var m = @[1, 2; 3, 4]
+print(m[:, 2], m[2, 1])              # bare colon: everything along the dimension
+m[:, 1] = @[10, 30]
+m[2, 2] += 0.5
+print(m)
 ```
 
-Table literals use `:` inside braces (freed by the move to `as`):
+- An index outside a List, a String or an Array is an error.
+- A slice of a List or of a String is a new value; a slice of an Array is a view.
+- Assigning a list to a slice of a List requires the same length; any other value fills
+  the slice.
+
+Table literals use `:` inside braces; a literal with values only is a Set. `{}` is an
+empty Table, and `Set()` an empty Set.
 
 ```
 var codes = {"vowel": 1, "consonant": 2}
+codes["glide"] = 3
+codes.liquid = 4                     # same as codes["liquid"] = 4
+print(codes.vowel, contains(codes, "stop"), get(codes, "stop", 0))
+
+var seen = {"a", "i", "a"}
+print(len(seen), contains(seen, "i"))
 ```
+
+- **`t.name` is `t["name"]`**, so a Table has no fields. A function held by a key is
+  called with `t.name(…)`.
+- **Reading a missing key is an error**, so that a misspelled key does not go unnoticed.
+  Use `contains(t, key)` or `get(t, key, default)`.
+- Keys are compared by value for numbers and texts (`2` and `2.0` are the same key), and
+  by identity for lists, tables and instances.
 
 ### Printing
 
-`print` is an ordinary generic function — variadic, with keyword-only options —
-with no statement-level special case (a trailing-comma rule would collide with
-the line-continuation rule):
+`print` is an ordinary function with any number of arguments, separated by a space and
+followed by a new line. Its output goes through a sink that the host can replace.
 
 ```
-function print(values as Object..., sep as String = " ", end_line as String = "\n")
+print("F1", 280, [1, 2])
 ```
-
-```
-print(x)                        # ends with newline
-print(x, end_line = "")              # suppress the newline
-print(a, b, c, sep = ", ")
-```
-
-Each value is stringified through the `to_string` generic, so a user class with
-`method to_string()` prints correctly with no further work.
 
 ### Error handling
 
-Errors derive from the `Error` base class. `catch` clauses select on type using
-`as`, resolved with the same interval subtype check as `is`:
+Errors derive from the class `Error`, which has the fields `message`, `trace` (the calls
+as a text) and `frames` (the same as a list of tables). A clause `catch e as T` catches
+the instances of `T` and of its subclasses; the variable and the type are optional.
 
 ```
+class LabelError is Error
+    field label = ""
+end
+
+function check(label as String)
+    if is_empty(label) then
+        throw LabelError(message = "empty label", label = label)
+    end
+end
+
 try
-    var snd = read_sound(path)
-catch e as IOError
-    print("cannot read {path}: {e.message}")
-catch e as Error
+    check("")
+catch e as LabelError
+    print("label error: {e.message}")
+catch e
     throw e
 finally
-    cleanup()
+    print("done")
 end
 ```
 
-`throw` raises any `Error` value. Re-raising a caught error is just `throw e`; it
-preserves the error's original backtrace (captured when the error is first raised),
-so no separate `rethrow` construct is needed.
+- `throw` only accepts an `Error`. Throwing a caught error again with `throw e` preserves
+  its trace, which is captured when the error is first raised, so no separate `rethrow` is
+  needed.
+- The errors raised by the engine are direct instances of `Error`, and their message
+  starts with their category (`[Type error] …`).
+- `finally` is executed however the `try` is left, including by `return`, `break` and
+  `continue`, and by an error raised in a `catch` clause. Its block belongs to the scope
+  that contains the `try`.
+- **`return`, `break` and `continue` cannot leave a `finally` block.** In Java or Python,
+  they would silently replace an error that is on its way.
+- `exit(code)` ends the script, and cannot be caught.
+
+### Debug statements
+
+`debug <statement>` and `debug … end` mark code that is only compiled when the script is
+run with the debugger (`Runtime::set_debug`), and is ignored otherwise. This is inclusion
+at compile time, not a condition: the code costs nothing when it is left out. A `debug`
+block opens no scope, so that a variable declared in one can be used in the next. The word
+`option` is reserved and has no use.
+
+```
+debug print("only with the debugger")
+```
 
 ### Concurrency surface
 
-One keyword (`spawn`), which gives the handle of the thread: `wait(handle)` returns the
-result of the function, or raises the error that ended it. Channels are ordinary values and `send` / `receive` are
-generic functions:
+`spawn f(…)` starts a call in a new thread, and is an expression whose value is the handle
+of the thread. `wait(t)` returns the result of the function, or raises the error that
+ended it. Channels are ordinary values, and `send` and `receive` ordinary functions.
 
 ```
-var jobs = Channel()
-var out  = Channel()
-
-spawn worker(jobs, out)          # runs the call in a fresh thread + heap
-
-for path in files do
-    send(jobs, path)             # value types copied; frozen arrays shared
+function worker(jobs, out)
+    while var job = receive(jobs) do
+        send(out, job ^ 2)
+    end
+    return "done"
 end
 
-var report = receive(out)
+var jobs = Channel()
+var out = Channel()
+var t = spawn worker(jobs, out)
+
+for i = 1 to 3 do
+    send(jobs, i)                    # values are copied; frozen ones are shared
+end
+send(jobs, null)
+print(wait(t), receive(out), receive(out), receive(out))
+
+print(parallel_map([1, 2, 3], x -> x * 10))
 ```
 
-Runtime-internal data parallelism (`parallel_map` over arrays) needs no syntax.
+- `spawn` takes a public function, which captures nothing; `parallel_map` also accepts an
+  anonymous function that captures nothing.
+- Instances of a `ref class`, files, documents and functions cannot be sent. A Channel
+  can.
+- A thread works on a copy of the module variables that it uses. Modifying one of them in
+  the thread is an error, since the change would be lost.
+- The output of a thread is displayed by the thread of the session. An error that no
+  `wait` can raise is displayed too.
+- The threads of a script are joined when the session ends.
 
 ## 13. Sample Program
 
 ```
-import textgrid
-
-function mean_f0(s as Sound, i as Interval) as Float
-    var chunk = extract(s, i.xmin, i.xmax)
-    var track = pitch(chunk, floor = 60)
-    var voiced = track[track > 0]
-    return if len(voiced) > 0 then mean(voiced) else 0 end
+class Token
+    field vowel as String
+    field f1 as Number = nan
 end
 
-var snd = read_sound('vowels.wav')
-var tg  = read_textgrid('vowels.TextGrid')
-
-var results = []
-for interval in tier(tg, 1) do
-    if interval.text != "" then
-        results += [mean_f0(snd, interval)]
-        print("{interval.text}: {mean_f0(snd, interval)} Hz")
-    end
+function mean_f1(tokens as List, vowel as String) as Number
+    var values = [t.f1 for t in tokens if t.vowel == vowel and not is_nan(t.f1)]
+    return if is_empty(values) then nan else mean(Array(values)) end
 end
-sort(ref results)
+
+function parse_token(line as String)
+    var fields = split(line, ",")
+    var f1 = trim_text(fields[2])
+    return Token(vowel = fields[1], f1 = if f1 == "" then nan else to_float(f1) end)
+end
+
+function trim_text(text as String)
+    trim(text)                       # modifies the parameter, not the variable of the caller
+    return text
+end
+
+var lines = ["i, 280", "a, 750", "a, 710", "i,", "u, 310"]
+var tokens = [parse_token(line) for line in lines]
+
+var tasks = {}
+for vowel in {"a", "i", "u"} do
+    tasks[vowel] = spawn mean_f1(tokens, vowel)
+end
+
+var vowels = keys(tasks)
+sort(vowels)
+for vowel in vowels do
+    print("{vowel}: {wait(tasks[vowel])} Hz")
+end
 ```
 
 ## 14. Design Principles (Recap)
 
-- One meaning per construct: `as` declares, `cast … as` converts, `is` tests,
-  `&` stringifies and joins, `+` combines like with like, `ref` marks mutation.
-- Mutation of a caller's variable is always visible at the call site.
+- One meaning per construct: `as` declares a type, `is` tests one, `&` stringifies and
+  joins, `+` combines like with like, `ref` marks a parameter that the function modifies.
 - Verb-first, uniform call syntax; no privileged first argument.
 - Value semantics by default; identity (`ref class`) is opt-in.
-- Sealed by default; openness is opt-in.
-- Declaration is always explicit; assignment never declares (interactive-mode
-  leniencies are gated to the REPL and never weaken the language proper).
-- Loosening later is compatible; tightening later breaks scripts — start strict.
+- Declaration is always explicit; an assignment never declares (the exception of the
+  console never applies to files).
+- What is written is enforced: no annotation, modifier or option is accepted and ignored.
+- An error instead of a silent wrong result: missing keys, `nan` bounds, overflow, writes
+  that would be lost.
+- Loosening a rule later is compatible; tightening it breaks scripts. Start strict.
 
 ## 15. Open Items
 
-- Formal EBNF grammar.
-- Method-specificity details: ranking of `Object`-typed parameters (variadics
-  are now specified in §6).
-- Standard library naming conventions (effectively part of the language under
-  multiple dispatch).
-- Option splatting (forwarding named options wholesale, e.g. `f(opts...)`) is
-  deferred; positional splat plus explicit re-passing covers wrappers, and
-  adding it later is compatible.
-- Concrete NaN-tag bit assignments.
-- `import` semantics (selective import, renaming, qualified access) are now
-  implemented (Calao-style): `import M`, `import M as A`, `import M for X, Y`,
-  `import M for X as Z`, `import M for *`, and comma-chained clauses. Functions
-  are flat-global once imported; vars/consts/classes are reached qualified (`M.x`)
-  or brought bare with `for`. Types are usable in `is` and annotations; the one
-  remaining gap is *constructing* a class defined in another module (a factory
-  function is the idiom — see DEVIATIONS "Modules & imports", Stage 5).
-- First-class Range values are deliberately deferred: slice syntax is
-  bracket-only and the counted loop is its own form, so `..` is unspent and a
-  Range type (constructed by `seq()` or by reintroducing `a..b` as an
-  expression) can be added compatibly if a need materializes.
-- Iteration over an Array goes through the elements in one dimension. It is an error in
-  two dimensions, where rows, columns and elements are equally plausible.
-- C++ embedding API: template-based registration of C++ functions with automatic
-  unboxing; where embeddability meets dispatch.
+- **Operators on the classes of a script.** `function +(a as T, b as T)` is parsed and
+  registered, but the opcodes never call it. Either the slow path of the operators must
+  dispatch to it, or the parser must refuse it.
+- **Masks.** Comparisons of arrays element by element and logical indexing (`x[x > 0]`) do
+  not exist; a comprehension or a loop replaces them.
+- **Complex arrays**, and element types other than `double`.
+- **Range values.** `..` is unused, so that a Range type can be added compatibly.
+- **Splat.** `f(xs..., option = v)` and the forwarding of named options as a whole are
+  refused.
+- **Ambiguity of empty variadic calls.** Two functions whose only parameters are variadic,
+  with unrelated types, both apply to a call without arguments; the definition is accepted
+  and one of them is chosen.
+- **Subclasses of `Error`** for the categories of the errors of the engine.

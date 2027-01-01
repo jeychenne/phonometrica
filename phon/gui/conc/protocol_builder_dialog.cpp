@@ -532,7 +532,6 @@ void ProtocolBuilderDialog::onAnyEditChanged()
 	m_preview_timer->start();
 }
 
-// Placeholder — full implementation lands in the next turn.
 void ProtocolBuilderDialog::runPreview()
 {
 	doPreview();

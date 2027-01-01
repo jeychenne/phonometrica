@@ -1,7 +1,7 @@
-# Channels (design/architecture §13): a cross-thread queue. `send` copies the value
+# Channels (architecture §13): a cross-thread queue. `send` copies the value
 # across (the transfer walk, §8.3) before enqueuing; `receive` dequeues in FIFO order.
 # This script exercises the value semantics and FIFO ordering on a single thread;
-# cross-thread producer/consumer behaviour is covered by the C++ tests (and spawn, M7).
+# cross-thread producer/consumer behaviour is covered by the C++ tests.
 
 var ch = Channel()
 send(ch, 42)

@@ -181,7 +181,7 @@ def normalise_form(form):
 
 
 class Rules:
-    """Word -> tokens (section 4 of PLAN-pos-tagger.md). Mirrors Tagger::tokenize() in phon/application/tagger.cpp."""
+    """Word -> tokens. Mirrors Tagger::tokenize() in phon/application/tagger.cpp."""
 
     def __init__(self, elisions, enclitics, exceptions, split_hyphens=False, prefixes=()):
         self.elisions = set(elisions)

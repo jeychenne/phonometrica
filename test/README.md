@@ -3,10 +3,10 @@
 This directory holds the automated regression and validation suites
 for Phonometrica. There are four cleanly separated tracks:
 
-| Track            | Path             | What it tests                                  |
+| Track            | Path             | Subject                                        |
 |------------------|------------------|------------------------------------------------|
 | Engine tests     | `engine/`        | Scripting language: parser, compiler, runtime  |
-| Statistics tests | `statistics/`    | Regression engine: GLM/GLMM fits vs R           |
+| Statistics tests | `statistics/`    | Regression models, frequentist and Bayesian    |
 | GUI smoke tests  | `gui/`           | Natives that need the GUI (offscreen)          |
 | Sound measures   | `sound/`         | Spectral level and H1-H2 natives, run by the `harmonics` ctest target (tools/test_harmonics.cpp) on synthetic sounds; the analysis functions in text mode (`script_mode` ctest target); the alignment of the text tables of `summarize()`, `emmeans()`, `joint_tests()` and `vif()` with IPA and long labels (`text_tables`) |
 
@@ -38,92 +38,64 @@ Phonometrica's `fit()` output against it.
 
 ### Engine
 
+From the root of the repository:
+
 ```
-phonometrica engine/run_all.phon
+phonometrica -r test/engine/run_all.phon
 ```
 
 Or any individual test:
 
 ```
-phonometrica engine/test_compound_assignment.phon
+phonometrica -r test/engine/test_compound_assignment.phon
 ```
 
-### Statistics — frequentist
+`phon_repl`, the script runner of the engine, runs them as well (see
+`engine/README.md`).
 
-First (re)generate the references on R:
+### Statistics
 
-```
-cd statistics/frequentist
-Rscript gen_reference_all.R
-```
-
-The R side needs `jsonlite` and `glmmTMB`. Per-family generators are
-also available (`gen_reference_gaussian.R`, `gen_reference_beta.R`,
-…) — useful when only one family changed and you don't want to wait
-for the slow ones to refit.
-
-Then run the phon side:
+The suites run with `phon_stats`, the headless statistics host (the `stats`
+preset, see `BUILD.md`), and not with the application:
 
 ```
-phonometrica statistics/frequentist/run_all.phon
+phon_stats -I test/statistics/lib test/statistics/frequentist/run_all.phon
+phon_stats -I test/statistics/lib test/statistics/bayesian/run_all.phon
 ```
 
-A single per-family file works too:
+A single file works too:
 
 ```
-phonometrica statistics/frequentist/test_gaussian.phon
+phon_stats -I test/statistics/lib test/statistics/frequentist/test_gaussian.phon
 ```
 
-### Statistics — Bayesian
-
-Placeholder for now (`statistics/bayesian/`). Will be wired up in a
-later session, mirroring the frequentist layout (`brms` references
-in JSON, phon-side checks against them).
+The references only have to be generated again when a model, a data set or a
+reference package changes. Each has its generator next to it
+(`gen_reference_<name>.R`); `gen_reference_all.R` runs those of the
+frequentist families. See `statistics/frequentist/README.md`,
+`statistics/bayesian/README.md` and, for the models exported to R and Stan,
+`statistics/export_r/README.md`.
 
 ## Layout
 
 ```
 test/
-├── README.md                             ← this file
-├── data/                                 ← shared CSV fixtures
-│   ├── gaussian_f1.csv
-│   ├── binomial_schwa.csv
-│   ├── poisson_disfluency.csv
-│   ├── negbin_hesitation.csv
-│   ├── beta_voicing.csv
-│   ├── student_f1_robust.csv
-│   ├── student_f1_mild.csv
-│   ├── schwa_eychenne2019.csv            ← real-world dataset
-│   ├── gam_test.csv                      ← reserved for GAM tests (TBD)
-│   └── weak_contrast_validation.csv      ← reserved for ID tests (TBD)
-├── engine/                               ← language-engine tests
-│   ├── README.md
-│   ├── run_all.phon
-│   ├── test_scientific_notation.phon
-│   ├── test_compound_assignment.phon
-│   ├── test_upvalues.phon
-│   ├── test_try_catch.phon
-│   └── test_try_catch_loops.phon
+├── data/             ← data sets shared by the suites, one folder per topic
+├── engine/           ← tests of the scripting language
+├── gui/              ← offscreen tests of the application
+├── sound/            ← script tests that need the application layer
+├── stats_host/       ← sources of phon_stats
 └── statistics/
-    ├── lib/
-    │   └── assert.phon                   ← shared assertion module
-    ├── frequentist/
-    │   ├── README.md
-    │   ├── _helpers.R                    ← shared R helpers
-    │   ├── gen_reference_<family>.R      ← per-family generators
-    │   ├── gen_reference_all.R
-    │   ├── reference_<family>.json       ← generated artifacts
-    │   ├── test_<family>.phon            ← per-family phon tests
-    │   └── run_all.phon
-    └── bayesian/
-        └── README.md                     ← placeholder
+    ├── lib/          ← shared assertion modules (stat_assert, bayes_assert)
+    ├── frequentist/  ← maximum likelihood, REML and GAMs against R
+    ├── bayesian/     ← Bayesian models against brms, Stan and R-INLA
+    └── export_r/     ← exported models, fitted again in R and Stan
 ```
 
 ## Conventions
 
 - **Path resolution.** Tests use `get_script_path()` + `get_directory()`
-  + `join_path()` (introduced in May 2026 alongside this suite) to
-  find sibling files and the `data/` directory. No absolute paths
+  + `join_path()` to find sibling files and the `data/` directory. No absolute paths
   appear in committed test code, so tests work on any OS and from
   any working directory.
 - **Reference files.** JSON references generated by R live next to

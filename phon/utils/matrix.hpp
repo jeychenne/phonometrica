@@ -31,10 +31,7 @@ namespace phonometrica {
 template <typename T>
 using Matrix = Eigen::Matrix<T, Eigen::Dynamic, Eigen::Dynamic, Eigen::ColMajor>;
 
-// Named ColVector (not Vector) because the new engine's core container is
-// phonometrica::Vector<T> — the same known-future-collision policy that renamed the
-// concordance Match to QueryMatch (MIGRATION_NOTES "Coexistence"). Renamed for
-// step 4b, where the analysis layer first compiles against the new engine.
+// Named ColVector (not Vector) because the engine's core container is phonometrica::Vector<T>.
 template <typename T>
 using ColVector = Eigen::Matrix<T, Eigen::Dynamic, 1, Eigen::ColMajor>;
 

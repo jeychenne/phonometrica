@@ -1,233 +1,214 @@
-# First-Class References (design)
+# First-Class References
 
-Status: **implemented** (2026-07-07; proposal 2026-07-06). Supersedes design.md §7's
-"second-class references" paragraph and reverses the second-class `ref` implementation
-landed in M5 (DEVIATIONS "M5 — References"). See DEVIATIONS "First-class references" for
-what landed and the remaining follow-ups (Table/Set/String element refs; element/field
-refs through an indirect call).
+This document specifies the references behind the `ref` parameters and the `for ref` loops
+of the language ([design.md](design.md) §7 and §12), and their implementation. Comments in
+the sources cite its sections by number, so the numbers must stay as they are.
 
 ## 1. Decision and rationale
 
-References become **first-class**: a reference is a heap-allocated, reference-counted
-box that transparently stands in for the value it wraps, exactly like PHP 7+'s
-`zend_reference` and Phonometrica's `Alias`. This was chosen over the second-class
-register-pointer model for two reasons:
+A reference is a heap-allocated, reference-counted box that transparently stands for the
+value it holds. The model is that of PHP 7 and later (`zend_reference`). It was preferred
+to a pointer to the register of the caller, because a box:
 
-1. **Migration.** Phonometrica's entire standard library and its reference semantics
-   are built on the `Alias`/`resolve()` model. Adopting the same model lets the
-   mutator natives (`trim`, `append`, `insert`, …) and script-level reference
-   behaviour port with minimal change, which is a stated project goal.
-2. **Flexibility.** A boxed reference can alias a local, a container element, or an
-   object field uniformly, can be shared by several referrers, and survives
-   reallocation of any container it points into (the box is stable; only pointers to
-   it move).
+- can alias a local variable, a module variable, a captured variable, an element of a
+  container or a field in the same way;
+- can be shared by several referrers, and survives the reallocation of the container that
+  it was taken from: the box is stable, and only the slots that point at it move.
 
-Two ergonomic decisions come with it:
+Two decisions about the language come with it:
 
-- **No `ref` at the call site.** `trim(str)`, not `trim(ref str)`. The visual noise of
-  call-site `ref` is not worth its explicitness. Whether an argument is passed by
-  reference is determined by the callee's signature (§4).
-- **`ref` is a uniform property of a generic, not a per-overload one** (§4). It is
-  therefore *not* a dispatch dimension — this reverses the M5 "`f(ref x)` and `f(x)`
-  are distinct methods" design.
+- **No `ref` at the call site.** `trim(s)`, not `trim(ref s)`, which is a syntax error.
+  The signature of the callee determines how an argument is passed.
+- **`ref` is a property of the generic function**, the same for all its versions (§4). It
+  is not a dimension of dispatch.
 
-The cost we knowingly accept: a single, well-predicted dereference branch on reads
-that might be references, and the copy-on-write/reference interaction (§7). The cost
-we avoid versus Phonometrica: `resolve()`'s per-access chain-chasing — we use PHP's
-single-branch `DEREF` instead.
+The costs are a well-predicted branch on the reads that may meet a reference, and the
+interaction with copy-on-write (§7).
 
-## 2. The reference model (borrowed from PHP 7+)
+## 2. The reference model
 
-- Ordinary values are stored inline (NaN-boxed `Value`); refcounted heap types
-  (String, List, …) are cells the `Value` points at. Unchanged.
-- A **reference** is a box cell owning one `Value`. A slot "holds a reference" when it
-  contains a `Value` tagged as a reference pointing at that box. `$b = &$a`'s analogue
-  makes *both* the source slot and the new referrer hold the same box, so a write
-  through either is seen by both.
-- **Promotion** (`make_reference` / PHP `make_alias`): converting a slot to hold a
-  reference moves the slot's current value *into* a fresh box and replaces the slot
-  with a reference to it. Promoting the **source** slot is what gives write-back for
-  free — the argument and the caller's variable share one box; nothing is copied back.
-- **Auto-collapse**: reading through a reference whose box refcount has fallen to 1
-  (no other referrer) moves the value back out and drops the box (Phonometrica's
-  `resolve()` optimisation). This is what keeps a temporary borrow from *permanently*
-  turning a variable or element into a reference — it avoids PHP's "reference leakage"
-  wart. We keep it. Reads are not enough: a store collapses the slot first, and a copy of
-  a container takes the plain value of a spent reference (`element_for_copy`), since a
-  box that no longer serves a borrow must never be shared (§7).
+- Ordinary values are stored inline (NaN-boxed `Value`). A **reference** is a `Value` with
+  the tag REFERENCE that points at a box, which holds one `Value`.
+- **Promotion** converts a slot so that it holds a reference: the value of the slot moves
+  into a new box, and the slot receives a reference to it. Since the *source* slot is
+  promoted, the argument and the variable of the caller share one box, and nothing has to
+  be copied back.
+- **Collapse.** A box is *spent* when it owns its value and the slot that holds it is its
+  only owner: the call or the loop for which it was made is over. Reading such a slot
+  moves the value back out and drops the box. A store collapses the slot first, and the
+  copy of a container takes the plain value (`element_for_copy`). Without this, an element
+  would remain a reference after a temporary borrow, and copies of the container would
+  share it: this is a known trap of PHP.
+- A box does not hold another reference, with one exception: the box of a captured
+  variable that is itself a `ref` parameter (§6.3).
+- A script cannot observe that a slot holds a reference.
 
-## 3. The box cell — unified with `UpvalueCell`
+## 3. The box cell — unified with the upvalue
 
-There is **one** cell type for boxes and upvalues; an upvalue *is* a reference to a
-captured variable. The existing `UpvalueCell { Cell header; Value* slot; Value closed;
-UpvalueCell* next; }` generalises to the box:
+The same cell serves references and captured variables: an upvalue *is* a reference to a
+captured variable. `UpvalueCell` (`vm/function.hpp`) contains the address of the value
+(`slot`), the value itself once the box owns it (`closed`), the link of the list of open
+boxes, and the class and slot of a typed field (§7).
 
-- **Open**: `slot` points at a live location (a caller's stack register). Reads/writes
-  go through `slot`. This is the Lua-style optimisation for a reference to a *local*
-  that has not escaped its frame: no value is moved while the local lives on the stack.
-- **Closed**: `slot == &closed`; the box owns the value. A reference to a **heap
-  element or field** is born closed (the value moves into the box, the container slot
-  holds a reference to it) so it survives container reallocation. An open box also
-  closes when its stack frame returns — the existing upvalue-closing path.
+- **Open:** `slot` points at a live register. Nothing has moved, and the function that
+  defines the variable keeps reading its register directly, without any dereference.
+- **Closed:** `slot == &closed`. The box of an element, a field or a module variable is
+  closed from the start. An open box closes when the frame returns or the scope of the
+  variable ends.
 
-Properties:
-- Reference-counted like any cell; born non-acyclic (a box can point back at a cell
-  that points at it → a cycle).
-- **Cycle-collected with no collector changes**: the box gets a `trace` hook over its
-  inner `Value`. The Bacon–Rajan machinery (memory/cycle_collector) reclaims reference
-  cycles through boxes as-is.
-- Allocation is the ordinary cell allocator today; a pooled/free-list allocator for
-  boxes is a later optimisation (boxes are high-churn), not a correctness concern.
+An isolate has one open box at most per register (`find_or_make_open_upvalue`), so that
+all the closures and references made for a variable share it.
 
-Consequence to note: once a local is boxed (captured or referenced), the defining
-function's own reads of it must `DEREF` too. The compiler knows which locals are boxed
-and emits `DEREF` only for those (§5); this replaces the current raw open-upvalue
-access for the defining function. This is the deliberate simplification that buys the
-box/upvalue unification.
+`core/reference.hpp` reads through a reference from any layer, with a view of the first
+members of the box (`RefBoxView`). A `static_assert` keeps the two layouts in agreement.
 
-## 4. Signatures: ref-ness is uniform per generic
+## 4. Signatures: `ref` is uniform per generic
 
-- Each generic carries a `ref_mask` (which parameter positions are `ref`). `add_method`
-  **rejects** any overload whose ref-mask disagrees with the generic's established one
-  (Phonometrica `function.cpp` does exactly this). So all overloads of a name agree on
-  ref-ness.
-- Because ref-ness is uniform, it is **removed from the dispatch/memo key**. Overloads
-  are selected by argument *types* only; ref-ness is then applied uniformly. (This
-  reverses the M5 ref-dispatch code.)
-- `ref` remains meaningful only for value types; a `ref` on a reference-class parameter
-  is rejected (it would be a silent no-op — reference classes already have identity).
+- `GenericFunction::ref_mask` tells which parameters are `ref`. `add_method` refuses a
+  version whose mask differs (`AddMethod::RefMaskConflict`). The caller therefore knows
+  which arguments to promote before the version is selected.
+- The mask is not part of the keys of dispatch. A reference given as an argument is
+  dispatched on the type of its value.
+- `ref` on a parameter whose declared type is a reference class is an error when the
+  function is registered: it would have no effect.
+- `init` is the exception, because all classes share this generic. Its mask is that of the
+  class being constructed (`Class::init_ref_mask`), which joins those of the versions that
+  an instance can use.
+- The cost of uniformity: a native function that modifies a registered object, which needs
+  no `ref`, cannot be a version of a function that modifies a value through `ref`. It
+  needs another name.
 
 ## 5. `Value` encoding and `DEREF`
 
-- Add a **reference tag** to `Value` using one of the reserved NaN tags (110/111), so
-  `is_reference()` is a pure in-register bit test (no memory load) — cheaper than PHP's
-  `type_info` read.
-- `DEREF(v)` = `v.is_reference() ? box(v)->value() : v` — one predicted branch, one
-  indirection only for actual references (PHP `ZVAL_DEREF`).
-- The compiler emits `DEREF`:
-  - **Never** for a slot it can prove is not a reference (ordinary locals, most
-    temporaries) — zero overhead.
-  - **Unconditionally** (no branch) for a slot it knows *is* a reference (a `ref`
-    parameter, a local it has boxed).
-  - **As a branch** only where it cannot prove either way — principally reading a
-    **container element** (`GET_INDEX`), since any element may have been promoted. This
-    is the one residual hot-path cost and it mirrors PHP's array-fetch deref.
+- The tag 110 makes `is_reference()` a test of the bits of the value, without reading
+  memory (architecture §3.1).
+- `deref(v)` is one branch, and one indirection for actual references only (`ZVAL_DEREF`
+  in PHP).
+- The compiler knows which local variables are references (`ref` parameters, variable of a
+  `for ref` loop) and emits `DEREF` and `SETREF` for these only. Other locals cost
+  nothing.
+- Module variables, captured variables, elements and fields may hold a reference that the
+  compiler does not know about: `GETMODULE`, `GETUPVAL`, `GETINDEX` and `GETFIELD` test
+  it, and so do the C++ accessors of the containers (`List::get`, `Table::get`, …). C++
+  code that reads the slots of a container directly must call `deref`.
+- Code that retains or releases any `Value` must use `owns_cell()` and `cell_ptr()`, which
+  cover the two tags that own a cell, and not `is_cell()`.
 
-## 6. Call protocol: promotion driven by the callee's ref-mask
+## 6. Call protocol: promotion driven by the callee
 
-The core mechanism: **the source lvalue of a `ref` argument is promoted to a box at
-argument-load time**, driven by the callee's (uniform) ref-mask. The caller's slot and
-the callee's parameter then share the box, so mutation writes back automatically — no
-post-call copy-back, and no `SETREF` dance.
+The source of a `ref` argument is promoted **when the argument is loaded**. Later would be
+too late: the arguments are copied to the window of the callee, and the link with the
+source would be lost.
 
-Only **lvalue** arguments (a variable, `c[i]`, `o.field`) can be promoted. A non-lvalue
-argument (a literal or computed expression) passed to a `ref` parameter is boxed
-without a write-back target — it behaves as an ordinary local inside the callee. (Open
-question: allow silently, or warn? §9.)
+| Source | Promotion |
+|---|---|
+| Local variable | `MAKEREF` (open box) |
+| Local that already holds a reference | `MOVE`: the same reference is passed on |
+| Captured variable | `PROMOTEUPVAL`: it is a box already |
+| Module variable, global | `PROMOTEMODULE` |
+| Element of a List, value of a Table | `PROMOTEINDEX` |
+| Field, key of a Table after a period | `PROMOTEFIELD`; `PROMOTEFIELDRAW` through `this` |
 
-### 6.1 Direct calls (named generic) — compile-time
+For an element or a field, each container of the path is first detached if it is shared,
+and put back in its home, as for a store (architecture §10.3).
 
-The callee name, and therefore its ref-mask, is known when the call compiles (we
-**require forward declaration**: the generic must be defined before the call site —
-accepted as a small price). The compiler emits, per argument position:
+The elements of an Array are raw `double`s, and the members of a Set and the characters of
+a String are not storage slots: taking a reference to one is an error at run time, since
+the compiler does not know the type of the container.
 
-- ref position + lvalue argument → a **promote-and-load**: box the source, place the
-  reference in the argument register;
-- otherwise → a plain load.
+### 6.1 Direct calls (named function) — at compile time
 
-No runtime ref-mask lookup; the fast path.
+The name of the function gives its mask when the call is compiled, including for a
+function defined later in the file. For a `ref` position, the compiler emits the promotion
+of the source. An argument that is not an lvalue, or that is a `const`, is a compile
+error: the change would be lost.
 
-### 6.2 Indirect calls (through a variable / first-class function) — runtime
+### 6.2 Indirect calls (function held in a value) — at run time
 
-We **must** support calling a callable held in a variable, where the ref-mask is not
-known at compile time. The register calling convention copies arguments into a fresh
-window, which would sever the source link needed for write-back — so the promotion
-cannot be deferred to *after* the arguments are staged. The resolution, following
-Phonometrica's ordering (evaluate callee first, then load arguments ref-aware):
+1. The callee is evaluated first, in the first register of the window.
+2. Each lvalue argument is then loaded according to the mask of the callee
+   (`callable_ref_mask`). For a plain local variable, `MAYBEPROMOTE` does this in one
+   instruction. For the other lvalues, the compiler emits `LOADNULL; MAYBEBOX; JMPF`:
+   `MAYBEBOX` turns the null into a reference exactly when the callee marks the position
+   `ref`, and the jump then selects the promotion or a plain load.
+3. An argument that is not an lvalue is passed by value. If the position is `ref`,
+   `MAYBEBOX` gives it a box of its own, and the change is discarded.
+4. An argument that has the form of an lvalue but cannot be written (a `const`, `M.x`) is
+   passed by value, and `NOREF` raises an error if the callee wants a reference.
 
-1. **First-class callables carry their generic's `ref_mask`**: a closure in its proto; a
-   named function used as a value reads the mask of its generic, and the VM dispatches it
-   at the call site (`invoke_value`), so that references and options reach the version
-   that is selected.
-2. The compiler evaluates the callee into a register **before** loading arguments, then
-   for each **lvalue** argument emits a **maybe-promote load** that consults the
-   callable's `ref_mask` bit for that position at runtime: set → promote the source and
-   pass the box; clear → plain load. Non-lvalue arguments always load plainly.
+The mask of a closure is in its `Proto`. A named function used as a value has that of its
+generic: `invoke_value` recognizes its trampoline and dispatches at the call site, so that
+references and options reach the version that is selected.
 
-An argument that has the form of an lvalue but cannot be written (a `const`, `M.x`) is
-passed by value; `NOREF` raises an error at runtime if the callee wants a reference.
+### 6.3 Callee side
 
-A caller that has no source to offer (a native callback, `spawn`, a splat call, the
-`get_item`/`set_item` hooks) passes a value: `setup_callee_frame` boxes it, so the body of
-a function always finds a reference in a `ref` parameter.
+The register of a `ref` parameter **always** holds a reference, and the code of the
+function relies on it. Some callers have no variable to offer: C++ code, `spawn`,
+`parallel_map`, a call with `xs...`, and the calls of `get_item` and `set_item` made by
+brackets. `setup_callee_frame` gives a box to the plain values that they pass.
 
-So the compiler always supplies the source location for lvalue arguments; whether
-promotion happens is a compile-time constant for direct calls and a one-bit runtime
-check for indirect calls. This keeps first-class function values fully general while
-still promoting the correct source.
-
-### 6.3 What the callee sees
-
-A `ref` parameter's register holds a reference (box). Inside the callee, reads `DEREF`
-it and writes go through it (into the shared box). Because the box is shared with the
-caller's source, the caller observes every mutation. On return, if the callee's box
-reference was the last one, the source auto-collapses (§2) back to a plain value.
+Reads go through `DEREF`, and writes through `SETREF`. A nested function that uses the
+parameter captures the register, which holds a reference: `GETUPVAL`, `SETUPVAL` and
+`PROMOTEUPVAL` follow it.
 
 ## 7. Copy-on-write × references
 
-A boxed slot must be **excluded from CoW separation**: when a container holding a
-reference element is copied, the copy shares the *same* box (both elements alias one
-mutable value), and a write through a reference must not silently clone it apart. This
-is threaded through every container's write and detach path. PHP has a mature
-implementation of exactly this (the `SEPARATE_ZVAL*` / reference-aware copy paths); the
-implementation should verify the details against `php-src` before coding. Auto-collapse
-(§2) bounds how long an element stays boxed, limiting the blast radius.
+**A live reference is shared, a spent one is not.** When a container is copied while a
+reference to one of its elements is live, both copies hold the same box. A box that is
+spent is replaced with its value, so that a copy made after the call or the loop is
+independent.
 
-This holds for a **live** reference only. A box is spent when it is closed and its
-container is its only owner; refcounts must therefore be exact once a call or a loop is
-over. The registers that held the loop variable and the containers of the path are
-cleared, those of an interrupted `try` body too, and a dead cell that waits for the cycle
-collector gives up its children at once.
+This relies on exact counts. The registers that held the variable of a `for ref` loop and
+the containers of a path are cleared as soon as they are no longer needed
+(`reg_clear_to`), those of an interrupted `try` body when the error lands, and a dead
+candidate of the cycle collector releases its children at once.
 
-A reference gives no more rights than the field it stands for. Taking one follows the rules
-of an access (`PROMOTEFIELD` refuses a private or computed field, `PROMOTEFIELDRAW` serves
-`this`), and the box of a field with a declared type records the class and the slot, so
-that `SETREF`, wherever the reference was forwarded, checks the value like an assignment.
+**A store through a reference** modifies the value in the box. It does not detach the
+container that holds the reference, whose slot does not change.
 
-One case remains, as in PHP: a container copied *and* detached while a reference to one of
-its elements is live (inside the function that received it) shares this element with the
-copy for as long as both exist.
+**A reference gives no more rights than the slot it stands for.** `PROMOTEFIELD` refuses a
+private or a computed field. The box of a field with a declared type records the class and
+the slot, so that `SETREF` checks the value like an assignment, wherever the reference was
+passed on.
+
+**Other threads** receive the values, never the boxes (`do_transfer`).
+
+**Remaining case**, as in PHP: a container that is copied *and* modified while a reference
+to one of its elements is live, that is, inside the function that received it, shares this
+element with its copy for as long as the reference exists.
 
 ## 8. Cycle collector
 
-No changes. A box is a traceable, non-acyclic cell; its `trace` hook visits the inner
-`Value`, so reference cycles (a box in a list that the box's value points back at) are
-reclaimed by the existing collector. The M5 collector work stands unchanged under this
-design.
+A box can take part in a cycle, since it may hold a container that holds the box. It is a
+potentially cyclic cell like the others: its `trace` hook visits the value that it owns.
+An open box owns nothing and visits nothing.
 
-## 9. Open questions
+## 9. Decisions on particular cases
 
-- **Non-lvalue argument to a `ref` parameter** — silently box (no write-back) or emit a
-  diagnostic? Phonometrica silently boxes; a warning may be friendlier.
-- **Boxed-local deref elision** — the precise compiler analysis for which reads of a
-  boxed local need `DEREF` (a local is "boxed" from its first capture/reference;
-  conservative whole-variable treatment is the simple start).
-- **CoW-separation details** — verify against `php-src` (`zend_reference`, `ZVAL_DEREF`,
-  the reference-aware copy paths) before implementing §7.
-- **Escaping references** — the box model *allows* a reference to escape its frame
-  (stored in a list, returned, captured); we do not need it, but it is free and matches
-  Phonometrica, so it is permitted rather than forbidden. Confirm this is acceptable.
+- **An argument that is not an lvalue** is refused in a direct call, where it is most
+  likely a mistake, and accepted in an indirect call, where the author cannot know the
+  signature.
+- **A reference can outlive the call** when a closure captures a `ref` parameter. The box
+  model allows it without any special case: the variable and the closure share the box.
+- **Native functions** receive a `ref` argument as a non-const C++ reference. The value is
+  moved out of the box during the call, so that a unique value is modified in place
+  (architecture §11.3).
+- **`for ref`** makes references to the elements of a copy that belongs to the loop
+  (`ITER_INITREF`, `ITER_NEXTREF`). The compiler writes this copy back when the loop ends.
+  The variable of the caller keeps its content in the meantime: emptying it would avoid a
+  copy, but the body could then read `null`, and an error would lose the collection.
 
-## 10. Impact on existing code
+## 10. Implementation map
 
-- **Reverse** the second-class ref implementation (DEVIATIONS "M5 — References"):
-  `MAKEREF`/`DEREF`/`SETREF`-as-register-pointer and the `x[i]=`/`x.field=` writeback
-  paths; drop `ref` from the dispatch/memo key; remove the call-site `ref` requirement
-  from the parser.
-- **Reuse**: the `ref_mask` plumbing on signatures, the parameter `by_ref` flags, and
-  the `UpvalueCell` open/closed machinery (which becomes the box).
-- **Add**: the reference `Value` tag + `DEREF`; `make_reference`/auto-collapse; the
-  ref-mask on first-class callables; the promote-and-load / maybe-promote-load
-  argument lowering; the CoW-separation exclusion; the box `trace` hook.
-- Update design.md §7 to describe first-class references and mark the register-pointer
-  form as retired.
+| Subject | Place |
+|---|---|
+| Tag and accessors | `core/value.hpp` |
+| `deref`, `is_spent_reference`, `element_for_copy` | `core/reference.hpp` |
+| Box | `UpvalueCell`, `make_upvalue`, `make_reference_box` in `vm/function.*` |
+| Open boxes | `Isolate::find_or_make_open_upvalue`, `close_upvalues` |
+| Opcodes | "first-class references" in `vm/opcode.hpp`, `deref_collapse` in `vm/interpreter.cpp` |
+| Uniform mask | `add_method` in `object/generic.cpp`, `compute_ref_mask` in `compile/lower.cpp` |
+| Promotion of arguments | `emit_promote_arg`, `emit_maybe_promote_arg` in `compile/lower.cpp` |
+| Loops by reference | `compile_for_each_ref` in `compile/lower.cpp` |
+| Native parameters | `RefMarshal` in `runtime/native_traits.hpp` |
+| Tests | `test_refs.phon`, `test_ref_lifetime.phon`, `test_cow_binding.phon` |

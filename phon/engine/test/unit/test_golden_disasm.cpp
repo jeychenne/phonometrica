@@ -1,4 +1,4 @@
-// Phonometrica engine — golden disassembly tests (M4).
+// Phonometrica engine — golden disassembly tests.
 // Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
 //
 // For each `test/golden/disasm/<name>.phon`, compile it to bytecode, disassemble,

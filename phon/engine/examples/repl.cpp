@@ -1,7 +1,7 @@
-// Phonometrica engine — example host application (architecture §15, the M8
-// acceptance deliverable). Copyright (C) 2019-2026 Julien Eychenne. GPLv3.
+// Phonometrica engine — example host application: REPL and script runner.
+// Copyright (C) 2019-2026 Julien Eychenne. GPLv3.
 //
-// A small program that *embeds* the engine, exercising the whole M8 embedding
+// A small program that *embeds* the engine, exercising the whole embedding
 // surface end to end:
 //
 //   * the typed registration API — `rt.add_function(...)` over scalars, String, and

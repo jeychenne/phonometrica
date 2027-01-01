@@ -51,10 +51,6 @@ Files: phon/third_party/espeak-ng/src/compat/getopt.c
 Copyright: 2000 The NetBSD Foundation, Inc.
 License: BSD-2-Clause
 
-Files: phon/third_party/sqlite/*
-Copyright: Public domain
-License: public-domain
-
 Files: fonts/Inter-*
 Copyright: 2016 The Inter Project Authors (https://github.com/rsms/inter)
 License: OFL-1.1
@@ -103,9 +99,6 @@ License: MIT
  Permission is hereby granted, free of charge, to use, copy, modify,
  merge, publish, distribute, sublicense, and/or sell copies of the
  Software. See the source headers for the full text.
-
-License: public-domain
- The author disclaims all copyright. This code is in the public domain.
 
 License: OFL-1.1
  These fonts are embedded in the application and licensed under the SIL Open

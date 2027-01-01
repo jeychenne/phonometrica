@@ -7,7 +7,7 @@
 // unless the caller asks for all of them (the script editor): see `errors` below.
 //
 // A module parses to a top-level StatementList; the two-pass top-level treatment
-// (design §11) is a lowering concern (M4) — the parser only produces the tree.
+// (design §11) is a lowering concern — the parser only produces the tree.
 
 #ifndef PHON_COMPILE_PARSER_HPP
 #define PHON_COMPILE_PARSER_HPP

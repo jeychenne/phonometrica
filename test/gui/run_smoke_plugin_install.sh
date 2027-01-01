@@ -1,5 +1,5 @@
 #!/bin/sh
-# Offscreen GUI smoke test for installing and updating plugins (PLAN-plugins.md §8.5-8.6).
+# Offscreen GUI smoke test for installing and updating plugins.
 #
 # Usage: test/gui/run_smoke_plugin_install.sh <binary>
 #

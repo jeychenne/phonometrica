@@ -4,14 +4,13 @@
 # Regression test for captured-variable mutation across `local function`
 # definitions. A function that closes over a String/List defined in the
 # enclosing scope must see and propagate mutations performed via
-# mutating natives like `append` (which take their target by `ref` in
-# the new engine and write back through the reference box).
+# mutating natives like `append` (which take their target by `ref`
+# and write back through the reference box).
 #
-# PORT NOTE (old -> new engine): `let` -> `var`; assert/print are calls.
 # At the top level the captured names are module bindings (reached via
 # module slots); the genuinely closure-captured (upvalue) case is
 # additionally pinned inside a function at the end. Both routes must
-# behave identically. See MIGRATION_NOTES.md.
+# behave identically.
 # =====================================================================
 
 print("==== captured-variable mutation x mutating natives ====")

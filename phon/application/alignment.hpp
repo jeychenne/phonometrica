@@ -20,8 +20,6 @@
  * pronunciations, optional pauses), find the best path with the Viterbi algorithm and turn it into phone, pause and   *
  * word segments, then optionally move each boundary to the point of maximum spectral change nearby.                   *
  *                                                                                                                     *
- * tools/align_benchmark.py is the reference implementation of the same algorithm; keep the two in step.               *
- *                                                                                                                     *
  ***********************************************************************************************************************/
 
 #ifndef PHONOMETRICA_ALIGNMENT_HPP
@@ -135,7 +133,7 @@ struct Params
 {
 	// Share of the blank stretch between the last token frame of a phone and the first token frame of the next unit
 	// that goes to the phone (0: phones end right after their last token frame; 1: they run up to the next one).
-	// 0.7 gave the best boundaries on the ALEC benchmark (tools/align_benchmark.py).
+	// 0.7 gave the best boundaries on the ALEC benchmark.
 	double split = 0.7;
 
 	// Constant added to every boundary, in seconds.

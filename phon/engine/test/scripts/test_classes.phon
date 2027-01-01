@@ -1,5 +1,5 @@
 # User-defined classes: fields, defaults, constructors, methods, value semantics,
-# `is`, `cast`, and single inheritance. (M5, checkpoint 1b.)
+# `is`, `cast`, and single inheritance.
 
 class Point
     field x as Float = 0.0
@@ -46,7 +46,7 @@ b.n = 5
 assert(b.n == 5, "b mutated")
 assert(b2.n == 0, "b2 (alias) unchanged after b's mutation")
 
-# cast is a checked identity downcast for now.
+# cast is a checked identity downcast.
 var p2 = cast p as Point
 assert(p2 is Point, "cast p as Point")
 

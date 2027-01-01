@@ -147,7 +147,7 @@ intptr_t g_pool_count = 0;
 
 // Map one block from the OS with a low-address hint so cell pointers stay below
 // 2^47 (design/architecture.md §3.3). If the hint is ignored we still return a
-// usable block; the 48-bit assertion lives in value.hpp (M1), not here.
+// usable block; the 48-bit assertion lives in value.hpp, not here.
 void *os_map_block()
 {
 #if PHON_HAVE_MMAP

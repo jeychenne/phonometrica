@@ -2,11 +2,9 @@
 // and runs scripts (architecture §11). Copyright (C) 2019-2026 Julien Eychenne.
 // GPLv3 (see LICENSE).
 //
-// This is the orchestration layer above the VM (`phon/vm/`, the register machine
-// that runs bytecode), and the M4 stand-in for the full `Runtime` of §11 (module
-// search paths, imports, and the typed registration API arrive in M8). The API
-// mirrors Phonometrica's old `Runtime` so the application port stays mechanical:
-// a long-lived object with `do_string` methods.
+// This is the orchestration layer above the VM (`phon/engine/vm/`, the register machine
+// that runs bytecode): a long-lived object that runs scripts, resolves imports and
+// registers the functions and classes of the host.
 //
 // A `Runtime` owns one long-lived Isolate (the main thread's, §10.1) and a
 // persistent module namespace, so it is the right surface for the REPL/console and
@@ -21,7 +19,7 @@
 
 #include <optional>
 #include <phon/engine/core/variant.hpp>
-#include <phon/engine/runtime/native_traits.hpp> // typed add_function front end (M8 §11.3)
+#include <phon/engine/runtime/native_traits.hpp> // typed add_function front end (§11.3)
 #include <phon/engine/types/string.hpp>
 #include <phon/engine/vm/isolate.hpp> // RuntimeError (the error embedders catch)
 
@@ -262,7 +260,7 @@ public:
 	void add_global(const char *name, const Variant &value);
 
 	// Expose a C++ callable to scripts as a method on the generic `name` (the typed
-	// registration front end, design §11.3). The callable's parameter types map to a
+	// registration front end, architecture §11.3). The callable's parameter types map to a
 	// dispatch signature and its return type is boxed automatically:
 	//
 	//     rt.add_function("duration", [](Handle<Interval> i) -> double {
@@ -348,7 +346,7 @@ public:
 	// the host waiting until it returns.
 	void set_yield_hook(std::function<void()> hook, int interval_ms = 50);
 
-	// --- calling script functions from C++ (design §11; roadmap E1) --------------
+	// --- calling script functions from C++ (architecture §11) --------------
 
 	// Call a script-callable value `fn` with `nargs` positional arguments and return
 	// its result (null for a void/no-return callable). `fn` is a function value —
@@ -357,7 +355,7 @@ public:
 	// session (it re-enters an in-progress run, or drives a fresh call when idle).
 	// Throws RuntimeError on an uncaught script error, and on a non-callable `fn`.
 	//
-	// Limitation (engine DEVIATIONS item 13): keyword options and `ref` promotion do
+	// Limitation: keyword options and `ref` promotion do
 	// NOT flow through an indirect call — pass only positional arguments, and the
 	// callee must not declare keyword/ref parameters. This suffices for the app's
 	// signal dispatch (Project::emit_signal calls `emit(event, payload)`).
@@ -387,10 +385,9 @@ public:
 	// running). Throws RuntimeError if the value contains something that JSON cannot represent.
 	String to_json(const Variant &value);
 
-	// --- output redirection (roadmap E3) -----------------------------------------
+	// --- output redirection -----------------------------------------
 	//
-	// Install sinks for script/host output, mirroring the old Runtime's print /
-	// show_error / clear_output seams the GUI console swaps. A null hook restores the
+	// Install sinks for script/host output, which the GUI console replaces. A null hook restores the
 	// default (stdout/stderr; clear is a no-op). The `print` builtin and the emitters
 	// below all route through these.
 	void set_output_hook(std::function<void(std::string_view)> hook);
@@ -418,12 +415,12 @@ public:
 	// console.
 	void print(std::string_view text);
 	void print_error(std::string_view text);
-	// printf-style formatting routed through the output sink (old Runtime parity: the
-	// statistics summary printers are written against it).
+	// printf-style formatting routed through the output sink (used by the
+	// printers of the statistics summaries).
 	void printf(const char *fmt, ...);
 	void clear_output();
 
-	// Force a cycle-collection pass now (design/architecture §8.2). Normally the
+	// Force a cycle-collection pass now (architecture §8.2). Normally the
 	// collector runs itself at safepoints; this is the explicit hook for the
 	// `collect_garbage()` builtin and for tests that assert reclamation.
 	void collect_garbage();

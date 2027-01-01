@@ -1,12 +1,12 @@
 // Phonometrica engine — Variant: the public RAII value wrapper over Value.
 // Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
 //
-// Variant keeps the current API's name and role (design §3.1): an RAII wrapper
+// Variant is the public value type (architecture §3.1): an RAII wrapper
 // over the same 8 bytes as Value, whose copy constructor retains and destructor
 // releases. This is the value type embedders and containers store; Value itself
 // is VM-internal with manual refcounting. Variant is standard-layout with a
 // single Value member, so a Value slot can be viewed as a Variant& in place (the
-// inline-storage container element trick, as in the current engine).
+// inline-storage container element trick).
 
 #ifndef PHON_CORE_VARIANT_HPP
 #define PHON_CORE_VARIANT_HPP
@@ -20,7 +20,7 @@ namespace phonometrica {
 
 class Variant;
 
-// The typed-conversion helpers behind Variant::to<T>() / Variant::make() (design §11.4).
+// The typed-conversion helpers behind Variant::to<T>() / Variant::make() (architecture §11.4).
 // Declared here but *defined* in runtime/native_traits.hpp, where every value type is
 // complete — the container wrappers include this header, so Variant cannot include them
 // back. Using `to`/`make` therefore requires the embedding header (runtime.hpp).
@@ -86,7 +86,7 @@ public:
 		return out;
 	}
 
-	// --- typed conversions (design §11.4; defined via runtime/native_traits.hpp) ---
+	// --- typed conversions (architecture §11.4; defined via runtime/native_traits.hpp) ---
 
 	// Extract a typed C++ value: `v.to<double>()`, `v.to<String>()`, `v.to<Handle<Sound>>()`.
 	// Throws std::runtime_error if the held value is not of (a subtype of) the requested

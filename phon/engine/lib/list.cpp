@@ -1,14 +1,10 @@
 // Phonometrica engine — list standard library (architecture §12).
 // Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
 //
-// Ported from the old engine's func_list.hpp against the typed registration API.
-// Queries take the list by `const List &`; the old engine's REF-marked mutators
-// (append/prepend/insert/remove_at/clear/pop/shift/reverse) take it by `List &` and
-// write back. `pop`/`shift` show a ref parameter and a value return together. Elements
-// are untyped, so element parameters are `Variant` (dispatch class Object). Positions
-// are 1-based. Ordering-dependent functions (sort, sorted_insert, sample, shuffle, the
-// set operations) are deferred — they need a value-ordering primitive the engine does
-// not expose yet (see DEVIATIONS).
+// Queries take the list by `const List &`; mutators (append/prepend/insert/remove_at/
+// clear/pop/shift/reverse/sort…) take it by `List &` and write back. `pop`/`shift` show
+// a ref parameter and a value return together. Elements are untyped, so element
+// parameters are `Variant` (dispatch class Object). Positions are 1-based.
 
 #include <phon/engine/concurrency/parallel.hpp> // vm_parallel_map
 #include <phon/engine/lib/lib.hpp>
@@ -117,7 +113,7 @@ void register_list_lib()
 	register_function("append", [](List &xs, Variant v) { xs.append(v); });
 	register_function("prepend", [](List &xs, Variant v) { xs.prepend(v); });
 	register_function("insert", [](List &xs, int64_t i, Variant v) {
-		// Old-engine contract: an insert position past the end appends.
+		// An insert position past the end appends.
 		if (i > xs.size())
 			i = xs.size() + 1;
 		xs.insert(i, v);

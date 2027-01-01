@@ -1,8 +1,8 @@
 // Phonometrica engine — system / filesystem standard library (architecture §12).
 // Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
 //
-// Path and directory functions, ported from the old engine's func_system.hpp. Every
-// operation goes through phon/os/file_system.* — the vendored, Unicode-correct path
+// Path and directory functions. Every
+// operation goes through base/file_system.* — the Unicode-correct path
 // layer — so a script manipulates UTF-8 paths that resolve to the right file on Linux,
 // macOS, and Windows alike. OS failures surface as FileSystemError and are re-raised
 // here as a script `[System error]`.

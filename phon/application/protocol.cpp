@@ -233,9 +233,7 @@ void Protocol::parse_variant(Variant result)
 				if (display_v.is_null()) {
 					throw error("Value % in field % has choices but no \"display\" key", g, f);
 				}
-				// Deliberate fix vs. the old engine: the old code re-read the "choices"
-				// key here (a stale-iterator bug), so display texts silently mirrored
-				// the match patterns.
+				// The texts displayed come from the "display" key, not from the match patterns of "choices".
 				String display = display_v.to<String>();
 
 				auto choice_items = choices.split("|");

@@ -1,4 +1,4 @@
-# spawn (design/architecture §13): run a function on a fresh thread + heap. Arguments
+# spawn (architecture §13): run a function on a fresh thread + heap. Arguments
 # are transferred (copied, or shared for frozen data / channels); the worker talks back
 # through channels. Every spawned worker is joined when the session ends.
 
@@ -122,7 +122,7 @@ assert(wait(spawn start_tasks()) == 729, "a thread started by a thread")
 #
 # The value of a function is shared by all the threads. Each `spawn` used to add a reference to it, and the end of
 # the thread to remove it, without atomic operations: threads that started the same function at the same time lost
-# references, and the function was freed while it was still in use (N10 of dev/audit-ledger-engine.md).
+# references, and the function was freed while it was still in use (finding N10 of the engine audit).
 
 function tree(depth)
     if depth == 0 then

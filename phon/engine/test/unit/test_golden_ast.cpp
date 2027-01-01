@@ -1,4 +1,4 @@
-// Phonometrica engine — golden AST-dump tests (M3 step 4).
+// Phonometrica engine — golden AST-dump tests.
 // Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
 //
 // For each `test/golden/ast/<name>.phon`, parse it, render the AST with

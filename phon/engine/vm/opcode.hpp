@@ -118,7 +118,7 @@ using Instruction = uint32_t;
 	_(IS)          /* A B C  : R[A] = R[B] is class R[C]                     */ \
 	_(CHKRET)      /* A B C  : raise unless R[A], a result, is a class R[B], or null if C is 0 */ \
 	_(CHKOPT)      /* A B C  : raise unless R[A] is null or a class R[B]; C = option */ \
-	/* concurrency (design §13) */                                              \
+	/* concurrency (architecture §13) */                                        \
 	_(SPAWN)       /* A B    : R[A]=thread(R[A] as generic sym, R[A+1..A+B]) */ \
 	/* terminator */                                                            \
 	_(HALT)        /* A B    : stop; module result is R[A] (B=1) or null    */

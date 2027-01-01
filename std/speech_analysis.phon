@@ -16,10 +16,7 @@
 #                                                                                                                      #
 # Purpose: reporting routines for acoustic analysis.                                                                   #
 #                                                                                                                      #
-# PORT NOTE (old -> new engine): print is a function whose default separator is a space, so the old juxtaposed         #
-# `print a, b, c` output is preserved with string interpolation. `result.nrow` -> nrow(result). `if x then` keeps      #
-# working for null-or-value app returns (null is the only falsy non-boolean). The get_* / alert natives come from      #
-# the application. See MIGRATION_NOTES.md.                                                                             #
+# The get_* and alert natives come from the application.                                                               #
 ########################################################################################################################
 
 function report_intensity(time as Number)

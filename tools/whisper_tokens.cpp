@@ -15,7 +15,7 @@
  *                                                                                                                     *
  * Created: 11/12/2026                                                                                                 *
  *                                                                                                                     *
- * Purpose: speaker separation spike (PLAN-diarization.md, section 4). Runs whisper.cpp on a 16 kHz mono float32 .npy  *
+ * Purpose: speaker separation spike (diarize_spike.py). Runs whisper.cpp on a 16 kHz mono float32 .npy                *
  * file with the settings of Transcriber (greedy, no context, Silero VAD, token timestamps) and prints the text        *
  * tokens as tab-separated lines: segment, start, end (seconds), text. Built by hand against the vendored whisper:     *
  *                                                                                                                     *

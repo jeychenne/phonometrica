@@ -178,7 +178,6 @@ std::string utf8_lower(const std::string &s)
 
 const std::vector<std::pair<std::string, std::string>> &PhoneMapper::default_substitutions()
 {
-	// Keep in step with SUBSTITUTIONS in tools/align_benchmark.py.
 	static const std::vector<std::pair<std::string, std::string>> table = {
 		{ "g", "ɡ" }, { "ʀ", "ʁ" }, { "ɥ", "y" }, { "ʏ", "y" }, { "ɐ̃", "ɑ̃" }, { "ã", "ɑ̃" }, { "õ", "ɔ̃" },
 		{ "ẽ", "ɛ̃" }, { "ɜ̃", "œ̃" }, { "ʤ", "dʒ" }, { "ʧ", "tʃ" }, { "ʦ", "ts" }, { "ʣ", "d z" }, { "dz", "d z" },

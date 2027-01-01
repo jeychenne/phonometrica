@@ -11,8 +11,7 @@
 // The channel cell itself is shared across threads, so it is born in the SHARED_BUFFER
 // regime (atomic refcounts, §8.3). It is registered as a plain (non-builtin) ref class
 // so the compiler's name resolver does not treat `Channel(...)` as a class-object
-// construction — the name resolves to the `Channel` builtin generic instead. (A
-// consequence: `x is Channel` is not yet available; see DEVIATIONS.)
+// construction — the name resolves to the `Channel` builtin generic instead.
 
 #ifndef PHON_CONCURRENCY_CHANNEL_HPP
 #define PHON_CONCURRENCY_CHANNEL_HPP
@@ -36,7 +35,7 @@ Value builtin_channel(Isolate &iso, NativeCell *, Value *args, int argc);
 Value builtin_send(Isolate &iso, NativeCell *, Value *args, int argc);
 Value builtin_receive(Isolate &iso, NativeCell *, Value *args, int argc);
 
-// --- C++-side channel access for embedders (design §11.4) ---------------------
+// --- C++-side channel access for embedders (architecture §11.4) ---------------------
 //
 // A GUI thread receives results a worker script pushed onto a Channel. The queued
 // values were already transferred into a standalone graph, so these need no Isolate

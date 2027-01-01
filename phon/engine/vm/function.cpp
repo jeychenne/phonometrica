@@ -56,7 +56,7 @@ void upvalue_trace(Cell *c, void (*visit)(Cell *))
 		visit(uv->closed.cell_ptr());
 }
 
-// A NativeCell that carries a captured C++ callable (typed registration, M8)
+// A NativeCell that carries a captured C++ callable (typed registration)
 // releases its environment cell when it dies; a plain native has env == null.
 void native_finalize(Cell *c)
 {
@@ -106,8 +106,8 @@ void register_function_classes()
 	g_native->finalize = &native_finalize;
 	// The captured-callable environment for typed natives. Acyclic from the
 	// collector's view: it never traces into the C++ callable, so a script cell
-	// captured by a C++ lambda is an uncollectable root (a leak, not a crash) —
-	// noted in DEVIATIONS. Never script-visible.
+	// captured by a C++ lambda is an uncollectable root (a leak, not a crash).
+	// Never script-visible.
 	g_native_env = add_class("NativeEnv", object, CLASS_BUILTIN | CLASS_REF | CLASS_ACYCLIC);
 	g_native_env->finalize = &native_env_finalize;
 	g_upvalue = add_class("Upvalue", object, CLASS_BUILTIN | CLASS_REF);

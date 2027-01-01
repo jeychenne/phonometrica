@@ -1,4 +1,4 @@
-# Upvalue capture across nested function definitions (M4).
+# Upvalue capture across nested function definitions.
 # A closure must see and propagate mutations to a captured enclosing local, and
 # sibling closures capturing the same variable must share it.
 

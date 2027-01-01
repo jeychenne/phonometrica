@@ -1,7 +1,7 @@
 // Phonometrica engine — typed C++ registration front end (architecture §11.3).
 // Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
 //
-// The primary style for exposing C++ to scripts (M8). Instead of hand-writing a
+// The primary style for exposing C++ to scripts. Instead of hand-writing a
 // `Value(Isolate&, NativeCell*, Value*, int)` callback that unboxes arguments by
 // hand, the embedder registers an ordinary C++ callable and a template layer maps
 // its parameter/return types to (dispatch class, box/unbox) pairs, generates a
@@ -13,16 +13,16 @@
 //     rt.add_function("greet", [](const String &who) { return "Hi " & who; });
 //
 // A capturing lambda is moved into a cell-managed environment (NativeEnvCell) owned
-// by the NativeCell; the thunk recovers it through `self` (design §11.3). An
+// by the NativeCell; the thunk recovers it through `self` (architecture §11.3). An
 // optional leading `Isolate &` parameter is passed through by the thunk and is *not*
 // part of the dispatch signature — the hook for callables that need to raise or call
 // back into the VM.
 //
-// Supported parameter/return types (M8 stage 1): the numeric scalars (bool, any
+// Supported parameter/return types: the numeric scalars (bool, any
 // integer type -> Integer, any floating type -> Real), String/List/Table/Set/NumArray
-// wrappers, Handle<T> for registered reference classes (T::phon_class, stage 2),
-// Variant and raw Value (untyped pass-through), and `void` return. `ref` parameters
-// (phon::Ref<T>) are a later sub-stage — see DEVIATIONS.
+// wrappers, Handle<T> for registered reference classes (add_class<T>),
+// Variant and raw Value (untyped pass-through), `void` return, and `T &` parameters,
+// which are passed by reference (references.md §6).
 
 #ifndef PHON_RUNTIME_NATIVE_TRAITS_HPP
 #define PHON_RUNTIME_NATIVE_TRAITS_HPP
@@ -55,7 +55,7 @@ class Isolate;
 
 // `ref` (by-reference) parameters use the natural C++ spelling: a **non-const lvalue
 // reference** parameter is a `ref` that writes back to the caller's slot; a by-value
-// or `const T&` parameter is read-only (design §11.3, references.md §4). So:
+// or `const T&` parameter is read-only (architecture §11.3, references.md §4). So:
 //
 //     rt.add_function("normalize", [](NumArray &x) { /* mutates x in place */ });
 //     rt.add_function("trim",      [](String &s) { s = s.trim(); });
@@ -65,7 +65,7 @@ class Isolate;
 // direct calls promote the argument (references.md §6). Supported ref types: numeric
 // scalars and the String/List/Table/NumArray wrappers (see RefMarshal).
 
-// The semantics of a registered C++ class (design §11.2): a Reference class has
+// The semantics of a registered C++ class (architecture §11.2): a Reference class has
 // identity (no copy), a Value class copies on write (needs a clone hook).
 enum class ClassKind
 {
@@ -89,7 +89,7 @@ void register_typed_native(const char *name, NativeFn fn, Cell *env,
 // (the add_field<T> front end below). Throws std::runtime_error on a duplicate name.
 void register_foreign_field(Class *cls, const char *name, NativeFn fn, Cell *env, Class *result);
 
-// Register a C++ type as a phon class (design §11.2): records `instance_size`, wires the
+// Register a C++ type as a phon class (architecture §11.2): records `instance_size`, wires the
 // finalizer/clone hooks, and returns the Class. The template add_class<T> below binds
 // `T::phon_class`. The class is globally nameable (like a builtin) so scripts can use it
 // in `is`/type annotations and dispatch, but is *not* script-constructible — instances
@@ -808,7 +808,7 @@ void foreign_gc_free(Cell *c)
 	box_value<T>(c)->gc_free();
 }
 
-// --- Variant typed conversions (design §11.4) ---------------------------------
+// --- Variant typed conversions (architecture §11.4) ---------------------------------
 //
 // Definitions of the helpers Variant::to<T>()/make() forward to (declared in
 // core/variant.hpp). They reuse the same type mapping as function registration:
@@ -840,7 +840,7 @@ Variant variant_from(const T &x)
 
 } // namespace detail
 
-// Register a C++ callable as a method on the generic `name` (design §11.3). Each
+// Register a C++ callable as a method on the generic `name` (architecture §11.3). Each
 // call with an existing name adds an overload — C++ and script overloading are the
 // same mechanism. See the file header for supported types.
 template<class F>
@@ -854,7 +854,7 @@ void register_function(const char *name, F &&f)
 }
 
 // Expose a read-only field on a class previously registered with add_class<T>
-// (design §11.2; Phonometrica MIGRATION_NOTES step 4b, gap G1): scripts read
+// (architecture §11.2): scripts read
 // `obj.name`, which routes to `getter` with the object as its argument. Writes raise
 // "[Name error] … is read-only". A foreign subclass sees its base's fields (chain
 // lookup at GETFIELD). The getter takes `const T&`/`T&`/`Handle<T>` (optionally after

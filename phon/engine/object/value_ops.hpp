@@ -2,9 +2,9 @@
 // Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
 //
 // Structural hash/equality over any Value, dispatched through the per-class
-// hooks (§6). Used as key semantics for the script Map/Set and by List search.
-// Numeric types are type-exact keys: Integer 1 and Float 1.0 are distinct keys
-// (cross-type numeric `==` is a language operator, resolved by dispatch in M2).
+// hooks (§6). Used as key semantics for the script Table/Set and by List search.
+// Numbers are compared by value: Integer 1 and Float 1.0 are the same key
+// (architecture §5.2, which describes the three notions of equality).
 
 #ifndef PHON_OBJECT_VALUE_OPS_HPP
 #define PHON_OBJECT_VALUE_OPS_HPP

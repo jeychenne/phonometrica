@@ -16,7 +16,7 @@
  * Created: 19/12/2026                                                                                                 *
  *                                                                                                                     *
  * Purpose: what Speech > Transcribe and Speech > Find silences share with the script functions transcribe() and      *
- * find_silences() (H9 of PLAN-script-api-gaps.md): the models of the installation, the settings the dialogs saved,    *
+ * find_silences(): the models of the installation, the settings the dialogs saved,                                    *
  * and the annotation made from the results. Compiled in every build: without whisper, transcription and the Silero    *
  * method raise an error that says so, and the intensity method of find_silences() works.                             *
  *                                                                                                                     *

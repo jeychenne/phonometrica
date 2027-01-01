@@ -1,4 +1,4 @@
-// Forwarding header — the NEW engine's Regex/Match (A1 base-type swap).
+// Forwarding header — the engine's Regex/Match.
 // Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
 
 #ifndef PHONSCRIPT_REGEX_INC_HPP

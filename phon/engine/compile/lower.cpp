@@ -6,12 +6,6 @@
 // Register model: stack-discipline allocation over a 256-slot frame (Lua-style).
 // Named locals occupy low registers for their scope; expression temporaries pile
 // above a `free_reg` watermark and are reclaimed at statement boundaries.
-//
-// M4 scope: expressions, control flow, functions, closures/upvalues, direct and
-// generic (builtin) calls, list/table/set literals, indexing, concat/interpolation.
-// Deferred to later milestones with a clear `[…]` error: classes/fields/`this`,
-// `cast`, `try/throw`, `for … in`, `ref`/splat arguments, named call options,
-// script-defined variadics, and `spawn` (recorded in DEVIATIONS).
 
 #include <phon/engine/compile/lower.hpp>
 
@@ -27,7 +21,7 @@
 #include <phon/engine/vm/opcode.hpp>
 
 #include <algorithm>
-#include <string> // SyntaxError messages (the M3 compiler diagnostic type)
+#include <string> // SyntaxError messages
 #include <vector>
 
 namespace phonometrica {
@@ -811,7 +805,7 @@ private:
 	void compile_for_numeric(ForNumeric *s);
 	void compile_for_each(ForEach *s);
 	void compile_for_each_ref(ForEach *s); // `for ref v in …` (design §12)
-	// `spawn f(args…)` (design §13). `dest` receives the handle of the thread; -1 discards it.
+	// `spawn f(args…)` (architecture §13). `dest` receives the handle of the thread; -1 discards it.
 	void compile_spawn(SpawnExpression *s, int dest);
 	void compile_import(ImportStatement *s); // `import M` (design §11)
 	void import_clause(ImportStatement *s, const ImportClause &clause); // one of its modules
@@ -831,12 +825,12 @@ private:
 	TypeRef type_ref(Ast *type_node);
 	int add_method_def(FunctionDefinition *f, TypeRef self, bool have_self);
 
-	// --- classes (design §5.6/§6) ---
+	// --- classes (architecture §5.6) ---
 	static Symbol this_symbol(); // the reserved `this` local name (a keyword, never a user id)
 	void compile_cast(CastExpression *c, int dest);
 	void compile_list_comprehension(ListComprehension *c, int dest);
 	int compile_method(FunctionDefinition *m, bool is_init, ClassDeclaration *cls);
-	// A class defines only the methods the language calls on its own (design §5.6):
+	// A class defines only the methods the language calls on its own (architecture §5.6):
 	// init, to_string, get_item, set_item, iterate and next, each with its arity.
 	void check_method_signature(FunctionDefinition *m);
 	// The type of the result of a method: the one that is declared, which must suit the operation that calls the method.
@@ -1600,9 +1594,7 @@ void Lowerer::emit_promote_arg(Ast *arg, int r)
 	// The callee's signature marks this position `ref`, so the argument must be an
 	// lvalue whose storage the callee can write through (design/references.md §6). A
 	// non-lvalue (literal or computed expression) is a compile error — the mutation
-	// would have nowhere to go. In this stage the reference is still the second-class
-	// register pointer (MAKEREF); Stage 4 replaces it with a boxed reference, and
-	// container-element / field sources arrive with the CoW×ref stage.
+	// would have nowhere to go.
 	if (auto *v = arg->as<Variable>())
 	{
 		NameRef nr = resolve(v->name);
@@ -1826,7 +1818,7 @@ void Lowerer::compile_call(CallExpression *c, int dest)
 	bool generic = false;
 	// The callee's uniform ref-mask drives which argument slots are promoted to
 	// references (design/references.md §6). Known at compile time for a named
-	// generic; 0 otherwise (an indirect call promotes at runtime — Stage 5).
+	// generic; 0 otherwise (an indirect call promotes at runtime).
 	uint64_t ref_mask = 0;
 
 	if (auto *v = c->callee->as<Variable>())
@@ -1886,7 +1878,7 @@ void Lowerer::compile_call(CallExpression *c, int dest)
 		// arguments (singles appended, splats' elements spread in), then CALLD unpacks
 		// it into the callee window at runtime — resolving through the generic memo, not
 		// the inline cache (design §6). Ref promotion and keyword options are not
-		// supported on a splat call in M6 (see DEVIATIONS).
+		// supported on a splat call.
 		if (!c->options.empty())
 			error(c, "[Compile error] a call cannot use both '...' and keyword options");
 		int listreg = reg_alloc(c); // == base + 1; CALLD reads the positional List here
@@ -3698,7 +3690,7 @@ int Lowerer::add_method_def(FunctionDefinition *f, TypeRef self, bool have_self)
 	return idx;
 }
 
-// --- classes (design §5.6/§6) -------------------------------------------------
+// --- classes (architecture §5.6) -------------------------------------------------
 
 void Lowerer::compile_cast(CastExpression *c, int dest)
 {
@@ -4098,7 +4090,7 @@ void Lowerer::compile_class(ClassDeclaration *c)
 
 void Lowerer::compile_spawn(SpawnExpression *s, int dest)
 {
-	// `spawn f(args…)` (design §13): the parser guarantees the operand is a call. Only a
+	// `spawn f(args…)` (architecture §13): the parser guarantees the operand is a call. Only a
 	// named-function (generic) target is supported; a bound closure/local would need its
 	// captured state shared across threads. Emit the callee symbol + evaluated args, then
 	// SPAWN — which resolves the method, transfers the args, and launches the worker.

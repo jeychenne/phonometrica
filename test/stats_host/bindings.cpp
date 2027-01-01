@@ -15,18 +15,16 @@
  *                                                                                                                     *
  * Created: 19/07/2026                                                                                                 *
  *                                                                                                                     *
- * Purpose: script bindings of the headless statistics host (MIGRATION_NOTES step 4b). Registers the app classes       *
- * (DataTable, Dataset, Model, Prior) and the statistics natives on the NEW engine via the typed rt.add_function /     *
- * rt.add_class / rt.add_field surface — the same registrations the full cutover will use. Ported from the old         *
- * registrations in phon/application/data_table.cpp (fit/priors/model fields) and project.cpp (load).                  *
+ * Purpose: script bindings of the headless statistics host. Registers the app classes (DataTable, Dataset, Model,     *
+ * Prior) and the statistics natives via the typed rt.add_function / rt.add_class / rt.add_field surface, as           *
+ * phon/application/data_table.cpp (fit/priors/model fields) and project.cpp (load) do in the application.             *
  *                                                                                                                     *
- * Conventions established here for the cutover branch:                                                                *
+ * Conventions:                                                                                                        *
  *   - Analysis-layer throws (the formatted `error(...)` std::runtime_error) are converted to catchable script errors  *
  *     at the binding: every native that can throw takes a leading `Isolate &` and wraps its body in                   *
  *     `catch (std::exception &) -> iso.raise(...)`. The engine deliberately converts only RuntimeError/ScriptError.   *
- *   - Model field access is rt.add_field (step-4a gap G1, now an engine feature) — `model.loglik` works as before.    *
- *   - Script indices (get_cell row/col) are 1-based with negative-from-the-end support, converted here exactly like   *
- *     the old dim_index_from_script.                                                                                  *
+ *   - The fields of a model are registered with rt.add_field.                                                         *
+ *   - Script indices (get_cell row/col) are 1-based with negative-from-the-end support.                               *
  *                                                                                                                     *
  ***********************************************************************************************************************/
 
@@ -85,7 +83,6 @@ List to_string_list(const Array<String> &a)
 }
 
 // 1-based script index (negative counts from the end) -> 0-based, bounds-checked.
-// The old engine's dim_index_from_script semantics.
 intptr_t script_index(Isolate &iso, intptr_t i, intptr_t n, const char *what)
 {
 	intptr_t idx = (i > 0) ? i - 1 : (i < 0 ? n + i : -1);
@@ -266,16 +263,13 @@ void register_classes(Runtime &rt)
 	rt.add_class<stats::Model>("Model", object);
 	// Script name "PriorSpec", NOT "Prior": a registered class name resolves at
 	// compile time, so `Prior()` in a script would parse as (forbidden) construction
-	// of a builtin instead of a call to the factory generic below. The old engine
-	// hung a constructor on the class; the new-engine idiom is class "PriorSpec" +
-	// factory function "Prior" — old scripts' `Prior()` syntax is unchanged.
+	// of a builtin instead of a call to the factory generic below.
 	rt.add_class<stats::PriorSpec>("PriorSpec", object);
 }
 
 void register_data_natives(Runtime &rt)
 {
-	// load(path) -> Dataset. The old native lives in project.cpp:1505 and also
-	// imports the file into the project; headless there is no project.
+	// load(path) -> Dataset. The application's function also imports the file into the project; here there is none.
 	rt.add_function("load", [](Isolate &iso, const String &path) -> Handle<Dataset> {
 		try
 		{
@@ -337,10 +331,8 @@ void register_data_natives(Runtime &rt)
 		                    0);
 	                });
 
-	// add_column(table, values, name): the old `append(table, ...)` column natives
-	// (data_table.cpp:2576-2577). RENAMED for the new engine: `append`'s stdlib
-	// methods mark parameter 1 as a write-back ref, and ref-masks are uniform per
-	// generic — a mask-0 DataTable& overload is rejected (step-4b engine gap G6).
+	// add_column(table, values, name). Not an overload of `append`, whose methods take parameter 1 by reference:
+	// ref masks are uniform per generic, so a mask-0 DataTable& overload is rejected.
 	rt.add_function("add_column",
 	                [](Isolate &iso, DataTable &t, const List &values, const String &name) {
 		                if (values.size() != t.row_count())
@@ -525,8 +517,7 @@ void register_fit(Runtime &rt)
 
 void register_priors(Runtime &rt)
 {
-	// Prior() was an add_constructor on the old engine; new-engine classes are not
-	// script-constructible, so the same call syntax is provided by a factory generic.
+	// A class of the host cannot be constructed by a script: `Prior()` is a factory generic.
 	rt.add_function("Prior", []() -> Handle<stats::PriorSpec> {
 		return Handle<stats::PriorSpec>::make(stats::PriorSpec::default_spec());
 	});
@@ -644,8 +635,7 @@ void register_priors(Runtime &rt)
 	});
 }
 
-// The full model_get_field surface (old data_table.cpp:1080) as typed field
-// getters — `model.loglik` etc. work exactly as on the old engine.
+// The fields of a model, as typed getters (`model.loglik` etc.).
 void register_model_fields(Runtime &rt)
 {
 	using stats::Model;
@@ -747,7 +737,7 @@ void register_model_fields(Runtime &rt)
 	rt.add_field<Model>("integration_ess", [](const Model &m) { return m.integration_ess; });
 
 	// Random-effects summary: flat "sd(term|group)" layout parallel to hyper_*,
-	// plus a final "sd(residual)" for Gaussian mixed models (old dispatcher parity).
+	// plus a final "sd(residual)" for Gaussian mixed models.
 	rt.add_field<Model>("ranef_names", [](const Model &m) {
 		List items;
 		for (intptr_t g = 0; g < m.random_effects.size(); g++)

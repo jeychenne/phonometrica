@@ -1,4 +1,4 @@
-# Headless statistics host (MIGRATION_NOTES step 4b): the phon/analysis layer plus a script
+# Headless statistics host: the phon/analysis layer plus a script
 # host (phon_stats) that registers the statistics natives and runs .phon files. It is the
 # headless test runner for test/statistics (Debug fits through the GUI binary take hours).
 #
@@ -8,10 +8,8 @@
 #                         in particular), the engine's <phon/engine/...> headers they resolve
 #                         onto, <phon/analysis/...>, <phon/utils/matrix.hpp>, vendored
 #                         Eigen/LBFGSpp
-# Since A8 the engine lives under the repository root too, so this is one root, not two.
-# The one remaining shim is the headless DataTable: the real one derives from
-# Document/Element and would drag the entire VFS, project and audio layer into this target
-# (MIGRATION_NOTES "A6").
+# The only shim is the headless DataTable: the real one derives from Document/Element and would
+# drag the entire VFS, project and audio layer into this target.
 
 add_executable(phon_stats
     main.cpp

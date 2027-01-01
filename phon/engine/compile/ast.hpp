@@ -1,10 +1,9 @@
 // Phonometrica engine — abstract syntax tree (design/design.md §12).
 // Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
 //
-// The parser (M3 step 3) builds an AST out of these nodes; later passes (the AST
-// dumper for golden tests, and lowering in M4) walk it via the visitor pattern —
-// following Phonometrica's design. Each node derives from `Ast`, carries its
-// source position, tags itself with a `NodeKind` (a cheap, RTTI-free type test),
+// The parser builds an AST out of these nodes; later passes (the AST dumper for
+// golden tests, and lowering) walk it via the visitor pattern. Each node derives
+// from `Ast`, carries its source position, tags itself with a `NodeKind` (a cheap, RTTI-free type test),
 // and accepts an `AstVisitor`. Ownership is a plain `unique_ptr` tree
 // (`AutoAst`); `std::vector`/`unique_ptr` are permitted in the compiler layer
 // (architecture §0). Names are interned to `Symbol` at parse time (§9.1).
@@ -334,7 +333,7 @@ struct NamedArgument final : Ast
 	AutoAst value;
 };
 
-// `if c then e1 elsif c2 then e2 else e3 end` in expression position (design §13).
+// `if c then e1 elsif c2 then e2 else e3 end` in expression position (design §12).
 // `conds[i]` pairs with `values[i]` (first is the `if`, rest are `elsif`);
 // `else_value` is required.
 struct ConditionalExpression final : Ast

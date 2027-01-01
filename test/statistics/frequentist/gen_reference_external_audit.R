@@ -1,6 +1,6 @@
 # =====================================================================
 # gen_reference_external_audit.R -- references for the findings of the
-# external audit of the statistical code of 2026-12-26 (audit-ledger.md).
+# external audit of the statistical code of 2026-12-26.
 # =====================================================================
 # Run:    Rscript --vanilla gen_reference_external_audit.R
 #

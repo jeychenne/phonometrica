@@ -2,12 +2,11 @@
 # Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
 #
 # The engine is an embeddable library with no third-party runtime dependencies
-# beyond PCRE2 and a thread library (design/architecture.md §0). It lived in a
-# separate repository until roadmap A8; it is now a subdirectory of the
-# application build (add_subdirectory(phon/engine) from the root CMakeLists),
-# and its history is preserved here via git subtree.
+# beyond PCRE2 and a thread library (design/architecture.md §0). It is a
+# subdirectory of the application build (add_subdirectory(phon/engine) from the
+# root CMakeLists), and can also be configured alone.
 #
-# Header paths are unchanged by the move: the engine's public headers are
+# The engine's public headers are
 # included as <phon/engine/...>, so the include root is the REPOSITORY root,
 # not this directory. Everything else below (sources, tests, golden corpora,
 # Unicode data, examples, benchmarks) stays relative to this directory.
@@ -17,7 +16,7 @@
 # ---------------------------------------------------------------------------
 
 option(PHON_SANITIZE "Build with AddressSanitizer + UndefinedBehaviorSanitizer" OFF)
-option(PHON_TSAN "Build with ThreadSanitizer (M7 concurrency acceptance bar)" OFF)
+option(PHON_TSAN "Build with ThreadSanitizer (for the concurrency tests)" OFF)
 option(PHON_WERROR "Treat warnings as errors" OFF)
 
 if(PHON_SANITIZE AND PHON_TSAN)
@@ -137,7 +136,7 @@ else()
 endif()
 
 # ---------------------------------------------------------------------------
-# Example host application (architecture §15 — M8 acceptance deliverable)
+# Example host application (REPL and script runner)
 # ---------------------------------------------------------------------------
 
 add_executable(phon_repl examples/repl.cpp)

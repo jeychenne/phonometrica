@@ -66,7 +66,7 @@ Console::Console(Runtime &rt, QWidget *parent) :
 	setFont(consoleFont());
 	connect(new TraceLinks(this), &TraceLinks::activated, this, &Console::locationActivated);
 
-	// Redirect runtime output to the console (new-engine output hooks, roadmap E3).
+	// Redirect runtime output to the console.
 	{
 		rt.set_output_hook([this](std::string_view s) {
 			auto qs = QString::fromUtf8(s.data(), (int) s.size());
@@ -143,10 +143,9 @@ Console::Console(Runtime &rt, QWidget *parent) :
 
 	// Register the `clear_console` scripting global. It dispatches through the
 	// runtime's clear-output hook so the currently active output surface is
-	// the one that gets cleared. Renamed from the old engine's zero-argument
-	// `clear`: the engine's container-clearing `clear(ref x)` builtins take a
-	// ref parameter, and per-generic ref-mask uniformity (G6a) forbids mixing
-	// a non-ref overload under the same name.
+	// the one that gets cleared. It is not an overload of `clear`: the engine's
+	// container-clearing `clear(ref x)` builtins take a ref parameter, and a
+	// generic has a single ref mask.
 	rt.add_function("clear_console", [&rt]() {
 		rt.clear_output();
 	});

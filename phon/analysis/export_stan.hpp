@@ -20,7 +20,7 @@
  * of the fit), stan/m<k>/data.json (every number: design, response, offset, priors; CmdStan's format),               *
  * stan/m<k>/priors.txt (one line per prior), and the analysis gets fit_bayes.R (design check, sampling with rstan,    *
  * diagnostics, comparison) and bayesian_estimates.csv (Phonometrica's posterior summaries). The source of the        *
- * numbers is the fitted Model only. See dev/PLAN-bayesian-stan-export.md.                                            *
+ * numbers is the fitted Model only.                                                                                  *
  *                                                                                                                     *
  * Covered: the six families with their default links (Gaussian, binomial, Poisson, negative binomial, beta,           *
  * Student t), with any random terms (random intercepts and slopes with their correlations, crossed and nested         *

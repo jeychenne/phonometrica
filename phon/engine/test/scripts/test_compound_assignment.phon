@@ -1,4 +1,4 @@
-# Compound-assignment lowering (M4): the compound part must not be lost, and each
+# Compound-assignment lowering: the compound part must not be lost, and each
 # repeated application must build on the previous value. Covers local variables,
 # module bindings, and List subscripts, for +=, -=, *=, /=, and &=.
 

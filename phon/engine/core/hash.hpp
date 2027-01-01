@@ -13,7 +13,7 @@
 // The seed defaults to fixed constants so hashing is deterministic (reproducible
 // runs and golden tests). An embedder that wants hash-flood resistance calls
 // set_hash_seed() once at startup, before any value is hashed (String, atom, and
-// Map/Set caches assume a stable seed for the process lifetime).
+// Table/Set caches assume a stable seed for the process lifetime).
 
 #ifndef PHON_CORE_HASH_HPP
 #define PHON_CORE_HASH_HPP

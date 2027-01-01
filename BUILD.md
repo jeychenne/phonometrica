@@ -169,12 +169,17 @@ test/gui/run_smoke_plugin_reload.sh build/phonometrica # Plugins > Reload all pl
 test/gui/run_smoke_plugin_install.sh build/phonometrica # install/update (local server stands in for GitHub)
 ```
 
-Statistics validation (slow; needs a Release build — Debug model fits take hours):
+Statistics validation (slow; needs a Release build — Debug model fits take hours). The suites run with `phon_stats`, built
+with the `stats` preset (see [Presets](#presets)), and not with the application, which lacks some of the functions they use:
 
 ```bash
-PHON_MODULE_PATH=$PWD/test/statistics/lib \
-    ./build/phonometrica -r test/statistics/frequentist/run_all.phon
+./build/stats/test/stats_host/phon_stats -I test/statistics/lib test/statistics/frequentist/run_all.phon
+./build/stats/test/stats_host/phon_stats -I test/statistics/lib test/statistics/bayesian/run_all.phon
 ```
+
+On Windows, the tests are not isolated from your profile: they redirect `HOME` and the XDG variables, which Windows ignores.
+The script tests read your real preferences, and `test/gui/run_smoke_*.sh` must not be run from Git Bash or MSYS, since these
+tests would write to your real settings.
 
 See `phon/engine/README.md` for the engine's own options (`PHON_SANITIZE`,
 `PHON_TSAN`, `PHON_WERROR`) and for configuring it without the application layer.
@@ -222,10 +227,8 @@ The files used to make the installers are in `packaging/`:
 | System | Command | Result |
 |---|---|---|
 | Debian, Ubuntu, Mint | `packaging/linux/build_deb.sh`, from any folder (see `debian/README.md`) | `.deb` file next to the source tree |
-| macOS | `packaging/macos/deploy_mac.sh`, from any folder, after setting `VERSION` and `OUTDIR` at its top, or with an application built by GitHub (see below). It signs the application with the "Developer ID Application" certificate of the computer and `packaging/macos/entitlements.plist` (needed to record sounds), and has the disk image notarized by Apple. The certificate and the notarization profile are installed once (`packaging/NOTES-windows-macos.md`, section 10) | `package/Phonometrica-<version>.dmg` in the build folder |
+| macOS | `packaging/macos/deploy_mac.sh`, from any folder, after setting `VERSION` and `OUTDIR` at its top, or with an application built by GitHub (see below). It signs the application with the "Developer ID Application" certificate of the computer and `packaging/macos/entitlements.plist` (needed to record sounds), and has the disk image notarized by Apple. The certificate and the notarization profile are installed once (see [Certificate for macOS](#certificate-for-macos)) | `package/Phonometrica-<version>.dmg` in the build folder |
 | Windows | `packaging/windows/build_installer.ps1`, from a Visual Studio developer prompt (the options are at its top). It signs the installer with `-Sign` | `packaging\windows\setup_phonometrica.exe` |
-
-`packaging/NOTES-windows-macos.md` lists the points to check on Windows and macOS before a release.
 
 ### Making a release
 
@@ -251,8 +254,8 @@ own computers: the certificates and their passwords are not stored on GitHub.
 
 The scripts below must be run from a source tree that is at the commit of the tag.
 
-**macOS.** The certificate and the notarization profile are installed once (`packaging/NOTES-windows-macos.md`,
-section 10), and Qt must be installed, in the version of the workflow. Run the script on each of the two files, also when
+**macOS.** The certificate and the notarization profile are installed once (see below),
+and Qt must be installed, in the version of the workflow. Run the script on each of the two files, also when
 the browser has unpacked them (`Phonometrica.app`):
 
 ```bash
@@ -273,6 +276,31 @@ powershell -ExecutionPolicy Bypass -File packaging\windows\build_installer.ps1 -
 
 It signs the application, the libraries that have no signature, the installer and the uninstaller. If the computer has
 several certificates for signing code, choose one with `-Certificate <thumbprint>`.
+
+### Certificate for macOS
+
+To be done once on a computer:
+
+1. The "Developer ID Application" certificate, from <https://developer.apple.com/account/resources/certificates>, or its
+   `.p12` backup. `security find-identity -v -p codesigning` must list it. If it does not, install Apple's intermediate
+   certificate, [DeveloperIDG2CA.cer](https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer), in the "login"
+   keychain.
+
+   The certificate and its key must be in the "login" keychain, not in "System": otherwise macOS asks for the name and
+   password of an administrator for every file that is signed, without an "Always Allow" button. To install the `.p12`
+   backup in the right place, then let `codesign` use the key without asking (the first command asks for the password of
+   the `.p12` file, the second one for that of the Mac session):
+
+   ```bash
+   security import <file>.p12 -k ~/Library/Keychains/login.keychain-db -T /usr/bin/codesign
+   security set-key-partition-list -S apple-tool:,apple:,codesign: -s ~/Library/Keychains/login.keychain-db
+   ```
+
+2. The notarization profile: `xcrun notarytool store-credentials phonometrica`, with an app-specific password made on
+   <https://account.apple.com>.
+
+`SIGN_IDENTITY=none` makes a disk image without a signature, and `NOTARY_PROFILE=none` one that is not notarized: for
+tests only, since macOS refuses to open them on the computers of users.
 
 ### Libraries of the macOS and Windows workflows
 

@@ -11,17 +11,15 @@
 //            bit30 FROZEN, bit31 SHARED_BUFFER
 //
 // The 3-bit GC color drives the Bacon–Rajan cycle collector (design/architecture
-// §8.2, memory/cycle_collector.*). GREEN = acyclic (set at allocation for classes
+// §8.2, cycle_collector.*). GREEN = acyclic (set at allocation for classes
 // that can never form a cycle: String, Function-native, class objects); it makes
 // `release` skip candidate bookkeeping. The other colors (BLACK/GRAY/WHITE/PURPLE)
-// are the collector's working states. This narrows the refcount from 29 to 26 bits
-// versus the original §3.2 sketch (67M refs, still saturating) to make room — see
-// DEVIATIONS "M5 — Cycle collector".
+// are the collector's working states. The refcount has 26 bits (67M refs, saturating).
 //
 // retain/release are non-atomic here (thread-confined heaps, §3). The SHARED_BUFFER
-// atomic regime is wired in M7; the flag bit is reserved now. The finalizer, the
+// atomic regime is that of frozen buffers and of channels (§8.3). The finalizer, the
 // allocation backend, and the cycle-collector seams (cc_possible_root /
-// cc_collect_deferred) are defined one layer up (memory/): this header declares the
+// cc_collect_deferred) are defined in cell_memory.cpp and cycle_collector.cpp: this header declares the
 // seams so Handle and the VM can retain/release without a cyclic include.
 
 #ifndef PHON_CORE_CELL_HPP
@@ -45,7 +43,7 @@ struct Cell
 	static constexpr uint32_t SIZE_CLASS_SHIFT = 24;
 	static constexpr uint32_t SIZE_CLASS_MASK = 0xFFu;
 
-	// Size-class sentinels (design §3.2).
+	// Size-class sentinels (architecture §3.2).
 	static constexpr uint32_t SC_LARGE = 0xFFu;   // byte size stored before the Cell
 	static constexpr uint32_t SC_FOREIGN = 0xFEu; // sys_alloc'd outside any Isolate
 
@@ -171,10 +169,10 @@ T *box_value(Cell *c) noexcept
 	return reinterpret_cast<T *>(reinterpret_cast<char *>(c) + box_value_offset<T>());
 }
 
-// --- allocation seam (defined in memory/cell_memory.cpp) ---
+// --- allocation seam (defined in cell_memory.cpp) ---
 
-// Allocate a cell of `total_size` bytes (header included). For M1 this uses the
-// FOREIGN path (sys_alloc); the Isolate-arena path arrives in M4. The returned
+// Allocate a cell of `total_size` bytes (header included). It uses the
+// FOREIGN path (sys_alloc). The returned
 // cell has refcount 1 and its header set to (class_id, SC_FOREIGN).
 Cell *cell_alloc(uint32_t class_id, intptr_t total_size);
 
@@ -198,7 +196,7 @@ void cell_free(Cell *cell) noexcept;
 // to the caller of the first one (see core/cell_memory.cpp).
 void cell_dispose(Cell *cell) noexcept;
 
-// --- cycle-collector seams (defined in memory/cycle_collector.cpp) ---
+// --- cycle-collector seams (defined in cycle_collector.cpp) ---
 
 // A non-acyclic cell was just decremented but is still live: enroll it as a
 // cycle-collection root candidate (Bacon–Rajan PossibleRoot, architecture §8.2).
@@ -207,12 +205,12 @@ void cc_possible_root(Cell *cell) noexcept;
 
 // A *buffered* cell's refcount just reached zero. It cannot be freed synchronously
 // (its slot in the candidate buffer would dangle): this runs its finalizer and parks it
-// (refcount 0, color BLACK) for the collector to free at its next pass. Defined in memory/cycle_collector.cpp.
+// (refcount 0, color BLACK) for the collector to free at its next pass. Defined in cycle_collector.cpp.
 void cc_collect_deferred(Cell *cell) noexcept;
 
 // A *buffered* cell was moved by a reallocation (CoW growth of a FOREIGN cell):
 // repoint its slot in the candidate buffer so it does not dangle. A no-op when no
-// collector is active. Defined in memory/cycle_collector.cpp.
+// collector is active. Defined in cycle_collector.cpp.
 void cc_cell_moved(Cell *old_ptr, Cell *new_ptr) noexcept;
 
 // --- guest threads (test builds, -DPHON_CELL_THREAD_GUARD) ---

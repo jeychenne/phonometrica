@@ -2,8 +2,8 @@
 // Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
 //
 // Fine-grained data parallelism lives *inside* the runtime, not in script-visible
-// threads (architecture §2): a fixed pool of `hardware_concurrency - 1` workers runs
-// raw-buffer kernels (elementwise NumArray ops, and later parallel_map) above a size
+// threads (design §2): a fixed pool of `hardware_concurrency - 1` workers runs
+// raw-buffer kernels (elementwise NumArray ops) above a size
 // threshold. `parallel_for` partitions [0, n) into `worker_count() + 1` contiguous
 // ranges — one per worker plus the calling thread — and blocks until all complete. Each
 // participant writes a DISJOINT output range, so kernels need no locking on the data.
@@ -68,8 +68,7 @@ private:
 // process exit). NumArray kernels reach it through here.
 ThreadPool &global_thread_pool();
 
-// Element-count threshold above which elementwise kernels use the pool (architecture §13
-// start value; an M8 tuning knob).
+// Element-count threshold above which elementwise kernels use the pool (architecture §13).
 inline constexpr intptr_t PHON_PARALLEL_THRESHOLD = 32768;
 
 } // namespace phonometrica

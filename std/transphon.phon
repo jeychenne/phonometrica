@@ -16,9 +16,7 @@
 #                                                                                                                      #
 # Purpose: Save annotations in a text file.        				                                                       #
 #                                                                                                                      #
-# PORT NOTE (old -> new engine): `xs.length` -> len(xs); `foreach` -> `for ... in`; `int(s)` -> the builtin            #
-# `to_int(s)`. `File(path, "w")` works as before. The annotation objects,                                              #
-# dialogs and viewers come from the application. See MIGRATION_NOTES.md.                                               #
+# The annotation objects, dialogs and viewers come from the application.                                               #
 ########################################################################################################################
 
 # Parse a layer number out of a possibly space-padded field.

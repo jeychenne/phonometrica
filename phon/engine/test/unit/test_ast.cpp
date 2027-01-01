@@ -1,7 +1,7 @@
-// Phonometrica engine — AST node/visitor tests (M3 step 2).
+// Phonometrica engine — AST node/visitor tests.
 // Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
 //
-// The parser (step 3) and dumper (step 4) exercise the AST fully; this file just
+// The tests of the parser and of the dumper exercise the AST fully; this file just
 // checks the node/visitor plumbing: construction, ownership, the RTTI-free
 // is<T>()/as<T>() tests, and that visit() dispatches to the right hook.
 

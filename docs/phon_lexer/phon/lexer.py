@@ -3,7 +3,7 @@
     pygments.lexers.phon
     ~~~~~~~~~~~~~~~~~~~~~~
 
-    Lexer for the Phonometrica scripting language (new engine).
+    Lexer for the Phonometrica scripting language.
 
     :copyright: Copyright 2006-2015 by the Pygments team, see AUTHORS.
     :license: BSD, see LICENSE for details.

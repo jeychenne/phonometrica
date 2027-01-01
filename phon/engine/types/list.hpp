@@ -1,7 +1,7 @@
 // Phonometrica engine — List: a growable value-semantic sequence of Variants.
 // Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
 //
-// ListCell = Cell | size | capacity | Value data[] (inline payload, design §5.2).
+// ListCell = Cell | size | capacity | Value data[] (inline payload, architecture §5.2).
 // Value semantics via copy-on-write; growing a unique list may move its cell, so
 // mutators rewrite the owning Handle slot. Indices are 1-based at this C++ API
 // boundary (negative counts from the end), converted to 0-based internally.

@@ -21,8 +21,7 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-# Export compile_commands.json for clangd / tooling. This used to come from the engine's
-# standalone project scaffolding, which A8 replaced; it belongs to the top-level project now.
+# Export compile_commands.json for clangd / tooling.
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 
@@ -34,7 +33,6 @@ option(EMBED_SCRIPTS      "Embed scripts as strings"            ON)
 option(ENABLE_LOGGING     "Enable logging (always on in debug)" OFF)
 option(WITH_APPLICATION   "Build the application layer"         ON)
 option(WITH_GUI           "Build the user interface"            ON)
-option(BUILD_CALIBRATION  "Build the headless formant-selector calibration tool" OFF)
 option(PHON_BUILD_DOCS    "Build and embed documentation (requires sphinx-build)" ON)
 # Off for release packages (debian/rules): the test programs and phon_stats are not installed.
 option(PHON_BUILD_TESTS   "Build the test programs and phon_stats, and register the tests with CTest" ON)
@@ -99,15 +97,14 @@ add_subdirectory(phon/third_party/pcre2 EXCLUDE_FROM_ALL)
 add_subdirectory(phon/third_party/cmark-gfm EXCLUDE_FROM_ALL)
 
 # --- Scripting engine (phon/engine) ----------------------------------------------------------------
-# The engine lived in a sibling repository until roadmap A8; it is now part of this repository, with
-# its history preserved (git subtree). Application targets link phon_engine and reach its headers as
+# Application targets link phon_engine and reach its headers as
 # <phon/engine/...> through the phon/*.hpp forwarders. The engine subdirectory owns its own targets
 # (phon_engine, phon_flags, phon_repl, phon_bench, phon_unit_tests) and its tests, golden corpora and
 # Unicode data live beside it. EXCLUDE_FROM_ALL keeps the auxiliary targets out of a plain `make`;
 # phon_engine is still built because the application links it.
 enable_testing()
 add_subdirectory(phon/engine EXCLUDE_FROM_ALL)
-# Headless statistics host (MIGRATION_NOTES step 4b): phon/analysis + the engine,
+# Headless statistics host: phon/analysis + the engine,
 # no GUI or application-layer dependency. Target: phon_stats.
 if(PHON_BUILD_TESTS)
     add_subdirectory(test/stats_host)
@@ -175,20 +172,15 @@ if(WITH_GUI)
 endif()
 
 # One include root for the whole tree: the app's phon/*.hpp forwarders and the engine's
-# <phon/engine/...> headers now live under the same root, so the A1-era two-root ordering
-# (app before engine, to decide which phon/error.hpp won) is gone — A8 resolved those
-# duplicates by deleting the engine's copies outright.
+# <phon/engine/...> headers.
 include_directories(${CMAKE_SOURCE_DIR})
 
 # --- Utility sources shared by the app targets ---
-# Compiled into phon-app since the A1 flip (they lived in the old phon-runtime before).
-# alloc.cpp and file_system.cpp are gone with the old engine (A6): their functionality
-# now comes from the new engine (base/alloc, base/file_system).
+# Compiled into phon-app.
 set(UTILS_SOURCES
         phon/utils/atomic_file.cpp
         phon/utils/helpers.cpp
         phon/utils/matrix.cpp
-        phon/utils/os.cpp
         phon/utils/print.cpp
         phon/utils/text.cpp
         phon/utils/xlsx.cpp
@@ -289,7 +281,7 @@ if(WITH_APPLICATION)
 
     if(WITH_GUI)
         # The engine String's QString interop is header-inline and opt-in per TU
-        # (PHON_WITH_QT); phon-app owns the definition now that phon-runtime is gone.
+        # (PHON_WITH_QT); phon-app owns the definition.
         target_link_libraries(phon-app PUBLIC Qt6::Core)
         target_compile_definitions(phon-app PUBLIC PHON_WITH_QT=1)
     endif()
@@ -459,7 +451,6 @@ if(WITH_GUI)
         icons/file-search-corner.svg
         icons/file-spreadsheet.svg
         icons/file-terminal.svg
-        icons/file-volume.svg
         icons/file-bookmarked.svg
         icons/layers.svg
         icons/waves.svg
@@ -474,7 +465,6 @@ if(WITH_GUI)
         icons/zoom-out.svg
         icons/minimize.svg
         icons/maximize.svg
-        icons/mouse.svg
         icons/crosshair.svg
         icons/play-selection.svg
         icons/pause-selection.svg
@@ -492,7 +482,6 @@ if(WITH_GUI)
         icons/list-checks.svg
         icons/clipboard-list.svg
         icons/remove-formatting.svg
-        icons/ear.svg
         icons/pitch.svg
         icons/waveform.svg
         icons/annotation.svg
@@ -517,7 +506,6 @@ if(WITH_GUI)
         icons/set-intersection.svg
         icons/set-union.svg
         icons/circle-x.svg
-        icons/scan-eye.svg
         icons/ruler.svg
         icons/statistics.svg
         icons/tex.svg
@@ -535,7 +523,6 @@ if(WITH_GUI)
         icons/concordance.svg
         icons/notebook-pen.svg
         icons/bold.svg
-        icons/underline.svg
         icons/italic.svg
         icons/list-ordered.svg
         icons/list.svg
@@ -833,20 +820,6 @@ endif()
 # `cmake --build <build-dir> --target phon_unit_tests` (sources in phon/engine/test/unit). The
 # script-level suite is test/engine (`phonometrica -r test/engine/run_all.phon`). The old
 # BUILD_UNIT_TEST option was dropped: it globbed a unit_test/ directory that never existed here.
-
-####################
-##  CALIBRATION   ##
-####################
-
-# Headless tool that runs the real Phase-1 formant selector against a manifest of gold-measured tokens
-# (see tools/calibrate_formants.cpp). Requires the application layer; no GUI.
-if(BUILD_CALIBRATION)
-    if(NOT WITH_APPLICATION)
-        message(FATAL_ERROR "BUILD_CALIBRATION requires WITH_APPLICATION=ON")
-    endif()
-    add_executable(calibrate_formants tools/calibrate_formants.cpp)
-    target_link_libraries(calibrate_formants PRIVATE phon-app phon_engine)
-endif()
 
 # Everything from here to the end of the file is a test program or a test (PHON_BUILD_TESTS).
 if(PHON_BUILD_TESTS)

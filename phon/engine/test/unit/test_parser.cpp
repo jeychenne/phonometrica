@@ -1,4 +1,4 @@
-// Phonometrica engine — parser tests (M3 step 3).
+// Phonometrica engine — parser tests.
 // Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
 //
 // Structural checks on the AST the parser builds. The exhaustive corpus lives in

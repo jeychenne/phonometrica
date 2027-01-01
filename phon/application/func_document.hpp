@@ -15,8 +15,8 @@
  *                                                                                                                     *
  * Created: 2026                                                                                                       *
  *                                                                                                                     *
- * Purpose: Document-level natives shared by Project::initialize (roadmap A3): the doc.path/label/length fields and    *
- * the polymorphic load() (import-or-retrieve by path). Header-only; included by project.cpp.                          *
+ * Purpose: Document-level natives shared by Project::initialize: the doc.path/label/length fields and the             *
+ * polymorphic load() (import-or-retrieve by path). Header-only; included by project.cpp.                              *
  *                                                                                                                     *
  ***********************************************************************************************************************/
 

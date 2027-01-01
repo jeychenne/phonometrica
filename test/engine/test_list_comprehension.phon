@@ -11,14 +11,10 @@
 #                         equals the iteration count (conditional)
 #
 # The comprehension reuses the `for ... in` spelling of the loop statement
-# rather than having a keyword of its own. The old engine wrote this as
-# `[y foreach x in xs]`, back when its loop statement was also `foreach`;
-# porting one is a matter of replacing `foreach` with `for`.
+# rather than having a keyword of its own.
 #
-# Cases 1-12 mirror the shapes the old engine's suite covered; the file
-# previously pinned explicit-loop equivalents for them while the feature
-# was unimplemented, and several cases still assert that a comprehension
-# agrees with the loop it replaces.
+# Several cases assert that a comprehension agrees with the loop it
+# replaces.
 # =====================================================================
 
 print("==== list comprehensions ====")

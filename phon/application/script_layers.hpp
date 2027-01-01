@@ -15,7 +15,7 @@
  *                                                                                                                     *
  * Created: 19/12/2026                                                                                                 *
  *                                                                                                                     *
- * Purpose: a layer given by a script, by number or by label (I2 of PLAN-script-api-gaps.md), for every binding that   *
+ * Purpose: a layer given by a script, by number or by label, for every binding that                                   *
  * takes a layer (annotation.cpp, forced_aligner.cpp, phonetizer.cpp, tagger.cpp).                                     *
  *                                                                                                                     *
  ***********************************************************************************************************************/

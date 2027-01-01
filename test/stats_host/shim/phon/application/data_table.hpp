@@ -15,9 +15,9 @@
  *                                                                                                                     *
  * Created: 19/07/2026                                                                                                 *
  *                                                                                                                     *
- * Purpose: headless stand-in for the application's DataTable (MIGRATION_NOTES step 4b). This header SHADOWS           *
+ * Purpose: headless stand-in for the application's DataTable. This header SHADOWS                                     *
  * phon/application/data_table.hpp in the phon_stats build (the shim include directory precedes the repository root),  *
- * so the analysis layer compiles against the NEW engine without dragging in the old-engine Document/VFS hierarchy.    *
+ * so that the analysis layer compiles without dragging in the Document/VFS hierarchy.                                 *
  * It provides exactly the surface phon/analysis consumes — get_cell / row_count / column_count / get_header, all      *
  * 0-based, cells as strings — backed by a separator-delimited text file (tab by default, like the real Dataset).      *
  * Column-type suffixes (.num/.bool/.text) are stripped from headers for name parity; cells keep their raw file text   *

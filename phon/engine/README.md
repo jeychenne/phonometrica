@@ -1,144 +1,102 @@
 # Phonometrica Engine
 
-A high-performance, embeddable scripting engine in C++20 — the scripting runtime of
-Phonometrica. No Qt/GUI dependency and no third-party runtime dependencies beyond
-PCRE2 (vendored at `phon/third_party/pcre2`) and a thread library, so it still
-configures and tests on its own.
+The scripting engine of Phonometrica: a compiler to bytecode, a register-based virtual
+machine, a standard library and a C++ embedding API, in C++20. It does not depend on the
+application, on Qt or on the user interface. Its only dependencies are PCRE2 (vendored in
+`phon/third_party/pcre2`) and a thread library, so that it can be configured and tested on
+its own.
 
-Developed in a separate repository until roadmap step **A8**, which absorbed it here
-with its history intact (see `MIGRATION_NOTES.md` at the repository root). The
-directory is self-contained: sources, `CMakeLists.txt`, tests, golden corpora, Unicode
-data, examples and benchmarks all live under it. Public headers are included as
-`<phon/engine/...>`, resolved from the **repository root**, not from this directory.
+This directory is self-contained: sources, `CMakeLists.txt`, tests, golden files, Unicode
+data, example and benchmarks. Headers are included as `<phon/engine/...>` from the **root
+of the repository**.
 
-See [`design/design.md`](design/design.md) (language semantics) and
-[`design/architecture.md`](design/architecture.md) (C++ architecture and milestone
-plan). Deviations from those documents are tracked in
-[`DEVIATIONS.md`](DEVIATIONS.md) — the authoritative record of what the engine
-actually does where it departs from the design docs.
+## Documentation
 
-## Milestone notes (historical — see DEVIATIONS.md for current behaviour)
+- [`design/design.md`](design/design.md): semantics and syntax of the language.
+- [`design/architecture.md`](design/architecture.md): C++ architecture, from the
+  representation of values to the embedding API.
+- [`design/references.md`](design/references.md): model and implementation of `ref`.
+- `docs/scripting/`, at the root of the repository: manual of the language for its users.
 
-The per-milestone summaries below were written as M0–M2 landed and were never
-updated as the engine grew through modules, concurrency, arrays and the embedding
-API. They describe real components but are **not** a current status report.
+The first three describe the engine as it is. Comments in the sources cite their sections
+by number: do not renumber them, and update the text when the behavior changes.
 
-**M0 — Foundations**
+## Layout
 
-- **`base/`** — `definitions.hpp` (assertions, compiler intrinsics), `bits.hpp`
-  (alignment/bit utilities), `alloc.hpp`/`.cpp` (byte allocation, 64-byte aligned
-  buffers, and a 64 KiB block allocator with a low-address `mmap` policy and a
-  process-global block pool), `heap.hpp`/`.cpp` (per-thread size-class free-list
-  heap: 16-byte steps to 256 B, powers of two to 8 KiB, large path via
-  `aligned_alloc64`).
-- **`core/`** — `Vector<T>`, `SmallVector<T, N>` (inline storage + heap spill),
-  `FlatHashMap<K, V>` (Swiss-table: control-byte metadata, 16-wide SSE2/scalar
-  group probing, 7/8 load factor, tombstone reuse), `FlatHashSet<K>`, plus the
-  `TriviallyRelocatable` trait and hashing primitives.
+```
+base/         definitions, byte allocation, size-class heap, Unicode, file system
+core/         Value, Variant, Cell, Handle, containers, cycle collector
+object/       classes, instances, equality and hashing, generic functions and dispatch
+types/        String, atom table, List, Table, Set, numeric array, File, Regex
+compile/      scanner, parser, AST, lowering, disassembler
+language/     token scan and name resolver for the script editor
+vm/           opcodes, prototypes, functions, isolate, interpreter, debugger
+concurrency/  channels, spawn, transfer, module snapshots, thread pool, parallel_map
+lib/          standard library
+runtime/      Runtime, typed registration of C++ functions and classes, bootstrap
+test/         unit/ (C++), scripts/ (.phon acceptance tests), golden/ (AST, bytecode)
+bench/        benchmarks and their reference timings (BASELINE.md)
+examples/     repl.cpp, a complete host application, and demo.phon
+tools/        unicode/, the generator of the Unicode tables and its data
+```
 
-**M1 — Values and core types**
-
-- **Value / Cell / Handle** — 64-bit NaN-boxed `Value` (null/bool/int48/symbol/
-  cell/ref tags) with a single choke-point header; 8-byte `Cell` object header;
-  `Handle<T>` intrusive refcount; non-atomic `retain`/`release` with per-class
-  finalizer dispatch. `Variant` is the public RAII wrapper.
-- **`base/unicode`** — self-contained UTF-8 codec, UAX #29 grapheme segmentation,
-  case mapping, White_Space, and UAX #31 identifier classification over prefetched
-  Unicode 18.0 tables (adapted from calao; no third-party dependency).
-- **`String`** — single-allocation inline UTF-8, copy-on-write, **grapheme-indexed**
-  (see `DEVIATIONS.md`) with lazily built grapheme breadcrumbs for O(1)-amortized
-  random access; API-compatible-in-spirit with Phonometrica's `String`. Plus the
-  **atom table** (Symbol interning).
-- **`List` / `Table` / `Set`** — value-semantic (CoW) containers. `Table` is the
-  script dictionary (the design docs' "Map", named `Table` for Phonometrica
-  compatibility). `Table`/`Set` are a stable cell wrapping the one engine hash table
-  (`FlatHashMap`/`FlatHashSet`) keyed by structural `value_hash`/`value_equals`
-  (unordered; see `DEVIATIONS.md`).
-- **`object/`** — the M1 seed of the class registry + `value_hash`/`value_equals`.
-
-**M2 — Type system + dispatch**
-
-- **`object/class`** — the full class system: a stable registration id (in cell
-  headers) plus a renumbered pre-order **subtype interval** (`is_a` = two compares),
-  `class_of(Value)`, dynamic `add_class` with renumbering + `type_epoch`, and
-  **metaclasses**/class-objects so a class can be a Value (`cast(x, Float)`).
-- **`dispatch/generic`** — `GenericFunction`/`Method` with multiple dispatch:
-  applicable-method filtering (interval subtype + exact `ref`-mask match),
-  most-specific selection, **ambiguity detected at definition time**, and memo
-  tables (arity 1–2 exact keys) that self-invalidate on method-set or type-epoch
-  change. Inspired by calao's `class_id`-indexed applicability, following the
-  spec's memo + definition-time-ambiguity structure.
-
-Acceptance: M0 container fuzz tests + allocator stress; M1 `Value` encoding
-round-trips (every tag, ±2^47 integer boundary, NaN payloads survive), CoW
-uniqueness across String/List/Table/Set, grapheme breadcrumb correctness on IPA
-samples, Table/Set fuzz vs `std::unordered_map`/`std::set`, and a UAX #29 grapheme
-conformance suite; M2 subtype intervals under renumbering, ref-mask applicability,
-metaclass dispatch, ambiguity-at-definition, and epoch invalidation. The suite is
-warning-clean (`-Wall -Wextra -Werror`) and leak-clean under ASan+UBSan.
+The headers directly in `phon/` (`phon/runtime.hpp`, `phon/string.hpp`, `phon/list.hpp`,
+…) belong to the application. Most of them forward to a header of the engine, and
+`phon/runtime.hpp` is the one to include in order to embed it.
 
 ## Conventions
 
-Modern C++ with RAII: a raw pointer is used only when the pointee is not owned *and*
-may be null. Otherwise use a reference or a `unique_ptr`.
+- Modern C++ with RAII. A raw pointer is only used for an object that is not owned and may
+  be null; otherwise, use a reference, a `unique_ptr`, or a `Handle` for an object of the
+  engine.
+- 0-based indices everywhere in C++; the 1-based indices of scripts are converted at the
+  boundary.
+- The rules marked **[INVARIANT]** in the design documents are relied on by other parts of
+  the engine.
 
 ## Building and testing
 
-All commands run from the **repository root**. The engine is a subdirectory of the
-application build, so building the application builds `phon_engine` automatically.
-Its other targets are `EXCLUDE_FROM_ALL` and must be named explicitly — a plain
-build will NOT reveal breakage in `phon_repl` or `phon_bench`:
+All commands run from the **root of the repository**. Building the application builds the
+library `phon_engine`. The other targets are `EXCLUDE_FROM_ALL`: a plain build does not
+show that a change has broken `phon_unit_tests`, `phon_repl` or `phon_bench`, which must
+be named.
 
 ```sh
 cmake --build <build-dir> --target phon_unit_tests phon_repl phon_bench
 <build-dir>/phon/engine/phon_unit_tests
-ctest --test-dir <build-dir> --output-on-failure   # unit + the two phon_repl acceptance runs
+ctest --test-dir <build-dir> -R '^(unit|example_workers|example_file)$' --output-on-failure
 ```
 
-To work on the engine alone, configure without the application layer — this needs
-neither Qt nor libsndfile, which is what keeps the sanitizer runs affordable:
+The engine has three tests in CTest: the unit tests (`unit`), which also run the
+acceptance scripts and compare the golden files, and two runs of the example host. CTest
+builds the test programs first.
+
+To work on the engine without the application, which requires neither Qt nor libsndfile:
 
 ```sh
 cmake -S . -B build/engine -DWITH_APPLICATION=OFF -DWITH_GUI=OFF -DPHON_BUILD_DOCS=OFF
 cmake --build build/engine --target phon_unit_tests
 ```
 
-Options (defined in this directory's `CMakeLists.txt`, so they apply to any of the
-configurations above):
+After an intended change of the AST or of the bytecode, write the golden files again and
+review the difference:
 
-- `-DPHON_SANITIZE=ON` — AddressSanitizer + UndefinedBehaviorSanitizer (the CI bar
-  for unit and script tests, §16.3). The suite is leak-clean under ASan.
-- `-DPHON_TSAN=ON` — ThreadSanitizer (the concurrency acceptance bar). Mutually
-  exclusive with `PHON_SANITIZE`.
-- `-DPHON_WERROR=ON` — treat warnings as errors. The tree builds warning-clean
-  under `-Wall -Wextra`.
-
-The standing acceptance bar is the unit suite green in all three configurations
-(normal, ASan, TSan).
-
-## Layout
-
-The engine implementation lives under `phon/engine/`; a small set of thin public
-forwarding headers sit directly under `phon/` and form the C++ embedding surface
-(repo root is the include path). This keeps `phon/` uncluttered when the engine is
-dropped into Phonometrica alongside its own `application/`, `gui/`, etc. `.hpp` and
-`.cpp` sit together per subsystem.
-
+```sh
+PHON_UPDATE_GOLDEN=1 <build-dir>/phon/engine/phon_unit_tests
 ```
-phon/*.hpp            public forwarders — String, Array, List, Table, Set, File,
-                      Regex, error, runtime, plus Hashmap/Dictionary aliases
-phon/engine/base/         definitions, bits, allocation, size-class heap, Unicode,
-                          Unicode-correct file-system layer
-phon/engine/core/         Value, Cell, Handle, Variant, Symbol, containers, hash,
-                          cell allocation + cycle collector (GC)
-phon/engine/object/       class registry + subtype intervals, value hash/equality,
-                          generic functions + multiple dispatch
-phon/engine/types/        String, atom table, List, Table, Set, Array, File, Regex
-phon/engine/compile/      scanner, parser, AST, lowering, disassembler
-phon/engine/vm/           opcodes, functions, isolate, interpreter
-phon/engine/concurrency/  channels, spawn, transfer, thread pool, parallel
-phon/engine/lib/          standard library (math, string, list, array, system, file)
-phon/engine/runtime/      Runtime front end + bootstrap (builtin class registration)
-test/unit/                C++ unit tests + minimal single-header harness
-tools/unicode/            Unicode table generator + vendored UCD data
-```
+
+`phon_repl` is convenient to try something out: without argument, it is an interactive
+console; with a file, it runs the script.
+
+## Options
+
+These CMake options are defined in the `CMakeLists.txt` of this directory:
+
+- `-DPHON_SANITIZE=ON`: AddressSanitizer and UndefinedBehaviorSanitizer.
+- `-DPHON_TSAN=ON`: ThreadSanitizer. It cannot be combined with `PHON_SANITIZE`.
+- `-DPHON_WERROR=ON`: warnings are errors. The sources compile without warning with
+  `-Wall -Wextra`.
+
+The unit tests must pass in the three configurations (ordinary, AddressSanitizer,
+ThreadSanitizer), in particular after a change of the reference counting or of the
+threads.

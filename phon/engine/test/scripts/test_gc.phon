@@ -1,4 +1,4 @@
-# Cycle collector (design/architecture §8.2). Reference counting reclaims everything
+# Cycle collector (architecture §8.2). Reference counting reclaims everything
 # but cycles of otherwise-dead objects; the backup Bacon–Rajan collector reclaims
 # those. Only `ref class` instances (identity) and closures can form real cycles —
 # value types copy-on-write, which breaks any attempt at self-containment.

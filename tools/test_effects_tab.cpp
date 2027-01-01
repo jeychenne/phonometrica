@@ -16,7 +16,7 @@
  * Created: 26/12/2026                                                                                                 *
  *                                                                                                                     *
  * Purpose: test of the predictions drawn in the Effects tab against predict_at() (findings 05 and 09 of the external  *
- * audit, audit-ledger.md), and of the autocorrelation plot of the Diagnostics tab (finding 11). Runs offscreen on     *
+ * audit of 2026-12-26), and of the autocorrelation plot of the Diagnostics tab (finding 11). Runs offscreen on        *
  * data made here, except the autocorrelations. Argument: the folder test/data.                                        *
  *                                                                                                                     *
  *  - The range of a curve and the means of the other predictors are those of the rows of the fit: a row left out      *

@@ -15,10 +15,10 @@
  *                                                                                                                     *
  * Created: 28/02/2019                                                                                                 *
  *                                                                                                                     *
- * purpose: see header. Since the A1 base-type swap the settings store lives in the NEW engine: `phon` is a Table      *
- * held as an isolate global and `phon.settings` is a nested Table. Both are CoW values (engine roadmap E2), so        *
- * every C++-side mutation is a read-modify-write: fetch the tables from the global, set the key (which may detach),   *
- * and write the result back through add_global. Never cache a Table across calls.                                     *
+ * purpose: see header. The settings are in the scripting engine: `phon` is a Table held as an isolate global and      *
+ * `phon.settings` is a nested Table. Both are CoW values, so every C++-side mutation is a read-modify-write: fetch the*
+ * tables from the global, set the key (which may detach), and write the result back through add_global. Never cache a *
+ * Table across calls.                                                                                                 *
  *                                                                                                                     *
  ***********************************************************************************************************************/
 
@@ -543,13 +543,11 @@ String Settings::get_std_plugin_directory()
 	return filesystem::join(Settings::resources_directory(), name);
 }
 
-// The old engine's dump_json wrote floats with a bare trailing decimal point
-// ("2259.", "0."). The new engine's lexer treats '.' as a decimal point only
-// when a digit follows (so `1.method()` is never mis-lexed), which makes such
-// files syntax errors — and Settings::read would silently reset the user's
-// settings to defaults. Settings files are machine-written, so repair them by
-// inserting the missing '0'. String-aware: quoted values (e.g. paths like
-// "take1.wav") are copied verbatim.
+// Settings files written by versions before 1.0 contain floats with a bare trailing decimal point ("2259.", "0.").
+// The lexer treats '.' as a decimal point only when a digit follows (so `1.method()` is never mis-lexed), which
+// makes such files syntax errors, and Settings::read would silently reset the user's settings to defaults.
+// Settings files are machine-written, so repair them by inserting the missing '0'. String-aware: quoted values
+// (e.g. paths like "take1.wav") are copied verbatim.
 static String normalize_legacy_floats(const String &content)
 {
 	std::string out;
@@ -812,7 +810,7 @@ void Settings::post_initialize()
 	// predate. Those older configs also carry the previous default method
 	// ("reaper"), so probe a Praat-only key and reset the whole table when it
 	// is absent: upgrading users then get the Praat defaults instead of a
-	// stale method. Configs already on the new engine keep their choices.
+	// stale method. More recent configs keep their choices.
 	if (!contains("pitch_tracking")) {
 		reset_pitch_tracking();
 	}

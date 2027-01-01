@@ -1,18 +1,9 @@
 # =====================================================================
 # test_class_ref.phon — value classes vs. ref classes.
 # =====================================================================
-# PORT NOTE (old -> new engine): class fields are declared with
-# `field x = 0` (bare `x = 0` was the old syntax) and the constructor
-# hook is `init` (was `initialize`). Two semantic changes are pinned
-# here and gap-logged in MIGRATION_NOTES.md:
-#   - `==` on two INDEPENDENTLY constructed value-class instances is
-#     now false (the old engine compared instances structurally; the
-#     new engine has no equals hook for instances yet, so equality is
-#     identity/sharing-based for both class kinds).
-#   - Mutating a shared value-class instance detaches a private copy
-#     (copy-on-write), so the alias also stops being == to the mutated
-#     binding. The observable the old test cared about — the alias
-#     keeps the old field value — is unchanged.
+# Instances of a value class compare by their fields, those of a ref
+# class by identity. Mutating a shared value-class instance detaches a
+# private copy (copy-on-write): the alias keeps the previous value.
 # =====================================================================
 
 class Point
@@ -46,7 +37,7 @@ assert(p1 == p3, "independently built value instances with equal fields are equa
 assert(p3.x == 10 and p3.y == 5, "fields initialised through init")
 p1.x = 100
 assert(p1.x == 100, "mutated binding sees its own write")
-assert(p2.x == 10, "alias keeps the old value (copy-on-write)")
+assert(p2.x == 10, "alias keeps the previous value (copy-on-write)")
 assert(p1 != p3, "value instances differ once a field differs")
 
 # --- ref class --------------------------------------------------------

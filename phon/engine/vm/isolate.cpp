@@ -58,9 +58,9 @@ Cell *make_error(const String &message)
 
 namespace {
 
-// M4 fixed register stack: 64K Values (512 KiB). Deep recursion overflows with a
-// clean error rather than corrupting memory. Geometric growth + base fixup
-// (architecture §10.2) is deferred; recorded in DEVIATIONS.
+// Fixed register stack: 64K Values (512 KiB). Deep recursion overflows with a
+// clean error rather than corrupting memory. The stack does
+// not grow (architecture §10.2).
 constexpr intptr_t STACK_CAPACITY = 1 << 16;
 
 // Thread-local: every script thread (the main one and any spawned Isolate) has its

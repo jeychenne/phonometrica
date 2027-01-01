@@ -1,11 +1,9 @@
 // Phonometrica engine — string standard library (architecture §12).
 // Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
 //
-// Ported from the old engine's func_string.hpp against the typed registration API.
 // Two shapes appear: non-mutating queries/derivations take the string by `const
 // String &` and return a new value; in-place mutators take it by `String &` (a `ref`
-// parameter that writes back — the old engine's REF-marked functions), matching the
-// field-tested `trim(s)` / `append(s, x)` semantics. Positions are 1-based graphemes,
+// parameter that writes back), as `trim(s)` and `append(s, x)`. Positions are 1-based graphemes,
 // as everywhere in the engine; `find` returns 0 when the needle is absent.
 
 #include <cmath>

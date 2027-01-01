@@ -418,7 +418,7 @@ TEST_CASE("String::arg replaces positional %1..%9")
 	CHECK(r == "xx");
 
 	// Qt-style sequential substitution: a placeholder inside an earlier argument's
-	// text is rewritten by the later ones (old Phonometrica behavior, pinned).
+	// text is rewritten by the later ones.
 	String s("%1 and %2");
 	s.arg("A%2", "B");
 	CHECK(s == "AB and B");

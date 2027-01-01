@@ -1,4 +1,4 @@
-# String interpolation and '&' concatenation with implicit stringification (M4).
+# String interpolation and '&' concatenation with implicit stringification.
 
 var name = "world"
 assert("hello {name}" == "hello world", "simple interpolation")

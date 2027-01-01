@@ -1,12 +1,11 @@
 // Phonometrica engine — the bytecode interpreter (architecture §10.3).
 // Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
 //
-// A register machine over the Isolate's stack. M4 uses a switch-dispatch loop
-// (computed-goto threading is an M8 performance concern, recorded in DEVIATIONS);
-// each opcode body is a self-contained unit so the door to a copy-and-patch JIT
-// stays open. Register reference counting is manual (design §3.1): every write
+// A register machine over the Isolate's stack. It uses a switch-dispatch loop
+// (MSVC does not support computed goto); each opcode body is a self-contained unit so the door to a copy-and-patch JIT
+// stays open. Register reference counting is manual (architecture §3.1): every write
 // releases the previous occupant and retains the new one; frames release their
-// registers on return. Refcount elision on borrowed locals is an M8 optimization.
+// registers on return. Refcount elision on borrowed locals is not done.
 
 #ifndef PHON_VM_INTERPRETER_HPP
 #define PHON_VM_INTERPRETER_HPP
@@ -38,7 +37,7 @@ bool is_unloaded_function(Value f, const std::string &dir_prefix);
 // Throws RuntimeError on an uncaught worker error.
 Value run_callable(Isolate &iso, Value callee, Value *args, int argc);
 
-// Call `callee`(args) on `iso` from the embedding boundary (Runtime::call, roadmap E1),
+// Call `callee`(args) on `iso` from the embedding boundary (Runtime::call),
 // transparently choosing the fresh-stack path when `iso` has no live frame or the
 // re-entrant path (staging above the caller's registers) when a script is already
 // running on it. The args are borrowed; the result carries +1. Throws RuntimeError on

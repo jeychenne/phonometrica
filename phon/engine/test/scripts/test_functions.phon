@@ -1,4 +1,4 @@
-# Functions, recursion, control flow, and aggregates (M4).
+# Functions, recursion, control flow, and aggregates.
 
 # Recursion.
 function fib(n)

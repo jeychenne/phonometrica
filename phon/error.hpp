@@ -15,11 +15,10 @@
  *                                                                                                                     *
  * Created: 20/02/2019                                                                                                 *
  *                                                                                                                     *
- * Purpose: standard exceptions (A1 base-type swap). Provides the formatted `error(...)` helpers (a formatted          *
- * std::runtime_error via utils::format, '%' placeholders) on top of the NEW engine's types. The old engine's          *
- * RuntimeError/TraceEntry machinery is deliberately absent: script errors are now the engine's RuntimeError           *
- * (vm/isolate.hpp) — a TU that catches engine errors includes <phon/runtime.hpp> itself; this header stays light      *
- * because it is included from many TUs that only need the throw helper.                                               *
+ * Purpose: standard exceptions. Provides the formatted `error(...)` helpers (a formatted std::runtime_error via       *
+ * utils::format, '%' placeholders) on top of the engine's types. Script errors are the engine's RuntimeError          *
+ * (vm/isolate.hpp), deliberately absent here: a TU that catches engine errors includes <phon/runtime.hpp> itself;     *
+ * this header stays light because it is included from many TUs that only need the throw helper.                       *
  *                                                                                                                     *
  ***********************************************************************************************************************/
 

@@ -4,14 +4,11 @@
 # Smoke test for try/catch in the scripting language. Each block prints
 # a banner so failures are localized.
 #
-# PORT NOTE (old -> new engine): only `Error` values can be thrown
-# (`throw "oops"` / `throw 42` are now themselves a catchable
-# [Type error]); a caught error is an Error INSTANCE, its text is
-# `e.message` (the old engine bound the message String directly).
-# Catch clauses can select on class (`catch e as IOError`), and user
-# error types subclass Error. `finally` now exists. `rethrow` does not
-# exist: re-raising is `throw e` (preserves the original trace).
-# See MIGRATION_NOTES.md.
+# Only `Error` values can be thrown (`throw "oops"` / `throw 42` are
+# themselves a catchable [Type error]); the text of a caught error is
+# `e.message`. Catch clauses can select on class (`catch e as IOError`),
+# and user error types subclass Error. Re-raising is `throw e`, which
+# preserves the original trace.
 # =====================================================================
 
 # 1. Basic catch of a thrown Error.
@@ -25,7 +22,7 @@ end
 assert(r1 == "oops", "T1: expected 'oops', got " & r1)
 
 # 2. Only Error values may be thrown: a non-Error throw raises a
-#    catchable [Type error] (old engine allowed throwing any value).
+#    catchable [Type error].
 print("--- 2. non-Error throw is a Type error ---")
 var caught2 = false
 var msg2 = ""

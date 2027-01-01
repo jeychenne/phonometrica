@@ -3,23 +3,9 @@
 # =====================================================================
 # Regression suite for compound-assignment lowering in the compiler.
 #
-# History. The original suite pinned a fix for `m.field += value` on the
-# OLD engine's first-class Module objects, which the new language does
-# not have (a module is not a runtime value). The equivalent surface in
-# the new language is exercised instead: module bindings, locals,
-# upvalues, Table/List subscripts, and (explicit-form) instance fields.
-#
-# PORT NOTE (old -> new engine):
-#   - `Module("test")` and first-class module values do not exist; the
-#     dot-notation tests now target a user class instance where the old
-#     suite targeted a Module.
-#   - Compound assignment on an OBJECT FIELD (`obj.field += v`) is a
-#     compile error in the new engine ("invalid compound-assignment
-#     target"); only the explicit form `obj.field = obj.field + v`
-#     works. Gap-logged in MIGRATION_NOTES.md.
-#   - The operator set is `+= -= *= /= &=` (design §12). The old `^=`
-#     and `%=` no longer exist (`%` is not an operator; `mod` has no
-#     compound form). Their blocks use the explicit form.
+# Targets: module bindings, locals, upvalues, Table/List subscripts and
+# instance fields. The operators are `+= -= *= /= &=` (design §12): `^`
+# and `mod` have no compound form, so their blocks use the explicit one.
 # =====================================================================
 
 print("==== compound assignment ====")
@@ -58,13 +44,13 @@ z /= 2
 z /= 2
 assert(z == 25, "T4: expected 25, got " & z)
 
-# 5. ^ has no compound form in the new language; explicit form.
+# 5. ^ has no compound form.
 print("--- 5. p = p ^ 2 ---")
 var p = 3
 p = p ^ 2
 assert(p == 9, "T5: expected 9, got " & p)
 
-# 6. mod has no compound form in the new language; explicit form.
+# 6. mod has no compound form.
 print("--- 6. q = q mod 4 ---")
 var q = 13
 q = q mod 4
@@ -98,8 +84,8 @@ kk += 7
 var after = kk
 assert(after == 12, "T9: expected 12 after read, got " & after)
 
-# 10. Instance fields: explicit form works (the compound form is a
-#     compile error in the new engine — see the port note).
+# 10. Instance fields, explicit form (the compound form is tested in
+#     phon/engine/test/scripts/test_classes.phon).
 print("--- 10. instance field explicit form ---")
 class Acc
     field n = 0

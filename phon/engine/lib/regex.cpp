@@ -135,7 +135,7 @@ void register_regex_lib()
 		return static_cast<int64_t>(m.group_end(static_cast<int>(n)));
 	});
 	// m.groups: the captures as a List — [get_group(m, 1), …]; a non-participating group
-	// contributes null. (Replaces the old engine's iteration over the regex object.)
+	// contributes null.
 	register_field<Match>("groups", [](const Match &m) {
 		List out;
 		for (int i = 1; i < m.group_count(); ++i)

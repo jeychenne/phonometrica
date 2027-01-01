@@ -4,8 +4,8 @@
 // Constructors (zeros/ones), reductions (sum/mean/min/max), shape queries, in-place
 // clear, and elementwise math over arrays. The elementwise functions overload the
 // same generics as the scalar math module (`sqrt`, `sin`, …): a Number argument takes
-// the scalar method, a NumArray argument this one — type-based dispatch selecting the
-// right kernel, exactly as the old engine's math_array_func overloads did. Indexing
+// the scalar method, a NumArray argument this one — type-based dispatch selects
+// the right kernel. Indexing
 // and slicing are language-level (opcodes), so they are not library functions.
 
 #include <phon/engine/lib/lib.hpp>

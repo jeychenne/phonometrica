@@ -15,10 +15,9 @@
  *                                                                                                                     *
  * Created: 21/07/2026                                                                                                 *
  *                                                                                                                     *
- * Purpose: shared support for the app's native bindings on the NEW engine (roadmap A3). Conventions follow            *
- * test/stats_host/bindings.cpp: natives that can throw run their body through `guarded` (a domain-layer               *
- * std::exception becomes a catchable script error via Isolate::raise; RuntimeError passes through untouched); script  *
- * indices convert through phon/index_conversion.hpp at the binding.                                                   *
+ * Purpose: shared support for the application's native bindings. Natives that can throw run their body through        *
+ * `guarded` (a domain-layer std::exception becomes a catchable script error via Isolate::raise; RuntimeError passes   *
+ * through untouched); script indices convert through phon/index_conversion.hpp at the binding.                        *
  *                                                                                                                     *
  ***********************************************************************************************************************/
 

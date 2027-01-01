@@ -125,7 +125,7 @@ static bool argv_is_script_invocation(int argc, char **argv)
 static void register_script_api(Runtime &rt)
 {
 #ifdef PHON_GUI
-	// The `phon` namespace is a Table held as an isolate global (engine roadmap E2).
+	// The `phon` namespace is a Table held as an isolate global.
 	// It is CoW: C++-side writers must re-fetch it via get_global and write back
 	// through add_global (see Settings).
 	rt.add_global("phon", Variant::make(Table()));
@@ -172,7 +172,7 @@ static void initialize(Runtime &rt, const String &program_path)
 	run_script(rt, signal);
 	// NOTE: speech_analysis.phon is loaded in MainWindow::postInitialize(), not
 	// here: it calls natives registered by setShellFunctions() (get_current_sound
-	// & co.), and the new engine resolves names at compile time — running it
+	// & co.), and the engine resolves names at compile time — running it
 	// before the window exists is a compile error.
 #endif // PHON_GUI
 }

@@ -15,8 +15,8 @@
  *                                                                                                                     *
  * Created: 19/07/2026                                                                                                 *
  *                                                                                                                     *
- * Purpose: entry point of phon_stats, the headless statistics host (MIGRATION_NOTES step 4b). Registers the           *
- * statistics natives on a NEW-engine Runtime and runs the given script: `phon_stats <script.phon>`.                   *
+ * Purpose: entry point of phon_stats, the headless statistics host. Registers the statistics natives on a Runtime and *
+ * runs the given script: `phon_stats <script.phon>`.                                                                  *
  *                                                                                                                     *
  ***********************************************************************************************************************/
 

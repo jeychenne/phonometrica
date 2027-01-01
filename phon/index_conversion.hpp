@@ -22,7 +22,7 @@
  * index_to_script(). Native C++ code must never add or subtract 1 to convert an index itself.                         *
  *                                                                                                                     *
  * The engine applies the equivalent conversion to its own builtins; this header is the app-side converter, used at    *
- * the binding boundary of the natives registered by the application layer (roadmap A3).                               *
+ * the binding boundary of the natives registered by the application layer.                                            *
  *                                                                                                                     *
  ***********************************************************************************************************************/
 

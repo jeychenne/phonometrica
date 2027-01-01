@@ -20,13 +20,8 @@
 # return a value. Values returned by all the slots connected to an event are collected into a list, which is           #
 # returned by emit().                                                                                                  #
 #                                                                                                                      #
-# PORT NOTE (old -> new engine):                                                                                       #
-#   - Slots are first-class function values: anonymous functions or (since the M7 fix) named functions passed by      #
-#     name. Slot identity (`slot == s`) compares function identity.                                                    #
-#   - `ref bindings[id]` alias bindings are gone; mutating natives take the table slot directly                        #
-#     (`append(bindings[id], slot)` mutates the stored list in place).                                                 #
-#   - `for i = n downto 1` -> `for i = n to 1 step -1`; `callbacks.length` -> `len(callbacks)`.                        #
-#   - The internal state (`bindings`, `slot_id`) is `local` (module-private), which the old file could not express.   #
+# Slots are first-class function values: anonymous functions, or named functions passed by name. The identity of a     #
+# slot (`slot == s`) is that of the function.                                                                          #
 ########################################################################################################################
 
 # Table mapping a signal to a list of callbacks

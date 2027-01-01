@@ -15,8 +15,7 @@
 //                     writes (design §7 / test_upvalues).
 //
 // All three are reference classes (identity, no CoW). Closures/upvalues can form
-// cycles; the cycle collector that reclaims them arrives in M5 (plain RC until
-// then, so a self-capturing closure leaks — acceptable for M4).
+// cycles; the cycle collector (core/cycle_collector.hpp) reclaims them.
 
 #ifndef PHON_VM_FUNCTION_HPP
 #define PHON_VM_FUNCTION_HPP
@@ -38,7 +37,7 @@ struct NativeCell;
 // Native callback ABI (architecture §10.2): borrowed argument span, returns a
 // value carrying one reference the caller adopts. `self` is the NativeCell being
 // invoked, so a callback can reach its own name (for error messages) and, for the
-// typed registration front end (M8, runtime/native_traits.hpp), the cell-managed
+// typed registration front end (runtime/native_traits.hpp), the cell-managed
 // environment holding a captured C++ callable. Hand-written natives ignore `self`.
 // Runtime errors are raised via Isolate::raise (which throws across the boundary).
 using NativeFn = Value (*)(Isolate &iso, NativeCell *self, Value *args, int argc);
@@ -89,7 +88,7 @@ struct NativeCell
 	Symbol name;
 	int32_t min_arity;
 	int32_t max_arity; // -1 = variadic
-	// Optional cell-managed environment for the typed registration front end (M8):
+	// Optional cell-managed environment for the typed registration front end:
 	// a NativeEnvCell (runtime/native_traits.hpp) owning a captured C++ callable the
 	// thunk recovers via `self`. Null for hand-written natives and non-capturing
 	// callables. Owned (one reference); released when this NativeCell is finalized.
@@ -101,7 +100,7 @@ void register_function_classes();
 
 Class *closure_class() noexcept;
 Class *native_class() noexcept;
-Class *native_env_class() noexcept; // captured-callable env for typed natives (M8)
+Class *native_env_class() noexcept; // captured-callable env for typed natives
 Class *upvalue_class() noexcept;
 
 PHON_FORCE_INLINE bool is_closure(Value v) noexcept
@@ -118,7 +117,7 @@ PHON_FORCE_INLINE bool is_callable(Value v) noexcept { return is_closure(v) || i
 
 ClosureCell *make_closure(Proto *proto);
 // `env`, if non-null, is a NativeEnvCell whose +1 reference this NativeCell adopts
-// (released on finalize). Used by the typed registration front end (M8).
+// (released on finalize). Used by the typed registration front end.
 NativeCell *make_native(NativeFn fn, Symbol name, int min_arity, int max_arity,
                         Cell *env = nullptr);
 UpvalueCell *make_upvalue(Value *slot);

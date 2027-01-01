@@ -1,7 +1,7 @@
 // Phonometrica engine — FlatHashMap, a Swiss-table open-addressing hash map.
 // Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
 //
-// One implementation backs the script Map, atom-table shards, module namespaces,
+// One implementation backs the script Table, atom-table shards, module namespaces,
 // dispatch memo tables, and compiler scopes (design/architecture.md §4). Design:
 //
 //   * A control byte per slot: kEmpty (0x80), kDeleted (0xFE), or a 7-bit hash
@@ -10,11 +10,10 @@
 //     scalar fallback), using triangular probing over power-of-two capacities.
 //   * Max load factor 7/8. Erase leaves a tombstone; tombstones are reused on
 //     insert and cleared on rehash. (The Abseil "reclaim tombstone to empty on
-//     erase" optimization is deferred — an M8 tuning knob; correctness here does
-//     not depend on it.)
+//     erase" optimization is not used; correctness does not
+//     depend on it.)
 //
-// Iteration order is unspecified (this is the general table; the ordered script
-// Map of §5.2 is a separate type).
+// Iteration order is unspecified (§5.2).
 
 #ifndef PHON_CORE_FLAT_HASH_MAP_HPP
 #define PHON_CORE_FLAT_HASH_MAP_HPP

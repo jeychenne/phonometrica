@@ -37,7 +37,7 @@ StringCell *string_create(const char *str, intptr_t len, intptr_t cap_hint)
 	// Every String construction funnels through here, and minting a cell needs the
 	// class registry (cell_alloc reads the class's acyclic flag). Bootstrapping
 	// lazily makes Strings safe in static initializers, before the embedder had a
-	// chance to call bootstrap() — see DEVIATIONS "Embedding gaps". Idempotent;
+	// chance to call bootstrap(). Idempotent;
 	// the settled fast path is one inline acquire load + predicted branch.
 	ensure_bootstrapped();
 	intptr_t need = len + 1;
@@ -655,7 +655,7 @@ String &String::remove_last(Substring what)
 }
 
 // ---------------------------------------------------------------------------
-// split / join (byte-wise, old Phonometrica semantics)
+// split / join (byte-wise)
 // ---------------------------------------------------------------------------
 
 Array<String> String::split(Substring separator) const

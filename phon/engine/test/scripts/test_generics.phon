@@ -1,5 +1,5 @@
 # Named functions are methods on generics (design §6): overloading by arity and
-# by argument type, resolved by multiple dispatch. (M5, function→generic migration.)
+# by argument type, resolved by multiple dispatch.
 
 # Overload by arity on one generic.
 function greet() return "hi" end

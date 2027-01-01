@@ -1,9 +1,8 @@
 // Phonometrica engine — minimal single-header test framework.
 // Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
 //
-// No third-party dependency (design/architecture.md §0 permits doctest/Catch2,
-// but a ~150-line harness keeps the tree fully self-contained and gives us exact
-// control over output). Usage:
+// No third-party dependency (design/architecture.md §0): a ~150-line
+// harness keeps the tree self-contained and gives exact control over output. Usage:
 //
 //   TEST_CASE("vector grows") { CHECK(v.size() == 3); REQUIRE(v.empty()); }
 //

@@ -3,9 +3,6 @@
 # halting the script at the first regression. Tolerances absorb harmless
 # representation noise on float comparisons.
 #
-# PORT NOTE (old -> new engine): `let` -> `var`; `assert`/`print` are ordinary
-# functions (parenthesized calls). Literal syntax is unchanged (scientific
-# notation, signed exponents, `_` separators). See MIGRATION_NOTES.md.
 
 var tol = 0.000_000_001
 

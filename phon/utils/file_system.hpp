@@ -8,11 +8,7 @@
  *                                                                                                                    *
  * Created: 20/02/2019                                                                                                *
  *                                                                                                                    *
- * Purpose: path manipulation routines. Since the A1 base-type swap this is a forwarder onto the NEW engine's         *
- * filesystem layer (base/file_system.hpp), which was ported from this module and extended to app parity              *
- * (list_directory returning Array<String>, append, application_directory — engine DEVIATIONS item 24). Note two      *
- * signature deltas vs the old module: nativize/genericize return a new String instead of mutating in place, and      *
- * temp_file/clear_directory (unused) are gone.                                                                       *
+ * Purpose: path manipulation routines. A forwarder onto the engine's file-system layer (base/file_system.hpp).       *
  *                                                                                                                    *
  **********************************************************************************************************************/
 

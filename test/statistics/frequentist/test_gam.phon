@@ -23,7 +23,7 @@
 #
 # Run from test/statistics/frequentist/  e.g.:
 #   cd test/statistics/frequentist
-#   phonometrica -r test_gam.phon
+#   phon_stats -I ../lib test_gam.phon
 # =====================================================================
 
 import stat_assert

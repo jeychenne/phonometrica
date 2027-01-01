@@ -1,5 +1,5 @@
 # The system + file standard library (architecture §12), built on the Unicode-correct
-# path layer (phon/os/file_system). Pure path manipulation, then a round-trip through a
+# path layer (base/file_system). Pure path manipulation, then a round-trip through a
 # real file in a unique temporary directory (created and removed by the test).
 
 # --- pure path manipulation (no I/O) ----------------------------------------------

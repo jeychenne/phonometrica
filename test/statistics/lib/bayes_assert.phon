@@ -1,20 +1,12 @@
 # =====================================================================
 # statistics/lib/bayes_assert.phon
 # =====================================================================
-# Bayesian-side assertion helpers — the NEW-ENGINE port (MIGRATION_NOTES
-# step 4b). Extends stat_assert.phon for the bayesian/ test suite,
+# Bayesian-side assertion helpers. Extends stat_assert.phon for the bayesian/ test suite,
 # reusing its pass/fail counters, section reporting, name translation,
 # lookup/check helpers and path resolution.
 #
-# PORT NOTE (old -> new engine):
-#   - `let A = import("../lib/assert")` + `let m = Module(...)` are
-#     gone: `import stat_assert` brings the shared counters
-#     (stat_assert.n_passed/n_failed) and its functions are global.
-#     The old aliases (m.report = A.report, ...) are unnecessary.
-#   - Counters are mutated through record_pass()/record_fail(msg)
-#     (owned by stat_assert) instead of `A.n_passed += 1` — the
-#     printed output is identical ("    FAIL: <msg>").
-#   - str(e) -> e.message.
+# Counters are mutated through record_pass()/record_fail(msg), owned by
+# stat_assert.
 # =====================================================================
 
 import stat_assert

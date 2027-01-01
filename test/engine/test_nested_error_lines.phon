@@ -7,17 +7,14 @@
 # must report the actual throw site, not the outer call site, no
 # matter how many frames it unwinds through.
 #
-# PORT NOTE (old -> new engine): `get_error_line()` / `get_error_trace()`
-# do not exist. An Error instance carries `e.trace`, a String captured
-# once at first raise, one frame per line, innermost-first:
+# An Error instance carries `e.trace`, a String captured once at first
+# raise, one frame per line, innermost-first:
 #     at <function> (line N)
-# so these tests parse the FIRST trace line instead of calling
-# get_error_line(). Two old cases changed materially:
-#   - float `1 / 0` no longer raises (it yields inf); the native math
-#     error is pinned with integer `1 div 0` instead;
-#   - the undefined-variable case is gone: an unresolved name is now a
-#     COMPILE error (assignment/reads never resolve dynamically).
-# Both are gap-logged in MIGRATION_NOTES.md.
+# so these tests parse the FIRST trace line.
+#
+# The native math error is an integer `1 div 0`, since a float `1 / 0`
+# yields inf. An undefined variable cannot be tested here: an unresolved
+# name is a compile error.
 #
 # IMPORTANT: this test asserts specific physical line numbers. The
 # throw/error sites are concentrated in the helper block below; each
@@ -49,14 +46,14 @@ local function out_of_bounds()
     var bad = xs[100]
 end
 
-var LINE_INNER = 32
-var LINE_OUTER_CALL = 36
-var LINE_DIVIDE = 44
-var LINE_OOB = 49
+var LINE_INNER = 29
+var LINE_OUTER_CALL = 33
+var LINE_DIVIDE = 41
+var LINE_OOB = 46
 
 # The first line of an error's trace is its innermost frame.
-# (rtrim: e.trace ends with a newline, and the engine's split currently
-# aborts on a trailing separator — gap-logged in MIGRATION_NOTES.md.)
+# (rtrim: e.trace ends with a newline, which would give an
+# empty last line.)
 local function innermost(e)
     var tr = e.trace
     rtrim(tr)
@@ -95,7 +92,7 @@ catch e
 end
 
 # 4. Native math error from inside a callee (integer division by zero;
-#    float 1/0 yields inf in the new engine and raises nothing).
+#    float 1/0 yields inf and raises nothing).
 print("--- 4. divide by zero in callee ---")
 try
     divide_zero()

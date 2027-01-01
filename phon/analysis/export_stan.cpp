@@ -1958,7 +1958,7 @@ std::string indent(const std::string &block, size_t n)
 String stan_export_blocker(const Model &m)
 {
 	if (!m.is_bayesian()) return String();
-	// The structures covered so far (dev/PLAN-bayesian-stan-export.md, step 5).
+	// The structures covered so far.
 	if (family_of(m) == Fam::Other)
 		return String(("Bayesian models of the " + str(m.family) + " family cannot be exported to Stan yet: the export "
 		               "covers the Gaussian, binomial, Poisson, negative binomial, beta and Student t families.").c_str());

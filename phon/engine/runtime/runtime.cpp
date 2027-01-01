@@ -1,4 +1,4 @@
-// Phonometrica engine — script execution façade + builtin library (M4).
+// Phonometrica engine — script execution façade + builtin library.
 // Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
 
 #include <phon/engine/runtime/runtime.hpp>
@@ -177,7 +177,7 @@ Value builtin_collect_garbage(Isolate &iso, NativeCell *, Value *args, int argc)
 {
 	(void) args;
 	(void) argc;
-	// Force a cycle-collection pass (design §8.2). Live values are held in counted
+	// Force a cycle-collection pass (architecture §8.2). Live values are held in counted
 	// registers, so a mid-run collection only reclaims genuine garbage.
 	if (CycleCollector *cc = current_collector())
 		cc->collect();
@@ -215,7 +215,7 @@ void register_native(const char *name, NativeFn fn, int min_arity, int max_arity
 	int lo = min_arity;
 	int hi = max_arity < 0 ? min_arity : max_arity;
 	// One method per supported arity (variadic dispatch is folded into the fixed
-	// arities the native accepts — full variadic method support arrives in M5).
+	// arities the native accepts).
 	for (int arity = lo; arity <= hi; ++arity)
 	{
 		SmallVector<Class *, 4> sig;
@@ -781,8 +781,7 @@ void init_runtime()
 
 // The session's mutable state: the long-lived Isolate, the persistent module
 // namespace, and the compiled-chunk history that keeps every Proto tree alive for
-// closures stored in module slots across chunks (a growing session cost; the
-// registration journal that unloads them is design §11, deferred to M5).
+// closures stored in module slots across chunks (a growing session cost).
 //
 // Declaration order is load-bearing for teardown. Members destruct in reverse, so
 // `isolate` (declared last) is destroyed FIRST: ~Isolate joins every outstanding
@@ -1844,7 +1843,7 @@ intptr_t Runtime::gc_candidate_count() const
 	return m_state->isolate.collector().candidate_count();
 }
 
-// --- calling script functions from C++ (roadmap E1) ---------------------------
+// --- calling script functions from C++ ---------------------------
 
 Variant Runtime::call(const Variant &fn, const Variant *args, int nargs)
 {
@@ -2124,7 +2123,7 @@ String Runtime::to_json(const Variant &value)
 	}
 }
 
-// --- output redirection (roadmap E3) ------------------------------------------
+// --- output redirection ------------------------------------------
 
 void Runtime::set_output_hook(std::function<void(std::string_view)> hook)
 {

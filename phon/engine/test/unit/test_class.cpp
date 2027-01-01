@@ -155,7 +155,7 @@ TEST_CASE("metaclasses and class objects")
 	CHECK(is_a(metaclass_of(flt), get_class(CID_CLASS)));
 }
 
-// --- `ClassName(args)` on a builtin class (DEVIATIONS 31) ---------------------
+// --- `ClassName(args)` on a builtin class ---------------------
 //
 // A builtin class stays visible to the name resolver (CLASS_BUILTIN), so `is` and
 // type annotations work; a *call* on that name is redirected to the factory generic

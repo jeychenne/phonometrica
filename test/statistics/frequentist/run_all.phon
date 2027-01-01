@@ -5,17 +5,15 @@
 # pass/fail counts via the shared stat_assert module, and asserts a
 # clean run at the end.
 #
-# Run with the headless statistics host (MIGRATION_NOTES step 4b):
+# Run with the headless statistics host:
 #     phon_stats -I test/statistics/lib test/statistics/frequentist/run_all.phon
 # (the -I flag puts the shared lib on the module search path; each
 # test file's own imports resolve in its directory first).
 #
-# PORT NOTE (old -> new engine): `import` is a compile-time statement
-# (no dynamic import(name) loop, no try/catch around a failing import
-# — a missing module is a compile error), and imported module
-# top-levels run BEFORE this chunk's own statements. Consequences:
-#   * the banner and the final tally both print AFTER the tests (the
-#     step-3 run_all made the same move);
+# `import` is a compile-time statement (a missing module is a compile
+# error), and the top level of an imported module runs BEFORE this
+# chunk's own statements. Consequences:
+#   * the banner and the final tally both print AFTER the tests;
 #   * reset_counters() must NOT be called here — it would zero the
 #     tally the imports just accumulated (counters start at 0 anyway);
 #   * a model failure inside a test is still recorded-and-continue
@@ -267,7 +265,7 @@ import test_joint_tests
 # contrasts.
 import test_vif
 
-# Regression tests for the findings of the external audit of 2026-12-26 (audit-ledger.md).
+# Regression tests for the findings of the external audit of 2026-12-26.
 import test_external_audit
 
 # The offline checks of the external stress-test audit of 2026-12-31

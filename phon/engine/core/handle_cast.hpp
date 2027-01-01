@@ -3,11 +3,7 @@
 // Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
 //
 // Casts a Handle between two classes related by single, non-virtual inheritance —
-// the constraint every add_class<T> hierarchy satisfies (DEVIATIONS "Embedding
-// transparency"; MIGRATION_NOTES step 5, roadmap E4/G5). This is the new-engine
-// mirror of the old poly-box seam's Handle conversions
-// (phon/runtime/typed_object.hpp) that the app cutover (A2) replaces `recast<T>`
-// with.
+// the constraint every add_class<T> hierarchy satisfies.
 //
 //   * Upcast (D is a base of B, or D == B): always valid, no runtime check. The
 //     boxed base subobject shares the payload address (offset 0) and the box
@@ -17,8 +13,7 @@
 //     class through the engine class registry (is_a on the class id), not C++
 //     RTTI — the registry is the source of truth for a boxed value's dynamic
 //     class and works for non-polymorphic plain classes too. Returns an empty
-//     Handle when the object is not actually a D (the safe replacement for the
-//     old unchecked `recast<T>`, which silently produced a wrong-typed handle).
+//     Handle when the object is not actually a D.
 //
 // A null input always yields a null result.
 

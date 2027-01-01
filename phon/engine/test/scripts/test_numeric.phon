@@ -1,4 +1,4 @@
-# The numeric class tower (design §6): Object -> Number -> Real -> {Integer, Float}.
+# The numeric class tower (design §5): Object -> Number -> Real -> {Integer, Float}.
 # Real is the common base of Integer and Float; Number is the abstract top (leaving
 # room for Complex later). A value's concrete class is always the leaf.
 

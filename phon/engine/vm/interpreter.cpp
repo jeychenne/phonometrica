@@ -62,7 +62,7 @@ PHON_FORCE_INLINE void reg_move(Value *base, int a, Value v) noexcept
 // Read a stored slot (a container element or field), auto-collapsing a spent
 // reference: when the slot holds a *closed* box that no one else references, move the
 // value back out and drop the box, so a temporary borrow does not leave the element
-// permanently boxed (design/references.md §2 — Phonometrica's resolve()). Returns the
+// permanently boxed (design/references.md §2). Returns the
 // value the slot now holds (borrowed; the caller reg_copy's it). Open boxes and shared
 // boxes are read through but left in place.
 PHON_FORCE_INLINE Value deref_collapse(Value *slot) noexcept
@@ -221,7 +221,7 @@ Value array_arith(Isolate &iso, int line, char op, Value x, Value y)
 	return owned(res);
 }
 
-// A field-bearing instance (design §5.6): a cell laid out by the instance machinery
+// A field-bearing instance (architecture §5.6): a cell laid out by the instance machinery
 // — every user class and the builtin Error hierarchy — identified by its finalizer.
 bool is_instance(Value v) noexcept
 {
@@ -242,7 +242,7 @@ Class *resolve_type_ref(const TypeRef &t, Isolate &iso, uint32_t line)
 	return c;
 }
 
-// --- stringification (the to_string generic; user overloads arrive in M5) ------
+// --- stringification (the to_string generic) ------
 
 // The conversion calls itself once per level of nesting: a list nested 200 000 deep overflowed the stack (audit of the
 // engine, N17). Beyond MAX_TEXT_DEPTH levels, the value is written as "..." and the fact is recorded: the conversions
@@ -449,7 +449,7 @@ uint64_t callable_ref_mask(const Value *callee)
 	return g ? g->ref_mask : 0;
 }
 
-// The hooks a user class defines as methods (design §5.6): `x[i]` calls get_item,
+// The hooks a user class defines as methods (architecture §5.6): `x[i]` calls get_item,
 // `x[i] = v` calls set_item, and `for` calls iterate, then next. Interned once.
 struct ProtocolSymbols
 {
@@ -1059,7 +1059,7 @@ void init_typed_fields(Cell *cell, const Class *c)
 }
 
 // Apply a fresh instance's field-default initializers, base→derived, by running each
-// ancestor class's `@defaults` thunk on it (design §5.6/§11). Each thunk mutates the
+// ancestor class's `@defaults` thunk on it (architecture §5.6, design §11). Each thunk mutates the
 // instance in place (ref class) or returns a detached copy (value class), so the running
 // value is threaded through the chain and written back into R[A]. A class with no own
 // defaults has a null thunk and is skipped, so the chain covers exactly the classes that
@@ -1504,7 +1504,7 @@ Value run_loop(Isolate &iso)
 		// Validate the positions and count the selected slots, before anything is written.
 		const int64_t count = slice_range(s, n).count;
 		// The right-hand side is either a same-length List (element-wise replace) or a
-		// scalar broadcast to every selected position (owner decision, DEVIATIONS M6).
+		// scalar broadcast to every selected position.
 		bool rhs_list = is_list(val);
 		ListCell *rl = rhs_list ? reinterpret_cast<ListCell *>(val.as_cell()) : nullptr;
 		if (rhs_list && rl->size != count)
@@ -1636,7 +1636,7 @@ Value run_loop(Isolate &iso)
 			}
 			if (is_table(target))
 			{
-				// Table dot-sugar (roadmap E2): t.name = v sets the string key "name".
+				// Table dot-sugar: t.name = v sets the string key "name".
 				// Mirrors store_index on a Table — a reference value is written through
 				// its box (no detach), otherwise the CoW table detaches if shared and
 				// the (possibly new) table replaces *tgt.
@@ -2331,7 +2331,7 @@ Value run_loop(Isolate &iso)
 			// is materialized to a List; a Table keeps its cell and stashes its key
 			// List in R[A+2]; a List walks in place. Cursor (R[A+1]) starts at 0.
 			//
-			// A user-class instance is iterated through its methods (design §5.6):
+			// A user-class instance is iterated through its methods (architecture §5.6):
 			// `iterate()` returns the value to walk instead (a collection, or an object
 			// with `next`), and an object with `next` is an iterator, called once per
 			// element until it returns null; R[A+2] = true marks that mode.
@@ -3073,7 +3073,7 @@ Value run_loop(Isolate &iso)
 			iso.record_class(c, proto->source_path); // retired if this file is unloaded or reloaded
 			// The field-defaults thunk (like the accessors, a nothing-capturing top-level
 			// proto): compiled in this module, invoked at every construction site via
-			// GETDEFAULTS so the initializers resolve in this module's scope.
+			// INITDEFAULTS so the initializers resolve in this module's scope.
 			if (cd.defaults_proto >= 0)
 			{
 				Cell *d = reinterpret_cast<Cell *>(
@@ -3117,7 +3117,7 @@ Value run_loop(Isolate &iso)
 			if (!is_instance(obj))
 			{
 				// A registered C++ class (add_class<T>) exposes read-only fields whose
-				// getters are typed natives (design §11.2, add_field<T>): route the read
+				// getters are typed natives (architecture §11.2, add_field<T>): route the read
 				// through the getter, exactly like an accessor'd user field. RAW cannot
 				// occur here (no script accessor bodies on a foreign class) but routes
 				// identically for safety.
@@ -3138,7 +3138,7 @@ Value run_loop(Isolate &iso)
 				}
 				if (is_table(obj))
 				{
-					// Table dot-sugar (roadmap E2): t.name reads the string key "name",
+					// Table dot-sugar: t.name reads the string key "name",
 					// so an injected namespace like `phon` exposes phon.get_version() /
 					// phon.settings. A missing key is a [Key error] — dot implies a known
 					// member. t["name"] is the same read.

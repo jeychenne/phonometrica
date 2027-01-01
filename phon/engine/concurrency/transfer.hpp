@@ -11,8 +11,8 @@
 //     deep-copied, with a seen-map so in-graph sharing (a DAG of value objects) is
 //     preserved and pathological duplication is bounded;
 //   * reference-type values — ref-class instances, functions, class objects — are not
-//     sendable and raise a script error (design §8.3). A later stage lets specific ref
-//     classes opt in (Channel shares itself).
+//     sendable and raise a script error (architecture §8.3), except for the ref classes that can
+//     be shared (Channel).
 //
 // The walk lives in `concurrency/` (above `types`/`object`/`vm`) so it may see every
 // concrete type and raise through the Isolate, without those lower layers depending on

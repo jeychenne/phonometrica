@@ -5,7 +5,7 @@
 // host-endianness independent) and reads them back through the engine's `File` /
 // `read`, checking they transcode to the expected UTF-8 — including a 4-byte codepoint
 // (surrogate pair in UTF-16). Also covers BOM auto-detection and a forced encoding for a
-// BOM-less file. Writing stays UTF-8, matching the old engine.
+// BOM-less file. Writing stays UTF-8.
 
 #include <phon/runtime.hpp>
 #include <phon/string.hpp>
@@ -146,8 +146,8 @@ TEST_CASE("file encoding: line reads honour the encoding and strip CRLF")
 	std::filesystem::remove(p);
 }
 
-// A1 stage 1: the standalone C++ File(path, Mode) ctor + format(), the app's direct
-// file-I/O surface (old Phonometrica parity). Writing is UTF-8; the read ctor
+// The standalone C++ File(path, Mode) ctor + format(), the app's direct
+// file-I/O surface. Writing is UTF-8; the read ctor
 // auto-detects the encoding from a BOM.
 TEST_CASE("file: the path-opening ctor writes with format() and reads back")
 {

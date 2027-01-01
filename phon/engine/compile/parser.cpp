@@ -1689,10 +1689,8 @@ AutoAst Parser::parse_list_comprehension_tail(int line, int col, AutoAst yield_e
 	}
 
 	expect(Lexeme::In, hint);
-	// The collection takes a full expression. The old engine had to stop below the
-	// conditional here, because its conditional was the postfix `e if c else e2` and
-	// would have swallowed the comprehension's own `if`. This language's conditional is
-	// the prefix `if c then a else b end`, so no such ambiguity exists.
+	// The collection takes a full expression: the conditional is the prefix
+	// `if c then a else b end`, so it cannot swallow the comprehension's own `if`.
 	AutoAst coll = parse_expression();
 
 	AutoAst filter, else_expr;

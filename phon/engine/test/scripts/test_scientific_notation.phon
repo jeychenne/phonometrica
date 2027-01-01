@@ -1,4 +1,4 @@
-# Scientific-notation literals and Integer/Float distinction (M4).
+# Scientific-notation literals and Integer/Float distinction.
 
 assert(1e3 == 1000.0, "1e3")
 assert(2.5e-1 == 0.25, "2.5e-1")

@@ -1,4 +1,4 @@
-// Phonometrica engine — instances of user-defined classes (design §5.6).
+// Phonometrica engine — instances of user-defined classes (architecture §5.6).
 // Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
 //
 // An instance is a Cell header followed by one Value slot per field (fixed size,

@@ -1,13 +1,12 @@
 // Phonometrica engine — file I/O standard library (architecture §12).
 // Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
 //
-// The script `File` type and its operations, ported from the old engine's
-// func_file.hpp. `File` is registered as a reference class (add_class<File>) whose
+// The script `File` type and its operations. `File` is registered as a reference class (add_class<File>) whose
 // finalizer closes the handle; instances come from the `File(path[, mode])` factory
 // generic — a foreign class is never allocated by NEW,
 // so a call on the class object is redirected to the generic of the same name.
 // Paths are opened Unicode-correctly through
-// os_open_file (phon/os/file.*); content is UTF-8.
+// os_open_file (types/file.*); content is UTF-8.
 
 #include <phon/engine/lib/lib.hpp>
 #include <phon/engine/object/class.hpp>

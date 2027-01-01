@@ -34,7 +34,7 @@ class String;
 struct Cell;
 struct Class;
 
-// One field of a user-defined class (design §5.6). Fields are laid out in the
+// One field of a user-defined class (architecture §5.6). Fields are laid out in the
 // instance in declaration order, a subclass's own fields following its base's, so
 // a field's index in `Class::fields` is its slot in the instance payload. `getter`
 // and `setter` are the accessor closures (design "Field accessors"); both null for
@@ -110,7 +110,7 @@ struct Class
 	// fields are given by name: `Vowel(label = "i")`.
 	bool has_init = false;
 
-	// User-class instance layout (design §5.6): a heap array of `field_count`
+	// User-class instance layout (architecture §5.6): a heap array of `field_count`
 	// descriptors (owned; base fields first, then own), null for builtins.
 	FieldInfo *fields = nullptr;
 	int32_t field_count = 0;
@@ -136,7 +136,7 @@ enum BuiltinClassId : uint32_t
 	CID_SET,
 	CID_CLASS, // the root metaclass; per-class metaclasses derive from it
 	CID_ERROR, // base of the thrown-error hierarchy (design §12)
-	// Abstract numeric bases (design §6): Object -> Number -> Real -> {Integer, Float}.
+	// Abstract numeric bases (design §5): Object -> Number -> Real -> {Integer, Float}.
 	// Real is the common base of Integer/Float; Number leaves room for Complex later.
 	// Stable ids need not reflect the hierarchy — subtype intervals are computed from
 	// the tree at renumber time — so these append here while keeping CID_INTEGER/FLOAT.
@@ -162,7 +162,7 @@ uint32_t register_class(Class *c);
 // Assigns the next stable id, links into base's children, and renumbers.
 Class *add_class(const char *name, Class *base, uint16_t flags, intptr_t instance_size = 0);
 
-// Register an instantiable user class (design §5.6): inherit `base`'s fields, append
+// Register an instantiable user class (architecture §5.6): inherit `base`'s fields, append
 // `own` (n_own), build the instance layout, wire the instance hooks (finalize/clone),
 // and set `instance_size`. Renumbers. The returned Class owns a copy of the field
 // array. `is_ref` selects reference (identity) vs value (copy-on-write) semantics.
@@ -174,8 +174,8 @@ int32_t field_slot(const Class *c, Symbol name) noexcept;
 // Field descriptor at `slot` (0-based), or null if out of range.
 const FieldInfo *field_at(const Class *c, int32_t slot) noexcept;
 
-// Append a read-only field to a registered foreign class (design §11.2, Phonometrica
-// step 4b): `getter` is a NativeCell taking the object as its single argument. Unlike
+// Append a read-only field to a registered foreign class (architecture §11.2):
+// `getter` is a NativeCell taking the object as its single argument. Unlike
 // user-class fields there is no instance slot — GETFIELD always routes through the
 // getter — so this never touches `instance_size`, and a foreign subclass inherits its
 // base's fields by *lookup* (find_foreign_field walks the base chain), not by copy.
@@ -192,7 +192,7 @@ intptr_t class_count() noexcept;
 
 // Look up a class by name (the embedding API's `Runtime::get_class(name)`). Returns the
 // first non-metaclass whose name matches, or null. Used to resolve a base class for C++
-// class registration (design §11.2).
+// class registration (architecture §11.2).
 Class *find_class(const char *name) noexcept;
 
 // Recompute pre-order intervals from the class tree and bump type_epoch.

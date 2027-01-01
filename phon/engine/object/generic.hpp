@@ -3,7 +3,7 @@
 //
 // All behaviour lives in generic functions; defining a function with an existing
 // name and a new signature adds a method (design §6). Dispatch pipeline (§7),
-// fast to slow — the inline cache (per call site) arrives with the VM in M4:
+// fast to slow, after the inline cache of the call site (architecture §10.4):
 //
 //   1. Memo table on the generic: arity 1/2 keyed exactly by the argument
 //      class-id tuple; higher arities resolve fully.
@@ -30,7 +30,7 @@ namespace phonometrica {
 struct Method
 {
 	SmallVector<Class *, 4> sig; // declared parameter classes
-	void *code = nullptr;        // opaque callable identity (native fn / routine, M4+)
+	void *code = nullptr;        // opaque callable identity (native fn / routine)
 	bool is_vararg = false;      // trailing variadic: sig.back() is the element type
 	// Class of the value that a native function returns: Null if it returns nothing, a null pointer if it is not known.
 	// Only used to describe the function (completion, help).

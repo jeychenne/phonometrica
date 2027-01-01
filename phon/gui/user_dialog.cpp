@@ -15,10 +15,9 @@
  *                                                                                                                     *
  * Created: 28/03/2026                                                                                                 *
  *                                                                                                                     *
- * Purpose: see header. The dialog is built from a script Table specification (the new engine's Table/List values;    *
- * the pre-cutover implementation consumed the old engine's Json DOM). All values are read through the small           *
- * accessors below: Table::get is lenient (null when absent), so "required" keys check is_null and throw the same     *
- * user-facing errors as before.                                                                                       *
+ * Purpose: see header. The dialog is built from a script Table specification. All values are read through the small   *
+ * accessors below: Table::get is lenient (null when absent), so "required" keys check is_null and throw a user-facing *
+ * error.                                                                                                              *
  *                                                                                                                     *
  ***********************************************************************************************************************/
 

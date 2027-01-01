@@ -12,7 +12,7 @@ cmake --build build --target phon_bench
 Each benchmark runs on a fresh `Runtime` (no module-state carryover); the harness
 reports best and median wall-clock over N runs.
 
-## M8 perf pass (2026-07-10)
+## Call and container benchmarks (2026-07-10)
 
 Machine: AMD Ryzen 7 8745HS (16 threads), Linux, GCC, `-O3 -DNDEBUG`.
 
@@ -38,11 +38,10 @@ Notes:
 
 ## In-place stores (2026-12-06)
 
-Same machine, GCC 14.2, `-O3 -DNDEBUG`, 7 runs. Recorded when `Opcode::INPLACE` replaced
-the withdrawn `emit_index_unshare` (DEVIATIONS item 37): a store through a module binding,
+Same machine, GCC 14.2, `-O3 -DNDEBUG`, 7 runs. With `Opcode::INPLACE`, a store through a module binding,
 an upvalue, a `ref`, a field or another container is made in place when that path is the
 container's only owner. The other benchmarks do not exercise it and are within noise of
-the previous engine measured the same day.
+the version before this change, measured the same day.
 
 | benchmark | best (ms) | median (ms) |
 |-----------|----------:|------------:|
@@ -84,7 +83,7 @@ same conditions for comparison.
 The six benchmarks execute as many instructions as before, or a little fewer (callgrind on reduced sizes: between -0.9 % and
 0.0 %): the differences above are noise, to which `maps` and `dispatch` are the most sensitive.
 
-Five benchmarks were added for the operations that the audit made faster (`dev/audit-ledger-engine.md`, a working file kept outside the
+Five benchmarks were added for the operations that the audit made faster (the ledger of the audit, a working file kept outside the
 repository, has the timings before and after for several sizes). The engine before the audit does not finish `split`, `slices` and `text_loop`
 in a reasonable time: one split of 20 000 fields took about 2 s, one view of a million values 2 ms, and one loop left at the first
 character of 700 000 the time of a complete loop.

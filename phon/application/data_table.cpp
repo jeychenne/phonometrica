@@ -1684,7 +1684,7 @@ void DataTable::initialize(Runtime &rt)
 	});
 
 	// compare(m1, m2 [, options]) and compare(models [, options]) return the comparison as a Table and print it only
-	// with print = true (H2 of PLAN-script-api-gaps.md). Frequentist fits: "models" (a Dataset, one row per model:
+	// with print = true. Frequentist fits: "models" (a Dataset, one row per model:
 	// Model, npar, logLik, AIC, BIC, deviance, and ML score and ML df for GAMs compared by their ML scores) and
 	// "tests" (Larger, Smaller, df, Chisq, p: the likelihood-ratio tests that apply). Bayesian fits: "models" (Model,
 	// npar, logLik, log marginal, WAIC, p_WAIC, LOO-IC, p_LOO) and "pairs" (Model A, Model B, dWAIC, SE dWAIC, dLOO-IC,
@@ -2277,8 +2277,8 @@ void DataTable::initialize(Runtime &rt)
 
 	// ── Cell and column access ──────────────────────────────────
 	//
-	// A column is given by its number (1-based, negative from the end) or its name, in every function (I2 of
-	// PLAN-script-api-gaps.md). A cell has the type of its column (I3): a number (null when missing) in a numeric
+	// A column is given by its number (1-based, negative from the end) or its name, in every function.
+	// A cell has the type of its column: a number (null when missing) in a numeric
 	// column, true or false in a boolean column, a string otherwise.
 
 	auto column_arg = [](DataTable &table, const Variant &col, const char *fn) -> intptr_t {
@@ -2523,9 +2523,8 @@ void DataTable::initialize(Runtime &rt)
 
 	// ── add_column(table, values, name) ─────────────────────────
 	//
-	// The old engine registered these as `append` with a write-back ref mask;
-	// the new engine's per-generic ref-mask uniformity forbids that (gap G6a),
-	// so the column appenders are named add_column (the 4b decision).
+	// Not an overload of `append`: a generic has a single ref mask, and `append` takes its first argument by
+	// reference, which these functions do not.
 
 	rt.add_function("add_column",
 	                [](Isolate &iso, DataTable &table, const List &list, const String &name) {
@@ -3378,7 +3377,7 @@ void DataTable::initialize(Runtime &rt)
 		return guarded(iso, [&] { return merge_tables(a, b, &options); });
 	});
 
-	// ── Concordance rows (M5; get_match() is in script_events.cpp) ───
+	// ── Concordance rows (get_match() is in script_events.cpp) ───
 
 	// set_layout(conc, "wide" | "long"): one row per match, or one row per measurement point (acoustic queries with
 	// several points), as the view's layout button.
@@ -3586,8 +3585,8 @@ void DataTable::initialize(Runtime &rt)
 
 	// ── Estimated marginal means ────────────────────────────────
 
-	// emmeans(model, factor [, options]) and emtrends(model, factor, variable [, options]) return a Table (H2 of
-	// PLAN-script-api-gaps.md): "means" (a Dataset, one row per level: Level, then on the link scale Estimate, SE,
+	// emmeans(model, factor [, options]) and emtrends(model, factor, variable [, options]) return a Table:
+	// "means" (a Dataset, one row per level: Level, then on the link scale Estimate, SE,
 	// Lower, Upper, then Response and df: the columns of the statistics host, see test/stats_host/bindings.cpp), with
 	// "contrasts" when an adjustment is given (Contrast, Estimate, SE, df, Stat, p, or pd with Lower and Upper for a
 	// Bayesian fit), and "warning" (the fit's warning about its standard errors, empty if none). Options: "adjust"
@@ -3973,7 +3972,7 @@ void DataTable::initialize(Runtime &rt)
 		return stats::sample_variance(to_array_double(a));
 	});
 
-	// ── Descriptive statistics and simple tests (M9) ────────────
+	// ── Descriptive statistics and simple tests ────────────
 	//
 	// Missing values (NaN) are left out, as columns hold them for missing cells. The tests are checked against R in
 	// test/sound/test_results.phon (t.test, chisq.test with correct = FALSE, cor.test).
@@ -4200,9 +4199,8 @@ void DataTable::initialize(Runtime &rt)
 
 	// ── Prior construction and configuration ────────────────────
 	//
-	// Prior() was an add_constructor on the old engine; new-engine classes are
-	// not script-constructible, so the same call syntax is a factory generic
-	// (class "PriorSpec" + factory "Prior", gap G6b).
+	// The class is named "PriorSpec": a class of the host cannot be constructed by a script, so `Prior()` is a
+	// generic function that creates an instance.
 
 	rt.add_function("Prior", []() -> Handle<stats::PriorSpec> {
 		return Handle<stats::PriorSpec>::make(stats::PriorSpec::default_spec());

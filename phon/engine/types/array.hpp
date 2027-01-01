@@ -11,8 +11,8 @@
 //
 // Both classes are acyclic (a buffer holds only doubles; a view holds only numbers
 // plus one internal buffer pointer that can never point back), so they are born GREEN
-// and the cycle collector never touches them. 64-byte AVX alignment for the buffer is
-// deferred until the SIMD/thread-pool work (M7); scalar kernels do not need it.
+// and the cycle collector never touches them. The buffer is not
+// aligned to 64 bytes: scalar kernels do not need it.
 
 #ifndef PHON_TYPES_ARRAY_HPP
 #define PHON_TYPES_ARRAY_HPP
@@ -93,7 +93,7 @@ public:
 
 	const double *data() const noexcept { return m_impl->buf->data; }
 
-	// A contiguous version of this array (design §5.3): shares the buffer when already
+	// A contiguous version of this array (architecture §5.3): shares the buffer when already
 	// contiguous, otherwise a fresh compacted column-major copy. Lets kernels run over
 	// flat spans (its data() + offset()==0 is the element origin).
 	NumArray contiguous() const;

@@ -31,7 +31,7 @@ Class g_null{.id = CID_NULL, .name = "Null", .base = &g_object,
              .flags = CLASS_BUILTIN | CLASS_ACYCLIC | CLASS_SEALED};
 Class g_boolean{.id = CID_BOOLEAN, .name = "Boolean", .base = &g_object,
                 .flags = CLASS_BUILTIN | CLASS_VALUE | CLASS_ACYCLIC | CLASS_SEALED};
-// Abstract numeric bases (design §6): Number is the top of the numeric tower and Real
+// Abstract numeric bases (design §5): Number is the top of the numeric tower and Real
 // its real-valued branch; both are abstract (no instances — a value's concrete class is
 // always Integer or Float). Complex will later join as a sibling of Real under Number.
 Class g_number{.id = CID_NUMBER, .name = "Number", .base = &g_object,

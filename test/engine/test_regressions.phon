@@ -1,11 +1,10 @@
 # =====================================================================
-# test_fixed_gaps.phon
+# test_regressions.phon
 # =====================================================================
-# Pins the engine fixes that closed the gaps found during the script
-# port (MIGRATION_NOTES.md, step 3 + fixes):
+# Regression tests of defects that were fixed in the engine:
 #   - B1: out-of-range List writes/inserts raise catchable [Index error]
 #         (they used to abort the process); insert past the end appends
-#         (the old-engine contract).
+#         (by design).
 #   - B2: split() handles leading/trailing/doubled separators (it used
 #         to abort on a trailing one — e.g. any e.trace).
 #   - B3: passing a Table slot / List element to a mutating native
@@ -22,7 +21,7 @@
 # A failure here means one of those regressions came back.
 # =====================================================================
 
-print("==== fixed-gaps regression pins ====")
+print("==== regression tests ====")
 
 # --- B1: catchable index errors on writes -----------------------------
 print("--- B1: out-of-range writes are catchable ---")
@@ -139,8 +138,8 @@ catch e
     assert(len(e.frames) == 2, "M5b: frame count")
     assert(e.frames[1]["function"] == "deep_gap", "M5c: innermost function")
     assert(e.frames[1]["line"] > 0, "M5d: line recorded")
-    assert(contains(e.frames[1]["file"], "test_fixed_gaps"), "M5e: file recorded")
-    assert(contains(e.trace, "test_fixed_gaps"), "M5f: trace names the file")
+    assert(contains(e.frames[1]["file"], "test_regressions"), "M5e: file recorded")
+    assert(contains(e.trace, "test_regressions"), "M5f: trace names the file")
 end
 caught = false
 try
@@ -179,7 +178,7 @@ assert(pairs[1] == "1:x" and pairs[2] == "2:y", "M9b: 1-based positions")
 
 # --- E1: the running script knows its file ----------------------------
 print("--- E1: get_script_path ---")
-assert(contains(get_script_path(), "test_fixed_gaps.phon"), "E1: script path")
+assert(contains(get_script_path(), "test_regressions.phon"), "E1: script path")
 
 print("")
-print("==== ALL fixed-gap pins passed ====")
+print("==== ALL regression tests passed ====")

@@ -1,4 +1,4 @@
-// Phonometrica engine — typed C++ registration front end tests (M8 §11.3).
+// Phonometrica engine — typed C++ registration front end tests (architecture §11.3).
 // Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
 //
 // Exercises rt.add_function(...) end-to-end: register an ordinary C++ callable, call
@@ -482,7 +482,7 @@ TEST_CASE("embed: a foreign class without gc_trace is a GC leaf (acyclic)")
 	CHECK(class_of<GcNode>()->trace != nullptr);
 }
 
-// A foreign subclass for the field-inheritance check (add_field, Phonometrica step 4b):
+// A foreign subclass for the field-inheritance check (add_field):
 // fields registered on the base resolve on a derived instance via the base-chain lookup.
 struct EmbedPoint3 : EmbedPoint
 {
@@ -579,10 +579,9 @@ TEST_CASE("embed: a foreign subclass inherits its base's fields by chain lookup"
 	CHECK(rt.do_string("p3 is EmbedPoint").as_bool() == true);
 }
 
-// E4 / gap G5: explicit Handle<Derived> -> Handle<Base> upcast (implicit converting
+// Explicit Handle<Derived> -> Handle<Base> upcast (implicit converting
 // ctor) and the checked handle_cast<Derived>(Handle<Base>) downcast, plus a
-// container of base handles holding derived instances — the primitives roadmap A2
-// swaps the old unchecked recast<T> onto.
+// container of base handles holding derived instances.
 TEST_CASE("embed: polymorphic handle upcast, checked downcast, and base-handle containers")
 {
 	Runtime rt;
@@ -614,7 +613,7 @@ TEST_CASE("embed: polymorphic handle upcast, checked downcast, and base-handle c
 		CHECK(back->z == 7.0);
 
 		// Checked downcast fails on a box whose dynamic class is only the base: an
-		// empty Handle, not a mistyped one (the old recast<T> would have lied).
+		// empty Handle, not a mistyped one.
 		Handle<EmbedPoint> plain = Handle<EmbedPoint>::make(5.0, 6.0);
 		Handle<EmbedPoint3> bad = handle_cast<EmbedPoint3>(plain);
 		CHECK(bad.get() == nullptr);
@@ -643,7 +642,7 @@ TEST_CASE("embed: polymorphic handle upcast, checked downcast, and base-handle c
 	CHECK(g_points_alive == before);
 }
 
-// E1 / gap G2: call a script-defined function from C++ (Project::emit_signal's shape).
+// Call a script-defined function from C++ (Project::emit_signal's shape).
 TEST_CASE("embed: Runtime::call invokes a script function from C++")
 {
 	Runtime rt;
@@ -708,7 +707,7 @@ TEST_CASE("embed: Runtime::call invokes a script function from C++")
 	CHECK(rt.get_global("nope").is_null());
 }
 
-// E3 / gap G4: redirectable print / error / clear-output hooks.
+// Redirectable print / error / clear-output hooks.
 TEST_CASE("embed: output hooks redirect print, error output, and clear")
 {
 	Runtime rt;
@@ -744,7 +743,7 @@ TEST_CASE("embed: output hooks redirect print, error output, and clear")
 	CHECK(out.empty());
 }
 
-// E2 / gap G3: Table dot-sugar — the `phon` namespace shape (callable members +
+// Table dot-sugar — the `phon` namespace shape (callable members +
 // an assignable field), with dot reading/writing string keys and a missing key
 // raising [Key error], as indexing does.
 TEST_CASE("embed: Table dot-sugar reads and writes string keys")

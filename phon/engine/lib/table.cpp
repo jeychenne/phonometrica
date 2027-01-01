@@ -1,9 +1,9 @@
 // Phonometrica engine — Table standard library (architecture §12).
 // Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
 //
-// Ported from the old engine's func_table.hpp. Queries take `const Table &`;
+// Queries take `const Table &`;
 // mutators take `Table &` (write-back ref, copy-on-write like the List module).
-// Table/Set are unordered (DEVIATIONS M1 #7), so keys()/values() come back in
+// Table/Set are unordered (architecture §5.2), so keys()/values() come back in
 // unspecified order. Reading a missing key with t[key] is an error: `contains` tests
 // for it, and `get` replaces it with a default value.
 

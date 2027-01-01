@@ -3,15 +3,14 @@
 //
 // Wraps a C `FILE *` opened through os_open_file, which uses `_wfopen` with a UTF-16
 // path on Windows and `fopen` on POSIX — so a script can open a file by its UTF-8 path
-// on any platform (the same technique as Phonometrica's utils::open_file). `File` is a
+// on any platform. `File` is a
 // cell-headed reference class registered by lib/file.cpp via the embedding add_class<>
 // path, so its finalizer (~File) closes the handle when the value dies.
 //
-// Reading is multi-encoding (ported from the old engine): the byte-order mark is sniffed
+// Reading is multi-encoding: the byte-order mark is sniffed
 // on open (`detect_encoding`) and UTF-16/UTF-32, little- or big-endian, are transcoded to
 // UTF-8 on the fly; an explicit encoding can also be forced for BOM-less files. Absent a
-// BOM the encoding defaults to UTF-8. Writing is always UTF-8 (no BOM), as in the old
-// engine — UTF-16/32 output was never supported.
+// BOM the encoding defaults to UTF-8. Writing is always UTF-8 (no BOM).
 
 #ifndef PHON_OS_FILE_HPP
 #define PHON_OS_FILE_HPP
@@ -39,8 +38,8 @@ enum class Encoding : uint8_t
 	Utf16be,
 	Utf32le,
 	Utf32be,
-	// Sentinel for the File(path, mode) ctor: "auto-detect from the BOM" (old
-	// Phonometrica parity). Never stored on a File — the ctor resolves it to a concrete
+	// Sentinel for the File(path, mode) ctor: "auto-detect from the BOM".
+	// Never stored on a File — the ctor resolves it to a concrete
 	// encoding on open.
 	Undefined,
 };
@@ -61,7 +60,7 @@ struct File
 	bool writable = false;
 	Encoding encoding = Encoding::Utf8;
 
-	// Open modes (old Phonometrica parity). Bit flags so `mode & Read` / `mode & Write`
+	// Open modes. Bit flags so `mode & Read` / `mode & Write`
 	// work; the Plus variants open for update ("+").
 	enum Mode : uint8_t
 	{
@@ -131,7 +130,7 @@ struct File
 	// and returns `null` instead, so scripts can loop on it.
 	String read_line();
 	List read_lines();
-	// Read a whole file in one call (old Phonometrica parity).
+	// Read a whole file in one call.
 	static String read_all(const String &path, Encoding enc = Encoding::Undefined);
 	void write(const String &text);
 	void write(char c)
@@ -140,7 +139,7 @@ struct File
 			std::fputc(c, handle);
 	}
 	void write_line(const String &text);
-	// printf-formatted write (old Phonometrica parity): formats `fmt` and writes the
+	// printf-formatted write: formats `fmt` and writes the
 	// resulting UTF-8 bytes. Used by the app's text exporters (e.g. Praat TextGrids).
 	void format(const char *fmt, ...);
 

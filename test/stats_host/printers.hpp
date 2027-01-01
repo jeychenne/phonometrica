@@ -30,12 +30,12 @@ class Isolate;
 
 namespace phonometrica::stats_host {
 
-// The `summarize(model)` output, ported from the app's print_model_summary. Output
-// goes through the engine's redirectable sink (Isolate::write_output, roadmap E3).
+// The `summarize(model)` output, as the app's print_model_summary. Output
+// goes through the engine's redirectable sink (Isolate::write_output).
 void print_model_summary(Isolate &iso, const stats::Model &m);
 
-// The `compare(m1, m2)` output (ANOVA / WAIC / Bayes factors), ported from the
-// app's compare_models callback. Throws on estimation-method mismatch.
+// The `compare(m1, m2)` output (ANOVA / WAIC / Bayes factors), as the
+// app's compare() function. Throws on estimation-method mismatch.
 void print_model_comparison(Isolate &iso, const stats::Model &m1, const stats::Model &m2);
 
 } // namespace phonometrica::stats_host

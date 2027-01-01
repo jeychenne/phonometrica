@@ -2,9 +2,9 @@
 # test_error_trace.phon
 # =====================================================================
 # Verifies the call-stack trace attached to an error at its FIRST
-# raise. In the new engine the trace lives on the Error value itself
+# raise. The trace is a field of the Error value
 # (`e.trace`, a String), captured once by the raise and preserved
-# across re-throws; there is no separate get_error_trace() builtin.
+# across re-throws.
 #
 # Trace shape (innermost-first, one frame per line):
 #     at <function> (line N)
@@ -12,13 +12,13 @@
 #     ...
 #     at <module> (line N)          # top-level frame
 #
-# PORT NOTE (old -> new engine): the old API returned a List of
-# {file, line, function} Tables; the new trace is a rendered String,
-# so these tests parse lines out of it. There is no `file` component
-# (gap-logged). Line numbers are asserted via LINE_* constants that
-# must match the physical lines of the helpers below; the trace is
-# captured at first raise, so the "replacement across catches" test
-# becomes "each new Error gets its own fresh trace".
+# The trace is a rendered String, so these tests parse lines out of it
+# (`e.frames` has the same frames as Tables). Line numbers are asserted
+# via LINE_* constants that must match the physical lines of the helpers
+# below: any change of the number of lines above them must be applied to
+# the constants. The trace is captured at the first raise; each new Error
+# gets its own.
+#
 # =====================================================================
 
 # --- Helpers --------------------------------------------------------
@@ -45,8 +45,8 @@ var LINE_CALL_CALL_INNER_CALL = 35
 var LINE_DIVIDE = 39
 
 # Split a trace into its lines. (rtrim first: the trace ends with a
-# newline and the engine's split currently aborts on a trailing
-# separator — gap-logged in MIGRATION_NOTES.md.)
+# newline, which would give an empty last
+# line.)
 local function trace_entries(e)
     var tr = e.trace
     rtrim(tr)
@@ -107,7 +107,7 @@ end
 
 # 4. Native error (integer division by zero) deep in a callee: the
 #    trace must still report the throwing function. (Float 1/0 yields
-#    inf in the new engine, so the native error is `div`.)
+#    inf, so the native error is `div`.)
 #    CALL_SITE_4 must match the physical line of the `divide_zero()`
 #    call below.
 print("--- 4. native error one-deep ---")

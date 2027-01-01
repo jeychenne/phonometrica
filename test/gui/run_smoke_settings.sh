@@ -84,8 +84,8 @@ grep -q "^ALL OK$" "$WORK/read_result.txt" || {
 # Written by every version up to 0.8: the comment banner, the
 # `phon.settings =` prefix, and JSON escaping — so a brace appears raw,
 # which is exactly what used to make the file unreadable. The bare
-# trailing decimal points are what the old engine's serializer produced
-# for whole floats, and are repaired before parsing.
+# trailing decimal points are what these versions wrote for whole
+# floats, and are repaired before parsing.
 rm -f "$WORK/read_result.txt"
 cat > "$SETTINGS" <<'LEGACY'
 # This file was generated automatically.

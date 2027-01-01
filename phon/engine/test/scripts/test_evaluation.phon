@@ -1,5 +1,5 @@
 # Order of evaluation of the operands, and scope of the names in the first value of a variable (audit of the scripting
-# engine, December 2026). Each group failed before its fix: see dev/audit-ledger-engine.md.
+# engine, December 2026). Each group failed before its fix.
 
 # --- Finding 9: an operand keeps the value that it had when it was evaluated -----------------------------------------
 

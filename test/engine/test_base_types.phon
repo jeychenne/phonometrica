@@ -1,34 +1,20 @@
 # =====================================================================
-# test_base_migration.phon
+# test_base_types.phon
 # =====================================================================
-# Regression suite for the base-class migration (0-based copy-on-write
-# Array + stateless Regex/Match underneath the runtime).
+# Contract of the base types: lists, arrays, regular expressions.
 #
-# The script contract it pins: lists and arrays remain 1-based (with
-# negative indices counting from the end), lists keep value semantics,
-# find/find_back return 0 when absent, and a match at the last position
-# is found (the T-rfind fix).
+# Lists and arrays are 1-based, with negative indices counting from the
+# end, and have value semantics (copy-on-write assignment). find and
+# find_back return 0 when the value is absent, and find a match at the
+# last position. sorted_find returns 0 for an absent value.
 #
-# PORT NOTE (old -> new engine). Beyond the mechanical `let`->`var` and
-# call-form assert/print, these pinned behaviours CHANGED and are
-# gap-logged in MIGRATION_NOTES.md:
-#   - `lst.first/.last/.length` fields -> first()/last()/len() calls.
-#   - destructuring (`let a, b, c = lst`) is not implemented -> explicit
-#     reads.
-#   - sorted_find of an ABSENT value returns 0 (was: lower-bound pos).
-#   - Arrays: shape comes from ndim()/nrow()/ncol()/len() functions
-#     (the old field accessors are gone). Arrays now have VALUE
-#     semantics (copy-on-write assignment), which is what A18a/A18b
-#     always asserted.
-#   - Regex: the stateful match-then-group API on the Regex object is
-#     gone. match() returns a Match value (or null); get_group()/
-#     get_group_start()/get_group_end() and the fields m.group_count and
-#     m.groups read the Match, re.pattern reads the Regex. group positions
-#     keep the 1-based, end-one-past convention. m.group_count INCLUDES
-#     group 0 (old count() did not).
+# A Regex holds no state: match() returns a Match value (or null), read
+# with get_group()/get_group_start()/get_group_end() and the fields
+# group_count (group 0 included) and groups. Group positions are 1-based,
+# the end one past the last character.
 # =====================================================================
 
-print("==== base migration: lists ====")
+print("==== base types: lists ====")
 
 var lst = ["a", "b", "c", "d", "e"]
 assert(len(lst) == 5, "L1: len")
@@ -72,7 +58,7 @@ assert(find_back(lst, "a") == 1, "L17: find_back")
 assert(find_back(lst, "z") == 0, "L18: find_back absent returns 0")
 # Deliberate fix pinned across engines: a match at the last position
 # used to return 0.
-assert(find_back(lst, "e") == 5, "T-rfind: match at last position is now found")
+assert(find_back(lst, "e") == 5, "T-rfind: match at the last position is found")
 
 # insert / remove_at
 var ins = [1, 2, 4]
@@ -134,7 +120,7 @@ var sf = [10, 20, 30]
 assert(sorted_find(sf, 20) == 2, "L38: sorted_find")
 assert(sorted_find(sf, 25) == 0, "L38b: sorted_find absent returns 0")
 
-print("==== base migration: arrays ====")
+print("==== base types: arrays ====")
 
 var A = zeros(3)
 assert(len(A) == 3, "A1: len")
@@ -193,7 +179,7 @@ catch e
 end
 assert(caught, "A20: 2-D out of range throws")
 
-print("==== base migration: regex ====")
+print("==== base types: regex ====")
 
 var re = Regex('(\d+)-(\d+)')
 var m = match(re, "42-58")
@@ -208,8 +194,7 @@ assert(get_group_end(m, 1) == 3, "R8: group end (one past)")
 
 assert(re.pattern == '(\d+)-(\d+)', "R9: pattern accessor")
 
-# The captures of a match come back as a List (replaces the old
-# iteration over the regex object).
+# The captures of a match come back as a List.
 var gs = m.groups
 assert(len(gs) == 2, "R11: capture count")
 assert(gs[1] == "42" and gs[2] == "58", "R12: capture values")
@@ -231,8 +216,7 @@ var re3 = Regex("hello", "caseless")
 assert(match(re3, "HELLO world") != null, "R19: caseless flag")
 
 # Matches from the same or different Regex objects are independent
-# values (the old test pinned per-object mutable state; there is no
-# state left to interfere).
+# values.
 var ra = Regex("(a+)")
 var rb = Regex("(b+)")
 var mra = match(ra, "aaa")
@@ -240,7 +224,7 @@ var mrb = match(rb, "bb")
 assert(get_group(mra, 1) == "aaa", "R22: first match intact")
 assert(get_group(mrb, 1) == "bb", "R23: second match intact")
 
-print("==== base migration: strings (unchanged 1-based API) ====")
+print("==== base types: strings ====")
 
 var s = "hello world"
 assert(find(s, "world") == 7, "S3: string find is 1-based")
@@ -250,4 +234,4 @@ assert(len(parts) == 3, "S5: split count")
 assert(parts[1] == "a" and parts[3] == "c", "S6: split parts")
 assert(join(parts, ",") == "a,b,c", "S7: join round-trip")
 
-print("test_base_migration.phon passed")
+print("test_base_types.phon passed")

@@ -6184,7 +6184,7 @@ void MainWindow::setShellFunctions()
 
 	// ── phon members ──
 	//
-	// The `phon` namespace is a Table (roadmap E2): members are first-class
+	// The `phon` namespace is a Table: members are first-class
 	// function values registered under internal generic names.
 
 	rt.add_function("__phon_get_version", []() -> String {

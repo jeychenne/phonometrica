@@ -140,7 +140,7 @@ TEST_CASE("modules: a cached module is not re-run on a second import")
 	CHECK(r.value().as_int() == 15);
 }
 
-// --- Stage 3: `import M as A` and chained `import M1, M2` --------------------
+// --- `import M as A` and chained `import M1, M2` --------------------
 
 TEST_CASE("modules: import M as A binds the alias for qualified access")
 {
@@ -195,7 +195,7 @@ TEST_CASE("modules: chained import with mixed `as` and qualified access")
 	CHECK(r.value().as_int() == 300);
 }
 
-// --- Stage 4: `import M for X, Y` and `for *` -------------------------------
+// --- `import M for X, Y` and `for *` -------------------------------
 
 TEST_CASE("modules: `for X` brings a public const into scope bare")
 {
@@ -234,7 +234,7 @@ TEST_CASE("modules: `for *` brings every public name into scope bare")
 	CHECK(String::from_value(rt.do_string("import config for *\nversion").value()) == "1.0");
 }
 
-// --- Stage 5: imported classes in `is` and type annotations -----------------
+// --- imported classes in `is` and type annotations -----------------
 
 TEST_CASE("modules: `x is M.C` type-tests against an imported class")
 {

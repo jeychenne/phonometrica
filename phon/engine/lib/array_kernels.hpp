@@ -2,9 +2,9 @@
 // Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
 //
 // [INVARIANT] All elementwise NumArray kernels live here as free functions over raw
-// contiguous `double` spans, so the future SIMD/thread-pool work targets one file
+// contiguous `double` spans, so that any work on SIMD or threads targets one file
 // (architecture §5.3). Callers gather strided views into contiguous buffers first.
-// Scalar loops for now; vectorization is deferred to the concurrency milestone.
+// The loops are scalar; large arrays are divided between threads (§13).
 
 #ifndef PHON_LIB_ARRAY_KERNELS_HPP
 #define PHON_LIB_ARRAY_KERNELS_HPP

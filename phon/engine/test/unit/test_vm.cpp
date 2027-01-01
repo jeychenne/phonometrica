@@ -1,4 +1,4 @@
-// Phonometrica engine — VM (M4) acceptance tests: compile + execute scripts.
+// Phonometrica engine — VM tests: compile + execute scripts.
 // Copyright (C) 2019-2026 Julien Eychenne. GPLv3 (see LICENSE).
 
 #include "test_framework.hpp"
@@ -351,7 +351,7 @@ TEST_CASE("vm: a run's generic methods do not leak into a later run")
 	CHECK(threw);
 }
 
-// --- user-defined classes (design §5.6/§6) ------------------------------------
+// --- user-defined classes (architecture §5.6) ------------------------------------
 
 TEST_CASE("vm: construct an instance and read its fields")
 {
@@ -985,7 +985,7 @@ TEST_CASE("vm: compile errors for undeclared names")
 	CHECK(threw);
 }
 
-// --- scope of a condition declaration (DEVIATIONS 32) ------------------------
+// --- scope of a condition declaration ------------------------
 
 namespace {
 

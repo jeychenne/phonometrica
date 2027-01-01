@@ -3,7 +3,7 @@
 #
 # The lowerer emits one POPTRY per `try` whose body contains a `break`
 # or `continue` that exits one or more enclosing tries within the
-# current loop (finally-inlining, DEVIATIONS M5 Errors #5). If that
+# current loop (finally-inlining). If that
 # count is wrong (off by one, missing, or extra) the runtime's handler
 # stack ends up out of sync with the static program structure. This
 # file is designed to detect any such mismatch.
@@ -16,10 +16,7 @@
 # runtime's handler stack and will catch the throw, producing a
 # different observable (a sentinel return value).
 #
-# PORT NOTE (old -> new engine): `let` -> `var`; assert/print/str are
-# calls (str -> to_string); only Error values are thrown, so the caught
-# observable is `e.message`; `foreach v in xs do` -> `for v in xs do`.
-# Loop/try shapes are otherwise unchanged. See MIGRATION_NOTES.md.
+# Only Error values are thrown, so the caught observable is `e.message`.
 # =====================================================================
 
 print("==== break/continue x try/catch stress test ====")

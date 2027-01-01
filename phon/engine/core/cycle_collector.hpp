@@ -3,9 +3,9 @@
 //
 // Reference counting reclaims everything except cycles of otherwise-dead objects
 // (a list that contains itself, two instances that point at each other). This is
-// the backup collector that reclaims those, ported from Phonometrica's synchronous
+// the backup collector that reclaims those, a synchronous
 // Recycler (Bacon & Rajan 2001; Jones/Hosking/Moss, _The GC Handbook_, p. 66 ff.)
-// and adapted to the new 8-byte Cell header.
+// adapted to the 8-byte Cell header.
 //
 // When `release` decrements a potentially-cyclic (non-GREEN) cell without freeing
 // it, the cell may be the root of a garbage cycle: it is painted PURPLE and pushed

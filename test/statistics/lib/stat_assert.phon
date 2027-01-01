@@ -2,7 +2,7 @@
 # statistics/lib/stat_assert.phon
 # =====================================================================
 # Shared assertion helpers for the Phonometrica statistics validation
-# suite — the NEW-ENGINE port of assert.phon (MIGRATION_NOTES step 4b).
+# suite.
 #
 # Usage in a test file:
 #
@@ -14,24 +14,17 @@
 #     end_section()
 #     report()
 #
-# PORT NOTE (old -> new engine):
 #   - The file is named stat_assert (not assert): an imported module
 #     binding would shadow the builtin assert() function in every
 #     importing chunk.
-#   - The old first-class Module value (`let m = Module("assert")`,
-#     `return m`, `A.f(...)`) is gone: public helpers are top-level
-#     functions (process-global generics), the counters are module
-#     vars read as `stat_assert.n_passed` by importers and mutated
-#     only from this module (record_pass/record_fail).
+#   - Public helpers are top-level functions (process-global generics);
+#     the counters are module vars read as `stat_assert.n_passed` by
+#     importers and mutated only from this module (record_pass/
+#     record_fail).
 #   - `import` caches modules, so every test file that imports this
 #     one shares the same counters; run_all accumulates one tally.
-#   - print statement -> print() function; output rebuilt with
-#     interpolation to preserve the old (separator-free) format.
-#   - 3-arg slice(s, from, count) -> slice(s, from, to) [inclusive
-#     end]; type(x) == type([]) -> x is List; load_json -> from_json;
-#     str(e) -> e.message.
 #
-# Robustness properties (unchanged from the original):
+# Robustness properties:
 #   1. fit_and_check wraps fit() in try/catch — an optimiser blow-up
 #      on one model records a failure and the suite continues.
 #   2. check_fit skips any reference field whose value is null.
@@ -96,7 +89,7 @@ end
 # --------------------------------------------------------------------
 # at_most(x, limit): x <= limit, false if either is NaN. In Phonometrica's
 # language `nan <= 1` is true, so that every comparison below accepted a
-# result that was NaN (audit-ledger.md, N1).
+# result that was NaN (finding N1 of the external audit of 2026-12-26).
 # --------------------------------------------------------------------
 
 function at_most(x as Number, limit as Number)
