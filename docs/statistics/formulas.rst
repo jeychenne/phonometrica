@@ -17,7 +17,7 @@ letter and only contain letters, digits, ``_`` and ``.``, such as ``F1``, ``Spee
 
 Any other name must be written between single quotes, in particular if it contains spaces or parentheses:
 
-.. code-block:: none
+.. code-block:: text
 
    'F1 (Hz)' ~ Vowel + 'Speech rate' + (1 | 'Speaker ID')
 
@@ -69,7 +69,7 @@ the transformed variable: right-click the variable in the list of columns and ch
 :ref:`Transformations <transform>`). By default, the new column is named after the calculation, for example ``log(Duration)``. Since
 this name contains parentheses, write it between single quotes:
 
-.. code-block:: none
+.. code-block:: text
 
    'log(Duration)' ~ Vowel + (1 | Speaker)
 

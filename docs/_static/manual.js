@@ -55,3 +55,61 @@
   addEventListener("resize", plan);
   update();
 })();
+
+// A button that copies the code, in the corner of each block. Those without a language ("none") are licenses.
+(function () {
+  "use strict";
+  function icon(path) {
+    return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" ' +
+      'stroke-linejoin="round" aria-hidden="true">' + path + "</svg>";
+  }
+  const copyIcon = icon('<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4V6a2 2 0 0 1 2-2h9v1"/>');
+  const doneIcon = icon('<path d="M5 12.5l4.5 4.5L19 7.5"/>');
+
+  // For browsers that do not give access to the clipboard to local files, as in the installed help.
+  function copyBySelection(text) {
+    const field = document.createElement("textarea");
+    const focused = document.activeElement;
+    field.value = text;
+    field.style.cssText = "position: fixed; top: 0; opacity: 0";
+    document.body.append(field);
+    field.select();
+    const done = document.execCommand("copy");
+    field.remove();
+    if (focused) focused.focus({ preventScroll: true });
+    if (!done) throw new Error("The text could not be copied");
+  }
+
+  async function copy(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch (e) {
+      copyBySelection(text);
+    }
+  }
+
+  document.querySelectorAll("article div[class*='highlight-']:not(.highlight-none) > .highlight").forEach(function (block) {
+    const code = block.querySelector("pre");
+    if (!code) return;
+    const button = document.createElement("button");
+    let timer = 0;
+
+    function show(done) {
+      button.innerHTML = done ? doneIcon : copyIcon;
+      button.title = done ? "Copied" : "Copy";
+      button.setAttribute("aria-label", button.title);
+      button.classList.toggle("done", done);
+    }
+    button.type = "button";
+    button.className = "copy-code";
+    show(false);
+    button.addEventListener("click", function () {
+      copy(code.textContent.replace(/\n+$/, "")).then(function () {
+        show(true);
+        clearTimeout(timer);
+        timer = setTimeout(show, 2000, false);
+      }, function () {});
+    });
+    block.append(button);
+  });
+})();

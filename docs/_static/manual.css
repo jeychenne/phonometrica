@@ -48,6 +48,18 @@ code.literal { border: 0; border-radius: 3px; font-size: 0.86em; }
 
 /* Code: the colors of the highlighter on the background of the theme */
 body .highlight { background: var(--phon-soft); }
+/* The button that copies it (manual.js): always visible on touch screens, otherwise when the pointer is on the code */
+article .highlight { position: relative; }
+.copy-code { position: absolute; top: 5px; right: 5px; display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 1px solid var(--phon-border); border-radius: 4px; background: var(--phon-surface); color: var(--phon-text-3); cursor: pointer; }
+.copy-code:hover { background: var(--phon-raised); color: var(--phon-text); }
+.copy-code.done { color: var(--phon-link); }
+.copy-code:focus-visible { outline: 2px solid var(--phon-accent); outline-offset: 1px; }
+.copy-code svg { width: 16px; height: 16px; }
+@media (hover: hover) {
+  .copy-code { opacity: 0; transition: opacity 0.1s; }
+  .highlight:hover > .copy-code, .copy-code:focus-visible, .copy-code.done { opacity: 1; }
+}
+@media print { .copy-code { display: none; } }
 
 /* The icons of the application in the text are black. */
 body[data-theme="dark"] article img[src$=".svg"] { filter: invert(0.9); }
